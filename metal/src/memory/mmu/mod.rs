@@ -1,0 +1,33 @@
+//! Machine translation contracts and descriptor access.
+
+pub mod binding;
+pub mod descriptor;
+
+/// Exact leaf access shared by CPU descriptor encoders.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LeafAccess {
+    ReadOnly,
+    ReadWrite,
+    ReadExecute,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Privilege {
+    Kernel,
+    User,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Memory {
+    Normal,
+    Device,
+}
+
+/// A control write can only become uncertain after it was issued.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SwitchError {
+    Context,
+    Scope,
+    Current,
+    Unconfirmed,
+}

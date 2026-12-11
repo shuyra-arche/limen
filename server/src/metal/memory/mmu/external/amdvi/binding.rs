@@ -9,7 +9,7 @@ use crate::metal::memory::mmu::external::{table::Format as TableFormat, usage::T
 use crate::metal::{
     memory::mmu::treaty::{
         BindingChange, BindingCommand, BindingControl, BindingEffect, BindingObservation,
-        BindingRejection, BindingSubmission, binding::Sealed,
+        BindingRejection, BindingSubmission,
     },
     platform::description::acpi::Ivhd,
 };
@@ -179,9 +179,9 @@ impl TreeBinding for Controller<'_> {
     }
 }
 
-impl Sealed for Controller<'_> {}
-
-impl BindingControl for Controller<'_> {
+// Bindings carry the unit scope and admission epoch. The controller retains
+// an unconfirmed batch with its exact effect until the native batch settles.
+unsafe impl BindingControl for Controller<'_> {
     type Context = Context;
     type Binding = Binding;
     type Refresh = Infallible;

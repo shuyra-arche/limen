@@ -1,6 +1,6 @@
 //! Processor and device address translation mechanisms.
 
-mod descriptor;
+use metal::memory::mmu::descriptor;
 pub mod external;
 pub mod internal;
 mod sv;

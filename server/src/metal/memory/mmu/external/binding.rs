@@ -4,7 +4,7 @@
 use super::{iommu, smmu};
 use crate::metal::memory::mmu::treaty::{
     BindingChange, BindingCommand, BindingControl, BindingEffect, BindingObservation,
-    BindingRejection, BindingSubmission, binding::Sealed,
+    BindingRejection, BindingSubmission,
 };
 
 macro_rules! queued_binding {
@@ -19,9 +19,9 @@ macro_rules! queued_binding {
             }
         }
 
-        impl Sealed for $backend::Controller<'_> {}
-
-        impl BindingControl for $backend::Controller<'_> {
+        // The native queue retains its controller-scoped command and effect
+        // until the matching completion and ordering checks have settled.
+        unsafe impl BindingControl for $backend::Controller<'_> {
             type Context = $context;
             type Binding = $backend::Binding;
             type Refresh = $backend::Refresh;

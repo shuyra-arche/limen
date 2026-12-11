@@ -1,8 +1,14 @@
 //! The lifecycle of an exact requester binding on its native controller.
 
-pub trait Sealed {}
-
-pub trait BindingControl: Sealed + Sized {
+/// Native control of requester binding, visibility and retirement.
+///
+/// # Safety
+/// Admit and observe commands only for the original controller, requester
+/// and generation. Confirm an effect only after the native completion and
+/// ordering checks for that exact command. A rejection leaves hardware and
+/// custody unchanged. Keep an uncertain command and its effect recoverable
+/// so that the caller can continue to retain the affected backing.
+pub unsafe trait BindingControl: Sized {
     type Context;
     type Binding: Copy + Eq;
     /// The controller's supported refresh scopes. A controller without
@@ -78,10 +84,8 @@ pub struct BindingCommand<B, R, I> {
 }
 
 impl<B, R, I> BindingCommand<B, R, I> {
-    pub(in crate::metal::memory::mmu) const fn new(
-        command: I,
-        effect: BindingEffect<B, R>,
-    ) -> Self {
+    /// Describe the exact publication held by the issuing controller.
+    pub const fn new(command: I, effect: BindingEffect<B, R>) -> Self {
         Self { command, effect }
     }
 
@@ -95,7 +99,8 @@ impl<B, R, I> BindingCommand<B, R, I> {
 }
 
 impl<B: Eq, R: Eq, I: Eq> BindingCommand<B, R, I> {
-    pub(in crate::metal::memory::mmu) fn observe<E>(
+    /// Observe a command only when it matches the controller's retained command.
+    pub fn observe<E>(
         self,
         unsettled: Option<Self>,
         advance: impl FnOnce(I) -> Result<Option<BindingEffect<B, R>>, E>,

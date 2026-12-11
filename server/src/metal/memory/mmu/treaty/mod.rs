@@ -8,40 +8,11 @@ pub use super::internal::installation::{Context, LocalContext, LocalInstall};
 pub use format::{TableFormat, TableLayout};
 pub use material::{TableMaterial, TableMaterialInfo};
 
-pub(super) mod binding;
-pub use binding::{
+pub use metal::memory::mmu::binding::{
     BindingChange, BindingCommand, BindingControl, BindingEffect, BindingObservation,
     BindingProgress, BindingRejection, BindingSubmission,
 };
-
-/// Exact leaf access shared by CPU descriptor encoders.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LeafAccess {
-    ReadOnly,
-    ReadWrite,
-    ReadExecute,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Privilege {
-    Kernel,
-    User,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Memory {
-    Normal,
-    Device,
-}
-
-/// A control write can only become uncertain after it was issued.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SwitchError {
-    Context,
-    Scope,
-    Current,
-    Unconfirmed,
-}
+pub use metal::memory::mmu::{LeafAccess, Memory, Privilege, SwitchError};
 
 use crate::metal::module::treaty::Contract;
 

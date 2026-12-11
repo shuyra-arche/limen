@@ -6,7 +6,7 @@ use super::{
 };
 use crate::metal::memory::mmu::treaty::{
     BindingChange, BindingCommand, BindingControl, BindingEffect, BindingObservation,
-    BindingRejection, BindingSubmission, binding::Sealed,
+    BindingRejection, BindingSubmission,
 };
 use limen_treaty::model::PhysicalAddress;
 
@@ -219,8 +219,6 @@ impl Controller<'_> {
     }
 }
 
-impl Sealed for Controller<'_> {}
-
 impl From<Change> for BindingEffect<Binding, Refresh> {
     fn from(change: Change) -> Self {
         match change {
@@ -231,7 +229,9 @@ impl From<Change> for BindingEffect<Binding, Refresh> {
     }
 }
 
-impl BindingControl for Controller<'_> {
+// The native command names the physical unit and original sequence.
+// Invalidation completion governs retirement of the retained binding.
+unsafe impl BindingControl for Controller<'_> {
     type Context = Context;
     type Binding = Binding;
     type Refresh = Refresh;
