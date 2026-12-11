@@ -9,6 +9,7 @@ use super::{
     description::Aarch64Mmu,
     format::{Format, Root},
 };
+use crate::metal::memory::mmu::native_ops::maintenance;
 use crate::metal::memory::mmu::treaty::{Context, LocalContext, SwitchError};
 use crate::metal::processor::treaty::try_current_processor;
 use core::{
@@ -415,19 +416,19 @@ unsafe impl NativeInstallation for NativeRoot {
     }
 
     unsafe fn order_table(&self) {
-        metal_aarch64::mmu::order_table();
+        unsafe { maintenance().order_table() };
     }
 
     unsafe fn synchronize_tree(&self) {
-        unsafe { metal_aarch64::mmu::synchronize_tree() };
+        unsafe { maintenance().synchronize_tree() };
     }
 
     unsafe fn synchronize_instructions(&self) {
-        unsafe { metal_aarch64::mmu::synchronize_instructions() };
+        unsafe { maintenance().synchronize_instructions() };
     }
 
     unsafe fn synchronize_leaf(&self, address: limen_treaty::model::InternalAddress) {
-        unsafe { metal_aarch64::mmu::synchronize_leaf(address.get()) };
+        unsafe { maintenance().synchronize_leaf(address.get()) };
     }
 
     unsafe fn install(&self, next: Controls) {

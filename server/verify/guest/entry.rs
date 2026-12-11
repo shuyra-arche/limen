@@ -85,6 +85,12 @@ macro_rules! entry {
 
         #[cfg(limen_handoff = "uefi")]
         $crate::limen_processor_registers!($crate::ProcessorRegisters);
+        #[cfg(limen_handoff = "uefi")]
+        limen_server::limen_mmu_maintenance!($crate::MmuRegisters);
+        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
+        limen_server::limen_mmu_root!($crate::MmuRegisters);
+        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+        limen_server::limen_cache_publication!($crate::CacheMaintenance);
 
         #[cfg(limen_handoff = "uefi")]
         #[uefi::entry]
@@ -119,6 +125,7 @@ macro_rules! entry {
             protection: $crate::ProcessorMasking,
             firmware: $crate::SbiTransport,
             registers: $crate::ProcessorRegisters,
+            mmu: $crate::MmuRegisters,
         );
     };
     (@load [] $($prepare:expr)?) => {

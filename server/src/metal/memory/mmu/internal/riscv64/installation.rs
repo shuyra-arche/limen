@@ -4,8 +4,8 @@ use crate::metal::memory::mmu::internal::{
     InternalFormat, native_installation::NativeInstallation,
 };
 
+use crate::metal::memory::mmu::native_ops::{maintenance, root_register};
 use limen_treaty::model::PhysicalAddress;
-use metal_riscv64::mmu as machine;
 
 use super::{
     context::Context,
@@ -139,28 +139,28 @@ unsafe impl NativeInstallation for NativeRoot<'_> {
     }
 
     unsafe fn order_table(&self) {
-        machine::order_table();
+        unsafe { maintenance().order_table() };
     }
 
     unsafe fn synchronize_tree(&self) {
-        unsafe { machine::synchronize_tree() };
+        unsafe { maintenance().synchronize_tree() };
     }
 
     unsafe fn synchronize_instructions(&self) {
-        unsafe { machine::synchronize_instructions() };
+        unsafe { maintenance().synchronize_instructions() };
     }
 
     unsafe fn synchronize_leaf(&self, address: limen_treaty::model::InternalAddress) {
-        unsafe { machine::synchronize_leaf(address.get()) };
+        unsafe { maintenance().synchronize_leaf(address.get()) };
     }
 
     unsafe fn install(&self, next: Context) {
-        unsafe { machine::install_context(next.bits()) };
+        unsafe { root_register().install(next.bits()) };
     }
 }
 
 fn read() -> u64 {
-    unsafe { machine::read_context() }
+    unsafe { root_register().read() }
 }
 
 impl LocalContext<'_> {

@@ -1,6 +1,34 @@
 //! RV64 supervisor translation and descriptor visibility operations.
 
 use core::arch::asm;
+use metal::memory::mmu::native::{Maintenance, RootRegister};
+
+pub struct Translation;
+
+// These operations implement the admitted ASID-zero supervisor domain.
+unsafe impl Maintenance for Translation {
+    unsafe fn order_table() {
+        order_table();
+    }
+    unsafe fn synchronize_tree() {
+        unsafe { synchronize_tree() };
+    }
+    unsafe fn synchronize_instructions() {
+        unsafe { synchronize_instructions() };
+    }
+    unsafe fn synchronize_leaf(address: u64) {
+        unsafe { synchronize_leaf(address) };
+    }
+}
+
+unsafe impl RootRegister for Translation {
+    unsafe fn read() -> u64 {
+        unsafe { read_context() }
+    }
+    unsafe fn install(next: u64) {
+        unsafe { install_context(next) };
+    }
+}
 
 /// # Safety
 /// Supervisor translation CSR access is admitted for the executing hart.

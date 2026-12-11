@@ -11,7 +11,7 @@ use limen_server::{
     },
 };
 use metal_platform::riscv64::{
-    DTB_WINDOW_END, IMAGE_LOAD, ProcessorMasking, ProcessorRegisters, SbiTransport,
+    DTB_WINDOW_END, IMAGE_LOAD, MmuRegisters, ProcessorMasking, ProcessorRegisters, SbiTransport,
 };
 
 #[path = "../../../../tests/metal/sync/turn/native.rs"]
@@ -31,6 +31,7 @@ limen_server::limen_riscv_major!(
     protection: ProcessorMasking,
     firmware: SbiTransport,
     registers: ProcessorRegisters,
+    mmu: MmuRegisters,
 );
 static MINOR_STACK: Stack<{ 64 * 1024 }> = Stack::new();
 static MINOR_LOCAL: ProcessorLocalStorage<NODES, ProcessorMasking> =

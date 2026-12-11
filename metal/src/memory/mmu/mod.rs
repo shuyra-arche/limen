@@ -4,6 +4,7 @@ pub mod binding;
 pub mod descriptor;
 pub mod device;
 mod format;
+pub mod native;
 pub use format::{TableFormat, TableLayout};
 
 /// Exact leaf access shared by CPU descriptor encoders.

@@ -6,6 +6,32 @@ mod material;
 pub use super::internal::installation::{Context, LocalContext, LocalInstall};
 pub use material::{TableMaterial, TableMaterialInfo};
 
+#[cfg(limen_target)]
+#[doc(hidden)]
+pub use metal::memory::mmu::native::{MaintenanceSet, RootOperations};
+
+/// Select original page-table publication and invalidation for the linked Image.
+#[cfg(limen_target)]
+#[macro_export]
+macro_rules! limen_mmu_maintenance {
+    ($operations:ty) => {
+        #[unsafe(no_mangle)]
+        static LIMEN_MMU_MAINTENANCE: $crate::metal::memory::mmu::treaty::MaintenanceSet =
+            $crate::metal::memory::mmu::treaty::MaintenanceSet::new::<$operations>();
+    };
+}
+
+/// Select the native word-sized root register for the linked Image.
+#[cfg(limen_target)]
+#[macro_export]
+macro_rules! limen_mmu_root {
+    ($register:ty) => {
+        #[unsafe(no_mangle)]
+        static LIMEN_MMU_ROOT: $crate::metal::memory::mmu::treaty::RootOperations =
+            $crate::metal::memory::mmu::treaty::RootOperations::new::<$register>();
+    };
+}
+
 pub use metal::memory::mmu::binding::{
     BindingChange, BindingCommand, BindingControl, BindingEffect, BindingObservation,
     BindingProgress, BindingRejection, BindingSubmission,

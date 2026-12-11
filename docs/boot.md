@@ -20,11 +20,13 @@ diagnostics and requests failure shutdown.
 [Entry](../server/src/entry/boot/mod.rs) · [Boot Treaty](../server/src/metal/platform/boot/treaty/mod.rs)
 
 On RV64 the image links its materials with `limen_riscv_major!` and supplies
-the protection, local registers and SBI transport selected by its Platform. OpenSBI enters
+the protection, local registers, SBI transport and MMU operations selected by its Platform.
+OpenSBI enters
 one major Hart. The entry loads the linked stack pointer and installs the
 diagnostic vector, then clears BSS using registers alone before calling Rust.
-UEFI images define `limen_processor_registers!` and pass their statically supplied
-`MajorMaterial` at handoff. Each
+UEFI images define `limen_processor_registers!`, `limen_mmu_maintenance!` and the
+native `limen_mmu_root!` or `limen_cache_publication!` operation selected by the
+entry profile, then pass their statically supplied `MajorMaterial` at handoff. Each
 stack must be positively sized, 16-byte aligned and sufficient for the
 trusted caller's actual frames. HSM starts minors only after the major handoff.
 The stack resides in the

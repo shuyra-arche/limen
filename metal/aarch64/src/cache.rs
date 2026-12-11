@@ -2,6 +2,19 @@
 
 use core::arch::asm;
 
+pub struct Cache;
+
+// The two paths deliberately use their distinct native visibility points.
+unsafe impl metal::memory::cache::Publication for Cache {
+    unsafe fn instructions(start: *const u8, bytes: usize) {
+        unsafe { clean_to_unification(start, bytes) };
+    }
+
+    unsafe fn device(start: *const u8, bytes: usize) {
+        unsafe { clean_to_coherency(start, bytes) };
+    }
+}
+
 #[inline]
 unsafe fn data_lines(start: usize, end: usize) -> impl Iterator<Item = usize> {
     let ctr: usize;

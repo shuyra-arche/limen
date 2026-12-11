@@ -1,6 +1,25 @@
 //! Descriptor visibility and EL1 translation invalidation.
 
 use core::arch::asm;
+use metal::memory::mmu::native::Maintenance;
+
+pub struct Translation;
+
+// These operations cover the admitted Inner Shareable EL1 domain.
+unsafe impl Maintenance for Translation {
+    unsafe fn order_table() {
+        order_table();
+    }
+    unsafe fn synchronize_tree() {
+        unsafe { synchronize_tree() };
+    }
+    unsafe fn synchronize_instructions() {
+        unsafe { synchronize_instructions() };
+    }
+    unsafe fn synchronize_leaf(address: u64) {
+        unsafe { synchronize_leaf(address) };
+    }
+}
 
 /// Order descriptor writes before subsequent Inner Shareable publication.
 #[inline]

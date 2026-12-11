@@ -13,14 +13,5 @@ doctest = false
 limen-treaty = { path = "../treaty" }
 metal = { path = "../metal" }
 
-[target.'cfg(all(target_arch = "riscv64", target_os = "none"))'.dependencies]
-metal-riscv64 = { path = "../metal/riscv64/standard" }
-
-[target.'cfg(all(target_arch = "aarch64", target_os = "uefi"))'.dependencies]
-metal-aarch64 = { path = "../metal/aarch64" }
-
-[target.'cfg(all(target_arch = "x86_64", target_os = "uefi"))'.dependencies]
-metal-x86-64 = { path = "../metal/x86_64" }
-
 [dev-dependencies]
 bitflags.workspace = true

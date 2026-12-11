@@ -39,9 +39,6 @@ dependencies = [
  "bitflags",
  "limen-treaty",
  "metal",
- "metal-aarch64",
- "metal-riscv64",
- "metal-x86-64",
 ]
 
 [[package]]

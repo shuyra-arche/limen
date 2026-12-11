@@ -4,6 +4,37 @@ use core::{
     arch::{asm, x86_64::__cpuid},
     sync::atomic::{Ordering, compiler_fence},
 };
+use metal::memory::mmu::native::{Maintenance, RootRegister};
+
+pub struct Translation;
+
+// These operations are confined to the admitted untagged, non-global context.
+unsafe impl Maintenance for Translation {
+    unsafe fn order_table() {
+        order_table();
+    }
+    unsafe fn synchronize_tree() {
+        unsafe { synchronize_tree() };
+    }
+    unsafe fn synchronize_instructions() {
+        synchronize_instructions();
+    }
+    unsafe fn synchronize_leaf(address: u64) {
+        unsafe { synchronize_leaf(address) };
+    }
+}
+
+unsafe impl RootRegister for Translation {
+    unsafe fn read() -> u64 {
+        let root;
+        unsafe { asm!("mov {}, cr3", out(reg) root, options(nostack, nomem, preserves_flags)) };
+        root
+    }
+
+    unsafe fn install(next: u64) {
+        unsafe { install_root(next as usize) };
+    }
+}
 
 /// Order descriptor writes before subsequent publication.
 #[inline]

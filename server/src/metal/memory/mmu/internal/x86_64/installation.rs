@@ -5,6 +5,7 @@ use crate::metal::memory::mmu::internal::{
 };
 
 use super::{context::Controls, description::X86Mmu, format::Format};
+use crate::metal::memory::mmu::native_ops::{maintenance, root_register};
 use crate::metal::memory::mmu::treaty::{Context, LocalContext, SwitchError};
 use crate::metal::processor::{
     description::x86_64::isa::{Cpuid, X86Extension, X86Isa},
@@ -168,23 +169,23 @@ unsafe impl NativeInstallation for NativeRoot {
     }
 
     unsafe fn order_table(&self) {
-        metal_x86_64::mmu::order_table();
+        unsafe { maintenance().order_table() };
     }
 
     unsafe fn synchronize_tree(&self) {
-        unsafe { metal_x86_64::mmu::synchronize_tree() };
+        unsafe { maintenance().synchronize_tree() };
     }
 
     unsafe fn synchronize_instructions(&self) {
-        metal_x86_64::mmu::synchronize_instructions();
+        unsafe { maintenance().synchronize_instructions() };
     }
 
     unsafe fn synchronize_leaf(&self, address: limen_treaty::model::InternalAddress) {
-        unsafe { metal_x86_64::mmu::synchronize_leaf(address.get()) };
+        unsafe { maintenance().synchronize_leaf(address.get()) };
     }
 
     unsafe fn install(&self, next: Controls) {
-        unsafe { metal_x86_64::mmu::install_root(next.cr3) };
+        unsafe { root_register().install(next.cr3 as u64) };
     }
 }
 
