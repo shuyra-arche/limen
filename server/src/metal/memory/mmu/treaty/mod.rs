@@ -6,9 +6,23 @@ mod material;
 pub use super::internal::installation::{Context, LocalContext, LocalInstall};
 pub use material::{TableMaterial, TableMaterialInfo};
 
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[doc(hidden)]
+pub use metal::memory::mmu::arm::El1Operations;
 #[cfg(limen_target)]
 #[doc(hidden)]
 pub use metal::memory::mmu::native::{MaintenanceSet, RootOperations};
+
+/// Select original Arm EL1 translation registers and the sealed boot path.
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[macro_export]
+macro_rules! limen_arm_translation {
+    ($registers:ty) => {
+        #[unsafe(no_mangle)]
+        static LIMEN_ARM_TRANSLATION: $crate::metal::memory::mmu::treaty::El1Operations =
+            $crate::metal::memory::mmu::treaty::El1Operations::new::<$registers>();
+    };
+}
 
 /// Select original page-table publication and invalidation for the linked Image.
 #[cfg(limen_target)]

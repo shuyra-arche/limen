@@ -92,6 +92,8 @@ macro_rules! entry {
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         limen_server::limen_cache_publication!($crate::CacheMaintenance);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+        limen_server::limen_arm_translation!($crate::MmuRegisters);
+        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         limen_server::limen_gic_cpu_registers!($crate::GicCpuRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         limen_server::limen_virtual_comparator!($crate::VirtualComparator);

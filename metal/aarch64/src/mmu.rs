@@ -1,5 +1,6 @@
 //! Descriptor visibility and EL1 translation invalidation.
 
+mod registers;
 use core::arch::asm;
 use metal::memory::mmu::native::Maintenance;
 

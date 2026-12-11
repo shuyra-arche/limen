@@ -30,6 +30,8 @@ limen_server::limen_mmu_root!(platform::MmuRegisters);
 #[cfg(target_arch = "aarch64")]
 limen_server::limen_cache_publication!(platform::CacheMaintenance);
 #[cfg(target_arch = "aarch64")]
+limen_server::limen_arm_translation!(platform::MmuRegisters);
+#[cfg(target_arch = "aarch64")]
 limen_server::limen_gic_cpu_registers!(platform::GicCpuRegisters);
 #[cfg(target_arch = "aarch64")]
 limen_server::limen_virtual_comparator!(platform::VirtualComparator);
