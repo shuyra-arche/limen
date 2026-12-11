@@ -1,7 +1,7 @@
 //! Native test completion transport. Never linked into the production kernel.
 use core::arch::asm;
 
-pub(super) fn finish(passed: bool) -> ! {
+pub fn finish(passed: bool) -> ! {
     #[cfg(target_arch = "x86_64")]
     unsafe {
         // ISA debug exit encodes (value << 1) | 1.

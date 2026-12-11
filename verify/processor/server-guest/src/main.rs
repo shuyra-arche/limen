@@ -18,8 +18,7 @@ use metal_platform::riscv64::{
 mod joint;
 #[path = "../../../../server/tests/metal/sync/native.rs"]
 mod local;
-#[path = "../../../guest/outcome/mod.rs"]
-mod outcome;
+use guest_support as outcome;
 
 const NODES: usize = 5;
 const EXCESS: usize = NODES + 1;

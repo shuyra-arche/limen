@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+guest-support.workspace = true
 limen-server = { path = "../../../server" }
 limen-treaty = { path = "../../../treaty" }
 metal-platform = { path = "../../../metal/platform" }

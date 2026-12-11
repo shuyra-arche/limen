@@ -60,7 +60,7 @@ rustc --edition 2024 -D warnings \
     "$root/verify/guest/build.rs" -o "$scratch/guest"
 rustc --edition 2024 -D warnings \
     --extern verification_build="$scratch/libverification_build.rlib" \
-    "$root/verify/guest/uefi/build.rs" -o "$scratch/uefi"
+    "$root/verify/image/guest/uefi/build.rs" -o "$scratch/uefi"
 consumer() {
     local kind=$1
     shift

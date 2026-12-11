@@ -1,0 +1,24 @@
+[package]
+name = "guest-private"
+version.workspace = true
+edition.workspace = true
+publish = false
+autotests = false
+build = "../../guest/build.rs"
+
+[lib]
+name = "guest"
+path = "lib.rs"
+test = false
+doctest = false
+
+[dependencies]
+guest-support.workspace = true
+limen-server.workspace = true
+metal-platform.workspace = true
+
+[target.'cfg(target_os = "uefi")'.dependencies]
+uefi-fixture.workspace = true
+
+[build-dependencies]
+verification-build.workspace = true

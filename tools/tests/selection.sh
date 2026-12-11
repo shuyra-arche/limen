@@ -77,7 +77,7 @@ scope verify/runner/observe/tests/transport.rs '.runner and ((.host or .riscv64)
 scope verify/image/tests/boot.rs '((.host or .runner or .riscv64) | not)'
 scope server/benches/metal/sync/local.rs '((.host or .runner or .riscv64) | not)'
 scope verify/guest/platform.rs '.runner and ((.host or .riscv64) | not)'
-scope verify/guest/entry.rs '((.host or .runner or .riscv64) | not)'
+scope verify/image/guest/entry.rs '((.host or .runner or .riscv64) | not)'
 scope verify/build/link.rs '.runner and ((.host or .riscv64) | not)'
 scope verify/build/Cargo.toml '.runner and ((.host or .riscv64) | not)'
 scope verify/image/Cargo.toml '((.host or .runner or .riscv64) | not)'

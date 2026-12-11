@@ -24,6 +24,7 @@ on:
       - 'verify/kernel/**'
       - 'verify/build/**'
       - 'verify/image/Cargo.toml'
+      - 'verify/image/guest/**'
       - 'verify/image/*/Cargo.toml'
       - '!verify/image/module/Cargo.toml'
       - 'verify/image/benches/**'

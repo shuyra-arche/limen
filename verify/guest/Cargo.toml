@@ -7,17 +7,12 @@ publish = false
 autotests = false
 
 [lib]
-name = "guest"
 path = "lib.rs"
 test = false
 doctest = false
 
 [dependencies]
 metal-platform.workspace = true
-limen-server.workspace = true
-
-[target.'cfg(target_os = "uefi")'.dependencies]
-uefi-fixture.workspace = true
 
 [build-dependencies]
 verification-build.workspace = true

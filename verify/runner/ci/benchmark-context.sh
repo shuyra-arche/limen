@@ -11,7 +11,7 @@ execution=$(git -c safe.directory="$PWD" ls-files --stage -- \
     .github/workflows/bench.yml .cargo rust-toolchain.toml Cargo.toml Cargo.lock \
     server/Cargo.toml server/build.rs \
     verify/Cargo.toml verify/Cargo.lock verify/qemu.version \
-    verify/runner verify/guest verify/build verify/image/elf \
+    verify/runner verify/guest verify/build verify/image/elf verify/image/guest \
     verify/image/Cargo.toml "verify/image/${LIMEN_TEST_ARCH:?guest architecture required}/Cargo.toml" \
     ':(exclude,glob)verify/runner/observe/**' \
     ':(exclude,glob)verify/runner/tests/**' \

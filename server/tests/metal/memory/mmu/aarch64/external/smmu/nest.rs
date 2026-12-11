@@ -28,7 +28,7 @@ use limen_server::metal::sync::treaty::TurnMode::Fast;
 #[path = "provided.rs"]
 mod provided;
 use provided::Provider;
-#[path = "../../../../../../../../verify/guest/pci/ecam.rs"]
+#[path = "../../../../../../../../verify/image/guest/pci/ecam.rs"]
 #[allow(dead_code)]
 mod pci;
 

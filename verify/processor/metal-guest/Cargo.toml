@@ -6,6 +6,7 @@ publish = false
 build = "../link.rs"
 
 [dependencies]
+guest-support.workspace = true
 metal = { path = "../../../metal" }
 metal-platform = { path = "../../../metal/platform" }
 metal-riscv64 = { path = "../../../metal/riscv64/standard" }

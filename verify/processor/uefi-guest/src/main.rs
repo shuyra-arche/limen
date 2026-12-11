@@ -38,8 +38,7 @@ limen_server::limen_virtual_comparator!(platform::VirtualComparator);
 
 #[path = "../../../../server/tests/metal/sync/native.rs"]
 mod local;
-#[path = "../../../guest/outcome/mod.rs"]
-mod outcome;
+use guest_support as outcome;
 
 const NODES: usize = 5;
 static STACK: Stack<{ 64 * 1024 }> = Stack::new();

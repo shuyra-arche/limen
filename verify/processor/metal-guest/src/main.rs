@@ -14,8 +14,7 @@ use metal_riscv64::processor::{
     local::{self, NativePrefix},
 };
 
-#[path = "../../../guest/outcome/mod.rs"]
-mod outcome;
+use guest_support as outcome;
 
 #[repr(C)]
 struct Resident {

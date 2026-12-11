@@ -5,10 +5,11 @@ members = [
     "runner/observe",
     "guest",
     "kernel",
-    "guest/uefi",
     "build",
     "image",
     "image/aarch64",
+    "image/guest",
+    "image/guest/uefi",
     "image/module",
     "image/riscv64",
     "image/x86_64",
@@ -24,13 +25,14 @@ edition = "2024"
 
 [workspace.dependencies]
 verification-build = { path = "build" }
-guest = { package = "guest-support", path = "guest" }
+guest = { package = "guest-private", path = "image/guest" }
+guest-support = { path = "guest" }
 limen-server = { package = "guest-kernel", path = "kernel" }
 limen-treaty = { path = "../treaty" }
 metal = { path = "../metal" }
 metal-platform = { path = "../metal/platform" }
 uefi = "=0.41.0"
-uefi-fixture = { path = "guest/uefi" }
+uefi-fixture = { path = "image/guest/uefi" }
 
 [profile.dev]
 panic = "abort"

@@ -7,7 +7,7 @@ name = "aarch64-guest"
 version = "0.0.0"
 dependencies = [
  "guest-kernel",
- "guest-support",
+ "guest-private",
  "limen-treaty",
  "metal-platform",
  "uefi",
@@ -195,12 +195,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "guest-support"
+name = "guest-private"
 version = "0.0.0"
 dependencies = [
  "guest-kernel",
+ "guest-support",
  "metal-platform",
  "uefi-fixture",
+ "verification-build",
+]
+
+[[package]]
+name = "guest-support"
+version = "0.0.0"
+dependencies = [
+ "metal-platform",
  "verification-build",
 ]
 
@@ -227,7 +236,7 @@ name = "kernel-guest"
 version = "0.0.0"
 dependencies = [
  "guest-kernel",
- "guest-support",
+ "guest-private",
  "limen-treaty",
  "metal-platform",
  "uefi",
@@ -327,7 +336,7 @@ name = "module-guest"
 version = "0.0.0"
 dependencies = [
  "guest-kernel",
- "guest-support",
+ "guest-private",
  "limen-treaty",
  "metal-platform",
  "uefi",
@@ -363,6 +372,7 @@ dependencies = [
 name = "processor-metal-guest"
 version = "0.0.0"
 dependencies = [
+ "guest-support",
  "metal",
  "metal-platform",
  "metal-riscv64",
@@ -372,6 +382,7 @@ dependencies = [
 name = "processor-server-guest"
 version = "0.0.0"
 dependencies = [
+ "guest-support",
  "limen-server",
  "metal-platform",
 ]
@@ -380,6 +391,7 @@ dependencies = [
 name = "processor-uefi-guest"
 version = "0.0.0"
 dependencies = [
+ "guest-support",
  "limen-server",
  "limen-treaty",
  "metal-platform",
@@ -449,7 +461,7 @@ name = "riscv64-guest"
 version = "0.0.0"
 dependencies = [
  "guest-kernel",
- "guest-support",
+ "guest-private",
  "limen-treaty",
  "metal-platform",
  "uefi",
@@ -640,7 +652,7 @@ name = "x86_64-guest"
 version = "0.0.0"
 dependencies = [
  "guest-kernel",
- "guest-support",
+ "guest-private",
  "limen-treaty",
  "metal-platform",
  "uefi",
