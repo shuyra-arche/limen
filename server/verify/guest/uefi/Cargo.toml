@@ -11,6 +11,7 @@ test = false
 doctest = false
 
 [dependencies]
+metal.workspace = true
 metal-platform.workspace = true
 limen-server.workspace = true
 limen-treaty.workspace = true

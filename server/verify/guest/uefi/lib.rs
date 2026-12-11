@@ -2,7 +2,7 @@
 
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 use limen_server::metal::{
-    processor::treaty::{LocalStorage, Minor, Stack},
+    processor::treaty::{Minor, ProcessorLocalStorage, Stack},
     sync::treaty::turn_capacity,
 };
 
@@ -16,6 +16,9 @@ use limen_server::entry::boot;
 use limen_server::metal::platform::firmware::uefi::AcpiInput;
 use limen_server::metal::platform::firmware::uefi::{DeviceTree as LoaderTree, Loader};
 use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
+use metal::processor::Masking;
+#[doc(hidden)]
+pub use metal_platform::uefi::ProcessorMasking;
 use uefi::{
     Status,
     mem::memory_map::{MemoryMap, MemoryMapRef},
@@ -52,9 +55,9 @@ pub struct MajorObservation {
 }
 
 impl MajorObservation {
-    pub const fn new<const BYTES: usize, const NODES: usize>(
+    pub const fn new<const BYTES: usize, const NODES: usize, M: Masking>(
         stack: &'static MajorStack<BYTES>,
-        _local: &'static LocalStorage<NODES>,
+        _local: &'static ProcessorLocalStorage<NODES, M>,
     ) -> Self {
         Self {
             guard: &stack.guard,
@@ -95,10 +98,12 @@ pub fn check_major_guard() {
 macro_rules! load_major {
     ($prepare:expr, $bytes:expr, $nodes:expr) => {{
         static STACK: $crate::MajorStack<{ $bytes }> = $crate::MajorStack::new();
-        static LOCAL: limen_server::metal::processor::treaty::LocalStorage<{ $nodes }> =
-            limen_server::metal::processor::treaty::LocalStorage::new(
-                limen_server::metal::sync::treaty::Supply::new(),
-            );
+        static LOCAL: limen_server::metal::processor::treaty::ProcessorLocalStorage<
+            { $nodes },
+            $crate::ProcessorMasking,
+        > = limen_server::metal::processor::treaty::ProcessorLocalStorage::new(
+            limen_server::metal::sync::treaty::Supply::new(),
+        );
         static MATERIAL: limen_server::metal::platform::boot::treaty::MajorMaterial =
             limen_server::metal::platform::boot::treaty::MajorMaterial::new(STACK.stack(), &LOCAL);
         static OBSERVATION: $crate::MajorObservation =

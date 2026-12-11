@@ -297,7 +297,9 @@ dependencies = [
 name = "metal-platform"
 version = "0.0.1"
 dependencies = [
+ "metal-aarch64",
  "metal-riscv64",
+ "metal-x86-64",
 ]
 
 [[package]]
@@ -530,6 +532,7 @@ version = "0.0.0"
 dependencies = [
  "guest-kernel",
  "limen-treaty",
+ "metal",
  "metal-platform",
  "uefi",
  "verification-build",

@@ -107,10 +107,10 @@ macro_rules! entry {
         }
     };
     (@major) => {
-        $crate::major!(stack: 32 * 1024, nodes: 5);
+        $crate::entry!(@major 32 * 1024, 5);
     };
     (@major $stack:expr, $nodes:expr) => {
-        $crate::major!(stack: $stack, nodes: $nodes);
+        $crate::limen_riscv_major!(stack: $stack, nodes: $nodes, protection: $crate::ProcessorMasking);
     };
     (@load [] $($prepare:expr)?) => {
         $crate::entry!(@load [64 * 1024, 5] $($prepare)?)

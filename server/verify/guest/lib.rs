@@ -5,7 +5,11 @@ use core::{fmt::Write, panic::PanicInfo};
 
 pub use limen_server::entry::boot::Boot;
 #[cfg(limen_handoff = "sbi")]
-pub use limen_server::limen_riscv_major as major;
+#[doc(hidden)]
+pub use limen_server::limen_riscv_major;
+#[cfg(limen_handoff = "sbi")]
+#[doc(hidden)]
+pub use metal_platform::riscv64::ProcessorMasking;
 #[cfg(limen_handoff = "uefi")]
 pub use uefi_fixture::load_major;
 

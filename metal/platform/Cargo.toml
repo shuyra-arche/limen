@@ -7,3 +7,9 @@ links = "metal_platform"
 
 [target.'cfg(all(target_arch = "riscv64", target_os = "none"))'.dependencies]
 metal-riscv64 = { path = "../riscv64/standard" }
+
+[target.'cfg(all(target_arch = "aarch64", target_os = "uefi"))'.dependencies]
+metal-aarch64 = { path = "../aarch64" }
+
+[target.'cfg(all(target_arch = "x86_64", target_os = "uefi"))'.dependencies]
+metal-x86-64 = { path = "../x86_64" }
