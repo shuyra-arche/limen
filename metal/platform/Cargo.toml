@@ -5,6 +5,10 @@ edition.workspace = true
 publish = false
 links = "metal_platform"
 
+[features]
+riscv64-virt-plic = []
+riscv64-virt-aplic = []
+
 [target.'cfg(target_os = "uefi")'.dependencies]
 uefi = "=0.41.0"
 

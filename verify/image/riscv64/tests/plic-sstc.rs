@@ -15,10 +15,7 @@ mod reception;
 mod sstc;
 
 guest::entry! {
-    platform: platform::Platform {
-        sstc: platform::Setting::On,
-        ..platform::Platform::native(2)
-    },
+    platform: platform::Platform::riscv64_virt(2, metal_platform::riscv64::virt_plic::INTERRUPTS),
     test: |boot| {
         assert!(boot.riscv_cpus().cpu(0).unwrap().enabled());
         assert!(boot.riscv_cpus().cpu(1).unwrap().enabled());

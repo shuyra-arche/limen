@@ -13,6 +13,12 @@ linker metadata and cooperative execution retain their own build selections.
 
 ## RV64 virt with OpenSBI
 
+The `riscv64-virt-plic` feature exposes the PLIC and Sstc wiring. The
+`riscv64-virt-aplic` feature exposes direct APLIC delivery with ACLINT and the
+SBI timer path. An image chooses one of these configurations independently of
+which modules its Cargo graph makes available. The native fixtures qualify the
+actual interrupt and timer inputs through the firmware description and hardware.
+
 An OpenSBI image supplies `KERNEL_LOAD_ADDRESS`, `DTB_WINDOW_START`,
 `DTB_WINDOW_END` and `limen_platform_ready`.
 The selected ELF layout provides the final image and BSS bounds. The Rust-owned stacks
