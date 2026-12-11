@@ -27,9 +27,16 @@ fn task_descriptor_encodes_original_address_and_tss_extent() {
     assert_eq!(low >> 56, 0xab);
     assert_eq!(high, 0x1234);
     let tss = TaskState::kernel([1, 2, 3, 4, 5, 6, 7]);
-    assert_eq!({ tss.interrupt }, [1, 2, 3, 4, 5, 6, 7]);
-    assert_eq!({ tss.privilege }, [0; 3]);
-    assert_eq!({ tss.io_map }, 104);
+    // The packed native TSS has no padding bytes.
+    let bytes: [u8; 104] = unsafe { core::mem::transmute(tss) };
+    for (index, slot) in bytes[36..92].chunks_exact(8).enumerate() {
+        assert_eq!(
+            u64::from_le_bytes(slot.try_into().unwrap()),
+            index as u64 + 1
+        );
+    }
+    assert_eq!(bytes[4..28], [0; 24]);
+    assert_eq!(u16::from_le_bytes(bytes[102..].try_into().unwrap()), 104);
     let descriptor = Descriptor {
         limit: 0xfff,
         base: address,

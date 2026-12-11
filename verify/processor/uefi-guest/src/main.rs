@@ -34,6 +34,8 @@ limen_server::limen_arm_execution!(platform::El1Execution);
 limen_server::limen_x86_startup!(platform::LongModeStartup);
 #[cfg(target_arch = "x86_64")]
 limen_server::limen_x86_terminal!(platform::LongModeTerminal);
+#[cfg(target_arch = "x86_64")]
+limen_server::limen_x86_execution!(platform::LongModeExecution);
 limen_server::limen_mmu_maintenance!(platform::MmuRegisters);
 #[cfg(target_arch = "x86_64")]
 limen_server::limen_mmu_root!(platform::MmuRegisters);

@@ -69,6 +69,24 @@ macro_rules! limen_x86_terminal {
     };
 }
 
+#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[doc(hidden)]
+pub use super::execution::x86_64::configure as x86_execution;
+#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[doc(hidden)]
+pub use metal::processor::execution::x86_64::ExecutionSet as X86ExecutionSet;
+
+/// Select the native Win64, IST and User execution operations for the Image.
+#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[macro_export]
+macro_rules! limen_x86_execution {
+    ($execution:ty) => {
+        #[unsafe(no_mangle)]
+        static LIMEN_X86_EXECUTION: $crate::metal::processor::treaty::X86ExecutionSet =
+            $crate::metal::processor::treaty::x86_execution::<$execution>();
+    };
+}
+
 #[cfg(all(limen_target, target_arch = "riscv64"))]
 #[doc(hidden)]
 pub use super::execution::riscv64::configure as riscv_execution;

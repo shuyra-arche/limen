@@ -40,6 +40,8 @@ pub use metal_x86_64::mmu::Translation as MmuRegisters;
 #[cfg(target_arch = "x86_64")]
 pub use metal_x86_64::processor::Native as ProcessorMasking;
 #[cfg(target_arch = "x86_64")]
+pub use metal_x86_64::processor::execution::LongModeExecution;
+#[cfg(target_arch = "x86_64")]
 pub use metal_x86_64::processor::local::Registers as ProcessorRegisters;
 #[cfg(target_arch = "x86_64")]
 pub use metal_x86_64::processor::startup::LongModeStartup;

@@ -8,7 +8,7 @@ use crate::metal::processor::{
 use metal::processor::entry::x86_64::{Observation, Terminal, TerminalSet};
 
 unsafe extern "Rust" {
-    pub(super) static LIMEN_X86_TERMINAL: TerminalSet;
+    static LIMEN_X86_TERMINAL: TerminalSet;
 }
 
 #[doc(hidden)]
@@ -28,7 +28,13 @@ pub(in crate::metal) fn idt() -> Descriptor {
 }
 
 pub(in crate::metal) fn load_idt() {
-    unsafe { (terminal().load_idt)(idt()) };
+    unsafe { install_idt(idt()) };
+}
+
+/// # Safety
+/// The admitted processor owns the initialized table and original stacks.
+pub(super) unsafe fn install_idt(descriptor: Descriptor) {
+    unsafe { (terminal().load_idt)(descriptor) };
 }
 
 static mut IDT: core::mem::MaybeUninit<[Gate; IDT_ENTRIES]> = core::mem::MaybeUninit::uninit();
