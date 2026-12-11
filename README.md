@@ -59,7 +59,7 @@ RUSTFLAGS=-Dwarnings cargo build --locked -p limen-server --target aarch64-unkno
 ```sh
 cargo fmt --all -- --check
 RUSTFLAGS=-Dwarnings cargo test --locked --workspace
-cargo test --locked --manifest-path server/verify/Cargo.toml --target x86_64-unknown-linux-gnu
+cargo test --locked --manifest-path verify/Cargo.toml --target x86_64-unknown-linux-gnu
 bash tools/check-layout.sh
 bash tools/check-tooling.sh
 ```

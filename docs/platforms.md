@@ -2,7 +2,7 @@
 
 Limen builds a kernel library for a supported image profile. The trusted image
 supplies board resources and retains the storage needed for the common handoff.
-[CPU boot](boot.md) · [Boot handoff test image](../server/verify/image/tests/boot-handoff.rs)
+[CPU boot](boot.md) · [Boot handoff test image](../verify/image/tests/boot-handoff.rs)
 
 The build selects the initial entry protocol separately from native firmware
 call support. `limen_handoff` selects the SBI or UEFI entry and the facts retained

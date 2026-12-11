@@ -10,9 +10,9 @@ use limen_server::metal::platform::{
     description::treaty::devicetree::{DeviceTree, NodeId},
     pci::EcamBusMaster,
 };
-#[path = "../../../../../../../verify/guest/pci/aperture.rs"]
+#[path = "../../../../../../../../verify/guest/pci/aperture.rs"]
 mod aperture;
-#[path = "../../../../../../../verify/guest/pci/edu_request.rs"]
+#[path = "../../../../../../../../verify/guest/pci/edu_request.rs"]
 mod edu_request;
 #[path = "device_topology.rs"]
 mod topology;

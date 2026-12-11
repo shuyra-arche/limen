@@ -8,7 +8,7 @@ use limen_server::metal::{
 use metal_platform::uefi::PsciTransport;
 use uefi::Status;
 
-#[path = "../../../../../verify/guest/uefi/pl011.rs"]
+#[path = "../../../../../../verify/guest/uefi/pl011.rs"]
 mod pl011;
 
 pub const MACHINE: Machine = Machine::Aarch64;

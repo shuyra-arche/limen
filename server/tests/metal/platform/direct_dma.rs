@@ -32,10 +32,9 @@ use limen_server::{
     },
 };
 use limen_treaty::model::{
-    ByteLength, ByteOffset, InternalAddress, PageCount, PageOffset, PageSize,
-    PhysicalRange,
+    ByteLength, ByteOffset, InternalAddress, PageCount, PageOffset, PageSize, PhysicalRange,
 };
-#[path = "../../../verify/guest/pci/aperture.rs"]
+#[path = "../../../../verify/guest/pci/aperture.rs"]
 mod aperture;
 #[path = "../../basis/ordinary_ram/authority.rs"]
 mod cell_authority;
@@ -43,7 +42,7 @@ mod cell_authority;
 mod cell_supply;
 #[path = "../../basis/ordinary_ram/control.rs"]
 mod direct_control;
-#[path = "../../../verify/guest/pci/edu_request.rs"]
+#[path = "../../../../verify/guest/pci/edu_request.rs"]
 mod edu;
 #[path = "../../basis/flat/native_authority.rs"]
 mod flat_authority;
@@ -53,7 +52,7 @@ mod memory;
 mod ordinary_ram;
 #[path = "../../basis/pend/supply.rs"]
 mod pend_supply;
-#[path = "../../../verify/guest/pci/virt_dma.rs"]
+#[path = "../../../../verify/guest/pci/virt_dma.rs"]
 mod virt_dma;
 
 const START: u64 = 0x8460_0000;

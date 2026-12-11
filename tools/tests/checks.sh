@@ -17,7 +17,7 @@ for path in "${changed[@]}"; do
             host=true ;;
         metal/platform/riscv64/linker.ld)
             riscv64=true ;;
-        metal/riscv64/*|metal/platform/*|server/verify/processor/*)
+        metal/riscv64/*|metal/platform/*|verify/processor/*)
             riscv64=true ;;
         metal/src/*)
             host=true; riscv64=true ;;
@@ -25,9 +25,9 @@ for path in "${changed[@]}"; do
             host=true; riscv64=true ;;
         server/tests/metal/sync/contracts.*|server/tests/entry/boot/contracts.*)
             riscv64=true ;;
-        server/verify/runner/*|server/verify/build/*|server/verify/Cargo.toml|server/verify/Cargo.lock|server/verify/qemu.version|server/tests/entry/boot/fault/*|server/verify/guest/platform.rs)
+        verify/runner/*|verify/build/*|verify/Cargo.toml|verify/Cargo.lock|verify/qemu.version|server/tests/entry/boot/fault/*|verify/guest/platform.rs)
             runner=true ;;
-        server/tests/metal/sync/collected/*|server/verify/guest/*|server/verify/image/*|server/benches/*)
+        server/tests/metal/sync/collected/*|verify/guest/*|verify/image/*|server/benches/*)
             ;;
         server/tests/*)
             host=true ;;

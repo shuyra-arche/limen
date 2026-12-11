@@ -14,22 +14,22 @@ on:
       - 'server/build.rs'
       - 'server/image/profile.rs'
       - 'server/src/metal/platform/image/**/linker.ld'
-      - 'server/verify/qemu.version'
-      - 'server/verify/Cargo.toml'
-      - 'server/verify/Cargo.lock'
-      - 'server/verify/runner/**'
-      - '!server/verify/runner/observe/**'
-      - '!server/verify/runner/tests/**'
-      - 'server/verify/guest/**'
-      - 'server/verify/kernel/**'
-      - 'server/verify/build/**'
-      - 'server/verify/image/Cargo.toml'
-      - 'server/verify/image/*/Cargo.toml'
-      - '!server/verify/image/module/Cargo.toml'
-      - 'server/verify/image/benches/**'
-      - 'server/verify/image/*/benches/**'
-      - 'server/verify/image/machine/**'
-      - 'server/verify/image/elf/**'
+      - 'verify/qemu.version'
+      - 'verify/Cargo.toml'
+      - 'verify/Cargo.lock'
+      - 'verify/runner/**'
+      - '!verify/runner/observe/**'
+      - '!verify/runner/tests/**'
+      - 'verify/guest/**'
+      - 'verify/kernel/**'
+      - 'verify/build/**'
+      - 'verify/image/Cargo.toml'
+      - 'verify/image/*/Cargo.toml'
+      - '!verify/image/module/Cargo.toml'
+      - 'verify/image/benches/**'
+      - 'verify/image/*/benches/**'
+      - 'verify/image/machine/**'
+      - 'verify/image/elf/**'
       - 'server/benches/**'
       - '!**/*.md'
       - '!**/*.mdx'
@@ -68,11 +68,11 @@ jobs:
       - name: Install QEMU and firmware
         id: tools
         shell: bash
-        run: bash server/verify/runner/ci/qemu.sh "$LIMEN_TEST_ARCH"
+        run: bash verify/runner/ci/qemu.sh "$LIMEN_TEST_ARCH"
       - name: Install pinned toolchain
         id: toolchain
         shell: bash
-        run: bash server/verify/runner/ci/toolchain.sh "$LIMEN_TEST_ARCH"
+        run: bash verify/runner/ci/toolchain.sh "$LIMEN_TEST_ARCH"
       - name: Record source
         id: source
         run: |
@@ -87,15 +87,15 @@ jobs:
           set -euo pipefail
           mkdir -p .integration/stages
           host=x86_64-unknown-linux-gnu
-          CARGO_PROFILE_DEV_PANIC=unwind cargo build --locked --manifest-path server/verify/Cargo.toml \
+          CARGO_PROFILE_DEV_PANIC=unwind cargo build --locked --manifest-path verify/Cargo.toml \
             -p kernel-verification --target "$host" 2>&1 | tee .integration/stages/runner.log
-          runner="$PWD/server/verify/target/$host/debug/verify"
+          runner="$PWD/verify/target/$host/debug/verify"
           echo "LIMEN_TEST_RUNNER=$runner" >> "$GITHUB_ENV"
 
       - name: Record benchmark context
         id: context
         shell: bash
-        run: bash server/verify/runner/ci/benchmark-context.sh
+        run: bash verify/runner/ci/benchmark-context.sh
 
       - name: Build measurement images
         id: build
@@ -103,7 +103,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo -Z panic-abort-tests bench --locked --no-run --message-format=json-render-diagnostics \
-            --manifest-path server/verify/Cargo.toml \
+            --manifest-path verify/Cargo.toml \
             -p kernel-guest -p "$LIMEN_TEST_ARCH-guest" \
             --target "$LIMEN_TEST_TARGET" --benches \
             > .integration/stages/artifacts.jsonl

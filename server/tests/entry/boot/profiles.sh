@@ -49,18 +49,18 @@ expected=$(printf '%s\n' 'cargo::metadata=image_format=pecoff' 'cargo::metadata=
 [[ -z $(platform riscv64imac-unknown-none-elf) ]]
 
 # Exercise each actual consumer with its direct Platform image metadata.
-CARGO_MANIFEST_DIR="$root/server/verify/build" \
+CARGO_MANIFEST_DIR="$root/verify/build" \
     rustc --edition 2024 -D warnings --crate-name verification_build --crate-type rlib \
-        "$root/server/verify/build/link.rs" -o "$scratch/libverification_build.rlib"
+        "$root/verify/build/link.rs" -o "$scratch/libverification_build.rlib"
 rustc --edition 2024 -D warnings \
     --extern verification_build="$scratch/libverification_build.rlib" \
-    "$root/server/verify/build/image.rs" -o "$scratch/image"
+    "$root/verify/build/image.rs" -o "$scratch/image"
 rustc --edition 2024 -D warnings \
     --extern verification_build="$scratch/libverification_build.rlib" \
-    "$root/server/verify/guest/build.rs" -o "$scratch/guest"
+    "$root/verify/guest/build.rs" -o "$scratch/guest"
 rustc --edition 2024 -D warnings \
     --extern verification_build="$scratch/libverification_build.rlib" \
-    "$root/server/verify/guest/uefi/build.rs" -o "$scratch/uefi"
+    "$root/verify/guest/uefi/build.rs" -o "$scratch/uefi"
 consumer() {
     local kind=$1
     shift
@@ -89,12 +89,12 @@ expected=$(printf '%s\n' 'cargo::rustc-link-arg=--undefined=LIMEN_TEST_PLATFORM'
     'cargo::rustc-link-arg=--defsym=DTB_WINDOW_START=0x80200000' \
     'cargo::rustc-link-arg=--defsym=DTB_WINDOW_END=0x88000000' \
     "cargo::rustc-link-arg=-T$linker" \
-    "cargo::rustc-link-arg=-T$root/server/verify/image/elf/linker.ld" \
+    "cargo::rustc-link-arg=-T$root/verify/image/elf/linker.ld" \
     'cargo::rustc-link-arg=--entry=limen_test_image_entry' \
     'cargo::rustc-link-arg=--wrap=limen_switch_context' \
     'cargo::rustc-link-arg=--undefined=__real_limen_switch_context')
 [[ $(link_args <<<"$image") == "$expected" ]]
-[[ -f "$root/server/verify/image/elf/linker.ld" ]]
+[[ -f "$root/verify/image/elf/linker.ld" ]]
 
 for target in aarch64-unknown-uefi x86_64-unknown-uefi; do
     case "$target" in
