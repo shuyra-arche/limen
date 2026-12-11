@@ -21,9 +21,18 @@ pub fn check(mut boot: boot::Boot<'_>, scalable: Vector) {
     occupied::admit(&mut boot);
     let tree = boot.device_tree_description().unwrap();
     let description = GenericCounter::describe(&tree).unwrap().unwrap();
-    assert!(unsafe { VirtualCounter::admit(description, boot.processor() ^ 1) }.is_err());
-    let local = unsafe { VirtualCounter::admit(description, boot.processor()) }.unwrap();
-    let distinct = unsafe { VirtualCounter::admit(description, boot.processor()) }.unwrap();
+    assert!(
+        unsafe {
+            VirtualCounter::admit::<guest::CounterRegister>(description, boot.processor() ^ 1)
+        }
+        .is_err()
+    );
+    let local =
+        unsafe { VirtualCounter::admit::<guest::CounterRegister>(description, boot.processor()) }
+            .unwrap();
+    let distinct =
+        unsafe { VirtualCounter::admit::<guest::CounterRegister>(description, boot.processor()) }
+            .unwrap();
     let processor = ProcessorId::new(boot.processor());
     assert_eq!(local.clock().processor(), processor.get());
     assert!(

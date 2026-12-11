@@ -516,8 +516,10 @@ fn check_virtual_timer(
     let mut ppi = unsafe { frame.reserve_ppi(&bindings, role, 0x10) }.unwrap();
     let mut receiver = unsafe { CpuInterface::admit(frame) }
         .unwrap_or_else(|(_, reason)| panic!("timer PPI CPU Interface: {reason:?}"));
-    let distinct_counter = unsafe { VirtualCounter::admit(counter, major) }.unwrap();
-    let counter = unsafe { VirtualCounter::admit(counter, major) }.unwrap();
+    let distinct_counter =
+        unsafe { VirtualCounter::admit::<guest::CounterRegister>(counter, major) }.unwrap();
+    let counter =
+        unsafe { VirtualCounter::admit::<guest::CounterRegister>(counter, major) }.unwrap();
     let clock = counter.clock();
     let mut captured = false;
     for delay in [Duration::from_secs(5), Duration::from_millis(10)] {

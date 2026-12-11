@@ -99,8 +99,10 @@ pub(super) fn check_and_supply(
     let lines = Supervisor::take().unwrap();
     static mut COUNTER: MaybeUninit<Counter<'static>> = MaybeUninit::uninit();
     static mut TIMER_LINE: MaybeUninit<Reception> = MaybeUninit::uninit();
-    let counter =
-        unsafe { (&mut *(&raw mut COUNTER)).write(Counter::admit(timebase, hart).unwrap()) };
+    let counter = unsafe {
+        (&mut *(&raw mut COUNTER))
+            .write(Counter::admit::<guest::CounterRegister>(timebase, hart).unwrap())
+    };
     let line = unsafe { (&mut *(&raw mut TIMER_LINE)).write(lines.timer) };
     let mut timer = unsafe { Timer::admit_sstc(&cpu, isa, counter, line) }.unwrap();
     unsafe { timer.clear() }.unwrap();

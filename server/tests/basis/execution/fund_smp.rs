@@ -311,7 +311,7 @@ fn prepare(index: usize) -> funded::PreparedFund<'static> {
     let cpu = cpus.cpu(hart).unwrap();
     let isa = RiscvIsa::describe(&cpu).unwrap().unwrap();
     let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
-    let counter = unsafe { Counter::admit(timebase, hart) }.unwrap();
+    let counter = unsafe { Counter::admit::<guest::CounterRegister>(timebase, hart) }.unwrap();
     let counter = unsafe { (&mut *local.counter.get()).write(counter) };
     let line = unsafe { (&mut *local.line.get()).assume_init_mut() };
     assert_eq!(line.hart(), hart);

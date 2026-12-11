@@ -245,7 +245,8 @@ fn inspect_firmware(tree: &DeviceTree<'_>, major: usize) -> Psci {
     );
     assert!(unsafe { cpu_interface::available() });
     let _counter =
-        unsafe { VirtualCounter::admit(counter, major) }.expect("live generic timer frequency");
+        unsafe { VirtualCounter::admit::<metal_platform::uefi::CounterRegister>(counter, major) }
+            .expect("live generic timer frequency");
     psci
 }
 

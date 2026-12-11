@@ -127,7 +127,8 @@ fn prepare(initial: &'static Initial) -> ! {
     let cpu = cpus.cpu(line.hart()).expect("original major processor");
     let isa = RiscvIsa::describe(&cpu).unwrap().unwrap();
     let timebase = RiscvTimebase::describe(&initial.tree).unwrap().unwrap();
-    let counter = unsafe { Counter::admit(timebase, line.hart()) }.expect("local time counter");
+    let counter = unsafe { Counter::admit::<guest::CounterRegister>(timebase, line.hart()) }
+        .expect("local time counter");
     let counter = unsafe { (&mut *(&raw mut COUNTER)).write(counter) };
     let direct = initial.firmware_timer.is_none();
     let mut timer = if let Some(service) = initial.firmware_timer {

@@ -434,7 +434,8 @@ fn install_context(
     let tree = DeviceTree::new(bytes).unwrap();
     let cpus = RiscvCpus::read(&tree).unwrap().unwrap();
     let source = RiscvTimebase::describe(&tree).unwrap().unwrap();
-    let counter = unsafe { PeerCounter::admit(source, peer() as u64) }.unwrap();
+    let counter =
+        unsafe { PeerCounter::admit::<guest::CounterRegister>(source, peer() as u64) }.unwrap();
     unsafe {
         (&mut *(&raw mut COUNTER)).write(counter);
         (&mut *(&raw mut SIGN)).write(FaultSign::new(fault_clock()));

@@ -1,6 +1,7 @@
 //! Local TSC admission and native reading.
 
-use core::num::NonZeroU64;
+use core::{marker::PhantomData, num::NonZeroU64};
+use metal::chrono::CounterRead;
 
 use super::description::{Failure, TscDescription};
 use crate::metal::chrono::treaty::{
@@ -19,13 +20,13 @@ impl Tsc {
     /// KVM CPUID timing description. The nominal rate is not a timing bound.
     ///
     /// # Safety
-    /// The current execution privilege must permit TSC access. The
-    /// platform must preserve this processor's TSC domain and its enumerated
-    /// rate while the clock is live. TSC writes, offset or scale changes,
-    /// and migration to a different time domain require a new admission.
-    pub unsafe fn admit(description: TscDescription) -> Result<Self, Failure> {
+    /// The current execution privilege must permit TSC access and `R` reads
+    /// this processor's TSC with the original ordering. The image preserves
+    /// its domain and enumerated rate while the clock is live. TSC writes,
+    /// changed offset or scale and migration require a new admission.
+    pub unsafe fn admit<R: CounterRead>(description: TscDescription) -> Result<Self, Failure> {
         let processor = description.processor;
-        let bound = unsafe { Clock::bind::<Native>(processor, &description) };
+        let bound = unsafe { Clock::bind::<Invariant<R>>(processor, &description) };
         let clock = bound.map_err(|error| match error {
             BindError::Context => Failure::Context,
             BindError::Source(error) => error,
@@ -40,9 +41,9 @@ impl Tsc {
 
 // The descriptor owns the CPUID observations. The native operation checks
 // their original processor and current facts before accepting the rate.
-struct Native;
+struct Invariant<R>(PhantomData<R>);
 
-unsafe impl Register for Native {
+unsafe impl<R: CounterRead> Register for Invariant<R> {
     type Description<'source> = TscDescription;
     type Failure = Failure;
 
@@ -54,6 +55,6 @@ unsafe impl Register for Native {
     }
 
     unsafe fn read() -> u64 {
-        unsafe { metal_x86_64::chrono::read_tsc() }
+        unsafe { R::read() }
     }
 }

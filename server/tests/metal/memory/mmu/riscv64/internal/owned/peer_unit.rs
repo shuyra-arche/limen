@@ -728,8 +728,10 @@ fn check_funded_peer(
     static mut SOURCE: MaybeUninit<StopSource<Timer<'static>>> = MaybeUninit::uninit();
     static mut SIGN: MaybeUninit<Sign<'static, 1, Occupancy>> = MaybeUninit::uninit();
     static mut PERIODS: [PeriodRecord; 1] = [PeriodRecord::EMPTY];
-    let counter =
-        unsafe { (&mut *(&raw mut COUNTER)).write(Counter::admit(timebase, hart).unwrap()) };
+    let counter = unsafe {
+        (&mut *(&raw mut COUNTER))
+            .write(Counter::admit::<guest::CounterRegister>(timebase, hart).unwrap())
+    };
     let line = unsafe { (&mut *(&raw mut LINE)).write(lines.timer) };
     let mut timer = unsafe { Timer::admit_sstc(&cpu, isa, counter, line) }.unwrap();
     unsafe { timer.clear() }.unwrap();

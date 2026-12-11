@@ -2,6 +2,15 @@
 
 use core::arch::asm;
 
+pub struct Tsc;
+
+// CPUID serializes the executing processor's original TSC observation.
+unsafe impl metal::chrono::CounterRead for Tsc {
+    unsafe fn read() -> u64 {
+        unsafe { read_tsc() }
+    }
+}
+
 /// # Safety
 /// TSC access is admitted in the original execution context. The processor
 /// retains its original rate, offset and time domain.

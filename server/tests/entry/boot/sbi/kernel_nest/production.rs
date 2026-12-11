@@ -127,7 +127,9 @@ pub(super) fn fund(boot: &guest::Boot<'_>) -> Funding {
         limen_server::metal::platform::description::treaty::devicetree::DeviceTree::new(bytes)
             .unwrap();
     let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
-    let clock = unsafe { Counter::admit(timebase, boot.processor() as u64) }.unwrap();
+    let clock =
+        unsafe { Counter::admit::<guest::CounterRegister>(timebase, boot.processor() as u64) }
+            .unwrap();
     assert!(clock.clock().sample().is_some());
     let early_stack = boot
         .exclusions()

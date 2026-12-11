@@ -81,7 +81,7 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
     assert_ne!(rtc_id, uart_id);
     assert_eq!(rtc_id / 32, uart_id / 32, "sources share an enable word");
     let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
-    let counter = unsafe { Counter::admit(timebase, hart) }.unwrap();
+    let counter = unsafe { Counter::admit::<guest::CounterRegister>(timebase, hart) }.unwrap();
     let clock = counter.clock();
     let physical = domain.registers().start();
     let mut mapping = mapped(domain.registers());

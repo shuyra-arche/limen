@@ -53,8 +53,10 @@ fn timer_test(boot: &Boot<'_>, local: &mut Reception, wrong: &mut Reception) {
     // The runner's exact machine configuration has ACLINT and disables Sstc.
     // OpenSBI owns the machine comparator; the guest never maps or writes it.
     let service = boot.sbi_services().timer().unwrap().expect("SBI TIME");
-    assert!(unsafe { Counter::admit(timebase, u64::MAX) }.is_none());
-    let counter = unsafe { Counter::admit(timebase, boot.processor() as u64) }.unwrap();
+    assert!(unsafe { Counter::admit::<guest::CounterRegister>(timebase, u64::MAX) }.is_none());
+    let counter =
+        unsafe { Counter::admit::<guest::CounterRegister>(timebase, boot.processor() as u64) }
+            .unwrap();
     assert!(matches!(
         unsafe { Timer::admit_sbi(&counter, service, wrong) },
         Err(timer::Failure::Scope)
@@ -74,7 +76,9 @@ fn timer_test(boot: &Boot<'_>, local: &mut Reception, wrong: &mut Reception) {
     assert!(!timer.pending().unwrap());
     let hertz = clock.frequency().get();
     let now = timer.counter().unwrap();
-    let separate = unsafe { Counter::admit(timebase, boot.processor() as u64) }.unwrap();
+    let separate =
+        unsafe { Counter::admit::<guest::CounterRegister>(timebase, boot.processor() as u64) }
+            .unwrap();
     assert_eq!(
         timer.arm_at(separate.clock().deadline(now + hertz)),
         Err(timer::Failure::Scope)
@@ -190,7 +194,9 @@ fn external_test(boot: &Boot<'_>, local: &mut Reception, wrong: &mut Reception) 
     let base = InternalAddress::new(domain_description.registers().start().get());
     // The single-Hart QEMU board, initial bare mapping, quiet device and
     // supervisor domain delegated by OpenSBI establish this test's ownership.
-    let counter = unsafe { Counter::admit(timebase, boot.processor() as u64) }.unwrap();
+    let counter =
+        unsafe { Counter::admit::<guest::CounterRegister>(timebase, boot.processor() as u64) }
+            .unwrap();
     let clock = counter.clock();
     let mut mapping =
         unsafe { RegisterWindow::admit(domain_description.registers(), base) }.unwrap();
