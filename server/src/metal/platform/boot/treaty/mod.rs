@@ -32,6 +32,9 @@ use crate::metal::processor::executor::local::{
     self, ProcessorLocalStorage,
     stack::{Stack, StackExtent},
 };
+#[cfg(limen_handoff = "sbi")]
+#[doc(hidden)]
+pub use metal::firmware::sbi::Call as SbiCall;
 #[cfg(limen_target)]
 use metal::processor::Masking;
 
@@ -41,6 +44,8 @@ pub struct MajorMaterial {
     pub(in crate::metal::platform::boot) stack: StackExtent,
     pub(in crate::metal::platform::boot) local: local::Material,
     pub(in crate::metal::platform::boot) descriptions: DescriptionStorage,
+    #[cfg(limen_handoff = "sbi")]
+    sbi: SbiCall,
 }
 
 #[cfg(limen_target)]
@@ -48,21 +53,36 @@ impl MajorMaterial {
     pub const fn new<const BYTES: usize, const N: usize, M: Masking>(
         stack: &'static Stack<BYTES>,
         local: &'static ProcessorLocalStorage<N, M>,
+        #[cfg(limen_handoff = "sbi")] sbi: SbiCall,
     ) -> Self {
         Self {
             stack: stack.extent(),
             local: local.material(),
             descriptions: DescriptionStorage::new(),
+            #[cfg(limen_handoff = "sbi")]
+            sbi,
         }
     }
 }
 
+#[cfg(limen_handoff = "sbi")]
+unsafe extern "Rust" {
+    pub(crate) static LIMEN_MAJOR_MATERIAL: MajorMaterial;
+}
+
+#[cfg(limen_handoff = "sbi")]
+pub(in crate::metal::platform) fn sbi_transport() -> SbiCall {
+    // Read only the immutable, initialized Image selection. Terminal traps
+    // may use this call endpoint before clearing BSS or installing an Executor.
+    unsafe { LIMEN_MAJOR_MATERIAL.sbi }
+}
+
 /// Define the major materials required by the RV64 image entry ABI.
-/// The image selects the fixed bounds and native protection type before entry.
+/// The image selects the fixed bounds, native protection and SBI before entry.
 #[cfg(limen_handoff = "sbi")]
 #[macro_export]
 macro_rules! limen_riscv_major {
-    (stack: $bytes:expr, nodes: $nodes:expr, protection: $masking:ty) => {
+    (stack: $bytes:expr, nodes: $nodes:expr, protection: $masking:ty, firmware: $firmware:ty $(,)?) => {
         #[unsafe(link_section = ".bss.limen_major_stack")]
         static LIMEN_MAJOR_STACK: $crate::metal::processor::treaty::Stack<{ $bytes }> =
             $crate::metal::processor::treaty::Stack::new();
@@ -77,6 +97,7 @@ macro_rules! limen_riscv_major {
             $crate::metal::platform::boot::treaty::MajorMaterial::new(
                 &LIMEN_MAJOR_STACK,
                 &LIMEN_MAJOR_LOCAL,
+                $crate::metal::platform::boot::treaty::SbiCall::new::<$firmware>(),
             );
     };
 }

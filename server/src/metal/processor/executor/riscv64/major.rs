@@ -1,15 +1,11 @@
 //! OpenSBI enters the major CPU with (hart, DTB).
-use crate::metal::platform::boot::{admission, treaty::MajorMaterial};
+use crate::metal::platform::boot::{admission, treaty::LIMEN_MAJOR_MATERIAL};
 use crate::metal::processor::{
     description::riscv64::status,
     execution::{riscv64::terminal::trap, terminal::trap as diagnostic},
     executor::riscv64::entry::establish_supervisor,
 };
 use core::arch::naked_asm;
-
-unsafe extern "Rust" {
-    static LIMEN_MAJOR_MATERIAL: MajorMaterial;
-}
 
 // OpenSBI hands this entry to one hart. Firmware holds the other harts until
 // HSM startup, which the platform can request only after this handoff.

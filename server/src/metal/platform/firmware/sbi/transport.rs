@@ -1,6 +1,7 @@
 //! Firmware calls required by the trusted boot prefix.
 
 use super::probe::{DEBUG_CONSOLE, Extensions, SYSTEM_RESET};
+use crate::metal::platform::boot::treaty::sbi_transport;
 
 pub(in crate::metal::platform::firmware) const BASE: usize = 0x10;
 
@@ -25,7 +26,6 @@ pub(in crate::metal::platform::firmware) fn call(
     second: usize,
     third: usize,
 ) -> (isize, usize) {
-    // The native handoff selects SBI. Extension callers establish the
-    // conditions of their particular probe, diagnosis or service.
-    unsafe { metal_riscv64::firmware::sbi_call(extension, function, first, second, third) }
+    // Extension callers establish the conditions of their probe or service.
+    unsafe { sbi_transport().invoke(extension, function, first, second, third) }
 }

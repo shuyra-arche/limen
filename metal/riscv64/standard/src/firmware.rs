@@ -2,6 +2,21 @@
 
 use core::arch::asm;
 
+pub struct SupervisorEcall;
+
+// The native ECALL preserves the firmware calling convention and status pair.
+unsafe impl metal::firmware::sbi::Transport for SupervisorEcall {
+    unsafe fn invoke(
+        extension: usize,
+        function: usize,
+        first: usize,
+        second: usize,
+        third: usize,
+    ) -> (isize, usize) {
+        unsafe { sbi_call(extension, function, first, second, third) }
+    }
+}
+
 /// Call the SBI extension of the executing hart.
 ///
 /// # Safety

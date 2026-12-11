@@ -5,4 +5,6 @@ pub const DTB_WINDOW_END: usize = 0x8800_0000;
 #[cfg(all(target_arch = "riscv64", target_os = "none"))]
 pub use metal_riscv64::chrono::Time as CounterRegister;
 #[cfg(all(target_arch = "riscv64", target_os = "none"))]
+pub use metal_riscv64::firmware::SupervisorEcall as SbiTransport;
+#[cfg(all(target_arch = "riscv64", target_os = "none"))]
 pub use metal_riscv64::processor::Native as ProcessorMasking;

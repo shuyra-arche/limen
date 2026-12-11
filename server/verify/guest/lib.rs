@@ -12,6 +12,9 @@ pub use metal_platform::riscv64::CounterRegister;
 #[cfg(limen_handoff = "sbi")]
 #[doc(hidden)]
 pub use metal_platform::riscv64::ProcessorMasking;
+#[cfg(limen_handoff = "sbi")]
+#[doc(hidden)]
+pub use metal_platform::riscv64::SbiTransport;
 #[cfg(limen_handoff = "uefi")]
 pub use metal_platform::uefi::CounterRegister;
 #[cfg(limen_handoff = "uefi")]

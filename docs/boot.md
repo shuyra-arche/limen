@@ -20,7 +20,7 @@ diagnostics and requests failure shutdown.
 [Entry](../server/src/entry/boot/mod.rs) · [Boot Treaty](../server/src/metal/platform/boot/treaty/mod.rs)
 
 On RV64 the image links its materials with `limen_riscv_major!` and supplies
-the protection type selected by its Platform. OpenSBI enters
+the protection and SBI transport types selected by its Platform. OpenSBI enters
 one major Hart. The entry loads the linked stack pointer and installs the
 diagnostic vector, then clears BSS using registers alone before calling Rust.
 UEFI images pass their statically supplied `MajorMaterial` at handoff. Each
