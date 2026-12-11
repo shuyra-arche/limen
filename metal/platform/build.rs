@@ -4,9 +4,21 @@ use std::{env, path::PathBuf};
 mod riscv64;
 
 fn main() {
-    if env::var("TARGET").as_deref() != Ok("riscv64gc-unknown-none-elf") {
-        return;
+    match env::var("TARGET").as_deref() {
+        Ok("riscv64gc-unknown-none-elf") => {
+            println!("cargo::metadata=image_format=elf");
+            println!("cargo::metadata=handoff=sbi");
+            rv64_elf();
+        }
+        Ok("aarch64-unknown-uefi" | "x86_64-unknown-uefi") => {
+            println!("cargo::metadata=image_format=pecoff");
+            println!("cargo::metadata=handoff=uefi");
+        }
+        _ => {}
     }
+}
+
+fn rv64_elf() {
     let path = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let script = path.join("riscv64/linker.ld");
     println!("cargo::rerun-if-changed={}", script.display());

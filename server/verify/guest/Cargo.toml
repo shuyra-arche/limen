@@ -13,6 +13,7 @@ test = false
 doctest = false
 
 [dependencies]
+metal-platform.workspace = true
 limen-server.workspace = true
 
 [target.'cfg(target_os = "uefi")'.dependencies]

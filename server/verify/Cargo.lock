@@ -9,6 +9,7 @@ dependencies = [
  "guest-kernel",
  "guest-support",
  "limen-treaty",
+ "metal-platform",
  "uefi",
  "uefi-fixture",
  "verification-build",
@@ -201,6 +202,7 @@ name = "guest-support"
 version = "0.0.0"
 dependencies = [
  "guest-kernel",
+ "metal-platform",
  "uefi-fixture",
  "verification-build",
 ]
@@ -230,6 +232,7 @@ dependencies = [
  "guest-kernel",
  "guest-support",
  "limen-treaty",
+ "metal-platform",
  "uefi",
  "uefi-fixture",
  "verification-build",
@@ -291,6 +294,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "metal-platform"
+version = "0.0.1"
+
+[[package]]
 name = "metal-riscv64"
 version = "0.0.1"
 dependencies = [
@@ -311,6 +318,7 @@ dependencies = [
  "guest-kernel",
  "guest-support",
  "limen-treaty",
+ "metal-platform",
  "uefi",
  "uefi-fixture",
  "verification-build",
@@ -405,6 +413,7 @@ dependencies = [
  "guest-kernel",
  "guest-support",
  "limen-treaty",
+ "metal-platform",
  "uefi",
  "uefi-fixture",
  "verification-build",
@@ -518,6 +527,7 @@ version = "0.0.0"
 dependencies = [
  "guest-kernel",
  "limen-treaty",
+ "metal-platform",
  "uefi",
  "verification-build",
 ]
@@ -593,6 +603,7 @@ dependencies = [
  "guest-kernel",
  "guest-support",
  "limen-treaty",
+ "metal-platform",
  "uefi",
  "uefi-fixture",
  "verification-build",

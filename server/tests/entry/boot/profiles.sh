@@ -6,27 +6,24 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
 rustc --edition 2024 -D warnings "$root/server/build.rs" -o "$scratch/build"
+rustc --edition 2024 -D warnings "$root/metal/platform/build.rs" -o "$scratch/platform"
 build() {
-    TARGET=$1 CARGO_CFG_TARGET_ARCH=$2 CARGO_CFG_TARGET_OS=$3 \
-        CARGO_MANIFEST_DIR="$root/server" "$scratch/build"
+    TARGET=$1 CARGO_CFG_TARGET_ARCH=$2 CARGO_CFG_TARGET_OS=$3 "$scratch/build"
 }
 
 directives() {
     awk '/^cargo::rustc-cfg=|^cargo::metadata=|^cargo::rerun-if-changed=.*linker\.ld$/ { gsub(/\\/, "/"); print }'
 }
 
-linker=../metal/platform/riscv64/linker.ld
-[[ -f "$root/server/$linker" ]]
+linker="$root/metal/platform/riscv64/linker.ld"
+[[ -f "$linker" ]]
 riscv64=$(build riscv64gc-unknown-none-elf riscv64 none | directives)
 expected=$(printf '%s\n' 'cargo::rustc-cfg=limen_target' 'cargo::rustc-cfg=limen_handoff="sbi"' \
-    'cargo::metadata=handoff=sbi' 'cargo::rustc-cfg=limen_firmware="sbi"' \
-    'cargo::rustc-cfg=limen_image="elf"' 'cargo::metadata=image_format=elf' \
-    "cargo::rerun-if-changed=$root/server/$linker" "cargo::metadata=linker_script=$root/server/$linker")
+    'cargo::rustc-cfg=limen_firmware="sbi"' 'cargo::rustc-cfg=limen_image="elf"')
 [[ $riscv64 == "$expected" ]]
 
 expected=$(printf '%s\n' 'cargo::rustc-cfg=limen_target' 'cargo::rustc-cfg=limen_handoff="uefi"' \
-    'cargo::metadata=handoff=uefi' \
-    'cargo::rustc-cfg=limen_image="pecoff"' 'cargo::metadata=image_format=pecoff')
+    'cargo::rustc-cfg=limen_image="pecoff"')
 [[ $(build x86_64-unknown-uefi x86_64 uefi | directives) == "$expected" ]]
 [[ $(build aarch64-unknown-uefi aarch64 uefi | directives) == "$expected" ]]
 
@@ -37,7 +34,21 @@ expected=$(printf '%s\n' 'cargo::rustc-cfg=limen_target' 'cargo::rustc-cfg=limen
 [[ -z $(build riscv64imac-unknown-none-elf riscv64 none | directives) ]]
 [[ -z $(build x86_64-unknown-uefi x86_64 none | directives) ]]
 [[ -z $(build aarch64-unknown-uefi x86_64 uefi | directives) ]]
-# Exercise each actual consumer with its direct dependency's image metadata.
+platform() {
+    TARGET=$1 CARGO_MANIFEST_DIR="$root/metal/platform" "$scratch/platform" |
+        awk '/^cargo::metadata=/ { gsub(/\\/, "/"); print }'
+}
+expected=$(printf '%s\n' 'cargo::metadata=image_format=elf' 'cargo::metadata=handoff=sbi' \
+    "cargo::metadata=elf_linker=$linker" 'cargo::metadata=image_load=0x80200000' \
+    'cargo::metadata=dtb_window_end=0x88000000')
+[[ $(platform riscv64gc-unknown-none-elf) == "$expected" ]]
+expected=$(printf '%s\n' 'cargo::metadata=image_format=pecoff' 'cargo::metadata=handoff=uefi')
+[[ $(platform aarch64-unknown-uefi) == "$expected" ]]
+[[ $(platform x86_64-unknown-uefi) == "$expected" ]]
+[[ -z $(platform x86_64-unknown-linux-gnu) ]]
+[[ -z $(platform riscv64imac-unknown-none-elf) ]]
+
+# Exercise each actual consumer with its direct Platform image metadata.
 CARGO_MANIFEST_DIR="$root/server/verify/build" \
     rustc --edition 2024 -D warnings --crate-name verification_build --crate-type rlib \
         "$root/server/verify/build/link.rs" -o "$scratch/libverification_build.rlib"
@@ -53,8 +64,9 @@ rustc --edition 2024 -D warnings \
 consumer() {
     local kind=$1
     shift
-    env -u TARGET -u DEP_LIMEN_SERVER_IMAGE_FORMAT -u DEP_LIMEN_SERVER_HANDOFF \
-        -u DEP_LIMEN_SERVER_LINKER_SCRIPT "$@" "$scratch/$kind"
+    env -u TARGET -u DEP_METAL_PLATFORM_IMAGE_FORMAT -u DEP_METAL_PLATFORM_HANDOFF \
+        -u DEP_METAL_PLATFORM_ELF_LINKER -u DEP_METAL_PLATFORM_IMAGE_LOAD \
+        -u DEP_METAL_PLATFORM_DTB_WINDOW_END "$@" "$scratch/$kind"
 }
 compile_cfg() {
     awk '/^cargo::rustc-cfg=/'
@@ -62,8 +74,9 @@ compile_cfg() {
 link_args() {
     awk '/^cargo::rustc-link-arg=/ { gsub(/\\/, "/"); print }'
 }
-elf=(TARGET=riscv64gc-unknown-none-elf DEP_LIMEN_SERVER_IMAGE_FORMAT=elf \
-    DEP_LIMEN_SERVER_HANDOFF=sbi DEP_LIMEN_SERVER_LINKER_SCRIPT="$root/server/$linker")
+elf=(TARGET=riscv64gc-unknown-none-elf DEP_METAL_PLATFORM_IMAGE_FORMAT=elf \
+    DEP_METAL_PLATFORM_HANDOFF=sbi DEP_METAL_PLATFORM_ELF_LINKER="$linker" \
+    DEP_METAL_PLATFORM_IMAGE_LOAD=0x80200000 DEP_METAL_PLATFORM_DTB_WINDOW_END=0x88000000)
 image=$(consumer image "${elf[@]}")
 guest=$(consumer guest "${elf[@]}")
 expected=$(printf '%s\n' 'cargo::rustc-cfg=limen_handoff="sbi"' \
@@ -75,7 +88,7 @@ expected=$(printf '%s\n' 'cargo::rustc-link-arg=--undefined=LIMEN_TEST_PLATFORM'
     'cargo::rustc-link-arg=--defsym=KERNEL_LOAD_ADDRESS=0x80200000' \
     'cargo::rustc-link-arg=--defsym=DTB_WINDOW_START=0x80200000' \
     'cargo::rustc-link-arg=--defsym=DTB_WINDOW_END=0x88000000' \
-    "cargo::rustc-link-arg=-T$root/server/$linker" \
+    "cargo::rustc-link-arg=-T$linker" \
     "cargo::rustc-link-arg=-T$root/server/verify/image/elf/linker.ld" \
     'cargo::rustc-link-arg=--entry=limen_test_image_entry' \
     'cargo::rustc-link-arg=--wrap=limen_switch_context' \
@@ -88,7 +101,7 @@ for target in aarch64-unknown-uefi x86_64-unknown-uefi; do
         aarch64-unknown-uefi) environment=aarch64-uefi-virt ;;
         x86_64-unknown-uefi) environment=x86_64-uefi-q35 ;;
     esac
-    pe=(TARGET="$target" DEP_LIMEN_SERVER_IMAGE_FORMAT=pecoff DEP_LIMEN_SERVER_HANDOFF=uefi)
+    pe=(TARGET="$target" DEP_METAL_PLATFORM_IMAGE_FORMAT=pecoff DEP_METAL_PLATFORM_HANDOFF=uefi)
     image=$(consumer image "${pe[@]}")
     guest=$(consumer guest "${pe[@]}")
     fixture=$(consumer uefi "${pe[@]}")
@@ -109,21 +122,22 @@ reject() {
 }
 for kind in image guest; do
     reject "$kind"
-    reject "$kind" TARGET=riscv64gc-unknown-none-elf DEP_LIMEN_SERVER_IMAGE_FORMAT=elf \
-        DEP_LIMEN_SERVER_LINKER_SCRIPT="$root/server/$linker"
-    reject "$kind" TARGET=aarch64-unknown-uefi DEP_LIMEN_SERVER_HANDOFF=uefi
+    reject "$kind" TARGET=riscv64gc-unknown-none-elf DEP_METAL_PLATFORM_IMAGE_FORMAT=elf \
+        DEP_METAL_PLATFORM_ELF_LINKER="$linker"
+    reject "$kind" TARGET=aarch64-unknown-uefi DEP_METAL_PLATFORM_HANDOFF=uefi
     reject "$kind" TARGET=riscv64gc-unknown-none-elf \
-        DEP_LIMEN_SERVER_IMAGE_FORMAT=elf DEP_LIMEN_SERVER_HANDOFF=sbi
-    reject "$kind" "${elf[@]}" DEP_LIMEN_SERVER_LINKER_SCRIPT=
-    reject "$kind" "${elf[@]}" DEP_LIMEN_SERVER_HANDOFF=uefi
+        DEP_METAL_PLATFORM_IMAGE_FORMAT=elf DEP_METAL_PLATFORM_HANDOFF=sbi
+    reject "$kind" "${elf[@]}" DEP_METAL_PLATFORM_ELF_LINKER=
+    reject "$kind" "${elf[@]}" DEP_METAL_PLATFORM_IMAGE_LOAD=
+    reject "$kind" "${elf[@]}" DEP_METAL_PLATFORM_DTB_WINDOW_END=
+    reject "$kind" "${elf[@]}" DEP_METAL_PLATFORM_HANDOFF=uefi
     reject "$kind" TARGET=aarch64-unknown-uefi \
-        DEP_LIMEN_SERVER_IMAGE_FORMAT=pecoff DEP_LIMEN_SERVER_HANDOFF=sbi
-    reject "$kind" "${pe[@]}" DEP_LIMEN_SERVER_LINKER_SCRIPT="$root/server/$linker"
+        DEP_METAL_PLATFORM_IMAGE_FORMAT=pecoff DEP_METAL_PLATFORM_HANDOFF=sbi
+    reject "$kind" "${pe[@]}" DEP_METAL_PLATFORM_ELF_LINKER="$linker"
     reject "$kind" "${elf[@]}" TARGET=aarch64-unknown-uefi
     reject "$kind" "${pe[@]}" TARGET=riscv64gc-unknown-none-elf
     reject "$kind" "${elf[@]}" TARGET=riscv64imac-unknown-none-elf
-    reject "$kind" DEP_LIMEN_SERVER_IMAGE_FORMAT=elf DEP_LIMEN_SERVER_HANDOFF=sbi \
-        DEP_LIMEN_SERVER_LINKER_SCRIPT="$root/server/$linker"
+    reject "$kind" "${elf[@]}" TARGET=
 done
 reject uefi
 reject uefi "${elf[@]}"

@@ -39,10 +39,11 @@ in `.cargo/config.toml` still apply to explicit RV64 builds.
 
 The supported kernel image profiles are `riscv64gc-unknown-none-elf` with the
 SBI handoff, and `x86_64-unknown-uefi` or `aarch64-unknown-uefi` with the UEFI
-handoff. Other targets select the portable library. The RV64 provider exports
-its [ELF linker script](metal/platform/riscv64/linker.ld) to
-the image crate, which supplies the load address, readable DTB extent and
-resident major CPU materials. UEFI images pass their own resident major
+handoff. Other targets select the portable library. Image crates take the
+handoff and image format from their direct Platform dependency. The RV64
+Platform provides the [ELF linker script](metal/platform/riscv64/linker.ld),
+load address and readable DTB extent. Each image supplies resident major
+CPU materials. UEFI images pass their resident major
 materials at the firmware handoff. [CPU boot](docs/boot.md)
 
 ```sh

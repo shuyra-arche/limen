@@ -14,7 +14,11 @@ pub fn configure() {
         verify.join("build/image.rs").display()
     );
     match selection.image {
-        Image::Elf { script } => elf(verify, &script),
+        Image::Elf {
+            script,
+            load,
+            dtb_window_end,
+        } => elf(verify, &script, &load, &dtb_window_end),
         Image::PeCoff => println!("cargo::rustc-link-arg=/include:LIMEN_TEST_PLATFORM"),
     }
 }
@@ -33,7 +37,11 @@ pub fn configure_uefi() {
 }
 
 enum Image {
-    Elf { script: String },
+    Elf {
+        script: String,
+        load: String,
+        dtb_window_end: String,
+    },
     PeCoff,
 }
 
@@ -62,21 +70,20 @@ fn selection() -> Selection {
         "cargo::rerun-if-changed={}/link.rs",
         env!("CARGO_MANIFEST_DIR")
     );
-    // Every consumer reads its direct Kernel dependency's image contract.
-    let image = env::var("DEP_LIMEN_SERVER_IMAGE_FORMAT")
-        .expect("Kernel provider must export its image format");
-    let handoff =
-        env::var("DEP_LIMEN_SERVER_HANDOFF").expect("Kernel provider must export its handoff");
+    let image = platform_input("DEP_METAL_PLATFORM_IMAGE_FORMAT");
+    let handoff = platform_input("DEP_METAL_PLATFORM_HANDOFF");
     let (image, handoff) = match (image.as_str(), handoff.as_str()) {
-        ("elf", "sbi") => {
-            let script = env::var("DEP_LIMEN_SERVER_LINKER_SCRIPT")
-                .expect("Kernel provider must export its linker script");
-            assert!(!script.is_empty(), "Kernel linker script must not be empty");
-            (Image::Elf { script }, "sbi")
-        }
+        ("elf", "sbi") => (
+            Image::Elf {
+                script: platform_input("DEP_METAL_PLATFORM_ELF_LINKER"),
+                load: platform_input("DEP_METAL_PLATFORM_IMAGE_LOAD"),
+                dtb_window_end: platform_input("DEP_METAL_PLATFORM_DTB_WINDOW_END"),
+            },
+            "sbi",
+        ),
         ("pecoff", "uefi") => {
             assert!(
-                env::var_os("DEP_LIMEN_SERVER_LINKER_SCRIPT").is_none(),
+                env::var_os("DEP_METAL_PLATFORM_ELF_LINKER").is_none(),
                 "PE/COFF does not use the ELF linker script"
             );
             (Image::PeCoff, "uefi")
@@ -98,11 +105,17 @@ fn selection() -> Selection {
     }
 }
 
-fn elf(verify: &Path, script: &str) {
+fn platform_input(name: &str) -> String {
+    let input = env::var(name).unwrap_or_else(|_| panic!("Platform must export {name}"));
+    assert!(!input.is_empty(), "Platform input {name} must not be empty");
+    input
+}
+
+fn elf(verify: &Path, script: &str, load: &str, dtb_window_end: &str) {
     println!("cargo::rustc-link-arg=--undefined=LIMEN_TEST_PLATFORM");
-    println!("cargo::rustc-link-arg=--defsym=KERNEL_LOAD_ADDRESS=0x80200000");
-    println!("cargo::rustc-link-arg=--defsym=DTB_WINDOW_START=0x80200000");
-    println!("cargo::rustc-link-arg=--defsym=DTB_WINDOW_END=0x88000000");
+    println!("cargo::rustc-link-arg=--defsym=KERNEL_LOAD_ADDRESS={load}");
+    println!("cargo::rustc-link-arg=--defsym=DTB_WINDOW_START={load}");
+    println!("cargo::rustc-link-arg=--defsym=DTB_WINDOW_END={dtb_window_end}");
     println!("cargo::rustc-link-arg=-T{script}");
     let extension = verify.join("image/elf/linker.ld");
     println!("cargo::rustc-link-arg=-T{}", extension.display());
