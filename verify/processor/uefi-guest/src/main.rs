@@ -46,6 +46,8 @@ limen_server::limen_xapic_registers!(platform::XapicRegisters);
 #[cfg(target_arch = "aarch64")]
 limen_server::limen_cache_publication!(platform::CacheMaintenance);
 #[cfg(target_arch = "aarch64")]
+limen_server::limen_device_barrier!(platform::DeviceBarrier);
+#[cfg(target_arch = "aarch64")]
 limen_server::limen_arm_translation!(platform::MmuRegisters);
 #[cfg(target_arch = "aarch64")]
 limen_server::limen_gic_cpu_registers!(platform::GicCpuRegisters);

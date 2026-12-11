@@ -4,6 +4,32 @@ use core::marker::PhantomData;
 use limen_treaty::model::{Alignment, ByteLength, InternalAddress, PhysicalRange};
 use metal::memory::register::RegisterRange;
 
+#[cfg(all(limen_target, any(target_arch = "aarch64", target_arch = "riscv64")))]
+#[doc(hidden)]
+pub use metal::memory::register::DeviceBarrierOperation;
+
+#[cfg(all(limen_target, any(target_arch = "aarch64", target_arch = "riscv64")))]
+unsafe extern "Rust" {
+    safe static LIMEN_DEVICE_BARRIER: DeviceBarrierOperation;
+}
+
+#[cfg(all(limen_target, any(target_arch = "aarch64", target_arch = "riscv64")))]
+pub(in crate::metal) fn synchronize_device() {
+    LIMEN_DEVICE_BARRIER.synchronize();
+}
+
+/// Select the linked Image's device barrier.
+#[cfg(all(limen_target, any(target_arch = "aarch64", target_arch = "riscv64")))]
+#[macro_export]
+macro_rules! limen_device_barrier {
+    ($barrier:ty) => {
+        #[unsafe(no_mangle)]
+        static LIMEN_DEVICE_BARRIER:
+            $crate::metal::memory::access::treaty::register::DeviceBarrierOperation =
+            $crate::metal::memory::access::treaty::register::DeviceBarrierOperation::new::<$barrier>();
+    };
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
     Range,

@@ -4,6 +4,8 @@ use super::{GicV3, Trigger};
 
 mod retirement;
 mod route;
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+use crate::metal::memory::access::treaty::register::synchronize_device;
 use crate::metal::{
     interrupt::treaty::{RouteControl, RouteOperation, RouteState},
     memory::access::treaty::register::RegisterWindow,
@@ -93,9 +95,7 @@ impl Barrier {
     fn synchronize(&self) {
         let Self { private: () } = self;
         #[cfg(all(limen_target, target_arch = "aarch64"))]
-        unsafe {
-            core::arch::asm!("dsb sy", options(nostack, preserves_flags));
-        }
+        synchronize_device();
         #[cfg(not(all(limen_target, target_arch = "aarch64")))]
         unreachable!("GIC ordering requires an admitted AArch64 target");
     }

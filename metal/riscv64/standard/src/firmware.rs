@@ -6,6 +6,10 @@ pub struct SupervisorEcall;
 
 // The native ECALL preserves the firmware calling convention and status pair.
 unsafe impl metal::firmware::sbi::Transport for SupervisorEcall {
+    fn order_ipi() {
+        unsafe { asm!("fence rw, iorw", options(nostack)) };
+    }
+
     unsafe fn invoke(
         extension: usize,
         function: usize,

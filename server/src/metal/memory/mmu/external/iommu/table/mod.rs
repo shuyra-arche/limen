@@ -6,6 +6,8 @@ use super::{
     Context, Controller, Error,
     translation::{Access, Roots, Sv39},
 };
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+use crate::metal::memory::access::treaty::register::synchronize_device;
 use crate::metal::{
     memory::mmu::{
         external::{
@@ -52,9 +54,7 @@ unsafe impl Format for Sv39 {
     }
     unsafe fn publish(self, _bytes: *const u8, _length: usize) {
         #[cfg(all(limen_target, target_arch = "riscv64"))]
-        unsafe {
-            core::arch::asm!("fence iorw, iorw", options(nostack))
-        };
+        synchronize_device();
     }
 }
 

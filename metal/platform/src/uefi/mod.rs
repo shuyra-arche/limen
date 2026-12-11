@@ -14,6 +14,8 @@ pub use metal_aarch64::cache::Cache as CacheMaintenance;
 #[cfg(target_arch = "aarch64")]
 pub use metal_aarch64::chrono::VirtualCounter as CounterRegister;
 #[cfg(target_arch = "aarch64")]
+pub use metal_aarch64::device::Barrier as DeviceBarrier;
+#[cfg(target_arch = "aarch64")]
 pub use metal_aarch64::firmware::ArmSmccc as PsciTransport;
 #[cfg(target_arch = "aarch64")]
 pub use metal_aarch64::interrupt::gic::SystemRegisters as GicCpuRegisters;

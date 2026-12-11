@@ -108,6 +108,8 @@ macro_rules! entry {
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         limen_server::limen_cache_publication!($crate::CacheMaintenance);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+        limen_server::limen_device_barrier!($crate::DeviceBarrier);
+        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         limen_server::limen_arm_translation!($crate::MmuRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         limen_server::limen_gic_cpu_registers!($crate::GicCpuRegisters);
@@ -144,6 +146,7 @@ macro_rules! entry {
         $crate::rv64_sbi_entry!();
         limen_server::limen_riscv_execution!($crate::SupervisorExecution);
         limen_server::limen_supervisor_interrupts!($crate::SupervisorRegisters);
+        limen_server::limen_device_barrier!($crate::DeviceBarrier);
         $crate::limen_riscv_major!(
             stack: $stack,
             nodes: $nodes,

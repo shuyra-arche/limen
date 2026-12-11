@@ -2,6 +2,8 @@
 
 use super::Error;
 use crate::metal::memory::access::treaty::register::RegisterWindow;
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+use crate::metal::memory::access::treaty::register::synchronize_device;
 use limen_treaty::model::PhysicalRange;
 
 pub(super) struct Register(usize);
@@ -87,9 +89,7 @@ impl DeviceOrder {
 
     pub(super) fn fence(&self) {
         #[cfg(all(limen_target, target_arch = "aarch64"))]
-        unsafe {
-            core::arch::asm!("dsb sy", options(nostack, preserves_flags))
-        };
+        synchronize_device();
         #[cfg(not(any(test, all(limen_target, target_arch = "aarch64"))))]
         unreachable!("SMMUv3 ordering requires a native aarch64 target");
     }

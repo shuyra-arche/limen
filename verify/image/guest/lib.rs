@@ -15,6 +15,9 @@ pub use limen_server::limen_riscv_major;
 pub use metal_platform::riscv64::CounterRegister;
 #[cfg(limen_handoff = "sbi")]
 #[doc(hidden)]
+pub use metal_platform::riscv64::DeviceBarrier;
+#[cfg(limen_handoff = "sbi")]
+#[doc(hidden)]
 pub use metal_platform::riscv64::MmuRegisters;
 #[cfg(limen_handoff = "sbi")]
 #[doc(hidden)]
@@ -38,6 +41,9 @@ pub use metal_platform::riscv64::{
 pub use metal_platform::uefi::CacheMaintenance;
 #[cfg(limen_handoff = "uefi")]
 pub use metal_platform::uefi::CounterRegister;
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+#[doc(hidden)]
+pub use metal_platform::uefi::DeviceBarrier;
 #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 #[doc(hidden)]
 pub use metal_platform::uefi::El1Execution;

@@ -5,6 +5,8 @@ use super::super::sbi::{
     probe::{HART_STATE_MANAGEMENT, INTER_PROCESSOR_INTERRUPT, TIMER},
     transport::{BASE, call},
 };
+#[cfg(limen_firmware = "sbi")]
+use crate::metal::platform::boot::treaty::sbi_transport;
 
 #[cfg(limen_firmware = "sbi")]
 const HART_STOP: usize = 1;
@@ -114,6 +116,7 @@ impl TimerService {
 #[cfg(limen_firmware = "sbi")]
 impl IpiService {
     pub(crate) fn send(self, hart: usize) -> Result<(), isize> {
+        sbi_transport().order_ipi();
         match call(INTER_PROCESSOR_INTERRUPT, 0, 1, hart, 0).0 {
             0 => Ok(()),
             error => Err(error),

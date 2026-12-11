@@ -1,6 +1,6 @@
 //! Private interrupt inputs of one qualified PE's Redistributor.
 
-use core::{arch::asm, marker::PhantomData};
+use core::marker::PhantomData;
 
 use super::super::{Failure, Frame};
 use super::{
@@ -13,6 +13,7 @@ use crate::metal::{
         cpu_interface::local,
         sgi::{Phase, Sgi},
     },
+    memory::access::treaty::register::synchronize_device as synchronize,
     platform::description::devicetree::NodeId,
 };
 use limen_treaty::model::PhysicalRange;
@@ -392,8 +393,4 @@ impl<'map> Frame<'map> {
         (self.private_word(ENABLE) | self.private_word(ACTIVE) | self.private_word(PENDING)) & bit
             == 0
     }
-}
-
-fn synchronize() {
-    unsafe { asm!("dsb sy", options(nostack, preserves_flags)) };
 }

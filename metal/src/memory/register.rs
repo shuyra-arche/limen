@@ -2,6 +2,29 @@
 
 use core::{mem::size_of, ptr};
 
+/// Order the executing processor's memory and device accesses.
+///
+/// # Safety
+/// The implementation must use the selected machine's device barrier and
+/// order prior ordinary memory and device accesses before subsequent ones.
+/// The caller still establishes the device's own completion conditions.
+pub unsafe trait DeviceBarrier {
+    fn synchronize();
+}
+
+/// The linked Image's device barrier.
+pub struct DeviceBarrierOperation(fn());
+
+impl DeviceBarrierOperation {
+    pub const fn new<B: DeviceBarrier>() -> Self {
+        Self(B::synchronize)
+    }
+
+    pub fn synchronize(&self) {
+        (self.0)();
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OutOfRange;
 
