@@ -20,7 +20,7 @@ pub unsafe extern "C" fn major(
             from_ref(input).cast(),
             stack_top,
             from_ref(material).cast(),
-            vectors,
+            vectors(),
             arrive,
         )
     }

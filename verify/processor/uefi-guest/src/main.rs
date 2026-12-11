@@ -26,6 +26,8 @@ use uefi::Status;
 limen_server::limen_processor_registers!(platform::ProcessorRegisters);
 #[cfg(target_arch = "aarch64")]
 limen_server::limen_arm_startup!(platform::El1Startup);
+#[cfg(target_arch = "aarch64")]
+limen_server::limen_arm_terminal!(platform::El1Terminal);
 limen_server::limen_mmu_maintenance!(platform::MmuRegisters);
 #[cfg(target_arch = "x86_64")]
 limen_server::limen_mmu_root!(platform::MmuRegisters);

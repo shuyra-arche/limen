@@ -13,12 +13,11 @@ use metal::{
     },
 };
 
-use super::local::AFFINITY_MASK;
+use super::{local::AFFINITY_MASK, protection::ALL_EXCEPTIONS};
 use crate::{cache, mmu::Translation};
 
 const EL1: usize = 1 << 2;
 const SP_EL1: usize = 1;
-const ALL_EXCEPTIONS: usize = 0b1111;
 const DAIF_MASK: usize = ALL_EXCEPTIONS << 6;
 
 pub struct El1Startup;

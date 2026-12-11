@@ -38,6 +38,9 @@ pub use metal_platform::uefi::CounterRegister;
 pub use metal_platform::uefi::El1Startup;
 #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 #[doc(hidden)]
+pub use metal_platform::uefi::El1Terminal;
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+#[doc(hidden)]
 pub use metal_platform::uefi::GicCpuRegisters;
 #[cfg(limen_handoff = "uefi")]
 #[doc(hidden)]

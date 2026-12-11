@@ -57,7 +57,7 @@ unsafe impl EntryControl for Native {
             return None;
         }
         Some(Entry {
-            vector: vectors as *const () as usize,
+            vector: vectors() as *const () as usize,
         })
     }
 }

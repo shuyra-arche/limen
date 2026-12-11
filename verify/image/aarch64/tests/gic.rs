@@ -20,8 +20,9 @@ guest::entry! {
     test: |boot| {
         assert_ne!(uefi_fixture::target(), uefi_fixture::processor());
         match option_env!("LIMEN_ARM_BAD_STACK") {
-            Some("sp-el1") => terminal::check(false),
-            Some("sp-el0") => terminal::check(true),
+            Some("early-el1") => terminal::check(false, false),
+            Some("sp-el1") => terminal::check(false, true),
+            Some("sp-el0") => terminal::check(true, true),
             Some(_) => panic!("unknown EL1 terminal observation"),
             None => {}
         }

@@ -48,7 +48,7 @@ pub(in crate::metal::processor::executor) unsafe fn wake_minor(
     Startup::Psci(service): &mut Startup,
 ) -> Result<(), StartError> {
     let startup = super::startup();
-    let registers = unsafe { (startup.capture)(vectors, arrive) };
+    let registers = unsafe { (startup.capture)(vectors(), arrive) };
     unsafe { (*slot.context.get()).write(registers) };
     slot.publish();
     let ptr = from_ref(slot);

@@ -44,7 +44,7 @@ unsafe impl RuntimeInstallation for RuntimeTrap {
             && profile_ready()
             && machine::Native::observe()
                 == Some(machine::Entry {
-                    vector: terminal::vectors as *const () as usize,
+                    vector: terminal::vectors() as *const () as usize,
                 })
     }
 

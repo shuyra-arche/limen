@@ -4,6 +4,7 @@ use core::{
     arch::{asm, naked_asm},
     mem::offset_of,
 };
+use metal::processor::entry::arm::terminal::TerminalSet;
 
 use crate::metal::{
     memory::mmu::treaty::Context,
@@ -110,13 +111,17 @@ unsafe extern "C" fn vectors() -> ! {
         "b {capture}",
         ".else",
         "mov x0, #user_slot",
-        "b {terminal}",
+        "adrp x16, {terminal}",
+        "add x16, x16, :lo12:{terminal}",
+        "ldr x16, [x16, #{accept}]",
+        "br x16",
         ".endif",
         ".balign 128",
         ".set user_slot, user_slot + 1",
         ".endr",
         capture = sym capture,
-        terminal = sym super::super::terminal::accept,
+        terminal = sym super::super::terminal::LIMEN_ARM_TERMINAL,
+        accept = const TerminalSet::ACCEPT,
     );
 }
 

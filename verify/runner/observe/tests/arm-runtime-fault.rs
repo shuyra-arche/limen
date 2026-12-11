@@ -8,6 +8,11 @@ use std::{env, fs, path::Path, process::Command};
 mod terminal_observation;
 
 #[test]
+fn early_el1_vector_reports_a_fault_with_no_interrupted_stack() {
+    observe("early-el1", 4);
+}
+
+#[test]
 fn installed_el1h_vector_reports_a_fault_with_no_interrupted_stack() {
     observe("sp-el1", 4);
 }
@@ -62,7 +67,7 @@ fn observe(stack: &str, slot: usize) {
     assert!(output.status.success(), "terminal guest build failed");
     let images = cargo::images(&String::from_utf8(output.stdout).unwrap()).unwrap();
     let [image] = images.as_slice() else {
-        panic!("expected one installed Runtime image");
+        panic!("expected one terminal observation image");
     };
     assert_eq!(image.kind, cargo::Kind::Test);
     assert_eq!(image.target, "gic");

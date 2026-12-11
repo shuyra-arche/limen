@@ -16,6 +16,11 @@ obtains a non-null top switches to it and enters Rust. A nested or concurrent
 exception parks without touching the reporting CPU's stack. The terminal path
 never returns the pointer. [Stack and reporting policy](../server/src/metal/processor/execution/terminal/trap.rs)
 
+On AArch64 the Image selects the native terminal vectors and the fallback
+entry used by the installed Runtime and the EL0 step. All three paths use
+the same immutable reference to the original stack pointer.
+[AArch64 terminal entry](../metal/aarch64/src/processor/terminal.rs)
+
 ## Capturing the interrupted context
 
 | Backend | Before switching stacks | On the emergency stack |

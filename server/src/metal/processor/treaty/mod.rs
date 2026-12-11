@@ -47,6 +47,24 @@ macro_rules! limen_arm_startup {
     };
 }
 
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[doc(hidden)]
+pub use super::execution::aarch64::terminal::configure as arm_terminal;
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[doc(hidden)]
+pub use metal::processor::entry::arm::terminal::TerminalSet as ArmTerminalSet;
+
+/// Select the native EL1 terminal entry for the original emergency stack.
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[macro_export]
+macro_rules! limen_arm_terminal {
+    ($terminal:ty) => {
+        #[unsafe(no_mangle)]
+        static LIMEN_ARM_TERMINAL: $crate::metal::processor::treaty::ArmTerminalSet =
+            $crate::metal::processor::treaty::arm_terminal::<$terminal>();
+    };
+}
+
 #[cfg(limen_target)]
 pub(in crate::metal::processor) mod entry;
 pub mod extension;

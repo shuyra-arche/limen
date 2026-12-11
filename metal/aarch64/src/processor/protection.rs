@@ -5,6 +5,7 @@ use core::arch::asm;
 use metal::processor::{Idle, Masking};
 
 const IRQ_FIQ: usize = 0b0011;
+pub(super) const ALL_EXCEPTIONS: usize = IRQ_FIQ | 0b1100;
 
 /// Original mask saved by this native protection boundary.
 #[derive(Clone, Copy)]

@@ -1,6 +1,7 @@
 //! Original native IRQ capture and exact return.
 
 use core::{arch::naked_asm, mem::offset_of, ops::Range};
+use metal::processor::entry::arm::terminal::TerminalSet;
 
 use crate::metal::{
     interrupt::treaty::TimerReceipt,
@@ -76,14 +77,18 @@ pub(super) unsafe extern "C" fn vectors() -> ! {
         ".else",
         // Keep the original slot and let that vector read its syndrome.
         "mov x0, #slot",
-        "b {terminal}",
+        "adrp x16, {terminal}",
+        "add x16, x16, :lo12:{terminal}",
+        "ldr x16, [x16, #{accept}]",
+        "br x16",
         ".endif",
         ".balign 128",
         ".set slot, slot + 1",
         ".endr",
         irq = const IRQ_SLOT,
         capture = sym capture,
-        terminal = sym terminal::accept,
+        terminal = sym terminal::LIMEN_ARM_TERMINAL,
+        accept = const TerminalSet::ACCEPT,
     );
 }
 
@@ -184,7 +189,10 @@ unsafe extern "C" fn capture() -> ! {
         "2: add sp, sp, #{size}",
         "msr SPSel, #1",
         "mov x0, #{irq}",
-        "b {terminal}",
+        "adrp x16, {terminal}",
+        "add x16, x16, :lo12:{terminal}",
+        "ldr x16, [x16, #{accept}]",
+        "br x16",
         size = const size_of::<Frame>(),
         pc = const offset_of!(Frame, pc),
         stack = const offset_of!(Frame, stack),
@@ -201,6 +209,7 @@ unsafe extern "C" fn capture() -> ! {
         irq = const IRQ_SLOT,
         dispatch = sym dispatch,
         enter_frame = sym enter_frame,
-        terminal = sym terminal::accept,
+        terminal = sym terminal::LIMEN_ARM_TERMINAL,
+        accept = const TerminalSet::ACCEPT,
     );
 }

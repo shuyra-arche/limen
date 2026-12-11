@@ -1,5 +1,7 @@
 //! Native EL1 entry for Image-selected Arm startup.
 
+pub mod terminal;
+
 use crate::memory::mmu::arm::El1Controls;
 
 pub type Vectors = unsafe extern "C" fn() -> !;
