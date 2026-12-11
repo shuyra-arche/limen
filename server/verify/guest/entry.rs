@@ -91,6 +91,8 @@ macro_rules! entry {
         limen_server::limen_mmu_root!($crate::MmuRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         limen_server::limen_cache_publication!($crate::CacheMaintenance);
+        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+        limen_server::limen_gic_cpu_registers!($crate::GicCpuRegisters);
 
         #[cfg(limen_handoff = "uefi")]
         #[uefi::entry]

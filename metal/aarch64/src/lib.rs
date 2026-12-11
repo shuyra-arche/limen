@@ -4,5 +4,6 @@
 pub mod cache;
 pub mod chrono;
 pub mod firmware;
+pub mod interrupt;
 pub mod mmu;
 pub mod processor;

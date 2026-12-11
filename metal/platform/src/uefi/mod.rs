@@ -16,6 +16,8 @@ pub use metal_aarch64::chrono::VirtualCounter as CounterRegister;
 #[cfg(target_arch = "aarch64")]
 pub use metal_aarch64::firmware::ArmSmccc as PsciTransport;
 #[cfg(target_arch = "aarch64")]
+pub use metal_aarch64::interrupt::gic::SystemRegisters as GicCpuRegisters;
+#[cfg(target_arch = "aarch64")]
 pub use metal_aarch64::mmu::Translation as MmuRegisters;
 #[cfg(target_arch = "aarch64")]
 pub use metal_aarch64::processor::Native as ProcessorMasking;

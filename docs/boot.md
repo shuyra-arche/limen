@@ -26,7 +26,9 @@ one major Hart. The entry loads the linked stack pointer and installs the
 diagnostic vector, then clears BSS using registers alone before calling Rust.
 UEFI images define `limen_processor_registers!`, `limen_mmu_maintenance!` and the
 native `limen_mmu_root!` or `limen_cache_publication!` operation selected by the
-entry profile, then pass their statically supplied `MajorMaterial` at handoff. Each
+entry profile, then pass their statically supplied `MajorMaterial` at handoff.
+AArch64 images using the GIC Group 1 CPU interface also select its native
+registers with `limen_gic_cpu_registers!`. Each
 stack must be positively sized, 16-byte aligned and sufficient for the
 trusted caller's actual frames. HSM starts minors only after the major handoff.
 The stack resides in the

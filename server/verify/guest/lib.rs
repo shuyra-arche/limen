@@ -27,6 +27,9 @@ pub use metal_platform::riscv64::SbiTransport;
 #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 #[doc(hidden)]
 pub use metal_platform::uefi::CacheMaintenance;
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+#[doc(hidden)]
+pub use metal_platform::uefi::GicCpuRegisters;
 #[cfg(limen_handoff = "uefi")]
 pub use metal_platform::uefi::CounterRegister;
 #[cfg(limen_handoff = "uefi")]

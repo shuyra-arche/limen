@@ -17,10 +17,10 @@ use super::super::execution::runtime::RuntimeTrap;
 use crate::metal::sync::local::LocalSync;
 #[cfg(any(limen_target, test))]
 use crate::metal::sync::local::{self as synchronization, Supply};
-#[cfg(any(limen_target, test))]
-use metal::processor::{LocalProtection, Masking, ProtectionSource};
 #[cfg(limen_target)]
 use metal::processor::Idle;
+#[cfg(any(limen_target, test))]
+use metal::processor::{LocalProtection, Masking, ProtectionSource};
 
 #[cfg(limen_handoff = "sbi")]
 mod boot;
