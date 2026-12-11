@@ -10,6 +10,7 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
+use guest::LocalStorage;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::{
     basis::{
@@ -49,8 +50,8 @@ use limen_server::{
         },
         platform::{boot::treaty::write, firmware::treaty::sbi::HartService},
         processor::treaty::{
-            DispatchSet, Dispatchers, LocalStorage, Major, Minor, RuntimeEntry, RuntimeTrap,
-            Sources, Stack, Startup, Terminal, user::Image,
+            DispatchSet, Dispatchers, Major, Minor, RuntimeEntry, RuntimeTrap, Sources, Stack,
+            Startup, Terminal, user::Image,
         },
         sync::treaty::{Supply, TurnMode::Fast},
     },
@@ -126,7 +127,9 @@ pub(super) fn fund(boot: &guest::Boot<'_>) -> Funding {
         limen_server::metal::platform::description::treaty::devicetree::DeviceTree::new(bytes)
             .unwrap();
     let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
-    let clock = unsafe { Counter::admit(timebase, boot.processor() as u64) }.unwrap();
+    let clock =
+        unsafe { Counter::admit::<guest::CounterRegister>(timebase, boot.processor() as u64) }
+            .unwrap();
     assert!(clock.clock().sample().is_some());
     let early_stack = boot
         .exclusions()
@@ -163,7 +166,7 @@ static BOOT_HOOK: hook::Binding<()> =
     hook::Binding::new((), |_, _| unreachable!("all lines masked"));
 static TRAP: RuntimeTrap = RuntimeTrap::new(BOOT_HOOK.entry(), Sources::All);
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
-static MINOR_LOCAL: LocalStorage<8> = LocalStorage::new(Supply::new());
+static MINOR_LOCAL: LocalStorage<8> = LocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static MINOR_ATTACHED: AtomicBool = AtomicBool::new(false);
 static REQUEST_PARKED: AtomicBool = AtomicBool::new(false);

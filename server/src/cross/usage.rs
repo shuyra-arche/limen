@@ -199,7 +199,7 @@ impl Command {
             || !Rights::READ_WRITE.covers(rights)
             || !state
                 .driver
-                .supports(addr.start(), addr.length(), direction)
+                .supports(addr.start().get(), addr.length().get(), direction)
         {
             return Err(Error::Access);
         }
@@ -235,7 +235,11 @@ impl Command {
         // A later revoke discovers Active and must wait for its original drain.
         (state.order)();
         if unsafe { state.function.enable() }.is_ok() {
-            let confirmed = unsafe { state.driver.submit(addr.start(), addr.length(), direction) };
+            let confirmed = unsafe {
+                state
+                    .driver
+                    .submit(addr.start().get(), addr.length().get(), direction)
+            };
             let Request::Active(work) = &mut state.request else {
                 unreachable!()
             };

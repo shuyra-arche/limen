@@ -176,7 +176,7 @@ pub(super) fn observe_tsc() {
     assert_eq!(features.ecx & (1 << 24), 0);
     assert!(!invariant && !crystal);
     assert!(matches!(
-        unsafe { Tsc::admit(TscDescription::describe().unwrap()) },
+        unsafe { Tsc::admit::<guest::CounterRegister>(TscDescription::describe().unwrap()) },
         Err(TscFailure::VariableRate)
     ));
     boot_diagnostic::write("PASS q35-tsc counter=1 invariant=0 crystal=0 deadline=0 admitted=0\n");

@@ -39,7 +39,7 @@ impl Clock {
     /// # Safety
     /// The source's hardware access, identity, rate and continuity conditions
     /// hold on this processor and remain valid for every later observation.
-    pub(in crate::metal::chrono) unsafe fn bind<R: Register>(
+    pub unsafe fn bind<R: Register>(
         processor: ProcessorId,
         description: &R::Description<'_>,
     ) -> Result<Self, BindError<R::Failure>> {

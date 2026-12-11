@@ -71,6 +71,7 @@ impl From<ExternalError> for Error {
         match error {
             ExternalError::Scope => Self::Scope,
             ExternalError::State => Self::State,
+            ExternalError::Exhausted => Self::Exhausted,
             native => Self::External(native),
         }
     }

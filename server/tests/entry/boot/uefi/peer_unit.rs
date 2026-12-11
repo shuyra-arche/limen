@@ -4,6 +4,7 @@ use core::{
     mem::MaybeUninit,
     ptr::{self, NonNull},
 };
+use guest::LocalStorage;
 use limen_server::{
     basis::{cage::CageStorage, nest::DeckPermit},
     entry::boot::{Boot, Condition, Retirement},
@@ -16,7 +17,7 @@ use limen_server::{
             treaty::{LeafAccess, LocalContext, Memory},
         },
         platform::boot::treaty,
-        processor::treaty::{LocalStorage, Minor, Stack},
+        processor::treaty::{Minor, Stack},
         sync::treaty::{Supply, TurnMode::Fast},
     },
 };
@@ -49,7 +50,7 @@ struct Word([u64; 512]);
 static WITNESS: Word = Word([VALUE; 512]);
 static mut STACK: DispatcherStack = DispatcherStack(Stack::new());
 static MINOR_STACK: Stack<{ 96 * 1024 }> = Stack::new();
-static MINOR_LOCAL: LocalStorage<22> = LocalStorage::new(Supply::new());
+static MINOR_LOCAL: LocalStorage<22> = LocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static WINDOW: window::Window<{ tables::PAGES }> = window::Window::new();
 

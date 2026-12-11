@@ -1,8 +1,5 @@
-use core::arch::{asm, x86_64::__cpuid};
-use limen_server::metal::{
-    module::treaty::Machine, platform::firmware::uefi::DeviceTree,
-    processor::description::x86_64::cpu::initial_apic_id,
-};
+use core::arch::asm;
+use limen_server::metal::{module::treaty::Machine, platform::firmware::uefi::DeviceTree};
 use uefi::proto::pi::mp::MpServices;
 
 pub const MACHINE: Machine = Machine::X86_64;
@@ -17,7 +14,7 @@ pub fn capture() -> Option<DeviceTree<'static>> {
 }
 
 pub fn processor() -> usize {
-    usize::from(initial_apic_id(__cpuid(1).ebx))
+    unsafe { metal_platform::uefi::boot_processor() }
 }
 
 pub fn write_byte(byte: u8) -> bool {

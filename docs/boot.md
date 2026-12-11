@@ -19,10 +19,32 @@ firmware-buffer ranges carried by admission. A rejected handoff uses early
 diagnostics and requests failure shutdown.
 [Entry](../server/src/entry/boot/mod.rs) · [Boot Treaty](../server/src/metal/platform/boot/treaty/mod.rs)
 
-On RV64 the image links its materials with `limen_riscv_major!`. OpenSBI enters
+On RV64 the image links its materials with `limen_riscv_major!` and supplies
+the protection, local registers, SBI transport and MMU operations selected by
+its Platform. It selects local interrupt and Sstc registers with
+`limen_supervisor_interrupts!`.
+OpenSBI enters
 one major Hart. The entry loads the linked stack pointer and installs the
 diagnostic vector, then clears BSS using registers alone before calling Rust.
-UEFI images pass their statically supplied `MajorMaterial` at handoff. Each
+UEFI images define `limen_processor_registers!`, `limen_mmu_maintenance!` and the
+native `limen_mmu_root!` or `limen_cache_publication!` operation selected by the
+entry profile, then pass their statically supplied `MajorMaterial` at handoff.
+AArch64 images select the native major and minor EL1 entry with
+`limen_arm_startup!(metal_platform::uefi::El1Startup)`. This selection
+uses the original Server launch record. The Backend captures the EL1
+controls and cleans the released record before the Server requests PSCI wake.
+AArch64 images select the terminal vectors and fault-register readback with
+`limen_arm_terminal!(metal_platform::uefi::El1Terminal)`. The Server supplies
+the original emergency stack claim and diagnostic reporter.
+They bind the AAPCS64 continuation, EL1 IRQ frame and EL0 integer entry with
+`limen_arm_execution!(metal_platform::uefi::El1Execution)`. The Server supplies
+the original IRQ stack, dispatch and return authority.
+AArch64 images select the GIC Group 1 CPU registers with
+`limen_gic_cpu_registers!` and the original virtual timer comparator with
+`limen_virtual_comparator!` when using those mechanisms. They select the EL1
+root registers and sealed Lower transition bytes with `limen_arm_translation!`.
+x86_64 images select the local APIC register operations with
+`limen_xapic_registers!`. Each
 stack must be positively sized, 16-byte aligned and sufficient for the
 trusted caller's actual frames. HSM starts minors only after the major handoff.
 The stack resides in the
@@ -72,9 +94,13 @@ minor can still enter. [Launch state and safety contract](../server/src/metal/pr
 
 ## Adding a backend
 
-Put the native startup instructions together in
-`metal/processor/executor/<arch>/{major,minor}.rs`.
-Place each entry's instructions and operands in its Rust naked function.
+AArch64's [native startup](../metal/aarch64/src/processor/startup.rs) uses
+the Image-selected [entry contract](../metal/src/processor/entry/arm.rs).
+Its Minor entry acquires and claims the Server's original publication
+using the supplied layout, then branches on the supplied stack.
+The RV64 and x86_64 startup instructions currently live under
+`server/src/metal/processor/executor/<arch>/`.
+Keep each native entry's instructions and operands in its Rust naked function.
 Refer to Rust-owned entries and storage with `sym`, sizes and offsets with
 `const`, and align the function when required by the CPU. Export a fixed name
 when an external consumer requires it, as the RV64 ELF linker does for `_start`.

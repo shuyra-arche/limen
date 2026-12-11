@@ -20,7 +20,7 @@ Run from the repository root to select the pinned toolchain.
 
 ```sh
 RUSTFLAGS=-Dwarnings cargo test --locked --workspace
-cargo test --locked --manifest-path server/verify/Cargo.toml --target x86_64-unknown-linux-gnu
+cargo test --locked --manifest-path verify/Cargo.toml --target x86_64-unknown-linux-gnu
 ```
 
 Private owner unit tests use the controlled Host processor and Sync fixture
@@ -46,7 +46,7 @@ cargo test --locked -p limen-server --test metal -- platform::description::devic
 The Identity compiler fixture and independent Module ELF Host package retain
 their own compilation boundaries. They are not QEMU scenarios.
 
-The verification workspace at `server/verify/` explicitly includes the Host
+The verification workspace at `verify/` explicitly includes the Host
 runner, machine observers, Guest support and the final image packages under
 `verify/image/`. It shares one lockfile; its default member is only the Host
 runner. Select the actual Package and target explicitly for guest or observer
@@ -175,7 +175,7 @@ missing, malformed or unsupported declaration, including a mismatch between
 the requested purpose and the compiled callback, before starting QEMU. The kernel still discovers real hardware
 through the original firmware inputs. Debug and Release use the same rules.
 
-Install the exact QEMU version from [qemu.version](../verify/qemu.version), the required
+Install the exact QEMU version from [qemu.version](../../verify/qemu.version), the required
 firmware, and the selected Rust guest target. Only `module-guest` needs the
 additional bare target for its independent AArch64 or x86_64 ELF images;
 ordinary UEFI guests can compile without it.
@@ -184,9 +184,9 @@ ordinary UEFI guests can compile without it.
 rustup target add riscv64gc-unknown-none-elf aarch64-unknown-uefi x86_64-unknown-uefi
 # Only for Module guests on the corresponding UEFI architecture:
 rustup target add aarch64-unknown-none x86_64-unknown-none
-CARGO_PROFILE_DEV_PANIC=unwind cargo build --locked --manifest-path server/verify/Cargo.toml \
+CARGO_PROFILE_DEV_PANIC=unwind cargo build --locked --manifest-path verify/Cargo.toml \
     -p kernel-verification --target x86_64-unknown-linux-gnu
-runner="$PWD/server/verify/target/x86_64-unknown-linux-gnu/debug/verify"
+runner="$PWD/verify/target/x86_64-unknown-linux-gnu/debug/verify"
 ```
 
 Run a single test with native Cargo selection and a fresh evidence root:
@@ -195,7 +195,7 @@ Run a single test with native Cargo selection and a fresh evidence root:
 target=riscv64gc-unknown-none-elf
 config="target.$target.runner=['$runner','native','--evidence-root','/tmp/limen-guest']"
 cargo -Z panic-abort-tests --config "$config" test --locked \
-    --manifest-path server/verify/Cargo.toml -p riscv64-guest \
+    --manifest-path verify/Cargo.toml -p riscv64-guest \
     --target "$target" --test aplic
 ```
 
@@ -314,11 +314,11 @@ its own native terminal evidence and process settlement.
 
 ## Host-assisted observations
 
-The `machine-observer` package in `../verify/runner/observe/` uses ordinary Host
+The `machine-observer` package in `../../verify/runner/observe/` uses ordinary Host
 libtest and the shared runner library. Its tests require a selected guest
 architecture, profile and machine tools. The default runner Host tests do
 not select this package. Nested guest Cargo invocations use
-`server/verify/target/observed/` to keep their build lock and artifacts
+`verify/target/observed/` to keep their build lock and artifacts
 separate from the outer Host test invocation. Cargo discovers all its integration targets with
 `--tests`. A small build script derives the observed ISA from the actual
 `LIMEN_TEST_TARGET` triple, independently of the Host compiler target.
@@ -347,7 +347,7 @@ Install `gdb-multiarch` (or set `GDB_MULTIARCH`) for this test.
 
 ```sh
 LIMEN_TEST_TARGET=riscv64gc-unknown-none-elf LIMEN_TEST_PROFILE=debug \
-    cargo test --locked --manifest-path server/verify/Cargo.toml \
+    cargo test --locked --manifest-path verify/Cargo.toml \
     -p machine-observer --target x86_64-unknown-linux-gnu \
     --test boot-fault -- --test-threads=1
 ```
@@ -443,7 +443,7 @@ subtract mechanically.
 target=riscv64gc-unknown-none-elf
 config="target.$target.runner=['$runner','bench','--evidence-root','/tmp/limen-bench']"
 cargo -Z panic-abort-tests --config "$config" bench --locked \
-    --manifest-path server/verify/Cargo.toml -p kernel-guest \
+    --manifest-path verify/Cargo.toml -p kernel-guest \
     --target "$target" --bench clock
 ```
 
@@ -459,7 +459,7 @@ a measurement-purpose executable:
 ~~~sh
 mkdir -p /tmp/limen-set
 cargo -Z panic-abort-tests bench --locked --no-run --message-format=json-render-diagnostics \
-    --manifest-path server/verify/Cargo.toml \
+    --manifest-path verify/Cargo.toml \
     -p kernel-guest -p riscv64-guest \
     --target "$target" --benches > /tmp/limen-set/artifacts.jsonl
 "$runner" bench-set --artifacts /tmp/limen-set/artifacts.jsonl \
@@ -506,7 +506,7 @@ entries and Kernel source changes do not trigger measurements. Ordinary pushes d
 automatically run measurements; select a revision
 with workflow dispatch once the workflow is on the default branch.
 Target CI runs correctness tests only. Both workflows
-share the pinned QEMU and Rust preparation scripts in `../verify/runner/ci/`, but
+share the pinned QEMU and Rust preparation scripts in `../../verify/runner/ci/`, but
 neither workflow depends on the other's verdict. Check still validates
 shared infrastructure, including Host tests of measurement parsing.
 A failed counter, topology or minor-start admission is a failed
@@ -545,4 +545,4 @@ recorded conditions do not establish identical host scheduling or CPU
 frequency. These are descriptive observations, not statistical significance
 or a performance gate.
 
-See [Runner](../verify/runner/README.md) for the execution and evidence boundary.
+See [Runner](../../verify/runner/README.md) for the execution and evidence boundary.

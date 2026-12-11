@@ -1,4 +1,4 @@
-//! Observe the installed EL1 terminal vectors with an unusable interrupted SP.
+//! Observe early and installed EL1 vectors with an unusable interrupted SP.
 
 use core::{
     arch::{asm, naked_asm},
@@ -22,12 +22,15 @@ fn vector() -> usize {
     address
 }
 
-pub(crate) fn check(use_sp_el0: bool) -> ! {
+pub(crate) fn check(use_sp_el0: bool, install: bool) -> ! {
     let early = vector();
-    unsafe { RUNTIME.install() }.unwrap();
-    let installed = vector();
-    assert_ne!(installed, early);
-    assert!(installed.is_multiple_of(2048));
+    assert!(early.is_multiple_of(2048));
+    if install {
+        unsafe { RUNTIME.install() }.unwrap();
+        let installed = vector();
+        assert_ne!(installed, early);
+        assert!(installed.is_multiple_of(2048));
+    }
     let pc = (&raw const limen_arm_terminal_fault_pc).addr();
     writeln!(
         console().unwrap(),

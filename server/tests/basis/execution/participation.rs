@@ -1,3 +1,4 @@
+use guest::LocalStorage;
 use guest::execution::Resident;
 use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
@@ -14,10 +15,7 @@ use limen_server::cross::participation;
 use limen_server::cross::participation::Error as ParticipationError;
 use limen_server::metal::processor::treaty::DispatchError;
 use limen_server::metal::processor::treaty::RuntimeEntry;
-use limen_server::metal::{
-    processor::treaty::{LocalStorage, Stack},
-    sync::treaty::Supply,
-};
+use limen_server::metal::{processor::treaty::Stack, sync::treaty::Supply};
 pub const MAJOR_BYTES: usize = 40 * 1024;
 pub const MAJOR_NODES: usize = 5;
 const MINOR_BYTES: usize = 32 * 1024;
@@ -61,13 +59,13 @@ static mut DISPATCHERS: limen_server::metal::processor::treaty::Dispatchers<Occu
     limen_server::metal::processor::treaty::Dispatchers::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY }; 4];
 static MINOR_STACK: Stack<MINOR_BYTES> = Stack::new();
-static MINOR_LOCAL: LocalStorage<MINOR_NODES> = LocalStorage::new(Supply::new());
+static MINOR_LOCAL: LocalStorage<MINOR_NODES> = LocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static THIRD_STACK: Stack<{ 32 * 1024 }> = Stack::new();
-static THIRD_LOCAL: LocalStorage<5> = LocalStorage::new(Supply::new());
+static THIRD_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
 static THIRD: Minor = Minor::new(&THIRD_STACK, &THIRD_LOCAL);
 static FOURTH_STACK: Stack<{ 32 * 1024 }> = Stack::new();
-static FOURTH_LOCAL: LocalStorage<5> = LocalStorage::new(Supply::new());
+static FOURTH_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
 static FOURTH: Minor = Minor::new(&FOURTH_STACK, &FOURTH_LOCAL);
 static EXTRA: AtomicU8 = AtomicU8::new(0);
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();

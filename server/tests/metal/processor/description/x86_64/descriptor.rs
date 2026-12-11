@@ -5,13 +5,14 @@ fn native_gate_encodes_one_entry_for_terminal_and_runtime() {
     let address = 0xfedc_ba98_7654_3210usize;
     for ist in 0..=7 {
         let gate = Gate::interrupt(address, 0x38, ist);
-        assert_eq!({ gate.offset_low }, 0x3210);
-        assert_eq!({ gate.offset_middle }, 0x7654);
-        assert_eq!({ gate.offset_high }, 0xfedc_ba98);
-        assert_eq!({ gate.selector }, 0x38);
-        assert_eq!({ gate.ist }, ist);
-        assert_eq!({ gate.attributes }, 0x8e);
-        assert_eq!({ gate.reserved }, 0);
+        // The packed machine representation has no padding.
+        let bytes: [u8; 16] = unsafe { core::mem::transmute(gate) };
+        assert_eq!(
+            bytes,
+            [
+                0x10, 0x32, 0x38, 0, ist, 0x8e, 0x54, 0x76, 0x98, 0xba, 0xdc, 0xfe, 0, 0, 0, 0
+            ],
+        );
     }
     assert_eq!(IDT_ENTRIES * size_of::<Gate>(), 4096);
 }
@@ -26,9 +27,16 @@ fn task_descriptor_encodes_original_address_and_tss_extent() {
     assert_eq!(low >> 56, 0xab);
     assert_eq!(high, 0x1234);
     let tss = TaskState::kernel([1, 2, 3, 4, 5, 6, 7]);
-    assert_eq!({ tss.interrupt }, [1, 2, 3, 4, 5, 6, 7]);
-    assert_eq!({ tss.privilege }, [0; 3]);
-    assert_eq!({ tss.io_map }, 104);
+    // The packed native TSS has no padding bytes.
+    let bytes: [u8; 104] = unsafe { core::mem::transmute(tss) };
+    for (index, slot) in bytes[36..92].chunks_exact(8).enumerate() {
+        assert_eq!(
+            u64::from_le_bytes(slot.try_into().unwrap()),
+            index as u64 + 1
+        );
+    }
+    assert_eq!(bytes[4..28], [0; 24]);
+    assert_eq!(u16::from_le_bytes(bytes[102..].try_into().unwrap()), 104);
     let descriptor = Descriptor {
         limit: 0xfff,
         base: address,

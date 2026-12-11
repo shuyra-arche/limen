@@ -9,13 +9,16 @@ use super::{
     description::Aarch64Mmu,
     format::{Format, Root},
 };
+use crate::metal::memory::mmu::native_ops::maintenance;
 use crate::metal::memory::mmu::treaty::{Context, LocalContext, SwitchError};
 use crate::metal::processor::treaty::try_current_processor;
-use core::{
-    arch::{asm, global_asm},
-    ptr::NonNull,
-};
+use core::ptr::NonNull;
 use limen_treaty::model::PhysicalAddress;
+use metal::memory::mmu::arm::{El1Controls, El1Operations, Walk};
+
+unsafe extern "Rust" {
+    safe static LIMEN_ARM_TRANSLATION: El1Operations;
+}
 
 const LOWER_SIZE: u64 = 0x3f;
 const LOWER_WALK_DISABLED: u64 = 1 << 7;
@@ -29,12 +32,13 @@ impl Controls {
     /// # Safety
     /// Execute on the intended PE with EL1 translation system register access.
     pub unsafe fn current() -> Self {
-        let (mair, tcr, ttbr0, ttbr1, sctlr);
-        unsafe {
-            asm!("mrs {}, mair_el1", "mrs {}, tcr_el1", "mrs {}, ttbr0_el1", "mrs {}, ttbr1_el1",
-                "mrs {}, sctlr_el1", out(reg) mair, out(reg) tcr, out(reg) ttbr0, out(reg) ttbr1,
-                out(reg) sctlr, options(nostack, nomem, preserves_flags));
-        }
+        let El1Controls {
+            mair,
+            tcr,
+            ttbr0,
+            ttbr1,
+            sctlr,
+        } = unsafe { (LIMEN_ARM_TRANSLATION.controls)() };
         Self {
             mair,
             tcr,
@@ -47,10 +51,7 @@ impl Controls {
     /// # Safety
     /// Execute on the PE described by this snapshot with MMFR0 access.
     unsafe fn local_format(self, root: Root) -> Option<Format> {
-        let features;
-        unsafe {
-            asm!("mrs {}, ID_AA64MMFR0_EL1", out(reg) features, options(nostack, nomem, preserves_flags));
-        }
+        let features = unsafe { (LIMEN_ARM_TRANSLATION.features)() };
         self.format(root, Aarch64Mmu::describe(features))
     }
 }
@@ -147,13 +148,7 @@ pub unsafe fn admit_boot_upper(
 /// The actual relocation-free instruction sequence for a trusted Lower
 /// transition. Place it in stable executable Upper storage before admission.
 pub fn boot_lower_code() -> &'static [u8] {
-    unsafe extern "C" {
-        static limen_boot_lower_start: u8;
-        static limen_boot_lower_end: u8;
-    }
-    let start = &raw const limen_boot_lower_start;
-    let end = (&raw const limen_boot_lower_end).addr();
-    unsafe { core::slice::from_raw_parts(start, end - start.addr()) }
+    (LIMEN_ARM_TRANSLATION.boot_lower_code)()
 }
 
 /// Admit the exact active boot Lower root with a separately retained Upper.
@@ -415,31 +410,19 @@ unsafe impl NativeInstallation for NativeRoot {
     }
 
     unsafe fn order_table(&self) {
-        unsafe { asm!("dsb ishst", options(nostack, preserves_flags)) };
+        unsafe { maintenance().order_table() };
     }
 
     unsafe fn synchronize_tree(&self) {
-        unsafe {
-            asm!(
-                "dsb ishst",
-                "tlbi vmalle1is",
-                "dsb ish",
-                "isb",
-                options(nostack, preserves_flags)
-            );
-        }
+        unsafe { maintenance().synchronize_tree() };
     }
 
     unsafe fn synchronize_instructions(&self) {
-        unsafe { asm!("dsb ish", "ic iallu", "dsb ish", "isb", options(nostack)) };
+        unsafe { maintenance().synchronize_instructions() };
     }
 
     unsafe fn synchronize_leaf(&self, address: limen_treaty::model::InternalAddress) {
-        let operand = (address.get() >> 12) & ((1u64 << 44) - 1);
-        unsafe {
-            asm!("dsb ish", "tlbi vaae1is, {operand}", "dsb ish", "isb",
-                operand = in(reg) operand, options(nostack, preserves_flags));
-        }
+        unsafe { maintenance().synchronize_leaf(address.get()) };
     }
 
     unsafe fn install(&self, next: Controls) {
@@ -449,59 +432,13 @@ unsafe impl NativeInstallation for NativeRoot {
             unsafe { transfer(next.tcr, next.ttbr0, path.stack_top, path.vector) };
             return;
         }
-        let disable_walk = match self.format.root {
-            Root::Lower => LOWER_WALK_DISABLED,
-            Root::Upper => UPPER_WALK_DISABLED,
+        let (walk, base) = match self.format.root {
+            Root::Lower => (Walk::Lower, next.ttbr0),
+            Root::Upper => (Walk::Upper, next.ttbr1),
         };
-        let disabled = next.tcr | disable_walk;
-        unsafe {
-            asm!("msr tcr_el1, {}", "isb", "dsb ishst", "tlbi vmalle1is", "dsb ish", "isb",
-                in(reg) disabled, options(nostack, preserves_flags));
-            match self.format.root {
-                Root::Lower => {
-                    asm!("msr ttbr0_el1, {}", in(reg) next.ttbr0, options(nostack, preserves_flags))
-                }
-                Root::Upper => {
-                    asm!("msr ttbr1_el1, {}", in(reg) next.ttbr1, options(nostack, preserves_flags))
-                }
-            }
-            asm!("isb", "msr tcr_el1, {}", "isb", in(reg) next.tcr, options(nostack, preserves_flags));
-        }
+        unsafe { (LIMEN_ARM_TRANSLATION.replace)(walk, next.tcr, base) };
     }
 }
-
-global_asm!(
-    r#"
-    .text
-    .p2align 2
-    .globl limen_boot_lower_start
-limen_boot_lower_start:
-    mov x9, sp
-    mrs x10, vbar_el1
-    mov sp, x2
-    stp x9, x10, [sp, #-16]!
-    msr vbar_el1, x3
-    isb
-    orr x11, x0, #0x80
-    dsb ishst
-    msr tcr_el1, x11
-    isb
-    tlbi vmalle1is
-    dsb ish
-    isb
-    msr ttbr0_el1, x1
-    isb
-    ldp x9, x10, [sp], #16
-    msr tcr_el1, x0
-    isb
-    msr vbar_el1, x10
-    isb
-    mov sp, x9
-    ret
-    .globl limen_boot_lower_end
-limen_boot_lower_end:
-"#
-);
 
 impl LocalContext<'_> {
     /// Read the single exact Lower slot shared from the actual predecessor.

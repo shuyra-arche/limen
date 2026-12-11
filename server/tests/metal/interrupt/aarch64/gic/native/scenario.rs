@@ -1,11 +1,12 @@
 //! QEMU virt hands the guest an identity-mapped physical GIC with a single
 //! security state. Keep the PE IRQ/FIQ masks closed and poll its real IAR.
 
+use guest::LocalStorage;
 use guest::platform::Vector;
 use limen_server::metal::interrupt::treaty::{AbsoluteTimer, ClaimId, Completion, HardwareClaim};
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 use limen_server::metal::processor::treaty::{
-    InstallError, Interrupt, LocalStorage, Minor, RuntimeTrap, Stack, Startup,
+    InstallError, Interrupt, Minor, RuntimeTrap, Stack, Startup,
 };
 use limen_server::{basis::room::IdleObservation, entry::hook::Binding};
 
@@ -107,7 +108,7 @@ fn wait_for_claim(receiver: &mut CpuInterface<'_>, expected: usize) -> ClaimId {
 }
 
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
-static MINOR_LOCAL: LocalStorage<5> = LocalStorage::new(Supply::new());
+static MINOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static MINOR_FRAME: LeafLock<Option<FrameHandoff<'static>>> = LeafLock::new(None);
 static MINOR_SIGNAL: LeafLock<Option<Sgi<'static>>> = LeafLock::new(None);
@@ -416,7 +417,7 @@ fn start_minor(tree: &DeviceTree<'_>, processor: usize, frame: Frame<'static>) {
     let psci = PsciDescription::read(tree)
         .unwrap()
         .expect("GIC fixture PSCI");
-    let psci = unsafe { psci.verify() }.unwrap();
+    let psci = unsafe { psci.verify::<guest::PsciTransport>() }.unwrap();
     unsafe { psci.verify_affinity(processor, false) }.unwrap();
     MINOR_FRAME
         .acquire(|slot| {
@@ -515,8 +516,10 @@ fn check_virtual_timer(
     let mut ppi = unsafe { frame.reserve_ppi(&bindings, role, 0x10) }.unwrap();
     let mut receiver = unsafe { CpuInterface::admit(frame) }
         .unwrap_or_else(|(_, reason)| panic!("timer PPI CPU Interface: {reason:?}"));
-    let distinct_counter = unsafe { VirtualCounter::admit(counter, major) }.unwrap();
-    let counter = unsafe { VirtualCounter::admit(counter, major) }.unwrap();
+    let distinct_counter =
+        unsafe { VirtualCounter::admit::<guest::CounterRegister>(counter, major) }.unwrap();
+    let counter =
+        unsafe { VirtualCounter::admit::<guest::CounterRegister>(counter, major) }.unwrap();
     let clock = counter.clock();
     let mut captured = false;
     for delay in [Duration::from_secs(5), Duration::from_millis(10)] {

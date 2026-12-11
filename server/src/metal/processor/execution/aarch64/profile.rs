@@ -39,67 +39,18 @@ fn sme_128_allowed(isa: Aarch64Isa, access: Cpacr, pfr1: u64) -> bool {
 /// The caller has checked the actual EL1 context and its ordinary mask.
 #[cfg(all(limen_target, target_arch = "aarch64"))]
 pub(in crate::metal::processor::execution) fn ready() -> bool {
-    use core::arch::asm;
-
-    let (features, additional, access): (u64, u64, usize);
-    unsafe {
-        asm!(
-            "mrs {}, ID_AA64PFR0_EL1",
-            "mrs {}, ID_AA64PFR1_EL1",
-            "mrs {}, CPACR_EL1",
-            out(reg) features, out(reg) additional, out(reg) access,
-            options(nomem, nostack, preserves_flags),
-        )
-    };
-    let isa = Aarch64Isa::describe(features);
-    let access = Cpacr::from_bits(access);
+    let native = super::execution();
+    let controls = unsafe { (native.profile)() };
+    let isa = Aarch64Isa::describe(controls.features);
+    let access = Cpacr::from_bits(controls.access);
     if base_simd(isa, access) {
         return true;
     }
-    let streaming = sme_128_allowed(isa, access, additional);
-    if !streaming && !sve_128_allowed(isa, access, additional) {
+    let streaming = sme_128_allowed(isa, access, controls.additional);
+    if !streaming && !sve_128_allowed(isa, access, controls.additional) {
         return false;
     }
-    let bytes: usize;
-    unsafe {
-        asm!(
-            ".arch_extension sve",
-            "rdvl {}, #1",
-            out(reg) bytes,
-            options(nomem, nostack, preserves_flags),
-        );
-    }
-    bytes == 16 && (!streaming || sme_ready())
-}
-
-#[cfg(all(limen_target, target_arch = "aarch64"))]
-fn sme_ready() -> bool {
-    use core::arch::asm;
-
-    const FA64: u64 = 1 << 63;
-    const FA64_ENABLE: u64 = 1 << 31;
-    const ZT0_ENABLE: u64 = 1 << 30;
-    let (features, controls, state, bytes): (u64, u64, u64, usize);
-    unsafe {
-        asm!(
-            ".arch_extension sme",
-            "mrs {}, S3_0_C0_C4_5",
-            "mrs {}, S3_0_C1_C2_6",
-            "mrs {}, S3_3_C4_C2_2",
-            "rdsvl {}, #1",
-            out(reg) features, out(reg) controls, out(reg) state, out(reg) bytes,
-            options(nomem, nostack, preserves_flags),
-        );
-    }
-    let version = (features >> 56) & 0xf;
-    // FA64 permits the complete fixed-width Q and FFR instructions in
-    // Streaming mode. SME2 and SME2.1 additionally own ZT0.
-    matches!(version, 0..=2)
-        && features & FA64 != 0
-        && controls & FA64_ENABLE != 0
-        && (version == 0 || controls & ZT0_ENABLE != 0)
-        && state == 0
-        && bytes == 16
+    unsafe { (native.fixed_width)(streaming) }
 }
 
 #[cfg(test)]

@@ -47,7 +47,8 @@ pub fn observe<const N: usize>(boot: &Boot<'_>, work: impl FnOnce(&Clock, [usize
         );
         let tree = boot.device_tree_description().unwrap();
         let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
-        let counter = unsafe { Counter::admit(timebase, major as u64) }.unwrap();
+        let counter =
+            unsafe { Counter::admit::<guest::CounterRegister>(timebase, major as u64) }.unwrap();
         assert_eq!(counter.clock().processor(), major);
         work(counter.clock(), processors);
     }
@@ -71,7 +72,8 @@ pub fn observe<const N: usize>(boot: &Boot<'_>, work: impl FnOnce(&Clock, [usize
             }),
         );
         let description = GenericCounter::describe(&tree).unwrap().unwrap();
-        let counter = unsafe { VirtualCounter::admit(description, major) }.unwrap();
+        let counter =
+            unsafe { VirtualCounter::admit::<guest::CounterRegister>(description, major) }.unwrap();
         assert_eq!(counter.clock().processor(), major);
         work(counter.clock(), processors);
     }

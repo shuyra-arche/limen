@@ -44,7 +44,7 @@ pub(super) unsafe fn directory() -> (Storage<'static>, StreamTable) {
     )
 }
 
-#[path = "../../../../../../../../verify/guest/pci/ecam.rs"]
+#[path = "../../../../../../../../../verify/image/guest/pci/ecam.rs"]
 mod pci;
 use pci::Edu;
 use pci::RID;

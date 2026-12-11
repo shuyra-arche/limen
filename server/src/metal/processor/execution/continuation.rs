@@ -52,7 +52,7 @@ enum Held {
 impl Continuation {
     pub(crate) const fn new() -> Self {
         Self {
-            saved: UnsafeCell::new(Saved::EMPTY),
+            saved: UnsafeCell::new(<Saved as NativeSwitch>::EMPTY),
             suspension: UnsafeCell::new(None),
         }
     }
@@ -141,7 +141,7 @@ impl Continuation {
 
     /// Requires an inactive context with no permitted future entry.
     pub(crate) unsafe fn retire(&self) {
-        unsafe { self.saved.get().write(Saved::EMPTY) };
+        unsafe { self.saved.get().write(<Saved as NativeSwitch>::EMPTY) };
         unsafe {
             *self.suspension.get() = None;
         }

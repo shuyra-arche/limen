@@ -9,5 +9,6 @@ mod material;
 pub(in crate::metal::processor) mod user;
 
 pub(in crate::metal::processor::execution) use capture::Native;
+pub(super) use capture::dispatch;
 pub(in crate::metal::processor) use capture::request_return;
 pub(in crate::metal::processor::execution) use material::Material;

@@ -1,0 +1,170 @@
+//! The standard guest image boundary. Behavior determines the harness.
+#[macro_export]
+macro_rules! entry {
+    (
+        platform: $platform:expr,
+        $(prepare: $prepare:expr,)?
+        $(major: ($stack:expr, $nodes:expr),)?
+        test: collected $(=> $after:expr)?,
+    ) => {
+        $crate::entry! {
+            @test [
+                platform: $platform,
+                $(prepare: $prepare,)?
+                $(major: ($stack, $nodes),)?
+            ]
+            collected $(=> $after)?;
+        }
+    };
+    (
+        platform: $platform:expr,
+        $(prepare: $prepare:expr,)?
+        $(major: ($stack:expr, $nodes:expr),)?
+        test: $test:expr,
+    ) => {
+        $crate::entry! {
+            @test [
+                platform: $platform,
+                $(prepare: $prepare,)?
+                $(major: ($stack, $nodes),)?
+            ]
+            $test;
+        }
+    };
+    (
+        platform: $platform:expr,
+        $(prepare: $prepare:expr,)?
+        $(major: ($stack:expr, $nodes:expr),)?
+        bench: $bench:expr,
+    ) => {
+        $crate::entry! {
+            @emit [
+                platform: $platform,
+                $(prepare: $prepare,)?
+                $(major: ($stack, $nodes),)?
+            ]
+            []
+            $crate::Purpose::Bench, $crate::scenario, $bench
+        }
+    };
+    (
+        @test [$($setup:tt)*]
+        collected $(=> $after:expr)?; $($item:item)*
+    ) => {
+        $crate::entry! {
+            @emit [$($setup)*] [$($item)*]
+            $crate::Purpose::Test, $crate::run, $crate::entry!(@callback $($after)?)
+        }
+    };
+    (
+        @test [$($setup:tt)*]
+        $test:expr; $($item:item)*
+    ) => {
+        $crate::entry! {
+            @emit [$($setup)*] [$($item)*]
+            $crate::Purpose::Test, $crate::scenario, $test
+        }
+    };
+    (@callback) => { |_: $crate::Boot<'_>| {} };
+    (@callback $callback:expr) => { $callback };
+    (
+        @emit [
+            platform: $platform:expr,
+            $(prepare: $prepare:expr,)?
+            $(major: ($stack:expr, $nodes:expr),)?
+        ]
+        [$($item:item)*]
+        $purpose:expr, $harness:path, $operation:expr
+    ) => {
+        // Each Cargo target declares its own behavior and collected cases.
+        $($item)*
+        $crate::declare!($platform, $purpose);
+
+        #[cfg(limen_handoff = "sbi")]
+        $crate::entry!(@major $($stack, $nodes)?);
+
+        #[cfg(limen_handoff = "uefi")]
+        $crate::limen_processor_registers!($crate::ProcessorRegisters);
+        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+        limen_server::limen_arm_startup!($crate::El1Startup);
+        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+        limen_server::limen_arm_terminal!($crate::El1Terminal);
+        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+        limen_server::limen_arm_execution!($crate::El1Execution);
+        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
+        limen_server::limen_x86_startup!($crate::LongModeStartup);
+        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
+        limen_server::limen_x86_terminal!($crate::LongModeTerminal);
+        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
+        limen_server::limen_x86_execution!($crate::LongModeExecution);
+        #[cfg(limen_handoff = "uefi")]
+        limen_server::limen_mmu_maintenance!($crate::MmuRegisters);
+        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
+        limen_server::limen_mmu_root!($crate::MmuRegisters);
+        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
+        limen_server::limen_x86_translation!($crate::MmuRegisters);
+        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
+        limen_server::limen_xapic_registers!($crate::XapicRegisters);
+        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+        limen_server::limen_cache_publication!($crate::CacheMaintenance);
+        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+        limen_server::limen_device_barrier!($crate::DeviceBarrier);
+        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+        limen_server::limen_arm_translation!($crate::MmuRegisters);
+        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+        limen_server::limen_gic_cpu_registers!($crate::GicCpuRegisters);
+        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+        limen_server::limen_virtual_comparator!($crate::VirtualComparator);
+
+        #[cfg(limen_handoff = "uefi")]
+        #[uefi::entry]
+        fn main() -> uefi::Status {
+            $crate::entry!(@load [$($stack, $nodes)?] $($prepare)?)
+        }
+
+        fn harness(cases: &[&dyn Fn()]) {
+            $harness(cases);
+        }
+
+        #[unsafe(no_mangle)]
+        extern "Rust" fn limen_platform_ready(boot: $crate::Boot<'_>) -> ! {
+            collected();
+            let operation: fn($crate::Boot<'_>) = $operation;
+            operation(boot);
+            $crate::finish()
+        }
+
+        #[panic_handler]
+        fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
+            $crate::reject(info)
+        }
+    };
+    (@major) => {
+        $crate::entry!(@major 32 * 1024, 5);
+    };
+    (@major $stack:expr, $nodes:expr) => {
+        $crate::rv64_sbi_entry!();
+        limen_server::limen_riscv_execution!($crate::SupervisorExecution);
+        limen_server::limen_supervisor_interrupts!($crate::SupervisorRegisters);
+        limen_server::limen_device_barrier!($crate::DeviceBarrier);
+        $crate::limen_riscv_major!(
+            stack: $stack,
+            nodes: $nodes,
+            protection: $crate::ProcessorMasking,
+            firmware: $crate::SbiTransport,
+            registers: $crate::ProcessorRegisters,
+            mmu: $crate::MmuRegisters,
+            startup: $crate::SupervisorStartup,
+            terminal: $crate::SupervisorTerminal,
+        );
+    };
+    (@load [] $($prepare:expr)?) => {
+        $crate::entry!(@load [64 * 1024, 5] $($prepare)?)
+    };
+    (@load [$stack:expr, $nodes:expr]) => {
+        $crate::load_major!(|| Ok(()), $stack, $nodes)
+    };
+    (@load [$stack:expr, $nodes:expr] $prepare:expr) => {
+        $crate::load_major!($prepare, $stack, $nodes)
+    };
+}

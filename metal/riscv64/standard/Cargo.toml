@@ -1,0 +1,8 @@
+[package]
+name = "metal-riscv64"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[target.'cfg(all(target_arch = "riscv64", target_os = "none"))'.dependencies]
+metal = { path = "../.." }

@@ -1,8 +1,7 @@
 //! Firmware calls required by the trusted boot prefix.
 
-use core::arch::asm;
-
 use super::probe::{DEBUG_CONSOLE, Extensions, SYSTEM_RESET};
+use crate::metal::platform::boot::treaty::sbi_transport;
 
 pub(in crate::metal::platform::firmware) const BASE: usize = 0x10;
 
@@ -27,17 +26,6 @@ pub(in crate::metal::platform::firmware) fn call(
     second: usize,
     third: usize,
 ) -> (isize, usize) {
-    let (error, value);
-    unsafe {
-        asm!(
-            "ecall",
-            inlateout("a0") first => error,
-            inlateout("a1") second => value,
-            in("a2") third,
-            in("a6") function,
-            in("a7") extension,
-            options(nostack),
-        );
-    }
-    (error, value)
+    // Extension callers establish the conditions of their probe or service.
+    unsafe { sbi_transport().invoke(extension, function, first, second, third) }
 }

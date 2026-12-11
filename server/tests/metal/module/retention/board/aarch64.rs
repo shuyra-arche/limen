@@ -1,4 +1,3 @@
-use core::arch::asm;
 use limen_server::metal::module::treaty::Machine;
 use limen_server::metal::{
     platform::description::treaty::devicetree::DeviceTree,
@@ -6,19 +5,17 @@ use limen_server::metal::{
     platform::firmware::uefi::DeviceTree as LoaderTree,
     processor::description::aarch64::cpu::Aarch64Cpus,
 };
+use metal_platform::uefi::PsciTransport;
 use uefi::Status;
 
-#[path = "../../../../../verify/guest/uefi/devicetree.rs"]
-mod devicetree;
-
-#[path = "../../../../../verify/guest/uefi/pl011.rs"]
+#[path = "../../../../../../verify/image/guest/uefi/pl011.rs"]
 mod pl011;
 
 pub const MACHINE: Machine = Machine::Aarch64;
 pub const NAME: &str = "virt";
 
 pub fn capture() -> Option<LoaderTree<'static>> {
-    let bytes = devicetree::copy(|bytes| {
+    let validate = |bytes: &[u8]| {
         let tree = DeviceTree::new(bytes).map_err(|_| Status::COMPROMISED_DATA)?;
         let cpus = Aarch64Cpus::read(&tree)
             .map_err(|_| Status::COMPROMISED_DATA)?
@@ -35,22 +32,22 @@ pub fn capture() -> Option<LoaderTree<'static>> {
             return Err(Status::UNSUPPORTED);
         }
         unsafe {
-            let psci = psci.verify().map_err(|_| Status::UNSUPPORTED)?;
+            let psci = psci
+                .verify::<PsciTransport>()
+                .map_err(|_| Status::UNSUPPORTED)?;
             psci.verify_affinity(usize::try_from(cpu.id()).unwrap(), true)
                 .map_err(|_| Status::DEVICE_ERROR)?;
         }
         Ok(())
-    })
-    .unwrap();
+    };
+    // The strict NX firmware retains the original config table through
+    // capture and reserves the copied DTB throughout the loader handoff.
+    let bytes = unsafe { metal_platform::uefi::copy_device_tree(validate) }.unwrap();
     Some(LoaderTree::Memory(bytes))
 }
 
 pub fn processor() -> usize {
-    let affinity: usize;
-    unsafe {
-        asm!("mrs {}, MPIDR_EL1", out(reg) affinity, options(nomem, nostack, preserves_flags))
-    };
-    affinity & 0xff_00ff_ffff
+    unsafe { metal_platform::uefi::boot_processor() }
 }
 
 pub fn write_byte(byte: u8) -> bool {
@@ -60,7 +57,7 @@ pub fn write_byte(byte: u8) -> bool {
 
 pub fn reset(_: bool) {
     // The profile runs firmware and the guest at EL1 with the HVC conduit.
-    unsafe { Conduit::Hvc.system_off() };
+    unsafe { Conduit::Hvc.system_off::<PsciTransport>() };
 }
 
 /// The caller has validated the entry and published its executable image.

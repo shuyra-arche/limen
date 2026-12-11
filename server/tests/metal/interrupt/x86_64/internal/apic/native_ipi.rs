@@ -1,3 +1,4 @@
+use guest::LocalStorage;
 use limen_server::entry::hook::Binding;
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 use limen_server::metal::processor::description::x86_64::cpu::X86Cpus;
@@ -5,7 +6,7 @@ use limen_server::metal::processor::treaty::{
     InstallError, Interrupt, Minor, RuntimeTrap, Startup,
 };
 use limen_server::metal::{
-    processor::treaty::{LocalStorage, Stack},
+    processor::treaty::Stack,
     sync::treaty::{Supply, TurnAcquireError, TurnLock},
 };
 
@@ -40,7 +41,7 @@ mod hardware;
 
 const VECTOR: u8 = 0xf3;
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
-static MINOR_LOCAL: LocalStorage<5> = LocalStorage::new(Supply::new());
+static MINOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static ICR_PROBE: AtomicUsize = AtomicUsize::new(0);
 static READY: AtomicUsize = AtomicUsize::new(0);
@@ -49,6 +50,9 @@ static CAPTURED: AtomicUsize = AtomicUsize::new(0);
 static TURN: TurnLock<()> = TurnLock::new(());
 static TRAP: RuntimeTrap = RuntimeTrap::new(VECTOR, RECEPTION.entry());
 static MAJOR_TRAP: RuntimeTrap = RuntimeTrap::new(VECTOR, TERMINAL_ON_IRQ.entry());
+static MAJOR_USER_STACK: Stack<{ 16 * 1024 }> = Stack::new();
+static MAJOR_USER_TRAP: RuntimeTrap =
+    RuntimeTrap::with_user(VECTOR, TERMINAL_ON_IRQ.entry(), &MAJOR_USER_STACK);
 static TERMINAL_ON_IRQ: Binding<()> = Binding::new((), unexpected_irq);
 
 struct Receiver {
@@ -138,6 +142,30 @@ unsafe extern "sysv64" fn trigger_general_protection(_idt: *const q35::Idtr) -> 
 #[unsafe(naked)]
 unsafe extern "sysv64" fn invalid_stack_segment() -> ! {
     naked_asm!("mov ss, ax", "ud2");
+}
+
+fn deliver_kernel_fault_through_user_gate() -> ! {
+    unsafe { MAJOR_USER_TRAP.install() }.unwrap();
+    let (_, stack) = actual_ist(6);
+    assert!(MAJOR_USER_STACK.range().contains(&stack));
+    boot_diagnostic::console()
+        .unwrap()
+        .write_fmt(format_args!(
+            "EXPECT Limen kernel fault through User gate: pc={:#x} stack=0x0\n",
+            invalid_kernel_instruction as *const () as usize,
+        ))
+        .unwrap();
+    unsafe { enter_kernel_fault_without_stack() }
+}
+
+#[unsafe(naked)]
+unsafe extern "sysv64" fn enter_kernel_fault_without_stack() -> ! {
+    naked_asm!("xor esp, esp", "jmp {site}", site = sym invalid_kernel_instruction);
+}
+
+#[unsafe(naked)]
+unsafe extern "sysv64" fn invalid_kernel_instruction() -> ! {
+    naked_asm!("ud2");
 }
 
 static MAILBOX: ipi::Mailbox = ipi::Mailbox::new();
@@ -469,6 +497,9 @@ pub fn check(boot: boot::Boot<'_>) {
         original: actual_launch(),
     };
     let launch = core::ptr::from_ref(&facts).expose_provenance();
+    if terminal_case() == Some("kernel-user-gate") {
+        deliver_kernel_fault_through_user_gate();
+    }
     unsafe { MAJOR_TRAP.install() }.unwrap();
     assert_ne!(actual_launch().0, facts.original.0);
     let (_, major_stack) = actual_ist(VECTOR);

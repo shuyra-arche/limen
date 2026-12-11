@@ -36,7 +36,7 @@ reject alias E0499
 reject forget E0507
 reject send E0277
 reject sync E0277
-reject masking-scope E0603
+reject masking-scope E0433
 reject entry-scope E0603
 reject local-scope E0603
 reject interrupt-send E0277

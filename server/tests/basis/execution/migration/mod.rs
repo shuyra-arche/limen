@@ -1,5 +1,6 @@
 //! Cross-processor Unit migration and its firmware-specific admission.
 
+use guest::LocalStorage;
 mod participation;
 #[cfg(target_arch = "riscv64")]
 mod sbi;
@@ -37,7 +38,7 @@ use limen_server::cross::participation::Error as ParticipationError;
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 use limen_server::metal::{
-    processor::treaty::{LocalStorage, Minor, Stack, StartError, Startup},
+    processor::treaty::{Minor, Stack, StartError, Startup},
     sync::treaty::Supply,
 };
 use limen_server::{
@@ -77,7 +78,7 @@ static MINOR_RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(schedule_minor, ());
 static MAJOR: AtomicUsize = AtomicUsize::new(usize::MAX);
 static PEER: AtomicUsize = AtomicUsize::new(usize::MAX);
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
-static MINOR_LOCAL: LocalStorage<5> = LocalStorage::new(Supply::new());
+static MINOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static OBSERVED: AtomicUsize = AtomicUsize::new(usize::MAX);
 

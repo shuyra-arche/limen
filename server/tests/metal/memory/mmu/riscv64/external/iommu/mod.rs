@@ -107,18 +107,18 @@ fn first_stage_tables_check_native_format_geometry_and_exact_bounds() {
     for level in 0..3 {
         let layout = format.layout(level).unwrap();
         assert_eq!(
-            (layout.bytes.get(), layout.alignment, layout.entries),
+            (layout.bytes, layout.alignment, layout.entries),
             (4096, 4096, 512)
         );
-        assert!(format.addresses_table(level, last));
-        assert!(!format.addresses_table(level, PhysicalAddress::new(1_u64 << 32)));
-        assert!(!format.addresses_table(level, PhysicalAddress::new(3)));
+        assert!(format.addresses_table(level, last.get()));
+        assert!(!format.addresses_table(level, 1_u64 << 32));
+        assert!(!format.addresses_table(level, 3));
     }
     assert!(format.layout(3).is_none());
-    assert_eq!(format.branch(0, last), None);
+    assert_eq!(format.branch(0, last.get()), None);
     let branch = profile.branch(last).unwrap();
-    assert!(format.matches_branch(2, last, branch));
-    assert!(!format.matches_branch(1, last, branch | 2));
+    assert!(format.matches_branch(2, last.get(), branch));
+    assert!(!format.matches_branch(1, last.get(), branch | 2));
     let mut bytes = [MaybeUninit::new(0xff); 4096];
     assert!(!format.initialize(1, &mut bytes[..4095]));
     assert!(format.initialize(1, &mut bytes));

@@ -9,6 +9,7 @@ use core::{
         Ordering::{Acquire, Relaxed, Release},
     },
 };
+use guest::LocalStorage;
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
@@ -39,7 +40,7 @@ use limen_server::{
         chrono::riscv64::description::RiscvTimebase,
         memory::allocator::treaty::pool::{self, GroupSlot, Pool, Retirement},
         platform::boot::treaty::write,
-        processor::treaty::{Dispatchers, LocalStorage, Minor, Stack, Startup},
+        processor::treaty::{Dispatchers, Minor, Stack, Startup},
         sync::treaty::{
             Supply, TurnAcquireError, TurnLock,
             TurnMode::{Fast, Slow},
@@ -63,7 +64,7 @@ static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 // and two physical grant locks. The original Recovery source now joins
 // two independent pooled Nodes and their common Edge Pool, in addition
 // to the original receiver and Origin locks. Retain the existing stack.
-static MINOR_LOCAL: LocalStorage<{ 17 + 2 + 3 }> = LocalStorage::new(Supply::new());
+static MINOR_LOCAL: LocalStorage<{ 17 + 2 + 3 }> = LocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch::<false>, ());
 static VIEW_RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch::<true>, ());
@@ -433,7 +434,8 @@ fn install_context(
     let tree = DeviceTree::new(bytes).unwrap();
     let cpus = RiscvCpus::read(&tree).unwrap().unwrap();
     let source = RiscvTimebase::describe(&tree).unwrap().unwrap();
-    let counter = unsafe { PeerCounter::admit(source, peer() as u64) }.unwrap();
+    let counter =
+        unsafe { PeerCounter::admit::<guest::CounterRegister>(source, peer() as u64) }.unwrap();
     unsafe {
         (&mut *(&raw mut COUNTER)).write(counter);
         (&mut *(&raw mut SIGN)).write(FaultSign::new(fault_clock()));

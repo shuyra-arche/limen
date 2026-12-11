@@ -2,7 +2,7 @@
 
 Limen builds a kernel library for a supported image profile. The trusted image
 supplies board resources and retains the storage needed for the common handoff.
-[CPU boot](boot.md) · [Boot handoff test image](../server/verify/image/tests/boot-handoff.rs)
+[CPU boot](boot.md) · [Boot handoff test image](../verify/image/tests/boot-handoff.rs)
 
 The build selects the initial entry protocol separately from native firmware
 call support. `limen_handoff` selects the SBI or UEFI entry and the facts retained
@@ -12,6 +12,12 @@ loader handoff does not declare UEFI runtime-service availability. Image format,
 linker metadata and cooperative execution retain their own build selections.
 
 ## RV64 virt with OpenSBI
+
+The `riscv64-virt-plic` feature exposes the PLIC and Sstc wiring. The
+`riscv64-virt-aplic` feature exposes direct APLIC delivery with ACLINT and the
+SBI timer path. An image chooses one of these configurations independently of
+which modules its Cargo graph makes available. The native fixtures qualify the
+actual interrupt and timer inputs through the firmware description and hardware.
 
 An OpenSBI image supplies `KERNEL_LOAD_ADDRESS`, `DTB_WINDOW_START`,
 `DTB_WINDOW_END` and `limen_platform_ready`.

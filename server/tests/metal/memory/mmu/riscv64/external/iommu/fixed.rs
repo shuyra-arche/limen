@@ -29,15 +29,10 @@ struct Port {
     delayed: bool,
 }
 unsafe impl CommandControl for Port {
-    fn supports(&self, start: ExternalAddress, bytes: ByteLength, direction: Direction) -> bool {
+    fn supports(&self, start: u64, bytes: u64, direction: Direction) -> bool {
         self.device.supports(start, bytes, direction)
     }
-    unsafe fn submit(
-        &mut self,
-        start: ExternalAddress,
-        bytes: ByteLength,
-        direction: Direction,
-    ) -> bool {
+    unsafe fn submit(&mut self, start: u64, bytes: u64, direction: Direction) -> bool {
         let accepted = unsafe { self.device.submit(start, bytes, direction) };
         // Deliver the real second write, then withhold its acknowledgement.
         accepted && !(self.delayed && direction == Direction::WriteMemory)

@@ -12,6 +12,7 @@ use core::{
     },
     time::Duration,
 };
+use guest::LocalStorage;
 use guest::execution::Resident;
 use limen_server::basis::room::{ChargeSettlement, PeriodRecord};
 use limen_server::basis::unit::KernelProfile;
@@ -51,9 +52,7 @@ use limen_server::{
         platform::{boot::treaty::write, description::treaty::devicetree::DeviceTree},
         processor::{
             description::riscv64::{cpu::RiscvCpus, isa::RiscvIsa},
-            treaty::{
-                Dispatchers, Interrupt, LocalStorage, Minor, RuntimeTrap, Sources, Stack, Startup,
-            },
+            treaty::{Dispatchers, Interrupt, Minor, RuntimeTrap, Sources, Stack, Startup},
         },
         sync::treaty::Supply,
     },
@@ -154,10 +153,10 @@ static VECTORS: [RuntimeTrap; 3] = [
 ];
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 // Unit and Room, plus Holding, Node, Origin and shared Edge supply.
-static MINOR_LOCAL: LocalStorage<6> = LocalStorage::new(Supply::new());
+static MINOR_LOCAL: LocalStorage<6> = LocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static LIMITED_STACK: Stack<{ 32 * 1024 }> = Stack::new();
-static LIMITED_LOCAL: LocalStorage<2> = LocalStorage::new(Supply::new());
+static LIMITED_LOCAL: LocalStorage<2> = LocalStorage::with_idle(Supply::new());
 static LIMITED: Minor = Minor::new(&LIMITED_STACK, &LIMITED_LOCAL);
 static SETTLEMENT_REJECTED: AtomicUsize = AtomicUsize::new(0);
 
@@ -312,7 +311,7 @@ fn prepare(index: usize) -> funded::PreparedFund<'static> {
     let cpu = cpus.cpu(hart).unwrap();
     let isa = RiscvIsa::describe(&cpu).unwrap().unwrap();
     let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
-    let counter = unsafe { Counter::admit(timebase, hart) }.unwrap();
+    let counter = unsafe { Counter::admit::<guest::CounterRegister>(timebase, hart) }.unwrap();
     let counter = unsafe { (&mut *local.counter.get()).write(counter) };
     let line = unsafe { (&mut *local.line.get()).assume_init_mut() };
     assert_eq!(line.hart(), hart);

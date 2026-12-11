@@ -138,7 +138,9 @@ fn prepare(initial: &'static Initial) -> Prepared {
     let description = GenericCounter::describe(tree)
         .unwrap()
         .expect("virtual counter");
-    let admitted = unsafe { VirtualCounter::admit(description, initial.processor) }.unwrap();
+    let admitted =
+        unsafe { VirtualCounter::admit::<guest::CounterRegister>(description, initial.processor) }
+            .unwrap();
     unsafe { (&mut *(&raw mut COUNTER)).write(admitted) };
     let counter = unsafe { counter() };
     let bindings = PrivateInterrupts::read(tree, counter.source(), controller).unwrap();

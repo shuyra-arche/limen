@@ -2,7 +2,7 @@
 
 use core::mem::MaybeUninit;
 use core::ptr::NonNull;
-use limen_treaty::model::{ByteLength, PhysicalAddress};
+use limen_treaty::model::PhysicalAddress;
 use limen_treaty::model::{InternalAddress, InternalRange};
 
 use super::{
@@ -149,14 +149,14 @@ unsafe impl TableFormat for InternalFormat {
 
     fn layout(self, level: usize) -> Option<TableLayout> {
         (level < self.levels()).then_some(TableLayout {
-            bytes: ByteLength::new(PAGE_BYTES),
+            bytes: PAGE_BYTES,
             alignment: PAGE_BYTES as usize,
             entries: TABLE_ENTRIES,
         })
     }
 
-    fn addresses_table(self, level: usize, address: PhysicalAddress) -> bool {
-        self.layout(level).is_some() && self.branch(address).is_some()
+    fn addresses_table(self, level: usize, address: u64) -> bool {
+        TableFormat::branch(self, level, address).is_some()
     }
 
     fn claims(self, _level: usize) -> Self::Claims {
@@ -212,12 +212,12 @@ unsafe impl TableFormat for InternalFormat {
         0
     }
 
-    fn branch(self, level: usize, address: PhysicalAddress) -> Option<u64> {
+    fn branch(self, level: usize, address: u64) -> Option<u64> {
         self.layout(level)?;
-        self.branch(address)
+        self.branch(PhysicalAddress::new(address))
     }
 
-    fn matches_branch(self, level: usize, address: PhysicalAddress, entry: u64) -> bool {
-        self.layout(level).is_some() && self.matches_branch(address, entry)
+    fn matches_branch(self, level: usize, address: u64, entry: u64) -> bool {
+        self.layout(level).is_some() && self.matches_branch(PhysicalAddress::new(address), entry)
     }
 }

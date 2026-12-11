@@ -85,7 +85,9 @@ impl<D: CommandControl + 'static> Member<D> {
                 .map_err(|_| Error::Address)?
                 .ok_or(Error::Address)?;
             if grant.ram.physical().length() != bus.length()
-                || !grant.driver.supports(bus.start(), bus.length(), direction)
+                || !grant
+                    .driver
+                    .supports(bus.start().get(), bus.length().get(), direction)
             {
                 return Err(Error::Address);
             }
@@ -211,13 +213,18 @@ impl<'a, D: CommandControl + 'static, const N: usize> Group<'a, D, N> {
         }
         if m.bus != range
             || m.direction != direction
-            || !m.driver.supports(range.start(), range.length(), direction)
+            || !m
+                .driver
+                .supports(range.start().get(), range.length().get(), direction)
         {
             return Err(Error::Address);
         }
         m.command = Command::Issued(false);
         unsafe { m.config.enable() }.map_err(|_| Error::Unconfirmed)?;
-        let ack = unsafe { m.driver.submit(range.start(), range.length(), direction) };
+        let ack = unsafe {
+            m.driver
+                .submit(range.start().get(), range.length().get(), direction)
+        };
         m.command = Command::Issued(ack);
         if !ack {
             return Err(Error::Unconfirmed);

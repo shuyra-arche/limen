@@ -1,41 +1,35 @@
+use super::super::registers;
+use super::startup;
 use crate::metal::processor::{
     description::x86_64::{
-        cpu::{
-            Error, ExtendedIdentity, IdentitySource, TopologyLeaf, initial_apic_id, legacy_apic_id,
-        },
+        cpu::{Error, ExtendedIdentity, IdentitySource, TopologyLeaf, legacy_apic_id},
         descriptor::Descriptor,
         status,
     },
     execution::x86_64::terminal::idt,
     treaty::entry::EntryControl,
 };
-use core::arch::{
-    asm,
-    x86_64::{__cpuid, __cpuid_count, CpuidResult},
-};
 
 /// The legacy initial ID used by the actual xAPIC profile. Startup separately
 /// corroborates any available full-width identity before installing an Executor.
 pub(crate) fn initial_identity() -> usize {
-    usize::from(initial_apic_id(__cpuid(1).ebx))
-}
-
-fn registers(result: CpuidResult) -> [u32; 4] {
-    [result.eax, result.ebx, result.ecx, result.edx]
+    unsafe { registers::chosen().firmware_identity() }.expect("x86_64 firmware identity")
 }
 
 fn topology(leaf: TopologyLeaf) -> Result<Option<ExtendedIdentity>, Error> {
     ExtendedIdentity::describe(IdentitySource::Topology {
         leaf,
-        registers: registers(__cpuid_count(leaf as u32, 0)),
+        registers: (startup().cpuid)(leaf as u32),
     })
 }
 
-fn extended_identity(basic: CpuidResult) -> Result<Option<ExtendedIdentity>, Error> {
-    let vendor = [basic.ebx, basic.edx, basic.ecx];
+fn extended_identity(basic: [u32; 4]) -> Result<Option<ExtendedIdentity>, Error> {
+    let [maximum, ebx, ecx, edx] = basic;
+    let vendor = [ebx, edx, ecx];
     let amd = vendor == [0x6874_7541, 0x6974_6e65, 0x444d_4163]
         || vendor == [0x6f67_7948, 0x6e65_476e, 0x656e_6975];
-    let extended = if amd { __cpuid(0x8000_0000).eax } else { 0 };
+    let cpuid = startup().cpuid;
+    let extended = if amd { cpuid(0x8000_0000)[0] } else { 0 };
 
     if extended >= TopologyLeaf::Amd as u32
         && let Some(identity) = topology(TopologyLeaf::Amd)?
@@ -43,27 +37,26 @@ fn extended_identity(basic: CpuidResult) -> Result<Option<ExtendedIdentity>, Err
         return Ok(Some(identity));
     }
     for leaf in [TopologyLeaf::VersionTwo, TopologyLeaf::Extended] {
-        if basic.eax >= leaf as u32
+        if maximum >= leaf as u32
             && let Some(identity) = topology(leaf)?
         {
             return Ok(Some(identity));
         }
     }
-    if extended >= 0x8000_001e && __cpuid(0x8000_0001).ecx & (1 << 22) != 0 {
-        return ExtendedIdentity::describe(IdentitySource::AmdExtended(registers(__cpuid(
-            0x8000_001e,
-        ))));
+    if extended >= 0x8000_001e && cpuid(0x8000_0001)[2] & (1 << 22) != 0 {
+        return ExtendedIdentity::describe(IdentitySource::AmdExtended(cpuid(0x8000_001e)));
     }
     Ok(None)
 }
 
 /// The installed legacy entry cannot claim a truncated full-width identity.
 pub(in crate::metal::processor) fn matches_identity(processor: usize) -> bool {
-    let basic = __cpuid(0);
-    if basic.eax < 1 {
+    let cpuid = startup().cpuid;
+    let basic = cpuid(0);
+    if basic[0] < 1 {
         return false;
     }
-    let initial = __cpuid(1).ebx;
+    let initial = cpuid(1)[1];
     extended_identity(basic)
         .ok()
         .and_then(|extended| legacy_apic_id(initial, extended))
@@ -89,8 +82,7 @@ unsafe impl EntryControl for Native {
         if !status::CodeSelector::from_bits(cs).ring_zero() {
             return None;
         }
-        let mut idtr = Descriptor { limit: 0, base: 0 };
-        unsafe { asm!("sidt [{}]", in(reg) &mut idtr, options(nostack, preserves_flags)) };
+        let idtr = (startup().idt)();
         Some(Entry {
             base: idtr.base,
             limit: idtr.limit,
@@ -98,10 +90,7 @@ unsafe impl EntryControl for Native {
     }
 
     fn initial() -> Option<Self::Controls> {
-        let (flags, cr0): (usize, usize);
-        unsafe {
-            asm!("pushfq", "pop {}", "mov {}, cr0", out(reg) flags, out(reg) cr0);
-        }
+        let (flags, cr0) = unsafe { (startup().flags_and_cr0)() };
         if !status::Cr0::from_bits(cr0).paging()
             || !status::Flags::from_bits(flags).interrupts_masked()
         {
@@ -116,13 +105,9 @@ unsafe impl EntryControl for Native {
 }
 
 pub(in crate::metal::processor) fn current_code() -> u16 {
-    let code: u16;
-    unsafe { asm!("mov {:x}, cs", out(reg) code, options(nostack, nomem, preserves_flags)) };
-    code
+    (startup().code)()
 }
 
 pub(in crate::metal::processor) fn current_gdt() -> Descriptor {
-    let mut descriptor = Descriptor { base: 0, limit: 0 };
-    unsafe { asm!("sgdt [{}]", in(reg) &mut descriptor, options(nostack, preserves_flags)) };
-    descriptor
+    (startup().gdt)()
 }

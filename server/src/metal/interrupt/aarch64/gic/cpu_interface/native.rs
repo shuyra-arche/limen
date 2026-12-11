@@ -1,6 +1,6 @@
 //! Native Group 1 acknowledge and completion on the original PE.
 
-use core::arch::asm;
+use metal::interrupt::gic::{EoiMode, Group1Operations};
 
 use super::super::{
     distributor::{Destination, RetirementReceipt, RetirementRequest},
@@ -23,12 +23,12 @@ use crate::metal::{
     },
 };
 
+unsafe extern "Rust" {
+    safe static LIMEN_GIC_GROUP1: Group1Operations;
+}
+
 pub(in crate::metal::interrupt::aarch64::gic) fn local(affinity: usize) -> bool {
-    let el: usize;
-    let mask: usize;
-    unsafe {
-        asm!("mrs {}, CurrentEL", "mrs {}, DAIF", out(reg) el, out(reg) mask, options(nostack, nomem))
-    };
+    let (el, mask) = unsafe { (LIMEN_GIC_GROUP1.status)() };
     status::CurrentEl::from_bits(el).el1()
         && status::Daif::from_bits(mask).irq_fiq_masked()
         && boot_identity() == affinity
@@ -39,26 +39,14 @@ pub(in crate::metal::interrupt::aarch64::gic) fn local(affinity: usize) -> bool 
 /// # Safety
 /// Run at an exception level allowed to read ID_AA64PFR0_EL1.
 pub unsafe fn available() -> bool {
-    let features: u64;
-    unsafe { asm!("mrs {}, ID_AA64PFR0_EL1", out(reg) features, options(nomem, nostack)) };
+    let features = unsafe { (LIMEN_GIC_GROUP1.features)() };
     Aarch64Isa::describe(features).has(Aarch64Extension::GicSystemRegisters)
 }
 
 fn mode() -> Option<Mode> {
-    let sre: u64;
-    unsafe { asm!("mrs {}, ICC_SRE_EL1", out(reg) sre, options(nostack, nomem)) };
-    if sre & 1 == 0 {
-        return None;
-    }
-    let control: u64;
-    let group: u64;
-    unsafe {
-        asm!("mrs {}, ICC_CTLR_EL1", "mrs {}, ICC_IGRPEN1_EL1", out(reg) control, out(reg) group, options(nostack, nomem))
-    };
-    (group & 1 != 0).then_some(if control & (1 << 1) == 0 {
-        Mode::Combined
-    } else {
-        Mode::Split
+    Some(match unsafe { (LIMEN_GIC_GROUP1.mode)() }? {
+        EoiMode::Combined => Mode::Combined,
+        EoiMode::Split => Mode::Split,
     })
 }
 
@@ -173,9 +161,7 @@ impl<'map> CpuInterface<'map> {
             return Err(Failure::Busy);
         }
         signal.phase = Phase::Sending;
-        unsafe {
-            asm!("dsb ishst", "msr ICC_SGI1R_EL1, {}", "isb", in(reg) signal.address, options(nostack))
-        };
+        unsafe { (LIMEN_GIC_GROUP1.signal)(signal.address) };
         signal.phase = Phase::Sent;
         Ok(())
     }
@@ -199,12 +185,8 @@ impl<'map> CpuInterface<'map> {
             return Err(Failure::Busy);
         }
         let priority = self.frame.signal_priority(id).ok_or(Failure::Scope)?;
-        let (mask, running): (u64, u64);
-        unsafe {
-            asm!("mrs {}, ICC_PMR_EL1", "mrs {}, ICC_RPR_EL1", out(reg) mask, out(reg) running,
-                 options(nostack, nomem, preserves_flags));
-        }
-        if u64::from(priority) >= (mask & 0xff) || running & 0xff != 0xff {
+        let (mask, running) = unsafe { (LIMEN_GIC_GROUP1.priorities)() };
+        if priority >= mask || running != 0xff {
             return Err(Failure::Busy);
         }
         if ready() {
@@ -213,7 +195,9 @@ impl<'map> CpuInterface<'map> {
         if self.frame.signal_pending(id) {
             return Ok(Wake::Pending);
         }
-        unsafe { wait_for_interrupt() };
+        if !unsafe { wait_for_interrupt() } {
+            return Err(Failure::Busy);
+        }
         if ready() {
             Ok(Wake::Ready)
         } else if self.frame.signal_pending(id) {
@@ -257,12 +241,8 @@ impl<'map> CpuInterface<'map> {
             return Err(Failure::Busy);
         }
         let priority = self.frame.ppi_priority(ppi).ok_or(Failure::Scope)?;
-        let (mask, running): (u64, u64);
-        unsafe {
-            asm!("mrs {}, ICC_PMR_EL1", "mrs {}, ICC_RPR_EL1",
-                out(reg) mask, out(reg) running, options(nostack, nomem));
-        }
-        if u64::from(priority) >= (mask & 0xff) || running & 0xff != 0xff {
+        let (mask, running) = unsafe { (LIMEN_GIC_GROUP1.priorities)() };
+        if priority >= mask || running != 0xff {
             return Err(Failure::Busy);
         }
         Ok(())
@@ -290,8 +270,7 @@ impl<'map> CpuInterface<'map> {
             .ok_or(Failure::Exhausted)?;
         self.state.begin_read()?;
         self.frame.claim_round = round;
-        let raw: u64;
-        unsafe { asm!("mrs {}, ICC_IAR1_EL1", "dsb sy", out(reg) raw, options(nostack)) };
+        let raw = unsafe { (LIMEN_GIC_GROUP1.acknowledge)() };
         self.state.finish_read(raw)?;
         Ok(self.claim())
     }
@@ -356,9 +335,7 @@ impl Claim<'_, '_> {
         self.owner.context()?;
         let id = self.id;
         self.owner.state.begin_priority_drop(id)?;
-        unsafe {
-            asm!("dsb sy", "msr ICC_EOIR1_EL1, {}", "isb", in(reg) u64::from(id), options(nostack))
-        };
+        unsafe { (LIMEN_GIC_GROUP1.end)(id) };
         self.owner.state.finish_priority_drop(id, self.owner.mode)
     }
 
@@ -369,9 +346,7 @@ impl Claim<'_, '_> {
         self.owner.context()?;
         let id = self.id;
         self.owner.state.begin_deactivation(id)?;
-        unsafe {
-            asm!("dsb sy", "msr ICC_DIR_EL1, {}", "isb", in(reg) u64::from(id), options(nostack))
-        };
+        unsafe { (LIMEN_GIC_GROUP1.deactivate)(id) };
         self.owner.state.finish_deactivation(id)
     }
 }

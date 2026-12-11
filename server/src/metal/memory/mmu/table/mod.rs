@@ -240,9 +240,11 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
 
     pub(crate) fn accepts_layout(&self, physical: PhysicalRange, mapped: usize) -> bool {
         self.format.layout(self.level).is_some_and(|shape| {
-            physical.length() == shape.bytes
+            physical.length().get() == shape.bytes
                 && mapped.is_multiple_of(shape.alignment)
-                && self.format.addresses_table(self.level, physical.start())
+                && self
+                    .format
+                    .addresses_table(self.level, physical.start().get())
         })
     }
 

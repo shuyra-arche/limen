@@ -2,13 +2,13 @@
 
 mod floating;
 mod segment;
-mod vector;
+
+use metal::processor::execution::riscv64::{FS_MASK, VS_MASK, extension::Initialize};
 
 use crate::metal::processor::{
     description::riscv64::{
         cpu::RiscvCpus,
         isa::{RiscvExtension, RiscvIsa},
-        status::{FS_MASK, VS_MASK},
     },
     executor::riscv64::entry as machine,
     treaty::{
@@ -18,11 +18,12 @@ use crate::metal::processor::{
     },
 };
 
-use super::profile;
+use super::{execution, profile};
 
 pub use floating::Floating;
-pub use segment::{Body, Image, Pause, Segment};
-pub(super) use segment::{IRQ_END, IRQ_START, first_use, install_all, preserve_all};
+pub use metal::processor::execution::riscv64::extension::{Body, Pause};
+pub(super) use segment::suspend;
+pub use segment::{Image, Segment};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Group {
@@ -38,8 +39,6 @@ impl Group {
         }
     }
 }
-
-type Initialize = unsafe extern "C" fn(usize) -> usize;
 
 /// The native save layout and operations, not a Unit admission. The
 /// word count includes all control fields.
@@ -123,7 +122,19 @@ impl Component {
         {
             return None;
         }
-        let vlenb = unsafe { vector::vlenb() };
-        vector::component(processor, vlenb)
+        let bytes = unsafe { (execution().vector_length)() };
+        if !(16..=8192).contains(&bytes) || !bytes.is_power_of_two() {
+            return None;
+        }
+        let registers = execution().vector_registers;
+        Some(Self {
+            group: Group::Vector,
+            processor,
+            // vl, vtype, vstart, vcsr, then all 32 registers.
+            words: 4 + 4 * bytes,
+            initialize: registers.initialize,
+            install: registers.install,
+            preserve: registers.preserve,
+        })
     }
 }

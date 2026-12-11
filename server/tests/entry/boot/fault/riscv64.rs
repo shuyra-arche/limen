@@ -19,17 +19,14 @@ fn receipt(path: &Path) -> Value {
 
 fn linked_guest(root: &Path, evidence: &Path) -> PathBuf {
     let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-    command.env(
-        "CARGO_TARGET_DIR",
-        root.join("server/verify/target/observed"),
-    );
+    command.env("CARGO_TARGET_DIR", root.join("verify/target/observed"));
     command.current_dir(root).args([
         "-Z",
         "panic-abort-tests",
         "test",
         "--locked",
         "--manifest-path",
-        "server/verify/Cargo.toml",
+        "verify/Cargo.toml",
         "-p",
         "kernel-guest",
         "--test",
@@ -300,7 +297,7 @@ fn bss_clear_traps_on_the_original_major_stack() {
     use std::os::unix::fs::PermissionsExt;
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../..")
+        .join("../../..")
         .canonicalize()
         .unwrap();
     let evidence = root.join(".integration/boot-fault");

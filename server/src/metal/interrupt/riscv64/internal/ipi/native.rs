@@ -165,9 +165,6 @@ impl<'state, 'tree> Sender<'state, 'tree> {
         }
         let record = self.state.begin(target.hart)?;
         let original = IpiIssue::new(self.source, record);
-        // Firmware may raise the interrupt through device output. Order
-        // ordinary work publication before those native effects.
-        unsafe { core::arch::asm!("fence rw, iorw", options(nostack)) };
         let result = self.interrupts.send(target.hart);
         self.state.finish(result);
         Ok(match result {
@@ -242,7 +239,9 @@ impl Receiver {
         // Locally enabled pending interrupts wake WFI regardless of SIE.
         // No IRQ handler can consume the only hint in this window. WFI may
         // also return without an interrupt, so recheck the original owners.
-        unsafe { wait_for_interrupt() };
+        if !unsafe { wait_for_interrupt() } {
+            return Err(Error::Busy);
+        }
 
         if ready() {
             Ok(Wake::Ready)

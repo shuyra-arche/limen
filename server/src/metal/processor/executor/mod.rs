@@ -3,6 +3,8 @@
 #[cfg(all(limen_target, target_arch = "aarch64"))]
 pub(crate) mod aarch64;
 pub(crate) mod local;
+#[cfg(limen_target)]
+mod registers;
 #[cfg(all(limen_target, target_arch = "riscv64"))]
 pub(crate) mod riscv64;
 #[cfg(limen_target)]

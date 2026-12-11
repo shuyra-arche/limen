@@ -7,12 +7,13 @@ use core::{
     fmt::Write,
     mem::{align_of, size_of},
 };
+use guest::LocalStorage;
 use limen_server::{
     basis::{cage, cell, copy, flat, nest, pend, sign, unit},
     cross::custody::{external, fixed, internal},
     metal::{
         memory::{allocator::treaty as allocator, mmu},
-        processor::treaty::{LocalStorage, Stack},
+        processor::treaty::Stack,
         sync::treaty::{Supply, TurnAccess, TurnPlan, TurnWorkspace},
     },
 };

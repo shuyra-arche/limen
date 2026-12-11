@@ -525,7 +525,10 @@ pub(super) fn check(
     let old_peer = source.observe_pair(read).unwrap().peer.unwrap();
     let limen_server::metal::memory::mmu::external::usage::controller::RequesterBinding::Riscv(
         read_binding,
-    ) = read.binding;
+    ) = read.binding
+    else {
+        panic!("original RV64 read binding");
+    };
     let primary_route = read_binding.context();
     assert_eq!(primary_route.device, 0x30);
     assert_eq!(old_peer.context().device, 0x38);
@@ -703,7 +706,10 @@ pub(super) fn check(
     assert_ne!(next, read);
     let limen_server::metal::memory::mmu::external::usage::controller::RequesterBinding::Riscv(
         next_binding,
-    ) = next.binding;
+    ) = next.binding
+    else {
+        panic!("original RV64 successor binding");
+    };
     assert_eq!(next_binding.context(), read_binding.context());
     assert_eq!(
         source.observe_pair(read).map(|v| v.pending),

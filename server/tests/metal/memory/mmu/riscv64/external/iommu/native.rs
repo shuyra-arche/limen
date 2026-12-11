@@ -30,7 +30,7 @@ static mut SEQUENCE: Sequence = Sequence::FRESH;
 static mut TABLES: [[Page; 3]; 2] = [const { [const { Page([0; 512]) }; 3] }; 2];
 static mut PAYLOADS: [Page; 2] = [const { Page([0; 512]) }; 2];
 const SECOND_RID: u16 = 7 << 3;
-#[path = "../../../../../../../verify/guest/pci/ecam.rs"]
+#[path = "../../../../../../../../verify/image/guest/pci/ecam.rs"]
 mod pci;
 
 fn ticks() -> u64 {

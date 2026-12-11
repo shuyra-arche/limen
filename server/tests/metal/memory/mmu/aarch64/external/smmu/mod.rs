@@ -67,7 +67,6 @@ fn description_preserves_id_registers_independent_of_enabled_state() {
 #[test]
 fn owned_stage_two_tables_reject_iova_aliases_and_encode_exact_device_rights() {
     use crate::metal::memory::mmu::external::table::{Format as ExternalFormat, LeafAccess};
-    use limen_treaty::model::ExternalAddress;
 
     let format = Format::new(Profile {
         stage_two: true,
@@ -85,13 +84,13 @@ fn owned_stage_two_tables_reject_iova_aliases_and_encode_exact_device_rights() {
     let mut root = Page([core::mem::MaybeUninit::new(0); 4096]);
     assert!(format.private_entry(2, &mut root.0, 3).is_some());
     assert!(format.private_entry(2, &mut root.0, 4).is_none());
-    assert!(format.accepts_iova(ExternalAddress::new(u64::from(u32::MAX))));
-    assert!(!format.accepts_iova(ExternalAddress::new(1 << 32)));
-    let frame = PhysicalAddress::new(0xffff_f000);
+    assert!(format.accepts_iova(u64::from(u32::MAX)));
+    assert!(!format.accepts_iova(1 << 32));
+    let frame = 0xffff_f000;
     assert!(format.table_page(frame));
-    assert!(!format.table_page(PhysicalAddress::new(1 << 32)));
+    assert!(!format.table_page(1 << 32));
     assert_eq!(format.branch_word(0, frame), None);
-    assert_eq!(format.branch_word(2, frame), Some(frame.get() | 3));
+    assert_eq!(format.branch_word(2, frame), Some(frame | 3));
     for (access, s2ap) in [
         (LeafAccess::Read, 1),
         (LeafAccess::Write, 2),
@@ -100,6 +99,6 @@ fn owned_stage_two_tables_reject_iova_aliases_and_encode_exact_device_rights() {
         let leaf = format.leaf_word(frame, access).unwrap();
         assert_eq!((leaf >> 6) & 3, s2ap);
         assert_ne!(leaf & (1 << 54), 0);
-        assert_eq!(format.leaf_word(PhysicalAddress::new(4097), access), None);
+        assert_eq!(format.leaf_word(4097, access), None);
     }
 }

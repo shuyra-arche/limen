@@ -22,7 +22,7 @@ impl Custody {
         if phase != Phase::Draining {
             return Ok(Progress::Pending);
         }
-        if self.payload.native.bound().is_some() {
+        if self.payload.native.binding().is_some() {
             return Ok(Progress::Pending);
         }
         if let Some(projection) = self.payload.effects.only().original() {
@@ -39,7 +39,9 @@ impl Custody {
         binding.state().acquire(|state| {
             self.check(state)?;
             state.finish_deck_custody(context, self.position())?;
-            Ok(Progress::Retired)
-        })?
+            Ok::<_, Error>(())
+        })??;
+        self.payload.retired = true;
+        Ok(Progress::Retired)
     }
 }

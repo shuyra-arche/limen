@@ -9,13 +9,14 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
+use guest::LocalStorage;
 use limen_server::metal::{
     memory::mmu::{
         internal::{Peer, PeerSlots, Usage, aarch64::context::Controls},
         table::TableProgress,
     },
     platform::boot::treaty,
-    processor::treaty::{LocalStorage, Minor, Stack, Startup},
+    processor::treaty::{Minor, Stack, Startup},
     sync::treaty::{Supply, TurnMode::Fast},
 };
 
@@ -29,7 +30,7 @@ use super::{
 };
 
 static STACK_LOW: Stack<{ 96 * 1024 }> = Stack::new();
-static LOCAL: LocalStorage<16> = LocalStorage::new(Supply::new());
+static LOCAL: LocalStorage<16> = LocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&STACK_LOW, &LOCAL);
 static mut REGISTRY: PeerSlots<1> = PeerSlots::new();
 static mut POSITION: MaybeUninit<Peer> = MaybeUninit::uninit();

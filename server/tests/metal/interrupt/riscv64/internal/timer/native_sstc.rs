@@ -29,7 +29,7 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Reception) {
     let isa = RiscvIsa::describe(&cpu).unwrap().unwrap();
     let tree = boot.device_tree_description().unwrap();
     let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
-    let counter = unsafe { Counter::admit(timebase, hart) }.unwrap();
+    let counter = unsafe { Counter::admit::<guest::CounterRegister>(timebase, hart) }.unwrap();
     let source = counter.clock();
     clock::observe(source);
     let mut timer = unsafe { Timer::admit_sstc(&cpu, isa, &counter, local) }.unwrap();

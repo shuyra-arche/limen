@@ -1,7 +1,6 @@
 //! Native x86_64 runtime admission and ordered GDT/TSS/IDT installation.
 
 use core::{
-    arch::asm,
     mem::{MaybeUninit, size_of},
     ptr,
     sync::atomic::Ordering,
@@ -23,12 +22,10 @@ use crate::metal::processor::{
     },
 };
 
-use super::super::{profile::Observation, terminal};
-use super::{
-    capture::vector,
-    material::{GDT_ENTRIES, Layout, Material},
-    user,
-};
+use metal::processor::execution::x86_64::USER_ANCHOR_BYTES;
+
+use super::super::{execution, profile::Observation, terminal};
+use super::material::{GDT_ENTRIES, Layout, Material};
 
 const FIRST_EXTERNAL: u8 = 32;
 const IRQ_IST: u8 = 1;
@@ -87,8 +84,10 @@ unsafe impl RuntimeInstallation for RuntimeTrap {
 
     unsafe fn apply(&'static self) -> Result<(), InstallError> {
         unsafe {
-            self.material
-                .install(vector as *const () as usize, terminal::vector_address)
+            self.material.install(
+                execution().irq_vector as *const () as usize,
+                terminal::vector_address,
+            )
         }
     }
 
@@ -99,8 +98,7 @@ unsafe impl RuntimeInstallation for RuntimeTrap {
 }
 
 fn masked() -> bool {
-    let flags: usize;
-    unsafe { asm!("pushfq", "pop {}", out(reg) flags, options(preserves_flags)) };
+    let flags = (execution().flags)();
     status::Flags::from_bits(flags).interrupts_masked()
 }
 
@@ -112,8 +110,7 @@ fn profile_ready() -> bool {
 
 impl Layout {
     fn prepare(user: bool) -> Option<(Self, Descriptor)> {
-        let flags: usize;
-        unsafe { asm!("pushfq", "pop {}", out(reg) flags) };
+        let flags = (execution().flags)();
         let code = machine::current_code();
         if !status::Flags::from_bits(flags).interrupts_masked() || code < 8 || code & 7 != 0 {
             return None;
@@ -185,7 +182,9 @@ impl Material {
                 vector if vector == self.vector => (irq_entry, IRQ_IST),
                 NMI => (fallback(vector), NMI_IST),
                 DOUBLE_FAULT => (fallback(vector), DOUBLE_FAULT_IST),
-                0..32 if layout.user && vector != 18 => (user::fault_vector(vector), USER_IST),
+                0..32 if layout.user && vector != 18 => {
+                    ((execution().user_fault_vector)(vector), USER_IST)
+                }
                 _ => (fallback(vector), TERMINAL_IST),
             };
             if address == 0 {
@@ -203,7 +202,7 @@ impl Material {
         stacks[usize::from(DOUBLE_FAULT_IST - 1)] = self.double_fault.top() as u64;
         stacks[usize::from(TERMINAL_IST - 1)] = self.terminal.top() as u64;
         if let Some(stack) = self.user_stack {
-            stacks[usize::from(USER_IST - 1)] = (stack.top() - user::ANCHOR_BYTES) as u64;
+            stacks[usize::from(USER_IST - 1)] = (stack.top() - USER_ANCHOR_BYTES) as u64;
         }
         let [task_low, task_high] = task_descriptor(task.expose_provenance());
         unsafe {
@@ -228,20 +227,12 @@ impl Material {
 
         // Existing gates still use their original code selector, preserved
         // in the complete GDT copy. It is valid while LTR takes effect.
-        unsafe {
-            asm!(
-                "lgdt [{table}]",
-                "ltr {task:x}",
-                table = in(reg) &gdtr,
-                task = in(reg) layout.task,
-                options(nostack, preserves_flags),
-            );
-        }
+        unsafe { (execution().install_task)(gdtr, layout.task) };
         if !self.matches_gdt(layout) {
             installation_failed();
         }
         // Every new gate has a live IST backed by the loaded TSS.
-        unsafe { asm!("lidt [{}]", in(reg) &idtr, options(nostack, preserves_flags)) };
+        unsafe { terminal::install_idt(idtr) };
         if machine::Native::observe() != Some(entry) {
             installation_failed();
         }
@@ -251,8 +242,7 @@ impl Material {
     }
 
     pub(super) fn matches_gdt(&self, layout: Layout) -> bool {
-        let task: u16;
-        unsafe { asm!("str {:x}", out(reg) task, options(nostack, nomem, preserves_flags)) };
+        let task = (execution().task_selector)();
         let descriptor = machine::current_gdt();
         if descriptor.base != self.gdt.get().addr()
             || descriptor.limit != layout.active_gdt_limit()

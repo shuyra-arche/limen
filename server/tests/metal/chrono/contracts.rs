@@ -5,7 +5,7 @@ pub fn register<R: limen_server::metal::chrono::treaty::counter::Register>() {}
 
 #[cfg(contract = "clock-bind-scope")]
 pub fn bind() {
-    let _ = limen_server::metal::chrono::treaty::Clock::bind;
+    let _ = limen_server::metal::chrono::treaty::Clock::bind_mapped;
 }
 
 #[cfg(contract = "sample-forge")]

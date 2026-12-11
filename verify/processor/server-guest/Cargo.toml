@@ -1,0 +1,11 @@
+[package]
+name = "processor-server-guest"
+version = "0.0.0"
+edition = "2024"
+publish = false
+build = "../link.rs"
+
+[dependencies]
+guest-support.workspace = true
+limen-server = { path = "../../../server" }
+metal-platform = { path = "../../../metal/platform" }

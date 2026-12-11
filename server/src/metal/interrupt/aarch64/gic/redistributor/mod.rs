@@ -1,6 +1,8 @@
 //! GICR geometry and an independently held frame for each described PE.
 use super::GicV3;
 use crate::metal::memory::access::treaty::register::RegisterWindow;
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+use crate::metal::memory::access::treaty::register::synchronize_device;
 use core::marker::PhantomData;
 use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
@@ -244,7 +246,7 @@ impl<'map> Frame<'map> {
                     .write_u32(WAKER, (bits & !PROCESSOR_SLEEP).to_le())
             }
             .expect("checked GICR frame");
-            unsafe { core::arch::asm!("dsb sy", options(nostack, preserves_flags)) };
+            synchronize_device();
         }
         Err(Failure::Busy)
     }

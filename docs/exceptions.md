@@ -16,6 +16,11 @@ obtains a non-null top switches to it and enters Rust. A nested or concurrent
 exception parks without touching the reporting CPU's stack. The terminal path
 never returns the pointer. [Stack and reporting policy](../server/src/metal/processor/execution/terminal/trap.rs)
 
+On AArch64 the Image selects the native terminal vectors and the fallback
+entry used by the installed Runtime and the EL0 step. All three paths use
+the same immutable reference to the original stack pointer.
+[AArch64 terminal entry](../metal/aarch64/src/processor/terminal.rs)
+
 ## Capturing the interrupted context
 
 | Backend | Before switching stacks | On the emergency stack |
@@ -43,6 +48,11 @@ line. The Processor independently consumes this evidence to authorize a
 native return change after the original occupancy and stop checks. Dropping
 the receipt leaves any unfinished comparator clearing with Timer; reception
 is neither complete hardware clearing nor evidence of actual Unit departure.
+
+The AArch64 Backend saves and restores the original EL1 frame, including
+the admitted FP/SIMD, SVE and SME state. Server dispatch borrows that frame
+on the installed IRQ stack and determines whether to return to it or
+retain it while returning to the original dispatcher.
 
 ## x86_64 runtime entry
 

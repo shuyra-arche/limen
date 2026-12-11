@@ -55,19 +55,21 @@ use limen_server::{
             },
         },
         platform::boot::treaty::write,
-        processor::treaty::{LocalStorage, Minor, RuntimeTrap, Stack},
+        processor::treaty::{Minor, ProcessorLocalStorage, RuntimeTrap, Stack},
         sync::treaty::{Supply, TurnMode::Fast},
     },
 };
 use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
 use memory::{extent, mapped};
+use metal_platform::uefi::ProcessorMasking;
 
 const PAGE: usize = 4096;
 const TABLES: usize = 32;
 const ARENA: usize = 2 * TABLES + 4 + 32;
 static WINDOW: window::Window<ARENA> = window::Window::new();
 static STACK: Stack<{ 64 * 1024 }> = Stack::new();
-static LOCAL: LocalStorage<16> = LocalStorage::new(Supply::new());
+static LOCAL: ProcessorLocalStorage<16, ProcessorMasking> =
+    ProcessorLocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&STACK, &LOCAL);
 static RELEASE_MINOR: AtomicBool = AtomicBool::new(false);
 static mut MINOR_ENTRY: Option<fn(usize, usize) -> !> = None;

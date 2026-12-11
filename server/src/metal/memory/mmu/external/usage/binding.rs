@@ -44,11 +44,15 @@ impl<M: TableMaterial, F: Format> Root<M, F> {
         if !address.matches(self.id()) {
             return Err((self, C::stale()));
         }
-        let context =
-            match controller.tree_context(self.format(), address.physical(), requester, tag) {
-                Ok(context) => context,
-                Err(error) => return Err((self, error)),
-            };
+        let context = match controller.tree_context(
+            self.format(),
+            address.physical().get(),
+            requester,
+            tag,
+        ) {
+            Ok(context) => context,
+            Err(error) => return Err((self, error)),
+        };
         let change = match unsafe { controller.begin_binding(context) } {
             Ok(change) | Err(BindingRejection::Unconfirmed { change, .. }) => change,
             Err(BindingRejection::Rejected(error)) => return Err((self, error)),

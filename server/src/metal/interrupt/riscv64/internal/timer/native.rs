@@ -7,7 +7,7 @@ use crate::metal::{
         treaty::{Clock, Deadline},
     },
     interrupt::{
-        riscv64::internal::supervisor::{Cause, Reception},
+        riscv64::internal::supervisor::{Cause, LIMEN_SUPERVISOR_INTERRUPTS, Reception},
         treaty::{
             AbsoluteTimer, ReminderProgress, StopTimer, TimerEffect, TimerReceipt, absolute::Sealed,
         },
@@ -21,7 +21,6 @@ use crate::metal::{
         treaty::Interrupt,
     },
 };
-use core::arch::asm;
 
 const OBSERVATIONS: usize = 1024;
 
@@ -44,7 +43,7 @@ impl Comparator {
     fn set(self, count: u64) -> Result<(), Failure> {
         match self {
             Self::Sstc => {
-                unsafe { asm!("csrw 0x14d, {}", in(reg) count, options(nostack)) };
+                unsafe { (LIMEN_SUPERVISOR_INTERRUPTS.set_comparison)(count) };
                 (compare() == count)
                     .then_some(())
                     .ok_or(Failure::Unconfirmed)
@@ -56,9 +55,7 @@ impl Comparator {
 }
 
 fn compare() -> u64 {
-    let count;
-    unsafe { asm!("csrr {}, 0x14d", out(reg) count, options(nostack)) };
-    count
+    unsafe { (LIMEN_SUPERVISOR_INTERRUPTS.comparison)() }
 }
 
 /// One actual Hart's exclusive timer programming responsibility.

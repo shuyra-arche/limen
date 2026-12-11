@@ -1,0 +1,20 @@
+[package]
+name = "riscv64-guest"
+version.workspace = true
+edition.workspace = true
+publish = false
+autobins = false
+build = "../../build/image.rs"
+
+[dependencies]
+metal-platform = { workspace = true, features = ["riscv64-virt-aplic", "riscv64-virt-plic"] }
+guest.workspace = true
+limen-server.workspace = true
+limen-treaty.workspace = true
+
+[target.'cfg(target_os = "uefi")'.dependencies]
+uefi.workspace = true
+uefi-fixture.workspace = true
+
+[build-dependencies]
+verification-build.workspace = true

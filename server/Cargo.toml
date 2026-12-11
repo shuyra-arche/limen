@@ -1,6 +1,5 @@
 [package]
 name = "limen-server"
-links = "limen_server"
 version.workspace = true
 edition.workspace = true
 publish = false
@@ -11,6 +10,7 @@ doctest = false
 
 [dependencies]
 limen-treaty = { path = "../treaty" }
+metal = { path = "../metal" }
 
 [dev-dependencies]
 bitflags.workspace = true

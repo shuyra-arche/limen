@@ -7,6 +7,7 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
+use guest::LocalStorage;
 use guest::execution::Resident;
 use limen_server::{
     basis::{
@@ -30,9 +31,7 @@ use limen_server::{
             treaty::{LocalContext, SwitchError},
         },
         platform::{boot::treaty::write, description::treaty::devicetree::DeviceTree},
-        processor::treaty::{
-            Dispatchers, LocalStorage, Minor, RiscvCpus, RuntimeEntry, Stack, Startup,
-        },
+        processor::treaty::{Dispatchers, Minor, RiscvCpus, RuntimeEntry, Stack, Startup},
         sync::treaty::{Supply, TurnLock},
     },
 };
@@ -48,7 +47,7 @@ struct SharedStack(Stack<STACK_BYTES>);
 static mut SHARED: [SharedStack; 2] = [const { SharedStack(Stack::new()) }; 2];
 static mut STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static BOOT_STACKS: [Stack<{ 32 * 1024 }>; 2] = [const { Stack::new() }; 2];
-static LOCALS: [LocalStorage<22>; 2] = [const { LocalStorage::new(Supply::new()) }; 2];
+static LOCALS: [LocalStorage<22>; 2] = [const { LocalStorage::with_idle(Supply::new()) }; 2];
 static MINORS: [Minor; 2] = [
     Minor::new(&BOOT_STACKS[0], &LOCALS[0]),
     Minor::new(&BOOT_STACKS[1], &LOCALS[1]),

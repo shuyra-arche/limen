@@ -2,6 +2,8 @@
 
 use super::{Description, Directory, Error, Profile};
 use crate::metal::memory::access::treaty::register::RegisterWindow;
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+use crate::metal::memory::access::treaty::register::synchronize_device;
 use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
 const CAPABILITIES: usize = 0;
@@ -30,9 +32,7 @@ impl DeviceOrder {
 
     pub(super) fn fence(&self) {
         #[cfg(all(limen_target, target_arch = "riscv64"))]
-        unsafe {
-            core::arch::asm!("fence iorw, iorw", options(nostack))
-        };
+        synchronize_device();
         #[cfg(not(any(test, all(limen_target, target_arch = "riscv64"))))]
         unreachable!("RISC-V IOMMU ordering requires a native riscv64 target");
     }

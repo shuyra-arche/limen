@@ -2,6 +2,29 @@
 
 use core::marker::PhantomData;
 
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[doc(hidden)]
+pub use metal::interrupt::riscv::SupervisorOperations;
+
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+unsafe extern "Rust" {
+    pub(super) safe static LIMEN_SUPERVISOR_INTERRUPTS: SupervisorOperations;
+}
+
+/// Select the native supervisor interrupt registers for the linked Image.
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[macro_export]
+macro_rules! limen_supervisor_interrupts {
+    ($registers:ty) => {
+        #[unsafe(no_mangle)]
+        static LIMEN_SUPERVISOR_INTERRUPTS:
+            $crate::metal::interrupt::riscv64::internal::supervisor::SupervisorOperations =
+            $crate::metal::interrupt::riscv64::internal::supervisor::SupervisorOperations::new::<
+                $registers,
+            >();
+    };
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Cause {
     Software,
@@ -75,12 +98,12 @@ pub struct Supervisor {
 
 #[cfg(all(limen_target, target_arch = "riscv64"))]
 mod native {
-    use super::{Cause, Error, Operations, Reception, Supervisor};
+    use super::{Cause, Error, LIMEN_SUPERVISOR_INTERRUPTS, Operations, Reception, Supervisor};
     use crate::metal::processor::{
         executor::riscv64::{current_delivery, entry::status},
         treaty::try_current_processor,
     };
-    use core::{arch::asm, cell::Cell, marker::PhantomData};
+    use core::{cell::Cell, marker::PhantomData};
 
     /// One prepaid interrupt-owned delivery record in the native local storage.
     pub(in crate::metal) struct Delivery {
@@ -101,19 +124,11 @@ mod native {
     }
 
     pub(super) fn enabled() -> usize {
-        let enabled: usize;
-        unsafe { asm!("csrr {}, sie", out(reg) enabled, options(nostack, nomem)) };
-        enabled
+        unsafe { (LIMEN_SUPERVISOR_INTERRUPTS.enabled)() }
     }
 
     fn set(mask: usize, enabled: bool) {
-        unsafe {
-            if enabled {
-                asm!("csrs sie, {}", in(reg) mask, options(nostack));
-            } else {
-                asm!("csrc sie, {}", in(reg) mask, options(nostack));
-            }
-        }
+        unsafe { (LIMEN_SUPERVISOR_INTERRUPTS.set_enabled)(mask, enabled) };
     }
 
     static OPERATIONS: Operations = Operations {
@@ -143,13 +158,11 @@ mod native {
 
         #[cfg(limen_firmware = "sbi")]
         pub(crate) fn clear_software(&mut self) {
-            unsafe { asm!("csrci sip, 2", options(nostack)) };
+            unsafe { (LIMEN_SUPERVISOR_INTERRUPTS.clear_software)() };
         }
 
         pub(crate) fn pending(&self) -> bool {
-            let pending: usize;
-            unsafe { asm!("csrr {}, sip", out(reg) pending, options(nostack, nomem)) };
-            pending & self.cause.mask() != 0
+            super::observed_pending(self.cause)
         }
     }
 
@@ -181,6 +194,12 @@ pub(in crate::metal) use native::Delivery;
 #[cfg(all(limen_target, target_arch = "riscv64"))]
 pub(in crate::metal) fn all_masked() -> bool {
     native::enabled() == 0
+}
+
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+pub(in crate::metal) fn observed_pending(cause: Cause) -> bool {
+    let pending = unsafe { (LIMEN_SUPERVISOR_INTERRUPTS.pending)() };
+    pending & cause.mask() != 0
 }
 
 #[cfg(all(limen_target, target_arch = "riscv64"))]

@@ -1,5 +1,5 @@
 //! Receive one original root together with its logical Context publication.
-use super::{Custody, Material, native};
+use super::{Custody, Material, RequesterProvider, RootSlot, native};
 use crate::basis::{
     cell::table::CellPage,
     nest::{
@@ -33,20 +33,9 @@ pub unsafe fn attach<F: Format>(
 where
     native::Tree<CellPage>: From<Root<CellPage, F>>,
 {
-    attach_original::<F, { 5 + HOLDING_TURNS }, HOLDING_PINS>(
-        nest,
-        root,
-        initial,
-        rights,
-        mode,
-        |plan| management.plan(plan).map_err(Error::Pend),
-        |held| {
-            management
-                .resolve_distribution(held)
-                .map(|grant| grant.id())
-                .map_err(Error::Pend)
-        },
-    )
+    attach_managed(nest, management, root, initial, rights, mode, |root| {
+        native::Custody::new(root.into())
+    })
 }
 
 /// Receive an independent original tree under an actual trusted root owner.
@@ -65,13 +54,106 @@ pub unsafe fn attach_owned<F: Format>(
 where
     native::Tree<CellPage>: From<Root<CellPage, F>>,
 {
-    let binding = owner.binding();
-    attach_original::<F, 6, 0>(
-        binding.owner(),
-        root,
+    attach_under_owner(owner, root, initial, rights, mode, |root| {
+        native::Custody::new(root.into())
+    })
+}
+
+type Supplied<C> = (
+    Root<CellPage, <C as crate::metal::memory::mmu::external::usage::TreeBinding>::Format>,
+    &'static mut RootSlot<CellPage, C>,
+);
+
+/// Attach an original typed root and an exclusive Image-supplied slot.
+/// Rejection returns both original inputs.
+///
+/// # Safety
+/// Meet the original root and lifetime requirements of `attach`.
+pub unsafe fn attach_provided<C: RequesterProvider>(
+    nest: &'static Nest,
+    management: HoldingAccess<NestManagement>,
+    root: Root<CellPage, C::Format>,
+    slot: &'static mut RootSlot<CellPage, C>,
+    initial: DeckPublication,
+    rights: DeckRights,
+    mode: TurnMode,
+) -> Result<(Custody, HoldingAccess<DeckPermit>, BranchRevoker), (Supplied<C>, Error)> {
+    attach_managed(
+        nest,
+        management,
+        (root, slot),
         initial,
         rights,
         mode,
+        |(root, slot)| native::Custody::provided(root, slot),
+    )
+}
+
+/// Attach an original typed root and its Image-supplied slot under the
+/// authority of an existing custody in the same original Nest.
+///
+/// # Safety
+/// Meet the original root and lifetime requirements of `attach_owned`.
+pub unsafe fn attach_owned_provided<C: RequesterProvider>(
+    owner: &internal::Custody<'_, '_>,
+    root: Root<CellPage, C::Format>,
+    slot: &'static mut RootSlot<CellPage, C>,
+    initial: DeckPublication,
+    rights: DeckRights,
+    mode: TurnMode,
+) -> Result<(Custody, HoldingAccess<DeckPermit>, BranchRevoker), (Supplied<C>, Error)> {
+    attach_under_owner(
+        owner,
+        (root, slot),
+        initial,
+        rights,
+        mode,
+        |(root, slot)| native::Custody::provided(root, slot),
+    )
+}
+
+fn attach_managed<S>(
+    nest: &'static Nest,
+    management: HoldingAccess<NestManagement>,
+    source: S,
+    initial: DeckPublication,
+    rights: DeckRights,
+    mode: TurnMode,
+    material: impl FnOnce(S) -> native::Custody<CellPage>,
+) -> Result<(Custody, HoldingAccess<DeckPermit>, BranchRevoker), (S, Error)> {
+    attach_original::<S, { 5 + HOLDING_TURNS }, HOLDING_PINS>(
+        nest,
+        source,
+        initial,
+        rights,
+        mode,
+        material,
+        |plan| management.plan(plan).map_err(Error::Pend),
+        |held| {
+            management
+                .resolve_distribution(held)
+                .map(|grant| grant.id())
+                .map_err(Error::Pend)
+        },
+    )
+}
+
+fn attach_under_owner<S>(
+    owner: &internal::Custody<'_, '_>,
+    source: S,
+    initial: DeckPublication,
+    rights: DeckRights,
+    mode: TurnMode,
+    material: impl FnOnce(S) -> native::Custody<CellPage>,
+) -> Result<(Custody, HoldingAccess<DeckPermit>, BranchRevoker), (S, Error)> {
+    let binding = owner.binding();
+    attach_original::<S, 6, 0>(
+        binding.owner(),
+        source,
+        initial,
+        rights,
+        mode,
+        material,
         |plan| binding.owner().plan_origin(plan),
         |held| {
             let state = held.access(binding.state()).expect("original Nest");
@@ -86,18 +168,16 @@ where
 
 /// Both actual authorities finish their checks before this one publication.
 /// The callbacks cannot run after any receiver or native material changes.
-fn attach_original<F: Format, const TURNS: usize, const PINS: usize>(
+fn attach_original<S, const TURNS: usize, const PINS: usize>(
     nest: &'static Nest,
-    root: Root<CellPage, F>,
+    source: S,
     initial: DeckPublication,
     rights: DeckRights,
     mode: TurnMode,
+    receive: impl FnOnce(S) -> native::Custody<CellPage>,
     plan_authority: impl FnOnce(&mut TurnPlan<'_, '_>) -> Result<(), Error>,
     authorize: impl FnOnce(&mut TurnAccess<'_>) -> Result<NestId, Error>,
-) -> Result<(Custody, HoldingAccess<DeckPermit>, BranchRevoker), (Root<CellPage, F>, Error)>
-where
-    native::Tree<CellPage>: From<Root<CellPage, F>>,
-{
+) -> Result<(Custody, HoldingAccess<DeckPermit>, BranchRevoker), (S, Error)> {
     let inspect = DeckRights::new(&[DeckOperation::Inspect, DeckOperation::Shut])
         .expect("valid Context rights");
     let associate = DeckRights::new(&[
@@ -115,9 +195,9 @@ where
     ])
     .expect("valid Context rights");
     if rights != inspect && rights != associate && rights != project {
-        return Err((root, Error::Scope));
+        return Err((source, Error::Scope));
     }
-    let mut original = Some(root);
+    let mut original = Some(source);
     let mut workspace = TurnWorkspace::<TURNS>::new();
     let mut pins = [const { None }; PINS];
     let mut plan = workspace.plan_with_pins(&mut pins);
@@ -137,8 +217,9 @@ where
             let local = Slot::new(0).expect("one caller-owned custody position");
             let (permit, revoker) = initial.publish(nest, held, DeckPermit { id, rights })?;
             let material = Material {
-                native: native::Custody::new(original.take().expect("unconsumed root").into()),
+                native: receive(original.take().expect("unconsumed root")),
                 effects: EffectStorage::new(),
+                retired: false,
             };
             held.access(&nest.state)
                 .expect("original Nest")
@@ -155,6 +236,40 @@ where
 }
 
 impl Custody {
+    /// Recover the original Image-supplied slot after native and logical return.
+    /// Rejection preserves this exact custody and its current obligations.
+    pub fn reclaim_root_slot<C: RequesterProvider>(
+        self,
+    ) -> Result<&'static mut RootSlot<CellPage, C>, Self> {
+        if !self.payload.retired {
+            return Err(self);
+        }
+        let super::super::Custody {
+            locator,
+            context,
+            local,
+            payload,
+        } = self;
+        let Material {
+            native,
+            effects,
+            retired,
+        } = payload;
+        match native.reclaim_slot::<C>() {
+            Ok(slot) => Ok(slot),
+            Err(native) => Err(Self::new(
+                locator,
+                context,
+                local,
+                Material {
+                    native,
+                    effects,
+                    retired,
+                },
+            )),
+        }
+    }
+
     /// Read the original root together with its exact logical Context. A
     /// closed or not-yet-bound root remains observable until final return.
     pub fn observe_deck(&self, context: DeckId) -> Result<RootObservation, Error> {

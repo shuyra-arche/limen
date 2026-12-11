@@ -25,10 +25,8 @@ const ROUND_TRIP: &str =
 
 fn linked_guest(root: &Path, evidence: &Path, test: &str) -> PathBuf {
     let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-    let target = env::var_os("CARGO_TARGET_DIR").map_or_else(
-        || root.join("server/verify/target"),
-        |target| root.join(target),
-    );
+    let target = env::var_os("CARGO_TARGET_DIR")
+        .map_or_else(|| root.join("verify/target"), |target| root.join(target));
     command.env("CARGO_TARGET_DIR", target.join("observed"));
     command.current_dir(root).args([
         "-Z",
@@ -36,7 +34,7 @@ fn linked_guest(root: &Path, evidence: &Path, test: &str) -> PathBuf {
         "test",
         "--locked",
         "--manifest-path",
-        "server/verify/Cargo.toml",
+        "verify/Cargo.toml",
         "-p",
         "riscv64-guest",
         "--test",
@@ -199,11 +197,8 @@ impl Emergency {
         let sites = ["limen_emergency_hart0_fault", "limen_emergency_hart1_fault"]
             .map(|name| symbol(&|candidate| candidate == name).0.address());
         assert_ne!(sites[0], sites[1]);
-        let prefix = "12limen_server5metal9processor9execution7riscv648terminal";
-        let (vector, section) =
-            symbol(&|name| name.starts_with("_RN") && name.contains(&format!("{prefix}4trap")));
-        let (capture, _) =
-            symbol(&|name| name.starts_with("_RN") && name.contains(&format!("{prefix}7capture")));
+        let (vector, section) = symbol(&|name| name == "limen_rv64_terminal_vector");
+        let (capture, _) = symbol(&|name| name == "limen_rv64_terminal_capture");
         let instructions = section
             .data_range(vector.address(), vector.size())
             .unwrap()
@@ -272,7 +267,7 @@ impl Emergency {
 #[test]
 fn two_native_faults_take_one_emergency_stack_and_park_the_other_hart() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../..")
+        .join("../../..")
         .canonicalize()
         .unwrap();
     let profile = env::var("LIMEN_TEST_PROFILE").unwrap();
@@ -313,7 +308,7 @@ fn two_native_faults_take_one_emergency_stack_and_park_the_other_hart() {
 
 fn observe(test: &str, normal_marker: &str, cases: &[(&str, &str, bool)]) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../..")
+        .join("../../..")
         .canonicalize()
         .unwrap();
     let profile = env::var("LIMEN_TEST_PROFILE").unwrap();

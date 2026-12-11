@@ -1,7 +1,34 @@
 //! A device mapping is not ordinary Rust byte storage.
 
-use core::{marker::PhantomData, ptr};
+use core::marker::PhantomData;
 use limen_treaty::model::{Alignment, ByteLength, InternalAddress, PhysicalRange};
+use metal::memory::register::RegisterRange;
+
+#[cfg(all(limen_target, any(target_arch = "aarch64", target_arch = "riscv64")))]
+#[doc(hidden)]
+pub use metal::memory::register::DeviceBarrierOperation;
+
+#[cfg(all(limen_target, any(target_arch = "aarch64", target_arch = "riscv64")))]
+unsafe extern "Rust" {
+    safe static LIMEN_DEVICE_BARRIER: DeviceBarrierOperation;
+}
+
+#[cfg(all(limen_target, any(target_arch = "aarch64", target_arch = "riscv64")))]
+pub(in crate::metal) fn synchronize_device() {
+    LIMEN_DEVICE_BARRIER.synchronize();
+}
+
+/// Select the linked Image's device barrier.
+#[cfg(all(limen_target, any(target_arch = "aarch64", target_arch = "riscv64")))]
+#[macro_export]
+macro_rules! limen_device_barrier {
+    ($barrier:ty) => {
+        #[unsafe(no_mangle)]
+        static LIMEN_DEVICE_BARRIER:
+            $crate::metal::memory::access::treaty::register::DeviceBarrierOperation =
+            $crate::metal::memory::access::treaty::register::DeviceBarrierOperation::new::<$barrier>();
+    };
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
@@ -52,17 +79,18 @@ impl<R> RegisterMapping<R> {
 #[derive(Clone, Copy)]
 struct Extent {
     physical: PhysicalRange,
-    base: usize,
+    registers: RegisterRange,
 }
 
 impl Extent {
     fn checked(physical: PhysicalRange, base: InternalAddress) -> Result<Self, Error> {
         let length = physical.length().as_usize().ok_or(Error::Range)?;
         let base = usize::try_from(base.get()).map_err(|_| Error::Range)?;
-        if base == 0 || length == 0 || base.checked_add(length).is_none() {
-            return Err(Error::Range);
-        }
-        Ok(Self { physical, base })
+        let registers = RegisterRange::new(base, length).map_err(|_| Error::Range)?;
+        Ok(Self {
+            physical,
+            registers,
+        })
     }
 
     fn restrict(self, part: PhysicalRange) -> Result<Self, Error> {
@@ -74,9 +102,14 @@ impl Extent {
             .distance(self.physical.start())
             .and_then(|length| length.as_usize())
             .ok_or(Error::Range)?;
+        let bytes = part.length().as_usize().ok_or(Error::Range)?;
+        let registers = self
+            .registers
+            .restrict(displacement, bytes)
+            .map_err(|_| Error::Range)?;
         Ok(Self {
             physical: part,
-            base: self.base + displacement,
+            registers,
         })
     }
 }
@@ -145,27 +178,12 @@ impl<'mapping> RegisterWindow<'mapping> {
     }
 
     pub fn is_aligned(&self, alignment: Alignment) -> bool {
-        InternalAddress::new(self.extent.base as u64).is_aligned(alignment)
-    }
-
-    fn address(&self, offset: usize, width: usize) -> Result<usize, Error> {
-        let address = self.extent.base.checked_add(offset).ok_or(Error::Range)?;
-        let length = self
-            .extent
-            .physical
-            .length()
-            .as_usize()
-            .expect("validated length");
-        if offset.checked_add(width).ok_or(Error::Range)? > length || !address.is_multiple_of(width)
-        {
-            return Err(Error::Range);
-        }
-        Ok(address)
+        InternalAddress::new(self.extent.registers.base() as u64).is_aligned(alignment)
     }
 
     /// Geometry only. Does not prove that any register permits this access.
     pub fn supports_u32(&self, offset: usize) -> bool {
-        self.address(offset, 4).is_ok()
+        self.extent.registers.supports::<u32>(offset)
     }
 
     /// # Safety
@@ -173,17 +191,14 @@ impl<'mapping> RegisterWindow<'mapping> {
     /// width and the caller must own the read and any destructive effect.
     /// The caller supplies the device's ordering and endianness contract.
     pub unsafe fn read_u8(&mut self, offset: usize) -> Result<u8, Error> {
-        let address = self.address(offset, 1)?;
-        Ok(unsafe { ptr::without_provenance::<u8>(address).read_volatile() })
+        unsafe { self.extent.registers.read(offset) }.map_err(|_| Error::Range)
     }
 
     /// # Safety
     /// If geometry permits the access, the caller owns the exact write and
     /// the device must accept this width and value. Ordering is caller-owned.
     pub unsafe fn write_u8(&mut self, offset: usize, value: u8) -> Result<(), Error> {
-        let address = self.address(offset, 1)?;
-        unsafe { ptr::without_provenance_mut::<u8>(address).write_volatile(value) };
-        Ok(())
+        unsafe { self.extent.registers.write(offset, value) }.map_err(|_| Error::Range)
     }
 
     /// # Safety
@@ -191,8 +206,7 @@ impl<'mapping> RegisterWindow<'mapping> {
     /// naturally aligned 32-bit read. The caller owns all possible effects,
     /// ordering and interpretation of the native-endian result.
     pub unsafe fn read_u32(&mut self, offset: usize) -> Result<u32, Error> {
-        let address = self.address(offset, 4)?;
-        Ok(unsafe { ptr::without_provenance::<u32>(address).read_volatile() })
+        unsafe { self.extent.registers.read(offset) }.map_err(|_| Error::Range)
     }
 
     /// # Safety
@@ -200,9 +214,7 @@ impl<'mapping> RegisterWindow<'mapping> {
     /// the register accepts this native-endian width/value. The caller owns
     /// ordering, readback, and actual device completion.
     pub unsafe fn write_u32(&mut self, offset: usize, value: u32) -> Result<(), Error> {
-        let address = self.address(offset, 4)?;
-        unsafe { ptr::without_provenance_mut::<u32>(address).write_volatile(value) };
-        Ok(())
+        unsafe { self.extent.registers.write(offset, value) }.map_err(|_| Error::Range)
     }
 
     /// Observe a non-destructive 32-bit register without a mutable borrow.
@@ -211,30 +223,26 @@ impl<'mapping> RegisterWindow<'mapping> {
     /// reads, including any interruptible reader. The caller owns the read
     /// protocol and excludes conflicting writes for the required lifetime.
     pub unsafe fn observe_u32(&self, offset: usize) -> Result<u32, Error> {
-        let address = self.address(offset, 4)?;
-        Ok(unsafe { ptr::without_provenance::<u32>(address).read_volatile() })
+        unsafe { self.extent.registers.read(offset) }.map_err(|_| Error::Range)
     }
 
     /// Geometry only. Does not grant access to the register.
     pub fn supports_u64(&self, offset: usize) -> bool {
-        self.address(offset, 8).is_ok()
+        self.extent.registers.supports::<u64>(offset)
     }
 
     /// # Safety
     /// The caller owns a naturally aligned 64-bit register read, its ordering
     /// and any effects. Its device endianness must be interpreted by the caller.
     pub unsafe fn read_u64(&mut self, offset: usize) -> Result<u64, Error> {
-        let address = self.address(offset, 8)?;
-        Ok(unsafe { ptr::without_provenance::<u64>(address).read_volatile() })
+        unsafe { self.extent.registers.read(offset) }.map_err(|_| Error::Range)
     }
 
     /// # Safety
     /// The caller owns this naturally aligned 64-bit register write and its
     /// effects. The device must accept this width, ordering and byte order.
     pub unsafe fn write_u64(&mut self, offset: usize, value: u64) -> Result<(), Error> {
-        let address = self.address(offset, 8)?;
-        unsafe { ptr::without_provenance_mut::<u64>(address).write_volatile(value) };
-        Ok(())
+        unsafe { self.extent.registers.write(offset, value) }.map_err(|_| Error::Range)
     }
 }
 

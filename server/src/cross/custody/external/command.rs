@@ -130,8 +130,11 @@ impl Custody {
         }
         let material = &self.payload;
         let work = material.effects.only().retained(projection)?;
-        let usage = material.native.bound().ok_or(Error::State)?;
-        if usage.binding() != original.binding || !usage.active() {
+        if !material
+            .native
+            .binding_active(original.binding)
+            .ok_or(Error::State)?
+        {
             return Err(Error::Busy);
         }
         let start = work.range.start();
@@ -142,7 +145,8 @@ impl Custody {
                     | (Direction::ReadMemory, Rights::READ)
                     | (Direction::WriteMemory, Rights::WRITE)
             )
-            || (members != RequesterMembers::Peer && !driver.supports(start, bytes, direction))
+            || (members != RequesterMembers::Peer
+                && !driver.supports(start.get(), bytes.get(), direction))
         {
             return Err(Error::Scope);
         }
@@ -209,7 +213,7 @@ impl Custody {
 
         if run.command_pending
             && (unsafe { resident.control.function.enable() }.is_err()
-                || !unsafe { driver.submit(start, bytes, direction) })
+                || !unsafe { driver.submit(start.get(), bytes.get(), direction) })
         {
             // Primary may have issued. The peer has not reached its enable.
             if members == RequesterMembers::Both {

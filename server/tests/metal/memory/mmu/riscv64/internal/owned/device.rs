@@ -10,9 +10,9 @@ use limen_server::metal::platform::{
     description::treaty::devicetree::{DeviceTree, NodeId},
     pci::EcamBusMaster,
 };
-#[path = "../../../../../../../verify/guest/pci/aperture.rs"]
+#[path = "../../../../../../../../verify/image/guest/pci/aperture.rs"]
 mod aperture;
-#[path = "../../../../../../../verify/guest/pci/edu_request.rs"]
+#[path = "../../../../../../../../verify/image/guest/pci/edu_request.rs"]
 mod edu_request;
 #[path = "device_topology.rs"]
 mod topology;
@@ -104,24 +104,14 @@ struct Traffic {
 // before clearing START. Its coherent virt RAM has no posted PCI fabric,
 // autonomous traffic or endpoint translations requiring a separate drain.
 unsafe impl CommandControl for Traffic {
-    fn supports(
-        &self,
-        start: limen_treaty::model::ExternalAddress,
-        bytes: ByteLength,
-        _: Direction,
-    ) -> bool {
+    fn supports(&self, start: u64, bytes: u64, _: Direction) -> bool {
         if let Some(branch) = REVOKE_IN_PREFLIGHT.acquire(Option::take).unwrap() {
             branch.revoke().unwrap();
         }
-        bytes.get() == u64::from(edu_request::BYTES)
-            && start.get() <= u64::from(u32::MAX - (edu_request::BYTES - 1))
+        bytes == u64::from(edu_request::BYTES)
+            && start <= u64::from(u32::MAX - (edu_request::BYTES - 1))
     }
-    unsafe fn submit(
-        &mut self,
-        start: limen_treaty::model::ExternalAddress,
-        _: ByteLength,
-        dir: Direction,
-    ) -> bool {
+    unsafe fn submit(&mut self, start: u64, _: u64, dir: Direction) -> bool {
         if let Some(branch) = REVOKE_AT_ISSUE.acquire(Option::take).unwrap() {
             branch.revoke().unwrap();
         }
@@ -129,7 +119,7 @@ unsafe impl CommandControl for Traffic {
             Direction::ReadMemory => edu_request::Direction::FromRam,
             Direction::WriteMemory => edu_request::Direction::ToRam,
         };
-        unsafe { edu_request::start(&mut self.registers, order, start.get() as u32, dir) };
+        unsafe { edu_request::start(&mut self.registers, order, start as u32, dir) };
         !LOSE_SUBMIT_ACK.swap(false, Ordering::AcqRel)
     }
     fn drained(&mut self) -> bool {
@@ -659,7 +649,10 @@ pub(super) fn check_binding(
     assert_eq!(native.observe_deck(id).unwrap().root, Some(original));
     let limen_server::metal::memory::mmu::external::usage::controller::RequesterBinding::Riscv(
         first_binding,
-    ) = first.binding;
+    ) = first.binding
+    else {
+        panic!("original RV64 requester binding");
+    };
     assert_eq!(first_binding.context().device, u32::from(RID));
     assert_eq!(source.association(), Ok(Some(first)));
     assert_eq!(

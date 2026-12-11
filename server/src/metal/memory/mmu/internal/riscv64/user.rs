@@ -44,6 +44,7 @@ pub unsafe fn map_user_page<M: TableMaterial>(
 #[cfg(all(limen_target, target_arch = "riscv64"))]
 pub(in crate::metal::memory::mmu::internal) mod words {
     use super::{PAGE_BYTES, PhysicalAddress, PhysicalRange, TableError};
+    use crate::metal::memory::mmu::native_ops::riscv_translation;
     use crate::metal::{
         memory::mmu::{
             internal::{
@@ -56,10 +57,10 @@ pub(in crate::metal::memory::mmu::internal) mod words {
         processor::{executor::riscv64::entry, treaty},
         sync::treaty::TurnMode,
     };
-    use core::{arch::asm, mem::size_of};
+    use core::mem::size_of;
     use limen_treaty::model::{ByteLength, InternalAddress};
+    use metal::memory::mmu::riscv64::SUM;
 
-    const SUM: usize = 1 << 18;
     const VALID: u64 = 1;
     const PPN: u64 = PageNumber::MASK << 10;
     const MAX_WORDS: usize = 5;
@@ -186,22 +187,10 @@ pub(in crate::metal::memory::mmu::internal) mod words {
     pub(in crate::metal::memory::mmu::internal) unsafe fn load_words<const N: usize>(
         address: usize,
     ) -> [u64; N] {
+        let read_word = riscv_translation().read_user_word;
         let mut words = [0; N];
         for (index, word) in words.iter_mut().enumerate() {
-            let value: u64;
-            // No lock or callback in the SUM window. A/NX/U and the
-            // actual retained RAM backing were checked before accessing it.
-            unsafe {
-                asm!(
-                    "csrs sstatus, {sum}",
-                    "ld {value}, 0({address})",
-                    "csrc sstatus, {sum}",
-                    sum = in(reg) SUM,
-                    address = in(reg) address + index * size_of::<u64>(),
-                    value = out(reg) value,
-                    options(nostack),
-                );
-            }
+            let value = unsafe { read_word(address + index * size_of::<u64>()) };
             *word = u64::from_le(value);
         }
         words
@@ -212,18 +201,9 @@ pub(in crate::metal::memory::mmu::internal) mod words {
         address: usize,
         words: [u64; N],
     ) {
+        let write_word = riscv_translation().write_user_word;
         for (index, word) in words.into_iter().enumerate() {
-            unsafe {
-                asm!(
-                    "csrs sstatus, {sum}",
-                    "sd {value}, 0({address})",
-                    "csrc sstatus, {sum}",
-                    sum = in(reg) SUM,
-                    address = in(reg) address + index * size_of::<u64>(),
-                    value = in(reg) word.to_le(),
-                    options(nostack),
-                );
-            }
+            unsafe { write_word(address + index * size_of::<u64>(), word.to_le()) };
         }
     }
 }

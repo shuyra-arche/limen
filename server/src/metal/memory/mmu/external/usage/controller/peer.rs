@@ -1,11 +1,15 @@
 //! The second original PCI source, its native command and independent DMA drain.
-use super::{Bound, Controller as NativeController, Error, Tree};
+use super::{Controller as NativeController, Error, RequesterBinding};
 use crate::metal::{
     memory::{
         access::treaty::command::{CommandControl, Direction},
         mmu::{
-            external::iommu::{self, Binding, Command, Controller, Effect},
-            treaty::TableMaterial,
+            external::iommu::{self, Binding, Controller},
+            table::{RootAddress, TableId},
+            treaty::{
+                BindingChange, BindingControl, BindingEffect, BindingProgress, BindingRejection,
+                BindingSubmission,
+            },
         },
     },
     platform::pci::EcamBusMaster,
@@ -28,9 +32,8 @@ pub(crate) struct Peer {
 
 enum Native {
     Idle,
-    Publishing(Binding, Command),
+    Pending(BindingChange<Controller<'static>>),
     Active(Binding),
-    Withdrawing(Binding, Command),
 }
 
 impl Peer {
@@ -45,46 +48,40 @@ impl Peer {
     pub(crate) fn binding(&self) -> Option<Binding> {
         match self.native {
             Native::Idle => None,
-            Native::Publishing(binding, _)
-            | Native::Active(binding)
-            | Native::Withdrawing(binding, _) => Some(binding),
+            Native::Pending(change) => Some(change.effect().binding()),
+            Native::Active(binding) => Some(binding),
         }
     }
 
-    pub(crate) fn check<M: TableMaterial>(
+    pub(super) fn check(
         &self,
-        controller: &NativeController,
+        controller: &Controller<'_>,
         primary: u32,
-        root: &Tree<M>,
-        address: &crate::metal::memory::mmu::table::RootAddress,
+        root: TableId,
+        address: &RootAddress,
         tag: u32,
     ) -> Result<(), Error> {
-        if !address.matches(root.id()) {
+        if !address.matches(root) {
             return Err(Error::Scope);
         }
-        match (controller, root) {
-            (NativeController::Riscv(controller), Tree::Riscv(_)) => controller
-                .check_pair(primary, self.input, address.physical(), tag)
-                .map_err(Error::Iommu),
-            #[cfg(not(target_arch = "riscv64"))]
-            _ => Err(Error::Scope),
-        }
+        controller
+            .check_pair(primary, self.input, address.physical(), tag)
+            .map_err(Error::Iommu)
     }
 
-    pub(crate) fn advance_bound<M: TableMaterial>(
+    pub(crate) fn advance_bound(
         &mut self,
         controller: &mut NativeController,
-        usage: &Bound<M>,
+        primary: RequesterBinding,
         closing: bool,
     ) -> Result<bool, Error> {
-        match (controller, usage) {
-            (NativeController::Riscv(controller), Bound::Riscv(usage)) => {
-                match self.advance(controller, usage.binding(), closing) {
+        match (controller, primary) {
+            (NativeController::Riscv(controller), RequesterBinding::Riscv(binding)) => {
+                match self.advance(controller, binding, closing) {
                     Err(iommu::Error::Busy) => Ok(false),
                     other => other.map_err(Error::Iommu),
                 }
             }
-            #[cfg(not(target_arch = "riscv64"))]
             _ => Err(Error::Iommu(iommu::Error::Stale)),
         }
     }
@@ -107,7 +104,9 @@ impl Peer {
         bytes: ByteLength,
         direction: Direction,
     ) -> bool {
-        self.control.driver.supports(start, bytes, direction)
+        self.control
+            .driver
+            .supports(start.get(), bytes.get(), direction)
     }
 
     pub(crate) unsafe fn issue_claimed(
@@ -118,7 +117,11 @@ impl Peer {
     ) -> Result<(), Error> {
         debug_assert!(self.pending);
         unsafe { self.control.function.enable() }.map_err(|_| Error::State)?;
-        if !unsafe { self.control.driver.submit(start, bytes, direction) } {
+        if !unsafe {
+            self.control
+                .driver
+                .submit(start.get(), bytes.get(), direction)
+        } {
             return Err(Error::State);
         }
         Ok(())
@@ -146,36 +149,38 @@ impl Peer {
             Native::Idle => {
                 let mut target = primary.context();
                 target.device = self.input;
-                let command = unsafe { controller.begin_bind(target) }?;
-                let Some(Effect::Bound(binding)) = controller.unsettled_effect() else {
-                    unreachable!("original peer publication")
-                };
-                self.native = Native::Publishing(binding, command);
-            }
-            Native::Publishing(binding, command) => {
-                if controller.unsettled_effect() != Some(Effect::Bound(binding))
-                    || controller.pending_command() != Some(command)
-                {
-                    return Err(iommu::Error::Stale);
-                }
-                controller.observe(command)?;
-                self.native = Native::Active(binding);
+                self.retain_submission(unsafe { controller.begin_binding(target) })?;
             }
             Native::Active(_) if !closing => return Ok(true),
             Native::Active(binding) => {
-                let command = unsafe { controller.begin_unbind(binding) }?;
-                self.native = Native::Withdrawing(binding, command);
+                self.retain_submission(unsafe { controller.begin_retirement(binding) })?;
             }
-            Native::Withdrawing(binding, command) => {
-                if controller.unsettled_effect() != Some(Effect::Unbound(binding))
-                    || controller.pending_command() != Some(command)
-                {
-                    return Err(iommu::Error::Stale);
+            Native::Pending(change) => match controller.observe_change(change) {
+                BindingProgress::Pending => {}
+                BindingProgress::Stale => return Err(iommu::Error::Stale),
+                BindingProgress::Unconfirmed(error) => return Err(error),
+                BindingProgress::Confirmed(BindingEffect::Bound(binding)) => {
+                    self.native = Native::Active(binding);
                 }
-                controller.observe(command)?;
-                self.native = Native::Idle;
-            }
+                BindingProgress::Confirmed(BindingEffect::Unbound(_)) => self.native = Native::Idle,
+                BindingProgress::Confirmed(BindingEffect::Refreshed(_, _)) => {
+                    unreachable!("peer binding cannot initiate a refresh")
+                }
+            },
         }
         Ok(false)
+    }
+
+    fn retain_submission(
+        &mut self,
+        submission: BindingSubmission<Controller<'_>>,
+    ) -> Result<(), iommu::Error> {
+        let (change, result) = match submission {
+            Ok(change) => (change, Ok(())),
+            Err(BindingRejection::Unconfirmed { change, error }) => (change, Err(error)),
+            Err(BindingRejection::Rejected(error)) => return Err(error),
+        };
+        self.native = Native::Pending(change);
+        result
     }
 }

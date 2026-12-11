@@ -1,12 +1,7 @@
 //! Fixed-local integer User entry and native capture back to its supervisor.
 
-use core::{
-    arch::{asm, naked_asm},
-    marker::PhantomData,
-    mem::offset_of,
-    ops::Range,
-    ptr,
-};
+use core::{marker::PhantomData, ops::Range, ptr};
+use metal::processor::execution::riscv64::{INTERRUPTS_PREVIOUS, SUPERVISOR_PREVIOUS};
 
 use crate::metal::{
     chrono::treaty::Deadline,
@@ -19,7 +14,7 @@ use crate::metal::{
     },
     memory::mmu::internal::riscv64::{context::Context, format::Format},
     processor::{
-        description::riscv64::status::{SUPERVISOR_PREVIOUS, Status},
+        description::riscv64::status::Status,
         execution::runtime::RuntimeTrap,
         executor::{
             local,
@@ -29,14 +24,10 @@ use crate::metal::{
     },
 };
 
-use super::super::{
-    continuation::{Frame, resume_frame},
-    profile,
-};
+use super::super::{continuation::Frame, execution, profile};
 
 const USER_ECALL: usize = 8;
 const TIMER_CAUSE: usize = (1 << (usize::BITS - 1)) | 5;
-const INTERRUPTS_PREVIOUS: usize = 1 << 5;
 const SUPERVISOR_USER_MEMORY: usize = 1 << 18;
 const USER_END: usize = 1 << 38;
 
@@ -222,9 +213,8 @@ impl UserCapture {
     }
 
     pub(crate) fn original_timer_pending(&self) -> bool {
-        let pending: usize;
-        unsafe { asm!("csrr {}, sip", out(reg) pending, options(nostack, nomem)) };
-        self.timer_interrupted() && pending & (1 << 5) != 0
+        let pending = supervisor::observed_pending(supervisor::Cause::Timer);
+        self.timer_interrupted() && pending
     }
 
     pub fn report(&self) -> UserReport {
@@ -422,7 +412,7 @@ impl RuntimeTrap {
         {
             return Err(UserError::Position);
         }
-        let mut frame = empty_frame();
+        let mut frame = Frame::EMPTY;
         frame.registers[2] = start.stack;
         frame.registers[10..12].copy_from_slice(&start.arguments);
         frame.pc = start.entry;
@@ -539,7 +529,7 @@ impl RuntimeTrap {
             Err(error) => return Err((continuation, error)),
         };
         let mut window = Window {
-            supervisor: empty_frame(),
+            supervisor: Frame::EMPTY,
             capture: None,
             processor,
             root: continuation.memory.root,
@@ -553,7 +543,7 @@ impl RuntimeTrap {
         continuation.frame.status = user_status(status.bits());
         unsafe {
             active.write(&raw mut window);
-            enter(&raw const continuation.frame, &raw mut window.supervisor);
+            (execution().enter_user)(&raw const continuation.frame, &raw mut window.supervisor);
             active.write(ptr::null_mut());
         }
         let (frame, cause, address) = window.capture.expect("exact native User capture");
@@ -601,16 +591,6 @@ impl RuntimeTrap {
     }
 }
 
-fn empty_frame() -> Frame {
-    Frame {
-        registers: [0; 32],
-        status: 0,
-        pc: 0,
-        extension: 0,
-        reserved: 0,
-    }
-}
-
 fn user_status(status: usize) -> usize {
     status & !(SUPERVISOR_PREVIOUS | INTERRUPTS_PREVIOUS | SUPERVISOR_USER_MEMORY)
 }
@@ -635,44 +615,7 @@ pub(super) extern "C" fn capture(frame: &Frame, cause: usize) -> *const Frame {
     {
         return ptr::null();
     }
-    let address;
-    unsafe { asm!("csrr {}, stval", out(reg) address, options(nomem, nostack)) };
+    let address = unsafe { (execution().trap_value)() };
     window.capture = Some((*frame, cause, address));
     &raw const window.supervisor
-}
-
-/// Save the actual supervisor ABI continuation on its own stack, then
-/// restore the separately checked User frame. The captured User SP is never
-/// the frame-restoration stack or a source of supervisor authority.
-#[unsafe(naked)]
-unsafe extern "C" fn enter(_user: *const Frame, _supervisor: *mut Frame) {
-    naked_asm!(
-        "sd ra, 1*8(a1)",
-        "sd sp, 2*8(a1)",
-        "sd gp, 3*8(a1)",
-        "sd tp, 4*8(a1)",
-        "sd s0, 8*8(a1)",
-        "sd s1, 9*8(a1)",
-        "sd s2, 18*8(a1)",
-        "sd s3, 19*8(a1)",
-        "sd s4, 20*8(a1)",
-        "sd s5, 21*8(a1)",
-        "sd s6, 22*8(a1)",
-        "sd s7, 23*8(a1)",
-        "sd s8, 24*8(a1)",
-        "sd s9, 25*8(a1)",
-        "sd s10, 26*8(a1)",
-        "sd s11, 27*8(a1)",
-        "sd ra, {pc}(a1)",
-        "csrr t0, sstatus",
-        "ori t0, t0, {supervisor}",
-        "andi t0, t0, {interrupts_off}",
-        "sd t0, {status}(a1)",
-        "tail {resume}",
-        pc = const offset_of!(Frame, pc),
-        status = const offset_of!(Frame, status),
-        supervisor = const SUPERVISOR_PREVIOUS,
-        interrupts_off = const !(INTERRUPTS_PREVIOUS as isize),
-        resume = sym resume_frame,
-    )
 }

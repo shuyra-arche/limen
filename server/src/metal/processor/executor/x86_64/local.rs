@@ -1,6 +1,7 @@
 //! Native local address and stack controls.
 
-use core::{arch::asm, cell::OnceCell, ptr};
+use super::super::registers;
+use core::{cell::OnceCell, ptr};
 
 use crate::metal::processor::{
     executor::local::Executor,
@@ -33,8 +34,6 @@ impl Storage {
     }
 }
 
-const GS_BASE: u32 = 0xc000_0101;
-
 pub(in crate::metal::processor::executor) struct Native;
 
 // The local register names the exact supplied resident storage.
@@ -42,11 +41,7 @@ unsafe impl LocalAddress for Native {
     type Storage = Storage;
 
     fn address() -> usize {
-        let (low, high): (u32, u32);
-        unsafe {
-            asm!("rdmsr", in("ecx") GS_BASE, out("eax") low, out("edx") high, options(nostack));
-        }
-        ((high as usize) << 32) | low as usize
+        unsafe { registers::chosen().address() }
     }
 }
 
@@ -55,24 +50,15 @@ unsafe impl LocalRegisters for Native {
     unsafe fn install(storage: &'static Self::Storage) {
         // Capture the actual original startup relation before ordinary access.
         assert!(storage.launch.set(Launch::observe()).is_ok());
-        unsafe { write_address(ptr::from_ref(storage).expose_provenance()) };
+        unsafe { registers::chosen().install(ptr::from_ref(storage).expose_provenance()) };
     }
 
     fn stack_pointer() -> usize {
-        let sp: usize;
-        unsafe { asm!("mov {}, rsp", out(reg) sp, options(nomem, nostack)) };
-        sp
-    }
-}
-
-unsafe fn write_address(address: usize) {
-    unsafe {
-        asm!("wrmsr", in("ecx") GS_BASE, in("eax") address as u32,
-            in("edx") (address >> 32) as u32, options(nostack));
+        registers::chosen().stack_pointer()
     }
 }
 
 /// Clear the inherited local register before installing the trusted entry.
 pub(in crate::metal) unsafe fn clear_local() {
-    unsafe { write_address(0) };
+    unsafe { registers::chosen().install(0) };
 }

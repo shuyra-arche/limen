@@ -8,17 +8,17 @@ use core::{
         Ordering::{Acquire, Relaxed, Release},
     },
 };
-use guest::Boot;
+use guest::{Boot, LocalStorage};
 use limen_server::metal::{
     platform::boot::treaty::console,
-    processor::treaty::{LocalStorage, Minor, Stack, Startup},
+    processor::treaty::{Minor, Stack, Startup},
     sync::treaty::Supply,
 };
 
 use super::{BATCH, PEERS, PROCESSORS};
 
 static STACKS: [Stack<{ 32 * 1024 }>; PEERS] = [const { Stack::new() }; PEERS];
-static LOCALS: [LocalStorage<5>; PEERS] = [const { LocalStorage::new(Supply::new()) }; PEERS];
+static LOCALS: [LocalStorage<5>; PEERS] = [const { LocalStorage::with_idle(Supply::new()) }; PEERS];
 static MINORS: [Minor; PEERS] = [
     Minor::new(&STACKS[0], &LOCALS[0]),
     Minor::new(&STACKS[1], &LOCALS[1]),
@@ -52,7 +52,7 @@ pub(super) fn launch(boot: &Boot<'_>, processors: [usize; PROCESSORS]) {
 
         let tree = boot.device_tree_description().unwrap();
         let description = PsciDescription::read(&tree).unwrap().unwrap();
-        let psci = unsafe { description.verify() }.unwrap();
+        let psci = unsafe { description.verify::<guest::PsciTransport>() }.unwrap();
         unsafe { psci.verify_affinity(processors[0], true) }.unwrap();
         Startup::Psci(psci)
     };

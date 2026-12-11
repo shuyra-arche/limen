@@ -1,6 +1,6 @@
 //! Actual native x86 local-control observation, without MMIO ownership.
 
-use core::arch::{asm, x86_64::__cpuid};
+use metal::interrupt::xapic::RegisterOperations;
 
 use crate::metal::{
     platform::description::acpi::Madt,
@@ -16,33 +16,25 @@ use crate::metal::{
 
 use super::{Base, Failure, LocalApic, Observation, Probe};
 
-const APIC_BASE: u32 = 0x1b;
+unsafe extern "Rust" {
+    pub(super) safe static LIMEN_XAPIC_REGISTERS: RegisterOperations;
+}
 
 fn base_bits() -> Option<u64> {
-    let cs: u16;
-    unsafe { asm!("mov {:x}, cs", out(reg) cs, options(nomem, nostack, preserves_flags)) };
+    let cs = (LIMEN_XAPIC_REGISTERS.code_selector)();
     if !status::CodeSelector::from_bits(cs).ring_zero() {
         return None;
     }
-    if __cpuid(0).eax < 1 {
-        return None;
-    }
-    let features = __cpuid(1);
-    let isa = X86Isa::describe(Cpuid::LeafOne([features.ecx, features.edx]));
+    let features = (LIMEN_XAPIC_REGISTERS.leaf_one)()?;
+    let isa = X86Isa::describe(Cpuid::LeafOne(features));
     if !isa.has(X86Extension::Msr) || !isa.has(X86Extension::Apic) {
         return None;
     }
-    let (low, high): (u32, u32);
-    unsafe {
-        asm!("rdmsr", in("ecx") APIC_BASE, out("eax") low, out("edx") high,
-            options(nomem, nostack, preserves_flags));
-    }
-    Some((u64::from(high) << 32) | u64::from(low))
+    Some(unsafe { (LIMEN_XAPIC_REGISTERS.base)() })
 }
 
 fn masked() -> bool {
-    let flags: usize;
-    unsafe { asm!("pushfq", "pop {}", out(reg) flags, options(preserves_flags)) };
+    let flags = (LIMEN_XAPIC_REGISTERS.flags)();
     status::Flags::from_bits(flags).interrupts_masked()
 }
 

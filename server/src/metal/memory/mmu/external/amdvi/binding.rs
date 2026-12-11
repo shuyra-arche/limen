@@ -9,7 +9,7 @@ use crate::metal::memory::mmu::external::{table::Format as TableFormat, usage::T
 use crate::metal::{
     memory::mmu::treaty::{
         BindingChange, BindingCommand, BindingControl, BindingEffect, BindingObservation,
-        BindingRejection, BindingSubmission, binding::Sealed,
+        BindingRejection, BindingSubmission,
     },
     platform::description::acpi::Ivhd,
 };
@@ -146,13 +146,14 @@ impl Controller<'_> {
     }
 }
 
-impl TreeBinding for Controller<'_> {
+// The IVHD scope and the native device entry validate the exact row.
+unsafe impl TreeBinding for Controller<'_> {
     type Format = Format;
 
     fn tree_context(
         &self,
         format: Format,
-        root: PhysicalAddress,
+        root: u64,
         requester: u32,
         tag: u32,
     ) -> Result<Context, Error> {
@@ -163,7 +164,7 @@ impl TreeBinding for Controller<'_> {
         let context = Context {
             requester,
             domain: u16::try_from(tag).map_err(|_| Error::Address)?,
-            root,
+            root: PhysicalAddress::new(root),
             levels: format.levels() as u8,
         };
         context.device_entry()?;
@@ -179,9 +180,9 @@ impl TreeBinding for Controller<'_> {
     }
 }
 
-impl Sealed for Controller<'_> {}
-
-impl BindingControl for Controller<'_> {
+// Bindings carry the unit scope and admission epoch. The controller retains
+// an unconfirmed batch with its exact effect until the native batch settles.
+unsafe impl BindingControl for Controller<'_> {
     type Context = Context;
     type Binding = Binding;
     type Refresh = Infallible;

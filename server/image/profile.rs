@@ -1,6 +1,4 @@
-use std::{env, path::Path};
-
-const RISCV64_ELF_LINKER: &str = "src/metal/platform/image/elf/riscv64/linker.ld";
+use std::env;
 
 enum Handoff {
     Sbi,
@@ -8,7 +6,7 @@ enum Handoff {
 }
 
 enum Image {
-    Elf { linker: &'static str },
+    Elf,
     PeCoff,
 }
 
@@ -23,9 +21,7 @@ fn profile(target: &str, arch: &str, os: &str) -> Option<Profile> {
     match (target, arch, os) {
         ("riscv64gc-unknown-none-elf", "riscv64", "none") => Some(Profile {
             handoff: Handoff::Sbi,
-            image: Image::Elf {
-                linker: RISCV64_ELF_LINKER,
-            },
+            image: Image::Elf,
             sbi: true,
         }),
         ("x86_64-unknown-uefi", "x86_64", "uefi") | ("aarch64-unknown-uefi", "aarch64", "uefi") => {
@@ -39,7 +35,7 @@ fn profile(target: &str, arch: &str, os: &str) -> Option<Profile> {
     }
 }
 
-pub fn configure(kernel: &Path) {
+pub fn configure() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rustc-check-cfg=cfg(limen_target)");
     println!("cargo::rustc-check-cfg=cfg(limen_handoff, values(\"sbi\", \"uefi\"))");
@@ -59,21 +55,12 @@ pub fn configure(kernel: &Path) {
         Handoff::Uefi => "uefi",
     };
     println!("cargo::rustc-cfg=limen_handoff=\"{handoff}\"");
-    println!("cargo::metadata=handoff={handoff}");
     if profile.sbi {
         println!("cargo::rustc-cfg=limen_firmware=\"sbi\"");
     }
-    match profile.image {
-        Image::Elf { linker } => {
-            println!("cargo::rustc-cfg=limen_image=\"elf\"");
-            println!("cargo::metadata=image_format=elf");
-            let script = kernel.join(linker);
-            println!("cargo::rerun-if-changed={}", script.display());
-            println!("cargo::metadata=linker_script={}", script.display());
-        }
-        Image::PeCoff => {
-            println!("cargo::rustc-cfg=limen_image=\"pecoff\"");
-            println!("cargo::metadata=image_format=pecoff");
-        }
-    }
+    let image = match profile.image {
+        Image::Elf => "elf",
+        Image::PeCoff => "pecoff",
+    };
+    println!("cargo::rustc-cfg=limen_image=\"{image}\"");
 }

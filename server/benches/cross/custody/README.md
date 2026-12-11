@@ -18,7 +18,7 @@ prepaid positions. With the selector absent, neither measurement body runs.
 ```sh
 LIMEN_MEMORY_MEASUREMENT=1 cargo -Z panic-abort-tests \
   --config "target.riscv64gc-unknown-none-elf.runner=['$verify','native','--evidence-root','$evidence']" \
-  test --locked --manifest-path server/verify/Cargo.toml \
+  test --locked --manifest-path verify/Cargo.toml \
   -p kernel-guest --target riscv64gc-unknown-none-elf --test boot
 ```
 

@@ -1,0 +1,18 @@
+[package]
+workspace = ".."
+name = "guest-support"
+version = "0.0.0"
+edition = "2024"
+publish = false
+autotests = false
+
+[lib]
+path = "lib.rs"
+test = false
+doctest = false
+
+[dependencies]
+metal-platform.workspace = true
+
+[build-dependencies]
+verification-build.workspace = true

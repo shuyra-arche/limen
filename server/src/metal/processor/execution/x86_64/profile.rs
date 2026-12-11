@@ -1,11 +1,14 @@
 //! Admission of the base ABI and exact native asynchronous xstate shapes.
 
 #[cfg(all(limen_target, target_arch = "x86_64"))]
+use super::execution;
+#[cfg(all(limen_target, target_arch = "x86_64"))]
 use crate::metal::processor::description::x86_64::status::Flags;
 use crate::metal::processor::description::x86_64::{
     isa::{X86Extension, X86Isa},
     status::{Cr0, Cr4, XsaveReport},
 };
+use metal::processor::execution::x86_64::{AVX_XCR0, AVX_XSAVE_BYTES};
 
 /// Where to check the enabled state components after validating the base controls.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -41,9 +44,6 @@ const fn base_xcr0(bits: u64) -> bool {
     bits == (X87 | SSE)
 }
 
-pub(super) const AVX_XCR0: u32 = 0b111;
-pub(super) const AVX_XSAVE_BYTES: usize = 832;
-
 fn avx_xstate(bits: u64, avx: bool, bytes: u32, ymm: [u32; 4]) -> bool {
     // Standard-format YMM_Hi128 is XCR0-controlled. Its exact position
     // and size are part of the native Frame, not inferred from AVX alone.
@@ -70,26 +70,21 @@ pub(in crate::metal::processor::execution) struct Observation {
 impl Observation {
     pub(in crate::metal::processor::execution) fn read() -> Option<Self> {
         use crate::metal::processor::description::x86_64::isa::Cpuid;
-        use core::arch::{asm, x86_64::__cpuid};
-
-        let maximum_basic_leaf = __cpuid(0).eax;
+        let cpuid = execution().cpuid;
+        let maximum_basic_leaf = cpuid(0, 0)[0];
         if maximum_basic_leaf < 1 {
             return None;
         }
-        let features = __cpuid(1);
-        let (cr0, cr4, flags): (usize, usize, usize);
-        unsafe {
-            asm!("mov {}, cr0", "mov {}, cr4", "pushfq", "pop {}",
-                out(reg) cr0, out(reg) cr4, out(reg) flags);
-        }
-        let cr0 = Cr0::from_bits(cr0);
-        let cr4 = Cr4::from_bits(cr4);
-        let flags = Flags::from_bits(flags);
+        let [_, _, ecx, edx] = cpuid(1, 0);
+        let controls = unsafe { (execution().controls)() };
+        let cr0 = Cr0::from_bits(controls.cr0);
+        let cr4 = Cr4::from_bits(controls.cr4);
+        let flags = Flags::from_bits(controls.flags);
         if !cr0.paging() || !flags.interrupts_masked() {
             return None;
         }
-        let isa = X86Isa::describe(Cpuid::LeafOne([features.ecx, features.edx]));
-        let control = StateControl::select(isa, cr0, cr4, XsaveReport::from_ecx(features.ecx))?;
+        let isa = X86Isa::describe(Cpuid::LeafOne([ecx, edx]));
+        let control = StateControl::select(isa, cr0, cr4, XsaveReport::from_ecx(ecx))?;
         Some(Self {
             flags,
             control,
@@ -101,48 +96,25 @@ impl Observation {
     /// XGETBV is permitted only after the original controls and ISA agree.
     pub(in crate::metal::processor::execution) fn ready(&self) -> bool {
         use crate::metal::processor::description::x86_64::isa::Cpuid;
-        use core::arch::{asm, x86_64::__cpuid_count};
-
         match self.control {
             StateControl::Legacy => true,
             StateControl::Xcr0 => {
                 if self.maximum_basic_leaf < 0x0d {
                     return false;
                 }
-                let (low, high): (u32, u32);
-                unsafe {
-                    asm!("xgetbv", in("ecx") 0u32, out("eax") low, out("edx") high,
-                        options(nomem, nostack, preserves_flags));
-                }
-                let bits = u64::from(high) << 32 | u64::from(low);
+                let bits = unsafe { (execution().xcr0)() };
+                let cpuid = execution().cpuid;
                 if !base_xcr0(bits) {
-                    let ymm = __cpuid_count(0x0d, 2);
-                    if !avx_xstate(
-                        bits,
-                        self.avx,
-                        __cpuid_count(0x0d, 0).ebx,
-                        [ymm.eax, ymm.ebx, ymm.ecx, ymm.edx],
-                    ) {
+                    if !avx_xstate(bits, self.avx, cpuid(0x0d, 0)[1], cpuid(0x0d, 2)) {
                         return false;
                     }
                 }
-                let xsave = X86Isa::describe(Cpuid::Xsave(__cpuid_count(0x0d, 1).eax));
+                let xsave = X86Isa::describe(Cpuid::Xsave(cpuid(0x0d, 1)[0]));
                 // Both profiles require an empty supervisor set.
-                !xsave.has(X86Extension::SupervisorState) || supervisor_state_empty()
+                !xsave.has(X86Extension::SupervisorState) || unsafe { (execution().xss)() == 0 }
             }
         }
     }
-}
-
-#[cfg(all(limen_target, target_arch = "x86_64"))]
-fn supervisor_state_empty() -> bool {
-    const IA32_XSS: u32 = 0xda0;
-    let (low, high): (u32, u32);
-    unsafe {
-        core::arch::asm!("rdmsr", in("ecx") IA32_XSS, out("eax") low, out("edx") high,
-            options(nomem, nostack, preserves_flags));
-    }
-    low == 0 && high == 0
 }
 
 #[cfg(test)]

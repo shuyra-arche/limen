@@ -49,11 +49,11 @@ jobs:
       - name: Install QEMU and firmware
         id: tools
         shell: bash
-        run: bash server/verify/runner/ci/qemu.sh "$LIMEN_TEST_ARCH"
+        run: bash verify/runner/ci/qemu.sh "$LIMEN_TEST_ARCH"
       - name: Install pinned toolchain
         id: toolchain
         shell: bash
-        run: bash server/verify/runner/ci/toolchain.sh "$LIMEN_TEST_ARCH"
+        run: bash verify/runner/ci/toolchain.sh "$LIMEN_TEST_ARCH"
       - name: Record source
         id: source
         run: |
@@ -68,9 +68,9 @@ jobs:
           set -euo pipefail
           mkdir -p .integration/stages
           host=x86_64-unknown-linux-gnu
-          CARGO_PROFILE_DEV_PANIC=unwind cargo build --locked --manifest-path server/verify/Cargo.toml \
+          CARGO_PROFILE_DEV_PANIC=unwind cargo build --locked --manifest-path verify/Cargo.toml \
             -p kernel-verification --target "$host" 2>&1 | tee .integration/stages/runner.log
-          runner="$PWD/server/verify/target/$host/debug/verify"
+          runner="$PWD/verify/target/$host/debug/verify"
           echo "LIMEN_TEST_RUNNER=$runner" >> "$GITHUB_ENV"
 
       # Each stage depends on the prepared runner, not the verdict of another
@@ -81,7 +81,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked --manifest-path server/verify/Cargo.toml \
+          cargo test --locked --manifest-path verify/Cargo.toml \
             -p machine-observer --target x86_64-unknown-linux-gnu \
             --tests --no-fail-fast -- --test-threads=1 \
             2>&1 | tee .integration/stages/observers.log
@@ -97,7 +97,7 @@ jobs:
           profile=()
           if [[ "$LIMEN_TEST_PROFILE" == release ]]; then profile+=(--release); fi
           cargo -Z panic-abort-tests --config "$config" test --locked \
-            --manifest-path server/verify/Cargo.toml -p kernel-guest -p "$LIMEN_TEST_ARCH-guest" \
+            --manifest-path verify/Cargo.toml -p kernel-guest -p "$LIMEN_TEST_ARCH-guest" \
             --target "$LIMEN_TEST_TARGET" --tests --no-fail-fast "${profile[@]}" \
             2>&1 | tee .integration/stages/guests.log
 
@@ -124,7 +124,7 @@ jobs:
           profile=()
           if [[ "$LIMEN_TEST_PROFILE" == release ]]; then profile+=(--release); fi
           cargo -Z panic-abort-tests --config "$config" test --locked \
-            --manifest-path server/verify/Cargo.toml -p module-guest \
+            --manifest-path verify/Cargo.toml -p module-guest \
             --target "$LIMEN_TEST_TARGET" --tests --no-fail-fast "${profile[@]}" \
             2>&1 | tee .integration/stages/module.log
       - name: Record stage outcomes

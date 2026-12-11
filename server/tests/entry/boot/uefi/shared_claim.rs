@@ -7,6 +7,7 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
+use guest::LocalStorage;
 use limen_server::{
     entry::boot::Boot,
     metal::{
@@ -20,14 +21,14 @@ use limen_server::{
         platform::firmware::treaty::psci::starts_with_psci,
         processor::{
             description::aarch64::cpu::Aarch64Cpus,
-            treaty::{LocalStorage, Minor, Stack, Startup},
+            treaty::{Minor, Stack, Startup},
         },
         sync::treaty::Supply,
     },
 };
 
 static STACK: Stack<{ 64 * 1024 }> = Stack::new();
-static LOCAL: LocalStorage<5> = LocalStorage::new(Supply::new());
+static LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&STACK, &LOCAL);
 static CPU: AtomicUsize = AtomicUsize::new(usize::MAX);
 static READY: AtomicBool = AtomicBool::new(false);

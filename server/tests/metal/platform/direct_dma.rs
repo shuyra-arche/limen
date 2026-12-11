@@ -32,10 +32,9 @@ use limen_server::{
     },
 };
 use limen_treaty::model::{
-    ByteLength, ByteOffset, ExternalAddress, InternalAddress, PageCount, PageOffset, PageSize,
-    PhysicalRange,
+    ByteLength, ByteOffset, InternalAddress, PageCount, PageOffset, PageSize, PhysicalRange,
 };
-#[path = "../../../verify/guest/pci/aperture.rs"]
+#[path = "../../../../verify/image/guest/pci/aperture.rs"]
 mod aperture;
 #[path = "../../basis/ordinary_ram/authority.rs"]
 mod cell_authority;
@@ -43,7 +42,7 @@ mod cell_authority;
 mod cell_supply;
 #[path = "../../basis/ordinary_ram/control.rs"]
 mod direct_control;
-#[path = "../../../verify/guest/pci/edu_request.rs"]
+#[path = "../../../../verify/image/guest/pci/edu_request.rs"]
 mod edu;
 #[path = "../../basis/flat/native_authority.rs"]
 mod flat_authority;
@@ -53,7 +52,7 @@ mod memory;
 mod ordinary_ram;
 #[path = "../../basis/pend/supply.rs"]
 mod pend_supply;
-#[path = "../../../verify/guest/pci/virt_dma.rs"]
+#[path = "../../../../verify/image/guest/pci/virt_dma.rs"]
 mod virt_dma;
 
 const START: u64 = 0x8460_0000;
@@ -279,21 +278,16 @@ fn complete<T>(ticks: u64, mut poll: impl FnMut() -> Option<T>) -> T {
 
 struct Driver(RegisterWindow<'static>);
 unsafe impl CommandControl for Driver {
-    fn supports(&self, base: ExternalAddress, length: ByteLength, _: Direction) -> bool {
-        length.get() == 4 && base.get().is_multiple_of(4) && base.get() <= u64::from(u32::MAX - 3)
+    fn supports(&self, base: u64, length: u64, _: Direction) -> bool {
+        length == 4 && base.is_multiple_of(4) && base <= u64::from(u32::MAX - 3)
     }
-    unsafe fn submit(
-        &mut self,
-        base: ExternalAddress,
-        _: ByteLength,
-        direction: Direction,
-    ) -> bool {
+    unsafe fn submit(&mut self, base: u64, _: u64, direction: Direction) -> bool {
         let direction = match direction {
             Direction::ReadMemory => edu::Direction::FromRam,
             Direction::WriteMemory => edu::Direction::ToRam,
         };
         COMMANDS.fetch_add(1, Ordering::Relaxed);
-        unsafe { edu::start(&mut self.0, order, base.get() as u32, direction) };
+        unsafe { edu::start(&mut self.0, order, base as u32, direction) };
         // The device's 100 ms virtual timer can have fired by the next MMIO
         // read. Record a live RUN observation whenever execution reaches it.
         if !edu::drained(&mut self.0, order) {

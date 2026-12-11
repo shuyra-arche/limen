@@ -5,7 +5,7 @@ use crate::metal::memory::mmu::external::{
     table::{Format as TableFormat, LeafAccess},
     usage::TreeBinding,
 };
-use limen_treaty::model::{ExternalAddress, PhysicalAddress};
+use limen_treaty::model::PhysicalAddress;
 
 // The legacy context selects AW=1 and publishes a three-level walk without
 // hardware-managed accessed/dirty bits. Its second-level read and write
@@ -15,22 +15,23 @@ unsafe impl TableFormat for Format {
         3
     }
 
-    fn accepts_iova(self, address: ExternalAddress) -> bool {
-        address.get() < 1 << 39
+    fn accepts_iova(self, address: u64) -> bool {
+        address < 1 << 39
     }
 
-    fn table_page(self, address: PhysicalAddress) -> bool {
-        self.page(address).is_some()
+    fn table_page(self, address: u64) -> bool {
+        self.page(PhysicalAddress::new(address)).is_some()
     }
 
-    fn branch_word(self, level: usize, child: PhysicalAddress) -> Option<u64> {
+    fn branch_word(self, level: usize, child: u64) -> Option<u64> {
         match level {
-            1 | 2 => self.table_entry(child),
+            1 | 2 => self.table_entry(PhysicalAddress::new(child)),
             _ => None,
         }
     }
 
-    fn leaf_word(self, frame: PhysicalAddress, access: LeafAccess) -> Option<u64> {
+    fn leaf_word(self, frame: u64, access: LeafAccess) -> Option<u64> {
+        let frame = PhysicalAddress::new(frame);
         match access {
             LeafAccess::Read => self.read_only_leaf(frame),
             LeafAccess::Write => Some(self.page(frame)? | 2),
@@ -43,13 +44,15 @@ unsafe impl TableFormat for Format {
     }
 }
 
-impl TreeBinding for Controller<'_> {
+// The original unit admits the format, encodable root and domain before
+// publication. Native binding checks the requester's actual routing.
+unsafe impl TreeBinding for Controller<'_> {
     type Format = Format;
 
     fn tree_context(
         &self,
         format: Format,
-        root: PhysicalAddress,
+        root: u64,
         requester: u32,
         tag: u32,
     ) -> Result<Context, Error> {
@@ -58,6 +61,7 @@ impl TreeBinding for Controller<'_> {
         }
         let requester = u16::try_from(requester).map_err(|_| Error::Unsupported)?;
         let domain = u16::try_from(tag).map_err(|_| Error::Unsupported)?;
+        let root = PhysicalAddress::new(root);
         if format.context_entry(root, domain).is_none() || self.storage.contains_root(root) {
             return Err(Error::Root);
         }

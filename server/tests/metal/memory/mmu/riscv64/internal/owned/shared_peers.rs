@@ -4,18 +4,19 @@ use core::sync::atomic::{
     AtomicPtr, AtomicUsize,
     Ordering::{Acquire, Release},
 };
+use guest::LocalStorage;
 use limen_server::cross::custody::internal::{
     Binding, Custody, DeckSlot, Effects, Progress as CpuProgress, SharedAssociations,
 };
 use limen_server::metal::{
     memory::mmu::{internal::Peer, treaty::SwitchError},
     platform::description::treaty::devicetree::DeviceTree,
-    processor::treaty::{LocalStorage, Minor, RiscvCpus, Stack, Startup},
+    processor::treaty::{Minor, RiscvCpus, Stack, Startup},
     sync::treaty::Supply,
 };
 
 static STACKS: [Stack<{ 32 * 1024 }>; 2] = [const { Stack::new() }; 2];
-static LOCALS: [LocalStorage<5>; 2] = [const { LocalStorage::new(Supply::new()) }; 2];
+static LOCALS: [LocalStorage<5>; 2] = [const { LocalStorage::with_idle(Supply::new()) }; 2];
 static MINORS: [Minor; 2] = [
     Minor::new(&STACKS[0], &LOCALS[0]),
     Minor::new(&STACKS[1], &LOCALS[1]),

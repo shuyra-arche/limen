@@ -12,28 +12,9 @@ pub use crate::metal::processor::execution::riscv64::extension::{
     Body, Component, Floating, Image, Pause, Segment,
 };
 
-/// One exact component group's preservation obligation.
-/// Zero is a rejected native operation, not a preservation outcome.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(usize)]
-pub enum Preservation {
-    Absent = 1,
-    Initial = 2,
-    Retained = 3,
-    Required = 4,
-}
-
-/// Register-level entry points for a trusted assembly caller.
-/// The caller must not treat these as ordinary compiler ABI boundaries:
-/// install changes the entire component including callee-saved registers,
-/// and preserve disables the component. Neither operation can unwind.
-/// The original component's live ownership and the buffer lifetime, layout
-/// and writability remain with the caller. Only a successful preserve
-/// settles that component; a return of zero leaves the original obligation.
+pub use metal::processor::execution::riscv64::extension::Preservation;
 #[cfg(all(limen_target, target_arch = "riscv64"))]
-pub type Install = unsafe extern "C" fn(*const u64, usize) -> usize;
-#[cfg(all(limen_target, target_arch = "riscv64"))]
-pub type Preserve = unsafe extern "C" fn(*mut u64, usize) -> usize;
+pub use metal::processor::execution::riscv64::extension::{Install, Preserve};
 
 /// A bounded native segment and its independently supplied material.
 ///

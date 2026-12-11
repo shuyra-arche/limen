@@ -57,7 +57,7 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
                 .flatten()
                 .find_map(|(branch, address)| (branch.index == index).then_some(*address));
             let matches = match address {
-                Some(address) => self.format.matches_branch(self.level, address, entry),
+                Some(address) => self.format.matches_branch(self.level, address.get(), entry),
                 None => entry == self.format.empty(self.level),
             };
             if !matches {

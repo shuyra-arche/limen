@@ -1,21 +1,6 @@
 //! Native tree binding, edits and confirmed withdrawal.
 use super::table::Format;
-use crate::metal::memory::mmu::treaty::BindingControl;
-use limen_treaty::model::PhysicalAddress;
-
-/// Match the admitted table hardware and build its real directory context.
-pub trait TreeBinding: BindingControl {
-    type Format: Format;
-    fn tree_context(
-        &self,
-        format: Self::Format,
-        root: PhysicalAddress,
-        requester: u32,
-        tag: u32,
-    ) -> Result<Self::Context, Self::Error>;
-    fn busy() -> Self::Error;
-    fn stale() -> Self::Error;
-}
+pub use metal::memory::mmu::device::TreeBinding;
 
 use super::table::{LeafAccess, Root};
 mod binding;
@@ -34,6 +19,8 @@ use super::{amdvi, vtd};
 pub enum Error {
     State,
     Scope,
+    Exhausted,
+    Provider(u32),
     Iommu(iommu::Error),
     #[cfg(target_arch = "aarch64")]
     Smmu(smmu::Error),

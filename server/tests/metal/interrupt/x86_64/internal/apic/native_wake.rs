@@ -11,6 +11,7 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
+use guest::LocalStorage;
 use guest::execution::Resident;
 use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
@@ -39,7 +40,7 @@ use limen_server::{
         memory::access::treaty::register::RegisterWindow,
         platform::{boot::treaty::write, description::treaty::acpi::Madt},
         processor::treaty::{
-            Dispatchers, Interrupt, LocalStorage, Minor, ProcessorId, RuntimeTrap, Stack, Startup,
+            Dispatchers, Interrupt, Minor, ProcessorId, RuntimeTrap, Stack, Startup,
         },
         sync::treaty::{Supply, TurnAcquireError, TurnLock},
     },
@@ -54,7 +55,7 @@ const VECTOR: u8 = 0xf3;
 const ROOM_ROUND: usize = 4;
 const RESULT: u64 = 42;
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
-static MINOR_LOCAL: LocalStorage<5> = LocalStorage::new(Supply::new());
+static MINOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static TURN: TurnLock<()> = TurnLock::new(());
 static WORK: AtomicUsize = AtomicUsize::new(0);

@@ -158,17 +158,17 @@ fn check_retirement(uncertain_at_start: bool) {
     };
     let format = controller.format39().unwrap();
     assert_eq!(
-        controller.tree_context(format, context.root, 0x30, 1),
+        controller.tree_context(format, context.root.get(), 0x30, 1),
         Ok(context)
     );
     for (rid, tag) in [(0x1_0030, 1), (0x30, 0x1_0001)] {
         assert_eq!(
-            controller.tree_context(format, context.root, rid, tag),
+            controller.tree_context(format, context.root.get(), rid, tag),
             Err(Error::Unsupported)
         );
     }
     assert_eq!(
-        controller.tree_context(format, controller.storage.root.1, 0x30, 1),
+        controller.tree_context(format, controller.storage.root.1.get(), 0x30, 1),
         Err(Error::Root)
     );
     let original = controller
