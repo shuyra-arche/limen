@@ -2,6 +2,16 @@
 
 use core::arch::asm;
 
+/// The executing PE's affinity, with MPIDR flags excluded.
+///
+/// # Safety
+/// The caller is executing at an entry that may read MPIDR_EL1.
+pub unsafe fn affinity() -> usize {
+    let id: usize;
+    unsafe { asm!("mrs {}, MPIDR_EL1", out(reg) id, options(nomem, nostack)) };
+    id & 0xff00ffffff
+}
+
 /// # Safety
 /// The caller is executing an admitted EL1 entry.
 pub unsafe fn address() -> usize {

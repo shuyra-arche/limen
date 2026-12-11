@@ -27,8 +27,6 @@ use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::extent;
 
-#[path = "devicetree.rs"]
-mod devicetree;
 #[path = "pl011.rs"]
 mod pl011;
 static FIRMWARE_VECTORS: AtomicUsize = AtomicUsize::new(0);
@@ -130,16 +128,16 @@ pub fn terminal_registers() -> limen_treaty::model::PhysicalRange {
 }
 
 pub fn processor() -> usize {
-    let mpidr: usize;
-    unsafe { asm!("mrs {}, MPIDR_EL1", out(reg) mpidr, options(nomem, nostack)) };
-    mpidr & 0xff00ffffff
+    unsafe { metal_platform::uefi::boot_processor() }
 }
 
 pub(super) fn capture() -> Result<Option<&'static [u8]>, Status> {
     let vectors: usize;
     unsafe { asm!("mrs {}, VBAR_EL1", out(reg) vectors, options(nostack, nomem, preserves_flags)) };
     FIRMWARE_VECTORS.store(vectors, Ordering::Relaxed);
-    devicetree::copy(discover).map(Some)
+    // AAVMF retains the firmware table mapping until ExitBootServices and
+    // the allocated loader-data pages throughout the image handoff.
+    unsafe { metal_platform::uefi::copy_device_tree(discover) }.map(Some)
 }
 
 pub fn inspect(boot: &boot::Boot<'_>, map: &impl MemoryMap) -> Startup {

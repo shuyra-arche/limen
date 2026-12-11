@@ -7,7 +7,12 @@ use uefi::{
 
 const MAX_DTB_BYTES: usize = 2 * 1024 * 1024;
 
-pub(super) fn copy(
+/// Capture the original UEFI DTB in retained loader-data pages.
+///
+/// # Safety
+/// The firmware boot mapping covers its config table and all referenced pages.
+/// The Platform retains the allocated copy under the original identity mapping.
+pub unsafe fn copy_device_tree(
     verify: impl FnOnce(&[u8]) -> Result<(), Status>,
 ) -> Result<&'static [u8], Status> {
     let source = uefi::system::with_config_table(|entries| {
@@ -56,9 +61,10 @@ unsafe fn dtb_size(
             let end = desc
                 .phys_start
                 .checked_add(desc.page_count.checked_mul(PAGE_SIZE as u64)?)?;
-            (desc.phys_start..end)
-                .contains(&(addr as u64))
-                .then(|| end as usize - addr)
+            if !(desc.phys_start..end).contains(&(addr as u64)) {
+                return None;
+            }
+            usize::try_from(end - addr as u64).ok()
         })
         .ok_or(Status::COMPROMISED_DATA)?;
     if available < 40 {

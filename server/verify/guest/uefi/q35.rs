@@ -7,9 +7,8 @@ use limen_server::metal::processor::treaty::{Startup, Terminal};
 use limen_server::metal::{
     interrupt::x86_64::internal::apic::{self, LocalApic, Probe},
     memory::access::treaty::register::RegisterWindow,
-    processor::description::x86_64::cpu::{X86Cpus, initial_apic_id},
+    processor::description::x86_64::cpu::X86Cpus,
 };
-use limen_treaty::model::PhysicalAddress;
 use limen_treaty::model::{ByteLength, InternalAddress};
 use uefi::Status;
 use uefi::mem::memory_map::MemoryMap;
@@ -17,7 +16,7 @@ use uefi::mem::memory_map::MemoryMap;
 static OLD_IDT: AtomicUsize = AtomicUsize::new(0);
 
 pub fn processor() -> usize {
-    usize::from(initial_apic_id(core::arch::x86_64::__cpuid(1).ebx))
+    unsafe { metal_platform::uefi::boot_processor() }
 }
 
 use core::{ptr::NonNull, sync::atomic::AtomicPtr};
@@ -117,17 +116,6 @@ pub(super) fn startup(boot: &boot::Boot<'_>) -> Startup {
             .cast(),
         delay,
     }
-}
-
-pub(super) fn acpi_root() -> Option<PhysicalAddress> {
-    uefi::system::with_config_table(|entries| {
-        let mut roots = entries
-            .iter()
-            .filter(|entry| entry.guid == uefi::table::cfg::ConfigTableEntry::ACPI2_GUID);
-        let root = roots.next()?.address;
-        (!root.is_null() && roots.next().is_none())
-            .then(|| PhysicalAddress::new(root.addr() as u64))
-    })
 }
 
 pub(super) fn capture() -> Result<Option<&'static [u8]>, Status> {

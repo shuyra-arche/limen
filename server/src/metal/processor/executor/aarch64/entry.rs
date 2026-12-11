@@ -4,10 +4,7 @@ use crate::metal::{
     platform::description::treaty::devicetree::{Error, Node},
     processor::{
         description::{
-            aarch64::{
-                cpu::{AFFINITY_MASK, Aarch64Cpus},
-                status,
-            },
+            aarch64::{cpu::Aarch64Cpus, status},
             cpu::Cpu,
         },
         execution::aarch64::terminal::vectors,
@@ -28,9 +25,7 @@ impl<'a> Aarch64Cpus<'a> {
 }
 
 pub(crate) fn boot_identity() -> usize {
-    let id: usize;
-    unsafe { asm!("mrs {}, mpidr_el1", out(reg) id, options(nomem,nostack)) };
-    id & AFFINITY_MASK as usize
+    unsafe { metal_aarch64::processor::local::affinity() }
 }
 
 pub(in crate::metal::processor) fn matches_identity(processor: usize) -> bool {

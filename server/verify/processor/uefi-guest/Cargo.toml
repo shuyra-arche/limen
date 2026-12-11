@@ -1,0 +1,11 @@
+[package]
+name = "processor-uefi-guest"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+limen-server = { path = "../../.." }
+limen-treaty = { path = "../../../../treaty" }
+metal-platform = { path = "../../../../metal/platform" }
+uefi = "=0.41.0"

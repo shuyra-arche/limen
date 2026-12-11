@@ -1,8 +1,6 @@
 use crate::metal::processor::{
     description::x86_64::{
-        cpu::{
-            Error, ExtendedIdentity, IdentitySource, TopologyLeaf, initial_apic_id, legacy_apic_id,
-        },
+        cpu::{Error, ExtendedIdentity, IdentitySource, TopologyLeaf, legacy_apic_id},
         descriptor::Descriptor,
         status,
     },
@@ -17,7 +15,7 @@ use core::arch::{
 /// The legacy initial ID used by the actual xAPIC profile. Startup separately
 /// corroborates any available full-width identity before installing an Executor.
 pub(crate) fn initial_identity() -> usize {
-    usize::from(initial_apic_id(__cpuid(1).ebx))
+    metal_x86_64::processor::local::initial_apic_id()
 }
 
 fn registers(result: CpuidResult) -> [u32; 4] {

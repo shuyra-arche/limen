@@ -4,6 +4,11 @@ use core::arch::asm;
 
 const GS_BASE: u32 = 0xc000_0101;
 
+/// The legacy initial APIC identity, before full-width qualification.
+pub fn initial_apic_id() -> usize {
+    (core::arch::x86_64::__cpuid(1).ebx >> 24) as usize
+}
+
 /// # Safety
 /// The caller is executing an admitted ring-zero entry.
 pub unsafe fn address() -> usize {

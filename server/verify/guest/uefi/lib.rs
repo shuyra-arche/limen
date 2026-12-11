@@ -15,8 +15,9 @@ use limen_server::entry::boot;
 #[cfg(target_arch = "x86_64")]
 use limen_server::metal::platform::firmware::uefi::AcpiInput;
 use limen_server::metal::platform::firmware::uefi::{DeviceTree as LoaderTree, Loader};
-use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
+use limen_treaty::model::{PhysicalAddress, PhysicalRange};
 use metal::processor::Masking;
+use metal_platform::uefi as handoff;
 #[doc(hidden)]
 pub use metal_platform::uefi::ProcessorMasking;
 use uefi::{
@@ -170,17 +171,9 @@ pub fn load(
             )
             .is_ok()
     );
-    let loaded = match uefi::boot::open_protocol_exclusive::<uefi::proto::loaded_image::LoadedImage>(
-        uefi::boot::image_handle(),
-    ) {
-        Ok(loaded) => loaded,
-        Err(error) => return error.status(),
-    };
-    let (base, size) = loaded.info();
-    drop(loaded);
-    let start = PhysicalAddress::new(base.addr() as u64);
-    let Some(image) = start.range(ByteLength::new(size)) else {
-        return Status::COMPROMISED_DATA;
+    let image = match handoff::loaded_image() {
+        Ok(image) => extent(image.start, image.end),
+        Err(status) => return status,
     };
     let board = match board::capture() {
         Ok(input) => input,
@@ -194,44 +187,21 @@ pub fn load(
         return status;
     }
     #[cfg(target_arch = "x86_64")]
-    let rsdp = match board::acpi_root() {
-        Some(address) => address,
+    let rsdp = match handoff::acpi_root() {
+        Some(address) => PhysicalAddress::new(address),
         None => return Status::NOT_FOUND,
     };
-    let map = unsafe { uefi::boot::exit_boot_services(None) };
+    // All guest preparation is finished. Keep the firmware identity map
+    // and original reserved ACPI pages for the duration of Limen admission.
+    let map = unsafe { handoff::FinalMap::exit_boot_services() };
     #[cfg(target_arch = "x86_64")]
-    let read_acpi = |physical: PhysicalRange| {
-        use uefi::mem::memory_map::MemoryType;
-        // This loader keeps ACPI Reclaim and NVS pages identity-mapped and
-        // unmodified. Nothing in that window is freed or handed to Limen RAM.
-        let start = physical.start().get();
-        let end = physical.end().get();
-        let source = map.entries().find(|descriptor| {
-            matches!(
-                descriptor.ty,
-                MemoryType::ACPI_RECLAIM | MemoryType::ACPI_NON_VOLATILE
-            ) && descriptor.phys_start <= start
-                && descriptor
-                    .page_count
-                    .checked_mul(uefi::boot::PAGE_SIZE as u64)
-                    .and_then(|length| descriptor.phys_start.checked_add(length))
-                    .is_some_and(|limit| end <= limit)
-        })?;
-        let length = usize::try_from(end - start).ok()?;
-        let address = usize::try_from(start).ok()?;
-        if address == 0 || length > isize::MAX as usize || source.virt_start != 0 {
-            return None;
-        }
-        Some(unsafe {
-            core::slice::from_raw_parts(core::ptr::with_exposed_provenance(address), length)
-        })
-    };
-    let meta = map.meta();
+    let read_acpi =
+        |physical: PhysicalRange| map.read_acpi(physical.start().get()..physical.end().get());
     let input = Loader {
         image,
-        descriptors: map.buffer(),
-        stride: meta.desc_size,
-        version: meta.desc_version,
+        descriptors: map.descriptors(),
+        stride: map.stride(),
+        version: map.version(),
         // The selected test configurations admit at most 512 descriptors.
         descriptor_limit: 512,
         device_tree: board.map(LoaderTree::Memory),
