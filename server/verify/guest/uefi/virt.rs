@@ -24,6 +24,7 @@ use uefi::{
 };
 
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use metal_platform::uefi::PsciTransport;
 
 use super::extent;
 
@@ -43,7 +44,7 @@ fn conduit() -> Conduit {
 pub(super) static TERMINAL: limen_server::metal::processor::treaty::Terminal =
     limen_server::metal::processor::treaty::Terminal::new(
         Some(|b| unsafe { pl011::write_byte(UART.load(Ordering::Acquire), b) }),
-        Some(|_| unsafe { conduit().system_off() }),
+        Some(|_| unsafe { conduit().system_off::<PsciTransport>() }),
     );
 
 fn checked<T>(result: Result<T, TreeError>) -> Result<T, Status> {
@@ -79,7 +80,9 @@ fn discover(bytes: &[u8]) -> Result<(), Status> {
     // AAVMF's retained native tree describes the conduit of this running VM.
     // Probe the calls before installing PSCI as a startup and shutdown service.
     unsafe {
-        let psci = psci.verify().map_err(|_| Status::UNSUPPORTED)?;
+        let psci = psci
+            .verify::<PsciTransport>()
+            .map_err(|_| Status::UNSUPPORTED)?;
         psci.verify_affinity(major, true)
             .map_err(|_| Status::COMPROMISED_DATA)?;
         if let Some(target) = target {
@@ -218,7 +221,7 @@ fn inspect_firmware(tree: &DeviceTree<'_>, major: usize) -> Psci {
         .expect("PSCI declaration");
     assert!(tree.node(psci.source()).is_some());
     assert_eq!(psci.conduit(), conduit());
-    let psci = unsafe { psci.verify() }.expect("live PSCI version and calls");
+    let psci = unsafe { psci.verify::<PsciTransport>() }.expect("live PSCI version and calls");
     unsafe { psci.verify_affinity(target, false) }.expect("minor affinity before startup");
 
     let counter = GenericCounter::describe(tree)

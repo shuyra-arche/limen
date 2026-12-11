@@ -417,7 +417,7 @@ fn start_minor(tree: &DeviceTree<'_>, processor: usize, frame: Frame<'static>) {
     let psci = PsciDescription::read(tree)
         .unwrap()
         .expect("GIC fixture PSCI");
-    let psci = unsafe { psci.verify() }.unwrap();
+    let psci = unsafe { psci.verify::<guest::PsciTransport>() }.unwrap();
     unsafe { psci.verify_affinity(processor, false) }.unwrap();
     MINOR_FRAME
         .acquire(|slot| {

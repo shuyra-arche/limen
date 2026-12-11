@@ -1,15 +1,12 @@
 //! PSCI protocol declarations and the advertised conduit.
 
 use crate::metal::platform::description::treaty::devicetree::NodeId;
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+use metal::firmware::psci::Call;
+pub use metal::firmware::psci::Conduit;
 
 #[cfg(all(limen_target, target_arch = "aarch64"))]
 pub(in crate::metal::platform::firmware) mod native;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Conduit {
-    Hvc,
-    Smc,
-}
 
 /// The original device-tree PSCI node and the conduit it describes.
 #[derive(Clone, Copy, Debug)]
@@ -28,7 +25,8 @@ pub struct PsciVersion {
 /// An admitted PSCI call endpoint. Actual target ownership remains separate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Psci {
-    pub(in crate::metal::platform::firmware) conduit: Conduit,
+    #[cfg(all(limen_target, target_arch = "aarch64"))]
+    pub(in crate::metal::platform::firmware) call: Call,
     pub(in crate::metal::platform::firmware) version: PsciVersion,
 }
 

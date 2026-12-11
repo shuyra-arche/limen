@@ -1,6 +1,25 @@
 //! Native Arm SMCCC transport on the admitted conduit.
 
 use core::arch::asm;
+use metal::firmware::psci::{Conduit, Smccc};
+
+pub struct ArmSmccc;
+
+// Each conduit delivers the original PSCI words to the selected firmware trap.
+unsafe impl Smccc for ArmSmccc {
+    unsafe fn invoke(
+        conduit: Conduit,
+        function: usize,
+        first: usize,
+        second: usize,
+        third: usize,
+    ) -> isize {
+        match conduit {
+            Conduit::Hvc => unsafe { hvc(function, first, second, third) },
+            Conduit::Smc => unsafe { smc(function, first, second, third) },
+        }
+    }
+}
 
 macro_rules! conduit {
     ($call:ident, $instruction:literal) => {

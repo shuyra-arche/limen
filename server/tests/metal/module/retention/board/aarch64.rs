@@ -5,6 +5,7 @@ use limen_server::metal::{
     platform::firmware::uefi::DeviceTree as LoaderTree,
     processor::description::aarch64::cpu::Aarch64Cpus,
 };
+use metal_platform::uefi::PsciTransport;
 use uefi::Status;
 
 #[path = "../../../../../verify/guest/uefi/pl011.rs"]
@@ -31,7 +32,9 @@ pub fn capture() -> Option<LoaderTree<'static>> {
             return Err(Status::UNSUPPORTED);
         }
         unsafe {
-            let psci = psci.verify().map_err(|_| Status::UNSUPPORTED)?;
+            let psci = psci
+                .verify::<PsciTransport>()
+                .map_err(|_| Status::UNSUPPORTED)?;
             psci.verify_affinity(usize::try_from(cpu.id()).unwrap(), true)
                 .map_err(|_| Status::DEVICE_ERROR)?;
         }
@@ -54,7 +57,7 @@ pub fn write_byte(byte: u8) -> bool {
 
 pub fn reset(_: bool) {
     // The profile runs firmware and the guest at EL1 with the HVC conduit.
-    unsafe { Conduit::Hvc.system_off() };
+    unsafe { Conduit::Hvc.system_off::<PsciTransport>() };
 }
 
 /// The caller has validated the entry and published its executable image.

@@ -12,6 +12,8 @@ use core::ops::Range;
 #[cfg(target_arch = "aarch64")]
 pub use metal_aarch64::chrono::VirtualCounter as CounterRegister;
 #[cfg(target_arch = "aarch64")]
+pub use metal_aarch64::firmware::ArmSmccc as PsciTransport;
+#[cfg(target_arch = "aarch64")]
 pub use metal_aarch64::processor::Native as ProcessorMasking;
 #[cfg(target_arch = "x86_64")]
 pub use metal_x86_64::chrono::Tsc as CounterRegister;
