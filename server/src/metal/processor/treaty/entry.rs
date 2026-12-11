@@ -1,25 +1,8 @@
-//! Internal observation of the native machine entry controls.
+//! Server runtime installation and publication at the admitted entry.
 
 use crate::metal::processor::execution::runtime::InstallError;
 
-/// The actual control representation and its initial machine qualification.
-///
-/// # Safety
-/// The implementation must observe the executing processor's real entry
-/// controls, reject an incompatible entry profile, and never substitute an
-/// expected value for an observation. These operations are used only in the
-/// trusted privileged image. They do not grant storage or install an entry.
-pub(in crate::metal::processor) unsafe trait EntryControl {
-    type Controls: Copy + Eq;
-
-    /// Observe the actual current entry controls without changing them.
-    fn observe() -> Option<Self::Controls>;
-
-    /// Check the initial native profile and return the required terminal
-    /// controls. The shared admission must still observe and compare them,
-    /// and check the original stack bounds.
-    fn initial() -> Option<Self::Controls>;
-}
+pub(in crate::metal::processor) use metal::processor::entry::EntryControl;
 
 /// Actual native installation, selected only for the linked ISA. The
 /// common runtime owner retains the exclusive claim and publishes the

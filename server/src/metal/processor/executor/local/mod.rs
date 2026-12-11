@@ -137,10 +137,6 @@ impl<const N: usize, M: Masking> ProcessorLocalStorage<N, M> {
     }
 }
 
-/// Resident storage using the native protection profile of this Server target.
-#[cfg(limen_target)]
-pub type LocalStorage<const N: usize> = ProcessorLocalStorage<N, super::native_protection::Native>;
-
 #[cfg(all(test, not(limen_target)))]
 type LocalStorage<const N: usize> = ProcessorLocalStorage<N, native::Native>;
 

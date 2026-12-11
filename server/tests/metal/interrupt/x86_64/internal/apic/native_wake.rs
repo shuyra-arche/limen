@@ -11,6 +11,7 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
+use guest::LocalStorage;
 use guest::execution::Resident;
 use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
@@ -39,7 +40,7 @@ use limen_server::{
         memory::access::treaty::register::RegisterWindow,
         platform::{boot::treaty::write, description::treaty::acpi::Madt},
         processor::treaty::{
-            Dispatchers, Interrupt, LocalStorage, Minor, ProcessorId, RuntimeTrap, Stack, Startup,
+            Dispatchers, Interrupt, Minor, ProcessorId, RuntimeTrap, Stack, Startup,
         },
         sync::treaty::{Supply, TurnAcquireError, TurnLock},
     },

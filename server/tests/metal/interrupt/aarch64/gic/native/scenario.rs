@@ -1,11 +1,12 @@
 //! QEMU virt hands the guest an identity-mapped physical GIC with a single
 //! security state. Keep the PE IRQ/FIQ masks closed and poll its real IAR.
 
+use guest::LocalStorage;
 use guest::platform::Vector;
 use limen_server::metal::interrupt::treaty::{AbsoluteTimer, ClaimId, Completion, HardwareClaim};
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 use limen_server::metal::processor::treaty::{
-    InstallError, Interrupt, LocalStorage, Minor, RuntimeTrap, Stack, Startup,
+    InstallError, Interrupt, Minor, RuntimeTrap, Stack, Startup,
 };
 use limen_server::{basis::room::IdleObservation, entry::hook::Binding};
 

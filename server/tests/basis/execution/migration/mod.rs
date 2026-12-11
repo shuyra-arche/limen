@@ -1,5 +1,6 @@
 //! Cross-processor Unit migration and its firmware-specific admission.
 
+use guest::LocalStorage;
 mod participation;
 #[cfg(target_arch = "riscv64")]
 mod sbi;
@@ -37,7 +38,7 @@ use limen_server::cross::participation::Error as ParticipationError;
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 use limen_server::metal::{
-    processor::treaty::{LocalStorage, Minor, Stack, StartError, Startup},
+    processor::treaty::{Minor, Stack, StartError, Startup},
     sync::treaty::Supply,
 };
 use limen_server::{

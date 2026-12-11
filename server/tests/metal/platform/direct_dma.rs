@@ -32,7 +32,7 @@ use limen_server::{
     },
 };
 use limen_treaty::model::{
-    ByteLength, ByteOffset, ExternalAddress, InternalAddress, PageCount, PageOffset, PageSize,
+    ByteLength, ByteOffset, InternalAddress, PageCount, PageOffset, PageSize,
     PhysicalRange,
 };
 #[path = "../../../verify/guest/pci/aperture.rs"]

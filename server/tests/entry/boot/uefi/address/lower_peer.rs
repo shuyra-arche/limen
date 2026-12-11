@@ -9,13 +9,14 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
+use guest::LocalStorage;
 use limen_server::metal::{
     memory::mmu::{
         internal::{Peer, PeerSlots, Usage, aarch64::context::Controls},
         table::TableProgress,
     },
     platform::boot::treaty,
-    processor::treaty::{LocalStorage, Minor, Stack, Startup},
+    processor::treaty::{Minor, Stack, Startup},
     sync::treaty::{Supply, TurnMode::Fast},
 };
 

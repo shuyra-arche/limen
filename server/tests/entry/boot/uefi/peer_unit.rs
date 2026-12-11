@@ -4,6 +4,7 @@ use core::{
     mem::MaybeUninit,
     ptr::{self, NonNull},
 };
+use guest::LocalStorage;
 use limen_server::{
     basis::{cage::CageStorage, nest::DeckPermit},
     entry::boot::{Boot, Condition, Retirement},
@@ -16,7 +17,7 @@ use limen_server::{
             treaty::{LeafAccess, LocalContext, Memory},
         },
         platform::boot::treaty,
-        processor::treaty::{LocalStorage, Minor, Stack},
+        processor::treaty::{Minor, Stack},
         sync::treaty::{Supply, TurnMode::Fast},
     },
 };

@@ -9,6 +9,7 @@ use core::{
         Ordering::{Acquire, Relaxed, Release},
     },
 };
+use guest::LocalStorage;
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::admission;
@@ -39,7 +40,7 @@ use limen_server::{
         chrono::riscv64::description::RiscvTimebase,
         memory::allocator::treaty::pool::{self, GroupSlot, Pool, Retirement},
         platform::boot::treaty::write,
-        processor::treaty::{Dispatchers, LocalStorage, Minor, Stack, Startup},
+        processor::treaty::{Dispatchers, Minor, Stack, Startup},
         sync::treaty::{
             Supply, TurnAcquireError, TurnLock,
             TurnMode::{Fast, Slow},

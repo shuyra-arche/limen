@@ -58,23 +58,20 @@ impl MajorMaterial {
 }
 
 /// Define the major materials required by the RV64 image entry ABI.
-/// The image selects both fixed bounds here, before firmware enters the CPU.
+/// The image selects the fixed bounds and native protection type before entry.
 #[cfg(limen_handoff = "sbi")]
 #[macro_export]
 macro_rules! limen_riscv_major {
-    (stack: $bytes:expr, nodes: $nodes:expr) => {
-        $crate::limen_riscv_major!(@materials $bytes,
-            $crate::metal::processor::treaty::LocalStorage<{ $nodes }>);
-    };
     (stack: $bytes:expr, nodes: $nodes:expr, protection: $masking:ty) => {
-        $crate::limen_riscv_major!(@materials $bytes,
-            $crate::metal::processor::treaty::ProcessorLocalStorage<{ $nodes }, $masking>);
-    };
-    (@materials $bytes:expr, $local:ty) => {
         #[unsafe(link_section = ".bss.limen_major_stack")]
         static LIMEN_MAJOR_STACK: $crate::metal::processor::treaty::Stack<{ $bytes }> =
             $crate::metal::processor::treaty::Stack::new();
-        static LIMEN_MAJOR_LOCAL: $local = <$local>::new($crate::metal::sync::treaty::Supply::new());
+        static LIMEN_MAJOR_LOCAL: $crate::metal::processor::treaty::ProcessorLocalStorage<
+            { $nodes },
+            $masking,
+        > = $crate::metal::processor::treaty::ProcessorLocalStorage::new(
+            $crate::metal::sync::treaty::Supply::new(),
+        );
         #[unsafe(no_mangle)]
         static LIMEN_MAJOR_MATERIAL: $crate::metal::platform::boot::treaty::MajorMaterial =
             $crate::metal::platform::boot::treaty::MajorMaterial::new(

@@ -7,6 +7,7 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
+use guest::LocalStorage;
 use guest::execution::Resident;
 use limen_server::{
     basis::{
@@ -30,9 +31,7 @@ use limen_server::{
             treaty::{LocalContext, SwitchError},
         },
         platform::{boot::treaty::write, description::treaty::devicetree::DeviceTree},
-        processor::treaty::{
-            Dispatchers, LocalStorage, Minor, RiscvCpus, RuntimeEntry, Stack, Startup,
-        },
+        processor::treaty::{Dispatchers, Minor, RiscvCpus, RuntimeEntry, Stack, Startup},
         sync::treaty::{Supply, TurnLock},
     },
 };

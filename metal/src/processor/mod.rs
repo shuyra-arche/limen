@@ -1,5 +1,7 @@
 //! Processor contracts independent of the kernel and of particular backends.
 
+pub mod entry;
+pub mod local;
 mod protection;
 
 pub use protection::{LocalProtection, Masking, Protection, ProtectionSource};

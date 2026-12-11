@@ -8,10 +8,10 @@ use core::{
         Ordering::{Acquire, Relaxed, Release},
     },
 };
-use guest::Boot;
+use guest::{Boot, LocalStorage};
 use limen_server::metal::{
     platform::boot::treaty::console,
-    processor::treaty::{LocalStorage, Minor, Stack, Startup},
+    processor::treaty::{Minor, Stack, Startup},
     sync::treaty::Supply,
 };
 

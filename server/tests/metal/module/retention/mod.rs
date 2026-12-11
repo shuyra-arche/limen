@@ -1,6 +1,7 @@
+use guest::LocalStorage;
 use limen_server::metal::{
     platform::boot::treaty as boot_diagnostic,
-    processor::treaty::{LocalStorage, Stack, Terminal},
+    processor::treaty::{Stack, Terminal},
     sync::treaty::Supply,
 };
 #[cfg(target_arch = "aarch64")]

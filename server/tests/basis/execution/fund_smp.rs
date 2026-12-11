@@ -12,6 +12,7 @@ use core::{
     },
     time::Duration,
 };
+use guest::LocalStorage;
 use guest::execution::Resident;
 use limen_server::basis::room::{ChargeSettlement, PeriodRecord};
 use limen_server::basis::unit::KernelProfile;
@@ -51,9 +52,7 @@ use limen_server::{
         platform::{boot::treaty::write, description::treaty::devicetree::DeviceTree},
         processor::{
             description::riscv64::{cpu::RiscvCpus, isa::RiscvIsa},
-            treaty::{
-                Dispatchers, Interrupt, LocalStorage, Minor, RuntimeTrap, Sources, Stack, Startup,
-            },
+            treaty::{Dispatchers, Interrupt, Minor, RuntimeTrap, Sources, Stack, Startup},
         },
         sync::treaty::Supply,
     },

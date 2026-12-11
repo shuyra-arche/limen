@@ -9,7 +9,8 @@ use core::{
         Ordering::{Acquire, Relaxed, Release},
     },
 };
-use limen_server::metal::processor::treaty::{LocalStorage, Minor, Stack, Startup};
+use guest::LocalStorage;
+use limen_server::metal::processor::treaty::{Minor, Stack, Startup};
 use limen_server::{
     entry::boot::Boot,
     metal::{

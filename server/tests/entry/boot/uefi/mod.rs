@@ -1,9 +1,7 @@
+use guest::LocalStorage;
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 use limen_server::metal::processor::treaty::{Minor, StartError, Startup};
-use limen_server::metal::{
-    processor::treaty::{LocalStorage, Stack},
-    sync::treaty::Supply,
-};
+use limen_server::metal::{processor::treaty::Stack, sync::treaty::Supply};
 
 use limen_server::entry::boot;
 use uefi::Status;

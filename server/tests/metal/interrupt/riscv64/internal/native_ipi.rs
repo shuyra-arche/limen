@@ -1,7 +1,5 @@
-use limen_server::metal::{
-    processor::treaty::{LocalStorage, Stack},
-    sync::treaty::Supply,
-};
+use guest::LocalStorage;
+use limen_server::metal::{processor::treaty::Stack, sync::treaty::Supply};
 
 use limen_server::entry::hook::Binding;
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;

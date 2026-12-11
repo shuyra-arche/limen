@@ -7,6 +7,7 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
+use guest::LocalStorage;
 use limen_server::{
     basis::nest::DeckPermit,
     metal::{
@@ -15,7 +16,7 @@ use limen_server::{
             treaty::LocalContext,
         },
         platform::boot::treaty,
-        processor::treaty::{LocalStorage, Minor, Stack},
+        processor::treaty::{Minor, Stack},
         sync::treaty::{Supply, TurnMode::Fast},
     },
 };

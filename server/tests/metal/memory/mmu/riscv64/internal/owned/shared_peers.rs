@@ -4,13 +4,14 @@ use core::sync::atomic::{
     AtomicPtr, AtomicUsize,
     Ordering::{Acquire, Release},
 };
+use guest::LocalStorage;
 use limen_server::cross::custody::internal::{
     Binding, Custody, DeckSlot, Effects, Progress as CpuProgress, SharedAssociations,
 };
 use limen_server::metal::{
     memory::mmu::{internal::Peer, treaty::SwitchError},
     platform::description::treaty::devicetree::DeviceTree,
-    processor::treaty::{LocalStorage, Minor, RiscvCpus, Stack, Startup},
+    processor::treaty::{Minor, RiscvCpus, Stack, Startup},
     sync::treaty::Supply,
 };
 

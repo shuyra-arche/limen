@@ -11,7 +11,15 @@ pub use limen_server::limen_riscv_major;
 #[doc(hidden)]
 pub use metal_platform::riscv64::ProcessorMasking;
 #[cfg(limen_handoff = "uefi")]
+#[doc(hidden)]
+pub use metal_platform::uefi::ProcessorMasking;
+#[cfg(limen_handoff = "uefi")]
 pub use uefi_fixture::load_major;
+
+/// Local storage for the processor type selected by this image's Platform.
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
+pub type LocalStorage<const N: usize> =
+    limen_server::metal::processor::treaty::ProcessorLocalStorage<N, ProcessorMasking>;
 
 pub mod bench;
 #[cfg(any(target_os = "uefi", all(target_arch = "riscv64", target_os = "none")))]

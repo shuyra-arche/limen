@@ -1,3 +1,4 @@
+use guest::LocalStorage;
 use limen_server::entry::hook::Binding;
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 use limen_server::metal::processor::description::x86_64::cpu::X86Cpus;
@@ -5,7 +6,7 @@ use limen_server::metal::processor::treaty::{
     InstallError, Interrupt, Minor, RuntimeTrap, Startup,
 };
 use limen_server::metal::{
-    processor::treaty::{LocalStorage, Stack},
+    processor::treaty::Stack,
     sync::treaty::{Supply, TurnAcquireError, TurnLock},
 };
 

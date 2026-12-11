@@ -10,6 +10,7 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
+use guest::LocalStorage;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::{
     basis::{
@@ -49,8 +50,8 @@ use limen_server::{
         },
         platform::{boot::treaty::write, firmware::treaty::sbi::HartService},
         processor::treaty::{
-            DispatchSet, Dispatchers, LocalStorage, Major, Minor, RuntimeEntry, RuntimeTrap,
-            Sources, Stack, Startup, Terminal, user::Image,
+            DispatchSet, Dispatchers, Major, Minor, RuntimeEntry, RuntimeTrap, Sources, Stack,
+            Startup, Terminal, user::Image,
         },
         sync::treaty::{Supply, TurnMode::Fast},
     },

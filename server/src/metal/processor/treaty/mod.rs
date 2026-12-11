@@ -15,7 +15,7 @@ pub(in crate::metal) use super::executor::local::Protection;
 pub(in crate::metal::processor) mod entry;
 pub mod extension;
 #[cfg(any(limen_target, test))]
-pub(in crate::metal::processor) mod local;
+pub(in crate::metal::processor) use metal::processor::local;
 pub mod user;
 
 #[cfg(limen_target)]
@@ -100,7 +100,7 @@ pub use super::execution::terminal::{Console, Terminal};
 pub use super::executor::startup::minor::{Minor, StartError, Startup};
 
 #[cfg(limen_target)]
-pub use super::executor::local::{LocalStorage, ProcessorLocalStorage, stack::Stack};
+pub use super::executor::local::{ProcessorLocalStorage, stack::Stack};
 
 #[cfg(limen_handoff = "sbi")]
 pub use super::description::riscv64::cpu::RiscvCpus;

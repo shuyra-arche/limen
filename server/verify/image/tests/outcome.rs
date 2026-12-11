@@ -4,6 +4,7 @@
 #![test_runner(harness)]
 #![reexport_test_harness_main = "collected"]
 
+use guest::LocalStorage;
 use guest::platform;
 
 use core::{
@@ -16,7 +17,7 @@ use limen_server::{
     entry::boot::Boot,
     metal::{
         platform::boot::treaty as diagnostic,
-        processor::treaty::{LocalStorage, Minor, Stack},
+        processor::treaty::{Minor, Stack},
         sync::treaty::Supply,
     },
 };

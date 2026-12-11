@@ -1,3 +1,4 @@
+use guest::LocalStorage;
 use guest::execution::Resident;
 use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
@@ -14,10 +15,7 @@ use limen_server::cross::participation;
 use limen_server::cross::participation::Error as ParticipationError;
 use limen_server::metal::processor::treaty::DispatchError;
 use limen_server::metal::processor::treaty::RuntimeEntry;
-use limen_server::metal::{
-    processor::treaty::{LocalStorage, Stack},
-    sync::treaty::Supply,
-};
+use limen_server::metal::{processor::treaty::Stack, sync::treaty::Supply};
 pub const MAJOR_BYTES: usize = 40 * 1024;
 pub const MAJOR_NODES: usize = 5;
 const MINOR_BYTES: usize = 32 * 1024;

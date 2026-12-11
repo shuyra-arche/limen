@@ -7,6 +7,7 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
+use guest::LocalStorage;
 use limen_server::{
     entry::boot::Boot,
     metal::{
@@ -20,7 +21,7 @@ use limen_server::{
         platform::firmware::treaty::psci::starts_with_psci,
         processor::{
             description::aarch64::cpu::Aarch64Cpus,
-            treaty::{LocalStorage, Minor, Stack, Startup},
+            treaty::{Minor, Stack, Startup},
         },
         sync::treaty::Supply,
     },

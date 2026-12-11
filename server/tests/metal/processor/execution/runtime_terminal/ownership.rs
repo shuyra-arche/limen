@@ -6,14 +6,14 @@ use core::{
         Ordering::{AcqRel, Acquire, Release},
     },
 };
+use guest::LocalStorage;
 use limen_server::{
     entry::{boot::Boot, hook::Binding},
     metal::{
         interrupt::riscv64::internal::supervisor::Cause,
         platform::boot::treaty::write,
         processor::treaty::{
-            InstallError, Interrupt, LocalStorage, Minor, PanicStack, RuntimeTrap, Sources, Stack,
-            Startup,
+            InstallError, Interrupt, Minor, PanicStack, RuntimeTrap, Sources, Stack, Startup,
         },
         sync::treaty::Supply,
     },
