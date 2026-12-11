@@ -133,6 +133,7 @@ macro_rules! entry {
         $crate::entry!(@major 32 * 1024, 5);
     };
     (@major $stack:expr, $nodes:expr) => {
+        $crate::rv64_sbi_entry!();
         limen_server::limen_supervisor_interrupts!($crate::SupervisorRegisters);
         $crate::limen_riscv_major!(
             stack: $stack,
@@ -141,6 +142,8 @@ macro_rules! entry {
             firmware: $crate::SbiTransport,
             registers: $crate::ProcessorRegisters,
             mmu: $crate::MmuRegisters,
+            startup: $crate::SupervisorStartup,
+            terminal: $crate::SupervisorTerminal,
         );
     };
     (@load [] $($prepare:expr)?) => {

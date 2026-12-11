@@ -1,6 +1,7 @@
 //! Original native IRQ capture and exact return.
 
 use core::{arch::naked_asm, mem::offset_of, ops::Range};
+use metal::processor::entry::riscv64::TerminalSet;
 
 use crate::metal::{
     interrupt::{riscv64::internal::supervisor::Cause, treaty::TimerReceipt},
@@ -18,7 +19,7 @@ use super::super::{
     continuation::{Frame, enter_frame, resume_frame},
     extension::{IRQ_END, IRQ_START, Segment, first_use, preserve_all},
     profile,
-    terminal::trap as terminal,
+    terminal::LIMEN_RISCV_TERMINAL,
 };
 
 const INTERRUPT: usize = 1 << (usize::BITS - 1);
@@ -272,11 +273,22 @@ pub(super) unsafe extern "C" fn vector() -> ! {
         "ld a1, 2*8(sp)",
         "mv sp, a0",
         "mv a0, a1",
-        "tail {local_panic}",
+        ".option push",
+        ".option norelax",
+        "lla t0, {terminal}",
+        ".option pop",
+        "ld t0, {local_panic}(t0)",
+        "jr t0",
         "3: ld sp, 2*8(sp)",
-        "tail {terminal}",
+        "j 5f",
         "4: csrrw sp, sscratch, zero",
-        "tail {terminal}",
+        "5:",
+        ".option push",
+        ".option norelax",
+        "lla t0, {terminal}",
+        ".option pop",
+        "ld t0, {vector}(t0)",
+        "jr t0",
         size = const size_of::<Frame>(),
         status = const offset_of!(Frame, status),
         pc = const offset_of!(Frame, pc),
@@ -293,9 +305,10 @@ pub(super) unsafe extern "C" fn vector() -> ! {
         dispatch = sym dispatch,
         capture_user = sym super::user::capture,
         panic_stack = sym super::panic_stack::select,
-        local_panic = sym super::super::terminal::panic_capture,
+        local_panic = const TerminalSet::LOCAL_PANIC,
         enter_frame = sym enter_frame,
         resume_frame = sym resume_frame,
-        terminal = sym terminal,
+        terminal = sym LIMEN_RISCV_TERMINAL,
+        vector = const TerminalSet::VECTOR,
     );
 }

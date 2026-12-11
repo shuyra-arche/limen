@@ -37,6 +37,9 @@ use crate::metal::processor::executor::local::{
 pub use metal::firmware::sbi::Call as SbiCall;
 #[cfg(limen_target)]
 use metal::processor::Masking;
+#[cfg(limen_handoff = "sbi")]
+#[doc(hidden)]
+pub use metal::processor::entry::riscv64::{MajorArrival, StartupSet, TerminalSet};
 
 /// Resident materials supplied by the trusted image for its major CPU.
 #[cfg(limen_target)]
@@ -77,16 +80,40 @@ pub(in crate::metal::platform) fn sbi_transport() -> SbiCall {
     unsafe { LIMEN_MAJOR_MATERIAL.sbi }
 }
 
+/// # Safety
+/// Requires the original SBI handoff, early terminal and BSS-cleared major stack.
+#[cfg(limen_handoff = "sbi")]
+#[doc(hidden)]
+pub unsafe extern "C" fn riscv_arrive(hart: usize, dtb: usize, stack: usize) -> ! {
+    unsafe {
+        super::admission::start(
+            hart,
+            core::ptr::with_exposed_provenance(dtb),
+            stack,
+            &LIMEN_MAJOR_MATERIAL,
+        )
+    }
+}
+
 /// Define the major materials required by the RV64 image entry ABI.
-/// The image selects the fixed bounds, native protection and SBI before entry.
+/// Pair these selections with the Platform's native SBI major entry.
 #[cfg(limen_handoff = "sbi")]
 #[macro_export]
 macro_rules! limen_riscv_major {
     (stack: $bytes:expr, nodes: $nodes:expr, protection: $masking:ty, firmware: $firmware:ty,
-     registers: $registers:ty, mmu: $mmu:ty $(,)?) => {
+     registers: $registers:ty, mmu: $mmu:ty, startup: $startup:ty, terminal: $terminal:ty $(,)?) => {
         $crate::limen_processor_registers!($registers);
         $crate::limen_mmu_maintenance!($mmu);
         $crate::limen_mmu_root!($mmu);
+        #[unsafe(no_mangle)]
+        static LIMEN_RISCV_MAJOR: $crate::metal::platform::boot::treaty::MajorArrival =
+            $crate::metal::platform::boot::treaty::riscv_arrive;
+        #[unsafe(no_mangle)]
+        static LIMEN_RISCV_STARTUP: $crate::metal::platform::boot::treaty::StartupSet =
+            $crate::metal::processor::treaty::riscv_startup::<$startup>();
+        #[unsafe(no_mangle)]
+        static LIMEN_RISCV_TERMINAL: $crate::metal::platform::boot::treaty::TerminalSet =
+            $crate::metal::processor::treaty::riscv_terminal::<$terminal>();
         #[unsafe(link_section = ".bss.limen_major_stack")]
         static LIMEN_MAJOR_STACK: $crate::metal::processor::treaty::Stack<{ $bytes }> =
             $crate::metal::processor::treaty::Stack::new();

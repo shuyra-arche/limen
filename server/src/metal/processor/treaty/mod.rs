@@ -26,6 +26,13 @@ macro_rules! limen_processor_registers {
     };
 }
 
+#[cfg(limen_handoff = "sbi")]
+#[doc(hidden)]
+pub use super::execution::riscv64::terminal::configure as riscv_terminal;
+#[cfg(limen_handoff = "sbi")]
+#[doc(hidden)]
+pub use super::executor::riscv64::configure as riscv_startup;
+
 #[cfg(all(limen_target, target_arch = "aarch64"))]
 #[doc(hidden)]
 pub use super::executor::aarch64::LaunchLayout as ArmLaunchLayout;

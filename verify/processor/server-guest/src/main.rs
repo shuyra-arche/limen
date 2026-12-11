@@ -12,6 +12,7 @@ use limen_server::{
 };
 use metal_platform::riscv64::{
     DTB_WINDOW_END, IMAGE_LOAD, MmuRegisters, ProcessorMasking, ProcessorRegisters, SbiTransport,
+    SupervisorStartup, SupervisorTerminal, rv64_sbi_entry,
 };
 
 #[path = "../../../../server/tests/metal/sync/turn/native.rs"]
@@ -24,6 +25,7 @@ const NODES: usize = 5;
 const EXCESS: usize = NODES + 1;
 const PREFIX: usize = NODES - 1;
 
+rv64_sbi_entry!();
 limen_server::limen_supervisor_interrupts!(metal_platform::riscv64::SupervisorRegisters);
 limen_server::limen_riscv_major!(
     stack: 64 * 1024,
@@ -32,6 +34,8 @@ limen_server::limen_riscv_major!(
     firmware: SbiTransport,
     registers: ProcessorRegisters,
     mmu: MmuRegisters,
+    startup: SupervisorStartup,
+    terminal: SupervisorTerminal,
 );
 static MINOR_STACK: Stack<{ 64 * 1024 }> = Stack::new();
 static MINOR_LOCAL: ProcessorLocalStorage<NODES, ProcessorMasking> =

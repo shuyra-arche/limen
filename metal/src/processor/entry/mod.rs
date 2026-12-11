@@ -1,6 +1,7 @@
 //! Observation of native machine entry controls.
 
 pub mod arm;
+pub mod riscv64;
 
 /// The actual control representation and its initial machine qualification.
 ///

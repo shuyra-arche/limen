@@ -1,12 +1,36 @@
+use metal::processor::entry::riscv64::{MinorLayout, Startup as NativeStartup, StartupSet};
+
 use crate::metal::platform::firmware::treaty::sbi::HartService;
-use crate::metal::processor::{
-    execution::{riscv64::terminal::trap, terminal::trap as diagnostic},
-    executor::{
-        riscv64::entry::establish_supervisor,
-        startup::minor::{self as launch, Minor, StartError},
-    },
-};
-use core::arch::naked_asm;
+use crate::metal::processor::executor::startup::minor::{self as launch, Minor, StartError};
+
+unsafe extern "Rust" {
+    static LIMEN_RISCV_STARTUP: StartupSet;
+}
+
+pub(super) fn startup() -> &'static StartupSet {
+    unsafe { &LIMEN_RISCV_STARTUP }
+}
+
+#[doc(hidden)]
+pub struct Layout;
+
+unsafe impl MinorLayout for Layout {
+    const STATE: usize = launch::STATE_OFFSET;
+    const PROCESSOR: usize = launch::PROCESSOR_OFFSET;
+    const STACK: usize = launch::STACK_OFFSET;
+    const PUBLISHED: u32 = launch::PUBLISHED;
+    const ENTERED: u32 = launch::ENTERED;
+}
+
+#[doc(hidden)]
+pub const fn configure<S: NativeStartup<Layout>>() -> StartupSet {
+    StartupSet::new::<Layout, S>(arrive)
+}
+
+unsafe extern "C" fn arrive(hart: usize, slot: *const ()) -> ! {
+    // The selected native entry has acquired and claimed this descriptor.
+    launch::arrive(hart, unsafe { &*slot.cast::<Minor>() })
+}
 
 pub enum Startup {
     Sbi(HartService),
@@ -27,46 +51,8 @@ pub(in crate::metal::processor::executor) unsafe fn wake_minor(
     service
         .start(
             hart,
-            minor as *const () as usize,
+            startup().minor() as *const () as usize,
             core::ptr::from_ref(slot).expose_provenance(),
         )
         .map_err(StartError::Rejected)
-}
-
-#[unsafe(naked)]
-unsafe extern "C" fn minor(hart: usize, descriptor: usize) -> ! {
-    naked_asm!(
-        establish_supervisor!(),
-        "la t0, {top}",
-        "csrw sscratch, t0",
-        "la t0, {vector}",
-        "csrw stvec, t0",
-        // Acquire the published descriptor before reading its stack addresses.
-        "addi t0, a1, {state}",
-        "li t1, {published}",
-        "li t2, {entered}",
-        "lw t3, (t0)",
-        "fence r, rw",
-        "bne t3, t1, 3f",
-        "ld t3, {hart}(a1)",
-        "bne a0, t3, 3f",
-        "2: lr.w.aq t3, (t0)",
-        "bne t3, t1, 3f",
-        "sc.w t3, t2, (t0)",
-        "bnez t3, 2b",
-        "ld sp, {stack}(a1)",
-        "tail {loaded}",
-        "3: wfi",
-        "j 3b",
-        interrupt_enable = const crate::metal::processor::description::riscv64::status::SIE,
-        extensions = const crate::metal::processor::description::riscv64::status::WRITABLE_EXTENSIONS,
-        vector = sym trap,
-        state = const launch::STATE_OFFSET,
-        published = const launch::PUBLISHED,
-        entered = const launch::ENTERED,
-        hart = const launch::PROCESSOR_OFFSET,
-        stack = const launch::STACK_OFFSET,
-        top = sym diagnostic::TOP,
-        loaded = sym launch::arrive,
-    );
 }

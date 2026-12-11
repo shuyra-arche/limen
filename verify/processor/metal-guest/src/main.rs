@@ -5,10 +5,13 @@ use core::{
     arch::{asm, global_asm},
     mem::offset_of,
     panic::PanicInfo,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::atomic::{AtomicPtr, AtomicUsize, Ordering},
 };
-use metal::processor::{LocalProtection, Protection};
-use metal_platform::riscv64::{DTB_WINDOW_END, IMAGE_LOAD};
+use metal::processor::{
+    LocalProtection, Protection,
+    entry::riscv64::{MajorArrival, Observation, TerminalSet},
+};
+use metal_platform::riscv64::{DTB_WINDOW_END, IMAGE_LOAD, SupervisorTerminal, rv64_sbi_entry};
 use metal_riscv64::processor::{
     Native,
     local::{self, NativePrefix},
@@ -37,27 +40,34 @@ static PROCESSOR_RESIDENT: Resident = Resident {
 const _: () = assert!(offset_of!(Resident, prefix) == 0);
 const _: () = assert!(NativePrefix::EXTENSION_WINDOW == 0);
 
+rv64_sbi_entry!();
+
+#[unsafe(no_mangle)]
+static LIMEN_RISCV_MAJOR: MajorArrival = processor_test_main;
+
+const EMERGENCY_BYTES: usize = 16 * 1024;
+#[repr(C, align(16))]
+struct EmergencyStack {
+    bytes: [u8; EMERGENCY_BYTES],
+}
+static mut EMERGENCY: EmergencyStack = EmergencyStack {
+    bytes: [0; EMERGENCY_BYTES],
+};
+static EMERGENCY_TOP: AtomicPtr<u8> = AtomicPtr::new(
+    (&raw mut EMERGENCY)
+        .cast::<u8>()
+        .wrapping_add(EMERGENCY_BYTES),
+);
+
+#[unsafe(no_mangle)]
+static LIMEN_RISCV_TERMINAL: TerminalSet =
+    TerminalSet::new::<SupervisorTerminal>(&EMERGENCY_TOP, terminal_report);
+
 global_asm!(
     r#"
     .section .bss.limen_major_stack,"aw",@nobits
     .balign 16
     .space 16384
-
-    .section .text._start
-    .global _start
-_start:
-    .option push
-    .option norelax
-    la gp, __global_pointer$
-    .option pop
-    la sp, _major_stack_end
-    csrci sstatus, 2
-    csrw sie, zero
-    csrw sscratch, zero
-    mv tp, zero
-    la t0, processor_test_trap
-    csrw stvec, t0
-    tail processor_test_main
 
     .section .text
     .balign 4
@@ -119,11 +129,18 @@ fn received() -> usize {
     PROCESSOR_RESIDENT.interrupts.load(Ordering::Acquire)
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn processor_test_main(hart: usize) -> ! {
+unsafe extern "C" fn processor_test_main(hart: usize, dtb: usize, stack: usize) -> ! {
     assert_eq!(hart, 0);
     assert!((IMAGE_LOAD..DTB_WINDOW_END).contains(&resident_address()));
+    assert!((IMAGE_LOAD..DTB_WINDOW_END).contains(&dtb));
+    assert_eq!(stack, (&raw const _major_stack_end).addr());
     assert!(protect().is_none());
+    unsafe {
+        asm!(
+            "lla t0, processor_test_trap", "csrw stvec, t0",
+            out("t0") _, options(nostack),
+        )
+    };
     unsafe { local::install(resident_address()) };
     assert!(!enabled());
 
@@ -148,11 +165,29 @@ extern "C" fn processor_test_main(hart: usize) -> ! {
         if received() == 1 {
             assert!(enabled());
             write("PASS processor-metal-guest original mask restored; received=1\n");
-            outcome::finish(true);
+            unsafe {
+                asm!(
+                    "csrci sstatus, 2", "csrw stvec, {vector}", "unimp",
+                    vector = in(reg) LIMEN_RISCV_TERMINAL.entry().vector,
+                    options(noreturn),
+                )
+            };
         }
         core::hint::spin_loop();
     }
     panic!("expected a supervisor software interrupt");
+}
+
+fn terminal_report(observation: Observation, panic_sp: Option<usize>) -> ! {
+    let ordinary = (&raw const _major_stack_start).addr()..(&raw const _major_stack_end).addr();
+    let emergency = (&raw const EMERGENCY).addr();
+    assert!(ordinary.contains(&observation.stack));
+    assert!((emergency..emergency + EMERGENCY_BYTES).contains(&local::stack_pointer()));
+    assert_eq!(observation.cause, 2);
+    assert!(panic_sp.is_none());
+    assert!(EMERGENCY_TOP.load(Ordering::Acquire).is_null());
+    write("PASS processor-metal-guest native terminal claimed the Image's stack\n");
+    outcome::finish(true)
 }
 
 fn write(text: &str) {

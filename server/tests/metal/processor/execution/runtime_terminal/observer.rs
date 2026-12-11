@@ -197,11 +197,8 @@ impl Emergency {
         let sites = ["limen_emergency_hart0_fault", "limen_emergency_hart1_fault"]
             .map(|name| symbol(&|candidate| candidate == name).0.address());
         assert_ne!(sites[0], sites[1]);
-        let prefix = "12limen_server5metal9processor9execution7riscv648terminal";
-        let (vector, section) =
-            symbol(&|name| name.starts_with("_RN") && name.contains(&format!("{prefix}4trap")));
-        let (capture, _) =
-            symbol(&|name| name.starts_with("_RN") && name.contains(&format!("{prefix}7capture")));
+        let (vector, section) = symbol(&|name| name == "limen_rv64_terminal_vector");
+        let (capture, _) = symbol(&|name| name == "limen_rv64_terminal_capture");
         let instructions = section
             .data_range(vector.address(), vector.size())
             .unwrap()
