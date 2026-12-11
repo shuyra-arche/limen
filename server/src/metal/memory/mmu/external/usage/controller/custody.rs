@@ -1,10 +1,15 @@
 //! Retain the exact device tree across native submission, withdrawal and refund.
 use super::{
-    Bound, Controller, Error, Leaf, LeafAccess, PreparedPage, RequesterBinding, Retiring, Tree,
-    UsePhase, peer::Peer,
+    Controller, Error, Leaf, LeafAccess, PreparedPage, RequesterBinding, Tree, UsePhase,
+    peer::Peer, typed::Owner,
 };
+#[cfg(target_arch = "aarch64")]
+use crate::metal::memory::mmu::external::smmu;
+#[cfg(target_arch = "x86_64")]
+use crate::metal::memory::mmu::external::{amdvi, vtd};
 use crate::metal::{
     memory::mmu::{
+        external::iommu,
         table::{RootAddress, TableError, TableId, TableProgress},
         treaty::TableMaterial,
     },
@@ -12,36 +17,80 @@ use crate::metal::{
 };
 use limen_treaty::model::{ExternalAddress, PhysicalRange};
 
-enum Stage<M: TableMaterial> {
-    Idle(Tree<M>),
-    Bound(Bound<M>),
-    Retiring(Retiring<M>),
+enum Selected<M: TableMaterial> {
+    Riscv(Owner<M, iommu::Controller<'static>>),
+    #[cfg(target_arch = "aarch64")]
+    Smmu(Owner<M, smmu::Controller<'static>>),
+    #[cfg(target_arch = "x86_64")]
+    Vtd(Owner<M, vtd::Controller<'static>>),
+    #[cfg(target_arch = "x86_64")]
+    Amdvi(Owner<M, amdvi::Controller<'static>>),
 }
 
-/// The slot is empty only while this exclusive owner moves its linear tree.
-/// Every error restores the original material before returning.
-pub(crate) struct Custody<M: TableMaterial>(Option<Stage<M>>);
+/// Exclusive custody of the original selected root through all phases.
+pub(crate) struct Custody<M: TableMaterial>(Selected<M>);
+
+macro_rules! with_owner {
+    ($selected:expr, |$owner:ident| $body:expr) => {
+        match $selected {
+            Selected::Riscv($owner) => $body,
+            #[cfg(target_arch = "aarch64")]
+            Selected::Smmu($owner) => $body,
+            #[cfg(target_arch = "x86_64")]
+            Selected::Vtd($owner) => $body,
+            #[cfg(target_arch = "x86_64")]
+            Selected::Amdvi($owner) => $body,
+        }
+    };
+}
+
+macro_rules! with_controller {
+    ($selected:expr, $controller:expr, |$owner:ident, $native:ident, $error:ident| $body:expr) => {
+        match ($selected, $controller) {
+            (Selected::Riscv($owner), Controller::Riscv($native)) => {
+                let $error = Error::Iommu;
+                $body
+            }
+            #[cfg(target_arch = "aarch64")]
+            (Selected::Smmu($owner), Controller::Smmu($native)) => {
+                let $error = Error::Smmu;
+                $body
+            }
+            #[cfg(target_arch = "x86_64")]
+            (Selected::Vtd($owner), Controller::Vtd($native)) => {
+                let $error = Error::Vtd;
+                $body
+            }
+            #[cfg(target_arch = "x86_64")]
+            (Selected::Amdvi($owner), Controller::Amdvi($native)) => {
+                let $error = Error::Amdvi;
+                $body
+            }
+            #[cfg(not(target_arch = "riscv64"))]
+            _ => Err(Error::Scope),
+        }
+    };
+}
 
 impl<M: TableMaterial> Custody<M> {
     pub(crate) fn new(root: Tree<M>) -> Self {
-        Self(Some(Stage::Idle(root)))
+        Self(match root {
+            Tree::Riscv(root) => Selected::Riscv(Owner::new(root)),
+            #[cfg(target_arch = "aarch64")]
+            Tree::Smmu(root) => Selected::Smmu(Owner::new(root)),
+            #[cfg(target_arch = "x86_64")]
+            Tree::Vtd(root) => Selected::Vtd(Owner::new(root)),
+            #[cfg(target_arch = "x86_64")]
+            Tree::Amdvi(root) => Selected::Amdvi(Owner::new(root)),
+        })
     }
 
     pub(crate) fn root_id(&self) -> Option<TableId> {
-        match self.0.as_ref()? {
-            Stage::Idle(root) => Some(root.id()),
-            Stage::Bound(bound) => Some(bound.root_id()),
-            Stage::Retiring(retirement) => retirement.root_id(),
-        }
+        with_owner!(&self.0, |owner| owner.root_id())
     }
-    fn idle(&mut self) -> Option<&mut Tree<M>> {
-        match self.0.as_mut()? {
-            Stage::Idle(root) => Some(root),
-            _ => None,
-        }
-    }
+
     pub(crate) fn is_idle(&self) -> bool {
-        matches!(self.0, Some(Stage::Idle(_)))
+        with_owner!(&self.0, |owner| owner.idle().is_some())
     }
 
     /// # Safety
@@ -53,8 +102,9 @@ impl<M: TableMaterial> Custody<M> {
         access: LeafAccess,
         mode: TurnMode,
     ) -> Result<PreparedPage<'_, M>, TableError<M::Error>> {
-        let root = self.idle().ok_or(TableError::State)?;
-        unsafe { root.prepare_idle_page(address, physical, access, mode) }
+        with_owner!(&mut self.0, |owner| unsafe {
+            owner.prepare_idle_page(address, physical, access, mode)
+        })
     }
 
     /// # Safety
@@ -64,10 +114,9 @@ impl<M: TableMaterial> Custody<M> {
         leaf: Leaf,
         mode: TurnMode,
     ) -> Result<(), (Leaf, TableError<M::Error>)> {
-        let Some(root) = self.idle() else {
-            return Err((leaf, TableError::State));
-        };
-        unsafe { root.unmap_idle_page(leaf, mode) }
+        with_owner!(&mut self.0, |owner| unsafe {
+            owner.unmap_idle_page(leaf, mode)
+        })
     }
 
     pub(crate) fn check_peer(
@@ -78,42 +127,54 @@ impl<M: TableMaterial> Custody<M> {
         address: &RootAddress,
         tag: u32,
     ) -> Result<(), Error> {
-        let Some(Stage::Idle(root)) = self.0.as_ref() else {
+        if !self.is_idle() {
             return Err(Error::State);
-        };
-        peer.check(controller, input, root, address, tag)
+        }
+        match (&self.0, controller) {
+            (Selected::Riscv(owner), Controller::Riscv(controller)) => {
+                let root = owner.idle().expect("checked idle tree");
+                peer.check(controller, input, root.id(), address, tag)
+            }
+            #[cfg(not(target_arch = "riscv64"))]
+            _ => Err(Error::Scope),
+        }
     }
 
     pub(crate) fn binding_address(
         &self,
         mode: TurnMode,
     ) -> Result<RootAddress, TableError<M::Error>> {
-        let Some(Stage::Idle(tree)) = self.0.as_ref() else {
-            return Err(TableError::State);
-        };
-        tree.observe_address(mode)
+        with_owner!(&self.0, |owner| owner
+            .idle()
+            .ok_or(TableError::State)?
+            .observe_address(mode))
     }
+
+    fn binding_state(&self) -> Option<(RequesterBinding, bool)> {
+        with_owner!(&self.0, |owner| owner
+            .binding()
+            .map(|(binding, active)| (binding.into(), active)))
+    }
+
     pub(crate) fn binding(&self) -> Option<RequesterBinding> {
-        match self.0.as_ref()? {
-            Stage::Bound(bound) => Some(bound.binding()),
-            _ => None,
-        }
+        self.binding_state().map(|(binding, _)| binding)
     }
+
     pub(crate) fn binding_active(&self, original: RequesterBinding) -> Option<bool> {
-        match self.0.as_ref()? {
-            Stage::Bound(bound) => Some(bound.binding() == original && bound.active()),
-            _ => None,
-        }
+        self.binding_state()
+            .map(|(binding, active)| binding == original && active)
     }
 
     pub(crate) fn observe_binding(
         &mut self,
         controller: &mut Controller,
     ) -> Result<UsePhase, Error> {
-        let Some(Stage::Bound(bound)) = self.0.as_mut() else {
+        if self.binding().is_none() {
             return Err(Error::State);
-        };
-        bound.observe(controller)
+        }
+        with_controller!(&mut self.0, controller, |owner, native, error| {
+            owner.observe(native).map_err(error)
+        })
     }
 
     /// # Safety
@@ -122,10 +183,12 @@ impl<M: TableMaterial> Custody<M> {
         &mut self,
         controller: &mut Controller,
     ) -> Result<(), Error> {
-        let Some(Stage::Bound(bound)) = self.0.as_mut() else {
+        if self.binding().is_none() {
             return Err(Error::State);
-        };
-        unsafe { bound.begin_withdrawal(controller) }
+        }
+        with_controller!(&mut self.0, controller, |owner, native, error| {
+            unsafe { owner.begin_withdrawal(native) }.map_err(error)
+        })
     }
 
     /// # Safety
@@ -140,39 +203,15 @@ impl<M: TableMaterial> Custody<M> {
         if !self.is_idle() {
             return Err(Error::State);
         }
-        let Some(Stage::Idle(root)) = self.0.take() else {
-            unreachable!()
-        };
-        match unsafe { root.begin_binding(controller, address, input, tag) } {
-            Ok(bound) => {
-                let id = bound.binding();
-                self.0 = Some(Stage::Bound(bound));
-                Ok(id)
-            }
-            Err((root, error)) => {
-                self.0 = Some(Stage::Idle(root));
-                Err(error)
-            }
-        }
+        with_controller!(&mut self.0, controller, |owner, native, error| {
+            unsafe { owner.bind(native, address, input, tag) }
+                .map(Into::into)
+                .map_err(error)
+        })
     }
 
     pub(crate) fn finish_withdrawal(&mut self) -> Result<(), Error> {
-        if !matches!(self.0, Some(Stage::Bound(_))) {
-            return Err(Error::State);
-        }
-        let Some(Stage::Bound(bound)) = self.0.take() else {
-            unreachable!()
-        };
-        match bound.into_withdrawn_tree() {
-            Ok(root) => {
-                self.0 = Some(Stage::Idle(root));
-                Ok(())
-            }
-            Err(bound) => {
-                self.0 = Some(Stage::Bound(bound));
-                Err(Error::State)
-            }
-        }
+        with_owner!(&mut self.0, |owner| owner.finish_withdrawal())
     }
 
     /// # Safety
@@ -181,23 +220,6 @@ impl<M: TableMaterial> Custody<M> {
         &mut self,
         mode: TurnMode,
     ) -> Result<TableProgress, TableError<M::Error>> {
-        match self.0.as_mut().expect("original tree") {
-            Stage::Bound(_) => return Ok(TableProgress::Pending),
-            Stage::Retiring(retirement) => return retirement.advance(mode),
-            Stage::Idle(_) => {}
-        }
-        let Some(Stage::Idle(root)) = self.0.take() else {
-            unreachable!()
-        };
-        match unsafe { root.begin_retirement(mode) } {
-            Ok(retirement) => {
-                self.0 = Some(Stage::Retiring(retirement));
-                Ok(TableProgress::Pending)
-            }
-            Err((root, error)) => {
-                self.0 = Some(Stage::Idle(root));
-                Err(error)
-            }
-        }
+        with_owner!(&mut self.0, |owner| unsafe { owner.retire(mode) })
     }
 }

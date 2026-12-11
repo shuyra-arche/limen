@@ -1,13 +1,14 @@
 //! The second original PCI source, its native command and independent DMA drain.
-use super::{Controller as NativeController, Error, RequesterBinding, Tree};
+use super::{Controller as NativeController, Error, RequesterBinding};
 use crate::metal::{
     memory::{
         access::treaty::command::{CommandControl, Direction},
         mmu::{
             external::iommu::{self, Binding, Controller},
+            table::{RootAddress, TableId},
             treaty::{
                 BindingChange, BindingControl, BindingEffect, BindingProgress, BindingRejection,
-                BindingSubmission, TableMaterial,
+                BindingSubmission,
             },
         },
     },
@@ -52,24 +53,20 @@ impl Peer {
         }
     }
 
-    pub(crate) fn check<M: TableMaterial>(
+    pub(super) fn check(
         &self,
-        controller: &NativeController,
+        controller: &Controller<'_>,
         primary: u32,
-        root: &Tree<M>,
-        address: &crate::metal::memory::mmu::table::RootAddress,
+        root: TableId,
+        address: &RootAddress,
         tag: u32,
     ) -> Result<(), Error> {
-        if !address.matches(root.id()) {
+        if !address.matches(root) {
             return Err(Error::Scope);
         }
-        match (controller, root) {
-            (NativeController::Riscv(controller), Tree::Riscv(_)) => controller
-                .check_pair(primary, self.input, address.physical(), tag)
-                .map_err(Error::Iommu),
-            #[cfg(not(target_arch = "riscv64"))]
-            _ => Err(Error::Scope),
-        }
+        controller
+            .check_pair(primary, self.input, address.physical(), tag)
+            .map_err(Error::Iommu)
     }
 
     pub(crate) fn advance_bound(
