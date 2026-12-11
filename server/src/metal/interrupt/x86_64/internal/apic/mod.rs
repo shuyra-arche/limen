@@ -10,6 +10,23 @@ pub mod launch;
 mod registers;
 use registers::{Base, DESTINATION_SHIFT, ID, Icr, PAGE, VERSION, integrated};
 
+#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[doc(hidden)]
+pub use metal::interrupt::xapic::RegisterOperations;
+
+/// Select the local xAPIC register operations before firmware handoff.
+#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[macro_export]
+macro_rules! limen_xapic_registers {
+    ($registers:ty) => {
+        #[unsafe(no_mangle)]
+        static LIMEN_XAPIC_REGISTERS:
+            $crate::metal::interrupt::x86_64::internal::apic::RegisterOperations =
+            $crate::metal::interrupt::x86_64::internal::apic::RegisterOperations::new::<$registers>(
+            );
+    };
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Failure {
     Scope,

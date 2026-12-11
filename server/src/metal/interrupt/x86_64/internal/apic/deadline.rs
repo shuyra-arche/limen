@@ -115,8 +115,6 @@ pub(super) use native::Record;
 
 #[cfg(all(limen_target, target_arch = "x86_64"))]
 mod native {
-    use core::arch::{asm, x86_64::__cpuid};
-
     use super::{Failure, State, TimerEffect};
     use crate::metal::{
         chrono::{
@@ -134,11 +132,11 @@ mod native {
 
     use super::super::{
         LocalApic, Reception, VectorLease,
+        native::LIMEN_XAPIC_REGISTERS,
         timer::{DELIVERY_PENDING, LVT, LVT_FIELDS, Slot},
     };
 
     const DEADLINE_MODE: u32 = 2 << 17;
-    const DEADLINE_MSR: u32 = 0x6e0;
 
     pub(in crate::metal::interrupt::x86_64::internal::apic) struct Record {
         vector: VectorLease,
@@ -146,40 +144,17 @@ mod native {
     }
 
     fn supported() -> bool {
-        if __cpuid(0).eax < 1 {
-            return false;
-        }
-        let features = __cpuid(1);
-        X86Isa::describe(Cpuid::LeafOne([features.ecx, features.edx]))
-            .has(X86Extension::TscDeadline)
+        (LIMEN_XAPIC_REGISTERS.leaf_one)().is_some_and(|features| {
+            X86Isa::describe(Cpuid::LeafOne(features)).has(X86Extension::TscDeadline)
+        })
     }
 
     fn read() -> u64 {
-        let (low, high): (u32, u32);
-        unsafe {
-            asm!(
-                "rdmsr",
-                in("ecx") DEADLINE_MSR,
-                out("eax") low,
-                out("edx") high,
-                options(nostack, preserves_flags),
-            );
-        }
-        (u64::from(high) << 32) | u64::from(low)
+        unsafe { (LIMEN_XAPIC_REGISTERS.deadline)() }
     }
 
     fn write(count: u64) {
-        // xAPIC LVT MMIO must precede the non-serializing deadline WRMSR.
-        unsafe {
-            asm!(
-                "mfence",
-                "wrmsr",
-                in("ecx") DEADLINE_MSR,
-                in("eax") count as u32,
-                in("edx") (count >> 32) as u32,
-                options(nostack, preserves_flags),
-            );
-        }
+        unsafe { (LIMEN_XAPIC_REGISTERS.set_deadline)(count) };
     }
 
     impl LocalApic<'_> {

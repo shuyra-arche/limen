@@ -47,6 +47,9 @@ pub use metal_platform::uefi::PsciTransport;
 #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 #[doc(hidden)]
 pub use metal_platform::uefi::VirtualComparator;
+#[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
+#[doc(hidden)]
+pub use metal_platform::uefi::XapicRegisters;
 #[cfg(limen_handoff = "uefi")]
 pub use uefi_fixture::load_major;
 

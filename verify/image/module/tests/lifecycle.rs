@@ -44,6 +44,8 @@ limen_server::limen_processor_registers!(metal_platform::uefi::ProcessorRegister
 limen_server::limen_mmu_maintenance!(metal_platform::uefi::MmuRegisters);
 #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
 limen_server::limen_mmu_root!(metal_platform::uefi::MmuRegisters);
+#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
+limen_server::limen_xapic_registers!(metal_platform::uefi::XapicRegisters);
 #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
 limen_server::limen_cache_publication!(metal_platform::uefi::CacheMaintenance);
 #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]

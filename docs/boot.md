@@ -30,7 +30,9 @@ entry profile, then pass their statically supplied `MajorMaterial` at handoff.
 AArch64 images select the GIC Group 1 CPU registers with
 `limen_gic_cpu_registers!` and the original virtual timer comparator with
 `limen_virtual_comparator!` when using those mechanisms. They select the EL1
-root registers and sealed Lower transition bytes with `limen_arm_translation!`. Each
+root registers and sealed Lower transition bytes with `limen_arm_translation!`.
+x86_64 images select the local APIC register operations with
+`limen_xapic_registers!`. Each
 stack must be positively sized, 16-byte aligned and sufficient for the
 trusted caller's actual frames. HSM starts minors only after the major handoff.
 The stack resides in the

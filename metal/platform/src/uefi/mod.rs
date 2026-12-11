@@ -28,6 +28,8 @@ pub use metal_aarch64::processor::local::Registers as ProcessorRegisters;
 #[cfg(target_arch = "x86_64")]
 pub use metal_x86_64::chrono::Tsc as CounterRegister;
 #[cfg(target_arch = "x86_64")]
+pub use metal_x86_64::interrupt::xapic::LocalRegisters as XapicRegisters;
+#[cfg(target_arch = "x86_64")]
 pub use metal_x86_64::mmu::Translation as MmuRegisters;
 #[cfg(target_arch = "x86_64")]
 pub use metal_x86_64::processor::Native as ProcessorMasking;
