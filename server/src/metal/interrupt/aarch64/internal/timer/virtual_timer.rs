@@ -1,6 +1,7 @@
 //! Programming of the original PE's virtual comparator and timer PPI.
 
-use core::{arch::asm, time::Duration};
+use core::time::Duration;
+use metal::interrupt::timer::{ComparatorOperations, TimerControl};
 
 use super::{Failure, GenericTimer, ReceptionFailure, State};
 use crate::metal::{
@@ -18,9 +19,9 @@ use crate::metal::{
     processor::treaty::Interrupt,
 };
 
-const ENABLE: u64 = 1;
-const MASK: u64 = 2;
-const PENDING: u64 = 4;
+unsafe extern "Rust" {
+    safe static LIMEN_VIRTUAL_COMPARATOR: ComparatorOperations;
+}
 
 /// Exclusive programming of one actual virtual comparator.
 #[must_use]
@@ -52,7 +53,7 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
         {
             return Err(Failure::Scope);
         }
-        if !ppi.permits_programming(false) || control() & ENABLE != 0 {
+        if !ppi.permits_programming(false) || control().enabled {
             return Err(Failure::Busy);
         }
         Ok(Self {
@@ -73,7 +74,7 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
         receiver: &mut CpuInterface<'map>,
     ) -> Result<(), ReceptionFailure> {
         self.now().map_err(ReceptionFailure::Comparator)?;
-        if self.state != State::Idle || control() & ENABLE != 0 {
+        if self.state != State::Idle || control().enabled {
             return Err(ReceptionFailure::Comparator(Failure::Busy));
         }
         receiver
@@ -94,9 +95,7 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
     pub(super) fn coverage(&self) -> Result<Deadline<'_>, Failure> {
         let target = self.confirmed_deadline()?.ok_or(Failure::Busy)?;
         let count = self.clock.count_for(target).ok_or(Failure::Scope)?;
-        let compare: u64;
-        unsafe { asm!("mrs {}, cntv_cval_el0", out(reg) compare, options(nostack, nomem)) };
-        if compare != count || control() & (ENABLE | MASK) != ENABLE {
+        if compare() != count || !enabled() {
             return Err(Failure::Unconfirmed);
         }
         Ok(target)
@@ -129,16 +128,7 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
         }
         self.state.begin_program(previous, now, target)?;
         self.ppi.producing();
-        unsafe {
-            asm!(
-                "msr cntv_cval_el0, {target}",
-                "msr cntv_ctl_el0, {enable}",
-                "isb",
-                target = in(reg) target,
-                enable = in(reg) ENABLE,
-                options(nostack, preserves_flags)
-            )
-        };
+        unsafe { (LIMEN_VIRTUAL_COMPARATOR.arm)(target) };
         self.observe_program()
     }
 
@@ -153,14 +143,11 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
         let State::Programming { .. } = self.state else {
             return Err(Failure::Busy);
         };
-        let compare: u64;
-        unsafe { asm!("mrs {}, cntv_cval_el0", out(reg) compare, options(nostack, nomem)) };
-        self.state
-            .finish_program(compare, control() & (ENABLE | MASK) == ENABLE)
+        self.state.finish_program(compare(), enabled())
     }
 
     pub fn pending(&self) -> Result<bool, Failure> {
-        Ok(self.due()? && control() & (ENABLE | MASK | PENDING) == (ENABLE | PENDING))
+        Ok(self.due()? && asserted())
     }
 
     /// Disable the expired original comparator. The GIC PPI remains owed
@@ -201,12 +188,8 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
         let State::Armed(target) = self.state else {
             return Err(ReceptionFailure::Comparator(Failure::Busy));
         };
-        let compare: u64;
-        unsafe { asm!("mrs {}, cntv_cval_el0", out(reg) compare, options(nostack, nomem)) };
-        if now < target
-            || compare != target
-            || control() & (ENABLE | MASK | PENDING) != (ENABLE | PENDING)
-        {
+        let compare = compare();
+        if now < target || compare != target || !asserted() {
             return Err(ReceptionFailure::Comparator(Failure::Unconfirmed));
         }
         self.stop_at(now).map_err(ReceptionFailure::Comparator)?;
@@ -239,8 +222,7 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
                 .map_err(ReceptionFailure::Receiver)?;
             return self.observe_program().map_err(ReceptionFailure::Comparator);
         }
-        if self.state != State::Idle || !self.ppi.completed() || control() & (ENABLE | MASK) != MASK
-        {
+        if self.state != State::Idle || !self.ppi.completed() || !masked() {
             return Err(ReceptionFailure::Comparator(Failure::Busy));
         }
         let now = clock
@@ -269,16 +251,13 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
     fn stop_at(&mut self, now: u64) -> Result<(), Failure> {
         if !matches!(self.state, State::Masking(_)) {
             self.state.begin_stop(now)?;
-            unsafe {
-                asm!("msr cntv_ctl_el0, {}", "isb", in(reg) MASK, options(nostack, preserves_flags))
-            };
+            unsafe { (LIMEN_VIRTUAL_COMPARATOR.mask)() };
         }
         self.confirm_stop()
     }
 
     fn confirm_stop(&mut self) -> Result<(), Failure> {
-        self.state
-            .finish_stop(control() & (ENABLE | MASK) == MASK)?;
+        self.state.finish_stop(masked())?;
         self.ppi.stopped();
         Ok(())
     }
@@ -356,7 +335,7 @@ impl AbsoluteTimer for VirtualTimer<'_, '_, '_> {
     unsafe fn clear(&mut self) -> Result<(), Failure> {
         self.now()?;
         match self.state {
-            State::Idle if control() & ENABLE == 0 => Ok(()),
+            State::Idle if !control().enabled => Ok(()),
             State::Armed(_) | State::Masking(_) => self.stop(),
             _ => Err(Failure::Busy),
         }
@@ -367,8 +346,25 @@ impl AbsoluteTimer for VirtualTimer<'_, '_, '_> {
     }
 }
 
-fn control() -> u64 {
-    let bits;
-    unsafe { asm!("mrs {}, cntv_ctl_el0", out(reg) bits, options(nostack, nomem)) };
-    bits
+fn control() -> TimerControl {
+    unsafe { (LIMEN_VIRTUAL_COMPARATOR.control)() }
+}
+
+fn compare() -> u64 {
+    unsafe { (LIMEN_VIRTUAL_COMPARATOR.compare)() }
+}
+
+fn enabled() -> bool {
+    let control = control();
+    control.enabled && !control.masked
+}
+
+fn masked() -> bool {
+    let control = control();
+    !control.enabled && control.masked
+}
+
+fn asserted() -> bool {
+    let control = control();
+    control.enabled && !control.masked && control.asserted
 }

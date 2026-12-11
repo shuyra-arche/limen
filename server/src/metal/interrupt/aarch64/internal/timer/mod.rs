@@ -93,7 +93,24 @@ pub use local::LocalTimer;
 #[cfg(all(limen_target, target_arch = "aarch64"))]
 mod virtual_timer;
 #[cfg(all(limen_target, target_arch = "aarch64"))]
+#[doc(hidden)]
+pub use metal::interrupt::timer::ComparatorOperations;
+#[cfg(all(limen_target, target_arch = "aarch64"))]
 pub use virtual_timer::VirtualTimer;
+
+/// Select the virtual comparator paired with the Platform's counter and PPI.
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[macro_export]
+macro_rules! limen_virtual_comparator {
+    ($comparator:ty) => {
+        #[unsafe(no_mangle)]
+        static LIMEN_VIRTUAL_COMPARATOR:
+            $crate::metal::interrupt::aarch64::internal::timer::ComparatorOperations =
+            $crate::metal::interrupt::aarch64::internal::timer::ComparatorOperations::new::<
+                $comparator,
+            >();
+    };
+}
 
 /// The native owners retain their respective unfinished effects on failure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

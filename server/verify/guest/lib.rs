@@ -43,6 +43,9 @@ pub use metal_platform::uefi::ProcessorMasking;
 pub use metal_platform::uefi::ProcessorRegisters;
 #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 pub use metal_platform::uefi::PsciTransport;
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+#[doc(hidden)]
+pub use metal_platform::uefi::VirtualComparator;
 #[cfg(limen_handoff = "uefi")]
 pub use uefi_fixture::load_major;
 

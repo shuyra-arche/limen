@@ -48,6 +48,8 @@ limen_server::limen_mmu_root!(metal_platform::uefi::MmuRegisters);
 limen_server::limen_cache_publication!(metal_platform::uefi::CacheMaintenance);
 #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
 limen_server::limen_gic_cpu_registers!(metal_platform::uefi::GicCpuRegisters);
+#[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
+limen_server::limen_virtual_comparator!(metal_platform::uefi::VirtualComparator);
 
 #[cfg(target_os = "uefi")]
 #[uefi::entry]
