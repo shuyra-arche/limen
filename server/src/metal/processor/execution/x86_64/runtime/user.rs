@@ -4,6 +4,7 @@ use core::{
     arch::{asm, naked_asm, x86_64::__cpuid},
     mem::offset_of,
 };
+use metal::processor::entry::x86_64::TerminalSet;
 
 use crate::metal::{
     memory::mmu::treaty::Context,
@@ -201,13 +202,16 @@ unsafe extern "sysv64" fn fault_vectors() -> ! {
         ".endif",
         "push user_vector",
         "jmp {capture}",
-        "3: jmp {terminal} + user_vector * {terminal_stride}",
+        "3: mov rax, [rip + {terminal} + {terminal_vectors}]",
+        "lea rax, [rax + user_vector * {terminal_stride}]",
+        "jmp rax",
         ".fill {stride} - (. - 2b), 1, 0x90",
         ".set user_vector, user_vector + 1",
         ".endr",
         capture = sym capture,
-        terminal = sym super::super::terminal::vectors,
-        terminal_stride = const super::super::terminal::VECTOR_BYTES,
+        terminal = sym super::super::terminal::LIMEN_X86_TERMINAL,
+        terminal_vectors = const TerminalSet::VECTORS,
+        terminal_stride = const TerminalSet::VECTOR_BYTES,
         stride = const FAULT_STRIDE,
     );
 }

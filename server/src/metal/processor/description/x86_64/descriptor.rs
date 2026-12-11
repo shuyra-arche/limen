@@ -2,15 +2,7 @@
 
 use core::mem::{offset_of, size_of};
 
-/// The machine's packed descriptor-table register layout (GDTR/IDTR).
-#[repr(C, packed)]
-#[derive(Clone, Copy)]
-pub(in crate::metal) struct Descriptor {
-    pub(in crate::metal) limit: u16,
-    pub(in crate::metal) base: usize,
-}
-
-pub(in crate::metal::processor) const IDT_ENTRIES: usize = 256;
+pub(in crate::metal) use metal::processor::entry::x86_64::{Descriptor, Gate, IDT_ENTRIES};
 
 #[repr(C, packed)]
 pub(in crate::metal::processor) struct TaskState {
@@ -42,37 +34,6 @@ const _: () = {
     assert!(offset_of!(TaskState, interrupt) == 36);
     assert!(offset_of!(TaskState, io_map) == 102);
 };
-
-#[repr(C, packed)]
-pub(in crate::metal::processor) struct Gate {
-    offset_low: u16,
-    selector: u16,
-    ist: u8,
-    attributes: u8,
-    offset_middle: u16,
-    offset_high: u32,
-    reserved: u32,
-}
-
-impl Gate {
-    pub(in crate::metal::processor) const fn interrupt(
-        address: usize,
-        selector: u16,
-        ist: u8,
-    ) -> Self {
-        Self {
-            offset_low: address as u16,
-            selector,
-            ist,
-            attributes: 0x8e,
-            offset_middle: (address >> 16) as u16,
-            offset_high: (address >> 32) as u32,
-            reserved: 0,
-        }
-    }
-}
-
-const _: () = assert!(size_of::<Gate>() == 16);
 
 pub(in crate::metal::processor) const fn task_descriptor(base: usize) -> [u64; 2] {
     let base = base as u64;

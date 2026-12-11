@@ -3,7 +3,7 @@
 use super::super::cpu::Cpu;
 use crate::metal::platform::description::treaty::acpi::{Madt, Processor, Record, Table};
 
-pub(in crate::metal::processor) const INITIAL_APIC_SHIFT: u32 = 24;
+use metal::processor::entry::x86_64::INITIAL_APIC_SHIFT;
 
 /// Interpret CPUID.1.EBX's initial eight-bit APIC ID. This value alone
 /// does not establish a live Processor or qualify x2APIC topology.

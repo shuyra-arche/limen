@@ -33,6 +33,42 @@ pub use super::execution::riscv64::terminal::configure as riscv_terminal;
 #[doc(hidden)]
 pub use super::executor::riscv64::configure as riscv_startup;
 
+#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[doc(hidden)]
+pub use super::executor::x86_64::configure as x86_startup;
+#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[doc(hidden)]
+pub use metal::processor::entry::x86_64::StartupSet as X86StartupSet;
+
+/// Select the native long-mode major and SIPI entry for the original Image.
+#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[macro_export]
+macro_rules! limen_x86_startup {
+    ($startup:ty) => {
+        #[unsafe(no_mangle)]
+        static LIMEN_X86_STARTUP: $crate::metal::processor::treaty::X86StartupSet =
+            $crate::metal::processor::treaty::x86_startup::<$startup>();
+    };
+}
+
+#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[doc(hidden)]
+pub use super::execution::x86_64::terminal::configure as x86_terminal;
+#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[doc(hidden)]
+pub use metal::processor::entry::x86_64::TerminalSet as X86TerminalSet;
+
+/// Select the native long-mode terminal for the original emergency stack.
+#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[macro_export]
+macro_rules! limen_x86_terminal {
+    ($terminal:ty) => {
+        #[unsafe(no_mangle)]
+        static LIMEN_X86_TERMINAL: $crate::metal::processor::treaty::X86TerminalSet =
+            $crate::metal::processor::treaty::x86_terminal::<$terminal>();
+    };
+}
+
 #[cfg(all(limen_target, target_arch = "riscv64"))]
 #[doc(hidden)]
 pub use super::execution::riscv64::configure as riscv_execution;

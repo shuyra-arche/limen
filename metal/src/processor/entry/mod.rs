@@ -2,6 +2,7 @@
 
 pub mod arm;
 pub mod riscv64;
+pub mod x86_64;
 
 /// The actual control representation and its initial machine qualification.
 ///

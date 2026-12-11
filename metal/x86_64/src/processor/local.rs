@@ -25,7 +25,9 @@ unsafe impl metal::processor::local::Registers for Registers {
 
 /// The legacy initial APIC identity, before full-width qualification.
 pub fn initial_apic_id() -> usize {
-    (core::arch::x86_64::__cpuid(1).ebx >> 24) as usize
+    use metal::processor::entry::x86_64::INITIAL_APIC_SHIFT;
+
+    (core::arch::x86_64::__cpuid(1).ebx >> INITIAL_APIC_SHIFT) as usize
 }
 
 /// # Safety

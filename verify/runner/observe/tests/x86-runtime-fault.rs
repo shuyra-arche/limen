@@ -101,3 +101,13 @@ fn terminates_an_actual_nmi_on_an_unusable_interrupted_stack() {
 fn terminates_a_real_double_fault_when_gp_delivery_also_faults() {
     run("double-fault", "EXPECT Limen double fault:", 8);
 }
+
+#[test]
+fn terminates_a_kernel_fault_through_the_installed_user_gate() {
+    let (expected, actual) = run(
+        "kernel-user-gate",
+        "EXPECT Limen kernel fault through User gate:",
+        6,
+    );
+    assert_eq!(hex(&actual, "pc="), hex(&expected, "pc="));
+}

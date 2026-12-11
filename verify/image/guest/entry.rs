@@ -91,6 +91,10 @@ macro_rules! entry {
         limen_server::limen_arm_terminal!($crate::El1Terminal);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         limen_server::limen_arm_execution!($crate::El1Execution);
+        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
+        limen_server::limen_x86_startup!($crate::LongModeStartup);
+        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
+        limen_server::limen_x86_terminal!($crate::LongModeTerminal);
         #[cfg(limen_handoff = "uefi")]
         limen_server::limen_mmu_maintenance!($crate::MmuRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]

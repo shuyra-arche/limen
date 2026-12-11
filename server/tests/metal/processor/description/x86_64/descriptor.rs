@@ -5,13 +5,14 @@ fn native_gate_encodes_one_entry_for_terminal_and_runtime() {
     let address = 0xfedc_ba98_7654_3210usize;
     for ist in 0..=7 {
         let gate = Gate::interrupt(address, 0x38, ist);
-        assert_eq!({ gate.offset_low }, 0x3210);
-        assert_eq!({ gate.offset_middle }, 0x7654);
-        assert_eq!({ gate.offset_high }, 0xfedc_ba98);
-        assert_eq!({ gate.selector }, 0x38);
-        assert_eq!({ gate.ist }, ist);
-        assert_eq!({ gate.attributes }, 0x8e);
-        assert_eq!({ gate.reserved }, 0);
+        // The packed machine representation has no padding.
+        let bytes: [u8; 16] = unsafe { core::mem::transmute(gate) };
+        assert_eq!(
+            bytes,
+            [
+                0x10, 0x32, 0x38, 0, ist, 0x8e, 0x54, 0x76, 0x98, 0xba, 0xdc, 0xfe, 0, 0, 0, 0
+            ],
+        );
     }
     assert_eq!(IDT_ENTRIES * size_of::<Gate>(), 4096);
 }
