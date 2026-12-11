@@ -1,6 +1,4 @@
 //! Native PSCI calls through the verified conduit.
-use core::arch::asm;
-
 use super::{Conduit, Psci};
 
 pub(in crate::metal::platform::firmware) const VERSION: usize = 0x8400_0000;
@@ -35,18 +33,9 @@ impl Conduit {
         second: usize,
         third: usize,
     ) -> isize {
-        let result: isize;
-        macro_rules! invoke {
-            ($insn:literal) => {
-                unsafe { asm!("dsb sy", $insn, inout("x0") function => result,
-                    in("x1") first, in("x2") second, in("x3") third,
-                    clobber_abi("C"), options(nostack)) }
-            };
-        }
         match self {
-            Self::Hvc => invoke!("hvc #0"),
-            Self::Smc => invoke!("smc #0"),
+            Self::Hvc => unsafe { metal_aarch64::firmware::hvc(function, first, second, third) },
+            Self::Smc => unsafe { metal_aarch64::firmware::smc(function, first, second, third) },
         }
-        result
     }
 }

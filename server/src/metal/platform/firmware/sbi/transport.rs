@@ -1,7 +1,5 @@
 //! Firmware calls required by the trusted boot prefix.
 
-use core::arch::asm;
-
 use super::probe::{DEBUG_CONSOLE, Extensions, SYSTEM_RESET};
 
 pub(in crate::metal::platform::firmware) const BASE: usize = 0x10;
@@ -27,17 +25,7 @@ pub(in crate::metal::platform::firmware) fn call(
     second: usize,
     third: usize,
 ) -> (isize, usize) {
-    let (error, value);
-    unsafe {
-        asm!(
-            "ecall",
-            inlateout("a0") first => error,
-            inlateout("a1") second => value,
-            in("a2") third,
-            in("a6") function,
-            in("a7") extension,
-            options(nostack),
-        );
-    }
-    (error, value)
+    // The native handoff selects SBI. Extension callers establish the
+    // conditions of their particular probe, diagnosis or service.
+    unsafe { metal_riscv64::firmware::sbi_call(extension, function, first, second, third) }
 }

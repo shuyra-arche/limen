@@ -5,6 +5,8 @@ pub use clock::{Clock, Deadline, Sample};
 
 #[cfg(any(limen_target, test))]
 pub(in crate::metal::chrono) mod counter;
+#[cfg(limen_target)]
+pub use counter::BindError;
 
 mod meter;
 pub(crate) use meter::{Meter, PreparedMeter};

@@ -1,6 +1,6 @@
 //! Local TSC admission and native reading.
 
-use core::{arch::asm, num::NonZeroU64};
+use core::num::NonZeroU64;
 
 use super::description::{Failure, TscDescription};
 use crate::metal::chrono::treaty::{
@@ -54,29 +54,6 @@ unsafe impl Register for Native {
     }
 
     unsafe fn read() -> u64 {
-        let count;
-        // CPUID serializes the local observation and preserves ordering
-        // without requiring a particular vendor's LFENCE behavior.
-        unsafe {
-            asm!(
-                "mov r8, rbx",
-                "xor eax, eax",
-                "cpuid",
-                "rdtsc",
-                "shl rdx, 32",
-                "or rax, rdx",
-                "mov r9, rax",
-                "xor eax, eax",
-                "cpuid",
-                "mov rbx, r8",
-                out("eax") _,
-                out("ecx") _,
-                out("edx") _,
-                out("r8") _,
-                out("r9") count,
-                options(nostack),
-            )
-        };
-        count
+        unsafe { metal_x86_64::chrono::read_tsc() }
     }
 }

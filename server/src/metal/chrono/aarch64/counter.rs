@@ -1,9 +1,7 @@
 //! Privileged counter admission and frequency inspection on the executing PE.
 
-use core::{
-    arch::asm,
-    num::{NonZeroU32, NonZeroU64},
-};
+use core::num::{NonZeroU32, NonZeroU64};
+use metal_aarch64::chrono;
 
 use super::description::GenericCounter;
 use crate::metal::{
@@ -63,8 +61,7 @@ unsafe impl Register for Native {
     type Failure = Error;
 
     unsafe fn frequency(description: &Self::Description<'_>) -> Result<NonZeroU64, Self::Failure> {
-        let frequency: u64;
-        unsafe { asm!("mrs {}, CNTFRQ_EL0", out(reg) frequency, options(nomem, nostack)) };
+        let frequency = unsafe { chrono::counter_frequency() };
         let frequency = u32::try_from(frequency)
             .ok()
             .and_then(NonZeroU32::new)
@@ -79,8 +76,6 @@ unsafe impl Register for Native {
     }
 
     unsafe fn read() -> u64 {
-        let count;
-        unsafe { asm!("mrs {}, CNTVCT_EL0", out(reg) count, options(nomem, nostack)) };
-        count
+        unsafe { chrono::read_virtual_count() }
     }
 }

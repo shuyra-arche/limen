@@ -54,8 +54,6 @@ unsafe impl Register for Native {
     }
 
     unsafe fn read() -> u64 {
-        let count;
-        unsafe { core::arch::asm!("rdtime {}", out(reg) count, options(nostack, nomem)) };
-        count
+        unsafe { metal_riscv64::chrono::read_time() }
     }
 }
