@@ -127,6 +127,7 @@ macro_rules! entry {
         $crate::entry!(@major 32 * 1024, 5);
     };
     (@major $stack:expr, $nodes:expr) => {
+        limen_server::limen_supervisor_interrupts!($crate::SupervisorRegisters);
         $crate::limen_riscv_major!(
             stack: $stack,
             nodes: $nodes,

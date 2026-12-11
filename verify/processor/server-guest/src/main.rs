@@ -24,6 +24,7 @@ const NODES: usize = 5;
 const EXCESS: usize = NODES + 1;
 const PREFIX: usize = NODES - 1;
 
+limen_server::limen_supervisor_interrupts!(metal_platform::riscv64::SupervisorRegisters);
 limen_server::limen_riscv_major!(
     stack: 64 * 1024,
     nodes: NODES,

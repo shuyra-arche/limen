@@ -20,7 +20,9 @@ diagnostics and requests failure shutdown.
 [Entry](../server/src/entry/boot/mod.rs) · [Boot Treaty](../server/src/metal/platform/boot/treaty/mod.rs)
 
 On RV64 the image links its materials with `limen_riscv_major!` and supplies
-the protection, local registers, SBI transport and MMU operations selected by its Platform.
+the protection, local registers, SBI transport and MMU operations selected by
+its Platform. It selects local interrupt and Sstc registers with
+`limen_supervisor_interrupts!`.
 OpenSBI enters
 one major Hart. The entry loads the linked stack pointer and installs the
 diagnostic vector, then clears BSS using registers alone before calling Rust.

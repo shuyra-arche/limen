@@ -25,6 +25,9 @@ pub use metal_platform::riscv64::ProcessorRegisters;
 #[cfg(limen_handoff = "sbi")]
 #[doc(hidden)]
 pub use metal_platform::riscv64::SbiTransport;
+#[cfg(limen_handoff = "sbi")]
+#[doc(hidden)]
+pub use metal_platform::riscv64::SupervisorRegisters;
 #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 #[doc(hidden)]
 pub use metal_platform::uefi::CacheMaintenance;
