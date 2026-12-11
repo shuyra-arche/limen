@@ -1,7 +1,7 @@
 //! Retain the exact device tree across native submission, withdrawal and refund.
 use super::{
-    Controller, Error, Leaf, LeafAccess, PreparedPage, RequesterBinding, Tree, UsePhase,
-    peer::Peer, typed::Owner,
+    Controller, Error, Leaf, LeafAccess, PreparedPage, RequesterBinding, RootSlot, Tree, UsePhase,
+    peer::Peer, provided::StoredRoot, source::RequesterProvider, typed::Owner,
 };
 #[cfg(target_arch = "aarch64")]
 use crate::metal::memory::mmu::external::smmu;
@@ -9,7 +9,7 @@ use crate::metal::memory::mmu::external::smmu;
 use crate::metal::memory::mmu::external::{amdvi, vtd};
 use crate::metal::{
     memory::mmu::{
-        external::iommu,
+        external::{iommu, table::Root},
         table::{RootAddress, TableError, TableId, TableProgress},
         treaty::TableMaterial,
     },
@@ -25,6 +25,7 @@ enum Selected<M: TableMaterial> {
     Vtd(Owner<M, vtd::Controller<'static>>),
     #[cfg(target_arch = "x86_64")]
     Amdvi(Owner<M, amdvi::Controller<'static>>),
+    Provided(&'static mut dyn StoredRoot<M>),
 }
 
 /// Exclusive custody of the original selected root through all phases.
@@ -40,6 +41,7 @@ macro_rules! with_owner {
             Selected::Vtd($owner) => $body,
             #[cfg(target_arch = "x86_64")]
             Selected::Amdvi($owner) => $body,
+            Selected::Provided($owner) => $body,
         }
     };
 }
@@ -66,7 +68,6 @@ macro_rules! with_controller {
                 let $error = Error::Amdvi;
                 $body
             }
-            #[cfg(not(target_arch = "riscv64"))]
             _ => Err(Error::Scope),
         }
     };
@@ -90,7 +91,33 @@ impl<M: TableMaterial> Custody<M> {
     }
 
     pub(crate) fn is_idle(&self) -> bool {
-        with_owner!(&self.0, |owner| owner.idle().is_some())
+        with_owner!(&self.0, |owner| owner.is_idle())
+    }
+
+    pub(crate) fn provided<C: RequesterProvider>(
+        root: Root<M, C::Format>,
+        slot: &'static mut RootSlot<M, C>,
+    ) -> Self {
+        slot.install(root);
+        Self(Selected::Provided(slot))
+    }
+
+    pub(crate) fn reclaim_slot<C: RequesterProvider>(
+        self,
+    ) -> Result<&'static mut RootSlot<M, C>, Self> {
+        match self.0 {
+            Selected::Provided(slot)
+                if slot.root_id().is_none() && slot.as_any().is::<RootSlot<M, C>>() =>
+            {
+                let original = slot
+                    .as_any_mut()
+                    .downcast_mut::<RootSlot<M, C>>()
+                    .expect("original root slot type");
+                original.settle();
+                Ok(original)
+            }
+            _ => Err(self),
+        }
     }
 
     /// # Safety
@@ -135,7 +162,6 @@ impl<M: TableMaterial> Custody<M> {
                 let root = owner.idle().expect("checked idle tree");
                 peer.check(controller, input, root.id(), address, tag)
             }
-            #[cfg(not(target_arch = "riscv64"))]
             _ => Err(Error::Scope),
         }
     }
@@ -144,10 +170,7 @@ impl<M: TableMaterial> Custody<M> {
         &self,
         mode: TurnMode,
     ) -> Result<RootAddress, TableError<M::Error>> {
-        with_owner!(&self.0, |owner| owner
-            .idle()
-            .ok_or(TableError::State)?
-            .observe_address(mode))
+        with_owner!(&self.0, |owner| owner.address(mode))
     }
 
     fn binding_state(&self) -> Option<(RequesterBinding, bool)> {
@@ -172,6 +195,11 @@ impl<M: TableMaterial> Custody<M> {
         if self.binding().is_none() {
             return Err(Error::State);
         }
+        if let (Selected::Provided(owner), Controller::Provided(native)) =
+            (&mut self.0, &mut *controller)
+        {
+            return owner.observe(native);
+        }
         with_controller!(&mut self.0, controller, |owner, native, error| {
             owner.observe(native).map_err(error)
         })
@@ -185,6 +213,11 @@ impl<M: TableMaterial> Custody<M> {
     ) -> Result<(), Error> {
         if self.binding().is_none() {
             return Err(Error::State);
+        }
+        if let (Selected::Provided(owner), Controller::Provided(native)) =
+            (&mut self.0, &mut *controller)
+        {
+            return unsafe { owner.begin_withdrawal(native) };
         }
         with_controller!(&mut self.0, controller, |owner, native, error| {
             unsafe { owner.begin_withdrawal(native) }.map_err(error)
@@ -202,6 +235,11 @@ impl<M: TableMaterial> Custody<M> {
     ) -> Result<RequesterBinding, Error> {
         if !self.is_idle() {
             return Err(Error::State);
+        }
+        if let (Selected::Provided(owner), Controller::Provided(native)) =
+            (&mut self.0, &mut *controller)
+        {
+            return unsafe { owner.bind(native, address, input, tag) };
         }
         with_controller!(&mut self.0, controller, |owner, native, error| {
             unsafe { owner.bind(native, address, input, tag) }

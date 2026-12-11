@@ -51,6 +51,14 @@ impl<M: TableMaterial, C: TreeBinding> Owner<M, C> {
         }
     }
 
+    pub(super) fn is_idle(&self) -> bool {
+        self.idle().is_some()
+    }
+
+    pub(super) fn address(&self, mode: TurnMode) -> Result<RootAddress, TableError<M::Error>> {
+        self.idle().ok_or(TableError::State)?.observe_address(mode)
+    }
+
     pub(super) unsafe fn prepare_idle_page(
         &mut self,
         address: ExternalAddress,

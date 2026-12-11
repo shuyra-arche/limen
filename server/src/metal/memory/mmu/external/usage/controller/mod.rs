@@ -3,6 +3,8 @@ use super::{Leaf, LeafAccess, edit::PreparedPage};
 mod custody;
 pub(crate) use custody::Custody;
 pub(crate) mod peer;
+mod provided;
+pub use provided::RootSlot;
 pub mod source;
 mod typed;
 pub use super::Error;
@@ -58,6 +60,7 @@ pub enum Controller {
     Vtd(vtd::Controller<'static>),
     #[cfg(target_arch = "x86_64")]
     Amdvi(amdvi::Controller<'static>),
+    Provided(source::ProvidedControl),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +72,7 @@ pub enum RequesterBinding {
     Vtd(vtd::binding::Binding),
     #[cfg(target_arch = "x86_64")]
     Amdvi(amdvi::binding::Binding),
+    Provided(provided::Receipt),
 }
 impl From<iommu::Binding> for RequesterBinding {
     fn from(binding: iommu::Binding) -> Self {

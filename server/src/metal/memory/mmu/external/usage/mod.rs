@@ -19,6 +19,8 @@ use super::{amdvi, vtd};
 pub enum Error {
     State,
     Scope,
+    Exhausted,
+    Provider(u32),
     Iommu(iommu::Error),
     #[cfg(target_arch = "aarch64")]
     Smmu(smmu::Error),

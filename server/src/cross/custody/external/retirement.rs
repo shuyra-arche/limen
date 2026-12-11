@@ -39,7 +39,9 @@ impl Custody {
         binding.state().acquire(|state| {
             self.check(state)?;
             state.finish_deck_custody(context, self.position())?;
-            Ok(Progress::Retired)
-        })?
+            Ok::<_, Error>(())
+        })??;
+        self.payload.retired = true;
+        Ok(Progress::Retired)
     }
 }

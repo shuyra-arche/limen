@@ -27,5 +27,5 @@ guest::entry! {
     // Pool. Their pooled Nodes replace the resident records; the Nest
     // Origin is shared. Keep the original stack and fund both paths.
     major: (128 * 1024, 14 + 2 + 2),
-    test: |boot| native::check(boot),
+    test: |boot| native::check::<false>(boot),
 }

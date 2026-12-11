@@ -82,7 +82,6 @@ impl Peer {
                     other => other.map_err(Error::Iommu),
                 }
             }
-            #[cfg(not(target_arch = "riscv64"))]
             _ => Err(Error::Iommu(iommu::Error::Stale)),
         }
     }

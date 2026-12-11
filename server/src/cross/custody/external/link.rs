@@ -488,6 +488,7 @@ impl Custody {
             let Material {
                 native: custody,
                 effects: work,
+                ..
             } = &mut self.payload;
             if work.only().original() != projection {
                 return Err(Error::State);
@@ -628,6 +629,7 @@ impl Custody {
             let Material {
                 native: custody,
                 effects: work,
+                ..
             } = &mut self.payload;
             if work.only().original() != projection {
                 return Err(Error::Scope);

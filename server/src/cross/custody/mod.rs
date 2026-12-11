@@ -11,7 +11,7 @@ use crate::{
     metal::{identity::treaty::Slot, memory::mmu::table::TableId},
 };
 
-/// One native owner's original material; no untyped provider dispatch or directory.
+/// Joint custody of one native owner's original material.
 #[must_use]
 pub struct Custody<P> {
     locator: NestLocator,

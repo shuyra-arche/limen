@@ -10,6 +10,7 @@ use limen_server::cross::custody::external::{
     self, Custody, RequesterAssociation, RequesterProgress, RequesterSlot,
 };
 use limen_server::metal::memory::access::treaty::command::Direction;
+use limen_server::{basis::cell::table::CellPage, metal::memory::mmu::external::table::Root};
 use limen_server::{
     basis::{
         cell::{
@@ -304,6 +305,35 @@ pub(crate) fn check(
     source: &'static RequesterSlot,
     format: crate::ExternalFormat,
 ) {
+    let _ = check_via(
+        boot,
+        source,
+        format,
+        |nest, management, root, initial, rights| unsafe {
+            external::attach(nest, management, root, initial, rights, Fast)
+        },
+    );
+}
+
+type OriginalRoot = Root<CellPage, crate::ExternalFormat>;
+type Attached = (
+    Custody,
+    HoldingAccess<DeckPermit>,
+    limen_server::basis::pend::BranchRevoker,
+);
+
+pub(crate) fn check_via(
+    boot: &Boot<'_>,
+    source: &'static RequesterSlot,
+    format: crate::ExternalFormat,
+    mut attach: impl FnMut(
+        &'static Nest,
+        HoldingAccess<NestManagement>,
+        OriginalRoot,
+        DeckPublication,
+        DeckRights,
+    ) -> Result<Attached, (OriginalRoot, nest::Error)>,
+) -> Custody {
     static mut DATA: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     static mut ACCESSES: UseStorage<1> = UseStorage::new();
     let (allowance, start) = prepare_ram(boot);
@@ -378,39 +408,33 @@ pub(crate) fn check(
         .unwrap();
     let original_root = root.id();
     let retained_balance = allowance.balance().unwrap();
-    let (root, rejected) = unsafe {
-        external::attach(
-            nest,
-            management,
-            root,
-            DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CONTEXT_CLOSE),
-            DeckRights::new(&[DeckOperation::Inspect]).unwrap(),
-            Fast,
-        )
-    }
+    let (root, rejected) = attach(
+        nest,
+        management,
+        root,
+        DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CONTEXT_CLOSE),
+        DeckRights::new(&[DeckOperation::Inspect]).unwrap(),
+    )
     .err()
     .expect("unsupported initial rights return the original tree");
     assert_eq!(rejected, nest::Error::Scope);
     assert_eq!(root.id(), original_root);
     assert_eq!(CONTEXT_CLOSE.original(), Ok(None));
     assert_eq!(allowance.balance(), Ok(retained_balance));
-    let (mut owner, admin, _) = unsafe {
-        external::attach(
-            nest,
-            management,
-            root,
-            DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CONTEXT_CLOSE),
-            DeckRights::new(&[
-                DeckOperation::Inspect,
-                DeckOperation::Shut,
-                DeckOperation::Project,
-                DeckOperation::Unproject,
-                DeckOperation::Associate,
-            ])
-            .unwrap(),
-            Fast,
-        )
-    }
+    let (mut owner, admin, _) = attach(
+        nest,
+        management,
+        root,
+        DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CONTEXT_CLOSE),
+        DeckRights::new(&[
+            DeckOperation::Inspect,
+            DeckOperation::Shut,
+            DeckOperation::Project,
+            DeckOperation::Unproject,
+            DeckOperation::Associate,
+        ])
+        .unwrap(),
+    )
     .ok()
     .unwrap();
     let context = owner.context();
@@ -494,4 +518,5 @@ pub(crate) fn check(
     limen_server::metal::platform::boot::treaty::write(
         "PASS external-nest native=1 directions=2 denied-write=1 tag-reuse=1 original-receipts=4 exact-refunds=2\n",
     );
+    owner
 }

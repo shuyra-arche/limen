@@ -1,6 +1,6 @@
 //! A Cell-backed Nest Context on the virt SMMUv3 and its original EDU stream.
 use core::{arch::asm, mem::MaybeUninit, ptr};
-use limen_server::basis::nest::Qualification;
+use limen_server::basis::{cell::table::CellPage, nest::Qualification};
 use limen_server::metal::memory::access::treaty::command::CommandControl;
 use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
 use limen_server::{
@@ -24,6 +24,10 @@ use limen_treaty::model::{InternalAddress, PhysicalAddress, PhysicalRange};
 
 use crate::external_context;
 use limen_server::metal::memory::mmu::external::usage::TreeBinding;
+use limen_server::metal::sync::treaty::TurnMode::Fast;
+#[path = "provided.rs"]
+mod provided;
+use provided::Provider;
 #[path = "../../../../../../../verify/guest/pci/ecam.rs"]
 #[allow(dead_code)]
 mod pci;
@@ -39,6 +43,8 @@ static mut WINDOW: MaybeUninit<RegisterWindow<'static>> = MaybeUninit::uninit();
 static mut COMMANDS: Ring = Ring::EMPTY;
 static mut SLOT: MaybeUninit<external::RequesterSlot> = MaybeUninit::uninit();
 static mut DRIVER: MaybeUninit<pci::edu::Edu> = MaybeUninit::uninit();
+static mut PROVIDED_CONTROLLER: MaybeUninit<Provider<true>> = MaybeUninit::uninit();
+static mut PROVIDED_ROOT: external::RootSlot<CellPage, Provider<true>> = external::RootSlot::new();
 
 fn order() {
     unsafe { asm!("dsb sy", options(nostack, preserves_flags)) };
@@ -99,7 +105,7 @@ fn census(host: Node<'_, '_>) -> EcamBusMaster<'static> {
     boot_disk.unwrap()
 }
 
-pub fn check(boot: Boot<'_>) {
+pub fn check<const PROVIDED: bool>(boot: Boot<'_>) {
     uefi_fixture::check_handoff(&boot, None);
     let tree = boot.device_tree_description().unwrap();
     let mut hosts = tree
@@ -146,9 +152,116 @@ pub fn check(boot: Boot<'_>) {
     assert!(edu.device.drained());
     edu.source.stop().unwrap();
     let config = edu.source.physical();
+    if PROVIDED {
+        let original = unsafe {
+            (&mut *(&raw mut PROVIDED_CONTROLLER)).write(Provider {
+                controller,
+                lost_acknowledgement: false,
+            })
+        };
+        let original_pointer = ptr::from_ref(original).addr();
+        let source = admit(&tree, host, external::Provided::new(original), edu.source);
+        let driver = unsafe { (&mut *(&raw mut DRIVER)).write(edu.device) };
+        unsafe { source.attach_command(driver) }.ok().unwrap();
+        let root_pointer = (&raw mut PROVIDED_ROOT).addr();
+        let mut root_store = Some(unsafe { &mut *(&raw mut PROVIDED_ROOT) });
+        let owner = external_context::check_via(
+            &boot,
+            source,
+            format,
+            |nest, management, root, initial, rights| {
+                let slot = root_store.take().expect("original root supply");
+                let root_id = root.id();
+                match unsafe {
+                    external::attach_provided(nest, management, root, slot, initial, rights, Fast)
+                } {
+                    Ok((owner, grant, revoker)) => {
+                        let owner = owner
+                            .reclaim_root_slot::<Provider<true>>()
+                            .err()
+                            .expect("live root slot remains held");
+                        assert_eq!(
+                            owner.observe_deck(owner.context()).unwrap().root,
+                            Some(root_id)
+                        );
+                        Ok((owner, grant, revoker))
+                    }
+                    Err(((root, slot), error)) => {
+                        assert_eq!(root.id(), root_id);
+                        assert_eq!(ptr::from_ref(slot).addr(), root_pointer);
+                        root_store = Some(slot);
+                        Err((root, error))
+                    }
+                }
+            },
+        );
+        let owner = owner
+            .reclaim_root_slot::<Provider<false>>()
+            .err()
+            .expect("wrong root slot type");
+        let root_slot = owner
+            .reclaim_root_slot::<Provider<true>>()
+            .ok()
+            .expect("original root slot");
+        assert_eq!(ptr::from_ref(root_slot).addr(), root_pointer);
+        assert!(source.detach_command().unwrap().drained());
+        assert!(matches!(
+            source.reclaim::<external::Provided<Provider<false>>>(),
+            Err(nest::Error::Scope)
+        ));
+        let original = source
+            .reclaim::<external::Provided<Provider<true>>>()
+            .unwrap();
+        let controller = original.controller.into_original();
+        assert_eq!(ptr::from_ref(controller).addr(), original_pointer);
+        assert!(controller.lost_acknowledgement);
+        finish(
+            &mut controller.controller,
+            original.function,
+            config,
+            range,
+            route.input,
+            queue,
+            directory,
+        );
+        diagnostic::write(
+            "PASS provided-smmuv3 wrong-provider=1 pending-effect=1 root-slot-returned=1 original-control=1\n",
+        );
+    } else {
+        let source = admit(&tree, host, controller, edu.source);
+        let driver = unsafe { (&mut *(&raw mut DRIVER)).write(edu.device) };
+        unsafe { source.attach_command(driver) }.ok().unwrap();
+        external_context::check(&boot, source, format);
+        assert!(source.detach_command().unwrap().drained());
+        let original = source.reclaim::<smmu::Controller>().unwrap();
+        let mut controller = original.controller;
+        finish(
+            &mut controller,
+            original.function,
+            config,
+            range,
+            route.input,
+            queue,
+            directory,
+        );
+    }
+    assert!(!boot_disk.enabled().unwrap());
+    diagnostic::write(
+        "PASS nest-smmuv3 original-stream=1 edu-drained=1 bus-master-off=1 queue-returned=1 directory-stopped=1\n",
+    );
+}
+
+fn admit<
+    C: limen_server::metal::memory::mmu::external::usage::controller::source::SourceProvider,
+>(
+    tree: &limen_server::metal::platform::description::treaty::devicetree::DeviceTree<'_>,
+    host: Node<'_, '_>,
+    controller: C,
+    function: EcamBusMaster<'static>,
+) -> &'static external::RequesterSlot {
     let original = external::RequesterControl {
         controller,
-        function: edu.source,
+        function,
     };
     let (original, e) = unsafe {
         external::RequesterSlot::admit(
@@ -160,7 +273,7 @@ pub fn check(boot: Boot<'_>) {
     .err()
     .unwrap();
     assert_eq!(e, nest::Error::Scope);
-    let source = unsafe {
+    unsafe {
         (&mut *(&raw mut SLOT)).write(
             external::RequesterSlot::admit(
                 &QUALIFICATION,
@@ -170,28 +283,26 @@ pub fn check(boot: Boot<'_>) {
             .ok()
             .unwrap(),
         )
-    };
-    let driver = unsafe { (&mut *(&raw mut DRIVER)).write(edu.device) };
-    unsafe { source.attach_command(driver) }.ok().unwrap();
-    external_context::check(&boot, source, format);
-    let driver = source.detach_command().unwrap();
-    assert!(driver.drained());
-    let external::RequesterControl {
-        mut controller,
-        mut function,
-    } = source.reclaim::<smmu::Controller>().unwrap();
+    }
+}
+
+fn finish(
+    controller: &mut Controller<'_>,
+    mut function: EcamBusMaster<'static>,
+    config: PhysicalRange,
+    range: PhysicalRange,
+    input: u32,
+    queue: PhysicalAddress,
+    directory: PhysicalAddress,
+) {
     assert_eq!(function.physical(), config);
     assert!(!function.enabled().unwrap());
     assert_eq!(controller.registers(), range);
-    assert!(controller.binding(route.input).is_none());
+    assert!(controller.binding(input).is_none());
     let (ring, returned) = observe(|| controller.shut_queue());
     assert_eq!(returned, queue);
     assert_eq!(ptr::from_ref(ring).addr() as u64, queue.get());
     unsafe { controller.begin_shut() }.unwrap();
     observe(|| controller.observe_shut());
     assert_eq!(controller.retained_table().unwrap().base, directory);
-    assert!(!boot_disk.enabled().unwrap());
-    diagnostic::write(
-        "PASS nest-smmuv3 original-stream=1 edu-drained=1 bus-master-off=1 queue-returned=1 directory-stopped=1\n",
-    );
 }

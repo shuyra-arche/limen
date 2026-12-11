@@ -649,7 +649,10 @@ pub(super) fn check_binding(
     assert_eq!(native.observe_deck(id).unwrap().root, Some(original));
     let limen_server::metal::memory::mmu::external::usage::controller::RequesterBinding::Riscv(
         first_binding,
-    ) = first.binding;
+    ) = first.binding
+    else {
+        panic!("original RV64 requester binding");
+    };
     assert_eq!(first_binding.context().device, u32::from(RID));
     assert_eq!(source.association(), Ok(Some(first)));
     assert_eq!(
