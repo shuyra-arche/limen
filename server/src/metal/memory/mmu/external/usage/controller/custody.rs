@@ -1,5 +1,8 @@
 //! Retain the exact device tree across native submission, withdrawal and refund.
-use super::{Bound, Controller, Error, RequesterBinding, Retiring, Tree, UsePhase};
+use super::{
+    Bound, Controller, Error, Leaf, LeafAccess, PreparedPage, RequesterBinding, Retiring, Tree,
+    UsePhase, peer::Peer,
+};
 use crate::metal::{
     memory::mmu::{
         table::{RootAddress, TableError, TableId, TableProgress},
@@ -7,6 +10,7 @@ use crate::metal::{
     },
     sync::treaty::TurnMode,
 };
+use limen_treaty::model::{ExternalAddress, PhysicalRange};
 
 enum Stage<M: TableMaterial> {
     Idle(Tree<M>),
@@ -30,7 +34,7 @@ impl<M: TableMaterial> Custody<M> {
             Stage::Retiring(retirement) => retirement.root_id(),
         }
     }
-    pub(crate) fn idle(&mut self) -> Option<&mut Tree<M>> {
+    fn idle(&mut self) -> Option<&mut Tree<M>> {
         match self.0.as_mut()? {
             Stage::Idle(root) => Some(root),
             _ => None,
@@ -38,6 +42,46 @@ impl<M: TableMaterial> Custody<M> {
     }
     pub(crate) fn is_idle(&self) -> bool {
         matches!(self.0, Some(Stage::Idle(_)))
+    }
+
+    /// # Safety
+    /// Keep the original tree idle and its material stable through this edit.
+    pub(crate) unsafe fn prepare_idle_page(
+        &mut self,
+        address: ExternalAddress,
+        physical: PhysicalRange,
+        access: LeafAccess,
+        mode: TurnMode,
+    ) -> Result<PreparedPage<'_, M>, TableError<M::Error>> {
+        let root = self.idle().ok_or(TableError::State)?;
+        unsafe { root.prepare_idle_page(address, physical, access, mode) }
+    }
+
+    /// # Safety
+    /// Withdraw the original native bind and drain its accepted effects first.
+    pub(crate) unsafe fn unmap_idle_page(
+        &mut self,
+        leaf: Leaf,
+        mode: TurnMode,
+    ) -> Result<(), (Leaf, TableError<M::Error>)> {
+        let Some(root) = self.idle() else {
+            return Err((leaf, TableError::State));
+        };
+        unsafe { root.unmap_idle_page(leaf, mode) }
+    }
+
+    pub(crate) fn check_peer(
+        &self,
+        peer: &Peer,
+        controller: &Controller,
+        input: u32,
+        address: &RootAddress,
+        tag: u32,
+    ) -> Result<(), Error> {
+        let Some(Stage::Idle(root)) = self.0.as_ref() else {
+            return Err(Error::State);
+        };
+        peer.check(controller, input, root, address, tag)
     }
 
     pub(crate) fn binding_address(

@@ -493,10 +493,10 @@ impl Custody {
                 return Err(Error::State);
             }
             if let Some(peer) = &local.peer {
-                peer.check(
+                custody.check_peer(
+                    peer,
                     &local.control.controller,
                     local.input,
-                    custody.idle().ok_or(Error::State)?,
                     &address,
                     pscid,
                 )?;

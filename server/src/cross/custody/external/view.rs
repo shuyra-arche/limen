@@ -153,7 +153,9 @@ impl Custody {
         let material = &mut self.payload;
         let custody = &mut material.native;
         let work = &mut material.effects;
-        let tree = custody.idle().ok_or(Error::Scope)?;
+        if !custody.is_idle() {
+            return Err(Error::Scope);
+        }
         if work.only().original().is_some() {
             return Err(Error::Capacity);
         }
@@ -162,7 +164,7 @@ impl Custody {
         let result = (|| {
             // Exclusive idle custody excludes old uses, installations and table edits.
             let prepared = unsafe {
-                tree.prepare_idle_page(
+                custody.prepare_idle_page(
                     ExternalAddress::new(relation.range.start().get()),
                     physical,
                     native,
@@ -268,7 +270,9 @@ impl Custody {
                 ViewProgress::Pending
             });
         }
-        let tree = custody.idle().ok_or(Error::Scope)?;
+        if !custody.is_idle() {
+            return Err(Error::Scope);
+        }
         let phase = binding.with_view_gates(id, qualification, mode, |view, _| {
             if view.projection().effect_slot() != effect_slot() {
                 return Err(Error::State);
@@ -287,7 +291,7 @@ impl Custody {
         let mut storage = effects.borrow();
         let mut lease = storage.lease(ticket)?;
         if let Some(leaf) = lease.native_mut().leaf.take() {
-            if let Err((original, error)) = unsafe { tree.unmap_idle_page(leaf, mode) } {
+            if let Err((original, error)) = unsafe { custody.unmap_idle_page(leaf, mode) } {
                 lease.native_mut().leaf = Some(original);
                 storage.return_lease(lease);
                 return Err(Error::Table(error));
@@ -354,14 +358,13 @@ impl Custody {
         let material = &mut self.payload;
         let custody = &mut material.native;
         let work = &mut material.effects;
-        let tree = custody.idle().ok_or(Error::Busy)?;
-        if work.only().original().is_some() {
+        if !custody.is_idle() || work.only().original().is_some() {
             return Err(Error::Busy);
         }
         let mut effect = Some(work.borrow().prepare(access.consumer::<Work>().0)?);
         let result = source.while_reserved(reservation, || {
             // Source quiescence and the idle original tree exclude any native walker.
-            let prepared = unsafe { tree.prepare_idle_page(address, physical, native, mode) }
+            let prepared = unsafe { custody.prepare_idle_page(address, physical, native, mode) }
                 .map_err(Error::Table)?;
             let native_range = prepared.range();
             let range = NestAddress::new(native_range.start().get())

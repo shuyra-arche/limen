@@ -4,8 +4,11 @@ use crate::metal::{
     memory::{
         access::treaty::command::{CommandControl, Direction},
         mmu::{
-            external::iommu::{self, Binding, Command, Controller, Effect},
-            treaty::TableMaterial,
+            external::iommu::{self, Binding, Controller},
+            treaty::{
+                BindingChange, BindingControl, BindingEffect, BindingProgress, BindingRejection,
+                BindingSubmission, TableMaterial,
+            },
         },
     },
     platform::pci::EcamBusMaster,
@@ -28,9 +31,8 @@ pub(crate) struct Peer {
 
 enum Native {
     Idle,
-    Publishing(Binding, Command),
+    Pending(BindingChange<Controller<'static>>),
     Active(Binding),
-    Withdrawing(Binding, Command),
 }
 
 impl Peer {
@@ -45,9 +47,8 @@ impl Peer {
     pub(crate) fn binding(&self) -> Option<Binding> {
         match self.native {
             Native::Idle => None,
-            Native::Publishing(binding, _)
-            | Native::Active(binding)
-            | Native::Withdrawing(binding, _) => Some(binding),
+            Native::Pending(change) => Some(change.effect().binding()),
+            Native::Active(binding) => Some(binding),
         }
     }
 
@@ -152,36 +153,38 @@ impl Peer {
             Native::Idle => {
                 let mut target = primary.context();
                 target.device = self.input;
-                let command = unsafe { controller.begin_bind(target) }?;
-                let Some(Effect::Bound(binding)) = controller.unsettled_effect() else {
-                    unreachable!("original peer publication")
-                };
-                self.native = Native::Publishing(binding, command);
-            }
-            Native::Publishing(binding, command) => {
-                if controller.unsettled_effect() != Some(Effect::Bound(binding))
-                    || controller.pending_command() != Some(command)
-                {
-                    return Err(iommu::Error::Stale);
-                }
-                controller.observe(command)?;
-                self.native = Native::Active(binding);
+                self.retain_submission(unsafe { controller.begin_binding(target) })?;
             }
             Native::Active(_) if !closing => return Ok(true),
             Native::Active(binding) => {
-                let command = unsafe { controller.begin_unbind(binding) }?;
-                self.native = Native::Withdrawing(binding, command);
+                self.retain_submission(unsafe { controller.begin_retirement(binding) })?;
             }
-            Native::Withdrawing(binding, command) => {
-                if controller.unsettled_effect() != Some(Effect::Unbound(binding))
-                    || controller.pending_command() != Some(command)
-                {
-                    return Err(iommu::Error::Stale);
+            Native::Pending(change) => match controller.observe_change(change) {
+                BindingProgress::Pending => {}
+                BindingProgress::Stale => return Err(iommu::Error::Stale),
+                BindingProgress::Unconfirmed(error) => return Err(error),
+                BindingProgress::Confirmed(BindingEffect::Bound(binding)) => {
+                    self.native = Native::Active(binding);
                 }
-                controller.observe(command)?;
-                self.native = Native::Idle;
-            }
+                BindingProgress::Confirmed(BindingEffect::Unbound(_)) => self.native = Native::Idle,
+                BindingProgress::Confirmed(BindingEffect::Refreshed(_, _)) => {
+                    unreachable!("peer binding cannot initiate a refresh")
+                }
+            },
         }
         Ok(false)
+    }
+
+    fn retain_submission(
+        &mut self,
+        submission: BindingSubmission<Controller<'_>>,
+    ) -> Result<(), iommu::Error> {
+        let (change, result) = match submission {
+            Ok(change) => (change, Ok(())),
+            Err(BindingRejection::Unconfirmed { change, error }) => (change, Err(error)),
+            Err(BindingRejection::Rejected(error)) => return Err(error),
+        };
+        self.native = Native::Pending(change);
+        result
     }
 }
