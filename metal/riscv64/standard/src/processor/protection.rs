@@ -2,7 +2,7 @@
 
 use core::arch::asm;
 
-use metal::processor::Masking;
+use metal::processor::{Idle, Masking};
 
 const SIE: usize = 1 << 1;
 
@@ -32,11 +32,9 @@ unsafe impl Masking for Native {
     }
 }
 
-/// Wait once in the admitted supervisor profile. The caller retains the
-/// individually enabled wake sources and tests the original work afterward.
-///
-/// # Safety
-/// WFI is permitted here and the processor's global IRQ dispatch is masked.
-pub unsafe fn wait_for_interrupt() {
-    unsafe { asm!("wfi", options(nostack)) };
+// Locally enabled pending interrupts wake WFI with supervisor dispatch masked.
+unsafe impl Idle for Native {
+    unsafe fn wait_for_interrupt() {
+        unsafe { asm!("wfi", options(nostack)) };
+    }
 }

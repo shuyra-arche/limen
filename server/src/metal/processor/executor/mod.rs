@@ -17,10 +17,3 @@ pub(super) use self::aarch64 as backend;
 pub(super) use self::riscv64 as backend;
 #[cfg(all(limen_target, target_arch = "x86_64"))]
 pub(super) use self::x86_64 as backend;
-
-#[cfg(all(limen_target, target_arch = "aarch64"))]
-pub(super) use metal_aarch64::processor as native_protection;
-#[cfg(all(limen_target, target_arch = "riscv64"))]
-pub(super) use metal_riscv64::processor as native_protection;
-#[cfg(all(limen_target, target_arch = "x86_64"))]
-pub(super) use metal_x86_64::processor as native_protection;

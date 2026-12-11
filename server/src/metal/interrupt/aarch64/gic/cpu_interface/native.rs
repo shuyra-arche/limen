@@ -213,7 +213,9 @@ impl<'map> CpuInterface<'map> {
         if self.frame.signal_pending(id) {
             return Ok(Wake::Pending);
         }
-        unsafe { wait_for_interrupt() };
+        if !unsafe { wait_for_interrupt() } {
+            return Err(Failure::Busy);
+        }
         if ready() {
             Ok(Wake::Ready)
         } else if self.frame.signal_pending(id) {

@@ -2,7 +2,7 @@
 
 use core::arch::asm;
 
-use metal::processor::Masking;
+use metal::processor::{Idle, Masking};
 
 const INTERRUPT_ENABLE: usize = 1 << 9;
 
@@ -30,12 +30,9 @@ unsafe impl Masking for Native {
     }
 }
 
-/// Wait once from a masked ordinary entry. Interrupt delivery begins after
-/// HLT because STI delays maskable delivery through the next instruction.
-///
-/// # Safety
-/// The original runtime entry and its wake sources remain admitted. The
-/// caller retains no protection or borrow which the IRQ can reach.
-pub unsafe fn wait_for_interrupt() {
-    unsafe { asm!("sti", "hlt", "cli", options(nostack)) };
+// STI delays maskable delivery through HLT. Re-mask before returning.
+unsafe impl Idle for Native {
+    unsafe fn wait_for_interrupt() {
+        unsafe { asm!("sti", "hlt", "cli", options(nostack)) };
+    }
 }

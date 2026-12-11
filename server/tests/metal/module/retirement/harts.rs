@@ -44,7 +44,7 @@ enum Phase {
 }
 
 static STACKS: [Stack<{ 32 * 1024 }>; 3] = [const { Stack::new() }; 3];
-static LOCALS: [LocalStorage<5>; 3] = [const { LocalStorage::new(Supply::new()) }; 3];
+static LOCALS: [LocalStorage<5>; 3] = [const { LocalStorage::with_idle(Supply::new()) }; 3];
 static MINORS: [Minor; 3] = [
     Minor::new(&STACKS[0], &LOCALS[0]),
     Minor::new(&STACKS[1], &LOCALS[1]),

@@ -16,7 +16,7 @@ use limen_server::metal::{
 };
 
 static STACKS: [Stack<{ 32 * 1024 }>; 2] = [const { Stack::new() }; 2];
-static LOCALS: [LocalStorage<5>; 2] = [const { LocalStorage::new(Supply::new()) }; 2];
+static LOCALS: [LocalStorage<5>; 2] = [const { LocalStorage::with_idle(Supply::new()) }; 2];
 static MINORS: [Minor; 2] = [
     Minor::new(&STACKS[0], &LOCALS[0]),
     Minor::new(&STACKS[1], &LOCALS[1]),

@@ -101,7 +101,7 @@ macro_rules! load_major {
         static LOCAL: limen_server::metal::processor::treaty::ProcessorLocalStorage<
             { $nodes },
             $crate::ProcessorMasking,
-        > = limen_server::metal::processor::treaty::ProcessorLocalStorage::new(
+        > = limen_server::metal::processor::treaty::ProcessorLocalStorage::with_idle(
             limen_server::metal::sync::treaty::Supply::new(),
         );
         static MATERIAL: limen_server::metal::platform::boot::treaty::MajorMaterial =

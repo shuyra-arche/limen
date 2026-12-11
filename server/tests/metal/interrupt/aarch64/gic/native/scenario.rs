@@ -108,7 +108,7 @@ fn wait_for_claim(receiver: &mut CpuInterface<'_>, expected: usize) -> ClaimId {
 }
 
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
-static MINOR_LOCAL: LocalStorage<5> = LocalStorage::new(Supply::new());
+static MINOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static MINOR_FRAME: LeafLock<Option<FrameHandoff<'static>>> = LeafLock::new(None);
 static MINOR_SIGNAL: LeafLock<Option<Sgi<'static>>> = LeafLock::new(None);

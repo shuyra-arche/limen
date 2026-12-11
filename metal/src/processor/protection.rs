@@ -20,6 +20,20 @@ pub unsafe trait Masking {
     unsafe fn restore(mask: Self::Mask);
 }
 
+/// Provides the idle instruction for this masking and entry profile.
+///
+/// # Safety
+/// Waiting must preserve the profile's ordinary entry and return with its
+/// local interrupt dispatch masked. Any interrupt delivered during the wait
+/// must enter through the admitted runtime entry.
+pub unsafe trait Idle: Masking {
+    /// # Safety
+    /// The current ordinary entry is admitted, dispatch is masked, and at
+    /// least one admitted wake source stays enabled. No local protection or
+    /// ordinary borrow reachable by the interrupt may be held.
+    unsafe fn wait_for_interrupt();
+}
+
 #[derive(Clone, Copy)]
 struct Active<M> {
     saved: M,
@@ -29,12 +43,25 @@ struct Active<M> {
 /// The machine protection state of one installed processor.
 pub struct LocalProtection<M: Masking> {
     active: Cell<Option<Active<M::Mask>>>,
+    idle: Option<unsafe fn()>,
 }
 
 impl<M: Masking> LocalProtection<M> {
     pub const fn new() -> Self {
         Self {
             active: Cell::new(None),
+            idle: None,
+        }
+    }
+
+    /// Select the matching native wait instruction with this protection state.
+    pub const fn with_idle() -> Self
+    where
+        M: Idle,
+    {
+        Self {
+            idle: Some(M::wait_for_interrupt),
+            ..Self::new()
         }
     }
 
@@ -57,6 +84,7 @@ impl<M: Masking> LocalProtection<M> {
 
 trait State {
     fn depth(&self) -> Option<usize>;
+    fn idle(&self) -> Option<unsafe fn()>;
     unsafe fn enter(&self);
     fn leave(&self);
 }
@@ -64,6 +92,10 @@ trait State {
 impl<M: Masking> State for LocalProtection<M> {
     fn depth(&self) -> Option<usize> {
         self.depth()
+    }
+
+    fn idle(&self) -> Option<unsafe fn()> {
+        self.idle
     }
 
     unsafe fn enter(&self) {
@@ -106,6 +138,24 @@ pub struct ProtectionSource<'a>(&'a dyn State);
 impl<'a> ProtectionSource<'a> {
     pub fn depth(self) -> Option<usize> {
         self.0.depth()
+    }
+
+    /// Wait once if this profile supplies an idle instruction and no local
+    /// protection is active. The caller must recheck the original wake source.
+    ///
+    /// # Safety
+    /// This state belongs to the current ordinary entry. Dispatch is masked,
+    /// an admitted wake source stays enabled, and the caller holds no borrow
+    /// reachable by an interrupt.
+    pub unsafe fn wait_for_interrupt(self) -> bool {
+        let Some(wait) = self.0.idle() else {
+            return false;
+        };
+        if self.depth().is_some() {
+            return false;
+        }
+        unsafe { wait() };
+        true
     }
 
     /// # Safety

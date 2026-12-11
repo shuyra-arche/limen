@@ -4,7 +4,7 @@ pub mod entry;
 pub mod local;
 mod protection;
 
-pub use protection::{LocalProtection, Masking, Protection, ProtectionSource};
+pub use protection::{Idle, LocalProtection, Masking, Protection, ProtectionSource};
 
 /// Hardware identity of a logical processor in its original scope.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

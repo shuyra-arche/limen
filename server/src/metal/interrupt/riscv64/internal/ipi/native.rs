@@ -242,7 +242,9 @@ impl Receiver {
         // Locally enabled pending interrupts wake WFI regardless of SIE.
         // No IRQ handler can consume the only hint in this window. WFI may
         // also return without an interrupt, so recheck the original owners.
-        unsafe { wait_for_interrupt() };
+        if !unsafe { wait_for_interrupt() } {
+            return Err(Error::Busy);
+        }
 
         if ready() {
             Ok(Wake::Ready)

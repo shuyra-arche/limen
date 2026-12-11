@@ -19,6 +19,8 @@ use crate::metal::sync::local::LocalSync;
 use crate::metal::sync::local::{self as synchronization, Supply};
 #[cfg(any(limen_target, test))]
 use metal::processor::{LocalProtection, Masking, ProtectionSource};
+#[cfg(limen_target)]
+use metal::processor::Idle;
 
 #[cfg(limen_handoff = "sbi")]
 mod boot;
@@ -128,6 +130,18 @@ impl<const N: usize, M: Masking> ProcessorLocalStorage<N, M> {
         }
     }
 
+    /// Bind the Image's matching hardware wait to this local protection state.
+    #[cfg(limen_target)]
+    pub const fn with_idle(synchronization: Supply<N>) -> Self
+    where
+        M: Idle,
+    {
+        Self {
+            protection: LocalProtection::with_idle(),
+            ..Self::new(synchronization)
+        }
+    }
+
     pub(in crate::metal) const fn material(&'static self) -> Material {
         Material {
             resident: &self.resident,
@@ -230,7 +244,7 @@ impl Executor {
     }
 
     #[cfg(any(limen_target, test))]
-    fn protection(&self) -> ProtectionSource<'static> {
+    pub(in crate::metal::processor) fn protection(&self) -> ProtectionSource<'static> {
         self.material
             .get()
             .expect("bound local material")

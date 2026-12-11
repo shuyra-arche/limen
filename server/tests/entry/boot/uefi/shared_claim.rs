@@ -28,7 +28,7 @@ use limen_server::{
 };
 
 static STACK: Stack<{ 64 * 1024 }> = Stack::new();
-static LOCAL: LocalStorage<5> = LocalStorage::new(Supply::new());
+static LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&STACK, &LOCAL);
 static CPU: AtomicUsize = AtomicUsize::new(usize::MAX);
 static READY: AtomicBool = AtomicBool::new(false);

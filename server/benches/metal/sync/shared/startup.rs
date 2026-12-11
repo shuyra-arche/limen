@@ -18,7 +18,7 @@ use limen_server::metal::{
 use super::{BATCH, PEERS, PROCESSORS};
 
 static STACKS: [Stack<{ 32 * 1024 }>; PEERS] = [const { Stack::new() }; PEERS];
-static LOCALS: [LocalStorage<5>; PEERS] = [const { LocalStorage::new(Supply::new()) }; PEERS];
+static LOCALS: [LocalStorage<5>; PEERS] = [const { LocalStorage::with_idle(Supply::new()) }; PEERS];
 static MINORS: [Minor; PEERS] = [
     Minor::new(&STACKS[0], &LOCALS[0]),
     Minor::new(&STACKS[1], &LOCALS[1]),

@@ -69,7 +69,7 @@ macro_rules! limen_riscv_major {
         static LIMEN_MAJOR_LOCAL: $crate::metal::processor::treaty::ProcessorLocalStorage<
             { $nodes },
             $masking,
-        > = $crate::metal::processor::treaty::ProcessorLocalStorage::new(
+        > = $crate::metal::processor::treaty::ProcessorLocalStorage::with_idle(
             $crate::metal::sync::treaty::Supply::new(),
         );
         #[unsafe(no_mangle)]

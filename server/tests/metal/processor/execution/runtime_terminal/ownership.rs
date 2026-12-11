@@ -20,7 +20,7 @@ use limen_server::{
 };
 
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
-static MINOR_LOCAL: LocalStorage<5> = LocalStorage::new(Supply::new());
+static MINOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static FIRST: PanicStack = PanicStack::new();
 static SECOND: PanicStack = PanicStack::new();

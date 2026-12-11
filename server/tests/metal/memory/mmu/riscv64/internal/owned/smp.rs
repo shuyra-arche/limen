@@ -64,7 +64,7 @@ static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 // and two physical grant locks. The original Recovery source now joins
 // two independent pooled Nodes and their common Edge Pool, in addition
 // to the original receiver and Origin locks. Retain the existing stack.
-static MINOR_LOCAL: LocalStorage<{ 17 + 2 + 3 }> = LocalStorage::new(Supply::new());
+static MINOR_LOCAL: LocalStorage<{ 17 + 2 + 3 }> = LocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch::<false>, ());
 static VIEW_RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch::<true>, ());

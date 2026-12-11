@@ -164,7 +164,7 @@ static BOOT_HOOK: hook::Binding<()> =
     hook::Binding::new((), |_, _| unreachable!("all lines masked"));
 static TRAP: RuntimeTrap = RuntimeTrap::new(BOOT_HOOK.entry(), Sources::All);
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
-static MINOR_LOCAL: LocalStorage<8> = LocalStorage::new(Supply::new());
+static MINOR_LOCAL: LocalStorage<8> = LocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static MINOR_ATTACHED: AtomicBool = AtomicBool::new(false);
 static REQUEST_PARKED: AtomicBool = AtomicBool::new(false);

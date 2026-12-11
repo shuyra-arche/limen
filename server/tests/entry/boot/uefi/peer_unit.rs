@@ -50,7 +50,7 @@ struct Word([u64; 512]);
 static WITNESS: Word = Word([VALUE; 512]);
 static mut STACK: DispatcherStack = DispatcherStack(Stack::new());
 static MINOR_STACK: Stack<{ 96 * 1024 }> = Stack::new();
-static MINOR_LOCAL: LocalStorage<22> = LocalStorage::new(Supply::new());
+static MINOR_LOCAL: LocalStorage<22> = LocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static WINDOW: window::Window<{ tables::PAGES }> = window::Window::new();
 

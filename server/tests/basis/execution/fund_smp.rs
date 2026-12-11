@@ -153,10 +153,10 @@ static VECTORS: [RuntimeTrap; 3] = [
 ];
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 // Unit and Room, plus Holding, Node, Origin and shared Edge supply.
-static MINOR_LOCAL: LocalStorage<6> = LocalStorage::new(Supply::new());
+static MINOR_LOCAL: LocalStorage<6> = LocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static LIMITED_STACK: Stack<{ 32 * 1024 }> = Stack::new();
-static LIMITED_LOCAL: LocalStorage<2> = LocalStorage::new(Supply::new());
+static LIMITED_LOCAL: LocalStorage<2> = LocalStorage::with_idle(Supply::new());
 static LIMITED: Minor = Minor::new(&LIMITED_STACK, &LIMITED_LOCAL);
 static SETTLEMENT_REJECTED: AtomicUsize = AtomicUsize::new(0);
 

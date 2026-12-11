@@ -35,7 +35,7 @@ const MARK: usize = round_trip::WORD;
 const VALUE: u64 = round_trip::TARGET;
 
 static MINOR_STACK: Stack<{ 96 * 1024 }> = Stack::new();
-static MINOR_LOCAL: LocalStorage<22> = LocalStorage::new(Supply::new());
+static MINOR_LOCAL: LocalStorage<22> = LocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static mut MINOR_CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
 static UPPER: AtomicU64 = AtomicU64::new(0);

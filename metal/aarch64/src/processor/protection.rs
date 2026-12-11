@@ -2,7 +2,7 @@
 
 use core::arch::asm;
 
-use metal::processor::Masking;
+use metal::processor::{Idle, Masking};
 
 const IRQ_FIQ: usize = 0b0011;
 
@@ -36,11 +36,9 @@ unsafe impl Masking for Native {
     }
 }
 
-/// Wait once in the admitted EL1 profile with local IRQ/FIQ masks set.
-///
-/// # Safety
-/// WFI is permitted, and the original wake source remains enabled at the
-/// interrupt controller until the ordinary owner rechecks it.
-pub unsafe fn wait_for_interrupt() {
-    unsafe { asm!("dsb sy", "wfi", options(nostack, preserves_flags)) };
+// Complete outstanding accesses before the admitted EL1 wait.
+unsafe impl Idle for Native {
+    unsafe fn wait_for_interrupt() {
+        unsafe { asm!("dsb sy", "wfi", options(nostack, preserves_flags)) };
+    }
 }

@@ -92,8 +92,16 @@ pub use super::execution::runtime::{
     UserIpiCapture, UserIpiError, UserIpiReturn, UserSoftwareCapture,
 };
 
+/// Wait through the hardware profile of the current ordinary entry.
+///
+/// # Safety
+/// The caller retains the admitted wake route, has masked local dispatch and
+/// holds no borrow reachable by a delivered interrupt.
 #[cfg(limen_target)]
-pub(in crate::metal) use super::executor::native_protection::wait_for_interrupt;
+pub(in crate::metal) unsafe fn wait_for_interrupt() -> bool {
+    executor_local::ordinary_local()
+        .is_some_and(|local| unsafe { local.protection().wait_for_interrupt() })
+}
 
 pub use super::execution::terminal::{Console, Terminal};
 #[cfg(limen_target)]

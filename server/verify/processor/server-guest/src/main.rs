@@ -26,7 +26,7 @@ const PREFIX: usize = NODES - 1;
 limen_server::limen_riscv_major!(stack: 64 * 1024, nodes: NODES, protection: ProcessorMasking);
 static MINOR_STACK: Stack<{ 64 * 1024 }> = Stack::new();
 static MINOR_LOCAL: ProcessorLocalStorage<NODES, ProcessorMasking> =
-    ProcessorLocalStorage::new(Supply::new());
+    ProcessorLocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 
 #[unsafe(no_mangle)]

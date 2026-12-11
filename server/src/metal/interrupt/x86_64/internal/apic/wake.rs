@@ -149,7 +149,9 @@ impl Idle<'_> {
             return Ok(Wake::Ready);
         }
         self.receiver.check_local()?;
-        unsafe { wait_for_interrupt() };
+        if !unsafe { wait_for_interrupt() } {
+            return Err(Failure::Busy);
+        }
         self.receiver.check_local()?;
         Ok(if ready() { Wake::Ready } else { Wake::Recheck })
     }
