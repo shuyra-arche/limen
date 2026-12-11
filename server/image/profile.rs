@@ -1,6 +1,6 @@
 use std::{env, path::Path};
 
-const RISCV64_ELF_LINKER: &str = "src/metal/platform/image/elf/riscv64/linker.ld";
+const RISCV64_ELF_LINKER: &str = "../metal/platform/riscv64/linker.ld";
 
 enum Handoff {
     Sbi,

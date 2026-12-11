@@ -15,8 +15,12 @@ for path in "${changed[@]}"; do
             ;;
         server/src/metal/platform/handoff/uefi.rs|server/src/metal/platform/firmware/uefi/loader.rs|server/src/metal/processor/description/aarch64/*|server/src/metal/processor/description/x86_64/*|server/src/metal/processor/execution/aarch64/profile.rs|server/src/metal/processor/execution/aarch64/mod.rs|server/src/metal/processor/execution/x86_64/profile.rs|server/src/metal/processor/execution/x86_64/mod.rs|server/src/metal/platform/firmware/psci/mod.rs|server/src/metal/platform/firmware/treaty/psci.rs|server/src/metal/interrupt/x86_64/*|server/src/metal/interrupt/aarch64/*|server/src/metal/memory/mmu/internal/x86_64/*|server/src/metal/memory/mmu/internal/aarch64/*|server/src/metal/chrono/aarch64/description.rs|server/src/metal/chrono/x86_64/description.rs)
             host=true ;;
-        server/src/metal/platform/image/elf/riscv64/linker.ld)
+        metal/platform/riscv64/linker.ld)
             riscv64=true ;;
+        metal/riscv64/*|metal/platform/*|server/verify/processor/*)
+            riscv64=true ;;
+        metal/src/*)
+            host=true; riscv64=true ;;
         server/src/*)
             host=true; riscv64=true ;;
         server/tests/metal/sync/contracts.*|server/tests/entry/boot/contracts.*)

@@ -1,3 +1,4 @@
+/* RV64 ELF layout. The consuming image supplies the machine addresses. */
 OUTPUT_ARCH(riscv)
 ENTRY(_start)
 EXTERN(_start)

@@ -4,4 +4,3 @@ pub(in crate::metal) use local::current_delivery;
 #[cfg(limen_handoff = "sbi")]
 mod major;
 pub(super) mod minor;
-pub(in crate::metal::processor) mod protection;

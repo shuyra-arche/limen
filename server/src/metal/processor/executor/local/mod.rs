@@ -189,6 +189,7 @@ pub(in crate::metal) struct Executor {
     cooperative: Cell<Option<CooperativeBinding>>,
     #[cfg(limen_target)]
     runtime: Cell<Option<&'static RuntimeTrap>>,
+    #[cfg(any(limen_target, test))]
     protection: protection::LocalProtection,
     synchronization: OnceCell<&'static LocalSync>,
 }

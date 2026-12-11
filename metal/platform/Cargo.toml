@@ -1,0 +1,6 @@
+[package]
+name = "metal-platform"
+version.workspace = true
+edition.workspace = true
+publish = false
+links = "metal_platform"

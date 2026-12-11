@@ -2,15 +2,16 @@
 
 use core::arch::asm;
 
-use crate::metal::processor::description::x86_64::status;
-use crate::metal::processor::treaty::protection::Masking;
+use metal::processor::Masking;
+
+const INTERRUPT_ENABLE: usize = 1 << 9;
 
 /// Original mask saved by this native protection boundary.
 #[derive(Clone, Copy)]
 #[repr(transparent)]
-pub(in crate::metal::processor::executor) struct Mask(usize);
+pub struct Mask(usize);
 
-pub(in crate::metal::processor::executor) struct Native;
+pub struct Native;
 
 // The native mask and restoration are paired on the admitted processor.
 unsafe impl Masking for Native {
@@ -19,9 +20,7 @@ unsafe impl Masking for Native {
     unsafe fn mask() -> Self::Mask {
         let previous: usize;
         unsafe { asm!("pushfq", "cli", "pop {}", out(reg) previous) };
-        Mask(usize::from(
-            !status::Flags::from_bits(previous).interrupts_masked(),
-        ))
+        Mask(previous & INTERRUPT_ENABLE)
     }
 
     unsafe fn restore(Mask(previous): Self::Mask) {
@@ -37,6 +36,6 @@ unsafe impl Masking for Native {
 /// # Safety
 /// The original runtime entry and its wake sources remain admitted. The
 /// caller retains no protection or borrow which the IRQ can reach.
-pub(in crate::metal) unsafe fn wait_for_interrupt() {
+pub unsafe fn wait_for_interrupt() {
     unsafe { asm!("sti", "hlt", "cli", options(nostack)) };
 }

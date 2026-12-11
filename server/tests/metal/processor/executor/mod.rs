@@ -1,14 +1,12 @@
 //! Host inputs for production processor-local synchronization.
 
 use super::{Executor, LocalStorage};
-use crate::metal::{
-    processor::treaty::{local::LocalAddress, protection::Masking},
-    sync::treaty::Supply,
-};
+use crate::metal::{processor::treaty::local::LocalAddress, sync::treaty::Supply};
 use core::{
     cell::{Cell, OnceCell},
     ptr,
 };
+use metal::processor::Masking;
 use std::boxed::Box;
 
 pub(super) struct Storage {

@@ -1,0 +1,30 @@
+//! Native local register and stack operations for admitted ring-zero entry.
+
+use core::arch::asm;
+
+const GS_BASE: u32 = 0xc000_0101;
+
+/// # Safety
+/// The caller is executing an admitted ring-zero entry.
+pub unsafe fn address() -> usize {
+    let (low, high): (u32, u32);
+    unsafe {
+        asm!("rdmsr", in("ecx") GS_BASE, out("eax") low, out("edx") high, options(nostack));
+    }
+    ((high as usize) << 32) | low as usize
+}
+
+/// # Safety
+/// Only trusted machine entry may change this processor's original GS base.
+pub unsafe fn install(address: usize) {
+    unsafe {
+        asm!("wrmsr", in("ecx") GS_BASE, in("eax") address as u32,
+            in("edx") (address >> 32) as u32, options(nostack));
+    }
+}
+
+pub fn stack_pointer() -> usize {
+    let sp: usize;
+    unsafe { asm!("mov {}, rsp", out(reg) sp, options(nomem, nostack)) };
+    sp
+}

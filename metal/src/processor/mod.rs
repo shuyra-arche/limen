@@ -1,0 +1,19 @@
+//! Processor contracts independent of the kernel and of particular backends.
+
+mod protection;
+
+pub use protection::{LocalProtection, Masking, Protection};
+
+/// Hardware identity of a logical processor in its original scope.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProcessorId(usize);
+
+impl ProcessorId {
+    pub const fn new(value: usize) -> Self {
+        Self(value)
+    }
+
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}

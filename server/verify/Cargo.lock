@@ -190,6 +190,10 @@ name = "guest-kernel"
 version = "0.0.0"
 dependencies = [
  "limen-treaty",
+ "metal",
+ "metal-aarch64",
+ "metal-riscv64",
+ "metal-x86-64",
 ]
 
 [[package]]
@@ -274,6 +278,31 @@ name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+
+[[package]]
+name = "metal"
+version = "0.0.1"
+
+[[package]]
+name = "metal-aarch64"
+version = "0.0.1"
+dependencies = [
+ "metal",
+]
+
+[[package]]
+name = "metal-riscv64"
+version = "0.0.1"
+dependencies = [
+ "metal",
+]
+
+[[package]]
+name = "metal-x86-64"
+version = "0.0.1"
+dependencies = [
+ "metal",
+]
 
 [[package]]
 name = "module-guest"

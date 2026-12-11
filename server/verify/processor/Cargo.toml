@@ -1,0 +1,9 @@
+[workspace]
+members = ["metal-guest", "server-guest"]
+resolver = "3"
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"

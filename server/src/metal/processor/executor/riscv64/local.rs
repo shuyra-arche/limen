@@ -1,6 +1,7 @@
 //! Native local address and stack controls.
 
-use core::{arch::asm, cell::UnsafeCell, mem::offset_of, ptr};
+use core::{mem::offset_of, ptr};
+use metal_riscv64::processor::local::{self, NativePrefix};
 
 use crate::metal::{
     interrupt::riscv64::internal::supervisor::Delivery,
@@ -14,22 +15,22 @@ use crate::metal::{
 };
 
 /// Original resident storage addressed by the native local register.
+#[repr(C)]
 pub(in crate::metal::processor::executor) struct Storage {
+    native: NativePrefix,
     pub(in crate::metal::processor::executor) executor: Executor,
     supervisor: Delivery,
-    // Only the masked native install/preserve boundaries and the trusted
-    // IRQ prefix access this slot through the admitted local tp.
-    extension: UnsafeCell<usize>,
 }
 
-pub(in crate::metal::processor) const EXTENSION_WINDOW: usize = offset_of!(Storage, extension);
+const _: () = assert!(offset_of!(Storage, native) == 0);
+pub(in crate::metal::processor) const EXTENSION_WINDOW: usize = NativePrefix::EXTENSION_WINDOW;
 
 impl Storage {
     pub(in crate::metal::processor::executor) const fn new() -> Self {
         Self {
+            native: NativePrefix::new(),
             executor: Executor::new(),
             supervisor: Delivery::new(),
-            extension: UnsafeCell::new(0),
         }
     }
 }
@@ -53,7 +54,7 @@ pub(in crate::metal::processor) fn trap_storage_address() -> usize {
 
 /// A verified ordinary hart has no native extension window to preserve.
 pub(in crate::metal::processor) fn trap_storage_integer() -> bool {
-    ordinary_storage().is_some_and(|resident| unsafe { resident.extension.get().read() == 0 })
+    ordinary_storage().is_some_and(|resident| unsafe { resident.native.integer() })
 }
 
 pub(in crate::metal::processor::executor) struct Native;
@@ -63,11 +64,7 @@ unsafe impl LocalAddress for Native {
     type Storage = Storage;
 
     fn address() -> usize {
-        let local;
-        // A resumed continuation may run on another hart, so keep this read
-        // ordered with calls that transfer its context.
-        unsafe { asm!("mv {}, tp", out(reg) local, options(nostack)) };
-        local
+        local::address()
     }
 }
 
@@ -75,12 +72,10 @@ unsafe impl LocalAddress for Native {
 unsafe impl LocalRegisters for Native {
     unsafe fn install(storage: &'static Self::Storage) {
         let address = ptr::from_ref(storage).expose_provenance();
-        unsafe { asm!("mv tp, {}", in(reg) address, options(nostack)) };
+        unsafe { local::install(address) };
     }
 
     fn stack_pointer() -> usize {
-        let sp: usize;
-        unsafe { asm!("mv {}, sp", out(reg) sp, options(nomem, nostack)) };
-        sp
+        local::stack_pointer()
     }
 }

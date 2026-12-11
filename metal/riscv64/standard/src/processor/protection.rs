@@ -2,15 +2,16 @@
 
 use core::arch::asm;
 
-use crate::metal::processor::description::riscv64::status::SIE;
-use crate::metal::processor::treaty::protection::Masking;
+use metal::processor::Masking;
+
+const SIE: usize = 1 << 1;
 
 /// Original mask saved by this native protection boundary.
 #[derive(Clone, Copy)]
 #[repr(transparent)]
-pub(in crate::metal::processor::executor) struct Mask(usize);
+pub struct Mask(usize);
 
-pub(in crate::metal::processor::executor) struct Native;
+pub struct Native;
 
 // The native mask and restoration are paired on the admitted processor.
 unsafe impl Masking for Native {
@@ -36,6 +37,6 @@ unsafe impl Masking for Native {
 ///
 /// # Safety
 /// WFI is permitted here and the processor's global IRQ dispatch is masked.
-pub(in crate::metal) unsafe fn wait_for_interrupt() {
+pub unsafe fn wait_for_interrupt() {
     unsafe { asm!("wfi", options(nostack)) };
 }

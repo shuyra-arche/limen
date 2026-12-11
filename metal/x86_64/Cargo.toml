@@ -1,0 +1,8 @@
+[package]
+name = "metal-x86-64"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[target.'cfg(all(target_arch = "x86_64", target_os = "uefi"))'.dependencies]
+metal = { path = ".." }

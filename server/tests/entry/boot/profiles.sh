@@ -12,10 +12,10 @@ build() {
 }
 
 directives() {
-    awk '/^cargo::rustc-cfg=|^cargo::metadata=|^cargo::rerun-if-changed=.*linker\.ld$/'
+    awk '/^cargo::rustc-cfg=|^cargo::metadata=|^cargo::rerun-if-changed=.*linker\.ld$/ { gsub(/\\/, "/"); print }'
 }
 
-linker=src/metal/platform/image/elf/riscv64/linker.ld
+linker=../metal/platform/riscv64/linker.ld
 [[ -f "$root/server/$linker" ]]
 riscv64=$(build riscv64gc-unknown-none-elf riscv64 none | directives)
 expected=$(printf '%s\n' 'cargo::rustc-cfg=limen_target' 'cargo::rustc-cfg=limen_handoff="sbi"' \
@@ -60,7 +60,7 @@ compile_cfg() {
     awk '/^cargo::rustc-cfg=/'
 }
 link_args() {
-    awk '/^cargo::rustc-link-arg=/'
+    awk '/^cargo::rustc-link-arg=/ { gsub(/\\/, "/"); print }'
 }
 elf=(TARGET=riscv64gc-unknown-none-elf DEP_LIMEN_SERVER_IMAGE_FORMAT=elf \
     DEP_LIMEN_SERVER_HANDOFF=sbi DEP_LIMEN_SERVER_LINKER_SCRIPT="$root/server/$linker")

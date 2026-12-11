@@ -16,8 +16,6 @@ pub(in crate::metal::processor) mod entry;
 pub mod extension;
 #[cfg(any(limen_target, test))]
 pub(in crate::metal::processor) mod local;
-#[cfg(any(limen_target, test))]
-pub(in crate::metal::processor) mod protection;
 pub mod user;
 
 #[cfg(limen_target)]
@@ -50,19 +48,7 @@ pub enum DispatchError {
     Unsupported,
 }
 
-/// Hardware identity of a logical processor in its original scope.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ProcessorId(usize);
-
-impl ProcessorId {
-    pub const fn new(value: usize) -> Self {
-        Self(value)
-    }
-
-    pub const fn get(self) -> usize {
-        self.0
-    }
-}
+pub use metal::processor::ProcessorId;
 
 /// Check the ordinary entry and return only its installed processor identity.
 #[cfg(limen_target)]
@@ -107,7 +93,7 @@ pub use super::execution::runtime::{
 };
 
 #[cfg(limen_target)]
-pub(in crate::metal) use super::executor::backend::protection::wait_for_interrupt;
+pub(in crate::metal) use super::executor::native_protection::wait_for_interrupt;
 
 pub use super::execution::terminal::{Console, Terminal};
 #[cfg(limen_target)]
