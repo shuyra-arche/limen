@@ -632,8 +632,8 @@ impl Custody {
             if work.only().original() != projection {
                 return Err(Error::Scope);
             }
-            let usage = custody.bound_mut().ok_or(Error::State)?;
-            assert_eq!(usage.binding(), original.binding);
+            let binding = custody.binding().ok_or(Error::State)?;
+            assert_eq!(binding, original.binding);
             let association = local
                 .position
                 .association_mut()
@@ -648,11 +648,11 @@ impl Custody {
                 state.close_link(relation_slot, original.id())?;
             }
             let controller = &mut local.control.controller;
-            let phase = usage.observe(controller)?;
+            let phase = custody.observe_binding(controller)?;
             if phase == UsePhase::Active
                 && let Some(peer) = &mut local.peer
             {
-                match peer.advance_bound(controller, usage, association.withdrawing) {
+                match peer.advance_bound(controller, binding, association.withdrawing) {
                     Ok(true) => {}
                     Ok(false) => {
                         return Ok(RequesterProgress::Pending);
@@ -668,7 +668,7 @@ impl Custody {
                 UsePhase::Active if association.withdrawing => {
                     // The original source is stopped. Any accepted request
                     // has passed its independent retained drain above.
-                    unsafe { usage.begin_withdrawal(controller) }?;
+                    unsafe { custody.begin_withdrawal(controller) }?;
                     Ok(RequesterProgress::Pending)
                 }
                 UsePhase::Active => Ok(RequesterProgress::Installed),

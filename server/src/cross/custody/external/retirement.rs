@@ -22,7 +22,7 @@ impl Custody {
         if phase != Phase::Draining {
             return Ok(Progress::Pending);
         }
-        if self.payload.native.bound().is_some() {
+        if self.payload.native.binding().is_some() {
             return Ok(Progress::Pending);
         }
         if let Some(projection) = self.payload.effects.only().original() {

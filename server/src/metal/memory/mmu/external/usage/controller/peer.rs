@@ -1,5 +1,5 @@
 //! The second original PCI source, its native command and independent DMA drain.
-use super::{Bound, Controller as NativeController, Error, Tree};
+use super::{Controller as NativeController, Error, RequesterBinding, Tree};
 use crate::metal::{
     memory::{
         access::treaty::command::{CommandControl, Direction},
@@ -71,15 +71,15 @@ impl Peer {
         }
     }
 
-    pub(crate) fn advance_bound<M: TableMaterial>(
+    pub(crate) fn advance_bound(
         &mut self,
         controller: &mut NativeController,
-        usage: &Bound<M>,
+        primary: RequesterBinding,
         closing: bool,
     ) -> Result<bool, Error> {
-        match (controller, usage) {
-            (NativeController::Riscv(controller), Bound::Riscv(usage)) => {
-                match self.advance(controller, usage.binding(), closing) {
+        match (controller, primary) {
+            (NativeController::Riscv(controller), RequesterBinding::Riscv(binding)) => {
+                match self.advance(controller, binding, closing) {
                     Err(iommu::Error::Busy) => Ok(false),
                     other => other.map_err(Error::Iommu),
                 }

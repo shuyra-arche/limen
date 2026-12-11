@@ -130,8 +130,11 @@ impl Custody {
         }
         let material = &self.payload;
         let work = material.effects.only().retained(projection)?;
-        let usage = material.native.bound().ok_or(Error::State)?;
-        if usage.binding() != original.binding || !usage.active() {
+        if !material
+            .native
+            .binding_active(original.binding)
+            .ok_or(Error::State)?
+        {
             return Err(Error::Busy);
         }
         let start = work.range.start();

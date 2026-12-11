@@ -255,7 +255,7 @@ impl Custody {
             return Err(Error::Gone);
         }
         let qualification = position.retained(id)?.qualification;
-        if custody.bound().is_some() {
+        if custody.binding().is_some() {
             let active = binding.with_view_gates(id, qualification, mode, |view, _| {
                 if view.projection().effect_slot() != effect_slot() {
                     return Err(Error::State);

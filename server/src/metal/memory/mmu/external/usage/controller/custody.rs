@@ -1,5 +1,5 @@
 //! Retain the exact device tree across native submission, withdrawal and refund.
-use super::{Bound, Controller, Error, RequesterBinding, Retiring, Tree};
+use super::{Bound, Controller, Error, RequesterBinding, Retiring, Tree, UsePhase};
 use crate::metal::{
     memory::mmu::{
         table::{RootAddress, TableError, TableId, TableProgress},
@@ -49,17 +49,39 @@ impl<M: TableMaterial> Custody<M> {
         };
         tree.observe_address(mode)
     }
-    pub(crate) fn bound(&self) -> Option<&Bound<M>> {
+    pub(crate) fn binding(&self) -> Option<RequesterBinding> {
         match self.0.as_ref()? {
-            Stage::Bound(bound) => Some(bound),
+            Stage::Bound(bound) => Some(bound.binding()),
             _ => None,
         }
     }
-    pub(crate) fn bound_mut(&mut self) -> Option<&mut Bound<M>> {
-        match self.0.as_mut()? {
-            Stage::Bound(bound) => Some(bound),
+    pub(crate) fn binding_active(&self, original: RequesterBinding) -> Option<bool> {
+        match self.0.as_ref()? {
+            Stage::Bound(bound) => Some(bound.binding() == original && bound.active()),
             _ => None,
         }
+    }
+
+    pub(crate) fn observe_binding(
+        &mut self,
+        controller: &mut Controller,
+    ) -> Result<UsePhase, Error> {
+        let Some(Stage::Bound(bound)) = self.0.as_mut() else {
+            return Err(Error::State);
+        };
+        bound.observe(controller)
+    }
+
+    /// # Safety
+    /// The original requester is stopped and all accepted DMA has drained.
+    pub(crate) unsafe fn begin_withdrawal(
+        &mut self,
+        controller: &mut Controller,
+    ) -> Result<(), Error> {
+        let Some(Stage::Bound(bound)) = self.0.as_mut() else {
+            return Err(Error::State);
+        };
+        unsafe { bound.begin_withdrawal(controller) }
     }
 
     /// # Safety
@@ -91,7 +113,7 @@ impl<M: TableMaterial> Custody<M> {
     }
 
     pub(crate) fn finish_withdrawal(&mut self) -> Result<(), Error> {
-        if self.bound().is_none() {
+        if !matches!(self.0, Some(Stage::Bound(_))) {
             return Err(Error::State);
         }
         let Some(Stage::Bound(bound)) = self.0.take() else {
