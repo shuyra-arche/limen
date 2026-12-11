@@ -415,31 +415,19 @@ unsafe impl NativeInstallation for NativeRoot {
     }
 
     unsafe fn order_table(&self) {
-        unsafe { asm!("dsb ishst", options(nostack, preserves_flags)) };
+        metal_aarch64::mmu::order_table();
     }
 
     unsafe fn synchronize_tree(&self) {
-        unsafe {
-            asm!(
-                "dsb ishst",
-                "tlbi vmalle1is",
-                "dsb ish",
-                "isb",
-                options(nostack, preserves_flags)
-            );
-        }
+        unsafe { metal_aarch64::mmu::synchronize_tree() };
     }
 
     unsafe fn synchronize_instructions(&self) {
-        unsafe { asm!("dsb ish", "ic iallu", "dsb ish", "isb", options(nostack)) };
+        unsafe { metal_aarch64::mmu::synchronize_instructions() };
     }
 
     unsafe fn synchronize_leaf(&self, address: limen_treaty::model::InternalAddress) {
-        let operand = (address.get() >> 12) & ((1u64 << 44) - 1);
-        unsafe {
-            asm!("dsb ish", "tlbi vaae1is, {operand}", "dsb ish", "isb",
-                operand = in(reg) operand, options(nostack, preserves_flags));
-        }
+        unsafe { metal_aarch64::mmu::synchronize_leaf(address.get()) };
     }
 
     unsafe fn install(&self, next: Controls) {

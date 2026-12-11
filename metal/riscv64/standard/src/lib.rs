@@ -3,4 +3,5 @@
 
 pub mod chrono;
 pub mod firmware;
+pub mod mmu;
 pub mod processor;

@@ -168,35 +168,23 @@ unsafe impl NativeInstallation for NativeRoot {
     }
 
     unsafe fn order_table(&self) {
-        unsafe { asm!("mfence", options(nostack, preserves_flags)) };
+        metal_x86_64::mmu::order_table();
     }
 
     unsafe fn synchronize_tree(&self) {
-        unsafe {
-            asm!(
-                "mfence", "mov {root}, cr3", "mov cr3, {root}", "mfence",
-                root = out(reg) _, options(nostack, preserves_flags)
-            );
-        }
+        unsafe { metal_x86_64::mmu::synchronize_tree() };
     }
 
     unsafe fn synchronize_instructions(&self) {
-        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
-        let _ = __cpuid(0);
-        core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+        metal_x86_64::mmu::synchronize_instructions();
     }
 
     unsafe fn synchronize_leaf(&self, address: limen_treaty::model::InternalAddress) {
-        unsafe {
-            asm!("mfence", "invlpg [{address}]", "mfence",
-                address = in(reg) address.get(), options(nostack, preserves_flags));
-        }
+        unsafe { metal_x86_64::mmu::synchronize_leaf(address.get()) };
     }
 
     unsafe fn install(&self, next: Controls) {
-        unsafe {
-            asm!("mov cr3, {next}", next = in(reg) next.cr3, options(nostack, preserves_flags));
-        }
+        unsafe { metal_x86_64::mmu::install_root(next.cr3) };
     }
 }
 

@@ -4,8 +4,8 @@ use crate::metal::memory::mmu::internal::{
     InternalFormat, native_installation::NativeInstallation,
 };
 
-use core::arch::asm;
 use limen_treaty::model::PhysicalAddress;
+use metal_riscv64::mmu as machine;
 
 use super::{
     context::Context,
@@ -139,46 +139,28 @@ unsafe impl NativeInstallation for NativeRoot<'_> {
     }
 
     unsafe fn order_table(&self) {
-        unsafe { asm!("fence rw, w", options(nostack)) };
+        machine::order_table();
     }
 
     unsafe fn synchronize_tree(&self) {
-        unsafe {
-            asm!(
-                "fence rw, rw",
-                "sfence.vma x0, x0",
-                "fence rw, rw",
-                options(nostack)
-            );
-        }
+        unsafe { machine::synchronize_tree() };
     }
 
     unsafe fn synchronize_instructions(&self) {
-        unsafe { asm!("fence.i", options(nostack)) };
+        unsafe { machine::synchronize_instructions() };
     }
 
     unsafe fn synchronize_leaf(&self, address: limen_treaty::model::InternalAddress) {
-        unsafe {
-            asm!("fence rw, rw", "sfence.vma {address}, x0", "fence rw, rw",
-                address = in(reg) address.get(), options(nostack));
-        }
+        unsafe { machine::synchronize_leaf(address.get()) };
     }
 
     unsafe fn install(&self, next: Context) {
-        // All supported paged contexts share ASID zero.
-        unsafe {
-            asm!("sfence.vma x0, x0", "csrw satp, {next}", "sfence.vma x0, x0",
-                next = in(reg) next.bits(), options(nostack));
-        }
+        unsafe { machine::install_context(next.bits()) };
     }
 }
 
 fn read() -> u64 {
-    let bits;
-    unsafe {
-        asm!("csrr {}, satp", out(reg) bits, options(nostack, nomem));
-    }
-    bits
+    unsafe { machine::read_context() }
 }
 
 impl LocalContext<'_> {
