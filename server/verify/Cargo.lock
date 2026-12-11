@@ -296,6 +296,9 @@ dependencies = [
 [[package]]
 name = "metal-platform"
 version = "0.0.1"
+dependencies = [
+ "metal-riscv64",
+]
 
 [[package]]
 name = "metal-riscv64"

@@ -42,10 +42,31 @@ impl<M: Masking> LocalProtection<M> {
         self.active.get().map(|active| active.depth)
     }
 
+    /// Retain this exact protection state while hiding its native mask type.
+    pub const fn source(&self) -> ProtectionSource<'_> {
+        ProtectionSource(self)
+    }
+
     /// # Safety
     /// The caller has just verified this processor's ordinary entry and this
     /// is its original protection state. All releases stay on that processor.
-    pub unsafe fn acquire(&self) -> Protection<'_, M> {
+    pub unsafe fn acquire(&self) -> Protection<'_> {
+        unsafe { self.source().acquire() }
+    }
+}
+
+trait State {
+    fn depth(&self) -> Option<usize>;
+    unsafe fn enter(&self);
+    fn leave(&self);
+}
+
+impl<M: Masking> State for LocalProtection<M> {
+    fn depth(&self) -> Option<usize> {
+        self.depth()
+    }
+
+    unsafe fn enter(&self) {
         let saved = unsafe { M::mask() };
         let active = match self.active.get() {
             Some(outer) => Active {
@@ -55,9 +76,19 @@ impl<M: Masking> LocalProtection<M> {
             None => Active { saved, depth: 1 },
         };
         self.active.set(Some(active));
-        Protection {
-            state: self,
-            processor_local: PhantomData,
+    }
+
+    fn leave(&self) {
+        let active = self.active.get().expect("active local protection");
+        if active.depth == 1 {
+            // Publish the idle state before a restored interrupt can enter.
+            self.active.set(None);
+            unsafe { M::restore(active.saved) };
+        } else {
+            self.active.set(Some(Active {
+                depth: active.depth - 1,
+                ..active
+            }));
         }
     }
 }
@@ -68,31 +99,42 @@ impl<M: Masking> Default for LocalProtection<M> {
     }
 }
 
-/// An ordinary local protection window. The last guard restores the first mask.
-#[must_use]
-pub struct Protection<'a, M: Masking> {
-    state: &'a LocalProtection<M>,
-    processor_local: PhantomData<*mut ()>,
-}
+/// Access to the original protection state for one processor.
+#[derive(Clone, Copy)]
+pub struct ProtectionSource<'a>(&'a dyn State);
 
-impl<M: Masking> Protection<'_, M> {
-    pub fn is_outer(&self) -> bool {
-        self.state.depth() == Some(1)
+impl<'a> ProtectionSource<'a> {
+    pub fn depth(self) -> Option<usize> {
+        self.0.depth()
+    }
+
+    /// # Safety
+    /// The caller has just verified this processor's ordinary entry and this
+    /// is its original protection state. All releases stay on that processor.
+    pub unsafe fn acquire(self) -> Protection<'a> {
+        unsafe { self.0.enter() };
+        Protection {
+            source: self,
+            processor_local: PhantomData,
+        }
     }
 }
 
-impl<M: Masking> Drop for Protection<'_, M> {
+/// An ordinary local protection window. The last guard restores the first mask.
+#[must_use]
+pub struct Protection<'a> {
+    source: ProtectionSource<'a>,
+    processor_local: PhantomData<*mut ()>,
+}
+
+impl Protection<'_> {
+    pub fn is_outer(&self) -> bool {
+        self.source.depth() == Some(1)
+    }
+}
+
+impl Drop for Protection<'_> {
     fn drop(&mut self) {
-        let active = self.state.active.get().expect("active local protection");
-        if active.depth == 1 {
-            // Publish the idle state before a restored interrupt can enter.
-            self.state.active.set(None);
-            unsafe { M::restore(active.saved) };
-        } else {
-            self.state.active.set(Some(Active {
-                depth: active.depth - 1,
-                ..active
-            }));
-        }
+        self.source.0.leave();
     }
 }

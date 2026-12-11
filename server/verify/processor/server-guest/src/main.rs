@@ -6,11 +6,11 @@ use limen_server::{
     entry::boot::Boot,
     metal::{
         platform::boot::treaty as diagnostic,
-        processor::treaty::{LocalStorage, Minor, Stack, Startup},
+        processor::treaty::{Minor, ProcessorLocalStorage, Stack, Startup},
         sync::treaty::{Supply, turn_capacity},
     },
 };
-use metal_platform::riscv64::{DTB_WINDOW_END, IMAGE_LOAD};
+use metal_platform::riscv64::{DTB_WINDOW_END, IMAGE_LOAD, ProcessorMasking};
 
 #[path = "../../../../tests/metal/sync/turn/native.rs"]
 mod joint;
@@ -23,9 +23,10 @@ const NODES: usize = 5;
 const EXCESS: usize = NODES + 1;
 const PREFIX: usize = NODES - 1;
 
-limen_server::limen_riscv_major!(stack: 64 * 1024, nodes: NODES);
+limen_server::limen_riscv_major!(stack: 64 * 1024, nodes: NODES, protection: ProcessorMasking);
 static MINOR_STACK: Stack<{ 64 * 1024 }> = Stack::new();
-static MINOR_LOCAL: LocalStorage<NODES> = LocalStorage::new(Supply::new());
+static MINOR_LOCAL: ProcessorLocalStorage<NODES, ProcessorMasking> =
+    ProcessorLocalStorage::new(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 
 #[unsafe(no_mangle)]

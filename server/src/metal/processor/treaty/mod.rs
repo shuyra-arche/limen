@@ -100,7 +100,7 @@ pub use super::execution::terminal::{Console, Terminal};
 pub use super::executor::startup::minor::{Minor, StartError, Startup};
 
 #[cfg(limen_target)]
-pub use super::executor::local::{LocalStorage, stack::Stack};
+pub use super::executor::local::{LocalStorage, ProcessorLocalStorage, stack::Stack};
 
 #[cfg(limen_handoff = "sbi")]
 pub use super::description::riscv64::cpu::RiscvCpus;

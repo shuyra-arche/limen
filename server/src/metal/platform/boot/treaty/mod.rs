@@ -29,9 +29,11 @@ use core::fmt::Write;
 
 #[cfg(limen_target)]
 use crate::metal::processor::executor::local::{
-    self, LocalStorage,
+    self, ProcessorLocalStorage,
     stack::{Stack, StackExtent},
 };
+#[cfg(limen_target)]
+use metal::processor::Masking;
 
 /// Resident materials supplied by the trusted image for its major CPU.
 #[cfg(limen_target)]
@@ -43,9 +45,9 @@ pub struct MajorMaterial {
 
 #[cfg(limen_target)]
 impl MajorMaterial {
-    pub const fn new<const BYTES: usize, const N: usize>(
+    pub const fn new<const BYTES: usize, const N: usize, M: Masking>(
         stack: &'static Stack<BYTES>,
-        local: &'static LocalStorage<N>,
+        local: &'static ProcessorLocalStorage<N, M>,
     ) -> Self {
         Self {
             stack: stack.extent(),
@@ -61,13 +63,18 @@ impl MajorMaterial {
 #[macro_export]
 macro_rules! limen_riscv_major {
     (stack: $bytes:expr, nodes: $nodes:expr) => {
+        $crate::limen_riscv_major!(@materials $bytes,
+            $crate::metal::processor::treaty::LocalStorage<{ $nodes }>);
+    };
+    (stack: $bytes:expr, nodes: $nodes:expr, protection: $masking:ty) => {
+        $crate::limen_riscv_major!(@materials $bytes,
+            $crate::metal::processor::treaty::ProcessorLocalStorage<{ $nodes }, $masking>);
+    };
+    (@materials $bytes:expr, $local:ty) => {
         #[unsafe(link_section = ".bss.limen_major_stack")]
         static LIMEN_MAJOR_STACK: $crate::metal::processor::treaty::Stack<{ $bytes }> =
             $crate::metal::processor::treaty::Stack::new();
-        static LIMEN_MAJOR_LOCAL: $crate::metal::processor::treaty::LocalStorage<{ $nodes }> =
-            $crate::metal::processor::treaty::LocalStorage::new(
-                $crate::metal::sync::treaty::Supply::new(),
-            );
+        static LIMEN_MAJOR_LOCAL: $local = <$local>::new($crate::metal::sync::treaty::Supply::new());
         #[unsafe(no_mangle)]
         static LIMEN_MAJOR_MATERIAL: $crate::metal::platform::boot::treaty::MajorMaterial =
             $crate::metal::platform::boot::treaty::MajorMaterial::new(

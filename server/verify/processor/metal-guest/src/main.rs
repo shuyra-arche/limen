@@ -97,7 +97,7 @@ fn resident_address() -> usize {
     (&raw const PROCESSOR_RESIDENT).expose_provenance()
 }
 
-fn protect() -> Option<Protection<'static, Native>> {
+fn protect() -> Option<Protection<'static>> {
     if local::address() != resident_address() {
         return None;
     }

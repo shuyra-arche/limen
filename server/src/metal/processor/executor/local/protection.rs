@@ -1,27 +1,23 @@
 //! Associate the original Server synchronization supply with a machine window.
 
-#[cfg(limen_target)]
-use super::super::native_protection::Native;
 use super::Executor;
-#[cfg(all(test, not(limen_target)))]
-use super::native::Native;
 use crate::metal::sync::local::LocalSync;
-
-#[cfg(any(limen_target, test))]
-pub(super) type LocalProtection = metal::processor::LocalProtection<Native>;
 
 /// A protected window belonging to the current verified Server executor.
 #[must_use]
 pub(in crate::metal) struct Protection {
     local: &'static Executor,
     #[cfg(any(limen_target, test))]
-    machine: metal::processor::Protection<'static, Native>,
+    machine: metal::processor::Protection<'static>,
 }
 
 impl Protection {
     /// The fixed Server synchronization record associated at native admission.
     pub(in crate::metal) fn synchronization(&self) -> Option<&'static LocalSync> {
-        self.local.synchronization.get().copied()
+        self.local
+            .material
+            .get()
+            .map(|material| material.synchronization)
     }
 
     pub(in crate::metal::processor) fn is_outer(&self) -> bool {
@@ -43,7 +39,7 @@ impl Executor {
     pub(in crate::metal::processor) unsafe fn acquire_protection(&'static self) -> Protection {
         Protection {
             local: self,
-            machine: unsafe { self.protection.acquire() },
+            machine: unsafe { self.protection().acquire() },
         }
     }
 }
