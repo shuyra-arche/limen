@@ -5,7 +5,7 @@ use limen_server::{
     metal::memory::access::treaty::command::{CommandControl, Direction},
     metal::{memory::access::treaty::register::RegisterWindow, platform::pci::EcamBusMaster},
 };
-use limen_treaty::model::{ByteLength, ExternalAddress, InternalAddress, PhysicalAddress};
+use limen_treaty::model::{ByteLength, InternalAddress, PhysicalAddress};
 use uefi_fixture::q35;
 
 pub(super) const REQUESTER: u16 = 6 << 3;
@@ -114,16 +114,11 @@ impl Endpoint {
 // The retained, exclusive BAR and the fixed q35 EDU have the same bounded
 // command and synchronous completion semantics as the virt PCI fixture.
 unsafe impl CommandControl for Endpoint {
-    fn supports(&self, start: ExternalAddress, bytes: ByteLength, direction: Direction) -> bool {
+    fn supports(&self, start: u64, bytes: u64, direction: Direction) -> bool {
         self.0.supports(start, bytes, direction)
     }
 
-    unsafe fn submit(
-        &mut self,
-        start: ExternalAddress,
-        bytes: ByteLength,
-        direction: Direction,
-    ) -> bool {
+    unsafe fn submit(&mut self, start: u64, bytes: u64, direction: Direction) -> bool {
         unsafe { self.0.submit(start, bytes, direction) }
     }
 

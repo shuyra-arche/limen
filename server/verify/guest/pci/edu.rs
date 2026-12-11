@@ -55,21 +55,15 @@ impl Edu {
 mod dma {
     use super::{BYTES, Direction as EduDirection, Edu, request};
     use limen_server::metal::memory::access::treaty::command::{CommandControl, Direction};
-    use limen_treaty::model::{ByteLength, ExternalAddress};
 
     // A single bounded EDU command. The QEMU timer completes its PCI memory
     // operation before clearing START. The fixture excludes other issuers.
     unsafe impl CommandControl for Edu {
-        fn supports(&self, start: ExternalAddress, bytes: ByteLength, _: Direction) -> bool {
-            bytes.get() == u64::from(BYTES) && start.get() <= u64::from(self.mask - (BYTES - 1))
+        fn supports(&self, start: u64, bytes: u64, _: Direction) -> bool {
+            bytes == u64::from(BYTES) && start <= u64::from(self.mask - (BYTES - 1))
         }
 
-        unsafe fn submit(
-            &mut self,
-            start: ExternalAddress,
-            bytes: ByteLength,
-            direction: Direction,
-        ) -> bool {
+        unsafe fn submit(&mut self, start: u64, bytes: u64, direction: Direction) -> bool {
             if !self.supports(start, bytes, direction) {
                 return false;
             }
@@ -77,14 +71,7 @@ mod dma {
                 Direction::WriteMemory => EduDirection::ToRam,
                 Direction::ReadMemory => EduDirection::FromRam,
             };
-            unsafe {
-                request::start(
-                    &mut self.registers,
-                    self.order,
-                    start.get() as u32,
-                    direction,
-                )
-            };
+            unsafe { request::start(&mut self.registers, self.order, start as u32, direction) };
             true
         }
 

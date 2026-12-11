@@ -1,15 +1,13 @@
 //! Bounded command and drain contract of an actual coherent DMA source.
 
-use limen_treaty::model::{ByteLength, ExternalAddress};
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Direction {
     ReadMemory,
     WriteMemory,
 }
 
-/// Independent control of one exclusive, coherent source. Every method
-/// performs bounded work and never acquires a Nest or Cell Turn.
+/// Independent control of one exclusive, coherent source. Each operation is
+/// bounded and runs independently of the consumer's publication and resource locks.
 ///
 /// # Safety
 /// Keep the original registers, clocks, power and drain path live until
@@ -20,15 +18,10 @@ pub enum Direction {
 /// caches and fabric effects have settled, including after partial submission.
 /// If the platform cannot prove this it must keep reporting pending.
 pub unsafe trait CommandControl {
-    fn supports(&self, start: ExternalAddress, bytes: ByteLength, direction: Direction) -> bool;
+    fn supports(&self, start: u64, bytes: u64, direction: Direction) -> bool;
     /// # Safety
     /// The original active binding authorizes this request and its source.
     /// Return false for uncertain submission; the original drain still owns it.
-    unsafe fn submit(
-        &mut self,
-        start: ExternalAddress,
-        bytes: ByteLength,
-        direction: Direction,
-    ) -> bool;
+    unsafe fn submit(&mut self, start: u64, bytes: u64, direction: Direction) -> bool;
     fn drained(&mut self) -> bool;
 }

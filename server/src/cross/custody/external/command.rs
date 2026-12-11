@@ -142,7 +142,8 @@ impl Custody {
                     | (Direction::ReadMemory, Rights::READ)
                     | (Direction::WriteMemory, Rights::WRITE)
             )
-            || (members != RequesterMembers::Peer && !driver.supports(start, bytes, direction))
+            || (members != RequesterMembers::Peer
+                && !driver.supports(start.get(), bytes.get(), direction))
         {
             return Err(Error::Scope);
         }
@@ -209,7 +210,7 @@ impl Custody {
 
         if run.command_pending
             && (unsafe { resident.control.function.enable() }.is_err()
-                || !unsafe { driver.submit(start, bytes, direction) })
+                || !unsafe { driver.submit(start.get(), bytes.get(), direction) })
         {
             // Primary may have issued. The peer has not reached its enable.
             if members == RequesterMembers::Both {

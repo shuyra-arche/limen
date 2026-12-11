@@ -49,17 +49,9 @@ unsafe impl TableFormat for Format {
 
     unsafe fn publish(self, bytes: *const u8, length: usize) {
         #[cfg(all(limen_target, target_arch = "aarch64"))]
-        {
-            use core::arch::asm;
-            let ctr: usize;
-            unsafe { asm!("mrs {}, ctr_el0", out(reg) ctr, options(nomem, nostack)) };
-            let line = 4 << ((ctr >> 16) & 15);
-            let start = bytes.addr();
-            for address in ((start & !(line - 1))..start + length).step_by(line) {
-                unsafe { asm!("dc cvac, {}", in(reg) address, options(nostack)) };
-            }
-            unsafe { asm!("dsb sy", options(nostack)) };
-        }
+        unsafe {
+            metal_aarch64::cache::clean_to_coherency(bytes, length)
+        };
         // Synthetic formats on other targets have no native SMMU producer.
         #[cfg(not(all(limen_target, target_arch = "aarch64")))]
         let _ = (bytes, length);

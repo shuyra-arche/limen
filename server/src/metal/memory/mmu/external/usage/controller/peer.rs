@@ -107,7 +107,9 @@ impl Peer {
         bytes: ByteLength,
         direction: Direction,
     ) -> bool {
-        self.control.driver.supports(start, bytes, direction)
+        self.control
+            .driver
+            .supports(start.get(), bytes.get(), direction)
     }
 
     pub(crate) unsafe fn issue_claimed(
@@ -118,7 +120,11 @@ impl Peer {
     ) -> Result<(), Error> {
         debug_assert!(self.pending);
         unsafe { self.control.function.enable() }.map_err(|_| Error::State)?;
-        if !unsafe { self.control.driver.submit(start, bytes, direction) } {
+        if !unsafe {
+            self.control
+                .driver
+                .submit(start.get(), bytes.get(), direction)
+        } {
             return Err(Error::State);
         }
         Ok(())

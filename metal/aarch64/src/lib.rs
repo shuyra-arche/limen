@@ -1,6 +1,7 @@
 #![no_std]
 #![cfg(all(target_arch = "aarch64", target_os = "uefi"))]
 
+pub mod cache;
 pub mod chrono;
 pub mod firmware;
 pub mod mmu;
