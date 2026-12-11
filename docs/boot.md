@@ -29,6 +29,10 @@ diagnostic vector, then clears BSS using registers alone before calling Rust.
 UEFI images define `limen_processor_registers!`, `limen_mmu_maintenance!` and the
 native `limen_mmu_root!` or `limen_cache_publication!` operation selected by the
 entry profile, then pass their statically supplied `MajorMaterial` at handoff.
+AArch64 images select the native major and minor EL1 entry with
+`limen_arm_startup!(metal_platform::uefi::El1Startup)`. This selection
+uses the original Server launch record. The Backend captures the EL1
+controls and cleans the released record before the Server requests PSCI wake.
 AArch64 images select the GIC Group 1 CPU registers with
 `limen_gic_cpu_registers!` and the original virtual timer comparator with
 `limen_virtual_comparator!` when using those mechanisms. They select the EL1
@@ -84,9 +88,13 @@ minor can still enter. [Launch state and safety contract](../server/src/metal/pr
 
 ## Adding a backend
 
-Put the native startup instructions together in
-`metal/processor/executor/<arch>/{major,minor}.rs`.
-Place each entry's instructions and operands in its Rust naked function.
+AArch64's [native startup](../metal/aarch64/src/processor/startup.rs) uses
+the Image-selected [entry contract](../metal/src/processor/entry/arm.rs).
+Its Minor entry acquires and claims the Server's original publication
+using the supplied layout, then branches on the supplied stack.
+The RV64 and x86_64 startup instructions currently live under
+`server/src/metal/processor/executor/<arch>/`.
+Keep each native entry's instructions and operands in its Rust naked function.
 Refer to Rust-owned entries and storage with `sym`, sizes and offsets with
 `const`, and align the function when required by the CPU. Export a fixed name
 when an external consumer requires it, as the RV64 ELF linker does for `_start`.
