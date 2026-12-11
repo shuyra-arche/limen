@@ -255,6 +255,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "limen-server"
+version = "0.0.1"
+dependencies = [
+ "limen-treaty",
+ "metal",
+]
+
+[[package]]
 name = "limen-treaty"
 version = "0.0.1"
 
@@ -349,6 +357,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "processor-metal-guest"
+version = "0.0.0"
+dependencies = [
+ "metal",
+ "metal-platform",
+ "metal-riscv64",
+]
+
+[[package]]
+name = "processor-server-guest"
+version = "0.0.0"
+dependencies = [
+ "limen-server",
+ "metal-platform",
+]
+
+[[package]]
+name = "processor-uefi-guest"
+version = "0.0.0"
+dependencies = [
+ "limen-server",
+ "limen-treaty",
+ "metal-platform",
+ "uefi",
 ]
 
 [[package]]

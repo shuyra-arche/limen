@@ -12,6 +12,9 @@ members = [
     "image/module",
     "image/riscv64",
     "image/x86_64",
+    "processor/metal-guest",
+    "processor/server-guest",
+    "processor/uefi-guest",
 ]
 default-members = ["runner"]
 

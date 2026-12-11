@@ -1,9 +1,0 @@
-[workspace]
-members = ["metal-guest", "server-guest", "uefi-guest"]
-resolver = "3"
-
-[profile.dev]
-panic = "abort"
-
-[profile.release]
-panic = "abort"

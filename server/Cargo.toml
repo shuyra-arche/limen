@@ -1,6 +1,5 @@
 [package]
 name = "limen-server"
-links = "limen_server"
 version.workspace = true
 edition.workspace = true
 publish = false

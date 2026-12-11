@@ -3,7 +3,6 @@ name = "guest-kernel"
 version.workspace = true
 edition.workspace = true
 publish = false
-links = "limen_server"
 
 [lib]
 name = "limen_server"
