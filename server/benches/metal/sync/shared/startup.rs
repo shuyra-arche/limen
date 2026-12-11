@@ -52,7 +52,7 @@ pub(super) fn launch(boot: &Boot<'_>, processors: [usize; PROCESSORS]) {
 
         let tree = boot.device_tree_description().unwrap();
         let description = PsciDescription::read(&tree).unwrap().unwrap();
-        let psci = unsafe { description.verify() }.unwrap();
+        let psci = unsafe { description.verify::<guest::PsciTransport>() }.unwrap();
         unsafe { psci.verify_affinity(processors[0], true) }.unwrap();
         Startup::Psci(psci)
     };

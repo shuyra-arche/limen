@@ -103,7 +103,7 @@ fn reset(_boot: &Boot<'_>) -> ! {
         let description = PsciDescription::read(&tree).unwrap().unwrap();
         // PSCI SYSTEM_RESET using the actual verified firmware conduit.
         unsafe {
-            description.verify().unwrap();
+            description.verify::<guest::PsciTransport>().unwrap();
             match description.conduit() {
                 Conduit::Hvc => asm!(
                     "hvc #0",
