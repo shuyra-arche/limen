@@ -30,10 +30,11 @@ use limen_server::{
     },
 };
 use limen_treaty::model::{ByteLength, InternalAddress, PageSize, PhysicalAddress, PhysicalRange};
+use metal_platform::uefi as handoff;
 use uefi::{
     mem::memory_map::{MemoryAttribute, MemoryMap, MemoryType},
     prelude::*,
-    proto::{loaded_image::LoadedImage, security::MemoryProtection},
+    proto::security::MemoryProtection,
 };
 
 const IMAGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/module.elf"));
@@ -229,22 +230,20 @@ impl FirmwarePages {
 
 pub fn load() -> Status {
     let device_tree = board::capture();
-    let loaded =
-        uefi::boot::open_protocol_exclusive::<LoadedImage>(uefi::boot::image_handle()).unwrap();
-    let (base, size) = loaded.info();
-    let image = physical_range(base.addr() as u64, size);
-    drop(loaded);
+    let extent = handoff::loaded_image().unwrap();
+    let image = physical_range(extent.start, extent.end - extent.start);
     let placement = prepare();
     assert!(!image.overlaps(placement.storage.physical));
     unsafe { (&raw mut PLACEMENT).write(Some(placement)) };
 
-    let map = unsafe { uefi::boot::exit_boot_services(None) };
-    let meta = map.meta();
+    // Keep the original identity mappings and descriptor storage throughout
+    // admission, including the firmware-sealed Module placement.
+    let map = unsafe { handoff::FinalMap::exit_boot_services() };
     let input = Loader {
         image,
-        descriptors: map.buffer(),
-        stride: meta.desc_size,
-        version: meta.desc_version,
+        descriptors: map.descriptors(),
+        stride: map.stride(),
+        version: map.version(),
         descriptor_limit: 512,
         device_tree,
         acpi: None,
