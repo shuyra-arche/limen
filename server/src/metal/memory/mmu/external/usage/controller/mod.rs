@@ -1,4 +1,5 @@
 //! Hardware-selected binding control and its original typed effects.
+use super::{Leaf, LeafAccess, edit::PreparedPage};
 mod custody;
 pub(crate) use custody::Custody;
 pub(crate) mod peer;
@@ -19,6 +20,7 @@ use crate::metal::memory::mmu::{
     treaty::{BindingControl, TableMaterial},
 };
 use crate::metal::sync::treaty::TurnMode;
+use limen_treaty::model::{ExternalAddress, PhysicalRange};
 
 /// The exact frozen tree delivered by the platform. Each format retains the
 /// original Cell table material and native descriptor layout.
@@ -167,8 +169,6 @@ macro_rules! with_root {
         }
     };
 }
-pub(crate) use with_root;
-
 impl<M: TableMaterial> Tree<M> {
     pub(crate) fn id(&self) -> TableId {
         with_root!(self, |tree| tree.id())
@@ -179,6 +179,31 @@ impl<M: TableMaterial> Tree<M> {
         mode: TurnMode,
     ) -> Result<RootAddress, TableError<M::Error>> {
         with_root!(self, |tree| tree.observe_address(mode))
+    }
+
+    /// # Safety
+    /// Keep the original tree idle and its backing stable through the edit.
+    pub(crate) unsafe fn prepare_idle_page(
+        &mut self,
+        address: ExternalAddress,
+        physical: PhysicalRange,
+        access: LeafAccess,
+        mode: TurnMode,
+    ) -> Result<PreparedPage<'_, M>, TableError<M::Error>> {
+        with_root!(self, |tree| {
+            unsafe { tree.edit_idle() }.prepare_page(address, physical, access, mode)
+        })
+    }
+
+    /// # Safety
+    /// All original walks and DMA effects have settled, and the tree is idle.
+    pub(crate) unsafe fn unmap_idle_page(
+        &mut self,
+        leaf: Leaf,
+        mode: TurnMode,
+    ) -> Result<(), (Leaf, TableError<M::Error>)> {
+        with_root!(self, |tree| unsafe { tree.edit_idle() }
+            .unmap_page(leaf, mode))
     }
 
     pub(crate) unsafe fn begin_retirement(

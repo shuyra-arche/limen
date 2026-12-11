@@ -158,64 +158,61 @@ impl Custody {
             return Err(Error::Capacity);
         }
         let mut effect = Some(work.borrow().prepare(access.consumer::<Work>().0)?);
-        // The macro's match arms share this scope; retain every early error for
-        // cancellation of the original prepared effect below.
+        // Cancel the original prepared effect if joint admission is rejected.
         let result = (|| {
-            crate::metal::memory::mmu::treaty::external::with_root!(tree, |tree| {
-                // Exclusive idle custody excludes old uses, installations and table edits.
-                let mut edit = unsafe { tree.edit_idle() };
-                let prepared = edit
-                    .prepare_page(
-                        ExternalAddress::new(relation.range.start().get()),
-                        physical,
-                        native,
-                        mode,
-                    )
-                    .map_err(Error::Table)?;
-                let native_range = prepared.range();
-                let mut workspace = TurnWorkspace::<{ 7 + 2 * HOLDING_TURNS + CHAIN_TURNS }>::new();
-                let mut pins = [const { None }; 3 * HOLDING_PINS];
-                let mut plan = workspace.plan_with_pins(&mut pins);
-                plan.insert(binding.state()).expect("original Nest");
-                qualification.plan(&mut plan)?;
-                permit.plan(&mut plan).map_err(Error::Pend)?;
-                input.plan_access(&mut plan).map_err(Error::Cell)?;
-                prepared.plan(&mut plan);
-                if let Some(span) = span {
-                    span.plan_admission(&mut plan).map_err(Error::Pend)?;
-                }
-                plan.acquire(mode, |held| {
-                    crate::cross::custody::view::publish_project(
-                        DeckLocator::candidate(binding.slot, context),
-                        request,
-                        relation,
-                        &input,
-                        qualification,
-                        Some(audience),
-                        span,
-                        custody_position,
-                        effect_slot(),
-                        held,
-                        |held| prepared.check(held).map_err(Error::Table),
-                        |checked, id, held| {
-                            // The original idle tree excludes every native walker.
-                            let leaf = unsafe { checked.publish(held) };
-                            work.borrow().publish(
-                                effect.take().expect("original leaf preparation"),
-                                id,
-                                Work {
-                                    qualification,
-                                    range: native_range,
-                                    physical,
-                                    rights: input.rights(),
-                                    leaf: Some(leaf),
-                                },
-                            );
-                            Installation::Complete
-                        },
-                    )
-                })?
-            })
+            // Exclusive idle custody excludes old uses, installations and table edits.
+            let prepared = unsafe {
+                tree.prepare_idle_page(
+                    ExternalAddress::new(relation.range.start().get()),
+                    physical,
+                    native,
+                    mode,
+                )
+            }
+            .map_err(Error::Table)?;
+            let native_range = prepared.range();
+            let mut workspace = TurnWorkspace::<{ 7 + 2 * HOLDING_TURNS + CHAIN_TURNS }>::new();
+            let mut pins = [const { None }; 3 * HOLDING_PINS];
+            let mut plan = workspace.plan_with_pins(&mut pins);
+            plan.insert(binding.state()).expect("original Nest");
+            qualification.plan(&mut plan)?;
+            permit.plan(&mut plan).map_err(Error::Pend)?;
+            input.plan_access(&mut plan).map_err(Error::Cell)?;
+            prepared.plan(&mut plan);
+            if let Some(span) = span {
+                span.plan_admission(&mut plan).map_err(Error::Pend)?;
+            }
+            plan.acquire(mode, |held| {
+                crate::cross::custody::view::publish_project(
+                    DeckLocator::candidate(binding.slot, context),
+                    request,
+                    relation,
+                    &input,
+                    qualification,
+                    Some(audience),
+                    span,
+                    custody_position,
+                    effect_slot(),
+                    held,
+                    |held| prepared.check(held).map_err(Error::Table),
+                    |checked, id, held| {
+                        // The original idle tree excludes every native walker.
+                        let leaf = unsafe { checked.publish(held) };
+                        work.borrow().publish(
+                            effect.take().expect("original leaf preparation"),
+                            id,
+                            Work {
+                                qualification,
+                                range: native_range,
+                                physical,
+                                rights: input.rights(),
+                                leaf: Some(leaf),
+                            },
+                        );
+                        Installation::Complete
+                    },
+                )
+            })?
         })();
         if result.is_err() {
             work.borrow()
@@ -290,11 +287,7 @@ impl Custody {
         let mut storage = effects.borrow();
         let mut lease = storage.lease(ticket)?;
         if let Some(leaf) = lease.native_mut().leaf.take() {
-            if let Err((original, error)) =
-                crate::metal::memory::mmu::treaty::external::with_root!(tree, |tree| {
-                    unsafe { tree.edit_idle() }.unmap_page(leaf, mode)
-                })
-            {
+            if let Err((original, error)) = unsafe { tree.unmap_idle_page(leaf, mode) } {
                 lease.native_mut().leaf = Some(original);
                 storage.return_lease(lease);
                 return Err(Error::Table(error));
@@ -367,66 +360,62 @@ impl Custody {
         }
         let mut effect = Some(work.borrow().prepare(access.consumer::<Work>().0)?);
         let result = source.while_reserved(reservation, || {
-            crate::metal::memory::mmu::treaty::external::with_root!(tree, |tree| {
-                // Source quiescence and the idle original tree exclude any native walker.
-                let mut edit = unsafe { tree.edit_idle() };
-                let prepared = edit
-                    .prepare_page(address, physical, native, mode)
-                    .map_err(Error::Table)?;
-                let native_range = prepared.range();
-                let range = NestAddress::new(native_range.start().get())
-                    .range(native_range.length())
-                    .expect("checked device interval");
-                let mut space = TurnWorkspace::<{ 7 + 3 * HOLDING_TURNS }>::new();
-                let mut pins = [const { None }; 3 * HOLDING_PINS];
-                let mut plan = space.plan_with_pins(&mut pins);
-                plan.insert(binding.state()).expect("original Nest");
-                source.qualification().plan(&mut plan)?;
-                management.plan(&mut plan).map_err(Error::Pend)?;
-                permit.plan(&mut plan).map_err(Error::Pend)?;
-                input.plan_access(&mut plan).map_err(Error::Cell)?;
-                prepared.plan(&mut plan);
-                plan.acquire(mode, |held| {
-                    source.qualification().check_open(held)?;
-                    if !management
-                        .resolve(held)
-                        .map_err(Error::Pend)?
-                        .owns(context.nest())
-                    {
-                        return Err(Error::Scope);
-                    }
-                    crate::cross::custody::view::publish_map(
-                        DeckLocator::candidate(binding.slot, context),
-                        Placement::Standalone,
-                        range,
-                        &input,
-                        source.qualification(),
-                        Some(RequesterAudience::association(reservation)),
-                        Some(permit),
-                        None,
-                        custody_position,
-                        effect_slot(),
-                        false,
-                        held,
-                        |held| prepared.check(held).map_err(Error::Table),
-                        |checked, id, held| {
-                            let leaf = unsafe { checked.publish(held) };
-                            work.borrow().publish(
-                                effect.take().expect("original leaf preparation"),
-                                id,
-                                Work {
-                                    qualification: source.qualification(),
-                                    range: native_range,
-                                    physical,
-                                    rights,
-                                    leaf: Some(leaf),
-                                },
-                            );
-                            Installation::Complete
-                        },
-                    )
-                })?
-            })
+            // Source quiescence and the idle original tree exclude any native walker.
+            let prepared = unsafe { tree.prepare_idle_page(address, physical, native, mode) }
+                .map_err(Error::Table)?;
+            let native_range = prepared.range();
+            let range = NestAddress::new(native_range.start().get())
+                .range(native_range.length())
+                .expect("checked device interval");
+            let mut space = TurnWorkspace::<{ 7 + 3 * HOLDING_TURNS }>::new();
+            let mut pins = [const { None }; 3 * HOLDING_PINS];
+            let mut plan = space.plan_with_pins(&mut pins);
+            plan.insert(binding.state()).expect("original Nest");
+            source.qualification().plan(&mut plan)?;
+            management.plan(&mut plan).map_err(Error::Pend)?;
+            permit.plan(&mut plan).map_err(Error::Pend)?;
+            input.plan_access(&mut plan).map_err(Error::Cell)?;
+            prepared.plan(&mut plan);
+            plan.acquire(mode, |held| {
+                source.qualification().check_open(held)?;
+                if !management
+                    .resolve(held)
+                    .map_err(Error::Pend)?
+                    .owns(context.nest())
+                {
+                    return Err(Error::Scope);
+                }
+                crate::cross::custody::view::publish_map(
+                    DeckLocator::candidate(binding.slot, context),
+                    Placement::Standalone,
+                    range,
+                    &input,
+                    source.qualification(),
+                    Some(RequesterAudience::association(reservation)),
+                    Some(permit),
+                    None,
+                    custody_position,
+                    effect_slot(),
+                    false,
+                    held,
+                    |held| prepared.check(held).map_err(Error::Table),
+                    |checked, id, held| {
+                        let leaf = unsafe { checked.publish(held) };
+                        work.borrow().publish(
+                            effect.take().expect("original leaf preparation"),
+                            id,
+                            Work {
+                                qualification: source.qualification(),
+                                range: native_range,
+                                physical,
+                                rights,
+                                leaf: Some(leaf),
+                            },
+                        );
+                        Installation::Complete
+                    },
+                )
+            })?
         });
         if result.is_err() {
             work.borrow()

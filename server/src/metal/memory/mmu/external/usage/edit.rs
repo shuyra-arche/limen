@@ -4,7 +4,7 @@ use crate::metal::{
     memory::mmu::{
         descriptor::{self, LiveEntry},
         table::{
-            TableError, TableId,
+            TableError, TableId, TableStore,
             path::{self, Path, Position},
         },
         treaty::TableMaterial,
@@ -37,7 +37,7 @@ impl<M: TableMaterial, F: Format> Root<M, F> {
     }
 }
 
-impl<M: TableMaterial, F: Format> IdleEdit<'_, M, F> {
+impl<'a, M: TableMaterial, F: Format> IdleEdit<'a, M, F> {
     fn leaf(
         &self,
         address: ExternalAddress,
@@ -69,12 +69,12 @@ impl<M: TableMaterial, F: Format> IdleEdit<'_, M, F> {
     /// Discover the original frozen leaf position for joint admission. The
     /// exclusive editor keeps the ancestor path stable through publication.
     pub(crate) fn prepare_page(
-        &mut self,
+        self,
         address: ExternalAddress,
         physical: PhysicalRange,
         access: impl Into<LeafAccess>,
         mode: TurnMode,
-    ) -> Result<PreparedPage<'_, M, F>, TableError<M::Error>> {
+    ) -> Result<PreparedPage<'a, M>, TableError<M::Error>> {
         if physical.length().get() != descriptor::PAGE_BYTES {
             return Err(TableError::Layout);
         }
@@ -90,7 +90,8 @@ impl<M: TableMaterial, F: Format> IdleEdit<'_, M, F> {
         let (position, index) = self.leaf(address, mode)?;
         let material = position.store.material_slot(position.id)?;
         Ok(PreparedPage {
-            position,
+            table: position.store,
+            parent: position.parent,
             material,
             index,
             receipt: Leaf {
@@ -118,7 +119,7 @@ impl<M: TableMaterial, F: Format> IdleEdit<'_, M, F> {
         let frame = physical
             .range(ByteLength::new(descriptor::PAGE_BYTES))
             .ok_or(TableError::Layout)?;
-        let prepared = self.prepare_page(address, frame, access, mode)?;
+        let prepared = IdleEdit(&mut *self.0).prepare_page(address, frame, access, mode)?;
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
         prepared.plan(&mut plan);
@@ -150,15 +151,65 @@ impl<M: TableMaterial, F: Format> IdleEdit<'_, M, F> {
 
 /// A paid position in the original path. It cannot outlive the exclusive
 /// offline editor. No descriptor has changed and no frame has been exposed.
-pub(crate) struct PreparedPage<'a, M: TableMaterial, F: Format> {
-    position: Position<M, F>,
+pub(crate) struct PreparedPage<'a, M: TableMaterial> {
+    table: &'static dyn LeafTable<M>,
+    parent: Option<(TableId, usize)>,
     material: &'static M::Slot,
     index: usize,
     receipt: Leaf,
-    exclusive: core::marker::PhantomData<&'a mut Root<M, F>>,
+    exclusive: core::marker::PhantomData<&'a mut dyn LeafTable<M>>,
 }
 
-impl<M: TableMaterial, F: Format> PreparedPage<'_, M, F> {
+trait LeafTable<M: TableMaterial> {
+    fn plan(&'static self, plan: &mut TurnPlan<'_, '_>);
+
+    fn empty_entry(
+        &'static self,
+        prepared: &PreparedPage<'_, M>,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<LiveEntry, TableError<M::Error>>;
+
+    /// # Safety
+    /// Hold the original checked position in the same protected Turn.
+    unsafe fn publish(&self, entry: LiveEntry, descriptor: u64);
+}
+
+impl<M: TableMaterial, F: Format> LeafTable<M> for TableStore<M, F> {
+    fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
+        self.plan_publication(plan);
+    }
+
+    fn empty_entry(
+        &'static self,
+        prepared: &PreparedPage<'_, M>,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<LiveEntry, TableError<M::Error>> {
+        let position = Position {
+            store: self,
+            id: prepared.receipt.table,
+            parent: prepared.parent,
+        };
+        let (state, mut material) = M::together(prepared.material, held, &self.state);
+        self.check(state, position.id)?;
+        let page = position.page(&mut state.node)?;
+        let bytes = unsafe { page.material.live(&mut material) }.map_err(TableError::Material)?;
+        let entry = LiveEntry::locate(bytes, prepared.index).ok_or(TableError::Layout)?;
+        if unsafe { entry.read() } != 0 {
+            return Err(TableError::Occupied);
+        }
+        Ok(entry)
+    }
+
+    unsafe fn publish(&self, entry: LiveEntry, descriptor: u64) {
+        unsafe {
+            entry.write(descriptor);
+            self.format
+                .publish(entry.address(), core::mem::size_of::<u64>());
+        }
+    }
+}
+
+impl<'a, M: TableMaterial> PreparedPage<'a, M> {
     pub(crate) fn range(&self) -> ExternalRange {
         self.receipt
             .address
@@ -167,54 +218,39 @@ impl<M: TableMaterial, F: Format> PreparedPage<'_, M, F> {
     }
 
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
-        self.position.store.plan_publication(plan);
+        self.table.plan(plan);
         M::plan(self.material, plan);
-    }
-
-    fn empty_entry(&self, held: &mut TurnAccess<'_>) -> Result<LiveEntry, TableError<M::Error>> {
-        let store = self.position.store;
-        let (state, mut material) = M::together(self.material, held, &store.state);
-        store.check(state, self.position.id)?;
-        let page = self.position.page(&mut state.node)?;
-        let bytes = unsafe { page.material.live(&mut material) }.map_err(TableError::Material)?;
-        let entry = LiveEntry::locate(bytes, self.index).ok_or(TableError::Layout)?;
-        if unsafe { entry.read() } != 0 {
-            return Err(TableError::Occupied);
-        }
-        Ok(entry)
     }
 
     pub(crate) fn check<'turn>(
         self,
         held: &mut TurnAccess<'turn>,
-    ) -> Result<CheckedPage<'turn, F>, TableError<M::Error>> {
-        let entry = self.empty_entry(held)?;
+    ) -> Result<CheckedPage<'a, 'turn, M>, TableError<M::Error>> {
+        let entry = self.table.empty_entry(&self, held)?;
         Ok(CheckedPage {
             entry,
-            format: self.position.store.format,
+            table: self.table,
             receipt: self.receipt,
             turn: core::marker::PhantomData,
+            exclusive: self.exclusive,
         })
     }
 }
 
 /// The live entry belongs to a page pinned through the original joint Turn.
-pub(crate) struct CheckedPage<'turn, F: Format> {
-    format: F,
+pub(crate) struct CheckedPage<'a, 'turn, M: TableMaterial> {
+    table: &'static dyn LeafTable<M>,
     entry: LiveEntry,
     receipt: Leaf,
     turn: core::marker::PhantomData<&'turn ()>,
+    exclusive: core::marker::PhantomData<&'a mut dyn LeafTable<M>>,
 }
-impl<'turn, F: Format> CheckedPage<'turn, F> {
+impl<'turn, M: TableMaterial> CheckedPage<'_, 'turn, M> {
     /// # Safety
     /// Publish in the same original protected Turn. Retain the exact data
     /// frame and authorize all sources before installation.
     pub(crate) unsafe fn publish(self, _held: &mut TurnAccess<'turn>) -> Leaf {
-        unsafe {
-            self.entry.write(self.receipt.descriptor);
-            self.format
-                .publish(self.entry.address(), core::mem::size_of::<u64>());
-        }
+        unsafe { self.table.publish(self.entry, self.receipt.descriptor) };
         self.receipt
     }
 }
