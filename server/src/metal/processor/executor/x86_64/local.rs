@@ -1,7 +1,7 @@
 //! Native local address and stack controls.
 
+use super::super::registers;
 use core::{cell::OnceCell, ptr};
-use metal_x86_64::processor::local;
 
 use crate::metal::processor::{
     executor::local::Executor,
@@ -41,7 +41,7 @@ unsafe impl LocalAddress for Native {
     type Storage = Storage;
 
     fn address() -> usize {
-        unsafe { local::address() }
+        unsafe { registers::chosen().address() }
     }
 }
 
@@ -50,15 +50,15 @@ unsafe impl LocalRegisters for Native {
     unsafe fn install(storage: &'static Self::Storage) {
         // Capture the actual original startup relation before ordinary access.
         assert!(storage.launch.set(Launch::observe()).is_ok());
-        unsafe { local::install(ptr::from_ref(storage).expose_provenance()) };
+        unsafe { registers::chosen().install(ptr::from_ref(storage).expose_provenance()) };
     }
 
     fn stack_pointer() -> usize {
-        local::stack_pointer()
+        registers::chosen().stack_pointer()
     }
 }
 
 /// Clear the inherited local register before installing the trusted entry.
 pub(in crate::metal) unsafe fn clear_local() {
-    unsafe { local::install(0) };
+    unsafe { registers::chosen().install(0) };
 }

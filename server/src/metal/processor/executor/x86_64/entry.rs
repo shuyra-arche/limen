@@ -1,3 +1,4 @@
+use super::super::registers;
 use crate::metal::processor::{
     description::x86_64::{
         cpu::{Error, ExtendedIdentity, IdentitySource, TopologyLeaf, legacy_apic_id},
@@ -15,7 +16,7 @@ use core::arch::{
 /// The legacy initial ID used by the actual xAPIC profile. Startup separately
 /// corroborates any available full-width identity before installing an Executor.
 pub(crate) fn initial_identity() -> usize {
-    metal_x86_64::processor::local::initial_apic_id()
+    unsafe { registers::chosen().firmware_identity() }.expect("x86_64 firmware identity")
 }
 
 fn registers(result: CpuidResult) -> [u32; 4] {

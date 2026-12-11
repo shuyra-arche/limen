@@ -84,6 +84,9 @@ macro_rules! entry {
         $crate::entry!(@major $($stack, $nodes)?);
 
         #[cfg(limen_handoff = "uefi")]
+        $crate::limen_processor_registers!($crate::ProcessorRegisters);
+
+        #[cfg(limen_handoff = "uefi")]
         #[uefi::entry]
         fn main() -> uefi::Status {
             $crate::entry!(@load [$($stack, $nodes)?] $($prepare)?)
@@ -115,6 +118,7 @@ macro_rules! entry {
             nodes: $nodes,
             protection: $crate::ProcessorMasking,
             firmware: $crate::SbiTransport,
+            registers: $crate::ProcessorRegisters,
         );
     };
     (@load [] $($prepare:expr)?) => {

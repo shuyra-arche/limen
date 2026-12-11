@@ -4,6 +4,25 @@ use core::arch::asm;
 
 const GS_BASE: u32 = 0xc000_0101;
 
+pub struct Registers;
+
+// GS_BASE belongs to the admitted ring-zero entry. The legacy initial APIC
+// identity is independently corroborated by startup before installation.
+unsafe impl metal::processor::local::Registers for Registers {
+    unsafe fn address() -> usize {
+        unsafe { address() }
+    }
+    unsafe fn install(address: usize) {
+        unsafe { install(address) };
+    }
+    fn stack_pointer() -> usize {
+        stack_pointer()
+    }
+    unsafe fn firmware_identity() -> Option<usize> {
+        Some(initial_apic_id())
+    }
+}
+
 /// The legacy initial APIC identity, before full-width qualification.
 pub fn initial_apic_id() -> usize {
     (core::arch::x86_64::__cpuid(1).ebx >> 24) as usize

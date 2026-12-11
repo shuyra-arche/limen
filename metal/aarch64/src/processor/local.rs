@@ -2,6 +2,24 @@
 
 use core::arch::asm;
 
+pub struct Registers;
+
+// The admitted EL1 entry uses TPIDR_EL1 and the original MPIDR affinity.
+unsafe impl metal::processor::local::Registers for Registers {
+    unsafe fn address() -> usize {
+        unsafe { address() }
+    }
+    unsafe fn install(address: usize) {
+        unsafe { install(address) };
+    }
+    fn stack_pointer() -> usize {
+        stack_pointer()
+    }
+    unsafe fn firmware_identity() -> Option<usize> {
+        Some(unsafe { affinity() })
+    }
+}
+
 /// The executing PE's affinity, with MPIDR flags excluded.
 ///
 /// # Safety

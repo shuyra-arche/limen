@@ -12,6 +12,21 @@ pub use super::executor::local::Major;
 pub(in crate::metal) use super::executor::local::Protection;
 
 #[cfg(limen_target)]
+#[doc(hidden)]
+pub use metal::processor::local::RegisterSet;
+
+/// Define the immutable processor register operations of one linked Image.
+#[cfg(limen_target)]
+#[macro_export]
+macro_rules! limen_processor_registers {
+    ($registers:ty) => {
+        #[unsafe(no_mangle)]
+        static LIMEN_PROCESSOR_REGISTERS: $crate::metal::processor::treaty::RegisterSet =
+            $crate::metal::processor::treaty::RegisterSet::new::<$registers>();
+    };
+}
+
+#[cfg(limen_target)]
 pub(in crate::metal::processor) mod entry;
 pub mod extension;
 #[cfg(any(limen_target, test))]

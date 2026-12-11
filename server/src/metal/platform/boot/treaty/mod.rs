@@ -82,7 +82,8 @@ pub(in crate::metal::platform) fn sbi_transport() -> SbiCall {
 #[cfg(limen_handoff = "sbi")]
 #[macro_export]
 macro_rules! limen_riscv_major {
-    (stack: $bytes:expr, nodes: $nodes:expr, protection: $masking:ty, firmware: $firmware:ty $(,)?) => {
+    (stack: $bytes:expr, nodes: $nodes:expr, protection: $masking:ty, firmware: $firmware:ty, registers: $registers:ty $(,)?) => {
+        $crate::limen_processor_registers!($registers);
         #[unsafe(link_section = ".bss.limen_major_stack")]
         static LIMEN_MAJOR_STACK: $crate::metal::processor::treaty::Stack<{ $bytes }> =
             $crate::metal::processor::treaty::Stack::new();

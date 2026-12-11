@@ -1,32 +1,24 @@
 //! RV64 resident prefix and local register operations.
 
-use core::{arch::asm, cell::UnsafeCell, mem::offset_of};
+use core::arch::asm;
+pub use metal::processor::local::ExtensionWindow as NativePrefix;
 
-/// Resident fields accessed by the masked assembly and IRQ prefixes.
-#[repr(C)]
-pub struct NativePrefix {
-    extension: UnsafeCell<usize>,
-}
+pub struct Registers;
 
-impl NativePrefix {
-    pub const EXTENSION_WINDOW: usize = offset_of!(Self, extension);
-
-    pub const fn new() -> Self {
-        Self {
-            extension: UnsafeCell::new(0),
-        }
+// Supervisor entry uses TP for the original resident storage. OpenSBI
+// supplies the boot hart separately in the entry ABI.
+unsafe impl metal::processor::local::Registers for Registers {
+    unsafe fn address() -> usize {
+        address()
     }
-
-    /// # Safety
-    /// Only the owning ordinary processor may read its installed prefix.
-    pub unsafe fn integer(&self) -> bool {
-        unsafe { self.extension.get().read() == 0 }
+    unsafe fn install(address: usize) {
+        unsafe { install(address) };
     }
-}
-
-impl Default for NativePrefix {
-    fn default() -> Self {
-        Self::new()
+    fn stack_pointer() -> usize {
+        stack_pointer()
+    }
+    unsafe fn firmware_identity() -> Option<usize> {
+        None
     }
 }
 

@@ -39,6 +39,9 @@ guest::declare!(platform::Platform {
 });
 
 #[cfg(target_os = "uefi")]
+limen_server::limen_processor_registers!(metal_platform::uefi::ProcessorRegisters);
+
+#[cfg(target_os = "uefi")]
 #[uefi::entry]
 fn main() -> uefi::Status {
     retention::load()

@@ -23,6 +23,8 @@ use limen_treaty::model::{PhysicalAddress, PhysicalRange};
 use metal_platform::uefi::{self as platform, FinalMap, ProcessorMasking};
 use uefi::Status;
 
+limen_server::limen_processor_registers!(platform::ProcessorRegisters);
+
 #[path = "../../../../tests/metal/sync/native.rs"]
 mod local;
 #[path = "../../../guest/outcome/mod.rs"]

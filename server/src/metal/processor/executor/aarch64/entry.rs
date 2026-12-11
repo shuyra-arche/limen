@@ -1,3 +1,4 @@
+use super::super::registers;
 use core::arch::asm;
 
 use crate::metal::{
@@ -25,7 +26,7 @@ impl<'a> Aarch64Cpus<'a> {
 }
 
 pub(crate) fn boot_identity() -> usize {
-    unsafe { metal_aarch64::processor::local::affinity() }
+    unsafe { registers::chosen().firmware_identity() }.expect("AArch64 firmware identity")
 }
 
 pub(in crate::metal::processor) fn matches_identity(processor: usize) -> bool {

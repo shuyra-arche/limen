@@ -10,7 +10,9 @@ use limen_server::{
         sync::treaty::{Supply, turn_capacity},
     },
 };
-use metal_platform::riscv64::{DTB_WINDOW_END, IMAGE_LOAD, ProcessorMasking, SbiTransport};
+use metal_platform::riscv64::{
+    DTB_WINDOW_END, IMAGE_LOAD, ProcessorMasking, ProcessorRegisters, SbiTransport,
+};
 
 #[path = "../../../../tests/metal/sync/turn/native.rs"]
 mod joint;
@@ -28,6 +30,7 @@ limen_server::limen_riscv_major!(
     nodes: NODES,
     protection: ProcessorMasking,
     firmware: SbiTransport,
+    registers: ProcessorRegisters,
 );
 static MINOR_STACK: Stack<{ 64 * 1024 }> = Stack::new();
 static MINOR_LOCAL: ProcessorLocalStorage<NODES, ProcessorMasking> =

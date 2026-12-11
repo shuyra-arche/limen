@@ -1,7 +1,7 @@
 //! Native local address and stack controls.
 
+use super::super::registers;
 use core::ptr;
-use metal_aarch64::processor::local;
 
 use crate::metal::processor::{
     executor::local::Executor,
@@ -28,7 +28,7 @@ unsafe impl LocalAddress for Native {
     type Storage = Storage;
 
     fn address() -> usize {
-        unsafe { local::address() }
+        unsafe { registers::chosen().address() }
     }
 }
 
@@ -36,10 +36,10 @@ unsafe impl LocalAddress for Native {
 unsafe impl LocalRegisters for Native {
     unsafe fn install(storage: &'static Self::Storage) {
         let address = ptr::from_ref(storage).expose_provenance();
-        unsafe { local::install(address) };
+        unsafe { registers::chosen().install(address) };
     }
 
     fn stack_pointer() -> usize {
-        local::stack_pointer()
+        registers::chosen().stack_pointer()
     }
 }

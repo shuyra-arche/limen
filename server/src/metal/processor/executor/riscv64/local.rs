@@ -1,7 +1,8 @@
 //! Native local address and stack controls.
 
+use super::super::registers;
 use core::{mem::offset_of, ptr};
-use metal_riscv64::processor::local::{self, NativePrefix};
+use metal::processor::local::ExtensionWindow;
 
 use crate::metal::{
     interrupt::riscv64::internal::supervisor::Delivery,
@@ -17,18 +18,18 @@ use crate::metal::{
 /// Original resident storage addressed by the native local register.
 #[repr(C)]
 pub(in crate::metal::processor::executor) struct Storage {
-    native: NativePrefix,
+    native: ExtensionWindow,
     pub(in crate::metal::processor::executor) executor: Executor,
     supervisor: Delivery,
 }
 
 const _: () = assert!(offset_of!(Storage, native) == 0);
-pub(in crate::metal::processor) const EXTENSION_WINDOW: usize = NativePrefix::EXTENSION_WINDOW;
+pub(in crate::metal::processor) const EXTENSION_WINDOW: usize = ExtensionWindow::EXTENSION_WINDOW;
 
 impl Storage {
     pub(in crate::metal::processor::executor) const fn new() -> Self {
         Self {
-            native: NativePrefix::new(),
+            native: ExtensionWindow::new(),
             executor: Executor::new(),
             supervisor: Delivery::new(),
         }
@@ -64,7 +65,7 @@ unsafe impl LocalAddress for Native {
     type Storage = Storage;
 
     fn address() -> usize {
-        local::address()
+        unsafe { registers::chosen().address() }
     }
 }
 
@@ -72,10 +73,10 @@ unsafe impl LocalAddress for Native {
 unsafe impl LocalRegisters for Native {
     unsafe fn install(storage: &'static Self::Storage) {
         let address = ptr::from_ref(storage).expose_provenance();
-        unsafe { local::install(address) };
+        unsafe { registers::chosen().install(address) };
     }
 
     fn stack_pointer() -> usize {
-        local::stack_pointer()
+        registers::chosen().stack_pointer()
     }
 }

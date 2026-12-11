@@ -8,3 +8,5 @@ pub use metal_riscv64::chrono::Time as CounterRegister;
 pub use metal_riscv64::firmware::SupervisorEcall as SbiTransport;
 #[cfg(all(target_arch = "riscv64", target_os = "none"))]
 pub use metal_riscv64::processor::Native as ProcessorMasking;
+#[cfg(all(target_arch = "riscv64", target_os = "none"))]
+pub use metal_riscv64::processor::local::Registers as ProcessorRegisters;
