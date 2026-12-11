@@ -1,5 +1,6 @@
 //! Native EL1 translation register operations for Arm.
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct El1Controls {
     pub mair: u64,

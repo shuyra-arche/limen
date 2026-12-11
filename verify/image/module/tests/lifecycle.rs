@@ -40,6 +40,8 @@ guest::declare!(platform::Platform {
 
 #[cfg(target_os = "uefi")]
 limen_server::limen_processor_registers!(metal_platform::uefi::ProcessorRegisters);
+#[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
+limen_server::limen_arm_startup!(metal_platform::uefi::El1Startup);
 #[cfg(target_os = "uefi")]
 limen_server::limen_mmu_maintenance!(metal_platform::uefi::MmuRegisters);
 #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]

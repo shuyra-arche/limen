@@ -1,5 +1,7 @@
 //! Observation of native machine entry controls.
 
+pub mod arm;
+
 /// The actual control representation and its initial machine qualification.
 ///
 /// # Safety

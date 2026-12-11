@@ -4,6 +4,8 @@ use core::arch::asm;
 
 pub struct Registers;
 
+pub(super) const AFFINITY_MASK: usize = 0xff00ffffff;
+
 // The admitted EL1 entry uses TPIDR_EL1 and the original MPIDR affinity.
 unsafe impl metal::processor::local::Registers for Registers {
     unsafe fn address() -> usize {
@@ -27,7 +29,7 @@ unsafe impl metal::processor::local::Registers for Registers {
 pub unsafe fn affinity() -> usize {
     let id: usize;
     unsafe { asm!("mrs {}, MPIDR_EL1", out(reg) id, options(nomem, nostack)) };
-    id & 0xff00ffffff
+    id & AFFINITY_MASK
 }
 
 /// # Safety

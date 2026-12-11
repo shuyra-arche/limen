@@ -1,13 +1,8 @@
 use super::super::registers;
-use core::arch::asm;
-
 use crate::metal::{
     platform::description::treaty::devicetree::{Error, Node},
     processor::{
-        description::{
-            aarch64::{cpu::Aarch64Cpus, status},
-            cpu::Cpu,
-        },
+        description::{aarch64::cpu::Aarch64Cpus, cpu::Cpu},
         execution::aarch64::terminal::vectors,
         treaty::entry::EntryControl,
     },
@@ -39,25 +34,10 @@ pub(in crate::metal) struct Entry {
     pub(in crate::metal) vector: usize,
 }
 
-fn at_el1() -> bool {
-    let level: usize;
-    unsafe { asm!("mrs {}, CurrentEL", out(reg) level, options(nostack, nomem, preserves_flags)) };
-    status::CurrentEl::from_bits(level).el1()
-}
-
 /// Actual ordinary kernel stack selection and all four exception masks.
 /// This is an observation, not a local-protection or execution receipt.
 pub(in crate::metal) fn masked_stack() -> bool {
-    if !at_el1() {
-        return false;
-    }
-    let (mask, select): (usize, usize);
-    unsafe {
-        asm!("mrs {}, DAIF", "mrs {}, SPSel", out(reg) mask, out(reg) select,
-             options(nostack, nomem, preserves_flags))
-    };
-    status::Daif::from_bits(mask).all_masked()
-        && status::StackSelect::from_bits(select).uses_sp_el1()
+    (super::startup().masked_stack)()
 }
 
 /// The selected native entry-control implementation.
@@ -68,13 +48,7 @@ unsafe impl EntryControl for Native {
     type Controls = Entry;
 
     fn observe() -> Option<Self::Controls> {
-        if !at_el1() {
-            return None;
-        }
-        let vector: usize;
-        unsafe {
-            asm!("mrs {}, VBAR_EL1", out(reg) vector, options(nostack, nomem, preserves_flags))
-        };
+        let vector = (super::startup().vector)()?;
         Some(Entry { vector })
     }
 

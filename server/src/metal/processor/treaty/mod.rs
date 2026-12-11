@@ -26,6 +26,27 @@ macro_rules! limen_processor_registers {
     };
 }
 
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[doc(hidden)]
+pub use super::executor::aarch64::LaunchLayout as ArmLaunchLayout;
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[doc(hidden)]
+pub use metal::processor::entry::arm::StartupSet as ArmStartupSet;
+
+/// Choose the native EL1 startup of this Image's original launch material.
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[macro_export]
+macro_rules! limen_arm_startup {
+    ($startup:ty) => {
+        #[unsafe(no_mangle)]
+        static LIMEN_ARM_STARTUP: $crate::metal::processor::treaty::ArmStartupSet =
+            $crate::metal::processor::treaty::ArmStartupSet::new::<
+                $crate::metal::processor::treaty::ArmLaunchLayout,
+                $startup,
+            >();
+    };
+}
+
 #[cfg(limen_target)]
 pub(in crate::metal::processor) mod entry;
 pub mod extension;
