@@ -9,9 +9,12 @@ use core::{
 };
 use metal::processor::{
     LocalProtection, Protection,
-    entry::riscv64::{MajorArrival, Observation, TerminalSet},
+    entry::riscv64::{Entry as EntryRegisters, MajorArrival, Observation, TerminalSet},
+    execution::riscv64::{Callbacks, ExecutionSet, Frame, Saved},
 };
-use metal_platform::riscv64::{DTB_WINDOW_END, IMAGE_LOAD, SupervisorTerminal, rv64_sbi_entry};
+use metal_platform::riscv64::{
+    DTB_WINDOW_END, IMAGE_LOAD, SupervisorExecution, SupervisorTerminal, rv64_sbi_entry,
+};
 use metal_riscv64::processor::{
     Native,
     local::{self, NativePrefix},
@@ -45,56 +48,57 @@ rv64_sbi_entry!();
 #[unsafe(no_mangle)]
 static LIMEN_RISCV_MAJOR: MajorArrival = processor_test_main;
 
-const EMERGENCY_BYTES: usize = 16 * 1024;
+const STACK_BYTES: usize = 16 * 1024;
+
 #[repr(C, align(16))]
-struct EmergencyStack {
-    bytes: [u8; EMERGENCY_BYTES],
+struct Stack {
+    bytes: [u8; STACK_BYTES],
 }
-static mut EMERGENCY: EmergencyStack = EmergencyStack {
-    bytes: [0; EMERGENCY_BYTES],
-};
-static EMERGENCY_TOP: AtomicPtr<u8> = AtomicPtr::new(
-    (&raw mut EMERGENCY)
-        .cast::<u8>()
-        .wrapping_add(EMERGENCY_BYTES),
-);
+
+impl Stack {
+    const EMPTY: Self = Self {
+        bytes: [0; STACK_BYTES],
+    };
+}
+
+static mut EMERGENCY: Stack = Stack::EMPTY;
+static EMERGENCY_TOP: AtomicPtr<u8> =
+    AtomicPtr::new((&raw mut EMERGENCY).cast::<u8>().wrapping_add(STACK_BYTES));
 
 #[unsafe(no_mangle)]
 static LIMEN_RISCV_TERMINAL: TerminalSet =
     TerminalSet::new::<SupervisorTerminal>(&EMERGENCY_TOP, terminal_report);
 
+static mut PEER_STACK: Stack = Stack::EMPTY;
+
+#[repr(C)]
+struct InterruptStack {
+    stack: Stack,
+    resident: &'static Resident,
+}
+
+const _: () = assert!(offset_of!(InterruptStack, resident) == STACK_BYTES);
+
+static mut INTERRUPT_STACK: InterruptStack = InterruptStack {
+    stack: Stack::EMPTY,
+    resident: &PROCESSOR_RESIDENT,
+};
+
+#[unsafe(no_mangle)]
+static LIMEN_RISCV_EXECUTION: ExecutionSet = ExecutionSet::new::<SupervisorExecution>(Callbacks {
+    dispatch: interrupt,
+    capture_user: reject_user,
+    panic_stack: no_panic_stack,
+    suspend: unexpected_suspend,
+});
+
 global_asm!(
     r#"
     .section .bss.limen_major_stack,"aw",@nobits
     .balign 16
-    .space 16384
-
-    .section .text
-    .balign 4
-processor_test_trap:
-    addi sp, sp, -16
-    sd t0, 0(sp)
-    sd t1, 8(sp)
-    csrr t0, scause
-    li t1, 0x8000000000000001
-    bne t0, t1, .Lunexpected
-    la t0, PROCESSOR_RESIDENT
-    bne tp, t0, .Lunexpected
-    ld t1, {extension}(tp)
-    bnez t1, .Lunexpected
-    csrci sip, 2
-    addi t1, tp, {interrupts}
-    li t0, 1
-    amoadd.d.rl zero, t0, (t1)
-    ld t0, 0(sp)
-    ld t1, 8(sp)
-    addi sp, sp, 16
-    sret
-.Lunexpected:
-    tail processor_test_unexpected
+    .space {bytes}
 "#,
-    extension = const NativePrefix::EXTENSION_WINDOW,
-    interrupts = const offset_of!(Resident, interrupts),
+    bytes = const STACK_BYTES,
 );
 
 unsafe extern "C" {
@@ -129,19 +133,90 @@ fn received() -> usize {
     PROCESSOR_RESIDENT.interrupts.load(Ordering::Acquire)
 }
 
+struct SwitchWitness {
+    original: Saved,
+    peer: Saved,
+    entered: bool,
+}
+
+extern "C" fn peer(argument: *const ()) -> ! {
+    let witness = argument.cast_mut().cast::<SwitchWitness>();
+    let base = (&raw const PEER_STACK).addr();
+    assert!((base..base + STACK_BYTES).contains(&local::stack_pointer()));
+    assert_eq!(local::address(), resident_address());
+    unsafe {
+        (&raw mut (*witness).entered).write(true);
+        (LIMEN_RISCV_EXECUTION.switch)(
+            &raw mut (*witness).peer,
+            &raw const (*witness).original,
+            argument,
+        );
+    }
+    panic!("unexpected return to independent peer");
+}
+
+fn check_switch() {
+    let top = (&raw const PEER_STACK).addr() + STACK_BYTES;
+    let mut witness = SwitchWitness {
+        original: Saved::EMPTY,
+        peer: Saved::from_entry(top, peer),
+        entered: false,
+    };
+    unsafe {
+        (LIMEN_RISCV_EXECUTION.switch)(
+            &raw mut witness.original,
+            &raw const witness.peer,
+            (&raw mut witness).cast(),
+        );
+    }
+    let ordinary = (&raw const _major_stack_start).addr()..(&raw const _major_stack_end).addr();
+    assert!(ordinary.contains(&local::stack_pointer()));
+    assert!(witness.entered);
+    write("PASS processor-metal-guest native RV64 switch restored the original frame\n");
+}
+
+extern "C" fn interrupt(frame: &mut Frame, cause: usize) -> bool {
+    let base = (&raw const INTERRUPT_STACK).addr();
+    let ordinary = (&raw const _major_stack_start).addr()..(&raw const _major_stack_end).addr();
+    assert_eq!(cause, (1 << (usize::BITS - 1)) | 1);
+    assert_eq!(local::address(), resident_address());
+    assert_eq!(frame.registers[4], resident_address());
+    assert_eq!(frame.extension, 0);
+    assert!(ordinary.contains(&frame.registers[2]));
+    assert!((base..base + STACK_BYTES).contains(&local::stack_pointer()));
+    unsafe { asm!("csrci sip, 2", options(nostack)) };
+    PROCESSOR_RESIDENT
+        .interrupts
+        .fetch_add(1, Ordering::Release);
+    true
+}
+
+extern "C" fn reject_user(_: &Frame, _: usize) -> *const Frame {
+    core::ptr::null()
+}
+
+extern "C" fn no_panic_stack() -> usize {
+    0
+}
+
+extern "C" fn unexpected_suspend(_: *mut ()) {
+    panic!("independent image admitted no extension window");
+}
+
 unsafe extern "C" fn processor_test_main(hart: usize, dtb: usize, stack: usize) -> ! {
     assert_eq!(hart, 0);
     assert!((IMAGE_LOAD..DTB_WINDOW_END).contains(&resident_address()));
     assert!((IMAGE_LOAD..DTB_WINDOW_END).contains(&dtb));
     assert_eq!(stack, (&raw const _major_stack_end).addr());
     assert!(protect().is_none());
-    unsafe {
-        asm!(
-            "lla t0, processor_test_trap", "csrw stvec, t0",
-            out("t0") _, options(nostack),
-        )
-    };
     unsafe { local::install(resident_address()) };
+    check_switch();
+    unsafe {
+        (LIMEN_RISCV_EXECUTION.install)(EntryRegisters {
+            vector: LIMEN_RISCV_EXECUTION.vector as *const () as usize,
+            scratch: (&raw const INTERRUPT_STACK.resident).addr(),
+        })
+    };
     assert!(!enabled());
 
     let outer = protect().unwrap();
@@ -165,6 +240,7 @@ unsafe extern "C" fn processor_test_main(hart: usize, dtb: usize, stack: usize) 
         if received() == 1 {
             assert!(enabled());
             write("PASS processor-metal-guest original mask restored; received=1\n");
+            write("PASS processor-metal-guest native IRQ capture restored the interrupted frame\n");
             unsafe {
                 asm!(
                     "csrci sstatus, 2", "csrw stvec, {vector}", "unimp",
@@ -182,7 +258,7 @@ fn terminal_report(observation: Observation, panic_sp: Option<usize>) -> ! {
     let ordinary = (&raw const _major_stack_start).addr()..(&raw const _major_stack_end).addr();
     let emergency = (&raw const EMERGENCY).addr();
     assert!(ordinary.contains(&observation.stack));
-    assert!((emergency..emergency + EMERGENCY_BYTES).contains(&local::stack_pointer()));
+    assert!((emergency..emergency + STACK_BYTES).contains(&local::stack_pointer()));
     assert_eq!(observation.cause, 2);
     assert!(panic_sp.is_none());
     assert!(EMERGENCY_TOP.load(Ordering::Acquire).is_null());
@@ -200,12 +276,6 @@ fn write(text: &str) {
             uart.write_volatile(byte);
         }
     }
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn processor_test_unexpected() -> ! {
-    write("FAIL processor-metal-guest unexpected trap\n");
-    outcome::finish(false)
 }
 
 #[panic_handler]

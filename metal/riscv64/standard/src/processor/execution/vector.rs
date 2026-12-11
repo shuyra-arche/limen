@@ -1,10 +1,16 @@
 //! Actual VLEN-dependent vector image and native control fields.
 
 use core::arch::{asm, global_asm};
+use metal::processor::execution::riscv64::{
+    VS_MASK,
+    extension::{Preservation, Registers},
+};
 
-use crate::metal::processor::treaty::{ProcessorId, extension::Preservation};
-
-use super::{Component, Group};
+pub(super) const REGISTERS: Registers = Registers {
+    initialize: limen_vector_initialize,
+    install: limen_vector_install,
+    preserve: limen_vector_preserve,
+};
 
 pub(super) unsafe fn vlenb() -> usize {
     let bytes: usize;
@@ -15,27 +21,12 @@ pub(super) unsafe fn vlenb() -> usize {
             "csrs sstatus, {mask}",
             "csrr {bytes}, 0xc22",
             "csrc sstatus, {mask}",
-            mask = in(reg) 0x600usize,
+            mask = in(reg) VS_MASK,
             bytes = out(reg) bytes,
             options(nostack),
         );
     }
     bytes
-}
-
-pub(super) fn component(processor: ProcessorId, bytes: usize) -> Option<Component> {
-    if !(16..=8192).contains(&bytes) || !bytes.is_power_of_two() {
-        return None;
-    }
-    Some(Component {
-        group: Group::Vector,
-        processor,
-        // vl, vtype, vstart, vcsr, then all 32 registers.
-        words: 4 + 4 * bytes,
-        initialize: limen_vector_initialize,
-        install: limen_vector_install,
-        preserve: limen_vector_preserve,
-    })
 }
 
 unsafe extern "C" {

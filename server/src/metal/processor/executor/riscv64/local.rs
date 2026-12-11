@@ -24,7 +24,6 @@ pub(in crate::metal::processor::executor) struct Storage {
 }
 
 const _: () = assert!(offset_of!(Storage, native) == 0);
-pub(in crate::metal::processor) const EXTENSION_WINDOW: usize = ExtensionWindow::EXTENSION_WINDOW;
 
 impl Storage {
     pub(in crate::metal::processor::executor) const fn new() -> Self {

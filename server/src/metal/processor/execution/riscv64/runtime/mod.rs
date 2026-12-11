@@ -1,5 +1,7 @@
 //! Permanent supervisor runtime traps.
 
+use metal::processor::execution::riscv64::Callbacks;
+
 mod capture;
 mod fault;
 mod installation;
@@ -39,4 +41,11 @@ mod ext_appointment;
 pub use ext_appointment::{
     PlicAperture, PlicService, UserPlicLease, UserPlicObservation, UserPlicResources,
     UserPlicStorage,
+};
+
+pub(super) const CALLBACKS: Callbacks = Callbacks {
+    dispatch: capture::dispatch,
+    capture_user: user::capture,
+    panic_stack: panic_stack::select,
+    suspend: super::extension::suspend,
 };

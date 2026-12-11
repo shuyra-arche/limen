@@ -12,3 +12,22 @@ pub(super) mod profile;
 pub(super) mod runtime;
 #[cfg(all(limen_target, target_arch = "riscv64"))]
 pub(in crate::metal) mod terminal;
+
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+use metal::processor::execution::riscv64::{Execution, ExecutionSet};
+
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+unsafe extern "Rust" {
+    static LIMEN_RISCV_EXECUTION: ExecutionSet;
+}
+
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+fn execution() -> &'static ExecutionSet {
+    unsafe { &LIMEN_RISCV_EXECUTION }
+}
+
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[doc(hidden)]
+pub const fn configure<E: Execution>() -> ExecutionSet {
+    ExecutionSet::new::<E>(runtime::CALLBACKS)
+}

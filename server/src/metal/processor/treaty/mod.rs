@@ -33,6 +33,24 @@ pub use super::execution::riscv64::terminal::configure as riscv_terminal;
 #[doc(hidden)]
 pub use super::executor::riscv64::configure as riscv_startup;
 
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[doc(hidden)]
+pub use super::execution::riscv64::configure as riscv_execution;
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[doc(hidden)]
+pub use metal::processor::execution::riscv64::ExecutionSet as RiscvExecutionSet;
+
+/// Select the native RV64 execution operations for the original Server Image.
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[macro_export]
+macro_rules! limen_riscv_execution {
+    ($execution:ty) => {
+        #[unsafe(no_mangle)]
+        static LIMEN_RISCV_EXECUTION: $crate::metal::processor::treaty::RiscvExecutionSet =
+            $crate::metal::processor::treaty::riscv_execution::<$execution>();
+    };
+}
+
 #[cfg(all(limen_target, target_arch = "aarch64"))]
 #[doc(hidden)]
 pub use super::executor::aarch64::LaunchLayout as ArmLaunchLayout;

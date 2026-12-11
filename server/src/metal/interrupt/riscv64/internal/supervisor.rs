@@ -162,8 +162,7 @@ mod native {
         }
 
         pub(crate) fn pending(&self) -> bool {
-            let pending = unsafe { (LIMEN_SUPERVISOR_INTERRUPTS.pending)() };
-            pending & self.cause.mask() != 0
+            super::observed_pending(self.cause)
         }
     }
 
@@ -195,6 +194,12 @@ pub(in crate::metal) use native::Delivery;
 #[cfg(all(limen_target, target_arch = "riscv64"))]
 pub(in crate::metal) fn all_masked() -> bool {
     native::enabled() == 0
+}
+
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+pub(in crate::metal) fn observed_pending(cause: Cause) -> bool {
+    let pending = unsafe { (LIMEN_SUPERVISOR_INTERRUPTS.pending)() };
+    pending & cause.mask() != 0
 }
 
 #[cfg(all(limen_target, target_arch = "riscv64"))]

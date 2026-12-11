@@ -4,7 +4,7 @@ use core::arch::{asm, naked_asm};
 use metal::processor::entry::riscv64::{LocalPanic, Observation, Terminal, TerminalSet, Vector};
 
 unsafe extern "Rust" {
-    static LIMEN_RISCV_TERMINAL: TerminalSet;
+    pub(super) static LIMEN_RISCV_TERMINAL: TerminalSet;
 }
 
 pub struct SupervisorTerminal;

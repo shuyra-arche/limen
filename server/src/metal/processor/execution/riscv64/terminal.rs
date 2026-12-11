@@ -5,7 +5,7 @@ use metal::processor::entry::riscv64::{Entry, Observation, Terminal, TerminalSet
 use crate::metal::processor::execution::terminal::trap;
 
 unsafe extern "Rust" {
-    pub(super) static LIMEN_RISCV_TERMINAL: TerminalSet;
+    static LIMEN_RISCV_TERMINAL: TerminalSet;
 }
 
 #[doc(hidden)]

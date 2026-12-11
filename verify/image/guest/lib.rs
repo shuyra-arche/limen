@@ -30,7 +30,9 @@ pub use metal_platform::riscv64::SbiTransport;
 pub use metal_platform::riscv64::SupervisorRegisters;
 #[cfg(limen_handoff = "sbi")]
 #[doc(hidden)]
-pub use metal_platform::riscv64::{SupervisorStartup, SupervisorTerminal, rv64_sbi_entry};
+pub use metal_platform::riscv64::{
+    SupervisorExecution, SupervisorStartup, SupervisorTerminal, rv64_sbi_entry,
+};
 #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 #[doc(hidden)]
 pub use metal_platform::uefi::CacheMaintenance;

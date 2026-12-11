@@ -134,6 +134,7 @@ macro_rules! entry {
     };
     (@major $stack:expr, $nodes:expr) => {
         $crate::rv64_sbi_entry!();
+        limen_server::limen_riscv_execution!($crate::SupervisorExecution);
         limen_server::limen_supervisor_interrupts!($crate::SupervisorRegisters);
         $crate::limen_riscv_major!(
             stack: $stack,

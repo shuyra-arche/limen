@@ -1,18 +1,13 @@
 //! The actual RV64 supervisor status fields used by the integer profile.
 
-pub(in crate::metal) const SIE: usize = 1 << 1;
-pub(in crate::metal::processor) const SUPERVISOR_PREVIOUS: usize = 1 << 8;
+#[cfg(test)]
+use metal::processor::execution::riscv64::WRITABLE_EXTENSIONS;
+use metal::processor::execution::riscv64::{EXTENSION_MASK, SIE, SUPERVISOR_PREVIOUS};
+
 const FS_SHIFT: u32 = 13;
 const VS_SHIFT: u32 = 9;
 const XS_SHIFT: u32 = 15;
 const FIELD: usize = 3;
-
-/// FS and VS may be cleared; XS is a read-only summary of other extensions.
-pub(in crate::metal::processor) const FS_MASK: usize = FIELD << FS_SHIFT;
-pub(in crate::metal::processor) const VS_MASK: usize = FIELD << VS_SHIFT;
-pub(in crate::metal) const WRITABLE_EXTENSIONS: usize = FS_MASK | VS_MASK;
-pub(in crate::metal::processor) const EXTENSION_MASK: usize =
-    WRITABLE_EXTENSIONS | (FIELD << XS_SHIFT);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Extension {

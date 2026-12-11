@@ -1,7 +1,5 @@
 //! Native supervisor entry admission, installation and readback.
 
-use core::arch::asm;
-
 use crate::metal::{
     interrupt::riscv64::internal::supervisor,
     processor::{
@@ -14,8 +12,7 @@ use crate::metal::{
     },
 };
 
-use super::super::profile;
-use super::capture::vector;
+use super::super::{execution, profile};
 
 impl RuntimeTrap {
     pub(in crate::metal::processor) fn ordinary_context(&self) -> bool {
@@ -50,7 +47,7 @@ unsafe impl RuntimeInstallation for RuntimeTrap {
 
     fn required(&self) -> Self::Controls {
         machine::Entry {
-            vector: vector as *const () as usize,
+            vector: execution().vector as *const () as usize,
             scratch: self.material.stack.top(),
         }
     }
@@ -71,18 +68,7 @@ unsafe impl RuntimeInstallation for RuntimeTrap {
         // The common installer holds the one-time claim on this ordinary
         // Executor. Bind its actual resident before any control is written.
         unsafe { self.material.bind_resident(resident) };
-        let entry = self.required();
-        // The old vector uses its independent terminal stack without consulting
-        // sscratch. After stvec changes, the new vector has its full stack.
-        unsafe {
-            asm!(
-                "csrw sscratch, {stack}",
-                "csrw stvec, {vector}",
-                stack = in(reg) entry.scratch,
-                vector = in(reg) entry.vector,
-                options(nostack),
-            );
-        }
+        unsafe { (execution().install)(self.required()) };
         Ok(())
     }
 
