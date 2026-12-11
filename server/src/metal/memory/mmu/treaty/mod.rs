@@ -2,17 +2,17 @@
 
 pub(crate) use super::external::usage::controller as external;
 pub use super::internal::installation::Installation;
-mod format;
 mod material;
 pub use super::internal::installation::{Context, LocalContext, LocalInstall};
-pub use format::{TableFormat, TableLayout};
 pub use material::{TableMaterial, TableMaterialInfo};
 
 pub use metal::memory::mmu::binding::{
     BindingChange, BindingCommand, BindingControl, BindingEffect, BindingObservation,
     BindingProgress, BindingRejection, BindingSubmission,
 };
-pub use metal::memory::mmu::{LeafAccess, Memory, Privilege, SwitchError};
+pub use metal::memory::mmu::{
+    LeafAccess, Memory, Privilege, SwitchError, TableFormat, TableLayout,
+};
 
 use crate::metal::module::treaty::Contract;
 

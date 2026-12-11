@@ -146,13 +146,14 @@ impl Controller<'_> {
     }
 }
 
-impl TreeBinding for Controller<'_> {
+// The IVHD scope and the native device entry validate the exact row.
+unsafe impl TreeBinding for Controller<'_> {
     type Format = Format;
 
     fn tree_context(
         &self,
         format: Format,
-        root: PhysicalAddress,
+        root: u64,
         requester: u32,
         tag: u32,
     ) -> Result<Context, Error> {
@@ -163,7 +164,7 @@ impl TreeBinding for Controller<'_> {
         let context = Context {
             requester,
             domain: u16::try_from(tag).map_err(|_| Error::Address)?,
-            root,
+            root: PhysicalAddress::new(root),
             levels: format.levels() as u8,
         };
         context.device_entry()?;

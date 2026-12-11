@@ -17,7 +17,7 @@ use crate::metal::{
     },
     sync::treaty::TurnMode,
 };
-use limen_treaty::model::{ExternalAddress, PhysicalAddress};
+use limen_treaty::model::PhysicalAddress;
 
 impl From<Access> for LeafAccess {
     fn from(access: Access) -> Self {
@@ -33,22 +33,22 @@ unsafe impl Format for Sv39 {
     fn levels(self) -> usize {
         3
     }
-    fn accepts_iova(self, address: ExternalAddress) -> bool {
-        crate::metal::memory::mmu::sv::is_canonical(address.get(), 39)
+    fn accepts_iova(self, address: u64) -> bool {
+        crate::metal::memory::mmu::sv::is_canonical(address, 39)
     }
-    fn table_page(self, address: PhysicalAddress) -> bool {
-        self.branch_entry(address).is_ok()
+    fn table_page(self, address: u64) -> bool {
+        self.branch_entry(PhysicalAddress::new(address)).is_ok()
     }
-    fn branch_word(self, _level: usize, child: PhysicalAddress) -> Option<u64> {
-        self.branch_entry(child).ok()
+    fn branch_word(self, _level: usize, child: u64) -> Option<u64> {
+        self.branch_entry(PhysicalAddress::new(child)).ok()
     }
-    fn leaf_word(self, frame: PhysicalAddress, access: LeafAccess) -> Option<u64> {
+    fn leaf_word(self, frame: u64, access: LeafAccess) -> Option<u64> {
         let access = match access {
             LeafAccess::Read => Access::Read,
             LeafAccess::ReadWrite => Access::ReadWrite,
             LeafAccess::Write => return None,
         };
-        self.leaf_entry(frame, access).ok()
+        self.leaf_entry(PhysicalAddress::new(frame), access).ok()
     }
     unsafe fn publish(self, _bytes: *const u8, _length: usize) {
         #[cfg(all(limen_target, target_arch = "riscv64"))]
@@ -58,12 +58,14 @@ unsafe impl Format for Sv39 {
     }
 }
 
-impl TreeBinding for Controller<'_> {
+// The observed profile fixes Sv39. Native binding checks the exact device,
+// root and PSCID against the retained directory.
+unsafe impl TreeBinding for Controller<'_> {
     type Format = Sv39;
     fn tree_context(
         &self,
         format: Sv39,
-        root: PhysicalAddress,
+        root: u64,
         device: u32,
         pscid: u32,
     ) -> Result<Context<Roots>, Error> {
@@ -73,7 +75,7 @@ impl TreeBinding for Controller<'_> {
         Ok(Context {
             device,
             pscid,
-            root: root.into(),
+            root: PhysicalAddress::new(root).into(),
         })
     }
     fn busy() -> Error {

@@ -127,11 +127,11 @@ pub fn check(boot: Boot<'_>) {
         unsafe { Controller::admit(registers, DeviceOrder::native(), storage) }.unwrap();
     let format = controller.format().unwrap();
     assert_eq!(
-        controller.tree_context(format, directory, route.input, 256),
+        controller.tree_context(format, directory.get(), route.input, 256),
         Err(smmu::Error::Rejected)
     );
     assert_eq!(
-        controller.tree_context(format, directory, 64, 0),
+        controller.tree_context(format, directory.get(), 64, 0),
         Err(smmu::Error::Rejected)
     );
     unsafe { controller.begin_abort_bypass() }.unwrap();

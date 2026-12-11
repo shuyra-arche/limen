@@ -8,7 +8,7 @@ use crate::metal::memory::mmu::external::{
     table::{Format as TableFormat, LeafAccess},
     usage::TreeBinding,
 };
-use limen_treaty::model::{ExternalAddress, PhysicalAddress};
+use limen_treaty::model::PhysicalAddress;
 
 unsafe impl TableFormat for Format {
     fn levels(self) -> usize {
@@ -20,24 +20,24 @@ unsafe impl TableFormat for Format {
         if level == 2 { 4 } else { 512 }
     }
 
-    fn accepts_iova(self, address: ExternalAddress) -> bool {
-        u32::try_from(address.get()).is_ok()
+    fn accepts_iova(self, address: u64) -> bool {
+        u32::try_from(address).is_ok()
     }
 
-    fn table_page(self, address: PhysicalAddress) -> bool {
-        self.branch(address).is_ok()
+    fn table_page(self, address: u64) -> bool {
+        self.branch(PhysicalAddress::new(address)).is_ok()
     }
 
-    fn branch_word(self, level: usize, child: PhysicalAddress) -> Option<u64> {
+    fn branch_word(self, level: usize, child: u64) -> Option<u64> {
         match level {
-            1 | 2 => self.branch(child).ok(),
+            1 | 2 => self.branch(PhysicalAddress::new(child)).ok(),
             _ => None,
         }
     }
 
-    fn leaf_word(self, frame: PhysicalAddress, access: LeafAccess) -> Option<u64> {
+    fn leaf_word(self, frame: u64, access: LeafAccess) -> Option<u64> {
         self.leaf(
-            frame,
+            PhysicalAddress::new(frame),
             match access {
                 LeafAccess::Read => Access::Read,
                 LeafAccess::Write => Access::Write,
@@ -66,13 +66,14 @@ unsafe impl TableFormat for Format {
     }
 }
 
-impl TreeBinding for Controller<'_> {
+// The stream table, admitted stage-two format and VMID bound the context.
+unsafe impl TreeBinding for Controller<'_> {
     type Format = Format;
 
     fn tree_context(
         &self,
         format: Format,
-        root: PhysicalAddress,
+        root: u64,
         requester: u32,
         tag: u32,
     ) -> Result<Context, Error> {
@@ -85,7 +86,7 @@ impl TreeBinding for Controller<'_> {
         let vmid = u8::try_from(tag).map_err(|_| Error::Rejected)?;
         Ok(Context {
             stream: requester,
-            root,
+            root: PhysicalAddress::new(root),
             vmid,
         })
     }

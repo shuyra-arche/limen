@@ -251,10 +251,11 @@ impl<M: TableMaterial, F: TableFormat> Position<M, F> {
                         parent: self.id,
                         index: branch.index,
                     })
-                    || !self
-                        .store
-                        .format
-                        .matches_branch(level, page.physical().start(), encoded)
+                    || !self.store.format.matches_branch(
+                        level,
+                        page.physical().start().get(),
+                        encoded,
+                    )
                 {
                     return Err(TableError::State);
                 }

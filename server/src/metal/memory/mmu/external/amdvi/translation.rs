@@ -2,7 +2,7 @@
 
 use crate::metal::memory::mmu::external::table::{Format as TableFormat, LeafAccess};
 use core::sync::atomic::{Ordering, fence};
-use limen_treaty::model::{ExternalAddress, PhysicalAddress};
+use limen_treaty::model::PhysicalAddress;
 
 const ADDRESS: u64 = 0x000f_ffff_ffff_f000;
 
@@ -21,19 +21,18 @@ impl Format {
         }
     }
 
-    fn page(address: PhysicalAddress) -> Option<u64> {
-        let address = address.get();
+    fn page(address: u64) -> Option<u64> {
         (address != 0 && address & !ADDRESS == 0).then_some(address)
     }
 
     pub(super) fn root(self, address: PhysicalAddress) -> Option<u64> {
-        Some(Self::page(address)? | (u64::from(self.levels) << 9) | 3 | (3 << 61))
+        Some(Self::page(address.get())? | (u64::from(self.levels) << 9) | 3 | (3 << 61))
     }
 
     /// A present, readable and writable 4 KiB terminal entry in the existing
     /// host translation format. The owner supplies and retains the actual page.
     pub fn read_write_leaf(self, frame: PhysicalAddress) -> Option<u64> {
-        self.leaf_word(frame, LeafAccess::ReadWrite)
+        self.leaf_word(frame.get(), LeafAccess::ReadWrite)
     }
 }
 
@@ -45,22 +44,22 @@ unsafe impl TableFormat for Format {
         usize::from(self.levels)
     }
 
-    fn accepts_iova(self, address: ExternalAddress) -> bool {
-        address.get() >> (12 + 9 * self.levels) == 0
+    fn accepts_iova(self, address: u64) -> bool {
+        address >> (12 + 9 * self.levels) == 0
     }
 
-    fn table_page(self, address: PhysicalAddress) -> bool {
+    fn table_page(self, address: u64) -> bool {
         Self::page(address).is_some()
     }
 
-    fn branch_word(self, level: usize, child: PhysicalAddress) -> Option<u64> {
+    fn branch_word(self, level: usize, child: u64) -> Option<u64> {
         if level == 0 || level >= self.levels() {
             return None;
         }
         Some(Self::page(child)? | ((level as u64) << 9) | (3 << 61) | 1)
     }
 
-    fn leaf_word(self, frame: PhysicalAddress, access: LeafAccess) -> Option<u64> {
+    fn leaf_word(self, frame: u64, access: LeafAccess) -> Option<u64> {
         let rights: u64 = match access {
             LeafAccess::Read => 1,
             LeafAccess::Write => 2,

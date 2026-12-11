@@ -107,7 +107,7 @@ pub(in crate::metal::memory::mmu) unsafe fn walk<M: TableMaterial, F: TableForma
                 position
                     .page(&mut state.node)?
                     .read_live(held, store.format, level, index)?;
-            if !store.format.matches_branch(level, physical, entry) {
+            if !store.format.matches_branch(level, physical.get(), entry) {
                 return Err(TableError::Scope);
             }
             Ok(())

@@ -2,10 +2,9 @@
 
 use core::mem::MaybeUninit;
 use core::ptr::NonNull;
-use limen_treaty::model::{ByteLength, PhysicalAddress};
 
 pub struct TableLayout {
-    pub bytes: ByteLength,
+    pub bytes: u64,
     pub alignment: usize,
     pub entries: usize,
 }
@@ -24,7 +23,7 @@ pub unsafe trait TableFormat: Copy + Eq + 'static {
     type Claims;
 
     fn layout(self, level: usize) -> Option<TableLayout>;
-    fn addresses_table(self, level: usize, address: PhysicalAddress) -> bool;
+    fn addresses_table(self, level: usize, address: u64) -> bool;
     fn claims(self, level: usize) -> Self::Claims;
     fn claimed(self, claims: &Self::Claims, index: usize) -> bool;
     fn borrowed(self, root: Self::RootBorrow, index: usize) -> bool;
@@ -46,23 +45,11 @@ pub unsafe trait TableFormat: Copy + Eq + 'static {
         Self::write_private(entry, value);
     }
 
+    /// Read a live descriptor. A private-only format can omit live access.
+    ///
     /// # Safety
     /// The material keeps the original aligned live mapping retained and
     /// the caller excludes software edits for the duration of this read.
-    #[cfg(limen_target)]
-    unsafe fn read_live(
-        self,
-        level: usize,
-        bytes: NonNull<[MaybeUninit<u8>]>,
-        index: usize,
-    ) -> Option<Self::Entry>;
-
-    /// Portable formats can participate in private table construction without
-    /// implementing live descriptor reads. A tree walk rejects a missing read.
-    ///
-    /// # Safety
-    /// The original material and software exclusion must cover this read.
-    #[cfg(not(limen_target))]
     unsafe fn read_live(
         self,
         _level: usize,
@@ -73,6 +60,6 @@ pub unsafe trait TableFormat: Copy + Eq + 'static {
     }
 
     fn empty(self, level: usize) -> Self::Entry;
-    fn branch(self, level: usize, address: PhysicalAddress) -> Option<Self::Entry>;
-    fn matches_branch(self, level: usize, address: PhysicalAddress, entry: Self::Entry) -> bool;
+    fn branch(self, level: usize, address: u64) -> Option<Self::Entry>;
+    fn matches_branch(self, level: usize, address: u64, entry: Self::Entry) -> bool;
 }

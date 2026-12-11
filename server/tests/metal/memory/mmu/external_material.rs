@@ -123,7 +123,7 @@ pub(super) unsafe fn tree(
     iova: ExternalAddress,
 ) -> (Root<CellPage, ExternalFormat>, TablePages) {
     assert!(base.get().is_multiple_of(PAGE));
-    assert!(iova.get().is_multiple_of(PAGE) && format.accepts_iova(iova));
+    assert!(iova.get().is_multiple_of(PAGE) && format.accepts_iova(iova.get()));
     let levels = format.levels();
     assert!((1..=LEVELS).contains(&levels));
     let mut spending = None;

@@ -163,7 +163,7 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
             let page = stored_child.node.private()?;
             let encoded = self
                 .format
-                .branch(self.level, page.physical().start())
+                .branch(self.level, page.physical().start().get())
                 .ok_or(TableError::Layout)?;
             page.material
                 .freeze(&mut cell)
@@ -218,7 +218,7 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
             if page.exposure != (Exposure::Child { parent: id, index })
                 || !self
                     .format
-                    .matches_branch(self.level, page.physical().start(), encoded)
+                    .matches_branch(self.level, page.physical().start().get(), encoded)
             {
                 return Err(TableError::State);
             }

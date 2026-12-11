@@ -44,7 +44,7 @@ impl<M: TableMaterial, F: Format> IdleEdit<'_, M, F> {
         mode: TurnMode,
     ) -> Result<(Position<M, F>, usize), TableError<M::Error>> {
         let raw = address.get();
-        if !raw.is_multiple_of(descriptor::PAGE_BYTES) || !self.0.format().accepts_iova(address) {
+        if !raw.is_multiple_of(descriptor::PAGE_BYTES) || !self.0.format().accepts_iova(raw) {
             return Err(TableError::Layout);
         }
         let indices = [0, 1, 2].map(|level| {
@@ -79,17 +79,13 @@ impl<M: TableMaterial, F: Format> IdleEdit<'_, M, F> {
             return Err(TableError::Layout);
         }
         let interval = address.range(physical.length()).ok_or(TableError::Layout)?;
-        if !self
-            .0
-            .format()
-            .accepts_iova(ExternalAddress::new(interval.end().get() - 1))
-        {
+        if !self.0.format().accepts_iova(interval.end().get() - 1) {
             return Err(TableError::Layout);
         }
         let descriptor = self
             .0
             .format()
-            .leaf_word(physical.start(), access.into())
+            .leaf_word(physical.start().get(), access.into())
             .ok_or(TableError::Layout)?;
         let (position, index) = self.leaf(address, mode)?;
         let material = position.store.material_slot(position.id)?;

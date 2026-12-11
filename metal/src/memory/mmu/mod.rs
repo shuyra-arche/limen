@@ -2,6 +2,9 @@
 
 pub mod binding;
 pub mod descriptor;
+pub mod device;
+mod format;
+pub use format::{TableFormat, TableLayout};
 
 /// Exact leaf access shared by CPU descriptor encoders.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
