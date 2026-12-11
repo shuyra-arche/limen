@@ -4,9 +4,57 @@ use core::{
     arch::{asm, x86_64::__cpuid},
     sync::atomic::{Ordering, compiler_fence},
 };
-use metal::memory::mmu::native::{Maintenance, RootRegister};
+use metal::memory::mmu::{
+    native::{Maintenance, RootRegister},
+    x86_64::{Controls, LongModeTranslation, PhysicalFeatures},
+};
 
 pub struct Translation;
+
+unsafe impl LongModeTranslation for Translation {
+    unsafe fn controls() -> Controls {
+        const EFER: u32 = 0xc000_0080;
+        const PAT: u32 = 0x277;
+        let (cr0, cr3, cr4);
+        unsafe {
+            asm!(
+                "mov {}, cr0", "mov {}, cr3", "mov {}, cr4",
+                out(reg) cr0, out(reg) cr3, out(reg) cr4, options(nostack, nomem),
+            )
+        };
+        let efer = unsafe { read_msr(EFER) };
+        let pat = (__cpuid(0).eax >= 1 && __cpuid(1).edx & (1 << 16) != 0)
+            .then(|| unsafe { read_msr(PAT) });
+        Controls {
+            cr0,
+            cr3,
+            cr4,
+            efer,
+            pat,
+        }
+    }
+
+    fn flags() -> usize {
+        crate::processor::flags()
+    }
+
+    fn features() -> Option<PhysicalFeatures> {
+        (__cpuid(0x8000_0000).eax >= 0x8000_0008).then(|| PhysicalFeatures {
+            address_size: __cpuid(0x8000_0008).eax,
+            extended: __cpuid(0x8000_0001).edx,
+        })
+    }
+}
+
+unsafe fn read_msr(index: u32) -> u64 {
+    let (low, high): (u32, u32);
+    unsafe {
+        asm!(
+            "rdmsr", in("ecx") index, out("eax") low, out("edx") high, options(nostack, nomem),
+        )
+    };
+    u64::from(high) << 32 | u64::from(low)
+}
 
 // These operations are confined to the admitted untagged, non-global context.
 unsafe impl Maintenance for Translation {

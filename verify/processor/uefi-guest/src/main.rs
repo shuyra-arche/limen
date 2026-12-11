@@ -40,6 +40,8 @@ limen_server::limen_mmu_maintenance!(platform::MmuRegisters);
 #[cfg(target_arch = "x86_64")]
 limen_server::limen_mmu_root!(platform::MmuRegisters);
 #[cfg(target_arch = "x86_64")]
+limen_server::limen_x86_translation!(platform::MmuRegisters);
+#[cfg(target_arch = "x86_64")]
 limen_server::limen_xapic_registers!(platform::XapicRegisters);
 #[cfg(target_arch = "aarch64")]
 limen_server::limen_cache_publication!(platform::CacheMaintenance);

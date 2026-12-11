@@ -1,7 +1,11 @@
 //! Bounded Sv39 address handoff for a trusted RV64 major image.
-use crate::metal::memory::mmu::internal::riscv64::{context::Context, format::Format};
-use core::{arch::asm, ops::Range};
+use crate::metal::memory::mmu::{
+    internal::riscv64::{context::Context, format::Format},
+    native_ops::riscv_translation,
+};
+use core::ops::Range;
 use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
+use metal::{memory::mmu::riscv64::BootHandoff, processor::execution::riscv64::SIE};
 
 const PAGE: usize = 4096;
 const SLOTS: usize = 512;
@@ -362,41 +366,32 @@ impl Prepared<'static> {
         expected_header: u64,
         arguments: [usize; 2],
     ) -> Result<core::convert::Infallible, Reject> {
-        let (satp, sstatus, sp, stvec, pc): (usize, usize, usize, usize, usize);
-        unsafe {
-            asm!(
-                "csrr {satp}, satp", "csrr {sstatus}, sstatus", "mv {sp}, sp",
-                "csrr {stvec}, stvec", "auipc {pc}, 0",
-                satp = out(reg) satp, sstatus = out(reg) sstatus, sp = out(reg) sp,
-                stvec = out(reg) stvec, pc = out(reg) pc, options(nostack),
-            );
-        }
-        if satp != 0
-            || sstatus & 2 != 0
-            || !self.stack.contains(&sp)
-            || stvec & 3 != 0
-            || !self.code.contains(&stvec)
-            || !self.code.contains(&pc)
+        let operations = riscv_translation();
+        let before = unsafe { (operations.boot_controls)() };
+        if before.satp != 0
+            || before.status & SIE != 0
+            || !self.stack.contains(&before.stack)
+            || before.vector & 3 != 0
+            || !self.code.contains(&before.vector)
+            || !self.code.contains(&before.pc)
+            || !self
+                .code
+                .contains(&(operations.enter as *const () as usize))
         {
             return Err(Reject::Machine);
         }
-        let context = self.context();
-        unsafe {
-            asm!(
-                "fence rw, rw",
-                "fence.i", "sfence.vma zero, zero", "csrw satp, a0",
-                "sfence.vma zero, zero", "csrr t0, satp",
-                "beq t0, a0, 2f", "beqz t0, 4f",
-                // Unexpected non-Bare control never returns ownership.
-                "3: wfi", "j 3b",
-                "2: jr {entry}", "4:",
-                in("a0") context.bits(), in("a1") self.stack_top,
-                in("a2") self.vector, in("a3") self.load,
-                in("a4") self.description, in("a5") expected_header,
-                in("a6") arguments[0], in("a7") arguments[1],
-                entry = in(reg) self.entry, out("t0") _, options(nostack),
-            );
-        }
+        let handoff = BootHandoff {
+            satp: self.context().bits(),
+            stack: self.stack_top,
+            vector: self.vector,
+            load: self.load,
+            description: self.description,
+            first_word: expected_header,
+            arguments,
+            entry: self.entry,
+        };
+        // The only return from the native handoff proves that Bare is unchanged.
+        unsafe { (operations.enter)(handoff) };
         Err(Reject::Machine)
     }
 }

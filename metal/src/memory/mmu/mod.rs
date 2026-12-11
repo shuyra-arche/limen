@@ -6,6 +6,8 @@ pub mod descriptor;
 pub mod device;
 mod format;
 pub mod native;
+pub mod riscv64;
+pub mod x86_64;
 pub use format::{TableFormat, TableLayout};
 
 /// Exact leaf access shared by CPU descriptor encoders.

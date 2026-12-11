@@ -30,9 +30,7 @@ unsafe impl Execution for LongModeExecution {
     }
 
     fn flags() -> usize {
-        let flags;
-        unsafe { asm!("pushfq", "pop {}", out(reg) flags, options(preserves_flags)) };
-        flags
+        super::flags()
     }
 
     fn task_selector() -> u16 {

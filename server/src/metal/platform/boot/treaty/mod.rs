@@ -105,6 +105,7 @@ macro_rules! limen_riscv_major {
         $crate::limen_processor_registers!($registers);
         $crate::limen_mmu_maintenance!($mmu);
         $crate::limen_mmu_root!($mmu);
+        $crate::limen_riscv_translation!($mmu);
         #[unsafe(no_mangle)]
         static LIMEN_RISCV_MAJOR: $crate::metal::platform::boot::treaty::MajorArrival =
             $crate::metal::platform::boot::treaty::riscv_arrive;
