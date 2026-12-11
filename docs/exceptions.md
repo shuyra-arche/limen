@@ -49,6 +49,11 @@ native return change after the original occupancy and stop checks. Dropping
 the receipt leaves any unfinished comparator clearing with Timer; reception
 is neither complete hardware clearing nor evidence of actual Unit departure.
 
+The AArch64 Backend saves and restores the original EL1 frame, including
+the admitted FP/SIMD, SVE and SME state. Server dispatch borrows that frame
+on the installed IRQ stack and determines whether to return to it or
+retain it while returning to the original dispatcher.
+
 ## x86_64 runtime entry
 
 A trusted CPL0 Executor can install permanent descriptor tables with

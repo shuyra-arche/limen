@@ -9,7 +9,7 @@ use metal::processor::entry::arm::{
 use super::protection::ALL_EXCEPTIONS;
 
 unsafe extern "Rust" {
-    static LIMEN_ARM_TERMINAL: TerminalSet;
+    pub(super) static LIMEN_ARM_TERMINAL: TerminalSet;
 }
 
 pub struct El1Terminal;

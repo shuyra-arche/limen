@@ -28,6 +28,8 @@ limen_server::limen_processor_registers!(platform::ProcessorRegisters);
 limen_server::limen_arm_startup!(platform::El1Startup);
 #[cfg(target_arch = "aarch64")]
 limen_server::limen_arm_terminal!(platform::El1Terminal);
+#[cfg(target_arch = "aarch64")]
+limen_server::limen_arm_execution!(platform::El1Execution);
 limen_server::limen_mmu_maintenance!(platform::MmuRegisters);
 #[cfg(target_arch = "x86_64")]
 limen_server::limen_mmu_root!(platform::MmuRegisters);

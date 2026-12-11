@@ -65,6 +65,24 @@ macro_rules! limen_arm_terminal {
     };
 }
 
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[doc(hidden)]
+pub use super::execution::aarch64::configure as arm_execution;
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[doc(hidden)]
+pub use metal::processor::execution::arm::ExecutionSet as ArmExecutionSet;
+
+/// Select the native AAPCS64 continuation and IRQ entry for this Image.
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[macro_export]
+macro_rules! limen_arm_execution {
+    ($execution:ty) => {
+        #[unsafe(no_mangle)]
+        static LIMEN_ARM_EXECUTION: $crate::metal::processor::treaty::ArmExecutionSet =
+            $crate::metal::processor::treaty::arm_execution::<$execution>();
+    };
+}
+
 #[cfg(limen_target)]
 pub(in crate::metal::processor) mod entry;
 pub mod extension;

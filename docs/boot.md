@@ -36,6 +36,9 @@ controls and cleans the released record before the Server requests PSCI wake.
 AArch64 images select the terminal vectors and fault-register readback with
 `limen_arm_terminal!(metal_platform::uefi::El1Terminal)`. The Server supplies
 the original emergency stack claim and diagnostic reporter.
+They bind the AAPCS64 continuation, EL1 IRQ frame and EL0 integer entry with
+`limen_arm_execution!(metal_platform::uefi::El1Execution)`. The Server supplies
+the original IRQ stack, dispatch and return authority.
 AArch64 images select the GIC Group 1 CPU registers with
 `limen_gic_cpu_registers!` and the original virtual timer comparator with
 `limen_virtual_comparator!` when using those mechanisms. They select the EL1

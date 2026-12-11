@@ -1,6 +1,7 @@
 //! Processor contracts independent of the kernel and of particular backends.
 
 pub mod entry;
+pub mod execution;
 pub mod local;
 mod protection;
 

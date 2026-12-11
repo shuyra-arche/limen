@@ -2,8 +2,6 @@
 
 use core::arch::naked_asm;
 
-pub(super) const PREDICATES: usize = 17;
-
 // With VL=128, the complete Z registers alias the Q registers exactly.
 // These prefixes run only after the native caller qualifies actual VL.
 #[unsafe(naked)]

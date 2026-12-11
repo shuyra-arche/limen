@@ -2,9 +2,7 @@
 
 use core::arch::naked_asm;
 
-pub(super) const ENABLED: usize = 1 << 2;
-pub(super) const HAS_ZT0: usize = 1 << 3;
-pub(super) const ZA_SLICES: usize = 16;
+use metal::processor::execution::arm::{HAS_ZT0, ZA_SLICES};
 
 #[unsafe(naked)]
 pub(super) unsafe extern "C" fn save_matrix(_material: *mut u128, _state: usize) {
