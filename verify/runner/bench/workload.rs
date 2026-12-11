@@ -114,17 +114,15 @@ impl Workload {
             // Keep validating historical evidence without retaining old source
             // paths or accepting a benchmark entry as its own workload.
             entry |= dedicated
-                || (path.starts_with("verify/image")
-                    && path.strip_prefix("verify/image")?.components().any(|part| {
-                        matches!(part.as_os_str().to_str(), Some("tests" | "benches"))
-                    }))
-                || (path.starts_with("server/tests/target")
-                    && path
-                        .strip_prefix("server/tests/target")?
-                        .components()
-                        .any(|part| {
-                            matches!(part.as_os_str().to_str(), Some("tests" | "benches"))
-                        }));
+                || ["verify/image", "server/verify/image", "server/tests/target"]
+                    .into_iter()
+                    .any(|prefix| {
+                        path.strip_prefix(prefix).is_ok_and(|relative| {
+                            relative.components().any(|part| {
+                                matches!(part.as_os_str().to_str(), Some("tests" | "benches"))
+                            })
+                        })
+                    });
         }
         require(owner && entry, "missing benchmark entry or owner inputs")
     }
