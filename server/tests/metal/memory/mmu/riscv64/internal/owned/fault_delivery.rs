@@ -495,7 +495,10 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
             let next = parked.redeliver(smp::fault_sign(), Fast);
             if let Ok(successor) = next {
                 // This observation still names the previous attempt.
-                assert_eq!(parked.cancel(smp::fault_sign()), Err(fault_protocol::Error::Gone));
+                assert_eq!(
+                    parked.cancel(smp::fault_sign()),
+                    Err(fault_protocol::Error::Gone)
+                );
                 assert_eq!(ORIGINAL.request(), Ok(Some(successor)));
             }
             RESULT
@@ -529,7 +532,10 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
                 // registration. Only an Armed wait can replace the attempt.
                 let attempt = ORIGINAL.request().unwrap().unwrap();
                 assert_eq!(parked.wake(sign), Ok(true));
-                assert_eq!(parked.redeliver(sign, Fast), Err(fault_protocol::Error::State));
+                assert_eq!(
+                    parked.redeliver(sign, Fast),
+                    Err(fault_protocol::Error::State)
+                );
                 assert_eq!(ORIGINAL.request(), Ok(Some(attempt)));
             }
         }
