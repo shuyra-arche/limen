@@ -7,7 +7,7 @@ use crate::metal::{
     },
     sync::treaty::TurnMode,
 };
-use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
+use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
 /// Map one complete non-executable control page inside the original window.
 /// PBMT remains zero, selecting the platform's physical memory attributes.

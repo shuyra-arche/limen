@@ -12,7 +12,7 @@ use limen_server::metal::{
     memory::mmu::treaty::{LeafAccess, Memory, Privilege},
     platform::boot::treaty,
 };
-use limen_treaty::model::{InternalAddress, PhysicalAddress};
+use metal::model::{InternalAddress, PhysicalAddress};
 use uefi::{
     Status,
     boot::{AllocateType, MemoryType},

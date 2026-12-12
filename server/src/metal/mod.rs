@@ -3,7 +3,6 @@ pub(crate) mod identity;
 pub(crate) mod index;
 pub mod interrupt;
 pub mod memory;
-pub mod module;
 pub mod platform;
 pub mod processor;
 pub mod sync;

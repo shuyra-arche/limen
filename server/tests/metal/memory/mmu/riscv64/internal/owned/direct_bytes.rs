@@ -8,7 +8,7 @@ use limen_server::basis::{
         direct::{ByteRequest, ControlOwner, Operation, Outcome, Permit},
     },
 };
-use limen_treaty::model::ByteOffset;
+use metal::model::ByteOffset;
 
 #[path = "../../../../../../basis/ordinary_ram/allocation.rs"]
 mod allocation;

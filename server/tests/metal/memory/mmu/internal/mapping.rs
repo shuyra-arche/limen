@@ -25,41 +25,8 @@ use limen_server::cross::{
         Error as DeliveryError, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage,
     },
 };
-use limen_server::{
-    basis::{
-        cage::{
-            self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
-        },
-        cell::table::{CellPage, TableError},
-        cell::{
-            self, CareId, CareMode, CarePhase, CellId, CellObject, CellPermit, CellReturn,
-            CellStorage, Rights, UseCursor, UseDiscovery, UseId, UseReceiver, UseStorage,
-        },
-        flat::CareSlice,
-        flat::{
-            self, Flat, FlatDelete, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatStorage,
-            HeldAt, HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult,
-            Phase as FlatPhase, SlotStorage,
-        },
-        flat::{
-            CareCopy, CareOutcome, CareReceipt, CareReceiver, CareRequest, CareRequestId,
-            CareRequestState, CareResult, CareZero,
-        },
-        nest::{self, NestReserve, RevocationProgress, ViewId, ViewPhase, ViewProgress},
-        pend::{self, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
-    },
-    metal::{
-        memory::{
-            access::treaty::ram::MappedRange,
-            allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
-        },
-        sync::treaty::TurnMode::Fast,
-    },
-};
-use limen_treaty::model::{
-    ByteLength, ByteOffset, ByteRange, InternalAddress, InternalRange, PageCount, PageOffset,
-    PageRange, PageSize, PhysicalAddress, PhysicalRange,
-};
+use {limen_server::{basis::{cage::{self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published}, cell::{table::{CellPage, TableError}, self, CareId, CareMode, CarePhase, CellId, CellObject, CellPermit, CellReturn, CellStorage, Rights, UseCursor, UseDiscovery, UseId, UseReceiver, UseStorage}, flat::{CareSlice, self, Flat, FlatDelete, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt, HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult, Phase as FlatPhase, SlotStorage, CareCopy, CareOutcome, CareReceipt, CareReceiver, CareRequest, CareRequestId, CareRequestState, CareResult, CareZero}, nest::{self, NestReserve, RevocationProgress, ViewId, ViewPhase, ViewProgress}, pend::{self, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend}}, metal::{memory::allocator::treaty::{AllocationConstruction, AllocationId, Allowance}, sync::treaty::TurnMode::Fast}}, metal::memory::access::treaty::ram::MappedRange};
+use {metal::model::{ByteLength, ByteOffset, ByteRange, InternalAddress, InternalRange, PageCount, PageSize, PhysicalAddress, PhysicalRange}, limen_treaty::model::{PageOffset, PageRange}};
 
 use limen_server::metal::memory::mmu::internal::OwnedTable;
 

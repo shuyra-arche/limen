@@ -49,9 +49,7 @@ use limen_server::{
         sync::treaty::{TurnAcquireError, TurnMode::Fast},
     },
 };
-use limen_treaty::model::{
-    Alignment, ByteLength, InternalAddress, InternalRange, PhysicalAddress, PhysicalRange,
-};
+use metal::model::{Alignment, ByteLength, InternalAddress, InternalRange, PhysicalAddress, PhysicalRange};
 
 use limen_server::metal::memory::mmu::internal::{OwnedBranch, OwnedTable};
 

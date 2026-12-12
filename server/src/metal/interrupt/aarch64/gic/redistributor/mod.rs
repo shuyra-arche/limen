@@ -1,10 +1,10 @@
 //! GICR geometry and an independently held frame for each described PE.
 use super::GicV3;
-use crate::metal::memory::access::treaty::register::RegisterWindow;
-#[cfg(all(limen_target, target_arch = "aarch64"))]
-use crate::metal::memory::access::treaty::register::synchronize_device;
 use core::marker::PhantomData;
-use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
+use metal::memory::access::treaty::register::RegisterWindow;
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+use metal::memory::access::treaty::register::synchronize_device;
+use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
 pub mod input;
 

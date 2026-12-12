@@ -12,7 +12,7 @@ use crate::metal::{
     },
     sync::treaty::TurnMode,
 };
-use limen_treaty::model::{ExternalAddress, PhysicalRange};
+use metal::model::{ExternalAddress, PhysicalRange};
 
 type Use<M, C> = Usage<
     M,

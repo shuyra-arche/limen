@@ -15,7 +15,7 @@ use crate::metal::{
     },
     sync::treaty::TurnMode,
 };
-use limen_treaty::model::{InternalAddress, InternalRange};
+use metal::model::{InternalAddress, InternalRange};
 
 mod control;
 mod edit;
@@ -201,7 +201,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     #[cfg(limen_target)]
     pub(crate) unsafe fn retire_boot_predecessor(
         &mut self,
-        root: limen_treaty::model::PhysicalAddress,
+        root: metal::model::PhysicalAddress,
     ) -> Result<(), SwitchError> {
         #[cfg(target_arch = "riscv64")]
         {

@@ -1,6 +1,6 @@
 //! EDU register and completion protocol shared by the PCI board fixtures.
 
-use limen_server::metal::memory::access::treaty::register::RegisterWindow;
+use metal::memory::access::treaty::register::RegisterWindow;
 
 #[path = "edu_request.rs"]
 mod request;
@@ -54,7 +54,7 @@ impl Edu {
 
 mod dma {
     use super::{BYTES, Direction as EduDirection, Edu, request};
-    use limen_server::metal::memory::access::treaty::command::{CommandControl, Direction};
+    use metal::memory::access::treaty::command::{CommandControl, Direction};
 
     // A single bounded EDU command. The QEMU timer completes its PCI memory
     // operation before clearing START. The fixture excludes other issuers.

@@ -1,6 +1,9 @@
 //! Sparse logical holdings of unique physical dispositions.
 
-use limen_treaty::model::{PageCount, PageOffset, PageRange, PageSize};
+use {
+    limen_treaty::model::{PageOffset, PageRange},
+    metal::model::{PageCount, PageSize},
+};
 
 use super::{
     cell::{self, Cell},

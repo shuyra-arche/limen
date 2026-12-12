@@ -2,7 +2,7 @@
 
 use crate::metal::sync::treaty::TurnAcquireError;
 use core::sync::atomic::Ordering::Acquire;
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 mod allowance;
 mod configuration;

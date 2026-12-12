@@ -1,5 +1,5 @@
 use super::{Context, Directory, DirectoryWord, Error, Page, Profile, Table};
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 #[test]
 fn basic_and_extended_contexts_use_their_own_directory_boundaries() {

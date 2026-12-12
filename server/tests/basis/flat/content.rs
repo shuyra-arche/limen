@@ -5,40 +5,41 @@ use crate::{
 use core::{mem::MaybeUninit, num::NonZeroUsize};
 use std::boxed::Box;
 
-use limen_treaty::model::{
-    Alignment, ByteLength, ByteOffset, ByteRange, PageCount, PageOffset, PageRange, PageSize,
+use {
+    limen_treaty::model::{PageOffset, PageRange},
+    metal::model::{Alignment, ByteLength, ByteOffset, ByteRange, PageCount, PageSize},
 };
 
-use crate::{
-    basis::{
-        cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-        cell::{CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage, UseStorage},
-        flat::CareSlice,
-        flat::{CareRequest, CareZero},
-        flat::{
-            FlatPermit, FlatRetirement, FlatRight, FlatStorage, HoldingOperation, HoldingRequest,
-            RetirementProgress, SlotStorage,
+use {
+    crate::{
+        basis::{
+            cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
+            cell::{
+                CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage, UseStorage,
+            },
+            flat::{
+                CareRequest, CareSlice, CareZero, FlatPermit, FlatRetirement, FlatRight,
+                FlatStorage, HoldingOperation, HoldingRequest, RetirementProgress, SlotStorage,
+            },
+            pend::{
+                HoldingSlot, RootSupply,
+                initial::{Initial as InitialPend, InitialSpend},
+            },
         },
-        pend::{
-            HoldingSlot, RootSupply,
-            initial::{Initial as InitialPend, InitialSpend},
+        entry::boot::{
+            Boot, Regions,
+            tests::{describe, image, organization::retired, range},
         },
-    },
-    entry::boot::{
-        Boot, Regions,
-        tests::{describe, image, organization::retired, range},
-    },
-    metal::{
-        memory::{
-            access::treaty::ram::MappedRange,
-            allocator::treaty::{
+        metal::{
+            memory::allocator::treaty::{
                 AllocationConstruction, Config, Initial, LookupObservation, MappedStorage,
                 RamPurpose, RegionOrigin, Request, Search,
             },
+            platform::{firmware::treaty::map::FirmwareMap, handoff::Descriptions},
+            sync::treaty::{TurnMode::Fast, TurnWorkspace},
         },
-        platform::{firmware::treaty::map::FirmwareMap, handoff::Descriptions},
-        sync::treaty::{TurnMode::Fast, TurnWorkspace},
     },
+    metal::memory::access::treaty::ram::MappedRange,
 };
 
 use super::index::ContentIndex;

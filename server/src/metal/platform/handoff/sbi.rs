@@ -4,13 +4,6 @@
 use super::identity_extent;
 #[cfg(limen_handoff = "sbi")]
 use super::{Descriptions, Facts};
-use crate::metal::platform::description::devicetree::{
-    ALIGNMENT, HEADER_SIZE, MAX_BLOCK_BYTES, header_layout,
-};
-use crate::metal::platform::description::treaty::devicetree::{
-    DeviceTree, Error,
-    memory::{self, DtbMemory},
-};
 #[cfg(limen_handoff = "sbi")]
 use crate::metal::processor::treaty::Terminal;
 #[cfg(limen_handoff = "sbi")]
@@ -25,6 +18,11 @@ use crate::metal::{
     processor::description::riscv64::cpu::RiscvCpus,
 };
 use core::{ops::Range, slice};
+use metal::description::devicetree::{ALIGNMENT, HEADER_SIZE, MAX_BLOCK_BYTES, header_layout};
+use metal::description::treaty::devicetree::{
+    DeviceTree, Error,
+    memory::{self, DtbMemory},
+};
 
 #[cfg(limen_handoff = "sbi")]
 static TERMINAL: Terminal = Terminal::new(Some(write_byte), Some(reset));

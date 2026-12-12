@@ -46,7 +46,7 @@ impl<'c, 's> Custody<'c, 's> {
     #[cfg(limen_target)]
     pub unsafe fn retire_boot_predecessor(
         &mut self,
-        root: limen_treaty::model::PhysicalAddress,
+        root: metal::model::PhysicalAddress,
     ) -> Result<(), Error> {
         unsafe { self.payload.root.retire_boot_predecessor(root) }.map_err(Error::Switch)
     }
@@ -106,14 +106,8 @@ impl<'c, 's> Custody<'c, 's> {
     #[cfg(limen_target)]
     pub unsafe fn appoint_boot_words(
         &mut self,
-        input: (
-            limen_treaty::model::InternalAddress,
-            limen_treaty::model::PhysicalRange,
-        ),
-        output: (
-            limen_treaty::model::InternalAddress,
-            limen_treaty::model::PhysicalRange,
-        ),
+        input: (metal::model::InternalAddress, metal::model::PhysicalRange),
+        output: (metal::model::InternalAddress, metal::model::PhysicalRange),
         slot: &'static mut core::mem::MaybeUninit<crate::metal::memory::mmu::internal::BootWords>,
         mode: TurnMode,
     ) -> Result<
@@ -347,7 +341,10 @@ use crate::basis::cell::table::TableError;
 use crate::basis::nest::{Placement, SpanId};
 use crate::metal::memory::mmu::internal::{OwnedTable, PAGE_BYTES};
 use crate::metal::memory::mmu::table::TableId;
-use limen_treaty::model::{ByteLength, InternalAddress, NestRange};
+use {
+    limen_treaty::model::NestRange,
+    metal::model::{ByteLength, InternalAddress},
+};
 impl Custody<'_, '_> {
     /// Reserve a page-aligned ordinary interval in the exact owned local
     /// root's original unoccupied layout. This trusted owner does not imply
@@ -444,7 +441,11 @@ impl Custody<'_, '_> {
         let range = address
             .range(ByteLength::new(PAGE_BYTES))
             .ok_or(Error::Scope)?;
-        self.check_supply(placement.into(), range.into(), mode)?;
+        self.check_supply(
+            placement.into(),
+            crate::basis::nest::logical_range(range),
+            mode,
+        )?;
         self.payload
             .root
             .missing_table(address, mode)

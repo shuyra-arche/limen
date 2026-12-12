@@ -1,11 +1,11 @@
-use limen_server::metal::platform::description::treaty::acpi::{
-    Acpi, Error, IoApic, Polarity, Processor, SourceOverride, Trigger,
-};
 use limen_server::metal::processor::description::{
     cpu::Cpu,
     x86_64::cpu::{Source, X86Cpus},
 };
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
+use metal::description::treaty::acpi::{
+    Acpi, Error, IoApic, Polarity, Processor, SourceOverride, Trigger,
+};
+use metal::model::{PhysicalAddress, PhysicalRange};
 
 const ROOT: u64 = 0x1000;
 const XSDT: u64 = 0x3000;

@@ -84,15 +84,15 @@ pub struct Observation {
 pub(crate) fn relative_source_range(
     span: NestRange,
     target: NestRange,
-    granule: limen_treaty::model::PageSize,
-) -> Result<limen_treaty::model::ByteRange, Error> {
-    use limen_treaty::model::ByteOffset;
+    granule: metal::model::PageSize,
+) -> Result<metal::model::ByteRange, Error> {
+    use metal::model::ByteOffset;
     if !span.covers(target) || !span.start().get().is_multiple_of(granule.get()) {
         return Err(Error::Scope);
     }
     let offset = target.start().distance(span.start()).ok_or(Error::Scope)?;
     ByteOffset::new(offset.get())
-        .range(target.length())
+        .range(metal::model::ByteLength::new(target.length().get()))
         .ok_or(Error::Scope)
 }
 
@@ -180,4 +180,15 @@ impl Nest {
             })
         })?
     }
+}
+
+/// Both coordinates are byte offsets of equal width. Interpretation and
+/// authority still require the selected Nest and its original live context.
+pub(crate) fn logical_range(range: metal::model::InternalRange) -> NestRange {
+    use limen_treaty::model::NestAddress;
+    NestRange::new(
+        NestAddress::new(range.start().get()),
+        NestAddress::new(range.end().get()),
+    )
+    .expect("equal-width coordinates preserve the nonempty interval")
 }

@@ -1,7 +1,7 @@
 //! Described RISC-V execution extensions and their exact Hart scope.
 
 use super::super::{cpu::Cpu, isa::Extensions};
-use crate::metal::platform::description::treaty::devicetree::{Error, Node, NodeId};
+use metal::description::treaty::devicetree::{Error, Node, NodeId};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u16)]

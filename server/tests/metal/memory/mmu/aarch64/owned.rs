@@ -20,7 +20,7 @@ use limen_server::{
         sync::treaty::TurnMode::Fast,
     },
 };
-use limen_treaty::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
+use metal::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
 
 use super::super::memory::{self, extent};
 

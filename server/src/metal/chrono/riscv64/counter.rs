@@ -3,8 +3,8 @@
 use core::{convert::Infallible, marker::PhantomData, num::NonZeroU64};
 use metal::chrono::CounterRead;
 
-use crate::metal::{
-    platform::description::treaty::devicetree::NodeId, processor::treaty::ProcessorId,
+use {
+    crate::metal::processor::treaty::ProcessorId, metal::description::treaty::devicetree::NodeId,
 };
 
 use super::{

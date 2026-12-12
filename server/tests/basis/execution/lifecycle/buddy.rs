@@ -1,6 +1,6 @@
 use core::mem::MaybeUninit;
 use limen_server::metal::memory::allocator::region::buddy::{Buddy, Error, Geometry, Root};
-use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
+use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
 const ORDER: u32 = 14;
 const GRAINS: u64 = 1 << ORDER;

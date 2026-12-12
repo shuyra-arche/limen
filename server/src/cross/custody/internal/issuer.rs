@@ -63,7 +63,9 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         {
             return Err(Error::Scope);
         }
-        let source = window.for_extent(range.length()).map_err(Error::Flat)?;
+        let source = window
+            .for_extent(metal::model::ByteLength::new(range.length().get()))
+            .map_err(Error::Flat)?;
         let mut space = TurnWorkspace::<{ 2 + BoundSource::TURNS + HOLDING_TURNS }>::new();
         let mut pins = [const { None }; BoundSource::PINS + HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
@@ -280,7 +282,9 @@ impl super::Custody<'_, '_> {
         if window.granule().get() != crate::metal::memory::mmu::internal::PAGE_BYTES {
             return Err(Error::Scope);
         }
-        let source = window.for_extent(range.length()).map_err(Error::Flat)?;
+        let source = window
+            .for_extent(metal::model::ByteLength::new(range.length().get()))
+            .map_err(Error::Flat)?;
         let mut space = TurnWorkspace::<{ 1 + BoundSource::TURNS + HOLDING_TURNS }>::new();
         let mut pins = [const { None }; BoundSource::PINS + HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);

@@ -1,14 +1,18 @@
 //! The actual HPET counter owner and its retained register access.
 
 use core::num::NonZeroU64;
-use limen_treaty::model::Alignment;
+use metal::model::Alignment;
 
 use super::{Failure, frequency};
-use crate::metal::{
-    chrono::treaty::Clock,
-    memory::access::treaty::register::RegisterWindow,
-    platform::description::treaty::acpi::Hpet as Description,
-    processor::treaty::{ProcessorId, try_current_processor},
+use {
+    crate::metal::{
+        chrono::treaty::Clock,
+        processor::treaty::{ProcessorId, try_current_processor},
+    },
+    metal::{
+        description::treaty::acpi::Hpet as Description,
+        memory::access::treaty::register::RegisterWindow,
+    },
 };
 
 const ID: usize = 0x00;

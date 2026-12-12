@@ -27,9 +27,7 @@ use limen_server::{
         sync::treaty::TurnMode::Fast,
     },
 };
-use limen_treaty::model::{
-    ByteLength, ByteOffset, ByteRange, InternalAddress, NestAddress, NestRange, PhysicalAddress,
-};
+use {metal::model::{ByteLength, ByteOffset, ByteRange, InternalAddress, PhysicalAddress}, limen_treaty::model::{NestAddress, NestRange}};
 
 #[path = "../../../../../basis/ordinary_ram/shared.rs"]
 mod ordinary_ram;

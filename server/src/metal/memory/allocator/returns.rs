@@ -4,7 +4,7 @@ use crate::metal::{
     identity::treaty::Key,
     sync::treaty::{TurnLock, TurnMode, TurnWorkspace},
 };
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 use super::treaty::ReturnReceipt;
 

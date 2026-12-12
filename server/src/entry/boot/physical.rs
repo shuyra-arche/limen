@@ -6,7 +6,7 @@ use crate::metal::{
     memory::allocator::treaty::{Allocator, Error, Grant, RegionDescription},
     platform::firmware::treaty::map::MemoryUse,
 };
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Occupant {

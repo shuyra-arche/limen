@@ -1,20 +1,20 @@
 //! The second original PCI source, its native command and independent DMA drain.
 use super::{Controller as NativeController, Error, RequesterBinding};
-use crate::metal::{
-    memory::{
-        access::treaty::command::{CommandControl, Direction},
-        mmu::{
-            external::iommu::{self, Binding, Controller},
-            table::{RootAddress, TableId},
-            treaty::{
-                BindingChange, BindingControl, BindingEffect, BindingProgress, BindingRejection,
-                BindingSubmission,
-            },
+use metal::model::{ByteLength, ExternalAddress};
+use {
+    crate::metal::memory::mmu::{
+        external::iommu::{self, Binding, Controller},
+        table::{RootAddress, TableId},
+        treaty::{
+            BindingChange, BindingControl, BindingEffect, BindingProgress, BindingRejection,
+            BindingSubmission,
         },
     },
-    platform::pci::EcamBusMaster,
+    metal::{
+        memory::access::treaty::command::{CommandControl, Direction},
+        pci::EcamBusMaster,
+    },
 };
-use limen_treaty::model::{ByteLength, ExternalAddress};
 
 /// Original PCI enable and DMA drain controls for the second physical member.
 #[must_use]

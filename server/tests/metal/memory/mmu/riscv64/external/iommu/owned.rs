@@ -28,7 +28,7 @@ use limen_server::{
         sync::treaty::TurnMode::Fast,
     },
 };
-use limen_treaty::model::{Alignment, ByteLength, ExternalAddress, PhysicalAddress};
+use metal::model::{Alignment, ByteLength, ExternalAddress, PhysicalAddress};
 
 #[path = "../../../../../../entry/boot/material/memory.rs"]
 mod memory;

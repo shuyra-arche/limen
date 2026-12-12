@@ -1,8 +1,8 @@
 //! The exclusive legacy VT-d register window and its validated offsets.
 
 use super::{Description, Error};
-use crate::metal::memory::access::treaty::register::RegisterWindow;
-use limen_treaty::model::PhysicalRange;
+use metal::memory::access::treaty::register::RegisterWindow;
+use metal::model::PhysicalRange;
 
 const VERSION: usize = 0;
 pub(super) const CAPABILITY: usize = 0x08;

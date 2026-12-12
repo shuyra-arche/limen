@@ -1,4 +1,4 @@
-use limen_treaty::model::{ByteLength, PhysicalAddress};
+use metal::model::{ByteLength, PhysicalAddress};
 
 use super::{
     Base, Observation, Probe,

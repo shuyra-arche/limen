@@ -1,6 +1,6 @@
 //! The original masked route and its destination's retirement observation.
 
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 /// Physical scope observed through a locally admitted Group 1 interface.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

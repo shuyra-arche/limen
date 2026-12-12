@@ -1,7 +1,7 @@
 //! Source-budget observation and movement of actual unassigned balances.
 
 use core::sync::atomic::Ordering::Acquire;
-use limen_treaty::model::ByteLength;
+use metal::model::ByteLength;
 
 use crate::metal::sync::treaty::{TurnAccess, TurnPlan};
 

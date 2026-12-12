@@ -18,14 +18,14 @@ pub(super) use self::uefi as selected;
 #[cfg(limen_target)]
 pub(in crate::metal) use selected::terminal_for_trap;
 
-use crate::metal::platform::{
-    description::{
+use metal::model::PhysicalRange;
+use {
+    crate::metal::platform::firmware::uefi::map::FirmwareMap,
+    metal::description::{
         acpi::Acpi,
         devicetree::{self, memory::DtbMemory},
     },
-    firmware::uefi::map::FirmwareMap,
 };
-use limen_treaty::model::PhysicalRange;
 
 #[cfg(any(limen_target, test))]
 use core::{
@@ -135,7 +135,7 @@ mod tests;
 // the numeric extent; callers must supply the original qualified address range.
 #[cfg(any(limen_target, test))]
 pub(super) unsafe fn identity_extent(range: core::ops::Range<usize>) -> Option<PhysicalRange> {
-    use limen_treaty::model::PhysicalAddress;
+    use metal::model::PhysicalAddress;
 
     PhysicalRange::new(
         PhysicalAddress::new(range.start as u64),

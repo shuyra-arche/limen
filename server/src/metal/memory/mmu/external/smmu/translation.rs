@@ -1,7 +1,7 @@
 //! Non-secure stage-2, 4 KiB granule, three levels, 32-bit IOVA and output.
 
 use super::{Error, Profile};
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Format(());

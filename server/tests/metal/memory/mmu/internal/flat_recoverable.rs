@@ -4,51 +4,8 @@ mod flat_home;
 use limen_server::cross::custody::internal::Custody;
 
 use core::{mem::MaybeUninit, num::NonZeroU64};
-use limen_server::{
-    basis::{
-        cage::{
-            CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
-            consent::{ReceiveId, Receiver},
-        },
-        cell::{
-            self, CareId, CareMode, CarePhase, CellId, CellObject, CellPermit, CellReturn,
-            CellStorage, Rights, UseDiscovery, UseId, UseReceiver, UseStorage,
-        },
-        flat::{
-            self, ContentConfirmation, ContentEvidenceIssue, ContentEvidencePermit,
-            ContentEvidenceReceiver, ContentStorage, Flat, FlatId, FlatPermit, FlatRetirement,
-            FlatRight, FlatStorage, HeldAt, HoldingOperation, HoldingRequest, HoldingResult, Phase,
-            Publication, RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue, RecoveryReceiver,
-            SlotStorage, data::Action, data::Boundary, data::DecisionId, data::DecisionState,
-            data::Evidence, data::Spec,
-        },
-        flat::{CareControl, CareSlice},
-        flat::{
-            CareCopy, CareOutcome, CareReceipt, CareRequest, CareRequestId, CareRequestState,
-            CareResult,
-        },
-        nest::{NestReserve, SpanId, ViewId, ViewProgress, delivery},
-        pend::{
-            self, HoldingAccess, HoldingSlot, PendPool, RootSupply,
-            initial::{Handle, Initial, InitialSpend, Revoker},
-        },
-    },
-    metal::{
-        memory::{
-            access::treaty::ram::MappedRange,
-            allocator::treaty::{
-                AllocationConstruction, AllocationId, Allowance, LookupObservation, MappedStorage,
-                RamPurpose, Request, Search,
-            },
-        },
-        platform::boot::treaty::write,
-        sync::treaty::TurnMode::Fast,
-    },
-};
-use limen_treaty::model::{
-    Alignment, ByteLength, ByteOffset, ByteRange, InternalAddress, PageCount, PageOffset,
-    PageRange, PageSize, PhysicalRange,
-};
+use {limen_server::{basis::{cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published, consent::{ReceiveId, Receiver}}, cell::{self, CareId, CareMode, CarePhase, CellId, CellObject, CellPermit, CellReturn, CellStorage, Rights, UseDiscovery, UseId, UseReceiver, UseStorage}, flat::{self, ContentConfirmation, ContentEvidenceIssue, ContentEvidencePermit, ContentEvidenceReceiver, ContentStorage, Flat, FlatId, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt, HoldingOperation, HoldingRequest, HoldingResult, Phase, Publication, RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue, RecoveryReceiver, SlotStorage, data::{Action, Boundary, DecisionId, DecisionState, Evidence, Spec}, CareControl, CareSlice, CareCopy, CareOutcome, CareReceipt, CareRequest, CareRequestId, CareRequestState, CareResult}, nest::{NestReserve, SpanId, ViewId, ViewProgress, delivery}, pend::{self, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::{Handle, Initial, InitialSpend, Revoker}}}, metal::{memory::allocator::treaty::{AllocationConstruction, AllocationId, Allowance, LookupObservation, MappedStorage, RamPurpose, Request, Search}, platform::boot::treaty::write, sync::treaty::TurnMode::Fast}}, metal::memory::access::treaty::ram::MappedRange};
+use {metal::model::{Alignment, ByteLength, ByteOffset, ByteRange, InternalAddress, PageCount, PageSize, PhysicalRange}, limen_treaty::model::{PageOffset, PageRange}};
 
 use super::{cell_authority, flat_authority, range, reserve_authority, retire_flat};
 #[path = "issue_supply.rs"]

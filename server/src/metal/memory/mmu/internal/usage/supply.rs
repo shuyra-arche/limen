@@ -1,6 +1,6 @@
 //! Joint supply of the complete private empty-leaf forest for a bounded range.
 
-use limen_treaty::model::{InternalAddress, InternalRange, PhysicalAddress};
+use metal::model::{InternalAddress, InternalRange, PhysicalAddress};
 
 use super::{
     Exposure, LocalTableError, TableError, TableId, TableStore, Usage,

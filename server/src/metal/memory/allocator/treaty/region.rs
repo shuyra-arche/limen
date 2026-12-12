@@ -5,7 +5,7 @@ use crate::metal::{
     sync::treaty::{TurnMode, TurnWorkspace},
 };
 use core::sync::atomic::Ordering::{Acquire, Release};
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 use super::{Allocator, Error, RegionId};
 

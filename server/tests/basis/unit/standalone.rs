@@ -1,7 +1,7 @@
 //! Actual Unit and Edge supply for standalone native Unit scenarios.
 
 use limen_server::{self, entry::boot::Boot};
-use limen_treaty::model::ByteLength;
+use metal::model::ByteLength;
 
 #[path = "../../entry/boot/material/memory.rs"]
 mod memory;

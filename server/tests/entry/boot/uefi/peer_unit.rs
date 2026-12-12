@@ -21,7 +21,7 @@ use limen_server::{
         sync::treaty::{Supply, TurnMode::Fast},
     },
 };
-use limen_treaty::model::{InternalAddress, PhysicalAddress};
+use metal::model::{InternalAddress, PhysicalAddress};
 
 #[path = "peer_execution.rs"]
 mod execution;

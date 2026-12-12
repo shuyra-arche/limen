@@ -1,6 +1,6 @@
 //! The original IDC, its registers, and its local supervisor reception line.
 
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 use super::super::{Failure, registers::Words};
 use super::reception::Reception;

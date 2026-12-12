@@ -3,7 +3,7 @@
 #[cfg(all(limen_target, target_arch = "aarch64"))]
 use super::super::psci::native::{AFFINITY_INFO, CPU_OFF, CPU_ON, FEATURES, VERSION};
 pub use super::super::psci::{Conduit, Psci, PsciDescription, PsciError, PsciVersion};
-use crate::metal::platform::description::treaty::devicetree::{DeviceTree, Error, Node, NodeId};
+use metal::description::treaty::devicetree::{DeviceTree, Error, Node, NodeId};
 #[cfg(all(limen_target, target_arch = "aarch64"))]
 use metal::firmware::psci::{Call, SYSTEM_OFF, Smccc};
 

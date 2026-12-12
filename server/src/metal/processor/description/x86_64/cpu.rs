@@ -1,7 +1,7 @@
 //! Physical CPU identities from original MADT records and CPUID.
 
 use super::super::cpu::Cpu;
-use crate::metal::platform::description::treaty::acpi::{Madt, Processor, Record, Table};
+use metal::description::treaty::acpi::{Madt, Processor, Record, Table};
 
 use metal::processor::entry::x86_64::INITIAL_APIC_SHIFT;
 

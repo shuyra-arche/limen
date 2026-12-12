@@ -2,9 +2,8 @@
 
 use metal::interrupt::xapic::RegisterOperations;
 
-use crate::metal::{
-    platform::description::acpi::Madt,
-    processor::{
+use {
+    crate::metal::processor::{
         description::x86_64::{
             isa::{Cpuid, X86Extension, X86Isa},
             status,
@@ -12,6 +11,7 @@ use crate::metal::{
         executor::x86_64::entry::initial_identity,
         treaty::{Interrupt, try_current_processor},
     },
+    metal::description::acpi::Madt,
 };
 
 use super::{Base, Failure, LocalApic, Observation, Probe};

@@ -1,9 +1,6 @@
 //! Read-only census of the two EDU requesters controlled by virt's system IOMMU.
-use limen_server::metal::{
-    memory::access::treaty::register::RegisterWindow,
-    platform::description::treaty::devicetree::Node,
-};
-use limen_treaty::model::InternalAddress;
+use metal::{memory::access::treaty::register::RegisterWindow, description::treaty::devicetree::Node};
+use metal::model::InternalAddress;
 
 /// The boot processor owns the GPEX host before opening the endpoint controls.
 /// QEMU launches it with bypass-iommu=false, no NIC, hotplug or passthrough.

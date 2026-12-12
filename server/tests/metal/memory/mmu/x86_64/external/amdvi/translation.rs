@@ -1,5 +1,5 @@
 use super::{Format, LeafAccess, TableFormat};
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 #[test]
 fn existing_modes_and_leaf_encoding_reject_invalid_addresses() {

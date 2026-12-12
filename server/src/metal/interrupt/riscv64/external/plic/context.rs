@@ -4,16 +4,20 @@ use super::{
     Access, Domain, Failure,
     registers::{claim, enable, enables, threshold},
 };
-use crate::metal::{
-    interrupt::{
-        riscv64::{
-            description::target_hart,
-            internal::supervisor::{Cause, Reception},
+use {
+    crate::metal::{
+        interrupt::{
+            riscv64::{
+                description::target_hart,
+                internal::supervisor::{Cause, Reception},
+            },
+            treaty::{
+                ClaimConfirmation, ClaimId, Completion, HardwareClaim, Receive, claim::Sealed,
+            },
         },
-        treaty::{ClaimConfirmation, ClaimId, Completion, HardwareClaim, Receive, claim::Sealed},
+        processor::description::riscv64::cpu::RiscvCpus,
     },
-    platform::description::treaty::devicetree::{DeviceTree, Error},
-    processor::description::riscv64::cpu::RiscvCpus,
+    metal::description::treaty::devicetree::{DeviceTree, Error},
 };
 
 /// One supervisor context described by the physical controller.

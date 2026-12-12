@@ -1,26 +1,10 @@
 //! A Cell-backed Nest Context on the virt SMMUv3 and its original EDU stream.
 use core::{arch::asm, mem::MaybeUninit, ptr};
 use limen_server::basis::{cell::table::CellPage, nest::Qualification};
-use limen_server::metal::memory::access::treaty::command::CommandControl;
+use metal::memory::access::treaty::command::CommandControl;
 use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
-use limen_server::{
-    basis::nest,
-    cross::custody::external,
-    entry::boot::Boot,
-    metal::{
-        memory::{
-            access::treaty::register::RegisterWindow,
-            mmu::external::smmu::{
-                self, Binding, Controller, DeviceOrder, Sequence, Storage, directory::Entry,
-                queue::Ring,
-            },
-        },
-        platform::{
-            boot::treaty as diagnostic, description::treaty::devicetree::Node, pci::EcamBusMaster,
-        },
-    },
-};
-use limen_treaty::model::{InternalAddress, PhysicalAddress, PhysicalRange};
+use {limen_server::{basis::nest, cross::custody::external, entry::boot::Boot, metal::{memory::mmu::external::smmu::{self, Binding, Controller, DeviceOrder, Sequence, Storage, directory::Entry, queue::Ring}, platform::boot::treaty as diagnostic}}, metal::{memory::access::treaty::register::RegisterWindow, description::treaty::devicetree::Node, pci::EcamBusMaster}};
+use metal::model::{InternalAddress, PhysicalAddress, PhysicalRange};
 
 use crate::external_context;
 use limen_server::metal::memory::mmu::external::usage::TreeBinding;
@@ -254,7 +238,7 @@ pub fn check<const PROVIDED: bool>(boot: Boot<'_>) {
 fn admit<
     C: limen_server::metal::memory::mmu::external::usage::controller::source::SourceProvider,
 >(
-    tree: &limen_server::metal::platform::description::treaty::devicetree::DeviceTree<'_>,
+    tree: &metal::description::treaty::devicetree::DeviceTree<'_>,
     host: Node<'_, '_>,
     controller: C,
     function: EcamBusMaster<'static>,

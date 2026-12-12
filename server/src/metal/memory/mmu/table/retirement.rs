@@ -7,7 +7,7 @@ use crate::metal::{
     memory::allocator::treaty::{AllocationId, Retired, ReturnReceipt},
     sync::treaty::{TurnMode, TurnWorkspace},
 };
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 use crate::metal::memory::mmu::treaty::{TableFormat, TableMaterial};
 

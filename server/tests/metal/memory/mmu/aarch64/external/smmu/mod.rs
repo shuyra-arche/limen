@@ -1,5 +1,5 @@
 use super::{Error, Profile, translation::Format};
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 #[test]
 fn stage_two_requires_the_aarch64_format_and_4k_granule() {

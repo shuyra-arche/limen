@@ -7,12 +7,14 @@ use core::{
     ptr, slice,
     sync::atomic::{AtomicUsize, Ordering::Release},
 };
-use limen_treaty::model::{Alignment, ByteLength, PhysicalRange};
+use metal::model::{Alignment, ByteLength, PhysicalRange};
 
-use crate::metal::{
-    identity::treaty::{Entry, Generation, Slot},
-    memory::access::treaty::ram::MappedRange,
-    sync::treaty::TurnLock,
+use {
+    crate::metal::{
+        identity::treaty::{Entry, Generation, Slot},
+        sync::treaty::TurnLock,
+    },
+    metal::memory::access::treaty::ram::MappedRange,
 };
 
 use super::{

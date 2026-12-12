@@ -12,7 +12,7 @@ use crate::{
     metal::sync::treaty::{TurnMode, TurnWorkspace},
 };
 use core::ptr;
-use limen_treaty::model::{NestRange, PhysicalRange};
+use {limen_treaty::model::NestRange, metal::model::PhysicalRange};
 
 // The provider prepares a proposed native effect before this check. Only
 // the protected current revision can qualify its logical material change.

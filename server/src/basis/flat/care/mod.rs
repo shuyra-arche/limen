@@ -1,6 +1,6 @@
 //! Flat maintenance admission and its concrete protected transitions.
 
-use limen_treaty::model::ByteRange;
+use metal::model::ByteRange;
 
 use crate::{
     basis::{

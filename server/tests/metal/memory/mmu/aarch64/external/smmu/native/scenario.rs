@@ -3,14 +3,8 @@ use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 mod binding;
 
 use limen_server::metal::memory::mmu::treaty::{BindingControl, BindingEffect, BindingRejection};
-use limen_server::metal::{
-    memory::{
-        access::treaty::register::RegisterWindow,
-        mmu::external::smmu::{self, Controller, DeviceOrder, Effect, Refresh, queue::Ring},
-    },
-    platform::description::treaty::devicetree::DeviceTree,
-};
-use limen_treaty::model::{InternalAddress, PhysicalAddress};
+use {metal::{memory::access::treaty::register::RegisterWindow, description::treaty::devicetree::DeviceTree}, limen_server::metal::memory::mmu::external::smmu::{self, Controller, DeviceOrder, Effect, Refresh, queue::Ring}};
+use metal::model::{InternalAddress, PhysicalAddress};
 
 #[path = "stream.rs"]
 mod stream;

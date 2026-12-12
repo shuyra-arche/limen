@@ -1,6 +1,6 @@
 //! Prepaid directory and source construction for a fresh group.
 
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 use super::super::{AllocationConstruction, MappedStorage};
 use super::{Directory, Error, Geometry, GroupId, GroupReceipt, Pool};

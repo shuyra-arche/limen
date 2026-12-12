@@ -1,6 +1,9 @@
 //! Restricted source interval and exact Resident page admitted by a mapping.
 
-use limen_treaty::model::{ByteLength, ByteRange, PageCount, PageOffset, PageRange, PageSize};
+use {
+    limen_treaty::model::{PageOffset, PageRange},
+    metal::model::{ByteLength, ByteRange, PageCount, PageSize},
+};
 
 use super::{Publication, RecoveryHolding, RecoveryRole, Residence};
 use crate::basis::{
@@ -111,7 +114,7 @@ impl ResidentPage<'_> {
         let page = window
             .pages
             .start()
-            .advance(PageCount::new(offset / size))
+            .advance(limen_treaty::model::PageCount::new(offset / size))
             .ok_or(Error::Scope)?;
         self.validate_page(held, page, region)
     }
@@ -124,7 +127,9 @@ impl ResidentPage<'_> {
     ) -> Result<(), Error> {
         let window = self.window;
         let size = window.flat.granule.get();
-        let page_range = page.range(PageCount::new(1)).ok_or(Error::Scope)?;
+        let page_range = page
+            .range(limen_treaty::model::PageCount::new(1))
+            .ok_or(Error::Scope)?;
         if !window.pages.covers(page_range)
             || self.at.start != page
             || region.bytes.start().get() != 0
@@ -152,7 +157,7 @@ pub(crate) struct BoundSource {
     flat: crate::basis::flat::FlatId,
     slot: &'static crate::basis::flat::FlatStorage,
     extent: PageCount,
-    granule: limen_treaty::model::PageSize,
+    granule: metal::model::PageSize,
     pages: PageRange,
     source: RecoveryHolding,
     select: RecoveryHolding,

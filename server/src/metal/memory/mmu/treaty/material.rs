@@ -2,7 +2,7 @@
 
 use core::mem::MaybeUninit;
 use core::ptr::NonNull;
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 use crate::metal::{
     memory::allocator::treaty::{AllocationId, Retired},

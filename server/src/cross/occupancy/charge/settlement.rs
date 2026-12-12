@@ -181,7 +181,7 @@ fn settle_funded<const N: usize>(
             Some(MeterExit::UserFault { pc, page }) => {
                 use crate::basis::unit::{ExecutionCause, ExecutionFault, FaultReason};
                 Some(End::Faulted(ExecutionFault {
-                    instruction: pc.map(limen_treaty::model::InternalAddress::new),
+                    instruction: pc.map(metal::model::InternalAddress::new),
                     cause: if page {
                         ExecutionCause::Page
                     } else {

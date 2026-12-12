@@ -1,7 +1,7 @@
 //! Checked physical descriptions from the final UEFI memory map.
 //! A descriptor is a firmware fact, not permission to allocate or access RAM.
 
-use limen_treaty::model::{Alignment, PageCount, PageSize, PhysicalAddress, PhysicalRange};
+use metal::model::{Alignment, PageCount, PageSize, PhysicalAddress, PhysicalRange};
 
 const PREFIX: usize = 40;
 const ALIGNMENT: usize = 8;

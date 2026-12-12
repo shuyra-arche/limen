@@ -15,7 +15,7 @@ use crate::metal::{
     },
     sync::treaty::TurnMode,
 };
-use limen_treaty::model::{ExternalAddress, PhysicalRange};
+use metal::model::{ExternalAddress, PhysicalRange};
 
 enum Selected<M: TableMaterial> {
     Riscv(Owner<M, iommu::Controller<'static>>),

@@ -14,7 +14,7 @@ use crate::metal::{
     processor::execution::x86_64::terminal,
 };
 use core::{ptr, sync::atomic::Ordering};
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 use metal::processor::entry::x86_64::{
     MinorLayout, ResetParameters, Startup as NativeStartup, StartupSet,
 };

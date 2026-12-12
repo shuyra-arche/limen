@@ -10,7 +10,7 @@ mod bound {
         InternalFormat, Native, native_installation::NativeInstallation,
     };
     use core::marker::PhantomData;
-    use limen_treaty::model::PhysicalAddress;
+    use metal::model::PhysicalAddress;
 
     type Controls = <Native<'static> as NativeInstallation>::Controls;
     type Profile = <Native<'static> as NativeInstallation>::Profile;
@@ -268,7 +268,7 @@ mod bound {
         pub(crate) unsafe fn synchronize_leaf(
             &self,
             expected: Context,
-            address: limen_treaty::model::InternalAddress,
+            address: metal::model::InternalAddress,
             executable: bool,
         ) -> Result<(), SwitchError> {
             let (_, observed) = self.confirmed_native().map_err(|error| match error {

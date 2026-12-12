@@ -82,7 +82,7 @@ pub use metal::memory::mmu::{
     LeafAccess, Memory, Privilege, SwitchError, TableFormat, TableLayout,
 };
 
-use crate::metal::module::treaty::Contract;
+use metal::module::treaty::Contract;
 
 /// Query the active base translation granule using the native integer ABI.
 /// The entry takes no arguments and returns the base size in bytes, or zero

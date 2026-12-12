@@ -8,7 +8,7 @@ mod geometry;
 mod scan;
 
 use core::{mem::MaybeUninit, ops::Range, slice};
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 pub use geometry::{Geometry, Root};
 pub use scan::{Request, Scan, Search};

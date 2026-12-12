@@ -1,16 +1,18 @@
 //! Interpret Arm platform descriptions on the ordinary Host, without native calls.
 use super::fixture::Fixture;
-use limen_server::metal::{
-    chrono::aarch64::description::GenericCounter,
-    interrupt::aarch64::{
-        gic::{GicV3, Trigger, redistributor::input::description::PrivateInterrupts},
-        internal::timer::GenericTimer,
+use {
+    limen_server::metal::{
+        chrono::aarch64::description::GenericCounter,
+        interrupt::aarch64::{
+            gic::{GicV3, Trigger, redistributor::input::description::PrivateInterrupts},
+            internal::timer::GenericTimer,
+        },
+        platform::firmware::treaty::psci::{
+            Conduit, PsciDescription, PsciVersion, starts_with_psci,
+        },
+        processor::description::aarch64::cpu::Aarch64Cpus,
     },
-    platform::{
-        description::treaty::devicetree::{DeviceTree, Error},
-        firmware::treaty::psci::{Conduit, PsciDescription, PsciVersion, starts_with_psci},
-    },
-    processor::description::aarch64::cpu::Aarch64Cpus,
+    metal::description::treaty::devicetree::{DeviceTree, Error},
 };
 
 fn cpus(affinities: &[u64]) -> Vec<u8> {

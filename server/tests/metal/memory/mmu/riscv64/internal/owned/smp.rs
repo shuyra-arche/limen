@@ -48,7 +48,7 @@ use limen_server::{
         },
     },
 };
-use limen_treaty::model::InternalRange;
+use metal::model::InternalRange;
 
 use super::mapping::flat_recoverable::ram_pager::waits;
 use super::{
@@ -163,13 +163,7 @@ pub(super) fn client_stack() -> core::ops::Range<usize> {
 }
 
 fn use_root(root: FrozenRoot, physical: PhysicalAddress, firmware: core::ops::Range<usize>) {
-    use limen_server::metal::{
-        memory::mmu::internal::riscv64::{
-            context::Context, description::RiscvMmu, installation::admit_context,
-        },
-        platform::description::treaty::devicetree::DeviceTree,
-        processor::treaty::RiscvCpus,
-    };
+    use {limen_server::metal::{memory::mmu::internal::riscv64::{context::Context, description::RiscvMmu, installation::admit_context}, processor::treaty::RiscvCpus}, metal::description::treaty::devicetree::DeviceTree};
     let bytes = unsafe { core::slice::from_raw_parts(firmware.start as *const u8, firmware.len()) };
     let tree = DeviceTree::new(bytes).unwrap();
     let cpus = RiscvCpus::read(&tree).unwrap().unwrap();
@@ -195,7 +189,7 @@ fn use_root(root: FrozenRoot, physical: PhysicalAddress, firmware: core::ops::Ra
 
 use limen_server::basis::nest::{DeckId, Nest};
 use limen_server::metal::memory::mmu::treaty::LocalContext;
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 type PeerCounter = limen_server::metal::chrono::riscv64::counter::Counter<'static>;
 type FaultSign = limen_server::basis::sign::Sign<'static, 1, Occupancy>;
@@ -421,13 +415,7 @@ fn install_context(
     firmware: core::ops::Range<usize>,
     address: PhysicalAddress,
 ) {
-    use limen_server::metal::{
-        memory::mmu::internal::riscv64::{
-            context::Context, description::RiscvMmu, installation::admit_context,
-        },
-        platform::description::treaty::devicetree::DeviceTree,
-        processor::treaty::RiscvCpus,
-    };
+    use {limen_server::metal::{memory::mmu::internal::riscv64::{context::Context, description::RiscvMmu, installation::admit_context}, processor::treaty::RiscvCpus}, metal::description::treaty::devicetree::DeviceTree};
     // The boot owner retains the original firmware bytes throughout all
     // peer operations and both working trees cover the same stable image.
     let bytes = unsafe { core::slice::from_raw_parts(firmware.start as *const u8, firmware.len()) };

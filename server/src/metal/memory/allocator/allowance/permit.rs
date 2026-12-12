@@ -1,7 +1,7 @@
 //! An Allocator-issued limit carried by the current spending holding.
 
 use core::ptr;
-use limen_treaty::model::{Alignment, ByteLength};
+use metal::model::{Alignment, ByteLength};
 
 use crate::metal::sync::treaty::{TurnAccess, TurnPlan};
 

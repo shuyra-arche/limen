@@ -1,14 +1,16 @@
 use super::{IMAGES, PAGE, ROOT, SV39_ROOT};
-use limen_server::metal::{
-    memory::access::treaty::ram::MappedRange,
-    memory::mmu::{
+use metal::model::{InternalAddress, PhysicalAddress};
+use std::{mem::MaybeUninit, sync::Barrier, thread};
+use {
+    limen_server::metal::memory::mmu::{
         internal::riscv64::{encoder, format::Format},
         treaty::GEOMETRY,
     },
-    module::treaty::{Contract, Layout, Machine, ModuleImage, ModuleSlots, UseError},
+    metal::{
+        memory::access::treaty::ram::MappedRange,
+        module::treaty::{Contract, Layout, Machine, ModuleImage, ModuleSlots, UseError},
+    },
 };
-use limen_treaty::model::{InternalAddress, PhysicalAddress};
-use std::{mem::MaybeUninit, sync::Barrier, thread};
 
 fn image() -> ModuleImage<'static> {
     let (machine, bytes) = IMAGES[1];

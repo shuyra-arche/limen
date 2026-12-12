@@ -23,9 +23,7 @@ use limen_server::{
         sync::treaty::TurnMode::Fast,
     },
 };
-use limen_treaty::model::{
-    InternalAddress, NestAddress, NestRange, PhysicalAddress, PhysicalRange,
-};
+use {metal::model::{InternalAddress, PhysicalAddress, PhysicalRange}, limen_treaty::model::{NestAddress, NestRange}};
 
 use super::{HandoffImage, PAGE, READ, ROOT_ONLY, native};
 

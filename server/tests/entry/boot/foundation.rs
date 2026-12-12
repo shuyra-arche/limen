@@ -1,35 +1,14 @@
 use core::{mem::MaybeUninit, ptr};
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 
-use limen_server::{
-    basis::pend::{
-        Error,
-        initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
-    },
-    entry::boot::{Boot, Retirement as PhysicalRetirement},
-    metal::{
-        memory::access::treaty::ram::MappedRange,
-        memory::allocator::treaty::{
-            AllocationConstruction, AllocationId, Allocator, Allowance, BudgetObservation,
-            BudgetProgress, Cancellation, Candidate, Config, Error as SourceError, Initial,
-            LookupObservation, MappedStorage, Pending, Plot,
-            RamPurpose::Metadata,
-            Request, ReturnId, ReturnReceipt, Returned, Search,
-            pool::{
-                Error as PoolError, GroupId, GroupReceipt, GroupSlot, Growth, Occupied, Pool,
-                Reference, Retirement, Stable, StableOwner,
-            },
-        },
-        sync::treaty::TurnMode::Fast,
-    },
-};
+use {limen_server::{basis::pend::{Error, initial::{Handle, Initial as InitialPend, InitialSpend, Revoker}}, entry::boot::{Boot, Retirement as PhysicalRetirement}, metal::{memory::allocator::treaty::{AllocationConstruction, AllocationId, Allocator, Allowance, BudgetObservation, BudgetProgress, Cancellation, Candidate, Config, Error as SourceError, Initial, LookupObservation, MappedStorage, Pending, Plot, RamPurpose::Metadata, Request, ReturnId, ReturnReceipt, Returned, Search, pool::{Error as PoolError, GroupId, GroupReceipt, GroupSlot, Growth, Occupied, Pool, Reference, Retirement, Stable, StableOwner}}, sync::treaty::TurnMode::Fast}}, metal::memory::access::treaty::ram::MappedRange};
 
 use super::memory::{extent, mapped};
 
 #[path = "../../metal/memory/mmu/internal/table.rs"]
 mod table;
 
-use limen_treaty::model::{Alignment, ByteLength, PhysicalAddress, PhysicalRange};
+use metal::model::{Alignment, ByteLength, PhysicalAddress, PhysicalRange};
 
 const PAGE: u64 = 4096;
 pub(super) const PAGES: usize = 6;

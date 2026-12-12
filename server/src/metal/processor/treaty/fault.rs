@@ -1,7 +1,7 @@
 //! Native translation fault observations.
 
 use super::ProcessorId;
-use limen_treaty::model::InternalAddress;
+use metal::model::InternalAddress;
 
 /// The attempted access reported by the original native capture.
 /// Hardware cause registers and wire encodings belong to their own adapters.

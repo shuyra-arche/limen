@@ -1,7 +1,7 @@
 //! Exclusive access to the admitted AMD-Vi register window.
 
 use super::{Description, Error};
-use crate::metal::memory::access::treaty::register::RegisterWindow;
+use metal::memory::access::treaty::register::RegisterWindow;
 
 pub(super) const TABLE: usize = 0;
 pub(super) const COMMANDS: usize = 8;

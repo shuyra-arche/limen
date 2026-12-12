@@ -4,15 +4,15 @@
 
 use core::{fmt, ptr};
 
-use limen_treaty::model::{ByteOffset, ByteRange, PhysicalRange};
+use metal::model::{ByteOffset, ByteRange, PhysicalRange};
 
-use crate::metal::{
-    identity::treaty::{Entry, Generation, GenerationTable, Key, ReserveError},
-    memory::{
-        access::treaty::ram::{MappedRange, RetainedRange},
-        allocator::treaty::{AllocationId, MappedStorage, Plot},
+use {
+    crate::metal::{
+        identity::treaty::{Entry, Generation, GenerationTable, Key, ReserveError},
+        memory::allocator::treaty::{AllocationId, MappedStorage, Plot},
+        sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
     },
-    sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+    metal::memory::access::treaty::ram::{MappedRange, RetainedRange},
 };
 
 use super::pend::{self, initial::Handle};

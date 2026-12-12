@@ -1,4 +1,4 @@
-use limen_treaty::model::{Alignment, ByteLength, PhysicalRange};
+use metal::model::{Alignment, ByteLength, PhysicalRange};
 
 use super::super::region::buddy;
 use super::{Error, RegionDescription, RegionId, RegionOrigin};

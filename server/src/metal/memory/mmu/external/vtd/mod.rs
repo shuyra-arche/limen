@@ -9,13 +9,11 @@ mod registers;
 pub mod translation;
 mod tree;
 
-use crate::metal::{
-    memory::access::treaty::register::RegisterWindow, platform::description::acpi::RemappingUnit,
-};
 use command::{CommandId, Operation};
 pub use description::Description;
 use directory::Storage;
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
+use metal::{description::acpi::RemappingUnit, memory::access::treaty::register::RegisterWindow};
 use registers::{CONTEXT, IN_PROGRESS, Registers};
 use translation::{Format, Visibility};
 

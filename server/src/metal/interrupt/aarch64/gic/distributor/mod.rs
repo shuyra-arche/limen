@@ -5,15 +5,17 @@ use super::{GicV3, Trigger};
 mod retirement;
 mod route;
 #[cfg(all(limen_target, target_arch = "aarch64"))]
-use crate::metal::memory::access::treaty::register::synchronize_device;
-use crate::metal::{
-    interrupt::treaty::{RouteControl, RouteOperation, RouteState},
-    memory::access::treaty::register::RegisterWindow,
-    processor::description::aarch64::cpu::AFFINITY_MASK,
-};
+use metal::memory::access::treaty::register::synchronize_device;
 use retirement::RetirementKey;
 pub use retirement::{Destination, RetirementReceipt, RetirementRequest};
 pub use route::Route;
+use {
+    crate::metal::{
+        interrupt::treaty::{RouteControl, RouteOperation, RouteState},
+        processor::description::aarch64::cpu::AFFINITY_MASK,
+    },
+    metal::memory::access::treaty::register::RegisterWindow,
+};
 
 const SPI_LIMIT: usize = 988;
 const CTLR: usize = 0;

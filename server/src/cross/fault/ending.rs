@@ -162,7 +162,7 @@ fn end_stopped(
                     let terms = RecoveryAddress {
                         context: binding.context(),
                         span: state.span,
-                        address: report.address.into(),
+                        address: limen_treaty::model::NestAddress::new(report.address.get()),
                         access: super::qualification::access(report.cause),
                     };
                     let nest = held.access(binding.state()).expect("original Nest");

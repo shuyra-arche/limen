@@ -4,7 +4,7 @@ use crate::metal::processor::{
     execution::runtime::{PageFault, Return},
     treaty::{PageFaultCause, PageFaultOrigin, PageFaultReport, ProcessorId},
 };
-use limen_treaty::model::InternalAddress;
+use metal::model::InternalAddress;
 
 pub(super) fn from_scause(cause: usize) -> Option<PageFaultCause> {
     match cause {

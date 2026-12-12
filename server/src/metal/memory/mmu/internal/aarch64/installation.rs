@@ -13,8 +13,8 @@ use crate::metal::memory::mmu::native_ops::maintenance;
 use crate::metal::memory::mmu::treaty::{Context, LocalContext, SwitchError};
 use crate::metal::processor::treaty::try_current_processor;
 use core::ptr::NonNull;
-use limen_treaty::model::PhysicalAddress;
 use metal::memory::mmu::arm::{El1Controls, El1Operations, Walk};
+use metal::model::PhysicalAddress;
 
 unsafe extern "Rust" {
     safe static LIMEN_ARM_TRANSLATION: El1Operations;
@@ -173,9 +173,8 @@ pub unsafe fn admit_boot_lower(
         return Err(SwitchError::Current);
     }
     let upper = unsafe { original.local_format(Root::Upper) }.ok_or(SwitchError::Scope)?;
-    let stable_address = |address: usize| {
-        upper.is_canonical(limen_treaty::model::InternalAddress::new(address as u64))
-    };
+    let stable_address =
+        |address: usize| upper.is_canonical(metal::model::InternalAddress::new(address as u64));
     if original.ttbr0 == 0
         || original.ttbr0 >> 48 != 0
         || original.ttbr1 == 0
@@ -421,7 +420,7 @@ unsafe impl NativeInstallation for NativeRoot {
         unsafe { maintenance().synchronize_instructions() };
     }
 
-    unsafe fn synchronize_leaf(&self, address: limen_treaty::model::InternalAddress) {
+    unsafe fn synchronize_leaf(&self, address: metal::model::InternalAddress) {
         unsafe { maintenance().synchronize_leaf(address.get()) };
     }
 

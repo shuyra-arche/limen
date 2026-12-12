@@ -32,7 +32,7 @@ use crate::{
         sync::treaty::{TurnMode::Fast, TurnWorkspace},
     },
 };
-use limen_treaty::model::InternalAddress;
+use metal::model::InternalAddress;
 
 // The logical notice uses the original source, reservation, Context and
 // delivery grants. Unlike the native dispatcher it has no Unit/fault Turn.

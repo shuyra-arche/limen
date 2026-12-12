@@ -1,5 +1,5 @@
 use core::sync::atomic::Ordering::Acquire;
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 use super::{
     Allocator, Candidate, Error, RegionId,

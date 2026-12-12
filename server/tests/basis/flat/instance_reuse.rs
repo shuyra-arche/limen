@@ -11,7 +11,10 @@ use crate::{
     },
     metal::processor::executor::local,
 };
-use limen_treaty::model::{PageCount, PageOffset, PageRange, PageSize};
+use {
+    limen_treaty::model::{PageOffset, PageRange},
+    metal::model::{PageCount, PageSize},
+};
 
 #[test]
 fn same_flat_slot_rejects_old_held_at_while_original_returns_are_pending() {

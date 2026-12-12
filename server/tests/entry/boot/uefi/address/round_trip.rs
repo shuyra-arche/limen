@@ -16,7 +16,7 @@ use limen_server::{
         sync::treaty::TurnMode::Fast,
     },
 };
-use limen_treaty::model::{InternalAddress, PhysicalAddress, PhysicalRange};
+use metal::model::{InternalAddress, PhysicalAddress, PhysicalRange};
 
 use super::{
     super::{BOOT_PAGES, MARK, ROOT_ONLY, VALUE},

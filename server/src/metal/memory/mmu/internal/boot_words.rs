@@ -7,7 +7,7 @@ use crate::metal::{
     },
     sync::treaty::TurnMode,
 };
-use limen_treaty::model::{InternalAddress, PhysicalAddress, PhysicalRange};
+use metal::model::{InternalAddress, PhysicalAddress, PhysicalRange};
 
 /// One appointed startup aperture. Its addresses are not independent
 /// permissions and it is never issued from a raw native root observation.

@@ -8,24 +8,12 @@ mod binding;
 
 use super::edu::{self, Endpoint, REQUESTER};
 use core::{arch::x86_64::_mm_mfence, mem::MaybeUninit};
-use limen_server::metal::{
-    memory::access::treaty::register::RegisterWindow,
-    memory::mmu::{
-        external::amdvi::{
-            Controller, Error, Storage,
-            binding::{Admissions, Binding, Context},
-            directory::Table,
-            queue::{Completion, Queue},
-            translation::Format,
-        },
-        treaty::{BindingControl, BindingProgress, BindingRejection},
-    },
-};
+use {metal::memory::access::treaty::register::RegisterWindow, limen_server::metal::memory::mmu::{external::amdvi::{Controller, Error, Storage, binding::{Admissions, Binding, Context}, directory::Table, queue::{Completion, Queue}, translation::Format}, treaty::{BindingControl, BindingProgress, BindingRejection}}};
 use limen_server::{
     cross::custody::external::{RequesterControl, RequesterSlot},
     entry::boot::Boot,
 };
-use limen_treaty::model::{InternalAddress, PhysicalAddress};
+use metal::model::{InternalAddress, PhysicalAddress};
 
 #[repr(C, align(4096))]
 struct Page([u64; 512]);
@@ -167,7 +155,7 @@ pub(super) fn check(boot: Boot<'_>) {
 
 fn nest(
     boot: &Boot<'_>,
-    unit: limen_server::metal::platform::description::treaty::acpi::Ivhd<'_>,
+    unit: metal::description::treaty::acpi::Ivhd<'_>,
     controller: Controller<'static>,
     endpoint: Endpoint,
 ) {

@@ -1,10 +1,10 @@
 //! The little-endian SMMUv3 Non-secure register file.
 
 use super::Error;
-use crate::metal::memory::access::treaty::register::RegisterWindow;
+use metal::memory::access::treaty::register::RegisterWindow;
 #[cfg(all(limen_target, target_arch = "aarch64"))]
-use crate::metal::memory::access::treaty::register::synchronize_device;
-use limen_treaty::model::PhysicalRange;
+use metal::memory::access::treaty::register::synchronize_device;
+use metal::model::PhysicalRange;
 
 pub(super) struct Register(usize);
 pub(super) struct BaseRegister(usize);

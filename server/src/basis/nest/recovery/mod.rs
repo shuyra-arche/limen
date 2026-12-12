@@ -17,7 +17,7 @@ use crate::{
     metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
 pub use delivery::FaultNotice;
-use limen_treaty::model::{ByteLength, NestAddress, NestRange, PageCount, PageOffset, PageRange};
+use limen_treaty::model::{NestAddress, NestRange, PageOffset, PageRange};
 pub use request::{
     RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, RecoveryRequestId,
     RecoveryRequests,
@@ -113,13 +113,13 @@ impl RecoveryExtent {
         let page = displacement / granule;
         let byte_offset = page.checked_mul(granule).ok_or(Error::Scope)?;
         let range = start
-            .advance(ByteLength::new(byte_offset))
-            .and_then(|first| first.range(ByteLength::new(granule)))
+            .advance(limen_treaty::model::ByteLength::new(byte_offset))
+            .and_then(|first| first.range(limen_treaty::model::ByteLength::new(granule)))
             .filter(|range| span.covers(*range))
             .ok_or(Error::Scope)?;
         let offset = pages
             .start()
-            .advance(PageCount::new(page))
+            .advance(limen_treaty::model::PageCount::new(page))
             .filter(|offset| pages.contains(*offset))
             .ok_or(Error::Scope)?;
         Ok(Self { range, offset })

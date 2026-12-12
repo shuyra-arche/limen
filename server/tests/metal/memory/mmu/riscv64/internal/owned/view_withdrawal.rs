@@ -6,7 +6,7 @@ use limen_server::basis::{
     nest::{DeckPermit, Placement, ViewProgress},
     pend::HoldingAccess,
 };
-use limen_treaty::model::{ByteOffset, ByteRange};
+use metal::model::{ByteOffset, ByteRange};
 
 pub(super) const ADDRESS: u64 = ALIAS + PAGE;
 pub(super) const VALUE: u64 = 0x721b_042d;

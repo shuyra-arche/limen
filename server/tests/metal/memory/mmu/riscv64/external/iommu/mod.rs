@@ -1,5 +1,5 @@
 use super::{Directory, Error, registers::DirectoryWord};
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 #[test]
 fn directory_readback_checks_the_installed_root() {

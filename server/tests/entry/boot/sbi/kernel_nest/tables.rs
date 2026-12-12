@@ -29,7 +29,7 @@ use limen_server::{
         sync::treaty::TurnMode::Fast,
     },
 };
-use limen_treaty::model::{Alignment, ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
+use metal::model::{Alignment, ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
 
 pub(super) const FORMAT: Format = Format::Sv39;
 const BASE: u64 = 0x8460_0000;

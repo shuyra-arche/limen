@@ -8,16 +8,16 @@ pub mod queue;
 mod registers;
 pub mod translation;
 
-use crate::metal::{
-    memory::access::treaty::register::RegisterWindow,
-    platform::description::acpi::{DeviceSelections, Ivhd},
-};
 use binding::{Admissions, Binding};
 use command::Progress;
 use core::sync::atomic::{Ordering, fence};
 pub use description::Description;
 use directory::Table;
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
+use metal::{
+    description::acpi::{DeviceSelections, Ivhd},
+    memory::access::treaty::register::RegisterWindow,
+};
 use queue::{Completion, Queue};
 use registers::{COMMANDS, CONTROL, ENABLE, HEAD, Registers, STATUS, TABLE, TAIL};
 

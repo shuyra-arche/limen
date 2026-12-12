@@ -8,7 +8,7 @@ use limen_server::{
 
 use super::memory::{extent, mapped, retirement};
 
-use limen_treaty::model::{ByteLength, PhysicalRange};
+use metal::model::{ByteLength, PhysicalRange};
 
 pub(super) const PAGE: usize = 4096;
 pub(super) fn group_extent_at(base: u64) -> PhysicalRange {

@@ -5,7 +5,7 @@ use crate::metal::memory::mmu::external::{
     table::{Format as TableFormat, LeafAccess},
     usage::TreeBinding,
 };
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 // The legacy context selects AW=1 and publishes a three-level walk without
 // hardware-managed accessed/dirty bits. Its second-level read and write

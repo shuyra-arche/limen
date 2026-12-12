@@ -5,7 +5,7 @@ use super::{
     binding::{Binding, Sequence},
     translation::{Format, Visibility},
 };
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 /// One architectural root or context table. Both have 256 sixteen-byte entries.
 #[repr(C, align(4096))]

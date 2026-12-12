@@ -24,7 +24,10 @@ use crate::{
         processor::executor::local,
     },
 };
-use limen_treaty::model::{ByteOffset, PageCount, PageOffset, PageRange, PageSize};
+use {
+    limen_treaty::model::{PageOffset, PageRange},
+    metal::model::{ByteOffset, PageCount, PageSize},
+};
 
 fn grant(
     flat: &Flat,
@@ -125,7 +128,9 @@ fn placement<const DELETE: bool>() {
     let pages = PageCount::new(1);
     let granule = PageSize::new(PAGE).unwrap();
     let at = PageOffset::new(0);
-    let range = at.range(pages).unwrap();
+    let range = at
+        .range(limen_treaty::model::PageCount::new(pages.get()))
+        .unwrap();
     let flat_home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let left_position = Box::leak(Box::new(ObjectSlot::with_roots(Box::leak(Box::new(
         ObjectRoots::<6>::new(),

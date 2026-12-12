@@ -1,7 +1,7 @@
 //! RISC-V CPU descriptions keep hardware IDs in their original tree scope.
 
 use super::super::cpu::{Cpu, Scope};
-use crate::metal::platform::description::treaty::devicetree::{DeviceTree, Error, Node, NodeId};
+use metal::description::treaty::devicetree::{DeviceTree, Error, Node, NodeId};
 
 const HART_LIMIT: usize = 256;
 

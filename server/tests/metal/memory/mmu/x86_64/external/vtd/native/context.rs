@@ -3,7 +3,7 @@ use super::edu::{Endpoint, REQUESTER};
 use crate::external_context;
 use core::{mem::MaybeUninit, ptr};
 use limen_server::basis::nest::Qualification;
-use limen_server::metal::memory::access::treaty::command::CommandControl;
+use metal::memory::access::treaty::command::CommandControl;
 use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
 use limen_server::{
     basis::nest::Error,

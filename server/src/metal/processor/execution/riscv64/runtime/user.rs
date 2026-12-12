@@ -238,7 +238,7 @@ impl UserCapture {
     /// Architectural facts from this exact User frame on its retained root.
     /// This report alone grants no right to reserve a fault or reenter.
     pub(crate) fn page_fault(&self) -> Option<PageFaultReport> {
-        use limen_treaty::model::InternalAddress;
+        use metal::model::InternalAddress;
 
         Some(PageFaultReport {
             origin: PageFaultOrigin::User,

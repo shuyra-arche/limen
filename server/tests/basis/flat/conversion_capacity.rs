@@ -19,7 +19,7 @@ use limen_server::{
         sync::treaty::{TurnMode::Fast, TurnWorkspace},
     },
 };
-use limen_treaty::model::{ByteLength, PageCount, PageOffset, PageRange, PageSize, PhysicalRange};
+use {metal::model::{ByteLength, PageCount, PageSize, PhysicalRange}, limen_treaty::model::{PageOffset, PageRange}};
 
 #[path = "../ordinary_ram/allocation.rs"]
 mod allocation;

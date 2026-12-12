@@ -4,13 +4,15 @@ use super::{
     Failure, LocalApic,
     registers::{Destination, Icr, LEVEL_ASSERT},
 };
-use crate::metal::{
-    interrupt::treaty::{Issuance, NotifyProcessor, ipi::Sealed},
-    platform::description::treaty::acpi::Madt,
-    processor::description::x86_64::cpu::X86Cpus,
-};
 use core::sync::atomic::{Ordering, fence};
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
+use {
+    crate::metal::{
+        interrupt::treaty::{Issuance, NotifyProcessor, ipi::Sealed},
+        processor::description::x86_64::cpu::X86Cpus,
+    },
+    metal::description::treaty::acpi::Madt,
+};
 
 /// An enabled physical destination and fixed interrupt vector.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

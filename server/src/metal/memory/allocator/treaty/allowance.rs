@@ -1,7 +1,7 @@
 //! Observe and prepare against the exact funded source.
 
 use crate::metal::sync::treaty::TurnPlan;
-use limen_treaty::model::ByteLength;
+use metal::model::ByteLength;
 
 use super::{Allocator, Allowance, AllowanceCandidate, AllowanceId, Balance, Error, RegionId};
 

@@ -7,7 +7,7 @@ use super::{
     translation::Roots,
 };
 use core::ops::Range;
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 #[repr(C, align(4096))]
 pub struct Page([u64; PAGE_WORDS]);

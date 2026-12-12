@@ -15,7 +15,7 @@ use super::{
     memory::{extent, mapped, retirement},
 };
 
-use limen_treaty::model::{Alignment, ByteLength, PhysicalRange};
+use metal::model::{Alignment, ByteLength, PhysicalRange};
 
 const PAGE: u64 = 4096;
 const BASE: u64 = 0x8400_0000;

@@ -1,12 +1,12 @@
 #[path = "../internal/pages.rs"]
 mod pages;
 use core::{arch::asm, ptr};
-use limen_server::metal::memory::access::treaty::register::RegisterMapping;
+use metal::memory::access::treaty::register::RegisterMapping;
 use limen_server::metal::memory::mmu::{
     internal::x86_64::{context::Controls, installation::admit_root},
     treaty::{LeafAccess, Memory, Privilege, SwitchError},
 };
-use limen_treaty::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
+use metal::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
 use pages::{DATA, LAST, MIDDLE, NEXT, Page, TOP, physical};
 
 #[path = "../internal/installation.rs"]

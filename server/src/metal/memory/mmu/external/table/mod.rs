@@ -8,8 +8,8 @@ use crate::metal::{
     },
     sync::treaty::TurnMode,
 };
-use limen_treaty::model::PhysicalAddress;
 pub use metal::memory::mmu::device::{Format, LeafAccess};
+use metal::model::PhysicalAddress;
 
 /// Place a non-executable, unprivileged device leaf in a private 4 KiB table.
 ///

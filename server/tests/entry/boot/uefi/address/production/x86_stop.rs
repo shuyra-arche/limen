@@ -9,7 +9,7 @@ use core::{
         Ordering::{Acquire, Relaxed, Release},
     },
 };
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 static APIC: AtomicUsize = AtomicUsize::new(0);
 static ARMED: AtomicBool = AtomicBool::new(false);

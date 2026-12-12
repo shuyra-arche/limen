@@ -15,7 +15,7 @@ use limen_server::{
         sync::treaty::{TurnLock, TurnMode::Fast, TurnWorkspace},
     },
 };
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 use super::{
     foundation::{inspect_budget, reference},

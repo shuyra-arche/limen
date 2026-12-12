@@ -9,23 +9,7 @@ use core::{
     },
 };
 use guest::execution::Resident;
-use limen_server::{
-    basis::{nest::DeckPermit, pend::HoldingAccess, unit::End},
-    cross::{
-        admission,
-        continuation::{Current, ending},
-        custody::internal::{Binding, SharedAssociations, SharedPeers},
-        founding::create_with_context_permit,
-        occupancy::{self, leave, peer, prepared},
-        participation,
-    },
-    metal::{
-        memory::mmu::{internal::Peer, table::TableProgress, treaty::LocalContext},
-        platform::description::treaty::devicetree::DeviceTree,
-        processor::treaty::{RiscvCpus, RuntimeEntry, Stack},
-        sync::treaty::TurnLock,
-    },
-};
+use {limen_server::{basis::{nest::DeckPermit, pend::HoldingAccess, unit::End}, cross::{admission, continuation::{Current, ending}, custody::internal::{Binding, SharedAssociations, SharedPeers}, founding::create_with_context_permit, occupancy::{self, leave, peer, prepared}, participation}, metal::{memory::mmu::{internal::Peer, table::TableProgress, treaty::LocalContext}, processor::treaty::{RiscvCpus, RuntimeEntry, Stack}, sync::treaty::TurnLock}}, metal::description::treaty::devicetree::DeviceTree};
 
 struct Input {
     kernel: QualifiedRoot<CellPage>,

@@ -8,7 +8,10 @@ use crate::{
     },
     cross::holding::CageSource,
 };
-use limen_treaty::model::{PageCount, PageOffset, PageSize};
+use {
+    limen_treaty::model::PageOffset,
+    metal::model::{PageCount, PageSize},
+};
 
 use super::{Error, TurnMode, share_maintenance_to_cage};
 
@@ -59,8 +62,12 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
             mode,
         )
         .unwrap();
-    let full = PageOffset::new(0).range(PageCount::new(2)).unwrap();
-    let narrow = PageOffset::new(0).range(PageCount::new(1)).unwrap();
+    let full = PageOffset::new(0)
+        .range(limen_treaty::model::PageCount::new(2))
+        .unwrap();
+    let narrow = PageOffset::new(0)
+        .range(limen_treaty::model::PageCount::new(1))
+        .unwrap();
     let flat_funding = crate::metal::memory::allocator::fund_pend_pool::<FlatPermit>();
     let supply = flat_funding.supply;
     let initial = flat_funding.records.capacity().unwrap();

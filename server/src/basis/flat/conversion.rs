@@ -2,7 +2,10 @@
 
 use core::{array, ptr};
 
-use limen_treaty::model::{PageOffset, PageRange, PhysicalAddress};
+use {
+    limen_treaty::model::{PageOffset, PageRange},
+    metal::model::PhysicalAddress,
+};
 
 use super::CareRequestId;
 use super::{

@@ -11,7 +11,7 @@ use limen_server::{
     },
     metal::{memory::allocator::treaty::AllocationId, sync::treaty::TurnLock},
 };
-use limen_treaty::model::{ByteOffset, ByteRange};
+use metal::model::{ByteOffset, ByteRange};
 
 #[path = "../../../../../../basis/ordinary_ram/allocation.rs"]
 mod allocation;

@@ -1,5 +1,5 @@
 use super::Command;
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 #[test]
 fn original_command_forms_preserve_native_words() {

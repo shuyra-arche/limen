@@ -10,7 +10,7 @@ use limen_server::metal::memory::mmu::{
         BindingChange, BindingControl, BindingObservation, BindingRejection, BindingSubmission,
     },
 };
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 pub(super) struct Provider<const LOSS: bool> {
     pub(super) controller: Controller<'static>,

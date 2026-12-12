@@ -2,7 +2,7 @@
 
 use super::Error;
 use crate::metal::identity::treaty::Slot;
-use limen_treaty::model::InternalAddress;
+use metal::model::InternalAddress;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum End {

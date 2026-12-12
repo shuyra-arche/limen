@@ -11,7 +11,7 @@ use core::ptr;
 use crate::metal::identity::treaty::{
     GenerationTable, Key, Reservation as SlotReservation, ReserveError,
 };
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 use super::{
     Allocator, AllowanceId, Error, RegionId, ReturnId,

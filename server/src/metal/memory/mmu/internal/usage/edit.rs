@@ -1,8 +1,6 @@
 //! Bounded base-page translation within an installed, exclusively owned tree.
 
-use limen_treaty::model::{
-    ByteLength, InternalAddress, InternalRange, PhysicalAddress, PhysicalRange,
-};
+use metal::model::{ByteLength, InternalAddress, InternalRange, PhysicalAddress, PhysicalRange};
 
 use super::{
     LocalTableError, TableError, TableId, TablePage, Usage,

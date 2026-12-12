@@ -10,21 +10,21 @@ use crate::metal::memory::allocator::treaty::RegionDescription;
 #[cfg(limen_target)]
 use crate::metal::platform::boot::treaty::Admission;
 #[cfg(limen_target)]
-use limen_treaty::model::ByteLength;
+use metal::model::ByteLength;
 
-use crate::metal::platform::description::treaty::acpi;
-use crate::metal::platform::{
-    description::treaty::devicetree::{
-        self,
-        memory::{DtbMemory, Source},
-    },
-    firmware::treaty::map::{FirmwareMap, FirmwareRegion},
-};
 pub use handoff::Boot;
 #[cfg(limen_target)]
 pub use handoff::RootCageSeed;
+use metal::description::treaty::acpi;
 pub use physical::{Condition, Exclusion, Exclusions, Occupant, Retirement};
 pub use regions::{RegionError, Regions};
+use {
+    crate::metal::platform::firmware::treaty::map::{FirmwareMap, FirmwareRegion},
+    metal::description::treaty::devicetree::{
+        self,
+        memory::{DtbMemory, Source},
+    },
+};
 
 #[cfg(limen_target)]
 #[unsafe(no_mangle)]

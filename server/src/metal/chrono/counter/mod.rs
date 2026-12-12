@@ -2,9 +2,9 @@
 
 use core::{marker::PhantomData, num::NonZeroU64};
 
-#[cfg(limen_target)]
-use crate::metal::memory::access::treaty::register::RegisterWindow;
 use crate::metal::processor::treaty::ProcessorId;
+#[cfg(limen_target)]
+use metal::memory::access::treaty::register::RegisterWindow;
 
 #[cfg(any(limen_target, test))]
 use super::treaty::counter::Register;

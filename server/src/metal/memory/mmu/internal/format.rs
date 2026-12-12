@@ -2,8 +2,8 @@
 
 use core::mem::MaybeUninit;
 use core::ptr::NonNull;
-use limen_treaty::model::PhysicalAddress;
-use limen_treaty::model::{InternalAddress, InternalRange};
+use metal::model::PhysicalAddress;
+use metal::model::{InternalAddress, InternalRange};
 
 use super::{
     aarch64,

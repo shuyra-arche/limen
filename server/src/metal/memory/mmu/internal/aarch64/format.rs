@@ -2,7 +2,7 @@
 //! As in the other internal encoders, level zero denotes the base page.
 
 use crate::metal::memory::mmu::treaty::{LeafAccess, Memory, Privilege};
-use limen_treaty::model::{InternalAddress, InternalRange, PhysicalAddress};
+use metal::model::{InternalAddress, InternalRange, PhysicalAddress};
 
 /// Actual EL1 translation registers, also inherited at secondary startup.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

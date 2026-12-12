@@ -17,7 +17,7 @@ use limen_server::{
         sync::treaty::TurnMode::Fast,
     },
 };
-use limen_treaty::model::{ByteLength, NestAddress, NestRange};
+use {metal::model::ByteLength, limen_treaty::model::{NestAddress, NestRange}};
 
 #[path = "../../entry/boot/material/memory.rs"]
 mod memory;

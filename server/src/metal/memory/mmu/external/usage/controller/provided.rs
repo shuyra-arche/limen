@@ -12,7 +12,7 @@ use crate::metal::{
     sync::treaty::TurnMode,
 };
 use core::{any::Any, ptr};
-use limen_treaty::model::{ExternalAddress, PhysicalRange};
+use metal::model::{ExternalAddress, PhysicalRange};
 
 /// A receipt naming one binding generation in its original resident slot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

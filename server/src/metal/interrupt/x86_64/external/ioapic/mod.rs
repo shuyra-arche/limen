@@ -1,8 +1,8 @@
 //! Legacy fixed-vector routing through one exclusive physical I/O APIC.
 
-use crate::metal::{
+use metal::{
+    description::acpi::{IoApic, Madt},
     memory::access::treaty::register::RegisterWindow,
-    platform::description::acpi::{IoApic, Madt},
 };
 
 mod pin;

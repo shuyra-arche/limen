@@ -11,7 +11,7 @@ use limen_server::metal::memory::mmu::{
     },
     treaty::{LeafAccess, LocalContext, Privilege},
 };
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
+use metal::model::{PhysicalAddress, PhysicalRange};
 
 pub(super) const HIGH: usize = 0xffff_8000_0000_0000;
 

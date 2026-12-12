@@ -1,6 +1,6 @@
 use super::{Installation, SwitchError};
 use crate::metal::memory::mmu::internal::{aarch64, riscv64, x86_64};
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 #[test]
 fn uncertain_readback_retains_the_original_operation() {

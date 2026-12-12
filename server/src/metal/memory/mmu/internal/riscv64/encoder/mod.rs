@@ -5,9 +5,9 @@ mod binding;
 #[cfg(all(limen_target, target_arch = "riscv64"))]
 pub use binding::{Encoder, bind};
 
-use crate::metal::{
-    memory::mmu::{internal::riscv64::format::Format, treaty::GEOMETRY},
-    module::treaty::{Contract, Layout, Machine, ModuleUse, UseError},
+use {
+    crate::metal::memory::mmu::{internal::riscv64::format::Format, treaty::GEOMETRY},
+    metal::module::treaty::{Contract, Layout, Machine, ModuleUse, UseError},
 };
 
 /// Each offer identifies the exact SATP mode the independently linked

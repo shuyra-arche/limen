@@ -28,7 +28,7 @@ const PREFIX: usize = NODES - 1;
 rv64_sbi_entry!();
 limen_server::limen_riscv_execution!(SupervisorExecution);
 limen_server::limen_supervisor_interrupts!(metal_platform::riscv64::SupervisorRegisters);
-limen_server::limen_device_barrier!(metal_platform::riscv64::DeviceBarrier);
+metal::limen_device_barrier!(metal_platform::riscv64::DeviceBarrier);
 limen_server::limen_riscv_major!(
     stack: 64 * 1024,
     nodes: NODES,

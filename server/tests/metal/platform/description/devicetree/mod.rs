@@ -1,4 +1,4 @@
-use limen_server::metal::platform::description::treaty::devicetree::{DeviceTree, Error};
+use metal::description::treaty::devicetree::{DeviceTree, Error};
 
 mod fixture;
 use fixture::Fixture;

@@ -1,5 +1,5 @@
 use super::DescriptionStorage;
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
+use metal::model::{PhysicalAddress, PhysicalRange};
 
 #[test]
 fn original_description_is_published_from_one_resident_claim() {

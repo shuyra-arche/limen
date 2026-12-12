@@ -1,18 +1,6 @@
 //! Obtain the real mapped allocation and its exact spending authority.
-use limen_server::{
-    basis::pend::initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
-    metal::{
-        memory::{
-            access::treaty::ram::MappedRange,
-            allocator::treaty::{
-                AllocationConstruction, Allowance, LookupObservation, MappedStorage, RamPurpose,
-                Request, Search,
-            },
-        },
-        sync::treaty::TurnMode::Fast,
-    },
-};
-use limen_treaty::model::{Alignment, ByteLength, PhysicalRange};
+use {limen_server::{basis::pend::initial::{Handle, Initial as InitialPend, InitialSpend, Revoker}, metal::{memory::allocator::treaty::{AllocationConstruction, Allowance, LookupObservation, MappedStorage, RamPurpose, Request, Search}, sync::treaty::TurnMode::Fast}}, metal::memory::access::treaty::ram::MappedRange};
+use metal::model::{Alignment, ByteLength, PhysicalRange};
 
 #[inline(never)]
 pub(crate) unsafe fn allocate(

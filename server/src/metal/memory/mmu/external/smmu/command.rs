@@ -4,7 +4,7 @@ use super::{
     Binding, DeviceOrder, Error, Registers,
     queue::{Invalidate, Queue},
 };
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
+use metal::model::{PhysicalAddress, PhysicalRange};
 
 /// The original physical interface's resident sequence. Keep it through
 /// controller resets and admissions to prevent old handles from matching.

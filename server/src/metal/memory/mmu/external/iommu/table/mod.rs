@@ -6,8 +6,6 @@ use super::{
     Context, Controller, Error,
     translation::{Access, Roots, Sv39},
 };
-#[cfg(all(limen_target, target_arch = "riscv64"))]
-use crate::metal::memory::access::treaty::register::synchronize_device;
 use crate::metal::{
     memory::mmu::{
         external::{
@@ -19,7 +17,9 @@ use crate::metal::{
     },
     sync::treaty::TurnMode,
 };
-use limen_treaty::model::PhysicalAddress;
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+use metal::memory::access::treaty::register::synchronize_device;
+use metal::model::PhysicalAddress;
 
 impl From<Access> for LeafAccess {
     fn from(access: Access) -> Self {

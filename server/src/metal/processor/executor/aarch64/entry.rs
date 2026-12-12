@@ -1,11 +1,11 @@
 use super::super::registers;
-use crate::metal::{
-    platform::description::treaty::devicetree::{Error, Node},
-    processor::{
+use {
+    crate::metal::processor::{
         description::{aarch64::cpu::Aarch64Cpus, cpu::Cpu},
         execution::aarch64::terminal::vectors,
         treaty::entry::EntryControl,
     },
+    metal::description::treaty::devicetree::{Error, Node},
 };
 
 impl<'a> Aarch64Cpus<'a> {

@@ -30,7 +30,10 @@ use crate::{
         sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
-use limen_treaty::model::{InternalAddress, NestRange, PhysicalRange};
+use {
+    limen_treaty::model::NestRange,
+    metal::model::{InternalAddress, PhysicalRange},
+};
 
 pub type Effects<const N: usize> = EffectStorage<Translation<CellPage>, N>;
 struct Preparation {
@@ -317,7 +320,7 @@ impl Custody<'static, 'static> {
                 }
                 let effect = work.effect(effect_ticket(original.projection(), id)?)?;
                 if effect.phase() != TranslationPhase::Active
-                    || NestRange::from(effect.range()) != original.range
+                    || crate::basis::nest::logical_range(effect.range()) != original.range
                     || effect.access() != LeafAccess::ReadWrite
                 {
                     return Err(Error::State);
@@ -357,8 +360,9 @@ impl Editor<'_, '_, '_> {
         let input = receiver.discover_access(access).map_err(Error::Cell)?;
         let (input, leaf) = projection_leaf(input).map_err(Error::Cell)?;
         let physical = input.physical();
-        let range: limen_treaty::model::NestRange =
-            address.range(physical.length()).ok_or(Error::Scope)?.into();
+        let range: limen_treaty::model::NestRange = crate::basis::nest::logical_range(
+            address.range(physical.length()).ok_or(Error::Scope)?,
+        );
         let binding = self.binding;
         let qualification = self.qualification;
         let (authorization, custody) = binding.state().acquire(|state| {
@@ -501,7 +505,7 @@ impl Editor<'_, '_, '_> {
                     .native;
                 if translation.phase() != TranslationPhase::Prepared
                     || translation.physical() != input.physical()
-                    || NestRange::from(translation.range()) != candidate.range
+                    || crate::basis::nest::logical_range(translation.range()) != candidate.range
                     || translation.access() != candidate.leaf
                     || translation.privilege() != candidate.privilege
                 {
@@ -673,7 +677,7 @@ impl Editor<'_, '_, '_> {
                     .work
                     .effect(effect_ticket(original.projection(), id)?)?;
                 if effect.phase() != TranslationPhase::Active
-                    || NestRange::from(effect.range()) != original.range
+                    || crate::basis::nest::logical_range(effect.range()) != original.range
                     || rights(effect.access()) != original.projection().rights()
                 {
                     return Err(Error::State);
@@ -743,7 +747,7 @@ impl Editor<'_, '_, '_> {
             return nest.finish_protect(id, qualification, mode, move |original| {
                 let translation = work.editing(ticket);
                 if effect_ticket(original.projection(), id)? != ticket
-                    || original.range != translation.range().into()
+                    || original.range != crate::basis::nest::logical_range(translation.range())
                 {
                     return Err(Error::State);
                 }
@@ -901,7 +905,7 @@ impl Editor<'_, '_, '_> {
                             .as_ref()
                             .expect("original prepared translation")
                             .native;
-                        if NestRange::from(translation.range()) != relation.range
+                        if crate::basis::nest::logical_range(translation.range()) != relation.range
                             || translation.physical() != physical
                             || translation.access() != leaf
                             || translation.privilege() != privilege
@@ -1063,7 +1067,7 @@ impl Editor<'_, '_, '_> {
             projection: id,
         };
         let translation = self.work.effect(ticket)?;
-        if NestRange::from(translation.range()) != range {
+        if crate::basis::nest::logical_range(translation.range()) != range {
             return Err(Error::Scope);
         }
         let native_rights = self::rights(translation.access());
@@ -1326,7 +1330,7 @@ impl Editor<'_, '_, '_> {
         }
         let result = self.binding.locator().settle_projection(
             id,
-            translation.range().into(),
+            crate::basis::nest::logical_range(translation.range()),
             Some(work.ticket().slot),
             translation.physical(),
             rights(translation.access()),

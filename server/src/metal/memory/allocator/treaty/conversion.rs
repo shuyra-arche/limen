@@ -1,7 +1,7 @@
 use core::{marker::PhantomData, ptr};
 
 use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
+use metal::model::{PhysicalAddress, PhysicalRange};
 
 use super::super::{
     allocation::{AllocationRecord, Phase},

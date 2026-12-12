@@ -8,7 +8,7 @@ use crate::metal::memory::mmu::external::{
     table::{Format as TableFormat, LeafAccess},
     usage::TreeBinding,
 };
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 unsafe impl TableFormat for Format {
     fn levels(self) -> usize {
@@ -50,7 +50,7 @@ unsafe impl TableFormat for Format {
     unsafe fn publish(self, bytes: *const u8, length: usize) {
         #[cfg(all(limen_target, target_arch = "aarch64"))]
         unsafe {
-            crate::metal::memory::access::aarch64::publication().device(bytes, length)
+            metal::memory::access::aarch64::publication().device(bytes, length)
         };
         // Synthetic formats on other targets have no native SMMU producer.
         #[cfg(not(all(limen_target, target_arch = "aarch64")))]

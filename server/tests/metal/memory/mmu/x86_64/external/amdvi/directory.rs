@@ -1,5 +1,5 @@
 use super::{Context, DENY, Error, Table};
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 use std::boxed::Box;
 
 #[test]

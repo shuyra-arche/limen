@@ -7,7 +7,7 @@ use crate::basis::{
 };
 use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
 use crate::{basis::room::Occupancy, metal::processor::treaty::PageFaultCause};
-use limen_treaty::model::InternalAddress;
+use metal::model::InternalAddress;
 
 pub(in crate::basis) struct IssueSeal(());
 

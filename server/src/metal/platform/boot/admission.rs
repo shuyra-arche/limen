@@ -11,7 +11,7 @@ use crate::metal::{
     },
 };
 use core::ops::Range;
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 /// Original firmware facts alongside the hardware use admitted by Metal.
 pub(crate) struct Admission<'a> {

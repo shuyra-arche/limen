@@ -6,22 +6,24 @@ use core::{
 };
 use std::vec::Vec;
 
-use crate::{
-    entry::boot::tests::range,
-    metal::{
-        memory::access::treaty::ram::MappedRange,
-        memory::allocator::treaty::{
-            Allowance, Config, Initial, MappedStorage, Plot,
-            pool::{
-                Capacity, Error, Geometry, GroupSlot, Pool, REFERENCE_LIMIT, ReleaseCursor,
-                ReleaseProgress, Retirement, Stable, StableKey, StableLocator,
+use {
+    crate::{
+        entry::boot::tests::range,
+        metal::{
+            memory::allocator::treaty::{
+                Allowance, Config, Initial, MappedStorage, Plot,
+                pool::{
+                    Capacity, Error, Geometry, GroupSlot, Pool, REFERENCE_LIMIT, ReleaseCursor,
+                    ReleaseProgress, Retirement, Stable, StableKey, StableLocator,
+                },
             },
+            sync::treaty::{TurnLock, TurnMode::Fast, TurnWorkspace},
         },
-        sync::treaty::{TurnLock, TurnMode::Fast, TurnWorkspace},
     },
+    metal::memory::access::treaty::ram::MappedRange,
 };
 
-use limen_treaty::model::ByteLength;
+use metal::model::ByteLength;
 
 const PAGE: usize = 4096;
 const CONFIG: Config = Config {

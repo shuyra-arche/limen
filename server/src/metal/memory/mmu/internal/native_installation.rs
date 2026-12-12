@@ -2,7 +2,7 @@
 
 use crate::metal::memory::mmu::internal::InternalFormat;
 use crate::metal::memory::mmu::treaty::SwitchError;
-use limen_treaty::model::{InternalAddress, PhysicalAddress};
+use metal::model::{InternalAddress, PhysicalAddress};
 
 /// The original local native translation scope. A supported format or a raw
 /// control observation does not establish installation authority.

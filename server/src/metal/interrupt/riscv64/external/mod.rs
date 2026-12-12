@@ -1,7 +1,7 @@
 //! RISC-V physical interrupt controllers.
 
 #[cfg(all(limen_target, target_arch = "riscv64"))]
-use crate::metal::memory::access::treaty::register::synchronize_device;
+use metal::memory::access::treaty::register::synchronize_device;
 
 pub mod aplic;
 pub mod plic;

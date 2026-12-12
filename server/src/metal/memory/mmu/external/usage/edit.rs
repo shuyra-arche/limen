@@ -11,9 +11,7 @@ use crate::metal::{
     },
     sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
-use limen_treaty::model::{
-    ByteLength, ExternalAddress, ExternalRange, PhysicalAddress, PhysicalRange,
-};
+use metal::model::{ByteLength, ExternalAddress, ExternalRange, PhysicalAddress, PhysicalRange};
 
 /// An exclusive offline edit interval for the original retained tree.
 pub struct IdleEdit<'a, M: TableMaterial, F: Format>(&'a mut Root<M, F>);

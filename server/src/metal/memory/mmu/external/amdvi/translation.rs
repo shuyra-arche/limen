@@ -2,7 +2,7 @@
 
 use crate::metal::memory::mmu::external::table::{Format as TableFormat, LeafAccess};
 use core::sync::atomic::{Ordering, fence};
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 const ADDRESS: u64 = 0x000f_ffff_ffff_f000;
 

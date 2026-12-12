@@ -31,7 +31,7 @@ pub fn raw_position(revoker: &Revoker) {
 }
 
 #[cfg(contract = "mapping")]
-pub fn raw_mapping(mapping: &limen_server::metal::memory::access::treaty::ram::MappedRange<'_>) {
+pub fn raw_mapping(mapping: &metal::memory::access::treaty::ram::MappedRange<'_>) {
     let _ = &mapping.bytes;
 }
 
@@ -41,7 +41,7 @@ pub fn raw_material(material: &limen_server::metal::memory::allocator::treaty::M
 }
 
 #[cfg(contract = "mapping-move")]
-pub fn reuse_mapping(mapping: limen_server::metal::memory::access::treaty::ram::MappedRange<'_>) {
+pub fn reuse_mapping(mapping: metal::memory::access::treaty::ram::MappedRange<'_>) {
     let physical = mapping.physical();
     let offset = physical.length();
     let _ = mapping.split(offset);

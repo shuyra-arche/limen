@@ -1,7 +1,7 @@
 //! Durable allocation preparation and its original receiving position.
 
 use core::ptr;
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
 

@@ -15,7 +15,7 @@ use crate::{
     },
 };
 use core::ptr;
-use limen_treaty::model::{NestRange, PhysicalRange};
+use {limen_treaty::model::NestRange, metal::model::PhysicalRange};
 
 impl NestLocator {
     pub(crate) fn settle_projection(

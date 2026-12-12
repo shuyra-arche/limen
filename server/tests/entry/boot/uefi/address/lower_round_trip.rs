@@ -19,7 +19,7 @@ use limen_server::{
         sync::treaty::TurnMode::Fast,
     },
 };
-use limen_treaty::model::{InternalAddress, PhysicalAddress};
+use metal::model::{InternalAddress, PhysicalAddress};
 
 use super::{
     super::{

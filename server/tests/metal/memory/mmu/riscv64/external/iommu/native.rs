@@ -10,16 +10,8 @@ mod binding;
 
 use core::arch::asm;
 use limen_server::metal::memory::mmu::treaty::{BindingControl, BindingEffect, BindingRejection};
-use limen_server::{
-    entry::boot::Boot,
-    metal::memory::{
-        access::treaty::register::RegisterWindow,
-        mmu::external::iommu::{
-            self, Context, Controller, DeviceOrder, Directory, Effect, Refresh, Sequence, Storage,
-        },
-    },
-};
-use limen_treaty::model::{InternalAddress, PhysicalAddress};
+use {limen_server::{entry::boot::Boot, metal::memory::mmu::external::iommu::{self, Context, Controller, DeviceOrder, Directory, Effect, Refresh, Sequence, Storage}}, metal::memory::access::treaty::register::RegisterWindow};
+use metal::model::{InternalAddress, PhysicalAddress};
 
 #[repr(align(4096))]
 struct Page([u64; 512]);

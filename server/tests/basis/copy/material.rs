@@ -14,7 +14,7 @@ use limen_server::{
         sync::treaty::TurnLock,
     },
 };
-use limen_treaty::model::{ByteLength, PhysicalRange};
+use metal::model::{ByteLength, PhysicalRange};
 
 const PAGE: u64 = 4096;
 

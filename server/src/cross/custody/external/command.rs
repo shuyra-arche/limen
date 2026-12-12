@@ -6,9 +6,9 @@ use crate::basis::{
     pend,
 };
 use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
-use limen_treaty::model::ByteLength;
+use metal::model::ByteLength;
 
-use crate::metal::memory::access::treaty::command::{CommandControl, Direction};
+use metal::memory::access::treaty::command::{CommandControl, Direction};
 
 /// Select the original issuing functions of a fixed group. Both members can
 /// read the same authorized range concurrently. A writer must be exclusive.

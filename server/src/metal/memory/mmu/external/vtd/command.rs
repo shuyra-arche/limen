@@ -5,7 +5,7 @@ use super::{
     binding::Binding,
     registers::{CONTEXT, GLOBAL_CONTEXT, IN_PROGRESS, ROOT, ROOT_POINTER, TRANSLATION},
 };
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 /// The exact binding affected by an issued command sequence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

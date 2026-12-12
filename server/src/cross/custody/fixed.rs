@@ -15,7 +15,10 @@ use crate::{
         sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
 };
-use limen_treaty::model::{ByteLength, InternalAddress, NestRange, PhysicalAddress};
+use {
+    limen_treaty::model::NestRange,
+    metal::model::{ByteLength, InternalAddress, PhysicalAddress},
+};
 
 use super::{
     RootObservation,
@@ -289,7 +292,9 @@ impl Custody<'_, '_> {
         {
             return Err(Error::Scope);
         }
-        let range: NestRange = address.range(physical.length()).ok_or(Error::Scope)?.into();
+        let range: NestRange = crate::basis::nest::logical_range(
+            address.range(physical.length()).ok_or(Error::Scope)?,
+        );
         let binding = self.locator();
         let qualification = self.payload.source.source.qualification();
         let mut ws = TurnWorkspace::<{ 6 + 3 * HOLDING_TURNS }>::new();

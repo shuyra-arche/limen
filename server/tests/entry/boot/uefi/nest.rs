@@ -49,7 +49,7 @@ use limen_server::{
         sync::treaty::{TurnLock, TurnMode::Fast},
     },
 };
-use limen_treaty::model::{InternalAddress, InternalRange, PhysicalAddress, PhysicalRange};
+use metal::model::{InternalAddress, InternalRange, PhysicalAddress, PhysicalRange};
 use uefi::Status;
 
 #[path = "../../../basis/ordinary_ram/supply.rs"]

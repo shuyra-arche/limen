@@ -2,7 +2,7 @@ use limen_server::metal::memory::mmu::{
     internal::riscv64::{context::Context, format::Format},
     treaty::LeafAccess,
 };
-use limen_treaty::model::{InternalAddress, InternalRange, PageSize, PhysicalAddress};
+use metal::model::{InternalAddress, InternalRange, PageSize, PhysicalAddress};
 
 #[test]
 fn indexes_both_canonical_ranges_at_every_supported_level() {

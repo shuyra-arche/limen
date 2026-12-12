@@ -5,34 +5,8 @@ use limen_server::cross::custody::internal::Custody;
 
 use core::mem::MaybeUninit;
 
-use limen_server::{
-    basis::{
-        cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-        cell::{
-            CellObject, CellPermit, CellReturn, CellStorage, PrivateCell, Rights, UseReceiver,
-            UseRequest, UseStorage,
-        },
-        flat::CareRequest,
-        flat::{
-            self, ConversionReceipt, FlatConversion, FlatPermit, FlatRetirement, FlatRight,
-            FlatStorage, HoldingOperation, HoldingRequest, HoldingResult, Phase, SlotStorage,
-        },
-        nest::{ViewPhase, ViewProgress},
-        pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
-    },
-    metal::{
-        memory::{
-            access::treaty::ram::MappedRange,
-            allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
-        },
-        platform::boot::treaty::write,
-        sync::treaty::TurnMode::Fast,
-    },
-};
-use limen_treaty::model::{
-    ByteLength, ByteOffset, ByteRange, InternalAddress, PageCount, PageOffset, PageRange, PageSize,
-    PhysicalRange,
-};
+use {limen_server::{basis::{cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot}, cell::{CellObject, CellPermit, CellReturn, CellStorage, PrivateCell, Rights, UseReceiver, UseRequest, UseStorage}, flat::{CareRequest, self, ConversionReceipt, FlatConversion, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HoldingOperation, HoldingRequest, HoldingResult, Phase, SlotStorage}, nest::{ViewPhase, ViewProgress}, pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend}}, metal::{memory::allocator::treaty::{AllocationConstruction, AllocationId, Allowance}, platform::boot::treaty::write, sync::treaty::TurnMode::Fast}}, metal::memory::access::treaty::ram::MappedRange};
+use {metal::model::{ByteLength, ByteOffset, ByteRange, InternalAddress, PageCount, PageSize, PhysicalRange}, limen_treaty::model::{PageOffset, PageRange}};
 
 #[path = "../../../../basis/ordinary_ram/allocation.rs"]
 mod allocation;

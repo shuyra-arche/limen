@@ -12,19 +12,8 @@ use limen_server::cross::custody::internal::{Custody, SharedAssociations, Shared
 use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
-use limen_server::{
-    basis::{
-        cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
-        cell::{self, CellId, CellObject, CellPermit, CellReturn, Rights, UseReceiver, UseStorage},
-        unit::End,
-    },
-    metal::{
-        memory::{allocator::treaty::AllocationId, mmu::internal::Peer as HartPeer},
-        platform::description::treaty::devicetree::DeviceTree,
-        processor::treaty::RiscvCpus,
-    },
-};
-use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageSize};
+use {limen_server::{basis::{cage::{CageOwner, ObjectProgress, ObjectSlot, Published}, cell::{self, CellId, CellObject, CellPermit, CellReturn, Rights, UseReceiver, UseStorage}, unit::End}, metal::{memory::{allocator::treaty::AllocationId, mmu::internal::Peer as HartPeer}, processor::treaty::RiscvCpus}}, metal::description::treaty::devicetree::DeviceTree};
+use metal::model::{ByteOffset, ByteRange, PageCount, PageSize};
 
 #[path = "../../../../../../basis/ordinary_ram/allocation.rs"]
 mod allocation;

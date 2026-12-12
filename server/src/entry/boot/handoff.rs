@@ -7,7 +7,7 @@ use crate::metal::platform::handoff::Descriptions;
 use crate::metal::processor::treaty::Major;
 use crate::metal::processor::treaty::ProcessorId;
 use core::ops::Range;
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 /// One founding qualification from the trusted major handoff. Its recipient
 /// supplies the actual Cage storage. It grants no memory allocation rights.

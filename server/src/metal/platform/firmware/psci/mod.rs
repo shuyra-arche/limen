@@ -1,6 +1,6 @@
 //! PSCI protocol declarations and the advertised conduit.
 
-use crate::metal::platform::description::treaty::devicetree::NodeId;
+use metal::description::treaty::devicetree::NodeId;
 #[cfg(all(limen_target, target_arch = "aarch64"))]
 use metal::firmware::psci::Call;
 pub use metal::firmware::psci::Conduit;

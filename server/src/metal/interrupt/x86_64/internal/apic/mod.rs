@@ -1,10 +1,8 @@
 //! The exclusive local xAPIC mapping and mechanism admission.
 
-use limen_treaty::model::Alignment;
+use metal::model::Alignment;
 
-use crate::metal::{
-    memory::access::treaty::register::RegisterWindow, platform::description::acpi::Madt,
-};
+use metal::{description::acpi::Madt, memory::access::treaty::register::RegisterWindow};
 
 pub mod launch;
 mod registers;

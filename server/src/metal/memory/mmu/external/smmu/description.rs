@@ -1,7 +1,7 @@
 //! Firmware location and original SMMUv3 capability observations.
 
-use crate::metal::platform::description::devicetree::{Error as TreeError, Node};
-use limen_treaty::model::PhysicalRange;
+use metal::description::devicetree::{Error as TreeError, Node};
+use metal::model::PhysicalRange;
 
 pub fn registers(node: Node<'_, '_>) -> Result<Option<PhysicalRange>, TreeError> {
     if !node.enabled()? || !node.compatible(b"arm,smmu-v3")? {

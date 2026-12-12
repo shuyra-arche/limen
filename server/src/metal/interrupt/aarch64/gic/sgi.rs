@@ -18,7 +18,7 @@ pub const fn selection(affinity: u64, intid: u8) -> Option<u64> {
 }
 
 use core::marker::PhantomData;
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 #[cfg_attr(
     not(all(limen_target, target_arch = "aarch64")),

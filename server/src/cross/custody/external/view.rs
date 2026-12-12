@@ -15,7 +15,7 @@ use crate::metal::{
     memory::mmu::external::table::LeafAccess,
     sync::treaty::{TurnMode, TurnWorkspace},
 };
-use limen_treaty::model::{ExternalAddress, NestAddress};
+use {limen_treaty::model::NestAddress, metal::model::ExternalAddress};
 
 fn effect_slot() -> Option<crate::metal::identity::treaty::Slot> {
     crate::metal::identity::treaty::Slot::new(0)
@@ -142,7 +142,10 @@ impl Custody {
             .state()
             .acquire(|state| project_position(state, request))??;
         let physical = input.physical();
-        if input.region() != relation.target || relation.range.length() != physical.length() {
+        if input.region() != relation.target
+            || relation.range.length()
+                != limen_treaty::model::ByteLength::new(physical.length().get())
+        {
             return Err(Error::Scope);
         }
         if context != self.context() {
@@ -299,7 +302,9 @@ impl Custody {
         }
         let work = lease.native();
         let range = NestAddress::new(work.range.start().get())
-            .range(work.range.length())
+            .range(limen_treaty::model::ByteLength::new(
+                work.range.length().get(),
+            ))
             .expect("validated device range");
         let result =
             binding.settle_projection(id, range, effect_slot(), work.physical, work.rights, mode);
@@ -315,8 +320,8 @@ impl Custody {
 /// One original external leaf and the qualification under which it was admitted.
 pub(crate) struct Work {
     pub(crate) qualification: &'static Qualification,
-    pub(crate) range: limen_treaty::model::ExternalRange,
-    pub(crate) physical: limen_treaty::model::PhysicalRange,
+    pub(crate) range: metal::model::ExternalRange,
+    pub(crate) physical: metal::model::PhysicalRange,
     pub(crate) rights: Rights,
     pub(crate) leaf: Option<crate::metal::memory::mmu::external::usage::Leaf>,
 }
@@ -368,7 +373,9 @@ impl Custody {
                 .map_err(Error::Table)?;
             let native_range = prepared.range();
             let range = NestAddress::new(native_range.start().get())
-                .range(native_range.length())
+                .range(limen_treaty::model::ByteLength::new(
+                    native_range.length().get(),
+                ))
                 .expect("checked device interval");
             let mut space = TurnWorkspace::<{ 7 + 3 * HOLDING_TURNS }>::new();
             let mut pins = [const { None }; 3 * HOLDING_PINS];

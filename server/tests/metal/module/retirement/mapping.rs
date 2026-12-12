@@ -10,7 +10,7 @@ use limen_server::metal::memory::mmu::{
     internal::riscv64::{context::Context, format::Format},
     treaty::{LeafAccess, LocalContext},
 };
-use limen_treaty::model::{InternalAddress, InternalRange, PhysicalAddress};
+use metal::model::{InternalAddress, InternalRange, PhysicalAddress};
 
 #[path = "../../memory/mmu/internal/installation.rs"]
 mod installation;

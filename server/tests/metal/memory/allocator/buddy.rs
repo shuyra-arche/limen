@@ -1,5 +1,5 @@
 use core::{mem::MaybeUninit, ops::Range};
-use limen_treaty::model::{Alignment, ByteLength, PhysicalAddress, PhysicalRange};
+use metal::model::{Alignment, ByteLength, PhysicalAddress, PhysicalRange};
 
 use crate::metal::memory::allocator::region::{
     Revision,

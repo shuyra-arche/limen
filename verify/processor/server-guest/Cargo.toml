@@ -6,6 +6,7 @@ publish = false
 build = "../link.rs"
 
 [dependencies]
+metal.workspace = true
 guest-support.workspace = true
 limen-server = { path = "../../../server" }
 metal-platform = { path = "../../../metal/platform" }

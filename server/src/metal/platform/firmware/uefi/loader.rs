@@ -1,4 +1,4 @@
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
+use metal::model::{PhysicalAddress, PhysicalRange};
 
 /// How the trusted platform uses its retained DTB.
 pub enum DeviceTree<'a> {

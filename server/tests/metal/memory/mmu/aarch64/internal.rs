@@ -6,7 +6,7 @@ use limen_server::metal::memory::mmu::{
         Privilege::{Kernel, User},
     },
 };
-use limen_treaty::model::{InternalAddress, InternalRange, PhysicalAddress};
+use metal::model::{InternalAddress, InternalRange, PhysicalAddress};
 
 fn controls() -> Controls {
     Controls {

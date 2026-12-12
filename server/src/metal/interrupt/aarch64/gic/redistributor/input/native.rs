@@ -7,16 +7,18 @@ use super::{
     Setup, State,
     description::{PrivateInterrupt, PrivateInterrupts},
 };
-use crate::metal::{
-    interrupt::aarch64::gic::{
+use metal::model::PhysicalRange;
+use {
+    crate::metal::interrupt::aarch64::gic::{
         Trigger,
         cpu_interface::local,
         sgi::{Phase, Sgi},
     },
-    memory::access::treaty::register::synchronize_device as synchronize,
-    platform::description::devicetree::NodeId,
+    metal::{
+        description::devicetree::NodeId,
+        memory::access::treaty::register::synchronize_device as synchronize,
+    },
 };
-use limen_treaty::model::PhysicalRange;
 
 const SGI: usize = 0x1_0000;
 const GROUP: usize = SGI + 0x80;

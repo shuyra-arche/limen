@@ -1,6 +1,9 @@
 use core::num::{NonZeroU64, NonZeroUsize};
 
-use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageRange, PageSize};
+use {
+    limen_treaty::model::{PageOffset, PageRange},
+    metal::model::{ByteOffset, ByteRange, PageCount, PageSize},
+};
 
 use super::{Box, Fast, PAGE, begin_return, flat_retirement, flat_slot, one_cell_page, source};
 use crate::{

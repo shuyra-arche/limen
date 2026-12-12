@@ -1,7 +1,7 @@
 //! One selector/data pair for the original I/O APIC mapping.
 
-use crate::metal::memory::access::treaty::register::RegisterWindow;
-use limen_treaty::model::PhysicalAddress;
+use metal::memory::access::treaty::register::RegisterWindow;
+use metal::model::PhysicalAddress;
 
 const SELECT: usize = 0;
 const DATA: usize = 0x10;

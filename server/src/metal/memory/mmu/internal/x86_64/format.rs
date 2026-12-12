@@ -1,7 +1,7 @@
 //! Four-level IA-32e page tables. Level zero is the 4 KiB leaf.
 
 use crate::metal::memory::mmu::treaty::{LeafAccess, Memory, Privilege};
-use limen_treaty::model::{InternalAddress, InternalRange, PhysicalAddress};
+use metal::model::{InternalAddress, InternalRange, PhysicalAddress};
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub struct Format {

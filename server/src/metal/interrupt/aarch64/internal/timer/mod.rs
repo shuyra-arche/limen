@@ -1,10 +1,10 @@
 //! Arm Generic Timer interrupt binding. No comparator is enabled by discovery.
 
-use crate::metal::{
-    interrupt::aarch64::gic::redistributor::input::description::{
+use {
+    crate::metal::interrupt::aarch64::gic::redistributor::input::description::{
         PrivateInterrupt, PrivateInterrupts,
     },
-    platform::description::treaty::devicetree::{DeviceTree, Error, NodeId},
+    metal::description::treaty::devicetree::{DeviceTree, Error, NodeId},
 };
 
 /// The virtual timer's checked role within one GIC domain.

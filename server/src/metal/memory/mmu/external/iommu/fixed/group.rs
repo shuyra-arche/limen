@@ -1,20 +1,19 @@
 //! Whole-group protection of fixed coherent DMA through RISC-V DDTP Off/Bare.
 //! The platform retains all affected sources and grants before selecting Bare.
 use super::selection::Selection;
-use crate::{
-    metal::memory::access::treaty::command::{CommandControl, Direction},
+use metal::model::{ExternalRange, PhysicalRange};
+use {
+    crate::metal::memory::mmu::external::iommu::{DeviceOrder, Directory, Error},
     metal::{
-        memory::{
-            access::treaty::{
-                ram::{MappedRange, RetainedRange},
-                register::RegisterWindow,
-            },
-            mmu::external::iommu::{DeviceOrder, Directory, Error},
+        description::treaty::devicetree::Node,
+        memory::access::treaty::{
+            command::{CommandControl, Direction},
+            ram::{MappedRange, RetainedRange},
+            register::RegisterWindow,
         },
-        platform::{description::treaty::devicetree::Node, pci::EcamBusMaster},
+        pci::EcamBusMaster,
     },
 };
-use limen_treaty::model::{ExternalRange, PhysicalRange};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Progress {

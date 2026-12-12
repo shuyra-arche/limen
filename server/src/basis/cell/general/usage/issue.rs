@@ -5,7 +5,7 @@ use crate::basis::cell::{
     TurnWorkspace, Use, UseId,
 };
 use crate::basis::pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess};
-use limen_treaty::model::ByteRange;
+use metal::model::ByteRange;
 
 pub(in crate::basis::cell) struct Preparation {
     pub(in crate::basis::cell) audience: Audience,

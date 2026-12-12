@@ -19,10 +19,7 @@ use limen_server::{
         sync::treaty::TurnMode::Fast,
     },
 };
-use limen_treaty::model::{
-    Alignment, ByteLength, ByteOffset, ByteRange, InternalAddress, NestAddress, NestRange,
-    PhysicalAddress, PhysicalRange,
-};
+use {metal::model::{Alignment, ByteLength, ByteOffset, ByteRange, InternalAddress, PhysicalAddress, PhysicalRange}, limen_treaty::model::{NestAddress, NestRange}};
 
 use super::super::PAGE;
 use super::{

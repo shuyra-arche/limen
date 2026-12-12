@@ -18,7 +18,7 @@ use crate::{
     metal::sync::treaty::{TurnMode, TurnWorkspace},
 };
 use core::ptr;
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 /// The trusted address owner selects both endpoints. The receiving Context
 /// must still join the original Context branch and Cell in the publication.

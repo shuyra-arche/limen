@@ -59,7 +59,7 @@ use limen_server::{
         sync::treaty::{Supply, TurnMode::Fast},
     },
 };
-use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
+use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
 use memory::{extent, mapped};
 use metal_platform::uefi::ProcessorMasking;
 

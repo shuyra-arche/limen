@@ -12,7 +12,7 @@ use crate::metal::{
     },
     sync::treaty::TurnMode,
 };
-use limen_treaty::model::InternalAddress;
+use metal::model::InternalAddress;
 
 pub(super) type Position<M> = path::Position<M, InternalFormat>;
 pub(super) type Path<M> = path::Path<M, InternalFormat>;

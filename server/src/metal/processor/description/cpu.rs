@@ -1,8 +1,6 @@
 //! CPU descriptions with original sources, without native authority.
 
-use crate::metal::platform::description::treaty::devicetree::{
-    DeviceTree, Error, Node, NodeId, Nodes,
-};
+use metal::description::treaty::devicetree::{DeviceTree, Error, Node, NodeId, Nodes};
 
 /// One described CPU. Identity and enabled state do not install a Processor.
 #[derive(Debug)]

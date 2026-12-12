@@ -8,7 +8,7 @@ use crate::metal::{
     },
     sync::treaty::TurnMode,
 };
-use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
+use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
 /// Construct a User leaf in the original private level-zero page table.
 ///
@@ -58,8 +58,8 @@ pub(in crate::metal::memory::mmu::internal) mod words {
         sync::treaty::TurnMode,
     };
     use core::mem::size_of;
-    use limen_treaty::model::{ByteLength, InternalAddress};
     use metal::memory::mmu::riscv64::SUM;
+    use metal::model::{ByteLength, InternalAddress};
 
     const VALID: u64 = 1;
     const PPN: u64 = PageNumber::MASK << 10;

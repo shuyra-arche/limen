@@ -5,9 +5,9 @@ use super::{
     registers::{enable, priority},
     source::Priority,
 };
-use crate::metal::{
-    interrupt::treaty::{RouteControl, RouteOperation, RouteState as SharedState},
-    platform::description::devicetree::Error,
+use {
+    crate::metal::interrupt::treaty::{RouteControl, RouteOperation, RouteState as SharedState},
+    metal::description::devicetree::Error,
 };
 
 const PENDING: usize = 0x1000;

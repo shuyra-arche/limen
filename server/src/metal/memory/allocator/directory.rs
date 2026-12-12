@@ -2,7 +2,7 @@
 
 use core::cmp::Ordering;
 
-use limen_treaty::model::{ByteLength, PhysicalRange};
+use metal::model::{ByteLength, PhysicalRange};
 
 use crate::metal::{
     identity::treaty::Slot,

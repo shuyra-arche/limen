@@ -30,33 +30,7 @@ use limen_server::cross::participation::funded;
 use limen_server::cross::{park::DeadlineProgress, park::Error};
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
-use limen_server::{
-    basis::{
-        room::{Admissions, FundId, Occupancy, Participants},
-        sign::Sign,
-        unit::{End, Stacks, UnitRecord},
-    },
-    entry::{boot::Boot, hook::Binding},
-    metal::{
-        chrono::{
-            riscv64::{counter::Counter, description::RiscvTimebase},
-            treaty::{LocalTiming, StopBounds, TimingBounds},
-        },
-        interrupt::{
-            riscv64::internal::{
-                supervisor::{Error as ReceptionError, Reception, Supervisor},
-                timer::{Failure, Timer},
-            },
-            treaty::{AbsoluteTimer, StopFailure, StopSource, TimerEffect},
-        },
-        platform::{boot::treaty::write, description::treaty::devicetree::DeviceTree},
-        processor::{
-            description::riscv64::{cpu::RiscvCpus, isa::RiscvIsa},
-            treaty::{Dispatchers, Interrupt, Minor, RuntimeTrap, Sources, Stack, Startup},
-        },
-        sync::treaty::Supply,
-    },
-};
+use {limen_server::{basis::{room::{Admissions, FundId, Occupancy, Participants}, sign::Sign, unit::{End, Stacks, UnitRecord}}, entry::{boot::Boot, hook::Binding}, metal::{chrono::{riscv64::{counter::Counter, description::RiscvTimebase}, treaty::{LocalTiming, StopBounds, TimingBounds}}, interrupt::{riscv64::internal::{supervisor::{Error as ReceptionError, Reception, Supervisor}, timer::{Failure, Timer}}, treaty::{AbsoluteTimer, StopFailure, StopSource, TimerEffect}}, platform::boot::treaty::write, processor::{description::riscv64::{cpu::RiscvCpus, isa::RiscvIsa}, treaty::{Dispatchers, Interrupt, Minor, RuntimeTrap, Sources, Stack, Startup}}, sync::treaty::Supply}}, metal::description::treaty::devicetree::DeviceTree};
 
 #[path = "fund_retirement.rs"]
 mod retire;

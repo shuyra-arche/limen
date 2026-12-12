@@ -1,7 +1,7 @@
 //! RISC-V IOMMU 1.0 directory and command-queue control.
 
-use crate::metal::memory::access::treaty::register::RegisterWindow;
-use limen_treaty::model::PhysicalAddress;
+use metal::memory::access::treaty::register::RegisterWindow;
+use metal::model::PhysicalAddress;
 
 mod binding;
 mod command;
@@ -80,7 +80,7 @@ impl<'a> Controller<'a> {
         })
     }
 
-    pub fn registers(&self) -> limen_treaty::model::PhysicalRange {
+    pub fn registers(&self) -> metal::model::PhysicalRange {
         self.registers.scope()
     }
 

@@ -134,7 +134,7 @@ pub(crate) fn publish_project<'turn, Native>(
     }
     if input.rights() != request.rights
         || input.region() != current.target
-        || input.physical().length() != current.range.length()
+        || input.physical().length() != metal::model::ByteLength::new(current.range.length().get())
     {
         return Err(Error::Scope);
     }

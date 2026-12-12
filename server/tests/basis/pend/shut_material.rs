@@ -13,7 +13,7 @@ use limen_server::{
         sync::treaty::{TurnLock, TurnMode::Slow},
     },
 };
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 type Records = Pool<'static, Stable<Pend<ShutPermit>>>;
 

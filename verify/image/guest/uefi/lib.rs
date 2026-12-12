@@ -15,7 +15,7 @@ use limen_server::entry::boot;
 #[cfg(target_arch = "x86_64")]
 use limen_server::metal::platform::firmware::uefi::AcpiInput;
 use limen_server::metal::platform::firmware::uefi::{DeviceTree as LoaderTree, Loader};
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
+use metal::model::{PhysicalAddress, PhysicalRange};
 use metal::processor::Masking;
 use metal_platform::uefi as handoff;
 #[doc(hidden)]

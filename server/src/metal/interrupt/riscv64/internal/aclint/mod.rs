@@ -1,11 +1,13 @@
 //! ACLINT machine timer description. The registers do not grant supervisor access.
 
-use crate::metal::{
-    interrupt::riscv64::description::target_index,
-    platform::description::treaty::devicetree::{DeviceTree, Error, NodeId},
-    processor::description::riscv64::cpu::RiscvCpus,
+use metal::model::{ByteLength, PhysicalRange};
+use {
+    crate::metal::{
+        interrupt::riscv64::description::target_index,
+        processor::description::riscv64::cpu::RiscvCpus,
+    },
+    metal::description::treaty::devicetree::{DeviceTree, Error, NodeId},
 };
-use limen_treaty::model::{ByteLength, PhysicalRange};
 
 /// MTIMER's original machine-level storage and the exact Hart comparator.
 /// Neither range grants S-mode access.

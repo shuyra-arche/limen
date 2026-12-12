@@ -5,7 +5,7 @@ use super::{
     directory::{Directory, StreamTable},
     translation::Format,
 };
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Context {

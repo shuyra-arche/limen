@@ -1,6 +1,6 @@
 //! Legacy second-level table encoding and native cache visibility.
 
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 /// Native legacy root, context and three-level second-level entries. The
 /// caller owns the subordinate second-level translation tables.

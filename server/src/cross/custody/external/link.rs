@@ -4,7 +4,6 @@ use super::{Custody, Material};
 use crate::basis::nest::{DeckId, DeckOperation, DeckPermit, Error, Nest, NestId, Phase, PierId};
 use crate::basis::nest::{DeckLocator, Exclusion, LinkId, Qualification, ViewId};
 use crate::metal::identity::treaty::Generation;
-use crate::metal::memory::access::treaty::command::CommandControl;
 use crate::metal::memory::mmu::treaty::external::{
     Controller as NativeController, RequesterBinding, UsePhase,
 };
@@ -14,6 +13,7 @@ use crate::{
     metal::{identity::treaty::Key, sync::treaty::TurnWorkspace},
 };
 use core::{cell::RefCell, num::NonZeroUsize, ptr};
+use metal::memory::access::treaty::command::CommandControl;
 
 pub use crate::metal::memory::mmu::treaty::external::source::RequesterControl;
 use crate::metal::memory::mmu::treaty::external::source::{Route, SourceProvider};

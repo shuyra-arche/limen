@@ -10,7 +10,7 @@ use super::{
 };
 use crate::metal::memory::allocator::treaty::RegionOrigin;
 use crate::metal::platform::handoff::sbi::read;
-use limen_treaty::model::ByteLength;
+use metal::model::ByteLength;
 use std::vec::Vec;
 
 fn describe(blob: &[u8]) -> Result<DtbMemory, Error> {

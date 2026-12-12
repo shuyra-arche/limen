@@ -1,8 +1,8 @@
 //! Supervisor notification scope and the original SBI issuance record.
 
-use crate::metal::{
-    platform::description::treaty::devicetree::{Node, NodeId},
-    processor::description::cpu::Cpu,
+use {
+    crate::metal::processor::description::cpu::Cpu,
+    metal::description::treaty::devicetree::{Node, NodeId},
 };
 
 #[cfg(all(limen_target, target_arch = "riscv64", limen_firmware = "sbi"))]

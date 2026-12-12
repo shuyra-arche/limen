@@ -6,13 +6,13 @@ use super::identity_extent;
 use super::{Descriptions, Facts};
 #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
 use crate::metal::interrupt::x86_64::internal::apic::native::matches_madt;
-#[cfg(any(limen_handoff = "uefi", test))]
-use crate::metal::platform::{
-    description::{acpi, devicetree},
-    firmware::uefi::{DeviceTree, Loader, map::FirmwareMap},
-};
 #[cfg(limen_handoff = "uefi")]
 use crate::metal::processor::{executor::startup::entry, treaty::Terminal};
+#[cfg(any(limen_handoff = "uefi", test))]
+use {
+    crate::metal::platform::firmware::uefi::{DeviceTree, Loader, map::FirmwareMap},
+    metal::description::{acpi, devicetree},
+};
 
 #[cfg(any(limen_handoff = "uefi", test))]
 const LOADER_DATA: u32 = 2;

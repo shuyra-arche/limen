@@ -12,19 +12,8 @@ use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
-use limen_server::{
-    basis::{
-        cell::{
-            self, CellObject, CellPermit, CellReturn, Rights, UseId, UseReceiver, UseRequest,
-            UseStorage,
-            direct::{ByteRequest, ControlOwner, Operation, Outcome, Permit, PublishedControl},
-        },
-        unit::End,
-    },
-    cross::custody::{fixed as fixed_path, internal::Source},
-    metal::{platform::description::treaty::devicetree::DeviceTree, processor::treaty::RiscvCpus},
-};
-use limen_treaty::model::ByteOffset;
+use {limen_server::{basis::{cell::{self, CellObject, CellPermit, CellReturn, Rights, UseId, UseReceiver, UseRequest, UseStorage, direct::{ByteRequest, ControlOwner, Operation, Outcome, Permit, PublishedControl}}, unit::End}, cross::custody::{fixed as fixed_path, internal::Source}, metal::processor::treaty::RiscvCpus}, metal::description::treaty::devicetree::DeviceTree};
+use metal::model::ByteOffset;
 
 #[path = "../../../../../../basis/ordinary_ram/allocation.rs"]
 mod allocation;

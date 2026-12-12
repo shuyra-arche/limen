@@ -8,7 +8,7 @@ use crate::basis::pend::{
     CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, PreparedUse, RegisteredUse,
     Registration, UseTarget,
 };
-use limen_treaty::model::ByteLength;
+use metal::model::ByteLength;
 
 mod control;
 use crate::basis::cage::{Directory, ObjectSlot};

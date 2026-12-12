@@ -1,9 +1,6 @@
 //! Native Cell record and edge supply, retained by the original test fixture.
-use limen_server::{
-    basis::cell::CellPermit,
-    metal::memory::{access::treaty::ram::MappedRange, allocator::treaty::Allowance},
-};
-use limen_treaty::model::PhysicalRange;
+use {limen_server::{basis::cell::CellPermit, metal::memory::allocator::treaty::Allowance}, metal::memory::access::treaty::ram::MappedRange};
+use metal::model::PhysicalRange;
 
 #[path = "../pend/supply.rs"]
 mod supply;

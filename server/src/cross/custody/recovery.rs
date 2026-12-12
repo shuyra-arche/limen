@@ -15,7 +15,7 @@ use crate::{
         sync::treaty::{TurnAccess, TurnMode, TurnPlan},
     },
 };
-use limen_treaty::model::{InternalAddress, NestRange};
+use {limen_treaty::model::NestRange, metal::model::InternalAddress};
 pub(crate) struct Publish {
     pub(crate) binding: DeckLocator,
     pub(crate) source: BoundSource,
@@ -111,7 +111,14 @@ impl MemoSource for ResidentPage<'_> {
             return Err(Error::Scope);
         }
         let selected = crate::basis::nest::relative_source_range(span, target, self.granule())?;
-        ResidentPage::validate(self, held, span.length(), selected, region).map_err(Error::Flat)
+        ResidentPage::validate(
+            self,
+            held,
+            metal::model::ByteLength::new(span.length().get()),
+            selected,
+            region,
+        )
+        .map_err(Error::Flat)
     }
 }
 

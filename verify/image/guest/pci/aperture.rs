@@ -1,8 +1,8 @@
 //! Validate the virt PCI aperture and configure an EDU memory BAR.
-use limen_server::metal::memory::access::treaty::register::RegisterWindow;
-use limen_server::metal::platform::description::treaty::devicetree::Node;
-use limen_server::metal::platform::pci::{EcamBusMaster, Error, memory_decode::MemoryDecode};
-use limen_treaty::model::{ByteLength, ExternalAddress, InternalAddress, PhysicalRange};
+use metal::memory::access::treaty::register::RegisterWindow;
+use metal::description::treaty::devicetree::Node;
+use metal::pci::{EcamBusMaster, Error, memory_decode::MemoryDecode};
+use metal::model::{ByteLength, ExternalAddress, InternalAddress, PhysicalRange};
 
 pub fn prepare(
     cfg: &mut RegisterWindow<'_>,

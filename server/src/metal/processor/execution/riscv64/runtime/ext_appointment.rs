@@ -7,20 +7,22 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use crate::metal::{
-    interrupt::{
-        riscv64::{
-            external::{
-                Barrier,
-                plic::{Claim, Controller, Destination, Failure, Receiver},
+use {
+    crate::metal::{
+        interrupt::{
+            riscv64::{
+                external::{
+                    Barrier,
+                    plic::{Claim, Controller, Destination, Failure, Receiver},
+                },
+                internal::supervisor::{self, Reception},
             },
-            internal::supervisor::{self, Reception},
+            treaty::{ClaimConfirmation, ClaimId, Completion, HardwareClaim, Receive},
         },
-        treaty::{ClaimConfirmation, ClaimId, Completion, HardwareClaim, Receive},
+        platform::handoff::terminal_for_trap,
+        processor::{execution::runtime::RuntimeTrap, treaty::ProcessorId},
     },
-    memory::access::treaty::register::{RegisterMapping, RegisterWindow},
-    platform::handoff::terminal_for_trap,
-    processor::{execution::runtime::RuntimeTrap, treaty::ProcessorId},
+    metal::memory::access::treaty::register::{RegisterMapping, RegisterWindow},
 };
 
 #[cfg(limen_firmware = "sbi")]

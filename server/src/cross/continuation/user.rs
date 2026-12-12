@@ -3,10 +3,12 @@
 
 use core::num::NonZeroU64;
 
-use limen_treaty::{
-    control::{Control, DecodeError, decode},
-    model::InternalAddress,
-    routing::{Identify, Kind, Selector},
+use {
+    limen_treaty::{
+        control::{Control, DecodeError, decode},
+        routing::{Identify, Kind, Selector},
+    },
+    metal::model::InternalAddress,
 };
 
 use crate::{

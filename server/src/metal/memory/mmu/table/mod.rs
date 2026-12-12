@@ -1,7 +1,7 @@
 //! Owned translation table nodes, exact material and retirement.
 
 use core::{mem, ptr};
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 use crate::metal::{
     identity::treaty::Generation,

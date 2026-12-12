@@ -4,18 +4,9 @@ use core::{
     ptr::NonNull,
     sync::atomic::{AtomicBool, Ordering},
 };
-use limen_server::metal::memory::access::treaty::command::{CommandControl, Direction};
-use limen_server::{
-    metal::memory::mmu::external::iommu::fixed::{Grant, Group, Member, Progress},
-    metal::{
-        memory::{
-            access::treaty::{ram::MappedRange, register::RegisterWindow},
-            mmu::external::iommu::{DeviceOrder, Error},
-        },
-        platform::description::treaty::devicetree::{DeviceTree, Node},
-    },
-};
-use limen_treaty::model::{ByteLength, ExternalAddress, ExternalRange, PhysicalAddress};
+use metal::memory::access::treaty::command::{CommandControl, Direction};
+use {limen_server::metal::memory::mmu::external::iommu::{fixed::{Grant, Group, Member, Progress}, DeviceOrder, Error}, metal::{memory::access::treaty::{ram::MappedRange, register::RegisterWindow}, description::treaty::devicetree::{DeviceTree, Node}}};
+use metal::model::{ByteLength, ExternalAddress, ExternalRange, PhysicalAddress};
 
 #[path = "fixed_fault.rs"]
 mod fixed_fault;

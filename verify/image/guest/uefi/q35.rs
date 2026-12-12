@@ -4,12 +4,8 @@ use core::sync::atomic::Ordering;
 use limen_server::entry::boot;
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 use limen_server::metal::processor::treaty::{Startup, Terminal};
-use limen_server::metal::{
-    interrupt::x86_64::internal::apic::{self, LocalApic, Probe},
-    memory::access::treaty::register::RegisterWindow,
-    processor::description::x86_64::cpu::X86Cpus,
-};
-use limen_treaty::model::{ByteLength, InternalAddress};
+use {limen_server::metal::{interrupt::x86_64::internal::apic::{self, LocalApic, Probe}, processor::description::x86_64::cpu::X86Cpus}, metal::memory::access::treaty::register::RegisterWindow};
+use metal::model::{ByteLength, InternalAddress};
 use uefi::Status;
 use uefi::mem::memory_map::MemoryMap;
 

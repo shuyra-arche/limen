@@ -1,11 +1,13 @@
 //! Checked description and persistent serialized access to one physical PLIC.
 
-use crate::metal::{
-    interrupt::riscv64::external::Barrier,
-    memory::access::treaty::register::RegisterWindow,
-    platform::description::devicetree::{Error, Node, NodeId, cell},
+use metal::model::{Alignment, PhysicalRange};
+use {
+    crate::metal::interrupt::riscv64::external::Barrier,
+    metal::{
+        description::devicetree::{Error, Node, NodeId, cell},
+        memory::access::treaty::register::RegisterWindow,
+    },
 };
-use limen_treaty::model::{Alignment, PhysicalRange};
 
 mod context;
 mod registers;

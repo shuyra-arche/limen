@@ -1,7 +1,7 @@
 //! Requester identity and the sequence retained by its original controller.
 
 use super::{Error, directory::Context, translation::Roots};
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
+use metal::model::{PhysicalAddress, PhysicalRange};
 
 /// Sequence resident with the original physical register scope. The
 /// composition owner preserves it across reset and re-admission.

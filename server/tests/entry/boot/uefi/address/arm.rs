@@ -14,7 +14,7 @@ use limen_server::metal::memory::mmu::{
     internal::InternalFormat,
     treaty::{LeafAccess, LocalContext, Memory, SwitchError},
 };
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
+use metal::model::{PhysicalAddress, PhysicalRange};
 
 pub(super) const HIGH: usize = 0xffff_0000_0000_0000;
 const UPPER_FIELDS: u64 = 0xffbf << 16;

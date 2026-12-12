@@ -8,12 +8,7 @@ use guest::LocalStorage;
 use limen_server::cross::custody::internal::{
     Binding, Custody, DeckSlot, Effects, Progress as CpuProgress, SharedAssociations,
 };
-use limen_server::metal::{
-    memory::mmu::{internal::Peer, treaty::SwitchError},
-    platform::description::treaty::devicetree::DeviceTree,
-    processor::treaty::{Minor, RiscvCpus, Stack, Startup},
-    sync::treaty::Supply,
-};
+use {limen_server::metal::{memory::mmu::{internal::Peer, treaty::SwitchError}, processor::treaty::{Minor, RiscvCpus, Stack, Startup}, sync::treaty::Supply}, metal::description::treaty::devicetree::DeviceTree};
 
 static STACKS: [Stack<{ 32 * 1024 }>; 2] = [const { Stack::new() }; 2];
 static LOCALS: [LocalStorage<5>; 2] = [const { LocalStorage::with_idle(Supply::new()) }; 2];

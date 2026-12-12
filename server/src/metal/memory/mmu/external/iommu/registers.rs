@@ -1,10 +1,10 @@
 //! Physical register access and original directory-pointer readback.
 
 use super::{Description, Directory, Error, Profile};
-use crate::metal::memory::access::treaty::register::RegisterWindow;
+use metal::memory::access::treaty::register::RegisterWindow;
 #[cfg(all(limen_target, target_arch = "riscv64"))]
-use crate::metal::memory::access::treaty::register::synchronize_device;
-use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
+use metal::memory::access::treaty::register::synchronize_device;
+use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
 const CAPABILITIES: usize = 0;
 const CONTROL: usize = 8;

@@ -24,7 +24,7 @@ use limen_server::{
         sync::treaty::TurnMode::Fast,
     },
 };
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
+use metal::model::{PhysicalAddress, PhysicalRange};
 #[path = "../../../basis/pend/supply.rs"]
 mod pend_supply;
 #[path = "../../../basis/nest/retirement_owner.rs"]

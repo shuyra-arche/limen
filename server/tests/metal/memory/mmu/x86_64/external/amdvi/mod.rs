@@ -9,12 +9,14 @@ use super::{
     queue::{Completion, Queue},
     registers::{FEATURES, RUNNING, STATUS},
 };
-use crate::metal::memory::{
-    access::treaty::register::RegisterWindow,
-    mmu::treaty::{BindingControl, BindingEffect, BindingProgress, BindingRejection},
-};
-use limen_treaty::model::{ByteLength, InternalAddress, PhysicalAddress};
+use metal::model::{ByteLength, InternalAddress, PhysicalAddress};
 use std::boxed::Box;
+use {
+    crate::metal::memory::mmu::treaty::{
+        BindingControl, BindingEffect, BindingProgress, BindingRejection,
+    },
+    metal::memory::access::treaty::register::RegisterWindow,
+};
 
 fn context(requester: u16, domain: u16) -> Context {
     Context {

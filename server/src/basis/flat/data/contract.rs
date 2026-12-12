@@ -141,7 +141,7 @@ impl State {
 impl Flat {
     pub(super) fn recovery_extent(&self) -> PageRange {
         PageOffset::new(0)
-            .range(self.pages)
+            .range(limen_treaty::model::PageCount::new(self.pages.get()))
             .expect("published nonempty Flat")
     }
 

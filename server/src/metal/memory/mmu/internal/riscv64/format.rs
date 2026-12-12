@@ -4,7 +4,7 @@ use crate::metal::memory::mmu::{
     sv::{self, ACCESSED, DIRTY, EXECUTE, PAGE_BYTES, PageNumber, READ, USER, WRITE},
     treaty::LeafAccess,
 };
-use limen_treaty::model::{InternalAddress, InternalRange, PageSize, PhysicalAddress};
+use metal::model::{InternalAddress, InternalRange, PageSize, PhysicalAddress};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 #[repr(u8)]

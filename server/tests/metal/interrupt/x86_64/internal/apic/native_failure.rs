@@ -4,7 +4,7 @@ use limen_server::metal::interrupt::x86_64::internal::apic;
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 use limen_server::metal::processor::treaty::{Minor, StartError, Startup};
 use limen_server::metal::{processor::treaty::Stack, sync::treaty::Supply};
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 use limen_server::entry::boot::Boot;
 use uefi_fixture::{self as fixture, q35::delay};

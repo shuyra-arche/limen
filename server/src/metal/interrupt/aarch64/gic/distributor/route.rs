@@ -1,7 +1,7 @@
 //! GICv3 Distributor routes for ordinary shared peripheral interrupts.
 
 use super::super::{GicV3, Trigger, interrupt_parent};
-use crate::metal::platform::description::devicetree::{DeviceTree, Error, NodeId};
+use metal::description::devicetree::{DeviceTree, Error, NodeId};
 
 /// One device's firmware binding to a specific Distributor SPI.
 #[derive(Clone, Copy, Debug)]

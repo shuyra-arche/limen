@@ -12,7 +12,7 @@ use crate::{
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
-use limen_treaty::model::{PageCount, PageRange};
+use {limen_treaty::model::PageRange, metal::model::PageCount};
 
 /// Only this authority owner can construct a checked child admission.
 pub(in crate::basis) struct DeriveSeal(());

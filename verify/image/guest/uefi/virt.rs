@@ -12,11 +12,7 @@ use limen_server::metal::{
     },
     platform::firmware::treaty::psci::Psci,
 };
-use limen_server::metal::{
-    platform::description::treaty::devicetree::{DeviceTree, Error as TreeError},
-    platform::firmware::treaty::psci::{Conduit, PsciDescription, starts_with_psci},
-    processor::description::aarch64::cpu::Aarch64Cpus,
-};
+use {metal::description::treaty::devicetree::{DeviceTree, Error as TreeError}, limen_server::metal::{platform::firmware::treaty::psci::{Conduit, PsciDescription, starts_with_psci}, processor::description::aarch64::cpu::Aarch64Cpus}};
 use uefi::Status;
 use uefi::{
     boot::PAGE_SIZE,
@@ -124,7 +120,7 @@ fn discover(bytes: &[u8]) -> Result<(), Status> {
 
 /// Bytes the admitted early diagnostic path actually accesses, from the
 /// same qualified stdout device that its writer uses.
-pub fn terminal_registers() -> limen_treaty::model::PhysicalRange {
+pub fn terminal_registers() -> metal::model::PhysicalRange {
     let start = UART.load(Ordering::Acquire) as u64;
     assert_ne!(start, 0);
     extent(start, start + 0x1c)

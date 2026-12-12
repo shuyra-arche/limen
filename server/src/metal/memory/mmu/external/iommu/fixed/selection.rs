@@ -3,8 +3,8 @@ use super::super::{
     DeviceOrder, Directory, Error,
     registers::{DirectoryWord, Registers},
 };
-use crate::metal::memory::access::treaty::register::RegisterWindow;
-use limen_treaty::model::PhysicalRange;
+use metal::memory::access::treaty::register::RegisterWindow;
+use metal::model::PhysicalRange;
 
 pub(super) struct Selection<'a> {
     registers: Registers<'a>,

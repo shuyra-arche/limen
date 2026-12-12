@@ -2,7 +2,7 @@
 
 use super::format::Format;
 use crate::metal::memory::mmu::sv::{PAGE_BYTES, PageNumber};
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 /// A copyable SATP description for Bare or ASID-zero paging.
 /// Installation requires the separately admitted local authority.

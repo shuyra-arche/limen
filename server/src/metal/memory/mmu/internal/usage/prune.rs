@@ -1,6 +1,6 @@
 //! Break and retire an actual empty table without withdrawing the local root.
 
-use limen_treaty::model::InternalAddress;
+use metal::model::InternalAddress;
 
 use super::{
     Exposure, LocalTableError, TableError, TableId, Usage,

@@ -1,7 +1,7 @@
 //! One physical GICv3 domain with its shared firmware identity.
 
-use crate::metal::platform::description::devicetree::{DeviceTree, Error, Node, NodeId, cell};
-use limen_treaty::model::PhysicalRange;
+use metal::description::devicetree::{DeviceTree, Error, Node, NodeId, cell};
+use metal::model::PhysicalRange;
 
 pub mod cpu_interface;
 pub mod distributor;

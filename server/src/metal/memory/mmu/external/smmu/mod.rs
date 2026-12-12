@@ -1,6 +1,5 @@
 //! Arm SMMUv3 non-secure stage-two control for one physical interface.
 
-use crate::metal::memory::access::treaty::register::RegisterWindow;
 use binding::Bindings;
 pub use binding::{Binding, Context};
 use command::Commands;
@@ -8,7 +7,8 @@ pub use command::{Command, Effect, Refresh, Sequence};
 pub use description::{Description, Profile, registers};
 pub use directory::StreamTable;
 use directory::{Directory, Entry};
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
+use metal::memory::access::treaty::register::RegisterWindow;
+use metal::model::{PhysicalAddress, PhysicalRange};
 use queue::Queue;
 
 pub use registers::DeviceOrder;

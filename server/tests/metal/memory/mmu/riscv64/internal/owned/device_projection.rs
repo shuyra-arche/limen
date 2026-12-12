@@ -3,9 +3,7 @@ use super::*;
 use limen_server::basis::nest::{DeckClose, DeckPublication};
 use limen_server::cross::custody::external;
 use limen_server::cross::custody::internal::Custody;
-use limen_server::metal::{
-    memory::access::treaty::command::Direction, sync::treaty::TurnAcquireError,
-};
+use {metal::memory::access::treaty::command::Direction, limen_server::metal::sync::treaty::TurnAcquireError};
 #[path = "device_group.rs"]
 mod group;
 #[path = "shared_device.rs"]
@@ -24,7 +22,7 @@ use limen_server::{
         table::{TableBranch, TableStore},
     },
 };
-use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageSize};
+use metal::model::{ByteOffset, ByteRange, PageCount, PageSize};
 
 #[path = "../../../../../../basis/ordinary_ram/closing.rs"]
 mod closing;

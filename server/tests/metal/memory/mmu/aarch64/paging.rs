@@ -5,7 +5,7 @@ use limen_server::metal::memory::mmu::{
     internal::aarch64::{context::Controls, installation::admit_inactive_upper},
     treaty::{LeafAccess, Memory, Privilege, SwitchError},
 };
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 use pages::{DATA, LAST, MIDDLE, NEXT, TOP, physical};
 
 #[path = "../internal/installation.rs"]

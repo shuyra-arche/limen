@@ -1,8 +1,8 @@
 //! Firmware location and original RISC-V IOMMU capability observations.
 
 use super::{Directory, Error};
-use crate::metal::platform::description::devicetree::{Error as TreeError, Node};
-use limen_treaty::model::PhysicalRange;
+use metal::description::devicetree::{Error as TreeError, Node};
+use metal::model::PhysicalRange;
 
 pub fn registers(node: Node<'_, '_>) -> Result<Option<PhysicalRange>, TreeError> {
     if !node.enabled()? || !node.compatible(b"riscv,iommu")? {

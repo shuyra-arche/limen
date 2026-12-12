@@ -24,7 +24,10 @@ pub(super) fn target(
     if !report.matches_context(native) {
         return Err(Error::Scope);
     }
-    let candidate = binding.locate_fault(report.address.into(), access(report.cause))?;
+    let candidate = binding.locate_fault(
+        limen_treaty::model::NestAddress::new(report.address.get()),
+        access(report.cause),
+    )?;
     if !root
         .admits_span(range(candidate.range()), mode)
         .map_err(Error::Table)?

@@ -6,7 +6,7 @@ use core::{
 };
 
 use limen_server::entry::boot::Boot;
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 use uefi::{
     Status,
     boot::{self as firmware, AllocateType, MemoryType, PAGE_SIZE},

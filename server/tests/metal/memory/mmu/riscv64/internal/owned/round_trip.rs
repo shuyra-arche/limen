@@ -2,12 +2,7 @@
 
 use super::*;
 use core::ops::Range;
-use limen_server::metal::{
-    memory::mmu::{table::TableProgress, treaty::SwitchError},
-    platform::description::treaty::devicetree::DeviceTree,
-    processor::treaty::RiscvCpus,
-    sync::treaty::TurnLock,
-};
+use {limen_server::metal::{memory::mmu::{table::TableProgress, treaty::SwitchError}, processor::treaty::RiscvCpus, sync::treaty::TurnLock}, metal::description::treaty::devicetree::DeviceTree};
 
 #[path = "../../../../../processor/execution/runtime_terminal/fault.rs"]
 mod fault;

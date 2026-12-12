@@ -8,15 +8,8 @@ mod consumer;
 mod route_consumer;
 
 use core::arch::asm;
-use limen_server::metal::{
-    interrupt::x86_64::{
-        external::ioapic::{Controller, route::State},
-        internal::apic::{Failure, LocalApic, Reception},
-    },
-    memory::access::treaty::register::RegisterWindow,
-    platform::description::treaty::acpi::Madt,
-};
-use limen_treaty::model::{ByteLength, InternalAddress};
+use {limen_server::metal::interrupt::x86_64::{external::ioapic::{Controller, route::State}, internal::apic::{Failure, LocalApic, Reception}}, metal::{memory::access::treaty::register::RegisterWindow, description::treaty::acpi::Madt}};
+use metal::model::{ByteLength, InternalAddress};
 use uefi_fixture::q35::io;
 
 use super::window::Window;

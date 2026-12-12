@@ -275,7 +275,7 @@ pub(super) fn adopt(plan: &mut Plan, upper: &'static mut Custody<'static, 'stati
     assert_eq!(
         lower.missing_table(
             span,
-            limen_treaty::model::InternalAddress::new(PRIVATE),
+            metal::model::InternalAddress::new(PRIVATE),
             Fast
         ),
         Ok(Some(2))

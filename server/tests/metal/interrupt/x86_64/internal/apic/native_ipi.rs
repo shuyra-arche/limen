@@ -20,20 +20,8 @@ use core::{
         fence,
     },
 };
-use limen_server::{
-    entry::boot,
-    metal::{
-        interrupt::{
-            treaty::{HardwareClaim, Issuance, NotifyProcessor},
-            x86_64::internal::apic::{
-                Failure, IpiTarget, LocalApic, Probe, Reception, VectorLease,
-            },
-        },
-        memory::access::treaty::register::RegisterWindow,
-        platform::description::treaty::acpi::Madt,
-    },
-};
-use limen_treaty::model::{ByteLength, InternalAddress, PhysicalAddress};
+use {limen_server::{entry::boot, metal::interrupt::{treaty::{HardwareClaim, Issuance, NotifyProcessor}, x86_64::internal::apic::{Failure, IpiTarget, LocalApic, Probe, Reception, VectorLease}}}, metal::{memory::access::treaty::register::RegisterWindow, description::treaty::acpi::Madt}};
+use metal::model::{ByteLength, InternalAddress, PhysicalAddress};
 use uefi_fixture::{self as fixture, q35};
 
 #[path = "../../prepare.rs"]

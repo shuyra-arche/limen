@@ -6,15 +6,15 @@ use super::{
     translation::Format,
 };
 use crate::metal::memory::mmu::external::{table::Format as TableFormat, usage::TreeBinding};
-use crate::metal::{
-    memory::mmu::treaty::{
+use core::convert::Infallible;
+use metal::model::{PhysicalAddress, PhysicalRange};
+use {
+    crate::metal::memory::mmu::treaty::{
         BindingChange, BindingCommand, BindingControl, BindingEffect, BindingObservation,
         BindingRejection, BindingSubmission,
     },
-    platform::description::acpi::Ivhd,
+    metal::description::acpi::Ivhd,
 };
-use core::convert::Infallible;
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
 
 /// Resident admission history for one described physical unit. Its owner
 /// keeps this record through restarts and replacement of the controller.

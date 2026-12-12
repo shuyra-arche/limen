@@ -8,7 +8,7 @@ use crate::metal::{
     },
     sync::treaty::TurnMode,
 };
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 pub type OwnedTable<M> = TableStore<M, InternalFormat>;
 pub type OwnedBranch<M> = TableBranch<M, InternalFormat>;

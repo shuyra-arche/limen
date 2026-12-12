@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU32;
 
-use crate::metal::platform::description::treaty::devicetree::{DeviceTree, Error, NodeId, cell};
+use metal::description::treaty::devicetree::{DeviceTree, Error, NodeId, cell};
 
 /// Counter facts from the original CPU-scope node, independent of CPU enumeration.
 #[derive(Clone, Copy)]

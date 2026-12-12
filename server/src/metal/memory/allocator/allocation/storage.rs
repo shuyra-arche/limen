@@ -2,8 +2,8 @@
 
 use core::mem::MaybeUninit;
 
-use crate::metal::memory::access::treaty::ram::MappedRange;
-use limen_treaty::model::PhysicalRange;
+use metal::memory::access::treaty::ram::MappedRange;
+use metal::model::PhysicalRange;
 
 use super::super::allowance::permit::{AllocationPermit, InitialAccess};
 use super::super::{AllocationId, Error, Plot};
@@ -59,7 +59,7 @@ impl<'a> MappedStorage<'a> {
     pub(crate) fn initialize_image(&mut self, image: &[u8]) -> Result<(), Error> {
         self.initialize_data(image)?;
         #[cfg(all(limen_target, target_arch = "aarch64"))]
-        crate::metal::memory::access::aarch64::publish_image(self.mapping.bytes());
+        metal::memory::access::aarch64::publish_image(self.mapping.bytes());
         Ok(())
     }
 

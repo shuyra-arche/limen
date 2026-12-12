@@ -42,7 +42,7 @@ fn check_second_fence(backing: bool) {
     use super::super::{DeviceOrder, Error, RegisterWindow};
     use super::{Commands, Page, Queue, Registers};
     use core::cell::UnsafeCell;
-    use limen_treaty::model::{ByteLength, InternalAddress};
+    use metal::model::{ByteLength, InternalAddress};
     use std::boxed::Box;
 
     const HEAD: usize = 0x20;

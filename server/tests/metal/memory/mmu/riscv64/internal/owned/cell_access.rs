@@ -8,7 +8,7 @@ use limen_server::basis::{
     },
     pend::{PendId, PooledRecord},
 };
-use limen_treaty::model::ByteOffset;
+use metal::model::ByteOffset;
 
 #[path = "../../../../../../basis/ordinary_ram/allocation.rs"]
 mod allocation;

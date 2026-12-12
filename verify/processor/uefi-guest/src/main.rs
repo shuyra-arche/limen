@@ -5,9 +5,7 @@ use core::{arch::asm, fmt::Write, panic::PanicInfo};
 #[cfg(target_arch = "x86_64")]
 use limen_server::metal::platform::firmware::uefi::AcpiInput;
 #[cfg(target_arch = "aarch64")]
-use limen_server::metal::platform::{
-    description::treaty::devicetree::DeviceTree, firmware::uefi::DeviceTree as LoaderTree,
-};
+use {metal::description::treaty::devicetree::DeviceTree, limen_server::metal::platform::firmware::uefi::DeviceTree as LoaderTree};
 use limen_server::{
     entry::boot::{Boot, Occupant},
     metal::{
@@ -19,7 +17,7 @@ use limen_server::{
         sync::treaty::{Supply, turn_capacity},
     },
 };
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
+use metal::model::{PhysicalAddress, PhysicalRange};
 use metal_platform::uefi::{self as platform, FinalMap, ProcessorMasking};
 use uefi::Status;
 
@@ -44,9 +42,9 @@ limen_server::limen_x86_translation!(platform::MmuRegisters);
 #[cfg(target_arch = "x86_64")]
 limen_server::limen_xapic_registers!(platform::XapicRegisters);
 #[cfg(target_arch = "aarch64")]
-limen_server::limen_cache_publication!(platform::CacheMaintenance);
+metal::limen_cache_publication!(platform::CacheMaintenance);
 #[cfg(target_arch = "aarch64")]
-limen_server::limen_device_barrier!(platform::DeviceBarrier);
+metal::limen_device_barrier!(platform::DeviceBarrier);
 #[cfg(target_arch = "aarch64")]
 limen_server::limen_arm_translation!(platform::MmuRegisters);
 #[cfg(target_arch = "aarch64")]

@@ -12,8 +12,8 @@ pub use link::{
 pub use retirement::RootCustody;
 pub use view::Effects;
 
-pub(crate) fn range(range: limen_treaty::model::NestRange) -> limen_treaty::model::InternalRange {
-    use limen_treaty::model::{InternalAddress, InternalRange};
+pub(crate) fn range(range: limen_treaty::model::NestRange) -> metal::model::InternalRange {
+    use metal::model::{InternalAddress, InternalRange};
     InternalRange::new(
         InternalAddress::new(range.start().get()),
         InternalAddress::new(range.end().get()),

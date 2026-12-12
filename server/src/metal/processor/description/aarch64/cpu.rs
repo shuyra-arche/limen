@@ -1,7 +1,7 @@
 //! AArch64 CPU affinity descriptions, without reading native registers.
 
 use super::super::cpu::{Cpu, Scope};
-use crate::metal::platform::description::treaty::devicetree::{DeviceTree, Error, Node, NodeId};
+use metal::description::treaty::devicetree::{DeviceTree, Error, Node, NodeId};
 
 pub(in crate::metal) const AFFINITY_MASK: u64 = 0xff00ffffff;
 const CPU_LIMIT: usize = 64;

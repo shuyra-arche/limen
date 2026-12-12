@@ -7,14 +7,14 @@ use super::{
     registers::{CAPABILITY, CONTEXT, EXTENDED, IN_PROGRESS},
     translation::Visibility,
 };
-use crate::metal::memory::{
-    access::treaty::register::RegisterWindow,
-    mmu::{
+use metal::model::{InternalAddress, PhysicalAddress};
+use {
+    crate::metal::memory::mmu::{
         external::usage::TreeBinding,
         treaty::{BindingControl, BindingEffect, BindingProgress, BindingRejection},
     },
+    metal::memory::access::treaty::register::RegisterWindow,
 };
-use limen_treaty::model::{InternalAddress, PhysicalAddress};
 
 #[test]
 fn retained_drhd_keeps_its_original_scopes_after_the_firmware_read_scope_ends() {

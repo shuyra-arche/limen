@@ -5,7 +5,7 @@ use super::{
     registers::{CONTROL, ENABLE, RUNNING, STATUS, TAIL},
 };
 use core::sync::atomic::{Ordering, fence};
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 enum Command {
     InvalidateDevice(u16),

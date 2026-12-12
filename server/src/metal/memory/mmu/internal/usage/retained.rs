@@ -9,7 +9,7 @@ use crate::metal::memory::mmu::{
     table::Root,
     treaty::{Context, LocalContext, SwitchError},
 };
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 /// Linear ownership of a frozen tree with no outstanding installation.
 /// The original TableStore retains every physical page. Dropping the handle

@@ -1,9 +1,6 @@
 //! An EDU function on the virt PCI host with a firmware-routed controller input.
-use limen_server::metal::{
-    memory::access::treaty::register::RegisterWindow,
-    platform::{description::treaty::devicetree::DeviceTree, pci::EcamBusMaster},
-};
-use limen_treaty::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
+use metal::{memory::access::treaty::register::RegisterWindow, description::treaty::devicetree::DeviceTree, pci::EcamBusMaster};
+use metal::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
 
 #[path = "edu.rs"]
 pub(crate) mod edu;

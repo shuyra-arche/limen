@@ -1,6 +1,9 @@
 //! Trusted Recoverable Flat first publication and exact independently held roles.
 
-use limen_treaty::model::{PageCount, PageOffset, PageRange, PageSize};
+use {
+    limen_treaty::model::{PageOffset, PageRange},
+    metal::model::{PageCount, PageSize},
+};
 
 use super::super::{
     Contract, Error, Flat, FlatId, FlatRetirement, FlatStorage, TurnAccess, TurnLock, TurnMode,

@@ -26,7 +26,7 @@ use limen_server::{
         sync::treaty::TurnMode::Fast,
     },
 };
-use limen_treaty::model::{Alignment, ByteLength, PhysicalRange};
+use metal::model::{Alignment, ByteLength, PhysicalRange};
 
 use super::memory::mapped;
 #[cfg(target_arch = "riscv64")]

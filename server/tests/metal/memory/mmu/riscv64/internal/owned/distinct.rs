@@ -13,7 +13,7 @@ use limen_server::basis::{
 };
 use limen_server::cross::custody::internal::{Custody, SharedAssociations, SharedPeers};
 use limen_server::metal::sync::treaty::TurnLock;
-use limen_treaty::model::{ByteOffset, ByteRange};
+use metal::model::{ByteOffset, ByteRange};
 
 #[path = "../../../../../../basis/ordinary_ram/shared.rs"]
 mod ordinary_ram;
@@ -269,11 +269,11 @@ pub(super) fn check_empty_domain(
         )
     };
     let window = InternalAddress::new(ADDRESS)
-        .range(limen_treaty::model::ByteLength::new(3 * PAGE))
+        .range(metal::model::ByteLength::new(3 * PAGE))
         .unwrap();
     // An empty logical domain need not satisfy a CPU leaf geometry.
     let domain = limen_treaty::model::NestAddress::new(ADDRESS + 1)
-        .range(limen_treaty::model::ByteLength::new(3 * PAGE - 2))
+        .range(metal::model::ByteLength::new(3 * PAGE - 2))
         .unwrap();
     let home = HOME.create().unwrap();
     let nest::NestPublication {
@@ -406,9 +406,7 @@ pub(super) fn start(
     firmware: core::ops::Range<usize>,
     domain: Domain,
 ) {
-    use limen_server::metal::{
-        platform::description::treaty::devicetree::DeviceTree, processor::treaty::RiscvCpus,
-    };
+    use {metal::description::treaty::devicetree::DeviceTree, limen_server::metal::processor::treaty::RiscvCpus};
     let Domain {
         nest,
         id: next,
@@ -518,7 +516,7 @@ pub(super) fn start(
     assert_eq!(owner.id(), next);
     assert!(owner.observe_deck(owner.context()).unwrap().root.is_some());
     let outside = InternalAddress::new(ADDRESS + 3 * PAGE)
-        .range(limen_treaty::model::ByteLength::new(PAGE))
+        .range(metal::model::ByteLength::new(PAGE))
         .unwrap();
     assert_eq!(owner.reserve_span(outside.into()), Err(nest::Error::Scope));
     initial.release().unwrap();

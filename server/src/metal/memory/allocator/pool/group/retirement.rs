@@ -1,5 +1,5 @@
 use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 use super::super::super::{
     AllocationId, Allocator, Plot, ReturnId, Returned, returns::ReceiptOwner,

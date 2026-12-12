@@ -6,6 +6,7 @@ publish = false
 autobins = false
 
 [dependencies]
+metal.workspace = true
 metal-platform.workspace = true
 guest.workspace = true
 limen-server.workspace = true

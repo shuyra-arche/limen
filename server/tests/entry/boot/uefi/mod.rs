@@ -11,7 +11,7 @@ use core::{
     fmt::Write,
     sync::atomic::{AtomicUsize, Ordering},
 };
-use limen_treaty::model::ByteLength;
+use metal::model::ByteLength;
 
 #[path = "../foundation.rs"]
 mod foundation;

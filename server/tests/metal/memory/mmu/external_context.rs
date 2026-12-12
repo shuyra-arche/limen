@@ -9,7 +9,7 @@ use limen_server::basis::nest::{DeckOperation, DeckRights, ViewStorage};
 use limen_server::cross::custody::external::{
     self, Custody, RequesterAssociation, RequesterProgress, RequesterSlot,
 };
-use limen_server::metal::memory::access::treaty::command::Direction;
+use metal::memory::access::treaty::command::Direction;
 use limen_server::{basis::cell::table::CellPage, metal::memory::mmu::external::table::Root};
 use limen_server::{
     basis::{
@@ -29,9 +29,7 @@ use limen_server::{
         sync::treaty::TurnMode::Fast,
     },
 };
-use limen_treaty::model::{
-    ByteLength, ByteOffset, ExternalAddress, InternalAddress, PhysicalAddress, PhysicalRange,
-};
+use metal::model::{ByteLength, ByteOffset, ExternalAddress, InternalAddress, PhysicalAddress, PhysicalRange};
 use uefi::Status;
 
 #[path = "../../../basis/ordinary_ram/authority.rs"]

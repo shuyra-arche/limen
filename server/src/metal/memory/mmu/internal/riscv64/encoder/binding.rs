@@ -3,11 +3,11 @@
 use core::mem;
 
 use super::{Format, contract, geometry};
-use crate::metal::{
-    memory::mmu::{internal::riscv64::context::Context, treaty::LeafAccess},
-    module::treaty::{Machine, Module, ModuleUse, UseError},
+use metal::model::PhysicalAddress;
+use {
+    crate::metal::memory::mmu::{internal::riscv64::context::Context, treaty::LeafAccess},
+    metal::module::treaty::{Machine, Module, ModuleUse, UseError},
 };
-use limen_treaty::model::PhysicalAddress;
 
 /// Bind an installed encoder to the provider that its module actually retains.
 pub fn bind<'module, Material, const DEPENDENCIES: usize>(

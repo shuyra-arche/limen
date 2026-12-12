@@ -1,25 +1,28 @@
 use super::{ClearStep, Clearing, Effect, Event, Failure, Prior, ProgramStep, State};
 #[cfg(limen_firmware = "sbi")]
 use crate::metal::platform::firmware::treaty::sbi::TimerService;
-use crate::metal::{
-    chrono::{
-        riscv64::counter::Counter,
-        treaty::{Clock, Deadline},
-    },
-    interrupt::{
-        riscv64::internal::supervisor::{Cause, LIMEN_SUPERVISOR_INTERRUPTS, Reception},
-        treaty::{
-            AbsoluteTimer, ReminderProgress, StopTimer, TimerEffect, TimerReceipt, absolute::Sealed,
+use {
+    crate::metal::{
+        chrono::{
+            riscv64::counter::Counter,
+            treaty::{Clock, Deadline},
+        },
+        interrupt::{
+            riscv64::internal::supervisor::{Cause, LIMEN_SUPERVISOR_INTERRUPTS, Reception},
+            treaty::{
+                AbsoluteTimer, ReminderProgress, StopTimer, TimerEffect, TimerReceipt,
+                absolute::Sealed,
+            },
+        },
+        processor::{
+            description::{
+                cpu::Cpu,
+                riscv64::isa::{RiscvExtension, RiscvIsa},
+            },
+            treaty::Interrupt,
         },
     },
-    platform::description::treaty::devicetree::Node,
-    processor::{
-        description::{
-            cpu::Cpu,
-            riscv64::isa::{RiscvExtension, RiscvIsa},
-        },
-        treaty::Interrupt,
-    },
+    metal::description::treaty::devicetree::Node,
 };
 
 const OBSERVATIONS: usize = 1024;

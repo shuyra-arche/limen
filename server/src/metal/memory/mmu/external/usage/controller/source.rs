@@ -3,20 +3,20 @@ use super::super::TreeBinding;
 use super::{Controller as NativeController, Error};
 #[cfg(target_arch = "aarch64")]
 use crate::metal::memory::mmu::external::smmu;
-use crate::metal::{
-    memory::mmu::external::iommu,
-    platform::{
+use core::any::Any;
+use metal::model::PhysicalRange;
+use {
+    crate::metal::memory::mmu::external::iommu,
+    metal::{
         description::treaty::devicetree::{DeviceTree, NodeId},
         pci::EcamBusMaster,
     },
 };
 #[cfg(target_arch = "x86_64")]
-use crate::metal::{
-    memory::mmu::external::{amdvi, vtd},
-    platform::description::treaty::acpi::Acpi,
+use {
+    crate::metal::memory::mmu::external::{amdvi, vtd},
+    metal::description::treaty::acpi::Acpi,
 };
-use core::any::Any;
-use limen_treaty::model::PhysicalRange;
 
 /// The source owner retains both independent controls. The first supported
 /// profile dedicates this controller to the slot until it is reclaimed.
@@ -31,9 +31,7 @@ pub(crate) fn dt_input(
     requester: u16,
     ecam: PhysicalRange,
     registers: PhysicalRange,
-    describe: impl FnOnce(
-        crate::metal::platform::description::treaty::devicetree::Node<'_, '_>,
-    ) -> Option<PhysicalRange>,
+    describe: impl FnOnce(metal::description::treaty::devicetree::Node<'_, '_>) -> Option<PhysicalRange>,
 ) -> Result<u32, Error> {
     let host = tree.node(host).ok_or(Error::Scope)?;
     let route = host

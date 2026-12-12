@@ -12,4 +12,4 @@ path = "../mod.rs"
 
 [dependencies]
 limen-server = { path = "../../../.." }
-limen-treaty = { path = "../../../../../treaty" }
+metal = { path = "../../../../../metal" }

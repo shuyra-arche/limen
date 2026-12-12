@@ -1,6 +1,6 @@
 //! Reception and completion on an already bound interrupt interface.
 
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 pub trait Sealed {}
 

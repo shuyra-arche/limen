@@ -1,7 +1,7 @@
 //! Layout, validity and retention of the original linear stream table.
 
 use super::{DeviceOrder, Error};
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 #[repr(C, align(64))]
 pub struct Entry([u64; 8]);

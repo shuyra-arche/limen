@@ -35,7 +35,7 @@ pub struct Peer {
     native: Context,
     format: InternalFormat,
     #[cfg(all(limen_target, target_arch = "x86_64"))]
-    predecessor: Option<limen_treaty::model::PhysicalAddress>,
+    predecessor: Option<metal::model::PhysicalAddress>,
     #[cfg(all(limen_target, target_arch = "x86_64"))]
     local_cr4: AtomicU8,
     #[cfg(all(limen_target, any(target_arch = "x86_64", target_arch = "aarch64")))]
@@ -176,7 +176,7 @@ impl Peer {
         prepare: impl FnOnce(
             &LocalContext<'scope>,
             InternalFormat,
-            limen_treaty::model::PhysicalAddress,
+            metal::model::PhysicalAddress,
         ) -> Result<Context, SwitchError>,
     ) -> Result<SharedInstallation<'_, 'a, 'scope>, SwitchError> {
         let previous = control.current().ok_or(SwitchError::Unconfirmed)?;

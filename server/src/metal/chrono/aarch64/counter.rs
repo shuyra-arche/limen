@@ -7,13 +7,15 @@ use core::{
 use metal::chrono::CounterFrequency;
 
 use super::description::GenericCounter;
-use crate::metal::{
-    chrono::treaty::{
-        Clock,
-        counter::{BindError, Register},
+use {
+    crate::metal::{
+        chrono::treaty::{
+            Clock,
+            counter::{BindError, Register},
+        },
+        processor::treaty::ProcessorId,
     },
-    platform::description::treaty::devicetree::{Error, NodeId},
-    processor::treaty::ProcessorId,
+    metal::description::treaty::devicetree::{Error, NodeId},
 };
 
 /// Original virtual counter and its firmware scope for the native comparator.

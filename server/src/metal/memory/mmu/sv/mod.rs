@@ -1,6 +1,6 @@
 //! Shared RISC-V Sv page geometry and page-table entry fields.
 
-use limen_treaty::model::{PageSize, PhysicalAddress};
+use metal::model::{PageSize, PhysicalAddress};
 
 pub(super) const PAGE_BYTES: u64 = 4096;
 const TABLE_ENTRIES: u64 = 512;

@@ -3,23 +3,8 @@ mod harts;
 mod mapping;
 
 use core::{arch::asm, mem::MaybeUninit, ops::Range, ptr::NonNull};
-use limen_server::{
-    entry::boot::{Boot, Occupant},
-    metal::{
-        memory::access::treaty::ram::MappedRange,
-        memory::mmu::{
-            internal::riscv64::{
-                context::Context, description::RiscvMmu, encoder, format::Format,
-                installation::admit_context,
-            },
-            treaty::{GEOMETRY, LeafAccess, LocalContext},
-        },
-        module::treaty::{
-            Contract, Layout, Machine, ModuleImage, ModuleSlots, SegmentPermissions, UseError,
-        },
-    },
-};
-use limen_treaty::model::{ByteLength, InternalAddress, PageSize, PhysicalAddress, PhysicalRange};
+use {limen_server::{entry::boot::{Boot, Occupant}, metal::memory::mmu::{internal::riscv64::{context::Context, description::RiscvMmu, encoder, format::Format, installation::admit_context}, treaty::{GEOMETRY, LeafAccess, LocalContext}}}, metal::{memory::access::treaty::ram::MappedRange, module::treaty::{Contract, Layout, Machine, ModuleImage, ModuleSlots, SegmentPermissions, UseError}}};
+use metal::model::{ByteLength, InternalAddress, PageSize, PhysicalAddress, PhysicalRange};
 use mapping::PAGE;
 
 const IMAGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/module.elf"));

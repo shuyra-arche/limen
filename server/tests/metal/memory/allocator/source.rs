@@ -1,24 +1,4 @@
 use crate::{
-    basis::pend::{
-        Error as PendError,
-        initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
-    },
-    metal::{
-        memory::access::treaty::ram::MappedRange,
-        memory::allocator::treaty::{
-            Allocator, Allowance, BudgetObservation, BudgetProgress, Config, ConversionInput,
-            Error, Initial, LookupObservation, MAX_CONVERSION_PARTS, Pending, Plot,
-            RamPurpose::Metadata, RegionDescription, RegionOrigin, Request, Retired, ReturnReceipt,
-            Search,
-        },
-        sync::treaty::{
-            TurnAcquireError, TurnLock,
-            TurnMode::{Fast, Slow},
-            TurnWorkspace,
-        },
-    },
-};
-use crate::{
     entry::boot::{
         Boot, Regions, Retirement,
         tests::{describe, image, organization::retired, range},
@@ -26,8 +6,33 @@ use crate::{
     metal::platform::{firmware::treaty::map::FirmwareMap, handoff::Descriptions},
 };
 use core::mem::MaybeUninit;
-use limen_treaty::model::{Alignment, ByteLength, PageRange, PhysicalRange};
 use std::{boxed::Box, cell::RefCell, vec::Vec};
+use {
+    crate::{
+        basis::pend::{
+            Error as PendError,
+            initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
+        },
+        metal::{
+            memory::allocator::treaty::{
+                Allocator, Allowance, BudgetObservation, BudgetProgress, Config, ConversionInput,
+                Error, Initial, LookupObservation, MAX_CONVERSION_PARTS, Pending, Plot,
+                RamPurpose::Metadata, RegionDescription, RegionOrigin, Request, Retired,
+                ReturnReceipt, Search,
+            },
+            sync::treaty::{
+                TurnAcquireError, TurnLock,
+                TurnMode::{Fast, Slow},
+                TurnWorkspace,
+            },
+        },
+    },
+    metal::memory::access::treaty::ram::MappedRange,
+};
+use {
+    limen_treaty::model::PageRange,
+    metal::model::{Alignment, ByteLength, PhysicalRange},
+};
 
 use crate::basis::{
     cell::{CareId, CareMode, CellId},
@@ -134,8 +139,8 @@ struct FundedFlat {
 impl FundedFlat {
     fn publish<const ROOTS: usize>(
         slot: &'static FlatStorage,
-        pages: limen_treaty::model::PageCount,
-        granule: limen_treaty::model::PageSize,
+        pages: metal::model::PageCount,
+        granule: metal::model::PageSize,
     ) -> (Flat, FlatIssuer, flat::FlatDelete, Self) {
         let (flat, issuer, delete, home, position, object) = slot
             .publish_test_owner::<ROOTS>(pages, granule, flat_retirement(), Fast)
@@ -1092,7 +1097,10 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         basis::flat::{CareOutcome, CareReceiver, CareRequestState, CareResult, CareZero},
         metal::memory::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose},
     };
-    use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageSize};
+    use {
+        limen_treaty::model::PageOffset,
+        metal::model::{ByteOffset, ByteRange, PageCount, PageSize},
+    };
 
     let mut original = None;
     let (source, allowance) = source(&mut original, 8 * PAGE);
@@ -3414,7 +3422,10 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
     use crate::metal::memory::allocator::treaty::{
         AllocationConstruction, MappedStorage, RamPurpose,
     };
-    use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageSize};
+    use {
+        limen_treaty::model::PageOffset,
+        metal::model::{ByteOffset, ByteRange, PageCount, PageSize},
+    };
     crate::metal::processor::executor::local::supply::<N>();
     assert_eq!(crate::metal::sync::treaty::turn_capacity(), Some(N));
     let mut original = None;

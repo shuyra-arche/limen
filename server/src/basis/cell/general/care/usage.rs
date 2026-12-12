@@ -2,15 +2,17 @@
 
 use core::{marker::PhantomData, mem, ptr};
 
-use limen_treaty::model::ByteRange;
+use metal::model::ByteRange;
 
 use super::{CareId, CareMode, CarePhase, ControlRef, Maintained, RoundProgress};
-use crate::{
-    basis::cell::{
-        CellLocator, CellPermit, Error, GeneralMaterial, Generation, Key, Rights, Slot, TurnAccess,
-        Use, UseId, UsePhase, UseRecord, UseRequest, full_range,
+use {
+    crate::basis::{
+        cell::{
+            CellLocator, CellPermit, Error, GeneralMaterial, Generation, Key, Rights, Slot,
+            TurnAccess, Use, UseId, UsePhase, UseRecord, UseRequest, full_range,
+        },
+        pend::{HoldingAccess, PreparedUse, RegisteredUse, Registration},
     },
-    basis::pend::{HoldingAccess, PreparedUse, RegisteredUse, Registration},
     metal::memory::access::treaty::ram::{RetainedBytes, RetainedRange},
 };
 

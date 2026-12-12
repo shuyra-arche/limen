@@ -24,7 +24,7 @@ use limen_server::{
         sync::treaty::TurnMode::Fast,
     },
 };
-use limen_treaty::model::{Alignment, ByteLength, ExternalAddress, PhysicalAddress};
+use metal::model::{Alignment, ByteLength, ExternalAddress, PhysicalAddress};
 
 const PAGE: u64 = 4096;
 const LEVELS: usize = 3;

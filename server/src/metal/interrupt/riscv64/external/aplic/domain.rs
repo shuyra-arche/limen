@@ -1,6 +1,6 @@
 //! The one physical domain's shared configuration, sources and lifecycle.
 
-use limen_treaty::model::{Alignment, ByteLength};
+use metal::model::{Alignment, ByteLength};
 
 use super::{
     super::Barrier,
@@ -10,9 +10,9 @@ use super::{
     registers::{Registers, Words},
     source::Sources,
 };
-use crate::metal::{
-    interrupt::riscv64::internal::supervisor::Reception as LocalReception,
-    memory::access::treaty::register::RegisterWindow,
+use {
+    crate::metal::interrupt::riscv64::internal::supervisor::Reception as LocalReception,
+    metal::memory::access::treaty::register::RegisterWindow,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

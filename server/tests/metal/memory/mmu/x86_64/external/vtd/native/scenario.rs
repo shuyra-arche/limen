@@ -10,21 +10,8 @@ use core::{
     mem::MaybeUninit,
 };
 use limen_server::entry::boot::Boot;
-use limen_server::metal::{
-    memory::access::treaty::register::RegisterWindow,
-    memory::mmu::{
-        external::vtd::{
-            Controller, Error,
-            binding::{Binding, Context, Refresh, Sequence},
-            command::{Change, CommandId},
-            directory::{Storage, Table},
-            translation::{Format, Visibility},
-        },
-        treaty::{BindingControl, BindingEffect, BindingProgress, BindingRejection},
-    },
-    platform::description::treaty::acpi::RemappingUnit,
-};
-use limen_treaty::model::{ByteLength, InternalAddress, PhysicalAddress};
+use {metal::{memory::access::treaty::register::RegisterWindow, description::treaty::acpi::RemappingUnit}, limen_server::metal::memory::mmu::{external::vtd::{Controller, Error, binding::{Binding, Context, Refresh, Sequence}, command::{Change, CommandId}, directory::{Storage, Table}, translation::{Format, Visibility}}, treaty::{BindingControl, BindingEffect, BindingProgress, BindingRejection}}};
+use metal::model::{ByteLength, InternalAddress, PhysicalAddress};
 
 const SECOND: u16 = 7 << 3;
 const PATTERN: u32 = 0x95a6_3cd1;

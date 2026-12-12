@@ -1,6 +1,6 @@
 //! Preflight a supplied private subtree against its complete bounded paths.
 
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 use super::{State, TableError, TableId, TableStore, branch::Branch, path::Position};
 use crate::metal::{

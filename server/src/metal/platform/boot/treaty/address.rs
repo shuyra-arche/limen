@@ -4,7 +4,7 @@ use crate::metal::memory::mmu::{
     native_ops::riscv_translation,
 };
 use core::ops::Range;
-use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
+use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
 use metal::{memory::mmu::riscv64::BootHandoff, processor::execution::riscv64::SIE};
 
 const PAGE: usize = 4096;

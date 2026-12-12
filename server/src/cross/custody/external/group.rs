@@ -7,9 +7,9 @@ use crate::metal::memory::mmu::external::iommu::Binding;
 use crate::metal::memory::mmu::treaty::external::peer::Peer;
 pub use crate::metal::memory::mmu::treaty::external::peer::RequesterPeer;
 use crate::metal::memory::mmu::treaty::external::source::SourceProvider;
-use crate::metal::{
-    memory::mmu::external::iommu,
-    platform::description::treaty::devicetree::{DeviceTree, NodeId},
+use {
+    crate::metal::memory::mmu::external::iommu,
+    metal::description::treaty::devicetree::{DeviceTree, NodeId},
 };
 
 /// State owned by the original source during its binding. The peer's binding

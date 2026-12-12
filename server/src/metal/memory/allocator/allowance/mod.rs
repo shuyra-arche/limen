@@ -3,7 +3,7 @@ pub(super) mod permit;
 
 pub use budget::{Budget, BudgetObservation, BudgetProgress};
 
-use limen_treaty::model::ByteLength;
+use metal::model::ByteLength;
 
 use crate::metal::{
     identity::treaty::{Generation, Key, Slot},

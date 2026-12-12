@@ -14,27 +14,8 @@ mod route_consumer;
 #[path = "rtc.rs"]
 mod rtc;
 
-use limen_server::{
-    entry::boot::Boot,
-    metal::{
-        chrono::{
-            riscv64::{counter::Counter, description::RiscvTimebase},
-            treaty::Clock,
-        },
-        interrupt::riscv64::{
-            external::{
-                Barrier,
-                plic::{
-                    ContextSlot, Controller, Destination, Failure, Limits, Route, RouteSlot,
-                    RouteState, Source, SourceSlot, State,
-                },
-            },
-            internal::supervisor::Supervisor,
-        },
-        memory::access::treaty::register::RegisterWindow,
-    },
-};
-use limen_treaty::model::{InternalAddress, PhysicalRange};
+use {limen_server::{entry::boot::Boot, metal::{chrono::{riscv64::{counter::Counter, description::RiscvTimebase}, treaty::Clock}, interrupt::riscv64::{external::{Barrier, plic::{ContextSlot, Controller, Destination, Failure, Limits, Route, RouteSlot, RouteState, Source, SourceSlot, State}}, internal::supervisor::Supervisor}}}, metal::memory::access::treaty::register::RegisterWindow};
+use metal::model::{InternalAddress, PhysicalRange};
 
 fn mapped(range: PhysicalRange) -> RegisterWindow<'static> {
     unsafe { RegisterWindow::admit(range, InternalAddress::new(range.start().get())) }.unwrap()

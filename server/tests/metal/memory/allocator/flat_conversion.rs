@@ -30,7 +30,10 @@ use crate::{
         processor::executor::local,
     },
 };
-use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageRange, PageSize};
+use {
+    limen_treaty::model::{PageOffset, PageRange},
+    metal::model::{ByteOffset, ByteRange, PageCount, PageSize},
+};
 
 fn publish<const HOLDINGS: usize>(
     count: u64,

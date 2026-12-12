@@ -13,7 +13,7 @@ use limen_server::{
     },
     metal::sync::treaty::TurnMode::Fast,
 };
-use limen_treaty::model::{PageCount, PageOffset, PageSize};
+use {metal::model::{PageCount, PageSize}, limen_treaty::model::PageOffset};
 
 #[path = "../flat/native_authority.rs"]
 mod flat_authority;

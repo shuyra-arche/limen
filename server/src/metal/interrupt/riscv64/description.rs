@@ -1,8 +1,8 @@
 //! RISC-V interrupt-controller bindings to the original physical CPUs.
 
-use crate::metal::{
-    platform::description::treaty::devicetree::{DeviceTree, Error},
-    processor::description::riscv64::cpu::RiscvCpus,
+use {
+    crate::metal::processor::description::riscv64::cpu::RiscvCpus,
+    metal::description::treaty::devicetree::{DeviceTree, Error},
 };
 
 const TARGET_LIMIT: usize = 256;

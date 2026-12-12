@@ -5,7 +5,7 @@ use super::{
     SOURCE_LIMIT,
     encoding::{DomainConfiguration, SourceConfiguration},
 };
-use crate::metal::memory::access::treaty::register::RegisterWindow;
+use metal::memory::access::treaty::register::RegisterWindow;
 
 const DOMAIN: usize = 0;
 const PENDING: usize = 0x1c00;

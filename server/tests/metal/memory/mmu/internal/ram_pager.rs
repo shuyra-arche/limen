@@ -27,7 +27,7 @@ use limen_server::{
     cross::fault,
     metal::sync::treaty::TurnLock,
 };
-use limen_treaty::model::InternalRange;
+use metal::model::InternalRange;
 
 #[path = "recovery_wait.rs"]
 pub(crate) mod waits;

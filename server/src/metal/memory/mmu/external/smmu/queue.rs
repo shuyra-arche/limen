@@ -8,7 +8,7 @@ use super::{
         QUEUE_CONSUMER, QUEUE_PRODUCER, Registers, SMMU_ENABLE, UPDATE,
     },
 };
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 const QUEUE_ENABLE: u32 = 1 << 3;
 const LOG_ENTRIES: u32 = 2;

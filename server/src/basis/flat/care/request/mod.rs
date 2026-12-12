@@ -12,7 +12,7 @@ use crate::{
 
 use crate::basis::flat::care::control::ControlObservation;
 use crate::basis::flat::{Error, Flat, HeldAt};
-use crate::metal::memory::access::treaty::ram::synchronize_coherent;
+use metal::memory::access::treaty::ram::synchronize_coherent;
 
 /// Prepaid storage for one offer, active request or unacknowledged result.
 pub struct CareRequest(TurnLock<Request>);

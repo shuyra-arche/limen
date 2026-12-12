@@ -21,15 +21,8 @@ use core::fmt::{self, Write};
 use limen_server::metal::{
     platform::firmware::treaty::map::FirmwareMap, platform::firmware::uefi::Loader,
 };
-use limen_server::{
-    entry::boot,
-    metal::{
-        memory::access::treaty::ram::MappedRange,
-        memory::mmu::treaty::GEOMETRY,
-        module::treaty::{Layout, ModuleImage, ModuleSlots, SegmentPermissions, UseError},
-    },
-};
-use limen_treaty::model::{ByteLength, InternalAddress, PageSize, PhysicalAddress, PhysicalRange};
+use {limen_server::{entry::boot, metal::memory::mmu::treaty::GEOMETRY}, metal::{memory::access::treaty::ram::MappedRange, module::treaty::{Layout, ModuleImage, ModuleSlots, SegmentPermissions, UseError}}};
+use metal::model::{ByteLength, InternalAddress, PageSize, PhysicalAddress, PhysicalRange};
 use metal_platform::uefi as handoff;
 use uefi::{
     mem::memory_map::{MemoryAttribute, MemoryMap, MemoryType},

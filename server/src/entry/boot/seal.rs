@@ -1,7 +1,7 @@
 //! The one-way startup handoff to a resident, ordinarily scheduled Room.
 
 use core::{mem::MaybeUninit, ops::Range};
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 use super::Retirement;
 

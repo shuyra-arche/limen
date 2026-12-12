@@ -2,7 +2,7 @@
 use super::{InternalFormat, native_installation::NativeInstallation};
 use crate::metal::memory::mmu::treaty::SwitchError;
 use core::convert::Infallible;
-use limen_treaty::model::{InternalAddress, PhysicalAddress};
+use metal::model::{InternalAddress, PhysicalAddress};
 
 pub(super) struct Unavailable(Infallible);
 

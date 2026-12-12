@@ -1,6 +1,6 @@
 //! The founding kernel allocator's private spending and revocation positions.
 
-use limen_treaty::model::{Alignment, ByteLength};
+use metal::model::{Alignment, ByteLength};
 
 use crate::metal::{
     memory::allocator::treaty::{

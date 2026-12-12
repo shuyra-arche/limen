@@ -29,31 +29,8 @@ use core::{
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     time::Duration,
 };
-use limen_server::metal::{
-    chrono::aarch64::{counter::VirtualCounter, description::GenericCounter},
-    interrupt::aarch64::{
-        gic::{
-            GicV3,
-            cpu_interface::{CpuInterface, Wake, available},
-            distributor::{Barrier, Distributor, Route, Slot, State as SpiState},
-            reception::{Failure as ReceptionFailure, State},
-            redistributor::{
-                Frame, FrameHandoff, Redistributor, Slot as FrameSlot,
-                input::description::PrivateInterrupts,
-            },
-            sgi::Sgi,
-        },
-        internal::timer::{Failure as TimerFailure, GenericTimer, LocalTimer, VirtualTimer},
-    },
-    memory::access::treaty::register::RegisterWindow,
-    platform::{
-        description::treaty::devicetree::DeviceTree,
-        firmware::treaty::psci::{PsciDescription, starts_with_psci},
-    },
-    processor::description::aarch64::cpu::Aarch64Cpus,
-    sync::treaty::{LeafLock, Supply, TurnAcquireError, TurnLock},
-};
-use limen_treaty::model::{InternalAddress, PhysicalRange};
+use {limen_server::metal::{chrono::aarch64::{counter::VirtualCounter, description::GenericCounter}, interrupt::aarch64::{gic::{GicV3, cpu_interface::{CpuInterface, Wake, available}, distributor::{Barrier, Distributor, Route, Slot, State as SpiState}, reception::{Failure as ReceptionFailure, State}, redistributor::{Frame, FrameHandoff, Redistributor, Slot as FrameSlot, input::description::PrivateInterrupts}, sgi::Sgi}, internal::timer::{Failure as TimerFailure, GenericTimer, LocalTimer, VirtualTimer}}, platform::firmware::treaty::psci::{PsciDescription, starts_with_psci}, processor::description::aarch64::cpu::Aarch64Cpus, sync::treaty::{LeafLock, Supply, TurnAcquireError, TurnLock}}, metal::{memory::access::treaty::register::RegisterWindow, description::treaty::devicetree::DeviceTree}};
+use metal::model::{InternalAddress, PhysicalRange};
 
 fn window(range: PhysicalRange) -> RegisterWindow<'static> {
     unsafe { RegisterWindow::admit(range, InternalAddress::new(range.start().get())).unwrap() }

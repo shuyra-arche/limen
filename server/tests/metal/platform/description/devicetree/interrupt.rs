@@ -1,9 +1,9 @@
 //! Physical target indices, source scope and machine timer geometry.
 use super::Fixture;
 use limen_server::metal::processor::description::riscv64::cpu::RiscvCpus;
-use limen_server::metal::{
-    interrupt::riscv64::{external::aplic, internal::aclint},
-    platform::description::treaty::devicetree::{DeviceTree, Error},
+use {
+    limen_server::metal::interrupt::riscv64::{external::aplic, internal::aclint},
+    metal::description::treaty::devicetree::{DeviceTree, Error},
 };
 
 fn fixture(

@@ -1,7 +1,7 @@
 //! Summary search and budgeted, revision-checked physical-order traversal.
 
 use core::ptr;
-use limen_treaty::model::{Alignment, ByteLength, PhysicalAddress, PhysicalRange};
+use metal::model::{Alignment, ByteLength, PhysicalAddress, PhysicalRange};
 
 use super::{Buddy, Error, Revision, Root, State, geometry::Block};
 

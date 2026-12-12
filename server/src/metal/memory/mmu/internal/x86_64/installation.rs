@@ -8,7 +8,7 @@ use super::{context::Controls, description::X86Mmu, format::Format};
 use crate::metal::memory::mmu::native_ops::{maintenance, root_register, x86_translation};
 use crate::metal::memory::mmu::treaty::{Context, LocalContext, SwitchError};
 use crate::metal::processor::treaty::try_current_processor;
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 impl Controls {
     /// # Safety
@@ -151,7 +151,7 @@ unsafe impl NativeInstallation for NativeRoot {
         unsafe { maintenance().synchronize_instructions() };
     }
 
-    unsafe fn synchronize_leaf(&self, address: limen_treaty::model::InternalAddress) {
+    unsafe fn synchronize_leaf(&self, address: metal::model::InternalAddress) {
         unsafe { maintenance().synchronize_leaf(address.get()) };
     }
 

@@ -3,7 +3,7 @@ use super::{
     Exposure, Node, Retirement, TableError, TableFormat, TableId, TableMaterial, TablePage,
     TableStore, TurnMode,
 };
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 /// The unique original root of a frozen tree. The TableStore retains the
 /// physical material throughout native use and retirement.

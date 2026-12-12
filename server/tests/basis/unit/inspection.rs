@@ -52,7 +52,7 @@ use limen_server::{
     },
 };
 
-use limen_treaty::model::ByteLength;
+use metal::model::ByteLength;
 
 static mut STACKS: Stacks<2> = Stacks::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];

@@ -8,7 +8,7 @@ use crate::metal::memory::mmu::treaty::{
     BindingChange, BindingCommand, BindingControl, BindingEffect, BindingObservation,
     BindingRejection, BindingSubmission,
 };
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 /// Resident sequence for this physical controller, preserved through resets
 /// and re-admission so a stale binding cannot match a replacement.

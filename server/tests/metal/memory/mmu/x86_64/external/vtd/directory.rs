@@ -1,5 +1,5 @@
 use super::{Error, Format, Sequence, Storage, Table, Visibility};
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 #[test]
 fn directory_admission_and_changed_entry_preserve_the_original_pages() {

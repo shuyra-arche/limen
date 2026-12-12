@@ -11,18 +11,7 @@ use core::{
 };
 use guest::LocalStorage;
 use limen_server::metal::processor::treaty::{Minor, Stack, Startup};
-use limen_server::{
-    entry::boot::Boot,
-    metal::{
-        memory::mmu::internal::riscv64::{
-            context::Context, description::RiscvMmu, encoder::Encoder, format::Format,
-            installation::admit_context,
-        },
-        module::treaty::ModuleUse,
-        processor::description::riscv64::isa::{RiscvExtension, RiscvIsa},
-        sync::treaty::Supply,
-    },
-};
+use {limen_server::{entry::boot::Boot, metal::{memory::mmu::internal::riscv64::{context::Context, description::RiscvMmu, encoder::Encoder, format::Format, installation::admit_context}, processor::description::riscv64::isa::{RiscvExtension, RiscvIsa}, sync::treaty::Supply}}, metal::module::treaty::ModuleUse};
 
 use super::mapping;
 

@@ -77,7 +77,7 @@ type Records<P> = Pool<'static, Stable<Pend<P>>>;
 type RecordGroup<P> = GroupSlot<'static, Stable<Pend<P>>>;
 
 pub(super) struct Funding {
-    early_stack: limen_treaty::model::PhysicalRange,
+    early_stack: metal::model::PhysicalRange,
     routes: &'static PendPool<Grant>,
     units: &'static PendPool<UnitPermit>,
     _allowances: [Allowance; 2],
@@ -124,7 +124,7 @@ pub(super) fn fund(boot: &guest::Boot<'_>) -> Funding {
     let bytes: &'static [u8] =
         unsafe { slice::from_raw_parts(ptr::with_exposed_provenance(dtb.start), dtb.len()) };
     let tree =
-        limen_server::metal::platform::description::treaty::devicetree::DeviceTree::new(bytes)
+        metal::description::treaty::devicetree::DeviceTree::new(bytes)
             .unwrap();
     let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
     let clock =
@@ -318,7 +318,7 @@ struct BootUnits {
     route: &'static RouteAccess,
     submit_user: HoldingAccess<UnitPermit>,
     context_grant: HoldingAccess<DeckPermit>,
-    early_stack: limen_treaty::model::PhysicalRange,
+    early_stack: metal::model::PhysicalRange,
     work_object: PublishedUnit,
     first_user: PublishedUnit,
     _cages: [CageOwner; 5],

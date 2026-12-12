@@ -13,10 +13,7 @@ use limen_server::{
         },
     },
 };
-use limen_treaty::{
-    model::{ByteLength, InternalAddress, PhysicalAddress},
-    start::{Description, PROFILE, Workspace},
-};
+use {metal::model::{ByteLength, InternalAddress, PhysicalAddress}, limen_treaty::start::{Description, PROFILE, Workspace}};
 
 const TEXT: u64 = 0x4000_1000;
 const STACK: u64 = 0x4000_3000;

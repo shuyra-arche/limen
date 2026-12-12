@@ -7,6 +7,7 @@ autobins = false
 build = "../../build/image.rs"
 
 [dependencies]
+metal.workspace = true
 metal-platform = { workspace = true, features = ["riscv64-virt-aplic", "riscv64-virt-plic"] }
 guest.workspace = true
 limen-server.workspace = true

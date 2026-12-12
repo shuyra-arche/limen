@@ -1,5 +1,5 @@
-use crate::metal::platform::description::treaty::acpi::Acpi;
-use limen_treaty::model::PhysicalAddress;
+use metal::description::treaty::acpi::Acpi;
+use metal::model::PhysicalAddress;
 
 pub(super) struct Firmware<const N: usize> {
     rsdp: [u8; 36],
