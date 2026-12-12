@@ -955,3 +955,82 @@ fn trusted_inline_length_and_byte_accounting_keep_original_positions() {
     release(&owner, funding.supply, &[grant]);
     funding.finish();
 }
+
+#[test]
+fn two_observers_of_one_message_receive_only_their_own_results() {
+    crate::utils::sync::local::supply::<12>();
+    let funding = crate::utils::allocator::fund_pend_pool::<Permit>();
+    let queue = resident(Queue::<1>::new());
+    let (owner, push, _) = publish(
+        queue
+            .create(Limits {
+                message_bytes: 4,
+                queued_bytes: 4,
+            })
+            .unwrap(),
+        Rights::PUSH,
+        RootSupply::new(funding.supply, resident(HoldingSlot::new())),
+    );
+    let id = owner.id();
+    let issue = || {
+        owner
+            .issue(
+                push,
+                Rights::PULL.union(Rights::PEEK).union(Rights::DELETE),
+                RootSupply::new(funding.supply, resident(HoldingSlot::new())),
+                Slow,
+            )
+            .unwrap()
+            .0
+    };
+    let left = issue();
+    let right = issue();
+    let a = resident(CageStorage::new()).create().unwrap();
+    let b = resident(CageStorage::new()).create().unwrap();
+    for (winner, loser, first, second) in [(left, right, &a, &b), (right, left, &b, &a)] {
+        let reservation = queue.reserve(id, push, 4, Slow).unwrap();
+        let original = queue.publish(reservation, push, b"same", Slow).unwrap();
+        for observer in [left, right] {
+            assert_eq!(
+                queue.peek(id, observer, Slow),
+                Ok(QueueObservation::Ready {
+                    message: original,
+                    length: 4
+                })
+            );
+        }
+        let target = first.reserve_bytes(id, 4).unwrap();
+        let other = second.reserve_bytes(id, 4).unwrap();
+        let lost = resident(PullSlot::new());
+        let claim = queue
+            .claim(id, winner, first, target, resident(PullSlot::new()), Slow)
+            .unwrap();
+        assert!(matches!(
+            queue.claim(id, loser, second, other, lost, Slow),
+            Err(DeliveryError::Copy(Error::Busy))
+        ));
+        let delivered = queue.receive(claim, Slow).unwrap();
+        assert!(matches!(delivered,PullOutcome::Delivered(receipt) if receipt.message==original));
+        assert!(lost.current().unwrap().is_none());
+        assert_eq!(second.receipts().bytes_result(other).unwrap(), None);
+        assert_eq!(queue.peek(id, loser, Slow), Ok(QueueObservation::Empty));
+        second.receipts().cancel(other).unwrap();
+        second.receipts().forget(other).unwrap();
+        assert_eq!(claim.recall(), Ok(Some(delivered)));
+        claim.forget().unwrap();
+        assert_eq!(
+            first
+                .receipts()
+                .bytes_result(target)
+                .unwrap()
+                .unwrap()
+                .as_slice(),
+            b"same"
+        );
+        first.receipts().forget(target).unwrap();
+    }
+    queue.delete(id, left, Slow).unwrap();
+    assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Retired));
+    release(&owner, funding.supply, &[push, left, right]);
+    funding.finish();
+}

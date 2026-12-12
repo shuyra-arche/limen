@@ -1612,6 +1612,20 @@ pub(super) fn check_submit(
     };
     let (submit_handle, submit) = install(UnitRights::SUBMIT, &SUBMIT);
     let (inspect_handle, inspect) = install(UnitRights::INSPECT, &INSPECT);
+    // Creation has already committed. A rejected Submit cannot consume
+    // the original management grant or make the caller create a new Unit.
+    use limen_server::cross::inspection::{Inspection, inspect_with_permit};
+    let management = (CageSource::from_owner(&consumer), inspect_handle);
+    assert_eq!(
+        admission::submit_with_permit(&execution.units, &execution.room, management, Fast),
+        Err(admission::Error::Denied)
+    );
+    assert_eq!(
+        inspect_with_permit(&execution.units, management, Fast),
+        Ok(Inspection::Live)
+    );
+    assert_eq!(execution.units.lifecycle(original), Ok(Lifecycle::Living));
+    assert_eq!(RAN.load(Relaxed), 0);
     const DONE: u64 = 4 << 16;
     const FORGOTTEN: u64 = 6 << 16;
     const BUFFER_REQUEST: u64 = REQUEST | (1 << 32);
