@@ -11,5 +11,5 @@ name = "module"
 path = "../mod.rs"
 
 [dependencies]
-limen-server = { path = "../../../.." }
-limen-treaty = { path = "../../../../../treaty" }
+metal = { path = "../../../../../metal" }
+metal-riscv64 = { path = "../../../../../metal/riscv64/standard" }

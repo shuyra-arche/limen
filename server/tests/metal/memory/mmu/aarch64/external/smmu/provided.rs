@@ -1,16 +1,18 @@
 //! Device Package supplying the original hardware through the open contract.
 
 use limen_server::cross::custody::external::RequesterProvider;
-use limen_server::metal::memory::mmu::{
-    external::{
-        smmu::{self, Binding, Command, Context, Controller, Error, Refresh, translation::Format},
-        usage::{Error as HandoffError, TreeBinding, controller::source::Route},
+use metal::model::PhysicalRange;
+use {
+    metal::memory::mmu::{
+        external::usage::{Error as HandoffError, TreeBinding, controller::source::Route},
+        treaty::{
+            BindingChange, BindingControl, BindingObservation, BindingRejection, BindingSubmission,
+        },
     },
-    treaty::{
-        BindingChange, BindingControl, BindingObservation, BindingRejection, BindingSubmission,
+    metal_aarch64::mmu::smmu::{
+        self, Binding, Command, Context, Controller, Error, Refresh, translation::Format,
     },
 };
-use limen_treaty::model::PhysicalRange;
 
 pub(super) struct Provider<const LOSS: bool> {
     pub(super) controller: Controller<'static>,

@@ -6,19 +6,19 @@ use crate::basis::{
     },
     pend,
 };
-use crate::metal::memory::access::treaty::command::{CommandControl, Direction};
-use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
-use crate::{
-    basis::{
+use crate::sync::treaty::{TurnMode, TurnWorkspace};
+use core::cell::{Ref, RefCell, RefMut};
+use core::ptr;
+use metal::memory::access::treaty::command::{CommandControl, Direction};
+use metal::model::ExternalRange;
+use metal::model::PhysicalRange;
+use {
+    crate::basis::{
         cage::{Directory, ObjectSlot},
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RegisteredUse},
     },
-    metal::platform::pci::EcamBusMaster,
+    metal::pci::EcamBusMaster,
 };
-use core::cell::{Ref, RefCell, RefMut};
-use core::ptr;
-use limen_treaty::model::ExternalRange;
-use limen_treaty::model::PhysicalRange;
 
 /// An original bus window retained by the actual platform controller.
 #[derive(Clone, Copy)]

@@ -2,23 +2,23 @@
 
 use super::{clear_transmit, route_consumer, transmit, wait_for_claim};
 use core::arch::asm;
-use limen_server::metal::{
-    interrupt::{
-        aarch64::gic::{
-            GicV3,
-            cpu_interface::CpuInterface,
-            distributor::{
-                Barrier, Destination, Distributor, Failure as RouteFailure, RetirementReceipt,
-                RetirementRequest, Route, Slot, State,
-            },
-            reception::Failure,
-            redistributor::Frame,
-        },
-        treaty::{ClaimId, Completion, HardwareClaim, RouteControl},
+use {
+    limen_server::sync::treaty::LeafLock,
+    metal::{
+        boot::treaty as boot_diagnostic,
+        interrupt::treaty::{ClaimId, Completion, HardwareClaim, RouteControl},
+        memory::access::treaty::register::RegisterWindow,
     },
-    memory::access::treaty::register::RegisterWindow,
-    platform::boot::treaty as boot_diagnostic,
-    sync::treaty::LeafLock,
+    metal_aarch64::interrupt::gic::{
+        GicV3,
+        cpu_interface::CpuInterface,
+        distributor::{
+            Barrier, Destination, Distributor, Failure as RouteFailure, RetirementReceipt,
+            RetirementRequest, Route, Slot, State,
+        },
+        reception::Failure,
+        redistributor::Frame,
+    },
 };
 
 static DESTINATION: LeafLock<Option<Destination>> = LeafLock::new(None);

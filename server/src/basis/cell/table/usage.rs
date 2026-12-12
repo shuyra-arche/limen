@@ -3,9 +3,9 @@ use super::{TableMaterial, TableOwner, TableRecord, TableSlot};
 use crate::basis::cell::{
     Cell, CellTurn, Error, Rights, Use, UseId, UsePhase, UseRecord, full_range,
 };
-use crate::metal::{
+use crate::{
+    allocator::treaty::Retired,
     identity::treaty::{Generation, Key, Slot},
-    memory::allocator::treaty::Retired,
 };
 use core::mem::MaybeUninit;
 

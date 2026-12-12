@@ -9,7 +9,8 @@ use crate::{
         },
         pend::{HoldingAccess, Registration},
     },
-    metal::{identity::treaty::Slot, sync::treaty::TurnAccess},
+    identity::treaty::Slot,
+    sync::treaty::TurnAccess,
 };
 use limen_treaty::model::NestRange;
 
@@ -134,7 +135,7 @@ pub(crate) fn publish_project<'turn, Native>(
     }
     if input.rights() != request.rights
         || input.region() != current.target
-        || input.physical().length() != current.range.length()
+        || input.physical().length() != metal::model::ByteLength::new(current.range.length().get())
     {
         return Err(Error::Scope);
     }

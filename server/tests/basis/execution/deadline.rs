@@ -16,23 +16,24 @@ use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::park::{self as handoff, DeadlineError, DeadlineProgress};
 use limen_server::cross::participation;
 
-use limen_server::{
-    basis::{
-        room::{AdmissionId, Occupancy},
-        sign::Sign,
-        unit::{End, Lifecycle, UnitId},
+use {
+    limen_server::{
+        basis::{
+            room::{AdmissionId, Occupancy},
+            sign::Sign,
+            unit::{End, Lifecycle, UnitId},
+        },
+        entry::boot::Boot,
     },
-    entry::boot::Boot,
     metal::{
+        boot::treaty::write,
+        firmware::treaty::sbi::TimerService,
         interrupt::{
-            riscv64::internal::{
-                ipi::Receiver,
-                timer::{Failure, Timer},
-            },
+            riscv64::internal::ipi::Receiver,
             treaty::{AbsoluteTimer, TimerEffect},
         },
-        platform::{boot::treaty::write, firmware::treaty::sbi::TimerService},
     },
+    metal_riscv64::interrupt::timer::{Failure, Timer},
 };
 
 #[path = "deadline_stack.rs"]
@@ -77,7 +78,7 @@ pub fn check(boot: Boot<'_>, firmware_timer: Option<TimerService>, complete: fn(
 }
 
 fn tick_sources() -> (
-    &'static limen_server::metal::chrono::treaty::Clock,
+    &'static metal::chrono::treaty::Clock,
     &'static tick_deadline::LocalSign,
 ) {
     (counter().clock(), unsafe {

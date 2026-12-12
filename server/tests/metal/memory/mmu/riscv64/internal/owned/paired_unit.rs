@@ -9,31 +9,34 @@ use core::{
 };
 use guest::LocalStorage;
 use guest::execution::Resident;
-use limen_server::{
-    basis::{
-        nest::DeckPermit,
-        pend::HoldingAccess,
-        room::{Admissions, Occupancy, Participants},
-        unit::{End, Stacks, UnitRecord},
-    },
-    cross::{
-        admission,
-        continuation::{Current, KernelBinding, ending},
-        custody::internal::{Binding, SharedAssociations, SharedPeers},
-        founding::{self, create_migratable_in_context, create_with_context_permit},
-        occupancy::{self, entry, leave, peer, prepared},
-        participation::{self, establishment::establish_in},
+use {
+    limen_server::{
+        basis::{
+            nest::DeckPermit,
+            pend::HoldingAccess,
+            room::{Admissions, Occupancy, Participants},
+            unit::{End, Stacks, UnitRecord},
+        },
+        cross::{
+            admission,
+            continuation::{Current, KernelBinding, ending},
+            custody::internal::{Binding, SharedAssociations, SharedPeers},
+            founding::{self, create_migratable_in_context, create_with_context_permit},
+            occupancy::{self, entry, leave, peer, prepared},
+            participation::{self, establishment::establish_in},
+        },
+        sync::treaty::{Supply, TurnLock},
     },
     metal::{
-        chrono::riscv64::description::RiscvTimebase,
+        boot::treaty::write,
+        description::treaty::devicetree::DeviceTree,
         memory::mmu::{
             internal::{Peer, PeerSlots},
             treaty::{LocalContext, SwitchError},
         },
-        platform::{boot::treaty::write, description::treaty::devicetree::DeviceTree},
         processor::treaty::{Dispatchers, Minor, RiscvCpus, RuntimeEntry, Stack, Startup},
-        sync::treaty::{Supply, TurnLock},
     },
+    metal_riscv64::chrono::description::RiscvTimebase,
 };
 
 const STACK_BYTES: usize = 64 * 1024;

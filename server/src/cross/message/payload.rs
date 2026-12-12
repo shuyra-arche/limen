@@ -7,11 +7,8 @@ use crate::{
         flat::{FlatPermit, HeldAt},
         pend,
     },
-    cross::{
-        holding::HoldingSource,
-        holding::{CAGE_HOLDING_TURNS, CageSource, SourceError},
-    },
-    metal::sync::treaty::{TurnMode, TurnWorkspace},
+    cross::holding::{CAGE_HOLDING_TURNS, CageSource, HoldingSource, SourceError},
+    sync::treaty::{TurnMode, TurnWorkspace},
 };
 
 /// Select the exact Flat placement with the independently installed SELECT.

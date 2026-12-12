@@ -1,7 +1,7 @@
 //! Complete this original tree's obligations before releasing its logical custody.
 use super::Custody;
 use crate::basis::nest::{DeckId, Error, Phase, Progress};
-use crate::metal::{memory::mmu::table::TableProgress, sync::treaty::TurnMode};
+use {crate::sync::treaty::TurnMode, metal::memory::mmu::table::TableProgress};
 
 impl Custody {
     /// Advance only the exact Context whose material this owner retains.

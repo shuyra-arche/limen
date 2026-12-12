@@ -3,15 +3,16 @@ use core::{
     arch::{asm, global_asm},
     ptr,
 };
-pub(crate) use limen_server::metal::memory::mmu::internal::x86_64::format::Format;
-use limen_server::metal::memory::mmu::{
+pub(crate) use metal::memory::mmu::internal::x86_64::format::Format;
+use metal::memory::mmu::{
     internal::{
         InternalFormat,
         x86_64::{context::Controls, installation::admit_root},
     },
     treaty::{LeafAccess, LocalContext, Privilege},
 };
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
+use metal::model::{PhysicalAddress, PhysicalRange};
+use metal_x86_64::mmu::format::Descriptors;
 
 pub(super) const HIGH: usize = 0xffff_8000_0000_0000;
 
@@ -145,7 +146,7 @@ impl Machine {
 }
 
 pub(super) fn internal(format: Format) -> InternalFormat {
-    InternalFormat::X86_64(format)
+    metal_x86_64::mmu::format::internal(format)
 }
 
 pub(super) fn admit_owned(processor: usize, lower: usize, upper: usize) -> LocalContext<'static> {

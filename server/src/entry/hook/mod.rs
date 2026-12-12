@@ -1,6 +1,6 @@
 //! The semantic entry for a captured same-level interrupt.
 
-use crate::metal::processor::treaty::{Capture, Entry, Handler, Interrupt};
+use metal::processor::treaty::{Capture, Entry, Handler, Interrupt};
 
 /// Permanent, same-image binding of the actual receiver owner and its matching
 /// handling function. The capture borrows only the current machine layer.
@@ -8,7 +8,7 @@ use crate::metal::processor::treaty::{Capture, Entry, Handler, Interrupt};
 pub struct Binding<Owner> {
     owner: Owner,
     interrupt: for<'frame> fn(&Owner, Interrupt<'frame>),
-    fault: Option<for<'frame> fn(&Owner, crate::metal::processor::treaty::PageFault<'frame>)>,
+    fault: Option<for<'frame> fn(&Owner, metal::processor::treaty::PageFault<'frame>)>,
 }
 
 impl<Owner: Sync + 'static> Binding<Owner> {
@@ -23,7 +23,7 @@ impl<Owner: Sync + 'static> Binding<Owner> {
     /// Bind the trusted receiver of live synchronous supervisor faults.
     pub const fn with_page_fault(
         mut self,
-        fault: for<'frame> fn(&Owner, crate::metal::processor::treaty::PageFault<'frame>),
+        fault: for<'frame> fn(&Owner, metal::processor::treaty::PageFault<'frame>),
     ) -> Self {
         self.fault = Some(fault);
         self

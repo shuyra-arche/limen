@@ -1,8 +1,8 @@
 //! Refusal to establish participation by the actual local Executor.
 
-use crate::{
-    basis::room,
-    metal::{processor::treaty::DispatchError, sync::treaty::TurnAcquireError},
+use {
+    crate::{basis::room, sync::treaty::TurnAcquireError},
+    metal::processor::treaty::DispatchError,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

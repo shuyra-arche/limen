@@ -5,9 +5,9 @@ use crate::{
         cell::CellPermit,
         flat::{FlatPermit, snapshot::Snapshot},
     },
-    metal::sync::treaty::{TurnAccess, TurnPlan},
+    sync::treaty::{TurnAccess, TurnPlan},
 };
-use limen_treaty::model::{ByteOffset, ByteRange};
+use metal::model::{ByteOffset, ByteRange};
 
 use crate::basis::copy::Error;
 

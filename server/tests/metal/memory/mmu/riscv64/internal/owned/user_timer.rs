@@ -3,32 +3,33 @@
 use core::{arch::asm, cell::UnsafeCell, mem::MaybeUninit, time::Duration};
 
 use guest::execution::Resident;
-use limen_server::metal::interrupt::treaty::AbsoluteTimer;
-use limen_server::{
-    basis::{
-        cage::{CageStorage, CloseProgress},
-        unit::{End, Lifecycle},
-    },
-    cross::{
-        admission,
-        continuation::ending,
-        founding::create_user_local,
-        occupancy::{entry, leave},
+use metal::interrupt::treaty::AbsoluteTimer;
+use {
+    limen_server::{
+        basis::{
+            cage::{CageStorage, CloseProgress},
+            unit::{End, Lifecycle},
+        },
+        cross::{
+            admission,
+            continuation::ending,
+            founding::create_user_local,
+            occupancy::{entry, leave},
+        },
     },
     metal::{
-        chrono::{
-            riscv64::{counter::Counter, description::RiscvTimebase},
-            treaty::Clock,
-        },
-        interrupt::riscv64::internal::{
-            supervisor::{Reception, Supervisor},
-            timer::{State, Timer},
-        },
-        platform::{boot::treaty::write, description::treaty::devicetree::DeviceTree},
+        boot::treaty::write,
+        chrono::treaty::Clock,
+        description::treaty::devicetree::DeviceTree,
+        interrupt::riscv64::internal::supervisor::{Reception, Supervisor},
         processor::{
             description::riscv64::isa::RiscvIsa,
             treaty::{RiscvCpus, RuntimeTrap, UserTimerStorage},
         },
+    },
+    metal_riscv64::{
+        chrono::{counter::Counter, description::RiscvTimebase},
+        interrupt::timer::{State, Timer},
     },
 };
 
@@ -126,7 +127,7 @@ fn run(
     trap: &'static RuntimeTrap,
     timer: Timer<'static>,
 ) -> Timer<'static> {
-    static STORAGE: UserTimerStorage = UserTimerStorage::EMPTY;
+    static STORAGE: UserTimerStorage<Timer<'static>> = UserTimerStorage::EMPTY;
     static CAGE: CageStorage = CageStorage::new();
     let cage = CAGE.create().unwrap();
     let image = user::published_timer_image();

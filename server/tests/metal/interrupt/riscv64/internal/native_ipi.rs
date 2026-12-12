@@ -1,11 +1,9 @@
 use guest::LocalStorage;
-use limen_server::metal::{processor::treaty::Stack, sync::treaty::Supply};
+use {limen_server::sync::treaty::Supply, metal::processor::treaty::Stack};
 
 use limen_server::entry::hook::Binding;
-use limen_server::metal::platform::boot::treaty as boot_diagnostic;
-use limen_server::metal::processor::treaty::{
-    InstallError, Interrupt, Minor, RuntimeTrap, Sources, Startup,
-};
+use metal::boot::treaty as boot_diagnostic;
+use metal::processor::treaty::{InstallError, Interrupt, Minor, RuntimeTrap, Sources, Startup};
 
 use core::{
     arch::asm,
@@ -16,12 +14,15 @@ use core::{
         Ordering::{Acquire, Relaxed, Release},
     },
 };
-use limen_server::{
-    entry::boot::Boot,
-    metal::{
-        chrono::riscv64::{counter::Counter, description::RiscvTimebase},
-        interrupt::riscv64::internal::ipi::{Error, Receiver, SendState, Sender, Target, Wake},
+use {
+    limen_server::{
+        entry::boot::Boot,
         sync::treaty::{TurnAcquireError, TurnLock},
+    },
+    metal::interrupt::riscv64::internal::ipi::{Error, Receiver, Wake},
+    metal_riscv64::{
+        chrono::{counter::Counter, description::RiscvTimebase},
+        interrupt::ipi::{SendState, Sender, Target},
     },
 };
 

@@ -1,5 +1,5 @@
 //! Exact offers, independent consent positions and grouped receipt settlement.
-use crate::metal::identity::treaty::Generation;
+use crate::identity::treaty::Generation;
 
 mod issuer;
 mod publication;

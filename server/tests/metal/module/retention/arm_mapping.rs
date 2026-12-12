@@ -1,10 +1,8 @@
 //! Inspect the firmware-owned EL1 stage-1 root of the singleton Arm virt guest.
 
 use core::arch::asm;
-use limen_server::metal::{
-    module::treaty::SegmentPermissions, platform::firmware::treaty::map::FirmwareMap,
-};
-use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
+use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
+use metal::{firmware::treaty::map::FirmwareMap, module::treaty::SegmentPermissions};
 
 pub const PAGE: u64 = 4096;
 const TABLE_ENTRIES: usize = 512;

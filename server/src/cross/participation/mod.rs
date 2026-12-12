@@ -7,23 +7,25 @@ pub mod funded;
 pub(crate) mod seal;
 
 use crate::cross::continuation::check_dispatchers;
-use crate::{
-    basis::room::{Occupancy, Room},
-    metal::{
-        processor::treaty::{DispatchSet, LocalExecution, ProcessorId},
+pub use error::Error;
+use {
+    crate::{
+        basis::room::{Occupancy, Room},
         sync::treaty::{TurnAcquireError, turn_capacity},
     },
+    metal::processor::treaty::{DispatchSet, LocalExecution, ProcessorId},
 };
 #[cfg(limen_target)]
-use crate::{
-    cross::custody::internal::Binding,
+use {
+    crate::{
+        cross::custody::internal::Binding,
+        sync::treaty::{TurnMode, TurnWorkspace},
+    },
     metal::{
         memory::mmu::treaty::Context,
         processor::treaty::{self, RuntimeEntry},
-        sync::treaty::{TurnMode, TurnWorkspace},
     },
 };
-pub use error::Error;
 
 /// Attach the current Executor from its permanent dispatcher stack.
 pub fn attach(room: &Room, dispatchers: &DispatchSet<Occupancy>) -> Result<(), Error> {

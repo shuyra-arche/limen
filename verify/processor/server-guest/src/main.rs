@@ -2,17 +2,19 @@
 #![no_main]
 
 use core::{fmt::Write, panic::PanicInfo};
-use limen_server::{
-    entry::boot::Boot,
-    metal::{
-        platform::boot::treaty as diagnostic,
-        processor::treaty::{Minor, ProcessorLocalStorage, Stack, Startup},
-        sync::treaty::{Supply, turn_capacity},
-    },
-};
 use metal_platform::riscv64::{
     DTB_WINDOW_END, IMAGE_LOAD, MmuRegisters, ProcessorMasking, ProcessorRegisters, SbiTransport,
     SupervisorExecution, SupervisorStartup, SupervisorTerminal, rv64_sbi_entry,
+};
+use {
+    limen_server::{
+        entry::boot::Boot,
+        sync::treaty::{Supply, turn_capacity},
+    },
+    metal::{
+        boot::treaty as diagnostic,
+        processor::treaty::{Minor, ProcessorLocalStorage, Stack, Startup},
+    },
 };
 
 #[path = "../../../../server/tests/metal/sync/turn/native.rs"]
@@ -26,12 +28,12 @@ const EXCESS: usize = NODES + 1;
 const PREFIX: usize = NODES - 1;
 
 rv64_sbi_entry!();
-limen_server::limen_riscv_execution!(SupervisorExecution);
-limen_server::limen_supervisor_interrupts!(metal_platform::riscv64::SupervisorRegisters);
-limen_server::limen_device_barrier!(metal_platform::riscv64::DeviceBarrier);
-limen_server::limen_riscv_major!(
+metal::limen_riscv_execution!(SupervisorExecution);
+metal::limen_supervisor_interrupts!(metal_platform::riscv64::SupervisorRegisters);
+metal::limen_device_barrier!(metal_platform::riscv64::DeviceBarrier);
+metal::limen_riscv_major!(
     stack: 64 * 1024,
-    nodes: NODES,
+    supply: limen_server::sync::treaty::Supply<{NODES}>,
     protection: ProcessorMasking,
     firmware: SbiTransport,
     registers: ProcessorRegisters,
@@ -40,8 +42,10 @@ limen_server::limen_riscv_major!(
     terminal: SupervisorTerminal,
 );
 static MINOR_STACK: Stack<{ 64 * 1024 }> = Stack::new();
-static MINOR_LOCAL: ProcessorLocalStorage<NODES, ProcessorMasking> =
-    ProcessorLocalStorage::with_idle(Supply::new());
+static MINOR_LOCAL: ProcessorLocalStorage<
+    limen_server::sync::treaty::Supply<NODES>,
+    ProcessorMasking,
+> = ProcessorLocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 
 #[unsafe(no_mangle)]

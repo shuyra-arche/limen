@@ -8,20 +8,18 @@ use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
-use limen_server::{
-    basis::{
-        copy::{CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
-        pend::{HoldingAccess, HoldingSlot, RootSupply},
-        sign::WaitOutcome,
-        unit::End,
-    },
-    cross::park::{self as execution, DeadlineError, DeadlineProgress, WaitSet, WaitSource},
-    metal::{
-        chrono::treaty::Clock,
-        interrupt::treaty::Reminder,
-        platform::boot::treaty::write,
+use {
+    limen_server::{
+        basis::{
+            copy::{CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
+            pend::{HoldingAccess, HoldingSlot, RootSupply},
+            sign::WaitOutcome,
+            unit::End,
+        },
+        cross::park::{self as execution, DeadlineError, DeadlineProgress, WaitSet, WaitSource},
         sync::treaty::{TurnLock, TurnMode::Slow},
     },
+    metal::{boot::treaty::write, chrono::treaty::Clock, interrupt::treaty::Reminder},
 };
 
 use super::LocalSign;

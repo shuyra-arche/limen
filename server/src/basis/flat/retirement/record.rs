@@ -7,7 +7,7 @@ use super::super::{
 };
 use super::FlatReturn;
 use crate::basis::{cage::consent, cell::CellReturn};
-use limen_treaty::model::{PageCount, PageSize};
+use metal::model::{PageCount, PageSize};
 
 #[derive(Clone, Copy)]
 pub(super) struct Binding {

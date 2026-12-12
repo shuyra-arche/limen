@@ -1,15 +1,15 @@
 //! Joint admission of every source, the original Tock and its Room Park.
 
-use crate::{
-    basis::{
-        pend::UseTarget,
-        room::{LeaveDestination, Occupancy, Room},
-        sign::{Decision, Member, ObservationDeadline, Sign, TockId, WaitOutcome, WaitResult},
-    },
-    metal::{
-        chrono::treaty::Deadline,
+use {
+    crate::{
+        basis::{
+            pend::UseTarget,
+            room::{LeaveDestination, Occupancy, Room},
+            sign::{Decision, Member, ObservationDeadline, Sign, TockId, WaitOutcome, WaitResult},
+        },
         sync::treaty::{TurnAccess, TurnMode},
     },
+    metal::chrono::treaty::Deadline,
 };
 
 use super::resume::check_arm;

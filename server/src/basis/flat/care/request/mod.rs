@@ -4,15 +4,13 @@ use core::{fmt, ptr};
 
 use crate::{
     basis::cell::{CareId, CareMode, CarePhase, CellId, UseCursor, UseId},
-    metal::{
-        identity::treaty::Generation,
-        sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan},
-    },
+    identity::treaty::Generation,
+    sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan},
 };
 
 use crate::basis::flat::care::control::ControlObservation;
 use crate::basis::flat::{Error, Flat, HeldAt};
-use crate::metal::memory::access::treaty::ram::synchronize_coherent;
+use metal::memory::access::treaty::ram::synchronize_coherent;
 
 /// Prepaid storage for one offer, active request or unacknowledged result.
 pub struct CareRequest(TurnLock<Request>);

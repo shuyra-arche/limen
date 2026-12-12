@@ -2,7 +2,7 @@
 use super::{Action, ContentError, DecisionId, FlatId, Spec};
 use crate::{
     basis::cage::consent::{self, IssueId},
-    metal::sync::treaty::TurnAccess,
+    sync::treaty::TurnAccess,
 };
 use core::marker::PhantomData;
 

@@ -143,9 +143,9 @@ the latter supplies both Boot and Basis lifecycle scenarios. The migration
 contract and its SBI/UEFI admission adapters live together under
 `basis/execution/migration/`. Native clock observations and interrupt
 consumer contracts belong to Chrono and Interrupt respectively.
-Native MMU installation and binding contracts live under
-`metal/memory/mmu/internal/` and `metal/memory/mmu/external/`;
-the former also owns the shared paging material. Temporary riscv64 and
+The common MMU installation and binding contracts live under
+`metal/src/memory/mmu/`. Each backend tests native descriptor rules and
+controller admission under its own `tests/` directory. Temporary riscv64 and
 x86_64 reception windows belong to their interrupt scenarios. The Boot handoff
 test owns the pre-admission synchronization rejection check rather than
 running it in every UEFI image.

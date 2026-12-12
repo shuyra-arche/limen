@@ -3,7 +3,7 @@ use super::{EffectPosition, Installation, View};
 use super::{ViewEdit, ViewId, ViewPhase, ViewProgress};
 use crate::{
     basis::{cell::UseCandidate, nest::CustodyPosition, pend::RegisteredUse},
-    metal::identity::treaty::Slot,
+    identity::treaty::Slot,
 };
 use crate::{
     basis::{
@@ -15,10 +15,10 @@ use crate::{
         },
         pend::{CHAIN_TURNS, HOLDING_PINS, HoldingAccess, Registration},
     },
-    metal::sync::treaty::{TurnMode, TurnWorkspace},
+    sync::treaty::{TurnMode, TurnWorkspace},
 };
 use core::ptr;
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 /// The trusted address owner selects both endpoints. The receiving Context
 /// must still join the original Context branch and Cell in the publication.
@@ -105,7 +105,7 @@ pub(crate) const PROJECTION_PINS: usize = BoundSource::PINS + 4 * HOLDING_PINS;
 impl NestLocator {
     pub(crate) fn require_deck(
         self,
-        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        held: &mut crate::sync::treaty::TurnAccess<'_>,
         context: DeckId,
     ) -> Result<(), Error> {
         held.access(self.state())
@@ -271,7 +271,7 @@ impl ViewAdmission {
     pub(crate) fn accessible(
         &self,
         binding: NestLocator,
-        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        held: &mut crate::sync::treaty::TurnAccess<'_>,
         revision: u64,
     ) -> Result<bool, Error> {
         self.join(binding, held, self.qualification, |view, _, open| {
@@ -294,7 +294,7 @@ impl ViewAdmission {
 
     pub(crate) fn plan(
         &self,
-        plan: &mut crate::metal::sync::treaty::TurnPlan<'_, '_>,
+        plan: &mut crate::sync::treaty::TurnPlan<'_, '_>,
     ) -> Result<(), Error> {
         self.qualification.plan(plan)?;
         if let Some(nest) = self.recovery {
@@ -310,7 +310,7 @@ impl ViewAdmission {
     pub(crate) fn source_active(
         &self,
         binding: NestLocator,
-        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        held: &mut crate::sync::treaty::TurnAccess<'_>,
         qualification: &'static Qualification,
         source: crate::basis::nest::PierId,
         reservation: Option<crate::basis::nest::LinkId>,
@@ -330,7 +330,7 @@ impl ViewAdmission {
     pub(crate) fn with_view<R>(
         &self,
         binding: NestLocator,
-        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        held: &mut crate::sync::treaty::TurnAccess<'_>,
         qualification: &'static Qualification,
         operation: impl FnOnce(ViewEdit<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
@@ -345,7 +345,7 @@ impl ViewAdmission {
     pub(super) fn join<R>(
         &self,
         binding: NestLocator,
-        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        held: &mut crate::sync::treaty::TurnAccess<'_>,
         qualification: &'static Qualification,
         operation: impl FnOnce(ViewEdit<'_>, &mut cell::CellTurn<'_>, bool) -> Result<R, Error>,
     ) -> Result<R, Error> {
@@ -491,7 +491,7 @@ impl DeckLocator {
 impl<const N: usize> DeckViews<N> {
     pub(crate) fn plan(
         &self,
-        plan: &mut crate::metal::sync::treaty::TurnPlan<'_, '_>,
+        plan: &mut crate::sync::treaty::TurnPlan<'_, '_>,
     ) -> Result<(), Error> {
         self.qualification.plan(plan)?;
         for view in self.projections.iter().flatten() {
@@ -547,7 +547,7 @@ impl<const N: usize> DeckViews<N> {
     pub(crate) fn validate_shared(
         &self,
         binding: DeckLocator,
-        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        held: &mut crate::sync::treaty::TurnAccess<'_>,
     ) -> Result<(), Error> {
         self.qualification.check_open(held)?;
         let state = held.access(binding.state()).expect("original Nest");
@@ -578,7 +578,7 @@ impl<const N: usize> DeckViews<N> {
     pub(crate) fn validate_single_source(
         &self,
         binding: DeckLocator,
-        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        held: &mut crate::sync::treaty::TurnAccess<'_>,
         expected: Option<ViewId>,
         association: crate::basis::nest::LinkId,
     ) -> Result<(), Error> {
@@ -612,7 +612,7 @@ impl<const N: usize> DeckViews<N> {
     pub(crate) fn validate(
         &self,
         binding: DeckLocator,
-        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        held: &mut crate::sync::treaty::TurnAccess<'_>,
         unit: crate::basis::unit::UnitId,
     ) -> Result<(), Error> {
         self.qualification.check_open(held)?;
@@ -662,8 +662,8 @@ impl View {
         span: Option<Registration>,
         custody: CustodyPosition,
         effect: Option<Slot>,
-        held: &mut crate::metal::sync::treaty::TurnAccess<'turn>,
-        install: impl FnOnce(&mut crate::metal::sync::treaty::TurnAccess<'turn>) -> Installation,
+        held: &mut crate::sync::treaty::TurnAccess<'turn>,
+        install: impl FnOnce(&mut crate::sync::treaty::TurnAccess<'turn>) -> Installation,
     ) -> Result<(Self, Option<RegisteredUse>), Error> {
         if custody.context() != id.context() {
             return Err(Error::Scope);

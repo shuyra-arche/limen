@@ -3,19 +3,16 @@
 use super::super::{
     Class, Error, Gate, Occupancy, OccupancyId, ParticipationId, Placement, Room, RoomState,
 };
-use crate::{
-    basis::unit::UnitId,
-    metal::{
-        identity::treaty::Slot,
-        processor::treaty::{DispatchSet, ProcessorId},
-    },
-};
 use core::{
     marker::PhantomData,
     sync::atomic::{
         AtomicU64,
         Ordering::{Acquire, Relaxed, Release},
     },
+};
+use {
+    crate::{basis::unit::UnitId, identity::treaty::Slot},
+    metal::processor::treaty::{DispatchSet, ProcessorId},
 };
 
 #[derive(Clone, Copy)]

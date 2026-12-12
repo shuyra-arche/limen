@@ -24,11 +24,32 @@ bash "$checker"
 mkdir -p server/src/{basis/room,cross/custody,entry/hook,metal/processor}
 printf '%s\n' '#[cfg(target_arch = "riscv64")]' > server/src/metal/processor/native.rs
 git add server/src/metal
+if bash "$checker" 2>errors; then
+    echo 'accepted a second Metal tree' >&2; exit 1
+fi
+grep -q 'second Metal' errors
+mkdir -p metal/src
+git mv server/src/metal/processor metal/src/
+bash "$checker"
+# The shared crate must not regain native instructions or a provider import.
+printf '%s\n' 'unsafe { core::arch::asm!("nop") };' > metal/src/processor/inline.rs
+printf '%s\n' 'use metal_x86_64::processor;' > metal/src/processor/backend.rs
+git add metal/src
+if bash "$checker" >errors 2>&1; then
+    echo 'accepted native implementation in shared Metal' >&2; exit 1
+fi
+grep -q 'metal/src/processor/inline.rs' errors
+grep -q 'metal/src/processor/backend.rs' errors
+mkdir -p metal/x86_64/src/processor
+git mv metal/src/processor/backend.rs verify/image/backend.rs
+git mv metal/src/processor/inline.rs metal/x86_64/src/processor/
 bash "$checker"
 printf '%s\n' '#[cfg(all(' '    target_arch = "aarch64",' '    limen_target' '))]' > server/src/basis/room/park.rs
-printf '%s\n' 'use crate::metal::memory::{riscv64::context::Context};' > server/src/cross/custody/fault.rs
+printf '%s\n' 'use metal::memory::{riscv64::context::Context};' > server/src/cross/custody/fault.rs
 printf '%s\n' '#[cfg(any(limen_target, test))]' > server/src/basis/room/model.rs
-printf '%s\n' 'use crate::metal::processor::x86_64;' > server/src/entry/hook/mod.rs
+printf '%s\n' 'use metal::processor::x86_64;' > server/src/entry/hook/mod.rs
+mkdir -p server/src/allocator
+printf '%s\n' 'use metal_riscv64::mmu;' > server/src/allocator/native.rs
 git add server/src
 if bash "$checker" >errors 2>&1; then
     echo 'missed ISA dependency above Metal' >&2; exit 1
@@ -37,10 +58,11 @@ grep -q 'server/src/basis/room/model.rs' errors
 grep -q 'server/src/basis/room/park.rs' errors
 grep -q 'server/src/cross/custody/fault.rs' errors
 grep -q 'server/src/entry/hook/mod.rs' errors
-git rm -qrf server/src/{basis,cross,entry}
+grep -q 'server/src/allocator/native.rs' errors
+git rm -qrf server/src/{basis,cross,entry,allocator}
 # Nested guests, spaces and non-Rust directory children are included.
 touch verify/image/cell/space.rs 'tools/with space.rs'
-git add server tools verify
+git add tools verify
 if bash "$checker" 2>errors; then
     echo 'missed nested guest conflict' >&2; exit 1
 fi

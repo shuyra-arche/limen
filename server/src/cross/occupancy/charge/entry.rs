@@ -1,14 +1,21 @@
 //! Program coverage and enter the exact paid Occupancy.
 use super::{FundError, Reason as Error, dispatcher, settlement::vacate_funded};
 use crate::cross::continuation::{ExecutionEntry, UnitPool, current::FundEntry};
-use crate::{
-    basis::{
-        room::{Class, FundId, Occupancy, Room},
-        sign::Sign,
-    },
-    cross::{
-        custody::internal::Binding, occupancy::entry::Start, park::DeadlineProgress,
-        park::deadline::service_funded_deadlines,
+use core::{num::NonZeroUsize, ops::Range};
+#[cfg(limen_target)]
+use {crate::cross::continuation::Current, metal::processor::treaty::MeterExit};
+use {
+    crate::{
+        basis::{
+            room::{Class, FundId, Occupancy, Room},
+            sign::Sign,
+        },
+        cross::{
+            custody::internal::Binding,
+            occupancy::entry::Start,
+            park::{DeadlineProgress, deadline::service_funded_deadlines},
+        },
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
     metal::{
         chrono::treaty::Deadline,
@@ -16,12 +23,8 @@ use crate::{
         processor::treaty::{
             self, Continuation, DispatchSet, LocalExecution, Terminal, TimerRecovery,
         },
-        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
 };
-#[cfg(limen_target)]
-use crate::{cross::continuation::Current, metal::processor::treaty::MeterExit};
-use core::{num::NonZeroUsize, ops::Range};
 
 #[cfg(limen_target)]
 pub(in crate::cross) fn end(current: &Current, terminal: Terminal, value: u64) -> ! {
@@ -95,7 +98,7 @@ enum Route {
     Peer {
         home: Binding,
         target: Binding,
-        peer: &'static crate::metal::memory::mmu::internal::Peer,
+        peer: &'static metal::memory::mmu::internal::Peer,
     },
 }
 
@@ -369,7 +372,7 @@ fn prepare_for<const N: usize, const TURNS: usize>(
     let start = Start {
         units,
         room,
-        dispatchers: dispatchers.records,
+        dispatchers: dispatchers.records(),
         terminal,
         entry,
         funded: Some(FundEntry {
@@ -422,7 +425,7 @@ impl Prepared {
     fn opening(
         &self,
         local: &LocalExecution<'static, Occupancy>,
-    ) -> Option<crate::metal::chrono::treaty::Sample<'static>> {
+    ) -> Option<metal::chrono::treaty::Sample<'static>> {
         let qualification = local.accounting().qualification()?;
         let timing = &qualification.timing;
         let mut timer = local.accounting().timer()?;
@@ -582,7 +585,7 @@ pub unsafe fn enter_funded_peer<const N: usize>(
     sign: &Sign<'_, N, Occupancy>,
     kernel: &mut crate::cross::custody::internal::Custody<'_, '_>,
     target: Binding,
-    peer: &'static crate::metal::memory::mmu::internal::Peer,
+    peer: &'static metal::memory::mmu::internal::Peer,
 ) -> Result<Option<Occupancy>, FundError> {
     if !treaty::funded_peer_supported() {
         return Err(Error::Unsupported.into());
@@ -680,7 +683,7 @@ impl Prepared {
         &self,
         home: Binding,
         target: Binding,
-        peer: &crate::metal::memory::mmu::internal::Peer,
+        peer: &metal::memory::mmu::internal::Peer,
         native: NativeContext,
     ) -> Result<(), Error> {
         let occupancy = self.occupancy;
@@ -727,8 +730,7 @@ impl Prepared {
             {
                 return Err(Error::Unsupported);
             }
-            let processor =
-                crate::metal::processor::treaty::ProcessorId::new(occupancy.processor());
+            let processor = metal::processor::treaty::ProcessorId::new(occupancy.processor());
             if !binding.affinity.fixed(processor)
                 || binding.class != Class::Funded(fund)
                 || entry.home != home.original.id

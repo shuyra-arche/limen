@@ -1,10 +1,8 @@
 //! Common CPU binding regressions through both actual ISA consumers.
 
 use super::{DeviceTree, Error, Fixture};
-use limen_server::metal::platform::description::treaty::devicetree::Node;
-use limen_server::metal::processor::description::{
-    aarch64::cpu::Aarch64Cpus, cpu::Cpu, riscv64::cpu::RiscvCpus,
-};
+use metal::description::treaty::devicetree::Node;
+use metal::processor::description::{aarch64::cpu::Aarch64Cpus, cpu::Cpu, riscv64::cpu::RiscvCpus};
 
 fn scope(cells: u32, sizes: u32) -> Fixture {
     let mut fixture = Fixture::root();

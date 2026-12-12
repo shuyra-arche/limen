@@ -1,8 +1,8 @@
 use limen_server::{
+    allocator::treaty::RegionOrigin,
     entry::boot::{Boot, Condition, Retirement},
-    metal::memory::allocator::treaty::RegionOrigin,
 };
-use limen_treaty::model::ByteLength;
+use metal::model::ByteLength;
 use uefi::{Status, boot::PAGE_SIZE};
 
 use super::{foundation, window::Window};
@@ -80,7 +80,7 @@ pub(super) fn check(boot: &Boot<'_>) {
         evidence.record(Condition::DevicesIsolated);
         owned::check(boot, range, &evidence);
     }
-    let independent = limen_treaty::model::PhysicalRange::new(range.end(), window.end()).unwrap();
+    let independent = metal::model::PhysicalRange::new(range.end(), window.end()).unwrap();
     let mut evidence = Retirement::new(independent);
     unsafe {
         evidence.record(Condition::NoEarlyBorrow);

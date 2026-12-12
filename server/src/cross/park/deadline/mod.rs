@@ -3,19 +3,10 @@
 mod funded;
 pub use funded::service_funded_deadlines;
 
-use crate::metal::processor::treaty::DispatchSet;
-use crate::{
-    basis::{
-        room::{self, Occupancy, Room, RoomState},
-        sign::{DeadlineId, Deadlines, ObservationDeadline, Sign, TockId},
-    },
-    metal::{
-        interrupt::treaty::{Reminder, ReminderError, ReminderProgress},
-        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
-    },
-};
-use crate::{
-    basis::{
+use core::num::NonZeroUsize;
+use metal::processor::treaty::DispatchSet;
+use {
+    crate::basis::{
         room::{Class, LeaveDestination},
         unit::FundedWaitOutcome,
     },
@@ -24,7 +15,16 @@ use crate::{
         processor::treaty::{self, MeterExit, ProcessorId},
     },
 };
-use core::num::NonZeroUsize;
+use {
+    crate::{
+        basis::{
+            room::{self, Occupancy, Room, RoomState},
+            sign::{DeadlineId, Deadlines, ObservationDeadline, Sign, TockId},
+        },
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    },
+    metal::interrupt::treaty::{Reminder, ReminderError, ReminderProgress},
+};
 
 use super::Error;
 use crate::cross::continuation::{Current, check_dispatchers};

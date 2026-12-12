@@ -3,7 +3,7 @@
 use core::cmp::Ordering;
 use limen_treaty::model::{PageOffset, PageRange};
 
-use crate::metal::{
+use crate::{
     identity::treaty::{Entry, Generation, GenerationTable, Key, ReserveError},
     index::{Insertion, Link, Tree},
 };

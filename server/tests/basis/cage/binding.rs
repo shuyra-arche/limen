@@ -1,14 +1,14 @@
 use super::{BindingPosition, Generation};
 use crate::{
     basis::cage::CageStorage,
-    metal::sync::treaty::{TurnMode, TurnWorkspace},
+    sync::treaty::{TurnMode, TurnWorkspace},
 };
 use core::num::NonZeroU64;
 use std::boxed::Box;
 
 #[test]
 fn binding_reuse_rejects_the_previous_generation() {
-    crate::metal::processor::executor::local::supply::<1>();
+    crate::sync::local::supply::<1>();
     let storage = Box::leak(Box::new(CageStorage::new()));
     let owner = storage.create().unwrap();
     let cage = owner.reference();
@@ -33,7 +33,7 @@ fn binding_reuse_rejects_the_previous_generation() {
 
 #[test]
 fn last_binding_generation_settles_without_reusing_its_slot() {
-    crate::metal::processor::executor::local::supply::<1>();
+    crate::sync::local::supply::<1>();
     let storage = Box::leak(Box::new(CageStorage::new()));
     let owner = storage.create().unwrap();
     let cage = owner.reference();

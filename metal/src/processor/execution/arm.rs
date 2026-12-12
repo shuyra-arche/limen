@@ -12,8 +12,6 @@ pub const STREAMING_ENABLED: usize = 1 << 2;
 pub const HAS_ZT0: usize = 1 << 3;
 pub const ZA_SLICES: usize = 16;
 
-const MASKED: usize = 0b1111 << 6;
-
 /// The ordinary AAPCS64 save shape, independent of its owner.
 #[repr(C, align(16))]
 pub struct Saved {
@@ -54,36 +52,6 @@ pub struct Frame {
     pub matrix: MaybeUninit<[u128; ZA_SLICES + 4]>,
 }
 
-impl Frame {
-    /// Project an ordinary dispatcher after its exact return was admitted.
-    ///
-    /// # Safety
-    /// The caller owns this frame and the original saved dispatcher. The
-    /// replaced asynchronous state is already retained or legally abandoned.
-    pub unsafe fn project_dispatcher(&mut self, saved: &Saved) {
-        let platform = self.registers[18];
-        self.registers = [0; 31];
-        self.registers[18] = platform;
-        self.registers[19..30].copy_from_slice(&saved.preserved);
-        self.registers[30] = saved.resume;
-        self.simd = [0; 32];
-        self.simd[8..16].copy_from_slice(&saved.vectors);
-        self.stack = saved.stack;
-        self.fpcr = saved.fpcr;
-        self.fpsr = saved.fpsr;
-        self.pc = saved.resume;
-        self.state |= MASKED;
-        self.predicates.fill(0);
-        self.streaming &= STREAMING_ENABLED;
-    }
-}
-
-pub struct ProfileControls {
-    pub features: u64,
-    pub additional: u64,
-    pub access: usize,
-}
-
 /// Native register image for one synchronous EL0 integer step.
 #[repr(C)]
 pub struct UserFrame {
@@ -110,6 +78,16 @@ impl UserFrame {
 /// with the original frame borrow. If dispatch rejects it, the vector selects
 /// the original terminal entry without continuing the interrupted context.
 pub unsafe trait Execution {
+    /// # Safety
+    /// Query only on the admitted local processor with its entry controls held.
+    unsafe fn profile_ready() -> bool;
+    /// Validate the original interrupted privilege, state and instruction span.
+    fn valid_frame(frame: &Frame, span: &core::ops::Range<usize>) -> bool;
+    /// # Safety
+    /// The original frame and dispatcher are exclusive. Retain or settle the
+    /// captured state before replacing it with this exact saved continuation.
+    unsafe fn project_dispatcher(frame: &mut Frame, saved: &Saved);
+
     const VECTORS: Vectors;
     const SWITCH: unsafe extern "C" fn(*mut Saved, *const Saved, *const ());
     const START_STACK: unsafe extern "C" fn(usize, Entry, *const ()) -> !;
@@ -137,14 +115,6 @@ pub unsafe trait Execution {
     unsafe fn maskable() -> bool;
 
     /// # Safety
-    /// Read the controls only in the admitted EL1 execution profile.
-    unsafe fn profile() -> ProfileControls;
-
-    /// # Safety
-    /// The live PE has the indicated vector access and instruction support.
-    unsafe fn fixed_width(streaming: bool) -> bool;
-
-    /// # Safety
     /// Observe the live privileged access controls on the original PE.
     unsafe fn integer_user() -> bool;
 }
@@ -153,18 +123,19 @@ pub unsafe trait Execution {
 #[repr(C)]
 pub struct ExecutionSet {
     dispatch: Dispatch,
-    pub vectors: Vectors,
+    pub(crate) vectors: Vectors,
     pub switch: unsafe extern "C" fn(*mut Saved, *const Saved, *const ()),
-    pub start_stack: unsafe extern "C" fn(usize, Entry, *const ()) -> !,
-    pub initial: fn(usize, Entry) -> Saved,
-    pub resume: unsafe fn(&Frame, *mut Saved),
+    pub(crate) start_stack: unsafe extern "C" fn(usize, Entry, *const ()) -> !,
+    pub(crate) initial: fn(usize, Entry) -> Saved,
+    pub(crate) profile_ready: unsafe fn() -> bool,
+    pub(crate) valid_frame: fn(&Frame, &core::ops::Range<usize>) -> bool,
+    pub(crate) project_dispatcher: unsafe fn(&mut Frame, &Saved),
+    pub(crate) resume: unsafe fn(&Frame, *mut Saved),
     pub install: unsafe fn(usize, Vectors),
-    pub ordinary_irq_stack: unsafe fn() -> Option<usize>,
-    pub maskable: unsafe fn() -> bool,
-    pub profile: unsafe fn() -> ProfileControls,
-    pub fixed_width: unsafe fn(bool) -> bool,
-    pub integer_user: unsafe fn() -> bool,
-    pub enter_user: unsafe extern "C" fn(*mut UserFrame),
+    pub(crate) ordinary_irq_stack: unsafe fn() -> Option<usize>,
+    pub(crate) maskable: unsafe fn() -> bool,
+    pub(crate) integer_user: unsafe fn() -> bool,
+    pub(crate) enter_user: unsafe extern "C" fn(*mut UserFrame),
 }
 
 impl ExecutionSet {
@@ -177,12 +148,13 @@ impl ExecutionSet {
             switch: E::SWITCH,
             start_stack: E::START_STACK,
             initial: E::initial,
+            profile_ready: E::profile_ready,
+            valid_frame: E::valid_frame,
+            project_dispatcher: E::project_dispatcher,
             resume: E::resume,
             install: E::install,
             ordinary_irq_stack: E::ordinary_irq_stack,
             maskable: E::maskable,
-            profile: E::profile,
-            fixed_width: E::fixed_width,
             integer_user: E::integer_user,
             enter_user: E::ENTER_USER,
         }

@@ -4,50 +4,46 @@ mod flat_home;
 use limen_server::cross::custody::internal::Custody;
 
 use core::{mem::MaybeUninit, num::NonZeroU64};
-use limen_server::{
-    basis::{
-        cage::{
-            CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
-            consent::{ReceiveId, Receiver},
+use {
+    limen_server::{
+        allocator::treaty::{
+            AllocationConstruction, AllocationId, Allowance, LookupObservation, MappedStorage,
+            RamPurpose, Request, Search,
         },
-        cell::{
-            self, CareId, CareMode, CarePhase, CellId, CellObject, CellPermit, CellReturn,
-            CellStorage, Rights, UseDiscovery, UseId, UseReceiver, UseStorage,
-        },
-        flat::{
-            self, ContentConfirmation, ContentEvidenceIssue, ContentEvidencePermit,
-            ContentEvidenceReceiver, ContentStorage, Flat, FlatId, FlatPermit, FlatRetirement,
-            FlatRight, FlatStorage, HeldAt, HoldingOperation, HoldingRequest, HoldingResult, Phase,
-            Publication, RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue, RecoveryReceiver,
-            SlotStorage, data::Action, data::Boundary, data::DecisionId, data::DecisionState,
-            data::Evidence, data::Spec,
-        },
-        flat::{CareControl, CareSlice},
-        flat::{
-            CareCopy, CareOutcome, CareReceipt, CareRequest, CareRequestId, CareRequestState,
-            CareResult,
-        },
-        nest::{NestReserve, SpanId, ViewId, ViewProgress, delivery},
-        pend::{
-            self, HoldingAccess, HoldingSlot, PendPool, RootSupply,
-            initial::{Handle, Initial, InitialSpend, Revoker},
-        },
-    },
-    metal::{
-        memory::{
-            access::treaty::ram::MappedRange,
-            allocator::treaty::{
-                AllocationConstruction, AllocationId, Allowance, LookupObservation, MappedStorage,
-                RamPurpose, Request, Search,
+        basis::{
+            cage::{
+                CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
+                consent::{ReceiveId, Receiver},
+            },
+            cell::{
+                self, CareId, CareMode, CarePhase, CellId, CellObject, CellPermit, CellReturn,
+                CellStorage, Rights, UseDiscovery, UseId, UseReceiver, UseStorage,
+            },
+            flat::{
+                self, CareControl, CareCopy, CareOutcome, CareReceipt, CareRequest, CareRequestId,
+                CareRequestState, CareResult, CareSlice, ContentConfirmation, ContentEvidenceIssue,
+                ContentEvidencePermit, ContentEvidenceReceiver, ContentStorage, Flat, FlatId,
+                FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt, HoldingOperation,
+                HoldingRequest, HoldingResult, Phase, Publication, RECOVERY_ROLE_COUNT,
+                RecoveryHolding, RecoveryIssue, RecoveryReceiver, SlotStorage,
+                data::{Action, Boundary, DecisionId, DecisionState, Evidence, Spec},
+            },
+            nest::{NestReserve, SpanId, ViewId, ViewProgress, delivery},
+            pend::{
+                self, HoldingAccess, HoldingSlot, PendPool, RootSupply,
+                initial::{Handle, Initial, InitialSpend, Revoker},
             },
         },
-        platform::boot::treaty::write,
         sync::treaty::TurnMode::Fast,
     },
+    metal::{boot::treaty::write, memory::access::treaty::ram::MappedRange},
 };
-use limen_treaty::model::{
-    Alignment, ByteLength, ByteOffset, ByteRange, InternalAddress, PageCount, PageOffset,
-    PageRange, PageSize, PhysicalRange,
+use {
+    limen_treaty::model::{PageOffset, PageRange},
+    metal::model::{
+        Alignment, ByteLength, ByteOffset, ByteRange, InternalAddress, PageCount, PageSize,
+        PhysicalRange,
+    },
 };
 
 use super::{cell_authority, flat_authority, range, reserve_authority, retire_flat};
@@ -195,7 +191,10 @@ struct NativeView {
 
 unsafe fn map(owner: &mut Custody<'_, '_>, address: u64, access: UseId) -> NativeView {
     let span = owner
-        .reserve_span(range(address, address + PAGE).into())
+        .reserve_span(limen_server::basis::nest::logical_range(range(
+            address,
+            address + PAGE,
+        )))
         .unwrap();
     let mapping = unsafe {
         owner.map(
@@ -764,7 +763,7 @@ pub(crate) unsafe fn check(
         .reserve_issuer()
         .issue_reserve(
             RootSupply::new(reserve_supply, &RESERVE),
-            domain.into(),
+            limen_server::basis::nest::logical_range(domain),
             Fast,
         )
         .unwrap();
@@ -809,7 +808,9 @@ pub(crate) unsafe fn check(
     let stage_bytes = backing.authority;
     let recovery_pages = PageCount::new(2);
     let page = PageOffset::new(1);
-    let source_range = PageOffset::new(0).range(recovery_pages).unwrap();
+    let source_range = PageOffset::new(0)
+        .range(limen_treaty::model::PageCount::new(recovery_pages.get()))
+        .unwrap();
     let Recovery {
         home,
         flat,
@@ -955,8 +956,14 @@ pub(crate) unsafe fn check(
             .unwrap();
         let resident_address = address + PAGE;
         assert!(
-            flat.recovery_window(page.range(recovery_pages).unwrap(), source, select, Fast)
-                .is_err()
+            flat.recovery_window(
+                page.range(limen_treaty::model::PageCount::new(recovery_pages.get()))
+                    .unwrap(),
+                source,
+                select,
+                Fast
+            )
+            .is_err()
         );
         let resident = window.page(held, publication);
         let obsolete = window.page(
@@ -968,7 +975,7 @@ pub(crate) unsafe fn check(
         );
         assert_eq!(
             owner.reserve_recoverable_span(
-                range(address, address + PAGE).into(),
+                limen_server::basis::nest::logical_range(range(address, address + PAGE)),
                 reserve,
                 &window,
                 Rights::READ,
@@ -977,11 +984,23 @@ pub(crate) unsafe fn check(
             Err(NestError::Flat(flat::Error::Scope))
         );
         let bound = owner
-            .reserve_recoverable_span(domain.into(), reserve, &window, Rights::READ, Fast)
+            .reserve_recoverable_span(
+                limen_server::basis::nest::logical_range(domain),
+                reserve,
+                &window,
+                Rights::READ,
+                Fast,
+            )
             .unwrap();
         assert_eq!(flat.recovery_span(), Ok(Some(bound)));
         assert_eq!(
-            owner.reserve_recoverable_span(domain.into(), reserve, &window, Rights::READ, Fast),
+            owner.reserve_recoverable_span(
+                limen_server::basis::nest::logical_range(domain),
+                reserve,
+                &window,
+                Rights::READ,
+                Fast
+            ),
             Err(NestError::Flat(flat::Error::Capacity))
         );
         if let Some(prior) = old_source {
@@ -1026,7 +1045,10 @@ pub(crate) unsafe fn check(
         assert_eq!(flat.recovery_span(), Ok(None));
         old_source = Some(bound);
         let span = owner
-            .reserve_span(range(address, address + 2 * PAGE).into())
+            .reserve_span(limen_server::basis::nest::logical_range(range(
+                address,
+                address + 2 * PAGE,
+            )))
             .unwrap();
         for (destination, proposed) in [(address, &resident), (resident_address, &obsolete)] {
             assert_eq!(
@@ -1044,9 +1066,10 @@ pub(crate) unsafe fn check(
             );
             assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(resident_access)));
             assert_eq!(
-                owner
-                    .nest()
-                    .memo_at(owner.id(), InternalAddress::new(destination).into()),
+                owner.nest().memo_at(
+                    owner.id(),
+                    limen_server::basis::nest::logical_address(InternalAddress::new(destination))
+                ),
                 Ok(None)
             );
         }
@@ -1073,9 +1096,12 @@ pub(crate) unsafe fn check(
                     .is_err()
                 );
                 assert_eq!(
-                    owner
-                        .nest()
-                        .memo_at(owner.id(), InternalAddress::new(resident_address).into()),
+                    owner.nest().memo_at(
+                        owner.id(),
+                        limen_server::basis::nest::logical_address(InternalAddress::new(
+                            resident_address
+                        ))
+                    ),
                     Ok(None)
                 );
                 assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(resident_access)));
@@ -1165,14 +1191,22 @@ pub(crate) unsafe fn check(
                 )
                 .unwrap();
             let bound = owner
-                .reserve_recoverable_span(domain.into(), reserve, &window, Rights::READ_WRITE, Fast)
+                .reserve_recoverable_span(
+                    limen_server::basis::nest::logical_range(domain),
+                    reserve,
+                    &window,
+                    Rights::READ_WRITE,
+                    Fast,
+                )
                 .unwrap();
             use limen_server::basis::nest::{RecoveryAddress, RecoveryDecision, RecoveryInput};
             static ACTIVE: UseReceiver = UseReceiver::new();
             let terms = RecoveryAddress {
                 context: owner.context(),
                 span: bound,
-                address: InternalAddress::new(resident_address).into(),
+                address: limen_server::basis::nest::logical_address(InternalAddress::new(
+                    resident_address,
+                )),
                 access: Rights::READ,
             };
             let accepted = nest.request_recovery(terms, pager, Fast).unwrap();
@@ -1286,7 +1320,9 @@ pub(crate) unsafe fn check(
             );
             owner.nest().begin_release_span(bound).unwrap();
             owner.finish_release_span(bound).unwrap();
-            let span = owner.reserve_span(domain.into()).unwrap();
+            let span = owner
+                .reserve_span(limen_server::basis::nest::logical_range(domain))
+                .unwrap();
             assert_ne!(bound, span);
             assert!(matches!(
                 unsafe {
@@ -1302,9 +1338,12 @@ pub(crate) unsafe fn check(
                 Err(limen_server::basis::nest::Error::Flat(flat::Error::Pend(_)))
             ));
             assert_eq!(
-                owner
-                    .nest()
-                    .memo_at(owner.id(), InternalAddress::new(resident_address).into()),
+                owner.nest().memo_at(
+                    owner.id(),
+                    limen_server::basis::nest::logical_address(InternalAddress::new(
+                        resident_address
+                    ))
+                ),
                 Ok(None)
             );
             assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(next)));

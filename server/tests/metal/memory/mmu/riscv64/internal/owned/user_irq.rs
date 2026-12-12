@@ -1,30 +1,25 @@
 //! Two genuine RTC assertions across separate User PLIC claim generations.
 
 use super::{PAGE, Tree, device, user};
-use limen_server::{
-    cross::continuation::Current,
+use metal::model::{Alignment, InternalAddress, PhysicalRange};
+use {
+    limen_server::cross::continuation::Current,
     metal::{
+        boot::treaty::write,
+        description::treaty::devicetree::DeviceTree,
         interrupt::{
-            riscv64::{
-                external::{
-                    Barrier,
-                    plic::{
-                        ContextSlot, Controller, Destination, Limits, Route, RouteSlot, Source,
-                        SourceSlot, State,
-                    },
-                },
-                internal::supervisor::Reception,
-            },
+            riscv64::{external::Barrier, internal::supervisor::Reception},
             treaty::{ClaimConfirmation, ClaimId, Completion, HardwareClaim, RouteControl},
         },
         memory::{
             access::treaty::register::RegisterMapping, mmu::internal::riscv64::context::Context,
         },
-        platform::{boot::treaty::write, description::treaty::devicetree::DeviceTree},
         processor::treaty::{RiscvCpus, RuntimeTrap, UserExternalReturn},
     },
+    metal_riscv64::interrupt::plic::{
+        ContextSlot, Controller, Destination, Limits, Route, RouteSlot, Source, SourceSlot, State,
+    },
 };
-use limen_treaty::model::{Alignment, InternalAddress, PhysicalRange};
 
 #[path = "../../../../../interrupt/riscv64/external/rtc.rs"]
 mod rtc;

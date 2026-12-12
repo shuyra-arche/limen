@@ -5,23 +5,20 @@ use guest::execution::Resident;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
-use limen_server::{
-    basis::{
-        pend::{
-            self, HoldingAccess, HoldingSlot, RecordCursor, RecordDiscovery, RootSupply,
-            ShutPermit, Sweep, SweepProgress,
+use {
+    limen_server::{
+        basis::{
+            pend::{
+                self, HoldingAccess, HoldingSlot, RecordCursor, RecordDiscovery, RootSupply,
+                ShutPermit, Sweep, SweepProgress,
+            },
+            sign::{Tick, WaitOutcome, WaitResult},
+            unit::{End, PublishedUnit, UnitId, UnitPermit, UnitRights},
         },
-        sign::{Tick, WaitOutcome, WaitResult},
-        unit::{End, PublishedUnit, UnitId, UnitPermit, UnitRights},
-    },
-    cross::{
-        park::Error,
-        park::{self as execution, WaitProgress, WaitSet, WaitSource},
-    },
-    metal::{
-        platform::boot::treaty::write,
+        cross::park::{self as execution, Error, WaitProgress, WaitSet, WaitSource},
         sync::treaty::{TurnLock, TurnMode::Slow},
     },
+    metal::boot::treaty::write,
 };
 
 use super::{dispatch, finish, vacate};

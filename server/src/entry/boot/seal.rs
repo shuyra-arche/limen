@@ -1,26 +1,28 @@
 //! The one-way startup handoff to a resident, ordinarily scheduled Room.
 
 use core::{mem::MaybeUninit, ops::Range};
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 use super::Retirement;
 
-use crate::{
-    basis::{
-        pend::HoldingAccess,
-        room::{AdmissionId, Admissions, Occupancy, Participants, Room},
-        unit::{Scope, Stacks, UnitId, UnitPermit, UnitRecord},
-    },
-    cross::{
-        admission,
-        continuation::{Current, KernelBinding, UnitPool},
-        custody::internal::Binding,
-        participation::{
-            self,
-            establishment::{EstablishError, EstablishFailure, establish_in},
-            seal::Startup,
+use {
+    crate::{
+        basis::{
+            pend::HoldingAccess,
+            room::{AdmissionId, Admissions, Occupancy, Participants, Room},
+            unit::{Scope, Stacks, UnitId, UnitPermit, UnitRecord},
         },
-        service::StartupRoute,
+        cross::{
+            admission,
+            continuation::{Current, KernelBinding, UnitPool},
+            custody::internal::Binding,
+            participation::{
+                self,
+                establishment::{EstablishError, EstablishFailure, establish_in},
+                seal::Startup,
+            },
+            service::StartupRoute,
+        },
     },
     metal::processor::treaty::{
         self, DispatchSet, Dispatchers, Major, ProcessorId, RuntimeEntry, Terminal,

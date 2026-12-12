@@ -3,12 +3,10 @@
 
 use guest::LocalStorage;
 use guest::platform::Vector;
-use limen_server::metal::interrupt::treaty::{AbsoluteTimer, ClaimId, Completion, HardwareClaim};
-use limen_server::metal::platform::boot::treaty as boot_diagnostic;
-use limen_server::metal::processor::treaty::{
-    InstallError, Interrupt, Minor, RuntimeTrap, Stack, Startup,
-};
 use limen_server::{basis::room::IdleObservation, entry::hook::Binding};
+use metal::boot::treaty as boot_diagnostic;
+use metal::interrupt::treaty::{AbsoluteTimer, ClaimId, Completion, HardwareClaim};
+use metal::processor::treaty::{InstallError, Interrupt, Minor, RuntimeTrap, Stack, Startup};
 
 #[path = "spi.rs"]
 mod spi;
@@ -29,31 +27,33 @@ use core::{
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     time::Duration,
 };
-use limen_server::metal::{
-    chrono::aarch64::{counter::VirtualCounter, description::GenericCounter},
-    interrupt::aarch64::{
-        gic::{
-            GicV3,
-            cpu_interface::{CpuInterface, Wake, available},
-            distributor::{Barrier, Distributor, Route, Slot, State as SpiState},
-            reception::{Failure as ReceptionFailure, State},
-            redistributor::{
-                Frame, FrameHandoff, Redistributor, Slot as FrameSlot,
-                input::description::PrivateInterrupts,
-            },
-            sgi::Sgi,
-        },
-        internal::timer::{Failure as TimerFailure, GenericTimer, LocalTimer, VirtualTimer},
-    },
-    memory::access::treaty::register::RegisterWindow,
-    platform::{
+use metal::model::{InternalAddress, PhysicalRange};
+use {
+    limen_server::sync::treaty::{LeafLock, Supply, TurnAcquireError, TurnLock},
+    metal::{
         description::treaty::devicetree::DeviceTree,
         firmware::treaty::psci::{PsciDescription, starts_with_psci},
+        memory::access::treaty::register::RegisterWindow,
+        processor::description::aarch64::cpu::Aarch64Cpus,
     },
-    processor::description::aarch64::cpu::Aarch64Cpus,
-    sync::treaty::{LeafLock, Supply, TurnAcquireError, TurnLock},
+    metal_aarch64::{
+        chrono::{counter::VirtualCounter, description::GenericCounter},
+        interrupt::{
+            gic::{
+                GicV3,
+                cpu_interface::{CpuInterface, Wake, available},
+                distributor::{Barrier, Distributor, Route, Slot, State as SpiState},
+                reception::{Failure as ReceptionFailure, State},
+                redistributor::{
+                    Frame, FrameHandoff, Redistributor, Slot as FrameSlot,
+                    input::description::PrivateInterrupts,
+                },
+                sgi::Sgi,
+            },
+            internal::timer::{Failure as TimerFailure, GenericTimer, LocalTimer, VirtualTimer},
+        },
+    },
 };
-use limen_treaty::model::{InternalAddress, PhysicalRange};
 
 fn window(range: PhysicalRange) -> RegisterWindow<'static> {
     unsafe { RegisterWindow::admit(range, InternalAddress::new(range.start().get())).unwrap() }

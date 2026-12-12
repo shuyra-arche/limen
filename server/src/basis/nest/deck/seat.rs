@@ -4,7 +4,7 @@ use super::super::{Phase, State};
 use super::{DeckId, DeckLocator, Nest};
 use crate::{
     basis::{nest::Error, unit::UnitId},
-    metal::identity::treaty::{Entry, GenerationTable, Key, Reservation, ReserveError},
+    identity::treaty::{Entry, GenerationTable, Key, Reservation, ReserveError},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

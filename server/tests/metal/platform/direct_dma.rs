@@ -4,35 +4,33 @@ use core::{
     mem::MaybeUninit,
     sync::atomic::{AtomicBool, Ordering},
 };
-use limen_server::metal::memory::access::treaty::command::{CommandControl, Direction};
-use limen_server::{
-    basis::{
-        cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
-        cell::{
-            CellId, CellObject, CellPermit, CellReturn, CellStorage, Error, Rights, UseDiscovery,
-            UseReceiver, UseRequest, UseStorage,
-            direct::{ByteRequest, ControlOwner, Operation, Outcome as CpuOutcome, Permit},
+use metal::memory::access::treaty::command::{CommandControl, Direction};
+use {
+    limen_server::{
+        allocator::treaty::{AllocationConstruction, Config},
+        basis::{
+            cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
+            cell::{
+                CellId, CellObject, CellPermit, CellReturn, CellStorage, Error, Rights,
+                UseDiscovery, UseReceiver, UseRequest, UseStorage,
+                direct::{ByteRequest, ControlOwner, Operation, Outcome as CpuOutcome, Permit},
+            },
+            flat::{
+                Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HeldAt,
+                HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult,
+                RetirementProgress, SlotStorage,
+            },
+            pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
         },
-        flat::{
-            Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HeldAt,
-            HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult, RetirementProgress,
-            SlotStorage,
-        },
-        pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
-    },
-    cross::usage::{CoherentWindow, Command, Outcome, Owner},
-    entry::boot::Boot,
-    metal::{
-        memory::{
-            access::treaty::register::RegisterWindow,
-            allocator::treaty::{AllocationConstruction, Config},
-        },
-        platform::pci::EcamBusMaster,
+        cross::usage::{CoherentWindow, Command, Outcome, Owner},
+        entry::boot::Boot,
         sync::treaty::{TurnLock, TurnMode::Fast},
     },
+    metal::{memory::access::treaty::register::RegisterWindow, pci::EcamBusMaster},
 };
-use limen_treaty::model::{
-    ByteLength, ByteOffset, InternalAddress, PageCount, PageOffset, PageSize, PhysicalRange,
+use {
+    limen_treaty::model::PageOffset,
+    metal::model::{ByteLength, ByteOffset, InternalAddress, PageCount, PageSize, PhysicalRange},
 };
 #[path = "../../../../verify/image/guest/pci/aperture.rs"]
 mod aperture;
@@ -143,7 +141,9 @@ fn prepare_closing_flat(
     let home = HOME.create().unwrap();
     let at = PageOffset::new(0);
     let pages = PageCount::new(1);
-    let window = at.range(pages).unwrap();
+    let window = at
+        .range(limen_treaty::model::PageCount::new(pages.get()))
+        .unwrap();
     let (flat, issuer, publication) = slot
         .publish_in(
             home.directory(),
@@ -406,7 +406,7 @@ pub(super) fn check(boot: &Boot<'_>) {
     static OTHER: UseReceiver = UseReceiver::new();
     static CONTROL: HoldingSlot<Permit> = HoldingSlot::new();
     let ticks = u64::from(
-        limen_server::metal::chrono::riscv64::description::RiscvTimebase::describe(
+        metal_riscv64::chrono::description::RiscvTimebase::describe(
             &boot.device_tree_description().unwrap(),
         )
         .unwrap()
@@ -743,8 +743,8 @@ pub(super) fn check(boot: &Boot<'_>) {
     } else {
         "OBS direct-pci-dma first command reads already drained\n"
     };
-    limen_server::metal::platform::boot::treaty::write(observation);
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(observation);
+    metal::boot::treaty::write(
         "PASS direct-pci-dma no-iommu=1 from-ram=1 to-ram=1 wrong-range=1 wrong-direction=1 wrong-audience=1 closed-grant=1 capacity=1 delayed-drain=1 unknown-ack=1 revoke-settled=1 no-replay=1 ecam-returned=1 original-refund=1\n",
     );
 }

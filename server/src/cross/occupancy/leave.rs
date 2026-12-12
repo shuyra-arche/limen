@@ -3,8 +3,8 @@ use super::Error;
 use crate::cross::continuation::{
     Current, UnitPool, check_dispatchers, current::Running, local, with_unit_room,
 };
-use crate::{
-    basis::{
+use {
+    crate::basis::{
         room::{LeaveDestination, Occupancy, Room},
         unit::End,
     },
@@ -93,7 +93,7 @@ pub fn vacate(
 ) -> Result<(), Error> {
     check_dispatchers(room, dispatchers)?;
     room.check_scope(occupancy.unit().scope())?;
-    let (_, local) = local(dispatchers.records)?;
+    let (_, local) = local(dispatchers.records())?;
     if let Some(receipt) = local
         .stopped()
         .filter(|receipt| receipt.occupancy() == occupancy && receipt.discarded())

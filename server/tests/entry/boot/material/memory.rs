@@ -2,8 +2,8 @@ use core::ptr::{self, NonNull};
 
 #[cfg(target_arch = "riscv64")]
 use limen_server::entry::boot::{Boot, Condition, Retirement};
-use limen_server::metal::memory::access::treaty::ram::MappedRange;
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
+use metal::memory::access::treaty::ram::MappedRange;
+use metal::model::{PhysicalAddress, PhysicalRange};
 
 pub(super) fn extent(start: u64, end: u64) -> PhysicalRange {
     PhysicalRange::new(PhysicalAddress::new(start), PhysicalAddress::new(end)).unwrap()

@@ -20,24 +20,24 @@ use limen_server::cross::park::DeadlineProgress;
 use limen_server::cross::park::deadline as funded_deadlines;
 use limen_server::cross::participation::funded;
 
-use limen_server::{
-    basis::{
-        room::Occupancy,
-        sign::Sign,
-        unit::{End, Lifecycle},
-    },
-    entry::{boot::Boot, hook::Binding},
-    metal::{
-        chrono::treaty::{LocalTiming, StopBounds, TimingBounds},
-        interrupt::{
-            aarch64::{
-                gic::{cpu_interface::CpuInterface, redistributor::input::Ppi},
-                internal::timer::{LocalTimer, VirtualTimer},
-            },
-            treaty::StopSource,
+use {
+    limen_server::{
+        basis::{
+            room::Occupancy,
+            sign::Sign,
+            unit::{End, Lifecycle},
         },
-        platform::boot::treaty::write,
+        entry::{boot::Boot, hook::Binding},
+    },
+    metal::{
+        boot::treaty::write,
+        chrono::treaty::{LocalTiming, StopBounds, TimingBounds},
+        interrupt::treaty::StopSource,
         processor::treaty::{InstallError, Interrupt, RuntimeTrap},
+    },
+    metal_aarch64::interrupt::{
+        gic::{cpu_interface::CpuInterface, redistributor::input::Ppi},
+        internal::timer::{LocalTimer, VirtualTimer},
     },
 };
 

@@ -22,24 +22,28 @@ use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::park::{self as handoff, DeadlineProgress};
 use limen_server::cross::participation;
 use limen_server::cross::participation::Error as ParticipationError;
-use limen_server::metal::processor::treaty::RuntimeEntry;
-use limen_server::{
-    basis::{
-        room::{AdmissionId, Admissions, Occupancy, Participants},
-        sign::Sign,
-        unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
+use metal::model::InternalAddress;
+use metal::processor::treaty::RuntimeEntry;
+use uefi_fixture::q35;
+use {
+    limen_server::{
+        basis::{
+            room::{AdmissionId, Admissions, Occupancy, Participants},
+            sign::Sign,
+            unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
+        },
+        entry::{boot::Boot, hook::Binding},
     },
-    entry::{boot::Boot, hook::Binding},
     metal::{
-        chrono::hpet::Hpet,
-        interrupt::x86_64::internal::apic::{CountdownTimer, LocalApic},
+        boot::treaty::write,
         memory::access::treaty::register::RegisterWindow,
-        platform::boot::treaty::write,
         processor::treaty::{Dispatchers, InstallError, Interrupt, RuntimeTrap},
     },
+    metal_x86_64::{
+        chrono::hpet::Hpet,
+        interrupt::apic::{CountdownTimer, LocalApic},
+    },
 };
-use limen_treaty::model::InternalAddress;
-use uefi_fixture::q35;
 
 #[path = "deadline_stack.rs"]
 mod deadline_stack;
@@ -175,7 +179,7 @@ fn sign() -> &'static Sign<'static, 2, Occupancy> {
 }
 
 fn tick_sources() -> (
-    &'static limen_server::metal::chrono::treaty::Clock,
+    &'static metal::chrono::treaty::Clock,
     &'static tick_deadline::LocalSign,
 ) {
     (hpet().clock(), sign())

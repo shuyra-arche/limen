@@ -10,20 +10,21 @@ mod startup;
 #[cfg(limen_target)]
 pub use startup::StartupRoute;
 
-use crate::{
-    basis::{
-        cage::{CageOwner, InitialReceive},
-        pend::{BranchRevoker, PendPool},
-        service::{
-            Contract, Error, Grant, PreparedRoute, Provision, ReceiptRights, RouteAccess, RouteSlot,
+use {
+    crate::{
+        basis::{
+            cage::{CageOwner, InitialReceive},
+            pend::{BranchRevoker, PendPool},
+            service::{
+                Contract, Error, Grant, PreparedRoute, Provision, ReceiptRights, RouteAccess,
+                RouteSlot,
+            },
+            unit::UnitId,
         },
-        unit::UnitId,
-    },
-    cross::continuation::{ExecutionEntry, UnitPool},
-    metal::{
-        memory::mmu::internal::supports_user_buffer,
+        cross::continuation::{ExecutionEntry, UnitPool},
         sync::treaty::{TurnMode, TurnWorkspace},
     },
+    metal::memory::mmu::internal::supports_user_buffer,
 };
 
 /// Trusted fixed-local scope over the actual Execution provider's records.

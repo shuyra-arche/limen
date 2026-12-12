@@ -9,58 +9,16 @@ use crate::basis::{
     pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
 use crate::cross::custody::{RootObservation, effect::EffectStorage, internal};
-use crate::metal::{
-    identity::treaty::Slot,
-    memory::mmu::external::table::{Format, Root},
-    sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+use {
+    crate::{
+        identity::treaty::Slot,
+        sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+    },
+    metal::memory::mmu::external::table::Root,
 };
 
-/// Receive the idle original tree in this caller's exclusive custody. Its
-/// first management holding and independent close duty publish together.
-///
-/// # Safety
-/// The supplied tree is empty and exclusively owned. All earlier bindings,
-/// commands and walks have settled. Keep this custody reachable until its
-/// original native retirement and logical return have completed.
-pub unsafe fn attach<F: Format>(
-    nest: &'static Nest,
-    management: HoldingAccess<NestManagement>,
-    root: Root<CellPage, F>,
-    initial: DeckPublication,
-    rights: DeckRights,
-    mode: TurnMode,
-) -> Result<(Custody, HoldingAccess<DeckPermit>, BranchRevoker), (Root<CellPage, F>, Error)>
-where
-    native::Tree<CellPage>: From<Root<CellPage, F>>,
-{
-    attach_managed(nest, management, root, initial, rights, mode, |root| {
-        native::Custody::new(root.into())
-    })
-}
-
-/// Receive an independent original tree under an actual trusted root owner.
-/// Its existing custody authorizes creation in the same original Nest; the
-/// newly supplied tree and its first grant retain their own lifetime.
-///
-/// # Safety
-/// Meet `attach` for the supplied external tree and its independent owner.
-pub unsafe fn attach_owned<F: Format>(
-    owner: &internal::Custody<'_, '_>,
-    root: Root<CellPage, F>,
-    initial: DeckPublication,
-    rights: DeckRights,
-    mode: TurnMode,
-) -> Result<(Custody, HoldingAccess<DeckPermit>, BranchRevoker), (Root<CellPage, F>, Error)>
-where
-    native::Tree<CellPage>: From<Root<CellPage, F>>,
-{
-    attach_under_owner(owner, root, initial, rights, mode, |root| {
-        native::Custody::new(root.into())
-    })
-}
-
 type Supplied<C> = (
-    Root<CellPage, <C as crate::metal::memory::mmu::external::usage::TreeBinding>::Format>,
+    Root<CellPage, <C as metal::memory::mmu::external::usage::TreeBinding>::Format>,
     &'static mut RootSlot<CellPage, C>,
 );
 
@@ -68,7 +26,7 @@ type Supplied<C> = (
 /// Rejection returns both original inputs.
 ///
 /// # Safety
-/// Meet the original root and lifetime requirements of `attach`.
+/// The tree is empty and exclusively owned. Earlier bindings, commands and walks have settled. Keep this custody reachable until native retirement and logical return.
 pub unsafe fn attach_provided<C: RequesterProvider>(
     nest: &'static Nest,
     management: HoldingAccess<NestManagement>,
@@ -93,7 +51,7 @@ pub unsafe fn attach_provided<C: RequesterProvider>(
 /// authority of an existing custody in the same original Nest.
 ///
 /// # Safety
-/// Meet the original root and lifetime requirements of `attach_owned`.
+/// Meet `attach_provided` for this independent tree and retain the original Nest owner through publication.
 pub unsafe fn attach_owned_provided<C: RequesterProvider>(
     owner: &internal::Custody<'_, '_>,
     root: Root<CellPage, C::Format>,

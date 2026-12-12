@@ -14,9 +14,9 @@ use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::park as handoff;
 use limen_server::cross::participation as room_participation;
 use limen_server::cross::participation::Error as ParticipationError;
-use limen_server::metal::platform::boot::treaty::write;
-use limen_server::metal::processor::treaty::DispatchError;
-use limen_server::metal::processor::treaty::RuntimeEntry;
+use metal::boot::treaty::write;
+use metal::processor::treaty::DispatchError;
+use metal::processor::treaty::RuntimeEntry;
 #[cfg(target_arch = "riscv64")]
 mod admission;
 #[path = "../../unit/cage.rs"]
@@ -94,19 +94,19 @@ use limen_server::{
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
     },
     entry::boot::Boot,
-    metal::sync::treaty::TurnMode::Fast,
+    sync::treaty::TurnMode::Fast,
 };
 
 static mut STACKS: Stacks = Stacks::new();
 // The delegated-creation and Tick witnesses use protected source discovery
 // with large Debug frames. This image supplies the two workload stacks.
 const UNIT_STACK_BYTES: usize = 32 * 1024;
-static mut UNIT_STACKS: [limen_server::metal::processor::treaty::Stack<UNIT_STACK_BYTES>; 2] =
-    [const { limen_server::metal::processor::treaty::Stack::new() }; 2];
+static mut UNIT_STACKS: [metal::processor::treaty::Stack<UNIT_STACK_BYTES>; 2] =
+    [const { metal::processor::treaty::Stack::new() }; 2];
 static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
-static mut DISPATCHERS: limen_server::metal::processor::treaty::Dispatchers<Occupancy, 1> =
-    limen_server::metal::processor::treaty::Dispatchers::new();
+static mut DISPATCHERS: metal::processor::treaty::Dispatchers<Occupancy, 1> =
+    metal::processor::treaty::Dispatchers::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY }; 4];
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();
@@ -127,7 +127,7 @@ fn execution() -> &'static Resident {
 fn trace_stack(stage: &str) {
     let mark = black_box(0usize);
     let sample = core::ptr::from_ref(black_box(&mark)).addr();
-    if let Some(mut console) = limen_server::metal::platform::boot::treaty::console() {
+    if let Some(mut console) = metal::boot::treaty::console() {
         let _ = writeln!(console, "TRACE {stage} stack-sample={sample:#x}");
     }
 }
@@ -138,9 +138,9 @@ fn trace_storage() {
     let unit_end = units + 2 * UNIT_STACK_BYTES;
     let dispatcher = (&raw const DISPATCHERS).addr();
     let dispatcher_end =
-        dispatcher + size_of::<limen_server::metal::processor::treaty::Dispatchers<Occupancy, 1>>();
+        dispatcher + size_of::<metal::processor::treaty::Dispatchers<Occupancy, 1>>();
     let anchor = run_lifecycle as *const () as usize;
-    if let Some(mut console) = limen_server::metal::platform::boot::treaty::console() {
+    if let Some(mut console) = metal::boot::treaty::console() {
         let _ = writeln!(
             console,
             "TRACE storage units={units:#x}..{unit_end:#x} dispatcher={dispatcher:#x}..{dispatcher_end:#x} anchor={anchor:#x}"
@@ -151,7 +151,7 @@ fn trace_storage() {
 // Observe actual compiled resident supplies, not an estimate of their fields.
 #[inline(never)]
 fn trace_layout() {
-    if let Some(mut console) = limen_server::metal::platform::boot::treaty::console() {
+    if let Some(mut console) = metal::boot::treaty::console() {
         for (name, bytes) in [
             ("Room", size_of::<limen_server::basis::room::Room>()),
             ("Admissions<2>", size_of::<Admissions<2>>()),
@@ -780,7 +780,7 @@ fn run_lifecycle(execution: &'static Resident, initial: &Initial) {
         ),
         Ok(None)
     );
-    creation::check(limen_server::metal::processor::treaty::ProcessorId::new(
+    creation::check(metal::processor::treaty::ProcessorId::new(
         replaced.processor(),
     ));
     trace_stack("creation returned");

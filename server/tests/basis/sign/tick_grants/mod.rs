@@ -9,30 +9,27 @@ use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
 use limen_server::cross::participation::establishment;
-use limen_server::{
-    self,
-    basis::{
-        cage::{CageOwner, CageStorage, CloseProgress, LocalHandle, ObjectSlot},
-        pend::{self, HoldingAccess, HoldingSlot, RootSupply},
-        room::{Admissions, Occupancy, Participants},
-        sign::{
-            GrantError, SignPermit, SignRights, Tick, TickError, TickGrants, TickOwner,
-            TickPublication, WaitOutcome,
+use {
+    limen_server::{
+        self,
+        basis::{
+            cage::{CageOwner, CageStorage, CloseProgress, LocalHandle, ObjectSlot},
+            pend::{self, HoldingAccess, HoldingSlot, RootSupply},
+            room::{Admissions, Occupancy, Participants},
+            sign::{
+                GrantError, SignPermit, SignRights, Tick, TickError, TickGrants, TickOwner,
+                TickPublication, WaitOutcome,
+            },
+            unit::{End, KernelProfile, Stacks, UnitId, UnitRecord},
         },
-        unit::{End, KernelProfile, Stacks, UnitId, UnitRecord},
-    },
-    cross::{
-        holding::CageSource,
-        holding::HoldingSource,
-        holding::tick::Error as SignError,
-        park::Error,
-        park::{self as execution, WaitSet, WaitSource},
-    },
-    entry::boot::Boot,
-    metal::{
-        processor::treaty::{Dispatchers, RuntimeEntry, Stack},
+        cross::{
+            holding::{CageSource, HoldingSource, tick::Error as SignError},
+            park::{self as execution, Error, WaitSet, WaitSource},
+        },
+        entry::boot::Boot,
         sync::treaty::{TurnLock, TurnMode::Slow},
     },
+    metal::processor::treaty::{Dispatchers, RuntimeEntry, Stack},
 };
 
 mod cage;

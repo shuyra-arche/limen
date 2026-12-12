@@ -6,7 +6,7 @@ use limen_server::cross::continuation::Current;
 use limen_server::cross::founding::Error as FoundingError;
 use limen_server::{
     basis::unit::{End, Error as UnitError, Lifecycle, Origin, UnitId},
-    metal::sync::treaty::TurnLock,
+    sync::treaty::TurnLock,
 };
 
 static UNSUPERVISED: TurnLock<Option<UnitId>> = TurnLock::new(None);

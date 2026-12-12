@@ -5,14 +5,14 @@ use core::{
     cell::UnsafeCell,
     sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed},
 };
-use limen_server::metal::processor::treaty::DispatchError;
-use limen_server::{
-    entry::{boot::Boot, hook::Binding},
+use metal::processor::treaty::DispatchError;
+use {
+    limen_server::entry::{boot::Boot, hook::Binding},
     metal::{
-        chrono::riscv64::description::RiscvTimebase,
         interrupt::riscv64::internal::{ipi::Receiver, supervisor::Cause},
         processor::treaty::{Interrupt, RuntimeTrap, Sources},
     },
+    metal_riscv64::chrono::description::RiscvTimebase,
 };
 
 struct Local {

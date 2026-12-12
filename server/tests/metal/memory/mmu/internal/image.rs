@@ -254,10 +254,8 @@ pub(crate) unsafe fn check(
     assert_eq!(allowance.balance(), Ok(balance));
     home.begin_close().unwrap();
     assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
-    limen_server::metal::platform::boot::treaty::write(
-        "PASS ordinary-rx revoked-fetch-fault=1 unmapped-fetch-fault=1\n",
-    );
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write("PASS ordinary-rx revoked-fetch-fault=1 unmapped-fetch-fault=1\n");
+    metal::boot::treaty::write(
         "PASS ordinary-rx fetch=2 no-write=1 narrow=1 reauthorize=1 refund=1\n",
     );
 }

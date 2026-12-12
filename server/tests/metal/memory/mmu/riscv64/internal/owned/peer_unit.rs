@@ -9,21 +9,23 @@ use core::{
     },
 };
 use guest::execution::Resident;
-use limen_server::{
-    basis::{nest::DeckPermit, pend::HoldingAccess, unit::End},
-    cross::{
-        admission,
-        continuation::{Current, ending},
-        custody::internal::{Binding, SharedAssociations, SharedPeers},
-        founding::create_with_context_permit,
-        occupancy::{self, leave, peer, prepared},
-        participation,
+use {
+    limen_server::{
+        basis::{nest::DeckPermit, pend::HoldingAccess, unit::End},
+        cross::{
+            admission,
+            continuation::{Current, ending},
+            custody::internal::{Binding, SharedAssociations, SharedPeers},
+            founding::create_with_context_permit,
+            occupancy::{self, leave, peer, prepared},
+            participation,
+        },
+        sync::treaty::TurnLock,
     },
     metal::{
+        description::treaty::devicetree::DeviceTree,
         memory::mmu::{internal::Peer, table::TableProgress, treaty::LocalContext},
-        platform::description::treaty::devicetree::DeviceTree,
         processor::treaty::{RiscvCpus, RuntimeEntry, Stack},
-        sync::treaty::TurnLock,
     },
 };
 
@@ -301,7 +303,7 @@ pub(super) fn check(
     assert!(closed.returned());
     assert_eq!(RAN.load(Acquire), 0);
     if crate::HIGH_PEER_STACK {
-        limen_server::metal::platform::boot::treaty::write(
+        metal::boot::treaty::write(
             "PASS issued root retention: native write pending, both roots and shared stack retained, closed without entering, K restored before returning peer\n",
         );
     }
@@ -390,10 +392,10 @@ pub(super) fn check(
             original.occupied().get() + kernel.count as u64 * PAGE
         );
         assert!(RETURNED.acquire(|slot| slot.is_none()).unwrap());
-        limen_server::metal::platform::boot::treaty::write(
+        metal::boot::treaty::write(
             "PASS high Dispatcher: two owned roots, exact shared stack, native Guard and NX, yielded frame, K restored, both roots retained\n",
         );
-        limen_server::metal::platform::boot::treaty::write(
+        metal::boot::treaty::write(
             "PASS published predecessor: wrong home and same Deck refused; exact fresh T Peer used; closed Peer restored before release\n",
         );
         guest::finish()
@@ -409,7 +411,7 @@ pub(super) fn check(
     for node in kernel.nodes.iter().flatten() {
         assert_eq!(node.store.locate(node.allocation), Ok(None));
     }
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS actual peer Unit: occupied on K, closed-T rollback without Leave, fresh occupancy entered on T, Yield and exact frame resumed, K restored before each Leave settlement\n",
     );
 }
@@ -660,7 +662,7 @@ fn check_ordinary_user(
     cage.begin_close().unwrap();
     assert!((0..16).any(|_| cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
     ORDINARY_USER_PHASE.store(3, Release);
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS ordinary T User: native Yield and Exit, two fresh Peers, K restored before each Leave
 ",
     );
@@ -676,38 +678,35 @@ fn check_funded_peer(
 ) {
     use super::shared_stop;
     use core::time::Duration;
-    use limen_server::metal::{
-        chrono::riscv64::description::RiscvTimebase, interrupt::treaty::AbsoluteTimer,
-    };
-    use limen_server::{
-        basis::{
-            room::{Occupancy, PeriodRecord},
-            sign::Sign,
-            unit::Lifecycle,
-        },
-        cross::{
-            founding::{self, create_funded_peer},
-            occupancy::charge::{
-                self,
-                entry::{enter_funded, enter_funded_peer},
-                settlement::vacate_funded,
+    use {
+        limen_server::{
+            basis::{
+                room::{Occupancy, PeriodRecord},
+                sign::Sign,
+                unit::Lifecycle,
             },
-            participation::funded,
+            cross::{
+                founding::{self, create_funded_peer},
+                occupancy::charge::{
+                    self,
+                    entry::{enter_funded, enter_funded_peer},
+                    settlement::vacate_funded,
+                },
+                participation::funded,
+            },
         },
         metal::{
-            chrono::{
-                riscv64::counter::Counter,
-                treaty::{LocalTiming, StopBounds, TimingBounds},
-            },
+            chrono::treaty::{LocalTiming, StopBounds, TimingBounds},
             interrupt::{
-                riscv64::internal::{
-                    supervisor::{Reception, Supervisor},
-                    timer::Timer,
-                },
+                riscv64::internal::supervisor::{Reception, Supervisor},
                 treaty::StopSource,
             },
             processor::description::riscv64::isa::RiscvIsa,
         },
+        metal_riscv64::{chrono::counter::Counter, interrupt::timer::Timer},
+    };
+    use {
+        metal::interrupt::treaty::AbsoluteTimer, metal_riscv64::chrono::description::RiscvTimebase,
     };
     let (units, room, set) = (&execution.units, &execution.room, &execution.dispatchers);
     let ordinary = room.local_participation(set).unwrap();
@@ -897,7 +896,7 @@ fn check_funded_peer(
     funded::begin_fund_detach(room, fund).unwrap();
     drain_fund_comparison(execution, fund, sign, clock);
     funded::detach_fund(room, set, fund, sign).unwrap();
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS funded T execution: original comparison, real T Unit, K restored, original Charge paid once\n",
     );
 }
@@ -906,7 +905,7 @@ fn drain_fund_comparison(
     execution: &'static Resident,
     fund: limen_server::basis::room::FundId,
     sign: &limen_server::basis::sign::Sign<'_, 1, limen_server::basis::room::Occupancy>,
-    clock: &limen_server::metal::chrono::treaty::Clock,
+    clock: &metal::chrono::treaty::Clock,
 ) {
     use limen_server::cross::park::DeadlineProgress;
     let until = clock.sample().unwrap().count() + clock.frequency().get() / 2;
@@ -1047,7 +1046,7 @@ fn check_funded_stop(
     ending::finish_end(units, room, unit).unwrap();
     assert_eq!(units.reap(unit), Ok(End::Returned { value: 0x752 }));
     STOP_PHASE.store(4, Release);
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS funded T stop: exact timer trap on T, K restored before settlement, original frame resumed on fresh peer\n",
     );
 }
@@ -1062,11 +1061,13 @@ fn check_funded_user(
     sign: &limen_server::basis::sign::Sign<'_, 1, limen_server::basis::room::Occupancy>,
 ) {
     use core::time::Duration;
-    use limen_server::{
-        basis::{cage::CloseProgress, unit::Lifecycle},
-        cross::{
-            founding::create_funded_user_peer,
-            occupancy::charge::{self, entry::enter_funded_peer, settlement::vacate_funded},
+    use {
+        limen_server::{
+            basis::{cage::CloseProgress, unit::Lifecycle},
+            cross::{
+                founding::create_funded_user_peer,
+                occupancy::charge::{self, entry::enter_funded_peer, settlement::vacate_funded},
+            },
         },
         metal::processor::treaty::user::Image,
     };
@@ -1177,7 +1178,7 @@ fn check_funded_user(
     cage.begin_close().unwrap();
     assert!((0..16).any(|_| cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
     STOP_PHASE.store(7, Release);
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS funded T User: original Sstc in U, K restored before Charge, same User frame on fresh peer\n",
     );
 }
@@ -1378,7 +1379,7 @@ fn drive(execution: &'static Resident, kernel: &mut Predecessor<'_, '_, '_>, run
         assert!(!closing.returned());
         assert_eq!(
             withdrawn.install(),
-            Err(limen_server::metal::memory::mmu::treaty::SwitchError::Current)
+            Err(metal::memory::mmu::treaty::SwitchError::Current)
         );
     } else {
         withdrawn.install().unwrap();

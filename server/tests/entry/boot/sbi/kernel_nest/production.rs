@@ -12,51 +12,52 @@ use core::{
 };
 use guest::LocalStorage;
 use limen_server::basis::unit::KernelProfile;
-use limen_server::{
-    basis::{
-        cage::{CageOwner, CageStorage, ObjectSlot},
-        nest::DeckPermit,
-        pend::{HoldingAccess, HoldingSlot, Pend, PendPool, RootSupply},
-        room::{Admissions, Occupancy, Participants, Room},
-        service::{Grant, ReceiptRights, RouteAccess, RouteSlot},
-        unit::{
-            End, PublishedUnit, Stacks, UnitCustody, UnitId, UnitPermit, UnitRecord, UnitRights,
+use limen_treaty::{manifest, start};
+use {
+    limen_server::{
+        allocator::treaty::{
+            Allowance,
+            pool::{GroupReceipt, GroupSlot, Pool, Stable},
         },
-    },
-    cross::{
-        admission,
-        continuation::{Current, KernelBinding, UnitPool, ending},
-        founding::{create_user_local, create_with_context_permit},
-        holding::unit::transfer_permit_to_cage,
-        occupancy::{entry, leave},
-        participation::{
-            self,
-            establishment::{EstablishError, establish_with_stacks},
+        basis::{
+            cage::{CageOwner, CageStorage, ObjectSlot},
+            nest::DeckPermit,
+            pend::{HoldingAccess, HoldingSlot, Pend, PendPool, RootSupply},
+            room::{Admissions, Occupancy, Participants, Room},
+            service::{Grant, ReceiptRights, RouteAccess, RouteSlot},
+            unit::{
+                End, PublishedUnit, Stacks, UnitCustody, UnitId, UnitPermit, UnitRecord, UnitRights,
+            },
         },
-        service::{ExecutionProvider, RouteTarget, StartupRoute},
-    },
-    entry::{
-        boot::seal::{FirstUnits, Launch, Prepared, Runtime, Seal},
-        hook,
+        cross::{
+            admission,
+            continuation::{Current, KernelBinding, UnitPool, ending},
+            founding::{create_user_local, create_with_context_permit},
+            holding::unit::transfer_permit_to_cage,
+            occupancy::{entry, leave},
+            participation::{
+                self,
+                establishment::{EstablishError, establish_with_stacks},
+            },
+            service::{ExecutionProvider, RouteTarget, StartupRoute},
+        },
+        entry::{
+            boot::seal::{FirstUnits, Launch, Prepared, Runtime, Seal},
+            hook,
+        },
+        sync::treaty::{Supply, TurnMode::Fast},
     },
     metal::{
-        chrono::riscv64::{counter::Counter, description::RiscvTimebase},
-        memory::{
-            allocator::treaty::{
-                Allowance,
-                pool::{GroupReceipt, GroupSlot, Pool, Stable},
-            },
-            mmu::treaty::LeafAccess,
-        },
-        platform::{boot::treaty::write, firmware::treaty::sbi::HartService},
+        boot::treaty::write,
+        firmware::treaty::sbi::HartService,
+        memory::mmu::treaty::LeafAccess,
         processor::treaty::{
             DispatchSet, Dispatchers, Major, Minor, RuntimeEntry, RuntimeTrap, Sources, Stack,
             Startup, Terminal, user::Image,
         },
-        sync::treaty::{Supply, TurnMode::Fast},
     },
+    metal_riscv64::chrono::{counter::Counter, description::RiscvTimebase},
 };
-use limen_treaty::{manifest, start};
 
 const USER_TEXT: usize = 0x4000_0000;
 const USER_STACK: usize = USER_TEXT + 2 * PAGE as usize;
@@ -77,7 +78,7 @@ type Records<P> = Pool<'static, Stable<Pend<P>>>;
 type RecordGroup<P> = GroupSlot<'static, Stable<Pend<P>>>;
 
 pub(super) struct Funding {
-    early_stack: limen_treaty::model::PhysicalRange,
+    early_stack: metal::model::PhysicalRange,
     routes: &'static PendPool<Grant>,
     units: &'static PendPool<UnitPermit>,
     _allowances: [Allowance; 2],
@@ -123,9 +124,7 @@ pub(super) fn fund(boot: &guest::Boot<'_>) -> Funding {
     // The native root transition retains this immutable source in both roots.
     let bytes: &'static [u8] =
         unsafe { slice::from_raw_parts(ptr::with_exposed_provenance(dtb.start), dtb.len()) };
-    let tree =
-        limen_server::metal::platform::description::treaty::devicetree::DeviceTree::new(bytes)
-            .unwrap();
+    let tree = metal::description::treaty::devicetree::DeviceTree::new(bytes).unwrap();
     let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
     let clock =
         unsafe { Counter::admit::<guest::CounterRegister>(timebase, boot.processor() as u64) }
@@ -318,7 +317,7 @@ struct BootUnits {
     route: &'static RouteAccess,
     submit_user: HoldingAccess<UnitPermit>,
     context_grant: HoldingAccess<DeckPermit>,
-    early_stack: limen_treaty::model::PhysicalRange,
+    early_stack: metal::model::PhysicalRange,
     work_object: PublishedUnit,
     first_user: PublishedUnit,
     _cages: [CageOwner; 5],

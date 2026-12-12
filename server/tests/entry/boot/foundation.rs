@@ -1,15 +1,9 @@
 use core::{mem::MaybeUninit, ptr};
-use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use metal::boot::treaty as boot_diagnostic;
 
-use limen_server::{
-    basis::pend::{
-        Error,
-        initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
-    },
-    entry::boot::{Boot, Retirement as PhysicalRetirement},
-    metal::{
-        memory::access::treaty::ram::MappedRange,
-        memory::allocator::treaty::{
+use {
+    limen_server::{
+        allocator::treaty::{
             AllocationConstruction, AllocationId, Allocator, Allowance, BudgetObservation,
             BudgetProgress, Cancellation, Candidate, Config, Error as SourceError, Initial,
             LookupObservation, MappedStorage, Pending, Plot,
@@ -20,8 +14,14 @@ use limen_server::{
                 Reference, Retirement, Stable, StableOwner,
             },
         },
+        basis::pend::{
+            Error,
+            initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
+        },
+        entry::boot::{Boot, Retirement as PhysicalRetirement},
         sync::treaty::TurnMode::Fast,
     },
+    metal::memory::access::treaty::ram::MappedRange,
 };
 
 use super::memory::{extent, mapped};
@@ -29,7 +29,7 @@ use super::memory::{extent, mapped};
 #[path = "../../metal/memory/mmu/internal/table.rs"]
 mod table;
 
-use limen_treaty::model::{Alignment, ByteLength, PhysicalAddress, PhysicalRange};
+use metal::model::{Alignment, ByteLength, PhysicalAddress, PhysicalRange};
 
 const PAGE: u64 = 4096;
 pub(super) const PAGES: usize = 6;

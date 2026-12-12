@@ -7,15 +7,17 @@ use core::{
     },
 };
 use guest::LocalStorage;
-use limen_server::{
-    entry::{boot::Boot, hook::Binding},
+use {
+    limen_server::{
+        entry::{boot::Boot, hook::Binding},
+        sync::treaty::Supply,
+    },
     metal::{
+        boot::treaty::write,
         interrupt::riscv64::internal::supervisor::Cause,
-        platform::boot::treaty::write,
         processor::treaty::{
             InstallError, Interrupt, Minor, PanicStack, RuntimeTrap, Sources, Stack, Startup,
         },
-        sync::treaty::Supply,
     },
 };
 

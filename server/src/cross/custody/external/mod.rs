@@ -9,11 +9,11 @@ pub(crate) mod view;
 use super::effect::EffectStorage;
 use crate::basis::cell::table::CellPage;
 use crate::basis::nest::Error;
-use crate::metal::memory::mmu::treaty::external as native;
 pub use command::RequesterMembers;
-pub use custody::{attach, attach_owned, attach_owned_provided, attach_provided};
+pub use custody::{attach_owned_provided, attach_provided};
 pub use group::{RequesterPairObservation, RequesterPeer};
 pub use link::{RequesterAssociation, RequesterControl, RequesterProgress, RequesterSlot};
+use metal::memory::mmu::treaty::external as native;
 pub use native::{
     RootSlot,
     source::{Provided, RequesterProvider},

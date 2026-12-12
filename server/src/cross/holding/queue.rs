@@ -7,7 +7,7 @@ use crate::{
         copy::{self, Permit, Queue, Rights},
         pend::{self, BranchRevoker, DeliveryMode, HoldingAccess, HoldingSlot, PendPool},
     },
-    metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
+    sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

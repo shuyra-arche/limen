@@ -1,8 +1,8 @@
 //! Logical publication and terminal decisions, independent of machine material.
 
 use super::Error;
-use crate::metal::identity::treaty::Slot;
-use limen_treaty::model::InternalAddress;
+use crate::identity::treaty::Slot;
+use metal::model::InternalAddress;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum End {

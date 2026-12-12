@@ -18,9 +18,7 @@ use crate::{
         },
         pend::{self, Registration},
     },
-    metal::sync::treaty::{
-        TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
-    },
+    sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 impl SlotLocator {

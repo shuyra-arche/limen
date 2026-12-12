@@ -1,7 +1,7 @@
 //! Transfer of the unique Cell disposition, independent of ordinary grants.
 
+use crate::allocator::treaty::Retired;
 use crate::basis::cell::{Cell, CellTurn, Error, GeneralMaterial, GeneralRecord};
-use crate::metal::memory::allocator::treaty::Retired;
 
 impl Cell {
     /// End the original ordinary physical use only after every registered

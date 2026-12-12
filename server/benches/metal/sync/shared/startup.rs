@@ -9,10 +9,16 @@ use core::{
     },
 };
 use guest::{Boot, LocalStorage};
-use limen_server::metal::{
-    platform::boot::treaty::console,
-    processor::treaty::{Minor, Stack, Startup},
-    sync::treaty::Supply,
+#[cfg(not(target_arch = "x86_64"))]
+use metal::processor::treaty::Startup;
+#[cfg(target_arch = "x86_64")]
+use metal_x86_64::interrupt::apic::Startup;
+use {
+    limen_server::sync::treaty::Supply,
+    metal::{
+        boot::treaty::console,
+        processor::treaty::{Minor, Stack},
+    },
 };
 
 use super::{BATCH, PEERS, PROCESSORS};
@@ -48,7 +54,7 @@ pub(super) fn launch(boot: &Boot<'_>, processors: [usize; PROCESSORS]) {
     );
     #[cfg(target_arch = "aarch64")]
     let mut startup = {
-        use limen_server::metal::platform::firmware::treaty::psci::PsciDescription;
+        use metal::firmware::treaty::psci::PsciDescription;
 
         let tree = boot.device_tree_description().unwrap();
         let description = PsciDescription::read(&tree).unwrap().unwrap();

@@ -10,32 +10,27 @@ use core::{
     time::Duration,
 };
 use guest::execution::Resident;
-use limen_server::{
-    basis::{
-        cage::{CageStorage, CloseProgress},
-        unit::{End, Lifecycle},
-    },
-    cross::{
-        admission,
-        continuation::ending,
-        founding::create_user_local,
-        occupancy::{entry, leave},
+use metal::model::{InternalAddress, PhysicalRange};
+use {
+    limen_server::{
+        basis::{
+            cage::{CageStorage, CloseProgress},
+            unit::{End, Lifecycle},
+        },
+        cross::{
+            admission,
+            continuation::ending,
+            founding::create_user_local,
+            occupancy::{entry, leave},
+        },
     },
     metal::{
+        boot::treaty::write,
+        description::treaty::devicetree::DeviceTree,
         interrupt::{
             riscv64::{
-                external::{
-                    Barrier,
-                    plic::{
-                        ContextSlot, Controller, Destination, Failure, Limits, Route, RouteSlot,
-                        Source, SourceSlot, State,
-                    },
-                },
-                internal::{
-                    ipi::Receiver,
-                    supervisor::Reception,
-                    timer::{State as TimerState, Timer},
-                },
+                external::Barrier,
+                internal::{ipi::Receiver, supervisor::Reception},
             },
             treaty::{ClaimConfirmation, ClaimId, RouteControl},
         },
@@ -43,14 +38,19 @@ use limen_server::{
             access::treaty::register::{RegisterMapping, RegisterWindow},
             mmu::internal::Peer as HartPeer,
         },
-        platform::{boot::treaty::write, description::treaty::devicetree::DeviceTree},
         processor::treaty::{
             PlicService, RiscvCpus, RuntimeTrap, UserDoorbell, UserIpiStorage, UserPlicResources,
             UserPlicStorage, UserTimerStorage,
         },
     },
+    metal_riscv64::interrupt::{
+        plic::{
+            ContextSlot, Controller, Destination, Failure, Limits, Route, RouteSlot, Source,
+            SourceSlot, State,
+        },
+        timer::{State as TimerState, Timer},
+    },
 };
-use limen_treaty::model::{InternalAddress, PhysicalRange};
 
 use super::{shared::Peer, smp, user};
 
@@ -125,8 +125,8 @@ pub(super) fn check(
     timer: Timer<'static>,
     software: &mut Option<Receiver>,
 ) -> (Timer<'static>, Reception) {
-    static STORAGE: UserPlicStorage = UserPlicStorage::EMPTY;
-    static TIMER: UserTimerStorage = UserTimerStorage::EMPTY;
+    static STORAGE: UserPlicStorage<Controller<'static, 'static>> = UserPlicStorage::EMPTY;
+    static TIMER: UserTimerStorage<Timer<'static>> = UserTimerStorage::EMPTY;
     static SOFTWARE: UserIpiStorage = UserIpiStorage::EMPTY;
     static CAGE: CageStorage = CageStorage::new();
     static mut PLIC: MaybeUninit<Mapping> = MaybeUninit::uninit();

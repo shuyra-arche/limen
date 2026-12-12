@@ -3,17 +3,15 @@
 use super::pend_material::{Return, install, refund};
 use core::mem::MaybeUninit;
 use limen_server::{
+    allocator::treaty::pool::{GroupSlot, Pool, Stable},
     basis::{
         pend::{EdgeMaterial, Pend, PendPool},
         sign::SignPermit,
     },
     entry::boot::Boot,
-    metal::{
-        memory::allocator::treaty::pool::{GroupSlot, Pool, Stable},
-        sync::treaty::TurnLock,
-    },
+    sync::treaty::TurnLock,
 };
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 type Records = Pool<'static, Stable<Pend<SignPermit>>>;
 

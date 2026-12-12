@@ -1,16 +1,16 @@
 //! Direct STIMECMP access granted by the QEMU/OpenSBI supervisor handoff.
 use core::time::Duration;
-use limen_server::metal::interrupt::treaty::{AbsoluteTimer, TimerEffect};
-use limen_server::metal::platform::boot::treaty as boot_diagnostic;
-use limen_server::{
-    entry::boot::Boot,
+use metal::boot::treaty as boot_diagnostic;
+use metal::interrupt::treaty::{AbsoluteTimer, TimerEffect};
+use {
+    limen_server::entry::boot::Boot,
     metal::{
-        chrono::riscv64::{counter::Counter, description::RiscvTimebase},
-        interrupt::riscv64::internal::{
-            supervisor::Reception,
-            timer::{Failure, State, Timer},
-        },
+        interrupt::riscv64::internal::supervisor::Reception,
         processor::description::riscv64::isa::RiscvIsa,
+    },
+    metal_riscv64::{
+        chrono::{counter::Counter, description::RiscvTimebase},
+        interrupt::timer::{Failure, State, Timer},
     },
 };
 

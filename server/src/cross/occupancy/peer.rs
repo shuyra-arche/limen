@@ -1,14 +1,17 @@
 //! Exact ordinary execution through a published RV64 target peer.
 
 use super::{Error, entry::Start, prepared};
-use crate::{
-    basis::{
-        cell::table::CellPage,
-        room::{Occupancy, Room},
-    },
-    cross::{
-        continuation::{UnitPool, with_unit_room},
-        custody::internal::{Binding, Custody},
+use {
+    crate::{
+        basis::{
+            cell::table::CellPage,
+            room::{Occupancy, Room},
+        },
+        cross::{
+            continuation::{UnitPool, with_unit_room},
+            custody::internal::{Binding, Custody},
+        },
+        sync::treaty::{TurnMode, TurnWorkspace},
     },
     metal::{
         memory::mmu::{
@@ -16,7 +19,6 @@ use crate::{
             treaty::SwitchError,
         },
         processor::treaty::{DispatchSet, LocalExecution, Terminal, cooperative_ready_in},
-        sync::treaty::{TurnMode, TurnWorkspace},
     },
 };
 
@@ -206,7 +208,7 @@ impl PeerDispatch<'_, '_> {
             let start = Start {
                 units,
                 room,
-                dispatchers: dispatchers.records,
+                dispatchers: dispatchers.records(),
                 terminal,
                 entry: binding.entry,
                 funded: None,

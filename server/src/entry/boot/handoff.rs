@@ -1,13 +1,13 @@
 use super::acpi::Acpi;
 use super::{DtbMemory, FirmwareMap, FirmwareRegion, devicetree, physical::Exclusions};
-#[cfg(limen_target)]
-use crate::metal::platform::boot::treaty::Admission;
-use crate::metal::platform::handoff::Descriptions;
-#[cfg(limen_target)]
-use crate::metal::processor::treaty::Major;
-use crate::metal::processor::treaty::ProcessorId;
 use core::ops::Range;
-use limen_treaty::model::PhysicalRange;
+use metal::boot::handoff::Descriptions;
+#[cfg(limen_target)]
+use metal::boot::treaty::Admission;
+use metal::model::PhysicalRange;
+#[cfg(limen_target)]
+use metal::processor::treaty::Major;
+use metal::processor::treaty::ProcessorId;
 
 /// One founding qualification from the trusted major handoff. Its recipient
 /// supplies the actual Cage storage. It grants no memory allocation rights.
@@ -37,7 +37,7 @@ pub struct Boot<'a> {
     #[cfg(limen_target)]
     physical_stacks: [PhysicalRange; 2],
     #[cfg(limen_target)]
-    terminal: crate::metal::processor::treaty::Terminal,
+    terminal: metal::processor::treaty::Terminal,
     #[cfg(limen_target)]
     stack: Range<usize>,
     #[cfg(limen_target)]
@@ -57,7 +57,7 @@ impl<'a> Boot<'a> {
 
     /// The terminal operations supplied by the trusted platform handoff.
     #[cfg(limen_target)]
-    pub const fn terminal(&self) -> crate::metal::processor::treaty::Terminal {
+    pub const fn terminal(&self) -> metal::processor::treaty::Terminal {
         self.terminal
     }
 
@@ -130,7 +130,7 @@ impl<'a> Boot<'a> {
 
     /// CPU scope already checked at the SBI handoff.
     #[cfg(limen_handoff = "sbi")]
-    pub fn riscv_cpus(&self) -> &'a crate::metal::processor::treaty::RiscvCpus<'a> {
+    pub fn riscv_cpus(&self) -> &'a metal::processor::treaty::RiscvCpus<'a> {
         self.descriptions
             .cpus
             .as_ref()
@@ -139,7 +139,7 @@ impl<'a> Boot<'a> {
 
     /// Services probed and retained at this image's SBI handoff.
     #[cfg(limen_handoff = "sbi")]
-    pub fn sbi_services(&self) -> crate::metal::platform::firmware::treaty::sbi::SbiServices {
+    pub fn sbi_services(&self) -> metal::firmware::treaty::sbi::SbiServices {
         self.descriptions.sbi.expect("admitted SBI services")
     }
 

@@ -2,7 +2,7 @@
 
 use core::ptr;
 
-use crate::metal::memory::allocator::treaty::pool::{self, Occupied, Pool};
+use crate::allocator::treaty::pool::{self, Occupied, Pool};
 
 use super::{
     BINDINGS, CageLocator, CageOwner, CloseProgress, Error, HANDLES, RECEIVES, ReceiveState,

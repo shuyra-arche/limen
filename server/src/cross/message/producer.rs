@@ -9,11 +9,9 @@ use crate::{
     },
     cross::{
         continuation::Current,
-        holding::HoldingSource,
-        holding::SourceError,
-        holding::{Admission, CAGE_HOLDING_TURNS},
+        holding::{Admission, CAGE_HOLDING_TURNS, HoldingSource, SourceError},
     },
-    metal::sync::treaty::{TurnMode, TurnWorkspace},
+    sync::treaty::{TurnMode, TurnWorkspace},
 };
 
 fn capture(current: &Current, handle: LocalHandle) -> Result<(Admission<Permit>, Producer), Error> {

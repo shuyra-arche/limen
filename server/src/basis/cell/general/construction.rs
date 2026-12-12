@@ -2,14 +2,14 @@
 
 use core::marker::PhantomData;
 
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
+use crate::allocator::treaty::{InitialAccess, RamPurpose};
 use crate::basis::cell::{
     Admission, Cell, CellId, CellLocator, CellPermit, CellStorage, Error, GeneralMaterial,
     GeneralRecord, Generation, Handle, MappedStorage, Plot, RetainedRange, Rights, SlotBody, State,
     TurnAccess, full_range,
 };
-use crate::metal::memory::allocator::treaty::{InitialAccess, RamPurpose};
 
 use crate::basis::cell::care::Care;
 

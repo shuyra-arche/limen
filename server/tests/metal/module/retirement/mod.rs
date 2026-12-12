@@ -1,26 +1,29 @@
-use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use metal::boot::treaty as boot_diagnostic;
 mod harts;
 mod mapping;
 
 use core::{arch::asm, mem::MaybeUninit, ops::Range, ptr::NonNull};
-use limen_server::{
-    entry::boot::{Boot, Occupant},
+use mapping::PAGE;
+use metal::model::{ByteLength, InternalAddress, PageSize, PhysicalAddress, PhysicalRange};
+use {
+    limen_server::entry::boot::{Boot, Occupant},
     metal::{
-        memory::access::treaty::ram::MappedRange,
-        memory::mmu::{
-            internal::riscv64::{
-                context::Context, description::RiscvMmu, encoder, format::Format,
-                installation::admit_context,
+        memory::{
+            access::treaty::ram::MappedRange,
+            mmu::{
+                internal::riscv64::{
+                    context::Context, description::RiscvMmu, format::Format,
+                    installation::admit_context,
+                },
+                treaty::{GEOMETRY, LeafAccess, LocalContext},
             },
-            treaty::{GEOMETRY, LeafAccess, LocalContext},
         },
         module::treaty::{
             Contract, Layout, Machine, ModuleImage, ModuleSlots, SegmentPermissions, UseError,
         },
     },
+    metal_riscv64::mmu::encoder,
 };
-use limen_treaty::model::{ByteLength, InternalAddress, PageSize, PhysicalAddress, PhysicalRange};
-use mapping::PAGE;
 
 const IMAGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/module.elf"));
 const MODES: [Format; 3] = [Format::Sv39, Format::Sv48, Format::Sv57];
@@ -356,7 +359,7 @@ fn exercise(
     mode: Format,
     image: &'static [u8],
     peer: RiscvMmu<'_>,
-    service: limen_server::metal::platform::firmware::treaty::sbi::HartService,
+    service: metal::firmware::treaty::sbi::HartService,
     resident: &Resident,
     storage: NonNull<Storage>,
 ) {

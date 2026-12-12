@@ -8,16 +8,18 @@ use core::{
     },
 };
 use guest::LocalStorage;
-use limen_server::{
-    basis::nest::DeckPermit,
+use {
+    limen_server::{
+        basis::nest::DeckPermit,
+        sync::treaty::{Supply, TurnMode::Fast},
+    },
     metal::{
+        boot::treaty,
         memory::mmu::{
             internal::{Usage, aarch64::context::Controls},
             treaty::LocalContext,
         },
-        platform::boot::treaty,
         processor::treaty::{Minor, Stack},
-        sync::treaty::{Supply, TurnMode::Fast},
     },
 };
 

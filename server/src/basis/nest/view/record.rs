@@ -5,7 +5,7 @@ use crate::basis::nest::{
     DeckId, MemoId, NestId, Placement, ProtectCompletion, ProtectId, Qualification, ViewRetirement,
 };
 use crate::basis::pend::{RegisteredUse, UseTarget};
-use crate::metal::identity::treaty::{Key, Slot};
+use crate::identity::treaty::{Key, Slot};
 use limen_treaty::model::NestRange;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

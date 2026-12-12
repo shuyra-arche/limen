@@ -8,25 +8,28 @@ pub use ending::end_page_fault;
 pub use parked::Parked;
 
 use crate::cross::continuation::{Current, UnitPool, check_dispatchers, with_unit_room};
-use crate::metal::processor::treaty;
-use crate::{
-    basis::{
-        flat::BoundSource,
-        nest::FaultNotice,
-        nest::{DeckId, DeckPermit, RecoveryAttempt, recovery::fault::FaultTarget},
-        pend::{self, HoldingAccess},
-        room::{LeaveDestination, Occupancy, Room},
-        sign::Sign,
-        unit::fault::{FaultSlot, FaultStep, FaultWait},
+use core::ops::Range;
+pub use error::Error;
+use metal::processor::treaty;
+use {
+    crate::{
+        basis::{
+            flat::BoundSource,
+            nest::{
+                DeckId, DeckPermit, FaultNotice, RecoveryAttempt, recovery::fault::FaultTarget,
+            },
+            pend::{self, HoldingAccess},
+            room::{LeaveDestination, Occupancy, Room},
+            sign::Sign,
+            unit::fault::{FaultSlot, FaultStep, FaultWait},
+        },
+        sync::treaty::{TurnMode, TurnWorkspace},
     },
     metal::{
         chrono::treaty::Deadline,
         processor::treaty::{DispatchSet, PageFaultReport},
-        sync::treaty::{TurnMode, TurnWorkspace},
     },
 };
-use core::ops::Range;
-pub use error::Error;
 
 impl Current {
     /// Pay for the original fault and fix its absolute deadline before executing
@@ -39,7 +42,7 @@ impl Current {
         sign: &'static Sign<'static, N, Occupancy>,
         deadline: Deadline<'_>,
     ) -> Result<(), Error> {
-        if !crate::metal::processor::treaty::page_fault_supported() {
+        if !metal::processor::treaty::page_fault_supported() {
             return Err(Error::Unsupported);
         }
         let occupancy = self.occupancy()?;
@@ -379,13 +382,13 @@ impl<'a> Stopped<'a> {
 pub enum RetirementError {
     State,
     Busy,
-    Acquire(crate::metal::sync::treaty::TurnAcquireError),
+    Acquire(crate::sync::treaty::TurnAcquireError),
     Unit(crate::basis::unit::Error),
     Nest(crate::basis::nest::Error),
 }
 
-impl From<crate::metal::sync::treaty::TurnAcquireError> for RetirementError {
-    fn from(error: crate::metal::sync::treaty::TurnAcquireError) -> Self {
+impl From<crate::sync::treaty::TurnAcquireError> for RetirementError {
+    fn from(error: crate::sync::treaty::TurnAcquireError) -> Self {
         Self::Acquire(error)
     }
 }

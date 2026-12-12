@@ -5,15 +5,17 @@ use limen_server::cross::continuation::ending;
 use limen_server::cross::participation;
 use limen_server::cross::participation::Error as ParticipationError;
 use limen_server::cross::participation::establishment;
-use limen_server::{
-    basis::{
-        cage::CageStorage,
-        room::{Admissions, Occupancy, Participants},
-        unit::{End, KernelProfile, Stacks, UnitRecord},
+use {
+    limen_server::{
+        basis::{
+            cage::CageStorage,
+            room::{Admissions, Occupancy, Participants},
+            unit::{End, KernelProfile, Stacks, UnitRecord},
+        },
+        entry::boot::Boot,
+        sync::treaty::turn_capacity,
     },
-    entry::boot::Boot,
     metal::processor::treaty::Dispatchers,
-    metal::sync::treaty::turn_capacity,
 };
 
 #[cfg(target_arch = "aarch64")]
@@ -35,7 +37,7 @@ fn rejected(
         (
             limen_server::cross::continuation::UnitPool,
             limen_server::basis::room::Room,
-            limen_server::metal::processor::treaty::DispatchSet<Occupancy>,
+            metal::processor::treaty::DispatchSet<Occupancy>,
         ),
         establishment::EstablishFailure<1, 1>,
     >,

@@ -222,7 +222,7 @@ fn ecam_addresses_are_relative_to_the_first_bus_and_within_the_aperture() {
 
 #[test]
 fn resolves_nonidentity_pci_memory_and_rejects_ambiguous_windows() {
-    use limen_treaty::model::{ByteLength, ExternalAddress, PhysicalAddress};
+    use metal::model::{ByteLength, ExternalAddress, PhysicalAddress};
     fn tree_bytes(windows: &[u32]) -> Vec<u8> {
         let mut f = Fixture::root();
         f.node(b"pci");

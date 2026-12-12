@@ -1,13 +1,16 @@
 //! Refusal or deferral of the original Park, its sources or its delivery.
 
-use crate::{
-    basis::{
-        cage::Error as CageError,
-        flat, nest, pend, room,
-        sign::{GrantError, TickError},
-        unit,
+use {
+    crate::{
+        basis::{
+            cage::Error as CageError,
+            flat, nest, pend, room,
+            sign::{GrantError, TickError},
+            unit,
+        },
+        sync::treaty::TurnAcquireError,
     },
-    metal::{processor::treaty, sync::treaty::TurnAcquireError},
+    metal::processor::treaty,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

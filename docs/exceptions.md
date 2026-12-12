@@ -14,7 +14,7 @@ without relying on its previous contents.
 Each entry exchanges the pointer for null using registers. Only the CPU that
 obtains a non-null top switches to it and enters Rust. A nested or concurrent
 exception parks without touching the reporting CPU's stack. The terminal path
-never returns the pointer. [Stack and reporting policy](../server/src/metal/processor/execution/terminal/trap.rs)
+never returns the pointer. [Stack and reporting policy](../metal/src/processor/execution/terminal/trap.rs)
 
 On AArch64 the Image selects the native terminal vectors and the fallback
 entry used by the installed Runtime and the EL0 step. All three paths use
@@ -68,7 +68,7 @@ checks the captured processor, vector and original in-service receipt before
 acknowledging the interrupt. The IRQ stack excludes ordinary synchronization.
 Terminal entries use their own hardware stacks and require no ordinary local
 lookup.
-[Runtime and stack ownership](../server/src/metal/processor/execution/runtime/x86_64/mod.rs)
+[Runtime and stack ownership](../metal/src/processor/execution/dispatch_x86_64/runtime/mod.rs)
 
 ## Failure shutdown
 
@@ -76,4 +76,4 @@ The reporter attempts diagnostic output and requests failure shutdown even if
 the writer refuses a byte. It parks the CPU if reset is unavailable or returns.
 UEFI images supply immutable callbacks valid after Boot Services exit. An RV64
 early trap probes SBI directly because it can precede normal service publication.
-[Terminal](../server/src/metal/processor/execution/terminal/mod.rs)
+[Terminal](../metal/src/processor/execution/terminal/mod.rs)

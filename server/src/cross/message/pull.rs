@@ -9,7 +9,7 @@ use crate::{
         },
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
-    metal::sync::treaty::{TurnMode, TurnWorkspace},
+    sync::treaty::{TurnMode, TurnWorkspace},
 };
 
 impl<const N: usize> Queue<N> {

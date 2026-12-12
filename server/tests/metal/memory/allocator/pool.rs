@@ -6,22 +6,22 @@ use core::{
 };
 use std::vec::Vec;
 
-use crate::{
-    entry::boot::tests::range,
-    metal::{
-        memory::access::treaty::ram::MappedRange,
-        memory::allocator::treaty::{
+use {
+    crate::{
+        allocator::treaty::{
             Allowance, Config, Initial, MappedStorage, Plot,
             pool::{
                 Capacity, Error, Geometry, GroupSlot, Pool, REFERENCE_LIMIT, ReleaseCursor,
                 ReleaseProgress, Retirement, Stable, StableKey, StableLocator,
             },
         },
+        entry::boot::tests::range,
         sync::treaty::{TurnLock, TurnMode::Fast, TurnWorkspace},
     },
+    metal::memory::access::treaty::ram::MappedRange,
 };
 
-use limen_treaty::model::ByteLength;
+use metal::model::ByteLength;
 
 const PAGE: usize = 4096;
 const CONFIG: Config = Config {
@@ -98,12 +98,12 @@ pub(crate) struct FundedPendPool<P: 'static> {
     pub supply: &'static crate::basis::pend::PendPool<P>,
     pub records: &'static Pool<'static, Stable<crate::basis::pend::Pend<P>>>,
     pub(super) edges: &'static Pool<'static, crate::basis::pend::EdgeMaterial>,
-    record_group: crate::metal::memory::allocator::treaty::pool::GroupId,
-    edge_group: crate::metal::memory::allocator::treaty::pool::GroupId,
-    record_receipt: crate::metal::memory::allocator::treaty::pool::GroupReceipt,
-    edge_receipt: crate::metal::memory::allocator::treaty::pool::GroupReceipt,
+    record_group: crate::allocator::treaty::pool::GroupId,
+    edge_group: crate::allocator::treaty::pool::GroupId,
+    record_receipt: crate::allocator::treaty::pool::GroupReceipt,
+    edge_receipt: crate::allocator::treaty::pool::GroupReceipt,
     allowance: Allowance,
-    region: crate::metal::memory::allocator::treaty::RegionId,
+    region: crate::allocator::treaty::RegionId,
 }
 
 pub(crate) fn fund_pend_pool<P: Copy + Send + Sync + 'static>() -> FundedPendPool<P> {
@@ -234,10 +234,7 @@ fn installation_rejection_keeps_the_exact_allocation_and_mapping() {
         unsafe { MappedStorage::prepare(material.take().unwrap(), mapping) }
             .err()
             .unwrap();
-    assert_eq!(
-        reason,
-        crate::metal::memory::allocator::treaty::Error::Range
-    );
+    assert_eq!(reason, crate::allocator::treaty::Error::Range);
     assert_eq!(allocation.id(), first_id);
     assert_eq!(returned.physical(), short);
     assert_eq!(returned.bytes().as_mut_ptr().addr(), bytes_address);
@@ -248,10 +245,7 @@ fn installation_rejection_keeps_the_exact_allocation_and_mapping() {
     let (allocation, mut returned, reason) = unsafe { MappedStorage::prepare(allocation, mapping) }
         .err()
         .unwrap();
-    assert_eq!(
-        reason,
-        crate::metal::memory::allocator::treaty::Error::Range
-    );
+    assert_eq!(reason, crate::allocator::treaty::Error::Range);
     assert_eq!(allocation.id(), first_id);
     assert_eq!(returned.physical(), second_physical);
     assert_eq!(returned.bytes().as_mut_ptr().addr(), bytes_address);
@@ -293,7 +287,7 @@ fn prepaid_position_rejects_material_from_another_construction_at_the_same_addre
     let mut bytes = Page([MaybeUninit::uninit(); PAGE]);
     let pool = Pool::bounded(&mut directory, PAGE).unwrap();
     let mut growth = Some(std::boxed::Box::leak(std::boxed::Box::new(
-        crate::metal::memory::allocator::treaty::pool::Growth::new(physical),
+        crate::allocator::treaty::pool::Growth::new(physical),
     )));
     let (group, receiver) = pool.prepare(&mut growth).unwrap();
     let mut paired = mapped(&mut material, &mut bytes.0);
@@ -331,7 +325,7 @@ fn the_layout_counts_alignment_state_and_zero_sized_values() {
     assert_eq!(paired.as_ref().unwrap().id(), id);
     assert!(material.is_none());
 
-    use crate::metal::memory::allocator::treaty::pool::{VALUE_ALIGNMENT, VALUE_BYTES};
+    use crate::allocator::treaty::pool::{VALUE_ALIGNMENT, VALUE_BYTES};
     #[repr(align(64))]
     struct Boundary([u8; VALUE_BYTES]);
     assert_eq!(size_of::<Boundary>(), VALUE_BYTES);
@@ -535,7 +529,7 @@ fn simultaneous_claims_do_not_share_a_slot() {
 
 #[test]
 fn reserve_and_publish_commit_into_the_held_consumer_record() {
-    use crate::metal::memory::allocator::treaty::Error as SourceError;
+    use crate::allocator::treaty::Error as SourceError;
 
     let [mut material, _] = supplies();
     let mut directory = [GroupSlot::<u64>::EMPTY];
@@ -622,7 +616,7 @@ fn reserve_and_publish_commit_into_the_held_consumer_record() {
 
 #[test]
 fn immediate_occupation_returns_unaccepted_values_and_charges_once() {
-    use crate::metal::memory::allocator::treaty::Error as SourceError;
+    use crate::allocator::treaty::Error as SourceError;
 
     let [mut material, _] = supplies();
     let mut directory = [GroupSlot::<Cell<u64>>::EMPTY];
@@ -723,26 +717,20 @@ fn all_unique_handles_transfer_a_send_value_between_workers() {
             let mut receipt = None;
             pool.reserve(&mut receipt).unwrap();
             reserve.send(receipt.unwrap()).ok().unwrap();
-            let value: crate::metal::memory::allocator::treaty::pool::Prepared<'_, '_, Cell<u64>> =
+            let value: crate::allocator::treaty::pool::Prepared<'_, '_, Cell<u64>> =
                 prepared.recv().unwrap();
             let mut receiver = None;
             value.publish(&mut receiver).ok().unwrap();
             occupy.send(receiver.unwrap()).ok().unwrap();
-            let destroyed: crate::metal::memory::allocator::treaty::pool::DestructionReceipt<
-                '_,
-                '_,
-                Cell<u64>,
-            > = vacant.recv().unwrap();
+            let destroyed: crate::allocator::treaty::pool::DestructionReceipt<'_, '_, Cell<u64>> =
+                vacant.recv().unwrap();
             destroyed.release().ok().unwrap();
         });
         let second = scope.spawn(move || {
-            let token: crate::metal::memory::allocator::treaty::pool::Reservation<
-                '_,
-                '_,
-                Cell<u64>,
-            > = reserved.recv().unwrap();
+            let token: crate::allocator::treaty::pool::Reservation<'_, '_, Cell<u64>> =
+                reserved.recv().unwrap();
             prepare.send(token.initialize(Cell::new(71))).ok().unwrap();
-            let object: crate::metal::memory::allocator::treaty::pool::Occupied<'_, '_, Cell<u64>> =
+            let object: crate::allocator::treaty::pool::Occupied<'_, '_, Cell<u64>> =
                 occupied.recv().unwrap();
             assert_eq!(object.get().get(), 71);
             object.get().set(73);
@@ -758,7 +746,7 @@ fn all_unique_handles_transfer_a_send_value_between_workers() {
 
 #[test]
 fn stable_group_admission_checks_shared_supply_before_any_publication() {
-    use crate::metal::memory::allocator::treaty::Error as SourceError;
+    use crate::allocator::treaty::Error as SourceError;
 
     let [mut material, _] = supplies();
     let mut directory = [GroupSlot::<Stable<u64>>::EMPTY];
@@ -874,7 +862,7 @@ fn stable_group_admission_checks_shared_supply_before_any_publication() {
 
 #[test]
 fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles() {
-    use crate::metal::memory::allocator::treaty::pool::Reclamation;
+    use crate::allocator::treaty::pool::Reclamation;
     use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     use std::{sync::mpsc::sync_channel, thread};
 
@@ -917,9 +905,7 @@ fn stable_references_hold_the_detached_slot_until_an_exclusive_reclaim_settles()
         .unwrap();
     assert_eq!(
         denied.err(),
-        Some(Error::Source(
-            crate::metal::memory::allocator::treaty::Error::Protection
-        ))
+        Some(Error::Source(crate::allocator::treaty::Error::Protection))
     );
     let mut plan = lookup_work.plan();
     pool.plan(&mut plan).unwrap();
@@ -1299,7 +1285,7 @@ fn reserved_turn_contribution_survives_ordinary_reference_saturation() {
 
 #[test]
 fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
-    use crate::metal::memory::allocator::treaty::{
+    use crate::allocator::treaty::{
         Error as SourceError,
         pool::{ManagedCursor, ManagedDiscovery, StablePhase},
     };
@@ -1462,7 +1448,7 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
 
 #[test]
 fn managed_detachment_accepts_only_the_exact_last_reference() {
-    use crate::metal::memory::allocator::treaty::pool::StablePhase;
+    use crate::allocator::treaty::pool::StablePhase;
 
     let [mut material, _] = supplies();
     let mut directory = [GroupSlot::<Stable<TurnLock<u32>>>::EMPTY];
@@ -1713,7 +1699,7 @@ fn ordinary_value_moves_out_without_running_its_destructor_in_the_turn() {
         .unwrap();
     assert_eq!(
         error,
-        Error::Source(crate::metal::memory::allocator::treaty::Error::Protection)
+        Error::Source(crate::allocator::treaty::Error::Protection)
     );
     assert_eq!(pool.capacity().unwrap().free, free - 1);
     assert_eq!(drops.load(Relaxed), 0);
@@ -1899,7 +1885,7 @@ fn a_destructor_with_unknown_outcome_does_not_make_the_slot_reusable() {
 
 #[test]
 fn a_shut_group_keeps_its_original_charge_and_receipt_through_refund() {
-    use crate::metal::memory::allocator::treaty::{Error as SourceError, Pending};
+    use crate::allocator::treaty::{Error as SourceError, Pending};
 
     let ([mut a, mut b], allowance) = supply();
     let region = a.as_ref().unwrap().region();
@@ -1961,10 +1947,8 @@ fn a_shut_group_keeps_its_original_charge_and_receipt_through_refund() {
         panic!("expected the handed-off group from the Pool root");
     };
     let (left, right) = std::thread::scope(|scope| {
-        let left =
-            scope.spawn(|| pool.finish_return(a, crate::metal::sync::treaty::TurnMode::Slow));
-        let right =
-            scope.spawn(|| pool.finish_return(a, crate::metal::sync::treaty::TurnMode::Slow));
+        let left = scope.spawn(|| pool.finish_return(a, crate::sync::treaty::TurnMode::Slow));
+        let right = scope.spawn(|| pool.finish_return(a, crate::sync::treaty::TurnMode::Slow));
         (left.join().unwrap(), right.join().unwrap())
     });
     assert_eq!(left, Ok(done));
@@ -2113,10 +2097,10 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
             RootSupply, SweepProgress, UseTarget,
         },
     };
-    use crate::metal::identity::treaty::Generation;
+    use crate::identity::treaty::Generation;
     use std::boxed::Box;
 
-    crate::metal::processor::executor::local::supply::<7>();
+    crate::sync::local::supply::<7>();
     let funding = fund_pend_pool::<CageBind>();
     let supply = funding.supply;
     let pool = funding.edges;
@@ -2294,7 +2278,7 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
 
     // Cage, Root, parent holding, parent Node, child, and both pools.
     // The default five-node Host fixture cannot admit this operation.
-    crate::metal::processor::executor::local::supply::<7>();
+    crate::sync::local::supply::<7>();
 
     // The largest currently measured authority must be admissible as a
     // complete stable record, rather than a detached permission payload.

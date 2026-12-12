@@ -1,59 +1,59 @@
 //! Build an owned Sv39 successor of the real Bare boot environment.
 //! The guest maps only its retained image, qualified RAM, original DTB and the major's IOMMU control window.
 use limen_server::cross::custody::internal::{Custody, PreparedSharedOffer, RootCustody, Use};
+use metal_riscv64::mmu::format::Descriptors;
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
 use limen_server::basis::nest::ViewStorage;
 use limen_server::basis::nest::{DeckClose, DeckPublication};
 use limen_server::cross::custody::external;
 use limen_server::cross::holding::{CageSource, SourceError};
-use limen_server::metal::memory::mmu::internal::InternalFormat;
-use limen_server::metal::memory::mmu::internal::{QualifiedRoot, Usage, map_leaf, read_private};
-use limen_server::metal::memory::mmu::table::TableId;
+use metal::memory::mmu::internal::{QualifiedRoot, Usage, map_leaf, read_private};
+use metal::memory::mmu::table::TableId;
 
 use limen_server::cross::span::{
     Error as DeliveryError, derive_reserve_to_cage, reserve_nest_span, transfer_reserve_to_cage,
 };
-use limen_server::{
-    basis::{
-        cage::{self, CageStorage, Cancel, CloseProgress},
-        cell::table::{CellPage, TableError, publish as publish_table_cell},
-        cell::{CellPermit, CellStorage},
-        nest::{self, DeckStorage, MemoStorage, Nest, NestReserve, Progress, SpanStorage},
-        pend::{
-            self, EdgeMaterial, HoldingSlot, Pend, PendPool, RecordCursor, RecordDiscovery,
-            RetirementProgress, RootSupply,
-            initial::{Handle, Initial, InitialSpend},
-        },
-        service::Grant as RouteGrant,
-        unit::UnitPermit,
-    },
-    entry::boot::Boot,
-    metal::{
-        memory::{
-            allocator::treaty::{
-                AllocationConstruction, AllocationId, Allocator, Allowance, Config,
-                LookupObservation, MappedStorage, RamPurpose, Request, Search,
-                pool::{self, GroupId, GroupReceipt, GroupSlot, Pool, Retirement, Stable},
-            },
-            mmu::{
-                internal::riscv64::{
-                    context::Context,
-                    description::{MaximumMode, RiscvMmu},
-                    format::Format,
-                    installation::admit_context,
-                },
-                treaty::{LeafAccess, Memory},
-            },
-        },
-        sync::treaty::{TurnAcquireError, TurnMode::Fast},
-    },
-};
-use limen_treaty::model::{
+use metal::model::{
     Alignment, ByteLength, InternalAddress, InternalRange, PhysicalAddress, PhysicalRange,
 };
+use {
+    limen_server::{
+        allocator::treaty::{
+            AllocationConstruction, AllocationId, Allocator, Allowance, Config, LookupObservation,
+            MappedStorage, RamPurpose, Request, Search,
+            pool::{self, GroupId, GroupReceipt, GroupSlot, Pool, Retirement, Stable},
+        },
+        basis::{
+            cage::{self, CageStorage, Cancel, CloseProgress},
+            cell::{
+                CellPermit, CellStorage,
+                table::{CellPage, TableError, publish as publish_table_cell},
+            },
+            nest::{self, DeckStorage, MemoStorage, Nest, NestReserve, Progress, SpanStorage},
+            pend::{
+                self, EdgeMaterial, HoldingSlot, Pend, PendPool, RecordCursor, RecordDiscovery,
+                RetirementProgress, RootSupply,
+                initial::{Handle, Initial, InitialSpend},
+            },
+            service::Grant as RouteGrant,
+            unit::UnitPermit,
+        },
+        entry::boot::Boot,
+        sync::treaty::{TurnAcquireError, TurnMode::Fast},
+    },
+    metal::memory::mmu::{
+        internal::riscv64::{
+            context::Context,
+            description::{MaximumMode, RiscvMmu},
+            format::Format,
+            installation::admit_context,
+        },
+        treaty::{LeafAccess, Memory},
+    },
+};
 
-use limen_server::metal::memory::mmu::internal::{OwnedBranch, OwnedTable};
+use metal::memory::mmu::internal::{OwnedBranch, OwnedTable};
 
 type TableStore = OwnedTable<CellPage>;
 type TableBranch = OwnedBranch<CellPage>;
@@ -304,8 +304,10 @@ impl Tree<'_> {
         } else {
             &mut branches[..]
         };
-        let store = table
-            .write(TableStore::for_level(InternalFormat::Riscv64(FORMAT), level, links).unwrap());
+        let store = table.write(
+            TableStore::for_level(metal_riscv64::mmu::format::internal(FORMAT), level, links)
+                .unwrap(),
+        );
         let id = publish_table_cell(store, &CELLS[slot], self.handle, material, Fast)
             .ok()
             .unwrap();
@@ -472,9 +474,7 @@ fn prepare_tree(
 #[inline(never)]
 fn check_leaf(active: &mut Usage<'_, '_, CellPage>, witness: u64, read_only: u64, writable: u64) {
     // Retain the actual live leaf slot, not a second private byte borrow.
-    use limen_server::{
-        metal::memory::mmu::internal::TranslationPhase, metal::memory::mmu::treaty::SwitchError,
-    };
+    use metal::memory::mmu::{internal::TranslationPhase, treaty::SwitchError};
     let address = InternalAddress::new(ALIAS + PAGE);
     let target = PhysicalAddress::new(witness);
     let mut edit = active
@@ -548,7 +548,7 @@ fn check_leaf(active: &mut Usage<'_, '_, CellPage>, witness: u64, read_only: u64
 fn check_retained_root<'control, 'scope>(
     tree: &Tree<'_>,
     root: Node,
-    control: &'control mut limen_server::metal::memory::mmu::treaty::LocalContext<'scope>,
+    control: &'control mut metal::memory::mmu::treaty::LocalContext<'scope>,
     boot: &Boot<'_>,
 ) -> Usage<'control, 'scope, CellPage> {
     let charged = tree.allowance.balance().unwrap();
@@ -566,7 +566,7 @@ fn check_retained_root<'control, 'scope>(
         Err(TableError::State)
     );
     assert!(retired.is_none());
-    limen_server::metal::platform::boot::treaty::write("BEGIN native root installation\n");
+    metal::boot::treaty::write("BEGIN native root installation\n");
     unsafe { active.install() }.unwrap();
     assert_eq!(Context::current(), Context::paged(FORMAT, physical));
     let (mut active, error) = active
@@ -583,7 +583,7 @@ fn check_retained_root<'control, 'scope>(
     // There is no installation of the original root on either hart. An
     // unrelated complete refund cannot spend its actual reserved pages.
     let mut unused_retirement = unused_root.begin_retirement(Fast).ok().unwrap();
-    use limen_server::metal::memory::mmu::table::TableProgress;
+    use metal::memory::mmu::table::TableProgress;
     assert!((0..8).any(|_| unused_retirement.advance(Fast).unwrap() == TableProgress::Complete));
     assert_eq!(unused_retirement.advance(Fast), Ok(TableProgress::Complete));
     assert_eq!(unused.store.locate(unused.allocation), Ok(None));
@@ -600,7 +600,7 @@ fn check_retained_root<'control, 'scope>(
     let mut active = unsafe { detached.bind(control, Fast) }.ok().unwrap();
     unsafe { active.install() }.unwrap();
     assert_eq!(Context::current(), Context::paged(FORMAT, physical));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS retained-root harts=2 withdrawn=2 zero-resident=1 independent-refund=1 same-root=1 live-detach-denied=1\n",
     );
     active
@@ -644,9 +644,16 @@ fn check_contexts(
     static FILL: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     let (other_root, _) = device_projection::empty_path(tree, format, 6);
     let (mut other_custody, other_admin, _) = unsafe {
-        external::attach_owned(
+        external::attach_owned_provided(
             owner,
             other_root,
+            {
+                static mut ROOT_SLOT: external::RootSlot<
+                    limen_server::basis::cell::table::CellPage,
+                    metal_riscv64::mmu::iommu::Controller<'static>,
+                > = external::RootSlot::new();
+                &mut *(&raw mut ROOT_SLOT)
+            },
             {
                 static CLOSE: DeckClose = DeckClose::new();
                 DeckPublication::new(RootSupply::new(context_supply, &FILL), &CLOSE)
@@ -800,7 +807,7 @@ fn check_contexts(
     context_authority::settle(nest, owner.id(), context_supply);
     assert_eq!(tree.allowance.balance(), Ok(balance));
     assert_eq!(nest.observe_deck(primary), Ok(primary_view));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS nest-context retained=2 capacity-return=1 reused=1 stale=1 independent-refund=1 derive=1 revoke=1\n",
     );
 }
@@ -847,7 +854,7 @@ fn check_private_image(
             },
         );
     }
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS nest-private-rx contexts=2 harts=2 primary-fetch=1 peer-unmapped=1 peer-fetch-fault=1 primary-still-executable=1 primary-reauthorized=1 original-refund=1\n",
     );
 }
@@ -1169,7 +1176,7 @@ fn check_processor_context(
     bind.release().unwrap();
     admin.release().unwrap();
     context_authority::settle(nest, owner.id(), context_supply);
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS nest-cpu contexts=2 harts=2 concurrent-roots=1 delayed-refund=1 peer-withdrawn=1 primary-retained=1\n",
     );
     pager
@@ -1296,10 +1303,10 @@ fn check_installation_close(
         context_authority::settle(nest, owner.id(), context_supply);
         assert_eq!(primary.allowance.balance(), Ok(before));
     }
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS nest-install-claim close-first-no-install=1 claim-first-native-complete=1 closed-ready-denied=1 original-root-returned=2 original-refund=2\n",
     );
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS nest-root-reassignment same-deck=1 open=1 same-root=1 pending-not-returned=1 other-hart=1 stale-binding=1 original-refund=1\n",
     );
 }
@@ -1325,9 +1332,7 @@ fn drain_last_context(
     distinct::protect_during_close(owner, tree, boot, last_context, supply);
     smp::withdraw_context(last_context);
     assert_eq!(last_custody.observe_use(), Ok(Some(Use::Returned)));
-    limen_server::metal::platform::boot::treaty::write(
-        "PASS nest-cpu parent-close-before-install=1 resident-reused=1\n",
-    );
+    metal::boot::treaty::write("PASS nest-cpu parent-close-before-install=1 resident-reused=1\n");
     // The parent's logical cursor discovers the child; its original custody
     // returns that tree before the primary installation is withdrawn.
     for _ in 0..18 {
@@ -1361,7 +1366,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
     if !VIEW_ONLY {
         smp::check_pool(boot);
     }
-    limen_server::metal::platform::boot::treaty::write("BEGIN owned root construction\n");
+    metal::boot::treaty::write("BEGIN owned root construction\n");
     assert_eq!(Context::current(), Some(Context::BARE));
     let device_tree = boot.device_tree_description().unwrap();
     let device_registers = (!VIEW_ONLY).then(|| device::registers(&device_tree));
@@ -1568,7 +1573,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
         unsafe { active.install() }.unwrap();
         cell_supply.check(&tree, edge_pool);
         check_leaf(&mut active, witness, read_only, writable);
-        limen_server::metal::platform::boot::treaty::write("PASS native leaf editing\n");
+        metal::boot::treaty::write("PASS native leaf editing\n");
     }
 
     unsafe {
@@ -1768,7 +1773,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
         );
         let left = (left.store, left.id);
         let right = (right.store, right.id);
-        limen_server::metal::platform::boot::treaty::write("BEGIN ordinary mapping\n");
+        metal::boot::treaty::write("BEGIN ordinary mapping\n");
         unsafe {
             mapping::check(
                 &mut owner,
@@ -1832,7 +1837,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
             asm!("ld {}, 0({})", out(reg) witness, in(reg) ALIAS, options(nostack, readonly))
         };
         assert_eq!(witness, WITNESS.0[0]);
-        limen_server::metal::platform::boot::treaty::write("BEGIN owned root retirement\n");
+        metal::boot::treaty::write("BEGIN owned root retirement\n");
         drain_last_context(
             nest,
             &mut owner,
@@ -1861,7 +1866,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
     }
     assert_eq!(allowance.balance(), Ok(original));
     if !VIEW_ONLY {
-        limen_server::metal::platform::boot::treaty::write(
+        metal::boot::treaty::write(
             "PASS shared-root-close real-claimed-hart=1 owner-close=1 rejects-install=1 retains-exact-pages=1 local-return=1 original-refund=1\n",
         );
     }
@@ -1901,9 +1906,9 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
         } else {
             "PASS view-withdrawal supplies-restored=1\n"
         };
-        limen_server::metal::platform::boot::treaty::write(marker);
+        metal::boot::treaty::write(marker);
     } else {
-        limen_server::metal::platform::boot::treaty::write(
+        metal::boot::treaty::write(
             "PASS owned sv39 image-rx-ro-rw=1 ram=1 dtb=1 native-root=1 alias=1 restore=1 refund=1\n",
         );
     }
@@ -1951,23 +1956,39 @@ fn check_reserve_authority(
     let window = page(start);
     let (original, revoker) = owner
         .reserve_issuer()
-        .issue_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
+        .issue_reserve(
+            RootSupply::new(supply, receiver),
+            limen_server::basis::nest::logical_range(window),
+            Fast,
+        )
         .unwrap();
     assert_eq!(
-        owner.reserve_span_authorized(page(start + PAGE).into(), original, Fast),
+        owner.reserve_span_authorized(
+            limen_server::basis::nest::logical_range(page(start + PAGE)),
+            original,
+            Fast
+        ),
         Err(nest::Error::Scope)
     );
     let span = owner
-        .reserve_span_authorized(window.into(), original, Fast)
+        .reserve_span_authorized(
+            limen_server::basis::nest::logical_range(window),
+            original,
+            Fast,
+        )
         .unwrap();
     revoker.revoke().unwrap();
     assert_eq!(
-        owner.reserve_span_authorized(window.into(), original, Fast),
+        owner.reserve_span_authorized(
+            limen_server::basis::nest::logical_range(window),
+            original,
+            Fast
+        ),
         Err(nest::Error::Pend(pend::Error::Revoked))
     );
     assert_eq!(
         owner.nest().observe_span(span).unwrap().range,
-        window.into()
+        limen_server::basis::nest::logical_range(window)
     );
     owner.nest().begin_release_span(span).unwrap();
     owner.finish_release_span(span).unwrap();
@@ -1978,15 +1999,27 @@ fn check_reserve_authority(
 
     let (reissued, _) = owner
         .reserve_issuer()
-        .issue_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
+        .issue_reserve(
+            RootSupply::new(supply, receiver),
+            limen_server::basis::nest::logical_range(window),
+            Fast,
+        )
         .unwrap();
     assert!(matches!(revoker.revoke(), Err(pend::Error::Receiver)));
     assert_eq!(
-        owner.reserve_span_authorized(window.into(), original, Fast),
+        owner.reserve_span_authorized(
+            limen_server::basis::nest::logical_range(window),
+            original,
+            Fast
+        ),
         Err(nest::Error::Pend(pend::Error::Receiver))
     );
     let next = owner
-        .reserve_span_authorized(window.into(), reissued, Fast)
+        .reserve_span_authorized(
+            limen_server::basis::nest::logical_range(window),
+            reissued,
+            Fast,
+        )
         .unwrap();
     assert_ne!(next, span);
     owner.nest().begin_release_span(next).unwrap();
@@ -2024,7 +2057,7 @@ fn check_reserve_authority(
             supply,
             &space,
             child_receive,
-            page(start + PAGE).into(),
+            limen_server::basis::nest::logical_range(page(start + PAGE)),
             Fast,
         ),
         Err(DeliveryError::Nest(nest::Error::Scope)),
@@ -2036,7 +2069,7 @@ fn check_reserve_authority(
         supply,
         &space,
         child_receive,
-        window.into(),
+        limen_server::basis::nest::logical_range(window),
         Fast,
     )
     .unwrap();
@@ -2059,8 +2092,13 @@ fn check_reserve_authority(
         Fast,
     )
     .unwrap();
-    let authorized =
-        reserve_nest_span((peer_source, transferred), &mut *owner, window.into(), Fast).unwrap();
+    let authorized = reserve_nest_span(
+        (peer_source, transferred),
+        &mut *owner,
+        limen_server::basis::nest::logical_range(window),
+        Fast,
+    )
+    .unwrap();
     owner.nest().begin_release_span(authorized).unwrap();
     owner.finish_release_span(authorized).unwrap();
     peer_source.release(transferred, Fast).unwrap();
@@ -2072,12 +2110,23 @@ fn check_reserve_authority(
     assert_eq!(peer.advance_close(Fast), Ok(CloseProgress::Retired));
     assert_eq!(space.receipts().result(receive), Ok(Some(moved)));
     assert_eq!(
-        reserve_nest_span((source, moved), &mut *owner, window.into(), Fast),
+        reserve_nest_span(
+            (source, moved),
+            &mut *owner,
+            limen_server::basis::nest::logical_range(window),
+            Fast
+        ),
         Err(DeliveryError::Source(SourceError::Cage(
             cage::Error::StaleHandle
         ))),
     );
-    let authorized = reserve_nest_span((source, child), &mut *owner, window.into(), Fast).unwrap();
+    let authorized = reserve_nest_span(
+        (source, child),
+        &mut *owner,
+        limen_server::basis::nest::logical_range(window),
+        Fast,
+    )
+    .unwrap();
     let child_id = child_revocation.revoke().unwrap().pend_id();
     drop(child_revocation);
     let mut cursor = RecordCursor::default();
@@ -2108,7 +2157,7 @@ fn check_reserve_authority(
     reserve_root(owner, supply, reissued.pend_id())
         .reclaim(Fast)
         .unwrap();
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS nest-reserve-authority scope=1 revoke=1 stale=1 settlement=1 share=1 transfer=1 derive=1 space=1\n",
     );
 }
@@ -2124,10 +2173,18 @@ fn check_pooled_pend(
     let window = address.range(ByteLength::new(PAGE)).unwrap();
     let (holding, revoker) = owner
         .reserve_issuer()
-        .issue_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
+        .issue_reserve(
+            RootSupply::new(supply, receiver),
+            limen_server::basis::nest::logical_range(window),
+            Fast,
+        )
         .unwrap();
     let span = owner
-        .reserve_span_authorized(window.into(), holding, Fast)
+        .reserve_span_authorized(
+            limen_server::basis::nest::logical_range(window),
+            holding,
+            Fast,
+        )
         .unwrap();
     let sweep = revoker.revoke().unwrap();
     let root = reserve_root(owner, supply, holding.pend_id());
@@ -2153,7 +2210,11 @@ fn check_pooled_pend(
     root.reclaim(Fast).unwrap();
     let (next, _) = owner
         .reserve_issuer()
-        .issue_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
+        .issue_reserve(
+            RootSupply::new(supply, receiver),
+            limen_server::basis::nest::logical_range(window),
+            Fast,
+        )
         .unwrap();
     assert_ne!(next.pend_id(), holding.pend_id());
     assert_eq!(holding.release(), Err(pend::Error::Receiver));
@@ -2178,7 +2239,11 @@ fn check_cage_pooled_record(
         .unwrap();
     let (parent, parent_revoker) = owner
         .reserve_issuer()
-        .issue_reserve(RootSupply::new(supply, receiver), window.into(), Fast)
+        .issue_reserve(
+            RootSupply::new(supply, receiver),
+            limen_server::basis::nest::logical_range(window),
+            Fast,
+        )
         .unwrap();
     let cage = EXTRA_SPACE.create().unwrap();
     let observer = cage.receipts();
@@ -2192,11 +2257,11 @@ fn check_cage_pooled_record(
                 supply,
                 &cage,
                 receive,
-                window.into(),
+                limen_server::basis::nest::logical_range(window),
                 Fast
             ),
             Err(DeliveryError::Acquire(
-                limen_server::metal::sync::treaty::TurnAcquireError::Busy
+                limen_server::sync::treaty::TurnAcquireError::Busy
             ))
         ));
         assert_eq!(observer.result(receive), Ok(None));
@@ -2218,7 +2283,7 @@ fn check_cage_pooled_record(
             supply,
             &cage,
             receive,
-            window.into(),
+            limen_server::basis::nest::logical_range(window),
             Fast
         ),
         Err(DeliveryError::Cage(cage::Error::Pend(pend::Error::Pool(
@@ -2240,7 +2305,7 @@ fn check_cage_pooled_record(
         supply,
         &cage,
         receive,
-        window.into(),
+        limen_server::basis::nest::logical_range(window),
         Fast,
     )
     .unwrap();
@@ -2310,7 +2375,7 @@ fn check_cage_pooled_record(
         assert_eq!(close.advance_close(Fast), Ok(CloseProgress::Pending));
     }
     assert_eq!(close.advance_close(Fast), Ok(CloseProgress::Retired));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS cage-pooled-record supply-busy=1 reclaim-busy=1 full=1 settled-first=1 rediscovered=1 returned=1\n",
     );
 }

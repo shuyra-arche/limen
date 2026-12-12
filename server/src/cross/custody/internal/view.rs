@@ -1,36 +1,40 @@
 //! Actual Internal leaf preparation, editing, synchronization and completion.
 use super::Custody;
-use crate::{
-    basis::{
-        cell::{
-            self, Rights, UseCandidate, UseId, UseReceiver,
-            table::{CellPage, TableError},
+use {
+    crate::{
+        basis::{
+            cell::{
+                self, Rights, UseCandidate, UseId, UseReceiver,
+                table::{CellPage, TableError},
+            },
+            flat::BoundSource,
+            nest::{
+                CustodyPosition, DeckLocator, DeckPermit, Error, MemoSource, Placement, Progress,
+                ProjectRequest, ProtectCompletion, ProtectId, ProtectRequest, Qualification,
+                RecoveryAttempt, RecoveryDecision, RecoveryInput, SpanId, ViewId, ViewPhase,
+                ViewProgress,
+                view::{Installation, PROJECTION_PINS, PROJECTION_TURNS, View},
+            },
+            pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
-        flat::BoundSource,
-        nest::{
-            CustodyPosition, DeckLocator, DeckPermit, Error, MemoSource, Placement, Progress,
-            ProjectRequest, ProtectCompletion, ProtectId, ProtectRequest, Qualification,
-            RecoveryAttempt, RecoveryDecision, RecoveryInput, SpanId, ViewId, ViewPhase,
-            ViewProgress,
-            view::{Installation, PROJECTION_PINS, PROJECTION_TURNS, View},
+        cross::custody::{
+            effect::{
+                EffectLease, EffectStorage, EffectTicket, Effects as BorrowedEffects,
+                PreparedEffect,
+            },
+            recovery::Publish,
         },
-        pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
+        sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
-    cross::custody::{
-        effect::{
-            EffectLease, EffectStorage, EffectTicket, Effects as BorrowedEffects, PreparedEffect,
-        },
-        recovery::Publish,
-    },
-    metal::{
-        memory::mmu::{
-            internal::{PAGE_BYTES, Translation, TranslationPhase, Usage},
-            treaty::{LeafAccess, Privilege},
-        },
-        sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
+    metal::memory::mmu::{
+        internal::{PAGE_BYTES, Translation, TranslationPhase, Usage},
+        treaty::{LeafAccess, Privilege},
     },
 };
-use limen_treaty::model::{InternalAddress, NestRange, PhysicalRange};
+use {
+    limen_treaty::model::NestRange,
+    metal::model::{InternalAddress, PhysicalRange},
+};
 
 pub type Effects<const N: usize> = EffectStorage<Translation<CellPage>, N>;
 struct Preparation {
@@ -80,7 +84,7 @@ impl Work {
         self.effects.editing().map(|ticket| ticket.projection)
     }
 
-    fn free_effect(&self) -> Result<crate::metal::identity::treaty::Slot, Error> {
+    fn free_effect(&self) -> Result<crate::identity::treaty::Slot, Error> {
         if let Some(prepared) = &self.prepared {
             return Ok(prepared.reservation.slot());
         }
@@ -115,7 +119,7 @@ impl Work {
         self.effects.cancel(preparation.reservation);
     }
 
-    fn publish_effect(&mut self, slot: crate::metal::identity::treaty::Slot, id: ViewId) {
+    fn publish_effect(&mut self, slot: crate::identity::treaty::Slot, id: ViewId) {
         let preparation = self.prepared.take().expect("original leaf preparation");
         assert_eq!(preparation.reservation.slot(), slot);
         self.effects
@@ -317,7 +321,7 @@ impl Custody<'static, 'static> {
                 }
                 let effect = work.effect(effect_ticket(original.projection(), id)?)?;
                 if effect.phase() != TranslationPhase::Active
-                    || NestRange::from(effect.range()) != original.range
+                    || crate::basis::nest::logical_range(effect.range()) != original.range
                     || effect.access() != LeafAccess::ReadWrite
                 {
                     return Err(Error::State);
@@ -336,7 +340,7 @@ pub(crate) struct MapInput {
     placement: Placement,
     range: NestRange,
     access: cell::UseCandidate,
-    leaf: crate::metal::memory::mmu::treaty::LeafAccess,
+    leaf: metal::memory::mmu::treaty::LeafAccess,
     privilege: Privilege,
     authorization: Option<crate::basis::pend::Registration>,
     qualification: &'static Qualification,
@@ -357,8 +361,9 @@ impl Editor<'_, '_, '_> {
         let input = receiver.discover_access(access).map_err(Error::Cell)?;
         let (input, leaf) = projection_leaf(input).map_err(Error::Cell)?;
         let physical = input.physical();
-        let range: limen_treaty::model::NestRange =
-            address.range(physical.length()).ok_or(Error::Scope)?.into();
+        let range: limen_treaty::model::NestRange = crate::basis::nest::logical_range(
+            address.range(physical.length()).ok_or(Error::Scope)?,
+        );
         let binding = self.binding;
         let qualification = self.qualification;
         let (authorization, custody) = binding.state().acquire(|state| {
@@ -501,7 +506,7 @@ impl Editor<'_, '_, '_> {
                     .native;
                 if translation.phase() != TranslationPhase::Prepared
                     || translation.physical() != input.physical()
-                    || NestRange::from(translation.range()) != candidate.range
+                    || crate::basis::nest::logical_range(translation.range()) != candidate.range
                     || translation.access() != candidate.leaf
                     || translation.privilege() != candidate.privilege
                 {
@@ -546,7 +551,7 @@ impl Editor<'_, '_, '_> {
 pub(crate) struct Editor<'a, 'control, 'scope> {
     pub(crate) binding: DeckLocator,
     pub(crate) qualification: &'static Qualification,
-    pub(crate) root: &'a mut crate::metal::memory::mmu::internal::Usage<'control, 'scope, CellPage>,
+    pub(crate) root: &'a mut metal::memory::mmu::internal::Usage<'control, 'scope, CellPage>,
     pub(crate) work: &'a mut Work,
 }
 
@@ -554,7 +559,7 @@ impl<'a, 'control, 'scope> Editor<'a, 'control, 'scope> {
     pub(crate) fn processor(
         binding: DeckLocator,
         qualification: &'static Qualification,
-        root: &'a mut crate::metal::memory::mmu::internal::Usage<'control, 'scope, CellPage>,
+        root: &'a mut metal::memory::mmu::internal::Usage<'control, 'scope, CellPage>,
         work: &'a mut Work,
     ) -> Self {
         Self {
@@ -575,10 +580,7 @@ impl<'a, 'control, 'scope> Editor<'a, 'control, 'scope> {
 
     pub(crate) fn with_fault_usage<R>(
         &self,
-        query: impl FnOnce(
-            DeckLocator,
-            &crate::metal::memory::mmu::internal::Usage<'_, '_, CellPage>,
-        ) -> R,
+        query: impl FnOnce(DeckLocator, &metal::memory::mmu::internal::Usage<'_, '_, CellPage>) -> R,
     ) -> R {
         query(self.binding, self.root)
     }
@@ -673,7 +675,7 @@ impl Editor<'_, '_, '_> {
                     .work
                     .effect(effect_ticket(original.projection(), id)?)?;
                 if effect.phase() != TranslationPhase::Active
-                    || NestRange::from(effect.range()) != original.range
+                    || crate::basis::nest::logical_range(effect.range()) != original.range
                     || rights(effect.access()) != original.projection().rights()
                 {
                     return Err(Error::State);
@@ -699,7 +701,11 @@ impl Editor<'_, '_, '_> {
         if phase == ViewPhase::Installing {
             if let Err(error) = unsafe { self.root.install_translation(translation, mode) } {
                 let error = Error::from(error);
-                if error != Error::Table(TableError::Acquire(TurnAcquireError::Busy)) {
+                if error
+                    != Error::Table(TableError::Acquire(
+                        metal::memory::mmu::treaty::AcquireError::Busy,
+                    ))
+                {
                     self.work.failed_install = true;
                 }
                 return Err(error);
@@ -731,7 +737,11 @@ impl Editor<'_, '_, '_> {
         if phase == ViewPhase::Protecting {
             if let Err(error) = unsafe { self.root.advance_protection(translation, mode) } {
                 let error = Error::from(error);
-                if error != Error::Table(TableError::Acquire(TurnAcquireError::Busy)) {
+                if error
+                    != Error::Table(TableError::Acquire(
+                        metal::memory::mmu::treaty::AcquireError::Busy,
+                    ))
+                {
                     self.work.failed_install = true;
                 }
                 return Err(error);
@@ -743,7 +753,7 @@ impl Editor<'_, '_, '_> {
             return nest.finish_protect(id, qualification, mode, move |original| {
                 let translation = work.editing(ticket);
                 if effect_ticket(original.projection(), id)? != ticket
-                    || original.range != translation.range().into()
+                    || original.range != crate::basis::nest::logical_range(translation.range())
                 {
                     return Err(Error::State);
                 }
@@ -901,7 +911,7 @@ impl Editor<'_, '_, '_> {
                             .as_ref()
                             .expect("original prepared translation")
                             .native;
-                        if NestRange::from(translation.range()) != relation.range
+                        if crate::basis::nest::logical_range(translation.range()) != relation.range
                             || translation.physical() != physical
                             || translation.access() != leaf
                             || translation.privilege() != privilege
@@ -1063,7 +1073,7 @@ impl Editor<'_, '_, '_> {
             projection: id,
         };
         let translation = self.work.effect(ticket)?;
-        if NestRange::from(translation.range()) != range {
+        if crate::basis::nest::logical_range(translation.range()) != range {
             return Err(Error::Scope);
         }
         let native_rights = self::rights(translation.access());
@@ -1326,7 +1336,7 @@ impl Editor<'_, '_, '_> {
         }
         let result = self.binding.locator().settle_projection(
             id,
-            translation.range().into(),
+            crate::basis::nest::logical_range(translation.range()),
             Some(work.ticket().slot),
             translation.physical(),
             rights(translation.access()),

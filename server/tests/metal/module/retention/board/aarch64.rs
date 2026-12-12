@@ -1,8 +1,10 @@
-use limen_server::metal::module::treaty::Machine;
-use limen_server::metal::{
-    platform::description::treaty::devicetree::DeviceTree,
-    platform::firmware::treaty::psci::{Conduit, PsciDescription},
-    platform::firmware::uefi::DeviceTree as LoaderTree,
+use metal::module::treaty::Machine;
+use metal::{
+    description::treaty::devicetree::DeviceTree,
+    firmware::{
+        treaty::psci::{Conduit, PsciDescription},
+        uefi::DeviceTree as LoaderTree,
+    },
     processor::description::aarch64::cpu::Aarch64Cpus,
 };
 use metal_platform::uefi::PsciTransport;

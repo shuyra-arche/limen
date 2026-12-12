@@ -2,7 +2,7 @@
 
 use core::ptr;
 
-use limen_treaty::model::{ByteLength, ByteRange, PhysicalAddress, PhysicalRange};
+use metal::model::{ByteLength, ByteRange, PhysicalAddress, PhysicalRange};
 
 use crate::basis::cell::usage::audience::ConsumerKey;
 use crate::basis::cell::{

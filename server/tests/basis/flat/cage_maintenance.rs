@@ -8,14 +8,17 @@ use crate::{
     },
     cross::holding::CageSource,
 };
-use limen_treaty::model::{PageCount, PageOffset, PageSize};
+use {
+    limen_treaty::model::PageOffset,
+    metal::model::{PageCount, PageSize},
+};
 
 use super::{Error, TurnMode, share_maintenance_to_cage};
 
 #[test]
 fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
     // Deriving from a child adds its own Node to the seven-Turn root path.
-    crate::metal::processor::executor::local::supply::<8>();
+    crate::sync::local::supply::<8>();
     let mode = TurnMode::Slow;
     let holdings = Box::leak(Box::new(SlotStorage::<2>::new()));
     let slot = Box::leak(Box::new(FlatStorage::new(holdings).unwrap()));
@@ -33,7 +36,7 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
         let home = &home;
         scope
             .spawn(move || {
-                crate::metal::processor::executor::local::supply::<4>();
+                crate::sync::local::supply::<4>();
                 assert!(matches!(
                     candidate.publish_in(
                         home.directory(),
@@ -43,7 +46,7 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
                         mode
                     ),
                     Err(crate::basis::flat::Error::Acquire(
-                        crate::metal::sync::treaty::TurnAcquireError::Capacity
+                        crate::sync::treaty::TurnAcquireError::Capacity
                     ))
                 ));
             })
@@ -59,9 +62,13 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
             mode,
         )
         .unwrap();
-    let full = PageOffset::new(0).range(PageCount::new(2)).unwrap();
-    let narrow = PageOffset::new(0).range(PageCount::new(1)).unwrap();
-    let flat_funding = crate::metal::memory::allocator::fund_pend_pool::<FlatPermit>();
+    let full = PageOffset::new(0)
+        .range(limen_treaty::model::PageCount::new(2))
+        .unwrap();
+    let narrow = PageOffset::new(0)
+        .range(limen_treaty::model::PageCount::new(1))
+        .unwrap();
+    let flat_funding = crate::allocator::fund_pend_pool::<FlatPermit>();
     let supply = flat_funding.supply;
     let initial = flat_funding.records.capacity().unwrap();
     let root = &*Box::leak(Box::new(HoldingSlot::new()));
@@ -97,11 +104,11 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
         let flat = &flat;
         scope
             .spawn(move || {
-                crate::metal::processor::executor::local::supply::<6>();
+                crate::sync::local::supply::<6>();
                 assert!(matches!(
                     issuer.derive_maintenance(flat, held, supply, child, narrow, mode),
                     Err(crate::basis::flat::Error::Acquire(
-                        crate::metal::sync::treaty::TurnAcquireError::Capacity
+                        crate::sync::treaty::TurnAcquireError::Capacity
                     ))
                 ));
             })
@@ -181,7 +188,7 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
         ))
     ));
     // The other object still issues into its own open Origin.
-    let funding = crate::metal::memory::allocator::fund_pend_pool();
+    let funding = crate::allocator::fund_pend_pool();
     let bind_slot = Box::leak(Box::new(HoldingSlot::new()));
     let (bind, _) = child_object
         .issue_bind(RootSupply::new(funding.supply, bind_slot), mode)

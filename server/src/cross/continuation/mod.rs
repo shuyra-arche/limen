@@ -13,15 +13,15 @@ mod segment;
 pub(in crate::cross) mod user;
 pub use current::{Current, UserStep};
 
-use crate::{
-    basis::{
-        room::{self, Occupancy, Room},
-        unit,
-    },
-    metal::{
-        processor::treaty::{self, DispatchSet, Dispatcher, LocalExecution, ProcessorId},
+use {
+    crate::{
+        basis::{
+            room::{self, Occupancy, Room},
+            unit,
+        },
         sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
     },
+    metal::processor::treaty::{self, DispatchSet, Dispatcher, LocalExecution, ProcessorId},
 };
 
 /// Failure to observe or re-admit a particular native continuation.

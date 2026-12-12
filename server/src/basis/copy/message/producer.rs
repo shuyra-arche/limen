@@ -3,7 +3,7 @@
 use crate::basis::copy::{Error, Permit, QueueId, Rights};
 use crate::{
     basis::{pend::HoldingAccess, unit::UnitLocator},
-    metal::sync::treaty::{TurnAccess, TurnPlan},
+    sync::treaty::{TurnAccess, TurnPlan},
 };
 
 /// The trusted direct path has no Unit to recover. A bound inline producer

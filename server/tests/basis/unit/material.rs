@@ -2,19 +2,19 @@
 
 use super::pend_material::{Return, install, refund};
 use core::mem::MaybeUninit;
-use limen_server::{
-    basis::{
-        pend::{EdgeMaterial, Pend, PendPool},
-        unit::UnitPermit,
-    },
-    entry::boot::Boot,
-    metal::{
-        memory::allocator::treaty::pool::{GroupSlot, Pool, Stable},
-        platform::boot::treaty::write,
+use metal::model::PhysicalRange;
+use {
+    limen_server::{
+        allocator::treaty::pool::{GroupSlot, Pool, Stable},
+        basis::{
+            pend::{EdgeMaterial, Pend, PendPool},
+            unit::UnitPermit,
+        },
+        entry::boot::Boot,
         sync::treaty::TurnLock,
     },
+    metal::boot::treaty::write,
 };
-use limen_treaty::model::PhysicalRange;
 
 type Records = Pool<'static, Stable<Pend<UnitPermit>>>;
 

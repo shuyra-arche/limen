@@ -3,6 +3,7 @@
 use super::pend_material::{Return, install, refund};
 use core::mem::MaybeUninit;
 use limen_server::{
+    allocator::treaty::pool::{GroupSlot, Pool, Stable},
     basis::{
         cage::{CageBind, Published},
         pend::{
@@ -10,12 +11,9 @@ use limen_server::{
         },
     },
     entry::boot::Boot,
-    metal::{
-        memory::allocator::treaty::pool::{GroupSlot, Pool, Stable},
-        sync::treaty::{TurnLock, TurnMode},
-    },
+    sync::treaty::{TurnLock, TurnMode},
 };
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 type Records = Pool<'static, Stable<Pend<CageBind>>>;
 

@@ -5,7 +5,7 @@ use crate::basis::{
     room::{LeaveDestination, Participants},
     unit::room_units,
 };
-use crate::metal::processor::treaty::ProcessorId;
+use metal::processor::treaty::ProcessorId;
 use std::boxed::Box;
 
 #[test]

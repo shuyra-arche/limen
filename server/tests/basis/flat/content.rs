@@ -1,43 +1,44 @@
 use crate::{
     basis::cage::consent::{self, IssueId},
-    metal::sync::treaty::TurnAccess,
+    sync::treaty::TurnAccess,
 };
 use core::{mem::MaybeUninit, num::NonZeroUsize};
 use std::boxed::Box;
 
-use limen_treaty::model::{
-    Alignment, ByteLength, ByteOffset, ByteRange, PageCount, PageOffset, PageRange, PageSize,
+use {
+    limen_treaty::model::{PageOffset, PageRange},
+    metal::model::{Alignment, ByteLength, ByteOffset, ByteRange, PageCount, PageSize},
 };
 
-use crate::{
-    basis::{
-        cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-        cell::{CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage, UseStorage},
-        flat::CareSlice,
-        flat::{CareRequest, CareZero},
-        flat::{
-            FlatPermit, FlatRetirement, FlatRight, FlatStorage, HoldingOperation, HoldingRequest,
-            RetirementProgress, SlotStorage,
+use {
+    crate::{
+        allocator::treaty::{
+            AllocationConstruction, Config, Initial, LookupObservation, MappedStorage, RamPurpose,
+            RegionOrigin, Request, Search,
         },
-        pend::{
-            HoldingSlot, RootSupply,
-            initial::{Initial as InitialPend, InitialSpend},
-        },
-    },
-    entry::boot::{
-        Boot, Regions,
-        tests::{describe, image, organization::retired, range},
-    },
-    metal::{
-        memory::{
-            access::treaty::ram::MappedRange,
-            allocator::treaty::{
-                AllocationConstruction, Config, Initial, LookupObservation, MappedStorage,
-                RamPurpose, RegionOrigin, Request, Search,
+        basis::{
+            cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
+            cell::{
+                CareMode, CarePhase, CellObject, CellPermit, CellReturn, CellStorage, UseStorage,
+            },
+            flat::{
+                CareRequest, CareSlice, CareZero, FlatPermit, FlatRetirement, FlatRight,
+                FlatStorage, HoldingOperation, HoldingRequest, RetirementProgress, SlotStorage,
+            },
+            pend::{
+                HoldingSlot, RootSupply,
+                initial::{Initial as InitialPend, InitialSpend},
             },
         },
-        platform::{firmware::treaty::map::FirmwareMap, handoff::Descriptions},
+        entry::boot::{
+            Boot, Regions,
+            tests::{describe, image, organization::retired, range},
+        },
         sync::treaty::{TurnMode::Fast, TurnWorkspace},
+    },
+    metal::{
+        boot::handoff::Descriptions, firmware::treaty::map::FirmwareMap,
+        memory::access::treaty::ram::MappedRange,
     },
 };
 
@@ -176,7 +177,7 @@ fn boundaries() -> (Boundary, Boundary) {
         )
         .unwrap();
     let window = PageRange::new(PageOffset::new(0), PageOffset::new(1)).unwrap();
-    let flat_funding = crate::metal::memory::allocator::fund_pend_pool::<FlatPermit>();
+    let flat_funding = crate::allocator::fund_pend_pool::<FlatPermit>();
     let grant = |right| {
         let receiver = Box::leak(Box::new(HoldingSlot::new()));
         issuer
@@ -242,7 +243,7 @@ fn boundaries() -> (Boundary, Boundary) {
     };
     let receiver = Box::leak(Box::new(CareZero::new()));
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(1)).unwrap();
-    let funding = crate::metal::memory::allocator::fund_pend_pool::<CellPermit>();
+    let funding = crate::allocator::fund_pend_pool::<CellPermit>();
     let physical = Box::leak(Box::new(HoldingSlot::new()));
     let (authority, _) = object
         .issue_access(
@@ -348,7 +349,7 @@ fn boundaries() -> (Boundary, Boundary) {
 #[test]
 fn decisions_preserve_original_boundaries_and_history_across_reuse() {
     std::thread::spawn(|| {
-        crate::metal::processor::executor::local::supply::<12>();
+        crate::sync::local::supply::<12>();
         let (before, after) = boundaries();
         let storage = Box::leak(Box::new(ContentStorage::<2>::new()));
         let mut index = ContentIndex::new(before.held.flat, storage).unwrap();
@@ -638,7 +639,7 @@ fn issue(
     commit: impl for<'held> FnOnce(&mut TurnAccess<'held>, IssueId),
 ) -> (Evidence, consent::Revoker<FlatId, ContentEvidencePermit>) {
     let (source, [permit]) = ContentEvidencePermit::terms(spec);
-    let funding = Box::leak(Box::new(crate::metal::memory::allocator::fund_pend_pool()));
+    let funding = Box::leak(Box::new(crate::allocator::fund_pend_pool()));
     let issuer = Box::leak(Box::new(ContentEvidenceIssue::new()))
         .claim(funding.supply)
         .unwrap();
@@ -649,7 +650,7 @@ fn issue(
     let consent = receiver.consent(offer, 0, source, permit, Fast).unwrap();
     let owner = Box::leak(Box::new(crate::basis::pend::Root::new()));
     let gate = Box::leak(Box::new(crate::basis::pend::DistributionGate::new()));
-    let generation = crate::metal::identity::treaty::Generation::FIRST;
+    let generation = crate::identity::treaty::Generation::FIRST;
     gate.open(generation);
     let mut workspace = TurnWorkspace::<4>::new();
     let mut plan = workspace.plan();
@@ -675,7 +676,7 @@ fn issue(
 
 fn with_turn<R>(f: impl for<'turn> FnOnce(FlatTurn<'turn>) -> R) -> R {
     let mut work = TurnWorkspace::<1>::new();
-    let lock = crate::metal::sync::treaty::TurnLock::new(());
+    let lock = crate::sync::treaty::TurnLock::new(());
     let mut plan = work.plan();
     plan.insert(&lock).unwrap();
     plan.acquire(Fast, |held| f(FlatTurn::new(held))).unwrap()

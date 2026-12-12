@@ -3,21 +3,21 @@ use super::{
     link::{Binding, Source, SourceUse},
     view::{Effects, Work},
 };
-use crate::{
-    basis::{
-        cage::Published,
-        cell::table::CellPage,
-        nest::{
-            DeckId, DeckPermit, DeckPublication, Error, Nest, NestDestination, NestLocator,
-            NestManagement, NestOwner, Phase, Qualification,
+use {
+    crate::{
+        basis::{
+            cage::Published,
+            cell::table::CellPage,
+            nest::{
+                DeckId, DeckPermit, DeckPublication, Error, Nest, NestDestination, NestLocator,
+                NestManagement, NestOwner, Phase, Qualification,
+            },
+            pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
-        pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
-    },
-    metal::{
         identity::treaty::Slot,
-        memory::mmu::{internal::Usage, table::TableProgress},
         sync::treaty::{TurnMode, TurnWorkspace},
     },
+    metal::memory::mmu::{internal::Usage, table::TableProgress},
 };
 /// Native material held by the one concrete installed-use custody.
 pub struct Material<'control, 'scope> {
@@ -46,7 +46,7 @@ impl<'c, 's> Custody<'c, 's> {
     #[cfg(limen_target)]
     pub unsafe fn retire_boot_predecessor(
         &mut self,
-        root: limen_treaty::model::PhysicalAddress,
+        root: metal::model::PhysicalAddress,
     ) -> Result<(), Error> {
         unsafe { self.payload.root.retire_boot_predecessor(root) }.map_err(Error::Switch)
     }
@@ -63,9 +63,8 @@ impl<'c, 's> Custody<'c, 's> {
         &'local mut self,
         home: Binding,
         target: Binding,
-        peer: &'static crate::metal::memory::mmu::internal::Peer,
-    ) -> Result<crate::metal::memory::mmu::internal::SharedInstallation<'static, 'local, 's>, Error>
-    {
+        peer: &'static metal::memory::mmu::internal::Peer,
+    ) -> Result<metal::memory::mmu::internal::SharedInstallation<'static, 'local, 's>, Error> {
         let mut workspace = TurnWorkspace::<6>::new();
         let mut plan = workspace.plan();
         home.plan(&mut plan)?;
@@ -78,12 +77,11 @@ impl<'c, 's> Custody<'c, 's> {
     #[cfg(limen_target)]
     pub(crate) unsafe fn claim_successor<'local>(
         &'local mut self,
-        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        held: &mut crate::sync::treaty::TurnAccess<'_>,
         home: Binding,
         target: Binding,
-        peer: &'static crate::metal::memory::mmu::internal::Peer,
-    ) -> Result<crate::metal::memory::mmu::internal::SharedInstallation<'static, 'local, 's>, Error>
-    {
+        peer: &'static metal::memory::mmu::internal::Peer,
+    ) -> Result<metal::memory::mmu::internal::SharedInstallation<'static, 'local, 's>, Error> {
         let original = self.execution_binding();
         if original.original.id != home.original.id || home.context() == target.context() {
             return Err(Error::Scope);
@@ -106,20 +104,14 @@ impl<'c, 's> Custody<'c, 's> {
     #[cfg(limen_target)]
     pub unsafe fn appoint_boot_words(
         &mut self,
-        input: (
-            limen_treaty::model::InternalAddress,
-            limen_treaty::model::PhysicalRange,
-        ),
-        output: (
-            limen_treaty::model::InternalAddress,
-            limen_treaty::model::PhysicalRange,
-        ),
-        slot: &'static mut core::mem::MaybeUninit<crate::metal::memory::mmu::internal::BootWords>,
+        input: (metal::model::InternalAddress, metal::model::PhysicalRange),
+        output: (metal::model::InternalAddress, metal::model::PhysicalRange),
+        slot: &'static mut core::mem::MaybeUninit<metal::memory::mmu::internal::BootWords>,
         mode: TurnMode,
     ) -> Result<
         (),
         (
-            &'static mut core::mem::MaybeUninit<crate::metal::memory::mmu::internal::BootWords>,
+            &'static mut core::mem::MaybeUninit<metal::memory::mmu::internal::BootWords>,
             Error,
         ),
     > {
@@ -345,9 +337,12 @@ impl Nest {
 
 use crate::basis::cell::table::TableError;
 use crate::basis::nest::{Placement, SpanId};
-use crate::metal::memory::mmu::internal::{OwnedTable, PAGE_BYTES};
-use crate::metal::memory::mmu::table::TableId;
-use limen_treaty::model::{ByteLength, InternalAddress, NestRange};
+use metal::memory::mmu::internal::{OwnedTable, PAGE_BYTES};
+use metal::memory::mmu::table::TableId;
+use {
+    limen_treaty::model::NestRange,
+    metal::model::{ByteLength, InternalAddress},
+};
 impl Custody<'_, '_> {
     /// Reserve a page-aligned ordinary interval in the exact owned local
     /// root's original unoccupied layout. This trusted owner does not imply
@@ -444,7 +439,11 @@ impl Custody<'_, '_> {
         let range = address
             .range(ByteLength::new(PAGE_BYTES))
             .ok_or(Error::Scope)?;
-        self.check_supply(placement.into(), range.into(), mode)?;
+        self.check_supply(
+            placement.into(),
+            crate::basis::nest::logical_range(range),
+            mode,
+        )?;
         self.payload
             .root
             .missing_table(address, mode)

@@ -1,13 +1,16 @@
 //! Claim and complete one physical effect for the original accepted work.
 use super::{CareOutcome, Operation, Position};
 use crate::basis::cell::UseId;
-use crate::{
-    basis::{cell, flat::Error},
-    metal::{memory::access::treaty::ram::RetainedBytes, sync::treaty::TurnAcquireError},
-};
 use core::sync::atomic::{
     AtomicU8,
     Ordering::{Acquire, Release},
+};
+use {
+    crate::{
+        basis::{cell, flat::Error},
+        sync::treaty::TurnAcquireError,
+    },
+    metal::memory::access::treaty::ram::RetainedBytes,
 };
 pub(super) const READY: u8 = 0;
 const EXECUTING: u8 = 1;

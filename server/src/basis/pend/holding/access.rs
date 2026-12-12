@@ -6,7 +6,7 @@ use super::super::{
     reference::{HoldingLocator, PendRef, StorageBorrow},
 };
 use super::{HeldPend, HoldingSlot, PositionRef, PreparedPosition};
-use crate::metal::{
+use crate::{
     identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };

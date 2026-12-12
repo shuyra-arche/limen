@@ -5,7 +5,7 @@ use limen_server::{
         cell::direct::{ControlOwner, Permit, PublishedControl},
         pend::{PendId, PendPool, RecordCursor, RecordDiscovery},
     },
-    metal::sync::treaty::TurnMode::Fast,
+    sync::treaty::TurnMode::Fast,
 };
 
 pub(crate) fn finish(

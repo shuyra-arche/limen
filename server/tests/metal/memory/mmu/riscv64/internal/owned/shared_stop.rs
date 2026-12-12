@@ -13,17 +13,20 @@ use limen_server::cross::admission;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
-use limen_server::{
-    basis::{room::Occupancy, unit::End},
-    cross::continuation::Current,
-    entry::hook::Binding,
+use {
+    limen_server::{
+        basis::{room::Occupancy, unit::End},
+        cross::continuation::Current,
+        entry::hook::Binding,
+    },
     metal::{
         interrupt::{
-            riscv64::internal::ipi::{IpiIssue, Receiver, SendState, Sender, Target},
+            riscv64::internal::ipi::Receiver,
             treaty::{Issuance, NotifyProcessor},
         },
         processor::treaty::{Interrupt, RuntimeTrap, Sources},
     },
+    metal_riscv64::interrupt::ipi::{IpiIssue, SendState, Sender, Target},
 };
 
 struct Local {
@@ -61,7 +64,7 @@ pub(super) fn funded_receiver(execution: &'static Resident) {
 }
 
 fn interrupt(slot: &Slot, interrupt: Interrupt<'_>) {
-    use limen_server::metal::interrupt::riscv64::internal::supervisor::Cause;
+    use metal::interrupt::riscv64::internal::supervisor::Cause;
     if interrupt.cause() == Cause::Timer {
         let exec = unsafe { (&*slot.0.get()).resident }.unwrap();
         let (root, comparison): (usize, usize);
@@ -184,6 +187,35 @@ pub(super) fn notify_plic_user<'tree>(boot: &Boot<'tree>, state: &mut SendState<
     panic!("no native software interrupt in the mixed window");
 }
 
+// A confirmed SBI send can be serviced before re-entry after a timer trap.
+// Issue another distinct hint only after the receiver acknowledged that case.
+// Never advance the User phase here or treat a recheck as an interruption.
+fn interrupt_published<'tree>(
+    boot: &Boot<'tree>,
+    state: &mut SendState<'tree>,
+    completed: u64,
+) -> IpiIssue<'tree> {
+    use super::user_doorbell::RECHECKS;
+
+    let phase = super::user::published_doorbell_phase();
+    let mut previous = None;
+    for _ in 0..4 {
+        let before = RECHECKS.load(Acquire);
+        let issue = send(boot, state);
+        assert_ne!(previous, Some(issue));
+        smp::await_condition(
+            || phase.load(Acquire) == completed || RECHECKS.load(Acquire) != before,
+            "published User left or acknowledged the pre-entry hint",
+        );
+        if phase.load(Acquire) == completed {
+            return issue;
+        }
+        assert_eq!(RECHECKS.load(Acquire), before + 1);
+        previous = Some(issue);
+    }
+    panic!("no native software interrupt in the published User window");
+}
+
 pub(super) fn notify_published_user<'tree>(boot: &Boot<'tree>, state: &mut SendState<'tree>) {
     let phase = super::user::published_doorbell_phase();
     smp::await_condition(
@@ -202,11 +234,7 @@ pub(super) fn notify_published_user<'tree>(boot: &Boot<'tree>, state: &mut SendS
         },
         "Sstc observation interval before the first SBI send",
     );
-    let first = send(boot, state);
-    smp::await_condition(
-        || phase.load(Acquire) == 3,
-        "original published User yielded",
-    );
+    let first = interrupt_published(boot, state, 3);
     let earlier = send(boot, state);
     assert_ne!(first, earlier);
     phase.store(4, Release);
@@ -214,12 +242,8 @@ pub(super) fn notify_published_user<'tree>(boot: &Boot<'tree>, state: &mut SendS
         || phase.load(Acquire) == 6,
         "second published User receive window",
     );
-    let second = send(boot, state);
+    let second = interrupt_published(boot, state, 8);
     assert_ne!(earlier, second);
-    smp::await_condition(
-        || phase.load(Acquire) == 8,
-        "published User left before late doorbell",
-    );
     let outside = send(boot, state);
     assert_ne!(second, outside);
     phase.store(9, Release);
@@ -242,7 +266,7 @@ pub(super) fn notify_user<'tree>(boot: &Boot<'tree>, state: &mut SendState<'tree
 
 pub(super) fn stop<'tree>(
     boot: &Boot<'tree>,
-    peer: &'static limen_server::metal::memory::mmu::internal::Peer,
+    peer: &'static metal::memory::mmu::internal::Peer,
     state: &mut SendState<'tree>,
 ) {
     smp::await_condition(|| READY.load(Acquire), "remote Unit stop window");

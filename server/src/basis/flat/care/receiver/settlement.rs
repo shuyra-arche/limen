@@ -7,7 +7,7 @@ use crate::basis::{
     cell::{CellLocator, UseId, care::usage},
     flat::Error,
 };
-use crate::metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnWorkspace};
+use crate::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnWorkspace};
 use core::{mem, sync::atomic::Ordering::Acquire};
 
 impl<const N: usize> Operation<N> {

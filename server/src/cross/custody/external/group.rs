@@ -3,14 +3,11 @@
 //! use must return before its primary owner can withdraw and return the tree.
 use super::link::*;
 use super::{Error, RequesterAssociation, RequesterControl, RequesterSlot};
-use crate::metal::memory::mmu::external::iommu::Binding;
-use crate::metal::memory::mmu::treaty::external::peer::Peer;
-pub use crate::metal::memory::mmu::treaty::external::peer::RequesterPeer;
-use crate::metal::memory::mmu::treaty::external::source::SourceProvider;
-use crate::metal::{
-    memory::mmu::external::iommu,
-    platform::description::treaty::devicetree::{DeviceTree, NodeId},
-};
+use metal::description::treaty::devicetree::{DeviceTree, NodeId};
+use metal::memory::mmu::external::usage::controller::peer::Binding;
+use metal::memory::mmu::treaty::external::peer::Peer;
+pub use metal::memory::mmu::treaty::external::peer::RequesterPeer;
+use metal::memory::mmu::treaty::external::source::SourceProvider;
 
 /// State owned by the original source during its binding. The peer's binding
 /// identifies its separately retained directory generation on this controller.
@@ -42,14 +39,14 @@ impl RequesterSlot {
             }
             if local
                 .control
-                .rv_route(tree, host, requesters[0], &local.control.function)
+                .peer_route(tree, host, requesters[0], &local.control.function)
                 != Ok(local.input)
             {
                 return Err(Error::Scope);
             }
             let input = local
                 .control
-                .rv_route(tree, host, requesters[1], &peer.function)?;
+                .peer_route(tree, host, requesters[1], &peer.function)?;
             if input == local.input || peer.function.physical() == local.control.function.physical()
             {
                 return Err(Error::Scope);
@@ -87,12 +84,12 @@ impl RequesterSlot {
         };
         if local
             .control
-            .rv_route(tree, host, requesters[0], &local.control.function)
+            .peer_route(tree, host, requesters[0], &local.control.function)
             == Ok(local.input)
             && local
                 .control
-                .rv_route(tree, host, requesters[1], &peer.control.function)
-                == Ok(peer.input)
+                .peer_route(tree, host, requesters[1], peer.function())
+                == Ok(peer.input())
         {
             return Ok(());
         }
@@ -116,13 +113,15 @@ impl RequesterSlot {
         let binding = peer.binding();
         Ok(RequesterPairObservation {
             peer: binding,
-            pending: [current.command_pending, peer.pending],
+            pending: [current.command_pending, peer.pending()],
         })
     }
 
     /// Return both actual original stop controls only after all bindings,
     /// native commands, exclusions and continuous source uses have retired.
-    pub fn reclaim_pair(&self) -> Result<(RequesterControl, RequesterPeer), Error> {
+    pub fn reclaim_pair<C: SourceProvider>(
+        &self,
+    ) -> Result<(RequesterControl<C>, RequesterPeer), Error> {
         let mut slot = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = slot.as_ref().ok_or(Error::Gone)?;
         let peer = local.peer.as_ref().ok_or(Error::Scope)?;
@@ -130,21 +129,24 @@ impl RequesterSlot {
             || local.position.association().is_some()
             || local.command.is_some()
             || local.position.reservation().is_some()
-            || peer.pending
-            || peer.binding().is_some()
+            || peer.pending()
+            || peer.retained()
         {
             return Err(Error::Busy);
         }
+        if !C::matches(&local.control.controller) {
+            return Err(Error::Scope);
+        }
         let local = slot.take().expect("checked group");
-        let controller = iommu::Controller::recover(local.control.controller)
+        let controller = C::recover(local.control.controller)
             .ok()
-            .expect("only a RISC-V route admits a peer");
+            .expect("original group controller");
         Ok((
             RequesterControl {
                 controller,
                 function: local.control.function,
             },
-            local.peer.expect("original peer").control,
+            local.peer.expect("original peer").into_control(),
         ))
     }
 }

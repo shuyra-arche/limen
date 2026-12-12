@@ -5,22 +5,21 @@ use guest::execution::Resident;
 use limen_server::basis::copy::Queue;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
-use limen_server::{
-    basis::{
-        copy::{self, CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
-        pend::{self, HoldingAccess, HoldingSlot, RootSupply},
-        sign::{WaitOutcome, WaitResult},
-        unit::UnitId,
-    },
-    cross::{
-        holding::SourceError,
-        park::Error,
-        park::{self as execution, WaitSet, WaitSource},
-    },
-    metal::{
-        platform::boot::treaty::write,
+use {
+    limen_server::{
+        basis::{
+            copy::{self, CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
+            pend::{self, HoldingAccess, HoldingSlot, RootSupply},
+            sign::{WaitOutcome, WaitResult},
+            unit::UnitId,
+        },
+        cross::{
+            holding::SourceError,
+            park::{self as execution, Error, WaitSet, WaitSource},
+        },
         sync::treaty::{TurnLock, TurnMode::Slow},
     },
+    metal::boot::treaty::write,
 };
 
 use super::{dispatch, finish, vacate};

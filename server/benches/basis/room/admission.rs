@@ -7,8 +7,8 @@ use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::{Current, KernelBinding};
 
 use guest::{Boot, bench, execution::Resident};
-use limen_server::{
-    basis::{
+use {
+    limen_server::basis::{
         room::{AdmissionId, Admissions, Occupancy, Participants},
         unit::{End, KernelProfile, Stacks, UnitId, UnitRecord},
     },

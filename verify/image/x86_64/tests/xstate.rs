@@ -9,8 +9,8 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 use guest::platform;
-use limen_server::{
-    entry::hook::Binding,
+use {
+    limen_server::entry::hook::Binding,
     metal::processor::treaty::{Interrupt, RuntimeTrap},
 };
 
@@ -53,9 +53,7 @@ fn check() {
     unsafe { interrupted(PATTERN.as_ptr(), actual.as_mut_ptr()) };
     assert_eq!(CAPTURED.load(Ordering::Relaxed), 1);
     assert_eq!(actual, PATTERN);
-    limen_server::metal::platform::boot::treaty::write(
-        "PASS x86-xstate original-ymm=1 isolated-irq=1 restore=1\n",
-    );
+    metal::boot::treaty::write("PASS x86-xstate original-ymm=1 isolated-irq=1 restore=1\n");
 }
 
 fn catch(_: &(), interrupt: Interrupt<'_>) {

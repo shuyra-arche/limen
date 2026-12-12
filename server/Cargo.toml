@@ -14,3 +14,4 @@ metal = { path = "../metal" }
 
 [dev-dependencies]
 bitflags.workspace = true
+metal-riscv64 = { path = "../metal/riscv64/standard" }

@@ -17,7 +17,13 @@ pub(super) unsafe fn check(
     const PAGE: u64 = 4096;
     let start = address.get();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
-    assert_eq!(owner.nest().memo_at(owner.id(), address.into()), Ok(None));
+    assert_eq!(
+        owner.nest().memo_at(
+            owner.id(),
+            limen_server::basis::nest::logical_address(address)
+        ),
+        Ok(None)
+    );
     // Shared preparation requires a concrete consumer audience. The old
     // audience-free Origin preparation is no longer admitted.
     assert_eq!(
@@ -25,7 +31,13 @@ pub(super) unsafe fn check(
         Err(cell::Error::Access)
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(None));
-    assert_eq!(owner.nest().memo_at(owner.id(), address.into()), Ok(None));
+    assert_eq!(
+        owner.nest().memo_at(
+            owner.id(),
+            limen_server::basis::nest::logical_address(address)
+        ),
+        Ok(None)
+    );
     let access = FIRST_ACCESS
         .prepare(
             authority,
@@ -42,23 +54,25 @@ pub(super) unsafe fn check(
     let relation = nest::MemoObservation {
         id: id.mapping(),
         placement: nest::Placement::Reserved(span),
-        range: address.range(bytes.length()).unwrap().into(),
+        range: limen_server::basis::nest::logical_range(address.range(bytes.length()).unwrap()),
         target: cell::Slice { cell, bytes },
     };
     assert_eq!(owner.nest().observe_memo(id.mapping()), Ok(relation));
     for byte in [start, start + PAGE, start + 2 * PAGE - 1] {
         assert_eq!(
-            owner
-                .nest()
-                .memo_at(owner.id(), InternalAddress::new(byte).into()),
+            owner.nest().memo_at(
+                owner.id(),
+                limen_server::basis::nest::logical_address(InternalAddress::new(byte))
+            ),
             Ok(Some(relation))
         );
     }
     for byte in [start - 1, start + 2 * PAGE] {
         assert_eq!(
-            owner
-                .nest()
-                .memo_at(owner.id(), InternalAddress::new(byte).into()),
+            owner.nest().memo_at(
+                owner.id(),
+                limen_server::basis::nest::logical_address(InternalAddress::new(byte))
+            ),
             Ok(None)
         );
     }
@@ -72,14 +86,23 @@ pub(super) unsafe fn check(
         Ok(ViewProgress::Pending)
     );
     assert_eq!(
-        owner.nest().memo_at(owner.id(), address.into()),
+        owner.nest().memo_at(
+            owner.id(),
+            limen_server::basis::nest::logical_address(address)
+        ),
         Ok(Some(relation))
     );
     assert_eq!(
         unsafe { owner.advance_projection(id, Fast) },
         Ok(ViewProgress::Removed)
     );
-    assert_eq!(owner.nest().memo_at(owner.id(), address.into()), Ok(None));
+    assert_eq!(
+        owner.nest().memo_at(
+            owner.id(),
+            limen_server::basis::nest::logical_address(address)
+        ),
+        Ok(None)
+    );
 
     // Reuse the starting address for just the original second Cell page.
     let bytes = ByteRange::new(ByteOffset::new(PAGE), ByteOffset::new(2 * PAGE)).unwrap();
@@ -103,14 +126,17 @@ pub(super) unsafe fn check(
     );
     let observed = owner
         .nest()
-        .memo_at(owner.id(), address.into())
+        .memo_at(
+            owner.id(),
+            limen_server::basis::nest::logical_address(address),
+        )
         .unwrap()
         .unwrap();
     assert_eq!(observed.id, replacement.mapping());
     assert_eq!(observed.target, cell::Slice { cell, bytes });
     assert_eq!(
         observed.range,
-        address.range(bytes.length()).unwrap().into()
+        limen_server::basis::nest::logical_range(address.range(bytes.length()).unwrap())
     );
     assert_eq!(
         unsafe { owner.advance_projection(replacement, Fast) },
@@ -129,8 +155,14 @@ pub(super) unsafe fn check(
         unsafe { owner.advance_projection(replacement, Fast) },
         Ok(ViewProgress::Removed)
     );
-    assert_eq!(owner.nest().memo_at(owner.id(), address.into()), Ok(None));
-    limen_server::metal::platform::boot::treaty::write(
+    assert_eq!(
+        owner.nest().memo_at(
+            owner.id(),
+            limen_server::basis::nest::logical_address(address)
+        ),
+        Ok(None)
+    );
+    metal::boot::treaty::write(
         "PASS mapping-target original-cell=1 nonzero-offset=1 half-open=1 partial-retirement=1 stale=1 release=1\n",
     );
 }

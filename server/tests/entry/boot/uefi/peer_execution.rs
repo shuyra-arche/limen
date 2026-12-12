@@ -8,25 +8,30 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
-use limen_server::{
-    basis::{
-        cage::{CageOwner, ObjectRoots},
-        cell::table::CellPage,
-        nest::{
-            self, DeckClose, DeckPermit, DeckPublication, DeckStorage, LinkStorage, MemoStorage,
-            Nest, NestClose, NestDestination, SpanStorage, ViewStorage,
+use {
+    limen_server::{
+        basis::{
+            cage::{CageOwner, ObjectRoots},
+            cell::table::CellPage,
+            nest::{
+                self, DeckClose, DeckPermit, DeckPublication, DeckStorage, LinkStorage,
+                MemoStorage, Nest, NestClose, NestDestination, SpanStorage, ViewStorage,
+            },
+            pend::{HoldingAccess, HoldingSlot, RootSupply},
+            room::{Admissions, Occupancy, Participants},
+            unit::{End, Stacks, UnitRecord},
         },
-        pend::{HoldingAccess, HoldingSlot, RootSupply},
-        room::{Admissions, Occupancy, Participants},
-        unit::{End, Stacks, UnitRecord},
-    },
-    cross::{
-        admission,
-        continuation::{Current, KernelBinding, UnitPool, ending},
-        custody::internal::{Binding, Custody, Effects, SharedAssociations, SharedPeers, Source},
-        founding::create_with_context_permit,
-        occupancy::{self, leave, peer},
-        participation::{self, establishment::establish_in},
+        cross::{
+            admission,
+            continuation::{Current, KernelBinding, UnitPool, ending},
+            custody::internal::{
+                Binding, Custody, Effects, SharedAssociations, SharedPeers, Source,
+            },
+            founding::create_with_context_permit,
+            occupancy::{self, leave, peer},
+            participation::{self, establishment::establish_in},
+        },
+        sync::treaty::{TurnLock, TurnMode::Fast},
     },
     metal::{
         memory::mmu::{
@@ -35,7 +40,6 @@ use limen_server::{
             treaty::Context,
         },
         processor::treaty::{DispatchSet, Dispatchers, Major, RuntimeEntry, Stack, Terminal},
-        sync::treaty::{TurnLock, TurnMode::Fast},
     },
 };
 
@@ -388,7 +392,7 @@ fn withdraw_unconfirmed(
     saved: *const u64,
     frame: u64,
 ) -> Occupancy {
-    use limen_server::metal::{memory::mmu::treaty::SwitchError, platform::boot::treaty};
+    use metal::{boot::treaty, memory::mmu::treaty::SwitchError};
     let Execution {
         units,
         room,

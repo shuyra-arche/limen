@@ -8,7 +8,7 @@ use crate::{
         sign::{Member, RegistrationId},
         unit::ExecutionBindingId,
     },
-    metal::sync::treaty::{TurnAccess, TurnPlan},
+    sync::treaty::{TurnAccess, TurnPlan},
 };
 use limen_treaty::{
     model::Handle,

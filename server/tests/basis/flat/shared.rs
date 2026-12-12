@@ -5,6 +5,7 @@ use super::{
     flat_retirement, flat_slot, holding_request, pages, source,
 };
 use crate::{
+    allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose},
     basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectRoots, ObjectSlot, Published},
         cell::{
@@ -19,12 +20,12 @@ use crate::{
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply},
     },
-    metal::{
-        memory::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose},
-        processor::executor::local,
-    },
+    sync::local,
 };
-use limen_treaty::model::{ByteOffset, PageCount, PageOffset, PageRange, PageSize};
+use {
+    limen_treaty::model::{PageOffset, PageRange},
+    metal::model::{ByteOffset, PageCount, PageSize},
+};
 
 fn grant(
     flat: &Flat,
@@ -125,7 +126,9 @@ fn placement<const DELETE: bool>() {
     let pages = PageCount::new(1);
     let granule = PageSize::new(PAGE).unwrap();
     let at = PageOffset::new(0);
-    let range = at.range(pages).unwrap();
+    let range = at
+        .range(limen_treaty::model::PageCount::new(pages.get()))
+        .unwrap();
     let flat_home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let left_position = Box::leak(Box::new(ObjectSlot::with_roots(Box::leak(Box::new(
         ObjectRoots::<6>::new(),
@@ -153,7 +156,7 @@ fn placement<const DELETE: bool>() {
             Fast,
         )
         .unwrap();
-    let flat_funding = crate::metal::memory::allocator::fund_pend_pool::<FlatPermit>();
+    let flat_funding = crate::allocator::fund_pend_pool::<FlatPermit>();
     let supply = flat_funding.supply;
     let original_capacity = flat_funding.records.capacity().unwrap();
     let hold = grant(&left, &issuer, supply, range, FlatRight::Hold);
@@ -214,7 +217,7 @@ fn placement<const DELETE: bool>() {
 
     // Preparation retains the exact Cell, not a second physical holding.
     let consumer = Box::leak(Box::new(ByteRequest::new()));
-    let funding = crate::metal::memory::allocator::fund_pend_pool::<CellPermit>();
+    let funding = crate::allocator::fund_pend_pool::<CellPermit>();
     let physical_grant = Box::leak(Box::new(HoldingSlot::new()));
     let byte = ByteOffset::new(0).range(ByteLength::new(1)).unwrap();
     let access_request = UseRequest::for_direct_bytes(consumer, Rights::READ);
@@ -417,7 +420,7 @@ fn check_maintenance(
     let successor = grant(flat, issuer, supply, window, FlatRight::Maintain);
     let bytes = ByteOffset::new(0).range(ByteLength::new(8)).unwrap();
     let consumer = Box::leak(Box::new(ByteRequest::new()));
-    let funding = crate::metal::memory::allocator::fund_pend_pool::<CellPermit>();
+    let funding = crate::allocator::fund_pend_pool::<CellPermit>();
     let ordinary_slot = Box::leak(Box::new(HoldingSlot::new()));
     let (ordinary, _) = object
         .issue_access(

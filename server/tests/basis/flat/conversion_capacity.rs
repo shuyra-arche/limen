@@ -2,24 +2,27 @@
 #[path = "native_destination.rs"]
 mod flat_home;
 use core::{fmt::Write, mem::MaybeUninit};
-use limen_server::{
-    basis::{
-        cell::{CellStorage, UseStorage},
-        flat::{
-            self, CareCopy, CareRequest, CareZero, ContentStorage, ConversionReceipt,
-            ConversionSource, FlatConversion, FlatPermit, FlatRetirement, FlatRight, FlatStorage,
-            HoldingOperation, HoldingRequest, HoldingResult, Phase, SlotStorage,
+use {
+    limen_server::{
+        allocator::treaty::{AllocationConstruction, Allowance, Config},
+        basis::{
+            cell::{CellStorage, UseStorage},
+            flat::{
+                self, CareCopy, CareRequest, CareZero, ContentStorage, ConversionReceipt,
+                ConversionSource, FlatConversion, FlatPermit, FlatRetirement, FlatRight,
+                FlatStorage, HoldingOperation, HoldingRequest, HoldingResult, Phase, SlotStorage,
+            },
+            pend::{HoldingSlot, initial::InitialSpend},
         },
-        pend::{HoldingSlot, initial::InitialSpend},
-    },
-    entry::boot::Boot,
-    metal::{
-        memory::allocator::treaty::{AllocationConstruction, Allowance, Config},
-        platform::boot::treaty::console,
+        entry::boot::Boot,
         sync::treaty::{TurnMode::Fast, TurnWorkspace},
     },
+    metal::boot::treaty::console,
 };
-use limen_treaty::model::{ByteLength, PageCount, PageOffset, PageRange, PageSize, PhysicalRange};
+use {
+    limen_treaty::model::{PageOffset, PageRange},
+    metal::model::{ByteLength, PageCount, PageSize, PhysicalRange},
+};
 
 #[path = "../ordinary_ram/allocation.rs"]
 mod allocation;

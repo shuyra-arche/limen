@@ -1,6 +1,6 @@
 //! Stable authorization roots supplied by a publishing Cage object.
 use super::{Error, HoldingAccess, PendLocator, Sweep, SweepProgress};
-use crate::metal::{
+use crate::{
     identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };

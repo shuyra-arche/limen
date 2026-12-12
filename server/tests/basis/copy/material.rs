@@ -3,18 +3,16 @@
 use super::pend_material::{Return, install, refund};
 use core::mem::MaybeUninit;
 use limen_server::{
+    allocator::treaty::pool::{GroupSlot, Pool, Stable},
     basis::{
         cell::CellPermit,
         flat::FlatPermit,
         pend::{EdgeMaterial, Pend, PendPool, RecordCursor, RetirementProgress},
     },
     entry::boot::Boot,
-    metal::{
-        memory::allocator::treaty::pool::{GroupSlot, Pool, Stable},
-        sync::treaty::TurnLock,
-    },
+    sync::treaty::TurnLock,
 };
-use limen_treaty::model::{ByteLength, PhysicalRange};
+use metal::model::{ByteLength, PhysicalRange};
 
 const PAGE: u64 = 4096;
 

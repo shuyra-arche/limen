@@ -3,22 +3,22 @@ use super::{
     Custody, Source,
     link::{Residence, SourceUse},
 };
-use crate::{
-    basis::{
-        cell::table::CellPage,
-        nest::{
-            DeckId, DeckOperation, DeckPermit, DeckPublication, DeckRights, Error, Phase, Progress,
-            Qualification,
+use {
+    crate::{
+        basis::{
+            cell::table::CellPage,
+            nest::{
+                DeckId, DeckOperation, DeckPermit, DeckPublication, DeckRights, Error, Phase,
+                Progress, Qualification,
+            },
+            pend::{BranchRevoker, HoldingAccess},
         },
-        pend::{BranchRevoker, HoldingAccess},
-    },
-    metal::{
         identity::treaty::Slot,
-        memory::mmu::{
-            internal::{QualifiedRoot, RootRetirement},
-            table::TableProgress,
-        },
         sync::treaty::{TurnMode, TurnWorkspace},
+    },
+    metal::memory::mmu::{
+        internal::{QualifiedRoot, RootRetirement},
+        table::TableProgress,
     },
 };
 

@@ -1,6 +1,6 @@
 //! Two q35 endpoints share one VT-d controller and retire exact bindings.
 
-use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use metal::boot::treaty as boot_diagnostic;
 #[path = "../../../../external/binding.rs"]
 mod binding;
 
@@ -10,21 +10,23 @@ use core::{
     mem::MaybeUninit,
 };
 use limen_server::entry::boot::Boot;
-use limen_server::metal::{
-    memory::access::treaty::register::RegisterWindow,
-    memory::mmu::{
-        external::vtd::{
-            Controller, Error,
-            binding::{Binding, Context, Refresh, Sequence},
-            command::{Change, CommandId},
-            directory::{Storage, Table},
-            translation::{Format, Visibility},
+use metal::model::{ByteLength, InternalAddress, PhysicalAddress};
+use {
+    metal::{
+        description::treaty::acpi::RemappingUnit,
+        memory::{
+            access::treaty::register::RegisterWindow,
+            mmu::treaty::{BindingControl, BindingEffect, BindingProgress, BindingRejection},
         },
-        treaty::{BindingControl, BindingEffect, BindingProgress, BindingRejection},
     },
-    platform::description::treaty::acpi::RemappingUnit,
+    metal_x86_64::mmu::vtd::{
+        Controller, Error,
+        binding::{Binding, Context, Refresh, Sequence},
+        command::{Change, CommandId},
+        directory::{Storage, Table},
+        translation::{Format, Visibility},
+    },
 };
-use limen_treaty::model::{ByteLength, InternalAddress, PhysicalAddress};
 
 const SECOND: u16 = 7 << 3;
 const PATTERN: u32 = 0x95a6_3cd1;

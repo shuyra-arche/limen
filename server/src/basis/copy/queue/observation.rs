@@ -9,7 +9,7 @@ use crate::{
             LocalTable, Member, RegistrationId, Registrations, SourceId, WaitError, WaitOutcome,
         },
     },
-    metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan},
+    sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan},
 };
 
 use crate::basis::copy::{

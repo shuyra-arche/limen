@@ -1,9 +1,9 @@
 #![no_std]
 
-use limen_server::metal::platform::boot::treaty as boot_diagnostic;
-use limen_server::metal::{
-    processor::treaty::{Minor, ProcessorLocalStorage, Stack},
-    sync::treaty::turn_capacity,
+use metal::boot::treaty as boot_diagnostic;
+use {
+    limen_server::sync::treaty::turn_capacity,
+    metal::processor::treaty::{Minor, ProcessorLocalStorage, Stack},
 };
 
 use core::{
@@ -13,9 +13,9 @@ use core::{
 };
 use limen_server::entry::boot;
 #[cfg(target_arch = "x86_64")]
-use limen_server::metal::platform::firmware::uefi::AcpiInput;
-use limen_server::metal::platform::firmware::uefi::{DeviceTree as LoaderTree, Loader};
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
+use metal::firmware::uefi::AcpiInput;
+use metal::firmware::uefi::{DeviceTree as LoaderTree, Loader};
+use metal::model::{PhysicalAddress, PhysicalRange};
 use metal::processor::Masking;
 use metal_platform::uefi as handoff;
 #[doc(hidden)]
@@ -58,7 +58,7 @@ pub struct MajorObservation {
 impl MajorObservation {
     pub const fn new<const BYTES: usize, const NODES: usize, M: Masking>(
         stack: &'static MajorStack<BYTES>,
-        _local: &'static ProcessorLocalStorage<NODES, M>,
+        _local: &'static ProcessorLocalStorage<limen_server::sync::treaty::Supply<NODES>, M>,
     ) -> Self {
         Self {
             guard: &stack.guard,
@@ -99,14 +99,14 @@ pub fn check_major_guard() {
 macro_rules! load_major {
     ($prepare:expr, $bytes:expr, $nodes:expr) => {{
         static STACK: $crate::MajorStack<{ $bytes }> = $crate::MajorStack::new();
-        static LOCAL: limen_server::metal::processor::treaty::ProcessorLocalStorage<
-            { $nodes },
+        static LOCAL: metal::processor::treaty::ProcessorLocalStorage<
+            limen_server::sync::treaty::Supply<{ $nodes }>,
             $crate::ProcessorMasking,
-        > = limen_server::metal::processor::treaty::ProcessorLocalStorage::with_idle(
-            limen_server::metal::sync::treaty::Supply::new(),
+        > = metal::processor::treaty::ProcessorLocalStorage::with_idle(
+            limen_server::sync::treaty::Supply::new(),
         );
-        static MATERIAL: limen_server::metal::platform::boot::treaty::MajorMaterial =
-            limen_server::metal::platform::boot::treaty::MajorMaterial::new(STACK.stack(), &LOCAL);
+        static MATERIAL: metal::boot::treaty::MajorMaterial =
+            metal::boot::treaty::MajorMaterial::new(STACK.stack(), &LOCAL);
         static OBSERVATION: $crate::MajorObservation =
             $crate::MajorObservation::new(&STACK, &LOCAL);
         assert_eq!(STACK.stack().range(), $crate::major_range(&OBSERVATION));
@@ -276,9 +276,7 @@ pub fn check_handoff<'a>(boot: &boot::Boot<'a>, minor: Option<&Minor>) -> Memory
     check_descriptors(map)
 }
 
-fn check_descriptors(
-    map: limen_server::metal::platform::firmware::treaty::map::FirmwareMap<'_>,
-) -> MemoryMapRef<'_> {
+fn check_descriptors(map: metal::firmware::treaty::map::FirmwareMap<'_>) -> MemoryMapRef<'_> {
     let view = MemoryMapRef::new(
         map.descriptors(),
         uefi::mem::memory_map::MemoryMapMeta {
@@ -315,3 +313,8 @@ pub fn report_panic(info: &core::panic::PanicInfo) -> ! {
     }
     boot_diagnostic::shutdown(false)
 }
+
+#[cfg(target_arch = "aarch64")]
+pub use metal::processor::treaty::Startup;
+#[cfg(target_arch = "x86_64")]
+pub use metal_x86_64::interrupt::apic::Startup;

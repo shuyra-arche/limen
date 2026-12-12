@@ -2,7 +2,7 @@
 
 use core::{mem::offset_of, sync::atomic::AtomicPtr};
 
-use super::Descriptor;
+use super::{Descriptor, Gate, TaskState};
 
 /// Original processor, firmware input, stack top and admission material.
 pub type MajorArrival = unsafe extern "sysv64" fn(usize, *const (), usize, *const ()) -> !;
@@ -118,6 +118,13 @@ pub struct Observation {
 /// The common prefix claims the supplied emergency stack exactly once.
 /// Only the claimant may report the actual captured machine state.
 pub unsafe trait Terminal {
+    /// Construct the exact gates and task state used by the original IDT.
+    fn gate(address: usize, selector: u16, ist: u8) -> Gate;
+    fn task_state(stacks: [u64; 7]) -> TaskState;
+    fn task_descriptor(base: usize, busy: bool) -> [u64; 2];
+    fn long_kernel_code(descriptor: u64) -> bool;
+    const USER_SEGMENTS: [u64; 2];
+
     const VECTORS: Vector;
 
     /// # Safety
@@ -134,6 +141,11 @@ pub struct TerminalSet {
     stack_top: &'static AtomicPtr<u8>,
     report: fn(Observation) -> !,
     pub load_idt: unsafe fn(Descriptor),
+    pub gate: fn(usize, u16, u8) -> Gate,
+    pub task_state: fn([u64; 7]) -> TaskState,
+    pub task_descriptor: fn(usize, bool) -> [u64; 2],
+    pub long_kernel_code: fn(u64) -> bool,
+    pub user_segments: [u64; 2],
     pub park: fn() -> !,
 }
 
@@ -151,6 +163,11 @@ impl TerminalSet {
             stack_top,
             report,
             load_idt: T::load_idt,
+            gate: T::gate,
+            task_state: T::task_state,
+            task_descriptor: T::task_descriptor,
+            long_kernel_code: T::long_kernel_code,
+            user_segments: T::USER_SEGMENTS,
             park: T::park,
         }
     }

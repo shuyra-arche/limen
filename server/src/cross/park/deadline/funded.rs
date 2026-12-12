@@ -1,19 +1,18 @@
 //! Service the original Sign comparator outside a live Charge.
-use crate::{
-    basis::{
-        room::{FundId, Occupancy, Room},
-        sign::Sign,
-    },
-    cross::{
-        occupancy::{
-            charge::dispatcher,
-            charge::{FundError, Reason as Error},
+use core::{num::NonZeroUsize, ptr};
+use {
+    crate::{
+        basis::{
+            room::{FundId, Occupancy, Room},
+            sign::Sign,
         },
-        park::{DeadlineProgress, program_deadlines, settle_deadlines},
+        cross::{
+            occupancy::charge::{FundError, Reason as Error, dispatcher},
+            park::{DeadlineProgress, program_deadlines, settle_deadlines},
+        },
     },
     metal::{interrupt::treaty::ReminderProgress, processor::treaty::DispatchSet},
 };
-use core::{num::NonZeroUsize, ptr};
 
 /// Recheck the bound Sign on the original comparator, without a live
 /// Charge. An expired setting is left for its actual native receiver.

@@ -10,22 +10,22 @@ use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::park::{self as handoff, DeadlineProgress};
 use limen_server::cross::participation;
-use limen_server::{
-    basis::{
-        room::{AdmissionId, Occupancy},
-        sign::Sign,
-        unit::{End, Lifecycle, UnitId},
-    },
-    entry::boot::Boot,
-    metal::{
-        interrupt::{
-            aarch64::{
-                gic::reception::{Failure as GicFailure, State as Reception},
-                internal::timer::{LocalTimer, ReceptionFailure, VirtualTimer},
-            },
-            treaty::{AbsoluteTimer, ReminderProgress, StopTimer},
+use {
+    limen_server::{
+        basis::{
+            room::{AdmissionId, Occupancy},
+            sign::Sign,
+            unit::{End, Lifecycle, UnitId},
         },
-        platform::boot::treaty::write,
+        entry::boot::Boot,
+    },
+    metal::{
+        boot::treaty::write,
+        interrupt::treaty::{AbsoluteTimer, ReminderProgress, StopTimer},
+    },
+    metal_aarch64::interrupt::{
+        gic::reception::{Failure as GicFailure, State as Reception},
+        internal::timer::{LocalTimer, ReceptionFailure, VirtualTimer},
     },
 };
 
@@ -66,7 +66,7 @@ pub fn check(boot: Boot<'_>, complete: fn() -> !) -> ! {
 }
 
 fn tick_sources() -> (
-    &'static limen_server::metal::chrono::treaty::Clock,
+    &'static metal::chrono::treaty::Clock,
     &'static tick_deadline::LocalSign,
 ) {
     unsafe {
@@ -161,7 +161,7 @@ fn schedule(
 fn check_pure(
     execution: &'static Resident,
     sign: &Sign<'_, 2, Occupancy>,
-    clock: &limen_server::metal::chrono::treaty::Clock,
+    clock: &metal::chrono::treaty::Clock,
     timer: &mut LocalTimer<'_, '_, 'static>,
     late: Parked,
 ) {

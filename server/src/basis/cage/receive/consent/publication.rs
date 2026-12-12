@@ -1,7 +1,7 @@
 //! Joint publication of both receipts and the actual resource.
 use super::{Consent, IssueId, Offer, ReceiveId};
 use crate::basis::pend::{Error, Founding, HoldingAccess, PendPool, RootReceipt, RootRef};
-use crate::metal::sync::treaty::TurnAccess;
+use crate::sync::treaty::TurnAccess;
 
 pub(in crate::basis) struct ReceiveSeal(());
 

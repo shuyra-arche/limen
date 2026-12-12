@@ -8,7 +8,7 @@ use guest::platform;
 
 use uefi_fixture as fixture;
 
-type ExternalFormat = limen_server::metal::memory::mmu::external::vtd::translation::Format;
+type ExternalFormat = metal_x86_64::mmu::vtd::translation::Format;
 #[path = "../../../../server/tests/metal/memory/mmu/external_context.rs"]
 mod external_context;
 #[path = "../../../../server/tests/metal/memory/mmu/x86_64/external/vtd/native/mod.rs"]

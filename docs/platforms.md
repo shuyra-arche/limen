@@ -53,7 +53,7 @@ CPU node can supply source-scoped MMU mode and ISA extension facts. The
 `/cpus` node can supply a timebase frequency. Boot exposes the independently
 probed SBI HSM, TIME and IPI extensions. A minor starts through SBI HSM
 with its resident record in `a1`.
-[RV64 entry](../server/src/metal/processor/executor/riscv64/major.rs) · [SBI](../server/src/metal/platform/firmware/sbi/)
+[RV64 entry](../metal/src/processor/executor/riscv64/major.rs) · [SBI](../metal/src/firmware/sbi/)
 
 ## UEFI loader
 
@@ -90,7 +90,7 @@ and attributes. The original DTB and UEFI descriptions remain available
 through `Boot`. Initial RAM admission still requires the remaining platform
 reservations, active image/stack/translation storage, verified access and old
 device isolation.
-[UEFI adapter](../server/src/metal/platform/firmware/uefi/) ·
+[UEFI adapter](../metal/src/firmware/uefi/) ·
 [Formal boot contract](https://github.com/shuyra-arche/document-limen/blob/c6911e2f09384c9473467472edec2a7e6bfc3692/server/entry/boot/platforms.md)
 
 ### x86_64 q35
@@ -116,7 +116,7 @@ referenced tables. It preserves raw entries for unsupported bindings and
 decodes MADT processor and interrupt-controller descriptions. Boot compares
 the major's enabled MADT entry and local controller address with CPUID and
 the active xAPIC base. The test also compares the selected minor with MADT
-and checks the ACPI exclusions. [x86_64 entry](../server/src/metal/processor/executor/x86_64/major.rs)
+and checks the ACPI exclusions. [x86_64 entry](../metal/src/processor/executor/x86_64/major.rs)
 
 ### AArch64 virt
 
@@ -131,7 +131,7 @@ and fits in retained loader data in the final map. The platform supplies it
 as `DeviceTree::Memory` to enable cross-checking. The minor starts through
 PSCI `CPU_ON` with a launch record as context, restores the major's EL1
 translation controls and installs its stack and vectors. QEMU verifies the
-HVC conduit. [AArch64 entry](../server/src/metal/processor/executor/aarch64/major.rs) · [PSCI](../server/src/metal/platform/firmware/psci.rs)
+HVC conduit. [AArch64 entry](../metal/src/processor/executor/aarch64/major.rs) · [PSCI](../metal/src/firmware/psci/mod.rs)
 
 ## Processor descriptions
 
@@ -185,15 +185,15 @@ an installed execution profile.
 ## Interrupt ownership
 
 AArch64's architectural Generic Timer belongs to
-`metal/interrupt/aarch64/internal/timer/`. The original GIC remains at
-`metal/interrupt/aarch64/gic/`, with one physical domain and independent
+`metal/aarch64/src/interrupt/internal/timer/`. The original GIC remains at
+`metal/aarch64/src/interrupt/gic/`, with one physical domain and independent
 Distributor, Redistributor and CPU Interface components. SPI routing,
 PPI/SGI inputs and the actual claim completion remain with their original
 owners. No duplicate GIC domain or external forwarding module is created.
 
 ## Counter sources
 
-The native counter backends in `metal/chrono/{riscv64,aarch64,x86_64}/`
+The native counter backends in `each backend’s `src/chrono/` directory`
 separate the portable description and frequency interpretation
 (`description.rs`) from actual counter admission and reading
 (`counter.rs`). They retain their real RISC-V time, Arm virtual counter
@@ -222,7 +222,7 @@ Independent construction of Deadline and decoding a target from another
 clock remain unavailable to external consumers. The contract does not prove
 cross-processor continuity or worst-case timing. Register reads and mapped
 reads are common access forms, independent of the selected ISA. The HPET device protocol lives in
-`metal/chrono/hpet/`, with its original mapping, configuration and effect
+`metal/x86_64/src/chrono/hpet/`, with its original mapping, configuration and effect
 ownership. Its admission requires a matching ACPI description and actual
 ordered, exclusive device access; compilation on another ISA does not establish
 that a platform supplies an HPET or a valid mapping. Native HPET observation

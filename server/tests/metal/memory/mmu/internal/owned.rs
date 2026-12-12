@@ -1,35 +1,34 @@
 //! Common material for the two real four-level owned-root UEFI scenarios.
 
 use core::{mem::MaybeUninit, ptr};
-use limen_server::metal::memory::mmu::table::TableId;
+use metal::memory::mmu::table::TableId;
 
-use limen_server::{
-    basis::{
-        cell::CellStorage,
-        cell::table::{CellPage, publish as publish_table_cell},
-        pend::{
-            self,
-            initial::{Initial, InitialSpend, Revoker},
+use metal::model::{Alignment, ByteLength, PhysicalRange};
+use {
+    limen_server::{
+        allocator::treaty::{
+            AllocationConstruction, AllocationId, Allowance, Balance, Config, LookupObservation,
+            MappedStorage, Plot, RamPurpose, RegionDescription, Request, Search,
         },
-    },
-    entry::boot::{Boot, Retirement},
-    metal::{
-        memory::{
-            allocator::treaty::{
-                AllocationConstruction, AllocationId, Allowance, Balance, Config,
-                LookupObservation, MappedStorage, Plot, RamPurpose, RegionDescription, Request,
-                Search,
+        basis::{
+            cell::{
+                CellStorage,
+                table::{CellPage, publish as publish_table_cell},
             },
-            mmu::internal::InternalFormat,
+            pend::{
+                self,
+                initial::{Initial, InitialSpend, Revoker},
+            },
         },
+        entry::boot::{Boot, Retirement},
         sync::treaty::TurnMode::Fast,
     },
+    metal::memory::mmu::internal::InternalFormat,
 };
-use limen_treaty::model::{Alignment, ByteLength, PhysicalRange};
 
 use super::memory::{extent, mapped};
 
-use limen_server::metal::memory::mmu::internal::{OwnedBranch, OwnedTable};
+use metal::memory::mmu::internal::{OwnedBranch, OwnedTable};
 
 type TableStore = OwnedTable<CellPage>;
 type TableBranch = OwnedBranch<CellPage>;

@@ -3,11 +3,11 @@ use core::{
     arch::asm,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
-use limen_server::{
-    entry::{boot::Boot, hook::Binding},
+use {
+    limen_server::entry::{boot::Boot, hook::Binding},
     metal::{
+        boot::treaty::write,
         interrupt::riscv64::internal::supervisor::Cause,
-        platform::boot::treaty::write,
         processor::treaty::{Interrupt, RuntimeTrap, Sources},
     },
 };

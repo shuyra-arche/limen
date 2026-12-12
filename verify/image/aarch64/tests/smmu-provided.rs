@@ -5,7 +5,7 @@
 #![reexport_test_harness_main = "collected"]
 
 use guest::platform;
-type ExternalFormat = limen_server::metal::memory::mmu::external::smmu::translation::Format;
+type ExternalFormat = metal_aarch64::mmu::smmu::translation::Format;
 
 #[path = "../../../../server/tests/metal/memory/mmu/external_context.rs"]
 mod external_context;

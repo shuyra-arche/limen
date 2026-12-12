@@ -8,7 +8,7 @@ use crate::basis::{
     flat::slot::reference::SlotPlan,
     pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingLocator},
 };
-use crate::metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace};
+use crate::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace};
 
 impl Flat {
     fn ordinary_controllers(

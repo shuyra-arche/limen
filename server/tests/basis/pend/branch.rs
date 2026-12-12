@@ -2,14 +2,12 @@ use super::*;
 use core::ptr;
 use std::boxed::Box;
 
-use crate::{basis::pend::RecordObservation, metal::identity::treaty::Generation};
+use crate::{basis::pend::RecordObservation, identity::treaty::Generation};
 
 use crate::{
+    allocator::fund_pend_pool,
     basis::pend::{HoldingSlot, RecordCursor, RetirementProgress},
-    metal::{
-        memory::allocator::fund_pend_pool, processor::executor::local,
-        sync::treaty::TurnAcquireError,
-    },
+    sync::{local, treaty::TurnAcquireError},
 };
 
 fn place() -> &'static HoldingSlot<u8> {
@@ -159,7 +157,7 @@ fn physical_receivers_share_and_move_the_original_ledger() {
 
 #[test]
 fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release() {
-    use crate::metal::memory::allocator::treaty::pool::REFERENCE_LIMIT;
+    use crate::allocator::treaty::pool::REFERENCE_LIMIT;
 
     local::supply::<12>();
     let funding = fund_pend_pool::<u8>();
@@ -259,7 +257,7 @@ fn cancelled_shut_observation_preparation_returns_its_target_reference() {
         cage::{CageBind, CageStorage, ObjectSlot},
         pend::{HoldingSlot, RecordCursor, RecordDiscovery, RootSupply, ShutPermit},
     };
-    use crate::metal::{memory::allocator::fund_pend_pool, processor::executor::local};
+    use crate::{allocator::fund_pend_pool, sync::local};
 
     local::supply::<8>();
     let targets = fund_pend_pool::<CageBind>();
@@ -304,9 +302,7 @@ fn cancelled_shut_observation_preparation_returns_its_target_reference() {
     }
     assert!(matches!(
         revoker.issue_shut_observer(RootSupply::new(observers.supply, observer), TurnMode::Slow,),
-        Err(Error::Pool(
-            crate::metal::memory::allocator::treaty::pool::Error::Full
-        ))
+        Err(Error::Pool(crate::allocator::treaty::pool::Error::Full))
     ));
     for slot in reserved {
         slot.cancel().ok().unwrap();
@@ -462,7 +458,7 @@ fn last_parent_holding_does_not_revoke_an_installed_child() {
 
 #[test]
 fn busy_receive_keeps_transfer_source_and_retries_exactly_once() {
-    use crate::metal::sync::treaty::TurnAcquireError;
+    use crate::sync::treaty::TurnAcquireError;
     use std::{sync::mpsc, thread};
 
     local::supply::<12>();
@@ -506,7 +502,7 @@ fn busy_receive_keeps_transfer_source_and_retries_exactly_once() {
 
 #[test]
 fn retained_use_preparation_and_settlement_own_the_exact_reference() {
-    use crate::metal::memory::allocator::treaty::pool::REFERENCE_LIMIT;
+    use crate::allocator::treaty::pool::REFERENCE_LIMIT;
 
     local::supply::<12>();
     let funding = fund_pend_pool::<u8>();
@@ -517,7 +513,7 @@ fn retained_use_preparation_and_settlement_own_the_exact_reference() {
     let target = UseTarget::new::<u8>(
         ptr::from_ref(original).addr(),
         Generation::FIRST,
-        crate::metal::identity::treaty::Slot::new(0).unwrap(),
+        crate::identity::treaty::Slot::new(0).unwrap(),
         Generation::FIRST,
     );
     let mut shares = std::vec::Vec::new();
@@ -579,7 +575,7 @@ fn retained_use_preparation_and_settlement_own_the_exact_reference() {
 
 #[test]
 fn same_target_uses_unregister_only_the_original_registration() {
-    use crate::metal::identity::treaty::Slot as IdentitySlot;
+    use crate::identity::treaty::Slot as IdentitySlot;
 
     local::supply::<12>();
     let funding = fund_pend_pool::<u8>();
@@ -672,7 +668,7 @@ fn same_target_uses_unregister_only_the_original_registration() {
 
 #[test]
 fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
-    use crate::metal::identity::treaty::Slot as IdentitySlot;
+    use crate::identity::treaty::Slot as IdentitySlot;
 
     local::supply::<12>();
     let funding = fund_pend_pool::<u8>();
@@ -886,7 +882,7 @@ fn racing_derive_and_ancestor_close_has_one_protected_order() {
         let outcome = issuer.join().unwrap();
         match verdict {
             Ok(_) => (),
-            Err(Error::Acquire(crate::metal::sync::treaty::TurnAcquireError::Busy)) => {
+            Err(Error::Acquire(crate::sync::treaty::TurnAcquireError::Busy)) => {
                 // Retry after the competing plan has released its real pin.
                 revoke.revoke().unwrap();
             }
@@ -918,8 +914,8 @@ fn racing_derive_and_ancestor_close_has_one_protected_order() {
 
 #[test]
 fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
-    use crate::metal::identity::treaty::Slot as IdentitySlot;
-    use crate::metal::sync::treaty::TurnAcquireError;
+    use crate::identity::treaty::Slot as IdentitySlot;
+    use crate::sync::treaty::TurnAcquireError;
     use std::{sync::mpsc, thread};
 
     local::supply::<12>();
@@ -1070,7 +1066,7 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
 #[test]
 fn use_target_preserves_the_owner_kind_and_full_generation_width() {
     use core::num::NonZeroU64;
-    let slot = crate::metal::identity::treaty::Slot::new(0).unwrap();
+    let slot = crate::identity::treaty::Slot::new(0).unwrap();
     let wide = NonZeroU64::new(1 + u64::from(u32::MAX)).unwrap();
     let first = UseTarget::new::<u8>(7, Generation::FIRST, slot, Generation::FIRST);
     let later = UseTarget::new::<u8>(7, Generation::FIRST, slot, wide);

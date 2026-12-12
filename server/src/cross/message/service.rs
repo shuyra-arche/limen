@@ -2,7 +2,7 @@
 use super::{Error, Queue};
 use crate::{
     basis::copy::{CloseProgress, QueueId},
-    metal::sync::treaty::TurnMode,
+    sync::treaty::TurnMode,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

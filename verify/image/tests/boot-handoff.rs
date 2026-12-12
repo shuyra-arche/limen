@@ -5,7 +5,7 @@
 #![reexport_test_harness_main = "collected"]
 
 use guest::{Boot, platform};
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
+use metal::model::{PhysicalAddress, PhysicalRange};
 
 #[cfg(target_arch = "riscv64")]
 #[path = "../../../server/tests/entry/boot/sbi/mod.rs"]

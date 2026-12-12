@@ -1,4 +1,4 @@
-use limen_treaty::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 // The board fixture grants its image identity mappings and exclusive
 // ownership of these static pages before any secondary is started.

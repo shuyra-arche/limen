@@ -1,7 +1,7 @@
 //! The same elapsed-time observation over the clock supplied by each board.
 
 use core::{hint::spin_loop, time::Duration};
-use limen_server::metal::chrono::treaty::Clock;
+use metal::chrono::treaty::Clock;
 
 pub fn observe(clock: &Clock) {
     let initial = clock.sample().expect("admitted local clock");

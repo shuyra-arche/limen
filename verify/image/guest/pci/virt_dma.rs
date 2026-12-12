@@ -1,6 +1,6 @@
 //! Inbound DMA for the one RV64 virt/GPEX EDU verification machine.
-use limen_server::metal::platform::description::treaty::devicetree::{DeviceTree, Error, Node};
-use limen_treaty::model::{ExternalAddress, ExternalRange, PhysicalAddress, PhysicalRange};
+use metal::description::treaty::devicetree::{DeviceTree, Error, Node};
+use metal::model::{ExternalAddress, ExternalRange, PhysicalAddress, PhysicalRange};
 
 /// The fixture supplies QEMU virt with a root-bus EDU, no IOMMU and a known
 /// EDU dma_mask. The caller retains the Cell, the endpoint and its controls.

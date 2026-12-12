@@ -1,30 +1,37 @@
 //! The UEFI Major's stable image is retained by a real allocated Runtime Nest.
 use core::{fmt::Write, mem::MaybeUninit};
 use guest::Boot;
-use limen_server::{
-    basis::{
-        cage::{CageOwner, CageStorage, ObjectRoots},
-        cell::table::CellPage,
-        nest::{
-            self, DeckClose, DeckPermit, DeckPublication, DeckStorage, LinkStorage, MemoStorage,
-            Nest, NestClose, NestDestination, SpanStorage, ViewStorage,
+#[cfg(target_arch = "aarch64")]
+use metal_aarch64::mmu::format::Descriptors;
+#[cfg(target_arch = "x86_64")]
+use metal_x86_64::mmu::format::Descriptors;
+use {
+    limen_server::{
+        basis::{
+            cage::{CageOwner, CageStorage, ObjectRoots},
+            cell::table::CellPage,
+            nest::{
+                self, DeckClose, DeckPermit, DeckPublication, DeckStorage, LinkStorage,
+                MemoStorage, Nest, NestClose, NestDestination, SpanStorage, ViewStorage,
+            },
+            pend::{HoldingSlot, RootSupply},
         },
-        pend::{HoldingSlot, RootSupply},
+        cross::custody::internal::{Effects, Source},
+        entry::boot::{Condition, Retirement},
+        sync::treaty::TurnMode::Fast,
     },
-    cross::custody::internal::{Effects, Source},
-    entry::boot::{Condition, Retirement},
     metal::{
+        boot::treaty,
         memory::mmu::{
             internal::{QualifiedRoot, Usage, map_leaf, read_private},
             table::TableProgress,
             treaty::{LeafAccess, LocalContext, Memory},
         },
-        platform::boot::treaty,
-        sync::treaty::TurnMode::Fast,
     },
 };
-use limen_treaty::model::{
-    InternalAddress, NestAddress, NestRange, PhysicalAddress, PhysicalRange,
+use {
+    limen_treaty::model::{NestAddress, NestRange},
+    metal::model::{InternalAddress, PhysicalAddress, PhysicalRange},
 };
 
 use super::{HandoffImage, PAGE, READ, ROOT_ONLY, native};
@@ -97,14 +104,14 @@ pub(super) fn inspect(boot: &Boot<'_>) -> PhysicalRange {
 
 #[cfg(target_arch = "aarch64")]
 pub(super) struct UnitStartup {
-    pub(super) startup: limen_server::metal::processor::treaty::Startup,
-    pub(super) major: limen_server::metal::processor::treaty::Major,
-    pub(super) terminal: limen_server::metal::processor::treaty::Terminal,
+    pub(super) startup: uefi_fixture::Startup,
+    pub(super) major: metal::processor::treaty::Major,
+    pub(super) terminal: metal::processor::treaty::Terminal,
 }
 
 #[cfg(target_arch = "aarch64")]
 pub(super) enum PeerStartup {
-    Native(limen_server::metal::processor::treaty::Startup),
+    Native(uefi_fixture::Startup),
     Unit(UnitStartup),
 }
 
@@ -113,8 +120,8 @@ pub(super) struct Plan {
     #[cfg(target_arch = "aarch64")]
     pub(super) startup: Option<PeerStartup>,
     runtime: Option<(
-        limen_server::metal::processor::treaty::Major,
-        limen_server::metal::processor::treaty::Terminal,
+        metal::processor::treaty::Major,
+        metal::processor::treaty::Terminal,
     )>,
     window: PhysicalRange,
     #[cfg(target_arch = "x86_64")]
@@ -178,7 +185,7 @@ pub(super) fn prepare(
             .leaf(
                 physical,
                 0,
-                limen_server::metal::memory::mmu::treaty::Privilege::Kernel,
+                metal::memory::mmu::treaty::Privilege::Kernel,
                 access,
                 Memory::Normal,
             )

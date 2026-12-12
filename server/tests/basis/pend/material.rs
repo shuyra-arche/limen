@@ -4,19 +4,19 @@ use super::memory::mapped;
 #[cfg(target_arch = "riscv64")]
 use super::memory::retirement;
 use core::mem::MaybeUninit;
-use limen_server::{
-    basis::pend::EdgeMaterial,
-    entry::boot::Boot,
-    metal::{
-        memory::allocator::treaty::{
+use metal::model::{ByteLength, PhysicalRange};
+use {
+    limen_server::{
+        allocator::treaty::{
             Allowance, Config, Initial, MappedStorage, RegionId,
             pool::{GroupId, GroupReceipt, GroupSlot, Pool},
         },
-        platform::boot::treaty::write,
+        basis::pend::EdgeMaterial,
+        entry::boot::Boot,
         sync::treaty::{TurnLock, TurnMode::Slow},
     },
+    metal::boot::treaty::write,
 };
-use limen_treaty::model::{ByteLength, PhysicalRange};
 
 const PAGE: u64 = 4096;
 const CONFIG: Config = Config {

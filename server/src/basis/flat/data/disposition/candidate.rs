@@ -1,7 +1,7 @@
 //! Real closed Candidate publication and exact Recoverable disposition exits.
 
 use crate::basis::flat::FlatTurn;
-use limen_treaty::model::{PageCount, PageOffset, PageRange};
+use limen_treaty::model::{PageOffset, PageRange};
 
 use crate::basis::flat::data::{RecoveryHolding, RecoveryPermit, RecoveryReference, RecoveryRole};
 use crate::basis::flat::{
@@ -9,6 +9,7 @@ use crate::basis::flat::{
     TurnMode, TurnWorkspace, care::request::Duty,
 };
 use crate::{
+    allocator::treaty::MappedStorage,
     basis::{
         cage::{
             Directory, ObjectSlot, Published,
@@ -17,7 +18,6 @@ use crate::{
         cell::{CareId, Cell, CellObject, CellReturn, CellStorage, InitializedCell},
         pend::initial::Handle,
     },
-    metal::memory::allocator::treaty::MappedStorage,
 };
 
 impl Flat {
@@ -95,7 +95,9 @@ impl Flat {
         page: PageOffset,
         material: &MappedStorage<'static>,
     ) -> Result<PageRange, Error> {
-        let range = page.range(PageCount::new(1)).ok_or(Error::Scope)?;
+        let range = page
+            .range(limen_treaty::model::PageCount::new(1))
+            .ok_or(Error::Scope)?;
         if !self.recovery_extent().covers(range)
             || material.physical().length().get() != self.granule.get()
             || !material

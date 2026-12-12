@@ -9,13 +9,13 @@ use crate::basis::{
     nest::view::{PROJECTION_PINS, PROJECTION_TURNS},
     pend::{CHAIN_TURNS, HOLDING_PINS},
 };
-use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
+use crate::sync::treaty::{TurnMode, TurnWorkspace};
 
 impl Nest {
     pub(crate) fn plan_recovery_view(
         &self,
         id: super::super::ViewId,
-        plan: &mut crate::metal::sync::treaty::TurnPlan<'_, '_>,
+        plan: &mut crate::sync::treaty::TurnPlan<'_, '_>,
     ) -> Result<(), Error> {
         let source = self.state.acquire(|s| s.view_source(id))??;
         source.plan(plan).map_err(Error::Flat)
@@ -43,8 +43,8 @@ impl Nest {
         &'static self,
         attempt: RecoveryAttempt,
         mode: TurnMode,
-        join: impl FnOnce(&mut crate::metal::sync::treaty::TurnPlan<'object, '_>),
-        commit: impl FnOnce(&mut crate::metal::sync::treaty::TurnAccess<'_>) -> R,
+        join: impl FnOnce(&mut crate::sync::treaty::TurnPlan<'object, '_>),
+        commit: impl FnOnce(&mut crate::sync::treaty::TurnAccess<'_>) -> R,
     ) -> Result<Option<R>, Error> {
         let r = self.state.acquire(|s| s.request_snapshot(attempt))??;
         let RecoveryDecision::Published {
@@ -178,7 +178,7 @@ impl NestLocator {
     pub(crate) fn check_recovery_view(
         self,
         id: super::super::ViewId,
-        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        held: &mut crate::sync::treaty::TurnAccess<'_>,
     ) -> Result<bool, Error> {
         let source = held
             .access(self.state())
@@ -191,7 +191,7 @@ impl NestLocator {
         self,
         id: MemoId,
         source: crate::basis::flat::BoundSource,
-        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        held: &mut crate::sync::treaty::TurnAccess<'_>,
     ) -> Result<bool, Error> {
         let state = held.access(self.state()).expect("original Nest");
         let (at, publication) = state.content_origin(id).ok_or(Error::State)?;

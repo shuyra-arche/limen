@@ -5,9 +5,12 @@ use crate::{
         cell::{CellLocator, CellPermit, CellStorage, InitializedCell},
         pend::initial::Handle,
     },
-    metal::sync::treaty::{TurnAccess, TurnPlan},
+    sync::treaty::{TurnAccess, TurnPlan},
 };
-use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageRange, PageSize};
+use {
+    limen_treaty::model::{PageOffset, PageRange},
+    metal::model::{ByteOffset, ByteRange, PageCount, PageSize},
+};
 
 use super::{
     Contract, Error, Flat, FlatDelete, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt,
@@ -62,9 +65,13 @@ impl Placement {
             return Err(Error::Scope);
         }
         let pages = PageCount::new(bytes / granule.get());
-        let full = PageOffset::new(0).range(pages).ok_or(Error::Scope)?;
+        let full = PageOffset::new(0)
+            .range(limen_treaty::model::PageCount::new(pages.get()))
+            .ok_or(Error::Scope)?;
         let select = PageOffset::new(0)
-            .range(PageCount::new(length.div_ceil(granule.get())))
+            .range(limen_treaty::model::PageCount::new(
+                length.div_ceil(granule.get()),
+            ))
             .ok_or(Error::Scope)?;
         let range =
             ByteRange::new(ByteOffset::new(0), ByteOffset::new(length)).ok_or(Error::Scope)?;

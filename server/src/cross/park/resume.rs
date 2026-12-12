@@ -1,15 +1,15 @@
 //! Joint admission and delivery of a resolved source observation.
 
-use crate::{
-    basis::{
-        room::{self, Class, Occupancy, Room},
-        sign::{TockId, WaitResult},
-        unit::WaitDestination,
-    },
-    metal::{
-        processor::treaty::{Continuation, ProcessorId},
+use {
+    crate::{
+        basis::{
+            room::{self, Class, Occupancy, Room},
+            sign::{TockId, WaitResult},
+            unit::WaitDestination,
+        },
         sync::treaty::TurnAccess,
     },
+    metal::processor::treaty::{Continuation, ProcessorId},
 };
 
 use super::Error;

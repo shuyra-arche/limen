@@ -1,5 +1,6 @@
-use limen_server::metal::platform::description::treaty::devicetree::{DeviceTree, Error};
+use metal::description::treaty::devicetree::{DeviceTree, Error};
 
+#[path = "../../../../../../metal/tests/description/devicetree/fixture.rs"]
 mod fixture;
 use fixture::Fixture;
 
@@ -180,9 +181,4 @@ fn rejects_registers_in_an_unsupported_address_domain() {
 
 mod cpu;
 
-mod riscv64;
-
-mod arm;
-
-mod interrupt;
 mod pci;

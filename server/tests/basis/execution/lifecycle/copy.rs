@@ -1,29 +1,29 @@
 use core::mem::MaybeUninit;
 
 use limen_server::basis::copy::Queue;
-use limen_server::{
-    basis::{
-        cage::{CageOwner, CageStorage, CopyReceive, Error as CageError},
-        cell::{CellPermit, CellStorage, UseStorage},
-        copy::{
-            self, CloseProgress, Limits, MessageId, PayloadSlot, Permit, PullKey, PullOutcome,
-            PullSlot, QueueId, Rights,
-        },
-        flat::{FlatRetirement, FlatStorage, SlotStorage},
-        pend::{self, HoldingAccess, HoldingSlot, Pend, RootSupply, initial::Handle},
-    },
-    cross::{
-        holding::CageSource,
-        message::{Error as DeliveryError, read_payload, select_payload},
-    },
-    metal::{
-        memory::allocator::treaty::{
+use {
+    limen_server::{
+        allocator::treaty::{
             MappedStorage, Plot, Retired, Returned,
             pool::{self, Reservation, Stable},
         },
-        platform::boot::treaty::write,
+        basis::{
+            cage::{CageOwner, CageStorage, CopyReceive, Error as CageError},
+            cell::{CellPermit, CellStorage, UseStorage},
+            copy::{
+                self, CloseProgress, Limits, MessageId, PayloadSlot, Permit, PullKey, PullOutcome,
+                PullSlot, QueueId, Rights,
+            },
+            flat::{FlatRetirement, FlatStorage, SlotStorage},
+            pend::{self, HoldingAccess, HoldingSlot, Pend, RootSupply, initial::Handle},
+        },
+        cross::{
+            holding::CageSource,
+            message::{Error as DeliveryError, read_payload, select_payload},
+        },
         sync::treaty::TurnMode::Fast,
     },
+    metal::boot::treaty::write,
 };
 
 use limen_server::basis::{cage::ObjectSlot, copy::QueueOwner};

@@ -1,8 +1,10 @@
 use guest::LocalStorage;
-use limen_server::metal::{
-    platform::boot::treaty as boot_diagnostic,
-    processor::treaty::{Stack, Terminal},
-    sync::treaty::Supply,
+use {
+    limen_server::sync::treaty::Supply,
+    metal::{
+        boot::treaty as boot_diagnostic,
+        processor::treaty::{Stack, Terminal},
+    },
 };
 #[cfg(target_arch = "aarch64")]
 #[path = "board/aarch64.rs"]
@@ -18,23 +20,20 @@ mod mapping;
 mod mapping;
 
 use core::fmt::{self, Write};
-use limen_server::metal::{
-    platform::firmware::treaty::map::FirmwareMap, platform::firmware::uefi::Loader,
-};
-use limen_server::{
-    entry::boot,
-    metal::{
-        memory::access::treaty::ram::MappedRange,
-        memory::mmu::treaty::GEOMETRY,
-        module::treaty::{Layout, ModuleImage, ModuleSlots, SegmentPermissions, UseError},
-    },
-};
-use limen_treaty::model::{ByteLength, InternalAddress, PageSize, PhysicalAddress, PhysicalRange};
+use metal::firmware::{treaty::map::FirmwareMap, uefi::Loader};
+use metal::model::{ByteLength, InternalAddress, PageSize, PhysicalAddress, PhysicalRange};
 use metal_platform::uefi as handoff;
 use uefi::{
     mem::memory_map::{MemoryAttribute, MemoryMap, MemoryType},
     prelude::*,
     proto::security::MemoryProtection,
+};
+use {
+    limen_server::entry::boot,
+    metal::{
+        memory::{access::treaty::ram::MappedRange, mmu::treaty::GEOMETRY},
+        module::treaty::{Layout, ModuleImage, ModuleSlots, SegmentPermissions, UseError},
+    },
 };
 
 const IMAGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/module.elf"));

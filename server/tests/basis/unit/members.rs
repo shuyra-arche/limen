@@ -5,18 +5,21 @@ use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::{Current, KernelBinding};
 use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::participation::establishment;
-use limen_server::{
-    basis::{
-        pend::{HoldingSlot, RootSupply},
-        room::{Admissions, Occupancy, Participants},
-        unit::{
-            End, Error, KernelProfile, MemberPage, MemberStorage, Stacks, UnitPermit, UnitRecord,
-            UnitRights,
+use {
+    limen_server::{
+        basis::{
+            pend::{HoldingSlot, RootSupply},
+            room::{Admissions, Occupancy, Participants},
+            unit::{
+                End, Error, KernelProfile, MemberPage, MemberStorage, Stacks, UnitPermit,
+                UnitRecord, UnitRights,
+            },
         },
+        cross::inspection::{Inspection, ObservedEnd},
+        entry::boot::Boot,
+        sync::treaty::TurnMode::Slow,
     },
-    cross::inspection::{Inspection, ObservedEnd},
-    entry::boot::Boot,
-    metal::{processor::treaty::Dispatchers, sync::treaty::TurnMode::Slow},
+    metal::processor::treaty::Dispatchers,
 };
 
 #[path = "standalone.rs"]

@@ -215,7 +215,7 @@ pub(super) unsafe fn check(
     assert_eq!(allowance.balance(), Ok(before));
     home.begin_close().unwrap();
     assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS shared-projection physical-revoke=1 retained-use=1 narrowed=1 replaced=1 cancelled=1 refund=1\n",
     );
 }

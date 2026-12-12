@@ -1,13 +1,13 @@
 use super::{Boot, Retirement, physical, regions};
-use crate::metal::platform::{
+use metal::model::{PhysicalAddress, PhysicalRange};
+use metal::{
+    boot::handoff::{Descriptions, uefi::describe as describe_loader},
     description::treaty::devicetree::{self, memory::DtbMemory},
-    firmware::uefi::{
-        AcpiInput, DeviceTree, Loader,
-        map::{FirmwareMap, FirmwareRegion, MapError},
+    firmware::{
+        treaty::map::{FirmwareMap, FirmwareRegion, MapError},
+        uefi::{AcpiInput, DeviceTree, Loader},
     },
-    handoff::{Descriptions, uefi::describe as describe_loader},
 };
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
 
 mod exclusions;
 mod memory;

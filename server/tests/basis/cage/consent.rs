@@ -1,10 +1,12 @@
 use super::*;
 use crate::basis::pend::Error;
-use crate::metal::sync::treaty::TurnLock;
-use crate::metal::{
-    memory::allocator::with_pend_pool,
-    processor::executor::local,
-    sync::treaty::{TurnMode, TurnWorkspace},
+use crate::sync::treaty::TurnLock;
+use crate::{
+    allocator::with_pend_pool,
+    sync::{
+        local,
+        treaty::{TurnMode, TurnWorkspace},
+    },
 };
 use core::ptr;
 use std::boxed::Box;
@@ -145,9 +147,7 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
         }
         assert_eq!(
             issue_group(&issuer, offer, [one, two], &domain),
-            Err(Error::Pool(
-                crate::metal::memory::allocator::treaty::pool::Error::Full
-            ))
+            Err(Error::Pool(crate::allocator::treaty::pool::Error::Full))
         );
         assert_eq!(domain.acquire(|id| *id), Ok(None));
         assert_eq!(offer.receipt(), Ok(None));
@@ -211,7 +211,7 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
         let target = crate::basis::pend::UseTarget::new::<u32>(
             ptr::from_ref(&domain).addr(),
             Generation::FIRST,
-            crate::metal::identity::treaty::Slot::new(0).unwrap(),
+            crate::identity::treaty::Slot::new(0).unwrap(),
             Generation::FIRST,
         );
         let registered = {

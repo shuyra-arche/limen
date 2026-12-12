@@ -3,8 +3,8 @@
 use super::super::{Error, TurnMode, TurnWorkspace};
 use super::FlatDelete;
 use crate::{
+    allocator::treaty::Retired,
     basis::cell::{CellId, UseCursor},
-    metal::memory::allocator::treaty::Retired,
 };
 
 /// The original DELETE's controlled view of its one Cell return position.

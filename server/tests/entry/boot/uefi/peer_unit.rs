@@ -5,23 +5,25 @@ use core::{
     ptr::{self, NonNull},
 };
 use guest::LocalStorage;
-use limen_server::{
-    basis::{cage::CageStorage, nest::DeckPermit},
-    entry::boot::{Boot, Condition, Retirement},
+use metal::model::{InternalAddress, PhysicalAddress};
+use {
+    limen_server::{
+        basis::{cage::CageStorage, nest::DeckPermit},
+        entry::boot::{Boot, Condition, Retirement},
+        sync::treaty::{Supply, TurnMode::Fast},
+    },
     metal::{
+        boot::treaty,
         memory::mmu::{
             internal::{
-                InternalFormat, Usage, map_leaf,
+                Usage, map_leaf,
                 x86_64::{context::Controls, format::Format, installation::admit_root},
             },
             treaty::{LeafAccess, LocalContext, Memory},
         },
-        platform::boot::treaty,
         processor::treaty::{Minor, Stack},
-        sync::treaty::{Supply, TurnMode::Fast},
     },
 };
-use limen_treaty::model::{InternalAddress, PhysicalAddress};
 
 #[path = "peer_execution.rs"]
 mod execution;
@@ -108,7 +110,7 @@ pub fn check(mut boot: Boot<'_>) -> ! {
     let (control, format) = unsafe { admit_root(boot.processor()) }.unwrap();
     let original = unsafe { Controls::current() };
     let control = unsafe { (&mut *(&raw mut MAJOR_CONTROL)).write(control) };
-    let format_kind = InternalFormat::X86_64(format);
+    let format_kind = metal_x86_64::mmu::format::internal(format);
     let mut tree = unsafe { tables::Tree::prepare(&boot, range, &evidence, format_kind, 6) };
     let high = InternalAddress::new(HIGH as u64);
     let indices = [1, 2, 3].map(|level| format.index(high, level).unwrap());

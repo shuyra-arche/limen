@@ -5,28 +5,28 @@ use core::{
     mem::{MaybeUninit, align_of, size_of},
 };
 
-use limen_server::{
-    basis::{
-        cell::CellPermit,
-        flat::FlatPermit,
-        pend::{
-            Pend, PendPool,
-            initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
-        },
-    },
-    entry::boot::Boot,
-    metal::{
-        memory::allocator::treaty::{
+use metal::model::{Alignment, ByteLength, PhysicalRange};
+use {
+    limen_server::{
+        allocator::treaty::{
             AllocationConstruction, Allocator, Allowance, Candidate, Config, Error, Initial,
             LookupObservation, Pending, Plot, RamPurpose, RegionId, Request, ReturnReceipt,
             Returned, Search,
             pool::{GroupSlot, Pool, Stable},
         },
-        platform::boot::treaty::write,
+        basis::{
+            cell::CellPermit,
+            flat::FlatPermit,
+            pend::{
+                Pend, PendPool,
+                initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
+            },
+        },
+        entry::boot::Boot,
         sync::treaty::TurnMode::Fast,
     },
+    metal::boot::treaty::write,
 };
-use limen_treaty::model::{Alignment, ByteLength, PhysicalRange};
 
 use super::memory::mapped;
 #[cfg(target_arch = "riscv64")]

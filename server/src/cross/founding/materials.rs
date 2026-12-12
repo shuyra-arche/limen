@@ -9,7 +9,7 @@ use crate::{
         unit::{ExecutionMemory, Origin, UnitId, UnitReservation},
     },
     cross::{continuation::KernelBinding, custody::internal::Binding},
-    metal::sync::treaty::TurnAccess,
+    sync::treaty::TurnAccess,
 };
 
 #[must_use]

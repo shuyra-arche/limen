@@ -6,23 +6,23 @@ mod regions;
 #[cfg(limen_target)]
 pub mod seal;
 #[cfg(limen_target)]
-use crate::metal::memory::allocator::treaty::RegionDescription;
+use crate::allocator::treaty::RegionDescription;
 #[cfg(limen_target)]
-use crate::metal::platform::boot::treaty::Admission;
+use metal::boot::treaty::Admission;
 #[cfg(limen_target)]
-use limen_treaty::model::ByteLength;
+use metal::model::ByteLength;
 
-use crate::metal::platform::description::treaty::acpi;
-use crate::metal::platform::{
+pub use handoff::Boot;
+#[cfg(limen_target)]
+pub use handoff::RootCageSeed;
+use metal::description::treaty::acpi;
+use metal::{
     description::treaty::devicetree::{
         self,
         memory::{DtbMemory, Source},
     },
     firmware::treaty::map::{FirmwareMap, FirmwareRegion},
 };
-pub use handoff::Boot;
-#[cfg(limen_target)]
-pub use handoff::RootCageSeed;
 pub use physical::{Condition, Exclusion, Exclusions, Occupant, Retirement};
 pub use regions::{RegionError, Regions};
 

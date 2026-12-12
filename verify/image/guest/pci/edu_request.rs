@@ -1,5 +1,5 @@
 //! One bounded PCI EDU command and a separate completion observation.
-use limen_server::metal::memory::access::treaty::register::RegisterWindow;
+use metal::memory::access::treaty::register::RegisterWindow;
 const SOURCE: usize = 0x80;
 const DESTINATION: usize = 0x88;
 const COUNT: usize = 0x90;

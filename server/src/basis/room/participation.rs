@@ -2,10 +2,12 @@
 
 use core::{mem, num::NonZeroU64};
 
-use crate::metal::{
-    identity::treaty::Slot,
-    index::{Link, Tree},
-    processor::treaty::{DispatchError, DispatchSet, ProcessorId},
+use {
+    crate::{
+        identity::treaty::Slot,
+        index::{Link, Tree},
+    },
+    metal::processor::treaty::{DispatchError, DispatchSet, ProcessorId},
 };
 
 use super::{

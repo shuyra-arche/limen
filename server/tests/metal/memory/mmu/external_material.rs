@@ -2,29 +2,27 @@
 use super::memory::mapped;
 use crate::ExternalFormat;
 use core::mem::MaybeUninit;
-use limen_server::{
-    basis::{
-        cell::{
-            CellStorage,
-            table::{CellPage, publish},
+use metal::model::{Alignment, ByteLength, ExternalAddress, PhysicalAddress};
+use {
+    limen_server::{
+        allocator::treaty::{
+            AllocationConstruction, AllocationId, Allowance, LookupObservation, MappedStorage,
+            RamPurpose, Request, Search,
         },
-        pend::initial::{Handle, Initial, InitialSpend, Revoker},
-    },
-    metal::{
-        memory::{
-            allocator::treaty::{
-                AllocationConstruction, AllocationId, Allowance, LookupObservation, MappedStorage,
-                RamPurpose, Request, Search,
+        basis::{
+            cell::{
+                CellStorage,
+                table::{CellPage, publish},
             },
-            mmu::{
-                external::table::{Format, Root},
-                table::{TableBranch, TableId, TableStore},
-            },
+            pend::initial::{Handle, Initial, InitialSpend, Revoker},
         },
         sync::treaty::TurnMode::Fast,
     },
+    metal::memory::mmu::{
+        external::table::{Format, Root},
+        table::{TableBranch, TableId, TableStore},
+    },
 };
-use limen_treaty::model::{Alignment, ByteLength, ExternalAddress, PhysicalAddress};
 
 const PAGE: u64 = 4096;
 const LEVELS: usize = 3;

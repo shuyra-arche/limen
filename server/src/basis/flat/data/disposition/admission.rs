@@ -1,7 +1,7 @@
 //! Real closed Candidate publication and exact Recoverable disposition exits.
 
 use crate::basis::flat::FlatTurn;
-use limen_treaty::model::ByteRange;
+use metal::model::ByteRange;
 
 use crate::basis::flat::data::{
     Boundary, ContentExit, DecisionId, Evidence, Publication, RecoveryHolding, RecoveryRole,

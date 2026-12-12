@@ -7,9 +7,11 @@ use super::{
     admission::ready::ReadyList,
     participation::{Participant, ParticipationClass},
 };
-use crate::{
-    basis::{nest::LinkId, sign::SignId},
-    metal::identity::treaty::Slot,
+use {
+    crate::{
+        basis::{nest::LinkId, sign::SignId},
+        identity::treaty::Slot,
+    },
     metal::processor::treaty::{DispatchSet, ProcessorId},
 };
 
@@ -305,7 +307,7 @@ impl Room {
     ) -> Result<PeriodKey, Error> {
         if self.dispatchers != dispatchers.identity() {
             return Err(Error::Dispatcher(
-                crate::metal::processor::treaty::DispatchError::Context,
+                metal::processor::treaty::DispatchError::Context,
             ));
         }
         let processor = dispatchers
@@ -325,7 +327,7 @@ impl Room {
     ) -> Result<PeriodSettlement, Error> {
         if self.dispatchers != dispatchers.identity() {
             return Err(Error::Dispatcher(
-                crate::metal::processor::treaty::DispatchError::Context,
+                metal::processor::treaty::DispatchError::Context,
             ));
         }
         let processor = dispatchers

@@ -2,25 +2,25 @@
 
 use limen_server::basis::copy::Queue;
 use limen_server::cross::admission;
-use limen_server::{
-    basis::{
-        cage::{self, CageStorage, LocalHandle, ObjectSlot},
-        copy::{
-            Error as CopyError, Limits, Permit, QueueId, QueueObservation, QueueOwner,
-            ReservationId, Rights,
+use {
+    limen_server::{
+        basis::{
+            cage::{self, CageStorage, LocalHandle, ObjectSlot},
+            copy::{
+                Error as CopyError, Limits, Permit, QueueId, QueueObservation, QueueOwner,
+                ReservationId, Rights,
+            },
+            pend::{HoldingSlot, RootSupply},
+            unit::End,
         },
-        pend::{HoldingSlot, RootSupply},
-        unit::End,
-    },
-    cross::{
-        continuation::Current,
-        holding::CageSource,
-        message::{Error, ServiceProgress},
-    },
-    metal::{
-        platform::boot::treaty::write,
+        cross::{
+            continuation::Current,
+            holding::CageSource,
+            message::{Error, ServiceProgress},
+        },
         sync::treaty::{TurnLock, TurnMode::Fast},
     },
+    metal::boot::treaty::write,
 };
 
 static HOME: CageStorage = CageStorage::new();

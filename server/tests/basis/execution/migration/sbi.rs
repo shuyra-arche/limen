@@ -18,22 +18,27 @@ use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::ending::Error as EndingError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
-use limen_server::{
-    basis::{
-        room::IdleObservation,
-        unit::{End, Lifecycle, UnitId},
+use {
+    limen_server::{
+        basis::{
+            room::IdleObservation,
+            unit::{End, Lifecycle, UnitId},
+        },
+        entry::{boot::Boot, hook::Binding},
     },
-    entry::{boot::Boot, hook::Binding},
     metal::{
-        chrono::riscv64::description::RiscvTimebase,
         interrupt::{
-            riscv64::internal::ipi::{Receiver, SendState, Sender, Target, Wake},
+            riscv64::internal::ipi::{Receiver, Wake},
             treaty::{Issuance, NotifyProcessor},
         },
         processor::treaty::{
             Interrupt, Minor, RiscvCpus, RuntimeTrap, Sources, Startup,
             extension::{Component, Floating, Image, Pause, Segment, Supply},
         },
+    },
+    metal_riscv64::{
+        chrono::description::RiscvTimebase,
+        interrupt::ipi::{SendState, Sender, Target},
     },
 };
 
@@ -184,7 +189,7 @@ pub(super) fn submit_and_notify(boot: &Boot<'_>, execution: &Resident, processor
     assert!(matches!(
         execution.room.observe_idle(&execution.dispatchers),
         Err(limen_server::basis::room::Error::Dispatcher(
-            limen_server::metal::processor::treaty::DispatchError::Unsupported
+            metal::processor::treaty::DispatchError::Unsupported
         ))
     ));
     let unit =
@@ -220,7 +225,7 @@ pub(super) fn submit_and_notify(boot: &Boot<'_>, execution: &Resident, processor
         execution.units.reap(unit),
         Ok(End::Returned { value: RESULT })
     );
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS room-idle resident_dispatcher=1 pre_attach_submit=1 sbi_ipi=1 ack=1 dispatched=1 leave=1\n",
     );
 }

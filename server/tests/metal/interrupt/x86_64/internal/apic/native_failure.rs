@@ -1,10 +1,13 @@
 use core::sync::atomic::{AtomicUsize, Ordering};
 use guest::LocalStorage;
-use limen_server::metal::interrupt::x86_64::internal::apic;
-use limen_server::metal::platform::boot::treaty as boot_diagnostic;
-use limen_server::metal::processor::treaty::{Minor, StartError, Startup};
-use limen_server::metal::{processor::treaty::Stack, sync::treaty::Supply};
-use limen_treaty::model::PhysicalAddress;
+use metal::boot::treaty as boot_diagnostic;
+use metal::model::PhysicalAddress;
+use metal_x86_64::interrupt::apic;
+use {limen_server::sync::treaty::Supply, metal::processor::treaty::Stack};
+use {
+    metal::processor::treaty::{Minor, StartError},
+    metal_x86_64::interrupt::apic::Startup,
+};
 
 use limen_server::entry::boot::Boot;
 use uefi_fixture::{self as fixture, q35::delay};

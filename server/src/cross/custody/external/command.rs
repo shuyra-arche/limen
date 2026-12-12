@@ -5,10 +5,10 @@ use crate::basis::{
     nest::{Error, Phase},
     pend,
 };
-use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
-use limen_treaty::model::ByteLength;
+use crate::sync::treaty::{TurnMode, TurnWorkspace};
+use metal::model::ByteLength;
 
-use crate::metal::memory::access::treaty::command::{CommandControl, Direction};
+use metal::memory::access::treaty::command::{CommandControl, Direction};
 
 /// Select the original issuing functions of a fixed group. Both members can
 /// read the same authorized range concurrently. A writer must be exclusive.
@@ -206,7 +206,7 @@ impl Custody {
             run.withdrawing = true;
             run.command_pending = members != RequesterMembers::Peer;
             if members != RequesterMembers::Primary {
-                resident.peer.as_mut().expect("validated pair").pending = true;
+                resident.peer.as_mut().expect("validated pair").claim();
             }
             Ok::<_, Error>(())
         })??;
@@ -217,7 +217,13 @@ impl Custody {
         {
             // Primary may have issued. The peer has not reached its enable.
             if members == RequesterMembers::Both {
-                resident.peer.as_mut().expect("validated pair").pending = false;
+                unsafe {
+                    resident
+                        .peer
+                        .as_mut()
+                        .expect("validated pair")
+                        .cancel_unissued()
+                };
             }
             return Err(Error::State);
         }

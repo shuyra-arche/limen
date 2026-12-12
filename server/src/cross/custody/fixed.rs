@@ -1,21 +1,24 @@
 //! Fixed processor access and unchanged physical ranges.
-use crate::{
-    basis::{
-        cell::{Rights, UseId, UseReceiver},
-        nest::{
-            CustodyPosition, DeckId, DeckPermit, DeckPublication, Error, Exclusion, Nest,
-            NestLocator, NestManagement, Phase, Placement, Progress, ViewId, ViewPhase,
-            ViewProgress,
+use {
+    crate::{
+        basis::{
+            cell::{Rights, UseId, UseReceiver},
+            nest::{
+                CustodyPosition, DeckId, DeckPermit, DeckPublication, Error, Exclusion, Nest,
+                NestLocator, NestManagement, Phase, Placement, Progress, ViewId, ViewPhase,
+                ViewProgress,
+            },
+            pend::{BranchRevoker, CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
-        pend::{BranchRevoker, CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
-    },
-    metal::{
         identity::treaty::Slot,
-        memory::mmu::treaty::{Context, LocalContext},
         sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
+    metal::memory::mmu::treaty::{Context, LocalContext},
 };
-use limen_treaty::model::{ByteLength, InternalAddress, NestRange, PhysicalAddress};
+use {
+    limen_treaty::model::NestRange,
+    metal::model::{ByteLength, InternalAddress, PhysicalAddress},
+};
 
 use super::{
     RootObservation,
@@ -289,7 +292,9 @@ impl Custody<'_, '_> {
         {
             return Err(Error::Scope);
         }
-        let range: NestRange = address.range(physical.length()).ok_or(Error::Scope)?.into();
+        let range: NestRange = crate::basis::nest::logical_range(
+            address.range(physical.length()).ok_or(Error::Scope)?,
+        );
         let binding = self.locator();
         let qualification = self.payload.source.source.qualification();
         let mut ws = TurnWorkspace::<{ 6 + 3 * HOLDING_TURNS }>::new();

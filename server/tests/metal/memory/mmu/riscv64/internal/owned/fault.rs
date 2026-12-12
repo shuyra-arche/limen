@@ -7,9 +7,11 @@ use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
-use limen_server::{
-    basis::unit::{End, ExecutionCause, ExecutionFault, FaultReason},
-    cross::fault::end_page_fault,
+use {
+    limen_server::{
+        basis::unit::{End, ExecutionCause, ExecutionFault, FaultReason},
+        cross::fault::end_page_fault,
+    },
     metal::processor::treaty::PageFaultCause,
 };
 unsafe extern "C" {
@@ -115,7 +117,7 @@ pub(super) fn check(
         );
         assert_eq!(exec.dispatchers.pending_page_fault(leave).unwrap(), None);
     }
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS native-unit-fault load=1 denied-store=1 exact-pc=1 exact-stval=1 original-occupancy=1 retained-leave=1\n",
     );
 }

@@ -2,3 +2,6 @@
 
 pub mod psci;
 pub mod sbi;
+
+pub mod treaty;
+pub mod uefi;

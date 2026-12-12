@@ -8,7 +8,7 @@ use limen_server::{
         sign::{SignPermit, SignRights, Tick, TickGrants, TickOwner, TickPublication},
     },
     cross::holding::{CageSource, tick::Error},
-    metal::sync::treaty::TurnMode::Slow,
+    sync::treaty::TurnMode::Slow,
 };
 
 static CAGE: CageStorage = CageStorage::new();

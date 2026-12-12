@@ -1,19 +1,17 @@
 //! Actual ordinary RAM publication for native shared physical access tests.
-use limen_server::{
-    basis::{
-        cage::{CageOwner, ObjectSlot, Published},
-        cell::{self, CellId, CellObject, CellReturn, CellStorage},
-        pend::initial::InitialSpend,
-    },
-    metal::{
-        memory::{
-            access::treaty::ram::MappedRange,
-            allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
+use metal::model::PhysicalRange;
+use {
+    limen_server::{
+        allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
+        basis::{
+            cage::{CageOwner, ObjectSlot, Published},
+            cell::{self, CellId, CellObject, CellReturn, CellStorage},
+            pend::initial::InitialSpend,
         },
         sync::treaty::TurnMode::Fast,
     },
+    metal::memory::access::treaty::ram::MappedRange,
 };
-use limen_treaty::model::PhysicalRange;
 
 #[path = "allocation.rs"]
 mod allocation;

@@ -13,6 +13,7 @@ test = false
 doctest = false
 
 [dependencies]
+metal.workspace = true
 guest-support.workspace = true
 limen-server.workspace = true
 metal-platform.workspace = true

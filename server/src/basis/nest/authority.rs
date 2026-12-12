@@ -17,7 +17,7 @@ use crate::{
             RecordCursor, RecordDiscovery, RootSupply, Sweep,
         },
     },
-    metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
 
 use super::{DeckLocator, Error, NestId, SpanId};

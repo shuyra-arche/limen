@@ -1,5 +1,5 @@
 //! q35 legacy mask and local APIC setup shared by native interrupt guests.
-use limen_server::metal::memory::access::treaty::register::RegisterWindow;
+use metal::memory::access::treaty::register::RegisterWindow;
 use uefi_fixture::q35::io;
 
 /// Prepare the exclusive local APIC window for an IRQ in priority class 15.

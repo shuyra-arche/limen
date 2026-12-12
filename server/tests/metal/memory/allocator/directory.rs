@@ -1,7 +1,7 @@
 use super::*;
-use crate::metal::index::Color;
+use crate::index::Color;
 
-pub(in crate::metal::memory::allocator) fn verify(directory: &Directory, regions: &[Region]) {
+pub(in crate::allocator) fn verify(directory: &Directory, regions: &[Region]) {
     fn walk(
         directory: &Directory,
         regions: &[Region],

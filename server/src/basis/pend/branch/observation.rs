@@ -8,7 +8,7 @@ use crate::basis::pend::Derivation;
 use crate::basis::pend::reference::PendRef;
 use crate::{
     basis::pend::{HOLDING_TURNS, HoldingAccess, HoldingSlot, PendPool, RootSupply},
-    metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+    sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 /// Only this authority owner can construct a checked child admission.

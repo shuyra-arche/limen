@@ -1,22 +1,22 @@
 //! Protect the startup admission while the major transfers to its dispatcher.
 
-use crate::{
-    basis::{
-        pend::{HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HoldingAccess},
-        room::{AdmissionId, Class, Occupancy, Room},
-        unit::{UnitId, UnitPermit, UnitRights},
-    },
-    cross::{
-        admission,
-        continuation::{Current, ExecutionEntry, UnitPool, check_dispatchers},
-        custody::internal::Binding,
-        holding::{HoldingSource, unit::authorize},
-        service::StartupRoute,
-    },
-    metal::{
-        processor::treaty::{self, DispatchSet, ProcessorId},
+use {
+    crate::{
+        basis::{
+            pend::{HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HoldingAccess},
+            room::{AdmissionId, Class, Occupancy, Room},
+            unit::{UnitId, UnitPermit, UnitRights},
+        },
+        cross::{
+            admission,
+            continuation::{Current, ExecutionEntry, UnitPool, check_dispatchers},
+            custody::internal::Binding,
+            holding::{HoldingSource, unit::authorize},
+            service::StartupRoute,
+        },
         sync::treaty::{TurnMode, TurnWorkspace},
     },
+    metal::processor::treaty::{self, DispatchSet, ProcessorId},
 };
 
 use super::Error;

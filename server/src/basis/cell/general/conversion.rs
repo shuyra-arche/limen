@@ -2,15 +2,15 @@
 
 use core::{marker::PhantomData, ptr};
 
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 use crate::basis::cell::{
     CareId, Cell, CellLocator, CellStorage, ControlRef, Error, GeneralMaterial, GeneralRecord,
     OrdinaryPublication, State, TurnAccess, UseId,
 };
-use crate::metal::memory::{
-    access::treaty::ram::{RetainedRange, RetainedSnapshot},
-    allocator::treaty::{ConversionInput, MAX_CONVERSION_PARTS, Plot, Retired},
+use {
+    crate::allocator::treaty::{ConversionInput, MAX_CONVERSION_PARTS, Plot, Retired},
+    metal::memory::access::treaty::ram::{RetainedRange, RetainedSnapshot},
 };
 
 /// The exact maintenance boundary that makes an old Holding eligible for

@@ -1,6 +1,6 @@
 //! Linked fault site and independent Panic stack for the RV64 terminal fixtures.
 use core::arch::naked_asm;
-use limen_server::metal::processor::treaty::PanicStack;
+use metal::processor::treaty::PanicStack;
 
 #[unsafe(no_mangle)]
 pub(crate) static limen_runtime_terminal_panic: PanicStack = PanicStack::new();

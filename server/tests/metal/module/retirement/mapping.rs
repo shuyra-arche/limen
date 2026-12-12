@@ -5,12 +5,13 @@ use core::{
     ops::Range,
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
+use metal_riscv64::mmu::format::Descriptors;
 
-use limen_server::metal::memory::mmu::{
+use metal::memory::mmu::{
     internal::riscv64::{context::Context, format::Format},
     treaty::{LeafAccess, LocalContext},
 };
-use limen_treaty::model::{InternalAddress, InternalRange, PhysicalAddress};
+use metal::model::{InternalAddress, InternalRange, PhysicalAddress};
 
 #[path = "../../memory/mmu/internal/installation.rs"]
 mod installation;

@@ -1,7 +1,10 @@
 //! Errors of the exact captured Fault and its original native resumption.
-use crate::{
-    basis::{nest, room, sign::DeadlineFailure, unit},
-    metal::{processor::treaty, sync::treaty::TurnAcquireError},
+use {
+    crate::{
+        basis::{nest, room, sign::DeadlineFailure, unit},
+        sync::treaty::TurnAcquireError,
+    },
+    metal::processor::treaty,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

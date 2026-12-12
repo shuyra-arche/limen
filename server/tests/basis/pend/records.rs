@@ -1,16 +1,16 @@
 //! One actual typed Pend record group borrowing the caller's shared Edge Pool.
 use core::mem::MaybeUninit;
-use limen_server::{
-    basis::pend::{EdgeMaterial, Pend, PendPool, initial::InitialSpend},
-    metal::memory::{
-        access::treaty::ram::MappedRange,
+use metal::model::PhysicalRange;
+use {
+    limen_server::{
         allocator::treaty::{
             AllocationConstruction, Allowance,
             pool::{GroupSlot, Pool, Stable},
         },
+        basis::pend::{EdgeMaterial, Pend, PendPool, initial::InitialSpend},
     },
+    metal::memory::access::treaty::ram::MappedRange,
 };
-use limen_treaty::model::PhysicalRange;
 
 #[path = "group.rs"]
 mod group;

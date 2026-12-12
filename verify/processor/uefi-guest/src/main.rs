@@ -3,56 +3,56 @@
 
 use core::{arch::asm, fmt::Write, panic::PanicInfo};
 #[cfg(target_arch = "x86_64")]
-use limen_server::metal::platform::firmware::uefi::AcpiInput;
+use metal::firmware::uefi::AcpiInput;
+use metal::model::{PhysicalAddress, PhysicalRange};
 #[cfg(target_arch = "aarch64")]
-use limen_server::metal::platform::{
+use metal::{
     description::treaty::devicetree::DeviceTree, firmware::uefi::DeviceTree as LoaderTree,
 };
-use limen_server::{
-    entry::boot::{Boot, Occupant},
-    metal::{
-        platform::{
-            boot::treaty::{self as diagnostic, MajorMaterial},
-            firmware::uefi::Loader,
-        },
-        processor::treaty::{ProcessorLocalStorage, Stack, Terminal},
-        sync::treaty::{Supply, turn_capacity},
-    },
-};
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
 use metal_platform::uefi::{self as platform, FinalMap, ProcessorMasking};
 use uefi::Status;
+use {
+    limen_server::{
+        entry::boot::{Boot, Occupant},
+        sync::treaty::{Supply, turn_capacity},
+    },
+    metal::{
+        boot::treaty::{self as diagnostic, MajorMaterial},
+        firmware::uefi::Loader,
+        processor::treaty::{ProcessorLocalStorage, Stack, Terminal},
+    },
+};
 
-limen_server::limen_processor_registers!(platform::ProcessorRegisters);
+metal::limen_processor_registers!(platform::ProcessorRegisters);
 #[cfg(target_arch = "aarch64")]
-limen_server::limen_arm_startup!(platform::El1Startup);
+metal::limen_arm_startup!(platform::El1Startup);
 #[cfg(target_arch = "aarch64")]
-limen_server::limen_arm_terminal!(platform::El1Terminal);
+metal::limen_arm_terminal!(platform::El1Terminal);
 #[cfg(target_arch = "aarch64")]
-limen_server::limen_arm_execution!(platform::El1Execution);
+metal::limen_arm_execution!(platform::El1Execution);
 #[cfg(target_arch = "x86_64")]
-limen_server::limen_x86_startup!(platform::LongModeStartup);
+metal::limen_x86_startup!(platform::LongModeStartup);
 #[cfg(target_arch = "x86_64")]
-limen_server::limen_x86_terminal!(platform::LongModeTerminal);
+metal::limen_x86_terminal!(platform::LongModeTerminal);
 #[cfg(target_arch = "x86_64")]
-limen_server::limen_x86_execution!(platform::LongModeExecution);
-limen_server::limen_mmu_maintenance!(platform::MmuRegisters);
+metal::limen_x86_execution!(platform::LongModeExecution);
+metal::limen_mmu_maintenance!(platform::MmuRegisters);
 #[cfg(target_arch = "x86_64")]
-limen_server::limen_mmu_root!(platform::MmuRegisters);
+metal::limen_mmu_root!(platform::MmuRegisters);
 #[cfg(target_arch = "x86_64")]
-limen_server::limen_x86_translation!(platform::MmuRegisters);
+metal::limen_x86_translation!(platform::MmuRegisters);
 #[cfg(target_arch = "x86_64")]
-limen_server::limen_xapic_registers!(platform::XapicRegisters);
+metal::limen_xapic_registers!(platform::XapicRegisters);
 #[cfg(target_arch = "aarch64")]
-limen_server::limen_cache_publication!(platform::CacheMaintenance);
+metal::limen_cache_publication!(platform::CacheMaintenance);
 #[cfg(target_arch = "aarch64")]
-limen_server::limen_device_barrier!(platform::DeviceBarrier);
+metal::limen_device_barrier!(platform::DeviceBarrier);
 #[cfg(target_arch = "aarch64")]
-limen_server::limen_arm_translation!(platform::MmuRegisters);
+metal::limen_arm_translation!(platform::MmuRegisters);
 #[cfg(target_arch = "aarch64")]
-limen_server::limen_gic_cpu_registers!(platform::GicCpuRegisters);
+metal::limen_gic_cpu_registers!(platform::GicCpuRegisters);
 #[cfg(target_arch = "aarch64")]
-limen_server::limen_virtual_comparator!(platform::VirtualComparator);
+metal::limen_virtual_comparator!(platform::VirtualComparator);
 
 #[path = "../../../../server/tests/metal/sync/native.rs"]
 mod local;
@@ -60,7 +60,7 @@ use guest_support as outcome;
 
 const NODES: usize = 5;
 static STACK: Stack<{ 64 * 1024 }> = Stack::new();
-static LOCAL: ProcessorLocalStorage<NODES, ProcessorMasking> =
+static LOCAL: ProcessorLocalStorage<limen_server::sync::treaty::Supply<NODES>, ProcessorMasking> =
     ProcessorLocalStorage::with_idle(Supply::new());
 static MATERIAL: MajorMaterial = MajorMaterial::new(&STACK, &LOCAL);
 static TERMINAL: Terminal = Terminal::new(Some(write_byte), Some(|passed| outcome::finish(passed)));

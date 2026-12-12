@@ -1,6 +1,6 @@
 //! Exact message identity, immutable payload and production state.
 
-use crate::metal::identity::treaty::Key;
+use crate::identity::treaty::Key;
 
 use crate::basis::copy::{Error, Producer, QueueId};
 

@@ -8,7 +8,7 @@ use limen_server::basis::{
     },
     pend::{PendId, PooledRecord},
 };
-use limen_treaty::model::ByteOffset;
+use metal::model::ByteOffset;
 
 #[path = "../../../../../../basis/ordinary_ram/allocation.rs"]
 mod allocation;
@@ -163,7 +163,7 @@ impl Supply {
         assert_eq!(receipt.finish(Fast).unwrap().allocation, allocation);
         receipt.acknowledge().unwrap();
         assert_eq!(tree.allowance.balance(), Ok(before));
-        limen_server::metal::platform::boot::treaty::write(
+        metal::boot::treaty::write(
             "PASS paged-cell-pend records=2 edge=1 prepared=1 original-refund=1\n",
         );
     }

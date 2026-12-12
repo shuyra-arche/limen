@@ -4,15 +4,15 @@
 
 use core::{fmt, ptr};
 
-use limen_treaty::model::{ByteOffset, ByteRange, PhysicalRange};
+use metal::model::{ByteOffset, ByteRange, PhysicalRange};
 
-use crate::metal::{
-    identity::treaty::{Entry, Generation, GenerationTable, Key, ReserveError},
-    memory::{
-        access::treaty::ram::{MappedRange, RetainedRange},
+use {
+    crate::{
         allocator::treaty::{AllocationId, MappedStorage, Plot},
+        identity::treaty::{Entry, Generation, GenerationTable, Key, ReserveError},
+        sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
     },
-    sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+    metal::memory::access::treaty::ram::{MappedRange, RetainedRange},
 };
 
 use super::pend::{self, initial::Handle};
@@ -22,7 +22,7 @@ pub use identity::{CellId, Slice};
 mod general;
 use general::{Admission, GeneralRecord, GeneralStorage, Material as GeneralMaterial};
 pub mod table;
-use crate::metal::identity::treaty::Slot;
+use crate::identity::treaty::Slot;
 use table::TableSlot;
 
 struct State {

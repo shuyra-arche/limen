@@ -1,6 +1,6 @@
 //! Exact bilateral occupancy, original departure and its software settlement.
 
-use crate::metal::{identity::treaty::Slot, processor::treaty::LeaveReceipt};
+use {crate::identity::treaty::Slot, metal::processor::treaty::LeaveReceipt};
 
 use super::{
     Class, DispatchCandidate, Error, Gate, LeaveDestination, LeaveRequest, Occupancy, OccupancyId,

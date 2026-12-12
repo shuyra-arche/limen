@@ -1,19 +1,19 @@
 //! Organize early physical ranges and reserve explicitly mapped root storage.
 
 use super::{Boot, Exclusions, Retirement};
-use crate::metal::{
-    memory::access::treaty::ram::MappedRange,
-    memory::allocator::treaty::{
+use core::{alloc::Layout, iter};
+use metal::model::{Alignment, ByteLength, PhysicalRange};
+use {
+    crate::allocator::treaty::{
         Allocator, Allowance, Config, Error, Initial, InitialRegions, RegionDescription,
         RegionOrigin, RootInitialization, RootReservation, RootStorage,
     },
-    platform::{
+    metal::{
         description::treaty::devicetree::memory::DtbMemory,
         firmware::treaty::map::{FirmwareMap, FirmwareRegion, PAGE_ALIGNMENT},
+        memory::access::treaty::ram::MappedRange,
     },
 };
-use core::{alloc::Layout, iter};
-use limen_treaty::model::{Alignment, ByteLength, PhysicalRange};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RegionError {

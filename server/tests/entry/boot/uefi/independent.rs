@@ -10,21 +10,21 @@ use core::{
 use limen_server::basis::nest::ViewStorage;
 use limen_server::basis::nest::{DeckClose, DeckPublication};
 use limen_server::cross::custody::internal::{DeckSlot, Progress as CpuProgress};
-use limen_server::{
-    basis::{
-        nest::{self, DeckStorage, MemoStorage, Nest, Progress, SpanStorage},
-        pend::{HoldingSlot, RootSupply},
-    },
-    entry::boot::{Boot, Retirement},
-    metal::{
-        memory::mmu::{
-            internal::{InternalFormat, QualifiedRoot, Usage, map_leaf},
-            treaty::{LeafAccess, LocalContext, Memory},
+use metal::model::{PhysicalAddress, PhysicalRange};
+use {
+    limen_server::{
+        basis::{
+            nest::{self, DeckStorage, MemoStorage, Nest, Progress, SpanStorage},
+            pend::{HoldingSlot, RootSupply},
         },
+        entry::boot::{Boot, Retirement},
         sync::treaty::TurnMode::Fast,
     },
+    metal::memory::mmu::{
+        internal::{InternalFormat, QualifiedRoot, Usage, map_leaf},
+        treaty::{LeafAccess, LocalContext, Memory},
+    },
 };
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
 #[path = "../../../basis/pend/supply.rs"]
 mod pend_supply;
 #[path = "../../../basis/nest/retirement_owner.rs"]
@@ -69,19 +69,16 @@ fn command(n: usize) {
 
 #[cfg(target_arch = "x86_64")]
 unsafe fn admit(cpu: usize) -> (LocalContext<'static>, InternalFormat) {
-    let (control, format) = unsafe {
-        limen_server::metal::memory::mmu::internal::x86_64::installation::admit_root(cpu)
-    }
-    .unwrap();
-    (control, InternalFormat::X86_64(format))
+    let (control, format) =
+        unsafe { metal::memory::mmu::internal::x86_64::installation::admit_root(cpu) }.unwrap();
+    (control, metal_x86_64::mmu::format::internal(format))
 }
 #[cfg(target_arch = "aarch64")]
 unsafe fn admit(cpu: usize) -> (LocalContext<'static>, InternalFormat) {
-    let (control, format) = unsafe {
-        limen_server::metal::memory::mmu::internal::aarch64::installation::admit_inactive_upper(cpu)
-    }
-    .unwrap();
-    (control, InternalFormat::Aarch64(format))
+    let (control, format) =
+        unsafe { metal::memory::mmu::internal::aarch64::installation::admit_inactive_upper(cpu) }
+            .unwrap();
+    (control, metal_aarch64::mmu::format::internal(format))
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -108,13 +105,11 @@ fn physical(word: *const Word) -> u64 {
 fn actual_root() -> u64 {
     #[cfg(target_arch = "aarch64")]
     {
-        unsafe { limen_server::metal::memory::mmu::internal::aarch64::context::Controls::current() }
-            .ttbr1
+        unsafe { metal::memory::mmu::internal::aarch64::context::Controls::current() }.ttbr1
     }
     #[cfg(target_arch = "x86_64")]
     {
-        unsafe { limen_server::metal::memory::mmu::internal::x86_64::context::Controls::current() }
-            .cr3 as u64
+        unsafe { metal::memory::mmu::internal::x86_64::context::Controls::current() }.cr3 as u64
     }
 }
 
@@ -325,7 +320,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     drop(owner);
     assert_eq!(control.current(), Some(predecessor));
     tree.settle();
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS independent-cpu contexts=2 concurrent-roots=2 same-address=1 independent-retirement=1 original-refund=1\n",
     );
 }
@@ -344,9 +339,7 @@ pub(super) fn run(cpu: usize) {
     let slot = {
         let old = firmware(control);
         let native = unsafe {
-            limen_server::metal::memory::mmu::internal::usage::Control::with_firmware_branch(
-                control, old, 0,
-            )
+            metal::memory::mmu::internal::usage::Control::with_firmware_branch(control, old, 0)
         };
         DeckSlot::from_control(native, effects)
     };

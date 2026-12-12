@@ -6,10 +6,7 @@ use core::hint::spin_loop;
 
 use super::*;
 
-use crate::{
-    basis::room::ChargeSettlement,
-    metal::memory::mmu::internal::riscv64::context::Context,
-};
+use {crate::basis::room::ChargeSettlement, metal::memory::mmu::internal::riscv64::context::Context};
 
 /// Exercise the owner-local boundary without making staged entry public in
 /// the production image or substituting either native timing source.
@@ -78,12 +75,7 @@ pub fn expire_before_start<const N: usize>(
     result
 }
 
-use crate::{
-    basis::cell::table::CellPage,
-    metal::{
-        memory::mmu::internal::{QualifiedRoot, SharedInstallation},
-    },
-};
+use {crate::basis::cell::table::CellPage, metal::memory::mmu::internal::{QualifiedRoot, SharedInstallation}};
 
 // Witness one exact native target for the charged preparation. No Unit is
 // admitted to execute on that target, and SIE stays masked while it is held.
@@ -235,7 +227,7 @@ pub unsafe fn deny_after_root_switch<const N: usize>(
         Err(FundError::Execution(Error::Gone))
     );
     if matches!(exhaustion, Exhaustion::PendingOnTarget) {
-        crate::metal::platform::boot::treaty::write(
+        metal::boot::treaty::write(
             "PASS funded-entry-gate false-on-t=1 true-after-k-restore=1 original-expiry-paid=1\n",
         );
     }

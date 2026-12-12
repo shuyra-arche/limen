@@ -54,8 +54,7 @@ impl Watermark {
             .unwrap_or(self.painted_end);
         let untouched = first_changed - self.original.start;
         let used = self.original.end - first_changed;
-        let mut output = limen_server::metal::platform::boot::treaty::console()
-            .expect("original target console");
+        let mut output = metal::boot::treaty::console().expect("original target console");
         writeln!(
             output,
             "stack,{workload},budget={},touched={},untouched={},painted={}",

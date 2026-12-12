@@ -33,26 +33,26 @@ pub(crate) fn prepare_uefi() -> Result<(), uefi::Status> {
     WINDOW.prepare()
 }
 
-use limen_server::{
-    self,
-    basis::{
-        cage::{CageStorage, CloseProgress, ObjectRoots, ObjectSlot},
-        pend::{HoldingSlot, RootSupply},
-        room::{Admissions, Occupancy, Participants, Room},
-        unit::{
-            End, Error, InspectionStorage, KernelProfile, Origin, PermitError, Stacks, UnitId,
-            UnitPermit, UnitRecord, UnitRights,
-            founding::{UnitGrant, UnitIssues, UnitReceivers},
+use {
+    limen_server::{
+        self,
+        basis::{
+            cage::{CageStorage, CloseProgress, ObjectRoots, ObjectSlot},
+            pend::{HoldingSlot, RootSupply},
+            room::{Admissions, Occupancy, Participants, Room},
+            unit::{
+                End, Error, InspectionStorage, KernelProfile, Origin, PermitError, Stacks, UnitId,
+                UnitPermit, UnitRecord, UnitRights,
+                founding::{UnitGrant, UnitIssues, UnitReceivers},
+            },
         },
-    },
-    entry::boot::Boot,
-    metal::{
-        processor::treaty::{Dispatchers, ProcessorId},
+        entry::boot::Boot,
         sync::treaty::TurnMode::Slow,
     },
+    metal::processor::treaty::{Dispatchers, ProcessorId},
 };
 
-use limen_treaty::model::ByteLength;
+use metal::model::ByteLength;
 
 static mut STACKS: Stacks<2> = Stacks::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];

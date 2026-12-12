@@ -4,7 +4,7 @@ use crate::{
         nest::{Error, ViewId},
         pend::UseTarget,
     },
-    metal::identity::treaty::Slot,
+    identity::treaty::Slot,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

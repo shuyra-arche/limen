@@ -10,20 +10,21 @@ use limen_server::cross::founding::{
     KernelStart, PreparedUnit,
 };
 use limen_server::cross::occupancy::stop as execution_stop;
-use limen_server::{
-    basis::{
-        cage::{self, CageOwner, CageStorage, CageTarget, CloseProgress, LocalHandle},
-        unit::{
-            End, Origin, UnitRights,
-            founding::{
-                IssueError, UnitGrant, UnitIssues, UnitReceivers, UnitRevocationReceipt,
-                UnitRevocationSlot,
+use {
+    limen_server::{
+        basis::{
+            cage::{self, CageOwner, CageStorage, CageTarget, CloseProgress, LocalHandle},
+            unit::{
+                End, Origin, UnitRights,
+                founding::{
+                    IssueError, UnitGrant, UnitIssues, UnitReceivers, UnitRevocationReceipt,
+                    UnitRevocationSlot,
+                },
             },
         },
+        sync::treaty::TurnMode::Slow,
     },
-    metal::{
-        platform::boot::treaty::write, processor::treaty::ProcessorId, sync::treaty::TurnMode::Slow,
-    },
+    metal::{boot::treaty::write, processor::treaty::ProcessorId},
 };
 
 static OBJECT: limen_server::basis::cage::ObjectSlot<limen_server::basis::unit::UnitCustody> =
@@ -525,11 +526,11 @@ fn reject_short_supply(
     stop: UnitReceivers,
 ) -> PreparedUnit {
     use limen_server::{
+        allocator::treaty::pool::{self, Stable},
         basis::{
             pend::{self, Pend},
             unit::UnitPermit,
         },
-        metal::memory::allocator::treaty::pool::{self, Stable},
     };
 
     let pool = super::unit_material::records();

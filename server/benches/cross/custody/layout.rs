@@ -8,14 +8,14 @@ use core::{
     mem::{align_of, size_of},
 };
 use guest::LocalStorage;
-use limen_server::{
-    basis::{cage, cell, copy, flat, nest, pend, sign, unit},
-    cross::custody::{external, fixed, internal},
-    metal::{
-        memory::{allocator::treaty as allocator, mmu},
-        processor::treaty::Stack,
+use {
+    limen_server::{
+        allocator::treaty as allocator,
+        basis::{cage, cell, copy, flat, nest, pend, sign, unit},
+        cross::custody::{external, fixed, internal},
         sync::treaty::{Supply, TurnAccess, TurnPlan, TurnWorkspace},
     },
+    metal::{memory::mmu, processor::treaty::Stack},
 };
 
 fn row<T>(output: &mut impl Write, name: &str) {
@@ -66,8 +66,7 @@ fn authority<A: 'static>(output: &mut impl Write, name: &str) {
 }
 
 pub fn report() {
-    let mut output =
-        limen_server::metal::platform::boot::treaty::console().expect("original target console");
+    let mut output = metal::boot::treaty::console().expect("original target console");
     writeln!(output, "layout,type,bytes,alignment").unwrap();
     macro_rules! rows {
         ($($name:literal => $ty:ty),* $(,)?) => { $(row::<$ty>(&mut output, $name);)* };
@@ -127,24 +126,24 @@ pub fn report() {
         "InternalPeer" => mmu::internal::Peer,
         "OwnedTable" => mmu::internal::OwnedTable<cell::table::CellPage>,
         "OwnedBranch" => mmu::internal::OwnedBranch<cell::table::CellPage>,
-        "VtdTable" => mmu::table::TableStore<cell::table::CellPage, mmu::external::vtd::translation::Format>,
-        "VtdBranch" => mmu::table::TableBranch<cell::table::CellPage, mmu::external::vtd::translation::Format>,
-        "AmdViTable" => mmu::table::TableStore<cell::table::CellPage, mmu::external::amdvi::translation::Format>,
-        "AmdViBranch" => mmu::table::TableBranch<cell::table::CellPage, mmu::external::amdvi::translation::Format>,
-        "SmmuTable" => mmu::table::TableStore<cell::table::CellPage, mmu::external::smmu::translation::Format>,
-        "SmmuBranch" => mmu::table::TableBranch<cell::table::CellPage, mmu::external::smmu::translation::Format>,
-        "VtdDirectory" => mmu::external::vtd::directory::Table,
-        "VtdBinding" => Option<mmu::external::vtd::binding::Binding>,
-        "VtdSequence" => mmu::external::vtd::binding::Sequence,
-        "AmdViDirectory" => mmu::external::amdvi::directory::Table,
-        "AmdViQueue" => mmu::external::amdvi::queue::Queue,
-        "AmdViCompletion" => mmu::external::amdvi::queue::Completion,
-        "AmdViBinding" => Option<mmu::external::amdvi::binding::Binding>,
-        "AmdViAdmissions" => mmu::external::amdvi::binding::Admissions,
-        "SmmuEntry" => mmu::external::smmu::directory::Entry,
-        "SmmuQueue" => mmu::external::smmu::queue::Ring,
-        "SmmuBinding" => Option<mmu::external::smmu::Binding>,
-        "SmmuSequence" => mmu::external::smmu::Sequence,
+        "VtdTable" => mmu::table::TableStore<cell::table::CellPage, metal_x86_64::mmu::vtd::translation::Format>,
+        "VtdBranch" => mmu::table::TableBranch<cell::table::CellPage, metal_x86_64::mmu::vtd::translation::Format>,
+        "AmdViTable" => mmu::table::TableStore<cell::table::CellPage, metal_x86_64::mmu::amdvi::translation::Format>,
+        "AmdViBranch" => mmu::table::TableBranch<cell::table::CellPage, metal_x86_64::mmu::amdvi::translation::Format>,
+        "SmmuTable" => mmu::table::TableStore<cell::table::CellPage, metal_aarch64::mmu::smmu::translation::Format>,
+        "SmmuBranch" => mmu::table::TableBranch<cell::table::CellPage, metal_aarch64::mmu::smmu::translation::Format>,
+        "VtdDirectory" => metal_x86_64::mmu::vtd::directory::Table,
+        "VtdBinding" => Option<metal_x86_64::mmu::vtd::binding::Binding>,
+        "VtdSequence" => metal_x86_64::mmu::vtd::binding::Sequence,
+        "AmdViDirectory" => metal_x86_64::mmu::amdvi::directory::Table,
+        "AmdViQueue" => metal_x86_64::mmu::amdvi::queue::Queue,
+        "AmdViCompletion" => metal_x86_64::mmu::amdvi::queue::Completion,
+        "AmdViBinding" => Option<metal_x86_64::mmu::amdvi::binding::Binding>,
+        "AmdViAdmissions" => metal_x86_64::mmu::amdvi::binding::Admissions,
+        "SmmuEntry" => metal_aarch64::mmu::smmu::directory::Entry,
+        "SmmuQueue" => metal_aarch64::mmu::smmu::queue::Ring,
+        "SmmuBinding" => Option<metal_aarch64::mmu::smmu::Binding>,
+        "SmmuSequence" => metal_aarch64::mmu::smmu::Sequence,
         "CellPage" => cell::table::CellPage,
         "CellStorage" => cell::CellStorage,
         "PrivateCell" => cell::PrivateCell,

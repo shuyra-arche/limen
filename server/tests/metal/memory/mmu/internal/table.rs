@@ -4,33 +4,32 @@ use core::{
     mem::MaybeUninit,
     ptr::{self, NonNull},
 };
-use limen_server::metal::memory::mmu::internal::read_private;
+use metal::memory::mmu::internal::read_private;
 
-use limen_server::{
-    basis::{
-        cell::CellStorage,
-        cell::table::{CellPage, MaterialError, TableError, publish as publish_table_cell},
-        pend::{
-            self,
-            initial::{Initial, InitialSpend, Revoker},
+use metal::model::{Alignment, ByteLength, PhysicalRange};
+use {
+    limen_server::{
+        allocator::treaty::{
+            AllocationConstruction, Allowance, Error, LookupObservation, MappedStorage, Plot,
+            RamPurpose, Request, Retired, ReturnReceipt, Search,
         },
-    },
-    entry::boot::Boot,
-    metal::{
-        memory::{
-            access::treaty::ram::MappedRange,
-            allocator::treaty::{
-                AllocationConstruction, Allowance, Error, LookupObservation, MappedStorage, Plot,
-                RamPurpose, Request, Retired, ReturnReceipt, Search,
+        basis::{
+            cell::{
+                CellStorage,
+                table::{CellPage, MaterialError, TableError, publish as publish_table_cell},
             },
-            mmu::internal::InternalFormat,
+            pend::{
+                self,
+                initial::{Initial, InitialSpend, Revoker},
+            },
         },
+        entry::boot::Boot,
         sync::treaty::TurnMode::Fast,
     },
+    metal::memory::{access::treaty::ram::MappedRange, mmu::internal::InternalFormat},
 };
-use limen_treaty::model::{Alignment, ByteLength, PhysicalRange};
 
-use limen_server::metal::memory::mmu::internal::OwnedTable;
+use metal::memory::mmu::internal::OwnedTable;
 
 type TableStore = OwnedTable<CellPage>;
 
@@ -54,7 +53,7 @@ static mut METADATA_CLOSE: Option<Revoker> = None;
 
 #[cfg(target_arch = "riscv64")]
 fn format(boot: &Boot<'_>) -> InternalFormat {
-    use limen_server::metal::memory::mmu::internal::riscv64::{
+    use metal::memory::mmu::internal::riscv64::{
         description::{MaximumMode, RiscvMmu},
         format::Format,
     };
@@ -63,15 +62,14 @@ fn format(boot: &Boot<'_>) -> InternalFormat {
         panic!("no physical table format on the original Hart");
     };
     assert!(mode >= Format::Sv39);
-    InternalFormat::Riscv64(mode)
+    metal_riscv64::mmu::format::internal(mode)
 }
 
 #[cfg(target_arch = "aarch64")]
 fn format(_: &Boot<'_>) -> InternalFormat {
     use core::arch::asm;
-    use limen_server::metal::memory::mmu::internal::aarch64::{
-        context::Controls, description::Aarch64Mmu, format::Root,
-    };
+    use metal::memory::mmu::internal::aarch64::{context::Controls, format::Root};
+    use metal_aarch64::mmu::description::{Aarch64Mmu, Qualify};
     let original = unsafe { Controls::current() };
     // Qualify the prospective 4 KiB upper root against this PE's actual
     // capabilities without switching the firmware's retained lower root.
@@ -83,7 +81,7 @@ fn format(_: &Boot<'_>) -> InternalFormat {
         tcr: (original.tcr & !(0xffbf << 16)) | (0xb510 << 16),
         ..original
     };
-    InternalFormat::Aarch64(
+    metal_aarch64::mmu::format::internal(
         candidate
             .format(Root::Upper, Aarch64Mmu::describe(features))
             .expect("supported EL1 table format"),
@@ -92,10 +90,10 @@ fn format(_: &Boot<'_>) -> InternalFormat {
 
 #[cfg(target_arch = "x86_64")]
 fn format(boot: &Boot<'_>) -> InternalFormat {
-    use limen_server::metal::memory::mmu::internal::x86_64::installation::admit_root;
+    use metal::memory::mmu::internal::x86_64::installation::admit_root;
     let (_, format) =
         unsafe { admit_root(boot.processor()) }.expect("original IA-32e table format");
-    InternalFormat::X86_64(format)
+    metal_x86_64::mmu::format::internal(format)
 }
 
 /// The fixture owns the supplied subrange and its live identity view.

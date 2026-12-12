@@ -8,11 +8,15 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 use guest::Boot;
-use limen_server::metal::{
+use metal::model::{InternalAddress, PhysicalAddress};
+use metal::{
+    boot::treaty,
     memory::mmu::treaty::{LeafAccess, Memory, Privilege},
-    platform::boot::treaty,
 };
-use limen_treaty::model::{InternalAddress, PhysicalAddress};
+#[cfg(target_arch = "aarch64")]
+use metal_aarch64::mmu::format::Descriptors;
+#[cfg(target_arch = "x86_64")]
+use metal_x86_64::mmu::format::Descriptors;
 use uefi::{
     Status,
     boot::{AllocateType, MemoryType},

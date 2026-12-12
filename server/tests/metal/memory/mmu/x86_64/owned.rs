@@ -4,22 +4,21 @@ use core::{
     arch::asm,
     ptr::{self, NonNull},
 };
-use limen_server::metal::memory::mmu::internal::InternalFormat;
-use limen_server::metal::memory::mmu::internal::{LocalTableError, Usage, map_leaf, read_private};
+use metal::memory::mmu::internal::{LocalTableError, Usage, map_leaf, read_private};
 
-use limen_server::{
-    basis::cell::table::TableError,
-    entry::boot::{Boot, Retirement},
-    metal::memory::mmu::table::TableProgress,
-    metal::{
-        memory::mmu::{
-            internal::x86_64::{context::Controls, installation::admit_root},
-            treaty::{LeafAccess, Memory, SwitchError},
-        },
+use metal::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
+use {
+    limen_server::{
+        basis::cell::table::TableError,
+        entry::boot::{Boot, Retirement},
         sync::treaty::TurnMode::Fast,
     },
+    metal::memory::mmu::{
+        internal::x86_64::{context::Controls, installation::admit_root},
+        table::TableProgress,
+        treaty::{LeafAccess, Memory, SwitchError},
+    },
 };
-use limen_treaty::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
 
 use super::super::memory::{self, extent};
 
@@ -67,8 +66,15 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert!(boot.image().end().get() <= COVERAGE);
     assert!(range.end().get() <= COVERAGE && (original.cr3 as u64) < COVERAGE);
 
-    let mut tree =
-        unsafe { Tree::prepare(boot, range, evidence, InternalFormat::X86_64(format), 1) };
+    let mut tree = unsafe {
+        Tree::prepare(
+            boot,
+            range,
+            evidence,
+            metal_x86_64::mmu::format::internal(format),
+            1,
+        )
+    };
     let [leaf, _, _, root] = tree.nodes;
     let witness = ptr::from_ref(&WITNESS).addr() as u64;
     assert!(boot.image().covers(extent(witness, witness + PAGE)));
@@ -88,7 +94,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     let start = range.start().get() + 6 * PAGE;
     let kernel = unsafe {
         tree.prepare_node(
-            InternalFormat::X86_64(format),
+            metal_x86_64::mmu::format::internal(format),
             3,
             extent(start, start + PAGE),
         )
@@ -135,7 +141,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_eq!(value, WITNESS.0[0]);
 
     // Retain the actual live leaf slot, not a second private byte borrow.
-    use limen_server::metal::memory::mmu::internal::TranslationPhase;
+    use metal::memory::mmu::internal::TranslationPhase;
     let address = InternalAddress::new(alias + PAGE);
     let target = PhysicalAddress::new(witness);
     let mut edit = active
@@ -271,7 +277,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     drop(active);
     assert_eq!(control.current(), Some(original_context));
     tree.settle();
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS owned x86 tables=4 cr3=1 pat=1 borrowed=1 alias=1 original=1 retired-tree=1 refund=4\n",
     );
 }

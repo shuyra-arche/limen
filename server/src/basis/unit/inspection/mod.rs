@@ -9,7 +9,7 @@ pub(crate) use observation::{Observation, ObservationLocator};
 use super::{Error, Pool, Record, Records, State, UnitId, UnitPermit};
 use crate::{
     basis::pend::{HoldingAccess, WeakGrant},
-    metal::identity::treaty::Slot,
+    identity::treaty::Slot,
 };
 
 const INLINE_GRANTS: usize = 4;

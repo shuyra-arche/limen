@@ -1,15 +1,17 @@
 //! Check the captured processor and its original installed translation.
 
-use crate::{
-    basis::{
-        cell::{Rights, table::CellPage},
-        nest::{DeckLocator, Error, Qualification, recovery::fault::FaultTarget},
+use {
+    crate::{
+        basis::{
+            cell::{Rights, table::CellPage},
+            nest::{DeckLocator, Error, Qualification, recovery::fault::FaultTarget},
+        },
+        cross::custody::internal::range,
+        sync::treaty::TurnMode,
     },
-    cross::custody::internal::range,
     metal::{
         memory::mmu::{internal::Usage, treaty::Privilege},
         processor::treaty::{PageFaultCause, PageFaultOrigin, PageFaultReport},
-        sync::treaty::TurnMode,
     },
 };
 
@@ -24,7 +26,10 @@ pub(super) fn target(
     if !report.matches_context(native) {
         return Err(Error::Scope);
     }
-    let candidate = binding.locate_fault(report.address.into(), access(report.cause))?;
+    let candidate = binding.locate_fault(
+        limen_treaty::model::NestAddress::new(report.address.get()),
+        access(report.cause),
+    )?;
     if !root
         .admits_span(range(candidate.range()), mode)
         .map_err(Error::Table)?

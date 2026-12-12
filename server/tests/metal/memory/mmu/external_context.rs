@@ -9,9 +9,8 @@ use limen_server::basis::nest::{DeckOperation, DeckRights, ViewStorage};
 use limen_server::cross::custody::external::{
     self, Custody, RequesterAssociation, RequesterProgress, RequesterSlot,
 };
-use limen_server::metal::memory::access::treaty::command::Direction;
-use limen_server::{basis::cell::table::CellPage, metal::memory::mmu::external::table::Root};
 use limen_server::{
+    allocator::treaty::{AllocationConstruction, Allowance, Config},
     basis::{
         cell::{
             CellObject, CellPermit, CellReturn, CellStorage, Rights, UseReceiver, UseRequest,
@@ -24,15 +23,14 @@ use limen_server::{
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
     },
     entry::boot::{Boot, Condition, Retirement},
-    metal::{
-        memory::allocator::treaty::{AllocationConstruction, Allowance, Config},
-        sync::treaty::TurnMode::Fast,
-    },
+    sync::treaty::TurnMode::Fast,
 };
-use limen_treaty::model::{
+use metal::memory::access::treaty::command::Direction;
+use metal::model::{
     ByteLength, ByteOffset, ExternalAddress, InternalAddress, PhysicalAddress, PhysicalRange,
 };
 use uefi::Status;
+use {limen_server::basis::cell::table::CellPage, metal::memory::mmu::external::table::Root};
 
 #[path = "../../../basis/ordinary_ram/authority.rs"]
 mod cell_authority;
@@ -300,19 +298,35 @@ fn transfer(
     original
 }
 
-pub(crate) fn check(
+pub(crate) fn check<C: external::RequesterProvider<Format = crate::ExternalFormat>>(
     boot: &Boot<'_>,
     source: &'static RequesterSlot,
     format: crate::ExternalFormat,
+    slot: &'static mut external::RootSlot<CellPage, C>,
 ) {
-    let _ = check_via(
+    let original = core::ptr::from_ref(slot);
+    let mut storage = Some(slot);
+    let owner = check_via(
         boot,
         source,
         format,
-        |nest, management, root, initial, rights| unsafe {
-            external::attach(nest, management, root, initial, rights, Fast)
+        |nest, management, root, initial, rights| {
+            let slot = storage.take().expect("unoccupied root slot");
+            unsafe {
+                external::attach_provided(nest, management, root, slot, initial, rights, Fast)
+            }
+            .map_err(|((root, returned), error)| {
+                assert!(core::ptr::eq(original, returned));
+                storage = Some(returned);
+                (root, error)
+            })
         },
     );
+    let returned = owner
+        .reclaim_root_slot::<C>()
+        .ok()
+        .expect("retired original tree");
+    assert!(core::ptr::eq(original, returned));
 }
 
 type OriginalRoot = Root<CellPage, crate::ExternalFormat>;
@@ -400,7 +414,7 @@ pub(crate) fn check_via(
     } = nest
         .publish_empty(
             home.directory(),
-            domain.into(),
+            limen_server::basis::nest::logical_range(domain),
             RootSupply::new(management_supply, &CONTROL),
             &CLOSE,
             Fast,
@@ -515,7 +529,7 @@ pub(crate) fn check_via(
         funding.finish();
     }
     assert_eq!(allowance.balance(), Ok(baseline));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS external-nest native=1 directions=2 denied-write=1 tag-reuse=1 original-receipts=4 exact-refunds=2\n",
     );
     owner

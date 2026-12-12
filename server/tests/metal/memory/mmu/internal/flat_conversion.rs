@@ -5,33 +5,32 @@ use limen_server::cross::custody::internal::Custody;
 
 use core::mem::MaybeUninit;
 
-use limen_server::{
-    basis::{
-        cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-        cell::{
-            CellObject, CellPermit, CellReturn, CellStorage, PrivateCell, Rights, UseReceiver,
-            UseRequest, UseStorage,
+use {
+    limen_server::{
+        allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
+        basis::{
+            cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
+            cell::{
+                CellObject, CellPermit, CellReturn, CellStorage, PrivateCell, Rights, UseReceiver,
+                UseRequest, UseStorage,
+            },
+            flat::{
+                self, CareRequest, ConversionReceipt, FlatConversion, FlatPermit, FlatRetirement,
+                FlatRight, FlatStorage, HoldingOperation, HoldingRequest, HoldingResult, Phase,
+                SlotStorage,
+            },
+            nest::{ViewPhase, ViewProgress},
+            pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
         },
-        flat::CareRequest,
-        flat::{
-            self, ConversionReceipt, FlatConversion, FlatPermit, FlatRetirement, FlatRight,
-            FlatStorage, HoldingOperation, HoldingRequest, HoldingResult, Phase, SlotStorage,
-        },
-        nest::{ViewPhase, ViewProgress},
-        pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
-    },
-    metal::{
-        memory::{
-            access::treaty::ram::MappedRange,
-            allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
-        },
-        platform::boot::treaty::write,
         sync::treaty::TurnMode::Fast,
     },
+    metal::{boot::treaty::write, memory::access::treaty::ram::MappedRange},
 };
-use limen_treaty::model::{
-    ByteLength, ByteOffset, ByteRange, InternalAddress, PageCount, PageOffset, PageRange, PageSize,
-    PhysicalRange,
+use {
+    limen_treaty::model::{PageOffset, PageRange},
+    metal::model::{
+        ByteLength, ByteOffset, ByteRange, InternalAddress, PageCount, PageSize, PhysicalRange,
+    },
 };
 
 #[path = "../../../../basis/ordinary_ram/allocation.rs"]
@@ -126,7 +125,10 @@ unsafe fn native_private(
         .unwrap();
     let access = ACCESS.prepare(old, bytes, request, Fast).unwrap();
     let span = owner
-        .reserve_span(range(address, address + 2 * PAGE).into())
+        .reserve_span(limen_server::basis::nest::logical_range(range(
+            address,
+            address + 2 * PAGE,
+        )))
         .unwrap();
     let mapping =
         unsafe { owner.map(span, InternalAddress::new(address), &ACCESS, access, Fast) }.unwrap();

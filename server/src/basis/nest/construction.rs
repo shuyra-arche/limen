@@ -6,7 +6,7 @@ use crate::basis::cage::{Directory, ObjectRoots, ObjectSlot, Published, Returned
 use crate::basis::pend::{
     BranchRevoker, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HoldingAccess, RootSupply,
 };
-use crate::metal::{
+use crate::{
     identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };

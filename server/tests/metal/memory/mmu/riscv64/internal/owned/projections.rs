@@ -3,15 +3,17 @@ use super::*;
 use limen_server::cross::custody::internal::Custody;
 use limen_server::cross::custody::internal::DeckSlot;
 use limen_server::{
+    allocator::treaty::AllocationId,
     basis::{
         cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
         cell::{self, CellObject, CellPermit, CellReturn, Rights, UseId, UseReceiver, UseStorage},
         nest::{MemoRetirement, Placement, ProjectRequest, ViewId, ViewProgress},
         pend::{BranchRevoker, HoldingAccess},
     },
-    metal::{memory::allocator::treaty::AllocationId, sync::treaty::TurnLock},
+    sync::treaty::TurnLock,
 };
-use limen_treaty::model::{ByteOffset, ByteRange};
+use metal::model::{ByteOffset, ByteRange};
+use metal_riscv64::mmu::format::Descriptors;
 
 #[path = "../../../../../../basis/ordinary_ram/allocation.rs"]
 mod allocation;
@@ -354,7 +356,7 @@ fn check_shared_project(
     assert_eq!(tree.allowance.balance(), Ok(before));
     home.begin_close().unwrap();
     assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS shared-project independent-physical-use=1 peer-revoke=1 sibling-live=1 refund=1\n",
     );
 }
@@ -550,7 +552,10 @@ pub(super) fn check(
             assert!(
                 owner
                     .nest()
-                    .memo_at(owner.id(), address.into())
+                    .memo_at(
+                        owner.id(),
+                        limen_server::basis::nest::logical_address(address)
+                    )
                     .unwrap()
                     .is_some()
             );
@@ -620,7 +625,10 @@ pub(super) fn check(
             assert_eq!(
                 owner
                     .nest()
-                    .memo_at(owner.id(), address.into())
+                    .memo_at(
+                        owner.id(),
+                        limen_server::basis::nest::logical_address(address)
+                    )
                     .map(|observed| observed.map(|relation| relation.id)),
                 Ok(Some(mapping.mapping()))
             );
@@ -704,7 +712,13 @@ pub(super) fn check(
         }
         assert_eq!(descriptor(primary_table), 0);
         assert_eq!(descriptor(peer_table), 0);
-        assert_eq!(owner.nest().memo_at(owner.id(), address.into()), Ok(None));
+        assert_eq!(
+            owner.nest().memo_at(
+                owner.id(),
+                limen_server::basis::nest::logical_address(address)
+            ),
+            Ok(None)
+        );
         assert!(matches!(
             owner.nest().next_memo_view(mapping.mapping(), None),
             Err(nest::Error::Gone)
@@ -716,10 +730,10 @@ pub(super) fn check(
             .acknowledge(FIRST_REMOVAL.observe(first).unwrap().unwrap())
             .unwrap();
     }
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS cpu-protect-standalone primary-first=1 peer-write=1 project-ancestor-denied=1 replacement-returned=1\n",
     );
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS cpu-unproject delegated=1 committed-revision=1 stale=1 revoked-ancestor=1 delegate-lost=1 original-discovered=1 exact-retirement=1\n",
     );
     // Retain a third pair while a genuine accepted Unit reaches Ending. The
@@ -780,7 +794,10 @@ pub(super) fn check(
     assert_eq!(
         owner
             .nest()
-            .memo_at(owner.id(), address.into())
+            .memo_at(
+                owner.id(),
+                limen_server::basis::nest::logical_address(address)
+            )
             .unwrap()
             .unwrap()
             .id,
@@ -796,7 +813,7 @@ pub(super) fn check(
     bootstrap.release().unwrap();
     return_cell(home, object, cell, allocation, physical, supply);
     assert_eq!(tree.allowance.balance(), Ok(before));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS nest-dual-projection same-cell=1 same-va=1 rw-r=1 peer-store-fault=1 primary-first=1 peer-first=1 context-close=1 exact-refund=1 last-view-range-retained=1\n",
     );
 }
@@ -822,14 +839,24 @@ fn check_reserved(
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let (root, ancestor) = owner
         .reserve_issuer()
-        .issue_reserve(RootSupply::new(supply, &ROOT), range.into(), Fast)
+        .issue_reserve(
+            RootSupply::new(supply, &ROOT),
+            limen_server::basis::nest::logical_range(range),
+            Fast,
+        )
         .unwrap();
     let (leaf, _) = owner
         .reserve_issuer()
-        .derive_reserve(root, supply, &LEAF, range.into(), Fast)
+        .derive_reserve(
+            root,
+            supply,
+            &LEAF,
+            limen_server::basis::nest::logical_range(range),
+            Fast,
+        )
         .unwrap();
     let span = owner
-        .reserve_span_authorized(range.into(), leaf, Fast)
+        .reserve_span_authorized(limen_server::basis::nest::logical_range(range), leaf, Fast)
         .unwrap();
     let primary = PRIMARY
         .prepare(
@@ -949,7 +976,10 @@ fn check_reserved(
     assert!(
         owner
             .nest()
-            .memo_at(owner.id(), address.into())
+            .memo_at(
+                owner.id(),
+                limen_server::basis::nest::logical_address(address)
+            )
             .unwrap()
             .is_some()
     );
@@ -958,12 +988,18 @@ fn check_reserved(
         unsafe { owner.advance_revoked_span(span, Fast) },
         Ok(Progress::Retired)
     );
-    assert_eq!(owner.nest().memo_at(owner.id(), address.into()), Ok(None));
+    assert_eq!(
+        owner.nest().memo_at(
+            owner.id(),
+            limen_server::basis::nest::logical_address(address)
+        ),
+        Ok(None)
+    );
     assert_eq!(
         unsafe { mapping::descriptor((peer_table.store, peer_table.id), ADDRESS) },
         0
     );
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS cpu-protect revision=1 narrow=1 expand=1 wrong-operation=1 wrong-audience=1 wrong-range=1 stale=1 one-shot=1 reserved-revoke-after-break=1 primary-live=1\n",
     );
     grant.release().unwrap();
@@ -975,7 +1011,7 @@ fn check_reserved(
     reserve_root(owner, supply, root.pend_id())
         .reclaim(Fast)
         .unwrap();
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS reserved-dual context-only=1 original-span=1 ancestor-denied=1 independent-drain=1 span-retired=1\n",
     );
 }
@@ -1145,7 +1181,7 @@ pub(super) fn reject_closed_context(request: nest::ProtectRequest, input: UseId)
         Err(nest::Error::Shut),
     ));
     PEER.cancel(input, Fast).unwrap();
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS cpu-protect-close accepted-unit-ended=1 change-denied=1 preparation-returned=1\n",
     );
 }

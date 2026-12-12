@@ -1,7 +1,7 @@
 //! Actual shared Edge and independent record backing for native waits.
 
 use limen_server::{self, entry::boot::Boot};
-use limen_treaty::model::ByteLength;
+use metal::model::ByteLength;
 
 #[path = "../copy/queue_material.rs"]
 pub(crate) mod copy;

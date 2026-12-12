@@ -8,7 +8,7 @@ use crate::{
         cage::{CageId, CageOwner, CageTarget, Published},
         unit::{UnitCustody, UnitId, founding::UnitPublication},
     },
-    metal::sync::treaty::TurnLock,
+    sync::treaty::TurnLock,
 };
 
 /// Historical identities from one completed creation. The supplying request

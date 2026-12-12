@@ -2,7 +2,10 @@
 
 use core::ptr;
 
-use limen_treaty::model::{ByteRange, PageOffset, PageRange, PhysicalRange};
+use {
+    limen_treaty::model::{PageOffset, PageRange},
+    metal::model::{ByteRange, PhysicalRange},
+};
 
 use super::{
     Error, Flat, FlatId, FlatPermit, FlatRight, HoldingOperation, HoldingRequestId, HoldingResult,
@@ -19,7 +22,7 @@ use crate::basis::{
     pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
 
-use crate::metal::identity::treaty::{Generation, Key};
+use crate::identity::treaty::{Generation, Key};
 
 pub(super) mod index;
 pub(super) mod reference;
@@ -212,7 +215,9 @@ impl Flat {
         cell: CellLocator,
     ) -> Result<PageRange, Error> {
         let length = self.granule.covering(cell.physical().length());
-        let range = at.range(length).ok_or(Error::Scope)?;
+        let range = at
+            .range(limen_treaty::model::PageCount::new(length.get()))
+            .ok_or(Error::Scope)?;
         if range.end().get() > self.pages.get() {
             return Err(Error::Scope);
         }

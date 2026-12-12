@@ -3,7 +3,7 @@ use core::{
     fmt::Write,
     sync::atomic::{Ordering, fence},
 };
-use limen_server::metal::{chrono::treaty::Clock, platform::boot::treaty::console};
+use metal::{boot::treaty::console, chrono::treaty::Clock};
 
 pub struct Series<'a> {
     pub name: &'a str,

@@ -1,6 +1,6 @@
 //! Exercise the original bound physical interrupt route.
 
-use limen_server::metal::interrupt::treaty::{RouteControl, RouteOperation, RouteState};
+use metal::interrupt::treaty::{RouteControl, RouteOperation, RouteState};
 
 pub unsafe fn publish(route: &mut impl RouteControl) {
     assert_eq!(route.state(), RouteState::Prepared);

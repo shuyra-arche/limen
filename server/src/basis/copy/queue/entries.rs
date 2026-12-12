@@ -7,7 +7,7 @@ use crate::basis::{
     },
     pend::HoldingAccess,
 };
-use crate::metal::{
+use crate::{
     identity::treaty::{Generation, Key, Slot},
     sync::treaty::{TurnAccess, TurnMode},
 };

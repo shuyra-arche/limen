@@ -7,7 +7,7 @@ use crate::{
         unit::UnitId,
     },
     cross::continuation::UnitPool,
-    metal::sync::treaty::{TurnAccess, TurnPlan},
+    sync::treaty::{TurnAccess, TurnPlan},
 };
 
 pub(super) struct BoundUnit {

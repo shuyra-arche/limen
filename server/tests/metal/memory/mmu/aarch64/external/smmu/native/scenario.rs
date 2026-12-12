@@ -1,16 +1,16 @@
-use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use metal::boot::treaty as boot_diagnostic;
 #[path = "../../../../external/binding.rs"]
 mod binding;
 
-use limen_server::metal::memory::mmu::treaty::{BindingControl, BindingEffect, BindingRejection};
-use limen_server::metal::{
-    memory::{
-        access::treaty::register::RegisterWindow,
-        mmu::external::smmu::{self, Controller, DeviceOrder, Effect, Refresh, queue::Ring},
+use metal::memory::mmu::treaty::{BindingControl, BindingEffect, BindingRejection};
+use metal::model::{InternalAddress, PhysicalAddress};
+use {
+    metal::{
+        description::treaty::devicetree::DeviceTree,
+        memory::access::treaty::register::RegisterWindow,
     },
-    platform::description::treaty::devicetree::DeviceTree,
+    metal_aarch64::mmu::smmu::{self, Controller, DeviceOrder, Effect, Refresh, queue::Ring},
 };
-use limen_treaty::model::{InternalAddress, PhysicalAddress};
 
 #[path = "stream.rs"]
 mod stream;

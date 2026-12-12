@@ -3,7 +3,7 @@
 use crate::basis::pend::{BranchRevoker, Derivation, Founding, PendPool};
 use crate::{
     basis::pend::{DeliveryMode, HoldingAccess, PreparedPosition},
-    metal::sync::treaty::{TurnAccess, TurnPlan},
+    sync::treaty::{TurnAccess, TurnPlan},
 };
 
 use super::{

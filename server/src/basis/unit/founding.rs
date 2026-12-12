@@ -9,10 +9,8 @@ use crate::{
         },
         pend::{self, BranchRevoker, PendPool},
     },
-    metal::{
-        identity::treaty::Generation,
-        sync::treaty::{TurnAccess, TurnLock, TurnPlan},
-    },
+    identity::treaty::Generation,
+    sync::treaty::{TurnAccess, TurnLock, TurnPlan},
 };
 use core::ptr;
 

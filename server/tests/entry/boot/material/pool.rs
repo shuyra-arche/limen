@@ -1,14 +1,14 @@
 use limen_server::{
-    entry::boot::Boot,
-    metal::memory::allocator::treaty::{
+    allocator::treaty::{
         Allocator, Allowance, Config, Initial, MappedStorage, Plot,
         pool::{GroupId, GroupReceipt, GroupSlot, Pool},
     },
+    entry::boot::Boot,
 };
 
 use super::memory::{extent, mapped, retirement};
 
-use limen_treaty::model::{ByteLength, PhysicalRange};
+use metal::model::{ByteLength, PhysicalRange};
 
 pub(super) const PAGE: usize = 4096;
 pub(super) fn group_extent_at(base: u64) -> PhysicalRange {

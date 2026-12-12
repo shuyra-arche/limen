@@ -4,9 +4,9 @@ use limen_server::basis::nest::Qualification;
 use limen_server::basis::nest::{DeckClose, DeckPublication};
 use limen_server::cross::custody::external;
 use limen_server::cross::custody::internal::Custody;
-use limen_server::metal::memory::access::treaty::command::{CommandControl, Direction};
-use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
-use limen_server::metal::platform::{
+use metal::memory::access::treaty::command::{CommandControl, Direction};
+use metal::memory::mmu::external::usage::controller::source::Route;
+use metal::{
     description::treaty::devicetree::{DeviceTree, NodeId},
     pci::EcamBusMaster,
 };
@@ -31,9 +31,9 @@ pub(super) struct Controls<'a> {
     host: NodeId<'a>,
 }
 pub(super) use iommu::translation::Sv39;
-use limen_server::metal::memory::{
-    access::treaty::register::RegisterWindow,
-    mmu::{external::iommu, table::TableStore},
+use {
+    metal::memory::{access::treaty::register::RegisterWindow, mmu::table::TableStore},
+    metal_riscv64::mmu::iommu,
 };
 
 type DeviceTable = TableStore<CellPage, Sv39>;
@@ -91,7 +91,7 @@ pub(super) static HOLD_DRAIN: AtomicBool = AtomicBool::new(false);
 pub(super) static LOSE_SUBMIT_ACK: AtomicBool = AtomicBool::new(false);
 pub(super) static PEER_HOLD_DRAIN: AtomicBool = AtomicBool::new(false);
 pub(super) static NATIVE_RUNNING: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
-use limen_server::metal::sync::treaty::TurnLock;
+use limen_server::sync::treaty::TurnLock;
 pub(super) static REVOKE_IN_PREFLIGHT: TurnLock<Option<pend::BranchRevoker>> = TurnLock::new(None);
 pub(super) static REVOKE_AT_ISSUE: TurnLock<Option<pend::BranchRevoker>> = TurnLock::new(None);
 
@@ -137,7 +137,7 @@ unsafe impl CommandControl for Traffic {
 // The QEMU virt IOMMU registers have device PMAs. Retain their identity
 // mapping only in the major's trusted fixed kernel layout.
 pub(super) fn map_registers(tree: &mut Tree<'_>, range: PhysicalRange) {
-    use limen_server::metal::memory::mmu::internal::riscv64::map_io_page;
+    use metal::memory::mmu::internal::riscv64::map_io_page;
     assert!(range.start().get().is_multiple_of(PAGE));
     assert!(range.end().get().is_multiple_of(PAGE));
     for address in (range.start().get()..range.end().get()).step_by(PAGE as usize) {
@@ -250,8 +250,10 @@ pub(super) fn with_controller(
         unsafe { EcamBusMaster::admit(config, || asm!("fence iorw, iorw", options(nostack))) }
             .ok()
             .unwrap();
+    static mut CONTROLLER: MaybeUninit<iommu::Controller<'static>> = MaybeUninit::uninit();
+    let original = unsafe { (&mut *(&raw mut CONTROLLER)).write(controller) };
     let mut original = external::RequesterControl {
-        controller,
+        controller: external::Provided::new(original),
         function: source,
     };
     assert!(!original.function.enabled().unwrap());
@@ -299,7 +301,9 @@ pub(super) fn with_controller(
         Err(nest::Error::Shut)
     );
     PRIOR_QUALIFICATION.close().unwrap();
-    let original = prior.reclaim::<iommu::Controller>().unwrap();
+    let original = prior
+        .reclaim::<external::Provided<iommu::Controller>>()
+        .unwrap();
     let (original, error) = unsafe {
         external::RequesterSlot::admit(
             &PRIOR_QUALIFICATION,
@@ -378,16 +382,23 @@ pub(super) fn with_controller(
     check(profile, slot, prior.id());
     slot.detach_command().unwrap();
     assert!(matches!(
-        slot.reclaim::<iommu::Controller>(),
+        slot.reclaim::<external::Provided<iommu::Controller>>(),
         Err(nest::Error::Busy)
     ));
     let (
         external::RequesterControl {
-            mut controller,
+            controller,
             mut function,
         },
         mut peer,
-    ) = slot.reclaim_pair().unwrap();
+    ) = slot
+        .reclaim_pair::<external::Provided<metal_riscv64::mmu::iommu::Controller>>()
+        .unwrap();
+    let controller = controller.into_original();
+    assert_eq!(
+        ptr::from_mut(controller).addr(),
+        (&raw mut CONTROLLER).addr()
+    );
     assert_eq!(function.physical(), controls.config);
     assert_eq!(peer.function.physical(), controls.peer_config);
     assert!(!peer.function.enabled().unwrap());
@@ -404,7 +415,7 @@ pub(super) fn with_controller(
         controller.retained_root().unwrap().get(),
         (&raw mut DIRECTORY).addr() as u64
     );
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS nest-device-control translated-mmio=1 directory-off=1 queue-returned=1 original-directory-retained=1\n",
     );
 }
@@ -455,10 +466,17 @@ impl Fixture {
         context_supply: &'static PendPool<nest::DeckPermit>,
     ) -> Self {
         let id = self.root.id();
-        let (root, error) = unsafe {
-            external::attach_owned(
+        let ((root, _slot), error) = unsafe {
+            external::attach_owned_provided(
                 owner,
                 self.root,
+                {
+                    static mut ROOT_SLOT: external::RootSlot<
+                        limen_server::basis::cell::table::CellPage,
+                        metal_riscv64::mmu::iommu::Controller<'static>,
+                    > = external::RootSlot::new();
+                    &mut *(&raw mut ROOT_SLOT)
+                },
                 {
                     static CLOSE: DeckClose = DeckClose::new();
                     DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
@@ -487,9 +505,16 @@ impl Fixture {
         let original = self.root.id();
         // The sole original was frozen empty and has never been installed.
         let (mut native, admin, _) = unsafe {
-            external::attach_owned(
+            external::attach_owned_provided(
                 owner,
                 self.root,
+                {
+                    static mut ROOT_SLOT: external::RootSlot<
+                        limen_server::basis::cell::table::CellPage,
+                        metal_riscv64::mmu::iommu::Controller<'static>,
+                    > = external::RootSlot::new();
+                    &mut *(&raw mut ROOT_SLOT)
+                },
                 {
                     static CLOSE: DeckClose = DeckClose::new();
                     DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
@@ -554,7 +579,7 @@ impl Fixture {
         inspect.release().unwrap();
         admin.release().unwrap();
         context_authority::settle(nest, owner.id(), context_supply);
-        limen_server::metal::platform::boot::treaty::write(
+        metal::boot::treaty::write(
             "PASS nest-device-context shared-directory=1 capacity-return=1 unit-refused=1 exact-refund=1\n",
         );
         id
@@ -585,9 +610,16 @@ pub(super) fn check_binding(
     );
     let original = page.root.id();
     let (mut native, admin, _) = unsafe {
-        external::attach_owned(
+        external::attach_owned_provided(
             owner,
             page.root,
+            {
+                static mut ROOT_SLOT: external::RootSlot<
+                    limen_server::basis::cell::table::CellPage,
+                    metal_riscv64::mmu::iommu::Controller<'static>,
+                > = external::RootSlot::new();
+                &mut *(&raw mut ROOT_SLOT)
+            },
             {
                 static CLOSE: DeckClose = DeckClose::new();
                 DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
@@ -633,8 +665,8 @@ pub(super) fn check_binding(
     assert_eq!(
         native.bind_requester(id, bind, source, 1 << 20, Fast),
         Err(nest::Error::External(
-            limen_server::metal::memory::mmu::external::usage::controller::Error::Iommu(
-                iommu::Error::Address
+            metal::memory::mmu::external::usage::controller::Error::Provider(
+                iommu::Error::Address as u32
             )
         ))
     );
@@ -647,13 +679,11 @@ pub(super) fn check_binding(
     );
     let first = native.bind_requester(id, bind, source, 5, Fast).unwrap();
     assert_eq!(native.observe_deck(id).unwrap().root, Some(original));
-    let limen_server::metal::memory::mmu::external::usage::controller::RequesterBinding::Riscv(
-        first_binding,
-    ) = first.binding
-    else {
-        panic!("original RV64 requester binding");
-    };
-    assert_eq!(first_binding.context().device, u32::from(RID));
+    let first_binding = first
+        .binding
+        .detail()
+        .expect("original RV64 requester binding");
+    assert_eq!(first_binding.input, u32::from(RID));
     assert_eq!(source.association(), Ok(Some(first)));
     assert_eq!(
         native.bind_requester(id, bind, source, 5, Fast),
@@ -666,7 +696,7 @@ pub(super) fn check_binding(
         Ok(Some(source.id()))
     );
     assert!(matches!(
-        source.reclaim::<iommu::Controller>(),
+        source.reclaim::<external::Provided<iommu::Controller>>(),
         Err(nest::Error::Busy)
     ));
     for _ in 0..100_000 {
@@ -816,7 +846,7 @@ pub(super) fn check_binding(
         native.advance_requester(installing, source, Fast),
         Err(nest::Error::Gone)
     );
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS nest-requester-revoke ancestor=1 branch-handoff=1 active-withdrawn=1 late-withdrawn=1 caller-released=1 context-open=1\n",
     );
     let second = native.bind_requester(id, admin, source, 5, Fast).unwrap();
@@ -852,7 +882,7 @@ pub(super) fn check_binding(
     context_authority::settle(nest, owner.id(), context_supply);
     assert_eq!(page.store.locate(page.allocation), Ok(None));
     assert_eq!(tree.allowance.balance(), Ok(before));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS nest-requester stopped=1 scoped-bind=1 real-install=1 unbind=1 stale=1 close-during-publish=1 original-refund=1\n",
     );
 }

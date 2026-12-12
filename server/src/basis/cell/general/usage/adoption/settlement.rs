@@ -2,7 +2,7 @@
 use super::{AdoptedUse, UseCandidate, physical};
 use crate::basis::cell::{Error, Rights, UseConsumer};
 use core::ptr;
-use limen_treaty::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 impl AdoptedUse {
     fn original_locked<'a>(

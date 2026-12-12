@@ -1,9 +1,7 @@
 //! QEMU virt: two physical source routes in the original supervisor context.
 
-use limen_server::metal::interrupt::treaty::{
-    ClaimConfirmation, ClaimId, Completion, HardwareClaim, Receive,
-};
-use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use metal::boot::treaty as boot_diagnostic;
+use metal::interrupt::treaty::{ClaimConfirmation, ClaimId, Completion, HardwareClaim, Receive};
 
 #[path = "../../claim.rs"]
 mod claim_consumer;
@@ -14,27 +12,22 @@ mod route_consumer;
 #[path = "rtc.rs"]
 mod rtc;
 
-use limen_server::{
-    entry::boot::Boot,
+use metal::model::{InternalAddress, PhysicalRange};
+use {
+    limen_server::entry::boot::Boot,
     metal::{
-        chrono::{
-            riscv64::{counter::Counter, description::RiscvTimebase},
-            treaty::Clock,
-        },
-        interrupt::riscv64::{
-            external::{
-                Barrier,
-                plic::{
-                    ContextSlot, Controller, Destination, Failure, Limits, Route, RouteSlot,
-                    RouteState, Source, SourceSlot, State,
-                },
-            },
-            internal::supervisor::Supervisor,
-        },
+        chrono::treaty::Clock,
+        interrupt::riscv64::{external::Barrier, internal::supervisor::Supervisor},
         memory::access::treaty::register::RegisterWindow,
     },
+    metal_riscv64::{
+        chrono::{counter::Counter, description::RiscvTimebase},
+        interrupt::plic::{
+            ContextSlot, Controller, Destination, Failure, Limits, Route, RouteSlot, RouteState,
+            Source, SourceSlot, State,
+        },
+    },
 };
-use limen_treaty::model::{InternalAddress, PhysicalRange};
 
 fn mapped(range: PhysicalRange) -> RegisterWindow<'static> {
     unsafe { RegisterWindow::admit(range, InternalAddress::new(range.start().get())) }.unwrap()

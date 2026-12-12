@@ -1,13 +1,15 @@
 //! Resident supplies composed by native test images.
 
-use limen_server::{
-    basis::{
-        room::{Admissions, Occupancy, Participants, Room},
-        unit::{KernelProfile, Stacks, UnitRecord},
-    },
-    cross::{
-        continuation::{KernelBinding, UnitPool},
-        participation::establishment::{EstablishFailure, establish_with_stacks},
+use {
+    limen_server::{
+        basis::{
+            room::{Admissions, Occupancy, Participants, Room},
+            unit::{KernelProfile, Stacks, UnitRecord},
+        },
+        cross::{
+            continuation::{KernelBinding, UnitPool},
+            participation::establishment::{EstablishFailure, establish_with_stacks},
+        },
     },
     metal::processor::treaty::{DispatchSet, Dispatchers, Major, Terminal},
 };
@@ -76,7 +78,7 @@ impl UnitHome {
                 unit,
                 home.directory(),
                 &self.object,
-                limen_server::metal::sync::treaty::TurnMode::Slow,
+                limen_server::sync::treaty::TurnMode::Slow,
             )
             .unwrap();
         (home, object)

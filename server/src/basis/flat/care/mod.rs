@@ -1,6 +1,6 @@
 //! Flat maintenance admission and its concrete protected transitions.
 
-use limen_treaty::model::ByteRange;
+use metal::model::ByteRange;
 
 use crate::{
     basis::{
@@ -10,7 +10,7 @@ use crate::{
         },
         pend::{HOLDING_TURNS, HoldingAccess},
     },
-    metal::sync::treaty::TurnAccess,
+    sync::treaty::TurnAccess,
 };
 
 use super::{Error, Flat, FlatPermit, FlatRight, HeldAt};

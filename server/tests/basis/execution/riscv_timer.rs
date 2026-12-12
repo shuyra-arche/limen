@@ -6,25 +6,22 @@ use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::continuation::KernelBinding;
 use limen_server::cross::participation;
 use limen_server::cross::participation::Error as ParticipationError;
-use limen_server::metal::processor::treaty::RuntimeEntry;
+use metal::processor::treaty::RuntimeEntry;
 
-use limen_server::{
-    basis::{
-        room::{Admissions, Occupancy, Participants},
-        unit::{Stacks, UnitRecord},
-    },
-    entry::boot::Boot,
-    metal::{
-        chrono::riscv64::{counter::Counter, description::RiscvTimebase},
-        interrupt::{
-            riscv64::internal::{
-                supervisor::{Reception, Supervisor},
-                timer::{Failure, State, Timer},
-            },
-            treaty::{AbsoluteTimer, TimerEffect},
+use {
+    limen_server::{
+        basis::{
+            room::{Admissions, Occupancy, Participants},
+            unit::{Stacks, UnitRecord},
         },
-        platform::{
-            description::treaty::devicetree::DeviceTree, firmware::treaty::sbi::TimerService,
+        entry::boot::Boot,
+    },
+    metal::{
+        description::treaty::devicetree::DeviceTree,
+        firmware::treaty::sbi::TimerService,
+        interrupt::{
+            riscv64::internal::supervisor::{Reception, Supervisor},
+            treaty::{AbsoluteTimer, TimerEffect},
         },
         processor::{
             description::riscv64::{
@@ -33,6 +30,10 @@ use limen_server::{
             },
             treaty::Dispatchers,
         },
+    },
+    metal_riscv64::{
+        chrono::{counter::Counter, description::RiscvTimebase},
+        interrupt::timer::{Failure, State, Timer},
     },
 };
 

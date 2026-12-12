@@ -8,6 +8,7 @@ mod retirement;
 pub(in crate::basis) use delivery::PrivateSeal;
 
 use crate::{
+    allocator::treaty::MappedStorage,
     basis::{
         cell::{CellPermit, CellStorage, InitializedCell},
         flat::{
@@ -16,10 +17,7 @@ use crate::{
         },
         pend::{PendLocator, PendPool, initial::Handle},
     },
-    metal::{
-        memory::allocator::treaty::MappedStorage,
-        sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
-    },
+    sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 use crate::basis::copy::{

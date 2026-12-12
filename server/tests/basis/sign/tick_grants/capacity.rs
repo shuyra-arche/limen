@@ -5,15 +5,13 @@ use super::limen_server::basis::{
     sign::{TickOwner, TickPublication},
 };
 use super::limen_server::{
+    allocator::treaty::pool::{self, Pool, Reservation, Stable},
     basis::{
         pend::{self, HoldingSlot, Pend, PendPool, RootSupply},
         sign::{GrantError, SignPermit, SignRights, Tick, TickError, TickGrants},
     },
     cross::holding::tick::Error,
-    metal::{
-        memory::allocator::treaty::pool::{self, Pool, Reservation, Stable},
-        sync::treaty::TurnMode::Slow,
-    },
+    sync::treaty::TurnMode::Slow,
 };
 use core::mem::MaybeUninit;
 

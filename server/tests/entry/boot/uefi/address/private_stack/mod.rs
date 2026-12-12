@@ -1,27 +1,32 @@
 //! Paid ordinary private stack and native Guard in the owned UEFI root.
 use core::{mem::MaybeUninit, ptr};
-use limen_server::{
-    basis::{
-        cage::{CageOwner, ObjectSlot, Published},
-        cell::{
-            CellObject, CellPermit, CellReturn, CellStorage, Rights, UseReceiver, UseRequest,
-            UseStorage,
+#[cfg(target_arch = "aarch64")]
+use metal_aarch64::mmu::format::Descriptors;
+#[cfg(target_arch = "x86_64")]
+use metal_x86_64::mmu::format::Descriptors;
+use {
+    limen_server::{
+        allocator::treaty::{AllocationConstruction, Allowance},
+        basis::{
+            cage::{CageOwner, ObjectSlot, Published},
+            cell::{
+                CellObject, CellPermit, CellReturn, CellStorage, Rights, UseReceiver, UseRequest,
+                UseStorage,
+            },
+            nest::{Nest, Placement, ViewId, ViewPhase, ViewProgress},
+            pend::{HoldingAccess, HoldingSlot, RootSupply, initial::InitialSpend},
         },
-        nest::{Nest, Placement, ViewId, ViewPhase, ViewProgress},
-        pend::{HoldingAccess, HoldingSlot, RootSupply, initial::InitialSpend},
-    },
-    cross::custody::internal::Custody,
-    metal::{
-        memory::{
-            allocator::treaty::{AllocationConstruction, Allowance},
-            mmu::treaty::{LeafAccess, Memory, Privilege},
-        },
+        cross::custody::internal::Custody,
         sync::treaty::TurnMode::Fast,
     },
+    metal::memory::mmu::treaty::{LeafAccess, Memory, Privilege},
 };
-use limen_treaty::model::{
-    Alignment, ByteLength, ByteOffset, ByteRange, InternalAddress, NestAddress, NestRange,
-    PhysicalAddress, PhysicalRange,
+use {
+    limen_treaty::model::{NestAddress, NestRange},
+    metal::model::{
+        Alignment, ByteLength, ByteOffset, ByteRange, InternalAddress, PhysicalAddress,
+        PhysicalRange,
+    },
 };
 
 use super::super::PAGE;

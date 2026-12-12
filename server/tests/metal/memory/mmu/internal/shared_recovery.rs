@@ -150,7 +150,7 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
     assert_eq!(
         receiver.recover(accesses[1], Fast),
         Err(flat::Error::Acquire(
-            limen_server::metal::sync::treaty::TurnAcquireError::Busy
+            limen_server::sync::treaty::TurnAcquireError::Busy
         ))
     );
     assert!((0..16).any(|_| unsafe { receiver.advance_revocation(&sweep, Fast) }.unwrap()));
@@ -267,7 +267,9 @@ unsafe fn exercise(
     };
 
     // Ordinary source-bound Map also joins the shared physical preparation.
-    let span = owner.reserve_span(domain.into()).unwrap();
+    let span = owner
+        .reserve_span(limen_server::basis::nest::logical_range(domain))
+        .unwrap();
     let access = prepare(&INPUT, grant, read);
     let inline = unsafe {
         owner.map_resident(
@@ -294,12 +296,18 @@ unsafe fn exercise(
     owner.finish_release_span(span).unwrap();
 
     let span = owner
-        .reserve_recoverable_span(domain.into(), reserve, window, Rights::READ_WRITE, Fast)
+        .reserve_recoverable_span(
+            limen_server::basis::nest::logical_range(domain),
+            reserve,
+            window,
+            Rights::READ_WRITE,
+            Fast,
+        )
         .unwrap();
     let terms = RecoveryAddress {
         context,
         span,
-        address: InternalAddress::new(target + 8).into(),
+        address: limen_server::basis::nest::logical_address(InternalAddress::new(target + 8)),
         access: Rights::READ,
     };
     let first = nest.request_recovery(terms, pager, Fast).unwrap();

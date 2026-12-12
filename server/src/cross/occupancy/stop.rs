@@ -6,18 +6,18 @@ use crate::cross::holding::{
     SourceError,
     unit::{AuthorizationError, with_permit},
 };
-use crate::{
-    basis::{
-        room::{self, Class, FundId, FundedStack, LeaveDestination, Occupancy, Room},
-        unit::{self, End, Lifecycle, UnitPermit, UnitRights},
-    },
-    cross::holding::HoldingSource,
-    metal::{
-        processor::treaty::{DispatchError, DispatchSet},
+use core::ops::Range;
+use {
+    crate::{
+        basis::{
+            room::{self, Class, FundId, FundedStack, LeaveDestination, Occupancy, Room},
+            unit::{self, End, Lifecycle, UnitPermit, UnitRights},
+        },
+        cross::holding::HoldingSource,
         sync::treaty::{TurnAcquireError, TurnMode},
     },
+    metal::processor::treaty::{DispatchError, DispatchSet},
 };
-use core::ops::Range;
 
 /// A stop request did not qualify for the original Unit or native departure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -1,7 +1,7 @@
 //! A local reservation has one admission gate and retains its identity
 //! and range through settlement.
 use super::{Error, NestId, NestRange, SpanIndex, SpanPhase, SpanStorage};
-use crate::metal::identity::treaty::Generation;
+use crate::identity::treaty::Generation;
 use limen_treaty::model::NestAddress;
 use std::boxed::Box;
 

@@ -21,9 +21,9 @@ use participation::ParticipantStore;
 pub use participation::Participants;
 
 use super::unit::Scope as UnitScope;
-use crate::metal::{
-    processor::treaty::{DispatchError, DispatchIdentity, DispatchSet, ProcessorId},
-    sync::treaty::{TurnAcquireError, TurnLock},
+use {
+    crate::sync::treaty::{TurnAcquireError, TurnLock},
+    metal::processor::treaty::{DispatchError, DispatchIdentity, DispatchSet, ProcessorId},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

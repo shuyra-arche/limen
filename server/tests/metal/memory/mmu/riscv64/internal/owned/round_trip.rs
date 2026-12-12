@@ -2,18 +2,20 @@
 
 use super::*;
 use core::ops::Range;
-use limen_server::metal::{
-    memory::mmu::{table::TableProgress, treaty::SwitchError},
-    platform::description::treaty::devicetree::DeviceTree,
-    processor::treaty::RiscvCpus,
-    sync::treaty::TurnLock,
+use {
+    limen_server::sync::treaty::TurnLock,
+    metal::{
+        description::treaty::devicetree::DeviceTree,
+        memory::mmu::{table::TableProgress, treaty::SwitchError},
+        processor::treaty::RiscvCpus,
+    },
 };
 
 #[path = "../../../../../processor/execution/runtime_terminal/fault.rs"]
 mod fault;
 
-use limen_server::{
-    entry::hook::Binding as Hook,
+use {
+    limen_server::entry::hook::Binding as Hook,
     metal::processor::treaty::{RuntimeTrap, Sources},
 };
 
@@ -157,7 +159,7 @@ pub(super) fn check(boot: &mut Boot<'_>) {
         }
     }
     assert_eq!(allowance.balance(), Ok(initial));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS owned root round-trip: resident stack, exact predecessor, distinct leaves and both refunds\n",
     );
 }
@@ -180,9 +182,7 @@ pub(super) fn on_resident_stack(stack: Range<usize>) {
         Err((target, error)) => {
             assert!(matches!(
                 error,
-                limen_server::metal::memory::mmu::internal::LocalTableError::Switch(
-                    SwitchError::Current
-                )
+                metal::memory::mmu::internal::LocalTableError::Switch(SwitchError::Current)
             ));
             target
         }
@@ -196,9 +196,7 @@ pub(super) fn on_resident_stack(stack: Range<usize>) {
         assert!(panic.end <= stack.start || stack.end <= panic.start);
         unsafe { LOCAL.install() }.unwrap();
         if roots.mode == Mode::Same {
-            limen_server::metal::platform::boot::treaty::write(
-                "OBS runtime-terminal owned: installation root\n",
-            );
+            metal::boot::treaty::write("OBS runtime-terminal owned: installation root\n");
             unsafe { fault::invalid_stack() }
         }
     }
@@ -210,9 +208,7 @@ pub(super) fn on_resident_stack(stack: Range<usize>) {
         unsafe { installed.install() }.unwrap();
         observe(&stack, roots.target_physical, REPLACEMENT.0[0]);
         if roots.mode == Mode::Other {
-            limen_server::metal::platform::boot::treaty::write(
-                "OBS runtime-terminal owned: distinct target root\n",
-            );
+            metal::boot::treaty::write("OBS runtime-terminal owned: distinct target root\n");
             unsafe { fault::invalid_stack() }
         }
         let (mut installed, error) = installed

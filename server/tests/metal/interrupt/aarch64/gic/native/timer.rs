@@ -5,16 +5,16 @@ use core::{
     ptr,
     sync::atomic::{AtomicBool, AtomicPtr, Ordering},
 };
-use limen_server::{
-    entry::hook::Binding,
-    metal::{
-        interrupt::{
-            aarch64::internal::timer::LocalTimer,
-            treaty::{StopTimer, TimerReceipt},
-        },
-        processor::treaty::{InstallError, Interrupt, RuntimeTrap},
+use {
+    limen_server::{
+        entry::hook::Binding,
         sync::treaty::{TurnAcquireError, TurnLock},
     },
+    metal::{
+        interrupt::treaty::{StopTimer, TimerReceipt},
+        processor::treaty::{InstallError, Interrupt, RuntimeTrap},
+    },
+    metal_aarch64::interrupt::internal::timer::LocalTimer,
 };
 
 static IRQ_TURN: TurnLock<()> = TurnLock::new(());

@@ -9,10 +9,8 @@ use crate::{
         cell::{CellId, CellPublicationId, CellReturn},
         pend::HoldingLocator,
     },
-    metal::{
-        identity::treaty::Generation,
-        sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
-    },
+    identity::treaty::Generation,
+    sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 use super::super::{Error, FlatId, FlatPermit, HeldAt};

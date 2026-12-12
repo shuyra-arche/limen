@@ -1,0 +1,52 @@
+//! Opaque SATP readback. Installation authority stays with LocalContext.
+use super::format::Format;
+use crate::model::PhysicalAddress;
+
+/// # Safety
+/// Encode only aligned, representable, ASID-zero paged roots. Decode must
+/// reject every unsupported mode and tag, and be the exact inverse of encode.
+pub unsafe trait Satp {
+    fn encode(mode: Format, root: PhysicalAddress) -> Option<u64>;
+    fn decode(bits: u64) -> Option<(Format, PhysicalAddress)>;
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Context(pub(super) u64);
+
+impl Context {
+    pub const BARE: Self = Self(0);
+
+    pub const fn bits(self) -> u64 {
+        self.0
+    }
+
+    /// Qualify an encoder result without granting access to the register.
+    pub fn paged_with<S: Satp>(mode: Format, root: PhysicalAddress) -> Option<Self> {
+        S::encode(mode, root).map(Self)
+    }
+
+    pub fn from_bits_with<S: Satp>(bits: u64) -> Option<Self> {
+        (bits == Self::BARE.0 || S::decode(bits).is_some()).then_some(Self(bits))
+    }
+}
+
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+impl Context {
+    pub fn paged(mode: Format, root: PhysicalAddress) -> Option<Self> {
+        (crate::memory::mmu::native_ops::riscv_translation().paged)(mode, root)
+    }
+
+    pub fn from_bits(bits: u64) -> Option<Self> {
+        (crate::memory::mmu::native_ops::riscv_translation().from_bits)(bits)
+    }
+
+    fn decoded(self) -> Option<(Format, PhysicalAddress)> {
+        (crate::memory::mmu::native_ops::riscv_translation().decode)(self.0)
+    }
+    pub fn mode(self) -> Option<Format> {
+        self.decoded().map(|(mode, _)| mode)
+    }
+    pub fn root(self) -> Option<PhysicalAddress> {
+        self.decoded().map(|(_, root)| root)
+    }
+}

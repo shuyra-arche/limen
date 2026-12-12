@@ -1,6 +1,6 @@
 //! Goldfish RTC alarm fixture, used only on the declared QEMU virt platform.
 
-use limen_server::metal::memory::access::treaty::register::RegisterWindow;
+use metal::memory::access::treaty::register::RegisterWindow;
 
 const RTC_TIME_LOW: usize = 0x00;
 const RTC_TIME_HIGH: usize = 0x04;

@@ -10,26 +10,6 @@ mod request;
 use crate::cross::continuation::{Current, UnitPool};
 use core::{mem, num::NonZeroU64, ptr};
 
-use crate::{
-    basis::{
-        cage::{self, CageBind, CageTarget},
-        nest::{
-            self, DeckPermit,
-            view::{ACTIVE_VIEW_PINS, ACTIVE_VIEW_TURNS, DeckViews, UNIT_VIEW_LIMIT},
-        },
-        pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
-        room::{Occupancy, Room},
-        unit::{
-            KernelProfile, Origin, UnitId, UnitPermit, UnitReservation, UnitRights,
-            founding::{ISSUE_TURNS, UnitIssues},
-        },
-    },
-    cross::custody::internal::Binding,
-    metal::{
-        processor::treaty::ProcessorId,
-        sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
-    },
-};
 pub use error::Error;
 pub use funded::{create_funded, create_funded_in_context, create_funded_segment};
 #[cfg(limen_target)]
@@ -45,6 +25,26 @@ pub use immediate::{create_funded_user_local, create_migratable_in_context};
 use materials::Materials;
 use request::Stage;
 pub use request::{CreateKey, CreateReceipt, CreateSlot, CreateStatus, PreparedUnit};
+use {
+    crate::{
+        basis::{
+            cage::{self, CageBind, CageTarget},
+            nest::{
+                self, DeckPermit,
+                view::{ACTIVE_VIEW_PINS, ACTIVE_VIEW_TURNS, DeckViews, UNIT_VIEW_LIMIT},
+            },
+            pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
+            room::{Occupancy, Room},
+            unit::{
+                KernelProfile, Origin, UnitId, UnitPermit, UnitReservation, UnitRights,
+                founding::{ISSUE_TURNS, UnitIssues},
+            },
+        },
+        cross::custody::internal::Binding,
+        sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+    },
+    metal::processor::treaty::ProcessorId,
+};
 
 pub(super) const UNIT_PROJECTION_TURNS: usize = 1 + UNIT_VIEW_LIMIT * ACTIVE_VIEW_TURNS;
 pub(super) const UNIT_PROJECTION_PINS: usize = UNIT_VIEW_LIMIT * ACTIVE_VIEW_PINS;

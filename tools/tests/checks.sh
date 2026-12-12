@@ -9,21 +9,25 @@ runner=false
 riscv64=false
 for path in "${changed[@]}"; do
     case "$path" in
-        rust-toolchain.toml|Cargo.toml|Cargo.lock|treaty/*|.cargo/*|server/Cargo.toml|server/build.rs|server/image/profile.rs|tools/tests/checks.sh|tools/tests/changes.sh|.github/workflows/check.yml)
+        rust-toolchain.toml|Cargo.toml|Cargo.lock|treaty/*|.cargo/*|server/Cargo.toml|server/build.rs|server/image/profile.rs|tools/check-dependencies.sh|tools/tests/checks.sh|tools/tests/changes.sh|.github/workflows/check.yml)
             full=true ;;
-        server/src/metal/processor/execution/aarch64/cooperative.rs|server/src/metal/processor/execution/aarch64/continuation.rs|server/src/metal/processor/execution/aarch64/runtime/*|server/src/metal/processor/execution/aarch64/terminal.rs|server/src/metal/processor/execution/x86_64/cooperative.rs|server/src/metal/processor/execution/x86_64/continuation.rs|server/src/metal/processor/execution/x86_64/runtime/*|server/src/metal/processor/execution/x86_64/terminal.rs|server/src/metal/processor/executor/x86_64/entry.rs|server/src/metal/processor/executor/aarch64/entry.rs|server/src/metal/processor/executor/x86_64/minor.rs|server/src/metal/processor/executor/x86_64/major.rs|server/src/metal/processor/executor/x86_64/mod.rs|server/src/metal/processor/executor/aarch64/minor.rs|server/src/metal/processor/executor/aarch64/major.rs|server/src/metal/processor/executor/aarch64/mod.rs|server/src/metal/processor/executor/x86_64/local.rs|server/src/metal/processor/executor/x86_64/protection.rs|server/src/metal/processor/executor/aarch64/local.rs|server/src/metal/processor/executor/aarch64/protection.rs|server/src/metal/platform/firmware/psci/native.rs|server/src/metal/interrupt/x86_64/*/native.rs|server/src/metal/interrupt/aarch64/*/native.rs|server/src/metal/memory/mmu/internal/x86_64/installation.rs|server/src/metal/memory/mmu/internal/aarch64/installation.rs|server/src/metal/chrono/aarch64/counter.rs|server/src/metal/chrono/x86_64/counter.rs)
+        metal/src/processor/execution/dispatch_aarch64/cooperative.rs|metal/src/processor/execution/dispatch_aarch64/continuation.rs|metal/src/processor/execution/dispatch_aarch64/runtime/*|metal/src/processor/execution/dispatch_aarch64/terminal.rs|metal/src/processor/execution/dispatch_x86_64/cooperative.rs|metal/src/processor/execution/dispatch_x86_64/continuation.rs|metal/src/processor/execution/dispatch_x86_64/runtime/*|metal/src/processor/execution/dispatch_x86_64/terminal.rs|metal/src/processor/executor/x86_64/entry.rs|metal/src/processor/executor/aarch64/entry.rs|metal/src/processor/executor/x86_64/minor.rs|metal/src/processor/executor/x86_64/major.rs|metal/src/processor/executor/x86_64/mod.rs|metal/src/processor/executor/aarch64/minor.rs|metal/src/processor/executor/aarch64/major.rs|metal/src/processor/executor/aarch64/mod.rs|metal/src/processor/executor/x86_64/local.rs|metal/src/processor/executor/x86_64/protection.rs|metal/src/processor/executor/aarch64/local.rs|metal/src/processor/executor/aarch64/protection.rs|metal/src/memory/mmu/internal/x86_64/installation.rs|metal/src/memory/mmu/internal/aarch64/installation.rs)
             ;;
-        server/src/metal/platform/handoff/uefi.rs|server/src/metal/platform/firmware/uefi/loader.rs|server/src/metal/processor/description/aarch64/*|server/src/metal/processor/description/x86_64/*|server/src/metal/processor/execution/aarch64/profile.rs|server/src/metal/processor/execution/aarch64/mod.rs|server/src/metal/processor/execution/x86_64/profile.rs|server/src/metal/processor/execution/x86_64/mod.rs|server/src/metal/platform/firmware/psci/mod.rs|server/src/metal/platform/firmware/treaty/psci.rs|server/src/metal/interrupt/x86_64/*|server/src/metal/interrupt/aarch64/*|server/src/metal/memory/mmu/internal/x86_64/*|server/src/metal/memory/mmu/internal/aarch64/*|server/src/metal/chrono/aarch64/description.rs|server/src/metal/chrono/x86_64/description.rs)
+        metal/src/boot/handoff/uefi.rs|metal/src/firmware/uefi/loader.rs|metal/src/processor/description/aarch64/*|metal/src/processor/description/x86_64/*|metal/src/processor/execution/dispatch_aarch64/mod.rs|metal/src/processor/execution/dispatch_x86_64/mod.rs|metal/src/firmware/psci/mod.rs|metal/src/firmware/treaty/psci.rs|metal/src/memory/mmu/internal/x86_64/*|metal/src/memory/mmu/internal/aarch64/*)
             host=true ;;
         metal/platform/riscv64/linker.ld)
             riscv64=true ;;
-        metal/riscv64/*|metal/platform/*|verify/processor/*)
+        metal/aarch64/*|metal/x86_64/*)
+            host=true ;;
+        metal/riscv64/*|metal/platform/*)
+            host=true; riscv64=true ;;
+        verify/processor/*)
             riscv64=true ;;
-        metal/src/*)
+        metal/src/*|metal/tests/*|metal/build.rs|metal/Cargo.toml)
             host=true; riscv64=true ;;
         server/src/*)
             host=true; riscv64=true ;;
-        server/tests/metal/sync/contracts.*|server/tests/entry/boot/contracts.*)
+        server/tests/metal/sync/contracts.*|server/tests/entry/boot/contracts.*|server/tests/metal/chrono/contracts.rs|server/tests/metal/processor/capture.rs|server/tests/metal/interrupt/treaty/timer.rs)
             riscv64=true ;;
         verify/runner/*|verify/build/*|verify/Cargo.toml|verify/Cargo.lock|verify/qemu.version|server/tests/entry/boot/fault/*|verify/guest/platform.rs)
             runner=true ;;

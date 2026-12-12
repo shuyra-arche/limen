@@ -5,9 +5,9 @@ use core::{
     ptr,
 };
 use guest::platform::Vector;
-use limen_server::metal::{
-    interrupt::{aarch64::internal::timer::LocalTimer, treaty::TimerReceipt},
-    processor::treaty::InstallError,
+use {
+    metal::{interrupt::treaty::TimerReceipt, processor::treaty::InstallError},
+    metal_aarch64::interrupt::internal::timer::LocalTimer,
 };
 
 static ZA: [u8; 16] = [0x47; 16];
@@ -94,7 +94,7 @@ pub(super) fn check(timer: &mut LocalTimer<'_, '_, 'static>, until: u64, profile
             )
         });
     });
-    limen_server::metal::platform::boot::treaty::write(match (streaming, tile) {
+    metal::boot::treaty::write(match (streaming, tile) {
         (true, true) => "PASS arm-sme vl=128 streaming=1 za=1 zt0=1 isolated=1\n",
         (true, false) => "PASS arm-sme vl=128 streaming=1 za=1 isolated=1\n",
         _ => "PASS arm-sve vl=128 wider-rejected=1 overlap=1 predicates=1 ffr=1 isolated=1\n",

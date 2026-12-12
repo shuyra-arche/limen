@@ -2,33 +2,40 @@
 
 use core::{
     arch::asm,
-    sync::atomic::Ordering::{Acquire, Release},
+    sync::atomic::{
+        AtomicU64,
+        Ordering::{Acquire, Release},
+    },
     time::Duration,
 };
 
 use guest::execution::Resident;
-use limen_server::{
-    basis::{
-        cage::{CageStorage, CloseProgress},
-        unit::{End, Lifecycle},
-    },
-    cross::{
-        admission,
-        continuation::ending,
-        founding::create_user_local,
-        occupancy::{entry, leave},
+use {
+    limen_server::{
+        basis::{
+            cage::{CageStorage, CloseProgress},
+            unit::{End, Lifecycle},
+        },
+        cross::{
+            admission,
+            continuation::ending,
+            founding::create_user_local,
+            occupancy::{entry, leave},
+        },
     },
     metal::{
-        interrupt::riscv64::internal::{
-            ipi::Receiver,
-            timer::{State, Timer},
-        },
-        platform::boot::treaty::write,
+        boot::treaty::write,
+        interrupt::riscv64::internal::ipi::Receiver,
         processor::treaty::{RuntimeTrap, UserDoorbell, UserIpiStorage, UserTimerStorage},
     },
+    metal_riscv64::interrupt::timer::{State, Timer},
 };
 
 use super::{shared::Peer, smp, user};
+
+// Sstc can take the peer out of either User wait before SSIP arrives.
+// Count those hints separately from the one deliberately issued during Yield.
+pub(super) static RECHECKS: AtomicU64 = AtomicU64::new(0);
 
 fn recheck(received: UserDoorbell) {
     let enabled: usize;
@@ -39,6 +46,10 @@ fn recheck(received: UserDoorbell) {
     );
     let phase = user::published_doorbell_phase();
     let next = match (received, phase.load(Acquire)) {
+        (UserDoorbell::BeforeEntry, 1 | 6) => {
+            RECHECKS.fetch_add(1, Release);
+            return;
+        }
         (UserDoorbell::Interrupted, 1) => 2,
         (UserDoorbell::BeforeEntry, 4) => 5,
         (UserDoorbell::Interrupted, 6) => 7,
@@ -70,7 +81,7 @@ pub(super) fn check(
     receiver: Receiver,
 ) -> Timer<'static> {
     static SOURCE: UserIpiStorage = UserIpiStorage::EMPTY;
-    static TIMER: UserTimerStorage = UserTimerStorage::EMPTY;
+    static TIMER: UserTimerStorage<Timer<'static>> = UserTimerStorage::EMPTY;
     static CAGE: CageStorage = CageStorage::new();
     let cage = CAGE.create().unwrap();
     let image = user::published_doorbell_image();
@@ -111,7 +122,8 @@ pub(super) fn check(
     assert_eq!(yielded.unit(), unit);
     assert_eq!(yielded.processor(), smp::peer());
     let first = lease.observe().unwrap();
-    assert_eq!((first.before_entry, first.interruptions), (0, 1));
+    assert_eq!(first.before_entry, RECHECKS.load(Acquire));
+    assert_eq!(first.interruptions, 1);
     assert_eq!(phase.load(Acquire), 2);
     assert!(first_wait.contains(&first.last.unwrap().pc));
     let timer_capture = timed.observe().unwrap();
@@ -147,7 +159,8 @@ pub(super) fn check(
         .is_err()
     );
     let end = lease.observe().unwrap();
-    assert_eq!((end.before_entry, end.interruptions), (1, 2));
+    assert_eq!(end.before_entry, 1 + RECHECKS.load(Acquire));
+    assert_eq!(end.interruptions, 2);
     assert_eq!(phase.load(Acquire), 7);
     let report = end.last.unwrap();
     assert!(second_wait.contains(&report.pc));

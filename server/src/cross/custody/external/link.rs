@@ -3,20 +3,21 @@ use super::{Custody, Material};
 
 use crate::basis::nest::{DeckId, DeckOperation, DeckPermit, Error, Nest, NestId, Phase, PierId};
 use crate::basis::nest::{DeckLocator, Exclusion, LinkId, Qualification, ViewId};
-use crate::metal::identity::treaty::Generation;
-use crate::metal::memory::access::treaty::command::CommandControl;
-use crate::metal::memory::mmu::treaty::external::{
-    Controller as NativeController, RequesterBinding, UsePhase,
-};
-use crate::metal::sync::treaty::TurnMode;
+use crate::identity::treaty::Generation;
+use crate::sync::treaty::TurnMode;
 use crate::{
     basis::pend::{self, HOLDING_TURNS, HoldingAccess},
-    metal::{identity::treaty::Key, sync::treaty::TurnWorkspace},
+    identity::treaty::Key,
+    sync::treaty::TurnWorkspace,
 };
 use core::{cell::RefCell, num::NonZeroUsize, ptr};
+use metal::memory::access::treaty::command::CommandControl;
+use metal::memory::mmu::treaty::external::{
+    Controller as NativeController, RequesterBinding, UsePhase,
+};
 
-pub use crate::metal::memory::mmu::treaty::external::source::RequesterControl;
-use crate::metal::memory::mmu::treaty::external::source::{Route, SourceProvider};
+pub use metal::memory::mmu::treaty::external::source::RequesterControl;
+use metal::memory::mmu::treaty::external::source::{Route, SourceProvider};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RequesterAssociation {
@@ -88,7 +89,7 @@ pub(super) struct Resident {
     pub(super) guarded_nest: Option<NestId>,
     pub(super) control: RequesterControl<NativeController>,
     pub(super) command: Option<&'static mut dyn CommandControl>,
-    pub(super) peer: Option<crate::metal::memory::mmu::treaty::external::peer::Peer>,
+    pub(super) peer: Option<metal::memory::mmu::treaty::external::peer::Peer>,
     pub(super) input: u32,
     pub(super) position: Position,
 }
@@ -654,7 +655,7 @@ impl Custody {
             if phase == UsePhase::Active
                 && let Some(peer) = &mut local.peer
             {
-                match peer.advance_bound(controller, binding, association.withdrawing) {
+                match custody.advance_peer(peer, controller, association.withdrawing) {
                     Ok(true) => {}
                     Ok(false) => {
                         return Ok(RequesterProgress::Pending);

@@ -7,20 +7,18 @@ use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
-use limen_server::{
-    basis::{
-        sign::{Tick, WaitOutcome, WaitResult},
-        unit::End,
-    },
-    cross::{
-        park::Error,
-        park::{self as execution, DeadlineError, DeadlineProgress, WaitSet, WaitSource},
-    },
-    metal::{
-        interrupt::treaty::Reminder,
-        platform::boot::treaty::write,
+use {
+    limen_server::{
+        basis::{
+            sign::{Tick, WaitOutcome, WaitResult},
+            unit::End,
+        },
+        cross::park::{
+            self as execution, DeadlineError, DeadlineProgress, Error, WaitSet, WaitSource,
+        },
         sync::treaty::{TurnAcquireError, turn_capacity},
     },
+    metal::{boot::treaty::write, interrupt::treaty::Reminder},
 };
 
 use super::LocalSign;

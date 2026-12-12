@@ -1,32 +1,30 @@
-use limen_server::metal::interrupt::treaty::{
-    AbsoluteTimer, Completion, HardwareClaim, TimerEffect,
-};
-use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use metal::boot::treaty as boot_diagnostic;
+use metal::interrupt::treaty::{AbsoluteTimer, Completion, HardwareClaim, TimerEffect};
 
 #[path = "../../claim.rs"]
 mod claim_consumer;
 #[path = "../../completion.rs"]
 mod consumer;
 
-use limen_server::{
-    entry::boot::Boot,
+use metal::model::InternalAddress;
+use {
+    limen_server::entry::boot::Boot,
     metal::{
-        chrono::riscv64::{counter::Counter, description::RiscvTimebase},
         interrupt::riscv64::{
-            external::{
-                Barrier,
-                aplic::{self, Domain, Mode, Source},
-            },
-            internal::{
-                aclint,
-                supervisor::{Error as ReceptionError, Reception, Supervisor},
-                timer::{self, State, Timer},
-            },
+            external::Barrier,
+            internal::supervisor::{Error as ReceptionError, Reception, Supervisor},
         },
         memory::access::treaty::register::RegisterWindow,
     },
+    metal_riscv64::{
+        chrono::{counter::Counter, description::RiscvTimebase},
+        interrupt::{
+            aclint,
+            aplic::{self, Domain, Mode, Source},
+            timer::{self, State, Timer},
+        },
+    },
 };
-use limen_treaty::model::InternalAddress;
 
 const INTERRUPT: usize = 1 << 63;
 const TIMER: usize = INTERRUPT | 5;
@@ -207,7 +205,7 @@ fn external_test(boot: &Boot<'_>, local: &mut Reception, wrong: &mut Reception) 
     assert!(!mapping.supports_u32(end));
     assert!(!mapping.supports_u32(usize::MAX));
     // All of these requests fail before an actual bus access.
-    use limen_server::metal::memory::access::treaty::register::Error as DeviceError;
+    use metal::memory::access::treaty::register::Error as DeviceError;
     assert_eq!(unsafe { mapping.read_u32(1) }, Err(DeviceError::Range));
     assert_eq!(
         unsafe { mapping.write_u32(end, 0) },

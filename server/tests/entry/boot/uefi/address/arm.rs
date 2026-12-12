@@ -3,18 +3,19 @@ use core::{
     arch::{asm, global_asm},
     ptr,
 };
-pub(crate) use limen_server::metal::memory::mmu::internal::aarch64::format::Format;
-use limen_server::metal::memory::mmu::internal::aarch64::{
+pub(crate) use metal::memory::mmu::internal::aarch64::format::Format;
+use metal::memory::mmu::internal::aarch64::{
     context::Controls,
-    description::Aarch64Mmu,
     format::Root,
     installation::{admit_boot_upper, admit_inactive_upper},
 };
-use limen_server::metal::memory::mmu::{
+use metal::memory::mmu::{
     internal::InternalFormat,
     treaty::{LeafAccess, LocalContext, Memory, SwitchError},
 };
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
+use metal::model::{PhysicalAddress, PhysicalRange};
+use metal_aarch64::mmu::description::{Aarch64Mmu, Qualify};
+use metal_aarch64::mmu::format::Descriptors;
 
 pub(super) const HIGH: usize = 0xffff_0000_0000_0000;
 const UPPER_FIELDS: u64 = 0xffbf << 16;
@@ -176,7 +177,7 @@ impl Machine {
 }
 
 pub(super) fn internal(format: Format) -> InternalFormat {
-    InternalFormat::Aarch64(format)
+    metal_aarch64::mmu::format::internal(format)
 }
 
 pub(super) fn admit_owned(processor: usize, lower: usize, upper: usize) -> LocalContext<'static> {
@@ -215,7 +216,7 @@ pub(super) unsafe fn resume(lower: usize, formal: usize, image: HandoffImage) ->
 }
 
 pub(super) fn place_lower_switch(physical_code: usize) {
-    use limen_server::metal::memory::mmu::internal::aarch64::installation::boot_lower_code;
+    use metal::memory::mmu::internal::aarch64::installation::boot_lower_code;
     let section = (&raw const limen_m1_start).addr();
     let offset = (&raw const limen_m1_lower_slot).addr() - section;
     let vector = (&raw const limen_m1_vector).addr() - section;

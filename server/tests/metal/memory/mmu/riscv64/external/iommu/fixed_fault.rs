@@ -1,6 +1,6 @@
 //! Observe the two original EDU write faults after the global Off gate returns.
 use super::{order, pci};
-use limen_server::metal::memory::access::treaty::register::RegisterWindow;
+use metal::memory::access::treaty::register::RegisterWindow;
 
 const DDTP: usize = 0x10;
 const FQB: usize = 0x28;

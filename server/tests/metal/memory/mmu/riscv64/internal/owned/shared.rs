@@ -12,19 +12,23 @@ use limen_server::cross::custody::internal::{Custody, SharedAssociations, Shared
 use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
-use limen_server::{
-    basis::{
-        cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
-        cell::{self, CellId, CellObject, CellPermit, CellReturn, Rights, UseReceiver, UseStorage},
-        unit::End,
+use metal::model::{ByteOffset, ByteRange, PageCount, PageSize};
+use {
+    limen_server::{
+        allocator::treaty::AllocationId,
+        basis::{
+            cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
+            cell::{
+                self, CellId, CellObject, CellPermit, CellReturn, Rights, UseReceiver, UseStorage,
+            },
+            unit::End,
+        },
     },
     metal::{
-        memory::{allocator::treaty::AllocationId, mmu::internal::Peer as HartPeer},
-        platform::description::treaty::devicetree::DeviceTree,
+        description::treaty::devicetree::DeviceTree, memory::mmu::internal::Peer as HartPeer,
         processor::treaty::RiscvCpus,
     },
 };
-use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageSize};
 
 #[path = "../../../../../../basis/ordinary_ram/allocation.rs"]
 mod allocation;
@@ -125,9 +129,8 @@ fn signal(step: Step) {
 
 type Grant = pend::HoldingAccess<nest::DeckPermit>;
 type FundPeer = limen_server::cross::occupancy::charge::entry::verification::Target;
-static FUND_PEER_RETURN: limen_server::metal::sync::treaty::TurnLock<
-    Option<QualifiedRoot<CellPage>>,
-> = limen_server::metal::sync::treaty::TurnLock::new(None);
+static FUND_PEER_RETURN: limen_server::sync::treaty::TurnLock<Option<QualifiedRoot<CellPage>>> =
+    limen_server::sync::treaty::TurnLock::new(None);
 pub(super) struct Peer {
     deck: nest::DeckId,
     pub(super) binding: limen_server::cross::custody::internal::Binding,
@@ -222,10 +225,8 @@ pub(super) fn on_peer(mut input: Peer, execution: &'static Resident) {
         input.service_supplies.2,
     );
     super::user_timer::check_and_supply(execution, &input, &shared_stop::TRAP);
-    let receiver = unsafe {
-        limen_server::metal::interrupt::riscv64::internal::ipi::Receiver::admit(smp::peer())
-    }
-    .unwrap();
+    let receiver =
+        unsafe { metal::interrupt::riscv64::internal::ipi::Receiver::admit(smp::peer()) }.unwrap();
     let mut software = Some(receiver);
     super::user_timer::with_timer_and_external(|timer, line, tree| {
         super::user_plic::check(
@@ -383,7 +384,7 @@ pub(super) fn check(
         assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Active));
         view
     };
-    let interval = addr.range(bytes.length()).unwrap().into();
+    let interval = limen_server::basis::nest::logical_range(addr.range(bytes.length()).unwrap());
     let (reserve, revoker) = owner
         .reserve_issuer()
         .issue_reserve(RootSupply::new(reserve_supply, &RESERVE), interval, Fast)
@@ -511,8 +512,7 @@ pub(super) fn check(
         }),
         service_supplies,
     });
-    let mut notifications =
-        limen_server::metal::interrupt::riscv64::internal::ipi::SendState::FRESH;
+    let mut notifications = metal_riscv64::interrupt::ipi::SendState::FRESH;
     shared_stop::notify_plic_user(boot, &mut notifications);
     shared_stop::notify_published_user(boot, &mut notifications);
     shared_stop::notify_user(boot, &mut notifications);
@@ -583,7 +583,7 @@ pub(super) fn check(
         assert!(
             owner
                 .nest()
-                .memo_at(owner.id(), addr.into())
+                .memo_at(owner.id(), limen_server::basis::nest::logical_address(addr))
                 .unwrap()
                 .is_some()
         );
@@ -688,15 +688,12 @@ pub(super) fn check(
     assert_eq!(root.id(), node.id);
     let mut retirement = root.begin_retirement(Fast).ok().unwrap();
     assert!((0..(CAPACITY * 8 + 4)).any(|_| {
-        retirement.advance(Fast).unwrap()
-            == limen_server::metal::memory::mmu::table::TableProgress::Complete
+        retirement.advance(Fast).unwrap() == metal::memory::mmu::table::TableProgress::Complete
     }));
     refund_cell(home, object, authority, cell, allocation, physical, supply);
     assert_eq!(tree.allowance.balance(), Ok(balance));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS shared-root harts=4 prepaid-peers=3 delayed-break=1 delayed-make=1 remote-write-fault=1 unit-resume=1 ipi-stop=1 delayed-unmap=1 reject-concurrent-edit=1 retained-edit-input=1 reject-changed-set=1 reject-revoked-grant=1 reject-closed-cell=1 refund=1\n",
     );
-    limen_server::metal::platform::boot::treaty::write(
-        "PASS shared-root-window claimed-bare=1 installed-before-ack=1\n",
-    );
+    metal::boot::treaty::write("PASS shared-root-window claimed-bare=1 installed-before-ack=1\n");
 }

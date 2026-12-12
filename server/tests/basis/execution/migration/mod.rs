@@ -1,6 +1,10 @@
 //! Cross-processor Unit migration and its firmware-specific admission.
 
 use guest::LocalStorage;
+#[cfg(not(target_arch = "x86_64"))]
+use metal::processor::treaty::Startup;
+#[cfg(target_arch = "x86_64")]
+use metal_x86_64::interrupt::apic::Startup;
 mod participation;
 #[cfg(target_arch = "riscv64")]
 mod sbi;
@@ -35,18 +39,18 @@ use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation as room_participation;
 use limen_server::cross::participation::Error as ParticipationError;
-use limen_server::metal::platform::boot::treaty as boot_diagnostic;
-use limen_server::metal::processor::treaty::RuntimeEntry;
-use limen_server::metal::{
-    processor::treaty::{Minor, Stack, StartError, Startup},
-    sync::treaty::Supply,
-};
 use limen_server::{
     basis::{
         room::{Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
     },
     entry::boot::Boot,
+};
+use metal::boot::treaty as boot_diagnostic;
+use metal::processor::treaty::RuntimeEntry;
+use {
+    limen_server::sync::treaty::Supply,
+    metal::processor::treaty::{Minor, Stack, StartError},
 };
 
 #[cfg(target_arch = "aarch64")]
@@ -68,8 +72,8 @@ use riscv64 as registers;
 static mut STACKS: Stacks = Stacks::new();
 static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<2> = Participants::new();
-static mut DISPATCHERS: limen_server::metal::processor::treaty::Dispatchers<Occupancy, 2> =
-    limen_server::metal::processor::treaty::Dispatchers::new();
+static mut DISPATCHERS: metal::processor::treaty::Dispatchers<Occupancy, 2> =
+    metal::processor::treaty::Dispatchers::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY }; 4];
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut MAJOR_RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();
