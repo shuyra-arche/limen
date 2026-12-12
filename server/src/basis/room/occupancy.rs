@@ -219,10 +219,6 @@ impl RoomState {
 
     /// Pin the original occupied place to its ExitIntent. The Park uses
     /// this occupancy's identity, needs no successor, and forbids return.
-    #[cfg_attr(
-        not(any(limen_target, test)),
-        expect(dead_code, reason = "the native Exit receiver publishes this Park")
-    )]
     pub(crate) fn park_end(&mut self, occupancy: Occupancy) -> Result<(), Error> {
         self.check_unfunded(occupancy)?;
         self.check_continuing(occupancy)?;

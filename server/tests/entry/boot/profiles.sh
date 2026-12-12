@@ -19,11 +19,11 @@ linker="$root/metal/platform/riscv64/linker.ld"
 for package in server metal verify/kernel; do
     rustc --edition 2024 -D warnings "$root/$package/build.rs" -o "$scratch/build"
     riscv64=$(build riscv64gc-unknown-none-elf riscv64 none | directives)
-    expected=$(printf '%s\n' 'cargo::rustc-cfg=limen_target' 'cargo::rustc-cfg=limen_handoff="sbi"' \
+    expected=$(printf '%s\n' 'cargo::rustc-cfg=limen_handoff="sbi"' \
         'cargo::rustc-cfg=limen_firmware="sbi"' 'cargo::rustc-cfg=limen_image="elf"')
     [[ $riscv64 == "$expected" ]]
 
-    expected=$(printf '%s\n' 'cargo::rustc-cfg=limen_target' 'cargo::rustc-cfg=limen_handoff="uefi"' \
+    expected=$(printf '%s\n' 'cargo::rustc-cfg=limen_handoff="uefi"' \
         'cargo::rustc-cfg=limen_image="pecoff"')
     [[ $(build x86_64-unknown-uefi x86_64 uefi | directives) == "$expected" ]]
     [[ $(build aarch64-unknown-uefi aarch64 uefi | directives) == "$expected" ]]

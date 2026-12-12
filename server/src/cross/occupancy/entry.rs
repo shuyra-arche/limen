@@ -19,9 +19,7 @@ use {
 };
 
 use super::Error;
-#[cfg(limen_target)]
 use super::charge::entry::end;
-#[cfg(limen_target)]
 use crate::cross::continuation::{Current, local};
 
 pub(in crate::cross) fn dispatcher(
@@ -40,6 +38,37 @@ pub fn enter(
     room: &'static Room,
     dispatchers: &DispatchSet<Occupancy>,
     terminal: Terminal,
+) -> Result<Option<Occupancy>, Error> {
+    enter_local(units, room, dispatchers, terminal, |_| None)
+}
+
+/// Keep the original result (including the exact occupied Room position)
+/// private until the switch is acknowledged. Metal can settle an outstanding
+/// write from readback or reapply its original pair. A second unknown
+/// observation, or a different rejection, requires the trusted terminal.
+fn confirm<T>(
+    retained: T,
+    mut switch: impl FnMut() -> Result<(), crate::basis::nest::Error>,
+) -> Result<T, (T, crate::basis::nest::Error)> {
+    use crate::basis::nest::Error::Switch;
+    use metal::memory::mmu::treaty::SwitchError::Unconfirmed;
+    match switch() {
+        Ok(()) => Ok(retained),
+        Err(Switch(Unconfirmed)) => match switch() {
+            Ok(()) => Ok(retained),
+            Err(error) => Err((retained, error)),
+        },
+        Err(error) => Err((retained, error)),
+    }
+}
+
+use crate::cross::custody::internal::Custody;
+pub(crate) fn enter_local<'a>(
+    units: &'static UnitPool,
+    room: &'static Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    terminal: Terminal,
+    resolve: impl FnOnce(Binding) -> Option<&'a mut Custody<'static, 'static>>,
 ) -> Result<Option<Occupancy>, Error> {
     let (id, local) = if units.profile == KernelProfile::Context {
         check_dispatchers(room, dispatchers)?;
@@ -62,83 +91,113 @@ pub fn enter(
         return Ok(None);
     };
     let unit = candidate.unit();
-    let native = memory.map(Binding::native).transpose()?;
-    if native.is_some() && !metal::processor::treaty::cooperative_ready_in(native) {
-        return Err(Error::Unsupported);
-    }
-    let occupy = |held: &mut TurnAccess<'_>| {
-        if let Some(origin) = memory {
-            if Some(origin.check_execution(held)?) != native {
-                return Err(Error::Busy);
-            }
-        }
-        let (units, room) = held
-            .access_pair(&units.state, &room.state)
-            .expect("original owners");
-        room.check_candidate_ready(candidate)?;
-        let (binding, context) = units.live(unit)?;
-        if binding.memory.context() != memory.map(Binding::context)
-            || binding.memory.native().map(|origin| origin.original.id)
-                != memory.map(|origin| origin.original.id)
+    // The nomination alone grants no execution. Resume only the exact
+    // retained owner, then revalidate the candidate and real controls
+    // under the original joint Turn before occupation.
+    let mut target = memory.and_then(resolve);
+    if let Some(owner) = target.as_deref_mut() {
+        let origin = memory.ok_or(Error::State)?;
+        if !local.on_dispatcher_stack()
+            || owner.context() != origin.context()
+            || owner.execution_binding().original.id != origin.original.id
+            || origin.native()?.processor() != id.get()
         {
-            return Err(Error::State);
+            return Err(Error::Protection);
         }
-        let span = binding.span.map(|(start, end)| start..end);
-        if let Some(span) = &span {
-            // Only create_preemptible appoints a span on the ordinary queue.
-            // Its binding survives yield, interception and redispatch.
-            if !binding.affinity.fixed(id)
-                || !metal::processor::treaty::stop_ready()
-                || !unsafe { local.permits_recovery(context, span) }
+        if let Err((_, error)) = confirm((), || unsafe { owner.resume_local() }) {
+            terminal.reject(format_args!("FAIL resume {unit:?} {error:?}\n"));
+        }
+    }
+    let result = (|| {
+        let native = memory.map(Binding::native).transpose()?;
+        if native.is_some() && !metal::processor::treaty::cooperative_ready_in(native) {
+            return Err(Error::Unsupported);
+        }
+        let occupy = |held: &mut TurnAccess<'_>| {
+            if let Some(origin) = memory {
+                if Some(origin.check_execution(held)?) != native {
+                    return Err(Error::Busy);
+                }
+            }
+            let (units, room) = held
+                .access_pair(&units.state, &room.state)
+                .expect("original owners");
+            room.check_candidate_ready(candidate)?;
+            let (binding, context) = units.live(unit)?;
+            if binding.memory.context() != memory.map(Binding::context)
+                || binding.memory.native().map(|origin| origin.original.id)
+                    != memory.map(|origin| origin.original.id)
             {
+                return Err(Error::State);
+            }
+            let span = binding.span.map(|(start, end)| start..end);
+            if let Some(span) = &span {
+                // Only create_preemptible appoints a span on the ordinary queue.
+                // Its binding survives yield, interception and redispatch.
+                if !binding.affinity.fixed(id)
+                    || !metal::processor::treaty::stop_ready()
+                    || !unsafe { local.permits_recovery(context, span) }
+                {
+                    return Err(Error::Unsupported);
+                }
+            } else if unsafe { context.suspended() } {
                 return Err(Error::Unsupported);
             }
-        } else if unsafe { context.suspended() } {
-            return Err(Error::Unsupported);
-        }
-        if binding.extension.as_ref().is_some_and(|lease| {
-            let supply = lease.supply();
-            supply.recovery().is_some() || !supply.permits(id)
-        }) {
-            return Err(Error::Unsupported);
-        }
-        let entry = OrdinaryEntry::capture(binding, context);
-        let occupancy = room.occupy_candidate(candidate, span.is_some())?;
-        Ok((occupancy, entry, span))
-    };
-    let (occupancy, entry, span) = match (memory, native) {
-        (Some(binding), Some(native)) if native.root().is_none() => {
-            occupy_fixed(units, room, binding, unit, occupy)?
-        }
-        _ => {
-            let mut workspace = TurnWorkspace::<5>::new();
-            let mut plan = workspace.plan();
-            plan.insert(&units.state).expect("Unit owner");
-            plan.insert(&room.state).expect("Room owner");
-            if let Some(nest) = memory {
-                nest.plan(&mut plan)?;
+            if binding.extension.as_ref().is_some_and(|lease| {
+                let supply = lease.supply();
+                supply.recovery().is_some() || !supply.permits(id)
+            }) {
+                return Err(Error::Unsupported);
             }
-            plan.acquire(TurnMode::Slow, occupy)??
-        }
+            let entry = OrdinaryEntry::capture(binding, context);
+            let occupancy = room.occupy_candidate(candidate, span.is_some())?;
+            Ok((occupancy, entry, span))
+        };
+        let (occupancy, entry, span) = match (memory, native) {
+            (Some(binding), Some(native)) if native.root().is_none() => {
+                occupy_fixed(units, room, binding, unit, occupy)?
+            }
+            _ => {
+                let mut workspace = TurnWorkspace::<5>::new();
+                let mut plan = workspace.plan();
+                plan.insert(&units.state).expect("Unit owner");
+                plan.insert(&room.state).expect("Room owner");
+                if let Some(nest) = memory {
+                    nest.plan(&mut plan)?;
+                }
+                plan.acquire(TurnMode::Slow, occupy)??
+            }
+        };
+        let (context, start) = entry.start(units, room, dispatchers, terminal);
+        // Room retains this exact occupancy until this processor completes the
+        // leave. The initial continuation copies Start before it can suspend.
+        let argument = (&raw const start).cast();
+        unsafe {
+            match span {
+                Some(span) => local.enter_recoverable(
+                    occupancy,
+                    native,
+                    TimerRecovery::SchedulingTick(context),
+                    argument,
+                    span,
+                ),
+                None => local.enter(occupancy, native, context, argument),
+            }
+        };
+        Ok(Some(occupancy))
+    })();
+    let Some(owner) = target else {
+        return result;
     };
-    let (context, start) = entry.start(units, room, dispatchers, terminal);
-    // Room retains this exact occupancy until this processor completes the
-    // leave. The initial continuation copies Start before it can suspend.
-    let argument = (&raw const start).cast();
-    unsafe {
-        match span {
-            Some(span) => local.enter_recoverable(
-                occupancy,
-                native,
-                TimerRecovery::SchedulingTick(context),
-                argument,
-                span,
-            ),
-            None => local.enter(occupancy, native, context, argument),
-        }
-    };
-    Ok(Some(occupancy))
+    match confirm(result, || unsafe { owner.pause_local() }) {
+        Ok(confirmed) => confirmed,
+        Err((_held, error)) => terminal.reject(format_args!("FAIL restore {unit:?} {error:?}\n")),
+    }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/cross/occupancy/entry.rs"]
+mod tests;
 
 // Keep the bounded projection plan off the ordinary dispatcher's stack.
 #[inline(never)]
@@ -311,13 +370,6 @@ impl OrdinaryEntry {
     }
 }
 
-#[cfg_attr(
-    not(limen_target),
-    expect(
-        dead_code,
-        reason = "the native first-entry trampoline consumes this exact dispatch record"
-    )
-)]
 pub(super) struct Start {
     pub(super) terminal: Terminal,
     pub(super) units: &'static UnitPool,
@@ -329,7 +381,6 @@ pub(super) struct Start {
     pub(super) stoppable: bool,
 }
 
-#[cfg(limen_target)]
 pub(in crate::cross) extern "C" fn start(argument: *const ()) -> ! {
     // On first entry this points to the suspended dispatcher's live Start.
     let start = unsafe { argument.cast::<Start>().read() };
@@ -357,7 +408,6 @@ pub(in crate::cross) extern "C" fn start(argument: *const ()) -> ! {
             }
             crate::basis::unit::End::Returned { value }
         }
-        #[cfg(limen_target)]
         ExecutionEntry::FundedPeer(entry) => {
             if start.funded.is_none() {
                 start

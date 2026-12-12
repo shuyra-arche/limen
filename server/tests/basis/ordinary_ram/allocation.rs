@@ -5,8 +5,7 @@ use {
         basis::pend::initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
         utils::{
             allocator::treaty::{
-                AllocationConstruction, Allowance, LookupObservation, MappedStorage, RamPurpose,
-                Request, Search,
+                AllocationConstruction, Allowance, LookupObservation, MappedStorage,
             },
             sync::treaty::TurnMode::Fast,
         },
@@ -40,29 +39,16 @@ pub(crate) unsafe fn allocate(
     }
     .unwrap();
     let spending = spending.unwrap();
-    let request = Request::new(
-        ByteLength::new(length),
-        Alignment::new(length).unwrap(),
-        physical,
-        None,
-        RamPurpose::Cell,
-    )
-    .unwrap();
-    let mut observations = [LookupObservation::EMPTY; 1];
-    let mut lookup = allowance
-        .source()
-        .lookup(request, None, &mut observations)
+    let mut observations = [LookupObservation::EMPTY; 3];
+    spending
+        .allocate(
+            physical,
+            Alignment::new(physical.length().get()).unwrap(),
+            construction,
+            &mut observations,
+            Fast,
+        )
         .unwrap();
-    let candidate = loop {
-        match lookup.step().unwrap() {
-            Search::Candidate(candidate) => break candidate,
-            Search::Pending => {}
-            Search::NoRange => panic!("original ordinary page is available"),
-        }
-    };
-    assert_eq!(candidate.physical(), physical);
-    let allocation = spending.reserve(candidate, construction, Fast).unwrap();
-    assert_eq!(spending.issue(construction, Fast), Ok(allocation));
     let mut material = None;
     unsafe { construction.take(&mut material) }.unwrap();
     let material = unsafe { MappedStorage::prepare(material.take().unwrap(), mapped(physical)) }

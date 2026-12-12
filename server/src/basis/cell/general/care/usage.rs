@@ -227,7 +227,7 @@ fn care_use(state: &Maintained<'_>) -> Result<Option<CareUse>, Error> {
     let Some(exception) = state.accesses.exception.current() else {
         return match state.material {
             GeneralMaterial::Retained(_) => Ok(None),
-            GeneralMaterial::WithCareReceiver => Err(Error::Access),
+            GeneralMaterial::WithCareReceiver | GeneralMaterial::Unmapped => Err(Error::Access),
         };
     };
     if !matches!(state.care.progress, RoundProgress::Quiescent { .. })
@@ -236,6 +236,7 @@ fn care_use(state: &Maintained<'_>) -> Result<Option<CareUse>, Error> {
         return Err(Error::Access);
     }
     Ok(Some(match state.material {
+        GeneralMaterial::Unmapped => return Err(Error::Access),
         GeneralMaterial::Retained(_) => CareUse::Issued(exception.id()),
         GeneralMaterial::WithCareReceiver => CareUse::Adopted(exception.id()),
     }))

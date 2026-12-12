@@ -16,12 +16,13 @@ use crate::model::{InternalAddress, InternalRange};
 
 mod control;
 mod edit;
-#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
 mod firmware_branch;
 mod installation;
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+mod local;
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 mod owned_lower;
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 pub use owned_lower::LowerSwitch;
 mod path;
 mod peer;
@@ -31,6 +32,7 @@ mod supply;
 
 pub use control::Control;
 pub use edit::{Translation, TranslationPhase};
+pub use local::Prefixes;
 pub use peer::{Peer, PeerSlots, SharedInstallation};
 pub use retained::{QualifiedRoot, RootRetirement};
 
@@ -70,6 +72,7 @@ pub struct Usage<'control, 'scope, M: TableMaterial> {
     tree: QualifiedRoot<M>,
     scope: Scope<'control, 'scope>,
     peers: &'static mut [Option<&'static Peer>],
+    loans: Option<&'static mut Prefixes>,
     translations: usize,
     supply: Option<supply::Pending<M>>,
     pruning: Option<prune::Pruning<M>>,
@@ -95,6 +98,34 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
         unsafe { Self::retain(table, id, control, mode, None) }
     }
 
+    /// Prepare a local target under a live, owned predecessor. This does
+    /// not grant the right to retire a boot root or reopen an early scope.
+    ///
+    /// # Safety
+    /// Respect the same retention and exclusion contract as prepare. The
+    /// predecessor yields its local control to this installation through
+    /// each switch and remains resident until the final return.
+    pub unsafe fn prepare_successor(
+        table: &'static TableStore<M>,
+        id: TableId,
+        control: &'control mut LocalContext<'scope>,
+        lender: &Usage<'_, '_, M>,
+        mode: M::Mode,
+    ) -> Result<Self, LocalTableError<M::Error>> {
+        let (_, previous) = lender.installed().ok_or(SwitchError::Current)?;
+        if control.current() != Some(previous)
+            || lender.tree.root.table.format != table.format
+            || lender.has_pending_edit()
+            || lender.tree.root.id() == id
+        {
+            return Err(SwitchError::Scope.into());
+        }
+        let (tree, next) = QualifiedRoot::freeze(table, id, mode, None, |physical| {
+            control.prepare_owned_successor(table.format, physical)
+        })?;
+        Ok(Self::from_tree(tree, control, previous, next))
+    }
+
     /// Retain one actual supervisor subtree of the original IA-32e root
     /// together with this private successor. The original entry is not edited.
     ///
@@ -106,7 +137,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
     /// until the successor has been withdrawn and the borrow detached.
     /// No software edits those descriptors; native A/D updates are allowed.
     /// Other original roots and CPUs retain their own independent obligations.
-    #[cfg(all(limen_target, target_arch = "x86_64"))]
+    #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
     pub unsafe fn prepare_shared(
         table: &'static TableStore<M>,
         id: TableId,
@@ -133,7 +164,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
     /// The predecessor and entire original shared subtree remain stable
     /// and retained until native withdrawal and settlement. Keep the
     /// independently held Upper and the admitted high switch path live.
-    #[cfg(all(limen_target, target_arch = "aarch64"))]
+    #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
     pub unsafe fn prepare_boot_lower(
         table: &'static TableStore<M>,
         id: TableId,
@@ -165,7 +196,6 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
             control.prepare_table(table.format, physical)
         })?;
         let result = Self::from_tree(tree, control, previous, next);
-        #[cfg(all(limen_target, any(target_arch = "x86_64", target_arch = "aarch64")))]
         let result = {
             let mut result = result;
             result.scope.local_mut().expect("new local use").inherited = borrowed;
@@ -185,6 +215,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
             tree,
             scope: Scope::Local(Installation::prepare(control, previous, next)),
             peers: &mut [],
+            loans: None,
             translations: 0,
             supply: None,
             pruning: None,
@@ -195,12 +226,11 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
 
 impl<M: TableMaterial> Usage<'_, '_, M> {
     /// Withdraw the boot-only predecessor under its original installed owner.
-    #[cfg(limen_target)]
     pub unsafe fn retire_boot_predecessor(
         &mut self,
         root: crate::model::PhysicalAddress,
     ) -> Result<(), SwitchError> {
-        #[cfg(target_arch = "riscv64")]
+        #[cfg(limen_handoff = "sbi")]
         {
             if self.has_live_peer() || self.has_pending_edit() {
                 return Err(SwitchError::Scope);
@@ -214,7 +244,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             }?;
             Ok(())
         }
-        #[cfg(not(target_arch = "riscv64"))]
+        #[cfg(not(limen_handoff = "sbi"))]
         {
             let _ = root;
             Err(SwitchError::Scope)
@@ -243,7 +273,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         self.translations != 0
     }
 
-    #[cfg(all(limen_target, target_arch = "riscv64"))]
+    #[cfg(limen_handoff = "sbi")]
     pub(super) fn installed_format(&self) -> InternalFormat {
         self.tree.root.table.format
     }
@@ -417,6 +447,21 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
                 // has completed maintenance and confirmed withdrawal. Detach the
                 // inherited descriptor before reopening ordinary root operations.
                 unsafe { page.thaw_root(held, borrowed, next) }?;
+                for (word, mut bits) in self
+                    .loans
+                    .iter()
+                    .flat_map(|p| p.0.iter().copied())
+                    .enumerate()
+                {
+                    while bits != 0 {
+                        let index = word * 64 + bits.trailing_zeros() as usize;
+                        descriptor::encode(
+                            private_entry(page, held, index).expect("retained prefix"),
+                            0,
+                        );
+                        bits &= bits - 1;
+                    }
+                }
                 if let Some(branch) = borrowed {
                     descriptor::encode(
                         private_entry(page, held, branch.index).expect("original retained branch"),

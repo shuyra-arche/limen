@@ -4073,3 +4073,176 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
     }
     assert_eq!(allowance.balance(), Ok(balance));
 }
+
+#[test]
+fn spending_window_is_rechecked_before_the_original_charge() {
+    use crate::utils::allocator::treaty::AllocationConstruction;
+    let mut initial = None;
+    let (source, allowance) = source(&mut initial, 8 * PAGE);
+    let candidate = metadata_candidate(source);
+    let space = Box::leak(Box::new(InitialSpend::new().within(pages(4, 5))));
+    let (mut spending, mut closing) = (None, None);
+    unsafe {
+        space.publish_initial(
+            &allowance,
+            ByteLength::new(PAGE),
+            Alignment::new(PAGE).unwrap(),
+            InitialPend {
+                spending: &mut spending,
+                closing: &mut closing,
+            },
+            Fast,
+        )
+    }
+    .unwrap();
+    let before = allowance.balance().unwrap();
+    let position = Box::leak(Box::new(AllocationConstruction::new()));
+    assert_eq!(
+        spending.unwrap().reserve(candidate, position, Fast),
+        Err(PendError::Source(Error::PermitLimit))
+    );
+    assert_eq!(allowance.balance(), Ok(before));
+    closing.unwrap().revoke().unwrap();
+    spending.unwrap().release().unwrap();
+}
+
+#[test]
+fn temporary_cell_borrow_ends_before_release_and_exact_reissue() {
+    use crate::basis::cell::{CellReturn, CellStorage, UseStorage};
+    let allowance = cell_allowance();
+    let before = allowance.balance().unwrap();
+    let slot = Box::leak(Box::new(
+        CellStorage::for_ordinary(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
+    ));
+    let exit = Box::leak(Box::new(CellReturn::new()));
+    let mut previous = None;
+    for _ in 0..2 {
+        let (material, handle, revoker) = one_cell_page(&allowance);
+        let allocation = material.id();
+        let physical = material.physical();
+        let (material, _) = slot
+            .prepare_private(handle, material, Some(b"denied"), Fast)
+            .err()
+            .unwrap();
+        // This fixture initialized the entire private page to 0x7b.
+        let (plot, mut mapping) = material.into_parts();
+        assert!(
+            mapping
+                .bytes()
+                .iter()
+                .all(|byte| unsafe { byte.assume_init() } == 0x7b)
+        );
+        let material =
+            unsafe { crate::utils::allocator::treaty::MappedStorage::prepare(plot, mapping) }
+                .ok()
+                .unwrap();
+        let prepared = slot
+            .prepare_private(handle, material, None, Fast)
+            .ok()
+            .unwrap();
+        let id = prepared.id();
+        revoker.revoke().unwrap();
+        handle.release().unwrap();
+        // Exclusive fixture memory has no hardware or other CPU users.
+        let private = unsafe { prepared.confirm_closed() };
+        private.release(exit, Fast).ok().unwrap();
+        let mut retired = None;
+        if let Some((old, old_allocation, old_physical)) = previous {
+            assert_eq!(physical, old_physical);
+            assert_ne!(id, old);
+            assert_ne!(allocation, old_allocation);
+            assert!(unsafe { exit.retire(old, &mut retired, Fast) }.is_err());
+            assert!(retired.is_none());
+        }
+        unsafe { exit.retire(id, &mut retired, Fast) }.unwrap();
+        let receipt = begin_return(retired.unwrap());
+        receipt.finish(Fast).unwrap();
+        receipt.acknowledge().unwrap();
+        assert_eq!(allowance.balance(), Ok(before));
+        previous = Some((id, allocation, physical));
+    }
+}
+
+#[test]
+fn boot_metadata_retries_the_original_charge_and_refunds_both_groups() {
+    use crate::entry::boot::metadata::PendStorage;
+
+    unsafe fn map(physical: PhysicalRange) -> MappedRange<'static> {
+        let bytes = Box::leak(Box::new(Mapped([MaybeUninit::uninit(); 2 * PAGE as usize])));
+        unsafe { MappedRange::new(physical, &mut bytes.0[..PAGE as usize]) }.unwrap()
+    }
+
+    let allowance = cell_allowance();
+    let other = cell_allowance();
+    let before = allowance.balance().unwrap();
+    let alignment = Alignment::new(PAGE).unwrap();
+    let pair = || Box::leak(Box::new(PendStorage::<usize>::new()));
+    assert!(matches!(
+        pair().prepare(pages(6, 7), pages(6, 7), alignment),
+        Err(PendError::Source(Error::Overlap))
+    ));
+    let mut groups = pair().prepare(pages(6, 7), pages(7, 8), alignment).unwrap();
+    let mut scratch = [LookupObservation::EMPTY; 3];
+    assert!(unsafe { groups.install(&allowance, map, &mut []) }.is_err());
+    assert!(matches!(
+        unsafe { groups.install(&other, map, &mut scratch) },
+        Err(PendError::Source(Error::PermitOrigin))
+    ));
+    let (_, edges) = unsafe { groups.install(&allowance, map, &mut scratch) }.unwrap();
+    assert!(edges.capacity().unwrap().free > 0);
+    assert_eq!(
+        allowance.balance().unwrap().occupied().get(),
+        before.occupied().get() + 2 * PAGE
+    );
+    assert!(matches!(
+        unsafe { groups.install(&allowance, map, &mut scratch) },
+        Err(PendError::Installed)
+    ));
+    unsafe { groups.finish() }.unwrap();
+    unsafe { groups.finish() }.unwrap();
+    assert_eq!(allowance.balance(), Ok(before));
+
+    // One genuine spare page. Reject the second group without leaking the first.
+    let (_, short) = source(&mut None, 4 * PAGE);
+    let before = short.balance().unwrap();
+    let mut groups = pair().prepare(pages(6, 7), pages(7, 8), alignment).unwrap();
+    assert!(unsafe { groups.install(&short, map, &mut scratch) }.is_err());
+    assert_eq!(
+        short.balance().unwrap().occupied().get(),
+        before.occupied().get() + PAGE
+    );
+    unsafe { groups.finish() }.unwrap();
+    assert_eq!(short.balance(), Ok(before));
+}
+
+#[test]
+fn boot_metadata_failed_mapping_refunds_issued_material_without_installation() {
+    use crate::entry::boot::metadata::Storage;
+    unsafe fn wrong_range(_: PhysicalRange) -> MappedRange<'static> {
+        let bytes = Box::leak(Box::new(Mapped([MaybeUninit::uninit(); 2 * PAGE as usize])));
+        unsafe { MappedRange::new(pages(10, 11), &mut bytes.0[..PAGE as usize]) }.unwrap()
+    }
+    let allowance = cell_allowance();
+    let before = allowance.balance().unwrap();
+    for _ in 0..2 {
+        let storage = Box::leak(Box::new(Storage::<usize>::new()));
+        let mut group = storage
+            .prepare(pages(6, 7), Alignment::new(PAGE).unwrap())
+            .unwrap();
+        for _ in 0..2 {
+            assert!(matches!(
+                unsafe {
+                    group.install(&allowance, wrong_range, &mut [LookupObservation::EMPTY; 3])
+                },
+                Err(PendError::Source(Error::Range))
+            ));
+            assert_eq!(
+                allowance.balance().unwrap().occupied().get(),
+                before.occupied().get() + PAGE
+            );
+        }
+        unsafe { group.finish() }.unwrap();
+        unsafe { group.finish() }.unwrap();
+        assert_eq!(allowance.balance().unwrap(), before);
+    }
+}

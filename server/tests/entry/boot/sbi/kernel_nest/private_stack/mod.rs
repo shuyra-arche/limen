@@ -1,7 +1,7 @@
 //! The actual private stack mapping and its unmapped lower guard.
-use super::{DECKS, PAGE, PRIVATE, extent, mapped, pool, retirement, tables};
+use super::{DECKS, PAGE, PRIVATE, extent, mapped, pend, tables};
 use core::{mem::MaybeUninit, ptr};
-use guest::Boot;
+
 use metal_riscv64::mmu::format::Descriptors;
 use {
     limen_server::{
@@ -12,17 +12,11 @@ use {
                 UseStorage,
             },
             nest::{Placement, ViewId, ViewPhase, ViewProgress},
-            pend::{
-                BranchRevoker, HoldingAccess, HoldingSlot, Pend, PendPool, RootSupply,
-                initial::InitialSpend,
-            },
+            pend::{HoldingAccess, HoldingSlot, RootSupply, initial::InitialSpend},
         },
         cross::custody::internal::Custody,
         utils::{
-            allocator::treaty::{
-                AllocationConstruction, Allowance, Config,
-                pool::{GroupReceipt, GroupSlot, Pool, Stable},
-            },
+            allocator::treaty::{AllocationConstruction, Allowance},
             sync::treaty::TurnMode::Fast,
         },
     },
@@ -30,7 +24,7 @@ use {
 };
 use {
     limen_treaty::model::{NestAddress, NestRange},
-    metal::model::{ByteLength, ByteOffset, ByteRange, InternalAddress, PhysicalAddress},
+    metal::model::{ByteOffset, ByteRange, InternalAddress, PhysicalAddress},
 };
 
 #[path = "../../../../../basis/ordinary_ram/shared.rs"]
@@ -42,10 +36,7 @@ const BYTES: u64 = 4 * PAGE;
 const SUPPLY: u64 = DECKS + 2 * PAGE;
 const BACKING: u64 = 0x8463_3000;
 const RAM: u64 = BACKING + PAGE;
-type Records = Stable<Pend<CellPermit>>;
-static mut GROUP: [GroupSlot<'static, Records>; 1] = [GroupSlot::EMPTY];
-static mut POOL: MaybeUninit<Pool<'static, Records>> = MaybeUninit::uninit();
-static mut GRANTS: MaybeUninit<PendPool<CellPermit>> = MaybeUninit::uninit();
+static mut RECORDS: pend::Storage<CellPermit> = pend::Storage::new();
 static mut USES: UseStorage<1> = UseStorage::new();
 static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
 static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
@@ -60,75 +51,21 @@ pub(super) const fn window_end() -> u64 {
 }
 
 pub(super) struct Funding {
-    grants: &'static PendPool<CellPermit>,
-    allowance: Allowance,
-    _grant_allowance: Allowance,
-    _grant_receipt: GroupReceipt,
+    records: pend::Funding<CellPermit>,
+    allowance: &'static Allowance,
 }
 
-pub(super) fn fund(boot: &Boot<'_>) -> Funding {
-    let (mut allocation, mut grant_allowance, mut receipt) = (None, None, None);
-    let (records, _, _) = unsafe {
-        pool::install_at(
-            boot,
-            SUPPLY,
-            &mut *(&raw mut GROUP),
-            &mut allocation,
-            &mut grant_allowance,
-            &mut receipt,
-        )
+pub(super) fn fund(allowance: &'static Allowance) -> Funding {
+    let records = unsafe {
+        (&mut *(&raw mut RECORDS)).fund(allowance, extent(SUPPLY, SUPPLY + 2 * PAGE), mapped)
     };
-    let edges = unsafe { (&*(&raw const super::EDGE_POOL)).assume_init_ref() };
-    let records = unsafe { (&mut *(&raw mut POOL)).write(records) };
-    let grants = unsafe { (&mut *(&raw mut GRANTS)).write(PendPool::new(records, edges)) };
-
-    let physical = extent(BACKING, window_end());
-    let evidence = retirement(boot, physical);
-    let mut descriptions = [None];
-    let mut regions = boot
-        .regions(ByteLength::new(PAGE), Some(&evidence), &mut descriptions)
-        .unwrap();
-    assert!(
-        regions
-            .entries()
-            .map(|region| region.physical)
-            .eq([physical])
-    );
-    let config = Config {
-        granule: ByteLength::new(PAGE),
-        maximum: ByteLength::new(BYTES),
-        regions: 1,
-        grains: physical.length().as_usize().unwrap() / PAGE as usize,
-        roots: 1,
-        allocations: 1,
-        returns: 2,
-        allowances: 1,
-        edits: 32,
-    };
-    assert!(config.layout().unwrap().size() <= PAGE as usize);
-    let mut allowance = None;
-    unsafe {
-        regions.allocator(
-            &mut Some(mapped(extent(BACKING, RAM))),
-            config,
-            BYTES,
-            &mut allowance,
-            &mut [],
-        )
-    }
-    .unwrap()
-    .unwrap();
-    Funding {
-        grants,
-        allowance: allowance.unwrap(),
-        _grant_allowance: grant_allowance.unwrap(),
-        _grant_receipt: receipt.unwrap(),
-    }
+    Funding { records, allowance }
 }
 
 pub(super) struct Mapping {
     view: ViewId,
     funding: Funding,
+    occupied: u64,
     _object: Published<CellObject>,
     _grant: HoldingAccess<CellPermit>,
 }
@@ -138,191 +75,24 @@ pub(super) struct Mapping {
 pub(super) const ARGUMENT_RAM: u64 = RAM;
 pub(super) const ARGUMENT_WRITER: u64 = STACK;
 
-pub(super) struct ArgumentPages {
-    funding: Funding,
-    object: Published<CellObject>,
+use super::production::runtime;
+pub(super) fn prepare_arguments(funding: Funding) -> runtime::Arguments {
+    runtime::prepare(funding.allowance, funding.records.pend, RAM, mapped)
 }
-
-pub(super) fn prepare_arguments(funding: Funding, cage: &CageOwner) -> ArgumentPages {
-    let storage = unsafe {
-        (&mut *(&raw mut CELL)).write(CellStorage::for_ordinary(&mut *(&raw mut USES)).unwrap())
-    };
-    let (object, _, _) = unsafe {
-        ordinary_ram::publish_shared(
-            &funding.allowance,
-            extent(RAM, RAM + BYTES),
-            mapped,
-            storage,
-            &SPEND,
-            &ALLOCATION,
-            cage,
-            &OBJECT,
-            &RETURN,
-            None,
-        )
-    };
-    ArgumentPages { funding, object }
-}
-
-/// One retained private writer span. Neither half of this Cell is part of
-/// writable Direct. Each issue owns only its own two-page subrange.
-pub(super) struct Loader {
-    pages: ArgumentPages,
-    reserved: limen_server::basis::nest::SpanId,
-    leaf: PhysicalAddress,
-}
-
-impl ArgumentPages {
-    pub(super) fn writer(
-        self,
-        tree: &mut tables::Owner,
-        custody: &mut Custody<'_, '_>,
-    ) -> ArgumentWriter {
-        let range = span(STACK, STACK + 2 * PAGE);
-        let reserved = custody.reserve_span(range).unwrap();
-        let address = InternalAddress::new(STACK);
-        let (branch, leaf) = tree.prepare_path(address);
-        unsafe {
-            custody
-                .supply_paths(reserved, range, &[branch], Fast)
-                .unwrap();
-            custody.advance_supply(Fast).unwrap();
-        }
-        Loader {
-            pages: self,
-            reserved,
-            leaf,
-        }
-        .issue(custody, 0, &HOLDING, &ACCESS)
-    }
-}
-
-impl Loader {
-    fn issue(
-        self,
-        custody: &mut Custody<'_, '_>,
-        offset: u64,
-        holding: &'static HoldingSlot<CellPermit>,
-        receiver: &'static UseReceiver,
-    ) -> ArgumentWriter {
-        let bytes =
-            ByteRange::new(ByteOffset::new(offset), ByteOffset::new(offset + 2 * PAGE)).unwrap();
-        let request = UseRequest::for_admitted(
-            custody.context(),
-            custody.qualification().id(),
-            Rights::READ_WRITE,
-        );
-        let (grant, revoke) = self
-            .pages
-            .object
-            .issue_access(
-                RootSupply::new(self.pages.funding.grants, holding),
-                bytes,
-                request,
-                Fast,
-            )
+pub(super) fn writer(
+    arguments: runtime::Arguments,
+    tree: &mut tables::Owner,
+    custody: &mut Custody<'_, '_>,
+) -> runtime::Writing {
+    let range = span(STACK, STACK + 2 * PAGE);
+    let reserved = custody.reserve_span(range).unwrap();
+    let (branch, _) = tree.prepare_path(InternalAddress::new(STACK));
+    unsafe {
+        custody
+            .supply_paths(reserved, range, &[branch], Fast)
             .unwrap();
-        let access = receiver.prepare(grant, bytes, request, Fast).unwrap();
-        let view = unsafe {
-            custody.map(
-                self.reserved,
-                InternalAddress::new(STACK),
-                receiver,
-                access,
-                Fast,
-            )
-        }
-        .unwrap();
-        assert!((0..8).any(
-            |_| unsafe { custody.advance_projection(view, Fast) }.unwrap() == ViewProgress::Active
-        ));
-        for n in 0..2 {
-            let pa = PhysicalAddress::new(RAM + offset + n * PAGE);
-            let expected = tables::FORMAT.leaf(pa, 0, LeafAccess::ReadWrite).unwrap();
-            assert_eq!(self.descriptor(n) & !0xc0, expected & !0xc0);
-        }
-        ArgumentWriter {
-            loader: self,
-            view,
-            grant,
-            revoke,
-        }
-    }
-
-    fn descriptor(&self, n: u64) -> u64 {
-        let index = tables::FORMAT
-            .index(InternalAddress::new(STACK + n * PAGE), 0)
-            .unwrap();
-        unsafe {
-            ptr::with_exposed_provenance::<u64>(self.leaf.get() as usize)
-                .add(index)
-                .read_volatile()
-        }
-    }
-
-    /// Issue independent backing to a later Loader after Seal. It exercises
-    /// the same custody, never the former Boot writer or a Shared edit.
-    pub(super) fn successor(self, custody: &mut Custody<'_, '_>) -> Self {
-        use limen_treaty::start::{Description, Start, Workspace};
-        static NEXT: HoldingSlot<CellPermit> = HoldingSlot::new();
-        static RECEIVER: UseReceiver = UseReceiver::new();
-        let writer = self.issue(custody, 2 * PAGE, &NEXT, &RECEIVER);
-        {
-            let bytes = unsafe {
-                core::slice::from_raw_parts_mut(
-                    ptr::with_exposed_provenance_mut(STACK as usize),
-                    2 * PAGE as usize,
-                )
-            };
-            bytes.fill(0);
-            let descriptor = Description {
-                clock_domain: 1,
-                handles: &[],
-                routes: &[],
-                arguments: b"successor",
-            };
-            let len = descriptor
-                .write(
-                    bytes,
-                    Workspace {
-                        handles: &mut [],
-                        identities: &mut [],
-                    },
-                )
-                .unwrap();
-            let read = Start::read(
-                &bytes[..len],
-                Workspace {
-                    handles: &mut [],
-                    identities: &mut [],
-                },
-            )
-            .unwrap();
-            assert_eq!(read.arguments(), b"successor");
-        }
-        writer.retire(custody)
-    }
-}
-
-pub(super) struct ArgumentWriter {
-    loader: Loader,
-    view: ViewId,
-    grant: HoldingAccess<CellPermit>,
-    revoke: BranchRevoker,
-}
-
-impl ArgumentWriter {
-    pub(super) fn retire(self, custody: &mut Custody<'_, '_>) -> Loader {
-        custody.nest().begin_unmap(self.view.mapping()).unwrap();
-        assert!((0..8).any(
-            |_| unsafe { custody.advance_projection(self.view, Fast) }.unwrap()
-                == ViewProgress::Removed
-        ));
-        self.revoke.revoke().unwrap();
-        self.grant.release().unwrap();
-        assert_eq!(self.loader.descriptor(0), 0);
-        assert_eq!(self.loader.descriptor(1), 0);
-        self.loader
+        custody.advance_supply(Fast).unwrap();
+        arguments.open(custody, reserved, STACK as usize)
     }
 }
 
@@ -364,10 +134,11 @@ pub(super) fn check(
     let storage = unsafe {
         (&mut *(&raw mut CELL)).write(CellStorage::for_ordinary(&mut *(&raw mut USES)).unwrap())
     };
+    let before = funding.allowance.balance().unwrap().occupied().get();
     let physical = extent(RAM, RAM + BYTES);
     let (object, cell, _) = unsafe {
         ordinary_ram::publish_shared(
-            &funding.allowance,
+            funding.allowance,
             physical,
             mapped,
             storage,
@@ -387,7 +158,7 @@ pub(super) fn check(
     );
     let (grant, _) = object
         .issue_access(
-            RootSupply::new(funding.grants, &HOLDING),
+            RootSupply::new(funding.records.pend, &HOLDING),
             bytes,
             request,
             Fast,
@@ -412,7 +183,10 @@ pub(super) fn check(
     assert_eq!(use_state.phase, ViewPhase::Active);
     assert_eq!(use_state.rights, Rights::READ_WRITE);
     assert_eq!(use_state.access, access);
-    assert_eq!(funding.allowance.balance().unwrap().occupied().get(), BYTES);
+    assert_eq!(
+        funding.allowance.balance().unwrap().occupied().get(),
+        before + BYTES
+    );
 
     // Read the real retained leaf table through its original Normal RAM
     // relationship. RV64 may update A/D on valid leaves; no software editor
@@ -454,6 +228,7 @@ pub(super) fn check(
     Mapping {
         view,
         funding,
+        occupied: before + BYTES,
         _object: object,
         _grant: grant,
     }
@@ -467,7 +242,7 @@ impl Mapping {
         );
         assert_eq!(
             self.funding.allowance.balance().unwrap().occupied().get(),
-            BYTES
+            self.occupied
         );
     }
 }

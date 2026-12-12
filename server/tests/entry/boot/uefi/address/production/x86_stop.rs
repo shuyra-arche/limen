@@ -74,8 +74,12 @@ pub(super) fn observed(target: usize) -> bool {
     }
     // AP startup finished before Seal, and its ICR owner has left. The
     // survivor is the sole controller writer for this q35 fixture now.
-    let low = ptr::with_exposed_provenance_mut::<u32>(apic() + 0x300);
-    let high = ptr::with_exposed_provenance_mut::<u32>(apic() + 0x310);
+    // The original startup controller still owns its UC identity
+    // window. The post-Seal witness uses the actual supervisor Device VA.
+    let address = super::runtime::plan().devices().unwrap().start() as usize;
+    assert_ne!(address, apic());
+    let low = ptr::with_exposed_provenance_mut::<u32>(address + 0x300);
+    let high = ptr::with_exposed_provenance_mut::<u32>(address + 0x310);
     let target = u32::from(u8::try_from(target).unwrap());
     unsafe {
         if low.read_volatile() & (1 << 12) != 0 {

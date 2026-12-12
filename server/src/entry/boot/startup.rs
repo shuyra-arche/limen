@@ -25,8 +25,10 @@ pub(crate) struct Startup {
     pub(crate) room: &'static Room,
     pub(crate) dispatchers: &'static DispatchSet<Occupancy>,
     pub(crate) binding: Binding,
+    pub(crate) user_binding: Binding,
     pub(crate) kernel: (UnitId, AdmissionId),
     pub(crate) user: UnitId,
+    pub(crate) stop: HoldingAccess<UnitPermit>,
     pub(crate) submit: HoldingAccess<UnitPermit>,
     pub(crate) position: &'static crate::basis::unit::FirstAdmission,
     pub(crate) service: &'static StartupRoute,
@@ -60,10 +62,13 @@ impl Startup {
             .service
             .discover(self.units, self.user)
             .map_err(|_| Error::Protection)?;
-        let mut workspace = TurnWorkspace::<{ 3 * HOLDING_AUTHORITY_TURNS + 7 }>::new();
-        let mut pins = [const { None }; 3 * HOLDING_PINS];
+        let mut workspace = TurnWorkspace::<{ 4 * HOLDING_AUTHORITY_TURNS + 10 }>::new();
+        let mut pins = [const { None }; 4 * HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
         self.submit
+            .plan_authority(&mut plan)
+            .map_err(|_| Error::Protection)?;
+        self.stop
             .plan_authority(&mut plan)
             .map_err(|_| Error::Protection)?;
         service.plan(&mut plan).map_err(|_| Error::Protection)?;
@@ -73,9 +78,17 @@ impl Startup {
         self.binding
             .plan(&mut plan)
             .map_err(|_| Error::Protection)?;
+        self.user_binding
+            .plan(&mut plan)
+            .map_err(|_| Error::Protection)?;
         plan.acquire(TurnMode::Slow, |held| {
             let permit = self.submit.resolve(held).map_err(|_| Error::Protection)?;
-            if permit.unit() != self.user || !permit.rights().contains(UnitRights::SUBMIT) {
+            let stop = self.stop.resolve(held).map_err(|_| Error::Protection)?;
+            if permit.unit() != self.user
+                || permit.rights() != UnitRights::SUBMIT
+                || stop.unit() != self.user
+                || stop.rights() != UnitRights::STOP
+            {
                 return Err(Error::Protection);
             }
             service
@@ -88,15 +101,26 @@ impl Startup {
             room.check_first_admission(self.kernel, self.user)?;
             let kernel = units.live_binding(self.kernel.0).map_err(|_| Error::Gone)?;
             if !matches!(kernel.entry, ExecutionEntry::Kernel(_))
-                || !self.matches_local(kernel, major)
+                || !Self::matches_local(self.binding, kernel, major)
             {
                 return Err(Error::Protection);
             }
             let user = units.live_binding(self.user).map_err(|_| Error::Gone)?;
             if !user.awaits(self.position)
                 || !matches!(user.entry, ExecutionEntry::User8004(_))
-                || !self.matches_local(user, major)
+                || !Self::matches_local(self.user_binding, user, major)
+                || self.user_binding.context().nest() == self.binding.context().nest()
             {
+                return Err(Error::Protection);
+            }
+            self.user_binding
+                .check_open(held)
+                .map_err(|_| Error::Protection)?;
+            let target = self
+                .user_binding
+                .native_held(held, true)
+                .map_err(|_| Error::Protection)?;
+            if target.processor() != major.get() || target.root().is_none() || target.is_current() {
                 return Err(Error::Protection);
             }
             let native = self
@@ -111,7 +135,7 @@ impl Startup {
     }
 
     fn matches_local(
-        self,
+        expected: Binding,
         unit: &crate::cross::continuation::KernelBinding,
         major: ProcessorId,
     ) -> bool {
@@ -121,6 +145,6 @@ impl Startup {
             && unit
                 .memory
                 .native()
-                .is_some_and(|binding| binding.original.id == self.binding.original.id)
+                .is_some_and(|binding| binding.original.id == expected.original.id)
     }
 }

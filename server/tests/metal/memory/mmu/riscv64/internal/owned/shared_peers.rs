@@ -17,7 +17,11 @@ use {
     },
 };
 
-static STACKS: [Stack<{ 32 * 1024 }>; 2] = [const { Stack::new() }; 2];
+// The first secondary also claims and retires a complete Deck. Its
+// unoptimized withdrawal path exceeds 32 KiB. Check the low page after
+// the transfer so frame growth cannot silently overwrite Peer records.
+const MARK: u8 = 0xa5;
+static STACKS: [Stack<{ 64 * 1024 }>; 2] = [const { Stack::new() }; 2];
 static LOCALS: [LocalStorage<5>; 2] = [const { LocalStorage::with_idle(Supply::new()) }; 2];
 static MINORS: [Minor; 2] = [
     Minor::new(&STACKS[0], &LOCALS[0]),
@@ -112,6 +116,8 @@ pub(super) fn start(owner: &mut Custody<'_, '_>, boot: &Boot<'_>, index: usize) 
         .hart_state_management()
         .unwrap()
         .unwrap();
+    let base = STACKS[index].range().start;
+    unsafe { core::ptr::write_bytes(base as *mut u8, MARK, PAGE as usize) };
     // The minor copies every field before publishing its first acknowledgement.
     unsafe {
         MINORS[index].start(
@@ -197,6 +203,10 @@ fn take_context(
     slot.begin_withdrawal(id, Fast).unwrap();
     assert!((0..8).any(|_| unsafe { slot.advance(id, Fast) }.unwrap() == CpuProgress::Returned));
     assert_eq!(Context::current(), Some(Context::BARE));
+    let base = STACKS[0].range().start;
+    assert!(
+        (base..base + PAGE as usize).all(|at| unsafe { (at as *const u8).read_volatile() == MARK })
+    );
     rendezvous.acknowledge(Step::ReturnContext);
 }
 

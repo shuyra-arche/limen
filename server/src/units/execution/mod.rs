@@ -1,7 +1,6 @@
 //! Execution owns Submit. Provider return and inspection use the same
 //! request relationship as the original caller.
 mod submit;
-#[cfg(limen_target)]
 use crate::{
     basis::cage::{CageLocator, LocalHandle},
     units::request::StartupRoute,
@@ -27,7 +26,6 @@ impl ExecutionProvider {
 
     /// Appoint the exact pair for the first User. Startup rechecks it under
     /// the original provider and both installed authorities.
-    #[cfg(limen_target)]
     pub fn startup_route(
         &'static self,
         route: &'static RouteAccess,

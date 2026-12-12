@@ -40,7 +40,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         if !matches!(N, 2 | 6) {
             return Err(TableError::Scope);
         }
-        #[cfg(all(limen_target, target_arch = "riscv64"))]
+        #[cfg(limen_handoff = "sbi")]
         {
             if input.1.overlaps(output.1) {
                 return Err(TableError::Scope);
@@ -61,7 +61,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
                 output,
             })
         }
-        #[cfg(not(all(limen_target, target_arch = "riscv64")))]
+        #[cfg(not(limen_handoff = "sbi"))]
         {
             let _ = (input, output, mode);
             Err(TableError::Scope)
@@ -90,13 +90,13 @@ impl BootWords {
         if N == 0 || N > self.input_words {
             return None;
         }
-        #[cfg(all(limen_target, target_arch = "riscv64"))]
+        #[cfg(limen_handoff = "sbi")]
         {
             use super::riscv64::user::words::{copy_profile, load_words};
             (Some(self.root) == context.root() && context.is_current() && copy_profile())
                 .then(|| unsafe { load_words(self.input) })
         }
-        #[cfg(not(all(limen_target, target_arch = "riscv64")))]
+        #[cfg(not(limen_handoff = "sbi"))]
         {
             let _ = context;
             None
@@ -115,7 +115,7 @@ impl BootWords {
         if words.is_empty() || words.len() > 5 {
             return false;
         }
-        #[cfg(all(limen_target, target_arch = "riscv64"))]
+        #[cfg(limen_handoff = "sbi")]
         {
             use super::riscv64::user::words::{copy_profile, store_words};
             if Some(self.root) != context.root() || !context.is_current() || !copy_profile() {
@@ -124,7 +124,7 @@ impl BootWords {
             unsafe { store_words(self.output, words) };
             true
         }
-        #[cfg(not(all(limen_target, target_arch = "riscv64")))]
+        #[cfg(not(limen_handoff = "sbi"))]
         {
             let _ = (context, words);
             false

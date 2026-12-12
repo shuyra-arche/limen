@@ -1,18 +1,20 @@
 //! The original processor's control, before, during and after a root switch.
 
-#[cfg(all(limen_target, any(target_arch = "x86_64", target_arch = "aarch64")))]
 use super::BorrowedBranch;
 use super::{Context, LocalContext, SwitchError};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Phase {
-    #[cfg(all(limen_target, target_arch = "x86_64"))]
+    #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
     AwaitingPredecessor,
-    #[cfg(all(limen_target, target_arch = "x86_64"))]
+    #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
     BorrowingPredecessor,
     Prepared,
     Installing,
     Installed,
+    Pausing,
+    Paused,
+    Resuming,
     Restoring,
     Restored,
 }
@@ -24,9 +26,8 @@ pub(super) struct Installation<'control, 'scope> {
     pub(super) phase: Phase,
     // Projection of the immutable continuation loan for this local use.
     // The table exposure still owns the physical descriptor and its release.
-    #[cfg(all(limen_target, any(target_arch = "x86_64", target_arch = "aarch64")))]
     pub(super) inherited: Option<BorrowedBranch>,
-    #[cfg(all(limen_target, target_arch = "aarch64"))]
+    #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
     pub(super) owned_lower: bool,
 }
 
@@ -41,9 +42,8 @@ impl<'control, 'scope> Installation<'control, 'scope> {
             previous,
             next,
             phase: Phase::Prepared,
-            #[cfg(all(limen_target, any(target_arch = "x86_64", target_arch = "aarch64")))]
             inherited: None,
-            #[cfg(all(limen_target, target_arch = "aarch64"))]
+            #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
             owned_lower: false,
         }
     }
@@ -62,9 +62,9 @@ impl<'control, 'scope> Installation<'control, 'scope> {
     /// Called under the original owner admission gate. No machine write yet.
     pub(super) fn claim_step(&mut self, open: bool) {
         self.phase = match self.phase {
-            #[cfg(all(limen_target, target_arch = "x86_64"))]
+            #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
             Phase::AwaitingPredecessor if open => Phase::BorrowingPredecessor,
-            #[cfg(all(limen_target, target_arch = "x86_64"))]
+            #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
             Phase::AwaitingPredecessor => Phase::Prepared,
             Phase::Prepared if open => Phase::Installing,
             Phase::Installed if !open => Phase::Restoring,
@@ -94,11 +94,11 @@ impl<'control, 'scope> Installation<'control, 'scope> {
         Ok(())
     }
 
-    unsafe fn switch(&mut self, from: Context, to: Context) -> Result<(), SwitchError> {
+    pub(super) unsafe fn switch(&mut self, from: Context, to: Context) -> Result<(), SwitchError> {
         let installed = match self.control.pending() {
             Some(pair) if pair == (from, to) => unsafe { self.control.retry() }?,
             Some(_) => return Err(SwitchError::Unconfirmed),
-            #[cfg(all(limen_target, target_arch = "aarch64"))]
+            #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
             None if self.owned_lower => unsafe { self.control.install_owned_lower(from, to) }?,
             None => unsafe { self.control.install(from, to) }?,
         };

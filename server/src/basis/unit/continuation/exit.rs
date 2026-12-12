@@ -1,7 +1,6 @@
 //! The native material prepays one independent intrinsic Exit intent.
 
 use crate::basis::room::Occupancy;
-#[cfg(limen_target)]
 use metal::processor::treaty::Continuation;
 
 use super::{End, Error, State, Units};
@@ -15,10 +14,8 @@ pub(super) struct Intent {
     value: u64,
 }
 
-#[cfg(limen_target)]
 pub(crate) struct ExitRecipient<'a>(&'a mut Option<Intent>);
 
-#[cfg(limen_target)]
 impl ExitRecipient<'_> {
     pub(crate) fn publish(self, original: Occupancy, value: u64) {
         *self.0 = Some(Intent { original, value });
@@ -27,7 +24,6 @@ impl ExitRecipient<'_> {
 
 impl<Binding: 'static> Units<Binding> {
     /// Borrow the original live Unit's prepaid intent before changing Room.
-    #[cfg(limen_target)]
     pub(crate) fn exit_recipient(
         &mut self,
         original: Occupancy,

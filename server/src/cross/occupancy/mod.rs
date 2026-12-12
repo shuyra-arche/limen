@@ -8,5 +8,4 @@ pub mod stop;
 mod error;
 pub use error::Error;
 
-#[cfg(limen_target)]
 pub mod peer;

@@ -64,7 +64,6 @@ impl<Entry: 'static, Native: 'static, Material: 'static, Supply>
             }
             (None, Affinity::Fixed(original)) => Processors::Qualified(original, None),
             (None, Affinity::Any) => Processors::Any,
-            #[cfg(limen_target)]
             (None, Affinity::Paired { original, peer }) => {
                 Processors::Qualified(original, Some(peer))
             }

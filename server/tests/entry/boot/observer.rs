@@ -25,7 +25,7 @@ use crate::{
 use core::{
     mem::MaybeUninit,
     sync::atomic::{
-        AtomicBool,
+        AtomicBool, AtomicUsize,
         Ordering::{Acquire, Release},
     },
 };
@@ -37,6 +37,9 @@ use metal::{
 const USER_RETURN: u64 = 0x7872;
 const WORK_RETURN: u64 = 0x7873;
 pub struct Probe {
+    pub loader: fn(&mut Current) -> u64,
+    pub refund: fn(&'static UnitPool),
+    pub exercise: fn(&mut Current) -> u64,
     pub check_context: fn(),
     pub stop: fn() -> !,
     pub stopped: fn() -> bool,
@@ -44,7 +47,8 @@ pub struct Probe {
     pub ticks_per_second: u64,
     pub finish: fn() -> !,
     pub primary_stack: usize,
-    pub peer_stack: usize,
+    pub peers: usize,
+    pub peer_stack: Option<usize>,
     pub entry: usize,
     pub close: bool,
 }
@@ -56,11 +60,14 @@ pub unsafe fn observe(probe: Probe) {
     unsafe { (&mut *(&raw mut PROBE)).write(probe) };
 }
 
-static MINOR_ATTACHED: AtomicBool = AtomicBool::new(false);
+static MINOR_ATTACHED: AtomicUsize = AtomicUsize::new(0);
 static REQUEST_PARKED: AtomicBool = AtomicBool::new(false);
 static REQUEST_COMMITTED: AtomicBool = AtomicBool::new(false);
 
 struct BootUnits {
+    records: &'static crate::basis::pend::PendPool<UnitPermit>,
+    routes: &'static crate::basis::pend::PendPool<crate::units::request::Grant>,
+    cage: &'static crate::basis::cage::CageOwner,
     units: &'static UnitPool,
     room: &'static Room,
     kernel: UnitId,
@@ -71,6 +78,7 @@ struct BootUnits {
     context_grant: HoldingAccess<DeckPermit>,
     binding: Binding,
     work_object: &'static PublishedUnit,
+    second: Option<(UnitId, &'static PublishedUnit)>,
     first_user: &'static PublishedUnit,
     platform: &'static Probe,
 }
@@ -78,23 +86,23 @@ static mut FIRST: MaybeUninit<BootUnits> = MaybeUninit::uninit();
 static mut SPARE: Option<UnitId> = None;
 static DONE: AtomicBool = AtomicBool::new(false);
 
-type Material = (
+type Material<const S: usize, const A: usize, const P: usize, const D: usize> = (
     Major,
-    &'static mut Stacks<3>,
+    &'static mut Stacks<S>,
     &'static mut [UnitRecord<KernelBinding>],
-    &'static mut Admissions<2>,
-    &'static mut Participants<2>,
-    &'static mut Dispatchers<Occupancy, 2>,
+    &'static mut Admissions<A>,
+    &'static mut Participants<P>,
+    &'static mut Dispatchers<Occupancy, D>,
 );
 
-pub(super) fn unqualified(
+pub(super) fn unqualified<const S: usize, const A: usize, const P: usize, const D: usize>(
     major: Major,
-    stacks: &'static mut Stacks<3>,
+    stacks: &'static mut Stacks<S>,
     records: &'static mut [UnitRecord<KernelBinding>],
-    admissions: &'static mut Admissions<2>,
-    participants: &'static mut Participants<2>,
-    dispatchers: &'static mut Dispatchers<Occupancy, 2>,
-) -> Material {
+    admissions: &'static mut Admissions<A>,
+    participants: &'static mut Participants<P>,
+    dispatchers: &'static mut Dispatchers<Occupancy, D>,
+) -> Material<S, A, P, D> {
     #[cfg(target_arch = "riscv64")]
     {
         use participation::establishment::{EstablishError, establish_with_stacks};
@@ -130,19 +138,33 @@ pub(super) fn unqualified(
     )
 }
 
+// Written by the Major before publication and consumed once by inspect.
+static mut WORK: [Option<(UnitId, &'static PublishedUnit)>; 2] = [None; 2];
+pub(super) fn record_work(id: UnitId, object: &'static PublishedUnit) {
+    let slots = unsafe { &mut *(&raw mut WORK) };
+    *slots.iter_mut().find(|slot| slot.is_none()).unwrap() = Some((id, object));
+}
+
 pub(super) fn inspect(
     startup: Startup,
     dispatch: Dispatch,
     context_grant: HoldingAccess<DeckPermit>,
-    work: UnitId,
-    work_object: &'static PublishedUnit,
     first_user: &'static PublishedUnit,
+    records: &'static crate::basis::pend::PendPool<UnitPermit>,
+    routes: &'static crate::basis::pend::PendPool<crate::units::request::Grant>,
+    cage: &'static crate::basis::cage::CageOwner,
 ) {
+    let [sample, second] = unsafe { WORK };
+    let (work, work_object) = sample.unwrap();
     static mut REVERSED: MaybeUninit<StartupRoute> = MaybeUninit::uninit();
     static WRONG: FirstAdmission = FirstAdmission::new();
     let reversed = unsafe { (&mut *(&raw mut REVERSED)).write(startup.service.reversed()) };
     let processor = metal::processor::treaty::try_current_processor().unwrap();
     for invalid in [
+        Startup {
+            stop: startup.submit,
+            ..startup
+        },
         Startup {
             service: reversed,
             ..startup
@@ -160,6 +182,9 @@ pub(super) fn inspect(
     assert!(WRONG.decision().is_none() && startup.position.decision().is_none());
     unsafe {
         (&mut *(&raw mut FIRST)).write(BootUnits {
+            records,
+            routes,
+            cage,
             units: dispatch.units,
             room: dispatch.room,
             kernel: startup.kernel.0,
@@ -169,6 +194,7 @@ pub(super) fn inspect(
             context_grant,
             work,
             work_object,
+            second,
             first_user,
             binding: startup.binding,
             platform: (&*(&raw const PROBE)).assume_init_ref(),
@@ -204,7 +230,9 @@ pub(crate) fn after_submit(current: &Current, launch: FirstUser, admission: Admi
     assert_eq!(first.position.decision(), Some(committed));
 }
 pub fn work_entry(current: &mut Current) -> u64 {
-    assert_eq!(current.id(), first().work);
+    assert!(
+        current.id() == first().work || first().second.is_some_and(|(id, _)| id == current.id())
+    );
     WORK_RETURN
 }
 
@@ -228,7 +256,7 @@ pub(super) fn sealed(d: Dispatch, replay: Result<(), participation::Error>) {
 
 pub(super) fn wait_peer() {
     (first().platform.check_context)();
-    wait_until(|| MINOR_ATTACHED.load(Acquire));
+    wait_until(|| MINOR_ATTACHED.load(Acquire) == first().platform.peers);
 }
 pub(super) fn attached() {
     let first = first();
@@ -249,9 +277,15 @@ fn wait_until(mut ready: impl FnMut() -> bool) {
 
 pub(crate) fn idle(d: Dispatch) {
     let first = first();
-    if d.set.resident_stack_range().unwrap().start == first.platform.peer_stack {
+    let stack = d.set.resident_stack_range().unwrap().start;
+    if stack != first.platform.primary_stack {
         let participant = d.room.local_participation(d.set).unwrap();
-        MINOR_ATTACHED.store(true, Release);
+        MINOR_ATTACHED.fetch_add(1, core::sync::atomic::Ordering::AcqRel);
+        if Some(stack) != first.platform.peer_stack {
+            assert_eq!(d.room.begin_detach(participant), Ok(None));
+            d.room.detach(d.set, participant).unwrap();
+            (first.platform.stop)()
+        }
         wait_until(|| REQUEST_PARKED.load(Acquire));
         if !first.platform.close {
             assert_eq!(d.provider.commit_call(d.route, d.room, d.set), Ok(true));
@@ -262,6 +296,20 @@ pub(crate) fn idle(d: Dispatch) {
         (first.platform.stop)()
     }
     assert!(DONE.load(Acquire));
+    if !STARTED.swap(true, core::sync::atomic::Ordering::AcqRel) {
+        successor(d, first);
+        return;
+    }
+    assert!(FINISHED.load(Acquire));
+    let probe = unsafe { (&mut *(&raw mut STACK_PROBE)).take().unwrap() };
+    assert_eq!(first.units.reap(probe), Ok(End::Returned { value: 0x7875 }));
+    close_services(d, first);
+    (first.platform.check_context)();
+
+    if first.platform.peers == 0 {
+        write("PASS one processor: Seal, User, local Provider and ordinary Work returned\n");
+        (first.platform.finish)()
+    }
     assert!((first.platform.stopped)());
     #[cfg(target_arch = "riscv64")]
     write(
@@ -289,6 +337,9 @@ pub(crate) fn idle(d: Dispatch) {
 }
 
 pub(crate) fn after(d: Dispatch, unit: UnitId) {
+    if DONE.load(Acquire) {
+        return;
+    }
     let first = first();
     let (units, room, set) = (d.units, d.room, d.set);
     assert_eq!(
@@ -313,6 +364,12 @@ pub(crate) fn after(d: Dispatch, unit: UnitId) {
         .unwrap();
 
         unsafe { (&raw mut SPARE).write(Some(spare)) };
+    } else if let Some((_, second)) = first.second.filter(|(id, _)| *id == unit) {
+        assert_eq!(
+            second.reap(units, Fast),
+            Ok(End::Returned { value: WORK_RETURN })
+        );
+        write("PASS second execution route delivered a distinct Work and result\n");
     } else if unit == first.work {
         assert_eq!(
             first.work_object.reap(units, Fast),
@@ -321,6 +378,11 @@ pub(crate) fn after(d: Dispatch, unit: UnitId) {
     } else {
         assert_eq!(unit, first.user);
         if REQUEST_PARKED.load(Acquire) {
+            static NEXT: AtomicBool = AtomicBool::new(false);
+            if first.second.is_some() && !NEXT.swap(true, core::sync::atomic::Ordering::AcqRel) {
+                assert_eq!(d.additional.len(), 1);
+                return;
+            }
             assert_eq!(
                 first.first_user.reap(units, Fast),
                 Ok(End::Returned { value: USER_RETURN })
@@ -328,9 +390,14 @@ pub(crate) fn after(d: Dispatch, unit: UnitId) {
             DONE.store(true, Release);
             return;
         }
-        assert!(!(first.platform.stopped)());
         REQUEST_PARKED.store(true, Release);
-        wait_until(|| REQUEST_COMMITTED.load(Acquire) && (first.platform.stopped)());
+        if first.platform.peers == 0 {
+            if !first.platform.close {
+                assert_eq!(d.provider.commit_call(d.route, room, set), Ok(true));
+            }
+        } else {
+            wait_until(|| REQUEST_COMMITTED.load(Acquire) && (first.platform.stopped)());
+        }
         if first.platform.close {
             let Ok(End::Faulted(fault)) = first.first_user.reap(units, Fast) else {
                 panic!("closed service reached User")
@@ -359,4 +426,107 @@ pub(crate) fn after(d: Dispatch, unit: UnitId) {
         ending::finish_end(units, room, spare).unwrap();
         assert_eq!(units.reap(spare), Ok(End::Cancelled));
     }
+}
+
+pub fn records() -> &'static crate::basis::pend::PendPool<UnitPermit> {
+    first().records
+}
+
+#[inline(never)]
+fn close_services(d: Dispatch, first: &BootUnits) {
+    use crate::basis::{
+        cage::{CloseProgress, ObjectProgress},
+        pend::{RecordCursor, RecordDiscovery},
+    };
+    first.cage.begin_close().unwrap();
+    assert!((0..128).any(|_| first.cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    for route in core::iter::once(d.route).chain(d.additional.iter().map(|e| e.route)) {
+        route.shut(Fast).unwrap();
+        route.revoke(Fast).unwrap();
+        assert!((0..32).any(|_| route.advance(Fast).unwrap() == ObjectProgress::Detached));
+        let mut cursor = RecordCursor::default();
+        let mut count = 0;
+        loop {
+            match route.discover_root(first.routes, &mut cursor, 64).unwrap() {
+                RecordDiscovery::Found(root) => {
+                    root.reclaim(Fast).unwrap();
+                    count += 1;
+                }
+                RecordDiscovery::More => (),
+                RecordDiscovery::End => break,
+            }
+        }
+        assert_eq!(count, 2);
+        route.retire(Fast).unwrap();
+    }
+    write("PASS first User Nest retired, Route and Receipt records recovered\n");
+}
+
+static STARTED: AtomicBool = AtomicBool::new(false);
+static mut STACK_PROBE: Option<UnitId> = None;
+static FINISHED: AtomicBool = AtomicBool::new(false);
+static mut PREDECESSOR: Option<crate::basis::nest::NestId> = None;
+static mut LOADER: Option<(UnitId, crate::basis::cage::CageOwner, usize)> = None;
+static mut SECOND: Option<(UnitId, usize)> = None;
+pub(crate) fn original(id: crate::basis::nest::NestId) {
+    unsafe { (&raw mut PREDECESSOR).write(Some(id)) };
+}
+
+#[inline(never)]
+fn successor(d: Dispatch, first: &BootUnits) {
+    use crate::basis::cage::CageStorage;
+    static HOME: CageStorage = CageStorage::new();
+    let cage = HOME.create().unwrap();
+    let free = first.records.free_records().unwrap();
+    let loader = unsafe {
+        create_with_context_permit(
+            d.units,
+            first.platform.loader,
+            first.binding,
+            first.context_grant,
+            Some(cage.reference()),
+        )
+    }
+    .unwrap();
+    unsafe { (&raw mut LOADER).write(Some((loader, cage, free))) };
+    admission::submit(d.units, d.room, loader).unwrap();
+}
+pub(crate) fn delivered(d: Dispatch, loaded: &crate::units::loader::Loaded) {
+    use crate::basis::cage::CloseProgress;
+    let first = first();
+    let predecessor = unsafe { (&mut *(&raw mut PREDECESSOR)).take().unwrap() };
+    let (loader, cage, free) = unsafe { (&mut *(&raw mut LOADER)).take().unwrap() };
+    assert_eq!(d.units.reap(loader), Ok(End::Returned { value: 0 }));
+    cage.begin_close().unwrap();
+    assert!((0..32).any(|_| cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    assert_ne!(loaded.root.custody.id(), predecessor);
+    assert_ne!(loaded.root.custody.id(), first.binding.context().nest());
+    assert_ne!(loaded.id(), first.user);
+    assert_eq!(first.records.free_records().unwrap() + 1, free);
+    assert!(admission::submit_with_permit(d.units, d.room, loaded.stop(), Fast).is_err());
+    unsafe { (&raw mut SECOND).write(Some((loaded.id(), free))) };
+}
+pub(crate) fn retired(id: UnitId, end: End) {
+    let first = first();
+    let (expected, free) = unsafe { (&mut *(&raw mut SECOND)).take().unwrap() };
+    assert_eq!(id, expected);
+    assert_eq!(end, End::Returned { value: 0x7874 });
+    FINISHED.store(true, Release);
+    assert_eq!(first.records.free_records().unwrap(), free);
+    (first.platform.refund)(first.units);
+    let work = unsafe {
+        create_with_context_permit(
+            first.units,
+            first.platform.exercise,
+            first.binding,
+            first.context_grant,
+            None,
+        )
+    }
+    .unwrap();
+    unsafe { (&raw mut STACK_PROBE).write(Some(work)) };
+    admission::submit(first.units, first.room, work).unwrap();
+    write(
+        "PASS ordinary Loader exited before second User, private Nest, STOP and allocations retired\n",
+    );
 }

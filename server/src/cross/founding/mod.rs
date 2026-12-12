@@ -12,7 +12,6 @@ use core::{mem, num::NonZeroU64, ptr};
 
 pub use error::Error;
 pub use funded::{create_funded, create_funded_in_context, create_funded_segment};
-#[cfg(limen_target)]
 pub use funded::{create_funded_peer, create_funded_user_peer, create_preemptible_funded_peer};
 use immediate::ordinary_binding;
 pub use immediate::{
@@ -20,7 +19,6 @@ pub use immediate::{
     create_migratable, create_preemptible, create_segment, create_stoppable, create_supervised,
     create_user_local, create_user_local_recoverable, create_with_context_permit,
 };
-#[cfg(limen_target)]
 pub use immediate::{
     create_first_user_local, create_funded_user_local, create_migratable_in_context,
 };

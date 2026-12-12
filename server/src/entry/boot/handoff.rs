@@ -2,20 +2,20 @@ use super::acpi::Acpi;
 use super::{DtbMemory, FirmwareMap, FirmwareRegion, devicetree, physical::Exclusions};
 use core::ops::Range;
 use metal::boot::handoff::Descriptions;
-#[cfg(limen_target)]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 use metal::boot::treaty::Admission;
 use metal::model::PhysicalRange;
-#[cfg(limen_target)]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 use metal::processor::treaty::Major;
 use metal::processor::treaty::ProcessorId;
 
 /// One founding qualification from the trusted major handoff. Its recipient
 /// supplies the actual Cage storage. It grants no memory allocation rights.
-#[cfg(limen_target)]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 #[must_use]
 pub struct RootCageSeed(());
 
-#[cfg(limen_target)]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 impl RootCageSeed {
     /// Establish the trusted image's root in its prepaid namespace. Failed
     /// admission returns the same unspent seed for use after recovery.
@@ -34,15 +34,15 @@ pub struct Boot<'a> {
     descriptions: &'a Descriptions<'a>,
     firmware_map: Option<FirmwareMap<'a>>,
     map_storage: Option<PhysicalRange>,
-    #[cfg(limen_target)]
+    #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
     physical_stacks: [PhysicalRange; 2],
-    #[cfg(limen_target)]
+    #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
     terminal: metal::processor::treaty::Terminal,
-    #[cfg(limen_target)]
+    #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
     stack: Range<usize>,
-    #[cfg(limen_target)]
+    #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
     major: Option<Major>,
-    #[cfg(limen_target)]
+    #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
     root_cage: Option<RootCageSeed>,
 }
 
@@ -56,35 +56,35 @@ impl<'a> Boot<'a> {
     }
 
     /// The terminal operations supplied by the trusted platform handoff.
-    #[cfg(limen_target)]
+    #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
     pub const fn terminal(&self) -> metal::processor::treaty::Terminal {
         self.terminal
     }
 
     /// The ordinary stack supplied by the trusted image for the major CPU.
-    #[cfg(limen_target)]
+    #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
     pub fn stack_range(&self) -> Range<usize> {
         self.stack.clone()
     }
 
-    #[cfg(limen_target)]
+    #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
     pub(super) fn physical_stacks(&self) -> [PhysicalRange; 2] {
         self.physical_stacks
     }
 
     /// Transfer the original native construction relation to its consumer.
-    #[cfg(limen_target)]
+    #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
     pub fn take_major(&mut self) -> Option<Major> {
         self.major.take()
     }
 
-    #[cfg(limen_target)]
+    #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
     pub fn take_root_cage_seed(&mut self) -> Option<RootCageSeed> {
         self.root_cage.take()
     }
 
     #[cfg_attr(
-        not(any(limen_target, test)),
+        not(any(limen_handoff = "sbi", limen_handoff = "uefi", test)),
         expect(dead_code, reason = "native entry supplies the original stack ranges")
     )]
     pub(crate) fn exclusions_for(
@@ -156,7 +156,7 @@ impl<'a> Boot<'a> {
         ))
     }
 
-    #[cfg(limen_target)]
+    #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
     /// Direct receiver for standalone inspection images. Server workloads
     /// enter through `boot::major` and never receive this owning value.
     pub fn from_major(admission: Admission<'a>) -> Self {
@@ -175,7 +175,7 @@ impl<'a> Boot<'a> {
         }
     }
 
-    #[cfg(all(test, not(limen_target)))]
+    #[cfg(all(test, not(any(limen_handoff = "sbi", limen_handoff = "uefi"))))]
     pub(crate) fn new(
         processor: usize,
         image: PhysicalRange,

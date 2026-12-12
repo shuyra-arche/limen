@@ -56,7 +56,7 @@ impl RootPlan {
 
 impl<'a> Regions<'a> {
     #[cfg_attr(
-        not(any(limen_target, test)),
+        not(any(limen_handoff = "sbi", limen_handoff = "uefi", test)),
         expect(dead_code, reason = "native entry supplies the original exclusions")
     )]
     pub(crate) fn organize(
@@ -85,6 +85,65 @@ impl<'a> Regions<'a> {
 
     pub fn entries(&self) -> impl Iterator<Item = RegionDescription> + '_ {
         self.entries[..self.length].iter().flatten().copied()
+    }
+
+    /// Size one source from its actual early and deferred extents. The
+    /// latter reserve capacity only. They still require their original Grant.
+    /// A root at the start consumes a prefix. Only an interior root can
+    /// split an initial Region and require a second directory position.
+    pub fn budget(
+        &self,
+        root: metal::model::PhysicalAddress,
+        delayed: &[RegionDescription],
+        roots: usize,
+        allocations: usize,
+        edits: usize,
+    ) -> Result<Config, Error> {
+        let owner = self
+            .entries()
+            .find(|r| r.physical.contains(root))
+            .ok_or(Error::Range)?;
+        if !root.is_aligned(self.granule) {
+            return Err(Error::Range);
+        }
+        let split = usize::from(root != owner.physical.start());
+        let mut bytes = 0u64;
+        let granule = self.granule.get();
+        for (i, region) in delayed.iter().enumerate() {
+            let range = region.physical;
+            if !range.start().is_aligned(self.granule) || !range.end().is_aligned(self.granule) {
+                return Err(Error::Range);
+            }
+            if self
+                .entries()
+                .chain(delayed[..i].iter().copied())
+                .any(|r| r.physical.overlaps(range))
+            {
+                return Err(Error::Overlap);
+            }
+        }
+        for region in self.entries().chain(delayed.iter().copied()) {
+            bytes = bytes
+                .checked_add(region.physical.length().get())
+                .ok_or(Error::Capacity)?;
+        }
+        let config = Config {
+            granule: ByteLength::new(granule),
+            maximum: ByteLength::new(bytes),
+            regions: self
+                .length
+                .checked_add(delayed.len())
+                .and_then(|n| n.checked_add(split))
+                .ok_or(Error::Capacity)?,
+            grains: usize::try_from(bytes / granule).map_err(|_| Error::Capacity)?,
+            roots,
+            allocations,
+            returns: allocations,
+            allowances: 1,
+            edits,
+        };
+        config.layout()?;
+        Ok(config)
     }
 
     fn collect(

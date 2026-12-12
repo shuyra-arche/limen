@@ -3,10 +3,10 @@ use core::mem::MaybeUninit;
 use metal::model::PhysicalRange;
 use {
     limen_server::{
-        basis::pend::{EdgeMaterial, Pend, PendPool, initial::InitialSpend},
+        basis::pend::{EdgeMaterial, Pend, PendPool},
         utils::allocator::treaty::{
-            AllocationConstruction, Allowance,
-            pool::{GroupSlot, Pool, Stable},
+            Allowance,
+            pool::{Pool, Stable},
         },
     },
     metal::memory::access::treaty::ram::MappedRange,
@@ -14,25 +14,17 @@ use {
 
 #[path = "group.rs"]
 mod group;
-use group::{Group, group};
-
 type Record<P> = Stable<Pend<P>>;
 
 pub(crate) struct Storage<P: 'static> {
-    spending: InitialSpend,
-    allocation: AllocationConstruction,
-    groups: [GroupSlot<'static, Record<P>>; 1],
-    pool: MaybeUninit<Pool<'static, Record<P>>>,
+    records: group::Storage<Record<P>>,
     supply: MaybeUninit<PendPool<P>>,
 }
 
 impl<P: Copy + Send + Sync> Storage<P> {
     pub(crate) const fn new() -> Self {
         Self {
-            spending: InitialSpend::new(),
-            allocation: AllocationConstruction::new(),
-            groups: [GroupSlot::EMPTY],
-            pool: MaybeUninit::uninit(),
+            records: group::Storage::new(),
             supply: MaybeUninit::uninit(),
         }
     }
@@ -45,17 +37,7 @@ impl<P: Copy + Send + Sync> Storage<P> {
         mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
         edges: &'static Pool<'static, EdgeMaterial>,
     ) -> Funding<P> {
-        let original = unsafe {
-            group(
-                allowance,
-                physical,
-                mapped,
-                &self.spending,
-                &self.allocation,
-                &mut self.groups,
-                &mut self.pool,
-            )
-        };
+        let original = unsafe { group::group(&mut self.records, allowance, physical, mapped) };
         let pend = self.supply.write(PendPool::new(original.pool, edges));
         Funding { pend, original }
     }
@@ -63,7 +45,7 @@ impl<P: Copy + Send + Sync> Storage<P> {
 
 pub(crate) struct Funding<P: 'static> {
     pub(crate) pend: &'static PendPool<P>,
-    original: Group<Record<P>>,
+    original: group::Group<Record<P>>,
 }
 
 impl<P> Funding<P> {

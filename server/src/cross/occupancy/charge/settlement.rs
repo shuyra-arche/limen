@@ -160,11 +160,9 @@ fn settle_funded<const N: usize>(
         (None, false, true, false, false) => FundedDeparture::Unused,
         (None, false, false, true, false) => FundedDeparture::PreparationDenied,
         (Some(MeterExit::Returned(_)), false, false, false, false) => FundedDeparture::Returned,
-        #[cfg(limen_target)]
         (Some(MeterExit::UserFault { .. }), false, false, false, false) if leave.cooperative() => {
             FundedDeparture::Returned
         }
-        #[cfg(limen_target)]
         (Some(MeterExit::UserYielded), false, false, false, false) if leave.cooperative() => {
             FundedDeparture::UserYielded
         }
@@ -186,7 +184,6 @@ fn settle_funded<const N: usize>(
         let result = room.settle_funded(fund, leave, &closed.receipt, departure)?;
         let end = match closed.result {
             Some(MeterExit::Returned(value)) => Some(End::Returned { value }),
-            #[cfg(limen_target)]
             Some(MeterExit::UserFault { pc, page }) => {
                 use crate::basis::unit::{ExecutionCause, ExecutionFault, FaultReason};
                 Some(End::Faulted(ExecutionFault {

@@ -83,7 +83,6 @@ impl Retirement {
     }
 
     /// The completed native handoff covers the original major stack only.
-    #[cfg(limen_target)]
     pub(super) fn record_stack_departure(&mut self, stack: PhysicalRange) -> bool {
         if !stack.covers(self.physical) {
             return false;
@@ -143,7 +142,7 @@ pub struct Exclusions<'a> {
 
 impl<'a> Exclusions<'a> {
     #[cfg_attr(
-        not(any(limen_target, test)),
+        not(any(limen_handoff = "sbi", limen_handoff = "uefi", test)),
         expect(
             dead_code,
             reason = "native entry supplies the original occupied ranges"
@@ -174,7 +173,7 @@ impl<'a> Exclusions<'a> {
     }
 
     #[cfg_attr(
-        not(any(limen_target, test)),
+        not(any(limen_handoff = "sbi", limen_handoff = "uefi", test)),
         expect(
             dead_code,
             reason = "native entry supplies the retained ACPI description"

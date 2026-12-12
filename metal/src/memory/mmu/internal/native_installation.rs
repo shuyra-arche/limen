@@ -16,7 +16,7 @@ use crate::model::{InternalAddress, PhysicalAddress};
 pub(super) unsafe trait NativeInstallation {
     type Controls: Copy + Eq + core::fmt::Debug;
     type Profile: Copy + Eq + core::fmt::Debug;
-    #[cfg(limen_target)]
+    #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
     type Preparation;
 
     fn check(processor: usize) -> Result<(), SwitchError>;
@@ -28,7 +28,7 @@ pub(super) unsafe trait NativeInstallation {
     fn physical_root(&self, controls: Self::Controls) -> Option<PhysicalAddress>;
     fn supports(&self, previous: Self::Controls, requested: Self::Controls) -> bool;
     /// Qualify a supplied native input without changing the original machine.
-    #[cfg(limen_target)]
+    #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
     fn prepare(&self, previous: Self::Controls, input: Self::Preparation)
     -> Option<Self::Controls>;
     /// Qualify an owned table in the actual native format and retained scope.
@@ -38,6 +38,25 @@ pub(super) unsafe trait NativeInstallation {
         table: InternalFormat,
         root: PhysicalAddress,
     ) -> Option<Self::Controls>;
+
+    /// A confirmed, already owned predecessor can carry a different
+    /// qualification from the first machine installation.
+    fn prepare_successor(
+        &self,
+        previous: Self::Controls,
+        table: InternalFormat,
+        root: PhysicalAddress,
+    ) -> Option<Self::Controls> {
+        self.prepare_table(previous, table, root)
+    }
+    fn prepare_peer(
+        &self,
+        previous: Self::Controls,
+        table: InternalFormat,
+        root: PhysicalAddress,
+    ) -> Option<Self::Controls> {
+        self.prepare_successor(previous, table, root)
+    }
 
     /// # Safety
     /// The caller retains both actual roots, original controls and all

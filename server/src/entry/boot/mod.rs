@@ -1,20 +1,25 @@
 //! Server startup begins in [major]. The primary freezes the layout before
 //! the native root switch. [Successor::installed] founds the Room and Units,
-//! closes the Start writer, launches the peer and switches to its own Minor.
-//! Only major::arrive can Seal and hand work to K. The peer enters through
-//! minor::enter and waits on its own stack. Both attach and run the same
+//! closes the Start writer, launches admitted peers and switches to its own Minor.
+//! Only major::arrive can Seal and hand work to K. Each peer enters through
+//! minor::enter and waits on its own stack. All attach and run the same
 //! ordinary execution dispatcher.
-#[cfg(limen_target)]
+mod direct;
+pub use direct::{Direct, DirectStorage, Region};
 mod founding;
-#[cfg(limen_target)]
+mod kernel;
+mod user;
+pub use kernel::{KernelCandidate, KernelRoot, KernelStorage};
+pub use user::{Node, Resident, UserPublication, UserStorage, user_tree};
 mod major;
-#[cfg(limen_target)]
+pub mod metadata;
 mod minor;
-#[cfg(limen_target)]
-pub use founding::{Payload, Supply};
-#[cfg(limen_target)]
-pub use major::{Geometry, Installed, Platform, Successor, major};
-#[cfg(limen_target)]
+pub use crate::units::dispatch::{Endpoint, Service};
+pub use founding::{Payload, Supply, Work};
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
+pub use major::major;
+pub use major::{Geometry, Installed, Platform, Successor};
+pub use minor::{Delivery, Launch};
 pub use seal::Departure;
 native_fixture! {
     #[path = "../../../tests/entry/boot/observer.rs"]
@@ -24,17 +29,15 @@ mod handoff;
 pub mod layout;
 mod physical;
 mod regions;
-#[cfg(limen_target)]
 mod seal;
-#[cfg(limen_target)]
 mod startup;
-#[cfg(limen_target)]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 use crate::utils::allocator::treaty::RegionDescription;
-#[cfg(limen_target)]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 use metal::model::ByteLength;
 
 pub use handoff::Boot;
-#[cfg(limen_target)]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 pub use handoff::RootCageSeed;
 use metal::description::treaty::acpi;
 use metal::{
@@ -47,7 +50,7 @@ use metal::{
 pub use physical::{Condition, Exclusion, Exclusions, Occupant, Retirement};
 pub use regions::{RegionError, Regions};
 
-#[cfg(limen_target)]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 impl Boot<'_> {
     /// Organize the part of the firmware RAM backed by retirement evidence.
     pub fn regions<'a>(

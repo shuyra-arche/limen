@@ -32,6 +32,50 @@ pub struct Material<'control, 'scope> {
 pub type Custody<'control, 'scope> = super::super::Custody<Material<'control, 'scope>>;
 
 impl<'c, 's> Custody<'c, 's> {
+    /// Prepare a successor against this installed Deck, including after
+    /// the boot predecessor has permanently departed.
+    ///
+    /// # Safety
+    /// Retain both roots and lend the original local control exclusively
+    /// for each switch. No independent native edit may cross this loan.
+    pub unsafe fn prepare_successor<'a, 'b>(
+        &self,
+        table: &'static OwnedTable<CellPage>,
+        id: TableId,
+        control: &'a mut metal::memory::mmu::treaty::LocalContext<'b>,
+        mode: TurnMode,
+    ) -> Result<Usage<'a, 'b, CellPage>, Error> {
+        use metal::memory::mmu::internal::LocalTableError;
+        unsafe { Usage::prepare_successor(table, id, control, &self.payload.root, mode) }.map_err(
+            |error| match error {
+                LocalTableError::Switch(e) => Error::Switch(e),
+                LocalTableError::Table(e) => Error::Table(e),
+            },
+        )
+    }
+
+    /// # Safety
+    /// The permanent lender must retain the whole immutable supervisor
+    /// prefix until the last target is withdrawn.
+    pub unsafe fn lend_prefix(
+        &self,
+        target: &mut Usage<'_, '_, CellPage>,
+        address: metal::model::InternalAddress,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        unsafe { target.inherit(&self.payload.root, address, mode) }.map_err(Error::Table)
+    }
+
+    /// # Safety
+    /// Exclude target users and preserve the original shared switch path.
+    pub unsafe fn pause_local(&mut self) -> Result<(), Error> {
+        unsafe { self.payload.root.pause() }.map_err(Error::Switch)
+    }
+    /// # Safety
+    /// Only the original local owner may resume, with both trees retained.
+    pub unsafe fn resume_local(&mut self) -> Result<(), Error> {
+        unsafe { self.payload.root.resume() }.map_err(Error::Switch)
+    }
     pub(crate) fn installed_usage(&self) -> &Usage<'c, 's, CellPage> {
         &self.payload.root
     }
@@ -45,7 +89,6 @@ impl<'c, 's> Custody<'c, 's> {
     /// must be independent of the old tables. The caller must qualify the
     /// physical continuation, including code, stacks, vectors and live data,
     /// before any eventual withdrawal to Bare.
-    #[cfg(limen_target)]
     pub unsafe fn retire_boot_predecessor(
         &mut self,
         root: metal::model::PhysicalAddress,
@@ -60,7 +103,6 @@ impl<'c, 's> Custody<'c, 's> {
     /// The platform must qualify shared mappings, the active dispatcher
     /// stack and the native receiver for both roots. Keep the original
     /// installation duty through any unconfirmed native effect.
-    #[cfg(limen_target)]
     pub unsafe fn bind_successor<'local>(
         &'local mut self,
         home: Binding,
@@ -76,7 +118,6 @@ impl<'c, 's> Custody<'c, 's> {
         })?
     }
 
-    #[cfg(limen_target)]
     pub(crate) unsafe fn claim_successor<'local>(
         &'local mut self,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
@@ -103,7 +144,6 @@ impl<'c, 's> Custody<'c, 's> {
     /// Own both ordinary RAM pages and retain their backing until all
     /// ordinary Unit and peer duties have ended. Exclude conflicting writers
     /// and Rust references. The initial translations may not be changed.
-    #[cfg(limen_target)]
     pub unsafe fn appoint_boot_words(
         &mut self,
         input: (metal::model::InternalAddress, metal::model::PhysicalRange),
@@ -122,7 +162,6 @@ impl<'c, 's> Custody<'c, 's> {
     /// # Safety
     /// Retain the full input and output positions under the conditions of
     /// [Self::appoint_boot_words]. Only two or six input words are accepted.
-    #[cfg(limen_target)]
     pub unsafe fn appoint_boot_input<const N: usize>(
         &mut self,
         input: (metal::model::InternalAddress, metal::model::PhysicalRange),
@@ -491,6 +530,33 @@ impl Custody<'_, '_> {
             Ok::<(), Error>(())
         })??;
         self.check_layout(placement, range, mode)
+    }
+
+    /// A private temporary Kernel translation for an exact, issued Plot.
+    /// The caller keeps this exclusive custody through confirmed removal.
+    pub(crate) fn prepare_construction(
+        &mut self,
+        span: SpanId,
+        address: InternalAddress,
+        plot: &crate::utils::allocator::treaty::Plot,
+    ) -> Result<metal::memory::mmu::internal::Translation<CellPage>, Error> {
+        let physical = plot.physical();
+        let range = address.range(physical.length()).ok_or(Error::Scope)?;
+        self.check_supply(
+            span.into(),
+            crate::basis::nest::logical_range(range),
+            TurnMode::Fast,
+        )?;
+        self.payload
+            .root
+            .prepare_translation(
+                address,
+                physical.start(),
+                physical.length(),
+                metal::memory::mmu::treaty::LeafAccess::ReadWrite,
+                TurnMode::Fast,
+            )
+            .map_err(Error::Table)
     }
 
     /// Locate the next real missing table for this admissible address range.

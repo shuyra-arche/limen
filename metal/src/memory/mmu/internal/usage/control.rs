@@ -14,7 +14,7 @@ enum Position<M: TableMaterial> {
 pub struct Control<M: TableMaterial> {
     // Taken only while transferring the two original linear owners by value.
     position: Option<Position<M>>,
-    #[cfg(all(limen_target, target_arch = "x86_64"))]
+    #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
     firmware: Option<(core::ptr::NonNull<u64>, usize)>,
 }
 
@@ -22,7 +22,7 @@ impl<M: TableMaterial> Control<M> {
     pub fn new(control: &'static mut LocalContext<'static>) -> Self {
         Self {
             position: Some(Position::Unbound(control, None)),
-            #[cfg(all(limen_target, target_arch = "x86_64"))]
+            #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
             firmware: None,
         }
     }
@@ -34,7 +34,7 @@ impl<M: TableMaterial> Control<M> {
     /// and its effective attributes keep code, stacks, exception handlers and
     /// working data accessible through every switch. The platform keeps them
     /// stable until the final withdrawal, including any unconfirmed switch.
-    #[cfg(all(limen_target, target_arch = "x86_64"))]
+    #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
     pub unsafe fn with_firmware_branch(
         control: &'static mut LocalContext<'static>,
         page: core::ptr::NonNull<u64>,
@@ -126,7 +126,7 @@ impl<M: TableMaterial> Control<M> {
                     unreachable!("claimed processor tree")
                 };
                 self.position = Some(match unsafe { tree.bind_control(control, mode) } {
-                    #[cfg(all(limen_target, target_arch = "x86_64"))]
+                    #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
                     Ok(mut root) if self.firmware.is_some() => {
                         root.scope.local_mut().expect("bound control").phase =
                             Phase::AwaitingPredecessor;
@@ -140,7 +140,7 @@ impl<M: TableMaterial> Control<M> {
                 });
             }
             Position::Bound(root) => match root.local_phase() {
-                #[cfg(all(limen_target, target_arch = "x86_64"))]
+                #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
                 Some(Phase::BorrowingPredecessor) => {
                     let (page, index) = self.firmware.expect("original firmware branch");
                     unsafe { root.borrow_predecessor(page, index, mode) }?;
@@ -151,7 +151,7 @@ impl<M: TableMaterial> Control<M> {
                 Some(Phase::Installed) => (),
                 Some(Phase::Restoring) => unsafe { root.restore() }?,
                 Some(Phase::Prepared | Phase::Restored) => {
-                    #[cfg(all(limen_target, target_arch = "x86_64"))]
+                    #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
                     if self.firmware.is_some() {
                         root.release_predecessor(mode)?;
                     }

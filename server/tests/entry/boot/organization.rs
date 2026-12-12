@@ -249,3 +249,58 @@ fn identity_mapping_checks_raw_geometry_before_borrowing() {
     mapping.bytes()[15].write(0x6c);
     assert_eq!(unsafe { bytes[15].assume_init() }, 0x6c);
 }
+
+#[test]
+fn deferred_ram_is_prepaid_once_without_admission() {
+    use crate::utils::allocator::treaty::Error;
+    let mut descriptors = Descriptors([0; 40]);
+    describe(&mut descriptors.0, 7, 0x2000, 7, 8);
+    let map = FirmwareMap::new(&descriptors.0, 40, 1, 1).unwrap();
+    let descriptions = super::Descriptions::new();
+    let boot = Boot::new(0, image(), Some(map), &descriptions);
+    let exclusions = boot.exclusions_for(image(), image());
+    let evidence = retired(range(0x2000, 0x9000));
+    let mut slots = [None];
+    let initial =
+        Regions::organize(&boot, &exclusions, GRANULE, Some(&evidence), &mut slots).unwrap();
+    let first = initial.entries().next().unwrap();
+    let later = RegionDescription {
+        physical: range(0x9000, 0xb000),
+        ..first
+    };
+    for rejected in [&[first][..], &[later, later]] {
+        assert_eq!(
+            initial
+                .budget(first.physical.start(), rejected, 8, 4, 64)
+                .err(),
+            Some(Error::Overlap)
+        );
+    }
+    let misaligned = RegionDescription {
+        physical: range(0x9001, 0xb000),
+        ..first
+    };
+    assert_eq!(
+        initial
+            .budget(first.physical.start(), &[misaligned], 8, 4, 64)
+            .err(),
+        Some(Error::Range)
+    );
+    let config = initial
+        .budget(first.physical.start(), &[later], 8, 4, 64)
+        .unwrap();
+    assert_eq!(config.regions, 2);
+    let interior = initial
+        .budget(PhysicalAddress::new(0x3000), &[later], 8, 4, 64)
+        .unwrap();
+    assert_eq!(interior.regions, 3);
+    assert_eq!(
+        initial
+            .budget(later.physical.start(), &[later], 8, 4, 64)
+            .err(),
+        Some(Error::Range)
+    );
+    assert_eq!(config.grains, 9);
+    assert_eq!(config.maximum.get(), 9 * 4096);
+    assert!(initial.entries().eq([first]));
+}

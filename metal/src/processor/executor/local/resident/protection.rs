@@ -7,7 +7,6 @@ use core::any::Any;
 #[must_use]
 pub struct Protection {
     local: &'static Executor,
-    #[cfg(limen_target)]
     machine: crate::processor::Protection<'static>,
 }
 
@@ -21,18 +20,10 @@ impl Protection {
     }
 
     pub(in crate::processor) fn is_outer(&self) -> bool {
-        #[cfg(limen_target)]
-        {
-            self.machine.is_outer()
-        }
-        #[cfg(not(limen_target))]
-        {
-            false
-        }
+        self.machine.is_outer()
     }
 }
 
-#[cfg(limen_target)]
 impl Executor {
     /// # Safety
     /// The caller has just verified this CPU's installed ordinary entry.

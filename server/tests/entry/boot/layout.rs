@@ -77,3 +77,68 @@ fn permanent_arenas_must_fit_before_direct_and_slots_are_placed() {
         Error::Overlap
     );
 }
+
+#[test]
+fn sparse_hardware_ids_use_compact_slots_and_reject_duplicates() {
+    let mut cpus = [99, 0, usize::MAX - 1, 17].map(|id| Processor {
+        id: ProcessorId::new(id),
+        header: Material {
+            physical: 0,
+            layout: Layout::new::<usize>(),
+            guard: false,
+        },
+        minor: Stack {
+            physical: 0,
+            alignment: PAGE,
+            tail: Layout::new::<()>(),
+        },
+        trap: Stack {
+            physical: 0,
+            alignment: PAGE,
+            tail: Layout::new::<()>(),
+        },
+        panic: Stack {
+            physical: 0,
+            alignment: PAGE,
+            tail: Layout::new::<()>(),
+        },
+        native: &[],
+    });
+    for (i, cpu) in cpus.iter_mut().enumerate() {
+        let base = (i as u64 + 16) * WIDTH;
+        cpu.header.physical = base;
+        cpu.minor.physical = base + PAGE;
+        cpu.trap.physical = base + 17 * PAGE;
+        cpu.panic.physical = base + 22 * PAGE;
+    }
+    let input = Input {
+        private: pages(0, WIDTH),
+        shared: pages(WIDTH, 4 * WIDTH),
+        reserved: &[],
+        fixed: &[],
+        ram: &[],
+        devices: &[],
+        dynamic: 0,
+        boundary: PAGE,
+        major: cpus[0].id,
+        processors: &cpus,
+    };
+    let plan = prepare(input, &[], &[]).unwrap();
+    for (i, cpu) in cpus.iter().enumerate() {
+        assert_eq!(plan.slot(cpu.id), Some((i as u64 + 1) * WIDTH));
+    }
+    let mut bad = cpus;
+    bad[3].id = cpus[0].id;
+    assert_eq!(
+        prepare(
+            Input {
+                processors: &bad,
+                ..input
+            },
+            &[],
+            &[]
+        )
+        .unwrap_err(),
+        Error::Identity
+    );
+}

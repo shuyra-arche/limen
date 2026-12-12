@@ -47,7 +47,6 @@ impl<Native: Copy> ExecutionMemory<Native> {
 pub(crate) enum Affinity {
     Any,
     Fixed(ProcessorId),
-    #[cfg(limen_target)]
     Paired {
         original: ProcessorId,
         peer: ProcessorId,
@@ -59,7 +58,6 @@ impl Affinity {
         match self {
             Self::Any => None,
             Self::Fixed(processor) => Some(processor),
-            #[cfg(limen_target)]
             Self::Paired { original, .. } => Some(original),
         }
     }
@@ -70,7 +68,6 @@ impl Affinity {
 
     pub(crate) fn paired(self) -> bool {
         match self {
-            #[cfg(limen_target)]
             Self::Paired { .. } => true,
             _ => false,
         }
@@ -108,13 +105,11 @@ impl<Entry, Native> KernelBinding<Entry, Native> {
         }
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn defer_first(&mut self, first: &'static super::FirstAdmission) {
         assert!(self.first.is_none() && first.decision().is_none());
         self.first = Some(first);
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn awaits(&self, first: &super::FirstAdmission) -> bool {
         self.first
             .is_some_and(|original| core::ptr::eq(original, first))

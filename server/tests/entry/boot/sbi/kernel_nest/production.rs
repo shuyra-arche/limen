@@ -3,23 +3,12 @@ use super::{Context, PAGE, private_stack, tables};
 use core::{arch::global_asm, mem::MaybeUninit, ptr, slice};
 use guest::LocalStorage;
 use limen_server::{
-    basis::{
-        nest::DeckPermit,
-        pend::{HoldingAccess, Pend, PendPool},
-        unit::UnitPermit,
-    },
+    basis::{nest::DeckPermit, pend::HoldingAccess},
     entry::{
         boot::{self, observer},
         hook,
     },
-    units::request::Grant,
-    utils::{
-        allocator::treaty::{
-            Allowance,
-            pool::{GroupReceipt, GroupSlot, Pool, Stable},
-        },
-        sync::treaty::Supply,
-    },
+    utils::{allocator::treaty::Allowance, sync::treaty::Supply},
 };
 use metal::{
     boot::treaty::write,
@@ -33,60 +22,43 @@ const USER_STACK: usize = USER_TEXT + 2 * PAGE as usize;
 const USER_DATA: usize = USER_TEXT + 3 * PAGE as usize;
 const USER_MANIFEST: usize = USER_DATA + PAGE as usize;
 const USER_RETURN: u64 = 0x7872;
-const ROUTE_RAM: u64 = private_stack::window_end();
-const UNIT_RAM: u64 = ROUTE_RAM + 2 * PAGE;
 const CLOCK_DOMAIN: u64 = 1;
 
 pub(super) const fn window_end() -> u64 {
-    UNIT_RAM + 2 * PAGE
+    private_stack::window_end() + 4 * PAGE
 }
-
-type Records<P> = Pool<'static, Stable<Pend<P>>>;
-type RecordGroup<P> = GroupSlot<'static, Stable<Pend<P>>>;
 
 pub(super) struct Funding {
     early_stack: metal::model::PhysicalRange,
-    routes: &'static PendPool<Grant>,
-    units: &'static PendPool<UnitPermit>,
-    _allowances: [Allowance; 2],
-    _receipts: [GroupReceipt; 2],
+    allowance: &'static Allowance,
+    direct: runtime::Direct,
     clock: Counter<'static>,
-    pub(super) minor: (usize, HartService),
+    hsm: Option<HartService>,
 }
 
-pub(super) fn fund(boot: &guest::Boot<'_>) -> Funding {
-    static mut ROUTES: [RecordGroup<Grant>; 1] = [GroupSlot::EMPTY];
-    static mut UNITS: [RecordGroup<UnitPermit>; 1] = [GroupSlot::EMPTY];
-    static mut ROUTE_POOL: MaybeUninit<Records<Grant>> = MaybeUninit::uninit();
-    static mut UNIT_POOL: MaybeUninit<Records<UnitPermit>> = MaybeUninit::uninit();
-    static mut ROUTE_GRANTS: MaybeUninit<PendPool<Grant>> = MaybeUninit::uninit();
-    static mut UNIT_GRANTS: MaybeUninit<PendPool<UnitPermit>> = MaybeUninit::uninit();
+pub(super) fn direct(boot: &guest::Boot<'_>, end: u64) -> runtime::Direct {
+    let range = super::extent(end, end + runtime::DIRECT_PAGES * PAGE);
+    let evidence = super::retirement(boot, range);
+    let mut scratch = [None];
+    let region = boot
+        .regions(
+            metal::model::ByteLength::new(PAGE),
+            Some(&evidence),
+            &mut scratch,
+        )
+        .unwrap()
+        .entries()
+        .next()
+        .unwrap();
+    assert_eq!(region.physical, range);
+    runtime::Direct { region, evidence }
+}
 
-    let (mut route_material, mut route_allowance, mut route_receipt) = (None, None, None);
-    let (mut unit_material, mut unit_allowance, mut unit_receipt) = (None, None, None);
-    let (routes, _, _) = unsafe {
-        super::pool::install_at(
-            boot,
-            ROUTE_RAM,
-            &mut *(&raw mut ROUTES),
-            &mut route_material,
-            &mut route_allowance,
-            &mut route_receipt,
-        )
-    };
-    let (units, _, _) = unsafe {
-        super::pool::install_at(
-            boot,
-            UNIT_RAM,
-            &mut *(&raw mut UNITS),
-            &mut unit_material,
-            &mut unit_allowance,
-            &mut unit_receipt,
-        )
-    };
-    let edges = unsafe { (&*(&raw const super::EDGE_POOL)).assume_init_ref() };
-    let routes = unsafe { (&mut *(&raw mut ROUTE_POOL)).write(routes) };
-    let units = unsafe { (&mut *(&raw mut UNIT_POOL)).write(units) };
+pub(super) fn fund(
+    boot: &guest::Boot<'_>,
+    allowance: &'static Allowance,
+    direct: runtime::Direct,
+) -> Funding {
     let dtb = boot.device_tree().unwrap();
     // The native root transition retains this immutable source in both roots.
     let bytes: &'static [u8] =
@@ -103,19 +75,17 @@ pub(super) fn fund(boot: &guest::Boot<'_>) -> Funding {
         .find(|entry| entry.occupant == limen_server::entry::boot::Occupant::MajorStack)
         .unwrap()
         .physical;
-    let peer = peer(boot);
-    let hsm = boot
-        .sbi_services()
-        .hart_state_management()
-        .unwrap()
-        .unwrap();
+    let hsm = (COUNT > 1).then(|| {
+        boot.sbi_services()
+            .hart_state_management()
+            .unwrap()
+            .unwrap()
+    });
     Funding {
-        minor: (peer, hsm),
+        hsm,
         early_stack,
-        routes: unsafe { (&mut *(&raw mut ROUTE_GRANTS)).write(PendPool::new(routes, edges)) },
-        units: unsafe { (&mut *(&raw mut UNIT_GRANTS)).write(PendPool::new(units, edges)) },
-        _allowances: [route_allowance.unwrap(), unit_allowance.unwrap()],
-        _receipts: [route_receipt.unwrap(), unit_receipt.unwrap()],
+        allowance,
+        direct,
         clock,
     }
 }
@@ -124,12 +94,28 @@ static BOOT_HOOK: hook::Binding<()> =
     hook::Binding::new((), |_, _| unreachable!("all lines masked"));
 #[path = "../../material/runtime.rs"]
 pub(super) mod runtime;
-static PRIMARY: runtime::Storage =
-    runtime::Storage::new(RuntimeTrap::new(BOOT_HOOK.entry(), Sources::All));
-static SECONDARY: runtime::Storage =
-    runtime::Storage::new(RuntimeTrap::new(BOOT_HOOK.entry(), Sources::All));
-static MINOR_LOCAL: LocalStorage<8> = LocalStorage::with_idle(Supply::new());
-static MINOR: Minor = unsafe { Minor::mapped(runtime::PEER_MINOR, &MINOR_LOCAL) };
+const COUNT: usize = crate::PROCESSORS;
+static SLOTS: [runtime::Storage; COUNT] =
+    [const { runtime::Storage::new(RuntimeTrap::new(BOOT_HOOK.entry(), Sources::All)) }; COUNT];
+fn storage(i: usize) -> &'static runtime::Storage {
+    &SLOTS[i]
+}
+static LOCALS: [LocalStorage<8>; COUNT - 1] =
+    [const { LocalStorage::with_idle(Supply::new()) }; COUNT - 1];
+static mut MINORS: MaybeUninit<[Minor; COUNT - 1]> = MaybeUninit::uninit();
+fn minor(i: usize) -> &'static Minor {
+    unsafe { &(&*(&raw const MINORS)).assume_init_ref()[i] }
+}
+unsafe fn prepare_minors() {
+    unsafe {
+        (&mut *(&raw mut MINORS)).write(core::array::from_fn(|i| {
+            Minor::mapped(
+                runtime::PEER_MINOR + i * metal::memory::mmu::internal::layout::WIDTH as usize,
+                &LOCALS[i],
+            )
+        }));
+    }
+}
 #[repr(align(4096))]
 struct Page([u8; PAGE as usize]);
 static mut USER_STACK_PAGE: Page = Page([0; PAGE as usize]);
@@ -144,11 +130,24 @@ global_asm!(
     .balign 4096
     .global limen_seal_first_user
 limen_seal_first_user:
+    li t0, 1
+    bne a1,t0,.Lfirst
+    ld t0,0(a0)
+    li t1,{start_magic}
+    bne t0,t1,.Lseal_start_bad
+    ld t0,80(a0)
+    li t1,{message}
+    sd t0,-8(sp)
+    ld t0,-8(sp)
+    bne t0,t1,.Lseal_start_bad
+    li a3,0x7874
+    j .Lseal_start_exit
+.Lfirst:
     li t0, 2
     bne a1, t0, .Lseal_start_bad
     ld s0, 0(a0)
     ld t0, 8(a0)
-    li t1, 160
+    li t1, {encoded}
     bne t0, t1, .Lseal_start_bad
     ld t0, 0(s0)
     li t1, {start_magic}
@@ -159,13 +158,17 @@ limen_seal_first_user:
     ld t0, 32(s0)
     li t1, {clock}
     bne t0, t1, .Lseal_start_bad
-    ld s3, 80(s0)
-    ld s1, 128(s0)
-    ld s2, 136(s0)
-    ld t0, 144(s0)
+    li s4, {jobs}
+    ld t0, 40(s0)
+    bne t0, s4, .Lseal_start_bad
+    ld t0, 48(s0)
+    bne t0, s4, .Lseal_start_bad
+    addi s5, s0, 80
+    addi s6, s0, {routes}
+    ld t0, {arguments}(s0)
     li t1, {manifest}
     bne t0, t1, .Lseal_start_bad
-    ld t1, 152(s0)
+    ld t1, {length}(s0)
     li t2, 32
     bne t1, t2, .Lseal_start_bad
     ld t1, 0(t0)
@@ -174,6 +177,10 @@ limen_seal_first_user:
     ld t1, 8(t0)
     li t2, 0x2000200002
     bne t1, t2, .Lseal_start_bad
+.Lseal_route:
+    ld s3, 0(s5)
+    ld s1, 40(s6)
+    ld s2, 48(s6)
     // Authenticated Recall Identify checks the actual delivered pair.
     li a7, {recall}
     mv a0, s2
@@ -184,9 +191,9 @@ limen_seal_first_user:
     li a5, 0
     ecall
     bnez a0, .Lseal_start_bad
-    ld t0, 112(s0)
+    ld t0, 24(s6)
     bne a1, t0, .Lseal_start_bad
-    ld t0, 120(s0)
+    ld t0, 32(s6)
     bne a2, t0, .Lseal_start_bad
     // Submit the original authorized work and block for its true return.
     li a7, {request}
@@ -216,6 +223,10 @@ limen_seal_first_user:
     ecall
     li t0, 0x60000
     bne a0, t0, .Lseal_start_bad
+    addi s4, s4, -1
+    addi s5, s5, 8
+    addi s6, s6, 56
+    bnez s4, .Lseal_route
     li a3, {value}
     j .Lseal_start_exit
 .Lseal_start_bad:
@@ -234,52 +245,106 @@ limen_seal_first_user:
     request = const limen_treaty::control::REQUEST,
     recall = const limen_treaty::control::RECALL,
     forget = const limen_treaty::control::FORGET,
+    message=const u64::from_le_bytes(*b"success!"),
     start_magic = const u64::from_le_bytes(*b"SHYRSTRT"),
     manifest_magic = const u64::from_le_bytes(*b"SHYRMNF\0"),
     manifest = const USER_MANIFEST,
     clock = const CLOCK_DOMAIN,
     value = const USER_RETURN,
+    jobs=const runtime::JOBS,
+    encoded=const 96+runtime::JOBS*64,
+    routes=const 80+runtime::JOBS*8,
+    arguments=const 80+runtime::JOBS*64,
+    length=const 88+runtime::JOBS*64,
 );
 
-pub(super) fn map_user(tree: &mut tables::Trees) {
-    tree.map_user(
-        USER_TEXT,
-        (&raw const limen_seal_first_user).addr(),
-        LeafAccess::ReadExecute,
-    );
-    tree.map_user(
-        USER_STACK,
-        unsafe { (&raw const USER_STACK_PAGE.0).addr() },
-        LeafAccess::ReadWrite,
-    );
-    tree.map_user(
-        USER_DATA,
-        private_stack::ARGUMENT_RAM as usize,
-        LeafAccess::ReadOnly,
-    );
-    tree.map_user(
-        USER_MANIFEST,
-        (private_stack::ARGUMENT_RAM + PAGE) as usize,
-        LeafAccess::ReadOnly,
-    );
+#[inline(never)]
+pub(super) fn user_root(
+    tree: &mut tables::Owner,
+    home: &private_stack::ResidentCustody,
+    description: super::RiscvMmu<'static>,
+    pool: &'static limen_server::basis::pend::PendPool<DeckPermit>,
+    next: Option<usize>,
+) -> &'static mut boot::KernelRoot {
+    use metal::model::InternalAddress;
+    static mut FIRST: boot::UserStorage = boot::UserStorage::new();
+    static mut SECOND: boot::UserStorage = boot::UserStorage::new();
+    let mut leaves = [
+        (
+            USER_TEXT,
+            (&raw const limen_seal_first_user).addr(),
+            LeafAccess::ReadExecute,
+        ),
+        (
+            USER_STACK,
+            unsafe { (&raw const USER_STACK_PAGE.0).addr() },
+            LeafAccess::ReadWrite,
+        ),
+        (
+            USER_DATA,
+            private_stack::ARGUMENT_RAM as usize,
+            LeafAccess::ReadOnly,
+        ),
+        (
+            USER_MANIFEST,
+            (private_stack::ARGUMENT_RAM + PAGE) as usize,
+            LeafAccess::ReadOnly,
+        ),
+    ];
+    let storage = if let Some(base) = next {
+        leaves[1].1 = base + PAGE as usize;
+        leaves[2].1 = base;
+        unsafe { &mut *(&raw mut SECOND) }
+    } else {
+        unsafe { &mut *(&raw mut FIRST) }
+    };
+    let leaves = &leaves[..if next.is_some() { 3 } else { 4 }];
+    let format = metal_riscv64::mmu::format::internal(tables::FORMAT);
+    let (table, id) =
+        unsafe { boot::user_tree::<3>(format, leaves, |level, base| tree.supply(level, base)) };
+    let control = unsafe { super::admit_context(description) }.unwrap();
+    unsafe {
+        let attempt = storage
+            .prepare(control, |control| {
+                let mut usage = home
+                    .prepare_successor(table, id, control, super::Fast)
+                    .unwrap();
+                runtime::retain(&mut usage, next.is_some());
+                for address in [(&raw const limen_seal_first_user).addr(), super::STABLE] {
+                    home.lend_prefix(
+                        &mut usage,
+                        InternalAddress::new(address as u64),
+                        super::Fast,
+                    )
+                    .unwrap();
+                }
+                usage
+            })
+            .unwrap();
+        runtime::publish(attempt, pool, next.is_some())
+    }
 }
 
-pub(super) fn peer(boot: &guest::Boot<'_>) -> usize {
-    let peer = (0..2)
-        .find(|processor| {
-            *processor != boot.processor()
-                && boot
-                    .riscv_cpus()
-                    .cpu(*processor as u64)
-                    .is_some_and(|cpu| cpu.enabled())
-        })
-        .unwrap();
-    peer
+pub(super) fn identities(boot: &guest::Boot<'_>) -> [usize; COUNT] {
+    let cpus = boot.riscv_cpus();
+    let major = boot.processor();
+    let mut ids = cpus
+        .candidates()
+        .filter(|cpu| cpu.enabled())
+        .map(|cpu| usize::try_from(cpu.id()).unwrap())
+        .filter(|id| *id != major);
+    core::array::from_fn(|i| {
+        if i == 0 {
+            major
+        } else {
+            ids.next().expect("required enabled processor")
+        }
+    })
 }
 static mut BOOT_TABLES: Option<(
     &'static mut private_stack::ResidentCustody,
     tables::BootTables,
-    private_stack::Loader,
+    runtime::Loader,
 )> = None;
 
 #[inline(never)]
@@ -289,11 +354,13 @@ pub(super) fn enter(
     custody: &'static mut private_stack::ResidentCustody,
     grant: HoldingAccess<DeckPermit>,
     original: Context,
-    writer: private_stack::ArgumentWriter,
-    (funding, early_tables): (&Funding, tables::BootTables),
+    user: &'static mut boot::KernelRoot,
+    writer: runtime::Writing,
+    (funding, early_tables): (Funding, tables::BootTables),
 ) -> ! {
     let binding = custody.execution_binding();
-    let (peer, hsm) = funding.minor;
+    let hsm = funding.hsm;
+    unsafe { prepare_minors() };
     let ticks_per_second = funding.clock.clock().frequency().get();
     assert!(funding.clock.clock().sample().is_some());
     let image = Image {
@@ -307,30 +374,32 @@ pub(super) fn enter(
     };
     unsafe {
         runtime::install();
-        (&raw mut HARDWARE).write(Some((original, peer, hsm, funding.early_stack)));
+        (&raw mut HARDWARE).write(Some((original, hsm, funding.early_stack)));
         observer::observe(observer::Probe {
+            loader: runtime::load,
+            refund: runtime::refund,
+            exercise: runtime::exercise_stack,
             check_context,
             stop,
             stopped,
             time,
             ticks_per_second,
-            finish: guest::finish,
+            finish: runtime::finish,
             primary_stack: runtime::addresses()[1],
-            peer_stack: MINOR.stack_range().start,
+            peers: COUNT - 1,
+            peer_stack: (COUNT > 1).then(|| minor(0).stack_range().start),
             entry: USER_TEXT,
             close: crate::CLOSE_BEFORE_ENTER,
         });
     }
+    let direct = unsafe { runtime::input(funding.allowance, funding.direct) };
     let installed = boot::Installed {
+        user,
         binding,
         grant,
-        supply: unsafe { runtime::material(funding.routes, funding.units) },
-        payload: boot::Payload {
-            image,
-            work: observer::work_entry,
-            manifest: &limen_treaty::manifest::EMPTY,
-            clock_domain: CLOCK_DOMAIN,
-        },
+        direct,
+        supply: unsafe { runtime::material() },
+        payload: unsafe { runtime::payload(image, CLOCK_DOMAIN) },
         time,
         ticks_per_second,
     };
@@ -341,19 +410,23 @@ pub(super) fn enter(
         )
     };
     let close = || {
-        let loader = writer.retire(custody);
+        let loader = unsafe { writer.close(custody) };
         unsafe {
             (&raw mut BOOT_TABLES).write(Some((custody, early_tables, loader)));
         }
     };
-    let wake = |id, entry, argument| {
-        assert_eq!(id, peer);
-        unsafe { MINOR.start(peer, entry, argument, &mut Startup::Sbi(hsm)) }.unwrap();
+    let wake = |minor: &'static Minor, id, entry, argument| {
+        use metal::processor::treaty::StartError;
+        match unsafe { minor.start(id, entry, argument, &mut Startup::Sbi(hsm.unwrap())) } {
+            Ok(()) => boot::Delivery::Accepted,
+            Err(StartError::Unconfirmed(_)) => boot::Delivery::Unknown,
+            Err(_) => boot::Delivery::Refused,
+        }
     };
     unsafe { successor.installed(major, installed, buffer, close, wake) }
 }
 
-type Hardware = (Context, usize, HartService, metal::model::PhysicalRange);
+type Hardware = (Context, Option<HartService>, metal::model::PhysicalRange);
 static mut HARDWARE: Option<Hardware> = None;
 fn hardware() -> Hardware {
     unsafe { (&raw const HARDWARE).read().unwrap() }
@@ -362,16 +435,21 @@ fn check_context() {
     assert_eq!(Context::current(), Some(hardware().0));
 }
 fn stop() -> ! {
-    unsafe { hardware().2.stop_current() }.unwrap()
+    unsafe { hardware().1.unwrap().stop_current() }.unwrap()
 }
 fn stopped() -> bool {
-    let (_, peer, hsm, _) = hardware();
-    hsm.is_stopped(peer).unwrap()
+    runtime::processors()
+        .iter()
+        .skip(1)
+        .all(|p| hardware().1.unwrap().is_stopped(p.id.get()).unwrap())
 }
 pub(super) fn install_minor(processor: usize) {
-    assert_eq!(processor, hardware().1);
+    let index = runtime::processors()[1..]
+        .iter()
+        .position(|p| p.id.get() == processor)
+        .unwrap();
     check_context();
-    assert_eq!(MINOR.stack_range().start, runtime::addresses()[1]);
+    assert_eq!(minor(index).stack_range().start, runtime::addresses()[1]);
     unsafe { runtime::install() };
 }
 fn time() -> u64 {
@@ -381,19 +459,51 @@ fn time() -> u64 {
 }
 
 pub(super) fn retire(runtime: boot::Departure) {
-    let mut stack_departed = limen_server::entry::boot::Retirement::new(hardware().3);
+    let mut stack_departed = limen_server::entry::boot::Retirement::new(hardware().2);
     assert!(runtime.record_stack_departure(&mut stack_departed));
-    let mut other =
-        limen_server::entry::boot::Retirement::new(super::extent(ROUTE_RAM, ROUTE_RAM + PAGE));
+    let mut other = limen_server::entry::boot::Retirement::new(super::extent(
+        window_end(),
+        window_end() + PAGE,
+    ));
     assert!(!runtime.record_stack_departure(&mut other));
     let (custody, tables, loader) = unsafe { (&mut *(&raw mut BOOT_TABLES)).take().unwrap() };
     tables.retire(custody);
-    static mut RETAINED: MaybeUninit<private_stack::Loader> = MaybeUninit::uninit();
-    let loader = loader.successor(custody);
-    unsafe { (&mut *(&raw mut RETAINED)).write(loader) };
-    write("PASS successor Start prepared after Seal and both temporary writer leaves removed\n");
+    unsafe { (&raw mut RETAINED).write(Some((custody, loader))) };
     assert_eq!(Context::current(), Some(hardware().0));
     write(
         "PASS Retirement: original Sv39 tables admitted once and old root reissued on the permanent stack\n",
     );
+}
+
+static mut RETAINED: Option<(&'static mut private_stack::ResidentCustody, runtime::Loader)> = None;
+type Inputs = (
+    &'static mut tables::Owner,
+    super::RiscvMmu<'static>,
+    &'static limen_server::basis::pend::PendPool<DeckPermit>,
+);
+static mut INPUTS: Option<Inputs> = None;
+pub(super) unsafe fn retain(
+    tree: &'static mut tables::Owner,
+    description: super::RiscvMmu<'static>,
+    pool: &'static limen_server::basis::pend::PendPool<DeckPermit>,
+) {
+    unsafe { (&raw mut INPUTS).write(Some((tree, description, pool))) };
+}
+#[inline(never)]
+fn load() -> (&'static mut boot::KernelRoot, Image) {
+    let (home, loader) = unsafe { (&mut *(&raw mut RETAINED)).take().unwrap() };
+    let (tree, description, pool) = unsafe { (&mut *(&raw mut INPUTS)).take().unwrap() };
+    let base = unsafe { loader.fill(home, tree.allowance) };
+    let root = user_root(tree, home, description, pool, Some(base));
+    let image = Image {
+        entry: USER_TEXT,
+        stack: USER_STACK + PAGE as usize,
+        arguments: USER_DATA,
+        argument_count: 1,
+        executable: (USER_TEXT, USER_TEXT + PAGE as usize),
+        writable_stack: (USER_STACK, USER_STACK + PAGE as usize),
+        readonly: (USER_DATA, USER_DATA + PAGE as usize),
+    };
+    runtime::retain_home(home);
+    (root, image)
 }

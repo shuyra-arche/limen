@@ -9,7 +9,7 @@ pub use crate::processor::execution::{
     dispatcher::{Dispatcher, LocalExecution, cooperative_ready, cooperative_ready_in},
 };
 
-pub use crate::processor::execution::dispatcher::{Dispatchers, Preemption, RuntimeEntry};
+pub use crate::processor::execution::dispatcher::{Dispatchers, Preemption};
 
 use super::{Interrupt, ProcessorId};
 
@@ -21,7 +21,7 @@ pub const fn paired_context_supported() -> bool {
 
 /// The native provider can retain the original timer through an owned-root
 /// peer switch and accept its interrupt in the admitted target window.
-#[cfg(limen_target)]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 pub const fn funded_peer_supported() -> bool {
     cfg!(target_arch = "riscv64")
 }

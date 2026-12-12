@@ -74,7 +74,7 @@ impl Group1Operations {
 }
 
 /// Select the GIC Group 1 CPU registers of the linked Image's Platform.
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 #[macro_export]
 macro_rules! limen_gic_cpu_registers {
     ($registers:ty) => {

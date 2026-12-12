@@ -1,4 +1,4 @@
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 use core::any::TypeId;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -35,7 +35,7 @@ pub unsafe trait Smccc: 'static {
     unsafe fn system_off(conduit: Conduit);
 }
 
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Call {
     pub(super) conduit: Conduit,
@@ -45,7 +45,7 @@ pub(super) struct Call {
     pub(super) affinity: unsafe fn(Conduit, usize, bool) -> Result<(), PsciError>,
 }
 
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 impl Call {
     pub(super) fn new<P: Smccc>(conduit: Conduit) -> Self {
         Self {
@@ -58,7 +58,7 @@ impl Call {
     }
 }
 
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 impl Psci {
     pub(crate) unsafe fn cpu_on(
         self,
@@ -70,14 +70,14 @@ impl Psci {
     }
 }
 
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 impl PartialEq for Call {
     fn eq(&self, other: &Self) -> bool {
         self.conduit == other.conduit && self.provider == other.provider
     }
 }
 
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 impl Eq for Call {}
 
 impl Conduit {
@@ -109,7 +109,7 @@ pub struct PsciVersion {
 /// An admitted PSCI call endpoint. Actual target ownership remains separate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Psci {
-    #[cfg(all(limen_target, target_arch = "aarch64"))]
+    #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
     pub(in crate::firmware) call: Call,
     pub(in crate::firmware) version: PsciVersion,
 }

@@ -1,6 +1,6 @@
 //! Compose original firmware facts and the verified major machine entry.
 
-#[cfg(limen_target)]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 pub(crate) mod admission;
 pub mod treaty;
 

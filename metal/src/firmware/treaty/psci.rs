@@ -2,7 +2,7 @@
 
 pub use super::super::psci::{Conduit, Psci, PsciDescription, PsciError, PsciVersion};
 use crate::description::treaty::devicetree::{DeviceTree, Error, Node, NodeId};
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 use crate::firmware::psci::{Call, Smccc};
 
 /// Interpret the original CPU node's firmware start method. This is only
@@ -57,7 +57,7 @@ impl<'a> PsciDescription<'a> {
     }
 }
 
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 impl PsciDescription<'_> {
     /// Query the live PSCI version and the calls required by this boot path.
     ///
@@ -83,7 +83,7 @@ impl Psci {
     /// # Safety
     /// Own the local PE's shutdown and settle or independently transfer all
     /// original locks, readers, entry and device effects before departing.
-    #[cfg(all(limen_target, target_arch = "aarch64"))]
+    #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
     pub unsafe fn stop_current(self) -> Result<!, PsciError> {
         Err(unsafe { (self.call.cpu_off)(self.call.conduit, self.version) })
     }
@@ -92,7 +92,7 @@ impl Psci {
     ///
     /// # Safety
     /// The caller must have verified the conduit and the target affinity's scope.
-    #[cfg(all(limen_target, target_arch = "aarch64"))]
+    #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
     pub unsafe fn verify_affinity(self, affinity: usize, online: bool) -> Result<(), PsciError> {
         unsafe { (self.call.affinity)(self.call.conduit, affinity, online) }
     }

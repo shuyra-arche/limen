@@ -17,12 +17,7 @@ type Comparator = &'static mut dyn StopTimer<Failure = StopFailure>;
 pub enum MeterExit {
     Returned(u64),
     Deadline(u64),
-    #[cfg(limen_target)]
-    UserFault {
-        pc: Option<u64>,
-        page: bool,
-    },
-    #[cfg(limen_target)]
+    UserFault { pc: Option<u64>, page: bool },
     UserYielded,
 }
 
@@ -57,7 +52,7 @@ pub struct Qualification {
 }
 
 impl<Occupancy> Accounting<Occupancy> {
-    #[cfg(limen_target)]
+    #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
     pub(super) const fn new() -> Self {
         Self {
             timing: RefCell::new(None),

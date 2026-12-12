@@ -14,7 +14,7 @@ mod bound {
 
     type Controls = <Native<'static> as NativeInstallation>::Controls;
     type Profile = <Native<'static> as NativeInstallation>::Profile;
-    #[cfg(limen_target)]
+    #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
     type Preparation = <Native<'static> as NativeInstallation>::Preparation;
 
     /// Copyable description of the native state of one admitted local scope.
@@ -35,12 +35,12 @@ mod bound {
         // AP startup can preserve different debug-extension and machine-check
         // settings. Neither bit changes page-table interpretation. Compare
         // every other control and retain these two exact target-local bits.
-        #[cfg(all(limen_target, target_arch = "x86_64"))]
+        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
         pub(in crate::memory::mmu::internal) fn local_cr4_flags(self) -> u8 {
             (self.controls.cr4 & ((1 << 3) | (1 << 6))) as u8
         }
 
-        #[cfg(all(limen_target, target_arch = "x86_64"))]
+        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
         pub(in crate::memory::mmu::internal) fn with_local_cr4_flags(mut self, flags: u8) -> Self {
             self.controls.cr4 = (self.controls.cr4 & !((1 << 3) | (1 << 6))) | usize::from(flags);
             self
@@ -58,7 +58,7 @@ mod bound {
 
         /// The original live RV64 interrupt already verifies its processor
         /// and masked native entry; it does not grant ordinary protection.
-        #[cfg(all(limen_target, target_arch = "riscv64"))]
+        #[cfg(limen_handoff = "sbi")]
         pub(crate) fn is_current_on_interrupt(
             self,
             interrupt: &crate::processor::treaty::Interrupt<'_>,
@@ -105,7 +105,7 @@ mod bound {
     }
 
     impl<'scope> LocalContext<'scope> {
-        #[cfg(limen_target)]
+        #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
         pub(in crate::memory::mmu::internal) fn bind(
             processor: usize,
             native: Native<'scope>,
@@ -195,7 +195,7 @@ mod bound {
             Ok(())
         }
 
-        #[cfg(all(limen_target, target_arch = "aarch64"))]
+        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         pub(in crate::memory::mmu::internal) fn prepare_owned_lower(
             &self,
             table: InternalFormat,
@@ -209,7 +209,7 @@ mod bound {
         }
 
         // Both owned Lower directions use the original local pending receipt.
-        #[cfg(all(limen_target, target_arch = "aarch64"))]
+        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         pub(in crate::memory::mmu::internal) unsafe fn issue_owned_lower(
             &mut self,
             expected: Context,
@@ -218,7 +218,7 @@ mod bound {
             unsafe { self.issue_selected(expected, requested, Native::supports_owned_lower) }
         }
 
-        #[cfg(all(limen_target, target_arch = "aarch64"))]
+        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         pub(in crate::memory::mmu::internal) unsafe fn install_owned_lower(
             &mut self,
             expected: Context,
@@ -307,7 +307,7 @@ mod bound {
             Ok(())
         }
 
-        #[cfg(all(limen_target, target_arch = "riscv64"))]
+        #[cfg(limen_handoff = "sbi")]
         pub(in crate::memory::mmu::internal) unsafe fn release_boot_predecessor(
             &mut self,
             previous: Context,
@@ -347,9 +347,33 @@ mod bound {
             Ok(self.describe(next))
         }
 
+        pub(in crate::memory::mmu::internal) fn prepare_owned_successor(
+            &self,
+            table: InternalFormat,
+            root: PhysicalAddress,
+        ) -> Result<Context, SwitchError> {
+            let (native, previous) = self.confirmed_native()?;
+            let next = native
+                .prepare_successor(previous, table, root)
+                .ok_or(SwitchError::Scope)?;
+            Ok(self.describe(next))
+        }
+
+        pub(in crate::memory::mmu::internal) fn prepare_owned_peer(
+            &self,
+            table: InternalFormat,
+            root: PhysicalAddress,
+        ) -> Result<Context, SwitchError> {
+            let (native, previous) = self.confirmed_native()?;
+            let next = native
+                .prepare_peer(previous, table, root)
+                .ok_or(SwitchError::Scope)?;
+            Ok(self.describe(next))
+        }
+
         /// Pure preparation using the real native input shape. The public
         /// native operation retains its own safety contract.
-        #[cfg(limen_target)]
+        #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
         pub(in crate::memory::mmu::internal) fn prepare_native(
             &self,
             input: Preparation,

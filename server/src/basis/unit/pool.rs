@@ -14,10 +14,6 @@ pub struct Pool<Binding: 'static, Material: 'static, Supply> {
 }
 
 impl<Binding: 'static, Material: 'static, Supply> Pool<Binding, Material, Supply> {
-    #[cfg_attr(
-        not(any(limen_target, test)),
-        expect(dead_code, reason = "the kernel major publishes the Unit pool")
-    )]
     pub(crate) fn new(state: Records<Binding, Material, Supply>, profile: KernelProfile) -> Self {
         let scope = state.scope();
         Self {
@@ -85,7 +81,7 @@ pub(crate) struct Records<Binding: 'static, Material: 'static, Supply> {
     pub(super) records: &'static mut [Record<Binding, Material>],
     free: Option<Slot>,
     retired: usize,
-    supply: Supply,
+    pub(super) supply: Supply,
 }
 
 impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Supply> {

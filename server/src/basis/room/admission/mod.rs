@@ -134,7 +134,6 @@ impl RoomState {
         Ok(self.admissions.get(slot).started)
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn check_first_admission(
         &self,
         kernel: (UnitId, AdmissionId),
