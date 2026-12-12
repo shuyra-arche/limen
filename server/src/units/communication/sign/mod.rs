@@ -380,6 +380,6 @@ fn wait_decision(outcome: WaitOutcome, detail: u64) -> Decision {
 }
 
 native_fixture! {
-    #[path = "../../../tests/units/communication/sign.rs"]
+    #[path = "../../../../tests/units/communication/sign.rs"]
     mod verification;
 }
