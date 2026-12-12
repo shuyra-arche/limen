@@ -4,6 +4,7 @@ mod admission;
 mod capture;
 pub mod queue;
 mod receive;
+pub mod role;
 mod source;
 pub mod tick;
 pub mod unit;

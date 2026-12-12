@@ -7,6 +7,7 @@ mod issue;
 mod location;
 mod record;
 mod reference;
+pub mod role;
 mod root;
 mod supply;
 pub(super) use location::PendLocator;
