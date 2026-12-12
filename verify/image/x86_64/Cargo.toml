@@ -14,6 +14,7 @@ limen-server.workspace = true
 limen-treaty.workspace = true
 
 [target.'cfg(target_os = "uefi")'.dependencies]
+metal-x86-64 = { path = "../../../metal/x86_64" }
 uefi.workspace = true
 uefi-fixture.workspace = true
 

@@ -4,5 +4,5 @@ version.workspace = true
 edition.workspace = true
 publish = false
 
-[target.'cfg(all(target_arch = "x86_64", target_os = "uefi"))'.dependencies]
+[dependencies]
 metal = { path = ".." }

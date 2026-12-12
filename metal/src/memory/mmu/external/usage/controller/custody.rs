@@ -3,10 +3,6 @@ use super::{
     Controller, Error, Leaf, LeafAccess, PreparedPage, RequesterBinding, RootSlot, Tree, UsePhase,
     peer::Peer, provided::StoredRoot, source::RequesterProvider, typed::Owner,
 };
-#[cfg(target_arch = "aarch64")]
-use crate::memory::mmu::external::smmu;
-#[cfg(target_arch = "x86_64")]
-use crate::memory::mmu::external::{amdvi, vtd};
 use crate::memory::mmu::{
     external::{iommu, table::Root},
     table::{RootAddress, TableError, TableId, TableProgress},
@@ -16,12 +12,6 @@ use crate::model::{ExternalAddress, PhysicalRange};
 
 enum Selected<M: TableMaterial> {
     Riscv(Owner<M, iommu::Controller<'static>>),
-    #[cfg(target_arch = "aarch64")]
-    Smmu(Owner<M, smmu::Controller<'static>>),
-    #[cfg(target_arch = "x86_64")]
-    Vtd(Owner<M, vtd::Controller<'static>>),
-    #[cfg(target_arch = "x86_64")]
-    Amdvi(Owner<M, amdvi::Controller<'static>>),
     Provided(&'static mut dyn StoredRoot<M>),
 }
 
@@ -32,12 +22,6 @@ macro_rules! with_owner {
     ($selected:expr, |$owner:ident| $body:expr) => {
         match $selected {
             Selected::Riscv($owner) => $body,
-            #[cfg(target_arch = "aarch64")]
-            Selected::Smmu($owner) => $body,
-            #[cfg(target_arch = "x86_64")]
-            Selected::Vtd($owner) => $body,
-            #[cfg(target_arch = "x86_64")]
-            Selected::Amdvi($owner) => $body,
             Selected::Provided($owner) => $body,
         }
     };
@@ -50,21 +34,6 @@ macro_rules! with_controller {
                 let $error = Error::Iommu;
                 $body
             }
-            #[cfg(target_arch = "aarch64")]
-            (Selected::Smmu($owner), Controller::Smmu($native)) => {
-                let $error = Error::Smmu;
-                $body
-            }
-            #[cfg(target_arch = "x86_64")]
-            (Selected::Vtd($owner), Controller::Vtd($native)) => {
-                let $error = Error::Vtd;
-                $body
-            }
-            #[cfg(target_arch = "x86_64")]
-            (Selected::Amdvi($owner), Controller::Amdvi($native)) => {
-                let $error = Error::Amdvi;
-                $body
-            }
             _ => Err(Error::Scope),
         }
     };
@@ -74,12 +43,6 @@ impl<M: TableMaterial> Custody<M> {
     pub fn new(root: Tree<M>) -> Self {
         Self(match root {
             Tree::Riscv(root) => Selected::Riscv(Owner::new(root)),
-            #[cfg(target_arch = "aarch64")]
-            Tree::Smmu(root) => Selected::Smmu(Owner::new(root)),
-            #[cfg(target_arch = "x86_64")]
-            Tree::Vtd(root) => Selected::Vtd(Owner::new(root)),
-            #[cfg(target_arch = "x86_64")]
-            Tree::Amdvi(root) => Selected::Amdvi(Owner::new(root)),
         })
     }
 

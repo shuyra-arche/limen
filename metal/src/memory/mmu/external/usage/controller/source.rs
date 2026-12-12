@@ -1,14 +1,9 @@
 //! Firmware qualification of the original DMA source and controller.
 use super::super::TreeBinding;
 use super::{Controller as NativeController, Error};
-#[cfg(target_arch = "aarch64")]
-use crate::memory::mmu::external::smmu;
-use crate::model::PhysicalRange;
 #[cfg(target_arch = "x86_64")]
-use crate::{
-    description::treaty::acpi::Acpi,
-    memory::mmu::external::{amdvi, vtd},
-};
+use crate::description::treaty::acpi::Acpi;
+use crate::model::PhysicalRange;
 use crate::{
     description::treaty::devicetree::{DeviceTree, NodeId},
     memory::mmu::external::iommu,
@@ -23,7 +18,7 @@ pub struct RequesterControl<C = iommu::Controller<'static>> {
     pub function: EcamBusMaster<'static>,
 }
 
-pub(crate) fn dt_input(
+pub fn dt_input(
     tree: &DeviceTree<'_>,
     host: NodeId<'_>,
     requester: u16,
@@ -64,15 +59,6 @@ impl RequesterControl<NativeController> {
                 c.registers(),
                 |n| iommu::registers(n).ok().flatten(),
             ),
-            #[cfg(target_arch = "aarch64")]
-            NativeController::Smmu(c) => dt_input(
-                tree,
-                host,
-                rid,
-                self.function.physical(),
-                c.registers(),
-                |n| smmu::registers(n).ok().flatten(),
-            ),
             _ => Err(Error::Scope),
         }
     }
@@ -99,66 +85,6 @@ impl RequesterControl<NativeController> {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
-pub(crate) fn vtd_route(
-    acpi: &Acpi<'_>,
-    segment: u16,
-    rid: u16,
-    ctrl: &vtd::Controller<'_>,
-) -> Result<(), Error> {
-    let dmar = acpi.dmar().map_err(|_| Error::Scope)?.ok_or(Error::Scope)?;
-    if dmar.has_reserved_memory() {
-        return Err(Error::Scope);
-    }
-    let mut units = dmar.units();
-    let unit = units.next().ok_or(Error::Scope)?;
-    let original = ctrl.unit();
-    if units.next().is_some()
-        || unit.segment() != segment
-        || unit.registers() != original.registers()
-        || unit.segment() != original.segment()
-        || unit.host_address_bits() != original.host_address_bits()
-        || unit.device_scopes() != original.device_scopes()
-        || unit.includes_all_pci() != original.includes_all_pci()
-        || !(unit.includes_all_pci()
-            || unit.lists_root_endpoint((rid >> 8) as u8, (rid >> 3 & 31) as u8, (rid & 7) as u8))
-    {
-        return Err(Error::Scope);
-    }
-    Ok(())
-}
-
-#[cfg(target_arch = "x86_64")]
-pub(crate) fn amdvi_route(
-    acpi: &Acpi<'_>,
-    segment: u16,
-    rid: u16,
-    ctrl: &amdvi::Controller<'_>,
-) -> Result<(), Error> {
-    let unit = acpi.ivhd().map_err(|_| Error::Scope)?.ok_or(Error::Scope)?;
-    if unit.segment() != segment || !unit.selects(rid) || !ctrl.matches(unit) {
-        return Err(Error::Scope);
-    }
-    Ok(())
-}
-
-#[cfg(target_arch = "x86_64")]
-pub(crate) fn pci_input(
-    acpi: &Acpi<'_>,
-    segment: u16,
-    rid: u16,
-    physical: PhysicalRange,
-) -> Result<u32, Error> {
-    if acpi
-        .pci_ecam_function(segment, rid)
-        .map_err(|_| Error::Scope)?
-        != Some(physical)
-    {
-        return Err(Error::Scope);
-    }
-    Ok(u32::from(rid))
-}
-
 /// The firmware description supplied by the trusted boot path for one PCI input.
 pub enum Route<'a, 'fw> {
     DeviceTree(&'a DeviceTree<'fw>, NodeId<'fw>, u16),
@@ -174,14 +100,7 @@ impl RequesterControl<NativeController> {
         match route {
             Route::DeviceTree(tree, host, rid) => self.dt_input(tree, host, rid),
             #[cfg(target_arch = "x86_64")]
-            Route::Acpi(acpi, segment, rid) => {
-                match &self.controller {
-                    NativeController::Vtd(c) => vtd_route(acpi, segment, rid, c)?,
-                    NativeController::Amdvi(c) => amdvi_route(acpi, segment, rid, c)?,
-                    _ => return Err(Error::Scope),
-                }
-                pci_input(acpi, segment, rid, self.function.physical())
-            }
+            Route::Acpi(..) => Err(Error::Scope),
         }
     }
 }
@@ -301,9 +220,3 @@ macro_rules! source_provider {
     };
 }
 source_provider!(iommu, Riscv);
-#[cfg(target_arch = "aarch64")]
-source_provider!(smmu, Smmu);
-#[cfg(target_arch = "x86_64")]
-source_provider!(amdvi, Amdvi);
-#[cfg(target_arch = "x86_64")]
-source_provider!(vtd, Vtd);

@@ -298,19 +298,35 @@ fn transfer(
     original
 }
 
-pub(crate) fn check(
+pub(crate) fn check<C: external::RequesterProvider<Format = crate::ExternalFormat>>(
     boot: &Boot<'_>,
     source: &'static RequesterSlot,
     format: crate::ExternalFormat,
+    slot: &'static mut external::RootSlot<CellPage, C>,
 ) {
-    let _ = check_via(
+    let original = core::ptr::from_ref(slot);
+    let mut storage = Some(slot);
+    let owner = check_via(
         boot,
         source,
         format,
-        |nest, management, root, initial, rights| unsafe {
-            external::attach(nest, management, root, initial, rights, Fast)
+        |nest, management, root, initial, rights| {
+            let slot = storage.take().expect("unoccupied root slot");
+            unsafe {
+                external::attach_provided(nest, management, root, slot, initial, rights, Fast)
+            }
+            .map_err(|((root, returned), error)| {
+                assert!(core::ptr::eq(original, returned));
+                storage = Some(returned);
+                (root, error)
+            })
         },
     );
+    let returned = owner
+        .reclaim_root_slot::<C>()
+        .ok()
+        .expect("retired original tree");
+    assert!(core::ptr::eq(original, returned));
 }
 
 type OriginalRoot = Root<CellPage, crate::ExternalFormat>;

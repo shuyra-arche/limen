@@ -11,20 +11,20 @@ use core::{
 };
 use limen_server::entry::boot::Boot;
 use metal::model::{ByteLength, InternalAddress, PhysicalAddress};
-use metal::{
-    description::treaty::acpi::RemappingUnit,
-    memory::{
-        access::treaty::register::RegisterWindow,
-        mmu::{
-            external::vtd::{
-                Controller, Error,
-                binding::{Binding, Context, Refresh, Sequence},
-                command::{Change, CommandId},
-                directory::{Storage, Table},
-                translation::{Format, Visibility},
-            },
-            treaty::{BindingControl, BindingEffect, BindingProgress, BindingRejection},
+use {
+    metal::{
+        description::treaty::acpi::RemappingUnit,
+        memory::{
+            access::treaty::register::RegisterWindow,
+            mmu::treaty::{BindingControl, BindingEffect, BindingProgress, BindingRejection},
         },
+    },
+    metal_x86_64::mmu::vtd::{
+        Controller, Error,
+        binding::{Binding, Context, Refresh, Sequence},
+        command::{Change, CommandId},
+        directory::{Storage, Table},
+        translation::{Format, Visibility},
     },
 };
 

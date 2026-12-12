@@ -1,13 +1,5 @@
-//! Device translation controllers, organized by their hardware standard.
-
-pub mod amdvi;
+//! Device translation and retained requester ownership.
 mod binding;
 pub mod iommu;
-pub mod smmu;
 pub mod table;
 pub mod usage;
-pub mod vtd;
-
-#[cfg(test)]
-#[path = "../../../../tests/memory/mmu/x86_64/external/firmware.rs"]
-mod test_firmware;

@@ -1,9 +1,9 @@
 //! Two EDU endpoints under the virt PCI host's checked stream mapping.
 use core::arch::asm;
 use metal::model::{PhysicalAddress, PhysicalRange};
-use metal::{
-    description::treaty::devicetree::DeviceTree,
-    memory::mmu::external::smmu::{
+use {
+    metal::description::treaty::devicetree::DeviceTree,
+    metal_aarch64::mmu::smmu::{
         Binding, Context, Controller, Sequence, Storage, StreamTable,
         directory::Entry,
         translation::{Access, Format},

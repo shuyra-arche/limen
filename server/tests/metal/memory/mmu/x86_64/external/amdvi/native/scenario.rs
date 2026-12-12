@@ -12,20 +12,20 @@ use limen_server::{
     cross::custody::external::{RequesterControl, RequesterSlot},
     entry::boot::Boot,
 };
-use metal::memory::{
-    access::treaty::register::RegisterWindow,
-    mmu::{
-        external::amdvi::{
-            Controller, Error, Storage,
-            binding::{Admissions, Binding, Context},
-            directory::Table,
-            queue::{Completion, Queue},
-            translation::Format,
-        },
-        treaty::{BindingControl, BindingProgress, BindingRejection},
+use metal::model::{InternalAddress, PhysicalAddress};
+use {
+    metal::memory::{
+        access::treaty::register::RegisterWindow,
+        mmu::treaty::{BindingControl, BindingProgress, BindingRejection},
+    },
+    metal_x86_64::mmu::amdvi::{
+        Controller, Error, Storage,
+        binding::{Admissions, Binding, Context},
+        directory::Table,
+        queue::{Completion, Queue},
+        translation::Format,
     },
 };
-use metal::model::{InternalAddress, PhysicalAddress};
 
 #[repr(C, align(4096))]
 struct Page([u64; 512]);
@@ -176,6 +176,13 @@ fn nest(
     let (function, driver) = endpoint.into_stopped(boot, REQUESTER);
     let acpi = boot.acpi().unwrap();
     let ecam = acpi.pci_ecam_function(0, REQUESTER).unwrap().unwrap();
+    use limen_server::cross::custody::external::{Provided, RootSlot};
+    static mut NATIVE: MaybeUninit<Controller<'static>> = MaybeUninit::uninit();
+    static mut ROOT: RootSlot<limen_server::basis::cell::table::CellPage, Controller<'static>> =
+        RootSlot::new();
+    let original = unsafe { (&mut *(&raw mut NATIVE)).write(controller) };
+    let controller = Provided::new(original);
+    let root_slot = unsafe { &mut *(&raw mut ROOT) };
     let control = RequesterControl {
         controller,
         function,
@@ -197,11 +204,16 @@ fn nest(
     unsafe { slot.attach_command(driver) }
         .map_err(|(_, error)| error)
         .unwrap();
-    crate::external_context::check(boot, slot, Format::new(1).unwrap());
+    crate::external_context::check(boot, slot, Format::new(1).unwrap(), root_slot);
     slot.detach_command().unwrap();
-    let mut returned = slot.reclaim::<Controller>().unwrap();
-    assert!(returned.controller.matches(unit));
-    assert_eq!(returned.controller.binding(REQUESTER), None);
+    let mut returned = slot.reclaim::<Provided<Controller>>().unwrap();
+    let controller = returned.controller.into_original();
+    assert_eq!(
+        core::ptr::from_mut(controller).addr(),
+        (&raw mut NATIVE).addr()
+    );
+    assert!(controller.matches(unit));
+    assert_eq!(controller.binding(REQUESTER), None);
     assert_eq!(returned.function.physical(), ecam);
     assert!(!returned.function.enabled().unwrap());
     boot_diagnostic::write(

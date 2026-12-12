@@ -11,10 +11,8 @@ use {
         cross::custody::external::{RequesterControl, RequesterSlot},
         entry::boot::Boot,
     },
-    metal::{
-        boot::treaty as diagnostic,
-        memory::mmu::external::vtd::{Controller, State},
-    },
+    metal::boot::treaty as diagnostic,
+    metal_x86_64::mmu::vtd::{Controller, State},
 };
 
 static QUALIFICATION: Qualification = Qualification::new();
@@ -32,6 +30,13 @@ pub(super) fn check(boot: &Boot<'_>, controller: Controller<'static>, primary: E
     let ecam = function.physical();
     let driver = unsafe { &mut *(&raw mut DRIVER) }.write(endpoint);
     let original_driver = ptr::from_mut(driver).cast::<()>();
+    use limen_server::cross::custody::external::{Provided, RootSlot};
+    static mut NATIVE: MaybeUninit<Controller<'static>> = MaybeUninit::uninit();
+    static mut ROOT: RootSlot<limen_server::basis::cell::table::CellPage, Controller<'static>> =
+        RootSlot::new();
+    let original = unsafe { (&mut *(&raw mut NATIVE)).write(controller) };
+    let controller = Provided::new(original);
+    let root_slot = unsafe { &mut *(&raw mut ROOT) };
     let control = RequesterControl {
         controller,
         function,
@@ -61,20 +66,25 @@ pub(super) fn check(boot: &Boot<'_>, controller: Controller<'static>, primary: E
         .map_err(|(_, error)| error)
         .unwrap();
 
-    external_context::check(boot, source, format);
+    external_context::check(boot, source, format, root_slot);
 
     let returned: &mut dyn CommandControl = source.detach_command().unwrap();
     assert_eq!(ptr::from_mut(returned).cast::<()>(), original_driver);
     assert!(returned.drained());
-    let mut returned = source.reclaim::<Controller>().unwrap();
+    let mut returned = source.reclaim::<Provided<Controller>>().unwrap();
+    let controller = returned.controller.into_original();
+    assert_eq!(
+        core::ptr::from_mut(controller).addr(),
+        (&raw mut NATIVE).addr()
+    );
     assert_eq!(returned.function.physical(), ecam);
     assert!(!returned.function.enabled().unwrap());
-    assert_eq!(returned.controller.unit().registers(), registers);
-    assert_eq!(returned.controller.root(), Some(root));
-    assert_eq!(returned.controller.state(), State::Enabled);
-    assert_eq!(returned.controller.pending(), None);
-    assert_eq!(returned.controller.binding(REQUESTER), None);
-    assert_eq!(returned.controller.primary_fault().unwrap(), None);
+    assert_eq!(controller.unit().registers(), registers);
+    assert_eq!(controller.root(), Some(root));
+    assert_eq!(controller.state(), State::Enabled);
+    assert_eq!(controller.pending(), None);
+    assert_eq!(controller.binding(REQUESTER), None);
+    assert_eq!(controller.primary_fault().unwrap(), None);
     diagnostic::write(
         "PASS nest-vtd original-unit=1 requester-retired=1 ecam-stopped=1 driver-returned=1\n",
     );

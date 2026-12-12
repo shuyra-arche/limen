@@ -4,12 +4,12 @@ mod binding;
 
 use metal::memory::mmu::treaty::{BindingControl, BindingEffect, BindingRejection};
 use metal::model::{InternalAddress, PhysicalAddress};
-use metal::{
-    description::treaty::devicetree::DeviceTree,
-    memory::{
-        access::treaty::register::RegisterWindow,
-        mmu::external::smmu::{self, Controller, DeviceOrder, Effect, Refresh, queue::Ring},
+use {
+    metal::{
+        description::treaty::devicetree::DeviceTree,
+        memory::access::treaty::register::RegisterWindow,
     },
+    metal_aarch64::mmu::smmu::{self, Controller, DeviceOrder, Effect, Refresh, queue::Ring},
 };
 
 #[path = "stream.rs"]

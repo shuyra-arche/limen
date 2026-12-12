@@ -7,16 +7,11 @@ use metal::model::{InternalAddress, PhysicalAddress, PhysicalRange};
 use {
     limen_server::{basis::nest, cross::custody::external, entry::boot::Boot},
     metal::{
-        boot::treaty as diagnostic,
-        description::treaty::devicetree::Node,
-        memory::{
-            access::treaty::register::RegisterWindow,
-            mmu::external::smmu::{
-                self, Binding, Controller, DeviceOrder, Sequence, Storage, directory::Entry,
-                queue::Ring,
-            },
-        },
-        pci::EcamBusMaster,
+        boot::treaty as diagnostic, description::treaty::devicetree::Node,
+        memory::access::treaty::register::RegisterWindow, pci::EcamBusMaster,
+    },
+    metal_aarch64::mmu::smmu::{
+        self, Binding, Controller, DeviceOrder, Sequence, Storage, directory::Entry, queue::Ring,
     },
 };
 
@@ -226,15 +221,23 @@ pub fn check<const PROVIDED: bool>(boot: Boot<'_>) {
             "PASS provided-smmuv3 wrong-provider=1 pending-effect=1 root-slot-returned=1 original-control=1\n",
         );
     } else {
+        use limen_server::cross::custody::external::{Provided, RootSlot};
+        static mut NATIVE: MaybeUninit<Controller<'static>> = MaybeUninit::uninit();
+        static mut ROOT: RootSlot<limen_server::basis::cell::table::CellPage, Controller<'static>> =
+            RootSlot::new();
+        let original = unsafe { (&mut *(&raw mut NATIVE)).write(controller) };
+        let controller = Provided::new(original);
+        let root_slot = unsafe { &mut *(&raw mut ROOT) };
         let source = admit(&tree, host, controller, edu.source);
         let driver = unsafe { (&mut *(&raw mut DRIVER)).write(edu.device) };
         unsafe { source.attach_command(driver) }.ok().unwrap();
-        external_context::check(&boot, source, format);
+        external_context::check(&boot, source, format, root_slot);
         assert!(source.detach_command().unwrap().drained());
-        let original = source.reclaim::<smmu::Controller>().unwrap();
-        let mut controller = original.controller;
+        let original = source.reclaim::<Provided<Controller>>().unwrap();
+        let controller = original.controller.into_original();
+        assert_eq!(ptr::from_mut(controller).addr(), (&raw mut NATIVE).addr());
         finish(
-            &mut controller,
+            controller,
             original.function,
             config,
             range,
