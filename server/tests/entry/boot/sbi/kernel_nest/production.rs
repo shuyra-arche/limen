@@ -25,7 +25,7 @@ const USER_RETURN: u64 = 0x7872;
 const CLOCK_DOMAIN: u64 = 1;
 
 pub(super) const fn window_end() -> u64 {
-    private_stack::window_end()
+    private_stack::window_end() + 4 * PAGE
 }
 
 pub(super) struct Funding {

@@ -116,7 +116,7 @@ impl<const N: usize> Stacks<N> {
     }
 }
 
-impl Stacks<1> {
+impl<const N: usize> Stacks<N> {
     /// The actual non-retiring native owner must have retained the checked
     /// View before passing it here. This is not a constructor from a VA.
     ///
@@ -125,7 +125,9 @@ impl Stacks<1> {
     /// edit or withdraw the writable view. Its entire extent is exclusive
     /// for stack use and reserved for the original Deck.
     pub(crate) unsafe fn supply_mapping(&mut self, view: ViewId, range: Range<usize>) -> bool {
-        let slot = &mut self.storage[0];
+        let Some(slot) = self.storage.first_mut() else {
+            return false;
+        };
         if slot.supplied.is_some() || range.len() < STACK_BYTES || !range.end.is_multiple_of(16) {
             return false;
         }
@@ -224,11 +226,15 @@ impl StackPool {
     }
 
     pub(super) fn claim(&mut self, context: Option<DeckId>) -> Result<StackLease, Error> {
-        let index = self.free.ok_or(Error::Capacity)?;
-        let storage = &self.supply[index];
-        if !storage.allows(context) {
-            return Err(Error::Custody);
+        // A private stack at the head cannot prevent another Deck
+        // from claiming a compatible continuation farther down the list.
+        let mut previous: Option<usize> = None;
+        let mut index = self.free.ok_or(Error::Capacity)?;
+        while !self.supply[index].allows(context) {
+            previous = Some(index);
+            index = self.next[index].ok_or(Error::Custody)?;
         }
+        let storage = &self.supply[index];
         storage.funded_wait_reply.0.store(0, Ordering::Relaxed);
         // An available slot has no other continuation owner or machine user.
         if !unsafe {
@@ -238,7 +244,12 @@ impl StackPool {
         } {
             return Err(Error::Custody);
         }
-        self.free = self.next[index].take();
+        let successor = self.next[index].take();
+        if let Some(previous) = previous {
+            self.next[previous] = successor;
+        } else {
+            self.free = successor;
+        }
         Ok(StackLease { index, storage })
     }
 

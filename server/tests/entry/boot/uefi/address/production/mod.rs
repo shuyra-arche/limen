@@ -225,7 +225,7 @@ unsafe impl boot::Platform for Machine {
             ram.end().get(),
         );
         let allocator = extent((user_pages + 4 * PAGE) as u64, direct.start().get());
-        let arguments = (direct.start().get() as usize - 4 * PAGE) & !(2 * PAGE - 1);
+        let arguments = (direct.start().get() as usize - 8 * PAGE) & !(4 * PAGE - 1);
         let proof = unused(direct);
         let mut supplied = [None];
         let regions = boot
@@ -281,7 +281,7 @@ unsafe impl boot::Platform for Machine {
                 retained,
                 inherited,
                 Pages::new(direct.start().get(), direct.end().get().into()).unwrap(),
-                Pages::new(arguments as u64, (arguments + 4 * PAGE) as u128).unwrap(),
+                Pages::new(arguments as u64, (arguments + 8 * PAGE) as u128).unwrap(),
                 &[],
                 devices,
             )
@@ -629,7 +629,7 @@ fn install_nest(
 
     static CLOSE: NestClose = NestClose::new();
     static mut RECORDS: pend::Storage<DeckPermit> = pend::Storage::new();
-    static mut STORAGE: boot::KernelStorage<1, 1, 1, 1> = boot::KernelStorage::new();
+    static mut STORAGE: boot::KernelStorage<2, 2, 2, 2> = boot::KernelStorage::new();
     static mut ROOT: MaybeUninit<(boot::KernelRoot, CageOwner, pend::Funding<DeckPermit>)> =
         MaybeUninit::uninit();
     use limen_server::{basis::nest::Qualification, cross::custody::internal::Source};

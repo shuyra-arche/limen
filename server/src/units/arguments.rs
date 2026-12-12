@@ -1,4 +1,4 @@
-//! Protected Start backing. The early owner supplies a single short access.
+//! Protected Start and Kernel stack backing. The early owner supplies a single short access.
 //! All later writes use the original Cell through a temporary private View.
 use crate::{
     basis::{
@@ -226,6 +226,23 @@ impl Candidate {
     }
 }
 impl Writer {
+    /// Dedicate the original private View to the first Kernel continuation.
+    ///
+    /// # Safety
+    /// Retain the original active root, grant and exclusive stack mapping
+    /// permanently. Never edit this range or obtain a second byte lease.
+    pub unsafe fn supply_stack<const N: usize>(
+        &'static mut self,
+        custody: &Custody<'_, '_>,
+        stacks: &mut crate::basis::unit::Stacks<N>,
+    ) -> Result<(), crate::basis::nest::Error> {
+        let range = custody.resident_stack_range(self.view, Fast)?;
+        if !unsafe { stacks.supply_mapping(self.view, range) } {
+            return Err(crate::basis::nest::Error::State);
+        }
+        Ok(())
+    }
+
     /// # Safety
     /// The original Kernel root and its exclusive View must still be current.
     pub unsafe fn bytes(&mut self) -> &mut [u8] {

@@ -139,11 +139,7 @@ unsafe impl boot::Platform for Machine {
                 // Full inherited Sv39 root branch, including vacant leaves.
                 Pages::new(2 << 30, 3 << 30).unwrap(),
                 Pages::new(end, direct.end().get().into()).unwrap(),
-                Pages::new(
-                    private_stack::ARGUMENT_RAM,
-                    private_stack::window_end().into(),
-                )
-                .unwrap(),
+                Pages::new(private_stack::ARGUMENT_RAM, production::window_end().into()).unwrap(),
                 fixed,
                 &[],
             )
@@ -292,10 +288,7 @@ fn construct(
                 extent(window.start().get(), private_stack::ARGUMENT_RAM),
                 LeafAccess::ReadWrite,
             );
-            tree.identity(
-                extent(private_stack::window_end(), end),
-                LeafAccess::ReadWrite,
-            );
+            tree.identity(extent(production::window_end(), end), LeafAccess::ReadWrite);
         } else {
             tree.identity(window, LeafAccess::ReadWrite);
         }
@@ -497,7 +490,7 @@ fn publish_root(
 ) {
     let root_id = tree.retained.as_ref().unwrap().id();
     let mut active = Some(bind_root(description, original, current, tree));
-    static mut STORAGE: boot::KernelStorage<1, 1, 1, 1> = boot::KernelStorage::new();
+    static mut STORAGE: boot::KernelStorage<2, 2, 2, 2> = boot::KernelStorage::new();
     static mut ROOT: MaybeUninit<boot::KernelRoot> = MaybeUninit::uninit();
     use limen_server::cross::custody::internal::Source;
     static CLOSED: nest::Qualification = nest::Qualification::new();

@@ -205,7 +205,9 @@ const STACKS: usize = JOBS + 2;
 const MARK: u8 = 0xa5;
 const BYTES: usize = 64 * 1024;
 static mut BASES: [usize; STACKS] = [0; STACKS];
-static mut BACKING: [Stack<BYTES>; STACKS] = [const { Stack::new() }; STACKS];
+static mut BACKING: [Stack<BYTES>; STACKS - 1] = [const { Stack::new() }; STACKS - 1];
+static mut POSITIONS: Stacks<STACKS> = Stacks::new();
+const FIRST_BYTES: usize = 4 * PAGE;
 
 /// The terminal observer has left all Unit stacks. Inspect touched bytes,
 /// including native frame padding, without interpreting them as Rust values.
@@ -215,7 +217,8 @@ pub(super) fn finish() -> ! {
     if let Some(mut console) = metal::boot::treaty::console() {
         for (index, base) in unsafe { BASES }.into_iter().enumerate() {
             let mut untouched = 0;
-            while untouched < BYTES {
+            let capacity = if index == 0 { FIRST_BYTES } else { BYTES };
+            while untouched < capacity {
                 let addr = base + untouched;
                 let byte: usize;
                 unsafe {
@@ -236,8 +239,8 @@ pub(super) fn finish() -> ! {
                 console,
                 "Unit stack {} touched-depth={} bytes capacity={}",
                 index,
-                BYTES - untouched,
-                BYTES
+                capacity - untouched,
+                capacity
             );
         }
     }
@@ -256,11 +259,11 @@ pub(super) unsafe fn material() -> limen_server::entry::boot::Supply<STACKS, 2, 
             Launch::new(processors()[i + 1].id, super::minor(i), true)
         }))
     };
-    static mut POSITIONS: Stacks<STACKS> = Stacks::new();
 
     static mut DISPATCH: Dispatchers<Occupancy, COUNT> = Dispatchers::new();
     let stacks = unsafe { &mut *(&raw mut POSITIONS) };
     for (index, stack) in unsafe { &mut *(&raw mut BACKING) }.iter_mut().enumerate() {
+        let index = index + 1;
         // Paint only the actual backing, before handing out its exclusive lease.
         let range = stack.range();
         unsafe {
@@ -406,6 +409,7 @@ use limen_server::{
     units::arguments,
 };
 pub(crate) struct Arguments {
+    kernel: arguments::Candidate,
     pub(crate) first: arguments::Candidate,
     pub(crate) next: arguments::Candidate,
     pub(crate) pool: &'static PendPool<CellPermit>,
@@ -417,6 +421,7 @@ pub(crate) fn prepare(
     start: u64,
     access: unsafe fn(PhysicalRange) -> MappedRange<'static>,
 ) -> Arguments {
+    static mut KERNEL: arguments::Storage = arguments::Storage::new();
     static mut INITIAL: arguments::Storage = arguments::Storage::new();
     static mut NEXT: arguments::Storage = arguments::Storage::new();
     let range = |base| {
@@ -426,6 +431,13 @@ pub(crate) fn prepare(
     };
     unsafe {
         Arguments {
+            kernel: (&mut *(&raw mut KERNEL)).prepare(
+                allowance,
+                metal::model::PhysicalAddress::new(start + 4 * PAGE_BYTES)
+                    .range(metal::model::ByteLength::new(FIRST_BYTES as u64))
+                    .unwrap(),
+                access,
+            ),
             first: (&mut *(&raw mut INITIAL)).prepare(allowance, range(start), access),
             next: (&mut *(&raw mut NEXT)).prepare(allowance, range(start + 2 * PAGE_BYTES), access),
             pool,
@@ -447,6 +459,25 @@ impl Arguments {
         span: SpanId,
         address: usize,
     ) -> Writing {
+        use limen_treaty::model::{NestAddress, NestRange};
+        static mut ORIGINAL: MaybeUninit<arguments::Writer> = MaybeUninit::uninit();
+        let base = address + 4 * PAGE;
+        let window = NestRange::new(
+            NestAddress::new((base - PAGE) as u64),
+            NestAddress::new((base + FIRST_BYTES) as u64),
+        )
+        .unwrap();
+        let (reserved, payload) = home.reserve_stack(window, FIRST_BYTES as u64).unwrap();
+        assert_eq!(payload.start().get(), base as u64);
+        unsafe {
+            let stack = (&mut *(&raw mut ORIGINAL))
+                .write(self.kernel.open(home, reserved, base, self.pool));
+            stack.bytes().fill(MARK);
+            (&mut *(&raw mut BASES))[0] = base;
+            stack
+                .supply_stack(home, &mut *(&raw mut POSITIONS))
+                .unwrap();
+        }
         let first = unsafe { self.first.open(home, span, address, self.pool) };
         Writing {
             first,

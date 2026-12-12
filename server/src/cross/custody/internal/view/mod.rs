@@ -287,8 +287,10 @@ impl Custody<'static, 'static> {
         }
         Ok(self.execution_binding())
     }
+}
 
-    fn resident_stack_range(
+impl Custody<'_, '_> {
+    pub(crate) fn resident_stack_range(
         &self,
         id: ViewId,
         mode: TurnMode,
