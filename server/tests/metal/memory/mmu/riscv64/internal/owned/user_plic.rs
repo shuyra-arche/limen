@@ -181,13 +181,13 @@ pub(super) fn check(
             units::communication::interrupt::Progress, utils::sync::treaty::TurnMode::Fast,
         };
         use metal::interrupt::treaty::{Completion, HardwareClaim};
-        use user::interrupt_call::Action;
+        use super::routed::interrupt::Action;
         let (physical, _, number) = access
             .control(&mut original)
             .unwrap()
             .destination()
             .unwrap();
-        user::interrupt_call::check(execution, input, physical, number, |irq, action| {
+        super::routed::interrupt::check(execution, input, physical, number, |irq, action| {
             match action {
                 Action::Attach(id) => irq
                     .attach(id, &access.control(&mut original).unwrap())

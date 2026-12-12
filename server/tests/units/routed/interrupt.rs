@@ -27,8 +27,7 @@ use {
 };
 
 use super::{
-    BOOT_INPUT, Fast, PAGE, ROUTE_CASES, limen_user_submit_start, pager_image, set_case_table,
-    user_address, write,
+    BOOT_INPUT, Fast, PAGE, ROUTE_CASES, pager_image, set_case_table, submit_entry, write,
 };
 
 use super::{OBSERVER_CASES, OBSERVER_STACK};
@@ -98,7 +97,7 @@ pub(in super::super) fn check(
     caller.receipts().forget(receive_sender).unwrap();
 
     let image = Image {
-        entry: user_address(&raw const limen_user_submit_start),
+        entry: submit_entry(),
         arguments: ROUTE_CASES as usize,
         readonly: (ROUTE_CASES as usize, (ROUTE_CASES + PAGE) as usize),
         ..pager_image()
@@ -174,9 +173,7 @@ pub(in super::super) fn check(
     let first = 1u64 << 32;
     let program = first + 1;
     let words = unsafe {
-        super::ROUTES
-            .0
-            .get()
+        super::route_words()
             .cast::<u8>()
             .add((BOOT_INPUT - ROUTE_CASES) as usize)
             .cast::<[u64; 6]>()

@@ -32,8 +32,8 @@ use {
 };
 
 use super::{
-    BOOT_INPUT, BOOT_OUTPUT, Fast, OBSERVER_CASES, OBSERVER_STACK, PAGE, ROUTE_CASES,
-    limen_user_submit_start, pager_image, set_case_table, user_address, write,
+    BOOT_INPUT, BOOT_OUTPUT, Fast, OBSERVER_CASES, OBSERVER_STACK, PAGE, ROUTE_CASES, pager_image,
+    set_case_table, submit_entry, write,
 };
 
 #[inline(never)]
@@ -85,7 +85,7 @@ pub(in super::super) fn check(
     caller.receipts().forget(receive_listener).unwrap();
 
     let image = Image {
-        entry: user_address(&raw const limen_user_submit_start),
+        entry: submit_entry(),
         arguments: ROUTE_CASES as usize,
         readonly: (ROUTE_CASES as usize, (ROUTE_CASES + PAGE) as usize),
         ..pager_image()

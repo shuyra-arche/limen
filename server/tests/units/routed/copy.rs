@@ -1,7 +1,7 @@
 //! Two ordinary User waits observe the same FIFO without reserving it.
 use super::{
-    BOOT_INPUT, Fast, OBSERVER_CASES, OBSERVER_STACK, PAGE, ROUTE_CASES, limen_user_submit_start,
-    pager_image, set_case_table, user_address, write,
+    BOOT_INPUT, Fast, OBSERVER_CASES, OBSERVER_STACK, PAGE, ROUTE_CASES, pager_image,
+    set_case_table, submit_entry, write,
 };
 use core::mem::MaybeUninit;
 use limen_server::{
@@ -71,7 +71,7 @@ pub(in super::super) fn check(
             .write(SignProvider::for_pull(units, &QUEUE, id, &WAITS).unwrap())
     };
     let base = Image {
-        entry: user_address(&raw const limen_user_submit_start),
+        entry: submit_entry(),
         arguments: ROUTE_CASES as usize,
         readonly: (ROUTE_CASES as usize, (ROUTE_CASES + PAGE) as usize),
         ..pager_image()

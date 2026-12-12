@@ -109,7 +109,7 @@ impl PageableCall {
         caller.receipts().forget(receive).unwrap();
         let [route_slot, receipt_slot] = delivered.as_slice().try_into().unwrap();
         let wire = |handle| caller.expose_handle(handle).unwrap().word();
-        super::user::configure_pageable_calls(
+        super::routed::configure_pageable_calls(
             wire(route_slot),
             wire(receipt_slot),
             route.id().words(),

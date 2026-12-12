@@ -84,6 +84,8 @@ mod paired_unit;
 mod peer_unit;
 mod projections;
 mod rooted_fund;
+#[path = "../../../../../../units/routed/mod.rs"]
+mod routed;
 mod shared;
 mod shared_peers;
 mod shared_stop;
