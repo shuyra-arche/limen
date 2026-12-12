@@ -167,6 +167,9 @@ impl Fixture {
             Ok(Progress::Completed)
         );
         self.irq.forget_retired(self.binding).unwrap();
+    }
+
+    pub(super) fn rebind(&mut self) {
         let control = (CageSource::from_owner(&self.cage), self.control);
         let next = self
             .irq
@@ -174,8 +177,7 @@ impl Fixture {
             .unwrap();
         assert_ne!(self.binding, next);
         assert!(self.irq.notify(self.binding, Slow).is_err());
-        self.irq.unbind(control, next, Slow).unwrap();
-        self.irq.retire_unprogrammed(next, Slow).unwrap();
+        self.binding = next;
     }
 
     #[inline(never)]

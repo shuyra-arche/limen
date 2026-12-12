@@ -128,7 +128,7 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
         rtc_bit
     );
     // This one-shot guest has no old uses of the fixture's private RAM.
-    let software = unsafe { binding::Fixture::new(boot, physical, rtc_id) };
+    let mut software = unsafe { binding::Fixture::new(boot, physical, rtc_id) };
     let first;
     let (prior, mut rtc_binding) = {
         let mut domain = unsafe { controller.access(&mut mapping, Barrier::native()) }.unwrap();
@@ -297,6 +297,47 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
         route_consumer::mask(&mut domain.control(&mut rtc_binding).unwrap());
         software.irq.settled(software.binding, receipt).unwrap();
         software.retire(program, &mut domain.control(&mut rtc_binding).unwrap());
+    }
+    // Reuse the same IRQ and receiver, including a new real device claim.
+    // The prior binding cannot consume a notification for this generation.
+    let retired = software.binding;
+    software.rebind();
+    let mut second = unsafe { domain.reserve(rtc_route, 3) }.unwrap();
+    let replacement = {
+        let mut native = domain.control(&mut second).unwrap();
+        software.irq.attach(software.binding, &native).unwrap();
+        let replacement = software.program(0);
+        assert_ne!(first, replacement);
+        assert_eq!(
+            unsafe { software.irq.drive(replacement, &mut native) },
+            Ok(Progress::Completed)
+        );
+        replacement
+    };
+    rtc::arm(&mut alarm, 1_000_000);
+    receive(clock);
+    {
+        let mut receiver = domain.receiver(destination, &local.external).unwrap();
+        let mut event = claim_consumer::receive(&mut receiver, rtc_id).unwrap();
+        let ticket = event.identity();
+        assert!(ticket.round() > receipt.round());
+        assert!(software.irq.receive(retired, &event, false, Slow).is_err());
+        software
+            .irq
+            .receive(software.binding, &event, false, Slow)
+            .unwrap();
+        software.consume();
+        rtc::clear(&mut alarm);
+        unsafe {
+            consumer::finish(&mut event, rtc_id, Completion::AwaitingAcceptance);
+            confirm_accepted(&mut event, ticket);
+            software.irq.settled(software.binding, ticket).unwrap();
+        }
+    }
+    assert!(domain.claim(index, &local.external).unwrap().is_none());
+    unsafe {
+        route_consumer::mask(&mut domain.control(&mut second).unwrap());
+        software.retire(replacement, &mut domain.control(&mut second).unwrap());
         domain.shut(index, &mut local.external).unwrap();
     }
     assert_eq!(domain.state(index), Ok(State::Shut));
@@ -308,11 +349,11 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
     );
     software.finish();
     boot_diagnostic::write(
-        "\nPASS IRQ binding PLIC RTC direct deferred recovery isolation reuse\n",
+        "\nPASS IRQ binding PLIC RTC direct deferred recovery isolation reuse generations=2\n",
     );
     boot_diagnostic::write("\nPASS external-route published=2 repeated=0 independent=1\n");
     boot_diagnostic::write(
-        "\nPASS plic uart=2 rtc=2 complete=4 contexts=2 shared-enable=1 duplicate=0 restored=1\n",
+        "\nPASS plic uart=2 rtc=3 complete=5 contexts=2 shared-enable=1 duplicate=0 restored=1\n",
     );
 }
 
