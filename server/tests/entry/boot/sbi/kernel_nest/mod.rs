@@ -2,6 +2,7 @@
 //! the original installed-use owner publish it as the first Kernel Nest.
 use core::{arch::asm, fmt::Write, mem::MaybeUninit, ptr};
 use guest::Boot;
+use metal_riscv64::mmu::boot::{DESCRIPTION, Image, STABLE, Tables};
 use {
     limen_server::{
         allocator::treaty::{
@@ -20,10 +21,7 @@ use {
         sync::treaty::TurnMode::Fast,
     },
     metal::{
-        boot::treaty::{
-            self,
-            address::{DESCRIPTION, Image, STABLE, Tables},
-        },
+        boot::treaty,
         description::treaty::devicetree::DeviceTree,
         memory::mmu::{
             internal::riscv64::{

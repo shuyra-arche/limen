@@ -4,6 +4,8 @@ mod registers;
 mod sv;
 #[cfg(all(target_arch = "riscv64", target_os = "none"))]
 pub use registers::*;
+#[cfg(all(target_arch = "riscv64", target_os = "none"))]
+pub mod boot;
 pub mod encoder;
 pub mod iommu;
 mod requester;

@@ -1,8 +1,5 @@
 //! Trusted image entry and early diagnostics.
 
-#[cfg(limen_handoff = "sbi")]
-pub mod address;
-
 #[cfg(limen_target)]
 pub use super::admission::Admission;
 

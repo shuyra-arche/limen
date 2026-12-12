@@ -1,11 +1,16 @@
 //! Bounded Sv39 address handoff for a trusted RV64 major image.
-use crate::memory::mmu::{
-    internal::riscv64::{context::Context, format::Format},
-    native_ops::riscv_translation,
-};
-use crate::model::{ByteLength, PhysicalAddress, PhysicalRange};
-use crate::{memory::mmu::riscv64::BootHandoff, processor::execution::riscv64::SIE};
 use core::ops::Range;
+use metal::memory::mmu::{
+    internal::riscv64::{context::Context, format::Format},
+    riscv64::SupervisorOperations,
+};
+use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
+use metal::{memory::mmu::riscv64::BootHandoff, processor::execution::riscv64::SIE};
+
+// The handoff and live root must use the same image-selected transport.
+unsafe extern "Rust" {
+    safe static LIMEN_RISCV_TRANSLATION: SupervisorOperations;
+}
 
 const PAGE: usize = 4096;
 const SLOTS: usize = 512;
@@ -366,7 +371,7 @@ impl Prepared<'static> {
         expected_header: u64,
         arguments: [usize; 2],
     ) -> Result<core::convert::Infallible, Reject> {
-        let operations = riscv_translation();
+        let operations = &LIMEN_RISCV_TRANSLATION;
         let before = unsafe { (operations.boot_controls)() };
         if before.satp != 0
             || before.status & SIE != 0

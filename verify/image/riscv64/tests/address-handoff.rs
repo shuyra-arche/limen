@@ -6,7 +6,7 @@
 
 use core::fmt::Write;
 use guest::{Boot, platform};
-use metal::boot::treaty::address::{Image, Reject, STABLE, Tables};
+use metal_riscv64::mmu::boot::{Image, Reject, STABLE, Tables};
 
 #[path = "../../../../server/tests/entry/boot/sbi/address.rs"]
 mod witness;
