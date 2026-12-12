@@ -22,15 +22,12 @@ use {
     metal::processor::treaty::DispatchSet,
 };
 
-use super::{
-    ExecutionProvider, RouteTarget, ServiceError,
-    call::{reject_cage, reject_pend},
-};
+use crate::units::request::{DispatchError, RouteTarget, Routes, reject_cage, reject_pend};
 
 /// Trusted publication and durable wait custody. A dispatcher need only
 /// receive this provider and the exact route to service its accepted wait.
 pub struct SignProvider<const N: usize> {
-    routes: ExecutionProvider,
+    routes: Routes,
     tick: &'static Tick<N>,
     tocks: TurnLock<Tocks<WaitTarget, 1>>,
 }
@@ -38,7 +35,7 @@ pub struct SignProvider<const N: usize> {
 impl<const N: usize> SignProvider<N> {
     pub fn new(units: &'static UnitPool, tick: &'static Tick<N>) -> Result<Self, request::Error> {
         Ok(Self {
-            routes: ExecutionProvider::for_contract(units, Contract::Sign)?,
+            routes: Routes::new(units, Contract::Sign)?,
             tick,
             tocks: TurnLock::new(Tocks::new()),
         })
@@ -73,7 +70,7 @@ impl<const N: usize> SignProvider<N> {
         route: &RouteAccess,
         room: &Room,
         call: Occupancy,
-    ) -> Result<(), ServiceError> {
+    ) -> Result<(), DispatchError> {
         self.routes.withdraw_call(route, room, call)
     }
 
@@ -83,7 +80,7 @@ impl<const N: usize> SignProvider<N> {
         route: &RouteAccess,
         room: &Room,
         dispatchers: &DispatchSet<Occupancy>,
-    ) -> Result<bool, ServiceError> {
+    ) -> Result<bool, DispatchError> {
         self.routes.check_dispatcher(room, dispatchers)?;
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
@@ -97,13 +94,16 @@ impl<const N: usize> SignProvider<N> {
                     .expect("Room")
                     .call_departed(call)?;
             }
-            Ok::<_, ServiceError>(pending)
+            Ok::<_, DispatchError>(pending)
         })??;
         let Some(pending @ (_, request)) = pending else {
             return Ok(false);
         };
         let Operation::SignWait(source) = request.operation else {
-            return self.routes.commit_call(route, room, dispatchers);
+            return match request.operation {
+                Operation::Inspect => self.routes.inspect(route, room, pending),
+                _ => Err(request::Error::Denied.into()),
+            };
         };
 
         let units = self.routes.units;
@@ -260,14 +260,14 @@ impl<const N: usize> SignProvider<N> {
         route: &RouteAccess,
         room: &Room,
         dispatchers: &DispatchSet<Occupancy>,
-    ) -> Result<bool, ServiceError> {
+    ) -> Result<bool, DispatchError> {
         self.routes.check_dispatcher(room, dispatchers)?;
         let settled = self.settle(route)?;
         let returned = self.routes.recover_call(route, room, dispatchers)?;
         Ok(settled || returned)
     }
 
-    fn admitted(&self, route: &RouteAccess) -> Result<Option<AdmittedWait>, ServiceError> {
+    fn admitted(&self, route: &RouteAccess) -> Result<Option<AdmittedWait>, DispatchError> {
         let mut work = TurnWorkspace::<1>::new();
         let mut plan = work.plan();
         route.plan_call(&mut plan);
@@ -276,7 +276,7 @@ impl<const N: usize> SignProvider<N> {
         })?
     }
 
-    fn settle(&self, route: &RouteAccess) -> Result<bool, ServiceError> {
+    fn settle(&self, route: &RouteAccess) -> Result<bool, DispatchError> {
         let Some(original) = self.admitted(route)? else {
             return Ok(false);
         };
@@ -288,7 +288,7 @@ impl<const N: usize> SignProvider<N> {
         let result = (|| {
             self.tick
                 .service_grants(link, member, 1)
-                .map_err(ServiceError::Sign)?;
+                .map_err(DispatchError::Sign)?;
             let grant = self
                 .tick
                 .locate_observation(link, member)??
@@ -330,7 +330,7 @@ impl<const N: usize> SignProvider<N> {
                             let Some(outcome) = self
                                 .tick
                                 .condition_held(held)
-                                .map_err(|error| ServiceError::Sign(error.into()))?
+                                .map_err(|error| DispatchError::Sign(error.into()))?
                             else {
                                 return Ok(false);
                             };

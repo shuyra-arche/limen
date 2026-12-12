@@ -43,7 +43,7 @@ static PAGEABLE_CALL: TurnLock<Option<PageableCall>> = TurnLock::new(None);
 type RouteGrant = limen_server::units::request::Grant;
 
 struct PageableCall {
-    provider: limen_server::cross::service::ExecutionProvider,
+    provider: limen_server::units::execution::ExecutionProvider,
     route: limen_server::units::request::RouteAccess,
     issuer: cage::CageOwner,
     caller: cage::CageOwner,
@@ -69,8 +69,8 @@ impl PageableCall {
         records: &'static PendPool<RouteGrant>,
     ) -> Self {
         use limen_server::{
-            cross::service::{ExecutionProvider, RouteTarget},
             units::request::{ReceiptRights, RouteSlot},
+            units::{execution::ExecutionProvider, request::RouteTarget},
         };
         static ISSUER: CageStorage = CageStorage::new();
         static CALLER: CageStorage = CageStorage::new();

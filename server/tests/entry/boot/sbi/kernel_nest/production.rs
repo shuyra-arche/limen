@@ -34,13 +34,16 @@ use {
                 self,
                 establishment::{EstablishError, establish_with_stacks},
             },
-            service::{ExecutionProvider, RouteTarget, StartupRoute},
         },
         entry::{
             boot::seal::{FirstUnits, Launch, Prepared, Runtime, Seal},
             hook,
         },
         units::request::{Grant, ReceiptRights, RouteAccess, RouteSlot},
+        units::{
+            execution::{ExecutionProvider, StartupRoute},
+            request::RouteTarget,
+        },
         utils::{
             allocator::treaty::{
                 Allowance,

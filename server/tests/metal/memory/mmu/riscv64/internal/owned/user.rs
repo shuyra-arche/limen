@@ -1283,9 +1283,9 @@ pub(super) fn check_route(
                 founding::create_user_local,
                 holding::CageSource,
                 occupancy::{entry, leave},
-                service::{ExecutionProvider, RouteTarget},
             },
             units::request::{self, ReceiptRights, RouteSlot},
+            units::{execution::ExecutionProvider, request::RouteTarget},
         },
         metal::processor::treaty::user::Image,
     };
@@ -1512,9 +1512,12 @@ pub(super) fn check_submit(
                 founding::{create_user_local, create_with_context_permit},
                 holding::{CageSource, unit::transfer_permit_to_cage},
                 occupancy::{entry, leave},
-                service::{ExecutionProvider, RouteTarget, ServiceError},
             },
             units::request::{ReceiptRights, RouteSlot},
+            units::{
+                execution::ExecutionProvider,
+                request::{DispatchError, RouteTarget},
+            },
         },
         metal::processor::treaty::user::Image,
     };
@@ -1744,7 +1747,7 @@ pub(super) fn check_submit(
     admission::submit(&execution.units, &execution.room, caller).unwrap();
     let first = depart(caller);
     assert_eq!(RAN.load(Relaxed), 0);
-    assert_eq!(service(), Err(ServiceError::Room(room::Error::Busy)));
+    assert_eq!(service(), Err(DispatchError::Room(room::Error::Busy)));
     vacate(first);
     assert_eq!(
         entry::enter(
@@ -2031,9 +2034,12 @@ pub(super) fn check_recall_wait(
                 founding::create_user_local,
                 holding::CageSource,
                 occupancy::{entry, leave},
-                service::{ExecutionProvider, RouteTarget, ServiceError},
             },
             units::request::{ReceiptRights, RouteSlot},
+            units::{
+                execution::ExecutionProvider,
+                request::{DispatchError, RouteTarget},
+            },
         },
         metal::processor::treaty::user::Image,
     };
@@ -2207,7 +2213,7 @@ pub(super) fn check_recall_wait(
         .unwrap();
     assert_eq!(
         provider.withdraw_call(&route, &execution.room, second),
-        Err(ServiceError::Room(room::Error::Gone))
+        Err(DispatchError::Room(room::Error::Gone))
     );
     assert_eq!(commit(), Ok(true));
     assert_eq!(recover(), Ok(false));

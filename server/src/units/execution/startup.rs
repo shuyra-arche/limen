@@ -39,7 +39,7 @@ impl StartupRoute {
     }
 
     pub(crate) fn discover(self, units: &UnitPool, user: UnitId) -> Result<AuthorizedRoute, Error> {
-        if !core::ptr::eq(self.provider.units, units) {
+        if !core::ptr::eq(self.provider.routes.units, units) {
             return Err(Error::Denied);
         }
         let mut probe = TurnWorkspace::<2>::new();
@@ -60,6 +60,7 @@ impl StartupRoute {
     ) -> Result<[HoldingAccess<Grant>; 2], Error> {
         let proof = self
             .provider
+            .routes
             .call_cage(held, user, self.cage)
             .map_err(|_| Error::Denied)?;
         Ok([
@@ -92,7 +93,7 @@ impl AuthorizedRoute {
         if source.holdings(held, user)? != pair
             || source
                 .route
-                .work(held, &source.provider.supply)?
+                .work(held, &source.provider.routes.supply)?
                 .admit()
                 .is_err()
         {

@@ -12,7 +12,5 @@ pub mod occupancy;
 pub mod pact;
 pub mod park;
 pub mod participation;
-#[cfg(limen_target)]
-pub mod service;
 pub mod span;
 pub mod usage;

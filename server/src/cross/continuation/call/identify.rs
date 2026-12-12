@@ -119,7 +119,7 @@ fn identify(current: &Current, request: Identify) -> Result<RouteId, Error> {
     })?
 }
 
-pub(in crate::cross) fn reply(current: &Current, request: Identify) -> [u64; 3] {
+pub(in crate::cross::continuation) fn reply(current: &Current, request: Identify) -> [u64; 3] {
     match identify(current, request) {
         Ok(id) => {
             let [low, high] = id.words();

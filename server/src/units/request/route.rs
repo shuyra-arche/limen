@@ -180,3 +180,18 @@ impl RouteAccess {
         self.owner.matches(candidate)
     }
 }
+
+impl Contract {
+    pub(crate) fn capture(
+        self,
+        request: &limen_treaty::routing::Request,
+    ) -> Result<record::Operation, limen_treaty::units::RegisterError> {
+        use limen_treaty::units::{communication::sign::Wait, execution::Submit};
+        match self {
+            Self::Execution => {
+                Submit::capture(request).map(|submit| record::Operation::Submit(submit.0))
+            }
+            Self::Sign => Wait::capture(request).map(|wait| record::Operation::SignWait(wait.0)),
+        }
+    }
+}

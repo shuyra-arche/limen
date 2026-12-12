@@ -22,9 +22,12 @@ use {
             founding::create_user_local,
             holding::CageSource,
             occupancy::{entry, leave},
-            service::{RouteTarget, ServiceError, SignProvider},
         },
         units::request::{Grant, ReceiptRights, RouteSlot},
+        units::{
+            communication::sign::SignProvider,
+            request::{DispatchError, RouteTarget},
+        },
     },
     metal::processor::treaty::user::Image,
 };
@@ -208,7 +211,7 @@ pub(in super::super) fn check(
     let original = enter().unwrap().unwrap();
     assert_eq!(original.unit(), requestor);
     // SR0 records the current admission gate. SR5 separates Arm from return.
-    assert_eq!(accept(), Err(ServiceError::Room(room::Error::Busy)));
+    assert_eq!(accept(), Err(DispatchError::Room(room::Error::Busy)));
     leave::vacate(units, room, dispatchers, original).unwrap();
     assert_eq!(accept(), Ok(true));
     assert_eq!(accept(), Ok(false));
@@ -223,7 +226,7 @@ pub(in super::super) fn check(
     assert_ne!(resumed, waiter);
     assert_eq!(
         provider.withdraw_call(&route, room, waiter),
-        Err(ServiceError::Room(room::Error::Gone))
+        Err(DispatchError::Room(room::Error::Gone))
     );
     assert_eq!(recover(), Ok(false));
     assert_eq!(enter(), Ok(None));

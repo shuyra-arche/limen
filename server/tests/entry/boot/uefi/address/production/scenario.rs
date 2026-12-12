@@ -27,10 +27,13 @@ use {
             holding::unit::transfer_permit_to_cage,
             occupancy::{entry, leave},
             participation,
-            service::{ExecutionProvider, RouteTarget, StartupRoute},
         },
         entry::boot::seal::{FirstUnits, Launch, Prepared, Runtime, Seal},
         units::request::{Grant, ReceiptRights, RouteAccess, RouteSlot},
+        units::{
+            execution::{ExecutionProvider, StartupRoute},
+            request::RouteTarget,
+        },
         utils::sync::treaty::TurnMode::Fast,
     },
     metal::{

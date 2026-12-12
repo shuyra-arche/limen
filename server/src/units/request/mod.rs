@@ -1,4 +1,7 @@
 //! Provider-owned request storage and the public relationship's local rules.
+mod delivery;
+mod inspect;
+mod provider;
 mod receipt;
 mod record;
 mod route;
@@ -48,3 +51,8 @@ impl From<unit::Error> for Error {
         Self::Unit(error)
     }
 }
+
+pub use delivery::DispatchError;
+pub(crate) use delivery::result_for;
+pub use provider::RouteTarget;
+pub(super) use provider::{Routes, reject_cage, reject_pend};

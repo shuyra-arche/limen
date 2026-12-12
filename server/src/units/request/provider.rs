@@ -1,35 +1,26 @@
-//! The initial Execution provider's protected publication boundary.
-
-pub(super) mod call;
-pub(super) mod identify;
-pub use call::ServiceError;
-mod sign;
-pub use sign::SignProvider;
-#[cfg(limen_target)]
-mod startup;
-#[cfg(limen_target)]
-pub use startup::StartupRoute;
-
+//! Each provider has its own namespace and protected publication scope.
 use {
     crate::{
         basis::{
-            cage::{CageOwner, InitialReceive},
-            pend::{BranchRevoker, PendPool},
-            unit::UnitId,
+            cage::{self, CageOwner, InitialReceive},
+            pend::{self, BranchRevoker, HoldingAccess, PendPool},
+            room::{Occupancy, Room},
+            unit::{self, UnitId},
         },
-        cross::continuation::{ExecutionEntry, UnitPool},
+        cross::continuation::{ExecutionEntry, UnitPool, check_dispatchers},
         units::request::{
-            Contract, Error, Grant, PreparedRoute, Provision, ReceiptRights, RouteAccess, RouteSlot,
+            Contract, DispatchError, Error, Grant, Incoming, PreparedRoute, Provision,
+            ReceiptRights, Rejection, RouteAccess, RouteSlot,
         },
-        utils::sync::treaty::{TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
     metal::memory::mmu::internal::supports_user_buffer,
+    metal::processor::treaty::DispatchSet,
 };
 
-/// Trusted fixed-local scope over the actual Execution provider's records.
-pub struct ExecutionProvider {
-    units: &'static UnitPool,
-    supply: Provision,
+pub(in crate::units) struct Routes {
+    pub(in crate::units) units: &'static UnitPool,
+    pub(in crate::units) supply: Provision,
     contract: Contract,
 }
 
@@ -40,8 +31,8 @@ pub struct RouteTarget<'a> {
     pub rights: ReceiptRights,
 }
 
-impl ExecutionProvider {
-    fn describe_route(
+impl Routes {
+    pub(super) fn describe_route(
         &self,
         id: crate::units::request::RouteId,
     ) -> limen_treaty::routing::InspectedRoute {
@@ -56,11 +47,10 @@ impl ExecutionProvider {
         }
     }
 
-    pub fn new(units: &'static UnitPool) -> Result<Self, Error> {
-        Self::for_contract(units, Contract::Execution)
-    }
-
-    fn for_contract(units: &'static UnitPool, contract: Contract) -> Result<Self, Error> {
+    pub(in crate::units) fn new(
+        units: &'static UnitPool,
+        contract: Contract,
+    ) -> Result<Self, Error> {
         Ok(Self {
             units,
             supply: Provision::new()?,
@@ -162,5 +152,76 @@ impl ExecutionProvider {
                 inspect,
             )
         })?
+    }
+}
+
+impl Routes {
+    pub(in crate::units) fn check_dispatcher(
+        &self,
+        room: &Room,
+        dispatchers: &DispatchSet<Occupancy>,
+    ) -> Result<(), DispatchError> {
+        room.check_scope(self.units.scope)?;
+        check_dispatchers(room, dispatchers).map_err(|_| DispatchError::WrongDispatcher)?;
+        dispatchers
+            .resident_dispatcher()
+            .map_err(|_| DispatchError::WrongDispatcher)?;
+        Ok(())
+    }
+
+    pub(in crate::units) fn call_cage(
+        &self,
+        held: &mut TurnAccess<'_>,
+        unit: unit::UnitId,
+        cage: cage::CageLocator,
+    ) -> Result<cage::BindingRef, Rejection> {
+        let units = held.access(&self.units.state).ok_or(Rejection::Stale)?;
+        let (binding, _) = units.live(unit).map_err(|_| Rejection::Stale)?;
+        let binding = binding.cage.as_ref().ok_or(Rejection::Stale)?;
+        if binding.reference() != cage {
+            return Err(Rejection::Stale);
+        }
+        Ok(binding.proof())
+    }
+
+    pub(in crate::units) fn check_route(
+        &self,
+        owner: &RouteAccess,
+        held: &mut TurnAccess<'_>,
+        request: Incoming,
+        discovered: HoldingAccess<Grant>,
+    ) -> Result<cage::BindingRef, Rejection> {
+        let binding = self.call_cage(held, request.call.unit(), request.cage)?;
+        let route = request
+            .cage
+            .holding::<Grant>(held, request.entry, Some(binding))
+            .map_err(reject_cage)?;
+        if route != discovered
+            || route.pend_id() != request.pend
+            || !owner.matches_route(
+                route
+                    .resolve(held)
+                    .map_err(reject_pend)?
+                    .request_route()
+                    .map_err(|_| Rejection::Denied)?,
+            )
+        {
+            return Err(Rejection::Denied);
+        }
+        Ok(binding)
+    }
+}
+pub(in crate::units) fn reject_cage(error: cage::Error) -> Rejection {
+    match error {
+        cage::Error::TypeMismatch | cage::Error::WrongAudience => Rejection::Denied,
+        _ => Rejection::Stale,
+    }
+}
+
+pub(in crate::units) fn reject_pend(error: pend::Error) -> Rejection {
+    match error {
+        pend::Error::Exhausted => Rejection::Stale,
+        pend::Error::Capacity => Rejection::Capacity,
+        _ => Rejection::Denied,
     }
 }
