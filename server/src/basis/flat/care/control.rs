@@ -5,7 +5,7 @@ use crate::basis::{
     cell::ControlRef,
     pend::{HoldingAccess, HoldingLocator},
 };
-use crate::metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace};
+use crate::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace};
 
 use super::super::{
     Error, Flat, FlatId, FlatPermit, FlatRight, HeldAt, RecoveryHolding, RecoveryPermit,

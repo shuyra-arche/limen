@@ -1,23 +1,25 @@
 //! Original funded Executor participation and finite period supply.
-use crate::{
-    basis::{
-        room::{FundId, Occupancy, PeriodKey, PeriodRecord, PeriodSettlement, Room, Schedule},
-        sign::{Sign, SignId},
-    },
-    cross::{
-        continuation::check_dispatchers,
-        custody::internal::Binding,
-        occupancy::charge::{FundError, Reason as Error, dispatcher},
-        participation::qualify_attachment,
+use core::{ptr, time::Duration};
+use {
+    crate::{
+        basis::{
+            room::{FundId, Occupancy, PeriodKey, PeriodRecord, PeriodSettlement, Room, Schedule},
+            sign::{Sign, SignId},
+        },
+        cross::{
+            continuation::check_dispatchers,
+            custody::internal::Binding,
+            occupancy::charge::{FundError, Reason as Error, dispatcher},
+            participation::qualify_attachment,
+        },
+        sync::treaty::{TurnMode, TurnWorkspace},
     },
     metal::{
         chrono::treaty::{Deadline, LocalTiming, StopBounds},
         interrupt::treaty::{StopFailure, StopTimer},
         processor::treaty::{self, DispatchSet},
-        sync::treaty::{TurnMode, TurnWorkspace},
     },
 };
-use core::{ptr, time::Duration};
 
 pub struct FundConfig<'clock> {
     /// First certified ordinary window. The supplied record count fixes the
@@ -26,7 +28,7 @@ pub struct FundConfig<'clock> {
     pub shuts: Deadline<'clock>,
     pub quota: Duration,
     pub ceiling: Duration,
-    pub stop: crate::metal::chrono::treaty::StopBounds,
+    pub stop: metal::chrono::treaty::StopBounds,
 }
 
 /// Rejection leaves the original comparator and its effects with the caller.
@@ -171,7 +173,7 @@ fn attach(
         (|| {
             check_dispatchers(room, dispatchers).map_err(|_| super::Error::Protection)?;
             let local = dispatchers.resident_dispatcher()?;
-            if crate::metal::sync::treaty::turn_capacity().ok_or(super::Error::Protection)?
+            if crate::sync::treaty::turn_capacity().ok_or(super::Error::Protection)?
                 < room.settlement_nodes
             {
                 return Err(super::Error::Capacity);

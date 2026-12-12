@@ -1,23 +1,25 @@
 //! A fixed-local Sign provider for an untimed Wait on one authorized Tick.
 
-use crate::{
-    basis::{
-        cage::CageOwner,
-        pend::{
-            self, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, PendPool,
+use {
+    crate::{
+        basis::{
+            cage::CageOwner,
+            pend::{
+                self, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, PendPool,
+            },
+            room::{Occupancy, Room},
+            service::{
+                self, AdmittedWait, Contract, Decision, Grant, Operation, Rejection, RouteAccess,
+                RouteSlot, WaitTarget,
+            },
+            sign::{
+                Member, SignPermit, SignRights, Tick, Tocks, WaitError, WaitOutcome, WaitSetId,
+            },
         },
-        room::{Occupancy, Room},
-        service::{
-            self, AdmittedWait, Contract, Decision, Grant, Operation, Rejection, RouteAccess,
-            RouteSlot, WaitTarget,
-        },
-        sign::{Member, SignPermit, SignRights, Tick, Tocks, WaitError, WaitOutcome, WaitSetId},
-    },
-    cross::continuation::UnitPool,
-    metal::{
-        processor::treaty::DispatchSet,
+        cross::continuation::UnitPool,
         sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnWorkspace},
     },
+    metal::processor::treaty::DispatchSet,
 };
 
 use super::{

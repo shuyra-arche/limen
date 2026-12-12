@@ -13,16 +13,16 @@ use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
 use limen_server::cross::participation::Error as ParticipationError;
-use limen_server::metal::processor::treaty::DispatchError;
-use limen_server::metal::processor::treaty::RuntimeEntry;
-use limen_server::metal::{processor::treaty::Stack, sync::treaty::Supply};
+use metal::processor::treaty::DispatchError;
+use metal::processor::treaty::RuntimeEntry;
+use {limen_server::sync::treaty::Supply, metal::processor::treaty::Stack};
 pub const MAJOR_BYTES: usize = 40 * 1024;
 pub const MAJOR_NODES: usize = 5;
 const MINOR_BYTES: usize = 32 * 1024;
 const MINOR_NODES: usize = 3;
 
-use limen_server::metal::platform::{boot::treaty::write, firmware::treaty::sbi::HartService};
-use limen_server::metal::processor::treaty::{Minor, StartError, Startup};
+use metal::processor::treaty::{Minor, StartError, Startup};
+use metal::{boot::treaty::write, firmware::treaty::sbi::HartService};
 
 use core::{
     fmt::{self, Write},
@@ -49,14 +49,14 @@ mod snapshot;
 #[path = "../../metal/sync/turn/native.rs"]
 mod turn;
 
-use limen_server::metal::sync::treaty::TurnLock;
+use limen_server::sync::treaty::TurnLock;
 static LEAVE: TurnLock<()> = TurnLock::new(());
 
 static mut STACKS: Stacks = Stacks::new();
 static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<3> = Participants::new();
-static mut DISPATCHERS: limen_server::metal::processor::treaty::Dispatchers<Occupancy, 3> =
-    limen_server::metal::processor::treaty::Dispatchers::new();
+static mut DISPATCHERS: metal::processor::treaty::Dispatchers<Occupancy, 3> =
+    metal::processor::treaty::Dispatchers::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY }; 4];
 static MINOR_STACK: Stack<MINOR_BYTES> = Stack::new();
 static MINOR_LOCAL: LocalStorage<MINOR_NODES> = LocalStorage::with_idle(Supply::new());

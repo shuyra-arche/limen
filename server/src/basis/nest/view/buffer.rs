@@ -1,15 +1,18 @@
 //! Exact scoped access to a resident User recovery View.
 
 use super::{ViewAdmission, ViewId, ViewPhase};
-use crate::{
-    basis::{
-        cell::Rights,
-        nest::{DeckLocator, Error, Placement},
-        unit::UnitId,
-    },
-    metal::{memory::mmu::treaty::Privilege, sync::treaty::TurnAccess},
-};
 use limen_treaty::model::{ByteLength, NestAddress};
+use {
+    crate::{
+        basis::{
+            cell::Rights,
+            nest::{DeckLocator, Error, Placement},
+            unit::UnitId,
+        },
+        sync::treaty::TurnAccess,
+    },
+    metal::memory::mmu::treaty::Privilege,
+};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) struct BufferPosition {

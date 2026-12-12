@@ -17,11 +17,8 @@ use limen_server::{
             End, Error as UnitError, ObserverStorage, UnitId, UnitPermit, UnitRecord, UnitRights,
         },
     },
-    cross::{
-        park::Error,
-        park::{self as handoff, WaitProgress, WaitSet, WaitSource},
-    },
-    metal::sync::treaty::{TurnLock, TurnMode::Fast},
+    cross::park::{self as handoff, Error, WaitProgress, WaitSet, WaitSource},
+    sync::treaty::{TurnLock, TurnMode::Fast},
 };
 
 type Completion = WaitSet<1, 1>;

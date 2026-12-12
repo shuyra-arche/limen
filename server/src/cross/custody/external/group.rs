@@ -3,13 +3,13 @@
 //! use must return before its primary owner can withdraw and return the tree.
 use super::link::*;
 use super::{Error, RequesterAssociation, RequesterControl, RequesterSlot};
-use crate::metal::memory::mmu::external::iommu::Binding;
-use crate::metal::memory::mmu::treaty::external::peer::Peer;
-pub use crate::metal::memory::mmu::treaty::external::peer::RequesterPeer;
-use crate::metal::memory::mmu::treaty::external::source::SourceProvider;
-use {
-    crate::metal::memory::mmu::external::iommu,
-    metal::description::treaty::devicetree::{DeviceTree, NodeId},
+use metal::memory::mmu::external::iommu::Binding;
+use metal::memory::mmu::treaty::external::peer::Peer;
+pub use metal::memory::mmu::treaty::external::peer::RequesterPeer;
+use metal::memory::mmu::treaty::external::source::SourceProvider;
+use metal::{
+    description::treaty::devicetree::{DeviceTree, NodeId},
+    memory::mmu::external::iommu,
 };
 
 /// State owned by the original source during its binding. The peer's binding
@@ -91,8 +91,8 @@ impl RequesterSlot {
             == Ok(local.input)
             && local
                 .control
-                .rv_route(tree, host, requesters[1], &peer.control.function)
-                == Ok(peer.input)
+                .rv_route(tree, host, requesters[1], peer.function())
+                == Ok(peer.input())
         {
             return Ok(());
         }
@@ -116,7 +116,7 @@ impl RequesterSlot {
         let binding = peer.binding();
         Ok(RequesterPairObservation {
             peer: binding,
-            pending: [current.command_pending, peer.pending],
+            pending: [current.command_pending, peer.pending()],
         })
     }
 
@@ -130,7 +130,7 @@ impl RequesterSlot {
             || local.position.association().is_some()
             || local.command.is_some()
             || local.position.reservation().is_some()
-            || peer.pending
+            || peer.pending()
             || peer.binding().is_some()
         {
             return Err(Error::Busy);
@@ -144,7 +144,7 @@ impl RequesterSlot {
                 controller,
                 function: local.control.function,
             },
-            local.peer.expect("original peer").control,
+            local.peer.expect("original peer").into_control(),
         ))
     }
 }

@@ -1,5 +1,6 @@
 use metal::description::treaty::devicetree::{DeviceTree, Error};
 
+#[path = "../../../../../../metal/tests/description/devicetree/fixture.rs"]
 mod fixture;
 use fixture::Fixture;
 

@@ -6,7 +6,7 @@ use limen_server::{
         pend::{RecordCursor, RecordDiscovery},
         unit::UnitCustody,
     },
-    metal::sync::treaty::TurnMode::Slow,
+    sync::treaty::TurnMode::Slow,
 };
 
 #[inline(never)]

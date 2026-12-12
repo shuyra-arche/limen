@@ -1,18 +1,22 @@
 use core::arch::asm;
 use core::fmt::Write;
 use limen_server::entry::boot;
-use limen_server::metal::interrupt::aarch64::gic::GicV3;
-use limen_server::metal::platform::boot::treaty as boot_diagnostic;
-use limen_server::metal::processor::treaty::Startup;
-use limen_server::metal::{
+use metal::boot::treaty as boot_diagnostic;
+use metal::interrupt::aarch64::gic::GicV3;
+use metal::processor::treaty::Startup;
+use metal::{
     chrono::aarch64::{counter::VirtualCounter, description::GenericCounter},
+    firmware::treaty::psci::Psci,
     interrupt::aarch64::{
         gic::{Trigger, cpu_interface, redistributor::input::description::PrivateInterrupts},
         internal::timer::GenericTimer,
     },
-    platform::firmware::treaty::psci::Psci,
 };
-use {metal::description::treaty::devicetree::{DeviceTree, Error as TreeError}, limen_server::metal::{platform::firmware::treaty::psci::{Conduit, PsciDescription, starts_with_psci}, processor::description::aarch64::cpu::Aarch64Cpus}};
+use metal::{
+    description::treaty::devicetree::{DeviceTree, Error as TreeError},
+    firmware::treaty::psci::{Conduit, PsciDescription, starts_with_psci},
+    processor::description::aarch64::cpu::Aarch64Cpus,
+};
 use uefi::Status;
 use uefi::{
     boot::PAGE_SIZE,
@@ -37,8 +41,8 @@ fn conduit() -> Conduit {
         Conduit::Smc
     }
 }
-pub(super) static TERMINAL: limen_server::metal::processor::treaty::Terminal =
-    limen_server::metal::processor::treaty::Terminal::new(
+pub(super) static TERMINAL: metal::processor::treaty::Terminal =
+    metal::processor::treaty::Terminal::new(
         Some(|b| unsafe { pl011::write_byte(UART.load(Ordering::Acquire), b) }),
         Some(|_| unsafe { conduit().system_off::<PsciTransport>() }),
     );

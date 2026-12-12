@@ -8,7 +8,14 @@ use guest::LocalStorage;
 use limen_server::cross::custody::internal::{
     Binding, Custody, DeckSlot, Effects, Progress as CpuProgress, SharedAssociations,
 };
-use {limen_server::metal::{memory::mmu::{internal::Peer, treaty::SwitchError}, processor::treaty::{Minor, RiscvCpus, Stack, Startup}, sync::treaty::Supply}, metal::description::treaty::devicetree::DeviceTree};
+use {
+    limen_server::sync::treaty::Supply,
+    metal::{
+        description::treaty::devicetree::DeviceTree,
+        memory::mmu::{internal::Peer, treaty::SwitchError},
+        processor::treaty::{Minor, RiscvCpus, Stack, Startup},
+    },
+};
 
 static STACKS: [Stack<{ 32 * 1024 }>; 2] = [const { Stack::new() }; 2];
 static LOCALS: [LocalStorage<5>; 2] = [const { LocalStorage::with_idle(Supply::new()) }; 2];
@@ -157,7 +164,7 @@ pub(super) fn accept_context(
 
 fn take_context(
     rendezvous: &Rendezvous,
-    control: limen_server::metal::memory::mmu::treaty::LocalContext<'static>,
+    control: metal::memory::mmu::treaty::LocalContext<'static>,
 ) {
     rendezvous.receive(Step::AcceptContext);
     let Transfer {
@@ -166,9 +173,8 @@ fn take_context(
         physical,
         previous,
     } = *unsafe { TRANSFER.load(Acquire).as_ref() }.unwrap();
-    static mut CONTROL: MaybeUninit<
-        limen_server::metal::memory::mmu::treaty::LocalContext<'static>,
-    > = MaybeUninit::uninit();
+    static mut CONTROL: MaybeUninit<metal::memory::mmu::treaty::LocalContext<'static>> =
+        MaybeUninit::uninit();
     static mut SLOT: MaybeUninit<DeckSlot> = MaybeUninit::uninit();
     static mut EFFECTS: Effects<1> = Effects::new();
     let control = unsafe { (&mut *(&raw mut CONTROL)).write(control) };

@@ -1,19 +1,19 @@
 //! Fixed processor access and unchanged physical ranges.
-use crate::{
-    basis::{
-        cell::{Rights, UseId, UseReceiver},
-        nest::{
-            CustodyPosition, DeckId, DeckPermit, DeckPublication, Error, Exclusion, Nest,
-            NestLocator, NestManagement, Phase, Placement, Progress, ViewId, ViewPhase,
-            ViewProgress,
+use {
+    crate::{
+        basis::{
+            cell::{Rights, UseId, UseReceiver},
+            nest::{
+                CustodyPosition, DeckId, DeckPermit, DeckPublication, Error, Exclusion, Nest,
+                NestLocator, NestManagement, Phase, Placement, Progress, ViewId, ViewPhase,
+                ViewProgress,
+            },
+            pend::{BranchRevoker, CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
-        pend::{BranchRevoker, CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
-    },
-    metal::{
         identity::treaty::Slot,
-        memory::mmu::treaty::{Context, LocalContext},
         sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
+    metal::memory::mmu::treaty::{Context, LocalContext},
 };
 use {
     limen_treaty::model::NestRange,

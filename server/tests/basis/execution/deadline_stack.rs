@@ -1,7 +1,7 @@
 //! Native stack supply and touch measurements for the composed deadline guest.
 
 use core::fmt::Write;
-use limen_server::{basis::unit::Stacks, metal::processor::treaty::Stack};
+use {limen_server::basis::unit::Stacks, metal::processor::treaty::Stack};
 
 // The composed guest runs the maximum 32-source Arm and native Stop/recovery.
 // Its image, not the kernel's default stack profile, pays for both stacks.
@@ -24,7 +24,7 @@ pub(super) fn supply(stacks: &mut Stacks) {
 pub(super) fn report() {
     // The original Units have all been reaped; none of these bytes is active.
     let resources = unsafe { &*(&raw const UNIT_STACKS) };
-    let mut console = limen_server::metal::platform::boot::treaty::console().unwrap();
+    let mut console = metal::boot::treaty::console().unwrap();
     for (index, storage) in resources.iter().enumerate() {
         let range = storage.range();
         let first_changed = range

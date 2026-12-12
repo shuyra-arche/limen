@@ -6,7 +6,7 @@ use crate::{
     basis::pend::{
         BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot, PendPool,
     },
-    metal::sync::treaty::{TurnMode, TurnWorkspace},
+    sync::treaty::{TurnMode, TurnWorkspace},
 };
 
 /// Only this authority owner can construct a checked child admission.

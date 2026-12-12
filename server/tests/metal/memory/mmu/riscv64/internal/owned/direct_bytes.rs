@@ -326,7 +326,7 @@ pub(super) fn check(
             break;
         }
     }
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS bare-direct-byte read=1 write=1 revoke=1 consumer-close=1 cell-close=1 caller-exit=1 original-refund=1\n",
     );
 }

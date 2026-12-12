@@ -12,9 +12,9 @@ use super::{
     Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingAccess, HoldingLocator, SlotObservation,
     TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, care::control,
 };
+use crate::allocator::treaty::{ConversionInput, MAX_CONVERSION_PARTS};
 use crate::basis::cell::{CareId, CellStorage, UseId, conversion};
 use crate::basis::pend::{HOLDING_PINS, HOLDING_TURNS};
-use crate::metal::memory::allocator::treaty::{ConversionInput, MAX_CONVERSION_PARTS};
 
 #[cfg(test)]
 #[path = "../../../tests/basis/flat/conversion.rs"]

@@ -1,6 +1,6 @@
 //! Drain and return the exact original Deck custody.
 use super::{DeckId, Error, Nest, NestId, Phase, Slot, State};
-use crate::metal::identity::treaty::Key;
+use crate::identity::treaty::Key;
 
 impl State {
     pub(crate) fn begin_deck_retirement(&mut self, id: DeckId) -> Result<Phase, Error> {

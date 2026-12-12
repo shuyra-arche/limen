@@ -6,9 +6,12 @@ pub mod internal;
 mod recovery;
 pub(crate) mod view;
 
-use crate::{
-    basis::nest::{DeckId, DeckLocator, Error, Nest, NestLocator, Phase, State},
-    metal::{identity::treaty::Slot, memory::mmu::table::TableId},
+use {
+    crate::{
+        basis::nest::{DeckId, DeckLocator, Error, Nest, NestLocator, Phase, State},
+        identity::treaty::Slot,
+    },
+    metal::memory::mmu::table::TableId,
 };
 
 /// Joint custody of one native owner's original material.

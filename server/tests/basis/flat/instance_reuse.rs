@@ -9,7 +9,7 @@ use crate::{
         cell::{CellReturn, CellStorage, UseStorage},
         flat::{self, FlatRight, HoldingOperation, HoldingResult, RetirementProgress},
     },
-    metal::processor::executor::local,
+    sync::local,
 };
 use {
     limen_treaty::model::{PageOffset, PageRange},

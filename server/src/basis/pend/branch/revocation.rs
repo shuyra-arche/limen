@@ -2,7 +2,7 @@
 
 use core::{any::TypeId, num::NonZeroU64};
 
-use crate::metal::{
+use crate::{
     identity::treaty::{Generation, Slot as IdentitySlot},
     sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };

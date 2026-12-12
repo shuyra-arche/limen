@@ -2,7 +2,7 @@
 use super::super::*;
 use super::{Close, Push, Queue, QueuePhase};
 use crate::basis::pend::{HoldingAccess, RegisteredUse, Registration, UseTarget};
-use crate::metal::sync::treaty::TurnAccess;
+use crate::sync::treaty::TurnAccess;
 
 /// The exact delivery position owns the PUSH registration; the Nest
 /// keeps only the matching route locator.

@@ -1,24 +1,25 @@
 //! Original source positions own native residency, peer offers and tree returns.
 use super::view::{Editor, Effects, Work};
-use crate::{
-    basis::{
-        cell::table::CellPage,
-        nest::{
-            DeckId, DeckLocator, DeckPermit, Error, LinkId, Nest, Phase, PierId, ProjectRequest,
-            ProtectRequest, Qualification, RecoveryAttempt, RecoveryInput, ViewId, ViewProgress,
+use core::{cell::RefCell, num::NonZeroUsize, ptr};
+use {
+    crate::{
+        basis::{
+            cell::table::CellPage,
+            nest::{
+                DeckId, DeckLocator, DeckPermit, Error, LinkId, Nest, Phase, PierId,
+                ProjectRequest, ProtectRequest, Qualification, RecoveryAttempt, RecoveryInput,
+                ViewId, ViewProgress,
+            },
         },
-    },
-    metal::{
         identity::treaty::Generation,
-        memory::mmu::{
-            internal::{Peer, PeerSlots, QualifiedRoot, usage::Control as NativeControl},
-            table::TableId,
-            treaty::{Context, LocalContext},
-        },
         sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
     },
+    metal::memory::mmu::{
+        internal::{Peer, PeerSlots, QualifiedRoot, usage::Control as NativeControl},
+        table::TableId,
+        treaty::{Context, LocalContext},
+    },
 };
-use core::{cell::RefCell, num::NonZeroUsize, ptr};
 
 pub(super) enum Residence {
     Offered {
@@ -41,7 +42,7 @@ pub(super) struct SourceState {
     pub(super) residence: Option<Residence>,
     pub(super) peers: &'static mut [Option<PeerUse>],
     #[cfg(limen_target)]
-    pub(super) boot_words: Option<&'static crate::metal::memory::mmu::internal::BootWords>,
+    pub(super) boot_words: Option<&'static metal::memory::mmu::internal::BootWords>,
 }
 /// The permanent source slot uses its original Turn for generation and handoff.
 /// No native material or return position is stored in the logical Nest.
@@ -214,7 +215,7 @@ impl Binding {
     pub(crate) fn boot_words(
         self,
         held: &mut TurnAccess<'_>,
-    ) -> Result<Option<&'static crate::metal::memory::mmu::internal::BootWords>, Error> {
+    ) -> Result<Option<&'static metal::memory::mmu::internal::BootWords>, Error> {
         Ok(self.original.state(held)?.boot_words)
     }
 
@@ -368,7 +369,7 @@ impl Association {
                 return Err(Error::Scope);
             }
             let state = held.access(logical.state()).expect("Nest");
-            state.check_custody(id, crate::metal::identity::treaty::Slot::new(0).unwrap())?;
+            state.check_custody(id, crate::identity::treaty::Slot::new(0).unwrap())?;
             let position = state.prepare_link()?;
             let Some(Residence::Offered { tree, .. }) = original.state(held)?.residence.take()
             else {
@@ -655,8 +656,8 @@ impl super::Custody<'_, '_> {
         &mut self,
         offer: PreparedSharedOffer<'_, P, U>,
         processor: usize,
-        slot: &'static mut core::mem::MaybeUninit<crate::metal::memory::mmu::internal::Peer>,
-    ) -> Result<&'static crate::metal::memory::mmu::internal::Peer, Error> {
+        slot: &'static mut core::mem::MaybeUninit<metal::memory::mmu::internal::Peer>,
+    ) -> Result<&'static metal::memory::mmu::internal::Peer, Error> {
         // One Nest, one qualification, and the existing bounded recovery,
         // Cell and three continuous grant paths per stable projection.
         let needed = PreparedSharedOffer::<P, U>::turn_bound().ok_or(Error::Capacity)?;
@@ -722,7 +723,7 @@ impl super::Custody<'_, '_> {
                     slot: core::num::NonZeroUsize::new(core::ptr::from_ref(peer).addr())
                         .expect("permanent peer slot"),
                 },
-                generation: crate::metal::identity::treaty::Generation::FIRST,
+                generation: crate::identity::treaty::Generation::FIRST,
             };
             let returned = self.payload.source.state(held)?.peers[index].replace(PeerUse {
                 native: peer,
@@ -1049,7 +1050,7 @@ impl DeckSlot {
         context: DeckId,
         qualify: impl FnOnce(
             DeckLocator,
-            &crate::metal::memory::mmu::internal::Usage<'_, '_, CellPage>,
+            &metal::memory::mmu::internal::Usage<'_, '_, CellPage>,
         ) -> Result<crate::basis::nest::recovery::fault::FaultTarget, Error>,
     ) -> Result<crate::basis::nest::recovery::fault::FaultTarget, Error> {
         self.with_editor(context, |editor| editor.with_fault_usage(qualify))

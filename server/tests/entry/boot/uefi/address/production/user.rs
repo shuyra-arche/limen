@@ -5,7 +5,7 @@ use super::{
     scenario::{CLOCK_DOMAIN, USER_RETURN},
 };
 use core::{arch::global_asm, ptr};
-use limen_server::metal::{memory::mmu::treaty::LeafAccess, processor::treaty::user::Image};
+use metal::{memory::mmu::treaty::LeafAccess, processor::treaty::user::Image};
 
 #[cfg(target_arch = "aarch64")]
 const TEXT: usize = 0x1_2000_0000;

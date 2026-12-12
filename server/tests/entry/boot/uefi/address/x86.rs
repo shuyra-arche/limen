@@ -3,8 +3,8 @@ use core::{
     arch::{asm, global_asm},
     ptr,
 };
-pub(crate) use limen_server::metal::memory::mmu::internal::x86_64::format::Format;
-use limen_server::metal::memory::mmu::{
+pub(crate) use metal::memory::mmu::internal::x86_64::format::Format;
+use metal::memory::mmu::{
     internal::{
         InternalFormat,
         x86_64::{context::Controls, installation::admit_root},

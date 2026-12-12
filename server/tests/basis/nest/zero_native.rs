@@ -7,17 +7,18 @@ use core::{
 };
 use limen_server::basis::cage::CageStorage;
 use limen_server::{
+    allocator::treaty::{Allowance, Config},
     basis::{
         nest::*,
         pend::{HoldingSlot, RootSupply},
     },
     entry::boot::Boot,
-    metal::{
-        memory::allocator::treaty::{Allowance, Config},
-        sync::treaty::TurnMode::Fast,
-    },
+    sync::treaty::TurnMode::Fast,
 };
-use {metal::model::ByteLength, limen_treaty::model::{NestAddress, NestRange}};
+use {
+    limen_treaty::model::{NestAddress, NestRange},
+    metal::model::ByteLength,
+};
 
 #[path = "../../entry/boot/material/memory.rs"]
 mod memory;
@@ -171,7 +172,7 @@ pub fn check(boot: &Boot<'_>) {
             let shared_fixture = size_of::<pend_supply::Storage<NestManagement>>()
                 + size_of::<pend_supply::Storage<DeckPermit>>()
                 + size_of::<Option<Allowance>>();
-            let mut output = limen_server::metal::platform::boot::treaty::console().unwrap();
+            let mut output = metal::boot::treaty::console().unwrap();
             writeln!(output, "zero-native,C={},M=0,P=0,S=0,A=0,sources=0,I=0,effects=0,direct=0,holding={},close={},persistent={},shared-pool-bytes={}",
                 $contexts, 1+$contexts, 1+$contexts, persistent, 4*PAGE).unwrap();
             writeln!(output, "zero-native-shared,C={},fixture-bytes={},allocator-backing-extent-bytes={}",

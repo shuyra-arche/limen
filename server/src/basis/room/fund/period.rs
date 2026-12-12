@@ -4,7 +4,7 @@ use core::{num::NonZeroUsize, time::Duration};
 
 use super::super::{Error, Occupancy};
 use super::FundId;
-use crate::metal::chrono::treaty::DurationBounds;
+use metal::chrono::treaty::DurationBounds;
 
 #[derive(Clone, Copy)]
 struct Charge {

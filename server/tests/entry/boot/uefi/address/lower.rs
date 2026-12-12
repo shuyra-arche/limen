@@ -4,16 +4,21 @@ use core::{
     mem::MaybeUninit,
     ptr::{self, NonNull},
 };
-use limen_server::{
-    basis::{
-        nest::{
-            self, DeckClose, DeckPermit, DeckPublication, DeckStorage, LinkStorage, MemoStorage,
-            Nest, NestClose, NestDestination, SpanStorage, ViewStorage,
+use limen_treaty::model::{NestAddress, NestRange};
+use {
+    limen_server::{
+        basis::{
+            nest::{
+                self, DeckClose, DeckPermit, DeckPublication, DeckStorage, LinkStorage,
+                MemoStorage, Nest, NestClose, NestDestination, SpanStorage, ViewStorage,
+            },
+            pend::{HoldingSlot, RootSupply},
         },
-        pend::{HoldingSlot, RootSupply},
+        cross::custody::internal::{Custody, Effects, Source},
+        sync::treaty::TurnMode::Fast,
     },
-    cross::custody::internal::{Custody, Effects, Source},
     metal::{
+        boot::treaty,
         memory::mmu::{
             internal::{
                 QualifiedRoot, Usage,
@@ -22,11 +27,8 @@ use limen_server::{
             table::TableProgress,
             treaty::{LocalContext, SwitchError},
         },
-        platform::boot::treaty,
-        sync::treaty::TurnMode::Fast,
     },
 };
-use limen_treaty::model::{NestAddress, NestRange};
 
 use super::super::{PAGE, TOP};
 use super::{
@@ -273,11 +275,7 @@ pub(super) fn adopt(plan: &mut Plan, upper: &'static mut Custody<'static, 'stati
         .reserve_span(page(PRIVATE))
         .expect("the owned Lower slot");
     assert_eq!(
-        lower.missing_table(
-            span,
-            metal::model::InternalAddress::new(PRIVATE),
-            Fast
-        ),
+        lower.missing_table(span, metal::model::InternalAddress::new(PRIVATE), Fast),
         Ok(Some(2))
     );
     let par: u64;
@@ -304,7 +302,7 @@ pub(super) fn branch(boot: Controls) -> NonNull<u64> {
 pub(super) fn admit(
     processor: usize,
     boot: Controls,
-) -> limen_server::metal::memory::mmu::treaty::LocalContext<'static> {
+) -> metal::memory::mmu::treaty::LocalContext<'static> {
     unsafe {
         admit_boot_lower(
             processor,

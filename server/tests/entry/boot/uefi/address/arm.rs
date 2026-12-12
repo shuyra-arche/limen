@@ -3,14 +3,14 @@ use core::{
     arch::{asm, global_asm},
     ptr,
 };
-pub(crate) use limen_server::metal::memory::mmu::internal::aarch64::format::Format;
-use limen_server::metal::memory::mmu::internal::aarch64::{
+pub(crate) use metal::memory::mmu::internal::aarch64::format::Format;
+use metal::memory::mmu::internal::aarch64::{
     context::Controls,
     description::Aarch64Mmu,
     format::Root,
     installation::{admit_boot_upper, admit_inactive_upper},
 };
-use limen_server::metal::memory::mmu::{
+use metal::memory::mmu::{
     internal::InternalFormat,
     treaty::{LeafAccess, LocalContext, Memory, SwitchError},
 };
@@ -215,7 +215,7 @@ pub(super) unsafe fn resume(lower: usize, formal: usize, image: HandoffImage) ->
 }
 
 pub(super) fn place_lower_switch(physical_code: usize) {
-    use limen_server::metal::memory::mmu::internal::aarch64::installation::boot_lower_code;
+    use metal::memory::mmu::internal::aarch64::installation::boot_lower_code;
     let section = (&raw const limen_m1_start).addr();
     let offset = (&raw const limen_m1_lower_slot).addr() - section;
     let vector = (&raw const limen_m1_vector).addr() - section;

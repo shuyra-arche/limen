@@ -13,4 +13,4 @@ doctest = false
 
 [dependencies]
 limen-treaty.workspace = true
-metal = { path = "../../metal" }
+metal = { path = "../../metal", features = ["native-fixtures"] }

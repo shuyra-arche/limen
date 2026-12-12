@@ -1,0 +1,105 @@
+//! Compose verified major entry, retained firmware facts and original boot resources.
+use crate::model::PhysicalRange;
+use crate::{
+    boot::{
+        handoff::{self, Descriptions, Facts, identity_extent},
+        treaty::{self, MajorMaterial},
+    },
+    processor::{
+        execution::terminal::trap,
+        executor::startup::{entry, major},
+        treaty::{ProcessorId, Terminal},
+    },
+};
+use core::ops::Range;
+
+/// Original firmware facts alongside the hardware use admitted by Metal.
+pub struct Admission<'a> {
+    pub processor: ProcessorId,
+    pub terminal: Terminal,
+    pub stack: Range<usize>,
+    pub facts: Facts<'a>,
+    pub descriptions: &'a Descriptions<'a>,
+    physical_stacks: [PhysicalRange; 2],
+    pub major: crate::processor::treaty::Major,
+}
+
+impl Admission<'_> {
+    pub fn physical_stacks(&self) -> [PhysicalRange; 2] {
+        self.physical_stacks
+    }
+}
+
+/// # Safety
+/// Run once on the major CPU after establishing its stack and exception entry.
+/// The selected firmware ABI must retain its readable inputs and preserve the
+/// trusted equal-address CPU relationship for the resident image, entry stacks
+/// and buffers. The native major entry establishes its actual machine conditions;
+/// a Bare relationship is not a page-table mapping.
+pub(crate) unsafe extern "C" fn start(
+    processor: usize,
+    input: *const (),
+    stack_top: usize,
+    material: &'static MajorMaterial,
+) -> ! {
+    let terminal = handoff::selected::terminal_on_entry();
+    let stack = material.stack.range();
+    if !major::verify(stack.clone(), stack_top) {
+        terminal.reject(format_args!(
+            "FAIL Limen boot: invalid CPU or firmware handoff\n"
+        ));
+    }
+
+    #[cfg(limen_image = "elf")]
+    if crate::boot::image::elf::major_stack() != stack {
+        terminal.reject(format_args!(
+            "FAIL Limen boot: invalid linked stack bounds\n"
+        ));
+    }
+
+    let Some((facts, descriptions)) = material
+        .descriptions
+        .retain(|descriptions| unsafe { handoff::selected::admit(processor, input, descriptions) })
+    else {
+        terminal.reject(format_args!(
+            "FAIL Limen boot: invalid or repeated firmware input\n"
+        ));
+    };
+    let physical_stacks = [stack.clone(), trap::stack_range()].map(|range| {
+        unsafe { identity_extent(range) }
+            .filter(|physical| facts.image.covers(*physical))
+            .unwrap_or_else(|| {
+                terminal.reject(format_args!(
+                    "FAIL Limen boot: stacks outside physical image\n"
+                ))
+            })
+    });
+    if !unsafe { identity_extent(material.descriptions.range()) }.is_some_and(|physical| {
+        facts.image.covers(physical)
+            && physical_stacks
+                .iter()
+                .all(|stack| !stack.overlaps(physical))
+    }) {
+        terminal.reject(format_args!(
+            "FAIL Limen boot: descriptions outside resident storage\n"
+        ));
+    }
+    let local = match unsafe { entry::install(processor, stack.clone(), &material.local) } {
+        Ok(local) => local,
+        Err(entry::Failure::Entry) => terminal.reject(format_args!(
+            "FAIL Limen boot: entry changed before processor admission\n"
+        )),
+        Err(entry::Failure::Protection) => terminal.reject(format_args!(
+            "FAIL Limen boot: local protection is not idle\n"
+        )),
+    };
+    treaty::deliver(Admission {
+        processor: ProcessorId::new(processor),
+        terminal,
+        stack,
+        facts,
+        descriptions,
+        physical_stacks,
+        major: unsafe { local.major() },
+    })
+}

@@ -2,7 +2,7 @@
 
 use core::marker::PhantomData;
 
-use crate::metal::{memory::allocator::treaty::pool::Occupied, sync::treaty::TurnAccess};
+use crate::{allocator::treaty::pool::Occupied, sync::treaty::TurnAccess};
 
 use super::{PendLocator, UseTarget};
 

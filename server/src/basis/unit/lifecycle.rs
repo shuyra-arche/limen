@@ -1,7 +1,7 @@
 //! Logical publication and terminal decisions, independent of machine material.
 
 use super::Error;
-use crate::metal::identity::treaty::Slot;
+use crate::identity::treaty::Slot;
 use metal::model::InternalAddress;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

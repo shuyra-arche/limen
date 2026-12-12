@@ -2,24 +2,24 @@
 
 use crate::cross::continuation::{UnitPool, check_dispatchers, current::FundEntry, with_unit_room};
 use crate::cross::custody::internal::Binding;
-use crate::{
-    basis::{
-        room::{Occupancy, Room},
-        unit::{KernelProfile, UnitId},
-    },
-    metal::{
-        processor::treaty::{DispatchSet, LocalExecution, ProcessorId, Terminal, TimerRecovery},
+use core::ops::Range;
+use {
+    crate::{
+        basis::{
+            room::{Occupancy, Room},
+            unit::{KernelProfile, UnitId},
+        },
         sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
+    metal::processor::treaty::{DispatchSet, LocalExecution, ProcessorId, Terminal, TimerRecovery},
 };
-use core::ops::Range;
 
 use super::Error;
 #[cfg(limen_target)]
 use super::charge::entry::end;
 #[cfg(limen_target)]
 use crate::cross::continuation::{Current, local};
-use crate::metal::processor::treaty::Dispatcher;
+use metal::processor::treaty::Dispatcher;
 
 pub(in crate::cross) fn dispatcher(
     room: &Room,
@@ -60,7 +60,7 @@ pub fn enter(
     };
     let unit = candidate.unit();
     let native = memory.map(Binding::native).transpose()?;
-    if native.is_some() && !crate::metal::processor::treaty::cooperative_ready_in(native) {
+    if native.is_some() && !metal::processor::treaty::cooperative_ready_in(native) {
         return Err(Error::Unsupported);
     }
     let occupy = |held: &mut TurnAccess<'_>| {
@@ -85,7 +85,7 @@ pub fn enter(
             // Only create_preemptible appoints a span on the ordinary queue.
             // Its binding survives yield, interception and redispatch.
             if !binding.affinity.fixed(id)
-                || !crate::metal::processor::treaty::stop_ready()
+                || !metal::processor::treaty::stop_ready()
                 || !unsafe { local.permits_recovery(context, span) }
             {
                 return Err(Error::Unsupported);
@@ -127,7 +127,7 @@ pub fn enter(
     let start = Start {
         units,
         room,
-        dispatchers: dispatchers.records,
+        dispatchers: dispatchers.records(),
         terminal,
         entry,
         funded: None,
@@ -257,7 +257,7 @@ unsafe fn enter_with_stop(
     let start = Start {
         units,
         room,
-        dispatchers: dispatchers.records,
+        dispatchers: dispatchers.records(),
         terminal,
         entry,
         funded: None,
@@ -338,7 +338,7 @@ pub(in crate::cross) extern "C" fn start(argument: *const ()) -> ! {
                 FundedPeerBody::Kernel(body) => super::charge::entry::end_peer(
                     &current,
                     start.terminal,
-                    crate::metal::processor::treaty::MeterExit::Returned(body()),
+                    metal::processor::treaty::MeterExit::Returned(body()),
                 ),
                 FundedPeerBody::User(image) => {
                     let result =

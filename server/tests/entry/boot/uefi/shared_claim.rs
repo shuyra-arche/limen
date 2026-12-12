@@ -8,9 +8,10 @@ use core::{
     },
 };
 use guest::LocalStorage;
-use limen_server::{
-    entry::boot::Boot,
+use {
+    limen_server::{entry::boot::Boot, sync::treaty::Supply},
     metal::{
+        firmware::treaty::psci::starts_with_psci,
         memory::mmu::{
             internal::{
                 Peer, Usage,
@@ -18,12 +19,10 @@ use limen_server::{
             },
             treaty::{SwitchError, TableMaterial},
         },
-        platform::firmware::treaty::psci::starts_with_psci,
         processor::{
             description::aarch64::cpu::Aarch64Cpus,
             treaty::{Minor, Stack, Startup},
         },
-        sync::treaty::Supply,
     },
 };
 

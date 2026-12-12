@@ -1,25 +1,29 @@
 //! Paid ordinary private stack and native Guard in the owned UEFI root.
 use core::{mem::MaybeUninit, ptr};
-use limen_server::{
-    basis::{
-        cage::{CageOwner, ObjectSlot, Published},
-        cell::{
-            CellObject, CellPermit, CellReturn, CellStorage, Rights, UseReceiver, UseRequest,
-            UseStorage,
+use {
+    limen_server::{
+        allocator::treaty::{AllocationConstruction, Allowance},
+        basis::{
+            cage::{CageOwner, ObjectSlot, Published},
+            cell::{
+                CellObject, CellPermit, CellReturn, CellStorage, Rights, UseReceiver, UseRequest,
+                UseStorage,
+            },
+            nest::{Nest, Placement, ViewId, ViewPhase, ViewProgress},
+            pend::{HoldingAccess, HoldingSlot, RootSupply, initial::InitialSpend},
         },
-        nest::{Nest, Placement, ViewId, ViewPhase, ViewProgress},
-        pend::{HoldingAccess, HoldingSlot, RootSupply, initial::InitialSpend},
-    },
-    cross::custody::internal::Custody,
-    metal::{
-        memory::{
-            allocator::treaty::{AllocationConstruction, Allowance},
-            mmu::treaty::{LeafAccess, Memory, Privilege},
-        },
+        cross::custody::internal::Custody,
         sync::treaty::TurnMode::Fast,
     },
+    metal::memory::mmu::treaty::{LeafAccess, Memory, Privilege},
 };
-use {metal::model::{Alignment, ByteLength, ByteOffset, ByteRange, InternalAddress, PhysicalAddress, PhysicalRange}, limen_treaty::model::{NestAddress, NestRange}};
+use {
+    limen_treaty::model::{NestAddress, NestRange},
+    metal::model::{
+        Alignment, ByteLength, ByteOffset, ByteRange, InternalAddress, PhysicalAddress,
+        PhysicalRange,
+    },
+};
 
 use super::super::PAGE;
 use super::{

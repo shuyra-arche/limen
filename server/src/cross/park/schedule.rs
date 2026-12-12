@@ -2,8 +2,8 @@
 
 use core::num::NonZeroUsize;
 
-use crate::{
-    basis::{
+use {
+    crate::basis::{
         room::{IdleObservation, Occupancy, Room},
         sign::Sign,
     },

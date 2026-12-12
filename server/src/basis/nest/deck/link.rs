@@ -6,7 +6,7 @@ use crate::{
         nest::{LinkId, State},
         pend::{RegisteredUse, Registration},
     },
-    metal::identity::treaty::Slot,
+    identity::treaty::Slot,
 };
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -207,7 +207,7 @@ impl State {
         };
         let context = DeckId::at(
             key.scope(),
-            crate::metal::identity::treaty::Key::new((), key.slot(), key.generation()),
+            crate::identity::treaty::Key::new((), key.slot(), key.generation()),
         );
         let (slot, id) = self
             .deck_links(context)?

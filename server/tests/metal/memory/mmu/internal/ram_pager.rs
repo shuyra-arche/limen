@@ -17,15 +17,14 @@ use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
-        nest::delivery,
         nest::{
             self, DeckId, DeckOperation, DeckPermit, DeckRights, Nest, NestReserve,
-            RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput,
+            RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, delivery,
         },
         sign::WaitOutcome,
     },
     cross::fault,
-    metal::sync::treaty::TurnLock,
+    sync::treaty::TurnLock,
 };
 use metal::model::InternalRange;
 
@@ -111,7 +110,13 @@ pub(super) fn start(
     // Permanent closure of an already parked original span is independently
     // observable before the reservation is recycled for another Unit.
     let closing = owner
-        .reserve_recoverable_span(domain.into(), reserve, window, Rights::READ_WRITE, Fast)
+        .reserve_recoverable_span(
+            limen_server::basis::nest::logical_range(domain),
+            reserve,
+            window,
+            Rights::READ_WRITE,
+            Fast,
+        )
         .unwrap();
     nest.configure_fault_route(closing, reserve, push, Fast)
         .unwrap();
@@ -128,7 +133,13 @@ pub(super) fn start(
     assert_eq!(owner.finish_release_span(closing), Err(nest::Error::Busy));
     owner.finish_release_span(closing).unwrap();
     let previous = owner
-        .reserve_recoverable_span(domain.into(), reserve, window, Rights::READ_WRITE, Fast)
+        .reserve_recoverable_span(
+            limen_server::basis::nest::logical_range(domain),
+            reserve,
+            window,
+            Rights::READ_WRITE,
+            Fast,
+        )
         .unwrap();
     nest.configure_fault_route(previous, reserve, push, Fast)
         .unwrap();
@@ -138,7 +149,13 @@ pub(super) fn start(
     assert_eq!(owner.finish_release_span(previous), Err(nest::Error::Busy));
     owner.finish_release_span(previous).unwrap();
     let span = owner
-        .reserve_recoverable_span(domain.into(), reserve, window, Rights::READ_WRITE, Fast)
+        .reserve_recoverable_span(
+            limen_server::basis::nest::logical_range(domain),
+            reserve,
+            window,
+            Rights::READ_WRITE,
+            Fast,
+        )
         .unwrap();
     nest.configure_fault_route(span, reserve, push, Fast)
         .unwrap();
@@ -174,7 +191,7 @@ pub(super) fn start(
     let terms = RecoveryAddress {
         context: owner.context(),
         span,
-        address: InternalAddress::new(address + 8).into(),
+        address: limen_server::basis::nest::logical_address(InternalAddress::new(address + 8)),
         access: Rights::READ,
     };
     let arm = |subject, expected, permit| {
@@ -462,7 +479,9 @@ fn claim(current: &Current, route: Route) -> RecoveryAttempt {
         RecoveryAddress {
             context: route.context,
             span: route.span,
-            address: InternalAddress::new(route.address + 8).into(),
+            address: limen_server::basis::nest::logical_address(InternalAddress::new(
+                route.address + 8
+            )),
             access: Rights::READ
         }
     );
@@ -557,9 +576,10 @@ pub(super) fn restore(
     let r = evicted.route;
     assert_eq!(fill.flat.inspect(fill.page), Ok(None));
     assert_eq!(
-        owner
-            .nest()
-            .memo_at(owner.id(), InternalAddress::new(r.address).into()),
+        owner.nest().memo_at(
+            owner.id(),
+            limen_server::basis::nest::logical_address(InternalAddress::new(r.address))
+        ),
         Ok(None)
     );
     let old = r.nest.recovery_decision(evicted.original).unwrap();
@@ -603,9 +623,10 @@ pub(super) fn restore(
         Ok(mapping)
     );
     assert_eq!(
-        owner
-            .nest()
-            .memo_at(owner.id(), InternalAddress::new(r.address).into()),
+        owner.nest().memo_at(
+            owner.id(),
+            limen_server::basis::nest::logical_address(InternalAddress::new(r.address))
+        ),
         Ok(None)
     );
     r.nest.acknowledge_recovery(attempt, decision).unwrap();

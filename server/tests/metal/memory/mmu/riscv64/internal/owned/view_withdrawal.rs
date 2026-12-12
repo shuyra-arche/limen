@@ -140,7 +140,7 @@ pub(super) fn check(
     for node in peer_tree.nodes.iter().flatten() {
         assert_eq!(node.store.locate(node.allocation), Ok(None));
     }
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS view-withdrawal busy=1 same-link=1 same-leaf=1 two-room-slots=1 room-reuse=1 after-unmap=1 original-refund=1\n",
     );
 }

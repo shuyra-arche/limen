@@ -13,7 +13,7 @@ use limen_server::cross::participation;
 use limen_server::{
     basis::room::{Error, Occupancy},
     cross::continuation::Current,
-    metal::sync::treaty::TurnLock,
+    sync::treaty::TurnLock,
 };
 
 static RUNNING: TurnLock<Option<Occupancy>> = TurnLock::new(None);

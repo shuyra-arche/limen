@@ -4,9 +4,10 @@ use core::{
     num::NonZeroU32,
     sync::atomic::{AtomicUsize, Ordering},
 };
-use limen_server::metal::platform::boot::treaty as boot_diagnostic;
-use limen_server::{
-    entry::{boot, hook::Binding},
+use metal::boot::treaty as boot_diagnostic;
+use uefi_fixture::q35;
+use {
+    limen_server::entry::{boot, hook::Binding},
     metal::{
         chrono::x86_64::{
             counter::Tsc,
@@ -22,7 +23,6 @@ use limen_server::{
         processor::treaty::{Interrupt, RuntimeTrap},
     },
 };
-use uefi_fixture::q35;
 
 #[path = "../../prepare.rs"]
 mod hardware;

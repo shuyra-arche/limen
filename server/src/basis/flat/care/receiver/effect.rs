@@ -8,7 +8,7 @@ use core::sync::atomic::{
 use {
     crate::{
         basis::{cell, flat::Error},
-        metal::sync::treaty::TurnAcquireError,
+        sync::treaty::TurnAcquireError,
     },
     metal::memory::access::treaty::ram::RetainedBytes,
 };

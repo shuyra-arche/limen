@@ -1,6 +1,6 @@
 #![no_std]
 
-use limen_server::metal::sync::treaty::{TurnMode, TurnAcquireError, TurnLock, TurnWorkspace};
+use limen_server::sync::treaty::{TurnMode, TurnAcquireError, TurnLock, TurnWorkspace};
 
 pub fn transfer(count: &TurnLock<u32>, open: &TurnLock<bool>) -> Result<bool, TurnAcquireError> {
     let mut work = TurnWorkspace::<2>::new();
@@ -60,23 +60,23 @@ pub fn forget(lock: &TurnLock<u32>) {
 #[cfg(contract = "send")]
 pub fn send() {
     fn require_send<T: Send>() {}
-    require_send::<limen_server::metal::sync::treaty::TurnAccess<'static>>();
+    require_send::<limen_server::sync::treaty::TurnAccess<'static>>();
 }
 
 #[cfg(contract = "sync")]
 pub fn sync() {
     fn require_sync<T: Sync>() {}
-    require_sync::<limen_server::metal::sync::treaty::TurnAccess<'static>>();
+    require_sync::<limen_server::sync::treaty::TurnAccess<'static>>();
 }
 
 #[cfg(contract = "masking-scope")]
-pub fn raw_mask<M: limen_server::metal::processor::treaty::protection::Masking>() {}
+pub fn raw_mask<M: metal::processor::treaty::protection::Masking>() {}
 
 #[cfg(contract = "entry-scope")]
-pub fn raw_entry<E: limen_server::metal::processor::treaty::entry::EntryControl>() {}
+pub fn raw_entry<E: metal::processor::treaty::entry::EntryControl>() {}
 
 #[cfg(contract = "local-scope")]
-pub fn raw_local<L: limen_server::metal::processor::treaty::local::LocalAddress>() {}
+pub fn raw_local<L: metal::processor::treaty::local::LocalAddress>() {}
 
 // The same external compiler boundary also checks the Processor capture.
 #[path = "../processor/capture.rs"]

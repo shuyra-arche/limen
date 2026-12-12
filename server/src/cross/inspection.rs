@@ -11,7 +11,7 @@ use crate::{
         room,
         unit::{self, End, Lifecycle, MemberPage, Pool, UnitId, UnitPermit, UnitRights},
     },
-    metal::sync::treaty::{TurnAcquireError, TurnMode},
+    sync::treaty::{TurnAcquireError, TurnMode},
 };
 
 /// The exact observation or its original authorization did not qualify.

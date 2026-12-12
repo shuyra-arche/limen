@@ -1,18 +1,14 @@
 //! Interpret Arm platform descriptions on the ordinary Host, without native calls.
 use super::fixture::Fixture;
-use {
-    limen_server::metal::{
-        chrono::aarch64::description::GenericCounter,
-        interrupt::aarch64::{
-            gic::{GicV3, Trigger, redistributor::input::description::PrivateInterrupts},
-            internal::timer::GenericTimer,
-        },
-        platform::firmware::treaty::psci::{
-            Conduit, PsciDescription, PsciVersion, starts_with_psci,
-        },
-        processor::description::aarch64::cpu::Aarch64Cpus,
+use metal::{
+    chrono::aarch64::description::GenericCounter,
+    description::treaty::devicetree::{DeviceTree, Error},
+    firmware::treaty::psci::{Conduit, PsciDescription, PsciVersion, starts_with_psci},
+    interrupt::aarch64::{
+        gic::{GicV3, Trigger, redistributor::input::description::PrivateInterrupts},
+        internal::timer::GenericTimer,
     },
-    metal::description::treaty::devicetree::{DeviceTree, Error},
+    processor::description::aarch64::cpu::Aarch64Cpus,
 };
 
 fn cpus(affinities: &[u64]) -> Vec<u8> {
@@ -329,7 +325,7 @@ fn counter_and_timer_validate_only_their_own_facts() {
 
 #[test]
 fn shared_routes_retain_their_domain_and_exclude_private_and_special_ids() {
-    use limen_server::metal::interrupt::aarch64::gic::distributor::Route;
+    use metal::interrupt::aarch64::gic::distributor::Route;
     for (entry, expected) in [
         ([0, 0, 4], Ok((32, Trigger::LevelHigh))),
         ([0, 987, 1], Ok((1019, Trigger::EdgeRising))),

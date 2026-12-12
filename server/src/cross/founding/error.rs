@@ -3,7 +3,7 @@
 use crate::{
     basis::{cage, nest, room, unit},
     cross::continuation,
-    metal::sync::treaty::TurnAcquireError,
+    sync::treaty::TurnAcquireError,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -12,20 +12,22 @@ use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::occupancy::stop as execution_stop;
 use limen_server::cross::occupancy::stop::Error as StopError;
 use limen_server::cross::park::retirement as park_retirement;
-use limen_server::{
-    basis::{
-        pend::{HoldingSlot, RootSupply},
-        room::Occupancy,
-        sign::{Sign, Tick, WaitOutcome},
-        unit::{End, Lifecycle, UnitPermit, UnitRights},
-    },
-    cross::park::{
-        self as execution, DeadlineError, DeadlineProgress, Schedule, WaitSet, WaitSource,
+use {
+    limen_server::{
+        basis::{
+            pend::{HoldingSlot, RootSupply},
+            room::Occupancy,
+            sign::{Sign, Tick, WaitOutcome},
+            unit::{End, Lifecycle, UnitPermit, UnitRights},
+        },
+        cross::park::{
+            self as execution, DeadlineError, DeadlineProgress, Schedule, WaitSet, WaitSource,
+        },
+        sync::treaty::TurnMode::Slow,
     },
     metal::{
         chrono::treaty::{Clock, Deadline},
         interrupt::treaty::Reminder,
-        sync::treaty::TurnMode::Slow,
     },
 };
 

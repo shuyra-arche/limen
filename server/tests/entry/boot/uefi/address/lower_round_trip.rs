@@ -4,22 +4,20 @@ use core::{
     hint::black_box,
     ptr,
 };
-use limen_server::{
-    basis::cell::table::CellPage,
+use metal::model::{InternalAddress, PhysicalAddress};
+use {
+    limen_server::{
+        allocator::treaty::Allowance, basis::cell::table::CellPage, sync::treaty::TurnMode::Fast,
+    },
     metal::{
-        memory::{
-            allocator::treaty::Allowance,
-            mmu::{
-                internal::{Usage, aarch64::context::Controls, map_leaf},
-                table::{TableError, TableProgress},
-                treaty::{LeafAccess, Memory},
-            },
+        boot::treaty,
+        memory::mmu::{
+            internal::{Usage, aarch64::context::Controls, map_leaf},
+            table::{TableError, TableProgress},
+            treaty::{LeafAccess, Memory},
         },
-        platform::boot::treaty,
-        sync::treaty::TurnMode::Fast,
     },
 };
-use metal::model::{InternalAddress, PhysicalAddress};
 
 use super::{
     super::{

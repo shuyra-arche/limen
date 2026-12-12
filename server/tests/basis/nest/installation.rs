@@ -1,13 +1,7 @@
 //! Exercise the actual gate-to-control boundary with an owned native tree.
 
 use super::{Binding, DeckSlot, Gate, Progress, Residence, Resident};
-use crate::{
-    basis::{
-        nest::{DeckId, DeckPermit, Error, Nest},
-        pend::HoldingAccess,
-    },
-    metal::sync::treaty::TurnMode::Fast,
-};
+use crate::{basis::{nest::{DeckId, DeckPermit, Error, Nest}, pend::HoldingAccess}, sync::treaty::TurnMode::Fast};
 
 pub fn check_replaced_binding(old: Binding, current: Binding) {
     assert_eq!(old.context(), current.context());

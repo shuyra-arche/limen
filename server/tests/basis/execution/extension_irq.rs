@@ -17,12 +17,14 @@ use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
 
-use limen_server::{
-    basis::{
-        room::Occupancy,
-        unit::{End, Lifecycle},
+use {
+    limen_server::{
+        basis::{
+            room::Occupancy,
+            unit::{End, Lifecycle},
+        },
+        entry::boot::Boot,
     },
-    entry::boot::Boot,
     metal::{
         interrupt::treaty::{AbsoluteTimer, TimerReceipt},
         processor::treaty::extension::{Body, Component, Floating, Image, Pause, Segment, Supply},

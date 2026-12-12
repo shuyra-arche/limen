@@ -5,7 +5,7 @@
 #![reexport_test_harness_main = "collected"]
 
 use guest::platform;
-use limen_server::metal::sync::treaty::turn_capacity;
+use limen_server::sync::treaty::turn_capacity;
 
 #[path = "../../../server/benches/metal/machine/stack.rs"]
 mod stack;

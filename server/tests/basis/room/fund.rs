@@ -1,15 +1,15 @@
 //! Charge and placement settlement uses a single shared logical state.
 
 use super::*;
-use crate::{
-    basis::{
+use std::boxed::Box;
+use {
+    crate::basis::{
         room::{Admissions, LeaveDestination, Participants, Processors, Schedule},
         sign::Sign,
         unit::room_units,
     },
-    metal::chrono::treaty::{DurationBounds, controlled_timing},
+    metal::chrono::treaty::DurationBounds,
 };
-use std::boxed::Box;
 
 fn millis(n: u64) -> Duration {
     Duration::from_millis(n)
@@ -416,4 +416,41 @@ fn distinct_funds_have_independent_fifo_and_retirement() {
     state.withdraw_unstarted(second, second_admission).unwrap();
     state.begin_fund_detach(second_id).unwrap();
     state.detach_fund(second_processor, second_id).unwrap();
+}
+
+fn controlled_timing(processor: ProcessorId) -> metal::chrono::treaty::LocalTiming<'static> {
+    use core::num::NonZeroU64;
+    use metal::chrono::{
+        Register,
+        treaty::{Clock, LocalTiming, TimingBounds},
+    };
+    struct Fixed;
+    unsafe impl Register for Fixed {
+        type Description<'a> = NonZeroU64;
+        type Failure = ();
+        unsafe fn frequency(hz: &NonZeroU64) -> Result<NonZeroU64, ()> {
+            Ok(*hz)
+        }
+        unsafe fn read() -> u64 {
+            12
+        }
+    }
+    let hz = NonZeroU64::new(1_000).unwrap();
+    let clock = Box::leak(Box::new(
+        unsafe { Clock::from_register::<Fixed>(processor, &hz) }.unwrap(),
+    ));
+    let sample = unsafe { clock.sample_at(processor) }.unwrap();
+    unsafe {
+        LocalTiming::admit_observed(
+            clock,
+            TimingBounds {
+                minimum_hertz: hz,
+                maximum_hertz: hz,
+                count_error: 0,
+                valid: 0..=10_000,
+            },
+            sample,
+        )
+    }
+    .unwrap()
 }

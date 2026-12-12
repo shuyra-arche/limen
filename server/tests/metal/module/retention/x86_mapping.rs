@@ -1,8 +1,8 @@
 //! Inspect the live four-level x86 root used by this singleton QEMU guest.
 
 use core::arch::{asm, x86_64::__cpuid};
-use {metal::module::treaty::SegmentPermissions, limen_server::metal::platform::firmware::treaty::map::FirmwareMap};
 use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
+use metal::{firmware::treaty::map::FirmwareMap, module::treaty::SegmentPermissions};
 
 pub const PAGE: u64 = 4096;
 const ENTRIES: u64 = 512;

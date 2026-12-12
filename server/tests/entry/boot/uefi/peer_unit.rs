@@ -5,10 +5,15 @@ use core::{
     ptr::{self, NonNull},
 };
 use guest::LocalStorage;
-use limen_server::{
-    basis::{cage::CageStorage, nest::DeckPermit},
-    entry::boot::{Boot, Condition, Retirement},
+use metal::model::{InternalAddress, PhysicalAddress};
+use {
+    limen_server::{
+        basis::{cage::CageStorage, nest::DeckPermit},
+        entry::boot::{Boot, Condition, Retirement},
+        sync::treaty::{Supply, TurnMode::Fast},
+    },
     metal::{
+        boot::treaty,
         memory::mmu::{
             internal::{
                 InternalFormat, Usage, map_leaf,
@@ -16,12 +21,9 @@ use limen_server::{
             },
             treaty::{LeafAccess, LocalContext, Memory},
         },
-        platform::boot::treaty,
         processor::treaty::{Minor, Stack},
-        sync::treaty::{Supply, TurnMode::Fast},
     },
 };
-use metal::model::{InternalAddress, PhysicalAddress};
 
 #[path = "peer_execution.rs"]
 mod execution;

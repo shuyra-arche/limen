@@ -16,18 +16,18 @@ use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
-use limen_server::metal::processor::treaty::DispatchError;
-use limen_server::metal::processor::treaty::RuntimeEntry;
-use limen_server::{
-    basis::{
-        room::{AdmissionId, Admissions, Occupancy, Participants},
-        unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
-    },
-    entry::boot::Boot,
-    metal::{
-        interrupt::aarch64::gic::redistributor::Frame, processor::treaty::Dispatchers,
+use metal::processor::treaty::DispatchError;
+use metal::processor::treaty::RuntimeEntry;
+use {
+    limen_server::{
+        basis::{
+            room::{AdmissionId, Admissions, Occupancy, Participants},
+            unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
+        },
+        entry::boot::Boot,
         sync::treaty::LeafLock,
     },
+    metal::{interrupt::aarch64::gic::redistributor::Frame, processor::treaty::Dispatchers},
 };
 
 const RETURN: u64 = 0x4b17;
@@ -82,7 +82,7 @@ pub(super) fn in_interrupt() {
     assert!(matches!(
         execution().room.observe_idle(&execution().dispatchers),
         Err(limen_server::basis::room::Error::Dispatcher(
-            limen_server::metal::processor::treaty::DispatchError::Context
+            metal::processor::treaty::DispatchError::Context
         ))
     ));
 }
@@ -106,7 +106,7 @@ fn receive(current: &mut Current) -> u64 {
     assert!(matches!(
         execution().room.observe_idle(&execution().dispatchers),
         Err(limen_server::basis::room::Error::Dispatcher(
-            limen_server::metal::processor::treaty::DispatchError::Busy
+            metal::processor::treaty::DispatchError::Busy
         ))
     ));
     let frame = super::scenario::interrupt_unit(take_frame(), current.processor());

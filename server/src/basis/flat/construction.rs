@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     basis::cage::{Directory, ObjectSlot, Published, ReturnedObject},
-    metal::sync::treaty::TurnAccess,
+    sync::treaty::TurnAccess,
 };
 use core::ptr;
 

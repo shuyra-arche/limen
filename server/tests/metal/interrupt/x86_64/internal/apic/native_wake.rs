@@ -22,11 +22,34 @@ use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
 use limen_server::cross::participation::Error as ParticipationError;
-use limen_server::metal::processor::treaty::RuntimeEntry;
+use metal::processor::treaty::RuntimeEntry;
 
-use {limen_server::{basis::{room::{Admissions, Occupancy, Participants}, unit::{End, Stacks, UnitRecord}}, entry::{boot::Boot, hook::Binding}, metal::{interrupt::{treaty::{Completion, HardwareClaim, Issuance, NotifyProcessor}, x86_64::internal::apic::{Failure, IpiRoute, IpiTarget, LocalApic, Probe, Reception, Wake, WakeReceiver}}, platform::boot::treaty::write, processor::treaty::{Dispatchers, Interrupt, Minor, ProcessorId, RuntimeTrap, Stack, Startup}, sync::treaty::{Supply, TurnAcquireError, TurnLock}}}, metal::{memory::access::treaty::register::RegisterWindow, description::treaty::acpi::Madt}};
 use metal::model::{ByteLength, InternalAddress};
 use uefi_fixture as fixture;
+use {
+    limen_server::{
+        basis::{
+            room::{Admissions, Occupancy, Participants},
+            unit::{End, Stacks, UnitRecord},
+        },
+        entry::{boot::Boot, hook::Binding},
+        sync::treaty::{Supply, TurnAcquireError, TurnLock},
+    },
+    metal::{
+        boot::treaty::write,
+        description::treaty::acpi::Madt,
+        interrupt::{
+            treaty::{Completion, HardwareClaim, Issuance, NotifyProcessor},
+            x86_64::internal::apic::{
+                Failure, IpiRoute, IpiTarget, LocalApic, Probe, Reception, Wake, WakeReceiver,
+            },
+        },
+        memory::access::treaty::register::RegisterWindow,
+        processor::treaty::{
+            Dispatchers, Interrupt, Minor, ProcessorId, RuntimeTrap, Stack, Startup,
+        },
+    },
+};
 
 #[path = "../../prepare.rs"]
 mod hardware;

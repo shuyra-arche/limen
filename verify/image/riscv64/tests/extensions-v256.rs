@@ -5,7 +5,7 @@
 #![reexport_test_harness_main = "collected"]
 
 use guest::platform;
-use limen_server::metal::processor::treaty::extension::Floating;
+use metal::processor::treaty::extension::Floating;
 
 #[path = "../../../../server/tests/metal/processor/execution/registers/riscv64/extensions.rs"]
 mod native;

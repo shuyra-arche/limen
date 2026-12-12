@@ -1,11 +1,11 @@
 //! Fixed initial User buffers qualified in the exact continuing Unit.
 use super::{Current, Error};
-use crate::{
-    basis::nest::LinkId,
-    metal::{
-        memory::mmu::{internal::BootWords, treaty::Context},
+use {
+    crate::{
+        basis::nest::LinkId,
         sync::treaty::{TurnMode, TurnWorkspace},
     },
+    metal::memory::mmu::{internal::BootWords, treaty::Context},
 };
 
 /// Original output appointment, not a writable borrow. A resumed
@@ -204,7 +204,7 @@ impl Current {
 }
 
 fn page(address: u64) -> u64 {
-    address / crate::metal::memory::mmu::internal::PAGE_BYTES
+    address / metal::memory::mmu::internal::PAGE_BYTES
 }
 
 enum BufferWord {
@@ -222,14 +222,14 @@ impl Current {
         expected_link: Option<LinkId>,
         expected: Option<crate::basis::nest::view::BufferPosition>,
     ) -> Result<(LinkId, crate::basis::nest::view::BufferPosition, u64), Error> {
-        use crate::{
-            basis::{
+        use limen_treaty::model::NestAddress;
+        use {
+            crate::basis::{
                 cell::Rights,
                 nest::view::{PROJECTION_PINS, PROJECTION_TURNS},
             },
             metal::memory::mmu::internal::{copy_view_word, user_buffer_word},
         };
-        use limen_treaty::model::NestAddress;
 
         if !user_buffer_word(address) {
             return Err(Error::Protection);

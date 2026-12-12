@@ -1,17 +1,19 @@
 //! Select one Unit End from the original stopped fault or its accepted wait.
 use super::{DispatchSet, Error, FaultStep, Occupancy, Room, Stopped};
 use crate::cross::continuation::{ExecutionEntry, UnitPool, check_dispatchers};
-use crate::{
-    basis::{
-        nest::{self, DeckLocator, RecoveryAddress, SpanId, SpanPhase},
-        room::LeaveDestination,
-        sign::{Sign, SignId},
-        unit::{End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle},
+use {
+    crate::{
+        basis::{
+            nest::{self, DeckLocator, RecoveryAddress, SpanId, SpanPhase},
+            room::LeaveDestination,
+            sign::{Sign, SignId},
+            unit::{End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle},
+        },
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
     metal::{
         chrono::treaty::Clock,
         processor::treaty::{PageFaultOrigin, PageFaultReport},
-        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
 };
 

@@ -1,8 +1,11 @@
 //! Rejection at the exact ordinary or native occupancy boundary.
-use crate::{
-    basis::{nest, room, unit},
-    cross::continuation,
-    metal::{processor::treaty::DispatchError, sync::treaty::TurnAcquireError},
+use {
+    crate::{
+        basis::{nest, room, unit},
+        cross::continuation,
+        sync::treaty::TurnAcquireError,
+    },
+    metal::processor::treaty::DispatchError,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{
     basis::pend::{HoldingAccess, Registration},
-    metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnPlan},
+    sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnPlan},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -11,8 +11,8 @@ use {
     metal::model::InternalAddress,
 };
 
-use crate::{
-    basis::{
+use {
+    crate::basis::{
         room::Class,
         unit::{End, ExecutionCause, ExecutionFault, FaultReason, fault::FaultStep},
     },

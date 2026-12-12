@@ -11,14 +11,14 @@ use crate::basis::{
     },
     pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
-use crate::metal::{
-    memory::mmu::external::table::LeafAccess,
-    sync::treaty::{TurnMode, TurnWorkspace},
+use {
+    crate::sync::treaty::{TurnMode, TurnWorkspace},
+    metal::memory::mmu::external::table::LeafAccess,
 };
 use {limen_treaty::model::NestAddress, metal::model::ExternalAddress};
 
-fn effect_slot() -> Option<crate::metal::identity::treaty::Slot> {
-    crate::metal::identity::treaty::Slot::new(0)
+fn effect_slot() -> Option<crate::identity::treaty::Slot> {
+    crate::identity::treaty::Slot::new(0)
 }
 
 fn project_position(state: &mut State, request: ProjectRequest) -> Result<ProjectPosition, Error> {
@@ -323,7 +323,7 @@ pub(crate) struct Work {
     pub(crate) range: metal::model::ExternalRange,
     pub(crate) physical: metal::model::PhysicalRange,
     pub(crate) rights: Rights,
-    pub(crate) leaf: Option<crate::metal::memory::mmu::external::usage::Leaf>,
+    pub(crate) leaf: Option<metal::memory::mmu::external::usage::Leaf>,
 }
 
 impl Custody {

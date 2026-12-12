@@ -1,7 +1,7 @@
 //! Exact observation of a resident Unit without retaining its execution.
 
 use super::{Error, Pool, UnitId};
-use crate::metal::sync::treaty::{TurnAccess, TurnPlan};
+use crate::sync::treaty::{TurnAccess, TurnPlan};
 
 /// The original Unit owner, not a second lifecycle or a native stack lease.
 /// A locator does not keep an ended Unit alive and cannot authorize execution.

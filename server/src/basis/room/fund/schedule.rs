@@ -2,7 +2,7 @@
 
 use core::{num::NonZeroUsize, time::Duration};
 
-use crate::metal::chrono::treaty::{Clock, Deadline, LocalTiming};
+use metal::chrono::treaty::{Clock, Deadline, LocalTiming};
 
 use super::{FundId, PeriodKey, PeriodRecord};
 

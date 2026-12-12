@@ -5,9 +5,9 @@ use crate::basis::{
     cage::{self, Directory, ObjectSlot, Published},
     pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RootSupply},
 };
-use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
-use crate::{basis::room::Occupancy, metal::processor::treaty::PageFaultCause};
+use crate::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
 use metal::model::InternalAddress;
+use {crate::basis::room::Occupancy, metal::processor::treaty::PageFaultCause};
 
 pub(in crate::basis) struct IssueSeal(());
 

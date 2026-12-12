@@ -45,7 +45,7 @@ pub(super) fn closures(
         .reserve_issuer()
         .issue_reserve(
             RootSupply::new(reserve_supply, &RESERVE),
-            range.into(),
+            limen_server::basis::nest::logical_range(range),
             Fast,
         )
         .unwrap();
@@ -96,14 +96,22 @@ pub(super) fn closures(
             core::array::from_fn(|idx| receivers[idx].read(ids[idx]).unwrap().unwrap().0);
         let selection = flat
             .recovery_window(
-                PageOffset::new(0).range(pages).unwrap(),
+                PageOffset::new(0)
+                    .range(limen_treaty::model::PageCount::new(pages.get()))
+                    .unwrap(),
                 roles[1],
                 roles[6],
                 Fast,
             )
             .unwrap();
         let span = owner
-            .reserve_recoverable_span(range.into(), grant, &selection, Rights::READ, Fast)
+            .reserve_recoverable_span(
+                limen_server::basis::nest::logical_range(range),
+                grant,
+                &selection,
+                Rights::READ,
+                Fast,
+            )
             .unwrap();
         if let Some(previous) = previous {
             assert_ne!(span, previous);

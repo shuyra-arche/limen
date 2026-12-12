@@ -1,8 +1,13 @@
 use core::arch::{asm, global_asm};
 use limen_server::entry::boot::Boot;
-use limen_server::metal::platform::boot::treaty::write;
-use {limen_server::metal::{chrono::riscv64::description::RiscvTimebase, memory::mmu::internal::riscv64::description::{MaximumMode, RiscvMmu}, processor::description::riscv64::isa::{RiscvExtension, RiscvIsa}}, metal::description::treaty::devicetree::memory::Source};
+use metal::boot::treaty::write;
 use metal::model::{ByteLength, PhysicalAddress};
+use metal::{
+    chrono::riscv64::description::RiscvTimebase,
+    description::treaty::devicetree::memory::Source,
+    memory::mmu::internal::riscv64::description::{MaximumMode, RiscvMmu},
+    processor::description::riscv64::isa::{RiscvExtension, RiscvIsa},
+};
 
 #[path = "../../../metal/sync/native.rs"]
 mod synchronization;

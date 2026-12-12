@@ -10,8 +10,18 @@ use core::{
     },
 };
 use guest::LocalStorage;
-use limen_server::metal::processor::treaty::{Minor, Stack, Startup};
-use {limen_server::{entry::boot::Boot, metal::{memory::mmu::internal::riscv64::{context::Context, description::RiscvMmu, encoder::Encoder, format::Format, installation::admit_context}, processor::description::riscv64::isa::{RiscvExtension, RiscvIsa}, sync::treaty::Supply}}, metal::module::treaty::ModuleUse};
+use metal::processor::treaty::{Minor, Stack, Startup};
+use {
+    limen_server::{entry::boot::Boot, sync::treaty::Supply},
+    metal::{
+        memory::mmu::internal::riscv64::{
+            context::Context, description::RiscvMmu, encoder::Encoder, format::Format,
+            installation::admit_context,
+        },
+        module::treaty::ModuleUse,
+        processor::description::riscv64::isa::{RiscvExtension, RiscvIsa},
+    },
+};
 
 use super::mapping;
 
@@ -103,7 +113,7 @@ fn wait(phase: Phase) {
 /// the stop receipt. The held interface has the scalar geometry entry ABI.
 pub unsafe fn exercise(
     description: RiscvMmu<'_>,
-    service: limen_server::metal::platform::firmware::treaty::sbi::HartService,
+    service: metal::firmware::treaty::sbi::HartService,
     roots: [Context; 2],
     held: &ModuleUse<'_>,
     encoder: &Encoder<'_>,

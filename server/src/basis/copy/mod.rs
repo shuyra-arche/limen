@@ -19,7 +19,7 @@ pub use queue::authority::{Permit, PublishedQueue, Rights};
 pub use queue::observation::{CopyWaits, QueueObservation};
 pub use queue::{CloseProgress, Limits, Queue, QueueGrants, QueueId, QueueOwner};
 
-use crate::{basis::pend, metal::sync::treaty::TurnAcquireError};
+use crate::{basis::pend, sync::treaty::TurnAcquireError};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {

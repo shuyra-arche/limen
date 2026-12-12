@@ -6,7 +6,7 @@
 
 use guest::platform;
 
-use limen_server::metal::sync::treaty::turn_capacity;
+use limen_server::sync::treaty::turn_capacity;
 
 #[path = "../../../server/benches/cross/custody/layout.rs"]
 mod layout;

@@ -1,19 +1,19 @@
 //! Exact Flat source selection and joint logical recovery publication.
-use crate::{
-    basis::{
-        cell::{Rights, Slice, UseId, UseReceiver},
-        flat::{BoundSource, ResidentPage},
-        nest::{
-            DeckLocator, DeckPermit, Error, MemoId, MemoSource, Placement, RecoveryDecision,
-            RecoveryInput, SpanId, ViewId, recovery::request::Request,
+use {
+    crate::{
+        basis::{
+            cell::{Rights, Slice, UseId, UseReceiver},
+            flat::{BoundSource, ResidentPage},
+            nest::{
+                DeckLocator, DeckPermit, Error, MemoId, MemoSource, Placement, RecoveryDecision,
+                RecoveryInput, SpanId, ViewId, recovery::request::Request,
+            },
+            pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, Registration},
         },
-        pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, Registration},
-    },
-    cross::custody::internal::Custody,
-    metal::{
-        memory::mmu::treaty::Privilege,
+        cross::custody::internal::Custody,
         sync::treaty::{TurnAccess, TurnMode, TurnPlan},
     },
+    metal::memory::mmu::treaty::Privilege,
 };
 use {limen_treaty::model::NestRange, metal::model::InternalAddress};
 pub(crate) struct Publish {
@@ -107,7 +107,7 @@ impl MemoSource for ResidentPage<'_> {
         target: NestRange,
         region: Slice,
     ) -> Result<(), Error> {
-        if self.granule().get() != crate::metal::memory::mmu::internal::PAGE_BYTES {
+        if self.granule().get() != metal::memory::mmu::internal::PAGE_BYTES {
             return Err(Error::Scope);
         }
         let selected = crate::basis::nest::relative_source_range(span, target, self.granule())?;

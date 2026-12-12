@@ -1,6 +1,9 @@
 //! An EDU function on the virt PCI host with a firmware-routed controller input.
-use metal::{memory::access::treaty::register::RegisterWindow, description::treaty::devicetree::DeviceTree, pci::EcamBusMaster};
 use metal::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
+use metal::{
+    description::treaty::devicetree::DeviceTree, memory::access::treaty::register::RegisterWindow,
+    pci::EcamBusMaster,
+};
 
 #[path = "edu.rs"]
 pub(crate) mod edu;

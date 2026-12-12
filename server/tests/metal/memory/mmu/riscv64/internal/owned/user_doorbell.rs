@@ -7,23 +7,25 @@ use core::{
 };
 
 use guest::execution::Resident;
-use limen_server::{
-    basis::{
-        cage::{CageStorage, CloseProgress},
-        unit::{End, Lifecycle},
-    },
-    cross::{
-        admission,
-        continuation::ending,
-        founding::create_user_local,
-        occupancy::{entry, leave},
+use {
+    limen_server::{
+        basis::{
+            cage::{CageStorage, CloseProgress},
+            unit::{End, Lifecycle},
+        },
+        cross::{
+            admission,
+            continuation::ending,
+            founding::create_user_local,
+            occupancy::{entry, leave},
+        },
     },
     metal::{
+        boot::treaty::write,
         interrupt::riscv64::internal::{
             ipi::Receiver,
             timer::{State, Timer},
         },
-        platform::boot::treaty::write,
         processor::treaty::{RuntimeTrap, UserDoorbell, UserIpiStorage, UserTimerStorage},
     },
 };

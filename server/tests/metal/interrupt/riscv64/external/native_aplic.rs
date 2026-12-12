@@ -1,15 +1,30 @@
-use limen_server::metal::interrupt::treaty::{
-    AbsoluteTimer, Completion, HardwareClaim, TimerEffect,
-};
-use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use metal::boot::treaty as boot_diagnostic;
+use metal::interrupt::treaty::{AbsoluteTimer, Completion, HardwareClaim, TimerEffect};
 
 #[path = "../../claim.rs"]
 mod claim_consumer;
 #[path = "../../completion.rs"]
 mod consumer;
 
-use {limen_server::{entry::boot::Boot, metal::{chrono::riscv64::{counter::Counter, description::RiscvTimebase}, interrupt::riscv64::{external::{Barrier, aplic::{self, Domain, Mode, Source}}, internal::{aclint, supervisor::{Error as ReceptionError, Reception, Supervisor}, timer::{self, State, Timer}}}}}, metal::memory::access::treaty::register::RegisterWindow};
 use metal::model::InternalAddress;
+use {
+    limen_server::entry::boot::Boot,
+    metal::{
+        chrono::riscv64::{counter::Counter, description::RiscvTimebase},
+        interrupt::riscv64::{
+            external::{
+                Barrier,
+                aplic::{self, Domain, Mode, Source},
+            },
+            internal::{
+                aclint,
+                supervisor::{Error as ReceptionError, Reception, Supervisor},
+                timer::{self, State, Timer},
+            },
+        },
+        memory::access::treaty::register::RegisterWindow,
+    },
+};
 
 const INTERRUPT: usize = 1 << 63;
 const TIMER: usize = INTERRUPT | 5;

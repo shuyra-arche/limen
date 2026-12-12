@@ -24,22 +24,26 @@ use limen_server::cross::park::DeadlineProgress;
 use limen_server::cross::park::deadline as funded_deadlines;
 use limen_server::cross::participation::funded;
 
-use limen_server::{
-    basis::{
-        room::{FundId, Occupancy},
-        sign::Sign,
-        unit::{End, Lifecycle},
+use {
+    limen_server::{
+        basis::{
+            room::{FundId, Occupancy},
+            sign::Sign,
+            unit::{End, Lifecycle},
+        },
+        entry::{boot::Boot, hook::Binding},
     },
-    entry::{boot::Boot, hook::Binding},
     metal::{
+        boot::treaty::write,
         chrono::treaty::{LocalTiming, StopBounds, TimingBounds},
         interrupt::{
             riscv64::internal::timer::{Failure, Timer},
             treaty::{StopFailure, StopSource},
         },
-        platform::boot::treaty::write,
-        processor::treaty::extension::{Component, Floating, Image, Pause, Segment, Supply},
-        processor::treaty::{InstallError, Interrupt, RuntimeTrap, Sources},
+        processor::treaty::{
+            InstallError, Interrupt, RuntimeTrap, Sources,
+            extension::{Component, Floating, Image, Pause, Segment, Supply},
+        },
     },
 };
 

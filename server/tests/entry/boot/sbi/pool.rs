@@ -1,19 +1,17 @@
 use core::{mem::MaybeUninit, ptr};
-use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use metal::boot::treaty as boot_diagnostic;
 
 use limen_server::{
+    allocator::treaty::{
+        Allowance, Error as SourceError, Plot,
+        pool::{
+            Error, GroupReceipt, GroupSlot, Pool, ReleaseCursor, ReleaseProgress, Retirement,
+            Stable,
+        },
+    },
     basis::cage::{self, CageLocator, CageStorage, Cancel, CloseProgress, Segment},
     entry::boot::Boot,
-    metal::{
-        memory::allocator::treaty::{
-            Allowance, Error as SourceError, Plot,
-            pool::{
-                Error, GroupReceipt, GroupSlot, Pool, ReleaseCursor, ReleaseProgress, Retirement,
-                Stable,
-            },
-        },
-        sync::treaty::{TurnLock, TurnMode::Fast, TurnWorkspace},
-    },
+    sync::treaty::{TurnLock, TurnMode::Fast, TurnWorkspace},
 };
 use metal::model::PhysicalAddress;
 

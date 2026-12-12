@@ -6,15 +6,15 @@ use crate::basis::{
     cell::{Cell, CellId, CellLocator, CellStorage, Error, SlotBody},
     pend::initial::Handle,
 };
-use crate::metal::{
-    memory::{
+use {
+    crate::{
         allocator::treaty::{InitialAccess, MappedStorage, RamPurpose},
-        mmu::{
-            table::{self, TableId},
-            treaty::TableFormat,
-        },
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
-    sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    metal::memory::mmu::{
+        table::{self, TableId},
+        treaty::TableFormat,
+    },
 };
 
 impl CellStorage {

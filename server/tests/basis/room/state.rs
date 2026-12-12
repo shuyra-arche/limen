@@ -5,8 +5,8 @@ use crate::basis::{
     sign::{Deadlines, Tocks, WaitSetId},
     unit::{UnitId, room_units},
 };
-use crate::metal::processor::treaty::ProcessorId;
 use core::num::NonZeroU64;
+use metal::processor::treaty::ProcessorId;
 use std::boxed::Box;
 
 fn state(unit: UnitId) -> RoomState {

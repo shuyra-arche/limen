@@ -6,7 +6,7 @@
 
 use core::fmt::Write;
 use guest::{Boot, platform};
-use limen_server::metal::platform::boot::treaty::address::{Image, Reject, STABLE, Tables};
+use metal::boot::treaty::address::{Image, Reject, STABLE, Tables};
 
 #[path = "../../../../server/tests/entry/boot/sbi/address.rs"]
 mod witness;
@@ -50,7 +50,7 @@ fn check(boot: Boot<'_>) -> ! {
         u32::from_be_bytes(bytes[4..8].try_into().unwrap()) as usize,
         description.len()
     );
-    if let Some(mut console) = limen_server::metal::platform::boot::treaty::console() {
+    if let Some(mut console) = metal::boot::treaty::console() {
         let _ = writeln!(
             console,
             "M1 SBI image={:#x}..{:#x} run-pa={:#x} run-va={:#x} dtb-pa={:#x}..{:#x} word={:#x}",

@@ -14,12 +14,14 @@ use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
-use limen_server::{
-    basis::{
-        room::Occupancy,
-        unit::{End, Lifecycle},
+use {
+    limen_server::{
+        basis::{
+            room::Occupancy,
+            unit::{End, Lifecycle},
+        },
+        cross::park::Schedule,
     },
-    cross::park::Schedule,
     metal::{
         chrono::treaty::Deadline,
         interrupt::treaty::{Reminder, TimerReceipt},

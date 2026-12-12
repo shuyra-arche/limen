@@ -7,14 +7,14 @@ use core::{
     sync::atomic::{AtomicU8, Ordering},
 };
 
-use crate::{
-    basis::{
+use core::ops::Range;
+use {
+    crate::basis::{
         nest::{DeckId, ViewId},
         unit::Error,
     },
     metal::processor::treaty::Continuation,
 };
-use core::ops::Range;
 
 const STACK_BYTES: usize = 16 * 1024;
 
@@ -92,8 +92,8 @@ impl<const N: usize> Stacks<N> {
     pub fn supply<const BYTES: usize>(
         &mut self,
         index: usize,
-        storage: &'static mut crate::metal::processor::treaty::Stack<BYTES>,
-    ) -> Result<(), &'static mut crate::metal::processor::treaty::Stack<BYTES>> {
+        storage: &'static mut metal::processor::treaty::Stack<BYTES>,
+    ) -> Result<(), &'static mut metal::processor::treaty::Stack<BYTES>> {
         let Some(slot) = self.storage.get_mut(index) else {
             return Err(storage);
         };

@@ -1,34 +1,32 @@
 //! Real Cell-backed Sv39 tables for the retained PCI EDU requester.
 use super::{Page, iommu, order, pci};
 use core::mem::MaybeUninit;
-use limen_server::metal::memory::mmu::external::usage::UsagePhase;
-use limen_server::{
-    basis::{
-        cell::{
-            CellStorage,
-            table::{CellPage, publish},
+use metal::memory::mmu::external::usage::UsagePhase;
+use metal::model::{Alignment, ByteLength, ExternalAddress, PhysicalAddress};
+use {
+    limen_server::{
+        allocator::treaty::{
+            AllocationConstruction, AllocationId, Allowance, Config, LookupObservation,
+            MappedStorage, RamPurpose, Request, Search,
         },
-        pend::initial::{Handle, Initial, InitialSpend},
-    },
-    entry::boot::Boot,
-    metal::{
-        memory::{
-            allocator::treaty::{
-                AllocationConstruction, AllocationId, Allowance, Config, LookupObservation,
-                MappedStorage, RamPurpose, Request, Search,
+        basis::{
+            cell::{
+                CellStorage,
+                table::{CellPage, publish},
             },
-            mmu::{
-                external::iommu::{
-                    table::{Root, map_leaf},
-                    translation::{Access, Sv39},
-                },
-                table::{TableBranch, TableError, TableId, TableProgress, TableStore},
-            },
+            pend::initial::{Handle, Initial, InitialSpend},
         },
+        entry::boot::Boot,
         sync::treaty::TurnMode::Fast,
     },
+    metal::memory::mmu::{
+        external::iommu::{
+            table::{Root, map_leaf},
+            translation::{Access, Sv39},
+        },
+        table::{TableBranch, TableError, TableId, TableProgress, TableStore},
+    },
 };
-use metal::model::{Alignment, ByteLength, ExternalAddress, PhysicalAddress};
 
 #[path = "../../../../../../entry/boot/material/memory.rs"]
 mod memory;

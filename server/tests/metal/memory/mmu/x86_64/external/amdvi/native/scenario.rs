@@ -1,17 +1,29 @@
 //! One stopped EDU function, one IVHD and a resident single-level table.
 
 use limen_server::basis::nest::Qualification;
-use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
-use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use metal::boot::treaty as boot_diagnostic;
+use metal::memory::mmu::external::usage::controller::source::Route;
 #[path = "../../../../external/binding.rs"]
 mod binding;
 
 use super::edu::{self, Endpoint, REQUESTER};
 use core::{arch::x86_64::_mm_mfence, mem::MaybeUninit};
-use {metal::memory::access::treaty::register::RegisterWindow, limen_server::metal::memory::mmu::{external::amdvi::{Controller, Error, Storage, binding::{Admissions, Binding, Context}, directory::Table, queue::{Completion, Queue}, translation::Format}, treaty::{BindingControl, BindingProgress, BindingRejection}}};
 use limen_server::{
     cross::custody::external::{RequesterControl, RequesterSlot},
     entry::boot::Boot,
+};
+use metal::memory::{
+    access::treaty::register::RegisterWindow,
+    mmu::{
+        external::amdvi::{
+            Controller, Error, Storage,
+            binding::{Admissions, Binding, Context},
+            directory::Table,
+            queue::{Completion, Queue},
+            translation::Format,
+        },
+        treaty::{BindingControl, BindingProgress, BindingRejection},
+    },
 };
 use metal::model::{InternalAddress, PhysicalAddress};
 

@@ -16,7 +16,7 @@ mod span;
 pub(crate) mod view;
 
 use crate::basis::pend::UseTarget;
-use crate::metal::{
+use crate::{
     identity::treaty::{Generation, Key},
     sync::treaty::TurnLock,
 };
@@ -184,11 +184,16 @@ impl Nest {
 
 /// Both coordinates are byte offsets of equal width. Interpretation and
 /// authority still require the selected Nest and its original live context.
-pub(crate) fn logical_range(range: metal::model::InternalRange) -> NestRange {
+pub fn logical_range(range: metal::model::InternalRange) -> NestRange {
     use limen_treaty::model::NestAddress;
     NestRange::new(
         NestAddress::new(range.start().get()),
         NestAddress::new(range.end().get()),
     )
     .expect("equal-width coordinates preserve the nonempty interval")
+}
+
+/// Interpret the coordinate only. No Nest membership or grant is implied.
+pub fn logical_address(address: metal::model::InternalAddress) -> limen_treaty::model::NestAddress {
+    limen_treaty::model::NestAddress::new(address.get())
 }

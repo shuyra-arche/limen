@@ -7,7 +7,7 @@ use super::super::{
 };
 use crate::{
     basis::qualification::{Publication, Receive},
-    metal::sync::treaty::TurnAccess,
+    sync::treaty::TurnAccess,
 };
 
 /// Only borrowed within Cage's complete publication. The caller cannot

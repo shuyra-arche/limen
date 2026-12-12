@@ -24,11 +24,17 @@ bash "$checker"
 mkdir -p server/src/{basis/room,cross/custody,entry/hook,metal/processor}
 printf '%s\n' '#[cfg(target_arch = "riscv64")]' > server/src/metal/processor/native.rs
 git add server/src/metal
+if bash "$checker" 2>errors; then
+    echo 'accepted a second Metal tree' >&2; exit 1
+fi
+grep -q 'second Metal' errors
+mkdir -p metal/src
+git mv server/src/metal/processor metal/src/
 bash "$checker"
 printf '%s\n' '#[cfg(all(' '    target_arch = "aarch64",' '    limen_target' '))]' > server/src/basis/room/park.rs
-printf '%s\n' 'use crate::metal::memory::{riscv64::context::Context};' > server/src/cross/custody/fault.rs
+printf '%s\n' 'use metal::memory::{riscv64::context::Context};' > server/src/cross/custody/fault.rs
 printf '%s\n' '#[cfg(any(limen_target, test))]' > server/src/basis/room/model.rs
-printf '%s\n' 'use crate::metal::processor::x86_64;' > server/src/entry/hook/mod.rs
+printf '%s\n' 'use metal::processor::x86_64;' > server/src/entry/hook/mod.rs
 git add server/src
 if bash "$checker" >errors 2>&1; then
     echo 'missed ISA dependency above Metal' >&2; exit 1
@@ -40,7 +46,7 @@ grep -q 'server/src/entry/hook/mod.rs' errors
 git rm -qrf server/src/{basis,cross,entry}
 # Nested guests, spaces and non-Rust directory children are included.
 touch verify/image/cell/space.rs 'tools/with space.rs'
-git add server tools verify
+git add tools verify
 if bash "$checker" 2>errors; then
     echo 'missed nested guest conflict' >&2; exit 1
 fi

@@ -13,8 +13,8 @@ use crate::{
         sign::{SignPermit, WaitOutcome},
         unit::{UnitId, UnitPermit, UnitRights},
     },
-    cross::{holding::Admission, holding::unit::authorize},
-    metal::sync::treaty::{TurnAccess, TurnPlan},
+    cross::holding::{Admission, unit::authorize},
+    sync::treaty::{TurnAccess, TurnPlan},
 };
 
 pub(in crate::cross::park) enum Pending {

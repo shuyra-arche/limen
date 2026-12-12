@@ -6,7 +6,7 @@ use core::{
     sync::atomic::{AtomicBool, AtomicPtr, Ordering},
 };
 use limen_server::entry::hook::Binding;
-use limen_server::metal::{
+use metal::{
     interrupt::{
         riscv64::internal::{supervisor::Cause, timer::Timer},
         treaty::{StopTimer, TimerReceipt},

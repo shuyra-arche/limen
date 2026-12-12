@@ -1,14 +1,14 @@
 //! Stable Unit continuation with freshly observed processor occupancy.
 
-use crate::{
-    basis::{
+use core::marker::PhantomData;
+use {
+    crate::basis::{
         room::{FundId, LeaveDestination, Occupancy, Room},
         sign::SignId,
         unit::{self, FundedWaitReply, UnitId, Units},
     },
     metal::processor::treaty::{self, DispatchIdentity, Dispatcher, LocalExecution, Terminal},
 };
-use core::marker::PhantomData;
 
 use super::{Error, KernelBinding, UnitPool, local, with_unit_room};
 
@@ -38,7 +38,7 @@ pub(in crate::cross) struct Running<'current> {
     pub(in crate::cross) local: LocalExecution<'static, Occupancy>,
     current: PhantomData<&'current Current>,
     pub(in crate::cross) occupancy: Occupancy,
-    pub(in crate::cross) native: Option<crate::metal::memory::mmu::treaty::Context>,
+    pub(in crate::cross) native: Option<metal::memory::mmu::treaty::Context>,
 }
 
 /// The exact occupancy to which one User step may return. Capturing this
@@ -46,7 +46,7 @@ pub(in crate::cross) struct Running<'current> {
 #[must_use]
 pub struct UserStep {
     occupancy: Occupancy,
-    native: crate::metal::memory::mmu::treaty::Context,
+    native: metal::memory::mmu::treaty::Context,
     local: PhantomData<*mut ()>,
 }
 
@@ -143,7 +143,7 @@ impl Current {
     #[cfg(limen_target)]
     pub(in crate::cross) fn user_context(
         &self,
-    ) -> Result<crate::metal::memory::mmu::treaty::Context, Error> {
+    ) -> Result<metal::memory::mmu::treaty::Context, Error> {
         Ok(self.user_step()?.native)
     }
 

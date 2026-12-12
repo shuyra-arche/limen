@@ -5,8 +5,17 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 use metal::memory::access::treaty::command::{CommandControl, Direction};
-use {limen_server::metal::memory::mmu::external::iommu::{fixed::{Grant, Group, Member, Progress}, DeviceOrder, Error}, metal::{memory::access::treaty::{ram::MappedRange, register::RegisterWindow}, description::treaty::devicetree::{DeviceTree, Node}}};
 use metal::model::{ByteLength, ExternalAddress, ExternalRange, PhysicalAddress};
+use metal::{
+    description::treaty::devicetree::{DeviceTree, Node},
+    memory::{
+        access::treaty::{ram::MappedRange, register::RegisterWindow},
+        mmu::external::iommu::{
+            DeviceOrder, Error,
+            fixed::{Grant, Group, Member, Progress},
+        },
+    },
+};
 
 #[path = "fixed_fault.rs"]
 mod fixed_fault;

@@ -5,9 +5,9 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use crate::metal::{
+use crate::{
+    allocator::treaty::pool,
     identity::treaty::Generation,
-    memory::allocator::treaty::pool,
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 

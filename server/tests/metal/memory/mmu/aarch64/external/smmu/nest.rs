@@ -2,13 +2,27 @@
 use core::{arch::asm, mem::MaybeUninit, ptr};
 use limen_server::basis::{cell::table::CellPage, nest::Qualification};
 use metal::memory::access::treaty::command::CommandControl;
-use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
-use {limen_server::{basis::nest, cross::custody::external, entry::boot::Boot, metal::{memory::mmu::external::smmu::{self, Binding, Controller, DeviceOrder, Sequence, Storage, directory::Entry, queue::Ring}, platform::boot::treaty as diagnostic}}, metal::{memory::access::treaty::register::RegisterWindow, description::treaty::devicetree::Node, pci::EcamBusMaster}};
+use metal::memory::mmu::external::usage::controller::source::Route;
 use metal::model::{InternalAddress, PhysicalAddress, PhysicalRange};
+use {
+    limen_server::{basis::nest, cross::custody::external, entry::boot::Boot},
+    metal::{
+        boot::treaty as diagnostic,
+        description::treaty::devicetree::Node,
+        memory::{
+            access::treaty::register::RegisterWindow,
+            mmu::external::smmu::{
+                self, Binding, Controller, DeviceOrder, Sequence, Storage, directory::Entry,
+                queue::Ring,
+            },
+        },
+        pci::EcamBusMaster,
+    },
+};
 
 use crate::external_context;
-use limen_server::metal::memory::mmu::external::usage::TreeBinding;
-use limen_server::metal::sync::treaty::TurnMode::Fast;
+use limen_server::sync::treaty::TurnMode::Fast;
+use metal::memory::mmu::external::usage::TreeBinding;
 #[path = "provided.rs"]
 mod provided;
 use provided::Provider;
@@ -235,9 +249,7 @@ pub fn check<const PROVIDED: bool>(boot: Boot<'_>) {
     );
 }
 
-fn admit<
-    C: limen_server::metal::memory::mmu::external::usage::controller::source::SourceProvider,
->(
+fn admit<C: metal::memory::mmu::external::usage::controller::source::SourceProvider>(
     tree: &metal::description::treaty::devicetree::DeviceTree<'_>,
     host: Node<'_, '_>,
     controller: C,

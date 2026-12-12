@@ -3,24 +3,24 @@
 use core::{arch::asm, mem::MaybeUninit, ptr};
 use limen_server::basis::nest::{DeckClose, DeckPublication, Qualification};
 use limen_server::basis::nest::{DeckStorage, ViewStorage};
-use limen_server::metal::memory::mmu::internal::InternalFormat;
-use limen_server::metal::memory::mmu::internal::{Usage, map_leaf};
+use metal::memory::mmu::internal::InternalFormat;
+use metal::memory::mmu::internal::{Usage, map_leaf};
 
-use limen_server::{
-    basis::{
-        nest::{DeckPermit, MemoStorage, Nest, NestReserve, Progress, SpanStorage},
-        pend::{HoldingSlot, RootSupply},
-    },
-    entry::boot::{Boot, Retirement},
-    metal::{
-        memory::mmu::{
-            internal::aarch64::{context::Controls, installation::admit_inactive_upper},
-            treaty::{LeafAccess, Memory},
+use metal::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
+use {
+    limen_server::{
+        basis::{
+            nest::{DeckPermit, MemoStorage, Nest, NestReserve, Progress, SpanStorage},
+            pend::{HoldingSlot, RootSupply},
         },
+        entry::boot::{Boot, Retirement},
         sync::treaty::TurnMode::Fast,
     },
+    metal::memory::mmu::{
+        internal::aarch64::{context::Controls, installation::admit_inactive_upper},
+        treaty::{LeafAccess, Memory},
+    },
 };
-use metal::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
 
 use super::super::memory::{self, extent};
 
@@ -161,9 +161,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_eq!(value, WITNESS.0[0]);
 
     // Retain the actual live leaf slot, not a second private byte borrow.
-    use limen_server::{
-        metal::memory::mmu::internal::TranslationPhase, metal::memory::mmu::treaty::SwitchError,
-    };
+    use metal::memory::mmu::{internal::TranslationPhase, treaty::SwitchError};
     let address = InternalAddress::new(UPPER + PAGE);
     let target = PhysicalAddress::new(witness);
     let mut edit = active
@@ -212,7 +210,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     shared_root::claim::close(claimant);
     unsafe { active.remove_translation(&mut edit, Fast) }.unwrap();
     assert_eq!(edit.phase(), TranslationPhase::Removed);
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS Arm Break: installed peer confirmed, last claim retained until native withdrawal, then original edit completed\n",
     );
     assert_ne!(translation(address.get()) & 1, 0);
@@ -315,7 +313,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
                 static CLOSE: DeckClose = DeckClose::new();
                 DeckPublication::new(RootSupply::new(context_supply, &PAGER), &CLOSE)
             },
-            limen_server::metal::sync::treaty::TurnMode::Fast,
+            limen_server::sync::treaty::TurnMode::Fast,
         )
         .ok()
         .unwrap();
@@ -419,7 +417,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
                     .leaf(
                         physical,
                         0,
-                        limen_server::metal::memory::mmu::treaty::Privilege::Kernel,
+                        metal::memory::mmu::treaty::Privilege::Kernel,
                         LeafAccess::ReadOnly,
                         Memory::Normal,
                     )
@@ -475,7 +473,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     drop(owner);
     assert_eq!(control.current().unwrap().root(), None);
     tree.settle();
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS owned upper tables=7 active=1 access=1 original=1 retire=1 refund=4 prune=3\n",
     );
 }

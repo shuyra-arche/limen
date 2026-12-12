@@ -1,12 +1,16 @@
 //! Actual Cell material under the original table and RAM protection.
 
-use super::TableMaterial;
 use core::mem::MaybeUninit;
+use metal::memory::mmu::treaty::TableMaterial;
 use std::boxed::Box;
 
 use metal::model::{Alignment, ByteLength, PhysicalRange};
 use {
     crate::{
+        allocator::treaty::{
+            AllocationConstruction, AllocationId, Allowance, Config, Initial, LookupObservation,
+            MappedStorage, RamPurpose, Request, Search,
+        },
         basis::{
             cell::{
                 CellStorage, Error as CellError,
@@ -18,22 +22,19 @@ use {
             Boot, Regions,
             tests::{describe, image, organization::retired, range},
         },
-        metal::{
-            memory::{
-                allocator::treaty::{
-                    AllocationConstruction, AllocationId, Allowance, Config, Initial,
-                    LookupObservation, MappedStorage, RamPurpose, Request, Search,
-                },
-                mmu::{
-                    internal::{InternalFormat, riscv64::format::Format},
-                    table::{Node, TableError, TableId, TableStore},
-                },
+        sync::treaty::{TurnMode::Fast, TurnWorkspace},
+    },
+    metal::{
+        boot::handoff::Descriptions,
+        firmware::treaty::map::FirmwareMap,
+        memory::{
+            access::treaty::ram::MappedRange,
+            mmu::{
+                internal::{InternalFormat, riscv64::format::Format},
+                table::{TableError, TableId, TableStore},
             },
-            platform::{firmware::treaty::map::FirmwareMap, handoff::Descriptions},
-            sync::treaty::{TurnMode::Fast, TurnWorkspace},
         },
     },
-    metal::memory::access::treaty::ram::MappedRange,
 };
 
 const PAGE: u64 = 4096;
@@ -225,44 +226,57 @@ fn shut_private_preparation_preserves_the_original_return() {
     });
 }
 
+fn with_material(
+    page: &Page,
+    operation: impl FnOnce(&CellPage, &mut super::PageTurn<'_>) -> Result<(), TableError<MaterialError>>,
+) -> Result<(), TableError<MaterialError>> {
+    let mut work = TurnWorkspace::<2>::new();
+    let mut plan = work.plan();
+    page.table.plan_publication(&mut plan);
+    CellPage::plan(page.slot, &mut plan);
+    plan.acquire(Fast, |held| {
+        let (material, mut turn) =
+            unsafe { page.table.private_material_in(page.id, page.slot, held) }?;
+        operation(material, &mut turn)
+    })
+    .unwrap()
+}
+
 #[test]
 fn live_material_retains_the_original_page_and_excludes_private_access() {
     with_pages(|allowance, spending| {
         let original = page(allowance, spending);
-        original
-            .table
-            .with_node(original.id, Fast, |node, held| {
-                let material = &node.private()?.material;
-                // The real RAM and both original owners remain protected by
-                // this joint Turn. There is no walker or conflicting reference.
-                assert_eq!(
-                    unsafe { material.live(held) }.err(),
-                    Some(MaterialError::Cell(CellError::Access))
-                );
-                material.bytes(held).unwrap()[37].write(0xa5);
-                material.freeze(held).unwrap();
-                let live = unsafe { material.live(held) }.unwrap();
-                assert_eq!(live.len(), PAGE as usize);
-                assert_eq!(live.cast::<u8>().as_ptr().addr(), original.address);
-                assert_eq!(unsafe { live.cast::<u8>().as_ptr().add(37).read() }, 0xa5);
-                assert_eq!(
-                    material.bytes(held).err(),
-                    Some(MaterialError::Cell(CellError::Access))
-                );
-                // The retained pointer has no remaining use before exclusive
-                // access resumes; no hardware traversal was ever admitted.
-                unsafe { material.thaw(held) }.unwrap();
-                assert_eq!(
-                    unsafe { material.live(held) }.err(),
-                    Some(MaterialError::Cell(CellError::Access))
-                );
-                assert_eq!(
-                    unsafe { material.bytes(held).unwrap()[37].assume_init() },
-                    0xa5
-                );
-                Ok(())
-            })
-            .unwrap();
+        with_material(&original, |material, held| {
+            // The real RAM and both original owners remain protected by
+            // this joint Turn. There is no walker or conflicting reference.
+            assert_eq!(
+                unsafe { material.live(held) }.err(),
+                Some(MaterialError::Cell(CellError::Access))
+            );
+            material.bytes(held).unwrap()[37].write(0xa5);
+            material.freeze(held).unwrap();
+            let live = unsafe { material.live(held) }.unwrap();
+            assert_eq!(live.len(), PAGE as usize);
+            assert_eq!(live.cast::<u8>().as_ptr().addr(), original.address);
+            assert_eq!(unsafe { live.cast::<u8>().as_ptr().add(37).read() }, 0xa5);
+            assert_eq!(
+                material.bytes(held).err(),
+                Some(MaterialError::Cell(CellError::Access))
+            );
+            // The retained pointer has no remaining use before exclusive
+            // access resumes; no hardware traversal was ever admitted.
+            unsafe { material.thaw(held) }.unwrap();
+            assert_eq!(
+                unsafe { material.live(held) }.err(),
+                Some(MaterialError::Cell(CellError::Access))
+            );
+            assert_eq!(
+                unsafe { material.bytes(held).unwrap()[37].assume_init() },
+                0xa5
+            );
+            Ok(())
+        })
+        .unwrap();
         return_page(original);
     });
 }
@@ -272,47 +286,40 @@ fn live_material_rejects_another_cells_turn() {
     with_pages(|allowance, spending| {
         let original = page(allowance, spending);
         let other = page(allowance, spending);
-        original
-            .table
-            .with_node(original.id, Fast, |node, held| {
-                node.private()?
-                    .material
-                    .freeze(held)
-                    .map_err(TableError::Material)
-            })
-            .unwrap();
+        with_material(&original, |material, held| {
+            material.freeze(held).map_err(TableError::Material)
+        })
+        .unwrap();
 
         let mut work = TurnWorkspace::<3>::new();
         let mut plan = work.plan();
-        plan.insert(&original.table.state).unwrap();
+        original.table.plan_publication(&mut plan);
         CellPage::plan(original.slot, &mut plan);
         CellPage::plan(other.slot, &mut plan);
         plan.acquire(Fast, |held| {
-            let (state, mut foreign) = CellPage::together(other.slot, held, &original.table.state);
-            original.table.check(state, original.id).unwrap();
-            let Node::Admitted(page) = &state.node else {
-                panic!("original accepted table material");
-            };
+            let (material, mut foreign) = unsafe {
+                original
+                    .table
+                    .private_material_in(original.id, other.slot, held)
+            }
+            .unwrap();
             // All three original locks are held, including the retained page's
             // own Cell. The unrelated Cell Turn grants no access to that page.
             assert_eq!(
-                unsafe { page.material.live(&mut foreign) }.err(),
+                unsafe { material.live(&mut foreign) }.err(),
                 Some(MaterialError::Cell(CellError::Scope))
             );
         })
         .unwrap();
 
-        original
-            .table
-            .with_node(original.id, Fast, |node, held| {
-                let material = &node.private()?.material;
-                // The failed foreign Turn did not disturb the retained page.
-                let live = unsafe { material.live(held) }.unwrap();
-                assert_eq!(live.cast::<u8>().as_ptr().addr(), original.address);
-                unsafe { material.thaw(held) }.unwrap();
-                Ok(())
-            })
-            .unwrap();
+        with_material(&original, |material, held| {
+            // The failed foreign Turn did not disturb the retained page.
+            let live = unsafe { material.live(held) }.unwrap();
+            assert_eq!(live.cast::<u8>().as_ptr().addr(), original.address);
+            unsafe { material.thaw(held) }.unwrap();
+            Ok(())
+        })
+        .unwrap();
         return_page(original);
         return_page(other);
     });

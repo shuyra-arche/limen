@@ -7,6 +7,7 @@ use {
 
 use super::{Box, Fast, PAGE, begin_return, flat_retirement, flat_slot, one_cell_page, source};
 use crate::{
+    allocator::treaty::AllocationId,
     basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         cell::{
@@ -14,18 +15,16 @@ use crate::{
             UseReceiver, UseRequest, UseStorage, direct::ByteRequest,
         },
         flat::{
-            self, ContentConfirmation, ContentConfirmationReceipt, ContentEvidenceIssue,
-            ContentEvidenceReceiver, ContentHistoryDiscovery, ContentStorage, Flat, FlatDelete,
-            FlatPermit, FlatRight, RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue,
-            RecoveryReceiver, data::Action, data::Boundary, data::DecisionState, data::Evidence,
-            data::Spec,
-        },
-        flat::{
-            CareRequest, CareRequestState, CareResult, CareZero, HoldingOperation, HoldingRequest,
+            self, CareRequest, CareRequestState, CareResult, CareZero, ContentConfirmation,
+            ContentConfirmationReceipt, ContentEvidenceIssue, ContentEvidenceReceiver,
+            ContentHistoryDiscovery, ContentStorage, Flat, FlatDelete, FlatPermit, FlatRight,
+            HoldingOperation, HoldingRequest, RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue,
+            RecoveryReceiver,
+            data::{Action, Boundary, DecisionState, Evidence, Spec},
         },
         pend::{self, HoldingSlot, RootSupply},
     },
-    metal::{memory::allocator::treaty::AllocationId, processor::executor::local},
+    sync::local,
 };
 
 fn create_recoverable() -> (Flat, FlatDelete, [RecoveryHolding; RECOVERY_ROLE_COUNT - 1]) {
@@ -45,7 +44,7 @@ fn create_recoverable() -> (Flat, FlatDelete, [RecoveryHolding; RECOVERY_ROLE_CO
             storage,
         )
         .unwrap_or_else(|(error, _)| panic!("prepare exact Recoverable Flat: {error:?}"));
-    let funding = Box::leak(Box::new(crate::metal::memory::allocator::fund_pend_pool()));
+    let funding = Box::leak(Box::new(crate::allocator::fund_pend_pool()));
     let issuer = Box::leak(Box::new(RecoveryIssue::new()))
         .claim(funding.supply)
         .unwrap();
@@ -185,7 +184,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
             Ok(CarePhase::Quiescent { after: None })
         );
         let direct = Box::leak(Box::new(ByteRequest::new()));
-        let physical_funding = crate::metal::memory::allocator::fund_pend_pool::<CellPermit>();
+        let physical_funding = crate::allocator::fund_pend_pool::<CellPermit>();
         let physical_slot = Box::leak(Box::new(HoldingSlot::new()));
         let byte_request = UseRequest::for_direct_bytes(direct, Rights::READ);
         assert!(matches!(
@@ -208,7 +207,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
                 )
                 .unwrap();
         let window = PageRange::new(page, PageOffset::new(1)).unwrap();
-        let flat_funding = crate::metal::memory::allocator::fund_pend_pool::<FlatPermit>();
+        let flat_funding = crate::allocator::fund_pend_pool::<FlatPermit>();
         let grant = |right| {
             let receiver = Box::leak(Box::new(HoldingSlot::new()));
             issuer
@@ -324,7 +323,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         let lookup = confirmation.observe(abandoned.issue).unwrap().unwrap();
         assert_eq!(lookup, abandoned);
         confirmation.acknowledge(abandoned).unwrap();
-        let funding = Box::leak(Box::new(crate::metal::memory::allocator::fund_pend_pool()));
+        let funding = Box::leak(Box::new(crate::allocator::fund_pend_pool()));
         let issuer = Box::leak(Box::new(ContentEvidenceIssue::new()))
             .claim(funding.supply)
             .unwrap();
@@ -496,7 +495,7 @@ fn confirm(
     Evidence,
     &'static ContentConfirmation,
 ) {
-    let funding = Box::leak(Box::new(crate::metal::memory::allocator::fund_pend_pool()));
+    let funding = Box::leak(Box::new(crate::allocator::fund_pend_pool()));
     let issue = Box::leak(Box::new(ContentEvidenceIssue::new()))
         .claim(funding.supply)
         .unwrap();
@@ -606,7 +605,7 @@ fn shared_candidate_withdrawal<const DELETE: bool>() {
     });
     assert_eq!(
         error,
-        flat::Error::Acquire(crate::metal::sync::treaty::TurnAcquireError::Capacity)
+        flat::Error::Acquire(crate::sync::treaty::TurnAcquireError::Capacity)
     );
     assert_eq!(material.id(), allocation);
     assert_eq!(material.physical(), physical);
@@ -763,7 +762,7 @@ fn restore_and_preserve<const DELETE: bool>() {
     let info = flat.inspect(page).unwrap().unwrap();
     assert_eq!(info.physical, physical);
     assert_eq!(returning.reservation(), Ok(Some(info.cell)));
-    let physical_funding = crate::metal::memory::allocator::fund_pend_pool::<CellPermit>();
+    let physical_funding = crate::allocator::fund_pend_pool::<CellPermit>();
     let grant = Box::leak(Box::new(HoldingSlot::new()));
     let consumer = Box::leak(Box::new(ByteRequest::new()));
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();

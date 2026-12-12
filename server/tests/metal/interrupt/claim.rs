@@ -1,6 +1,6 @@
 //! Progress actual reception using the bound receiver and retained claim.
 
-use limen_server::metal::interrupt::treaty::{ClaimId, HardwareClaim, Receive};
+use metal::interrupt::treaty::{ClaimId, HardwareClaim, Receive};
 
 pub fn receive<R: Receive>(receiver: &mut R, expected: u32) -> Option<R::Claim<'_>> {
     let claim = receiver

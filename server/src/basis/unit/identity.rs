@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU64;
 
-use crate::metal::identity::treaty::Slot;
+use crate::identity::treaty::Slot;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Scope(pub(super) usize);

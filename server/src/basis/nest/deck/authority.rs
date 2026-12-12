@@ -11,7 +11,7 @@ use crate::basis::pend::{
     BranchRevoker, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess,
     HoldingSlot, PendPool, RecordCursor, RecordDiscovery, RootSupply,
 };
-use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
+use crate::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
 
 /// Only this authority owner can construct a checked child admission.
 pub(in crate::basis) struct DeriveSeal(());

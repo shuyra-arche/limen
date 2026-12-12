@@ -1,15 +1,17 @@
 //! Check the captured processor and its original installed translation.
 
-use crate::{
-    basis::{
-        cell::{Rights, table::CellPage},
-        nest::{DeckLocator, Error, Qualification, recovery::fault::FaultTarget},
+use {
+    crate::{
+        basis::{
+            cell::{Rights, table::CellPage},
+            nest::{DeckLocator, Error, Qualification, recovery::fault::FaultTarget},
+        },
+        cross::custody::internal::range,
+        sync::treaty::TurnMode,
     },
-    cross::custody::internal::range,
     metal::{
         memory::mmu::{internal::Usage, treaty::Privilege},
         processor::treaty::{PageFaultCause, PageFaultOrigin, PageFaultReport},
-        sync::treaty::TurnMode,
     },
 };
 

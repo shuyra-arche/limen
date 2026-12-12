@@ -4,7 +4,7 @@ use limen_treaty::model::NestRange;
 
 use crate::{
     basis::cell::UseId,
-    metal::sync::treaty::{TurnAccess, TurnLock, TurnPlan},
+    sync::treaty::{TurnAccess, TurnLock, TurnPlan},
 };
 
 use super::{Error, MemoId, Placement, ViewId};

@@ -19,11 +19,8 @@ use limen_server::{
         sign::{SignPermit, SignRights, Tick, TickGrants, WaitOutcome},
         unit::{End, UnitPermit, UnitRights},
     },
-    cross::{
-        park::Error,
-        park::{self as execution, WaitSet, WaitSource},
-    },
-    metal::sync::treaty::{TurnLock, TurnMode::Slow},
+    cross::park::{self as execution, Error, WaitSet, WaitSource},
+    sync::treaty::{TurnLock, TurnMode::Slow},
 };
 
 static HOME: CageStorage = CageStorage::new();

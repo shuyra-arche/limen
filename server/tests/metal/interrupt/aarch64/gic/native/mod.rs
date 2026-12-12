@@ -2,7 +2,7 @@ use guest::platform::Vector;
 use limen_server::entry::boot;
 use uefi_fixture as fixture;
 
-use limen_server::metal::{
+use metal::{
     chrono::aarch64::{counter::VirtualCounter, description::GenericCounter},
     interrupt::aarch64::gic::GicV3,
     processor::treaty::ProcessorId,

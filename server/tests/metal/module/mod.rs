@@ -1,10 +1,10 @@
 mod lifecycle;
 
-use limen_server::metal::memory::mmu::{
+use metal::memory::access::treaty::ram::MappedRange;
+use metal::memory::mmu::{
     internal::riscv64::{encoder, format::Format},
     treaty::GEOMETRY,
 };
-use metal::memory::access::treaty::ram::MappedRange;
 use metal::model::{ByteLength, InternalAddress, PageSize, PhysicalAddress, PhysicalRange};
 use metal::module::treaty::{Contract, Error, Machine, ModuleImage, SegmentPermissions};
 use std::mem::MaybeUninit;

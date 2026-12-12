@@ -9,9 +9,8 @@ use limen_server::basis::nest::{DeckOperation, DeckRights, ViewStorage};
 use limen_server::cross::custody::external::{
     self, Custody, RequesterAssociation, RequesterProgress, RequesterSlot,
 };
-use metal::memory::access::treaty::command::Direction;
-use limen_server::{basis::cell::table::CellPage, metal::memory::mmu::external::table::Root};
 use limen_server::{
+    allocator::treaty::{AllocationConstruction, Allowance, Config},
     basis::{
         cell::{
             CellObject, CellPermit, CellReturn, CellStorage, Rights, UseReceiver, UseRequest,
@@ -24,13 +23,14 @@ use limen_server::{
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
     },
     entry::boot::{Boot, Condition, Retirement},
-    metal::{
-        memory::allocator::treaty::{AllocationConstruction, Allowance, Config},
-        sync::treaty::TurnMode::Fast,
-    },
+    sync::treaty::TurnMode::Fast,
 };
-use metal::model::{ByteLength, ByteOffset, ExternalAddress, InternalAddress, PhysicalAddress, PhysicalRange};
+use metal::memory::access::treaty::command::Direction;
+use metal::model::{
+    ByteLength, ByteOffset, ExternalAddress, InternalAddress, PhysicalAddress, PhysicalRange,
+};
 use uefi::Status;
+use {limen_server::basis::cell::table::CellPage, metal::memory::mmu::external::table::Root};
 
 #[path = "../../../basis/ordinary_ram/authority.rs"]
 mod cell_authority;
@@ -398,7 +398,7 @@ pub(crate) fn check_via(
     } = nest
         .publish_empty(
             home.directory(),
-            domain.into(),
+            limen_server::basis::nest::logical_range(domain),
             RootSupply::new(management_supply, &CONTROL),
             &CLOSE,
             Fast,
@@ -513,7 +513,7 @@ pub(crate) fn check_via(
         funding.finish();
     }
     assert_eq!(allowance.balance(), Ok(baseline));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS external-nest native=1 directions=2 denied-write=1 tag-reuse=1 original-receipts=4 exact-refunds=2\n",
     );
     owner

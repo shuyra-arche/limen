@@ -2,34 +2,32 @@
 use super::{PAGE, extent, mapped, retirement};
 use core::mem::MaybeUninit;
 use guest::Boot;
-use limen_server::{
-    basis::{
-        cell::{
-            CellStorage,
-            table::{self, CellPage},
+use metal::model::{Alignment, ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
+use {
+    limen_server::{
+        allocator::treaty::{
+            AllocationConstruction, Allocator, Allowance, Config, LookupObservation, MappedStorage,
+            RamPurpose, RegionDescription, Request, Search,
         },
-        pend::initial::{Handle, Initial, InitialSpend, Revoker},
-    },
-    entry::boot::{Condition, Retirement},
-    metal::{
-        memory::{
-            allocator::treaty::{
-                AllocationConstruction, Allocator, Allowance, Config, LookupObservation,
-                MappedStorage, RamPurpose, RegionDescription, Request, Search,
+        basis::{
+            cell::{
+                CellStorage,
+                table::{self, CellPage},
             },
-            mmu::{
-                internal::{
-                    InternalFormat, OwnedBranch, OwnedTable, QualifiedRoot, map_leaf, read_private,
-                    riscv64::format::Format,
-                },
-                table::{TableId, TableProgress},
-                treaty::{LeafAccess, Memory},
-            },
+            pend::initial::{Handle, Initial, InitialSpend, Revoker},
         },
+        entry::boot::{Condition, Retirement},
         sync::treaty::TurnMode::Fast,
     },
+    metal::memory::mmu::{
+        internal::{
+            InternalFormat, OwnedBranch, OwnedTable, QualifiedRoot, map_leaf, read_private,
+            riscv64::format::Format,
+        },
+        table::{TableId, TableProgress},
+        treaty::{LeafAccess, Memory},
+    },
 };
-use metal::model::{Alignment, ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
 
 pub(super) const FORMAT: Format = Format::Sv39;
 const BASE: u64 = 0x8460_0000;
@@ -213,7 +211,7 @@ impl Trees {
         let physical = PhysicalAddress::new(pa as u64);
         let owned = physical.range(ByteLength::new(PAGE)).unwrap();
         unsafe {
-            limen_server::metal::memory::mmu::internal::riscv64::map_user_page(
+            metal::memory::mmu::internal::riscv64::map_user_page(
                 leaf.table, leaf.id, index, owned, physical, access, Fast,
             )
         }
@@ -373,8 +371,8 @@ impl BootTables {
     /// The original major is on the permanent stack; the minor has yet to
     /// start. The early root's pages are independent of the image and DTB.
     pub(super) fn retire(self, custody: &mut super::private_stack::ResidentCustody) {
-        use limen_server::metal::memory::mmu::treaty::SwitchError;
-        use limen_server::{basis::nest, metal::memory::allocator::treaty::Error};
+        use limen_server::{allocator::treaty::Error, basis::nest};
+        use metal::memory::mmu::treaty::SwitchError;
 
         let Self {
             source,

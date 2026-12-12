@@ -4,19 +4,18 @@ use core::{
     hint::black_box,
     ptr::{self, NonNull},
 };
-use limen_server::{
-    basis::cell::table::CellPage,
+use metal::model::{InternalAddress, PhysicalAddress, PhysicalRange};
+use {
+    limen_server::{basis::cell::table::CellPage, sync::treaty::TurnMode::Fast},
     metal::{
+        boot::treaty,
         memory::mmu::{
             internal::{Usage, map_leaf, x86_64::context::Controls},
             table::TableProgress,
             treaty::{LeafAccess, Memory},
         },
-        platform::boot::treaty,
-        sync::treaty::TurnMode::Fast,
     },
 };
-use metal::model::{InternalAddress, PhysicalAddress, PhysicalRange};
 
 use super::{
     super::{BOOT_PAGES, MARK, ROOT_ONLY, VALUE},

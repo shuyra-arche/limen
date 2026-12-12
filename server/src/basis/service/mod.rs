@@ -18,9 +18,7 @@ use crate::{
         pend::{self, BranchRevoker, PendPool, RootRef},
         unit::{self, ExecutionBindingId},
     },
-    metal::sync::treaty::{
-        TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
-    },
+    sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

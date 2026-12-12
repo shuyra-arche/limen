@@ -1,6 +1,6 @@
 //! Retain and execute the original Unit's native segment.
 use crate::cross::occupancy::Error;
-use crate::metal::processor::treaty;
+use metal::processor::treaty;
 
 impl super::Current {
     /// Execute the native segment supplied at this Unit's creation. The

@@ -8,11 +8,11 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 use guest::Boot;
-use limen_server::metal::{
-    memory::mmu::treaty::{LeafAccess, Memory, Privilege},
-    platform::boot::treaty,
-};
 use metal::model::{InternalAddress, PhysicalAddress};
+use metal::{
+    boot::treaty,
+    memory::mmu::treaty::{LeafAccess, Memory, Privilege},
+};
 use uefi::{
     Status,
     boot::{AllocateType, MemoryType},

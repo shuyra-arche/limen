@@ -2,7 +2,7 @@
 
 use crate::{
     basis::{cage::consent::IssueId, cell::CarePhase},
-    metal::identity::treaty::{Entry, GenerationTable, ReserveError},
+    identity::treaty::{Entry, GenerationTable, ReserveError},
 };
 
 use super::{

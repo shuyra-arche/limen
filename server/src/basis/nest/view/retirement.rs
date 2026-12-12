@@ -9,10 +9,8 @@ use crate::{
         },
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
-    metal::{
-        identity::treaty::Slot,
-        sync::treaty::{TurnMode, TurnWorkspace},
-    },
+    identity::treaty::Slot,
+    sync::treaty::{TurnMode, TurnWorkspace},
 };
 use core::ptr;
 use {limen_treaty::model::NestRange, metal::model::PhysicalRange};

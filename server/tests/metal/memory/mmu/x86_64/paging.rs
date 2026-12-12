@@ -2,7 +2,7 @@
 mod pages;
 use core::{arch::asm, ptr};
 use metal::memory::access::treaty::register::RegisterMapping;
-use limen_server::metal::memory::mmu::{
+use metal::memory::mmu::{
     internal::x86_64::{context::Controls, installation::admit_root},
     treaty::{LeafAccess, Memory, Privilege, SwitchError},
 };
@@ -128,15 +128,9 @@ fn roundtrip(processor: usize, apic: PhysicalRange, version: u32) {
         });
     }
     assert_eq!(unsafe { Controls::current() }, original);
-    limen_server::metal::platform::boot::treaty::write(
-        "PASS internal paging switched=1 alias=1 restored=1\n",
-    );
-    limen_server::metal::platform::boot::treaty::write(
-        "PASS local-context original=1 installed=1 restored=1\n",
-    );
-    limen_server::metal::platform::boot::treaty::write(
-        "PASS device mapping fixed=1 dynamic=1 split=1 restored=1\n",
-    );
+    metal::boot::treaty::write("PASS internal paging switched=1 alias=1 restored=1\n");
+    metal::boot::treaty::write("PASS local-context original=1 installed=1 restored=1\n");
+    metal::boot::treaty::write("PASS device mapping fixed=1 dynamic=1 split=1 restored=1\n");
 }
 
 pub fn check(boot: limen_server::entry::boot::Boot<'_>) {

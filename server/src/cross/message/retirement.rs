@@ -2,7 +2,7 @@
 use super::Queue;
 use crate::{
     basis::copy::{self, CloseProgress, CloseStep, QueueId},
-    metal::sync::treaty::TurnMode,
+    sync::treaty::TurnMode,
 };
 
 impl<const N: usize> Queue<N> {

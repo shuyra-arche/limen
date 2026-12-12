@@ -4,9 +4,9 @@ use core::{
     arch::{asm, naked_asm},
     fmt::Write,
 };
-use limen_server::{
-    entry::hook::Binding,
-    metal::{platform::boot::treaty::console, processor::treaty::RuntimeTrap},
+use {
+    limen_server::entry::hook::Binding,
+    metal::{boot::treaty::console, processor::treaty::RuntimeTrap},
 };
 
 static HOOK: Binding<()> = Binding::new((), |_, _| panic!("unexpected ordinary IRQ"));

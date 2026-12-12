@@ -3,7 +3,7 @@
 use super::{Error, Permit};
 use crate::{
     basis::pend::{HoldingAccess, WeakGrant},
-    metal::identity::treaty::Slot,
+    identity::treaty::Slot,
 };
 
 const INLINE: usize = 4;

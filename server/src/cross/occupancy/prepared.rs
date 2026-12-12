@@ -1,21 +1,23 @@
 //! A resident dispatcher retains one unentered ordinary managed occupancy.
 
 use super::{Error, entry::Start};
-use crate::{
-    basis::{
-        room::{Occupancy, Room},
-        unit::{KernelProfile, UnitId},
-    },
-    cross::{
-        continuation::{UnitPool, check_dispatchers, with_unit_room},
-        custody::internal::Binding,
+use {
+    crate::{
+        basis::{
+            room::{Occupancy, Room},
+            unit::{KernelProfile, UnitId},
+        },
+        cross::{
+            continuation::{UnitPool, check_dispatchers, with_unit_room},
+            custody::internal::Binding,
+        },
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
     metal::{
         memory::mmu::treaty::Context,
         processor::treaty::{
             DispatchSet, LocalExecution, ProcessorId, Terminal, cooperative_ready_in,
         },
-        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
 };
 
@@ -101,7 +103,7 @@ pub fn enter(
         let start = Start {
             units,
             room,
-            dispatchers: dispatchers.records,
+            dispatchers: dispatchers.records(),
             terminal,
             entry: binding.entry,
             funded: None,
@@ -155,7 +157,7 @@ pub(super) fn original(
 ) -> Result<
     (
         &crate::cross::continuation::KernelBinding,
-        &'static crate::metal::processor::treaty::Continuation,
+        &'static metal::processor::treaty::Continuation,
     ),
     Error,
 > {

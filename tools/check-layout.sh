@@ -12,6 +12,10 @@ while IFS= read -r -d '' path; do
     done
 done < <(git ls-files --cached --deduplicate -z)
 status=0
+if [[ ${directories[server/src/metal]+present} || ${sources[server/src/metal]+present} ]]; then
+    echo 'Server must not contain a second Metal implementation or forwarding module.' >&2
+    status=1
+fi
 for stem in "${!sources[@]}"; do
     if [[ ${directories[$stem]+present} ]]; then
         printf 'Rust file/directory conflict: %q + %q\n' "$stem.rs" "$stem/" >&2
@@ -20,9 +24,9 @@ for stem in "${!sources[@]}"; do
 done
 
 if git grep --cached -nE \
-    'crate::(basis|cross|entry)::|^[[:space:]]*(basis|cross)([[:space:]]*[,}]|::)|^[[:space:]]*use[[:space:]].*(basis|cross)::' \
-    -- 'server/src/metal/*.rs'; then
-    printf '%s\n' 'Metal must not depend on Basis, Cross or Entry.' >&2
+    'limen_(server|treaty)::|crate::(basis|cross|entry)::|^[[:space:]]*(basis|cross)([[:space:]]*[,}]|::)|^[[:space:]]*use[[:space:]].*(basis|cross)::' \
+    -- 'metal/src/*.rs'; then
+    printf '%s\n' 'Metal must not depend on Server or Treaty.' >&2
     status=1
 fi
 if git grep --cached -nE \
@@ -46,12 +50,12 @@ if git grep --cached -nE \
 fi
 if git grep --cached -nE \
     '(::internal::|^[[:space:]]*internal::|\b(InternalFormat|LocalRoot|LocalTableError|SwitchError|CLAIM_WORDS|TABLE_ENTRIES|PAGE_BYTES|LiveEntry)\b|\bdescriptor::)' \
-    -- 'server/src/metal/memory/mmu/table/*.rs' 'server/src/metal/memory/mmu/treaty/format.rs'; then
+    -- 'metal/src/memory/mmu/table/*.rs' 'metal/src/memory/mmu/treaty/format.rs'; then
     printf '%s\n' 'The common MMU tree and structural format contract must not depend on native CPU table machinery.' >&2
     status=1
 fi
 if git grep --cached -nE '\b(InternalFormat|LocalRoot|LocalTranslation)\b' \
-    -- 'server/src/metal/memory/mmu/treaty/mod.rs' 'server/src/basis/cell/table.rs'; then
+    -- 'metal/src/memory/mmu/treaty/mod.rs' 'server/src/basis/cell/table/*.rs'; then
     printf '%s\n' 'MMU Treaty and Cell table material must not export native table or translation types.' >&2
     status=1
 fi

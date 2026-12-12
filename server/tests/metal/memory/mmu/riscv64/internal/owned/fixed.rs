@@ -12,8 +12,21 @@ use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
-use {limen_server::{basis::{cell::{self, CellObject, CellPermit, CellReturn, Rights, UseId, UseReceiver, UseRequest, UseStorage, direct::{ByteRequest, ControlOwner, Operation, Outcome, Permit, PublishedControl}}, unit::End}, cross::custody::{fixed as fixed_path, internal::Source}, metal::processor::treaty::RiscvCpus}, metal::description::treaty::devicetree::DeviceTree};
 use metal::model::ByteOffset;
+use {
+    limen_server::{
+        basis::{
+            cell::{
+                self, CellObject, CellPermit, CellReturn, Rights, UseId, UseReceiver, UseRequest,
+                UseStorage,
+                direct::{ByteRequest, ControlOwner, Operation, Outcome, Permit, PublishedControl},
+            },
+            unit::End,
+        },
+        cross::custody::{fixed as fixed_path, internal::Source},
+    },
+    metal::{description::treaty::devicetree::DeviceTree, processor::treaty::RiscvCpus},
+};
 
 #[path = "../../../../../../basis/ordinary_ram/allocation.rs"]
 mod allocation;
@@ -85,7 +98,7 @@ struct Fixed<'control, 'scope> {
 #[inline(never)]
 fn open<'control, 'scope>(
     input: &Input,
-    control: &'control limen_server::metal::memory::mmu::treaty::LocalContext<'scope>,
+    control: &'control metal::memory::mmu::treaty::LocalContext<'scope>,
 ) -> Fixed<'control, 'scope> {
     let nest = input.nest;
     let context_supply = input.context_supply;
@@ -101,7 +114,7 @@ fn open<'control, 'scope>(
     } = nest
         .publish_empty(
             home.directory(),
-            window.into(),
+            limen_server::basis::nest::logical_range(window),
             RootSupply::new(input.management_supply, &MANAGE),
             &CLOSE,
             Fast,
@@ -560,10 +573,11 @@ fn retire(
     assert_eq!(receipt.mapping, mapping.mapping());
     assert_eq!(
         receipt.range,
-        InternalAddress::new(BYTE)
-            .range(ByteLength::new(1))
-            .unwrap()
-            .into()
+        limen_server::basis::nest::logical_range(
+            InternalAddress::new(BYTE)
+                .range(ByteLength::new(1))
+                .unwrap()
+        )
     );
     RETIRE.acknowledge(receipt).unwrap();
     let withdrawn = WITHDRAW.observe(view).unwrap().unwrap();
@@ -906,10 +920,10 @@ pub(super) fn check(
     assert_eq!(receipt.finish(Fast).unwrap().allocation, allocation);
     receipt.acknowledge().unwrap();
     assert_eq!(tree.allowance.balance(), Ok(before));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS fixed-neighbor rw-narrowing-refused=1 read-expansion-refused=1 unit-stopped=1 original-read=1 exact-receipt=1\n",
     );
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS fixed-context bare=1 byte=1 unit=1 unmap=1 qualification-close=1 retained-stop=1 retained-exclusion=1 parent-close=1 direct-handoff=1 original-refund=1 seat-until-ended=1\n",
     );
 }

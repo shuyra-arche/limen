@@ -1,11 +1,12 @@
 //! The original shared queue and its independent close duty.
 use super::*;
 use crate::{
+    allocator::fund_pend_pool,
     basis::{
         cage::{CageStorage, ObjectProgress},
         pend::{self, HoldingSlot, RecordCursor, RecordDiscovery},
     },
-    metal::{memory::allocator::fund_pend_pool, processor::executor::local},
+    sync::local,
 };
 use std::boxed::Box;
 

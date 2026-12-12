@@ -4,14 +4,16 @@ use crate::external_context;
 use core::{mem::MaybeUninit, ptr};
 use limen_server::basis::nest::Qualification;
 use metal::memory::access::treaty::command::CommandControl;
-use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
-use limen_server::{
-    basis::nest::Error,
-    cross::custody::external::{RequesterControl, RequesterSlot},
-    entry::boot::Boot,
+use metal::memory::mmu::external::usage::controller::source::Route;
+use {
+    limen_server::{
+        basis::nest::Error,
+        cross::custody::external::{RequesterControl, RequesterSlot},
+        entry::boot::Boot,
+    },
     metal::{
+        boot::treaty as diagnostic,
         memory::mmu::external::vtd::{Controller, State},
-        platform::boot::treaty as diagnostic,
     },
 };
 

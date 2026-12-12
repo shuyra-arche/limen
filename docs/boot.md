@@ -17,7 +17,7 @@ trusted identity mapping. It delivers a single owned Admission through the
 Boot Treaty. Entry then calls the image; it uses the physical stack and
 firmware-buffer ranges carried by admission. A rejected handoff uses early
 diagnostics and requests failure shutdown.
-[Entry](../server/src/entry/boot/mod.rs) · [Boot Treaty](../server/src/metal/platform/boot/treaty/mod.rs)
+[Entry](../server/src/entry/boot/mod.rs) · [Boot Treaty](../metal/src/boot/treaty/mod.rs)
 
 On RV64 the image links its materials with `limen_riscv_major!` and supplies
 the protection, local registers, SBI transport and MMU operations selected by
@@ -90,7 +90,7 @@ entry. Only then does it publish `Ready` and invoke the supplied entry.
 
 A definitive rejection releases the record for retry. An unconfirmed xAPIC
 delivery keeps the record, trampoline, GDT and mappings reserved because the
-minor can still enter. [Launch state and safety contract](../server/src/metal/processor/executor/startup/minor.rs)
+minor can still enter. [Launch state and safety contract](../metal/src/processor/executor/startup/minor.rs)
 
 ## Adding a backend
 
@@ -99,7 +99,7 @@ the Image-selected [entry contract](../metal/src/processor/entry/arm.rs).
 Its Minor entry acquires and claims the Server's original publication
 using the supplied layout, then branches on the supplied stack.
 The RV64 and x86_64 startup instructions currently live under
-`server/src/metal/processor/executor/<arch>/`.
+`metal/src/processor/executor/<arch>/`.
 Keep each native entry's instructions and operands in its Rust naked function.
 Refer to Rust-owned entries and storage with `sym`, sizes and offsets with
 `const`, and align the function when required by the CPU. Export a fixed name

@@ -4,22 +4,22 @@ use core::{
     arch::asm,
     ptr::{self, NonNull},
 };
-use limen_server::metal::memory::mmu::internal::InternalFormat;
-use limen_server::metal::memory::mmu::internal::{LocalTableError, Usage, map_leaf, read_private};
+use metal::memory::mmu::internal::InternalFormat;
+use metal::memory::mmu::internal::{LocalTableError, Usage, map_leaf, read_private};
 
-use limen_server::{
-    basis::cell::table::TableError,
-    entry::boot::{Boot, Retirement},
-    metal::memory::mmu::table::TableProgress,
-    metal::{
-        memory::mmu::{
-            internal::x86_64::{context::Controls, installation::admit_root},
-            treaty::{LeafAccess, Memory, SwitchError},
-        },
+use metal::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
+use {
+    limen_server::{
+        basis::cell::table::TableError,
+        entry::boot::{Boot, Retirement},
         sync::treaty::TurnMode::Fast,
     },
+    metal::memory::mmu::{
+        internal::x86_64::{context::Controls, installation::admit_root},
+        table::TableProgress,
+        treaty::{LeafAccess, Memory, SwitchError},
+    },
 };
-use metal::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
 
 use super::super::memory::{self, extent};
 
@@ -135,7 +135,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_eq!(value, WITNESS.0[0]);
 
     // Retain the actual live leaf slot, not a second private byte borrow.
-    use limen_server::metal::memory::mmu::internal::TranslationPhase;
+    use metal::memory::mmu::internal::TranslationPhase;
     let address = InternalAddress::new(alias + PAGE);
     let target = PhysicalAddress::new(witness);
     let mut edit = active
@@ -271,7 +271,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     drop(active);
     assert_eq!(control.current(), Some(original_context));
     tree.settle();
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS owned x86 tables=4 cr3=1 pat=1 borrowed=1 alias=1 original=1 retired-tree=1 refund=4\n",
     );
 }

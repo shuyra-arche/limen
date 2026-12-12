@@ -1,8 +1,17 @@
 //! QEMU EDU endpoints at the PCI functions wired by the q35 launcher.
 use core::arch::{asm, x86_64::_mm_mfence};
-use {limen_server::entry::boot::Boot, metal::{memory::access::treaty::{command::{CommandControl, Direction}, register::RegisterWindow}, pci::EcamBusMaster}};
 use metal::model::{ByteLength, InternalAddress, PhysicalAddress};
 use uefi_fixture::q35;
+use {
+    limen_server::entry::boot::Boot,
+    metal::{
+        memory::access::treaty::{
+            command::{CommandControl, Direction},
+            register::RegisterWindow,
+        },
+        pci::EcamBusMaster,
+    },
+};
 
 pub(super) const REQUESTER: u16 = 6 << 3;
 #[path = "edu.rs"]

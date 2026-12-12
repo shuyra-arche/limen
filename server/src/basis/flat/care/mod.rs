@@ -10,7 +10,7 @@ use crate::{
         },
         pend::{HOLDING_TURNS, HoldingAccess},
     },
-    metal::sync::treaty::TurnAccess,
+    sync::treaty::TurnAccess,
 };
 
 use super::{Error, Flat, FlatPermit, FlatRight, HeldAt};

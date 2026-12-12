@@ -8,12 +8,11 @@ use crate::{
         unit::{End, UnitPermit, UnitRights},
     },
     cross::{
-        holding::HoldingSource,
-        holding::{CAGE_HOLDING_TURNS, unit::authorize},
+        holding::{CAGE_HOLDING_TURNS, HoldingSource, unit::authorize},
         occupancy::stop::{Stop, prior_stop},
         park::Error,
     },
-    metal::sync::treaty::{TurnMode, TurnWorkspace},
+    sync::treaty::{TurnMode, TurnWorkspace},
 };
 
 /// Cancel a direct pure deadline and select Stop in the same transition.

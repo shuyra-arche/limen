@@ -3,7 +3,7 @@ use iommu::{
     Context, Refresh,
     translation::{Access, GuestPage, Roots},
 };
-use limen_server::metal::memory::mmu::treaty::{BindingControl, BindingProgress};
+use metal::memory::mmu::treaty::{BindingControl, BindingProgress};
 
 #[repr(align(16384))]
 struct WideRoot([u64; 2048]);

@@ -3,13 +3,16 @@ use super::*;
 use limen_server::basis::nest::{DeckClose, DeckPublication};
 use limen_server::cross::custody::external;
 use limen_server::cross::custody::internal::Custody;
-use {metal::memory::access::treaty::command::Direction, limen_server::metal::sync::treaty::TurnAcquireError};
+use {
+    limen_server::sync::treaty::TurnAcquireError, metal::memory::access::treaty::command::Direction,
+};
 #[path = "device_group.rs"]
 mod group;
 #[path = "shared_device.rs"]
 mod shared_device;
-use limen_server::{
-    basis::{
+use metal::model::{ByteOffset, ByteRange, PageCount, PageSize};
+use {
+    limen_server::basis::{
         cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
         cell::{
             self, CellId, CellObject, CellPermit, CellReturn, Rights, UseReceiver, UseRequest,
@@ -22,7 +25,6 @@ use limen_server::{
         table::{TableBranch, TableStore},
     },
 };
-use metal::model::{ByteOffset, ByteRange, PageCount, PageSize};
 
 #[path = "../../../../../../basis/ordinary_ram/closing.rs"]
 mod closing;
@@ -521,9 +523,8 @@ pub(super) fn check(
         Err(nest::Error::Scope)
     );
     let old_peer = source.observe_pair(read).unwrap().peer.unwrap();
-    let limen_server::metal::memory::mmu::external::usage::controller::RequesterBinding::Riscv(
-        read_binding,
-    ) = read.binding
+    let metal::memory::mmu::external::usage::controller::RequesterBinding::Riscv(read_binding) =
+        read.binding
     else {
         panic!("original RV64 read binding");
     };
@@ -702,9 +703,8 @@ pub(super) fn check(
     assert_ne!(next_peer, old_peer);
     assert_eq!(next_peer.context(), old_peer.context());
     assert_ne!(next, read);
-    let limen_server::metal::memory::mmu::external::usage::controller::RequesterBinding::Riscv(
-        next_binding,
-    ) = next.binding
+    let metal::memory::mmu::external::usage::controller::RequesterBinding::Riscv(next_binding) =
+        next.binding
     else {
         panic!("original RV64 successor binding");
     };
@@ -949,7 +949,7 @@ pub(super) fn check(
         PARTIAL_TAG
     );
 
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS nest-requester-group sources=2 concurrent-reads=2 rediscovered=1 successor-grant=1 independent-drain=1 original-peer-readback=1 original-primary-readback=1 retained-exclusion=1 tag-reuse=1\n",
     );
     for _ in 0..32 {
@@ -962,7 +962,12 @@ pub(super) fn check(
     RECEIPT
         .acknowledge(RECEIPT.observe(mapping.mapping()).unwrap().unwrap())
         .unwrap();
-    assert_eq!(owner.nest().memo_at(owner.id(), va.into()), Ok(None));
+    assert_eq!(
+        owner
+            .nest()
+            .memo_at(owner.id(), limen_server::basis::nest::logical_address(va)),
+        Ok(None)
+    );
     closing::close_shared(
         &object,
         cell,
@@ -1080,7 +1085,7 @@ pub(super) fn check(
     assert_eq!(
         owner
             .nest()
-            .memo_at(owner.id(), va.into())
+            .memo_at(owner.id(), limen_server::basis::nest::logical_address(va))
             .unwrap()
             .unwrap()
             .id,
@@ -1103,10 +1108,10 @@ pub(super) fn check(
     owner.nest().begin_release_span(reused).unwrap();
     owner.finish_release_span(reused).unwrap();
     assert_eq!(tree.allowance.balance(), Ok(before));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS nest-device-projection same-mapping=1 closed-source=1 distinct-rights=1 retained-address=1 revoked=1 last-refund=1\n",
     );
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS nest-projected-dma cpu-va-equals-iova=1 edu-read=1 read-only-denied=1 edu-write=1 revoke-before-observe=1 drain-held=1 partial-submit=1 original-refund=1\n",
     );
 }

@@ -8,14 +8,14 @@ use core::{
     mem::{align_of, size_of},
 };
 use guest::LocalStorage;
-use limen_server::{
-    basis::{cage, cell, copy, flat, nest, pend, sign, unit},
-    cross::custody::{external, fixed, internal},
-    metal::{
-        memory::{allocator::treaty as allocator, mmu},
-        processor::treaty::Stack,
+use {
+    limen_server::{
+        allocator::treaty as allocator,
+        basis::{cage, cell, copy, flat, nest, pend, sign, unit},
+        cross::custody::{external, fixed, internal},
         sync::treaty::{Supply, TurnAccess, TurnPlan, TurnWorkspace},
     },
+    metal::{memory::mmu, processor::treaty::Stack},
 };
 
 fn row<T>(output: &mut impl Write, name: &str) {
@@ -66,8 +66,7 @@ fn authority<A: 'static>(output: &mut impl Write, name: &str) {
 }
 
 pub fn report() {
-    let mut output =
-        limen_server::metal::platform::boot::treaty::console().expect("original target console");
+    let mut output = metal::boot::treaty::console().expect("original target console");
     writeln!(output, "layout,type,bytes,alignment").unwrap();
     macro_rules! rows {
         ($($name:literal => $ty:ty),* $(,)?) => { $(row::<$ty>(&mut output, $name);)* };

@@ -5,15 +5,17 @@ use core::{
     ptr,
     sync::atomic::{AtomicBool, AtomicPtr, Ordering},
 };
-use limen_server::{
-    entry::hook::Binding,
+use {
+    limen_server::{
+        entry::hook::Binding,
+        sync::treaty::{TurnAcquireError, TurnLock},
+    },
     metal::{
         interrupt::{
             aarch64::internal::timer::LocalTimer,
             treaty::{StopTimer, TimerReceipt},
         },
         processor::treaty::{InstallError, Interrupt, RuntimeTrap},
-        sync::treaty::{TurnAcquireError, TurnLock},
     },
 };
 

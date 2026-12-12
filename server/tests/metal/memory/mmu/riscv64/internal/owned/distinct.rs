@@ -12,7 +12,7 @@ use limen_server::basis::{
     pend::HoldingAccess,
 };
 use limen_server::cross::custody::internal::{Custody, SharedAssociations, SharedPeers};
-use limen_server::metal::sync::treaty::TurnLock;
+use limen_server::sync::treaty::TurnLock;
 use metal::model::{ByteOffset, ByteRange};
 
 #[path = "../../../../../../basis/ordinary_ram/shared.rs"]
@@ -125,7 +125,10 @@ impl Data {
         );
         let observed = owner
             .nest()
-            .memo_at(owner.id(), InternalAddress::new(address).into())
+            .memo_at(
+                owner.id(),
+                limen_server::basis::nest::logical_address(InternalAddress::new(address)),
+            )
             .unwrap()
             .unwrap();
         assert_eq!(observed.id, id.mapping());
@@ -212,16 +215,17 @@ fn unmap(owner: &mut Custody<'_, '_>, id: ViewId) {
         Ok(ViewProgress::Removed)
     );
     assert_eq!(
-        owner
-            .nest()
-            .memo_at(owner.id(), InternalAddress::new(ADDRESS).into()),
+        owner.nest().memo_at(
+            owner.id(),
+            limen_server::basis::nest::logical_address(InternalAddress::new(ADDRESS))
+        ),
         Ok(None)
     );
 }
 
 // Only the original peer dispatcher accesses these positions. Each command
 // returns to the dispatcher before the major sends the next one.
-static mut CONTROL: MaybeUninit<limen_server::metal::memory::mmu::treaty::LocalContext<'static>> =
+static mut CONTROL: MaybeUninit<metal::memory::mmu::treaty::LocalContext<'static>> =
     MaybeUninit::uninit();
 static mut OWNER: MaybeUninit<Custody<'static, 'static>> = MaybeUninit::uninit();
 
@@ -273,7 +277,7 @@ pub(super) fn check_empty_domain(
         .unwrap();
     // An empty logical domain need not satisfy a CPU leaf geometry.
     let domain = limen_treaty::model::NestAddress::new(ADDRESS + 1)
-        .range(metal::model::ByteLength::new(3 * PAGE - 2))
+        .range(limen_treaty::model::ByteLength::new(3 * PAGE - 2))
         .unwrap();
     let home = HOME.create().unwrap();
     let nest::NestPublication {
@@ -361,7 +365,7 @@ pub(super) fn check_empty_domain(
     assert!(matches!(
         nest.publish_empty(
             home.directory(),
-            window.into(),
+            limen_server::basis::nest::logical_range(window),
             RootSupply::new(supply, &NEXT),
             &CLOSE,
             Fast,
@@ -383,7 +387,7 @@ pub(super) fn check_empty_domain(
     } = nest
         .publish_empty(
             home.directory(),
-            window.into(),
+            limen_server::basis::nest::logical_range(window),
             RootSupply::new(supply, &NEXT),
             &CLOSE,
             Fast,
@@ -406,7 +410,7 @@ pub(super) fn start(
     firmware: core::ops::Range<usize>,
     domain: Domain,
 ) {
-    use {metal::description::treaty::devicetree::DeviceTree, limen_server::metal::processor::treaty::RiscvCpus};
+    use metal::{description::treaty::devicetree::DeviceTree, processor::treaty::RiscvCpus};
     let Domain {
         nest,
         id: next,
@@ -518,7 +522,10 @@ pub(super) fn start(
     let outside = InternalAddress::new(ADDRESS + 3 * PAGE)
         .range(metal::model::ByteLength::new(PAGE))
         .unwrap();
-    assert_eq!(owner.reserve_span(outside.into()), Err(nest::Error::Scope));
+    assert_eq!(
+        owner.reserve_span(limen_server::basis::nest::logical_range(outside)),
+        Err(nest::Error::Scope)
+    );
     initial.release().unwrap();
     context_authority::settle(nest, next, context_supply);
     management.release().unwrap();
@@ -539,7 +546,7 @@ pub(super) fn map_peer(test: Peer) {
         assert_eq!(
             owner
                 .nest()
-                .memo_at(owner.id(), at.into())
+                .memo_at(owner.id(), limen_server::basis::nest::logical_address(at))
                 .unwrap()
                 .unwrap()
                 .id,
@@ -579,13 +586,15 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
     );
     let mapping = owner
         .nest()
-        .memo_at(owner.id(), InternalAddress::new(ADDRESS).into())
+        .memo_at(
+            owner.id(),
+            limen_server::basis::nest::logical_address(InternalAddress::new(ADDRESS)),
+        )
         .unwrap()
         .unwrap();
     let original = owner.context();
     let nest = unsafe { (&*(&raw const PEER_NEST)).assume_init_ref() };
-    static mut OFFER: MaybeUninit<limen_server::metal::memory::mmu::internal::Peer> =
-        MaybeUninit::uninit();
+    static mut OFFER: MaybeUninit<metal::memory::mmu::internal::Peer> = MaybeUninit::uninit();
     let processor = usize::from(smp::peer() == 0);
     static mut PEERS: SharedPeers<1> = SharedPeers::new();
     owner
@@ -603,8 +612,7 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
     .unwrap();
     // There is a vacant logical Link and another real fixture Hart, but
     // the installed root only paid for one additional native position.
-    static mut EXCESS: MaybeUninit<limen_server::metal::memory::mmu::internal::Peer> =
-        MaybeUninit::uninit();
+    static mut EXCESS: MaybeUninit<metal::memory::mmu::internal::Peer> = MaybeUninit::uninit();
     let next = (0..(SHARE_PEERS + 1))
         .find(|id| *id != processor && *id != smp::peer())
         .unwrap();
@@ -617,7 +625,7 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
             )
         },
         Err(nest::Error::Switch(
-            limen_server::metal::memory::mmu::treaty::SwitchError::Scope
+            metal::memory::mmu::treaty::SwitchError::Scope
         ))
     ));
     assert!(!offered.returned());
@@ -788,7 +796,7 @@ pub(super) fn protect_during_close(
     RESULT.acknowledge(result).unwrap();
     DATA.refund(data, authority);
     assert_eq!(tree.allowance.balance(), Ok(balance));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS qualification-close protect-pending=1 withdrawn-receipt=1 refund=1\n",
     );
 }
@@ -870,7 +878,7 @@ pub(super) fn check(
         assert_eq!(node.store.locate(node.allocation), Ok(None));
     }
     assert_eq!(primary.allowance.balance(), Ok(before));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS distinct-nests harts=2 same-va=1 distinct-cells=1 independent-writes=1 primary-unmapped=1 peer-still-live=1 qualification-close-cold=1 qualification-close-pending=1 qualification-close-active=1 exact-refund=1\n",
     );
 }

@@ -13,8 +13,8 @@ use limen_server::cross::custody::internal::Custody;
 
 use core::mem::MaybeUninit;
 use limen_server::cross::holding::{CageSource, SourceError};
-use limen_server::metal::memory::mmu::internal::read_private;
-use limen_server::metal::memory::mmu::table::{TableId, TableProgress};
+use metal::memory::mmu::internal::read_private;
+use metal::memory::mmu::table::{TableId, TableProgress};
 
 use limen_server::cross::{
     pact::{
@@ -25,10 +25,40 @@ use limen_server::cross::{
         Error as DeliveryError, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage,
     },
 };
-use {limen_server::{basis::{cage::{self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published}, cell::{table::{CellPage, TableError}, self, CareId, CareMode, CarePhase, CellId, CellObject, CellPermit, CellReturn, CellStorage, Rights, UseCursor, UseDiscovery, UseId, UseReceiver, UseStorage}, flat::{CareSlice, self, Flat, FlatDelete, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt, HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult, Phase as FlatPhase, SlotStorage, CareCopy, CareOutcome, CareReceipt, CareReceiver, CareRequest, CareRequestId, CareRequestState, CareResult, CareZero}, nest::{self, NestReserve, RevocationProgress, ViewId, ViewPhase, ViewProgress}, pend::{self, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend}}, metal::{memory::allocator::treaty::{AllocationConstruction, AllocationId, Allowance}, sync::treaty::TurnMode::Fast}}, metal::memory::access::treaty::ram::MappedRange};
-use {metal::model::{ByteLength, ByteOffset, ByteRange, InternalAddress, InternalRange, PageCount, PageSize, PhysicalAddress, PhysicalRange}, limen_treaty::model::{PageOffset, PageRange}};
+use {
+    limen_server::{
+        allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
+        basis::{
+            cage::{
+                self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
+            },
+            cell::{
+                self, CareId, CareMode, CarePhase, CellId, CellObject, CellPermit, CellReturn,
+                CellStorage, Rights, UseCursor, UseDiscovery, UseId, UseReceiver, UseStorage,
+                table::{CellPage, TableError},
+            },
+            flat::{
+                self, CareCopy, CareOutcome, CareReceipt, CareReceiver, CareRequest, CareRequestId,
+                CareRequestState, CareResult, CareSlice, CareZero, Flat, FlatDelete, FlatIssuer,
+                FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt, HoldingOperation,
+                HoldingRequest, HoldingRequestId, HoldingResult, Phase as FlatPhase, SlotStorage,
+            },
+            nest::{self, NestReserve, RevocationProgress, ViewId, ViewPhase, ViewProgress},
+            pend::{self, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
+        },
+        sync::treaty::TurnMode::Fast,
+    },
+    metal::memory::access::treaty::ram::MappedRange,
+};
+use {
+    limen_treaty::model::{PageOffset, PageRange},
+    metal::model::{
+        ByteLength, ByteOffset, ByteRange, InternalAddress, InternalRange, PageCount, PageSize,
+        PhysicalAddress, PhysicalRange,
+    },
+};
 
-use limen_server::metal::memory::mmu::internal::OwnedTable;
+use metal::memory::mmu::internal::OwnedTable;
 
 type TableStore = OwnedTable<CellPage>;
 
@@ -303,9 +333,7 @@ unsafe fn check_denied_audience(
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(first)));
     owner.cancel_preparation(Fast).unwrap();
     FIRST_ACCESS.cancel(first, Fast).unwrap();
-    limen_server::metal::platform::boot::treaty::write(
-        "PASS cell-audience other-context-denied=1 original-returned=1\n",
-    );
+    metal::boot::treaty::write("PASS cell-audience other-context-denied=1 original-returned=1\n");
     FIRST_ACCESS
         .prepare(
             authority,
@@ -442,10 +470,10 @@ pub(super) unsafe fn check(
         )
     };
     assert_eq!(allowance.balance(), Ok(balance));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS pend-revoke native-retirement=1 deregistered=1 source-refunded=1 ancestor-settlement=1\n",
     );
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS ordinary-mapping allocation=1 zero=1 joint=1 conflict=1 capacity=1 rw=1 remap=1 close=1 revoke=1 finish=1 refund=1 supply=1 leaves=2 partial=1 forest=1 cross-table=1 protect=1 protect-cancel=1 expand=1 expand-cancel=1 cell-close=1\n",
     );
 }
@@ -477,7 +505,7 @@ unsafe fn check_translations(
         (&mut *(&raw mut DATA_CELL))
             .write(CellStorage::for_ordinary(&mut *(&raw mut DATA_ACCESSES)).unwrap())
     };
-    limen_server::metal::platform::boot::treaty::write("BEGIN ordinary cell publication\n");
+    metal::boot::treaty::write("BEGIN ordinary cell publication\n");
     let (home, object, cell, allocation) = unsafe {
         publish_shared(
             allowance,
@@ -492,7 +520,7 @@ unsafe fn check_translations(
         )
     };
     assert_eq!(TRANSLATION_RETURN.reservation(), Ok(Some(cell)));
-    limen_server::metal::platform::boot::treaty::write("PASS ordinary cell publication\n");
+    metal::boot::treaty::write("PASS ordinary cell publication\n");
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(LENGTH)).unwrap();
     let request = cell::UseRequest::for_admitted(
         owner.context(),
@@ -527,7 +555,7 @@ unsafe fn check_translations(
         .reserve_issuer()
         .issue_reserve(
             RootSupply::new(reserve_supply, &MAPPING_ROOT),
-            virtual_range.into(),
+            limen_server::basis::nest::logical_range(virtual_range),
             Fast,
         )
         .unwrap();
@@ -537,7 +565,7 @@ unsafe fn check_translations(
             parent_holding,
             reserve_supply,
             &MAPPING_CHILD,
-            virtual_range.into(),
+            limen_server::basis::nest::logical_range(virtual_range),
             Fast,
         )
         .unwrap();
@@ -552,7 +580,11 @@ unsafe fn check_translations(
             .is_some()
     );
     let span = owner
-        .reserve_span_authorized(virtual_range.into(), authorization, Fast)
+        .reserve_span_authorized(
+            limen_server::basis::nest::logical_range(virtual_range),
+            authorization,
+            Fast,
+        )
         .unwrap();
     assert_eq!(
         owner.missing_table(
@@ -622,16 +654,37 @@ unsafe fn check_translations(
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(first)));
     assert_eq!(
-        unsafe { owner.supply_paths(span, extent.into(), &[], Fast) },
+        unsafe {
+            owner.supply_paths(
+                span,
+                limen_server::basis::nest::logical_range(extent),
+                &[],
+                Fast,
+            )
+        },
         Err(nest::Error::Table(TableError::Layout))
     );
     if roots.len() == 2 {
         assert_eq!(
-            unsafe { owner.supply_paths(span, extent.into(), &roots[..1], Fast) },
+            unsafe {
+                owner.supply_paths(
+                    span,
+                    limen_server::basis::nest::logical_range(extent),
+                    &roots[..1],
+                    Fast,
+                )
+            },
             Err(nest::Error::Table(TableError::Layout))
         );
         assert_eq!(
-            unsafe { owner.supply_paths(span, extent.into(), &[roots[0], roots[0]], Fast) },
+            unsafe {
+                owner.supply_paths(
+                    span,
+                    limen_server::basis::nest::logical_range(extent),
+                    &[roots[0], roots[0]],
+                    Fast,
+                )
+            },
             Err(nest::Error::Table(TableError::Scope))
         );
     }
@@ -645,7 +698,14 @@ unsafe fn check_translations(
             .unwrap();
     }
     assert_eq!(
-        unsafe { owner.supply_paths(span, extent.into(), roots, Fast) },
+        unsafe {
+            owner.supply_paths(
+                span,
+                limen_server::basis::nest::logical_range(extent),
+                roots,
+                Fast,
+            )
+        },
         Err(nest::Error::Table(TableError::Layout))
     );
     for &(root, id) in roots {
@@ -671,7 +731,14 @@ unsafe fn check_translations(
         .link_child(parent_id, wrong, child, child_id, Fast)
         .unwrap();
     assert_eq!(
-        unsafe { owner.supply_paths(span, extent.into(), roots, Fast) },
+        unsafe {
+            owner.supply_paths(
+                span,
+                limen_server::basis::nest::logical_range(extent),
+                roots,
+                Fast,
+            )
+        },
         Err(nest::Error::Table(TableError::Layout))
     );
     assert_eq!(parent.unlink_child(parent_id, wrong, Fast), Ok(child_id));
@@ -682,7 +749,10 @@ unsafe fn check_translations(
         unsafe {
             owner.supply_paths(
                 span,
-                range(address + 2 * LENGTH, address + 3 * LENGTH).into(),
+                limen_server::basis::nest::logical_range(range(
+                    address + 2 * LENGTH,
+                    address + 3 * LENGTH,
+                )),
                 roots,
                 Fast,
             )
@@ -690,10 +760,18 @@ unsafe fn check_translations(
         Err(nest::Error::Scope)
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(first)));
-    limen_server::metal::platform::boot::treaty::write("BEGIN ordinary table supply\n");
+    metal::boot::treaty::write("BEGIN ordinary table supply\n");
     owner.nest().begin_release_span(span).unwrap();
     owner.finish_release_span(span).unwrap();
-    unsafe { owner.supply_paths(nest::Placement::Standalone, extent.into(), roots, Fast) }.unwrap();
+    unsafe {
+        owner.supply_paths(
+            nest::Placement::Standalone,
+            limen_server::basis::nest::logical_range(extent),
+            roots,
+            Fast,
+        )
+    }
+    .unwrap();
     for address in [virtual_address, last_address] {
         assert_eq!(
             owner.missing_table(nest::Placement::Standalone, address, Fast),
@@ -721,13 +799,24 @@ unsafe fn check_translations(
     }
     unsafe { owner.advance_supply(Fast) }.unwrap();
     let span = owner
-        .reserve_span_authorized(virtual_range.into(), authorization, Fast)
+        .reserve_span_authorized(
+            limen_server::basis::nest::logical_range(virtual_range),
+            authorization,
+            Fast,
+        )
         .unwrap();
-    limen_server::metal::platform::boot::treaty::write("PASS ordinary table supply\n");
+    metal::boot::treaty::write("PASS ordinary table supply\n");
     assert_eq!(owner.missing_table(span, virtual_address, Fast), Ok(None));
     assert_eq!(owner.missing_table(span, last_address, Fast), Ok(None));
     assert_eq!(
-        unsafe { owner.supply_paths(span, extent.into(), roots, Fast) },
+        unsafe {
+            owner.supply_paths(
+                span,
+                limen_server::basis::nest::logical_range(extent),
+                roots,
+                Fast,
+            )
+        },
         Err(nest::Error::Table(TableError::Occupied))
     );
     let first = match other_context {
@@ -754,7 +843,10 @@ unsafe fn check_translations(
     assert_eq!(accepted.rights, Rights::READ_WRITE);
     assert_eq!(accepted.revision, 1);
     assert_eq!(accepted.target, None);
-    assert_eq!(accepted.range, range(address, address + LENGTH).into());
+    assert_eq!(
+        accepted.range,
+        limen_server::basis::nest::logical_range(range(address, address + LENGTH))
+    );
     assert_eq!(
         unsafe { owner.map(span, virtual_address, &SECOND_ACCESS, second, Fast) },
         Err(nest::Error::Conflict)
@@ -1187,7 +1279,7 @@ unsafe fn check_translations(
         ),
         Ok(RevocationProgress::Pending),
     );
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS pend-revoke ancestor=1 span-handoff=1 mapping-handoff=1 retained=1\n",
     );
     assert_eq!(owner.finish_release_span(span), Err(nest::Error::Busy));
@@ -1225,7 +1317,9 @@ unsafe fn check_translations(
         Ok(pend::RetirementProgress::Reclaimed(authorization.pend_id()))
     );
     original_root.reclaim(Fast).unwrap();
-    let next_span = owner.reserve_span(virtual_range.into()).unwrap();
+    let next_span = owner
+        .reserve_span(limen_server::basis::nest::logical_range(virtual_range))
+        .unwrap();
     assert_ne!(next_span, span);
     assert_eq!(
         unsafe { owner.map(next_span, virtual_address, &FIRST_ACCESS, late, Fast) },
@@ -1378,7 +1472,9 @@ unsafe fn check_cell_closure(
         Err(cell::Error::Scope)
     ));
     let interval = range(address, address + 2 * PAGE);
-    let reserved = owner.reserve_span(interval.into()).unwrap();
+    let reserved = owner
+        .reserve_span(limen_server::basis::nest::logical_range(interval))
+        .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
     let request = cell::UseRequest::for_admitted(
         owner.context(),
@@ -1410,7 +1506,7 @@ unsafe fn check_cell_closure(
     let mapping =
         unsafe { owner.map(nest::Placement::Standalone, at, &FIRST_ACCESS, read, Fast) }.unwrap();
     assert_eq!(
-        owner.reserve_span(interval.into()),
+        owner.reserve_span(limen_server::basis::nest::logical_range(interval)),
         Err(nest::Error::Conflict)
     );
     assert_eq!(
@@ -1555,7 +1651,10 @@ unsafe fn check_cell_closure(
     assert_eq!(observed.held, holding);
     assert_eq!(observed.cell, cell);
     assert_eq!(observed.physical, physical);
-    assert_eq!(observed.range.length(), PageCount::new(2));
+    assert_eq!(
+        observed.range.length(),
+        limen_treaty::model::PageCount::new(2)
+    );
     assert_eq!(left.inspect(PageOffset::new(0)), Ok(None));
     assert_eq!(
         hold(right, PageOffset::new(0), &object, cell, right_hold),
@@ -1680,7 +1779,7 @@ unsafe fn check_cell_closure(
 
     // A maintenance round keeps this Holding and original physical
     // source, but retires both its accepted and unaccepted uses.
-    limen_server::metal::platform::boot::treaty::write("BEGIN cell maintenance\n");
+    metal::boot::treaty::write("BEGIN cell maintenance\n");
     let (mapping, read, write) = unsafe {
         check_maintenance(
             owner,
@@ -1852,10 +1951,12 @@ unsafe fn check_cell_closure(
     );
     assert_eq!(unsafe { descriptor(tables[0], address) }, 0);
     assert_eq!(unsafe { descriptor(tables[1], address + PAGE) }, 0);
-    let reused = owner.reserve_span(interval.into()).unwrap();
+    let reused = owner
+        .reserve_span(limen_server::basis::nest::logical_range(interval))
+        .unwrap();
     owner.nest().begin_release_span(reused).unwrap();
     owner.finish_release_span(reused).unwrap();
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS standalone-mapping reserved-conflict=1 native-rw=1 retired-reuse=1\n",
     );
     // The invalidated external physical holding is not a disposition.
@@ -1887,7 +1988,7 @@ unsafe fn check_cell_closure(
     receipt.acknowledge().unwrap();
     assert_eq!(left_delete.receipt(), Err(flat::Error::Gone));
     assert_eq!(allowance.balance(), Ok(balance));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS closed-cell prepared=1 discovery=1 exact-handoff=1 two-access=1 stale=1 refund=1 flat=1 transfer=1 held-at=1 maintenance=1 holding-replay=1\n",
     );
 }
@@ -2274,7 +2375,7 @@ unsafe fn check_maintenance(
     assert_eq!(load(address.get() + 8), 0x1234);
     assert_eq!(load(address.get() + 16), 0x5678);
     assert_eq!(load(last), 0xabcd);
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS cell-maintenance drain=1 sync=1 reopen=1 retained-holding=1 stale-round=1 zero=1 bounded=1 after=1 copy=1 staging=1 takeover=1 receipts=1 delete=1 cage-depth=4 successor-depth=4\n",
     );
     (next, read, next_write)
@@ -2336,7 +2437,7 @@ unsafe fn check_copy_and_zero(
     let staging_delete = *staging_delete;
     assert_eq!(physical.length(), ByteLength::new(4096));
     let balance = allowance.balance().unwrap();
-    limen_server::metal::platform::boot::treaty::write("BEGIN maintenance staging publication\n");
+    metal::boot::treaty::write("BEGIN maintenance staging publication\n");
     let slot: &'static CellStorage = unsafe {
         (&mut *(&raw mut STAGING_CELL))
             .write(CellStorage::for_ordinary(&mut *(&raw mut STAGING_ACCESSES)).unwrap())
@@ -2598,7 +2699,7 @@ unsafe fn check_effects(
         authority: stage_authority,
         range: stage_bytes,
     };
-    limen_server::metal::platform::boot::treaty::write("PASS maintenance staging publication\n");
+    metal::boot::treaty::write("PASS maintenance staging publication\n");
     assert_eq!(
         flat.prepare_copy(source, flat, source, copy, Fast),
         Err(flat::Error::Scope)
@@ -3099,7 +3200,7 @@ unsafe fn check_flat_reuse(
     assert_eq!(returned.physical, physical);
     receipt.acknowledge().unwrap();
     assert_eq!(allowance.balance(), Ok(balance));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS flat-generation reuse=1 stale-binding=1 stale-holding=1 stale-permit=1 close-receipt=1 transfer-out=1 refund=1\n",
     );
 }
@@ -3443,7 +3544,7 @@ unsafe fn check_expansion_retirement(
         earlier = Some(result);
     }
     assert!(retired.is_none());
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS mapping-retirement exact-revisions=1 old-accesses=2 reuse=1 acknowledge=1\n",
     );
     mapping
@@ -3463,7 +3564,9 @@ pub(super) unsafe fn check_pruning(
     const PAGE: u64 = 4096;
     let original = allowance.balance().unwrap();
     let extent = range(address, address + 2 * PAGE);
-    let span = owner.reserve_span(extent.into()).unwrap();
+    let span = owner
+        .reserve_span(limen_server::basis::nest::logical_range(extent))
+        .unwrap();
     let mut pruned = 0;
     for address in [address, address + PAGE] {
         let address = InternalAddress::new(address);
@@ -3550,7 +3653,7 @@ pub(super) unsafe fn check_pruning(
         original.occupied().get() - balance.occupied().get(),
         pruned as u64 * PAGE
     );
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS online-pruning break=1 sync=1 original-return=1 cascade=1 live-root=1\n",
     );
 }

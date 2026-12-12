@@ -10,29 +10,31 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use crate::{
-    basis::{
-        cage::{CageStorage, ObjectProgress, ObjectSlot},
-        flat::BoundSource,
-        nest::{
-            self, DeckPermit, FaultNotice, Nest, NestReserve, RecoveryAddress, RecoveryDecision,
-            RevocationProgress, delivery,
+use metal::model::InternalAddress;
+use {
+    crate::{
+        basis::{
+            cage::{CageStorage, ObjectProgress, ObjectSlot},
+            flat::BoundSource,
+            nest::{
+                self, DeckPermit, FaultNotice, Nest, NestReserve, RecoveryAddress,
+                RecoveryDecision, RevocationProgress, delivery,
+            },
+            pend::{
+                self, HoldingAccess, HoldingSlot, PendId, PendPool, RecordCursor, RecordDiscovery,
+                RootSupply,
+            },
+            room::{Admissions, Class, Occupancy, Participants, Processors, Room},
+            unit::{self, KernelProfile, Lifecycle, Stacks, UnitRecord, Units},
         },
-        pend::{
-            self, HoldingAccess, HoldingSlot, PendId, PendPool, RecordCursor, RecordDiscovery,
-            RootSupply,
-        },
-        room::{Admissions, Class, Occupancy, Participants, Processors, Room},
-        unit::{self, KernelProfile, Lifecycle, Stacks, UnitRecord, Units},
+        cross::custody::internal::{Binding, Custody},
+        sync::treaty::{TurnMode::Fast, TurnWorkspace},
     },
-    cross::custody::internal::{Binding, Custody},
     metal::{
         memory::mmu::treaty::Privilege,
         processor::treaty::{DispatchSet, Dispatchers, PageFaultCause, ProcessorId},
-        sync::treaty::{TurnMode::Fast, TurnWorkspace},
     },
 };
-use metal::model::InternalAddress;
 
 // The logical notice uses the original source, reservation, Context and
 // delivery grants. Unlike the native dispatcher it has no Unit/fault Turn.
@@ -188,7 +190,7 @@ pub fn check_delivery(
     assert_eq!(binding.context(), terms.context);
     let nest = custody.nest();
     let (sample, occupancy) =
-        description_sample(crate::metal::processor::treaty::try_current_processor().unwrap());
+        description_sample(metal::processor::treaty::try_current_processor().unwrap());
     let (queue, owner, close) = unsafe {
         (&mut *(&raw mut QUEUE)).write(delivery::Queue::new(&mut *(&raw mut STORAGE)).unwrap())
     }
@@ -398,7 +400,7 @@ pub fn check_delivery(
         .acquire(|room| room.check_occupied(occupancy))
         .unwrap()
         .unwrap();
-    crate::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS logical-fault-delivery queue=1 full-atomic=1 delivered-retry=1 stale-attempt=1 claim-takeover=1 revoked-route=1 stale-route=1 closed-claim=1 independent-cleanup=1 native-capture=0\n",
     );
 }

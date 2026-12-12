@@ -16,17 +16,17 @@ use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 
-use limen_server::{
-    basis::{
+use {
+    limen_server::basis::{
         room::Occupancy,
         unit::{End, Lifecycle},
     },
     metal::{
+        boot::treaty::write,
         interrupt::{
             riscv64::internal::timer::Timer,
             treaty::{AbsoluteTimer, TimerReceipt},
         },
-        platform::boot::treaty::write,
     },
 };
 
@@ -212,8 +212,8 @@ fn after_receipt(receipt: TimerReceipt<'_>) {
     assert_eq!(
         execution.dispatchers.request_stop(receipt, occupancy),
         match MODE.load(Relaxed) {
-            OUTSIDE => Err(limen_server::metal::processor::treaty::DispatchError::Unsupported),
-            STALE => Err(limen_server::metal::processor::treaty::DispatchError::Gone),
+            OUTSIDE => Err(metal::processor::treaty::DispatchError::Unsupported),
+            STALE => Err(metal::processor::treaty::DispatchError::Gone),
             STOP => Ok(()),
             _ => unreachable!(),
         }

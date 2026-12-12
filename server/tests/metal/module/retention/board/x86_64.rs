@@ -1,5 +1,5 @@
 use core::arch::asm;
-use {metal::module::treaty::Machine, limen_server::metal::platform::firmware::uefi::DeviceTree};
+use metal::{firmware::uefi::DeviceTree, module::treaty::Machine};
 use uefi::proto::pi::mp::MpServices;
 
 pub const MACHINE: Machine = Machine::X86_64;

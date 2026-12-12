@@ -2,18 +2,23 @@
 
 use super::{CellPage, FORMAT, Fast, LeafAccess, PAGE, Tree, Usage, extent, read_private};
 use core::{arch::global_asm, cell::UnsafeCell};
-use limen_server::{
-    cross::continuation::{Current, Error as ContinuationError, UserStep},
-    entry::hook::Binding,
+use {
+    limen_server::{
+        cross::continuation::{Current, Error as ContinuationError, UserStep},
+        entry::hook::Binding,
+    },
     metal::{
+        boot::treaty::write,
         memory::mmu::internal::riscv64::{context::Context, map_user_page},
-        platform::boot::treaty::write,
         processor::treaty::{
             RuntimeTrap, Sources, UserCapture, UserContinuation, UserError, UserMemory, UserStart,
         },
     },
 };
-use {metal::model::{ByteLength, InternalAddress, PhysicalAddress}, limen_treaty::start::{Description, PROFILE, Workspace}};
+use {
+    limen_treaty::start::{Description, PROFILE, Workspace},
+    metal::model::{ByteLength, InternalAddress, PhysicalAddress},
+};
 
 const TEXT: u64 = 0x4000_1000;
 const STACK: u64 = 0x4000_3000;
@@ -621,7 +626,7 @@ pub(super) fn map(tree: &mut Tree<'_>) {
 
 pub(super) fn appoint_boot_words(owner: &mut super::Custody<'_, '_>) {
     use core::mem::MaybeUninit;
-    use limen_server::metal::memory::mmu::internal::BootWords;
+    use metal::memory::mmu::internal::BootWords;
     static mut WORDS: MaybeUninit<BootWords> = MaybeUninit::uninit();
     static mut SECOND: MaybeUninit<BootWords> = MaybeUninit::uninit();
     // The case table never reaches this separate, immutable input position.
@@ -707,7 +712,7 @@ pub(super) fn boot_words_after_dispatch(
 
 pub(super) fn check_buffer_words(active: &mut Usage<'_, '_, CellPage>) {
     use core::arch::asm;
-    use limen_server::metal::memory::mmu::table::TableError;
+    use metal::memory::mmu::table::TableError;
     let reading = (&raw const START).addr() as u64;
     let writing = USER_STACK.0.get().addr() as u64;
     let input = extent(reading, reading + PAGE);
@@ -777,7 +782,7 @@ pub(super) fn check_buffer_words(active: &mut Usage<'_, '_, CellPage>) {
 }
 
 pub(super) fn reject_inactive_buffer(active: &mut Usage<'_, '_, CellPage>) {
-    use limen_server::metal::memory::mmu::table::TableError;
+    use metal::memory::mmu::table::TableError;
     assert_eq!(Context::current(), Some(Context::BARE));
     let reading = (&raw const START).addr() as u64;
     assert_eq!(
@@ -979,8 +984,8 @@ pub(super) fn reject_wrong_root(saved: UserContinuation) {
 }
 
 pub(super) fn check_live_translation(active: &mut Usage<'_, '_, CellPage>, root: Context) {
-    use limen_server::{
-        basis::cell::table::TableError,
+    use {
+        limen_server::basis::cell::table::TableError,
         metal::memory::mmu::{internal::TranslationPhase, treaty::Privilege},
     };
     let address = InternalAddress::new(DYNAMIC);
@@ -1057,8 +1062,8 @@ pub(super) fn check_recovered_read(address: u64, value: Option<u64>) {
     }
 }
 
-pub(super) fn pager_image() -> limen_server::metal::processor::treaty::user::Image {
-    limen_server::metal::processor::treaty::user::Image {
+pub(super) fn pager_image() -> metal::processor::treaty::user::Image {
+    metal::processor::treaty::user::Image {
         entry: user_address(&raw const limen_user_pager_start),
         stack: TOP,
         arguments: ARGUMENTS as usize,
@@ -1069,15 +1074,15 @@ pub(super) fn pager_image() -> limen_server::metal::processor::treaty::user::Ima
     }
 }
 
-pub(super) fn unit_image() -> limen_server::metal::processor::treaty::user::Image {
-    limen_server::metal::processor::treaty::user::Image {
+pub(super) fn unit_image() -> metal::processor::treaty::user::Image {
+    metal::processor::treaty::user::Image {
         entry: user_address(&raw const limen_user_unit_start),
         ..pager_image()
     }
 }
 
-pub(super) fn pager_writer() -> limen_server::metal::processor::treaty::user::Image {
-    limen_server::metal::processor::treaty::user::Image {
+pub(super) fn pager_writer() -> metal::processor::treaty::user::Image {
+    metal::processor::treaty::user::Image {
         entry: user_address(&raw const limen_user_pager_writer),
         ..pager_image()
     }
@@ -1097,17 +1102,19 @@ pub(super) fn check_unit(
     binding: limen_server::cross::custody::internal::Binding,
     permit: limen_server::basis::pend::HoldingAccess<limen_server::basis::nest::DeckPermit>,
 ) {
-    use limen_server::{
-        basis::{
-            cage::{CageStorage, CloseProgress},
-            unit::{End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle},
-        },
-        cross::{
-            admission,
-            continuation::ending,
-            fault,
-            founding::{Error, create_user_local},
-            occupancy::{entry, leave},
+    use {
+        limen_server::{
+            basis::{
+                cage::{CageStorage, CloseProgress},
+                unit::{End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle},
+            },
+            cross::{
+                admission,
+                continuation::ending,
+                fault,
+                founding::{Error, create_user_local},
+                occupancy::{entry, leave},
+            },
         },
         metal::processor::treaty::{PageFaultCause, PageFaultOrigin, user::Image},
     };
@@ -1262,20 +1269,22 @@ pub(super) fn check_route(
     permit: limen_server::basis::pend::HoldingAccess<limen_server::basis::nest::DeckPermit>,
     records: &'static super::PendPool<super::RouteGrant>,
 ) {
-    use limen_server::{
-        basis::{
-            cage::{CageStorage, CloseProgress, ObjectProgress},
-            pend::{RecordCursor, RecordDiscovery},
-            service::{ReceiptRights, RouteSlot},
-            unit::End,
-        },
-        cross::{
-            admission,
-            continuation::ending,
-            founding::create_user_local,
-            holding::CageSource,
-            occupancy::{entry, leave},
-            service::{ExecutionProvider, RouteTarget},
+    use {
+        limen_server::{
+            basis::{
+                cage::{CageStorage, CloseProgress, ObjectProgress},
+                pend::{RecordCursor, RecordDiscovery},
+                service::{ReceiptRights, RouteSlot},
+                unit::End,
+            },
+            cross::{
+                admission,
+                continuation::ending,
+                founding::create_user_local,
+                holding::CageSource,
+                occupancy::{entry, leave},
+                service::{ExecutionProvider, RouteTarget},
+            },
         },
         metal::processor::treaty::user::Image,
     };
@@ -1460,25 +1469,27 @@ pub(super) fn check_submit(
     ),
 ) {
     use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-    use limen_server::{
-        basis::{
-            cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
-            pend::{HoldingSlot, RecordCursor, RecordDiscovery, RootSupply},
-            room,
-            service::{ReceiptRights, RouteSlot},
-            unit::{End, Lifecycle, UnitCustody, UnitPermit, UnitRights},
-        },
-        cross::{
-            admission,
-            continuation::ending,
-            founding::{create_user_local, create_with_context_permit},
-            holding::{CageSource, unit::transfer_permit_to_cage},
-            occupancy::{entry, leave},
-            service::{ExecutionProvider, RouteTarget, ServiceError},
+    use limen_treaty::control::{FORGET, RECALL, REQUEST};
+    use {
+        limen_server::{
+            basis::{
+                cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
+                pend::{HoldingSlot, RecordCursor, RecordDiscovery, RootSupply},
+                room,
+                service::{ReceiptRights, RouteSlot},
+                unit::{End, Lifecycle, UnitCustody, UnitPermit, UnitRights},
+            },
+            cross::{
+                admission,
+                continuation::ending,
+                founding::{create_user_local, create_with_context_permit},
+                holding::{CageSource, unit::transfer_permit_to_cage},
+                occupancy::{entry, leave},
+                service::{ExecutionProvider, RouteTarget, ServiceError},
+            },
         },
         metal::processor::treaty::user::Image,
     };
-    use limen_treaty::control::{FORGET, RECALL, REQUEST};
 
     static RAN: AtomicUsize = AtomicUsize::new(0);
     fn task(_: &mut Current) -> u64 {
@@ -1970,25 +1981,27 @@ pub(super) fn check_recall_wait(
     permit: limen_server::basis::pend::HoldingAccess<limen_server::basis::nest::DeckPermit>,
     records: &'static super::PendPool<super::RouteGrant>,
 ) {
-    use limen_server::{
-        basis::{
-            cage::{CageStorage, CloseProgress, ObjectProgress},
-            pend::{RecordCursor, RecordDiscovery},
-            room,
-            service::{ReceiptRights, RouteSlot},
-            unit::End,
-        },
-        cross::{
-            admission,
-            continuation::ending,
-            founding::create_user_local,
-            holding::CageSource,
-            occupancy::{entry, leave},
-            service::{ExecutionProvider, RouteTarget, ServiceError},
+    use limen_treaty::control::{FORGET, RECALL, REQUEST};
+    use {
+        limen_server::{
+            basis::{
+                cage::{CageStorage, CloseProgress, ObjectProgress},
+                pend::{RecordCursor, RecordDiscovery},
+                room,
+                service::{ReceiptRights, RouteSlot},
+                unit::End,
+            },
+            cross::{
+                admission,
+                continuation::ending,
+                founding::create_user_local,
+                holding::CageSource,
+                occupancy::{entry, leave},
+                service::{ExecutionProvider, RouteTarget, ServiceError},
+            },
         },
         metal::processor::treaty::user::Image,
     };
-    use limen_treaty::control::{FORGET, RECALL, REQUEST};
     static ISSUER: CageStorage = CageStorage::new();
     static CALLER: CageStorage = CageStorage::new();
     static OBSERVER: CageStorage = CageStorage::new();
@@ -2255,8 +2268,8 @@ pub(super) fn configure_pageable_calls(route: u64, receipt: u64, id: [u64; 2]) {
     }
 }
 
-pub(super) fn pageable_call_entry() -> limen_server::metal::processor::treaty::user::Image {
-    limen_server::metal::processor::treaty::user::Image {
+pub(super) fn pageable_call_entry() -> metal::processor::treaty::user::Image {
+    metal::processor::treaty::user::Image {
         entry: user_address(&raw const limen_user_pageable_call),
         arguments: ROUTE_CASES as usize,
         readonly: (ROUTE_CASES as usize, (ROUTE_CASES + PAGE) as usize),
@@ -2291,8 +2304,8 @@ pub(super) fn prepare_wait(trap: &'static RuntimeTrap, root: Context) -> UserCon
     }
 }
 
-pub(super) fn published_plic_image() -> limen_server::metal::processor::treaty::user::Image {
-    limen_server::metal::processor::treaty::user::Image {
+pub(super) fn published_plic_image() -> metal::processor::treaty::user::Image {
+    metal::processor::treaty::user::Image {
         entry: user_address(&raw const limen_published_plic),
         ..pager_image()
     }
@@ -2311,15 +2324,15 @@ pub(super) fn published_plic_phase() -> &'static core::sync::atomic::AtomicU64 {
     unsafe { core::sync::atomic::AtomicU64::from_ptr(USER_STACK.0.get().cast::<u64>().add(2)) }
 }
 
-pub(super) fn funded_peer_image() -> limen_server::metal::processor::treaty::user::Image {
-    limen_server::metal::processor::treaty::user::Image {
+pub(super) fn funded_peer_image() -> metal::processor::treaty::user::Image {
+    metal::processor::treaty::user::Image {
         entry: user_address(&raw const limen_peer_funded_user),
         ..pager_image()
     }
 }
 
-pub(super) fn published_doorbell_image() -> limen_server::metal::processor::treaty::user::Image {
-    limen_server::metal::processor::treaty::user::Image {
+pub(super) fn published_doorbell_image() -> metal::processor::treaty::user::Image {
+    metal::processor::treaty::user::Image {
         entry: user_address(&raw const limen_published_doorbell),
         ..pager_image()
     }
@@ -2339,8 +2352,8 @@ pub(super) fn published_doorbell_phase() -> &'static core::sync::atomic::AtomicU
     unsafe { core::sync::atomic::AtomicU64::from_ptr(USER_STACK.0.get().cast::<u64>().add(1)) }
 }
 
-pub(super) fn published_timer_image() -> limen_server::metal::processor::treaty::user::Image {
-    limen_server::metal::processor::treaty::user::Image {
+pub(super) fn published_timer_image() -> metal::processor::treaty::user::Image {
+    metal::processor::treaty::user::Image {
         entry: user_address(&raw const limen_published_timed),
         ..pager_image()
     }
@@ -2359,11 +2372,11 @@ pub(super) fn published_timer_waits() -> [core::ops::Range<usize>; 2] {
 pub(super) fn check_timer(
     current: &Current,
     trap: &'static RuntimeTrap,
-    clock: &limen_server::metal::chrono::treaty::Clock,
-    timer: &mut limen_server::metal::interrupt::riscv64::internal::timer::Timer<'_>,
+    clock: &metal::chrono::treaty::Clock,
+    timer: &mut metal::interrupt::riscv64::internal::timer::Timer<'_>,
 ) {
     use core::time::Duration;
-    use limen_server::metal::{
+    use metal::{
         interrupt::riscv64::internal::timer::State,
         processor::treaty::{UserTimedReturn, UserTimerError},
     };
@@ -2462,7 +2475,7 @@ pub(super) fn ipi_phase() -> &'static core::sync::atomic::AtomicU64 {
 #[inline(never)]
 pub(super) fn check_ipi(current: &Current, trap: &'static RuntimeTrap) {
     use core::sync::atomic::Ordering::{Acquire, Release};
-    use limen_server::metal::{
+    use metal::{
         interrupt::riscv64::internal::ipi::Receiver,
         processor::treaty::{UserIpiError, UserIpiReturn},
     };

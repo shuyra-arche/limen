@@ -1,6 +1,6 @@
 //! Values shared with physical access grants. The Nest owns their issuance.
 use super::{Nest, State};
-use crate::metal::{
+use crate::{
     identity::treaty::{Generation, Key},
     sync::treaty::TurnLock,
 };

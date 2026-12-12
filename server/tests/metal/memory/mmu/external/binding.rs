@@ -1,9 +1,7 @@
 //! Exercise the original binding request, recovery and completion on the remapping unit.
 
 use core::fmt::Debug;
-use limen_server::metal::memory::mmu::treaty::{
-    BindingChange, BindingControl, BindingEffect, BindingProgress,
-};
+use metal::memory::mmu::treaty::{BindingChange, BindingControl, BindingEffect, BindingProgress};
 
 pub fn settle<C: BindingControl>(
     controller: &mut C,

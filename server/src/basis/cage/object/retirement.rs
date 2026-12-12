@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     basis::pend::Sweep,
-    metal::sync::treaty::{TurnMode, TurnWorkspace},
+    sync::treaty::{TurnMode, TurnWorkspace},
 };
 
 impl<T: Send + 'static> Published<T> {

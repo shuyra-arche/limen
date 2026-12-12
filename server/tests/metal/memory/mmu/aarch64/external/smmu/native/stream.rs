@@ -1,7 +1,14 @@
 //! Two EDU endpoints under the virt PCI host's checked stream mapping.
 use core::arch::asm;
-use {limen_server::metal::memory::mmu::external::smmu::{Binding, Context, Controller, Sequence, Storage, StreamTable, directory::Entry, translation::{Access, Format}}, metal::description::treaty::devicetree::DeviceTree};
 use metal::model::{PhysicalAddress, PhysicalRange};
+use metal::{
+    description::treaty::devicetree::DeviceTree,
+    memory::mmu::external::smmu::{
+        Binding, Context, Controller, Sequence, Storage, StreamTable,
+        directory::Entry,
+        translation::{Access, Format},
+    },
+};
 
 pub(super) const IOVA: u32 = 0x0020_0000;
 pub(super) const PATTERNS: [u32; 2] = [0x9e55_e71c, 0x9ad0_815e];

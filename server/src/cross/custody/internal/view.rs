@@ -1,33 +1,34 @@
 //! Actual Internal leaf preparation, editing, synchronization and completion.
 use super::Custody;
-use crate::{
-    basis::{
-        cell::{
-            self, Rights, UseCandidate, UseId, UseReceiver,
-            table::{CellPage, TableError},
+use {
+    crate::{
+        basis::{
+            cell::{
+                self, Rights, UseCandidate, UseId, UseReceiver,
+                table::{CellPage, TableError},
+            },
+            flat::BoundSource,
+            nest::{
+                CustodyPosition, DeckLocator, DeckPermit, Error, MemoSource, Placement, Progress,
+                ProjectRequest, ProtectCompletion, ProtectId, ProtectRequest, Qualification,
+                RecoveryAttempt, RecoveryDecision, RecoveryInput, SpanId, ViewId, ViewPhase,
+                ViewProgress,
+                view::{Installation, PROJECTION_PINS, PROJECTION_TURNS, View},
+            },
+            pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
-        flat::BoundSource,
-        nest::{
-            CustodyPosition, DeckLocator, DeckPermit, Error, MemoSource, Placement, Progress,
-            ProjectRequest, ProtectCompletion, ProtectId, ProtectRequest, Qualification,
-            RecoveryAttempt, RecoveryDecision, RecoveryInput, SpanId, ViewId, ViewPhase,
-            ViewProgress,
-            view::{Installation, PROJECTION_PINS, PROJECTION_TURNS, View},
+        cross::custody::{
+            effect::{
+                EffectLease, EffectStorage, EffectTicket, Effects as BorrowedEffects,
+                PreparedEffect,
+            },
+            recovery::Publish,
         },
-        pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
+        sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
-    cross::custody::{
-        effect::{
-            EffectLease, EffectStorage, EffectTicket, Effects as BorrowedEffects, PreparedEffect,
-        },
-        recovery::Publish,
-    },
-    metal::{
-        memory::mmu::{
-            internal::{PAGE_BYTES, Translation, TranslationPhase, Usage},
-            treaty::{LeafAccess, Privilege},
-        },
-        sync::treaty::{TurnAccess,  TurnMode, TurnPlan, TurnWorkspace},
+    metal::memory::mmu::{
+        internal::{PAGE_BYTES, Translation, TranslationPhase, Usage},
+        treaty::{LeafAccess, Privilege},
     },
 };
 use {
@@ -83,7 +84,7 @@ impl Work {
         self.effects.editing().map(|ticket| ticket.projection)
     }
 
-    fn free_effect(&self) -> Result<crate::metal::identity::treaty::Slot, Error> {
+    fn free_effect(&self) -> Result<crate::identity::treaty::Slot, Error> {
         if let Some(prepared) = &self.prepared {
             return Ok(prepared.reservation.slot());
         }
@@ -118,7 +119,7 @@ impl Work {
         self.effects.cancel(preparation.reservation);
     }
 
-    fn publish_effect(&mut self, slot: crate::metal::identity::treaty::Slot, id: ViewId) {
+    fn publish_effect(&mut self, slot: crate::identity::treaty::Slot, id: ViewId) {
         let preparation = self.prepared.take().expect("original leaf preparation");
         assert_eq!(preparation.reservation.slot(), slot);
         self.effects
@@ -339,7 +340,7 @@ pub(crate) struct MapInput {
     placement: Placement,
     range: NestRange,
     access: cell::UseCandidate,
-    leaf: crate::metal::memory::mmu::treaty::LeafAccess,
+    leaf: metal::memory::mmu::treaty::LeafAccess,
     privilege: Privilege,
     authorization: Option<crate::basis::pend::Registration>,
     qualification: &'static Qualification,
@@ -550,7 +551,7 @@ impl Editor<'_, '_, '_> {
 pub(crate) struct Editor<'a, 'control, 'scope> {
     pub(crate) binding: DeckLocator,
     pub(crate) qualification: &'static Qualification,
-    pub(crate) root: &'a mut crate::metal::memory::mmu::internal::Usage<'control, 'scope, CellPage>,
+    pub(crate) root: &'a mut metal::memory::mmu::internal::Usage<'control, 'scope, CellPage>,
     pub(crate) work: &'a mut Work,
 }
 
@@ -558,7 +559,7 @@ impl<'a, 'control, 'scope> Editor<'a, 'control, 'scope> {
     pub(crate) fn processor(
         binding: DeckLocator,
         qualification: &'static Qualification,
-        root: &'a mut crate::metal::memory::mmu::internal::Usage<'control, 'scope, CellPage>,
+        root: &'a mut metal::memory::mmu::internal::Usage<'control, 'scope, CellPage>,
         work: &'a mut Work,
     ) -> Self {
         Self {
@@ -579,10 +580,7 @@ impl<'a, 'control, 'scope> Editor<'a, 'control, 'scope> {
 
     pub(crate) fn with_fault_usage<R>(
         &self,
-        query: impl FnOnce(
-            DeckLocator,
-            &crate::metal::memory::mmu::internal::Usage<'_, '_, CellPage>,
-        ) -> R,
+        query: impl FnOnce(DeckLocator, &metal::memory::mmu::internal::Usage<'_, '_, CellPage>) -> R,
     ) -> R {
         query(self.binding, self.root)
     }
@@ -703,7 +701,11 @@ impl Editor<'_, '_, '_> {
         if phase == ViewPhase::Installing {
             if let Err(error) = unsafe { self.root.install_translation(translation, mode) } {
                 let error = Error::from(error);
-                if error != Error::Table(TableError::Acquire(crate::metal::memory::mmu::treaty::AcquireError::Busy)) {
+                if error
+                    != Error::Table(TableError::Acquire(
+                        metal::memory::mmu::treaty::AcquireError::Busy,
+                    ))
+                {
                     self.work.failed_install = true;
                 }
                 return Err(error);
@@ -735,7 +737,11 @@ impl Editor<'_, '_, '_> {
         if phase == ViewPhase::Protecting {
             if let Err(error) = unsafe { self.root.advance_protection(translation, mode) } {
                 let error = Error::from(error);
-                if error != Error::Table(TableError::Acquire(crate::metal::memory::mmu::treaty::AcquireError::Busy)) {
+                if error
+                    != Error::Table(TableError::Acquire(
+                        metal::memory::mmu::treaty::AcquireError::Busy,
+                    ))
+                {
                     self.work.failed_install = true;
                 }
                 return Err(error);

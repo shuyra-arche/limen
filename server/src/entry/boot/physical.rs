@@ -2,11 +2,11 @@
 
 use super::acpi::Acpi;
 use super::{DtbMemory, FirmwareMap, Source};
-use crate::metal::{
-    memory::allocator::treaty::{Allocator, Error, Grant, RegionDescription},
-    platform::firmware::treaty::map::MemoryUse,
-};
 use metal::model::PhysicalRange;
+use {
+    crate::allocator::treaty::{Allocator, Error, Grant, RegionDescription},
+    metal::firmware::treaty::map::MemoryUse,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Occupant {

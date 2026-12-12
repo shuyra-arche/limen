@@ -1,13 +1,14 @@
 //! Qualify and settle the original Fund's machine receipts.
 
-use crate::{
-    basis::{
-        room::{Error, LeaveDestination, LeaveRequest, Occupancy, Placement},
-        sign::DeadlineId,
+use {
+    crate::{
+        basis::{
+            room::{Error, LeaveDestination, LeaveRequest, Occupancy, Placement},
+            sign::DeadlineId,
+        },
+        identity::treaty::Slot,
     },
-    metal::{
-        chrono::treaty::MeterReceipt, identity::treaty::Slot, processor::treaty::LeaveReceipt,
-    },
+    metal::{chrono::treaty::MeterReceipt, processor::treaty::LeaveReceipt},
 };
 
 use super::{ChargeSettlement, FundId, FundedStack, RoomState};

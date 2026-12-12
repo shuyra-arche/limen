@@ -6,22 +6,19 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
-use limen_server::metal::memory::mmu::{
+use metal::memory::mmu::{
     internal::{Peer, PeerSlots, Usage},
     treaty::TableMaterial,
 };
 #[cfg(target_arch = "x86_64")]
-use limen_server::{
-    basis::cell::table::CellPage,
-    metal::{
-        memory::mmu::{
-            internal::{
-                OwnedTable,
-                x86_64::{context::Controls, installation::admit_root},
-            },
-            table::{TableId, TableProgress},
+use {
+    limen_server::{basis::cell::table::CellPage, sync::treaty::TurnMode::Fast},
+    metal::memory::mmu::{
+        internal::{
+            OwnedTable,
+            x86_64::{context::Controls, installation::admit_root},
         },
-        sync::treaty::TurnMode::Fast,
+        table::{TableId, TableProgress},
     },
 };
 #[cfg(target_arch = "aarch64")]
@@ -41,8 +38,8 @@ type Anchor = (&'static OwnedTable<CellPage>, TableId);
 #[cfg(target_arch = "x86_64")]
 static mut OWNED_SLOT: MaybeUninit<Peer> = MaybeUninit::uninit();
 #[cfg(target_arch = "x86_64")]
-static OWNED: limen_server::metal::sync::treaty::TurnLock<Option<Anchor>> =
-    limen_server::metal::sync::treaty::TurnLock::new(None);
+static OWNED: limen_server::sync::treaty::TurnLock<Option<Anchor>> =
+    limen_server::sync::treaty::TurnLock::new(None);
 
 struct Input {
     peer: &'static Peer,
@@ -127,9 +124,9 @@ pub(crate) fn advance(n: usize) {
 
 pub(super) fn run(cpu: usize) {
     #[cfg(target_arch = "aarch64")]
-    use limen_server::metal::memory::mmu::internal::aarch64::installation::admit_inactive_upper as admit;
+    use metal::memory::mmu::internal::aarch64::installation::admit_inactive_upper as admit;
     #[cfg(target_arch = "x86_64")]
-    use limen_server::metal::memory::mmu::internal::x86_64::installation::admit_root as admit;
+    use metal::memory::mmu::internal::x86_64::installation::admit_root as admit;
 
     #[cfg(target_arch = "x86_64")]
     owned(cpu);
@@ -173,7 +170,7 @@ pub(super) fn run(cpu: usize) {
     }
     drop(installation);
     assert_eq!(control.current(), Some(previous));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS shared-root peer-native=1 delayed-break=1 replacement-read=1 predecessor-restored=1\n",
     );
     DONE.store(4, Release);
@@ -212,7 +209,7 @@ fn owned(cpu: usize) {
     unsafe { kernel.restore() }.unwrap();
     assert_eq!(unsafe { Controls::current() }, boot);
     assert!((0..16).any(|_| unsafe { kernel.advance_retirement(Fast) }.unwrap() == TableProgress::Complete));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS owned x86 peer: direct Boot claim refused, exact inherited branch authorized, native K/T/K and Boot restored\n",
     );
     DONE.store(5, Release);

@@ -3,7 +3,7 @@ use super::regions::{RegionError, Regions};
 use super::{
     Boot, FirmwareMap, PhysicalAddress, PhysicalRange, Retirement, describe, image, range,
 };
-use crate::metal::memory::allocator::treaty::{RegionDescription, RegionOrigin};
+use crate::allocator::treaty::{RegionDescription, RegionOrigin};
 use core::{alloc::Layout, mem::MaybeUninit};
 use metal::memory::access::treaty::ram::{Error as AccessError, MappedRange};
 use metal::model::{Alignment, ByteLength};

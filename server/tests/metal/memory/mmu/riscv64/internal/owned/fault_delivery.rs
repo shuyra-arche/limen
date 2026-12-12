@@ -9,19 +9,20 @@ use limen_server::cross::continuation::ending;
 use limen_server::cross::custody::internal::DeckSlot;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
-use limen_server::{
-    basis::{
-        nest::delivery,
-        room::Occupancy,
-        unit::{
-            End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle, UnitId, fault::FaultSlot,
+use {
+    limen_server::{
+        basis::{
+            nest::delivery,
+            room::Occupancy,
+            unit::{
+                End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle, UnitId,
+                fault::FaultSlot,
+            },
         },
-    },
-    cross::fault::{self as fault_protocol, Stopped},
-    metal::{
-        processor::treaty::{PageFaultCause, PageFaultOrigin},
+        cross::fault::{self as fault_protocol, Stopped},
         sync::treaty::TurnLock,
     },
+    metal::processor::treaty::{PageFaultCause, PageFaultOrigin},
 };
 
 type Permit = pend::HoldingAccess<nest::DeckPermit>;
@@ -191,7 +192,7 @@ pub(crate) enum UserAccess {
 }
 
 impl UserAccess {
-    fn image(self) -> limen_server::metal::processor::treaty::user::Image {
+    fn image(self) -> metal::processor::treaty::user::Image {
         match self {
             Self::Read => super::user::pager_image(),
             Self::Write => super::user::pager_writer(),
@@ -927,7 +928,7 @@ pub(super) fn check(
             }
         });
     }
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS fault-continuation original-leave=1 wait=1 early-expiry-denied=1 cancellation=1 stale-wake-denied=1 original-instruction=1 deadline=1 retry=1 full-preserves-attempt=1 publish-before-arm=1 foreign-sign-denied=1\n",
     );
     smp::fault_work(Step::Start(nest, peer.0, peer.1, previous, page + 8));
@@ -960,7 +961,7 @@ pub(super) fn check(
         &[push.pend_id()],
         pull.pend_id(),
     );
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS fault-copy trusted-unit=1 wrong-route=1 stale-span=1 late-publish=1 protect-break=1 full=1 exact-replay=1 claim-takeover=1 revoked-push=1 revoke-discovery=1 descriptor=1 cleanup=1\n",
     );
 }

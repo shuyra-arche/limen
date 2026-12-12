@@ -1,7 +1,7 @@
 use guest::bench;
-use limen_server::metal::{
-    chrono::treaty::Clock,
-    sync::treaty::{LeafLock, TurnLock},
+use {
+    limen_server::sync::treaty::{LeafLock, TurnLock},
+    metal::chrono::treaty::Clock,
 };
 
 const WARMUP: usize = 1024;

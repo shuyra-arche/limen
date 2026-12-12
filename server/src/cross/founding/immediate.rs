@@ -9,21 +9,23 @@ use core::ops::Range;
 use crate::basis::room::Class;
 
 use super::{Error, UNIT_PROJECTION_PINS, UNIT_PROJECTION_TURNS, materials::Materials};
-use crate::{
-    basis::{
-        cage::{CageLocator, CageOwner, CageTarget},
-        nest::{DeckId, DeckPermit, Placement, SpanId, SpanPhase},
-        pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
-        room::{Occupancy, Room},
-        sign::{Sign, SignId},
-        unit::{KernelProfile, Origin, UnitId, fault::FaultSlot},
+use {
+    crate::{
+        basis::{
+            cage::{CageLocator, CageOwner, CageTarget},
+            nest::{DeckId, DeckPermit, Placement, SpanId, SpanPhase},
+            pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
+            room::{Occupancy, Room},
+            sign::{Sign, SignId},
+            unit::{KernelProfile, Origin, UnitId, fault::FaultSlot},
+        },
+        cross::custody::internal::{Binding, Custody, DeckSlot},
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
-    cross::custody::internal::{Binding, Custody, DeckSlot},
     metal::{
         chrono::treaty::{Clock, Deadline},
         memory::mmu::treaty::Privilege,
         processor::treaty::{self, ProcessorId, extension::Supply},
-        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
 };
 
@@ -538,9 +540,9 @@ pub(super) struct FundedPeer<'a> {
     pub(super) room: &'static Room,
     pub(super) fund: crate::basis::room::FundId,
     pub(super) home: Binding,
-    pub(super) previous: crate::metal::memory::mmu::treaty::Context,
-    pub(super) peer: &'a crate::metal::memory::mmu::internal::Peer,
-    pub(super) native: crate::metal::memory::mmu::treaty::Context,
+    pub(super) previous: metal::memory::mmu::treaty::Context,
+    pub(super) peer: &'a metal::memory::mmu::internal::Peer,
+    pub(super) native: metal::memory::mmu::treaty::Context,
 }
 
 #[cfg(limen_target)]
@@ -583,7 +585,7 @@ pub unsafe fn create_migratable_in_context(
     units: &UnitPool,
     entry: Entry,
     memory: Binding,
-    peer: &'static crate::metal::memory::mmu::internal::Peer,
+    peer: &'static metal::memory::mmu::internal::Peer,
 ) -> Result<UnitId, Error> {
     if !treaty::paired_context_supported() {
         return Err(Error::Unsupported);
@@ -690,7 +692,7 @@ enum ContextAdmission<'recovery> {
     #[cfg(limen_target)]
     FundedPeer(HoldingAccess<DeckPermit>, &'recovery FundedPeer<'recovery>),
     #[cfg(limen_target)]
-    Paired(&'static crate::metal::memory::mmu::internal::Peer),
+    Paired(&'static metal::memory::mmu::internal::Peer),
 }
 
 fn publish_context<'a, const N: usize>(

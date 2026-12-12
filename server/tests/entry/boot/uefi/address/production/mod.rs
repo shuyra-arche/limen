@@ -26,55 +26,55 @@ use core::{
     },
 };
 use guest::Boot;
+use memory::{extent, mapped};
 #[cfg(target_arch = "aarch64")]
-use limen_server::metal::memory::mmu::internal::map_leaf;
+use metal::memory::mmu::internal::map_leaf;
 #[cfg(target_arch = "x86_64")]
-use limen_server::metal::memory::mmu::internal::map_user_leaf;
-use limen_server::{
-    basis::{
-        cage::CageStorage,
-        nest::{
-            self, DeckClose, DeckPermit, DeckPublication, DeckStorage, LinkStorage, MemoStorage,
-            Nest, NestClose, NestDestination, SpanStorage, ViewStorage,
-        },
-        pend::{HoldingSlot, RootSupply},
-        service::Grant,
-        unit::UnitPermit,
-    },
-    cross::custody::internal::{Effects, Source},
-    entry::{
-        boot::{Condition, Occupant, Retirement, seal::Runtime},
-        hook,
-    },
-    metal::{
-        memory::{
-            allocator::treaty::RegionDescription,
-            mmu::{
-                internal::{InternalFormat, QualifiedRoot, Usage},
-                treaty::{LeafAccess, LocalContext, Memory, Privilege},
+use metal::memory::mmu::internal::map_user_leaf;
+use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
+use metal_platform::uefi::ProcessorMasking;
+use {
+    limen_server::{
+        allocator::treaty::RegionDescription,
+        basis::{
+            cage::CageStorage,
+            nest::{
+                self, DeckClose, DeckPermit, DeckPublication, DeckStorage, LinkStorage,
+                MemoStorage, Nest, NestClose, NestDestination, SpanStorage, ViewStorage,
             },
+            pend::{HoldingSlot, RootSupply},
+            service::Grant,
+            unit::UnitPermit,
         },
-        platform::boot::treaty::write,
-        processor::treaty::{Minor, ProcessorLocalStorage, RuntimeTrap, Stack},
+        cross::custody::internal::{Effects, Source},
+        entry::{
+            boot::{Condition, Occupant, Retirement, seal::Runtime},
+            hook,
+        },
         sync::treaty::{Supply, TurnMode::Fast},
     },
+    metal::{
+        boot::treaty::write,
+        memory::mmu::{
+            internal::{InternalFormat, QualifiedRoot, Usage},
+            treaty::{LeafAccess, LocalContext, Memory, Privilege},
+        },
+        processor::treaty::{Minor, ProcessorLocalStorage, RuntimeTrap, Stack},
+    },
 };
-use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
-use memory::{extent, mapped};
-use metal_platform::uefi::ProcessorMasking;
 
 const PAGE: usize = 4096;
 const TABLES: usize = 32;
 const ARENA: usize = 2 * TABLES + 4 + 32;
 static WINDOW: window::Window<ARENA> = window::Window::new();
 static STACK: Stack<{ 64 * 1024 }> = Stack::new();
-static LOCAL: ProcessorLocalStorage<limen_server::metal::sync::treaty::Supply<16>, ProcessorMasking> =
+static LOCAL: ProcessorLocalStorage<limen_server::sync::treaty::Supply<16>, ProcessorMasking> =
     ProcessorLocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&STACK, &LOCAL);
 static RELEASE_MINOR: AtomicBool = AtomicBool::new(false);
 static mut MINOR_ENTRY: Option<fn(usize, usize) -> !> = None;
 #[cfg(target_arch = "aarch64")]
-static mut PSCI: Option<limen_server::metal::platform::firmware::treaty::psci::Psci> = None;
+static mut PSCI: Option<metal::firmware::treaty::psci::Psci> = None;
 static HOOK: hook::Binding<()> =
     hook::Binding::new((), |_, _| panic!("unappointed startup interrupt"));
 #[cfg(target_arch = "aarch64")]
@@ -188,7 +188,7 @@ pub fn check(mut boot: Boot<'_>) -> ! {
     let ticks_per_second = {
         let frequency: u64;
         unsafe { asm!("mrs {}, cntfrq_el0", out(reg) frequency, options(nomem, nostack)) };
-        let limen_server::metal::processor::treaty::Startup::Psci(service) = startup;
+        let metal::processor::treaty::Startup::Psci(service) = startup;
         unsafe { (&raw mut PSCI).write(Some(service)) };
         frequency
     };
@@ -354,10 +354,9 @@ fn owned_format(_: usize, high: native::Format) -> InternalFormat {
 
 #[cfg(target_arch = "x86_64")]
 fn owned_format(processor: usize, _: native::Format) -> InternalFormat {
-    let (_, format) = unsafe {
-        limen_server::metal::memory::mmu::internal::x86_64::installation::admit_user_root(processor)
-    }
-    .unwrap();
+    let (_, format) =
+        unsafe { metal::memory::mmu::internal::x86_64::installation::admit_user_root(processor) }
+            .unwrap();
     InternalFormat::X86_64(format)
 }
 
@@ -429,7 +428,7 @@ fn install_nest(
     previous: usize,
     root: paid::Node,
     cage: limen_server::basis::cage::CageOwner,
-    allowance: &limen_server::metal::memory::allocator::treaty::Allowance,
+    allowance: &limen_server::allocator::treaty::Allowance,
     backing: PhysicalAddress,
 ) -> (
     limen_server::cross::custody::internal::Binding,
@@ -438,17 +437,16 @@ fn install_nest(
     static mut CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
     #[cfg(target_arch = "aarch64")]
     let (control, confirmed) = unsafe {
-        limen_server::metal::memory::mmu::internal::aarch64::installation::admit_boot_upper(
+        metal::memory::mmu::internal::aarch64::installation::admit_boot_upper(
             processor,
-            limen_server::metal::memory::mmu::internal::aarch64::context::Controls::current(),
+            metal::memory::mmu::internal::aarch64::context::Controls::current(),
         )
     }
     .unwrap();
     #[cfg(target_arch = "x86_64")]
-    let (control, confirmed) = unsafe {
-        limen_server::metal::memory::mmu::internal::x86_64::installation::admit_user_root(processor)
-    }
-    .unwrap();
+    let (control, confirmed) =
+        unsafe { metal::memory::mmu::internal::x86_64::installation::admit_user_root(processor) }
+            .unwrap();
     assert_eq!(
         control.current().unwrap().root().unwrap().get() as usize,
         previous
@@ -574,16 +572,14 @@ fn check_context() {
 fn live_roots() -> (usize, usize) {
     #[cfg(target_arch = "aarch64")]
     {
-        let controls = unsafe {
-            limen_server::metal::memory::mmu::internal::aarch64::context::Controls::current()
-        };
+        let controls =
+            unsafe { metal::memory::mmu::internal::aarch64::context::Controls::current() };
         (controls.ttbr0 as usize, controls.ttbr1 as usize)
     }
     #[cfg(target_arch = "x86_64")]
     {
-        let controls = unsafe {
-            limen_server::metal::memory::mmu::internal::x86_64::context::Controls::current()
-        };
+        let controls =
+            unsafe { metal::memory::mmu::internal::x86_64::context::Controls::current() };
         (controls.cr3, controls.cr3)
     }
 }

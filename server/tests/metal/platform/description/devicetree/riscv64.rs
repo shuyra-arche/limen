@@ -1,13 +1,15 @@
 use super::{DeviceTree, Error, Fixture};
 
-use limen_server::metal::{
+use metal::{
     chrono::riscv64::description::RiscvTimebase,
     memory::mmu::internal::riscv64::{
         description::{MaximumMode, RiscvMmu},
         format::Format,
     },
-    processor::description::riscv64::cpu::RiscvCpus,
-    processor::description::riscv64::isa::{RiscvExtension, RiscvIsa},
+    processor::description::riscv64::{
+        cpu::RiscvCpus,
+        isa::{RiscvExtension, RiscvIsa},
+    },
 };
 
 fn cpu_scope() -> Fixture {

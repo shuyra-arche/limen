@@ -3,3 +3,6 @@ name = "metal"
 version.workspace = true
 edition.workspace = true
 publish = false
+
+[features]
+native-fixtures = []

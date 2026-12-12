@@ -5,7 +5,7 @@ use crate::{
         pend::{HoldingAccess, Registration},
         sign::{LocalTable, Member, RegistrationId, SignPermit, SignRights, Tick, WaitOutcome},
     },
-    metal::sync::treaty::{TurnAccess, TurnPlan},
+    sync::treaty::{TurnAccess, TurnPlan},
 };
 
 use super::Error;

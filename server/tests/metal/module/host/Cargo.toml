@@ -11,5 +11,4 @@ name = "module"
 path = "../mod.rs"
 
 [dependencies]
-limen-server = { path = "../../../.." }
 metal = { path = "../../../../../metal" }

@@ -2,16 +2,18 @@
 pub mod entry;
 pub mod settlement;
 
-use crate::{
-    basis::{
-        room::{self, FundId, Occupancy, Room},
-        unit,
+use {
+    crate::{
+        basis::{
+            room::{self, FundId, Occupancy, Room},
+            unit,
+        },
+        cross::{continuation, park::DeadlineError},
+        sync::treaty::TurnAcquireError,
     },
-    cross::{continuation, park::DeadlineError},
     metal::{
         interrupt::treaty::StopFailure,
         processor::treaty::{self, DispatchSet, LocalExecution, ProcessorId},
-        sync::treaty::TurnAcquireError,
     },
 };
 

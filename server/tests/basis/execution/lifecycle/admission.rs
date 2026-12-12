@@ -8,14 +8,16 @@ use limen_server::cross::occupancy::Error as OccupancyError;
 
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::participation::establishment;
-use limen_server::metal::processor::treaty::DispatchError;
-use limen_server::metal::processor::treaty::RuntimeEntry;
-use limen_server::{
-    basis::{
-        room::{Admissions, Occupancy, Participants},
-        unit::{Stacks, UnitRecord},
+use metal::processor::treaty::DispatchError;
+use metal::processor::treaty::RuntimeEntry;
+use {
+    limen_server::{
+        basis::{
+            room::{Admissions, Occupancy, Participants},
+            unit::{Stacks, UnitRecord},
+        },
+        entry::boot::Boot,
     },
-    entry::boot::Boot,
     metal::processor::treaty::Dispatchers,
 };
 
@@ -130,7 +132,5 @@ pub(super) fn reject_dispatch(execution: &'static Resident) {
     assert_ne!(observed & (1 << 5), 0);
     assert_eq!(rejected, Err(OccupancyError::Unsupported));
     assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
-    limen_server::metal::platform::boot::treaty::write(
-        "PASS native-control fs=1 source-mask=1 restored=1\n",
-    );
+    metal::boot::treaty::write("PASS native-control fs=1 source-mask=1 restored=1\n");
 }

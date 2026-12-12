@@ -9,7 +9,7 @@ use crate::{
         },
         sign::{GrantError, SignPermit, SignRights, Tick, TickError},
     },
-    metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
+    sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 /// Failure of a joint Tick, holding and optional Cage operation. These

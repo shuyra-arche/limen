@@ -2,8 +2,8 @@
 
 use core::{num::NonZeroUsize, ptr};
 
-use crate::metal::sync::treaty::TurnLock;
-use crate::metal::sync::treaty::{TurnAccess, TurnPlan};
+use crate::sync::treaty::TurnLock;
+use crate::sync::treaty::{TurnAccess, TurnPlan};
 
 use super::{Error, identity::QualificationId};
 

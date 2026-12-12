@@ -6,10 +6,11 @@ use core::{
     num::NonZeroU32,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
-use limen_server::metal::processor::treaty::DispatchError;
+use metal::processor::treaty::DispatchError;
 
-use limen_server::{
-    entry::{boot::Boot, hook::Binding},
+use uefi_fixture::q35;
+use {
+    limen_server::entry::{boot::Boot, hook::Binding},
     metal::{
         interrupt::{
             treaty::{Completion, HardwareClaim},
@@ -18,7 +19,6 @@ use limen_server::{
         processor::treaty::{Interrupt, RuntimeTrap},
     },
 };
-use uefi_fixture::q35;
 
 #[path = "../../../metal/interrupt/x86_64/prepare.rs"]
 mod hardware;

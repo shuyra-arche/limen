@@ -59,10 +59,10 @@ class Boundary(gdb.Breakpoint):
                     self.boundary == "requested" else "DWARF self.count")}
 
 requested = Boundary("requested", configured("turn_request_boundary") or
-                     "limen_server::metal::sync::local::begin_turn",
+                     "limen_server::sync::local::begin_turn",
                      configured("turn_count_expression"))
 held = Boundary("held", configured("turn_held_boundary") or
-                "limen_server::metal::sync::local::TurnParticipation::held",
+                "limen_server::sync::local::TurnParticipation::held",
                 configured("turn_held_count_expression"))
 try:
     gdb.execute("continue")

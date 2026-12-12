@@ -5,26 +5,26 @@ use limen_treaty::{
     routing::{Buffer, Form, InspectRoute, Kind, Request, Selector},
 };
 
-use crate::{
-    basis::{
-        cage,
-        pend::{self, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HoldingAccess},
-        room::{self, Occupancy, Room},
-        service::{
-            self, Contract, Decision, Grant, History, Incoming, Observed, Operation, RecallWait,
-            Rejection, RouteAccess,
+use {
+    crate::{
+        basis::{
+            cage,
+            pend::{self, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HoldingAccess},
+            room::{self, Occupancy, Room},
+            service::{
+                self, Contract, Decision, Grant, History, Incoming, Observed, Operation,
+                RecallWait, Rejection, RouteAccess,
+            },
+            unit::{self, CallResult, UnitPermit, UnitRights},
         },
-        unit::{self, CallResult, UnitPermit, UnitRights},
-    },
-    cross::{
-        admission,
-        continuation::{Current, Error as CurrentError, UserOutput, check_dispatchers},
-        holding::{Admission, HoldingSource, SourceError},
-    },
-    metal::{
-        processor::treaty::DispatchSet,
+        cross::{
+            admission,
+            continuation::{Current, Error as CurrentError, UserOutput, check_dispatchers},
+            holding::{Admission, HoldingSource, SourceError},
+        },
         sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
     },
+    metal::processor::treaty::DispatchSet,
 };
 
 use super::{ExecutionProvider, identify::discover_route};
@@ -377,7 +377,7 @@ fn return_result(
 enum ReceiptReply {
     Immediate(CallResult),
     Wait { body: bool },
-    Parked(&'static crate::metal::processor::treaty::Continuation),
+    Parked(&'static metal::processor::treaty::Continuation),
 }
 
 #[inline(never)]

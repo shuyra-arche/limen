@@ -4,7 +4,7 @@ use crate::basis::{room::Occupancy, unit::Error};
 use limen_treaty::routing::InspectedRoute;
 
 /// Backends without native User entry do not pay for this metadata.
-pub(super) const POSITIONS: usize = crate::metal::processor::treaty::user::supported() as usize;
+pub(super) const POSITIONS: usize = metal::processor::treaty::user::supported() as usize;
 
 #[derive(Clone, Copy)]
 pub(crate) enum CallResult {

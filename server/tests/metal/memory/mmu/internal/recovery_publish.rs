@@ -37,25 +37,35 @@ pub(super) fn check(
     let page = address + PAGE;
     #[cfg(target_arch = "riscv64")]
     let previous = {
-        let previous = owner.reserve_span(domain.into()).unwrap();
+        let previous = owner
+            .reserve_span(limen_server::basis::nest::logical_range(domain))
+            .unwrap();
         owner.nest().begin_release_span(previous).unwrap();
         owner.finish_release_span(previous).unwrap();
         previous
     };
     let span = owner
-        .reserve_recoverable_span(domain.into(), reserve, source, Rights::READ_WRITE, Fast)
+        .reserve_recoverable_span(
+            limen_server::basis::nest::logical_range(domain),
+            reserve,
+            source,
+            Rights::READ_WRITE,
+            Fast,
+        )
         .unwrap();
     let terms = RecoveryAddress {
         context: owner.context(),
         span,
-        address: InternalAddress::new(page + 8).into(),
+        address: limen_server::basis::nest::logical_address(InternalAddress::new(page + 8)),
         access: Rights::READ,
     };
     for outside in [address - 1, address + 2 * PAGE] {
         assert!(matches!(
             nest.request_recovery(
                 RecoveryAddress {
-                    address: InternalAddress::new(outside).into(),
+                    address: limen_server::basis::nest::logical_address(InternalAddress::new(
+                        outside
+                    )),
                     ..terms
                 },
                 pager,
@@ -218,14 +228,14 @@ fn check_user_retry(
         .reserve_issuer()
         .issue_reserve(
             RootSupply::new(reserve_supply, &RESERVE),
-            domain.into(),
+            limen_server::basis::nest::logical_range(domain),
             Fast,
         )
         .unwrap();
     let span = fault_delivery::check_user(
         nest,
         peer,
-        domain.into(),
+        limen_server::basis::nest::logical_range(domain),
         reserve,
         source,
         delivery_supplies,
@@ -281,7 +291,9 @@ fn check_user_retry(
                     RecoveryAddress {
                         context: peer.0,
                         span,
-                        address: InternalAddress::new(0x4000_7100).into(),
+                        address: limen_server::basis::nest::logical_address(InternalAddress::new(
+                            0x4000_7100,
+                        )),
                         access: Rights::WRITE,
                     },
                     peer.1,
@@ -349,18 +361,24 @@ fn check_user_publication(
         .reserve_issuer()
         .issue_reserve(
             RootSupply::new(reserve_supply, &RESERVE),
-            domain.into(),
+            limen_server::basis::nest::logical_range(domain),
             Fast,
         )
         .unwrap();
     let span = unsafe {
-        owner.reserve_user_recoverable_span(domain.into(), reserve, source, Rights::READ, Fast)
+        owner.reserve_user_recoverable_span(
+            limen_server::basis::nest::logical_range(domain),
+            reserve,
+            source,
+            Rights::READ,
+            Fast,
+        )
     }
     .unwrap();
     let terms = RecoveryAddress {
         context: owner.context(),
         span,
-        address: InternalAddress::new(address).into(),
+        address: limen_server::basis::nest::logical_address(InternalAddress::new(address)),
         access: Rights::READ,
     };
     assert_eq!(

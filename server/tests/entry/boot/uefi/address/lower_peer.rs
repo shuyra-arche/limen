@@ -10,14 +10,16 @@ use core::{
     },
 };
 use guest::LocalStorage;
-use limen_server::metal::{
-    memory::mmu::{
-        internal::{Peer, PeerSlots, Usage, aarch64::context::Controls},
-        table::TableProgress,
+use {
+    limen_server::sync::treaty::{Supply, TurnMode::Fast},
+    metal::{
+        boot::treaty,
+        memory::mmu::{
+            internal::{Peer, PeerSlots, Usage, aarch64::context::Controls},
+            table::TableProgress,
+        },
+        processor::treaty::{Minor, Stack, Startup},
     },
-    platform::boot::treaty,
-    processor::treaty::{Minor, Stack, Startup},
-    sync::treaty::{Supply, TurnMode::Fast},
 };
 
 use super::{

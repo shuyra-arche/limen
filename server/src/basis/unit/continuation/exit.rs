@@ -2,13 +2,13 @@
 
 use crate::basis::room::Occupancy;
 #[cfg(limen_target)]
-use crate::metal::processor::treaty::Continuation;
+use metal::processor::treaty::Continuation;
 
 use super::{End, Error, State, Units};
 
 // A profile without native User entry has no intrinsic Exit supplier.
 // Do not grow its ordinary Unit material for an unreachable request.
-pub(super) const POSITIONS: usize = crate::metal::processor::treaty::user::supported() as usize;
+pub(super) const POSITIONS: usize = metal::processor::treaty::user::supported() as usize;
 
 pub(super) struct Intent {
     original: Occupancy,

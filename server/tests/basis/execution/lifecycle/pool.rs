@@ -3,16 +3,16 @@ use core::{
     mem::{MaybeUninit, align_of, size_of},
     ptr,
 };
-use limen_server::metal::platform::boot::treaty::write;
+use metal::boot::treaty::write;
 
 use limen_server::{
-    entry::boot::Boot,
-    metal::memory::allocator::treaty::{
+    allocator::treaty::{
         Allowance, Plot,
         pool::{
             GroupReceipt, GroupSlot, Pool, Prepared, Reservation, VALUE_ALIGNMENT, VALUE_BYTES,
         },
     },
+    entry::boot::Boot,
 };
 
 use super::pool_material::{group_extent_at, install_at};

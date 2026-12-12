@@ -1,7 +1,7 @@
 //! The same consumer of a confirmed native timer on both hardware profiles.
 
 use core::{fmt::Debug, time::Duration};
-use limen_server::metal::{
+use metal::{
     chrono::treaty::Clock,
     interrupt::treaty::{AbsoluteTimer, TimerEffect},
 };

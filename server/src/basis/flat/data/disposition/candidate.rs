@@ -9,6 +9,7 @@ use crate::basis::flat::{
     TurnMode, TurnWorkspace, care::request::Duty,
 };
 use crate::{
+    allocator::treaty::MappedStorage,
     basis::{
         cage::{
             Directory, ObjectSlot, Published,
@@ -17,7 +18,6 @@ use crate::{
         cell::{CareId, Cell, CellObject, CellReturn, CellStorage, InitializedCell},
         pend::initial::Handle,
     },
-    metal::memory::allocator::treaty::MappedStorage,
 };
 
 impl Flat {

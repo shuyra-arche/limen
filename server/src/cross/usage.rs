@@ -6,7 +6,7 @@ use crate::basis::{
     },
     pend,
 };
-use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
+use crate::sync::treaty::{TurnMode, TurnWorkspace};
 use core::cell::{Ref, RefCell, RefMut};
 use core::ptr;
 use metal::memory::access::treaty::command::{CommandControl, Direction};

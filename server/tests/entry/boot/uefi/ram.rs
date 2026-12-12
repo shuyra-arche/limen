@@ -1,6 +1,6 @@
 use limen_server::{
+    allocator::treaty::RegionOrigin,
     entry::boot::{Boot, Condition, Retirement},
-    metal::memory::allocator::treaty::RegionOrigin,
 };
 use metal::model::ByteLength;
 use uefi::{Status, boot::PAGE_SIZE};

@@ -13,10 +13,12 @@ use limen_server::cross::admission;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
-use limen_server::{
-    basis::{room::Occupancy, unit::End},
-    cross::continuation::Current,
-    entry::hook::Binding,
+use {
+    limen_server::{
+        basis::{room::Occupancy, unit::End},
+        cross::continuation::Current,
+        entry::hook::Binding,
+    },
     metal::{
         interrupt::{
             riscv64::internal::ipi::{IpiIssue, Receiver, SendState, Sender, Target},
@@ -61,7 +63,7 @@ pub(super) fn funded_receiver(execution: &'static Resident) {
 }
 
 fn interrupt(slot: &Slot, interrupt: Interrupt<'_>) {
-    use limen_server::metal::interrupt::riscv64::internal::supervisor::Cause;
+    use metal::interrupt::riscv64::internal::supervisor::Cause;
     if interrupt.cause() == Cause::Timer {
         let exec = unsafe { (&*slot.0.get()).resident }.unwrap();
         let (root, comparison): (usize, usize);
@@ -242,7 +244,7 @@ pub(super) fn notify_user<'tree>(boot: &Boot<'tree>, state: &mut SendState<'tree
 
 pub(super) fn stop<'tree>(
     boot: &Boot<'tree>,
-    peer: &'static limen_server::metal::memory::mmu::internal::Peer,
+    peer: &'static metal::memory::mmu::internal::Peer,
     state: &mut SendState<'tree>,
 ) {
     smp::await_condition(|| READY.load(Acquire), "remote Unit stop window");

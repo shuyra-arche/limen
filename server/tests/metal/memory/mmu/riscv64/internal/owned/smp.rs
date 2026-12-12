@@ -21,34 +21,36 @@ use limen_server::cross::holding::{CageSource, SourceError};
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
-use limen_server::metal::processor::treaty::RuntimeEntry;
+use metal::processor::treaty::RuntimeEntry;
 
-use limen_server::{
-    basis::{
-        cage::{
-            self, CageLocator, CageOwner, CageStorage, CloseProgress, LocalHandle, LocalReceive,
-            Segment,
+use metal::model::InternalRange;
+use {
+    limen_server::{
+        allocator::treaty::pool::{self, GroupSlot, Pool, Retirement},
+        basis::{
+            cage::{
+                self, CageLocator, CageOwner, CageStorage, CloseProgress, LocalHandle,
+                LocalReceive, Segment,
+            },
+            nest::{NestReserve, ViewId, ViewRetirement},
+            pend::{HoldingSlot, PendPool, RootSupply},
+            room::{Admissions, Occupancy, Participants},
+            unit::{End, Lifecycle, Stacks, UnitRecord},
         },
-        nest::{NestReserve, ViewId, ViewRetirement},
-        pend::{HoldingSlot, PendPool, RootSupply},
-        room::{Admissions, Occupancy, Participants},
-        unit::{End, Lifecycle, Stacks, UnitRecord},
-    },
-    cross::span::{Error as DeliveryError, ReserveDelivery, share_reserve_to_cage},
-    entry::boot::Boot,
-    metal::{
-        chrono::riscv64::description::RiscvTimebase,
-        memory::allocator::treaty::pool::{self, GroupSlot, Pool, Retirement},
-        platform::boot::treaty::write,
-        processor::treaty::{Dispatchers, Minor, Stack, Startup},
+        cross::span::{Error as DeliveryError, ReserveDelivery, share_reserve_to_cage},
+        entry::boot::Boot,
         sync::treaty::{
             Supply, TurnAcquireError, TurnLock,
             TurnMode::{Fast, Slow},
             TurnWorkspace,
         },
     },
+    metal::{
+        boot::treaty::write,
+        chrono::riscv64::description::RiscvTimebase,
+        processor::treaty::{Dispatchers, Minor, Stack, Startup},
+    },
 };
-use metal::model::InternalRange;
 
 use super::mapping::flat_recoverable::ram_pager::waits;
 use super::{
@@ -105,7 +107,7 @@ static mut GROUPS: [GroupSlot<'static, Segment>; 1] = [const { GroupSlot::EMPTY 
 static mut POOL: MaybeUninit<CagePool> = MaybeUninit::uninit();
 const POOL_BASE: u64 = 0x8431_0000;
 
-type FrozenRoot = limen_server::metal::memory::mmu::internal::QualifiedRoot<super::CellPage>;
+type FrozenRoot = metal::memory::mmu::internal::QualifiedRoot<super::CellPage>;
 static RETURNED_ROOT: TurnLock<Option<FrozenRoot>> = TurnLock::new(None);
 
 /// The major keeps the checked firmware bytes mapped until this handshake
@@ -163,7 +165,13 @@ pub(super) fn client_stack() -> core::ops::Range<usize> {
 }
 
 fn use_root(root: FrozenRoot, physical: PhysicalAddress, firmware: core::ops::Range<usize>) {
-    use {limen_server::metal::{memory::mmu::internal::riscv64::{context::Context, description::RiscvMmu, installation::admit_context}, processor::treaty::RiscvCpus}, metal::description::treaty::devicetree::DeviceTree};
+    use metal::{
+        description::treaty::devicetree::DeviceTree,
+        memory::mmu::internal::riscv64::{
+            context::Context, description::RiscvMmu, installation::admit_context,
+        },
+        processor::treaty::RiscvCpus,
+    };
     let bytes = unsafe { core::slice::from_raw_parts(firmware.start as *const u8, firmware.len()) };
     let tree = DeviceTree::new(bytes).unwrap();
     let cpus = RiscvCpus::read(&tree).unwrap().unwrap();
@@ -188,14 +196,14 @@ fn use_root(root: FrozenRoot, physical: PhysicalAddress, firmware: core::ops::Ra
 }
 
 use limen_server::basis::nest::{DeckId, Nest};
-use limen_server::metal::memory::mmu::treaty::LocalContext;
+use metal::memory::mmu::treaty::LocalContext;
 use metal::model::PhysicalAddress;
 
-type PeerCounter = limen_server::metal::chrono::riscv64::counter::Counter<'static>;
+type PeerCounter = metal::chrono::riscv64::counter::Counter<'static>;
 type FaultSign = limen_server::basis::sign::Sign<'static, 1, Occupancy>;
 static mut COUNTER: MaybeUninit<PeerCounter> = MaybeUninit::uninit();
 static mut SIGN: MaybeUninit<FaultSign> = MaybeUninit::uninit();
-pub(super) fn fault_clock() -> &'static limen_server::metal::chrono::treaty::Clock {
+pub(super) fn fault_clock() -> &'static metal::chrono::treaty::Clock {
     unsafe { (&*(&raw const COUNTER)).assume_init_ref() }.clock()
 }
 pub(super) fn fault_sign() -> &'static FaultSign {
@@ -292,7 +300,7 @@ fn read_withdrawal_view(_: &mut Current) -> u64 {
 
 #[inline(never)]
 fn check_view_withdrawal(id: DeckId, permit: ContextGrant, physical: PhysicalAddress) {
-    use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
+    use metal::memory::mmu::internal::riscv64::context::Context;
     let expected = Context::paged(super::FORMAT, physical);
     let slot = resident_context();
     let original = slot.execution_binding(id).unwrap();
@@ -363,7 +371,7 @@ fn check_view_withdrawal(id: DeckId, permit: ContextGrant, physical: PhysicalAdd
 
 #[inline(never)]
 fn confirm_claimed(id: DeckId, physical: PhysicalAddress) {
-    use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
+    use metal::memory::mmu::internal::riscv64::context::Context;
     let slot = resident_context();
     assert!((0..8).any(|_| unsafe { slot.advance(id, Fast) }.unwrap() == CpuProgress::Installed));
     assert_eq!(Context::current(), Context::paged(super::FORMAT, physical));
@@ -379,7 +387,7 @@ fn confirm_claimed(id: DeckId, physical: PhysicalAddress) {
 
 #[inline(never)]
 fn start_claimed_withdrawal(id: DeckId, physical: PhysicalAddress) {
-    use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
+    use metal::memory::mmu::internal::riscv64::context::Context;
     let slot = resident_context();
     slot.begin_withdrawal(id, Fast).unwrap();
     assert!(matches!(
@@ -415,7 +423,13 @@ fn install_context(
     firmware: core::ops::Range<usize>,
     address: PhysicalAddress,
 ) {
-    use {limen_server::metal::{memory::mmu::internal::riscv64::{context::Context, description::RiscvMmu, installation::admit_context}, processor::treaty::RiscvCpus}, metal::description::treaty::devicetree::DeviceTree};
+    use metal::{
+        description::treaty::devicetree::DeviceTree,
+        memory::mmu::internal::riscv64::{
+            context::Context, description::RiscvMmu, installation::admit_context,
+        },
+        processor::treaty::RiscvCpus,
+    };
     // The boot owner retains the original firmware bytes throughout all
     // peer operations and both working trees cover the same stable image.
     let bytes = unsafe { core::slice::from_raw_parts(firmware.start as *const u8, firmware.len()) };
@@ -602,7 +616,7 @@ fn end_context_unit(grants: UnitGrants) {
 }
 
 fn return_context(id: DeckId) {
-    use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
+    use metal::memory::mmu::internal::riscv64::context::Context;
     let slot = unsafe { (&*(&raw const PEER_CONTEXT)).assume_init_ref() };
     assert!((0..8).any(|_| unsafe { slot.advance(id, Fast) }.unwrap() == CpuProgress::Returned));
     assert_eq!(Context::current(), Some(Context::BARE));
@@ -819,7 +833,7 @@ fn dispatch<const VIEW_ONLY: bool>(_: &'static ()) -> ! {
             }
             Work::Projection => super::projections::on_peer(resident_context()),
             Work::PrivateFetch(id, root, address) => {
-                use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
+                use metal::memory::mmu::internal::riscv64::context::Context;
                 assert_eq!(
                     unsafe { resident_context().advance(id, Fast) },
                     Ok(CpuProgress::Installed)
@@ -845,7 +859,7 @@ fn dispatch<const VIEW_ONLY: bool>(_: &'static ()) -> ! {
             }
             Work::ProbeViewWithdrawal(..) => unreachable!("isolated View withdrawal fixture"),
             Work::CloseInstallation(nest, id, close, claim_first) => {
-                use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
+                use metal::memory::mmu::internal::riscv64::context::Context;
                 let previous = Context::current();
                 let slot = resident_context();
                 slot.claim(nest, id, &super::PEER_SOURCE).unwrap();
@@ -861,7 +875,7 @@ fn dispatch<const VIEW_ONLY: bool>(_: &'static ()) -> ! {
                 assert_eq!(Context::current(), previous);
             }
             Work::ClosedQualification(nest, id) => {
-                use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
+                use metal::memory::mmu::internal::riscv64::context::Context;
                 let previous = Context::current();
                 limen_server::verification::check_closed_qualification(
                     nest,
@@ -1005,13 +1019,23 @@ pub(super) fn check_unit_commit(
     let source = SOURCE.create().unwrap();
     let target = unsafe { (&mut *(&raw mut TARGET_OWNER)).write(TARGET.create().unwrap()) };
     let (root, _) = issuer
-        .issue_reserve(RootSupply::new(supply, &ROOT), window.into(), Fast)
+        .issue_reserve(
+            RootSupply::new(supply, &ROOT),
+            limen_server::basis::nest::logical_range(window),
+            Fast,
+        )
         .unwrap();
     let mut holding = root;
     let mut chain = [root; PATH.len()];
     for (slot, child) in PATH.iter().zip(&mut chain) {
         (holding, _) = issuer
-            .derive_reserve(holding, supply, slot, window.into(), Fast)
+            .derive_reserve(
+                holding,
+                supply,
+                slot,
+                limen_server::basis::nest::logical_range(window),
+                Fast,
+            )
             .unwrap();
         *child = holding;
     }

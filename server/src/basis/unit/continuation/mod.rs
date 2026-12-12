@@ -1,7 +1,7 @@
 //! Native Unit material and its exact continuation settlement.
 
-use crate::{
-    basis::sign::{TockId, WaitResult},
+use {
+    crate::basis::sign::{TockId, WaitResult},
     metal::processor::treaty::Continuation,
 };
 

@@ -13,9 +13,9 @@ pub(super) use placement::{LeaveRequest, Placement};
 use super::{
     AdmissionId, Class, Error, FundId, FundedStack, Gate, Occupancy, OccupancyId, Room, RoomState,
 };
-use crate::{
-    basis::unit::UnitId,
-    metal::{identity::treaty::Slot, processor::treaty::ProcessorId},
+use {
+    crate::{basis::unit::UnitId, identity::treaty::Slot},
+    metal::processor::treaty::ProcessorId,
 };
 
 #[derive(Clone, Copy)]

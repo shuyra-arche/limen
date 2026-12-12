@@ -1,7 +1,16 @@
 //! Explicit, independently funded native authorization records and Edge supply.
 use core::mem::MaybeUninit;
-use {limen_server::{basis::pend::{EdgeMaterial, Pend, PendPool, initial::InitialSpend}, metal::memory::allocator::treaty::{AllocationConstruction, Allowance, pool::{GroupSlot, Pool, Stable}}}, metal::memory::access::treaty::ram::MappedRange};
 use metal::model::{ByteLength, PhysicalRange};
+use {
+    limen_server::{
+        allocator::treaty::{
+            AllocationConstruction, Allowance,
+            pool::{GroupSlot, Pool, Stable},
+        },
+        basis::pend::{EdgeMaterial, Pend, PendPool, initial::InitialSpend},
+    },
+    metal::memory::access::treaty::ram::MappedRange,
+};
 #[path = "group.rs"]
 mod group;
 use group::{Group, group};

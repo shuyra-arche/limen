@@ -1,17 +1,17 @@
 //! Prepaid continuation metadata for one Unit, across actual departures.
 use super::super::{Error, Pool, State, UnitId};
 use crate::basis::unit::KernelBinding;
-use crate::{
-    basis::{
-        nest::{DeckPermit, FaultNotice, RecoveryAttempt},
-        pend::HoldingAccess,
-        room::Occupancy,
-        sign::{DeadlineId, SignId},
-    },
-    metal::{
-        processor::treaty::{LeaveReceipt, PageFaultReport},
+use {
+    crate::{
+        basis::{
+            nest::{DeckPermit, FaultNotice, RecoveryAttempt},
+            pend::HoldingAccess,
+            room::Occupancy,
+            sign::{DeadlineId, SignId},
+        },
         sync::treaty::{TurnAccess, TurnLock, TurnPlan, TurnPlanError},
     },
+    metal::processor::treaty::{LeaveReceipt, PageFaultReport},
 };
 
 pub struct FaultSlot(TurnLock<Option<FaultContinuation>>);

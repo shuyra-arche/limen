@@ -19,7 +19,7 @@ use limen_server::{
         custody::internal::DeckSlot,
         park::{self as execution, WaitProgress, WaitSet, WaitSource},
     },
-    metal::sync::treaty::TurnLock,
+    sync::treaty::TurnLock,
 };
 
 type Grant = HoldingAccess<DeckPermit>;

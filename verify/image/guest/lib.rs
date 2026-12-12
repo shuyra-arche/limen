@@ -7,10 +7,10 @@ pub use guest_support::{Purpose, declare, platform, run, scenario};
 pub use limen_server::entry::boot::Boot;
 #[cfg(limen_handoff = "uefi")]
 #[doc(hidden)]
-pub use limen_server::limen_processor_registers;
+pub use metal::limen_processor_registers;
 #[cfg(limen_handoff = "sbi")]
 #[doc(hidden)]
-pub use limen_server::limen_riscv_major;
+pub use metal::limen_riscv_major;
 #[cfg(limen_handoff = "sbi")]
 pub use metal_platform::riscv64::CounterRegister;
 #[cfg(limen_handoff = "sbi")]
@@ -81,8 +81,10 @@ pub use uefi_fixture::load_major;
 
 /// Local storage for the processor type selected by this image's Platform.
 #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
-pub type LocalStorage<const N: usize> =
-    limen_server::metal::processor::treaty::ProcessorLocalStorage<limen_server::metal::sync::treaty::Supply<N>, ProcessorMasking>;
+pub type LocalStorage<const N: usize> = metal::processor::treaty::ProcessorLocalStorage<
+    limen_server::sync::treaty::Supply<N>,
+    ProcessorMasking,
+>;
 
 pub mod bench;
 #[cfg(any(target_os = "uefi", all(target_arch = "riscv64", target_os = "none")))]
@@ -98,7 +100,7 @@ pub fn fail() -> ! {
 }
 
 pub fn reject(info: &PanicInfo<'_>) -> ! {
-    if let Some(mut console) = limen_server::metal::platform::boot::treaty::console() {
+    if let Some(mut console) = metal::boot::treaty::console() {
         let _ = writeln!(console, "{info}");
     }
     fail()

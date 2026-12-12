@@ -7,30 +7,32 @@ use core::{
     ptr,
     sync::atomic::{AtomicPtr, AtomicUsize, Ordering::Relaxed},
 };
-use limen_server::{
-    basis::{
-        nest::{DeckPermit, Nest},
-        pend::HoldingAccess,
-        room::{Admissions, Occupancy, Participants, Room},
-        unit::{End, Lifecycle, Stacks, UnitRecord},
-    },
-    cross::{
-        admission,
-        continuation::{Current, KernelBinding, UnitPool, ending},
-        custody::internal::{Binding, Custody},
-        founding::create_with_context_permit,
-        occupancy::{self, entry, leave, prepared},
-        participation::{self, establishment::establish_in},
+use {
+    limen_server::{
+        basis::{
+            nest::{DeckPermit, Nest},
+            pend::HoldingAccess,
+            room::{Admissions, Occupancy, Participants, Room},
+            unit::{End, Lifecycle, Stacks, UnitRecord},
+        },
+        cross::{
+            admission,
+            continuation::{Current, KernelBinding, UnitPool, ending},
+            custody::internal::{Binding, Custody},
+            founding::create_with_context_permit,
+            occupancy::{self, entry, leave, prepared},
+            participation::{self, establishment::establish_in},
+        },
+        sync::treaty::TurnMode::Fast,
     },
     metal::{
-        platform::boot::treaty,
+        boot::treaty,
         processor::treaty::{DispatchSet, Dispatchers, Major, RuntimeEntry, Terminal},
-        sync::treaty::TurnMode::Fast,
     },
 };
 
 #[cfg(target_arch = "aarch64")]
-type Native = limen_server::metal::memory::mmu::internal::aarch64::context::Controls;
+type Native = metal::memory::mmu::internal::aarch64::context::Controls;
 #[cfg(not(target_arch = "aarch64"))]
 type Native = u64;
 
@@ -78,7 +80,7 @@ pub(in super::super) fn run(
     let dispatch = unsafe { &mut *(&raw mut DISPATCH) };
     #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     let dispatch_range = {
-        use limen_server::metal::processor::treaty::Stack;
+        use metal::processor::treaty::Stack;
         // This fixture pays for the larger Debug context-founding working
         // set without changing the default resident stack on any target.
         static mut DISPATCH_STACK: Stack<{ 64 * 1024 }> = Stack::new();
@@ -366,12 +368,12 @@ fn root_number(native: Native) -> u64 {
 fn native_root() -> Native {
     #[cfg(target_arch = "riscv64")]
     {
-        use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
+        use metal::memory::mmu::internal::riscv64::context::Context;
         Context::current().unwrap().bits()
     }
     #[cfg(target_arch = "x86_64")]
     {
-        use limen_server::metal::memory::mmu::internal::x86_64::context::Controls;
+        use metal::memory::mmu::internal::x86_64::context::Controls;
         unsafe { Controls::current() }.cr3 as u64
     }
     #[cfg(target_arch = "aarch64")]

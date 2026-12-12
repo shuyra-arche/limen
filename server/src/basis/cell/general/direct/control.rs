@@ -9,7 +9,7 @@ use crate::{
         cage::{Directory, ObjectSlot, Published},
         pend::{BranchRevoker, HoldingAccess, RootSupply},
     },
-    metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+    sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 #[derive(Clone, Copy, Eq, PartialEq)]

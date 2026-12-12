@@ -25,32 +25,37 @@ use limen_server::cross::holding::{CageSource, SourceError};
 use limen_server::cross::span::{
     Error as DeliveryError, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage,
 };
-use limen_server::metal::memory::mmu::internal::InternalFormat;
-use limen_server::metal::memory::mmu::internal::{Usage, map_leaf, read_private};
-use limen_server::metal::processor::treaty::{ProcessorId, RuntimeEntry};
-use limen_server::{
-    basis::{
-        cage::{self, CageOwner, CageStorage, Cancel, CloseProgress, LocalHandle, LocalReceive},
-        cell::table::{CellPage, TableError},
-        nest::{
-            self, MemoStorage, Nest, NestId, NestReserve, Phase, Progress, SpanPhase, SpanStorage,
+use metal::memory::mmu::internal::InternalFormat;
+use metal::memory::mmu::internal::{Usage, map_leaf, read_private};
+use metal::model::{InternalAddress, InternalRange, PhysicalAddress, PhysicalRange};
+use metal::processor::treaty::{ProcessorId, RuntimeEntry};
+use uefi::Status;
+use {
+    limen_server::{
+        basis::{
+            cage::{
+                self, CageOwner, CageStorage, Cancel, CloseProgress, LocalHandle, LocalReceive,
+            },
+            cell::table::{CellPage, TableError},
+            nest::{
+                self, MemoStorage, Nest, NestId, NestReserve, Phase, Progress, SpanPhase,
+                SpanStorage,
+            },
+            pend::{self, HoldingAccess, HoldingSlot, PendId, PendPool, RootSupply},
+            room::{Admissions, Occupancy, Participants},
+            unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
         },
-        pend::{self, HoldingAccess, HoldingSlot, PendId, PendPool, RootSupply},
-        room::{Admissions, Occupancy, Participants},
-        unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
+        entry::boot::{Boot, Condition, Retirement},
+        sync::treaty::{TurnLock, TurnMode::Fast},
     },
-    entry::boot::{Boot, Condition, Retirement},
     metal::{
         memory::mmu::{
             internal::x86_64::{context::Controls, format::Format, installation::admit_root},
             treaty::{LeafAccess, LocalContext, Memory},
         },
         processor::treaty::{Dispatchers, Stack},
-        sync::treaty::{TurnLock, TurnMode::Fast},
     },
 };
-use metal::model::{InternalAddress, InternalRange, PhysicalAddress, PhysicalRange};
-use uefi::Status;
 
 #[path = "../../../basis/ordinary_ram/supply.rs"]
 mod cell_supply;
@@ -281,7 +286,7 @@ fn check_open_receipt_retirement(
     let (holding, revoker) = issuer
         .issue_reserve(
             RootSupply::new(supply, &OPEN_RECEIPT_ROOT),
-            window.into(),
+            limen_server::basis::nest::logical_range(window),
             Fast,
         )
         .unwrap();
@@ -368,7 +373,13 @@ fn check_open_receipt_retirement(
 
     let receiving = space.reserve().unwrap();
     let (child, _) = issuer
-        .derive_reserve(holding, supply, &OPEN_RECEIPT_CHILD, window.into(), Fast)
+        .derive_reserve(
+            holding,
+            supply,
+            &OPEN_RECEIPT_CHILD,
+            limen_server::basis::nest::logical_range(window),
+            Fast,
+        )
         .unwrap();
     let prepared = ReserveDelivery::prepare(child, &space, receiving).unwrap();
     let sweep = revoker.revoke().unwrap();
@@ -398,7 +409,7 @@ fn check_open_receipt_retirement(
         assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Pending));
     }
     assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Retired));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS cage-open-receipts bindings=5 owner=1 late=1 reuse=1 ancestor=1\n",
     );
 }
@@ -444,7 +455,7 @@ fn check_receipt_retirement(
         let (holding, revoker) = issuer
             .issue_reserve(
                 RootSupply::new(supply, &RECEIPT_ROOT),
-                range(base, base + 4096).into(),
+                limen_server::basis::nest::logical_range(range(base, base + 4096)),
                 Fast,
             )
             .unwrap();
@@ -535,7 +546,7 @@ fn check_receipt_retirement(
         assert_eq!(next.advance_close(Fast), Ok(CloseProgress::Pending));
     }
     assert_eq!(next.advance_close(Fast), Ok(CloseProgress::Retired));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS pendspace-history observer-ended=1 abandoned=2 retained=1 stale=1\n",
     );
 }
@@ -722,7 +733,7 @@ fn construct(boot: &Boot<'_>) -> Installed {
                 static CLOSE: DeckClose = DeckClose::new();
                 DeckPublication::new(RootSupply::new(context.pend, &PAGER), &CLOSE)
             },
-            limen_server::metal::sync::treaty::TurnMode::Fast,
+            limen_server::sync::treaty::TurnMode::Fast,
         )
         .err()
         .unwrap();
@@ -738,7 +749,7 @@ fn construct(boot: &Boot<'_>) -> Installed {
                 static CLOSE: DeckClose = DeckClose::new();
                 DeckPublication::new(RootSupply::new(context.pend, &PAGER), &CLOSE)
             },
-            limen_server::metal::sync::treaty::TurnMode::Fast,
+            limen_server::sync::treaty::TurnMode::Fast,
         )
         .ok()
         .unwrap();
@@ -751,28 +762,50 @@ fn construct(boot: &Boot<'_>) -> Installed {
     let vacant = (1..256).find(|&index| index != slot).unwrap() as u64;
     let base = vacant << 39;
     assert_eq!(
-        owner.reserve_span(range(0x1000, 0x2000).into()),
+        owner.reserve_span(limen_server::basis::nest::logical_range(range(
+            0x1000, 0x2000
+        ))),
         Err(nest::Error::Scope)
     );
     let alias = (slot as u64) << 39;
     assert_eq!(
-        owner.reserve_span(range(alias, alias + 4096).into()),
+        owner.reserve_span(limen_server::basis::nest::logical_range(range(
+            alias,
+            alias + 4096
+        ))),
         Err(nest::Error::Scope)
     );
     assert_eq!(
-        owner.reserve_span(range(base + 1, base + 4096).into()),
+        owner.reserve_span(limen_server::basis::nest::logical_range(range(
+            base + 1,
+            base + 4096
+        ))),
         Err(nest::Error::Scope)
     );
-    let first = owner.reserve_span(range(base, base + 4096).into()).unwrap();
+    let first = owner
+        .reserve_span(limen_server::basis::nest::logical_range(range(
+            base,
+            base + 4096,
+        )))
+        .unwrap();
     assert_eq!(
-        owner.reserve_span(range(base, base + 8192).into()),
+        owner.reserve_span(limen_server::basis::nest::logical_range(range(
+            base,
+            base + 8192
+        ))),
         Err(nest::Error::Conflict)
     );
     let second = owner
-        .reserve_span(range(base + 4096, base + 8192).into())
+        .reserve_span(limen_server::basis::nest::logical_range(range(
+            base + 4096,
+            base + 8192,
+        )))
         .unwrap();
     assert_eq!(
-        owner.reserve_span(range(base + 8192, base + 12288).into()),
+        owner.reserve_span(limen_server::basis::nest::logical_range(range(
+            base + 8192,
+            base + 12288
+        ))),
         Err(nest::Error::Capacity)
     );
     owner.nest().begin_release_span(first).unwrap();
@@ -781,11 +814,19 @@ fn construct(boot: &Boot<'_>) -> Installed {
         SpanPhase::Shutting
     );
     assert_eq!(
-        owner.reserve_span(range(base, base + 4096).into()),
+        owner.reserve_span(limen_server::basis::nest::logical_range(range(
+            base,
+            base + 4096
+        ))),
         Err(nest::Error::Conflict)
     );
     owner.finish_release_span(first).unwrap();
-    let replacement = owner.reserve_span(range(base, base + 4096).into()).unwrap();
+    let replacement = owner
+        .reserve_span(limen_server::basis::nest::logical_range(range(
+            base,
+            base + 4096,
+        )))
+        .unwrap();
     assert_ne!(replacement, first);
     assert_eq!(owner.finish_release_span(first), Err(nest::Error::Gone));
     owner.nest().begin_release_span(replacement).unwrap();
@@ -921,7 +962,7 @@ fn check_memory(installed: Installed) -> Prepared {
                     .leaf(
                         physical,
                         0,
-                        limen_server::metal::memory::mmu::treaty::Privilege::Kernel,
+                        metal::memory::mmu::treaty::Privilege::Kernel,
                         LeafAccess::ReadOnly,
                         Memory::Normal,
                     )
@@ -957,7 +998,12 @@ fn check_memory(installed: Installed) -> Prepared {
     assert_eq!(tree.allowance.balance().unwrap().occupied().get(), 6 * 4096);
     // The original Nest retirement must close and settle this reservation
     // before it can withdraw its native root.
-    let remaining = owner.reserve_span(range(base, base + 4096).into()).unwrap();
+    let remaining = owner
+        .reserve_span(limen_server::basis::nest::logical_range(range(
+            base,
+            base + 4096,
+        )))
+        .unwrap();
     uefi_fixture::check_major_guard();
     Prepared {
         owner,
@@ -1010,7 +1056,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
     let (holding, revoker) = issuer
         .issue_reserve(
             RootSupply::new(reserve.pend, &PROBE_ROOT),
-            range(base, base + 4096).into(),
+            limen_server::basis::nest::logical_range(range(base, base + 4096)),
             Fast,
         )
         .unwrap();
@@ -1309,7 +1355,10 @@ fn exercise_members(initial: &Initial) {
 
     owner.begin_delete().unwrap();
     assert_eq!(
-        owner.reserve_span(range(base + 4096, base + 8192).into()),
+        owner.reserve_span(limen_server::basis::nest::logical_range(range(
+            base + 4096,
+            base + 8192
+        ))),
         Err(nest::Error::Shut)
     );
     check_refs(id, Phase::Closing, 2);
@@ -1338,7 +1387,7 @@ fn exercise_members(initial: &Initial) {
     assert!(remaining.contains(&Some(unit)) && !remaining.contains(&Some(dormant)));
     assert_eq!(remaining.iter().flatten().count(), 1);
     check_refs(id, Phase::Closing, 1);
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS nest-members original-units=2 rollback=1 ended-removed=1 other-retained=1\n",
     );
     // Existing Dormant references can still Submit after closure.
@@ -1468,7 +1517,7 @@ fn exercise_members(initial: &Initial) {
     mapping::reserve_authority::root(&owner, reserve_supply, fixture.branch)
         .reclaim(Fast)
         .unwrap();
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS pendspace-shutting bound-source=1 transfer-refused=1 release=1 last-binding=1 receipts=1\n",
     );
 }
@@ -1565,7 +1614,7 @@ fn drain_nest(initial: &Initial) {
     );
     tree.settle();
     uefi_fixture::check_major_guard();
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS local-nest installed=1 rollback=1 shut=1 dormant=1 yield=1 ending=1 leave=1 refs=0 withdrawn=1 refund=4 prune=3 retired=1 stale=1 span=1\n",
     );
 }

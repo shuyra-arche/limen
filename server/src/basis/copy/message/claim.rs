@@ -4,7 +4,8 @@ use crate::basis::copy::{
 };
 use crate::{
     basis::{cage::CopyDelivery, pend::HoldingAccess},
-    metal::{identity::treaty::Key, sync::treaty::TurnAccess},
+    identity::treaty::Key,
+    sync::treaty::TurnAccess,
 };
 
 #[derive(Clone, Copy)]

@@ -28,9 +28,38 @@ use limen_server::cross::participation;
 use limen_server::cross::participation::Error as ParticipationError;
 use limen_server::cross::participation::funded;
 use limen_server::cross::{park::DeadlineProgress, park::Error};
-use limen_server::metal::processor::treaty::RuntimeEntry;
+use metal::processor::treaty::RuntimeEntry;
 
-use {limen_server::{basis::{room::{Admissions, FundId, Occupancy, Participants}, sign::Sign, unit::{End, Stacks, UnitRecord}}, entry::{boot::Boot, hook::Binding}, metal::{chrono::{riscv64::{counter::Counter, description::RiscvTimebase}, treaty::{LocalTiming, StopBounds, TimingBounds}}, interrupt::{riscv64::internal::{supervisor::{Error as ReceptionError, Reception, Supervisor}, timer::{Failure, Timer}}, treaty::{AbsoluteTimer, StopFailure, StopSource, TimerEffect}}, platform::boot::treaty::write, processor::{description::riscv64::{cpu::RiscvCpus, isa::RiscvIsa}, treaty::{Dispatchers, Interrupt, Minor, RuntimeTrap, Sources, Stack, Startup}}, sync::treaty::Supply}}, metal::description::treaty::devicetree::DeviceTree};
+use {
+    limen_server::{
+        basis::{
+            room::{Admissions, FundId, Occupancy, Participants},
+            sign::Sign,
+            unit::{End, Stacks, UnitRecord},
+        },
+        entry::{boot::Boot, hook::Binding},
+        sync::treaty::Supply,
+    },
+    metal::{
+        boot::treaty::write,
+        chrono::{
+            riscv64::{counter::Counter, description::RiscvTimebase},
+            treaty::{LocalTiming, StopBounds, TimingBounds},
+        },
+        description::treaty::devicetree::DeviceTree,
+        interrupt::{
+            riscv64::internal::{
+                supervisor::{Error as ReceptionError, Reception, Supervisor},
+                timer::{Failure, Timer},
+            },
+            treaty::{AbsoluteTimer, StopFailure, StopSource, TimerEffect},
+        },
+        processor::{
+            description::riscv64::{cpu::RiscvCpus, isa::RiscvIsa},
+            treaty::{Dispatchers, Interrupt, Minor, RuntimeTrap, Sources, Stack, Startup},
+        },
+    },
+};
 
 #[path = "fund_retirement.rs"]
 mod retire;
@@ -247,7 +276,7 @@ fn quota(index: usize) -> Duration {
 }
 
 fn reject_attachment(_: &'static ()) -> ! {
-    assert_eq!(limen_server::metal::sync::treaty::turn_capacity(), Some(2));
+    assert_eq!(limen_server::sync::treaty::turn_capacity(), Some(2));
     let execution = execution();
     let prepared = prepare(2);
     let rejected = funded::attach_fund(&execution.room, &execution.dispatchers, prepared)
@@ -255,7 +284,7 @@ fn reject_attachment(_: &'static ()) -> ! {
     assert_eq!(
         rejected.reason,
         charge::FundError::Execution(FundReason::Acquire(
-            limen_server::metal::sync::treaty::TurnAcquireError::Capacity
+            limen_server::sync::treaty::TurnAcquireError::Capacity
         ))
     );
     let (timer, periods) = rejected.prepared.return_supply();
@@ -268,7 +297,7 @@ fn reject_attachment(_: &'static ()) -> ! {
     assert_eq!(
         participation::attach(&execution.room, &execution.dispatchers),
         Err(ParticipationError::Acquire(
-            limen_server::metal::sync::treaty::TurnAcquireError::Capacity
+            limen_server::sync::treaty::TurnAcquireError::Capacity
         ))
     );
     SETTLEMENT_REJECTED.store(1, Release);

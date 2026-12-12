@@ -2,32 +2,33 @@
 use super::{DECKS, PAGE, PRIVATE, extent, mapped, pool, retirement, tables};
 use core::{mem::MaybeUninit, ptr};
 use guest::Boot;
-use limen_server::{
-    basis::{
-        cage::{CageOwner, ObjectSlot, Published},
-        cell::{
-            CellObject, CellPermit, CellReturn, CellStorage, Rights, UseReceiver, UseRequest,
-            UseStorage,
+use {
+    limen_server::{
+        allocator::treaty::{
+            AllocationConstruction, Allowance, Config,
+            pool::{GroupReceipt, GroupSlot, Pool, Stable},
         },
-        nest::{Placement, ViewId, ViewPhase, ViewProgress},
-        pend::{
-            BranchRevoker, HoldingAccess, HoldingSlot, Pend, PendPool, RootSupply,
-            initial::InitialSpend,
-        },
-    },
-    cross::custody::internal::Custody,
-    metal::{
-        memory::{
-            allocator::treaty::{
-                AllocationConstruction, Allowance, Config,
-                pool::{GroupReceipt, GroupSlot, Pool, Stable},
+        basis::{
+            cage::{CageOwner, ObjectSlot, Published},
+            cell::{
+                CellObject, CellPermit, CellReturn, CellStorage, Rights, UseReceiver, UseRequest,
+                UseStorage,
             },
-            mmu::treaty::LeafAccess,
+            nest::{Placement, ViewId, ViewPhase, ViewProgress},
+            pend::{
+                BranchRevoker, HoldingAccess, HoldingSlot, Pend, PendPool, RootSupply,
+                initial::InitialSpend,
+            },
         },
+        cross::custody::internal::Custody,
         sync::treaty::TurnMode::Fast,
     },
+    metal::memory::mmu::treaty::LeafAccess,
 };
-use {metal::model::{ByteLength, ByteOffset, ByteRange, InternalAddress, PhysicalAddress}, limen_treaty::model::{NestAddress, NestRange}};
+use {
+    limen_treaty::model::{NestAddress, NestRange},
+    metal::model::{ByteLength, ByteOffset, ByteRange, InternalAddress, PhysicalAddress},
+};
 
 #[path = "../../../../../basis/ordinary_ram/shared.rs"]
 mod ordinary_ram;

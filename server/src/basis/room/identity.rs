@@ -2,10 +2,10 @@
 
 use core::num::NonZeroU64;
 
-use crate::metal::identity::treaty::Slot;
+use crate::identity::treaty::Slot;
 
-use crate::{
-    basis::unit::{Scope as UnitScope, UnitId},
+use {
+    crate::basis::unit::{Scope as UnitScope, UnitId},
     metal::processor::treaty::ProcessorId,
 };
 

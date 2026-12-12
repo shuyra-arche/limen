@@ -1,22 +1,22 @@
 //! Reservation issuance through a short borrow of the original installed Usage.
 
-use crate::{
-    basis::{
-        cage::{Delivery, LocalHandle},
-        cell::table::CellPage,
-        flat::BoundSource,
-        nest::{DeckLocator, Error, NestReserve, Qualification},
-        pend::{
-            BranchRevoker, DeliveryMode, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS,
-            HoldingAccess, HoldingSlot, PendPool, RootSupply,
+use limen_treaty::model::NestRange;
+use {
+    crate::{
+        basis::{
+            cage::{Delivery, LocalHandle},
+            cell::table::CellPage,
+            flat::BoundSource,
+            nest::{DeckLocator, Error, NestReserve, Qualification},
+            pend::{
+                BranchRevoker, DeliveryMode, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS,
+                HoldingAccess, HoldingSlot, PendPool, RootSupply,
+            },
         },
-    },
-    metal::{
-        memory::mmu::internal::Usage,
         sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
+    metal::memory::mmu::internal::Usage,
 };
-use limen_treaty::model::NestRange;
 
 impl<'control, 'scope> super::Custody<'control, 'scope> {
     /// Borrow the actual installed Usage through a reservation issuance operation.
@@ -54,7 +54,7 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         mode: TurnMode,
     ) -> Result<SpanId, Error> {
         let ranges = super::range(range);
-        let bytes = crate::metal::memory::mmu::internal::PAGE_BYTES;
+        let bytes = metal::memory::mmu::internal::PAGE_BYTES;
         if !range.start().get().is_multiple_of(bytes)
             || !range.length().get().is_multiple_of(bytes)
             || window.granule().get() != bytes
@@ -279,7 +279,7 @@ impl super::Custody<'_, '_> {
         mode: TurnMode,
     ) -> Result<SpanId, Error> {
         self.check_span_reservation(range)?;
-        if window.granule().get() != crate::metal::memory::mmu::internal::PAGE_BYTES {
+        if window.granule().get() != metal::memory::mmu::internal::PAGE_BYTES {
             return Err(Error::Scope);
         }
         let source = window

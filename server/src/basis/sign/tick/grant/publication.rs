@@ -7,7 +7,7 @@ use crate::{
         cage::{Directory, ObjectSlot, Published},
         pend::{BranchRevoker, HoldingAccess, RootSupply},
     },
-    metal::sync::treaty::{TurnMode, TurnWorkspace},
+    sync::treaty::{TurnMode, TurnWorkspace},
 };
 
 /// Retirement authority for the exact resident source. The original Cage

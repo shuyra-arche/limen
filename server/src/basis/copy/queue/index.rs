@@ -1,6 +1,6 @@
 //! Stable, prepaid FIFO positions and their mutually exclusive free chain.
 
-use crate::metal::identity::treaty::{Generation, Key, Slot};
+use crate::identity::treaty::{Generation, Key, Slot};
 
 use super::{Error, Message, QueueId};
 

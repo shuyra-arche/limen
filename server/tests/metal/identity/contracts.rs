@@ -4,7 +4,7 @@
 //!
 //! ```rust
 //! # mod identity {
-//! #     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../src/metal/identity/mod.rs"));
+//! #     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../src/identity/mod.rs"));
 //! # }
 //! # use identity::treaty::{Entry, GenerationTable};
 //! let mut slots = [Entry::<()>::EMPTY];
@@ -18,7 +18,7 @@
 //!
 //! ```compile_fail,E0382
 //! # mod identity {
-//! #     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../src/metal/identity/mod.rs"));
+//! #     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../src/identity/mod.rs"));
 //! # }
 //! # use identity::treaty::{Entry, GenerationTable};
 //! let mut slots = [Entry::<()>::EMPTY];
@@ -32,7 +32,7 @@
 //!
 //! ```compile_fail,E0277
 //! # mod identity {
-//! #     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../src/metal/identity/mod.rs"));
+//! #     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../src/identity/mod.rs"));
 //! # }
 //! # use identity::treaty::{Entry, GenerationTable};
 //! let mut slots = [Entry::<()>::EMPTY];
@@ -45,7 +45,7 @@
 //!
 //! ```compile_fail,E0382
 //! # mod identity {
-//! #     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../src/metal/identity/mod.rs"));
+//! #     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../src/identity/mod.rs"));
 //! # }
 //! # use identity::treaty::{Entry, GenerationTable};
 //! let mut slots = [Entry::<()>::EMPTY];
@@ -60,7 +60,7 @@
 //!
 //! ```compile_fail,E0277
 //! # mod identity {
-//! #     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../src/metal/identity/mod.rs"));
+//! #     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../src/identity/mod.rs"));
 //! # }
 //! # use identity::treaty::{Entry, GenerationTable};
 //! let mut slots = [Entry::<()>::EMPTY];
@@ -74,7 +74,7 @@
 //!
 //! ```compile_fail,E0308
 //! # mod identity {
-//! #     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../src/metal/identity/mod.rs"));
+//! #     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../src/identity/mod.rs"));
 //! # }
 //! # use identity::treaty::{Entry, GenerationTable};
 //! #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -93,7 +93,7 @@
 //!
 //! ```compile_fail,E0502
 //! # mod identity {
-//! #     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../src/metal/identity/mod.rs"));
+//! #     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../src/identity/mod.rs"));
 //! # }
 //! # use identity::treaty::{Entry, GenerationTable};
 //! let mut slots = [Entry::<usize>::EMPTY];

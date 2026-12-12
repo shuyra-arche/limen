@@ -9,10 +9,12 @@ use crate::basis::{
     pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
 use crate::cross::custody::{RootObservation, effect::EffectStorage, internal};
-use crate::metal::{
-    identity::treaty::Slot,
-    memory::mmu::external::table::{Format, Root},
-    sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+use {
+    crate::{
+        identity::treaty::Slot,
+        sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+    },
+    metal::memory::mmu::external::table::{Format, Root},
 };
 
 /// Receive the idle original tree in this caller's exclusive custody. Its
@@ -60,7 +62,7 @@ where
 }
 
 type Supplied<C> = (
-    Root<CellPage, <C as crate::metal::memory::mmu::external::usage::TreeBinding>::Format>,
+    Root<CellPage, <C as metal::memory::mmu::external::usage::TreeBinding>::Format>,
     &'static mut RootSlot<CellPage, C>,
 );
 

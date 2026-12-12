@@ -11,9 +11,12 @@ use limen_server::{
         },
         pend::{HoldingSlot, PendPool, RootSupply},
     },
-    metal::sync::treaty::TurnMode::Fast,
+    sync::treaty::TurnMode::Fast,
 };
-use {metal::model::{PageCount, PageSize}, limen_treaty::model::PageOffset};
+use {
+    limen_treaty::model::PageOffset,
+    metal::model::{PageCount, PageSize},
+};
 
 #[path = "../flat/native_authority.rs"]
 mod flat_authority;
@@ -41,7 +44,9 @@ pub(crate) fn close_shared(
     };
     let home = HOME.create().unwrap();
     let at = PageOffset::new(0);
-    let window = at.range(pages).unwrap();
+    let window = at
+        .range(limen_treaty::model::PageCount::new(pages.get()))
+        .unwrap();
     let (flat, issuer, publication) = slot
         .publish_in(home.directory(), &OBJECT, pages, granule, Fast)
         .unwrap();

@@ -1,14 +1,6 @@
 #![no_std]
 
-use limen_server::{
-    basis::pend::{self, EdgeMaterial, HoldingSlot, Pend, PendPool, RootSupply, initial::Revoker},
-    metal::{
-        memory::allocator::treaty::{
-            self as allocator, AllocationConstruction, pool::{Pool, Stable},
-        },
-        sync::treaty::TurnMode,
-    },
-};
+use limen_server::{basis::pend::{self, EdgeMaterial, HoldingSlot, Pend, PendPool, RootSupply, initial::Revoker}, allocator::treaty::{self as allocator, AllocationConstruction, pool::{Pool, Stable}}, sync::treaty::TurnMode};
 
 pub fn cancel(receiver: &'static AllocationConstruction) -> Result<(), allocator::Error> {
     receiver.shut()?;
@@ -36,7 +28,7 @@ pub fn raw_mapping(mapping: &metal::memory::access::treaty::ram::MappedRange<'_>
 }
 
 #[cfg(contract = "material")]
-pub fn raw_material(material: &limen_server::metal::memory::allocator::treaty::MappedStorage<'_>) {
+pub fn raw_material(material: &limen_server::allocator::treaty::MappedStorage<'_>) {
     let _ = &material.allocation;
 }
 
@@ -49,7 +41,7 @@ pub fn reuse_mapping(mapping: metal::memory::access::treaty::ram::MappedRange<'_
 }
 
 #[cfg(contract = "material-move")]
-pub fn reuse_material(material: limen_server::metal::memory::allocator::treaty::MappedStorage<'_>) {
+pub fn reuse_material(material: limen_server::allocator::treaty::MappedStorage<'_>) {
     let _ = material.into_parts();
     let _ = material.id();
 }
@@ -157,16 +149,16 @@ pub fn reconstruct_room(
 
 #[cfg(contract = "dispatcher-construction")]
 pub fn reconstruct_dispatchers(
-    original: limen_server::metal::processor::treaty::DispatchSet<
+    original: metal::processor::treaty::DispatchSet<
         limen_server::basis::room::Occupancy,
     >,
-) -> limen_server::metal::processor::treaty::DispatchSet<limen_server::basis::room::Occupancy> {
-    limen_server::metal::processor::treaty::DispatchSet { ..original }
+) -> metal::processor::treaty::DispatchSet<limen_server::basis::room::Occupancy> {
+    metal::processor::treaty::DispatchSet { ..original }
 }
 
 #[cfg(contract = "local-qualification")]
 pub fn expose_local_qualification(
-    _: limen_server::metal::processor::treaty::LocalExecution<
+    _: metal::processor::treaty::LocalExecution<
         '_,
         limen_server::basis::room::Occupancy,
     >,
@@ -175,9 +167,9 @@ pub fn expose_local_qualification(
 
 #[cfg(contract = "table-material-publication")]
 pub fn publish_unaccepted(
-    table: &limen_server::metal::memory::mmu::internal::OwnedTable<limen_server::basis::cell::table::CellPage>,
-    held: &mut limen_server::metal::sync::treaty::TurnAccess<'_>,
-    id: limen_server::metal::memory::mmu::table::TableId,
+    table: &metal::memory::mmu::internal::OwnedTable<limen_server::basis::cell::table::CellPage>,
+    held: &mut limen_server::sync::treaty::TurnAccess<'_>,
+    id: metal::memory::mmu::table::TableId,
     material: limen_server::basis::cell::table::PreparedPage,
 ) {
     table.publish_preparation(held, id, material);
@@ -185,18 +177,18 @@ pub fn publish_unaccepted(
 
 #[cfg(contract = "table-native-descriptor")]
 pub fn raw_descriptor(
-    _: limen_server::metal::memory::mmu::internal::descriptor::LiveEntry,
+    _: metal::memory::mmu::internal::descriptor::LiveEntry,
 ) {
 }
 
 #[cfg(contract = "table-format-alias")]
-pub use limen_server::metal::memory::mmu::treaty::InternalFormat;
+pub use metal::memory::mmu::treaty::InternalFormat;
 
 #[cfg(contract = "table-native-switch")]
 pub fn attach_native_switch(
-    error: limen_server::metal::memory::mmu::treaty::SwitchError,
-) -> limen_server::metal::memory::mmu::table::TableError<()> {
-    limen_server::metal::memory::mmu::table::TableError::Switch(error)
+    error: metal::memory::mmu::treaty::SwitchError,
+) -> metal::memory::mmu::table::TableError<()> {
+    metal::memory::mmu::table::TableError::Switch(error)
 }
 
 #[cfg(contract = "cell-root-alias")]

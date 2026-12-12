@@ -1,13 +1,11 @@
 use guest::LocalStorage;
 use limen_server::entry::hook::Binding;
-use limen_server::metal::platform::boot::treaty as boot_diagnostic;
-use limen_server::metal::processor::description::x86_64::cpu::X86Cpus;
-use limen_server::metal::processor::treaty::{
-    InstallError, Interrupt, Minor, RuntimeTrap, Startup,
-};
-use limen_server::metal::{
-    processor::treaty::Stack,
-    sync::treaty::{Supply, TurnAcquireError, TurnLock},
+use metal::boot::treaty as boot_diagnostic;
+use metal::processor::description::x86_64::cpu::X86Cpus;
+use metal::processor::treaty::{InstallError, Interrupt, Minor, RuntimeTrap, Startup};
+use {
+    limen_server::sync::treaty::{Supply, TurnAcquireError, TurnLock},
+    metal::processor::treaty::Stack,
 };
 
 use core::{
@@ -20,9 +18,21 @@ use core::{
         fence,
     },
 };
-use {limen_server::{entry::boot, metal::interrupt::{treaty::{HardwareClaim, Issuance, NotifyProcessor}, x86_64::internal::apic::{Failure, IpiTarget, LocalApic, Probe, Reception, VectorLease}}}, metal::{memory::access::treaty::register::RegisterWindow, description::treaty::acpi::Madt}};
 use metal::model::{ByteLength, InternalAddress, PhysicalAddress};
 use uefi_fixture::{self as fixture, q35};
+use {
+    limen_server::entry::boot,
+    metal::{
+        description::treaty::acpi::Madt,
+        interrupt::{
+            treaty::{HardwareClaim, Issuance, NotifyProcessor},
+            x86_64::internal::apic::{
+                Failure, IpiTarget, LocalApic, Probe, Reception, VectorLease,
+            },
+        },
+        memory::access::treaty::register::RegisterWindow,
+    },
+};
 
 #[path = "../../prepare.rs"]
 mod hardware;

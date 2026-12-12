@@ -205,7 +205,7 @@ pub(super) fn check(
     assert_eq!(tree.allowance.balance(), Ok(before));
     home.begin_close().unwrap();
     assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
-    limen_server::metal::platform::boot::treaty::write(
+    metal::boot::treaty::write(
         "PASS shared-device physical-revoke=1 command-drain=1 retained-leaf=1 sibling-live=1 refund=1\n",
     );
 }

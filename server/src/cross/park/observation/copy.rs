@@ -6,7 +6,7 @@ use crate::{
         pend::Registration,
         sign::{LocalTable, Member, RegistrationId, WaitOutcome},
     },
-    metal::sync::treaty::{TurnAccess, TurnPlan},
+    sync::treaty::{TurnAccess, TurnPlan},
 };
 
 use super::{CopyInterest, Error};

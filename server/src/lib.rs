@@ -5,10 +5,13 @@ macro_rules! native_fixture {
     ($module:item) => {};
 }
 
+pub mod allocator;
 pub mod basis;
 pub mod cross;
 pub mod entry;
-pub mod metal;
+pub(crate) mod identity;
+pub(crate) mod index;
+pub mod sync;
 
 #[cfg(test)]
 extern crate std;

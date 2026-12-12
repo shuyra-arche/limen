@@ -5,36 +5,37 @@ use guest::execution::Resident;
 use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::occupancy::leave as occupancy_leave;
-use limen_server::{
-    basis::{
-        cage::{
-            self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
+use {
+    limen_server::{
+        allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
+        basis::{
+            cage::{
+                self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
+            },
+            cell::{
+                CareMode, CareObservation, CarePhase, CellId, CellObject, CellPermit, CellReturn,
+                CellStorage, Error as CellError, UseId, UseStorage,
+            },
+            flat::{
+                self, CareOutcome, CareRequest, CareRequestId, CareRequestState, CareResult,
+                CareSlice, CareZero, Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight,
+                FlatStorage, HeldAt, HoldingOperation, HoldingRequest, HoldingRequestId,
+                HoldingResult, SlotStorage,
+            },
+            pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
+            room::Occupancy,
+            sign::{WaitOutcome, WaitResult},
+            unit::End,
         },
-        cell::{
-            CareMode, CareObservation, CarePhase, CellId, CellObject, CellPermit, CellReturn,
-            CellStorage, Error as CellError, UseId, UseStorage,
-        },
-        flat::{
-            self, CareOutcome, CareRequest, CareRequestId, CareRequestState, CareResult, CareSlice,
-            CareZero, Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HeldAt,
-            HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult, SlotStorage,
-        },
-        pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
-        room::Occupancy,
-        sign::{WaitOutcome, WaitResult},
-        unit::End,
-    },
-    cross::{
-        park::Error,
-        park::{self as execution, WaitProgress, WaitSet, WaitSource},
-    },
-    metal::{
-        memory::allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
-        platform::boot::treaty::write,
+        cross::park::{self as execution, Error, WaitProgress, WaitSet, WaitSource},
         sync::treaty::{TurnLock, TurnMode::Fast},
     },
+    metal::boot::treaty::write,
 };
-use {metal::model::{ByteOffset, ByteRange, PageCount, PageSize, PhysicalRange}, limen_treaty::model::PageOffset};
+use {
+    limen_treaty::model::PageOffset,
+    metal::model::{ByteOffset, ByteRange, PageCount, PageSize, PhysicalRange},
+};
 
 #[path = "../../ordinary_ram/allocation.rs"]
 mod allocation;
@@ -260,7 +261,9 @@ fn publish_fixture(
     let (object, cell, allocation) = publish_cell(cell, allowance, physical, home);
     let pages = PageCount::new(1);
     let at = PageOffset::new(0);
-    let range = at.range(pages).unwrap();
+    let range = at
+        .range(limen_treaty::model::PageCount::new(pages.get()))
+        .unwrap();
     let (flat, issuer, flat_object) = slot
         .publish_in(
             home.directory(),

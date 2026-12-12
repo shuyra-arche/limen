@@ -1,6 +1,9 @@
 //! A thread owns the fixed CPU-local participation and native mask in Host tests.
 use super::Supply;
-use core::{any::Any,cell::{Cell,OnceCell}};
+use core::{
+    any::Any,
+    cell::{Cell, OnceCell},
+};
 use metal::processor::{LocalProtection, Masking, treaty::LocalSupply};
 use std::boxed::Box;
 
@@ -13,23 +16,28 @@ impl Storage {
         self.machine.source()
     }
 }
-pub(in crate::metal::sync) struct Protection {
+pub(in crate::sync) struct Protection {
     storage: &'static Storage,
     machine: metal::processor::Protection<'static>,
 }
 impl Protection {
-    pub(in crate::metal::sync) fn participant<T: Any>(&self) -> Option<&'static T> {
+    pub(in crate::sync) fn participant<T: Any>(&self) -> Option<&'static T> {
         self.storage.record.downcast_ref()
     }
 }
 fn ordinary_local() -> Option<&'static Storage> {
     LOCAL.with(|local| Some(*local.get_or_init(material::<5>)))
 }
-pub(in crate::metal::sync) fn protect() -> Option<Protection> {
+pub(in crate::sync) fn protect() -> Option<Protection> {
     let storage = ordinary_local()?;
-    Some(Protection { storage, machine: unsafe { storage.machine.acquire() } })
+    Some(Protection {
+        storage,
+        machine: unsafe { storage.machine.acquire() },
+    })
 }
-fn can_switch() -> bool { protect().is_some_and(|p|p.machine.is_outer()) }
+fn can_switch() -> bool {
+    protect().is_some_and(|p| p.machine.is_outer())
+}
 
 std::thread_local! {
     static LOCAL: OnceCell<&'static Storage> = const { OnceCell::new() };
@@ -77,10 +85,7 @@ unsafe impl Masking for Native {
 
 #[test]
 fn cooperative_switch_requires_no_local_participation() {
-    use crate::metal::{
-        
-        sync::treaty::{LeafLock, TurnLock},
-    };
+    use crate::sync::treaty::{LeafLock, TurnLock};
 
     assert!(can_switch());
     let turn = TurnLock::new(());
@@ -94,8 +99,6 @@ fn cooperative_switch_requires_no_local_participation() {
 
 #[test]
 fn machine_protection_holds_the_original_mask_without_lock_participation() {
-    
-
     for original in [false, true] {
         MASKED.set(original);
         let local = ordinary_local().unwrap();
@@ -124,9 +127,7 @@ fn machine_protection_holds_the_original_mask_without_lock_participation() {
 
 #[test]
 fn acquisition_uses_the_nodes_supplied_to_this_processor() {
-    use crate::metal::sync::treaty::{
-        TurnAcquireError, TurnLock, TurnMode, TurnWorkspace, turn_capacity,
-    };
+    use crate::sync::treaty::{TurnAcquireError, TurnLock, TurnMode, TurnWorkspace, turn_capacity};
 
     std::thread::spawn(|| {
         supply::<1>();

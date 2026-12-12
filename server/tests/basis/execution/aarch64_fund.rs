@@ -20,14 +20,17 @@ use limen_server::cross::park::DeadlineProgress;
 use limen_server::cross::park::deadline as funded_deadlines;
 use limen_server::cross::participation::funded;
 
-use limen_server::{
-    basis::{
-        room::Occupancy,
-        sign::Sign,
-        unit::{End, Lifecycle},
+use {
+    limen_server::{
+        basis::{
+            room::Occupancy,
+            sign::Sign,
+            unit::{End, Lifecycle},
+        },
+        entry::{boot::Boot, hook::Binding},
     },
-    entry::{boot::Boot, hook::Binding},
     metal::{
+        boot::treaty::write,
         chrono::treaty::{LocalTiming, StopBounds, TimingBounds},
         interrupt::{
             aarch64::{
@@ -36,7 +39,6 @@ use limen_server::{
             },
             treaty::StopSource,
         },
-        platform::boot::treaty::write,
         processor::treaty::{InstallError, Interrupt, RuntimeTrap},
     },
 };

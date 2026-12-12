@@ -1,9 +1,9 @@
 use limen_server::{
-    entry::boot::Boot,
-    metal::memory::allocator::treaty::{
+    allocator::treaty::{
         Allocator, Allowance, Config, Initial, MappedStorage, Plot,
         pool::{GroupId, GroupReceipt, GroupSlot, Pool},
     },
+    entry::boot::Boot,
 };
 
 use super::memory::{extent, mapped, retirement};

@@ -4,15 +4,13 @@ use super::{Boot, Exclusions, Retirement};
 use core::{alloc::Layout, iter};
 use metal::model::{Alignment, ByteLength, PhysicalRange};
 use {
-    crate::metal::{
-        memory::allocator::treaty::{
-            Allocator, Allowance, Config, Error, Initial, InitialRegions, RegionDescription,
-            RegionOrigin, RootInitialization, RootReservation, RootStorage,
-        },
-        platform::firmware::treaty::map::{FirmwareMap, FirmwareRegion, PAGE_ALIGNMENT},
+    crate::allocator::treaty::{
+        Allocator, Allowance, Config, Error, Initial, InitialRegions, RegionDescription,
+        RegionOrigin, RootInitialization, RootReservation, RootStorage,
     },
     metal::{
         description::treaty::devicetree::memory::DtbMemory,
+        firmware::treaty::map::{FirmwareMap, FirmwareRegion, PAGE_ALIGNMENT},
         memory::access::treaty::ram::MappedRange,
     },
 };

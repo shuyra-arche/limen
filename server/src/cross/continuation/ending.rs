@@ -8,7 +8,7 @@ use crate::{
         room::{self, Room},
         unit::{self, End, ExecutionMemory, UnitId},
     },
-    metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
+    sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
 
 use super::settlement_nodes;

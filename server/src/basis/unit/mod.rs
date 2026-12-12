@@ -46,7 +46,7 @@ pub enum KernelProfile {
     Context,
 }
 
-use crate::metal::sync::treaty::TurnAcquireError;
+use crate::sync::treaty::TurnAcquireError;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {

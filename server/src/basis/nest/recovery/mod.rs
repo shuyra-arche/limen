@@ -14,7 +14,7 @@ use crate::{
         flat::{BoundSource, FlatId},
         pend::{self, HOLDING_TURNS, HoldingAccess},
     },
-    metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
 pub use delivery::FaultNotice;
 use limen_treaty::model::{NestAddress, NestRange, PageOffset, PageRange};
@@ -62,8 +62,8 @@ impl<Grant> Recovery<Grant> {
     pub(crate) fn privilege(
         &self,
         context: DeckId,
-    ) -> Result<crate::metal::memory::mmu::treaty::Privilege, Error> {
-        use crate::metal::memory::mmu::treaty::Privilege;
+    ) -> Result<metal::memory::mmu::treaty::Privilege, Error> {
+        use metal::memory::mmu::treaty::Privilege;
 
         match self.audience {
             Audience::Supervisor => Ok(Privilege::Kernel),

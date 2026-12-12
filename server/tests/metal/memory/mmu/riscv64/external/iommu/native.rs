@@ -4,14 +4,22 @@ mod fixed;
 mod nested;
 #[path = "owned.rs"]
 mod owned;
-use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use metal::boot::treaty as boot_diagnostic;
 #[path = "../../../external/binding.rs"]
 mod binding;
 
 use core::arch::asm;
-use limen_server::metal::memory::mmu::treaty::{BindingControl, BindingEffect, BindingRejection};
-use {limen_server::{entry::boot::Boot, metal::memory::mmu::external::iommu::{self, Context, Controller, DeviceOrder, Directory, Effect, Refresh, Sequence, Storage}}, metal::memory::access::treaty::register::RegisterWindow};
+use metal::memory::mmu::treaty::{BindingControl, BindingEffect, BindingRejection};
 use metal::model::{InternalAddress, PhysicalAddress};
+use {
+    limen_server::entry::boot::Boot,
+    metal::memory::{
+        access::treaty::register::RegisterWindow,
+        mmu::external::iommu::{
+            self, Context, Controller, DeviceOrder, Directory, Effect, Refresh, Sequence, Storage,
+        },
+    },
+};
 
 #[repr(align(4096))]
 struct Page([u64; 512]);
@@ -90,7 +98,7 @@ pub fn check(boot: Boot<'_>) {
     }
     let range = range.expect("a platform IOMMU");
     // The VM has two quiesced EDU functions, no PCI ATS, and Bare SATP.
-    let hertz = limen_server::metal::chrono::riscv64::description::RiscvTimebase::describe(&tree)
+    let hertz = metal::chrono::riscv64::description::RiscvTimebase::describe(&tree)
         .unwrap()
         .unwrap()
         .hertz();

@@ -86,35 +86,35 @@ macro_rules! entry {
         #[cfg(limen_handoff = "uefi")]
         $crate::limen_processor_registers!($crate::ProcessorRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        limen_server::limen_arm_startup!($crate::El1Startup);
+        metal::limen_arm_startup!($crate::El1Startup);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        limen_server::limen_arm_terminal!($crate::El1Terminal);
+        metal::limen_arm_terminal!($crate::El1Terminal);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        limen_server::limen_arm_execution!($crate::El1Execution);
+        metal::limen_arm_execution!($crate::El1Execution);
         #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        limen_server::limen_x86_startup!($crate::LongModeStartup);
+        metal::limen_x86_startup!($crate::LongModeStartup);
         #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        limen_server::limen_x86_terminal!($crate::LongModeTerminal);
+        metal::limen_x86_terminal!($crate::LongModeTerminal);
         #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        limen_server::limen_x86_execution!($crate::LongModeExecution);
+        metal::limen_x86_execution!($crate::LongModeExecution);
         #[cfg(limen_handoff = "uefi")]
-        limen_server::limen_mmu_maintenance!($crate::MmuRegisters);
+        metal::limen_mmu_maintenance!($crate::MmuRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        limen_server::limen_mmu_root!($crate::MmuRegisters);
+        metal::limen_mmu_root!($crate::MmuRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        limen_server::limen_x86_translation!($crate::MmuRegisters);
+        metal::limen_x86_translation!($crate::MmuRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        limen_server::limen_xapic_registers!($crate::XapicRegisters);
+        metal::limen_xapic_registers!($crate::XapicRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        limen_server::limen_cache_publication!($crate::CacheMaintenance);
+        metal::limen_cache_publication!($crate::CacheMaintenance);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        limen_server::limen_device_barrier!($crate::DeviceBarrier);
+        metal::limen_device_barrier!($crate::DeviceBarrier);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        limen_server::limen_arm_translation!($crate::MmuRegisters);
+        metal::limen_arm_translation!($crate::MmuRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        limen_server::limen_gic_cpu_registers!($crate::GicCpuRegisters);
+        metal::limen_gic_cpu_registers!($crate::GicCpuRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        limen_server::limen_virtual_comparator!($crate::VirtualComparator);
+        metal::limen_virtual_comparator!($crate::VirtualComparator);
 
         #[cfg(limen_handoff = "uefi")]
         #[uefi::entry]
@@ -144,12 +144,12 @@ macro_rules! entry {
     };
     (@major $stack:expr, $nodes:expr) => {
         $crate::rv64_sbi_entry!();
-        limen_server::limen_riscv_execution!($crate::SupervisorExecution);
-        limen_server::limen_supervisor_interrupts!($crate::SupervisorRegisters);
-        limen_server::limen_device_barrier!($crate::DeviceBarrier);
+        metal::limen_riscv_execution!($crate::SupervisorExecution);
+        metal::limen_supervisor_interrupts!($crate::SupervisorRegisters);
+        metal::limen_device_barrier!($crate::DeviceBarrier);
         $crate::limen_riscv_major!(
             stack: $stack,
-            supply: limen_server::metal::sync::treaty::Supply<{$nodes}>,
+            supply: limen_server::sync::treaty::Supply<{$nodes}>,
             protection: $crate::ProcessorMasking,
             firmware: $crate::SbiTransport,
             registers: $crate::ProcessorRegisters,

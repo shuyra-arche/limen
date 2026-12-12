@@ -1,8 +1,8 @@
 //! Validate the virt PCI aperture and configure an EDU memory BAR.
-use metal::memory::access::treaty::register::RegisterWindow;
 use metal::description::treaty::devicetree::Node;
-use metal::pci::{EcamBusMaster, Error, memory_decode::MemoryDecode};
+use metal::memory::access::treaty::register::RegisterWindow;
 use metal::model::{ByteLength, ExternalAddress, InternalAddress, PhysicalRange};
+use metal::pci::{EcamBusMaster, Error, memory_decode::MemoryDecode};
 
 pub fn prepare(
     cfg: &mut RegisterWindow<'_>,

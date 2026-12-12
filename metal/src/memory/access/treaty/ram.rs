@@ -79,12 +79,10 @@ impl RetainedBytes {
     pub fn is_bare_range(&self, physical: PhysicalRange) -> bool {
         #[cfg(all(limen_target, target_arch = "riscv64"))]
         {
-            unsafe extern "Rust" {
-                static LIMEN_MMU_ROOT: crate::memory::mmu::native::RootOperations;
-            }
+            use crate::memory::mmu::internal::riscv64::context::Context;
             physical.length().as_usize() == Some(self.bytes.len())
                 && self.bytes.cast::<u8>().as_ptr().addr() as u64 == physical.start().get()
-                && unsafe { LIMEN_MMU_ROOT.read() == 0 }
+                && Context::current() == Some(Context::BARE)
         }
         #[cfg(not(all(limen_target, target_arch = "riscv64")))]
         {

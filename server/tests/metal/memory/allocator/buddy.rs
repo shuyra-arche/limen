@@ -1,7 +1,7 @@
 use core::{mem::MaybeUninit, ops::Range};
 use metal::model::{Alignment, ByteLength, PhysicalAddress, PhysicalRange};
 
-use crate::metal::memory::allocator::region::{
+use crate::allocator::region::{
     Revision,
     buddy::{Buddy, Error, Geometry, Request, Root, Scan, Search},
 };
