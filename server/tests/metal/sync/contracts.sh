@@ -3,17 +3,26 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 target=${1:-riscv64gc-unknown-none-elf}
-build=$(cargo build --locked -p limen-server --target "$target" --message-format json)
+packages=(-p limen-server)
+if [[ $target == x86_64-unknown-uefi ]]; then packages+=(-p metal-x86-64); fi
+build=$(cargo build --locked "${packages[@]}" --target "$target" --message-format json)
 artifact=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "limen_server")
+    | .filenames[] | select(endswith(".rmeta"))' <<<"$build")
+metal=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "metal")
     | .filenames[] | select(endswith(".rmeta"))' <<<"$build")
 mapfile -t dependencies < <(jq -r '
     select(.reason == "compiler-artifact") | .filenames[] | select(endswith(".rmeta"))
     | "-Ldependency=" + sub("/[^/]+$"; "")' <<<"$build" | sort -u)
+if [[ $target == x86_64-unknown-uefi ]]; then
+    apic=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "metal_x86_64")
+        | .filenames[] | select(endswith(".rmeta"))' <<<"$build")
+    dependencies+=(--extern "metal_x86_64=$apic")
+fi
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
 compile=(rustc --edition 2024 --crate-type lib --emit metadata --error-format json
-    --target "$target" -D warnings -C panic=abort --extern "limen_server=$artifact"
+    --target "$target" -D warnings -C panic=abort --extern "limen_server=$artifact" --extern "metal=$metal"
     "${dependencies[@]}" --out-dir "$scratch" server/tests/metal/sync/contracts.rs)
 "${compile[@]}"
 
@@ -45,17 +54,17 @@ reject interrupt-copy E0277
 reject interrupt-forge E0624
 reject interrupt-escape E0521
 reject register-scope E0603
-reject clock-bind-scope E0624
+reject clock-bind-scope E0133
 reject sample-forge E0624
 reject deadline-issue-scope E0624
-reject deadline-count-scope E0624
+reject deadline-count-scope E0616
 reject timer-receipt-send E0277
 reject timer-receipt-sync E0277
 reject timer-receipt-copy E0277
 reject timer-receipt-forge E0451
 reject timer-receipt-escape E0521
-reject timer-receipt-issue-scope E0624
-reject timer-receipt-borrow-scope E0624
+reject timer-receipt-issue-scope E0133
+reject timer-receipt-borrow-scope E0515
 reject timer-receipt-borrow-mut-scope E0624
 reject stop-without-receipt E0308
 reject stop-source-unqualified E0277

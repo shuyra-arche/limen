@@ -42,12 +42,15 @@ pub fn stop(
 
 #[cfg(contract = "timer-receipt-issue-scope")]
 pub fn issue(capture: metal::processor::treaty::Interrupt<'_>) {
-    let _ = unsafe { metal::interrupt::treaty::TimerReceipt::accepted(capture) };
+    let _ = metal::interrupt::treaty::TimerReceipt::accepted(capture);
 }
 
 #[cfg(contract = "timer-receipt-borrow-scope")]
-pub fn borrow(receipt: &metal::interrupt::treaty::TimerReceipt<'_>) {
-    let _ = receipt.interrupt();
+pub fn borrow<'frame>(
+    receipt: metal::interrupt::treaty::TimerReceipt<'frame>,
+) -> &'frame metal::processor::treaty::Interrupt<'frame> {
+    // A native receiver may inspect its capture only while holding the receipt.
+    receipt.interrupt()
 }
 
 #[cfg(contract = "timer-receipt-borrow-mut-scope")]

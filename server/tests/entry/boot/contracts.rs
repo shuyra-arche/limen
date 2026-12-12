@@ -157,12 +157,11 @@ pub fn reconstruct_dispatchers(
 }
 
 #[cfg(contract = "local-qualification")]
-pub fn expose_local_qualification(
-    _: metal::processor::treaty::LocalExecution<
-        '_,
-        limen_server::basis::room::Occupancy,
-    >,
+pub fn forge_local_qualification(
+    original: metal::processor::treaty::LocalExecution<'_, limen_server::basis::room::Occupancy>,
 ) {
+    // Server may name a qualification, but only its executor can construct one.
+    let _ = metal::processor::treaty::LocalExecution { ..original };
 }
 
 #[cfg(contract = "table-material-publication")]
@@ -172,7 +171,30 @@ pub fn publish_unaccepted(
     id: metal::memory::mmu::table::TableId,
     material: limen_server::basis::cell::table::PreparedPage,
 ) {
+    // The material provider constructs the authorization under the joint Turn.
+    let forged = limen_server::basis::cell::table::PreparedPage { ..material };
+    table.publish_preparation(held, id, forged);
+}
+
+#[cfg(contract = "table-preparation-move")]
+pub fn reuse_preparation(
+    table: &metal::memory::mmu::internal::OwnedTable<limen_server::basis::cell::table::CellPage>,
+    held: &mut limen_server::sync::treaty::TurnAccess<'_>,
+    id: metal::memory::mmu::table::TableId,
+    material: limen_server::basis::cell::table::PreparedPage,
+) {
     table.publish_preparation(held, id, material);
+    table.publish_preparation(held, id, material);
+}
+
+#[cfg(contract = "table-private-material")]
+pub fn access_unchecked(
+    table: &metal::memory::mmu::internal::OwnedTable<limen_server::basis::cell::table::CellPage>,
+    held: &mut limen_server::sync::treaty::TurnAccess<'_>,
+    id: metal::memory::mmu::table::TableId,
+    slot: &'static limen_server::basis::cell::CellStorage,
+) {
+    let _ = table.private_material_in(id, slot, held);
 }
 
 #[cfg(contract = "table-native-descriptor")]

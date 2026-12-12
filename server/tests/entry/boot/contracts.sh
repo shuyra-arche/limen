@@ -6,6 +6,8 @@ target=${1:-riscv64gc-unknown-none-elf}
 build=$(cargo build --locked -p limen-server --target "$target" --message-format json)
 artifact=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "limen_server")
     | .filenames[] | select(endswith(".rmeta"))' <<<"$build")
+metal=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "metal")
+    | .filenames[] | select(endswith(".rmeta"))' <<<"$build")
 mapfile -t dependencies < <(jq -r '
     select(.reason == "compiler-artifact") | .filenames[] | select(endswith(".rmeta"))
     | "-Ldependency=" + sub("/[^/]+$"; "")' <<<"$build" | sort -u)
@@ -13,19 +15,21 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
 compile=(rustc --edition 2024 --crate-type lib --emit metadata --error-format json
-    --target "$target" -D warnings -C panic=abort --extern "limen_server=$artifact"
+    --target "$target" -D warnings -C panic=abort --extern "limen_server=$artifact" --extern "metal=$metal"
     "${dependencies[@]}" --out-dir "$scratch" server/tests/entry/boot/contracts.rs)
 "${compile[@]}"
 for contract in receiver role mapping material grant mapping-move material-move \
     return-authority return-clone return-construction pend-pool-lifetime pend-edge-lifetime pend-pool-permit pend-scope-lifetime \
     pend-pool-thread cage-close-owner cage-close-receipt current-construction room-construction \
-    dispatcher-construction local-qualification table-material-publication table-native-descriptor \
+    dispatcher-construction local-qualification table-material-publication table-preparation-move table-private-material table-native-descriptor \
     table-format-alias table-native-switch cell-root-alias flat-holding-plan history-cursor-construction; do
     expected=E0616
     case "$contract" in
         *-move) expected=E0382 ;;
-        grant|table-material-publication) expected=E0624 ;;
-        local-qualification|table-native-descriptor|flat-holding-plan) expected=E0603 ;;
+        grant) expected=E0624 ;;
+        table-private-material) expected=E0133 ;;
+        local-qualification|table-material-publication) expected=E0451 ;;
+        table-native-descriptor|flat-holding-plan) expected=E0603 ;;
         table-format-alias|cell-root-alias) expected=E0432 ;;
         return-authority|cage-close-*|table-native-switch) expected=E0599 ;;
         return-clone|pend-pool-thread) expected=E0277 ;;
