@@ -8,7 +8,6 @@ macro_rules! native_fixture {
 pub mod basis;
 pub mod cross;
 pub mod entry;
-#[cfg(limen_target)]
 pub mod units;
 pub mod utils;
 
