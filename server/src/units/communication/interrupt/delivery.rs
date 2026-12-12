@@ -175,11 +175,11 @@ impl<const N: usize> InterruptSource<N> {
             let mut next = hw.delivery;
             let mut result = None;
             let raise = match effect {
-                Effect::Software if hw.context.is_none() => true,
+                Effect::Software if hw.context().is_none() => true,
                 Effect::Software => return Err(Error::WrongSource),
                 Effect::Claim(claim, defer) => {
                     if (claim.controller(), claim.source()) != self.source()
-                        || hw.context != Some(claim.context())
+                        || hw.context() != Some(claim.context())
                     {
                         return Err(Error::WrongSource);
                     }

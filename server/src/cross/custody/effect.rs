@@ -52,11 +52,25 @@ impl<T> EffectLease<T> {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Edit {
+    Advancing(EffectTicket),
+    Removing(EffectTicket),
+}
+
+impl Edit {
+    fn ticket(self) -> EffectTicket {
+        match self {
+            Self::Advancing(ticket) | Self::Removing(ticket) => ticket,
+        }
+    }
+}
+
 /// Each actual Custody supplies its own slots and ongoing editing position.
 /// Returning a leased Pending value never releases that editing position.
 pub struct EffectStorage<T, const N: usize> {
     slots: [EffectSlot<T>; N],
-    editing: Option<EffectTicket>,
+    editing: Option<Edit>,
 }
 
 impl<T, const N: usize> EffectStorage<T, N> {
@@ -88,7 +102,7 @@ impl<T, const N: usize> Default for EffectStorage<T, N> {
 
 pub(crate) struct Effects<'a, T> {
     slots: &'a mut [EffectSlot<T>],
-    editing: &'a mut Option<EffectTicket>,
+    editing: &'a mut Option<Edit>,
 }
 
 impl<T> EffectSlot<T> {
@@ -110,7 +124,16 @@ impl<T> EffectSlot<T> {
 
 impl<T> Effects<'_, T> {
     pub(crate) fn editing(&self) -> Option<EffectTicket> {
-        *self.editing
+        self.editing.map(Edit::ticket)
+    }
+
+    pub(crate) fn require_removal(&mut self, ticket: EffectTicket) {
+        assert_eq!(self.editing(), Some(ticket));
+        *self.editing = Some(Edit::Removing(ticket));
+    }
+
+    pub(crate) fn removing(&self, id: ViewId) -> bool {
+        matches!(*self.editing, Some(Edit::Removing(ticket)) if ticket.projection == id)
     }
 
     pub(crate) fn vacant(&self) -> Result<Slot, Error> {
@@ -151,7 +174,7 @@ impl<T> Effects<'_, T> {
     }
 
     pub(crate) fn lease(&mut self, ticket: EffectTicket) -> Result<EffectLease<T>, Error> {
-        if self.editing.is_some_and(|original| original != ticket) {
+        if self.editing().is_some_and(|original| original != ticket) {
             return Err(Error::Busy);
         }
         self.retained(ticket)?;
@@ -162,14 +185,14 @@ impl<T> Effects<'_, T> {
         let EffectSlot::Accepted { native, .. } = original else {
             unreachable!("validated effect")
         };
-        *self.editing = Some(ticket);
+        self.editing.get_or_insert(Edit::Advancing(ticket));
         Ok(EffectLease { ticket, native })
     }
 
     pub(crate) fn return_lease(&mut self, lease: EffectLease<T>) {
         let original = &mut self.slots[lease.ticket.slot.index()];
         assert!(matches!(original, EffectSlot::Leased { ticket } if *ticket == lease.ticket));
-        assert_eq!(*self.editing, Some(lease.ticket));
+        assert_eq!(self.editing.map(Edit::ticket), Some(lease.ticket));
         *original = EffectSlot::Accepted {
             projection: lease.ticket.projection,
             native: lease.native,
@@ -181,7 +204,7 @@ impl<T> Effects<'_, T> {
     pub(crate) fn complete_edit(&mut self, ticket: EffectTicket) {
         self.retained(ticket)
             .expect("returned completed native effect");
-        assert_eq!(*self.editing, Some(ticket));
+        assert_eq!(*self.editing, Some(Edit::Advancing(ticket)));
         *self.editing = None;
     }
 
@@ -190,7 +213,7 @@ impl<T> Effects<'_, T> {
     pub(crate) fn settle(&mut self, lease: EffectLease<T>) {
         let original = &mut self.slots[lease.ticket.slot.index()];
         assert!(matches!(original, EffectSlot::Leased { ticket } if *ticket == lease.ticket));
-        assert_eq!(*self.editing, Some(lease.ticket));
+        assert_eq!(self.editing.map(Edit::ticket), Some(lease.ticket));
         *original = EffectSlot::Vacant;
         *self.editing = None;
     }

@@ -385,6 +385,7 @@ fn uncertain_enable_is_recovered_once_and_close_cancels_only_unissued_work() {
         let mut lease = Lease(RouteState::Prepared, 0);
         let control = (f.cage(), f.control);
         irq.attach(id, &lease).unwrap();
+        assert_eq!(irq.attach(id, &lease), Err(Error::Occupied));
         assert_eq!(irq.rearm(control, id, 1, Slow), Err(Error::Pending));
         let first = irq.rearm(control, id, 0, Slow).unwrap();
         assert_eq!(irq.rearm(control, id, 0, Slow), Err(Error::Pending));
@@ -415,6 +416,11 @@ fn uncertain_enable_is_recovered_once_and_close_cancels_only_unissued_work() {
         }
         assert!(irq.finalize(id, Slow).is_err());
         unsafe { irq.isolate(id, &mut lease) }.unwrap();
+        unsafe { irq.isolate(id, &mut lease) }.unwrap();
+        assert_eq!(
+            unsafe { irq.drive(first, &mut lease) },
+            Err(Error::WrongSource)
+        );
         irq.finalize(id, Slow).unwrap();
         let replacement = f.bind().unwrap();
         assert_ne!(replacement, id);

@@ -119,6 +119,14 @@ impl<const N: usize> State<N> {
         }
     }
 
+    fn phase(&self, id: BindingId) -> Result<Phase, Error> {
+        match self {
+            Self::Bound(binding, _) if binding.id() == id => Ok(Phase::Bound),
+            Self::Shutting(binding) if binding.id() == id => Ok(Phase::Shutting),
+            _ => Err(Error::Stale),
+        }
+    }
+
     fn lookup(&self, id: BindingId) -> Result<(&Binding, Option<Sender<N>>), Error> {
         match self {
             Self::Bound(binding, sender) if binding.id() == id => Ok((binding, Some(*sender))),
@@ -164,14 +172,7 @@ impl<const N: usize> InterruptSource<N> {
 
     /// Phase is an observation only. A branch can close before its sweep.
     pub fn inspect(&self, id: BindingId) -> Result<Phase, Error> {
-        self.state.acquire(|state| {
-            let (_, sender) = state.lookup(id)?;
-            Ok(if sender.is_some() {
-                Phase::Bound
-            } else {
-                Phase::Shutting
-            })
-        })?
+        self.state.acquire(|state| state.phase(id))?
     }
 }
 

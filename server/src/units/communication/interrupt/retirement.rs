@@ -166,7 +166,9 @@ impl<const N: usize> InterruptSource<N> {
             }
             let generation = original.generation;
             let hw = &original.hardware;
-            if hw.context.is_some() != native || (native && !hw.isolated) || !hw.delivery.drained()
+            if hw.context().is_some() != native
+                || (native && !hw.isolated())
+                || !hw.delivery.drained()
             {
                 return Err(Error::Pending);
             }
