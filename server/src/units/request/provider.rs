@@ -7,7 +7,7 @@ use {
             room::{Occupancy, Room},
             unit::{self, UnitId},
         },
-        cross::continuation::{ExecutionEntry, UnitPool, check_dispatchers},
+        cross::continuation::{ExecutionEntry, KernelBinding, UnitPool, check_dispatchers},
         units::request::{
             Contract, DispatchError, Error, Grant, Incoming, PreparedRoute, Provision,
             ReceiptRights, Rejection, RouteAccess, RouteSlot,
@@ -31,6 +31,20 @@ pub struct RouteTarget<'a> {
     pub cage: &'a CageOwner,
     pub receive: InitialReceive,
     pub rights: ReceiptRights,
+}
+
+impl RouteTarget<'_> {
+    fn check_binding(&self, binding: &KernelBinding) -> Result<(), Error> {
+        if !matches!(binding.entry, ExecutionEntry::User8004(_))
+            || binding
+                .cage
+                .as_ref()
+                .is_none_or(|cage| cage.reference() != self.cage.reference())
+        {
+            return Err(Error::Denied);
+        }
+        Ok(())
+    }
 }
 
 impl Routes {
@@ -129,26 +143,12 @@ impl Routes {
         plan.acquire(mode, |held| {
             let units = held.access(&self.units.state).ok_or(Error::Protection)?;
             let (binding, _) = units.live(target.unit)?;
-            if !matches!(binding.entry, ExecutionEntry::User8004(_))
-                || binding
-                    .cage
-                    .as_ref()
-                    .is_none_or(|cage| cage.reference() != target.cage.reference())
-            {
-                return Err(Error::Denied);
-            }
+            target.check_binding(binding)?;
             // Each Buffer invocation qualifies its actual User mapping.
             let inspect = supports_user_buffer() && binding.memory.native().is_some();
             if let Some(observer) = &observer {
                 let (binding, _) = units.live(observer.unit)?;
-                if !matches!(binding.entry, ExecutionEntry::User8004(_))
-                    || binding
-                        .cage
-                        .as_ref()
-                        .is_none_or(|cage| cage.reference() != observer.cage.reference())
-                {
-                    return Err(Error::Denied);
-                }
+                observer.check_binding(binding)?;
             }
             route.publish(
                 held,

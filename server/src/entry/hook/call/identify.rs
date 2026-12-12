@@ -114,7 +114,7 @@ fn identify(current: &Current, request: Identify) -> Result<RouteId, Error> {
             held,
             receipt,
             occupancy.unit().binding(),
-            request.required_mask,
+            request::ReceiptRights::for_identify(request.required_mask).ok_or(Error::Denied)?,
             request.inspect,
         )?)
     })?

@@ -70,10 +70,10 @@ impl RouteRef {
         held: &mut TurnAccess<'_>,
         receipt: Grant,
         current: ExecutionBindingId,
-        required: u8,
+        required: ReceiptRights,
         inspect: bool,
     ) -> Result<RouteId, Error> {
-        if !receipt.belongs_to(self) {
+        if !receipt.belongs_to(self) || (inspect && required != ReceiptRights::FULL) {
             return Err(Error::Denied);
         }
         receipt.observation(current, required)?;
@@ -103,14 +103,14 @@ impl Grant {
             ReceiptOperation::Poll | ReceiptOperation::Wait => ReceiptRights::STATUS,
             ReceiptOperation::Forget => ReceiptRights::FORGET,
         };
-        self.observe_held(held, current, required.mask())?
+        self.observe_held(held, current, required)?
             .ok_or(Error::Denied)
     }
 
     pub(crate) fn observation(
         self,
         current: ExecutionBindingId,
-        required: u8,
+        required: ReceiptRights,
     ) -> Result<bool, Error> {
         self.permits(current, required).ok_or(Error::Denied)
     }

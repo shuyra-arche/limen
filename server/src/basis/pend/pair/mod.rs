@@ -24,8 +24,12 @@ impl ReceiptRights {
     pub(crate) const FORGET: Self = Self(4);
     pub const FULL: Self = Self(Self::STATUS.0 | Self::BODY.0 | Self::FORGET.0);
 
-    pub(crate) const fn mask(self) -> u8 {
-        self.0
+    pub(crate) fn for_identify(mask: u8) -> Option<Self> {
+        (mask & Self::STATUS.0 != 0 && mask & !Self::FULL.0 == 0).then_some(Self(mask))
+    }
+
+    fn includes(self, required: Self) -> bool {
+        self.0 & required.0 == required.0
     }
 }
 
@@ -95,12 +99,16 @@ impl<S: Send> Grant<S> {
         self.reference == candidate
     }
 
-    pub(crate) fn permits(self, current: ExecutionBindingId, required: u8) -> Option<bool> {
+    pub(crate) fn permits(
+        self,
+        current: ExecutionBindingId,
+        required: ReceiptRights,
+    ) -> Option<bool> {
         let Role::Receipt { rights, audience } = self.role else {
             return None;
         };
-        (audience == current && rights.0 & required == required)
-            .then_some(rights.0 & ReceiptRights::BODY.0 != 0)
+        (audience == current && rights.includes(required))
+            .then_some(rights.includes(ReceiptRights::BODY))
     }
 
     pub(crate) fn plan_observation(self, plan: &mut TurnPlan<'_, '_>) -> Option<()> {
@@ -115,7 +123,7 @@ impl<S: Send> Grant<S> {
         self,
         held: &'a mut TurnAccess<'_>,
         current: ExecutionBindingId,
-        required: u8,
+        required: ReceiptRights,
     ) -> Result<Option<(&'a mut S, bool)>, cage::Error> {
         let Some(body) = self.permits(current, required) else {
             return Ok(None);

@@ -75,6 +75,37 @@ pub(in super::super) fn check_recall_wait(
     let provider = ExecutionProvider::new(&execution.units).unwrap();
     let receive = caller.reserve_initial(2).unwrap();
     let watch = observer.reserve_initial(1).unwrap();
+    // Neither a duplicate audience nor a different Unit presented with
+    // the caller's Cage can consume any part of the publication.
+    let wrong = caller.reserve_initial(1).unwrap();
+    for (unit, cage, receive_observer) in [(requestor, &observer, watch), (watcher, &caller, wrong)]
+    {
+        assert!(matches!(
+            provider.routes().open_with_observer(
+                &issuer,
+                &ROUTE,
+                records,
+                RouteTarget {
+                    unit: requestor,
+                    cage: &caller,
+                    receive,
+                    rights: ReceiptRights::FULL
+                },
+                RouteTarget {
+                    unit,
+                    cage,
+                    receive: receive_observer,
+                    rights: ReceiptRights::STATUS
+                },
+                Fast,
+            ),
+            Err(limen_server::units::request::Error::Denied)
+        ));
+        assert!(caller.receipts().initial_result(receive).unwrap().is_none());
+        assert!(observer.receipts().initial_result(watch).unwrap().is_none());
+    }
+    caller.receipts().cancel(wrong).unwrap();
+    caller.receipts().forget(wrong).unwrap();
     let (route, revoke) = provider
         .routes()
         .open_with_observer(
@@ -174,9 +205,11 @@ pub(in super::super) fn check_recall_wait(
     set_case_table(
         OBSERVER_CASES,
         &[
+            [FORGET, observation, 1, 0, 0, 0, 0, 3, 0, 0],
             [RECALL, observation, 1, 0, 0, 0, 0, 1 << 16, 0, 0],
             [BUFFER_RECALL, observation, 1, 1, 0, 0, 0, DONE, 0, 0],
             [RECALL, observation, 2, 1, 0, 0, 0, 3, 0, 0],
+            [RECALL, observation, 2, 0, 0, 0, 0, 3, 0, 0],
         ],
         BOOT_INPUT,
     );

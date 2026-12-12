@@ -76,6 +76,21 @@ have separate effects on authority and return custody. An output copy error
 preserves the operation phase in the [reply tag](../treaty/src/reply.rs).
 The continuation reserves five words and copies only the recorded length.
 
+### Receipt authority
+
+The provider checks both live User bindings and their actual Cages before
+publishing the pair and any independent Receipt together. Each Receipt has
+its own audience, rights and revocation branch. A paired status client uses
+Identify with mask 1. A separately supplied status Receipt has no Route to
+compare. Its issuer supplies request correlation and `Observer::from_receipt`
+retains only the handle. Neither construction reserves future access.
+
+Poll and Wait need status authority. Only body authority permits disclosure
+of result words or length. Forget requires its own right. At delivery the
+provider checks the parked observer's original holding, ancestry, relation
+and audience again. Revocation closes that return with Denied and leaves
+the original decision and other returns intact.
+
 ## Joint admission and return
 
 The [admission code](../server/src/units/request/admission.rs) probes for
