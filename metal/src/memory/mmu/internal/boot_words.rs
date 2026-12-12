@@ -40,7 +40,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         if !matches!(N, 2 | 6) {
             return Err(TableError::Scope);
         }
-        #[cfg(target_arch = "riscv64")]
+        #[cfg(all(limen_target, target_arch = "riscv64"))]
         {
             if input.1.overlaps(output.1) {
                 return Err(TableError::Scope);
@@ -61,7 +61,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
                 output,
             })
         }
-        #[cfg(not(target_arch = "riscv64"))]
+        #[cfg(not(all(limen_target, target_arch = "riscv64")))]
         {
             let _ = (input, output, mode);
             Err(TableError::Scope)
@@ -90,13 +90,13 @@ impl BootWords {
         if N == 0 || N > self.input_words {
             return None;
         }
-        #[cfg(target_arch = "riscv64")]
+        #[cfg(all(limen_target, target_arch = "riscv64"))]
         {
             use super::riscv64::user::words::{copy_profile, load_words};
             (Some(self.root) == context.root() && context.is_current() && copy_profile())
                 .then(|| unsafe { load_words(self.input) })
         }
-        #[cfg(not(target_arch = "riscv64"))]
+        #[cfg(not(all(limen_target, target_arch = "riscv64")))]
         {
             let _ = context;
             None
@@ -106,10 +106,16 @@ impl BootWords {
     /// # Safety
     /// Same as read, for this exact originally appointed writable position.
     pub unsafe fn write<const N: usize>(&self, context: Context, words: [u64; N]) -> bool {
-        if N == 0 || N > 5 {
+        unsafe { self.write_slice(context, &words) }
+    }
+
+    /// # Safety
+    /// The same live output appointment as [Self::write] covers the entire slice.
+    pub unsafe fn write_slice(&self, context: Context, words: &[u64]) -> bool {
+        if words.is_empty() || words.len() > 5 {
             return false;
         }
-        #[cfg(target_arch = "riscv64")]
+        #[cfg(all(limen_target, target_arch = "riscv64"))]
         {
             use super::riscv64::user::words::{copy_profile, store_words};
             if Some(self.root) != context.root() || !context.is_current() || !copy_profile() {
@@ -118,7 +124,7 @@ impl BootWords {
             unsafe { store_words(self.output, words) };
             true
         }
-        #[cfg(not(target_arch = "riscv64"))]
+        #[cfg(not(all(limen_target, target_arch = "riscv64")))]
         {
             let _ = (context, words);
             false

@@ -15,3 +15,20 @@ fn transfer_failure_preserves_phase_and_guarantee() {
         assert!(Tag::decode(word).is_err());
     }
 }
+
+#[test]
+fn all_defined_fields_round_trip_without_changing_other_fields() {
+    for transfer in 0..=16 {
+        for phase in 0..=7 {
+            for guarantee in 0..=3 {
+                let word = transfer | phase << 16 | guarantee << 24;
+                let tag = Tag::decode(word).unwrap();
+                assert_eq!(tag.encode(), word);
+                assert_eq!(
+                    tag.with_transport(Transport::Address).encode(),
+                    (word & !0xffff) | 10
+                );
+            }
+        }
+    }
+}

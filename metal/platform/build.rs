@@ -3,18 +3,19 @@ use std::{env, path::PathBuf};
 #[path = "src/riscv64/mod.rs"]
 mod riscv64;
 
+#[path = "../image/profile.rs"]
+mod profile;
+use profile::Profile;
+
 fn main() {
-    match env::var("TARGET").as_deref() {
-        Ok("riscv64gc-unknown-none-elf") => {
-            println!("cargo::metadata=image_format=elf");
-            println!("cargo::metadata=handoff=sbi");
-            rv64_elf();
-        }
-        Ok("aarch64-unknown-uefi" | "x86_64-unknown-uefi") => {
-            println!("cargo::metadata=image_format=pecoff");
-            println!("cargo::metadata=handoff=uefi");
-        }
-        _ => {}
+    println!("cargo::rerun-if-changed=build.rs");
+    let Some(profile) = Profile::current() else {
+        return;
+    };
+    println!("cargo::metadata=image_format={}", profile.image());
+    println!("cargo::metadata=handoff={}", profile.handoff());
+    if matches!(profile, Profile::Riscv64Sbi) {
+        rv64_elf();
     }
 }
 

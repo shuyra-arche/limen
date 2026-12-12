@@ -26,7 +26,7 @@ impl Routes {
         let mut probe = TurnWorkspace::<2>::new();
         let mut plan = probe.plan();
         request.cage.plan(&mut plan);
-        let _ = plan.insert(&self.units.state);
+        plan.include(&self.units.state);
         let entry = plan.acquire(TurnMode::Slow, |held| {
             let proof = self.call_cage(held, request.call.unit(), request.cage)?;
             request
@@ -39,8 +39,8 @@ impl Routes {
         let mut plan = work.plan_with_pins(&mut pins);
         route.plan_call(&mut plan);
         request.cage.plan(&mut plan);
-        let _ = plan.insert(&self.units.state);
-        let _ = plan.insert(&room.state);
+        plan.include(&self.units.state);
+        plan.include(&room.state);
         let entry = entry.and_then(|entry| {
             entry.plan_authority(&mut plan).map_err(reject_pend)?;
             Ok(entry)

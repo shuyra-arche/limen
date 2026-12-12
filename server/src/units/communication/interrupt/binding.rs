@@ -1,6 +1,6 @@
 //! Admission of the two original uses and the private sending position.
 
-use super::{Binding, BindingId, Error, InterruptSource, Sender, State};
+use super::{Binding, BindingId, Error, InterruptSource, Link, Sender, State};
 use crate::{
     basis::{
         pend::{
@@ -82,14 +82,14 @@ impl<const N: usize> InterruptSource<N> {
             uses: pair.map(|entry| entry.publish(held)),
         };
         *held.access(&self.state).expect("IRQ record") =
-            State::Bound(binding, Sender { tick, holding });
+            State::Registered(binding, Link::Bound(Sender { tick, holding }));
         Ok(BindingId(target))
     }
 
     pub(super) fn live(&self, id: BindingId) -> Result<([Registration; 2], Sender<N>), Error> {
         self.state.acquire(|state| {
-            let (binding, sender) = state.lookup(id)?;
-            Ok((binding.keys(), sender.ok_or(Error::Shutting)?))
+            let (binding, link) = state.lookup(id)?;
+            Ok((binding.keys(), link.sender()?))
         })?
     }
 
@@ -114,8 +114,8 @@ impl<const N: usize> InterruptSource<N> {
         id: BindingId,
         keys: [Registration; 2],
     ) -> Result<Sender<N>, Error> {
-        let (b, sender) = held.access(&self.state).expect("IRQ record").lookup(id)?;
-        let sender = sender.ok_or(Error::Shutting)?;
+        let (b, link) = held.access(&self.state).expect("IRQ record").lookup(id)?;
+        let sender = link.sender()?;
         if b.keys() != keys {
             return Err(Error::Stale);
         }

@@ -27,8 +27,7 @@ use {
 };
 
 use super::{
-    BOOT_INPUT, Fast, PAGE, ROUTE_CASES, limen_user_submit_start, pager_image, set_case_table,
-    user_address, write,
+    BOOT_INPUT, Fast, PAGE, ROUTE_CASES, pager_image, set_case_table, submit_entry, write,
 };
 
 use super::{OBSERVER_CASES, OBSERVER_STACK};
@@ -98,14 +97,22 @@ pub(in super::super) fn check(
     caller.receipts().forget(receive_sender).unwrap();
 
     let image = Image {
-        entry: user_address(&raw const limen_user_submit_start),
+        entry: submit_entry(),
         arguments: ROUTE_CASES as usize,
         readonly: (ROUTE_CASES as usize, (ROUTE_CASES + PAGE) as usize),
         ..pager_image()
     };
     let (units, room, dispatchers) = (&execution.units, &execution.room, &execution.dispatchers);
-    let requestor =
-        unsafe { create_user_local(units, image, binding, permit, caller.reference()) }.unwrap();
+    let requestor = unsafe {
+        create_user_local(
+            units,
+            limen_server::entry::hook::user(image),
+            binding,
+            permit,
+            caller.reference(),
+        )
+    }
+    .unwrap();
 
     let publish = |caller: &limen_server::basis::cage::CageOwner,
                    storage: &'static mut MaybeUninit<Issuer>,
@@ -141,6 +148,7 @@ pub(in super::super) fn check(
     let provider = unsafe { &*(&mut *(&raw mut PROVIDER)).write(provider) };
     let receive = caller.reserve_initial(2).unwrap();
     let route = provider
+        .routes()
         .open(
             &issuer,
             &ROUTE,
@@ -165,9 +173,7 @@ pub(in super::super) fn check(
     let first = 1u64 << 32;
     let program = first + 1;
     let words = unsafe {
-        super::ROUTES
-            .0
-            .get()
+        super::route_words()
             .cast::<u8>()
             .add((BOOT_INPUT - ROUTE_CASES) as usize)
             .cast::<[u64; 6]>()
@@ -258,12 +264,12 @@ pub(in super::super) fn check(
     let sleeper = unsafe {
         create_user_local(
             units,
-            Image {
+            limen_server::entry::hook::user(Image {
                 stack: (OBSERVER_STACK + PAGE) as usize,
                 writable_stack: (OBSERVER_STACK as usize, (OBSERVER_STACK + PAGE) as usize),
                 arguments: OBSERVER_CASES as usize,
                 ..image
-            },
+            }),
             binding,
             permit,
             driver.reference(),
@@ -273,6 +279,7 @@ pub(in super::super) fn check(
     let sign = unsafe { &*(&mut *(&raw mut SIGN)).write(SignProvider::new(units, tick).unwrap()) };
     let receive = driver.reserve_initial(2).unwrap();
     let wait = sign
+        .routes()
         .open(
             &sign_home,
             &WAIT,
@@ -421,10 +428,19 @@ pub(in super::super) fn check(
     };
     retire(&route);
     retire(&wait);
-    let watcher =
-        unsafe { create_user_local(units, image, binding, permit, observer.reference()) }.unwrap();
+    let watcher = unsafe {
+        create_user_local(
+            units,
+            limen_server::entry::hook::user(image),
+            binding,
+            permit,
+            observer.reference(),
+        )
+    }
+    .unwrap();
     let position = observer.reserve_initial(2).unwrap();
     let watch = provider
+        .routes()
         .open(
             &issuer,
             &ROUTE,

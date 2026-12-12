@@ -98,7 +98,7 @@ pub(in crate::memory::mmu::internal) mod words {
             mode: M::Mode,
         ) -> Result<(), TableError<M::Error>> {
             let address = self.user_words::<N>(address, owned, true, false, mode)?;
-            unsafe { store_words(address, words) };
+            unsafe { store_words(address, &words) };
             Ok(())
         }
 
@@ -171,7 +171,7 @@ pub(in crate::memory::mmu::internal) mod words {
         let address = address as usize;
         match write {
             Some(word) => {
-                unsafe { store_words(address, [word]) };
+                unsafe { store_words(address, &[word]) };
                 Some(word)
             }
             None => Some(unsafe { load_words::<1>(address) }[0]),
@@ -198,12 +198,9 @@ pub(in crate::memory::mmu::internal) mod words {
     }
 
     /// Same proof as load_words, and the retained leaf must be writable.
-    pub(in crate::memory::mmu::internal) unsafe fn store_words<const N: usize>(
-        address: usize,
-        words: [u64; N],
-    ) {
+    pub(in crate::memory::mmu::internal) unsafe fn store_words(address: usize, words: &[u64]) {
         let write_word = riscv_translation().write_user_word;
-        for (index, word) in words.into_iter().enumerate() {
+        for (index, word) in words.iter().enumerate() {
             unsafe { write_word(address + index * size_of::<u64>(), word.to_le()) };
         }
     }

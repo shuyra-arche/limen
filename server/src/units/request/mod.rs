@@ -5,19 +5,19 @@ mod provider;
 mod receipt;
 mod record;
 mod route;
+#[cfg(limen_target)]
 mod startup;
 
+pub(crate) use super::contract::{Contract, Operation};
 pub use crate::basis::pend::pair::ReceiptRights;
 pub use delivery::DispatchError;
 pub(crate) use delivery::result_for;
-pub use provider::RouteTarget;
-pub(super) use provider::{Routes, reject_cage, reject_pend};
-pub(crate) use record::{
-    AdmittedWait, Decision, History, Incoming, Observed, Operation, RecallWait, Rejection,
-    WaitTarget,
-};
-pub(crate) use route::{Contract, PreparedRoute, Provision, RouteRef};
+pub use provider::{RouteTarget, Routes};
+pub(super) use provider::{reject_cage, reject_pend};
+pub(crate) use record::{Decision, History, Incoming, Observed, RecallWait, Rejection};
 pub use route::{Grant, RouteAccess, RouteId, RouteSlot};
+pub(crate) use route::{PreparedRoute, Provision, RouteRef};
+#[cfg(limen_target)]
 pub use startup::StartupRoute;
 
 use crate::{

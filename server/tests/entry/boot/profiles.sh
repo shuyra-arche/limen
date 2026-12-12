@@ -5,7 +5,6 @@ root=$(git rev-parse --show-toplevel)
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
-rustc --edition 2024 -D warnings "$root/server/build.rs" -o "$scratch/build"
 rustc --edition 2024 -D warnings "$root/metal/platform/build.rs" -o "$scratch/platform"
 build() {
     TARGET=$1 CARGO_CFG_TARGET_ARCH=$2 CARGO_CFG_TARGET_OS=$3 "$scratch/build"
@@ -17,36 +16,41 @@ directives() {
 
 linker="$root/metal/platform/riscv64/linker.ld"
 [[ -f "$linker" ]]
-riscv64=$(build riscv64gc-unknown-none-elf riscv64 none | directives)
-expected=$(printf '%s\n' 'cargo::rustc-cfg=limen_target' 'cargo::rustc-cfg=limen_handoff="sbi"' \
-    'cargo::rustc-cfg=limen_firmware="sbi"' 'cargo::rustc-cfg=limen_image="elf"')
-[[ $riscv64 == "$expected" ]]
+for package in server metal verify/kernel; do
+    rustc --edition 2024 -D warnings "$root/$package/build.rs" -o "$scratch/build"
+    riscv64=$(build riscv64gc-unknown-none-elf riscv64 none | directives)
+    expected=$(printf '%s\n' 'cargo::rustc-cfg=limen_target' 'cargo::rustc-cfg=limen_handoff="sbi"' \
+        'cargo::rustc-cfg=limen_firmware="sbi"' 'cargo::rustc-cfg=limen_image="elf"')
+    [[ $riscv64 == "$expected" ]]
 
-expected=$(printf '%s\n' 'cargo::rustc-cfg=limen_target' 'cargo::rustc-cfg=limen_handoff="uefi"' \
-    'cargo::rustc-cfg=limen_image="pecoff"')
-[[ $(build x86_64-unknown-uefi x86_64 uefi | directives) == "$expected" ]]
-[[ $(build aarch64-unknown-uefi aarch64 uefi | directives) == "$expected" ]]
+    expected=$(printf '%s\n' 'cargo::rustc-cfg=limen_target' 'cargo::rustc-cfg=limen_handoff="uefi"' \
+        'cargo::rustc-cfg=limen_image="pecoff"')
+    [[ $(build x86_64-unknown-uefi x86_64 uefi | directives) == "$expected" ]]
+    [[ $(build aarch64-unknown-uefi aarch64 uefi | directives) == "$expected" ]]
 
-[[ -z $(build x86_64-unknown-linux-gnu x86_64 linux | directives) ]]
-[[ -z $(build aarch64-apple-darwin aarch64 macos | directives) ]]
-[[ -z $(build x86_64-unknown-none x86_64 none | directives) ]]
-[[ -z $(build aarch64-unknown-none aarch64 none | directives) ]]
-[[ -z $(build riscv64imac-unknown-none-elf riscv64 none | directives) ]]
-[[ -z $(build x86_64-unknown-uefi x86_64 none | directives) ]]
-[[ -z $(build aarch64-unknown-uefi x86_64 uefi | directives) ]]
+    [[ -z $(build x86_64-unknown-linux-gnu x86_64 linux | directives) ]]
+    [[ -z $(build aarch64-apple-darwin aarch64 macos | directives) ]]
+    [[ -z $(build x86_64-unknown-none x86_64 none | directives) ]]
+    [[ -z $(build aarch64-unknown-none aarch64 none | directives) ]]
+    [[ -z $(build riscv64imac-unknown-none-elf riscv64 none | directives) ]]
+    [[ -z $(build x86_64-unknown-uefi x86_64 none | directives) ]]
+    [[ -z $(build aarch64-unknown-uefi x86_64 uefi | directives) ]]
+done
 platform() {
-    TARGET=$1 CARGO_MANIFEST_DIR="$root/metal/platform" "$scratch/platform" |
+    TARGET=$1 CARGO_CFG_TARGET_ARCH=$2 CARGO_CFG_TARGET_OS=$3 CARGO_MANIFEST_DIR="$root/metal/platform" "$scratch/platform" |
         awk '/^cargo::metadata=/ { gsub(/\\/, "/"); print }'
 }
 expected=$(printf '%s\n' 'cargo::metadata=image_format=elf' 'cargo::metadata=handoff=sbi' \
     "cargo::metadata=elf_linker=$linker" 'cargo::metadata=image_load=0x80200000' \
     'cargo::metadata=dtb_window_end=0x88000000')
-[[ $(platform riscv64gc-unknown-none-elf) == "$expected" ]]
+[[ $(platform riscv64gc-unknown-none-elf riscv64 none) == "$expected" ]]
 expected=$(printf '%s\n' 'cargo::metadata=image_format=pecoff' 'cargo::metadata=handoff=uefi')
-[[ $(platform aarch64-unknown-uefi) == "$expected" ]]
-[[ $(platform x86_64-unknown-uefi) == "$expected" ]]
-[[ -z $(platform x86_64-unknown-linux-gnu) ]]
-[[ -z $(platform riscv64imac-unknown-none-elf) ]]
+[[ $(platform aarch64-unknown-uefi aarch64 uefi) == "$expected" ]]
+[[ $(platform x86_64-unknown-uefi x86_64 uefi) == "$expected" ]]
+[[ -z $(platform x86_64-unknown-linux-gnu x86_64 linux) ]]
+[[ -z $(platform riscv64imac-unknown-none-elf riscv64 none) ]]
+[[ -z $(platform aarch64-unknown-uefi x86_64 uefi) ]]
+[[ -z $(platform x86_64-unknown-uefi x86_64 none) ]]
 
 # Exercise each actual consumer with its direct Platform image metadata.
 CARGO_MANIFEST_DIR="$root/verify/build" \

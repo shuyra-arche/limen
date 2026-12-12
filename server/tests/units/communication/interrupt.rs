@@ -292,6 +292,8 @@ fn two_configurators_compete_then_retire_and_rebind() {
     assert_eq!(f.edges.capacity().unwrap().free, free - 2);
     assert_eq!(f.bind(), Err(Error::Occupied));
     assert_eq!(f.irq.notify(id, Slow), Err(Error::Shutting));
+    assert_eq!(f.irq.finalize(id, Slow), Err(Error::Pending));
+    assert_eq!(f.irq.inspect(id), Ok(Phase::Shutting));
     f.irq.retire_unprogrammed(id, Slow).unwrap();
     assert_eq!(f.edges.capacity().unwrap().free, free);
     let next = f.bind().unwrap();
@@ -385,6 +387,7 @@ fn uncertain_enable_is_recovered_once_and_close_cancels_only_unissued_work() {
         let mut lease = Lease(RouteState::Prepared, 0);
         let control = (f.cage(), f.control);
         irq.attach(id, &lease).unwrap();
+        assert_eq!(irq.attach(id, &lease), Err(Error::Occupied));
         assert_eq!(irq.rearm(control, id, 1, Slow), Err(Error::Pending));
         let first = irq.rearm(control, id, 0, Slow).unwrap();
         assert_eq!(irq.rearm(control, id, 0, Slow), Err(Error::Pending));
@@ -413,8 +416,15 @@ fn uncertain_enable_is_recovered_once_and_close_cancels_only_unissued_work() {
                 Ok(Progress::Cancelled)
             );
         }
-        assert!(irq.finalize(id, Slow).is_err());
+        assert_eq!(irq.finalize(id, Slow), Err(Error::Pending));
         unsafe { irq.isolate(id, &mut lease) }.unwrap();
+        unsafe { irq.isolate(id, &mut lease) }.unwrap();
+        assert_eq!(
+            unsafe { irq.drive(first, &mut lease) },
+            Err(Error::WrongSource)
+        );
+        assert_eq!(irq.retire_unprogrammed(id, Slow), Err(Error::Pending));
+        assert_eq!(irq.inspect(id), Ok(Phase::Shutting));
         irq.finalize(id, Slow).unwrap();
         let replacement = f.bind().unwrap();
         assert_ne!(replacement, id);

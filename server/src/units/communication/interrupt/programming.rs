@@ -1,6 +1,6 @@
 //! A single native destination, bounded original programming receipts and
 //! recovery through the retained controller route. No MMIO under a Turn.
-use super::{BindingId, Error, InterruptSource, State, delivery::Delivery};
+use super::{BindingId, Error, InterruptSource, Link, State, delivery::Delivery};
 use crate::{
     basis::pend::{CHAIN_TURNS, HOLDING_PINS, role::RolePermit},
     cross::holding::{CAGE_AUTHORITY_TURNS, HoldingSource, SourceError},
@@ -34,26 +34,84 @@ pub(super) struct History {
     pub(super) rows: [Option<Progress>; ROUNDS],
 }
 
+/// The original controller context survives uncertain retirement.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Association {
+    Software,
+    Ready(u64),
+    Occupied(u64),
+    Retiring(u64),
+    Isolated(u64),
+}
+
+pub(super) enum Retirement {
+    Unprogrammed,
+    Native,
+}
+
+enum Drive {
+    Finished(Progress),
+    Start,
+    Retry,
+}
+
+impl Progress {
+    fn issue(&mut self) -> Drive {
+        let action = match *self {
+            Self::Recorded => Drive::Start,
+            Self::Issuing | Self::Awaiting => Drive::Retry,
+            Self::Completed | Self::Cancelled | Self::Isolated => return Drive::Finished(*self),
+        };
+        *self = Self::Issuing;
+        action
+    }
+}
+
 pub(super) struct Hardware {
-    pub(super) context: Option<u64>,
+    association: Association,
     pub(super) rows: [Option<Progress>; ROUNDS],
     count: usize,
-    ready: bool,
     pub(super) delivery: Delivery,
-    retiring: bool,
-    pub(super) isolated: bool,
 }
 
 impl Hardware {
     pub(super) const EMPTY: Self = Self {
-        context: None,
+        association: Association::Software,
         rows: [None; ROUNDS],
         count: 0,
-        ready: false,
         delivery: Delivery::EMPTY,
-        retiring: false,
-        isolated: false,
     };
+
+    pub(super) fn context(&self) -> Option<u64> {
+        match self.association {
+            Association::Software => None,
+            Association::Ready(c)
+            | Association::Occupied(c)
+            | Association::Retiring(c)
+            | Association::Isolated(c) => Some(c),
+        }
+    }
+
+    pub(super) fn can_retire(&self, retirement: Retirement) -> bool {
+        self.delivery.drained()
+            && matches!(
+                (retirement, self.association),
+                (Retirement::Unprogrammed, Association::Software)
+                    | (Retirement::Native, Association::Isolated(_))
+            )
+    }
+
+    fn isolated(&self) -> bool {
+        matches!(self.association, Association::Isolated(_))
+    }
+
+    fn attach(&mut self, context: u64) -> Result<(), Error> {
+        if self.association != Association::Software {
+            return Err(Error::Occupied);
+        }
+        self.association = Association::Ready(context);
+        Ok(())
+    }
 
     pub(super) fn completed(&self) -> bool {
         self.count != 0 && self.rows[self.count - 1] == Some(Progress::Completed)
@@ -64,14 +122,17 @@ impl Hardware {
         binding: BindingId,
         round: u64,
     ) -> Result<ProgrammingId, Error> {
-        if self.context.is_none() || !self.ready || self.retiring || round != self.count as u64 {
+        let Association::Ready(context) = self.association else {
+            return Err(Error::Pending);
+        };
+        if round != self.count as u64 {
             return Err(Error::Pending);
         }
         let pos = self.count;
         let row = self.rows.get_mut(pos).ok_or(Error::Exhausted)?;
         *row = Some(Progress::Recorded);
         self.count += 1;
-        self.ready = false;
+        self.association = Association::Occupied(context);
         Ok(ProgrammingId {
             binding,
             round: pos,
@@ -79,7 +140,9 @@ impl Hardware {
     }
 
     pub(super) fn close(&mut self) {
-        self.ready = false;
+        if let Association::Ready(context) = self.association {
+            self.association = Association::Occupied(context);
+        }
         if self.count > 0 && self.rows[self.count - 1] == Some(Progress::Recorded) {
             self.rows[self.count - 1] = Some(Progress::Cancelled);
         }
@@ -102,18 +165,13 @@ impl<const N: usize> InterruptSource<N> {
             return Err(Error::WrongSource);
         }
         self.state.acquire(|state| {
-            let State::Bound(b, _) = state else {
+            let State::Registered(b, Link::Bound(_)) = state else {
                 return Err(Error::Shutting);
             };
             if b.id() != id {
                 return Err(Error::Stale);
             }
-            if b.hardware.context.is_some() {
-                return Err(Error::Occupied);
-            }
-            b.hardware.context = Some(context);
-            b.hardware.ready = true;
-            Ok(())
+            b.hardware.attach(context)
         })?
     }
 
@@ -146,25 +204,59 @@ impl<const N: usize> InterruptSource<N> {
         })?
     }
 
+    // Current and retired generations share one exact observation rule.
+    fn progress_held(
+        &self,
+        held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
+        id: ProgrammingId,
+    ) -> Result<Progress, Error> {
+        let state = held.access(&self.state).expect("IRQ record");
+        if let Ok(b) = state.original(id.binding) {
+            return b.hardware.row(id).copied();
+        }
+        held.access(&self.history)
+            .expect("history")
+            .as_ref()
+            .filter(|h| h.binding == id.binding)
+            .and_then(|h| h.rows.get(id.round))
+            .copied()
+            .flatten()
+            .ok_or(Error::Stale)
+    }
+
+    pub(super) fn observe_held(
+        &self,
+        held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
+        binding: BindingId,
+        round: Option<usize>,
+    ) -> Result<u64, Error> {
+        if let Some(round) = round {
+            return self
+                .progress_held(held, ProgrammingId { binding, round })
+                .map(|p| p as u64);
+        }
+        match held.access(&self.state).expect("IRQ record").phase(binding) {
+            Ok(super::Phase::Bound) => Ok(1),
+            Ok(super::Phase::Shutting) => Ok(2),
+            Err(_)
+                if held
+                    .access(&self.history)
+                    .expect("history")
+                    .as_ref()
+                    .is_some_and(|h| h.binding == binding) =>
+            {
+                Ok(3)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     pub fn inspect_programming(&self, id: ProgrammingId) -> Result<Progress, Error> {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
         plan.insert(&self.state).expect("IRQ record");
         plan.insert(&self.history).expect("retired generation");
-        plan.acquire(TurnMode::Fast, |held| {
-            let state = held.access(&self.state).expect("IRQ record");
-            if let Ok(b) = state.original(id.binding) {
-                return b.hardware.row(id).copied();
-            }
-            held.access(&self.history)
-                .expect("history")
-                .as_ref()
-                .filter(|h| h.binding == id.binding)
-                .and_then(|h| h.rows.get(id.round))
-                .copied()
-                .flatten()
-                .ok_or(Error::Stale)
-        })?
+        plan.acquire(TurnMode::Fast, |held| self.progress_held(held, id))?
     }
 
     /// Advance a recorded operation or recover a lost return. A controller
@@ -183,26 +275,15 @@ impl<const N: usize> InterruptSource<N> {
         if (controller, number) != self.source() {
             return Err(Error::WrongSource);
         }
-        let previous = self.state.acquire(|state| {
+        let action = self.state.acquire(|state| {
             let hw = &mut state.original(id.binding)?.hardware;
-            if hw.context != Some(context) || hw.retiring {
+            if !matches!(hw.association, Association::Occupied(c) | Association::Ready(c) if c == context) {
                 return Err(Error::WrongSource);
             }
-            let row = hw.row(id)?;
-            let prior = *row;
-            if matches!(
-                prior,
-                Progress::Recorded | Progress::Awaiting | Progress::Issuing
-            ) {
-                *row = Progress::Issuing;
-            }
-            Ok::<_, Error>(prior)
+            Ok(hw.row(id)?.issue())
         })??;
-        if !matches!(
-            previous,
-            Progress::Recorded | Progress::Awaiting | Progress::Issuing
-        ) {
-            return Ok(previous);
+        if let Drive::Finished(progress) = action {
+            return Ok(progress);
         }
         let result = match (id.round, route.state()) {
             (0, RouteState::Prepared | RouteState::Unconfirmed(RouteOperation::Publish)) => unsafe {
@@ -211,7 +292,7 @@ impl<const N: usize> InterruptSource<N> {
             (1.., RouteState::Masked | RouteState::Unconfirmed(RouteOperation::Resume)) => unsafe {
                 route.resume()
             },
-            (_, RouteState::Open) if previous != Progress::Recorded => Ok(()),
+            (_, RouteState::Open) if matches!(action, Drive::Retry) => Ok(()),
             _ => return Err(Error::Pending),
         };
         let progress = if result.is_ok() && route.state() == RouteState::Open {
@@ -242,7 +323,7 @@ impl<const N: usize> InterruptSource<N> {
             return Err(Error::Pending);
         }
         self.state.acquire(|state| {
-            let State::Bound(b, _) = state else {
+            let State::Registered(b, Link::Bound(_)) = state else {
                 return Err(Error::Shutting);
             };
             if b.id() != id.binding {
@@ -252,10 +333,14 @@ impl<const N: usize> InterruptSource<N> {
             if id.round + 1 != hw.count || !hw.completed() || !hw.delivery.drained() {
                 return Err(Error::Stale);
             }
-            if destination != hw.context.map(|c| (self.controller, c, self.number)) {
+            let (Association::Occupied(context) | Association::Ready(context)) = hw.association
+            else {
+                return Err(Error::WrongSource);
+            };
+            if destination != Some((self.controller, context, self.number)) {
                 return Err(Error::WrongSource);
             }
-            hw.ready = true;
+            hw.association = Association::Ready(context);
             Ok(())
         })?
     }
@@ -275,15 +360,18 @@ impl<const N: usize> InterruptSource<N> {
         let destination = route.destination();
         let status = route.state();
         self.state.acquire(|state| {
-            let State::Shutting(b) = state else {
+            let State::Registered(b, Link::Shutting) = state else {
                 return Err(Error::Pending);
             };
             if b.id() != id {
                 return Err(Error::Stale);
             }
             let hw = &mut b.hardware;
-            let context = hw.context.ok_or(Error::WrongSource)?;
-            if !(hw.retiring && status == RouteState::Retired)
+            let context = hw.context().ok_or(Error::WrongSource)?;
+            if !(matches!(
+                hw.association,
+                Association::Retiring(_) | Association::Isolated(_)
+            ) && status == RouteState::Retired)
                 && destination != Some((self.controller, context, self.number))
             {
                 return Err(Error::WrongSource);
@@ -294,7 +382,9 @@ impl<const N: usize> InterruptSource<N> {
             {
                 return Err(Error::Pending);
             }
-            hw.retiring = true;
+            if !hw.isolated() {
+                hw.association = Association::Retiring(context);
+            }
             Ok(())
         })??;
         if status != RouteState::Retired {
@@ -305,7 +395,11 @@ impl<const N: usize> InterruptSource<N> {
         }
         self.state.acquire(|state| {
             let hw = &mut state.original(id)?.hardware;
-            hw.isolated = true;
+            match hw.association {
+                Association::Retiring(context) => hw.association = Association::Isolated(context),
+                Association::Isolated(_) => (),
+                _ => return Err(Error::Stale),
+            }
             Ok(())
         })?
     }

@@ -16,7 +16,6 @@ use crate::{
 pub(in crate::basis::room) enum Park {
     Deadline(DeadlineId),
     Observed(TockId),
-    #[cfg(limen_target)]
     Call,
 }
 
@@ -162,7 +161,6 @@ impl RoomState {
         Ok(())
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn park_call(&mut self, call: Occupancy) -> Result<(), Error> {
         self.check_unfunded(call)?;
         self.check_continuing(call)?;
@@ -178,7 +176,6 @@ impl RoomState {
         Ok(())
     }
 
-    #[cfg(limen_target)]
     fn call_placement(&self, call: Occupancy) -> Result<Placement, Error> {
         let entry = self
             .admissions
@@ -194,12 +191,10 @@ impl RoomState {
 
     /// A published Call can acquire an observation while its owner is
     /// leaving. No successor is eligible until the original Vacate.
-    #[cfg(limen_target)]
     pub(crate) fn check_call_arm(&self, call: Occupancy) -> Result<(), Error> {
         self.call_placement(call).map(|_| ())
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn call_departed(&self, call: Occupancy) -> Result<(), Error> {
         if !matches!(self.call_placement(call)?, Placement::Waiting { .. }) {
             return Err(Error::Busy);
@@ -207,7 +202,6 @@ impl RoomState {
         Ok(())
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn withdraw_call(&mut self, call: Occupancy) -> Result<(), Error> {
         self.call_departed(call)?;
         let slot = self.admission_slot(call.unit(), call.admission())?;
@@ -215,7 +209,6 @@ impl RoomState {
         self.settle_call(call)
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn settle_call(&mut self, call: Occupancy) -> Result<(), Error> {
         self.settle_wait(call, Park::Call)
     }

@@ -82,7 +82,7 @@ impl Eq for Appointment {}
 
 impl Appointment {
     fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        let _ = plan.insert(&self.slot.0);
+        plan.include(&self.slot.0);
     }
 
     fn check(self, held: &mut TurnAccess<'_>) -> Result<(), IssueError> {

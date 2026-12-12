@@ -1,19 +1,16 @@
 //! Execution owns Submit. Provider return and inspection use the same
 //! request relationship as the original caller.
 mod submit;
+#[cfg(limen_target)]
+use crate::{
+    basis::cage::{CageLocator, LocalHandle},
+    units::request::StartupRoute,
+};
 
 use crate::{
-    basis::{
-        cage::{CageLocator, CageOwner, LocalHandle},
-        pend::{self, PendPool},
-        room::{Occupancy, Room},
-    },
+    basis::room::{Occupancy, Room},
     cross::continuation::UnitPool,
-    units::request::{
-        self, Contract, DispatchError, Grant, RouteAccess, RouteSlot, RouteTarget, Routes,
-        StartupRoute,
-    },
-    utils::sync::treaty::TurnMode,
+    units::request::{self, Contract, DispatchError, RouteAccess, Routes},
 };
 use metal::processor::treaty::DispatchSet;
 
@@ -30,6 +27,7 @@ impl ExecutionProvider {
 
     /// Appoint the exact pair for the first User. Startup rechecks it under
     /// the original provider and both installed authorities.
+    #[cfg(limen_target)]
     pub fn startup_route(
         &'static self,
         route: &'static RouteAccess,
@@ -39,37 +37,8 @@ impl ExecutionProvider {
         StartupRoute::new(&self.routes, route, cage, pair)
     }
 
-    pub fn open(
-        &self,
-        issuer: &CageOwner,
-        slot: &'static RouteSlot,
-        records: &'static PendPool<Grant>,
-        target: RouteTarget<'_>,
-        mode: TurnMode,
-    ) -> Result<RouteAccess, request::Error> {
-        self.routes.open(issuer, slot, records, target, mode)
-    }
-
-    pub fn open_with_observer(
-        &self,
-        issuer: &CageOwner,
-        slot: &'static RouteSlot,
-        records: &'static PendPool<Grant>,
-        target: RouteTarget<'_>,
-        observer: RouteTarget<'_>,
-        mode: TurnMode,
-    ) -> Result<(RouteAccess, pend::BranchRevoker), request::Error> {
-        self.routes
-            .open_with_observer(issuer, slot, records, target, observer, mode)
-    }
-
-    pub fn withdraw_call(
-        &self,
-        route: &RouteAccess,
-        room: &Room,
-        call: Occupancy,
-    ) -> Result<(), DispatchError> {
-        self.routes.withdraw_call(route, room, call)
+    pub fn routes(&self) -> &Routes {
+        &self.routes
     }
 
     /// Advance the original request and a pending execution return.

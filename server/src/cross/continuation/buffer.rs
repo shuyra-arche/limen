@@ -1,6 +1,6 @@
 //! Boot and pageable User buffers qualified in the exact continuing Unit.
 use super::{Current, Error, current::Running};
-use limen_treaty::routing::InspectRoute;
+const OUTPUT_LIMIT: u64 = crate::basis::unit::RETURN_WORDS as u64 * 8;
 use {
     crate::{
         basis::{
@@ -51,14 +51,10 @@ impl Current {
 
     /// Requalify this Unit and exact original appointed output before copying.
     pub fn write_boot_words(&self, output: BootOutput, words: [u64; 5]) -> Result<(), Error> {
-        self.write_boot_output(output, words)
+        self.write_boot_output(output, &words)
     }
 
-    pub(in crate::cross) fn write_boot_output<const N: usize>(
-        &self,
-        output: BootOutput,
-        words: [u64; N],
-    ) -> Result<(), Error> {
+    fn write_boot_output(&self, output: BootOutput, words: &[u64]) -> Result<(), Error> {
         let (source, native, link) = self.boot_word_source()?;
         if self.id() != output.unit
             || link != output.link
@@ -67,7 +63,7 @@ impl Current {
         {
             return Err(Error::Protection);
         }
-        unsafe { source.write(native, words) }
+        unsafe { source.write_slice(native, words) }
             .then_some(())
             .ok_or(Error::Protection)
     }
@@ -151,15 +147,15 @@ impl BufferAccess<'_> {
     }
 }
 
-pub(in crate::cross) enum UserOutput {
+pub(crate) enum UserOutput {
     Boot(BootOutput),
     Pageable(PageableOutput),
 }
 
 // A bounded reply can touch the starting page and at most one successor.
-const _: () = assert!(InspectRoute::OUTPUT_BYTES <= metal::memory::mmu::internal::PAGE_BYTES);
+const _: () = assert!(OUTPUT_LIMIT <= metal::memory::mmu::internal::PAGE_BYTES);
 
-pub(in crate::cross) struct PageableOutput {
+pub(crate) struct PageableOutput {
     link: LinkId,
     unit: UnitId,
     address: u64,
@@ -169,28 +165,11 @@ pub(in crate::cross) struct PageableOutput {
 }
 
 impl Current {
-    pub(in crate::cross) fn read_user_buffer(&self, address: u64) -> Result<[u64; 2], Error> {
-        match self.read_boot_words(address) {
-            Ok(words) => Ok(words),
-            Err(Error::Protection | Error::Unsupported) => {
-                let (link, position, first) =
-                    self.buffer_word(address, BufferWord::Read, None, None)?;
-                let next = address.checked_add(8).ok_or(Error::Protection)?;
-                let expected = (page(address) == page(next)).then_some(position);
-                let (_, _, second) =
-                    self.buffer_word(next, BufferWord::Read, Some(link), expected)?;
-                Ok([first, second])
-            }
-            Err(error) => Err(error),
-        }
-    }
-
-    /// Capture each word once, preserving the original link and the first
-    /// observed projection on each page of this fixed-size request.
-    pub(in crate::cross) fn read_extended_request(&self, address: u64) -> Result<[u64; 6], Error> {
+    /// Capture each word once under the original appointment or bounded View.
+    pub(crate) fn read_user_buffer<const N: usize>(&self, address: u64) -> Result<[u64; N], Error> {
         match self.boot_word_source() {
             Ok((source, native, _)) if source.accepts_input(native, address) => {
-                // Only a six-word appointment permits the full initial copy.
+                // The appointment must cover the entire capture.
                 unsafe { source.read_input(native) }.ok_or(Error::Protection)
             }
             Ok(_) | Err(Error::Protection | Error::Unsupported) => {
@@ -222,7 +201,7 @@ impl Current {
         Ok(input)
     }
 
-    pub(in crate::cross) fn prepare_user_output(
+    pub(crate) fn prepare_user_output(
         &self,
         address: u64,
         capacity: u64,
@@ -230,10 +209,7 @@ impl Current {
         match self.prepare_boot_output(address) {
             Ok(output) => Ok(UserOutput::Boot(output)),
             Err(Error::Protection | Error::Unsupported) => {
-                if capacity == 0
-                    || capacity > InspectRoute::OUTPUT_BYTES
-                    || !capacity.is_multiple_of(8)
-                {
+                if capacity == 0 || capacity > OUTPUT_LIMIT || !capacity.is_multiple_of(8) {
                     return Err(Error::Protection);
                 }
                 let (link, first, _) =
@@ -260,18 +236,17 @@ impl Current {
         }
     }
 
-    pub(in crate::cross) fn write_user_output<const N: usize>(
-        &self,
-        output: UserOutput,
-        words: [u64; N],
-    ) -> Result<(), Error> {
+    pub(crate) fn write_user_output(&self, output: UserOutput, words: &[u64]) -> Result<(), Error> {
         match output {
             UserOutput::Boot(output) => self.write_boot_output(output, words),
             UserOutput::Pageable(output) => {
-                if self.id() != output.unit || N == 0 || N as u64 > output.capacity / 8 {
+                if self.id() != output.unit
+                    || words.is_empty()
+                    || words.len() as u64 > output.capacity / 8
+                {
                     return Err(Error::Protection);
                 }
-                for (index, word) in words.into_iter().enumerate() {
+                for (index, word) in words.iter().copied().enumerate() {
                     let address = output.address + index as u64 * 8;
                     let position = if page(address) == page(output.address) {
                         output.first

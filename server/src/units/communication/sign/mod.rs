@@ -5,23 +5,34 @@ use source::{Observer, Source};
 use {
     crate::{
         basis::{
-            cage::CageOwner,
             copy::{CopyWaits, Queue, QueueId},
-            pend::{self, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS, PendPool},
+            pend::{self, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS},
             room::{Occupancy, Room},
-            sign::{Member, Tick, Tocks, WaitError, WaitOutcome, WaitSetId},
+            sign::{Member, RegistrationId, Tick, Tocks, WaitError, WaitOutcome, WaitSetId},
         },
         cross::continuation::UnitPool,
         units::request::{
-            self, AdmittedWait, Contract, Decision, Grant, Operation, Rejection, RouteAccess,
-            RouteSlot, WaitTarget,
+            self, Contract, Decision, Grant, Operation, Rejection, RouteAccess, RouteId,
         },
         utils::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnWorkspace},
     },
     metal::processor::treaty::DispatchSet,
 };
 
-use crate::units::request::{DispatchError, RouteTarget, Routes, reject_cage, reject_pend};
+use crate::units::request::{DispatchError, Routes, reject_cage, reject_pend};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct WaitTarget {
+    route: RouteId,
+    sequence: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::units) struct AdmittedWait {
+    target: WaitTarget,
+    member: Member,
+    link: RegistrationId,
+}
 
 /// Trusted publication and durable wait custody. A dispatcher need only
 /// receive this provider and the exact route to service its accepted wait.
@@ -57,37 +68,8 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
         })
     }
 
-    pub fn open(
-        &self,
-        issuer: &CageOwner,
-        slot: &'static RouteSlot,
-        records: &'static PendPool<Grant>,
-        target: RouteTarget<'_>,
-        mode: TurnMode,
-    ) -> Result<RouteAccess, request::Error> {
-        self.routes.open(issuer, slot, records, target, mode)
-    }
-
-    pub fn open_with_observer(
-        &self,
-        issuer: &CageOwner,
-        slot: &'static RouteSlot,
-        records: &'static PendPool<Grant>,
-        target: RouteTarget<'_>,
-        observer: RouteTarget<'_>,
-        mode: TurnMode,
-    ) -> Result<(RouteAccess, pend::BranchRevoker), request::Error> {
-        self.routes
-            .open_with_observer(issuer, slot, records, target, observer, mode)
-    }
-
-    pub fn withdraw_call(
-        &self,
-        route: &RouteAccess,
-        room: &Room,
-        call: Occupancy,
-    ) -> Result<(), DispatchError> {
-        self.routes.withdraw_call(route, room, call)
+    pub fn routes(&self) -> &Routes {
+        &self.routes
     }
 
     /// Publish the actual observation and Request Admitted together.
@@ -101,7 +83,7 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
         route.plan_call(&mut plan);
-        let _ = plan.insert(&room.state);
+        plan.include(&room.state);
         let pending = plan.acquire(TurnMode::Slow, |held| {
             let original = route.work(held, &self.routes.supply)?;
             let pending = original.pending();
@@ -127,7 +109,7 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
         let mut probe = TurnWorkspace::<2>::new();
         let mut plan = probe.plan();
         request.cage.plan(&mut plan);
-        let _ = plan.insert(&units.state);
+        plan.include(&units.state);
         let inputs = plan.acquire(TurnMode::Slow, |held| {
             let proof = self
                 .routes
@@ -149,9 +131,9 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
         let mut plan = work.plan_with_pins(&mut pins);
         route.plan_call(&mut plan);
         request.cage.plan(&mut plan);
-        let _ = plan.insert(&units.state);
-        let _ = plan.insert(&room.state);
-        let _ = plan.insert(&self.tocks);
+        plan.include(&units.state);
+        plan.include(&room.state);
+        plan.include(&self.tocks);
         self.source.plan(&mut plan);
         let inputs = inputs.and_then(|(entry, observer)| {
             entry.plan_authority(&mut plan).map_err(reject_pend)?;
@@ -196,7 +178,16 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
                 .expect("original Route");
             match result {
                 Ok(Armed::Immediate(decision)) => original.resolve(pending, decision),
-                Ok(Armed::Wait(wait)) => original.publish_wait(pending, wait),
+                Ok(Armed::Wait(wait)) => {
+                    assert_eq!(
+                        wait.target,
+                        WaitTarget {
+                            route: route.id(),
+                            sequence: pending.0
+                        }
+                    );
+                    original.accept(pending, wait)
+                }
                 Err(reason) => original.resolve(pending, Decision::Rejected(reason)),
             }
             Ok(true)
@@ -276,7 +267,7 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
         let mut plan = work.plan();
         route.plan_call(&mut plan);
         plan.acquire(TurnMode::Slow, |held| {
-            Ok(route.work(held, &self.routes.supply)?.admitted_wait())
+            Ok(route.work(held, &self.routes.supply)?.obligation())
         })?
     }
 
@@ -296,13 +287,13 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
             let mut plan = work.plan_with_pins(&mut pins);
             route.plan_call(&mut plan);
             self.source.plan(&mut plan);
-            let _ = plan.insert(&self.tocks);
+            plan.include(&self.tocks);
             grant
                 .plan_admission(&mut plan)
                 .map_err(request::Error::from)?;
             plan.acquire(TurnMode::Slow, |held| {
                 let record = route.work(held, &self.routes.supply)?;
-                if record.admitted_wait() != Some(original) {
+                if record.obligation() != Some(original) {
                     return Ok(false);
                 }
                 let withdrawn = record.initial().is_none();
@@ -346,7 +337,7 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
                 route
                     .work(held, &self.routes.supply)
                     .expect("original Route")
-                    .resolve_wait(original, wait_decision(answer.outcome, detail));
+                    .settle(original, wait_decision(answer.outcome, detail));
                 Ok(true)
             })?
         })();

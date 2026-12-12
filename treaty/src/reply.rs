@@ -5,43 +5,43 @@ use crate::routing::Error;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Transport {
-    Ok,
-    Unknown,
-    Invalid,
-    Denied,
-    Stale,
-    Busy,
-    Capacity,
-    Expired,
-    AlreadyPublished,
-    InvalidSequence,
-    Address,
-    OutputSize,
-    Unsupported,
-    Interrupted,
-    NotAdmitted,
-    Deadline,
-    BudgetExhausted,
+    Ok = 0,
+    Unknown = 1,
+    Invalid = 2,
+    Denied = 3,
+    Stale = 4,
+    Busy = 5,
+    Capacity = 6,
+    Expired = 7,
+    AlreadyPublished = 8,
+    InvalidSequence = 9,
+    Address = 10,
+    OutputSize = 11,
+    Unsupported = 12,
+    Interrupted = 13,
+    NotAdmitted = 14,
+    Deadline = 15,
+    BudgetExhausted = 16,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Phase {
-    Unobserved,
-    Received,
-    Admitted,
-    Rejected,
-    Done,
-    Failed,
-    Forgotten,
-    Unpublished,
+    Unobserved = 0,
+    Received = 1,
+    Admitted = 2,
+    Rejected = 3,
+    Done = 4,
+    Failed = 5,
+    Forgotten = 6,
+    Unpublished = 7,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Guarantee {
-    None,
-    Pending,
-    Met,
-    Lost,
+    None = 0,
+    Pending = 1,
+    Met = 2,
+    Lost = 3,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -52,6 +52,22 @@ pub struct Tag {
 }
 
 impl Tag {
+    pub const fn new(transport: Transport, phase: Phase) -> Self {
+        Self {
+            transport,
+            phase,
+            guarantee: Guarantee::None,
+        }
+    }
+
+    pub const fn encode(self) -> u64 {
+        self.transport as u64 | ((self.phase as u64) << 16) | ((self.guarantee as u64) << 24)
+    }
+
+    pub const fn with_transport(self, transport: Transport) -> Self {
+        Self { transport, ..self }
+    }
+
     /// The guarantee match includes the reserved high bits, which must be zero.
     pub fn decode(word: u64) -> Result<Self, Error> {
         let transport = match word & 0xffff {

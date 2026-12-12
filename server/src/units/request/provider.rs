@@ -18,7 +18,9 @@ use {
     metal::processor::treaty::DispatchSet,
 };
 
-pub(in crate::units) struct Routes {
+/// Publication and withdrawal in one provider namespace. Only the
+/// provider constructs it and can advance its retained business decisions.
+pub struct Routes {
     pub(in crate::units) units: &'static UnitPool,
     pub(in crate::units) supply: Provision,
     contract: Contract,
@@ -121,7 +123,7 @@ impl Routes {
         }
         let mut workspace = TurnWorkspace::<8>::new();
         let mut plan = workspace.plan();
-        let _ = plan.insert(&self.units.state);
+        plan.include(&self.units.state);
         self.supply.plan(&mut plan);
         route.plan(&mut plan);
         plan.acquire(mode, |held| {

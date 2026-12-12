@@ -29,7 +29,7 @@ impl CageTarget {
             Self::Fresh(storage) => storage,
             Self::Existing(reference) => reference.storage,
         };
-        let _ = plan.insert(&storage.state);
+        plan.include(&storage.state);
     }
 
     /// Put the sole Fresh preparation or an Existing retention in the

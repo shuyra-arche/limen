@@ -6,7 +6,7 @@ use core::num::NonZeroU64;
 use {
     limen_treaty::{
         control::{Control, DecodeError, decode},
-        routing::{Identify, Kind, Selector},
+        reply::{Phase, Tag, Transport},
     },
     metal::model::InternalAddress,
 };
@@ -18,54 +18,64 @@ use {
     },
     metal::processor::treaty::{
         self, Continuation, MeterExit, Terminal,
-        user::{self, FundedStep, Image},
+        user::{self, FundedStep},
     },
 };
 
 use super::{Current, Error, ExecutionEntry, current::Running, with_unit_room};
 
-const UNKNOWN: u64 = 1;
-const INVALID: u64 = 2;
-const BUSY: u64 = 5;
-const EXPIRED: u64 = 7;
-const ALREADY_PUBLISHED: u64 = 8;
-const INVALID_SEQUENCE: u64 = 9;
-const UNSUPPORTED: u64 = 12;
-const DONE: u64 = 4 << 16;
-const FORGOTTEN: u64 = 6 << 16;
-
-struct Yield {
-    watermark: u64,
-    retained: bool,
+enum Yield {
+    Vacant(u64),
+    Retained(NonZeroU64),
 }
 
 impl Yield {
-    fn next(&self, sequence: NonZeroU64) -> Result<(), u64> {
-        if sequence.get() <= self.watermark {
-            return Err(if sequence.get() == self.watermark && self.retained {
-                ALREADY_PUBLISHED
-            } else {
-                EXPIRED
+    fn watermark(&self) -> u64 {
+        match *self {
+            Self::Vacant(last) => last,
+            Self::Retained(sequence) => sequence.get(),
+        }
+    }
+
+    fn publish(&mut self, sequence: NonZeroU64) -> Result<(), Transport> {
+        let last = self.watermark();
+        if sequence.get() <= last {
+            return Err(match *self {
+                Self::Retained(original) if original == sequence => Transport::AlreadyPublished,
+                _ => Transport::Expired,
             });
         }
-        if self.watermark.checked_add(1) != Some(sequence.get()) {
-            return Err(INVALID_SEQUENCE);
+        if last.checked_add(1) != Some(sequence.get()) {
+            return Err(Transport::InvalidSequence);
         }
-        if self.retained {
-            return Err(BUSY);
+        if matches!(self, Self::Retained(_)) {
+            return Err(Transport::Busy);
         }
+        *self = Self::Retained(sequence);
         Ok(())
     }
 
-    fn result(&self, sequence: NonZeroU64) -> u64 {
-        if sequence.get() > self.watermark {
-            INVALID_SEQUENCE
-        } else if sequence.get() != self.watermark || !self.retained {
-            EXPIRED
-        } else {
-            DONE
+    fn observe(&self, sequence: NonZeroU64) -> Result<Phase, Transport> {
+        match *self {
+            Self::Retained(original) if original == sequence => Ok(Phase::Done),
+            _ if sequence.get() > self.watermark() => Err(Transport::InvalidSequence),
+            _ => Err(Transport::Expired),
         }
     }
+
+    fn forget(&mut self, sequence: NonZeroU64) -> Result<Phase, Transport> {
+        self.observe(sequence)?;
+        *self = Self::Vacant(sequence.get());
+        Ok(Phase::Forgotten)
+    }
+}
+
+fn reply(result: Result<Phase, Transport>) -> [u64; 3] {
+    let tag = match result {
+        Ok(phase) => Tag::new(Transport::Ok, phase),
+        Err(error) => Tag::new(error, Phase::Unobserved),
+    };
+    [tag.encode(), 0, 0]
 }
 
 fn fault(pc: Option<u64>) -> End {
@@ -110,7 +120,12 @@ fn funded_execution<'a>(
     Ok((running, context))
 }
 
-pub(in crate::cross) fn run(current: &mut Current, image: Image, terminal: Terminal) -> End {
+pub(in crate::cross) fn run(
+    current: &mut Current,
+    program: super::UserProgram,
+    terminal: Terminal,
+) -> End {
+    let image = program.image;
     let funded = current.is_funded();
     let context = if funded {
         funded_execution(current, true)
@@ -126,10 +141,7 @@ pub(in crate::cross) fn run(current: &mut Current, image: Image, terminal: Termi
     let Some(mut ready) = (unsafe { user::prepare(image, context, funded) }) else {
         return fault(None);
     };
-    let mut yielding = Yield {
-        watermark: 0,
-        retained: false,
-    };
+    let mut yielding = Yield::Vacant(0);
     let mut pc = Some(image.entry as u64);
     loop {
         let observed = if funded {
@@ -237,73 +249,45 @@ pub(in crate::cross) fn run(current: &mut Current, image: Image, terminal: Termi
             return fault(pc);
         };
         let reply = match decode(selector, words) {
-            Err(DecodeError::Routed) if funded => [UNSUPPORTED, 0, 0],
-            Err(DecodeError::Routed) => routed(current, selector, words),
-            decoded => [
-                match decoded {
-                    Ok(Control::Exit(value)) if funded => return End::Returned { value },
-                    Ok(Control::Exit(value)) => match current.exit_user(value) {
-                        Ok(never) => match never {},
-                        Err(_) => return fault(pc),
-                    },
-                    Ok(Control::Yield(sequence)) => match yielding.next(sequence) {
-                        Err(tag) => tag,
-                        Ok(()) => {
-                            // Advance and retain only this original request. Normal
-                            // Room Yield supplies the next occupied continuation.
-                            yielding.watermark = sequence.get();
-                            yielding.retained = true;
-                            if funded {
-                                let Ok((running, _)) = funded_execution(current, false) else {
-                                    return fault(pc);
-                                };
-                                let Some(context) = running
-                                    .local
-                                    .record_metered_exit(running.occupancy, MeterExit::UserYielded)
-                                else {
-                                    return fault(pc);
-                                };
-                                unsafe { running.local.leave(running.occupancy, context) };
-                            } else if current.yield_now().is_err() {
-                                return fault(pc);
-                            }
-                            DONE
-                        }
-                    },
-                    Ok(Control::Poll(sequence) | Control::Wait(sequence)) => {
-                        yielding.result(sequence)
+            Err(DecodeError::Routed) => match program.route {
+                Some(route) if !funded => route(current, selector, words),
+                _ => reply(Err(Transport::Unsupported)),
+            },
+            Err(DecodeError::Unknown) => reply(Err(Transport::Unknown)),
+            Err(DecodeError::Invalid) => reply(Err(Transport::Invalid)),
+            Ok(Control::Exit(value)) if funded => return End::Returned { value },
+            Ok(Control::Exit(value)) => match current.exit_user(value) {
+                Ok(never) => match never {},
+                Err(_) => return fault(pc),
+            },
+            Ok(Control::Yield(sequence)) => match yielding.publish(sequence) {
+                Err(error) => reply(Err(error)),
+                Ok(()) => {
+                    if funded {
+                        let Ok((running, _)) = funded_execution(current, false) else {
+                            return fault(pc);
+                        };
+                        let Some(context) = running
+                            .local
+                            .record_metered_exit(running.occupancy, MeterExit::UserYielded)
+                        else {
+                            return fault(pc);
+                        };
+                        unsafe { running.local.leave(running.occupancy, context) };
+                    } else if current.yield_now().is_err() {
+                        return fault(pc);
                     }
-                    Ok(Control::Forget(sequence)) => {
-                        let result = yielding.result(sequence);
-                        if result == DONE {
-                            yielding.retained = false;
-                            FORGOTTEN
-                        } else {
-                            result
-                        }
-                    }
-                    Err(DecodeError::Unknown) => UNKNOWN,
-                    Err(DecodeError::Invalid) => INVALID,
-                    Err(DecodeError::Routed) => unreachable!("routed call"),
-                },
-                0,
-                0,
-            ],
+                    reply(Ok(Phase::Done))
+                }
+            },
+            Ok(Control::Poll(sequence) | Control::Wait(sequence)) => {
+                reply(yielding.observe(sequence))
+            }
+            Ok(Control::Forget(sequence)) => reply(yielding.forget(sequence)),
         };
         let Some(next) = frame.reply(reply) else {
             return fault(pc);
         };
         ready = next;
     }
-}
-
-fn routed(current: &Current, word: u64, words: [u64; 6]) -> [u64; 3] {
-    let selector = Selector::decode(word).expect("classified selector");
-    if selector.kind() == Kind::Recall && words[2] == 2 {
-        return match Identify::capture(selector, words) {
-            Ok(request) => super::call::identify(current, request),
-            Err(_) => [INVALID, 0, 0],
-        };
-    }
-    super::call::reply(current, selector, words)
 }

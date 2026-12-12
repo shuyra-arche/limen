@@ -50,12 +50,12 @@ impl From<pend::Error> for Error {
 }
 
 /// Failure to resolve the exact existing Unit holding for one operation.
-pub(in crate::cross) enum AuthorizationError {
+pub(crate) enum AuthorizationError {
     Source(SourceError),
     Denied,
 }
 
-pub(in crate::cross) fn authorize(
+pub(crate) fn authorize(
     source: &Admission<UnitPermit>,
     held: &mut TurnAccess<'_>,
     rights: UnitRights,

@@ -96,7 +96,7 @@ impl CageSource<'_> {
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
         self.reference().plan(plan);
         if let Origin::Bound { current, .. } = self.0 {
-            let _ = plan.insert(&current.source_unit().0.state);
+            plan.include(&current.source_unit().0.state);
         }
     }
 

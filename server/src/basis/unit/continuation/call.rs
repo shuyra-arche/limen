@@ -10,9 +10,36 @@ pub(super) const POSITIONS: usize = metal::processor::treaty::user::supported() 
 #[derive(Clone, Copy)]
 pub(crate) enum CallResult {
     Register([u64; 3]),
-    Buffer8 { tag: u32, words: [u64; 1] },
-    Buffer16 { tag: u32, words: [u64; 2] },
-    Buffer40 { tag: u32, words: [u64; 5] },
+    Buffer(ReturnBuffer),
+}
+
+/// Prepaid continuation capacity, in words. Length is checked at construction.
+pub(crate) const RETURN_WORDS: usize = 5;
+
+#[derive(Clone, Copy)]
+pub(crate) struct ReturnBuffer {
+    pub(crate) tag: limen_treaty::reply::Tag,
+    length: u8,
+    words: [u64; RETURN_WORDS],
+}
+
+impl CallResult {
+    pub(crate) fn buffer<const N: usize>(tag: limen_treaty::reply::Tag, input: [u64; N]) -> Self {
+        const { assert!(N > 0 && N <= RETURN_WORDS && N <= u8::MAX as usize) };
+        let mut words = [0; RETURN_WORDS];
+        words[..N].copy_from_slice(&input);
+        Self::Buffer(ReturnBuffer {
+            tag,
+            length: N as u8,
+            words,
+        })
+    }
+}
+
+impl ReturnBuffer {
+    pub(crate) fn words(&self) -> &[u64] {
+        &self.words[..usize::from(self.length)]
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -49,7 +76,7 @@ impl<Binding: 'static> Units<Binding> {
         };
         let slot = bound.material.stack.call()?;
         if slot.is_some() || !matches!(bound.material.resume, None | Some(Resume::Stack)) {
-            return Err(Error::WaitResult);
+            return Err(Error::CallState);
         }
         Ok(CallPark {
             slot,
@@ -65,7 +92,7 @@ impl<Binding: 'static> Units<Binding> {
         let slot = bound.material.stack.call()?;
         match slot {
             Some(Call::Parked(original)) if *original == call => Ok(CallRecipient(slot, call)),
-            _ => Err(Error::WaitResult),
+            _ => Err(Error::CallState),
         }
     }
 
@@ -79,7 +106,7 @@ impl<Binding: 'static> Units<Binding> {
                 *slot = None;
                 Ok(result)
             }
-            _ => Err(Error::WaitResult),
+            _ => Err(Error::CallState),
         }
     }
 }

@@ -1,8 +1,8 @@
 # Limen tests
 
 The workspace defaults to the native Host target. Ordinary contracts use Rust's
-native harness. Owner-local assertions live under `tests/entry`, `tests/basis`
-and `tests/metal`. Private unit tests are declared by the production owner;
+native harness. Owner-local assertions live under `tests/entry`, `tests/basis`,
+`tests/units` and `tests/metal`. Private unit tests are declared by the production owner;
 public Metal Host contracts are discovered automatically through the standard
 `server/tests/metal/main.rs` integration root of `limen-server`. The Rust
 library crate uses the default Cargo-derived name `limen_server`. The public
@@ -15,6 +15,12 @@ Native images in the verification workspace link the same kernel modules through
 the `guest-kernel` crate root. That root includes the private owner fixtures for
 installation, delivery and retirement contention. The ordinary `limen-server`
 crate omits those fixtures on every target.
+
+The RV64 `owned-root` image supplies the mapped User pages, assembly entry
+points and controller fixtures. The call sequences and expected results live
+under `tests/units/routed`. They run in that same image so admission, delivery
+and return are exercised against the original mappings. Host tests under
+`tests/units/request.rs` check the retained record independently of those pages.
 
 Run from the repository root to select the pinned toolchain.
 

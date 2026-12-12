@@ -12,7 +12,10 @@ use crate::{
     },
     utils::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnWorkspace},
 };
-use limen_treaty::routing::Form;
+use limen_treaty::{
+    reply::{Phase, Tag, Transport},
+    routing::Form,
+};
 use metal::processor::treaty::DispatchSet;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -55,30 +58,13 @@ impl From<TurnAcquireError> for DispatchError {
 
 pub(crate) fn result_for(decision: Decision, buffer: bool, body: bool) -> CallResult {
     if buffer && body {
+        let tag = decision.tag();
         match decision {
-            Decision::Inspected(body) => {
-                return CallResult::Buffer40 {
-                    tag: 4 << 16,
-                    words: body.words(),
-                };
-            }
-            Decision::Rejected(reason) => {
-                return CallResult::Buffer16 {
-                    tag: 3 << 16,
-                    words: [reason as u64, 0],
-                };
-            }
-            Decision::Word(value) => {
-                return CallResult::Buffer8 {
-                    tag: 4 << 16,
-                    words: [value],
-                };
-            }
+            Decision::Inspected(body) => return CallResult::buffer(tag, body.words()),
+            Decision::Rejected(reason) => return CallResult::buffer(tag, [reason as u64, 0]),
+            Decision::Word(value) => return CallResult::buffer(tag, [value]),
             Decision::Identity(words) | Decision::Wait(words) => {
-                return CallResult::Buffer16 {
-                    tag: 4 << 16,
-                    words,
-                };
+                return CallResult::buffer(tag, words);
             }
             Decision::Done => (),
         }
@@ -89,7 +75,7 @@ pub(crate) fn result_for(decision: Decision, buffer: bool, body: bool) -> CallRe
 impl Routes {
     /// Recover a committed return from the provider's retained record,
     /// or close a revoked observation. This path cannot admit business work.
-    pub fn recover_call(
+    pub(in crate::units) fn recover_call(
         &self,
         route: &RouteAccess,
         room: &Room,
@@ -99,8 +85,8 @@ impl Routes {
         let mut probe = TurnWorkspace::<3>::new();
         let mut plan = probe.plan();
         route.plan_call(&mut plan);
-        let _ = plan.insert(&self.units.state);
-        let _ = plan.insert(&room.state);
+        plan.include(&self.units.state);
+        plan.include(&room.state);
         let (returned, observer) = plan.acquire(TurnMode::Slow, |held| {
             let original = route.work(held, &self.supply)?;
             if let (Some((call, form)), Some(decision)) = (original.initial(), original.decision())
@@ -120,8 +106,8 @@ impl Routes {
         let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = work.plan_with_pins(&mut pins);
         route.plan_call(&mut plan);
-        let _ = plan.insert(&self.units.state);
-        let _ = plan.insert(&room.state);
+        plan.include(&self.units.state);
+        plan.include(&room.state);
         observer.cage.plan(&mut plan);
         let authority = match observer.holding.plan_authority(&mut plan) {
             Ok(()) => true,
@@ -140,7 +126,11 @@ impl Routes {
                 Err(Rejection::Denied)
             };
             let result = match (body, decision) {
-                (Err(_), _) => CallResult::Register([3, 0, 0]),
+                (Err(_), _) => CallResult::Register([
+                    Tag::new(Transport::Denied, Phase::Unobserved).encode(),
+                    0,
+                    0,
+                ]),
                 (Ok(body), Some(decision)) => result_for(decision, observer.buffer, body),
                 (Ok(_), None) => return Ok(false),
             };
@@ -182,8 +172,8 @@ impl Routes {
         let mut work = TurnWorkspace::<3>::new();
         let mut plan = work.plan();
         route.plan_call(&mut plan);
-        let _ = plan.insert(&self.units.state);
-        let _ = plan.insert(&room.state);
+        plan.include(&self.units.state);
+        plan.include(&room.state);
         plan.acquire(TurnMode::Slow, |held| {
             let original = route.work(held, &self.supply)?;
             if !original
@@ -200,7 +190,11 @@ impl Routes {
                 .expect("original owners");
             let recipient = units.call_recipient(call)?;
             room.withdraw_call(call)?;
-            recipient.publish(CallResult::Register([13, 0, 0]));
+            recipient.publish(CallResult::Register([
+                Tag::new(Transport::Interrupted, Phase::Unobserved).encode(),
+                0,
+                0,
+            ]));
             route
                 .work(held, &self.supply)
                 .expect("original Route")

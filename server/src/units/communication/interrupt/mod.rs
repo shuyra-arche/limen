@@ -2,9 +2,7 @@
 //! Hardware reception and programming remain with the controller.
 
 mod binding;
-#[cfg(limen_target)]
 mod provider;
-#[cfg(limen_target)]
 pub use provider::InterruptProvider;
 mod delivery;
 mod programming;
@@ -105,24 +103,44 @@ struct Sender<const N: usize> {
     holding: HoldingAccess<SignPermit>,
 }
 
+#[derive(Clone, Copy)]
+enum Link<const N: usize> {
+    Bound(Sender<N>),
+    Shutting,
+}
+
+impl<const N: usize> Link<N> {
+    fn sender(self) -> Result<Sender<N>, Error> {
+        match self {
+            Self::Bound(sender) => Ok(sender),
+            Self::Shutting => Err(Error::Shutting),
+        }
+    }
+}
+
 enum State<const N: usize> {
     Vacant(Option<Generation>),
-    Bound(Binding, Sender<N>),
-    Shutting(Binding),
+    Registered(Binding, Link<N>),
 }
 
 impl<const N: usize> State<N> {
     fn original(&mut self, id: BindingId) -> Result<&mut Binding, Error> {
         match self {
-            Self::Bound(b, _) | Self::Shutting(b) if b.id() == id => Ok(b),
+            Self::Registered(b, _) if b.id() == id => Ok(b),
             _ => Err(Error::Stale),
         }
     }
 
-    fn lookup(&self, id: BindingId) -> Result<(&Binding, Option<Sender<N>>), Error> {
+    fn phase(&self, id: BindingId) -> Result<Phase, Error> {
+        Ok(match self.lookup(id)?.1 {
+            Link::Bound(_) => Phase::Bound,
+            Link::Shutting => Phase::Shutting,
+        })
+    }
+
+    fn lookup(&self, id: BindingId) -> Result<(&Binding, Link<N>), Error> {
         match self {
-            Self::Bound(binding, sender) if binding.id() == id => Ok((binding, Some(*sender))),
-            Self::Shutting(binding) if binding.id() == id => Ok((binding, None)),
+            Self::Registered(binding, link) if binding.id() == id => Ok((binding, *link)),
             _ => Err(Error::Stale),
         }
     }
@@ -164,14 +182,7 @@ impl<const N: usize> InterruptSource<N> {
 
     /// Phase is an observation only. A branch can close before its sweep.
     pub fn inspect(&self, id: BindingId) -> Result<Phase, Error> {
-        self.state.acquire(|state| {
-            let (_, sender) = state.lookup(id)?;
-            Ok(if sender.is_some() {
-                Phase::Bound
-            } else {
-                Phase::Shutting
-            })
-        })?
+        self.state.acquire(|state| state.phase(id))?
     }
 }
 

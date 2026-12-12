@@ -53,7 +53,7 @@ impl<const N: usize> TickSupply<N> {
         let mut work = TurnWorkspace::<7>::new();
         let mut plan = work.plan();
         slot.plan_publication(destination, &mut plan);
-        let _ = plan.insert(&source.state);
+        plan.include(&source.state);
         supply.plan(&mut plan);
         plan.acquire(mode, |held| {
             let state = held.access(&source.state).expect("Tick owner");

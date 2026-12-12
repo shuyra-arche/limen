@@ -90,7 +90,7 @@ pub(super) fn check(
     let unit = unsafe {
         create_user_local(
             &execution.units,
-            image,
+            limen_server::entry::hook::user(image),
             input.binding,
             input.permit,
             cage.reference(),

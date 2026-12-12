@@ -109,7 +109,7 @@ impl Root {
     }
 
     pub(in crate::basis) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
-        let _ = plan.insert(&self.0);
+        plan.include(&self.0);
     }
 
     fn next_generation(&self, held: &mut TurnAccess<'_>) -> Result<Generation, Error> {

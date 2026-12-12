@@ -60,7 +60,7 @@ impl SlotPlan {
     }
 
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        let _ = plan.insert(&self.holding.slot.state);
+        plan.include(&self.holding.slot.state);
         self.cell.slot().plan(plan);
     }
 

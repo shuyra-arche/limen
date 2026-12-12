@@ -199,33 +199,33 @@ pub(super) fn on_peer(mut input: Peer, execution: &'static Resident) {
     assert_eq!(Context::current(), Some(input.satp));
     unsafe { shared_stop::TRAP.install() }.unwrap();
     super::user::check_unit(execution, input.deck, input.binding, input.permit);
-    super::user::check_route(
+    super::routed::check_route(
         execution,
         input.binding,
         input.permit,
         input.service_supplies.0,
     );
-    super::user::check_submit(
+    super::routed::check_submit(
         execution,
         input.binding,
         input.permit,
         (input.service_supplies.0, input.service_supplies.1),
     );
-    super::user::check_recall_wait(
+    super::routed::check_recall_wait(
         execution,
         input.binding,
         input.permit,
         input.service_supplies.0,
     );
 
-    super::user::sign_call::check(
+    super::routed::sign::check(
         execution,
         input.binding,
         input.permit,
         input.service_supplies.0,
         input.service_supplies.2,
     );
-    super::user::copy_wait::check(execution, &input);
+    super::routed::copy::check(execution, &input);
     super::user_timer::check_and_supply(execution, &input, &shared_stop::TRAP);
     let receiver =
         unsafe { metal::interrupt::riscv64::internal::ipi::Receiver::admit(smp::peer()) }.unwrap();

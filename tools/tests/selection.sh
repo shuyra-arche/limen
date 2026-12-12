@@ -24,6 +24,7 @@ scope() {
 bash "$checks" . | jq -e '.host and .runner and .riscv64' >/dev/null
 scope server/src/basis/room/occupancy.rs '.host and .riscv64 and (.runner | not)'
 scope client/src/lib.rs '.host and .riscv64 and (.runner | not)'
+scope metal/image/profile.rs '.host and .riscv64 and .runner'
 scope metal/platform/riscv64/linker.ld '.riscv64 and ((.host or .runner) | not)'
 scope metal/src/processor/protection.rs '.host and .riscv64 and (.runner | not)'
 scope metal/riscv64/standard/src/processor/protection.rs '.host and .riscv64 and (.runner | not)'

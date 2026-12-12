@@ -1,11 +1,11 @@
 //! Fixed-source Interrupt 2.0 provider. The role target and route owner
 //! jointly scope every operation. No wire identity contains an address.
-use super::{BindingId, Error, InterruptSource, Sender};
+use super::{BindingId, Error, InterruptSource, Link, Sender};
 use crate::{
     basis::{
-        cage::{CageOwner, Published},
+        cage::Published,
         pend::{
-            self, CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, PendPool, Registration,
+            CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, Registration,
             role::{Class, RolePermit, Target},
         },
         room::{Occupancy, Room},
@@ -14,7 +14,7 @@ use crate::{
     cross::{continuation::UnitPool, holding::SourceError},
     units::request::{
         self, Contract, Decision, DispatchError, Grant, Incoming, Operation, Rejection,
-        RouteAccess, RouteSlot, RouteTarget, Routes, reject_cage, reject_pend,
+        RouteAccess, Routes, reject_cage, reject_pend,
     },
     utils::{
         identity::treaty::Generation,
@@ -40,9 +40,9 @@ struct Inputs {
 }
 
 enum Plan<const N: usize> {
-    Bind,
+    Bind(HoldingAccess<SignPermit>),
     Close(BindingId),
-    Rearm(BindingId, [Registration; 2], Sender<N>),
+    Rearm(BindingId, [Registration; 2], Sender<N>, u64),
     Inspect(BindingId, Option<usize>),
 }
 
@@ -69,37 +69,8 @@ impl<const N: usize> InterruptProvider<N> {
         &self.observation
     }
 
-    pub fn open(
-        &self,
-        issuer: &CageOwner,
-        slot: &'static RouteSlot,
-        records: &'static PendPool<Grant>,
-        target: RouteTarget<'_>,
-        mode: TurnMode,
-    ) -> Result<RouteAccess, request::Error> {
-        self.routes.open(issuer, slot, records, target, mode)
-    }
-
-    pub fn open_with_observer(
-        &self,
-        issuer: &CageOwner,
-        slot: &'static RouteSlot,
-        records: &'static PendPool<Grant>,
-        target: RouteTarget<'_>,
-        observer: RouteTarget<'_>,
-        mode: TurnMode,
-    ) -> Result<(RouteAccess, pend::BranchRevoker), request::Error> {
-        self.routes
-            .open_with_observer(issuer, slot, records, target, observer, mode)
-    }
-
-    pub fn withdraw_call(
-        &self,
-        route: &RouteAccess,
-        room: &Room,
-        call: Occupancy,
-    ) -> Result<(), DispatchError> {
-        self.routes.withdraw_call(route, room, call)
+    pub fn routes(&self) -> &Routes {
+        &self.routes
     }
 
     /// Advance the original request and a pending execution return.
@@ -213,20 +184,17 @@ impl<const N: usize> InterruptProvider<N> {
         }
         match op {
             Call::Bind(..) => {
-                inputs
-                    .raise
-                    .ok_or(Rejection::Denied)?
-                    .plan(plan)
-                    .map_err(reject_pend)?;
+                let raise = inputs.raise.ok_or(Rejection::Denied)?;
+                raise.plan(plan).map_err(reject_pend)?;
                 source.sender.plan(plan);
                 self.tick.plan(plan);
-                Ok(Plan::Bind)
+                Ok(Plan::Bind(raise))
             }
             Call::Unbind(_, words) => {
                 let (id, _) = self.decode(words, false)?;
-                if let Some(sender) = source
+                if let Link::Bound(sender) = source
                     .state
-                    .acquire(|s| s.lookup(id).map(|(_, s)| s))
+                    .acquire(|s| s.lookup(id).map(|(_, link)| link))
                     .map_err(|_| Rejection::Busy)?
                     .map_err(reject)?
                 {
@@ -234,11 +202,11 @@ impl<const N: usize> InterruptProvider<N> {
                 }
                 Ok(Plan::Close(id))
             }
-            Call::Rearm(_, words, _) => {
+            Call::Rearm(_, words, round) => {
                 let (id, _) = self.decode(words, false)?;
                 let (keys, sender) = source.live(id).map_err(reject)?;
                 source.plan_live(plan, keys, sender).map_err(reject)?;
-                Ok(Plan::Rearm(id, keys, sender))
+                Ok(Plan::Rearm(id, keys, sender, round))
             }
             Call::InspectBinding(_, words) | Call::InspectProgramming(_, words) => {
                 let (id, round) = self.decode(words, matches!(op, Call::InspectProgramming(..)))?;
@@ -312,7 +280,7 @@ impl<const N: usize> InterruptProvider<N> {
                     if self.inputs(held, r, op)? != i {
                         return Err(Rejection::Stale);
                     }
-                    self.commit(held, op, i, p)
+                    self.commit(held, i.role, p)
                 })
                 .unwrap_or_else(Decision::Rejected);
             route
@@ -326,8 +294,7 @@ impl<const N: usize> InterruptProvider<N> {
     fn commit(
         &self,
         held: &mut TurnAccess<'_>,
-        op: Call,
-        i: Inputs,
+        role: HoldingAccess<RolePermit>,
         plan: Plan<N>,
     ) -> Result<Decision, Rejection> {
         let source = self.source;
@@ -337,35 +304,25 @@ impl<const N: usize> InterruptProvider<N> {
                 self.routes.supply.namespace(),
             ])
         };
-        if let Plan::Inspect(id, round) = plan {
-            self.observation
-                .role_held(held, i.role, Self::observation_class())
-                .map_err(reject_cage)?;
-            let state = held.access(&source.state).expect("IRQ record");
-            let (phase, rows) = if let Ok((b, sender)) = state.lookup(id) {
-                (if sender.is_some() { 1 } else { 2 }, b.hardware.rows)
-            } else {
-                let history = held
-                    .access(&source.history)
-                    .expect("history")
-                    .as_ref()
-                    .filter(|h| h.binding == id)
-                    .ok_or(Rejection::Stale)?;
-                (3, history.rows)
-            };
-            return Ok(Decision::Word(match round {
-                None => phase,
-                Some(n) => rows.get(n).copied().flatten().ok_or(Rejection::Stale)? as u64,
-            }));
-        }
-        source
-            .control
-            .role_held(held, i.role, InterruptSource::<N>::class())
-            .map_err(reject_cage)?;
-        match (op, plan) {
-            (Call::Bind(..), Plan::Bind) => {
+        let authorize = |held: &mut TurnAccess<'_>| {
+            source
+                .control
+                .role_held(held, role, InterruptSource::<N>::class())
+                .map_err(reject_cage)
+        };
+        match plan {
+            Plan::Inspect(id, round) => {
+                self.observation
+                    .role_held(held, role, Self::observation_class())
+                    .map_err(reject_cage)?;
+                source
+                    .observe_held(held, id, round)
+                    .map(Decision::Word)
+                    .map_err(reject)
+            }
+            Plan::Bind(raise) => {
                 let id = source
-                    .bind_held(held, i.role, self.tick, i.raise.ok_or(Rejection::Denied)?)
+                    .bind_held(held, role, self.tick, raise)
                     .map_err(reject)?;
                 let generation = held
                     .access(&source.state)
@@ -375,11 +332,13 @@ impl<const N: usize> InterruptProvider<N> {
                     .generation;
                 Ok(identity(generation, 0))
             }
-            (Call::Unbind(..), Plan::Close(id)) => {
+            Plan::Close(id) => {
+                authorize(held)?;
                 source.shut_held(held, id).map_err(reject)?;
                 Ok(Decision::Done)
             }
-            (Call::Rearm(_, _, round), Plan::Rearm(id, keys, sender)) => {
+            Plan::Rearm(id, keys, sender, round) => {
+                authorize(held)?;
                 let current = source.check_live(held, id, keys).map_err(reject)?;
                 if sender.holding != current.holding {
                     return Err(Rejection::Stale);
@@ -392,7 +351,6 @@ impl<const N: usize> InterruptProvider<N> {
                 let program = binding.hardware.record(id, round).map_err(reject)?;
                 Ok(identity(binding.generation, program.round as u64 + 1))
             }
-            _ => Err(Rejection::Unsupported),
         }
     }
 }

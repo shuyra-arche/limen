@@ -81,7 +81,7 @@ impl PageableCall {
         let unit = unsafe {
             limen_server::cross::founding::create_user_local(
                 &exec.units,
-                super::user::pageable_call_entry(),
+                limen_server::entry::hook::user(super::user::pageable_call_entry()),
                 slot.execution_binding(context).unwrap(),
                 permit,
                 caller.reference(),
@@ -91,6 +91,7 @@ impl PageableCall {
         let provider = ExecutionProvider::new(&exec.units).unwrap();
         let receive = caller.reserve_initial(2).unwrap();
         let route = provider
+            .routes()
             .open(
                 &issuer,
                 &ROUTE,
@@ -108,7 +109,7 @@ impl PageableCall {
         caller.receipts().forget(receive).unwrap();
         let [route_slot, receipt_slot] = delivered.as_slice().try_into().unwrap();
         let wire = |handle| caller.expose_handle(handle).unwrap().word();
-        super::user::configure_pageable_calls(
+        super::routed::configure_pageable_calls(
             wire(route_slot),
             wire(receipt_slot),
             route.id().words(),
@@ -389,7 +390,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
             let unit = unsafe {
                 limen_server::cross::founding::create_user_local_recoverable(
                     &exec.units,
-                    access.image(),
+                    limen_server::entry::hook::user(access.image()),
                     slot.execution_binding(context).unwrap(),
                     permit,
                     cage.reference(),

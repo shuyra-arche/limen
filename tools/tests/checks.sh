@@ -9,7 +9,7 @@ runner=false
 riscv64=false
 for path in "${changed[@]}"; do
     case "$path" in
-        rust-toolchain.toml|Cargo.toml|Cargo.lock|treaty/*|.cargo/*|server/Cargo.toml|server/build.rs|server/image/profile.rs|tools/check-dependencies.sh|tools/tests/checks.sh|tools/tests/changes.sh|.github/workflows/check.yml)
+        rust-toolchain.toml|Cargo.toml|Cargo.lock|treaty/*|.cargo/*|server/Cargo.toml|server/build.rs|metal/image/*|tools/check-dependencies.sh|tools/tests/checks.sh|tools/tests/changes.sh|.github/workflows/check.yml)
             full=true ;;
         metal/src/processor/execution/dispatch_aarch64/cooperative.rs|metal/src/processor/execution/dispatch_aarch64/continuation.rs|metal/src/processor/execution/dispatch_aarch64/runtime/*|metal/src/processor/execution/dispatch_aarch64/terminal.rs|metal/src/processor/execution/dispatch_x86_64/cooperative.rs|metal/src/processor/execution/dispatch_x86_64/continuation.rs|metal/src/processor/execution/dispatch_x86_64/runtime/*|metal/src/processor/execution/dispatch_x86_64/terminal.rs|metal/src/processor/executor/x86_64/entry.rs|metal/src/processor/executor/aarch64/entry.rs|metal/src/processor/executor/x86_64/minor.rs|metal/src/processor/executor/x86_64/major.rs|metal/src/processor/executor/x86_64/mod.rs|metal/src/processor/executor/aarch64/minor.rs|metal/src/processor/executor/aarch64/major.rs|metal/src/processor/executor/aarch64/mod.rs|metal/src/processor/executor/x86_64/local.rs|metal/src/processor/executor/x86_64/protection.rs|metal/src/processor/executor/aarch64/local.rs|metal/src/processor/executor/aarch64/protection.rs|metal/src/memory/mmu/internal/x86_64/installation.rs|metal/src/memory/mmu/internal/aarch64/installation.rs)
             ;;

@@ -61,7 +61,6 @@ pub(crate) struct Work {
     effects: BorrowedEffects<'static, Translation<CellPage>>,
     prepared: Option<Preparation>,
     active: Option<ActiveWork>,
-    failed_install: bool,
 }
 
 impl Work {
@@ -70,7 +69,6 @@ impl Work {
             effects: effects.borrow(),
             prepared: None,
             active: None,
-            failed_install: false,
         }
     }
 
@@ -167,13 +165,11 @@ impl Work {
         let ticket = active.ticket();
         self.effects.return_lease(active.lease);
         self.effects.complete_edit(ticket);
-        self.failed_install = false;
     }
 
     fn settle(&mut self) {
         let active = self.active.take().expect("original leased effect");
         self.effects.settle(active.lease);
-        self.failed_install = false;
     }
 }
 
@@ -666,62 +662,71 @@ impl Editor<'_, '_, '_> {
         }
         let qualification = self.qualification;
         let nest = binding.locator();
-        let phase = nest.with_refreshed_view(id, qualification, mode, |mut original, _| {
-            if self.work.failed_install {
+        // Only an edit leases native material. Active is an observation.
+        enum Action {
+            Install,
+            Protect,
+            Remove,
+        }
+        let step = nest.with_refreshed_view(id, qualification, mode, |mut original, _| {
+            if self.work.effects.removing(id) {
                 original.remove();
             }
-            if original.projection().phase() == ViewPhase::Active {
-                let effect = self
-                    .work
-                    .effect(effect_ticket(original.projection(), id)?)?;
-                if effect.phase() != TranslationPhase::Active
-                    || crate::basis::nest::logical_range(effect.range()) != original.range
-                    || rights(effect.access()) != original.projection().rights()
-                {
-                    return Err(Error::State);
+            let ticket = effect_ticket(original.projection(), id)?;
+            let action = match original.projection().phase() {
+                ViewPhase::Installing => Action::Install,
+                ViewPhase::Protecting => Action::Protect,
+                ViewPhase::Removing => Action::Remove,
+                ViewPhase::Active => {
+                    let effect = self.work.effect(ticket)?;
+                    if effect.phase() != TranslationPhase::Active
+                        || crate::basis::nest::logical_range(effect.range()) != original.range
+                        || rights(effect.access()) != original.projection().rights()
+                    {
+                        return Err(Error::State);
+                    }
+                    return Ok(None);
                 }
-                if self.root.installed().is_none() {
-                    return Err(Error::Scope);
-                }
-                return Ok(ViewPhase::Active);
-            }
-            self.work.lease(effect_ticket(original.projection(), id)?)?;
-            Ok(original.projection().phase())
+            };
+            self.work.lease(ticket)?;
+            Ok(Some((ticket, action)))
         })?;
-        if phase == ViewPhase::Active {
+        let Some((ticket, action)) = step else {
             return Ok(ViewProgress::Active);
-        }
-        let ticket = self
-            .work
-            .active
-            .as_ref()
-            .expect("original native work")
-            .ticket();
+        };
         let translation = self.work.editing_mut(ticket);
-        if phase == ViewPhase::Installing {
-            if let Err(error) = unsafe { self.root.install_translation(translation, mode) } {
-                let error = Error::from(error);
-                if error
-                    != Error::Table(TableError::Acquire(
-                        metal::memory::mmu::treaty::AcquireError::Busy,
-                    ))
-                {
-                    self.work.failed_install = true;
+        let result = match action {
+            Action::Install => {
+                unsafe { self.root.install_translation(translation, mode) }.map(|_| ())
+            }
+            Action::Protect => {
+                unsafe { self.root.advance_protection(translation, mode) }.map(|_| ())
+            }
+            Action::Remove => {
+                unsafe { self.root.remove_translation(translation, mode) }.map_err(Error::from)?;
+                if translation.phase() != TranslationPhase::Removed {
+                    return Ok(ViewProgress::Pending);
                 }
-                return Err(error);
+                return self.settle_projection(id, mode);
             }
-            if translation.phase() != TranslationPhase::Active {
-                return Ok(ViewProgress::Pending);
+        };
+        if let Err(error) = result {
+            let error = Error::from(error);
+            if error
+                != Error::Table(TableError::Acquire(
+                    metal::memory::mmu::treaty::AcquireError::Busy,
+                ))
+            {
+                self.work.effects.require_removal(ticket);
             }
+            return Err(error);
+        }
+        if translation.phase() != TranslationPhase::Active {
+            return Ok(ViewProgress::Pending);
+        }
+        if matches!(action, Action::Install) {
             return nest.with_refreshed_view(id, qualification, mode, |mut original, _| {
-                if effect_ticket(original.projection(), id)?
-                    != self
-                        .work
-                        .active
-                        .as_ref()
-                        .expect("original installation")
-                        .ticket()
-                {
+                if effect_ticket(original.projection(), id)? != ticket {
                     return Err(Error::State);
                 }
                 if original.projection().phase() == ViewPhase::Installing {
@@ -734,43 +739,21 @@ impl Editor<'_, '_, '_> {
             });
         }
 
-        if phase == ViewPhase::Protecting {
-            if let Err(error) = unsafe { self.root.advance_protection(translation, mode) } {
-                let error = Error::from(error);
-                if error
-                    != Error::Table(TableError::Acquire(
-                        metal::memory::mmu::treaty::AcquireError::Busy,
-                    ))
-                {
-                    self.work.failed_install = true;
-                }
-                return Err(error);
+        let work = &mut *self.work;
+        nest.finish_protect(id, qualification, mode, move |original| {
+            let translation = work.editing(ticket);
+            if effect_ticket(original.projection(), id)? != ticket
+                || original.range != crate::basis::nest::logical_range(translation.range())
+            {
+                return Err(Error::State);
             }
             if translation.phase() != TranslationPhase::Active {
-                return Ok(ViewProgress::Pending);
+                return Err(Error::Cell(cell::Error::Access));
             }
-            let work = &mut *self.work;
-            return nest.finish_protect(id, qualification, mode, move |original| {
-                let translation = work.editing(ticket);
-                if effect_ticket(original.projection(), id)? != ticket
-                    || original.range != crate::basis::nest::logical_range(translation.range())
-                {
-                    return Err(Error::State);
-                }
-                if translation.phase() != TranslationPhase::Active {
-                    return Err(Error::Cell(cell::Error::Access));
-                }
-                let physical = translation.physical();
-                let rights = rights(translation.access());
-                Ok((physical, rights, move || work.complete()))
-            });
-        }
-
-        unsafe { self.root.remove_translation(translation, mode) }.map_err(Error::from)?;
-        if translation.phase() != TranslationPhase::Removed {
-            return Ok(ViewProgress::Pending);
-        }
-        self.settle_projection(id, mode)
+            let physical = translation.physical();
+            let rights = rights(translation.access());
+            Ok((physical, rights, move || work.complete()))
+        })
     }
 }
 

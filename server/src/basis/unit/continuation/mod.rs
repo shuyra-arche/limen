@@ -5,10 +5,8 @@ use {
     metal::processor::treaty::Continuation,
 };
 
-#[cfg(limen_target)]
 mod call;
-#[cfg(limen_target)]
-pub(crate) use call::CallResult;
+pub(crate) use call::{CallResult, RETURN_WORDS};
 mod exit;
 pub mod fault;
 mod stack;

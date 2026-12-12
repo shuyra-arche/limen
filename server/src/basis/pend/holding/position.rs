@@ -173,7 +173,7 @@ impl<Permit: 'static> HoldingSlot<Permit> {
     }
 
     pub(crate) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
-        let _ = plan.insert(&self.state);
+        plan.include(&self.state);
     }
 
     pub(crate) fn prepare(

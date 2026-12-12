@@ -614,7 +614,7 @@ fn check_ordinary_user(
     let unit = unsafe {
         create_user_local(
             units,
-            super::user::unit_image(),
+            limen_server::entry::hook::user(super::user::unit_image()),
             target,
             permit,
             cage.reference(),
