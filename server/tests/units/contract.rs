@@ -53,3 +53,39 @@ fn each_route_accepts_only_the_exact_inspection_header() {
         );
     }
 }
+
+#[test]
+fn tick_grants_retain_the_same_failure_for_listen_and_raise() {
+    use crate::{
+        basis::sign::{GrantError, TickError},
+        units::request::Rejection,
+    };
+    assert!(matches!(
+        Rejection::from(GrantError::Rights),
+        Rejection::Denied
+    ));
+    assert!(matches!(
+        Rejection::from(GrantError::Tick(TickError::Capacity)),
+        Rejection::Capacity
+    ));
+    assert!(matches!(
+        Rejection::from(GrantError::Tick(TickError::Shutting)),
+        Rejection::Closed
+    ));
+}
+
+#[test]
+fn only_wait_needs_the_original_park_and_the_contract_owns_its_version() {
+    let subject = Handle::from_word(13).unwrap();
+    assert!(Operation::SignWait(subject).waits_on_caller());
+    for operation in [
+        Operation::Submit(subject),
+        Operation::Inspect,
+        Operation::Interrupt(interrupt::Operation::Unbind(subject, [1, 2])),
+    ] {
+        assert!(!operation.waits_on_caller());
+    }
+    assert_eq!(Contract::Interrupt.major(), interrupt::MAJOR);
+    assert_eq!(Contract::Execution.major(), 1);
+    assert_eq!(Contract::Sign.major(), 1);
+}

@@ -81,17 +81,8 @@ impl<const N: usize> InterruptProvider<N> {
         dispatchers: &DispatchSet<Occupancy>,
     ) -> Result<bool, DispatchError> {
         let committed = self.commit_call(route, room, dispatchers)?;
-        let returned = self.recover_call(route, room, dispatchers)?;
+        let returned = self.routes.deliver_call(route, room, dispatchers)?;
         Ok(committed || returned)
-    }
-
-    pub fn recover_call(
-        &self,
-        route: &RouteAccess,
-        room: &Room,
-        dispatchers: &DispatchSet<Occupancy>,
-    ) -> Result<bool, DispatchError> {
-        self.routes.recover_call(route, room, dispatchers)
     }
 
     /// Zero in the low 32 bits denotes the binding. The original program
@@ -195,7 +186,7 @@ impl<const N: usize> InterruptProvider<N> {
                 if let Link::Bound(sender) = source
                     .state
                     .acquire(|s| s.lookup(id).map(|(_, link)| link))
-                    .map_err(|_| Rejection::Busy)?
+                    .map_err(Rejection::from)?
                     .map_err(reject)?
                 {
                     sender.holding.plan_release(plan).map_err(reject_pend)?;
@@ -265,7 +256,7 @@ impl<const N: usize> InterruptProvider<N> {
     ) -> Result<Decision, Rejection> {
         let source = self.source;
         let identity = |generation: Generation, round: u64| {
-            Decision::Identity([
+            Decision::Pair([
                 (NonZeroU64::from(generation).get() << 32) | round,
                 self.routes.supply.namespace(),
             ])
@@ -326,7 +317,10 @@ fn reject(error: Error) -> Rejection {
         Error::Stale => Rejection::Stale,
         Error::Shutting => Rejection::Closed,
         Error::Exhausted => Rejection::Capacity,
-        Error::Occupied | Error::Pending | Error::Acquire(_) => Rejection::Busy,
+        Error::Occupied | Error::Pending => Rejection::Busy,
+        Error::Acquire(error) | Error::Source(SourceError::Acquire(error)) => error.into(),
+        Error::Grant(error) => error.into(),
+        Error::Source(SourceError::Cage(error)) => reject_cage(error),
         Error::Source(SourceError::Pend(error)) => reject_pend(error),
         _ => Rejection::Denied,
     }

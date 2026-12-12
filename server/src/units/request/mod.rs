@@ -9,10 +9,10 @@ mod route;
 #[cfg(limen_target)]
 mod startup;
 
+pub use super::DispatchError;
 pub(crate) use super::contract::{Contract, Operation};
 pub use crate::basis::pend::pair::ReceiptRights;
 pub(super) use admission::Admission;
-pub use delivery::DispatchError;
 pub use provider::{RouteTarget, Routes};
 pub(super) use provider::{reject_cage, reject_pend};
 pub(crate) use receipt::ReceiptReply;

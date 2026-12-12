@@ -231,8 +231,14 @@ pub(in super::super) fn check(
     depart();
     assert_eq!(provider.commit_call(&route, room, dispatchers), Ok(true));
     assert_eq!(provider.commit_call(&route, room, dispatchers), Ok(false));
-    assert_eq!(provider.recover_call(&route, room, dispatchers), Ok(true));
-    assert_eq!(provider.recover_call(&route, room, dispatchers), Ok(false));
+    assert_eq!(
+        provider.routes().deliver_call(&route, room, dispatchers),
+        Ok(true)
+    );
+    assert_eq!(
+        provider.routes().deliver_call(&route, room, dispatchers),
+        Ok(false)
+    );
     let id = provider.binding([first, scope]).unwrap();
     native(irq, Action::Attach(id));
     depart();
@@ -357,7 +363,10 @@ pub(in super::super) fn check(
             .unwrap();
     }
     write("PASS RTC -> routed LISTEN Wait -> authorized Lower -> device recheck\n");
-    assert_eq!(provider.recover_call(&route, room, dispatchers), Ok(true));
+    assert_eq!(
+        provider.routes().deliver_call(&route, room, dispatchers),
+        Ok(true)
+    );
     // Withdraw the original Unbind return before commitment. The
     // binding must still close once, and Recall must retain its decision.
     let unbind = depart();
@@ -367,7 +376,10 @@ pub(in super::super) fn check(
         .unwrap();
     assert_eq!(provider.commit_call(&route, room, dispatchers), Ok(true));
     assert_eq!(provider.commit_call(&route, room, dispatchers), Ok(false));
-    assert_eq!(provider.recover_call(&route, room, dispatchers), Ok(false));
+    assert_eq!(
+        provider.routes().deliver_call(&route, room, dispatchers),
+        Ok(false)
+    );
     admission::submit(units, room, requestor).unwrap();
     native(irq, Action::Isolate(id));
     irq.finalize(id, Fast).unwrap();

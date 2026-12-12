@@ -304,7 +304,11 @@ pub(in super::super) fn check_submit(
         Ok(None)
     );
     let commit = || provider.commit_call(&route, &execution.room, &execution.dispatchers);
-    let recover = || provider.recover_call(&route, &execution.room, &execution.dispatchers);
+    let recover = || {
+        provider
+            .routes()
+            .deliver_call(&route, &execution.room, &execution.dispatchers)
+    };
     // Another provider on the same pool cannot commit or recover this request.
     let other = ExecutionProvider::new(&execution.units).unwrap();
     let refused = Err(DispatchError::Route(
@@ -317,7 +321,9 @@ pub(in super::super) fn check_submit(
     assert_eq!(recover(), Ok(false));
     assert_eq!(commit(), Ok(true));
     assert_eq!(
-        other.recover_call(&route, &execution.room, &execution.dispatchers),
+        other
+            .routes()
+            .deliver_call(&route, &execution.room, &execution.dispatchers),
         refused
     );
     assert_eq!(commit(), Ok(false));

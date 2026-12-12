@@ -60,6 +60,8 @@ impl State {
         id: ViewId,
         revision: u64,
         qualification: &'static Qualification,
+        target: Rights,
+        replacement: Option<&UseCandidate>,
     ) -> Result<(EffectPosition, NestRange, Rights), Error> {
         let view = self.refresh_view(id)?;
         if view.projection.phase() != ViewPhase::Active {
@@ -71,6 +73,7 @@ impl State {
         if view.projection.revision() != revision {
             return Err(Error::State);
         }
+        Change::qualify(view.projection.rights(), target, replacement)?;
         Ok((
             view.projection.effect_position(),
             view.range,
@@ -328,18 +331,17 @@ impl View {
         if rights != target.rights {
             return Err(Error::Cell(cell::Error::Access));
         }
-        match (target.rights, target.replacement()) {
-            (Rights::READ, None) => self
+        match &target.access {
+            TargetAccess::RetainCurrent => self
                 .current
                 .access
                 .narrow(cell, id.consumer(), physical)
                 .map_err(Error::Cell)?,
-            (Rights::READ_WRITE | Rights::READ_EXECUTE, Some(replacement)) => self
+            TargetAccess::Replace(replacement) => self
                 .current
                 .access
                 .settle_replaced(cell, id.consumer(), replacement, physical)
                 .map_err(Error::Cell)?,
-            _ => return Err(Error::State),
         }
         let target = self.complete_protection();
         let retired = if let TargetAccess::Replace(replacement) = target.access {
@@ -359,7 +361,7 @@ pub(super) struct RevisionAccess {
     pub(super) access: AdoptedUse,
 }
 
-pub(super) enum TargetAccess {
+enum TargetAccess {
     RetainCurrent,
     Replace(AdoptedUse),
 }
@@ -368,7 +370,7 @@ pub(super) struct Protection {
     pub(super) completion: Option<&'static ProtectCompletion>,
     pub(super) revision: u64,
     pub(super) rights: Rights,
-    pub(super) access: TargetAccess,
+    access: TargetAccess,
 }
 
 impl Protection {

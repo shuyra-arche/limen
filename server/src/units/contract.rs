@@ -22,7 +22,25 @@ pub(crate) enum Contract {
     Sign = limen_treaty::units::communication::sign::CONTRACT as isize,
 }
 
+impl Operation {
+    /// A wait attaches to the caller's Park and may arm before departure.
+    /// Other operations can still commit after return withdrawal.
+    pub(super) fn waits_on_caller(self) -> bool {
+        match self {
+            Self::SignWait(_) => true,
+            Self::Submit(_) | Self::Interrupt(_) | Self::Inspect => false,
+        }
+    }
+}
+
 impl Contract {
+    pub(super) fn major(self) -> u16 {
+        match self {
+            Self::Interrupt => interrupt::MAJOR,
+            Self::Execution | Self::Sign => 1,
+        }
+    }
+
     pub(crate) fn capture(
         self,
         request: &limen_treaty::routing::Request,

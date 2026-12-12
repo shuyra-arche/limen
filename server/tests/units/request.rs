@@ -10,17 +10,17 @@ fn replay_precedes_closure_and_never_consumes_the_next_sequence() {
     slot.publish(1, true, 7, 3).unwrap();
     assert_eq!(slot.publish(1, false, 8, 4), Err(History::AlreadyPublished));
     assert_eq!(slot.publish(2, false, 8, 4), Err(History::Closed));
-    assert_eq!(slot.publish(2, true, 8, 4), Err(History::Busy));
+    assert_eq!(slot.publish(2, true, 8, 4), Err(History::SlotOccupied));
     assert_eq!(slot.pending(), Some((1, 7)));
     assert_eq!(slot.initial, Some(3));
-    assert_eq!(slot.forget(1), Err(History::Busy));
+    assert_eq!(slot.forget(1), Err(History::DecisionPending));
     slot.accept((1, 7), 9);
-    assert_eq!(slot.forget(1), Err(History::Busy));
+    assert_eq!(slot.forget(1), Err(History::DecisionPending));
     assert!(!slot.caller_withdrawn());
     assert_eq!(slot.obligation(), Some(9));
     slot.settle(9, Decision::Done);
     slot.finish_return(Return::Initial);
-    assert_eq!(slot.check_next(2, true), Err(History::Busy));
+    assert_eq!(slot.check_next(2, true), Err(History::SlotOccupied));
     slot.forget(1).unwrap();
     assert_eq!(slot.check_next(1, false), Err(History::Expired));
     slot.publish(2, true, 8, 4).unwrap();
@@ -49,12 +49,19 @@ fn forget_requires_both_original_returns_to_settle_in_either_order() {
         let mut slot = TestSlot::EMPTY;
         slot.publish(1, true, 7, 3).unwrap();
         slot.reserve_observation(1).unwrap().publish(8);
-        assert!(matches!(slot.reserve_observation(1), Err(History::Busy)));
+        assert!(matches!(
+            slot.reserve_observation(1),
+            Err(History::ObserverCapacity)
+        ));
         slot.resolve((1, 7), Decision::Word(23));
+        assert!(matches!(
+            slot.reserve_observation(1),
+            Err(History::AlreadyResolved)
+        ));
         slot.forget(1).unwrap();
         assert!(matches!(slot.reserve_observation(1), Err(History::Expired)));
         assert_eq!(slot.check_next(1, true), Err(History::Expired));
-        assert_eq!(slot.check_next(2, true), Err(History::Busy));
+        assert_eq!(slot.check_next(2, true), Err(History::SlotOccupied));
         let (first, last) = if observer_first {
             (Return::Observer, Return::Initial)
         } else {
@@ -65,7 +72,7 @@ fn forget_requires_both_original_returns_to_settle_in_either_order() {
             slot.current,
             Record::Returning(Decision::Word(23))
         ));
-        assert_eq!(slot.check_next(2, true), Err(History::Busy));
+        assert_eq!(slot.check_next(2, true), Err(History::SlotOccupied));
         slot.finish_return(last);
         slot.publish(2, true, 8, 4).unwrap();
         assert_eq!(slot.observer, None);
@@ -136,8 +143,37 @@ fn observing_the_successor_never_reserves_it_or_its_return() {
     slot.forget(1).unwrap();
     assert!(matches!(slot.observe(1), Err(History::Expired)));
     assert!(matches!(slot.observe(2), Ok(Observed::Unpublished)));
-    assert_eq!(slot.publish(2, true, 8, 4), Err(History::Busy));
+    assert_eq!(slot.publish(2, true, 8, 4), Err(History::SlotOccupied));
     slot.finish_return(Return::Initial);
     slot.publish(2, true, 8, 4).unwrap();
     assert_eq!(slot.observer, None);
+}
+
+#[test]
+fn provider_distinguishes_capacity_from_contention_and_revocation() {
+    use crate::{
+        basis::{cage, pend},
+        units::request::{reject_cage, reject_pend},
+        utils::sync::treaty::TurnAcquireError,
+    };
+    assert!(matches!(
+        reject_cage(cage::Error::Capacity),
+        Rejection::Capacity
+    ));
+    assert!(matches!(
+        reject_cage(cage::Error::Pend(pend::Error::Capacity)),
+        Rejection::Capacity
+    ));
+    assert!(matches!(
+        reject_pend(pend::Error::Acquire(TurnAcquireError::Busy)),
+        Rejection::Busy
+    ));
+    assert!(matches!(
+        reject_pend(pend::Error::Revoked),
+        Rejection::Denied
+    ));
+    assert!(matches!(
+        reject_pend(pend::Error::Exhausted),
+        Rejection::Stale
+    ));
 }

@@ -1,60 +1,22 @@
 //! Recovery may deliver a saved decision or end one observation.
 //! It never selects or repeats a business operation.
 use super::{
-    self as request, Decision, Grant, RecallWait, Rejection, RouteAccess, Routes, reject_cage,
-    reject_pend,
+    self as request, Decision, DispatchError, Grant, RecallWait, Rejection, RouteAccess, Routes,
+    reject_cage, reject_pend,
 };
 use crate::{
     basis::{
         pend::{self, HOLDING_AUTHORITY_TURNS, HOLDING_PINS},
         room::{self, Occupancy, Room},
-        unit::{self, CallResult},
+        unit::CallResult,
     },
-    utils::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnWorkspace},
+    utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
 use limen_treaty::{
     reply::{Phase, Tag, Transport},
     routing::Form,
 };
 use metal::processor::treaty::DispatchSet;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DispatchError {
-    Route(request::Error),
-    Room(room::Error),
-    Unit(unit::Error),
-    Acquire(TurnAcquireError),
-    WrongDispatcher,
-    Sign(crate::basis::sign::GrantError),
-    WaitState,
-}
-
-impl From<crate::basis::sign::WaitError> for DispatchError {
-    fn from(_: crate::basis::sign::WaitError) -> Self {
-        Self::WaitState
-    }
-}
-
-impl From<request::Error> for DispatchError {
-    fn from(error: request::Error) -> Self {
-        Self::Route(error)
-    }
-}
-impl From<room::Error> for DispatchError {
-    fn from(error: room::Error) -> Self {
-        Self::Room(error)
-    }
-}
-impl From<unit::Error> for DispatchError {
-    fn from(error: unit::Error) -> Self {
-        Self::Unit(error)
-    }
-}
-impl From<TurnAcquireError> for DispatchError {
-    fn from(error: TurnAcquireError) -> Self {
-        Self::Acquire(error)
-    }
-}
 
 pub(super) fn result_for(decision: Decision, buffer: bool, body: bool) -> CallResult {
     if buffer && body {
@@ -63,7 +25,7 @@ pub(super) fn result_for(decision: Decision, buffer: bool, body: bool) -> CallRe
             Decision::Inspected(body) => return CallResult::buffer(tag, body.words()),
             Decision::Rejected(reason) => return CallResult::buffer(tag, [reason as u64, 0]),
             Decision::Word(value) => return CallResult::buffer(tag, [value]),
-            Decision::Identity(words) | Decision::Wait(words) => {
+            Decision::Pair(words) => {
                 return CallResult::buffer(tag, words);
             }
             Decision::Done => (),
@@ -75,7 +37,7 @@ pub(super) fn result_for(decision: Decision, buffer: bool, body: bool) -> CallRe
 impl Routes {
     /// Recover a committed return from the provider's retained record,
     /// or close a revoked observation. This path cannot admit business work.
-    pub(in crate::units) fn recover_call(
+    pub fn deliver_call(
         &self,
         route: &RouteAccess,
         room: &Room,

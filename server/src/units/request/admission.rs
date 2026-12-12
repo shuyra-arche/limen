@@ -26,9 +26,10 @@ impl Operation {
         let room = held
             .access(&room.state)
             .ok_or(DispatchError::WrongDispatcher)?;
-        match self {
-            Self::SignWait(_) => room.check_call_arm(call)?,
-            Self::Submit(_) | Self::Interrupt(_) | Self::Inspect => room.call_departed(call)?,
+        if self.waits_on_caller() {
+            room.check_call_arm(call)?;
+        } else {
+            room.call_departed(call)?;
         }
         Ok(())
     }
@@ -38,7 +39,7 @@ impl Route {
     fn qualify(&self, operation: Operation) -> Result<(), Rejection> {
         // A withdrawn Wait has no waiter, even if the Route also shut.
         // Independent operations still require their original authority.
-        if matches!(operation, Operation::SignWait(_)) && self.caller_withdrawn() {
+        if operation.waits_on_caller() && self.caller_withdrawn() {
             return Err(Rejection::NotAdmitted);
         }
         self.admit()?;

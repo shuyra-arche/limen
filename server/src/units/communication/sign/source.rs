@@ -77,8 +77,7 @@ impl<const N: usize, const W: usize> Source<N, W> {
     ) -> Result<(), Rejection> {
         match (self, observer) {
             (Self::Tick(tick), Observer::Listener(h)) => {
-                tick.authorize_held(held, h, Some(SignRights::LISTEN))
-                    .map_err(|_| Rejection::Denied)?;
+                tick.authorize_held(held, h, Some(SignRights::LISTEN))?;
             }
             (Self::Pull(_, id, _), Observer::Consumer(h)) => h
                 .resolve(held)
