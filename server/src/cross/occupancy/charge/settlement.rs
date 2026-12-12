@@ -4,13 +4,16 @@ use crate::cross::continuation::{UnitPool, with_unit_room};
 use {
     crate::{
         basis::{
-            room::{ChargeSettlement, Class, FundId, FundedDeparture, Occupancy, Room},
-            sign::{DeadlineFailure, Sign},
+            room::{ChargeSettlement, Class, FundId, FundedDeparture, Occupancy, Room, RoomState},
+            sign::{DeadlineFailure, Deadlines, Sign},
             unit::{End, FundedWaitOutcome},
         },
         sync::treaty::{TurnMode, TurnWorkspace},
     },
-    metal::processor::treaty::{DispatchSet, LocalExecution, MeterExit},
+    metal::{
+        chrono::treaty::MeterReceipt,
+        processor::treaty::{DispatchSet, LeaveReceipt, LocalExecution, MeterExit},
+    },
 };
 
 fn confirm_timer(local: &LocalExecution<'_, Occupancy>) -> Result<(), FundError> {
@@ -42,6 +45,35 @@ pub fn vacate_funded_with_sign<const N: usize>(
     sign: &Sign<'_, N, Occupancy>,
 ) -> Result<ChargeSettlement, FundError> {
     settle_funded(units, room, dispatchers, fund, occupancy, Some(sign))
+}
+
+/// Only a future deadline needs a Sign slot. Expired and refused waits
+/// both return to Ready, with distinct replies for the original Unit.
+fn settle_deferred<const N: usize>(
+    room: &mut RoomState,
+    deadlines: &mut Deadlines<Occupancy, N>,
+    fund: FundId,
+    leave: LeaveReceipt<Occupancy>,
+    meter: &MeterReceipt<Occupancy>,
+    deadline: Option<u64>,
+) -> Result<(ChargeSettlement, FundedWaitOutcome), Error> {
+    let outcome = match deadline {
+        None => FundedWaitOutcome::Accepted,
+        Some(count) => match deadlines.reserve(leave.occupancy(), count) {
+            Ok(pending) => {
+                let departure = FundedDeparture::DeferredWait(pending.id());
+                let settled = room.settle_funded(fund, leave, meter, departure)?;
+                pending.commit();
+                return Ok((settled, FundedWaitOutcome::Accepted));
+            }
+            Err(DeadlineFailure::Capacity) => FundedWaitOutcome::Capacity,
+            Err(DeadlineFailure::IdentityExhausted) => FundedWaitOutcome::IdentityExhausted,
+            Err(DeadlineFailure::Gone) => return Err(Error::Gone),
+            Err(DeadlineFailure::NotDue | DeadlineFailure::AlreadyDue) => return Err(Error::State),
+        },
+    };
+    let settled = room.settle_funded(fund, leave, meter, FundedDeparture::DeferredReady)?;
+    Ok((settled, outcome))
 }
 
 fn settle_funded<const N: usize>(
@@ -99,43 +131,20 @@ fn settle_funded<const N: usize>(
                     .expect("Room and Sign");
                 room.check_funded(fund, occupancy)?;
                 let now = sign.clock.sample().ok_or(Error::Timing)?.count();
-                let (registration, outcome) = if now >= count {
-                    (None, FundedWaitOutcome::Accepted)
-                } else {
-                    match deadlines.arm(occupancy, count) {
-                        Ok(registration) => (Some(registration), FundedWaitOutcome::Accepted),
-                        Err(DeadlineFailure::Capacity) => (None, FundedWaitOutcome::Capacity),
-                        Err(DeadlineFailure::IdentityExhausted) => {
-                            (None, FundedWaitOutcome::IdentityExhausted)
-                        }
-                        Err(DeadlineFailure::Gone) => return Err(Error::Gone),
-                        Err(DeadlineFailure::NotDue | DeadlineFailure::AlreadyDue) => {
-                            return Err(Error::State);
-                        }
-                    }
-                };
-                let departure = registration.map_or(
-                    FundedDeparture::DeferredReady,
-                    FundedDeparture::DeferredWait,
-                );
-                match room.settle_funded(fund, leave, &closed.receipt, departure) {
-                    Ok(settled) => {
-                        held.access(&units.state)
-                            .expect("original Unit")
-                            .complete_funded_wait(occupancy.unit(), outcome);
-                        drop(closed);
-                        local.settle_meter(leave);
-                        Ok(settled)
-                    }
-                    Err(error) => {
-                        if let Some(registration) = registration {
-                            deadlines
-                                .unarm(registration, occupancy)
-                                .expect("just reserved");
-                        }
-                        Err(error.into())
-                    }
-                }
+                let (settled, outcome) = settle_deferred(
+                    room,
+                    deadlines,
+                    fund,
+                    leave,
+                    &closed.receipt,
+                    (now < count).then_some(count),
+                )?;
+                held.access(&units.state)
+                    .expect("original Unit")
+                    .complete_funded_wait(occupancy.unit(), outcome);
+                drop(closed);
+                local.settle_meter(leave);
+                Ok(settled)
             })
             .map_err(Error::from)??;
         return Ok(result);

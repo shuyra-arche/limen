@@ -273,16 +273,11 @@ impl<'a> Stopped<'a> {
                 .access_pair(&self.room.state, &sign.deadlines)
                 .expect("Room and Sign");
             room.check_unfunded(self.occupancy)?;
-            let registration = deadlines
-                .arm(self.occupancy, state.deadline)
+            let pending = deadlines
+                .reserve(self.occupancy, state.deadline)
                 .map_err(|_| Error::Capacity)?;
-            if let Err(e) = room.request_leave(self.occupancy, LeaveDestination::Wait(registration))
-            {
-                deadlines
-                    .unarm(registration, self.occupancy)
-                    .expect("just armed");
-                return Err(e.into());
-            }
+            room.request_leave(self.occupancy, LeaveDestination::Wait(pending.id()))?;
+            let registration = pending.commit();
             room.vacate(receipt).expect("original fault receipt");
             self.slot.arm(
                 held,

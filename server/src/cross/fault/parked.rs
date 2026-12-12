@@ -175,13 +175,11 @@ impl<'a> Parked<'a> {
                 .access_pair(&self.room.state, &sign.deadlines)
                 .expect("Room and Sign");
             if room.ready_after(original) {
-                let next = deadlines
-                    .arm(original, self.wait.notice.deadline)
+                let pending = deadlines
+                    .reserve(original, self.wait.notice.deadline)
                     .map_err(|_| Error::Capacity)?;
-                if let Err(e) = room.rearm_after(original, next) {
-                    deadlines.unarm(next, original).expect("just armed");
-                    return Err(e.into());
-                }
+                room.rearm_after(original, pending.id())?;
+                let next = pending.commit();
                 self.slot.rearm(held, self.wait, next);
             }
             Ok(())

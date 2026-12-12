@@ -65,6 +65,34 @@ pub(crate) struct Deadlines<Target, const CAPACITY: usize> {
     owner: Option<(WaitSetId, usize)>,
 }
 
+/// An unpublished deadline borrows the index until the target accepts it.
+/// No discovery or slot reuse can intervene before commitment or rollback.
+#[must_use]
+pub(crate) struct Reservation<'a, Target: Copy + Eq, const N: usize> {
+    index: Option<&'a mut Deadlines<Target, N>>,
+    id: DeadlineId,
+}
+
+impl<Target: Copy + Eq, const N: usize> Reservation<'_, Target, N> {
+    pub(crate) fn id(&self) -> DeadlineId {
+        self.id
+    }
+
+    pub(crate) fn commit(mut self) -> DeadlineId {
+        self.index = None;
+        self.id
+    }
+}
+
+impl<Target: Copy + Eq, const N: usize> Drop for Reservation<'_, Target, N> {
+    fn drop(&mut self) {
+        if let Some(index) = self.index.take() {
+            let target = index.entry(self.id.slot).target;
+            index.unarm(self.id, target).expect("unpublished deadline");
+        }
+    }
+}
+
 impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     pub(in crate::basis) const fn new() -> Self {
         Self {
@@ -104,7 +132,23 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         }
     }
 
-    pub(crate) fn arm(&mut self, target: Target, deadline: u64) -> Result<DeadlineId, Failure> {
+    pub(crate) fn reserve(
+        &mut self,
+        target: Target,
+        deadline: u64,
+    ) -> Result<Reservation<'_, Target, CAPACITY>, Failure> {
+        let id = self.arm(target, deadline)?;
+        Ok(Reservation {
+            index: Some(self),
+            id,
+        })
+    }
+
+    pub(in crate::basis) fn arm(
+        &mut self,
+        target: Target,
+        deadline: u64,
+    ) -> Result<DeadlineId, Failure> {
         self.insert(target, deadline, None)
     }
 
@@ -247,7 +291,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     }
 
     /// Withdraw a scheduled Arm when its joint Room publication cannot commit.
-    pub(crate) fn unarm(&mut self, id: DeadlineId, target: Target) -> Result<(), Failure> {
+    fn unarm(&mut self, id: DeadlineId, target: Target) -> Result<(), Failure> {
         let Position::Scheduled(position) = self.original(id, target)? else {
             return Err(Failure::AlreadyDue);
         };
