@@ -2802,6 +2802,12 @@ unsafe fn check_effects(
         ),
         Err(flat::Error::Conflict)
     );
+    assert_eq!(ticket.observe(), Ok(CareRequestState::Active(round)));
+    assert_eq!(
+        stage_ticket.observe(),
+        Ok(CareRequestState::Active(stage_round))
+    );
+    assert!(flat.maintenance_receiver(held, round, saved[0], Fast) == Ok(CareReceiver::Copy(copy)));
     let CareReceiver::Copy(recovered) = staging_flat
         .maintenance_receiver(staging_held, stage_round, saved[1], Fast)
         .unwrap()
@@ -3433,15 +3439,23 @@ unsafe fn check_expansion_retirement(
             );
         }
         owner.nest().begin_unmap(mapping.mapping()).unwrap();
+        // Closing the Memo leaves K and R intact. The native step must
+        // propagate closure before observe_view can do so on its own.
+        let nest = owner.nest();
+        let counts = || nest.memo_view_counts(mapping.mapping());
+        assert_eq!(counts(), Ok((1, 1)));
         assert_eq!(
             unsafe { owner.advance_projection(projection, Fast) },
             Ok(ViewProgress::Pending)
         );
+        assert_eq!(counts(), Ok((0, 1)));
         let closing = owner.nest().observe_view(projection).unwrap();
+        assert_eq!(counts(), Ok((0, 1)));
         assert_eq!(RECEIPT.observe(original.mapping()), Ok(None));
         assert_eq!(closing.phase, ViewPhase::Removing);
         assert_eq!(closing.revision, before.revision);
         assert_eq!(closing.access, before.access);
+        assert_eq!(closing.target, Some((ticket.revision, Rights::READ_WRITE)));
         assert_eq!(closing.target_access, Some(target));
         assert_eq!(
             SECOND_ACCESS.prepare(

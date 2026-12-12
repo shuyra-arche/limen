@@ -1,5 +1,5 @@
 //! Select one Unit End from the original stopped fault or its accepted wait.
-use super::{DispatchSet, Error, FaultStep, Occupancy, Room, Stopped};
+use super::{DispatchSet, Error, Occupancy, Room, Stopped};
 use crate::cross::continuation::{ExecutionEntry, UnitPool, check_dispatchers};
 use {
     crate::{
@@ -133,7 +133,7 @@ fn end_stopped(
         {
             return Err(Error::Gone);
         }
-        let (end, notice) = match origin {
+        let (end, request) = match origin {
             None if rejected.is_some() => return Err(Error::Gone),
             None => (fault_end(report, FaultReason::NoRecoveryPath), None),
             Some((slot, binding)) => {
@@ -149,7 +149,7 @@ fn end_stopped(
                     }
                     // A concurrent publication accepted the original attempt.
                     // A failed private preparation cannot cancel that effect.
-                    if !matches!(state.step, FaultStep::Bound) {
+                    if !state.is_bound() {
                         return Err(Error::Busy);
                     }
                 }
@@ -182,7 +182,7 @@ fn end_stopped(
                 } else {
                     End::Cancelled
                 };
-                (end, state.step.notice())
+                (end, state.notice().map(|notice| notice.attempt.request))
             }
         };
         let (units, room) = held
@@ -196,10 +196,8 @@ fn end_stopped(
                 .expect("original stopped Unit");
         }
         room.vacate(receipt).expect("original fault departure");
-        if let (Some((_, binding)), Some(notice)) = (origin, notice) {
-            binding
-                .owner()
-                .close_fault_attempt(notice.attempt.request, held);
+        if let (Some((_, binding)), Some(request)) = (origin, request) {
+            binding.owner().close_fault_attempt(request, held);
         }
         local.settle(receipt);
         Ok(())

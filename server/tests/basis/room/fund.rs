@@ -74,32 +74,24 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
     let key = state.funded_period(processor, fund).unwrap();
     let config = state.fund(processor, fund).unwrap();
     let (opens, shuts) = config.schedule.window(fund, key).unwrap();
-    let ceiling = config.schedule.ceiling;
     assert_eq!(clock.count_for(opens), Some(100));
     assert_eq!(clock.count_for(shuts), Some(200));
-    assert_eq!(state.funded_candidate(processor, fund, ceiling), Ok(None));
+    assert!(state.funded_candidate(processor, fund).unwrap().is_none());
     assert_eq!(state.closed_period(processor, fund, key), Err(Error::Gone));
     let admission = state
         .submit(unit, Processors::Any, Class::Funded(fund))
         .unwrap();
-    let (stale, period) = state
-        .funded_candidate(processor, fund, ceiling)
-        .unwrap()
-        .unwrap();
-    assert_eq!((stale.unit(), period), (unit, key));
+    let stale = state.funded_candidate(processor, fund).unwrap().unwrap();
+    assert_eq!((stale.ready().unit(), stale.period), (unit, key));
+    assert_eq!(stale.ceiling(), millis(30));
+    assert_eq!(stale.closes(), 300);
     state.withdraw_unstarted(unit, admission).unwrap();
     state
         .submit(unit, Processors::Any, Class::Funded(fund))
         .unwrap();
-    assert_eq!(
-        state.occupy_funded(fund, stale, key, ceiling),
-        Err(Error::Busy)
-    );
-    let (candidate, _) = state
-        .funded_candidate(processor, fund, ceiling)
-        .unwrap()
-        .unwrap();
-    let first = state.occupy_funded(fund, candidate, key, ceiling).unwrap();
+    assert_eq!(state.occupy_funded(&stale), Err(Error::Busy));
+    let candidate = state.funded_candidate(processor, fund).unwrap().unwrap();
+    let first = state.occupy_funded(&candidate).unwrap();
     assert_eq!(state.check_funded(fund, first), Ok(()));
     assert_eq!(
         state.retiring_stack(processor, fund, first),
@@ -155,11 +147,8 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
         Ok(FundedStack::Unentered)
     );
 
-    let (candidate, _) = state
-        .funded_candidate(processor, fund, ceiling)
-        .unwrap()
-        .unwrap();
-    let next = state.occupy_funded(fund, candidate, key, ceiling).unwrap();
+    let candidate = state.funded_candidate(processor, fund).unwrap().unwrap();
+    let next = state.occupy_funded(&candidate).unwrap();
     assert_ne!(next, first);
     let tock = sign
         .deadlines
@@ -195,7 +184,7 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
     .unwrap();
     assert_eq!(settled.free, millis(88));
     assert_eq!(settled.spent, millis(12));
-    assert_eq!(state.funded_candidate(processor, fund, ceiling), Ok(None));
+    assert!(state.funded_candidate(processor, fund).unwrap().is_none());
     assert_eq!(
         state.retiring_stack(processor, fund, next),
         Err(Error::Busy)
@@ -211,11 +200,8 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
     );
     // A dispatcher-side registration publishes a new Wait only after the
     // original occupancy has accepted its charge settlement.
-    let (candidate, _) = state
-        .funded_candidate(processor, fund, ceiling)
-        .unwrap()
-        .unwrap();
-    let deferred = state.occupy_funded(fund, candidate, key, ceiling).unwrap();
+    let candidate = state.funded_candidate(processor, fund).unwrap().unwrap();
+    let deferred = state.occupy_funded(&candidate).unwrap();
     let registration = sign
         .deadlines
         .acquire(|deadlines| deadlines.arm(deferred, 180))
@@ -229,7 +215,7 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
         FundedDeparture::DeferredWait(registration),
     )
     .unwrap();
-    assert_eq!(state.funded_candidate(processor, fund, ceiling), Ok(None));
+    assert!(state.funded_candidate(processor, fund).unwrap().is_none());
     assert_eq!(
         state.retiring_stack(processor, fund, deferred),
         Err(Error::Busy)
@@ -247,11 +233,8 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
         (FundedDeparture::Interrupted, FundedStack::Interrupted),
         (FundedDeparture::Unused, FundedStack::Interrupted),
     ] {
-        let (candidate, _) = state
-            .funded_candidate(processor, fund, ceiling)
-            .unwrap()
-            .unwrap();
-        let original = state.occupy_funded(fund, candidate, key, ceiling).unwrap();
+        let candidate = state.funded_candidate(processor, fund).unwrap().unwrap();
+        let original = state.occupy_funded(&candidate).unwrap();
         assert_eq!(
             state.retiring_stack(processor, fund, original),
             Err(Error::Busy)
@@ -263,21 +246,21 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
             Err(Error::Gone)
         );
     }
+    // Hold a real nomination across the boundary. Its Ready entry survives,
+    // but the old Period must never debit the successor's quota.
+    let previous = state.funded_candidate(processor, fund).unwrap().unwrap();
     let closed = state.advance_period(processor, fund, key).unwrap();
     assert_eq!(closed.spent, millis(12));
     assert_eq!(state.closed_period(processor, fund, key), Ok(closed));
     let last = state.funded_period(processor, fund).unwrap();
     assert_ne!(key, last);
-    let (candidate, _) = state
-        .funded_candidate(processor, fund, ceiling)
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        state.occupy_funded(fund, candidate, key, ceiling),
-        Err(Error::Gone)
-    );
-
-    let final_occupancy = state.occupy_funded(fund, candidate, last, ceiling).unwrap();
+    assert_eq!(state.occupy_funded(&previous), Err(Error::Gone));
+    let candidate = state.funded_candidate(processor, fund).unwrap().unwrap();
+    assert_eq!(candidate.period, last);
+    let (opens, shuts) = candidate.window();
+    assert_eq!(clock.count_for(opens), Some(200));
+    assert_eq!(clock.count_for(shuts), Some(300));
+    let final_occupancy = state.occupy_funded(&candidate).unwrap();
     let evidence = DurationBounds {
         minimum: millis(25),
         maximum: millis(35),
@@ -290,6 +273,8 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
         FundedDeparture::Returned,
     )
     .unwrap();
+    assert_eq!(settled.period, last);
+    assert_eq!(settled.free, millis(70));
     assert_eq!(settled.spent, millis(35));
     assert_eq!(settled.excess, millis(5));
     assert!(!state.admitted(unit));
@@ -306,6 +291,69 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
         state.submit(late, Processors::Any, Class::Funded(fund)),
         Err(Error::Gone)
     );
+}
+
+#[test]
+fn discovery_neither_reserves_credit_nor_bypasses_the_next_budget_check() {
+    let (_, [unit]) = room_units::<1>();
+    let processor = ProcessorId::new(1);
+    let timing = controlled_timing(processor);
+    let clock = timing.clock();
+    let sign = Sign::<1, Occupancy>::new(clock);
+    let mut state = RoomState::new(
+        unit.scope(),
+        Box::leak(Box::new(Admissions::<1>::new())),
+        Box::leak(Box::new(Participants::<1>::new())),
+    );
+    let fund = FundId {
+        room: unit.scope(),
+        participant: state.attachment_position(processor).unwrap(),
+    };
+    let records = Box::leak(Box::new([PeriodRecord::EMPTY]));
+    let schedule = Schedule::new(
+        &timing,
+        clock.deadline(100),
+        clock.deadline(200),
+        millis(50),
+        millis(30),
+        records,
+    )
+    .unwrap();
+    state.attach_fund(processor, fund, schedule, sign.identity(), records);
+    state
+        .submit(unit, Processors::Any, Class::Funded(fund))
+        .unwrap();
+
+    // Both proposals fit individually. Only the actual occupancy is charged.
+    let earlier = state.funded_candidate(processor, fund).unwrap().unwrap();
+    let current = state.funded_candidate(processor, fund).unwrap().unwrap();
+    assert_eq!(earlier.ready(), current.ready());
+    let period = current.period;
+    let occupancy = state.occupy_funded(&current).unwrap();
+    assert_eq!(state.occupy_funded(&current), Err(Error::Busy));
+    let evidence = DurationBounds {
+        minimum: millis(25),
+        maximum: millis(25),
+    };
+    let result = settle(
+        &mut state,
+        fund,
+        occupancy,
+        evidence,
+        FundedDeparture::Interrupted,
+    )
+    .unwrap();
+    assert_eq!(result.free, millis(25));
+
+    // Budget is checked before the final FIFO comparison, even for an
+    // earlier nomination of the same Unit in the same Period.
+    assert_eq!(state.occupy_funded(&earlier), Err(Error::Budget));
+    assert!(matches!(
+        state.funded_candidate(processor, fund),
+        Err(Error::Budget)
+    ));
+    let closed = state.advance_period(processor, fund, period).unwrap();
+    assert_eq!((closed.spent, closed.free), (millis(25), millis(25)));
 }
 
 #[test]
@@ -384,9 +432,9 @@ fn distinct_funds_have_independent_fifo_and_retirement() {
     assert_eq!(state.candidate(ordinary_processor), Ok(Some(ordinary)));
     let candidate = |state: &RoomState, processor, fund| {
         state
-            .funded_candidate(processor, fund, millis(30))
+            .funded_candidate(processor, fund)
             .unwrap()
-            .map(|(candidate, _)| candidate.unit())
+            .map(|candidate| candidate.ready().unit())
     };
     assert_eq!(candidate(&state, first_processor, first_id), Some(first));
     assert_eq!(candidate(&state, second_processor, second_id), Some(second));

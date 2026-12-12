@@ -493,6 +493,14 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
             let parked =
                 fault_protocol::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
             let next = parked.redeliver(smp::fault_sign(), Fast);
+            if let Ok(successor) = next {
+                // This observation still names the previous attempt.
+                assert_eq!(
+                    parked.cancel(smp::fault_sign()),
+                    Err(fault_protocol::Error::Gone)
+                );
+                assert_eq!(ORIGINAL.request(), Ok(Some(successor)));
+            }
             RESULT
                 .acquire(|s| assert!(s.replace(next).is_none()))
                 .unwrap();
@@ -517,7 +525,19 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
             let original = LEAVE.acquire(|s| s.unwrap()).unwrap();
             let parked =
                 fault_protocol::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
-            assert_eq!(parked.wake(smp::fault_sign()), Ok(expected));
+            let sign = smp::fault_sign();
+            assert_eq!(parked.wake(sign), Ok(expected));
+            if expected {
+                // The same wait can observe Ready twice without another
+                // registration. Only an Armed wait can replace the attempt.
+                let attempt = ORIGINAL.request().unwrap().unwrap();
+                assert_eq!(parked.wake(sign), Ok(true));
+                assert_eq!(
+                    parked.redeliver(sign, Fast),
+                    Err(fault_protocol::Error::State)
+                );
+                assert_eq!(ORIGINAL.request(), Ok(Some(attempt)));
+            }
         }
         Step::Resume(expected) => {
             let original = LEAVE.acquire(|s| s.unwrap()).unwrap();
@@ -580,6 +600,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
             );
             let parked =
                 fault_protocol::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
+            assert_eq!(parked.cancel(&foreign), Err(fault_protocol::Error::Timing));
             assert_eq!(parked.expire(sign), Err(fault_protocol::Error::Timing));
             assert_eq!(
                 parked.end_source_shut(sign),

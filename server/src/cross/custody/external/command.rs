@@ -181,7 +181,7 @@ impl Custody {
         plan.acquire(mode, |held| {
             source.qualification().check_open(held)?;
             grant.check_admission(held).map_err(Error::Pend)?;
-            if !admission.source_active(
+            if !admission.refresh_for_source(
                 binding,
                 held,
                 source.qualification(),

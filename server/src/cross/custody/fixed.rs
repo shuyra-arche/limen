@@ -383,7 +383,7 @@ impl Custody<'_, '_> {
             if !native.is_current() {
                 return Err(Error::Scope);
             }
-            admission.with_view(binding, held, qualification, |view, _| {
+            admission.with_refreshed_view(binding, held, qualification, |view, _| {
                 let original = view.projection();
                 if original.phase() != ViewPhase::Active {
                     return Err(Error::Shut);
@@ -421,7 +421,7 @@ impl Custody<'_, '_> {
         let phase = plan.acquire(mode, |held| {
             self.check(held.access(binding.state()).expect("Nest"))?;
             self.retained_native_held(held)?;
-            admission.with_view(binding, held, qualification, |view, _| {
+            admission.with_refreshed_view(binding, held, qualification, |view, _| {
                 Ok(view.projection().phase())
             })
         })??;

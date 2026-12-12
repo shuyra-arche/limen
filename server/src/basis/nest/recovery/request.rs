@@ -233,9 +233,12 @@ impl Nest {
         let mut pins = [const { None }; BoundSource::PINS + 2 * pend::HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         admission.plan(&mut plan)?;
-        plan.acquire(mode, |held| admission.commit(held))?
+        plan.acquire(mode, |held| {
+            admission.commit(held).map(|request| request.attempt)
+        })?
     }
-    pub(crate) fn prepare_request(
+
+    pub(super) fn prepare_request(
         &self,
         terms: RecoveryAddress,
         permit: HoldingAccess<DeckPermit>,
@@ -378,7 +381,7 @@ impl Nest {
         let mut pins = [const { None }; BoundSource::PINS + 2 * pend::HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         retry.plan(&mut plan)?;
-        plan.acquire(mode, |held| retry.commit(held, false))?
+        plan.acquire(mode, |held| retry.commit(held))?
     }
 
     pub(super) fn prepare_retry(&self, attempt: RecoveryAttempt) -> Result<Retry<'_>, Error> {
@@ -476,7 +479,7 @@ impl Nest {
     }
 }
 
-pub(crate) struct RequestAdmission<'a> {
+pub(super) struct RequestAdmission<'a> {
     nest: &'a Nest,
     terms: RecoveryAddress,
     source: BoundSource,
@@ -484,7 +487,7 @@ pub(crate) struct RequestAdmission<'a> {
     permit: HoldingAccess<DeckPermit>,
 }
 impl<'nest> RequestAdmission<'nest> {
-    pub(crate) fn plan(
+    pub(super) fn plan(
         &self,
         plan: &mut crate::utils::sync::treaty::TurnPlan<'nest, '_>,
     ) -> Result<(), Error> {
@@ -494,10 +497,12 @@ impl<'nest> RequestAdmission<'nest> {
         self.permit.plan(plan).map_err(Error::Pend)?;
         Ok(())
     }
-    pub(crate) fn commit(
-        &self,
-        held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
-    ) -> Result<RecoveryAttempt, Error> {
+
+    // Fault delivery marks this exact record before releasing the Turn.
+    pub(super) fn commit<'turn>(
+        &'turn self,
+        held: &'turn mut TurnAccess<'_>,
+    ) -> Result<&'turn mut Request<RegisteredUse>, Error> {
         let Self {
             nest,
             terms,
@@ -546,20 +551,19 @@ impl<'nest> RequestAdmission<'nest> {
             .recovery
             .requests[at];
         slot.generation = Some(generation);
-        slot.current = Some(Request {
+        Ok(slot.current.insert(Request {
             attempt,
             terms,
             decision: RecoveryDecision::Waiting,
             grant: Some(grant),
             delivered: false,
             observers: 0,
-        });
-        Ok(attempt)
+        }))
     }
 }
 
 pub(super) struct Retry<'a> {
-    nest: &'a Nest,
+    pub(super) nest: &'a Nest,
     pub(super) original: Request,
     source: BoundSource,
     reservation: Registration,
@@ -579,7 +583,6 @@ impl<'a> Retry<'a> {
     pub(super) fn commit(
         &self,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
-        delivered: bool,
     ) -> Result<RecoveryAttempt, Error> {
         self.source.validate(held).map_err(Error::Flat)?;
         self.source
@@ -592,7 +595,7 @@ impl<'a> Retry<'a> {
         let state = held.access(&self.nest.state).expect("original Nest");
         state.check_recovery_address(self.original.terms)?;
         let r = state.request(self.original.attempt)?;
-        if r.delivered != delivered {
+        if r.delivered != self.original.delivered {
             return Err(Error::Scope);
         }
         if r.decision != RecoveryDecision::Waiting || r.grant_locator() != Some(self.grant) {

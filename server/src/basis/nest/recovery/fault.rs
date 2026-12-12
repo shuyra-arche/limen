@@ -5,15 +5,22 @@ use {
     crate::{
         basis::{
             cell::Rights,
-            nest::{DeckLocator, Error, FaultNotice, Nest, Qualification, RecoveryAddress},
+            nest::{
+                DeckLocator, DeckPermit, Error, FaultNotice, Nest, Qualification, RecoveryAddress,
+                SpanId,
+            },
+            pend::HoldingAccess,
+            room::Occupancy,
         },
         utils::sync::treaty::{TurnAccess, TurnPlan},
     },
-    metal::memory::mmu::treaty::Privilege,
+    metal::{
+        memory::mmu::treaty::Privilege, model::InternalAddress, processor::treaty::PageFaultCause,
+    },
 };
 
 pub(crate) struct FaultTarget {
-    pub terms: RecoveryAddress,
+    terms: RecoveryAddress,
     binding: DeckLocator,
     route: delivery::route::FaultRoute,
     privilege: Privilege,
@@ -85,15 +92,22 @@ impl FaultCandidate {
 }
 
 impl FaultTarget {
-    pub(crate) fn nest(&self) -> &'static Nest {
-        self.binding.nest.slot
+    pub(crate) fn span(&self) -> SpanId {
+        self.terms.span
     }
-    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        self.qualification.plan(plan)?;
-        self.route.queue.plan(plan)?;
-        self.route.grant.plan_admission(plan).map_err(Error::Pend)
+
+    pub(crate) fn prepare(
+        &self,
+        permit: HoldingAccess<DeckPermit>,
+    ) -> Result<FaultAdmission<'_>, Error> {
+        let request = self.binding.owner().prepare_request(self.terms, permit)?;
+        Ok(FaultAdmission {
+            target: self,
+            request,
+        })
     }
-    pub(crate) fn validate(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+
+    fn validate(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         self.qualification.check_open(held)?;
         self.binding.check_continuation(held)?;
         let state = held.access(self.binding.state()).expect("original Nest");
@@ -108,23 +122,57 @@ impl FaultTarget {
         state.check_fault_position(self.terms, extent.range)?;
         current.check(held)
     }
-    pub(crate) fn publish(&self, held: &mut TurnAccess<'_>, notice: FaultNotice) {
-        held.access(self.binding.state())
-            .expect("Nest")
-            .request(notice.attempt)
-            .expect("accepted original request")
-            .delivered = true;
-        self.route.queue.publish(held, notice);
+}
+
+/// The route and request belong to the same resolved fault. Check queue
+/// capacity before creating a request that must be delivered in this Turn.
+pub(crate) struct FaultAdmission<'a> {
+    target: &'a FaultTarget,
+    request: request::RequestAdmission<'a>,
+}
+
+impl<'a> FaultAdmission<'a> {
+    pub(crate) fn plan(&self, plan: &mut TurnPlan<'a, '_>) -> Result<(), Error> {
+        self.request.plan(plan)?;
+        self.target.qualification.plan(plan)?;
+        self.target.route.plan(plan)
+    }
+
+    pub(crate) fn publish(
+        &self,
+        held: &mut TurnAccess<'_>,
+        occupancy: Occupancy,
+        pc: InternalAddress,
+        cause: PageFaultCause,
+        deadline: u64,
+    ) -> Result<FaultNotice, Error> {
+        self.target.validate(held)?;
+        let request = self.request.commit(held)?;
+        request.delivered = true;
+        let notice = FaultNotice {
+            attempt: request.attempt,
+            target: request.terms,
+            occupancy,
+            pc,
+            cause,
+            deadline,
+        };
+        self.target.route.queue.publish(held, notice);
+        Ok(notice)
     }
 }
 
 pub(crate) struct FaultRetry<'a> {
     retry: request::Retry<'a>,
     route: delivery::route::FaultRoute,
-    nest: &'a Nest,
+    notice: &'a FaultNotice,
 }
+
 impl Nest {
-    pub(crate) fn prepare_fault_retry(&self, notice: FaultNotice) -> Result<FaultRetry<'_>, Error> {
+    pub(crate) fn prepare_fault_retry<'a>(
+        &'a self,
+        notice: &'a FaultNotice,
+    ) -> Result<FaultRetry<'a>, Error> {
         let retry = self.prepare_retry(notice.attempt)?;
         if !retry.original.delivered || retry.original.terms != notice.target {
             return Err(Error::Scope);
@@ -137,35 +185,32 @@ impl Nest {
         Ok(FaultRetry {
             retry,
             route,
-            nest: self,
+            notice,
         })
     }
 }
+
 impl<'a> FaultRetry<'a> {
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'a, '_>) -> Result<(), Error> {
         self.retry.plan(plan)?;
-        self.route.queue.plan(plan)?;
-        self.route.grant.plan_admission(plan).map_err(Error::Pend)
+        self.route.plan(plan)
     }
-    pub(crate) fn publish(
-        &self,
-        held: &mut TurnAccess<'_>,
-        previous: FaultNotice,
-    ) -> Result<FaultNotice, Error> {
+
+    pub(crate) fn publish(&self, held: &mut TurnAccess<'_>) -> Result<FaultNotice, Error> {
         let route = held
-            .access(&self.nest.state)
+            .access(&self.retry.nest.state)
             .expect("Nest")
-            .check_recovery_address(previous.target)?
+            .check_recovery_address(self.notice.target)?
             .route
             .ok_or(Error::Shut)?;
         if route.grant != self.route.grant {
             return Err(Error::Shut);
         }
         route.check(held)?;
-        let attempt = self.retry.commit(held, true)?;
+        let attempt = self.retry.commit(held)?;
         let next = FaultNotice {
             attempt,
-            ..previous
+            ..*self.notice
         };
         route.queue.publish(held, next);
         Ok(next)

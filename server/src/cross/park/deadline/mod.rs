@@ -316,13 +316,9 @@ pub(in crate::cross::park) fn wait_until<const N: usize>(
         if sign.clock.sample().ok_or(Error::Timing)?.count() >= count {
             return Ok(None);
         }
-        let registration = deadlines.arm(occupancy, count)?;
-        if let Err(error) = room.request_leave(occupancy, LeaveDestination::Wait(registration)) {
-            deadlines
-                .unarm(registration, occupancy)
-                .expect("just armed Tock");
-            return Err(error.into());
-        }
+        let pending = deadlines.reserve(occupancy, count)?;
+        room.request_leave(occupancy, LeaveDestination::Wait(pending.id()))?;
+        pending.commit();
         Ok(Some(context))
     })??;
     if let Some(context) = context {
