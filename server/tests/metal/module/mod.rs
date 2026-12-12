@@ -1,13 +1,13 @@
 mod lifecycle;
 
 use metal::memory::access::treaty::ram::MappedRange;
-use metal::memory::mmu::{
-    internal::riscv64::{encoder, format::Format},
-    treaty::GEOMETRY,
-};
 use metal::model::{ByteLength, InternalAddress, PageSize, PhysicalAddress, PhysicalRange};
 use metal::module::treaty::{Contract, Error, Machine, ModuleImage, SegmentPermissions};
 use std::mem::MaybeUninit;
+use {
+    metal::memory::mmu::{internal::riscv64::format::Format, treaty::GEOMETRY},
+    metal_riscv64::mmu::encoder,
+};
 
 const PAGE: PageSize = PageSize::new(4096).unwrap();
 const VIRTUAL: u64 = 0x4000_0000;

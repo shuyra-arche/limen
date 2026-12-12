@@ -1,11 +1,11 @@
 //! Contracts and admission for RV64 supervisor root encoders.
 
-#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[cfg(all(target_os = "none", target_arch = "riscv64"))]
 mod binding;
-#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[cfg(all(target_os = "none", target_arch = "riscv64"))]
 pub use binding::{Encoder, bind};
 
-use crate::{
+use metal::{
     memory::mmu::{internal::riscv64::format::Format, treaty::GEOMETRY},
     module::treaty::{Contract, Layout, Machine, ModuleUse, UseError},
 };

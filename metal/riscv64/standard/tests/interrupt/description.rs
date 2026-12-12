@@ -5,11 +5,8 @@ mod fixture;
 use fixture::Fixture;
 use metal::processor::description::riscv64::cpu::RiscvCpus;
 use {
-    crate::interrupt::aplic,
-    metal::{
-        description::treaty::devicetree::{DeviceTree, Error},
-        interrupt::riscv64::internal::aclint,
-    },
+    crate::interrupt::{aclint, aplic},
+    metal::description::treaty::devicetree::{DeviceTree, Error},
 };
 
 fn fixture(

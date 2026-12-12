@@ -29,6 +29,7 @@ name = "kernel-host-module"
 version = "0.0.1"
 dependencies = [
  "metal",
+ "metal-riscv64",
 ]
 
 [[package]]

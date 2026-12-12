@@ -1,7 +1,7 @@
 //! ACLINT machine timer description. The registers do not grant supervisor access.
 
-use crate::model::{ByteLength, PhysicalRange};
-use crate::{
+use metal::model::{ByteLength, PhysicalRange};
+use metal::{
     description::treaty::devicetree::{DeviceTree, Error, NodeId},
     interrupt::riscv64::description::target_index,
     processor::description::riscv64::cpu::RiscvCpus,

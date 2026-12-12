@@ -2,6 +2,7 @@
 mod supervisor;
 #[cfg(all(target_arch = "riscv64", target_os = "none"))]
 pub use supervisor::*;
+pub mod aclint;
 #[cfg(test)]
 #[path = "../../tests/interrupt/admission.rs"]
 mod admission;

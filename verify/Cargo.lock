@@ -347,6 +347,7 @@ dependencies = [
  "limen-treaty",
  "metal",
  "metal-platform",
+ "metal-riscv64",
  "uefi",
  "uefi-fixture",
  "verification-build",

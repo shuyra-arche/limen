@@ -3,8 +3,8 @@
 use core::mem;
 
 use super::{Format, contract, geometry};
-use crate::model::PhysicalAddress;
-use crate::{
+use metal::model::PhysicalAddress;
+use metal::{
     memory::mmu::{internal::riscv64::context::Context, treaty::LeafAccess},
     module::treaty::{Machine, Module, ModuleUse, UseError},
 };

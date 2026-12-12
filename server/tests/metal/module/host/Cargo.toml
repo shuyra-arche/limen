@@ -12,3 +12,4 @@ path = "../mod.rs"
 
 [dependencies]
 metal = { path = "../../../../../metal" }
+metal-riscv64 = { path = "../../../../../metal/riscv64/standard" }
