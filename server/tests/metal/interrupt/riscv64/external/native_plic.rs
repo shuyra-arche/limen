@@ -1,5 +1,10 @@
 //! QEMU virt: two physical source routes in the original supervisor context.
 
+#[path = "../../../../units/communication/plic.rs"]
+mod binding;
+use limen_server::{
+    units::communication::interrupt::Progress, utils::sync::treaty::TurnMode::Slow,
+};
 use metal::boot::treaty as boot_diagnostic;
 use metal::interrupt::treaty::{ClaimConfirmation, ClaimId, Completion, HardwareClaim, Receive};
 
@@ -122,6 +127,9 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
         unsafe { mapping.read_u32(enable_word(other_index)) }.unwrap() & rtc_bit,
         rtc_bit
     );
+    // This one-shot guest has no old uses of the fixture's private RAM.
+    let software = unsafe { binding::Fixture::new(boot, physical, rtc_id) };
+    let first;
     let (prior, mut rtc_binding) = {
         let mut domain = unsafe { controller.access(&mut mapping, Barrier::native()) }.unwrap();
         assert_eq!(
@@ -138,7 +146,15 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
             let mut rtc_binding = domain.reserve(rtc_route, 3).unwrap();
             assert!(domain.control(&mut other_binding).is_err());
             route_consumer::publish(&mut domain.control(&mut uart_binding).unwrap());
-            route_consumer::publish(&mut domain.control(&mut rtc_binding).unwrap());
+            {
+                let mut native = domain.control(&mut rtc_binding).unwrap();
+                software.irq.attach(software.binding, &native).unwrap();
+                first = software.program(0);
+                assert_eq!(
+                    software.irq.drive(first, &mut native),
+                    Ok(Progress::Completed)
+                );
+            }
             assert!(matches!(domain.reserve(rtc_route, 3), Err(Failure::Busy)));
             (uart_binding, rtc_binding)
         };
@@ -200,9 +216,27 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
         unsafe { mapping.read_u32(enable_word(other_index)) }.unwrap() & rtc_bit,
         0
     );
+    rtc::arm(&mut alarm, 1_000_000);
+    receive(clock);
     {
         let mut domain = unsafe { controller.access(&mut mapping, Barrier::native()) }.unwrap();
-        route_consumer::mask(&mut domain.control(&mut rtc_binding).unwrap());
+        let mut receiver = domain.receiver(destination, &local.external).unwrap();
+        let mut direct = claim_consumer::receive(&mut receiver, rtc_id).unwrap();
+        let ticket = direct.identity();
+        software
+            .irq
+            .receive(software.binding, &direct, false, Slow)
+            .unwrap();
+        software.consume();
+        rtc::clear(&mut alarm);
+        unsafe {
+            consumer::finish(&mut direct, rtc_id, Completion::AwaitingAcceptance);
+            confirm_accepted(&mut direct, ticket);
+            software.irq.settled(software.binding, ticket).unwrap();
+        }
+        let mut native = domain.control(&mut rtc_binding).unwrap();
+        route_consumer::mask(&mut native);
+        unsafe { software.irq.cleared(first, &native) }.unwrap();
     }
     assert_eq!(unsafe { mapping.read_u32(rtc_priority) }.unwrap(), 0);
     assert_eq!(unsafe { mapping.read_u32(threshold) }.unwrap(), 1);
@@ -211,6 +245,7 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
         rtc_bit
     );
     rtc::arm(&mut alarm, 1_000_000);
+    let program;
     let pending_word = 0x1000 + rtc_id as usize / 32 * 4;
     let deadline = clock.sample().unwrap().count() + clock.frequency().get() * 2;
     while unsafe { mapping.read_u32(pending_word) }.unwrap() & rtc_bit == 0 {
@@ -222,7 +257,12 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
     {
         let mut domain = unsafe { controller.access(&mut mapping, Barrier::native()) }.unwrap();
         assert!(domain.claim(index, &local.external).unwrap().is_none());
-        unsafe { route_consumer::resume(&mut domain.control(&mut rtc_binding).unwrap()) };
+        let mut native = domain.control(&mut rtc_binding).unwrap();
+        program = software.program(1);
+        assert_eq!(
+            unsafe { software.irq.drive(program, &mut native) },
+            Ok(Progress::Completed)
+        );
     }
     receive(clock);
     let receipt = {
@@ -231,6 +271,17 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
         let claim = claim_consumer::receive(&mut receiver, rtc_id).unwrap();
         assert!(claim.expected());
         assert!(claim.identity().round() > prior.round());
+        software
+            .irq
+            .receive(software.binding, &claim, true, Slow)
+            .unwrap();
+        let old = software.irq.take(software.binding, Slow).unwrap();
+        software.irq.recover(old).unwrap();
+        let next = software.irq.take(software.binding, Slow).unwrap();
+        assert!(software.irq.publish(old, Slow).is_err());
+        software.irq.publish(next, Slow).unwrap();
+        assert!(software.irq.publish(next, Slow).is_err());
+        software.consume();
         claim.identity()
     };
     rtc::clear(&mut alarm);
@@ -244,7 +295,8 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
     assert!(domain.claim(index, &local.external).unwrap().is_none());
     unsafe {
         route_consumer::mask(&mut domain.control(&mut rtc_binding).unwrap());
-        route_consumer::retire(&mut domain.control(&mut rtc_binding).unwrap());
+        software.irq.settled(software.binding, receipt).unwrap();
+        software.retire(program, &mut domain.control(&mut rtc_binding).unwrap());
         domain.shut(index, &mut local.external).unwrap();
     }
     assert_eq!(domain.state(index), Ok(State::Shut));
@@ -254,9 +306,13 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
         unsafe { mapping.read_u32(rtc_priority) }.unwrap(),
         inherited_rtc_priority
     );
+    software.finish();
+    boot_diagnostic::write(
+        "\nPASS IRQ binding PLIC RTC direct deferred recovery isolation reuse\n",
+    );
     boot_diagnostic::write("\nPASS external-route published=2 repeated=0 independent=1\n");
     boot_diagnostic::write(
-        "\nPASS plic uart=2 rtc=1 complete=3 contexts=2 shared-enable=1 duplicate=0 restored=1\n",
+        "\nPASS plic uart=2 rtc=2 complete=4 contexts=2 shared-enable=1 duplicate=0 restored=1\n",
     );
 }
 

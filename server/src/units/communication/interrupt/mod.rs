@@ -2,7 +2,12 @@
 //! Hardware reception and programming remain with the controller.
 
 mod binding;
+mod delivery;
+mod programming;
 mod retirement;
+pub use delivery::Batch;
+use programming::Hardware;
+pub use programming::{ProgrammingId, Progress};
 
 use core::ptr;
 use metal::model::PhysicalAddress;
@@ -28,6 +33,8 @@ pub enum Error {
     Acquire(TurnAcquireError),
     Source(SourceError),
     Grant(GrantError),
+    WrongSource,
+    Pending,
     Occupied,
     Exhausted,
     Stale,
@@ -69,11 +76,13 @@ pub struct InterruptSource<const N: usize> {
     control: Published<Target>,
     sender: HoldingSlot<SignPermit>,
     state: TurnLock<State<N>>,
+    history: TurnLock<Option<programming::History>>,
 }
 
 struct Binding {
     generation: Generation,
     uses: [RegisteredUse; 2],
+    hardware: Hardware,
 }
 
 impl Binding {
@@ -99,6 +108,13 @@ enum State<const N: usize> {
 }
 
 impl<const N: usize> State<N> {
+    fn original(&mut self, id: BindingId) -> Result<&mut Binding, Error> {
+        match self {
+            Self::Bound(b, _) | Self::Shutting(b) if b.id() == id => Ok(b),
+            _ => Err(Error::Stale),
+        }
+    }
+
     fn lookup(&self, id: BindingId) -> Result<(&Binding, Option<Sender<N>>), Error> {
         match self {
             Self::Bound(binding, sender) if binding.id() == id => Ok((binding, Some(*sender))),
@@ -116,6 +132,7 @@ impl<const N: usize> InterruptSource<N> {
             control,
             sender: HoldingSlot::new(),
             state: TurnLock::new(State::Vacant(None)),
+            history: TurnLock::new(None),
         }
     }
 

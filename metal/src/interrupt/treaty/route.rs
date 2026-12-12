@@ -35,6 +35,12 @@ pub unsafe trait RouteControl {
     /// Observe progress without acknowledging or writing to the controller.
     fn state(&self) -> RouteState;
 
+    /// Physical controller, original receiver context and IRQ number.
+    /// Unidentified routes cannot participate in scoped delivery.
+    fn destination(&self) -> Option<(crate::model::PhysicalAddress, u64, u32)> {
+        None
+    }
+
     /// Enable delivery from the original prepared route.
     ///
     /// # Safety
