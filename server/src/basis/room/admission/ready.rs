@@ -1,8 +1,6 @@
 //! Class-local FIFO membership and the original idle observation.
 
-use super::super::{
-    Class, Error, Gate, Occupancy, OccupancyId, ParticipationId, Placement, Room, RoomState,
-};
+use super::super::{Class, Error, Gate, Occupancy, OccupancyId, Placement, Room, RoomState};
 use core::{
     marker::PhantomData,
     sync::atomic::{
@@ -46,10 +44,6 @@ impl DispatchCandidate {
 
     pub(in crate::basis::room) fn processor(self) -> ProcessorId {
         self.occupancy.processor
-    }
-
-    pub(in crate::basis::room) fn participation(self) -> ParticipationId {
-        self.occupancy.participation
     }
 }
 

@@ -62,7 +62,7 @@ impl<'clock> Schedule<'clock> {
         key: PeriodKey,
     ) -> Option<(Deadline<'clock>, Deadline<'clock>)> {
         let window = key.window();
-        if !key.belongs_to(fund) || window > self.windows {
+        if key.fund() != fund || window > self.windows {
             return None;
         }
         // Construction checked multiplication and addition for the last window.
