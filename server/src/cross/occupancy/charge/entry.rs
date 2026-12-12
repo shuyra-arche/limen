@@ -9,6 +9,7 @@ use {
         basis::{
             room::{Class, FundId, Occupancy, Room},
             sign::Sign,
+            unit::FundedWaitReply,
         },
         cross::{
             custody::internal::Binding,
@@ -112,24 +113,33 @@ pub fn enter_funded<const N: usize>(
     fund: FundId,
     sign: &Sign<'_, N, Occupancy>,
 ) -> Result<Option<Occupancy>, FundError> {
-    let Some((local, prepared)) = prepare_funded(units, room, dispatchers, terminal, fund, sign)?
-    else {
-        return Ok(None);
+    // Match directly so debug builds keep no extra copy of the prepared
+    // entry on the bounded dispatcher stack while acquiring the Turn.
+    let outcome = match prepare_funded(units, room, dispatchers, terminal, fund, sign) {
+        Ok(Some((local, prepared))) => prepared.enter(&local)?,
+        Ok(None) => return Ok(None),
+        Err(error) => return Err(error),
     };
-    let outcome = prepared.enter(&local)?;
-    match outcome {
-        EntryOutcome::Entered(occupancy) => Ok(Some(occupancy)),
-        EntryOutcome::Unused(occupancy) => {
-            // An unsettled timer effect retains the original receipts
-            // for a later Vacate. No other occupation may consume them.
-            vacate_funded(units, room, dispatchers, fund, occupancy)?;
-            Err(Error::Timing.into())
-        }
-        EntryOutcome::PreparationDenied(occupancy, reason) => {
-            vacate_funded(units, room, dispatchers, fund, occupancy)?;
-            Err(reason.into())
-        }
-    }
+    let (occupancy, reason) = match outcome {
+        EntryOutcome::Entered(occupancy) => return Ok(Some(occupancy)),
+        EntryOutcome::Unused(occupancy) => (occupancy, Error::Timing),
+        EntryOutcome::PreparationDenied(occupancy, reason) => (occupancy, reason),
+    };
+    // An unsettled timer effect retains the original receipts for a later
+    // Vacate. No other occupation may consume them.
+    vacate_funded(units, room, dispatchers, fund, occupancy)?;
+    Err(reason.into())
+}
+
+/// Material captured in the Turn that arms the Charge and Meter.
+/// The wait reply still belongs to the original Unit stack.
+struct Armed {
+    occupancy: Occupancy,
+    context: &'static Continuation,
+    entry: ExecutionEntry,
+    span: Option<Range<usize>>,
+    segment: bool,
+    wait_reply: &'static FundedWaitReply,
 }
 
 /// Local material after the original Charge and Meter arm together. This
@@ -193,31 +203,17 @@ fn prepare_for<const N: usize, const TURNS: usize>(
             return Err(Error::Busy.into());
         }
     }
-    let Some((candidate, period, ceiling, (opens, shuts), closes)) = room
+    let Some(proposal) = room
         .state
-        .acquire(|room| {
-            let configuration = room.fund(processor, fund)?;
-            let ceiling = configuration.schedule.ceiling;
-            let Some((candidate, period)) = room.funded_candidate(processor, fund, ceiling)? else {
-                return Ok::<_, crate::basis::room::Error>(None);
-            };
-            let window = configuration
-                .schedule
-                .window(fund, period)
-                .ok_or(crate::basis::room::Error::Gone)?;
-            Ok(Some((
-                candidate,
-                period,
-                ceiling,
-                window,
-                configuration.schedule.closes(),
-            )))
-        })
+        .acquire(|room| room.funded_candidate(processor, fund))
         .map_err(Error::from)?
         .map_err(Error::from)?
     else {
         return Ok(None);
     };
+    let candidate = proposal.ready();
+    let (opens, shuts) = proposal.window();
+    let closes = proposal.closes();
     let qualification = local.accounting().qualification().ok_or(Error::State)?;
     let native = qualification.native;
     let memory: Option<Binding> = match route {
@@ -248,9 +244,11 @@ fn prepare_for<const N: usize, const TURNS: usize>(
         return Err(Error::Timing.into());
     }
     let planned = timing
-        .stop(estimate, shuts, ceiling, stop)
+        .stop(estimate, shuts, proposal.ceiling(), stop)
         .ok_or(Error::Timing)?;
-    let prepared = (|| {
+    // Until the joint Turn succeeds, a refusal leaves any native timer
+    // effect and existing Sign coverage for the next dispatcher recheck.
+    let armed = {
         let mut timer = local.accounting().timer().ok_or(Error::State)?;
         let clock = timing.clock();
         let target = clock.count_for(planned).ok_or(Error::Timing)?;
@@ -340,11 +338,18 @@ fn prepare_for<const N: usize, const TURNS: usize>(
             if !timing.can_start(opening, opens, planned, confirmed, stop.start) {
                 return Err(Error::Timing);
             }
-            let occupancy = room.occupy_funded(fund, candidate, period, ceiling)?;
+            let occupancy = room.occupy_funded(&proposal)?;
             // The prepaid Charge and preallocated local Meter become
             // Armed together. Dispatch can still be safely cancelled.
             local.arm_meter(occupancy);
-            Ok((occupancy, context, entry, span, segment, wait_reply))
+            Ok(Armed {
+                occupancy,
+                context,
+                entry,
+                span,
+                segment,
+                wait_reply,
+            })
         };
         let mut workspace = TurnWorkspace::<TURNS>::new();
         let mut plan = workspace.plan();
@@ -357,41 +362,32 @@ fn prepare_for<const N: usize, const TURNS: usize>(
         if let Route::Peer { target, .. } = route {
             target.plan(&mut plan).map_err(|_| Error::Protection)?;
         }
-        Ok(plan
-            .acquire(TurnMode::Slow, occupy)
-            .map_err(Error::from)??)
-    })();
-    let (occupancy, context, entry, span, segment, wait_reply) = match prepared {
-        Ok(prepared) => prepared,
-        Err(error) => {
-            // No Charge or Start committed. Keep any native effect and
-            // existing Sign coverage for the next dispatcher recheck.
-            return Err(error);
-        }
+        plan.acquire(TurnMode::Slow, occupy)
+            .map_err(Error::from)??
     };
     let start = Start {
         units,
         room,
         dispatchers: dispatchers.records(),
         terminal,
-        entry,
+        entry: armed.entry,
         funded: Some(FundEntry {
             id: fund,
             sign: sign.identity(),
             closes,
-            wait_reply,
+            wait_reply: armed.wait_reply,
         }),
         stoppable: false,
-        segment,
+        segment: armed.segment,
     };
     drop(qualification);
     Ok(Some((
         local,
         Prepared {
-            occupancy,
-            context,
+            occupancy: armed.occupancy,
+            context: armed.context,
             start,
-            span,
+            span: armed.span,
             native,
             memory,
             opens,

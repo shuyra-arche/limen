@@ -1,6 +1,6 @@
 //! A resident dispatcher retains one unentered ordinary managed occupancy.
 
-use super::{Error, entry::Start};
+use super::{Error, entry::OrdinaryEntry};
 use {
     crate::{
         basis::{
@@ -94,26 +94,18 @@ pub fn enter(
     let unit = occupancy.unit();
     let target = units.state.acquire(|units| source(units, unit))??;
     let native = cooperative(target)?;
-    let (context, start) = joint(units, room, target, |held| {
+    let entry = joint(units, room, target, |held| {
         check_current(held, target, native)?;
         let (unit_records, room_state) = held
             .access_pair(&units.state, &room.state)
             .expect("original Unit and Room");
         let (binding, context) = original(unit_records, unit, target)?;
-        let start = Start {
-            units,
-            room,
-            dispatchers: dispatchers.records(),
-            terminal,
-            entry: binding.entry,
-            funded: None,
-            segment: false,
-            stoppable: binding.stoppable,
-        };
+        let entry = OrdinaryEntry::capture(binding, context);
         room_state.arm_prepared(occupancy)?;
         local.arm_prepared(occupancy, native);
-        Ok((context, start))
+        Ok(entry)
     })?;
+    let (context, start) = entry.start(units, room, dispatchers, terminal);
     // The original occupancy and published local window survive the Turn.
     // First entry copies Start from the still-resident dispatcher stack.
     unsafe { local.enter_armed(occupancy, context, (&raw const start).cast()) };

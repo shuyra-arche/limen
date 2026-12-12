@@ -377,21 +377,26 @@ fn fault_rearm_requires_the_immediate_ready_successor() {
         .submit(unit, Processors::Any, Class::Ordinary)
         .unwrap();
     let first = dispatch(&mut state, processor, unit);
-    let mut deadlines = Deadlines::<Occupancy, 2>::new();
-    let original = deadlines.arm(first, 100).unwrap();
+    let mut deadlines = Deadlines::<Occupancy, 1>::new();
+    let pending = deadlines.reserve(first, 100).unwrap();
     state
-        .request_leave(first, LeaveDestination::Wait(original))
+        .request_leave(first, LeaveDestination::Wait(pending.id()))
         .unwrap();
+    let original = pending.commit();
     assert!(!state.ready_after(first));
     state.commit_leave(first).unwrap();
     state.settle_timeout(first, original).unwrap();
     assert!(state.ready_after(first));
 
-    let fresh = deadlines.arm(first, 200).unwrap();
-    state.rearm_after(first, fresh).unwrap();
+    deadlines.withdraw(original, first).unwrap();
+    let pending = deadlines.reserve(first, 200).unwrap();
+    state.rearm_after(first, pending.id()).unwrap();
+    let fresh = pending.commit();
+    assert_ne!(original, fresh);
     assert_eq!(state.candidate(processor), Ok(None));
     assert_eq!(state.settle_timeout(first, original), Err(Error::Gone));
     state.settle_timeout(first, fresh).unwrap();
+    deadlines.withdraw(fresh, first).unwrap();
     let second = dispatch(&mut state, processor, unit);
     state
         .request_leave(second, LeaveDestination::Ready)
@@ -399,7 +404,19 @@ fn fault_rearm_requires_the_immediate_ready_successor() {
     state.commit_leave(second).unwrap();
     assert!(!state.ready_after(first));
     assert_eq!(state.rearm_after(first, original), Err(Error::Gone));
+    let refused = {
+        let pending = deadlines.reserve(first, 300).unwrap();
+        assert_eq!(state.rearm_after(first, pending.id()), Err(Error::Gone));
+        pending.id()
+    };
     assert!(state.ready_after(second));
+    assert_eq!(deadlines.earliest(), None);
+    let pending = deadlines.reserve(second, 400).unwrap();
+    assert_ne!(pending.id(), refused);
+    state.rearm_after(second, pending.id()).unwrap();
+    let current = pending.commit();
+    assert_eq!(state.pure_wait(unit), Ok((second, current)));
+    assert_eq!(deadlines.earliest(), Some(400));
 }
 
 #[test]

@@ -21,8 +21,8 @@ pub struct PeriodKey {
 }
 
 impl PeriodKey {
-    pub(super) fn belongs_to(self, fund: FundId) -> bool {
-        self.fund == fund
+    pub(super) fn fund(self) -> FundId {
+        self.fund
     }
 
     pub const fn window(self) -> NonZeroUsize {

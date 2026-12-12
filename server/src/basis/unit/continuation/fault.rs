@@ -23,7 +23,7 @@ pub(crate) struct FaultContinuation {
     pub permit: HoldingAccess<DeckPermit>,
     pub deadline: u64,
     pub sign: SignId,
-    pub step: FaultStep,
+    step: FaultStep,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -34,11 +34,13 @@ pub(crate) struct FaultWait {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum FaultStep {
+enum FaultStep {
     Bound,
     Submitted(FaultNotice),
-    Armed(FaultWait),
-    Checking(FaultWait),
+    Parked {
+        wait: FaultWait,
+        phase: WaitPhase,
+    },
     Restoring {
         wait: FaultWait,
         occupancy: Occupancy,
@@ -46,20 +48,54 @@ pub(crate) enum FaultStep {
     Entered(FaultNotice),
 }
 
-impl FaultStep {
-    pub(crate) fn notice(self) -> Option<FaultNotice> {
-        match self {
-            Self::Bound => None,
-            Self::Submitted(notice) | Self::Entered(notice) => Some(notice),
-            Self::Armed(wait) | Self::Checking(wait) | Self::Restoring { wait, .. } => {
-                Some(wait.notice)
+/// Wake changes the phase of the same wait. Only redelivery or rearm
+/// replaces its attempt or registration and invalidates old observations.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum WaitPhase {
+    Armed,
+    Checking,
+}
+
+impl FaultContinuation {
+    pub(crate) fn is_bound(&self) -> bool {
+        matches!(self.step, FaultStep::Bound)
+    }
+
+    pub(crate) fn submitted(&self) -> Option<FaultNotice> {
+        match self.step {
+            FaultStep::Submitted(notice) => Some(notice),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn delivered(&self, occupancy: Occupancy) -> Result<Option<RecoveryAttempt>, Error> {
+        match self.notice() {
+            Some(notice) if notice.occupancy != occupancy => Err(Error::Gone),
+            notice => Ok(notice.map(|n| n.attempt)),
+        }
+    }
+
+    pub(crate) fn notice(&self) -> Option<&FaultNotice> {
+        match &self.step {
+            FaultStep::Bound => None,
+            FaultStep::Submitted(notice) | FaultStep::Entered(notice) => Some(notice),
+            FaultStep::Parked { wait, .. } | FaultStep::Restoring { wait, .. } => {
+                Some(&wait.notice)
             }
         }
     }
 
-    pub(crate) fn parked(self) -> Option<FaultWait> {
-        match self {
-            Self::Armed(wait) | Self::Checking(wait) => Some(wait),
+    fn parked_mut(&mut self, original: &FaultWait) -> (&mut FaultWait, &mut WaitPhase) {
+        let FaultStep::Parked { wait, phase } = &mut self.step else {
+            unreachable!("original parked fault");
+        };
+        assert!(wait == original);
+        (wait, phase)
+    }
+
+    fn phase_of(&self, original: &FaultWait) -> Option<WaitPhase> {
+        match &self.step {
+            FaultStep::Parked { wait, phase } if wait == original => Some(*phase),
             _ => None,
         }
     }
@@ -98,13 +134,54 @@ impl FaultSlot {
         })?
     }
 
+    /// Only the original occupancy may replay a delivered attempt.
+    pub(crate) fn delivered(&self, occupancy: Occupancy) -> Result<Option<RecoveryAttempt>, Error> {
+        self.0.acquire(|state| {
+            state
+                .as_ref()
+                .filter(|record| record.unit == occupancy.unit())
+                .ok_or(Error::Gone)?
+                .delivered(occupancy)
+        })?
+    }
+
+    pub(crate) fn parked(&self, unit: UnitId) -> Result<FaultWait, Error> {
+        self.0.acquire(|state| match state.as_ref() {
+            Some(FaultContinuation {
+                unit: owner,
+                step: FaultStep::Parked { wait, .. },
+                ..
+            }) if *owner == unit => Ok(*wait),
+            _ => Err(Error::Gone),
+        })?
+    }
+
+    pub(crate) fn observe_wait(
+        &self,
+        held: &mut TurnAccess<'_>,
+        original: &FaultWait,
+    ) -> Result<(WaitPhase, SignId, u64), Error> {
+        let record = self.current(held, original.notice.occupancy.unit())?;
+        let phase = record.phase_of(original).ok_or(Error::Gone)?;
+        Ok((phase, record.sign, record.deadline))
+    }
+
     pub(crate) fn observe(
         &self,
         held: &mut TurnAccess<'_>,
         unit: UnitId,
     ) -> Result<FaultContinuation, Error> {
+        self.current(held, unit).copied()
+    }
+
+    fn current<'held>(
+        &'held self,
+        held: &'held mut TurnAccess<'_>,
+        unit: UnitId,
+    ) -> Result<&'held FaultContinuation, Error> {
         held.access(&self.0)
             .expect("original fault protection")
+            .as_ref()
             .filter(|record| record.unit == unit)
             .ok_or(Error::Gone)
     }
@@ -127,14 +204,17 @@ impl FaultSlot {
 
     pub(crate) fn submitted(&self, held: &mut TurnAccess<'_>, notice: FaultNotice) {
         let record = self.original(held, notice.occupancy.unit());
-        assert!(matches!(record.step, FaultStep::Bound));
+        assert!(record.is_bound());
         record.step = FaultStep::Submitted(notice);
     }
 
     pub(crate) fn arm(&self, held: &mut TurnAccess<'_>, wait: FaultWait) {
         let record = self.original(held, wait.notice.occupancy.unit());
-        assert!(matches!(record.step, FaultStep::Submitted(notice) if notice == wait.notice));
-        record.step = FaultStep::Armed(wait);
+        assert!(record.submitted() == Some(wait.notice));
+        record.step = FaultStep::Parked {
+            wait,
+            phase: WaitPhase::Armed,
+        };
     }
 
     pub(crate) fn redeliver(
@@ -144,18 +224,16 @@ impl FaultSlot {
         next: FaultNotice,
     ) {
         let record = self.original(held, original.notice.occupancy.unit());
-        assert!(matches!(record.step, FaultStep::Armed(wait) if wait == original));
-        assert!(next.occupancy == original.notice.occupancy);
-        record.step = FaultStep::Armed(FaultWait {
-            notice: next,
-            ..original
-        });
+        let (wait, phase) = record.parked_mut(&original);
+        assert!(*phase == WaitPhase::Armed);
+        assert!(next.occupancy == wait.notice.occupancy);
+        wait.notice = next;
     }
 
-    pub(crate) fn checking(&self, held: &mut TurnAccess<'_>, wait: FaultWait) {
-        let record = self.original(held, wait.notice.occupancy.unit());
-        assert!(record.step.parked() == Some(wait));
-        record.step = FaultStep::Checking(wait);
+    pub(crate) fn checking(&self, held: &mut TurnAccess<'_>, original: &FaultWait) {
+        let record = self.original(held, original.notice.occupancy.unit());
+        let (_, phase) = record.parked_mut(original);
+        *phase = WaitPhase::Checking;
     }
 
     pub(crate) fn rearm(
@@ -165,24 +243,30 @@ impl FaultSlot {
         registration: DeadlineId,
     ) {
         let record = self.original(held, original.notice.occupancy.unit());
-        assert!(record.step.parked() == Some(original));
-        record.step = FaultStep::Armed(FaultWait {
-            registration,
-            ..original
-        });
+        let (wait, phase) = record.parked_mut(&original);
+        wait.registration = registration;
+        *phase = WaitPhase::Armed;
     }
 
-    pub(crate) fn restore(&self, held: &mut TurnAccess<'_>, wait: FaultWait, occupancy: Occupancy) {
+    pub(crate) fn restore(
+        &self,
+        held: &mut TurnAccess<'_>,
+        wait: &FaultWait,
+        occupancy: Occupancy,
+    ) {
         let record = self.original(held, wait.notice.occupancy.unit());
-        assert!(matches!(record.step, FaultStep::Checking(original) if original == wait));
+        assert!(record.phase_of(wait) == Some(WaitPhase::Checking));
         assert_eq!(occupancy.unit(), record.unit);
-        record.step = FaultStep::Restoring { wait, occupancy };
+        record.step = FaultStep::Restoring {
+            wait: *wait,
+            occupancy,
+        };
     }
 
     /// The caller has verified the exact actual native departure.
     pub(crate) fn complete_restore(
         &self,
-        wait: FaultWait,
+        wait: &FaultWait,
         receipt: LeaveReceipt<Occupancy>,
     ) -> Result<(), Error> {
         let occupancy = receipt.occupancy();
@@ -193,8 +277,8 @@ impl FaultSlot {
                 .expect("original fault retained across entry");
             assert_eq!(record.unit, occupancy.unit());
             assert!(
-                matches!(record.step, FaultStep::Restoring { wait: original, occupancy: entered }
-                    if original == wait && entered == occupancy)
+                matches!(&record.step, FaultStep::Restoring { wait: original, occupancy: entered }
+                    if original == wait && *entered == occupancy)
             );
             record.step = FaultStep::Entered(wait.notice);
         })?;
@@ -204,23 +288,24 @@ impl FaultSlot {
     pub fn request(&self) -> Result<Option<RecoveryAttempt>, Error> {
         Ok(self
             .0
-            .acquire(|s| s.and_then(|r| r.step.notice().map(|n| n.attempt)))?)
+            .acquire(|s| s.as_ref().and_then(|r| r.notice().map(|n| n.attempt)))?)
     }
 
     /// A cleanup handoff names the original Unit. Slot storage can be reused
     /// while that handoff is outside its Turns cancelling the original request.
     pub fn request_for(&self, unit: UnitId) -> Result<Option<RecoveryAttempt>, Error> {
         Ok(self.0.acquire(|s| {
-            s.filter(|r| r.unit == unit)
-                .and_then(|r| r.step.notice().map(|n| n.attempt))
+            s.as_ref()
+                .filter(|r| r.unit == unit)
+                .and_then(|r| r.notice().map(|n| n.attempt))
         })?)
     }
 
     /// Observe the occupancy restoring a parked fault until Metal reports the
     /// corresponding actual departure. This observation cannot authorize entry.
     pub fn restoring(&self) -> Result<Option<Occupancy>, Error> {
-        Ok(self.0.acquire(|s| match s.map(|r| r.step) {
-            Some(FaultStep::Restoring { occupancy, .. }) => Some(occupancy),
+        Ok(self.0.acquire(|s| match s.as_ref().map(|r| &r.step) {
+            Some(FaultStep::Restoring { occupancy, .. }) => Some(*occupancy),
             _ => None,
         })?)
     }

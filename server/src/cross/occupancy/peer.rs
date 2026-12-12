@@ -1,6 +1,6 @@
 //! Exact ordinary execution through a published RV64 target peer.
 
-use super::{Error, entry::Start, prepared};
+use super::{Error, entry::OrdinaryEntry, prepared};
 use {
     crate::{
         basis::{
@@ -198,27 +198,19 @@ impl PeerDispatch<'_, '_> {
             return Err(Error::Unsupported);
         }
         let unit = occupancy.unit();
-        let (context, start) = prepared::joint(units, room, target, |held| {
+        let entry = prepared::joint(units, room, target, |held| {
             target.check_peer(held, peer)?;
             prepared::check_current(held, target, native)?;
             let (unit_records, room_state) = held
                 .access_pair(&units.state, &room.state)
                 .expect("original Unit and Room");
             let (binding, context) = prepared::original(unit_records, unit, target)?;
-            let start = Start {
-                units,
-                room,
-                dispatchers: dispatchers.records(),
-                terminal,
-                entry: binding.entry,
-                funded: None,
-                segment: false,
-                stoppable: binding.stoppable,
-            };
+            let entry = OrdinaryEntry::capture(binding, context);
             room_state.arm_prepared(occupancy)?;
             local.arm_peer(occupancy, native);
-            Ok((context, start))
+            Ok(entry)
         })?;
+        let (context, start) = entry.start(units, room, dispatchers, terminal);
         unsafe { local.enter_peer(occupancy, context, (&raw const start).cast()) };
         Ok(())
     }

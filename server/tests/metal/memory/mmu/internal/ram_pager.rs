@@ -276,6 +276,13 @@ pub(super) fn start(
     );
     finish_protection(owner, mapping, widened);
     finish();
+    // The waiter saw SourceShut for the old revision. Its observation
+    // leaves the replacement active on the same Memo.
+    assert_eq!(nest.memo_view_counts(mapping.mapping()), Ok((1, 1)));
+    let current = nest.observe_view(mapping).unwrap();
+    assert_eq!(current.phase, nest::ViewPhase::Active);
+    assert_eq!(current.revision, widened);
+    assert_eq!(current.access, access);
 
     let previous = nest.request_recovery(terms, pager, Fast).unwrap();
     arm(

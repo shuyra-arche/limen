@@ -15,13 +15,11 @@ use {
     crate::{
         basis::{
             flat::BoundSource,
-            nest::{
-                DeckId, DeckPermit, FaultNotice, RecoveryAttempt, recovery::fault::FaultTarget,
-            },
+            nest::{DeckId, DeckPermit, RecoveryAttempt, recovery::fault::FaultTarget},
             pend::{self, HoldingAccess},
             room::{LeaveDestination, Occupancy, Room},
             sign::Sign,
-            unit::fault::{FaultSlot, FaultStep, FaultWait},
+            unit::fault::{FaultSlot, FaultWait},
         },
         utils::sync::treaty::{TurnMode, TurnWorkspace},
     },
@@ -263,7 +261,7 @@ impl<'a> Stopped<'a> {
             {
                 return Err(Error::Timing);
             }
-            let FaultStep::Submitted(notice) = state.step else {
+            let Some(notice) = state.submitted() else {
                 return Err(Error::State);
             };
             if notice.occupancy != self.occupancy || state.unit != self.occupancy.unit() {
@@ -273,16 +271,11 @@ impl<'a> Stopped<'a> {
                 .access_pair(&self.room.state, &sign.deadlines)
                 .expect("Room and Sign");
             room.check_unfunded(self.occupancy)?;
-            let registration = deadlines
-                .arm(self.occupancy, state.deadline)
+            let pending = deadlines
+                .reserve(self.occupancy, state.deadline)
                 .map_err(|_| Error::Capacity)?;
-            if let Err(e) = room.request_leave(self.occupancy, LeaveDestination::Wait(registration))
-            {
-                deadlines
-                    .unarm(registration, self.occupancy)
-                    .expect("just armed");
-                return Err(e.into());
-            }
+            room.request_leave(self.occupancy, LeaveDestination::Wait(pending.id()))?;
+            let registration = pending.commit();
             room.vacate(receipt).expect("original fault receipt");
             self.slot.arm(
                 held,
@@ -300,11 +293,7 @@ impl<'a> Stopped<'a> {
         if self.dispatchers.pending_page_fault(self.occupancy)? != Some(self.report) {
             return Err(Error::Gone);
         }
-        let state = self.slot.snapshot(self.occupancy.unit())?;
-        match state.step.notice() {
-            Some(n) if n.occupancy != self.occupancy => Err(Error::Gone),
-            n => Ok(n.map(|n| n.attempt)),
-        }
+        Ok(self.slot.delivered(self.occupancy)?)
     }
     fn deliver<const N: usize>(
         &self,
@@ -313,12 +302,10 @@ impl<'a> Stopped<'a> {
         mode: TurnMode,
     ) -> Result<RecoveryAttempt, Error> {
         let continuation = self.slot.snapshot(self.occupancy.unit())?;
-        if target.terms.span != continuation.span {
+        if target.span() != continuation.span {
             return Err(Error::Gone);
         }
-        let request = target
-            .nest()
-            .prepare_request(target.terms, continuation.permit)?;
+        let admission = target.prepare(continuation.permit)?;
         let mut space = TurnWorkspace::<
             { 6 + BoundSource::TURNS + pend::HOLDING_TURNS + 2 * pend::CHAIN_TURNS },
         >::new();
@@ -327,17 +314,12 @@ impl<'a> Stopped<'a> {
         plan.insert(&self.units.state).expect("original Unit");
         plan.insert(&self.room.state).expect("original Room");
         self.slot.plan(&mut plan).expect("original fault");
-        request.plan(&mut plan)?;
-        target.plan(&mut plan)?;
+        admission.plan(&mut plan)?;
         self.native.plan(&mut plan)?;
         plan.acquire(mode, |held| {
             let slot = self.slot.observe(held, self.occupancy.unit())?;
-            if let Some(n) = slot.step.notice() {
-                return if n.occupancy == self.occupancy {
-                    Ok(n.attempt)
-                } else {
-                    Err(Error::Gone)
-                };
+            if let Some(attempt) = slot.delivered(self.occupancy)? {
+                return Ok(attempt);
             }
             let (binding, _) = held
                 .access(&self.units.state)
@@ -359,19 +341,15 @@ impl<'a> Stopped<'a> {
                 return Err(Error::Timing);
             }
             self.native.check_execution(held)?;
-            target.validate(held)?;
-            let attempt = request.commit(held)?;
-            let notice = FaultNotice {
-                attempt,
-                target: target.terms,
-                occupancy: self.occupancy,
-                pc: self.report.pc,
-                cause: self.report.cause,
-                deadline: slot.deadline,
-            };
-            target.publish(held, notice);
+            let notice = admission.publish(
+                held,
+                self.occupancy,
+                self.report.pc,
+                self.report.cause,
+                slot.deadline,
+            )?;
             self.slot.submitted(held, notice);
-            Ok(attempt)
+            Ok(notice.attempt)
         })?
     }
 }

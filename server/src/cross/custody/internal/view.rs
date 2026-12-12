@@ -312,7 +312,7 @@ impl Custody<'static, 'static> {
             return Err(Error::Busy);
         }
         self.locator()
-            .with_view_gates(id, self.qualification(), mode, |original, _| {
+            .with_refreshed_view(id, self.qualification(), mode, |original, _| {
                 if original.projection().phase() != ViewPhase::Active
                     || original.projection().rights() != Rights::READ_WRITE
                     || !matches!(original.placement, Placement::Reserved(_))
@@ -666,7 +666,7 @@ impl Editor<'_, '_, '_> {
         }
         let qualification = self.qualification;
         let nest = binding.locator();
-        let phase = nest.with_view_gates(id, qualification, mode, |mut original, _| {
+        let phase = nest.with_refreshed_view(id, qualification, mode, |mut original, _| {
             if self.work.failed_install {
                 original.remove();
             }
@@ -713,7 +713,7 @@ impl Editor<'_, '_, '_> {
             if translation.phase() != TranslationPhase::Active {
                 return Ok(ViewProgress::Pending);
             }
-            return nest.with_view_gates(id, qualification, mode, |mut original, _| {
+            return nest.with_refreshed_view(id, qualification, mode, |mut original, _| {
                 if effect_ticket(original.projection(), id)?
                     != self
                         .work
@@ -1140,17 +1140,18 @@ impl Editor<'_, '_, '_> {
             input.check_prepared(held, audience).map_err(Error::Cell)?;
             publish.validate(held, span, range, target)?;
             self.root.installed().ok_or(Error::Scope)?;
-            let revision = admission.with_view(binding, held, qualification, |view, _| {
-                let native = self.work.effect(effect_ticket(view.projection(), id)?)?;
-                if view.projection().phase() != ViewPhase::Active
-                    || !view.projection().rights().covers(publish.rights)
-                    || native.phase() != TranslationPhase::Active
-                    || native.privilege() != publish.privilege
-                {
-                    return Err(Error::Shut);
-                }
-                Ok(view.projection().revision())
-            })?;
+            let revision =
+                admission.with_refreshed_view(binding, held, qualification, |view, _| {
+                    let native = self.work.effect(effect_ticket(view.projection(), id)?)?;
+                    if view.projection().phase() != ViewPhase::Active
+                        || !view.projection().rights().covers(publish.rights)
+                        || native.phase() != TranslationPhase::Active
+                        || native.privilege() != publish.privilege
+                    {
+                        return Err(Error::Shut);
+                    }
+                    Ok(view.projection().revision())
+                })?;
             publish.record(held, id, revision);
             Ok(id)
         })?

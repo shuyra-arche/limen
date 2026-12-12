@@ -457,7 +457,7 @@ impl Custody {
             if grant.id != context || !grant.rights.contains(DeckOperation::Associate) {
                 return Err(Error::Scope);
             }
-            views.validate_single_source(logical, held, projection, association)?;
+            views.refresh_for_single_source(logical, held, projection, association)?;
             let state = held.access(nesting.state()).expect("original Nest");
             if state.deck_links(context)?.next().is_some() {
                 return Err(Error::Busy);
@@ -599,7 +599,7 @@ impl Custody {
             let projected = admission
                 .as_ref()
                 .map(|admission| {
-                    admission.source_active(
+                    admission.refresh_for_source(
                         nesting,
                         held,
                         source.qualification(),

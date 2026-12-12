@@ -685,7 +685,7 @@ impl super::Custody<'_, '_> {
         views.plan(&mut plan)?;
         self.payload.source.source.plan(&mut plan)?;
         plan.acquire(TurnMode::Fast, |held| {
-            views.validate_shared(self.binding(), held)?;
+            views.refresh_for_shared_root(self.binding(), held)?;
             let state = held.access(binding.state()).expect("original Nest");
             if state.record(binding.id())?.phase != Phase::Living {
                 return Err(Error::Shut);

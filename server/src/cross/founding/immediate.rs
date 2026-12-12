@@ -791,7 +791,7 @@ fn publish_context<'a, const N: usize>(
         if native.processor() != affinity.get() {
             return Err(crate::basis::nest::Error::Scope.into());
         }
-        views.validate(memory.logical, held, unit)?;
+        views.refresh_for_unit(memory.logical, held, unit)?;
         let created = commit_binding(held, units, unit, binding, space, Some(memory), origin)?;
         bind_user_recovery(held, units, unit, &admission);
         Ok(created)

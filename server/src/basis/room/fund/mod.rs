@@ -12,7 +12,10 @@ use {
         basis::{nest::LinkId, sign::SignId},
         utils::identity::treaty::Slot,
     },
-    metal::processor::treaty::{DispatchSet, ProcessorId},
+    metal::{
+        chrono::treaty::Deadline,
+        processor::treaty::{DispatchSet, ProcessorId},
+    },
 };
 
 mod period;
@@ -50,6 +53,35 @@ impl Fund {
             .admissions
             .checked_sub(1)
             .expect("original funded admission");
+    }
+}
+
+/// The Ready nomination and schedule observed together in the original Room.
+/// Discovery charges nothing. Occupation must recheck the period, remaining
+/// budget and FIFO head before publishing the Charge.
+pub(crate) struct FundedCandidate {
+    ready: DispatchCandidate,
+    period: PeriodKey,
+    ceiling: Duration,
+    window: (Deadline<'static>, Deadline<'static>),
+    closes: u64,
+}
+
+impl FundedCandidate {
+    pub(crate) fn ready(&self) -> DispatchCandidate {
+        self.ready
+    }
+
+    pub(crate) fn ceiling(&self) -> Duration {
+        self.ceiling
+    }
+
+    pub(crate) fn window(&self) -> (Deadline<'static>, Deadline<'static>) {
+        self.window
+    }
+
+    pub(crate) fn closes(&self) -> u64 {
+        self.closes
     }
 }
 
@@ -244,31 +276,36 @@ impl RoomState {
         &self,
         processor: ProcessorId,
         fund: FundId,
-        ceiling: Duration,
-    ) -> Result<Option<(DispatchCandidate, PeriodKey)>, Error> {
-        let class = Class::Funded(fund);
-        let Some(candidate) = self.nominate_for(processor, class)? else {
+    ) -> Result<Option<FundedCandidate>, Error> {
+        let original = self.fund(processor, fund)?;
+        let Some(ready) = self.nominate_for(processor, Class::Funded(fund))? else {
             return Ok(None);
         };
-        let reservation = self.periods(candidate.participation()).reserve(ceiling)?;
-        Ok(Some((candidate, reservation.key())))
+        let schedule = &original.schedule;
+        let ceiling = schedule.ceiling;
+        let period = original.periods.reserve(ceiling)?.key();
+        let window = schedule.window(fund, period).ok_or(Error::Gone)?;
+        Ok(Some(FundedCandidate {
+            ready,
+            period,
+            ceiling,
+            window,
+            closes: schedule.closes(),
+        }))
     }
 
     pub(crate) fn occupy_funded(
         &mut self,
-        fund: FundId,
-        candidate: DispatchCandidate,
-        expected: PeriodKey,
-        ceiling: Duration,
+        candidate: &FundedCandidate,
     ) -> Result<Occupancy, Error> {
-        let class = Class::Funded(fund);
-        let index = self.available(candidate.processor(), class)?;
+        let class = Class::Funded(candidate.period.fund());
+        let index = self.available(candidate.ready.processor(), class)?;
         let periods = self.periods(index);
-        if periods.key()? != expected {
+        if periods.key()? != candidate.period {
             return Err(Error::Gone);
         }
-        let reservation = periods.reserve(ceiling)?;
-        let occupancy = self.occupy_nomination(candidate, class, true)?;
+        let reservation = periods.reserve(candidate.ceiling)?;
+        let occupancy = self.occupy_nomination(candidate.ready, class, true)?;
         self.periods_mut(index).charge(occupancy, reservation);
         Ok(occupancy)
     }
