@@ -5,8 +5,13 @@ use metal::interrupt::treaty::{RouteControl, RouteOperation, RouteState};
 pub unsafe fn publish(route: &mut impl RouteControl) {
     assert_eq!(route.state(), RouteState::Prepared);
     assert!(unsafe { route.resume() }.is_err());
-    for _ in 0..4096 {
-        if unsafe { route.publish() }.is_ok() {
+    for step in 0..4096 {
+        let outcome = if step == 0 {
+            unsafe { route.publish() }
+        } else {
+            route.confirm_enable(RouteOperation::Publish)
+        };
+        if outcome.is_ok() {
             assert_eq!(route.state(), RouteState::Open);
             assert!(unsafe { route.publish() }.is_err());
             return;
@@ -33,8 +38,13 @@ pub fn mask(route: &mut impl RouteControl) {
 pub unsafe fn resume(route: &mut impl RouteControl) {
     assert_eq!(route.state(), RouteState::Masked);
     assert!(unsafe { route.publish() }.is_err());
-    for _ in 0..4096 {
-        if unsafe { route.resume() }.is_ok() {
+    for step in 0..4096 {
+        let outcome = if step == 0 {
+            unsafe { route.resume() }
+        } else {
+            route.confirm_enable(RouteOperation::Resume)
+        };
+        if outcome.is_ok() {
             assert_eq!(route.state(), RouteState::Open);
             assert!(unsafe { route.resume() }.is_err());
             return;
