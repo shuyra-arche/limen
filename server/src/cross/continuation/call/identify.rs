@@ -1,6 +1,7 @@
 //! Bounded Recall Identify under the same protection as both original
 //! authorities and the provider's exact resident Route.
 
+use super::Refusal;
 use limen_treaty::routing::Identify;
 
 use crate::{
@@ -52,21 +53,21 @@ impl From<TurnAcquireError> for Error {
 }
 
 impl Error {
-    pub(super) fn tag(self) -> u64 {
+    pub(super) fn refusal(self) -> Refusal {
         match self {
-            Self::Route(request::Error::Unsupported) => 12,
+            Self::Route(request::Error::Unsupported) => Refusal::Unsupported,
             Self::Busy
             | Self::Current(CurrentError::Acquire(_))
             | Self::Source(SourceError::Acquire(_))
             | Self::Pend(pend::Error::Acquire(_))
-            | Self::Route(request::Error::Acquire(_)) => 5,
+            | Self::Route(request::Error::Acquire(_)) => Refusal::Busy,
             Self::Current(CurrentError::Gone)
             | Self::Source(SourceError::Cage(
                 cage::Error::StaleHandle | cage::Error::StaleBinding | cage::Error::Gone,
             ))
             | Self::Route(request::Error::Cage(cage::Error::Gone))
-            | Self::Pend(pend::Error::Exhausted) => 4,
-            _ => 3,
+            | Self::Pend(pend::Error::Exhausted) => Refusal::Stale,
+            _ => Refusal::Denied,
         }
     }
 }
@@ -125,6 +126,6 @@ pub(in crate::cross::continuation) fn reply(current: &Current, request: Identify
             let [low, high] = id.words();
             [0, low, high]
         }
-        Err(error) => [error.tag(), 0, 0],
+        Err(error) => error.refusal().words(),
     }
 }

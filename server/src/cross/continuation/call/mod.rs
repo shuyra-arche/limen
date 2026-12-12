@@ -2,6 +2,7 @@
 
 use limen_treaty::{
     model::Handle,
+    reply::{Phase, Tag, Transport},
     routing::{Buffer, Form, InspectRoute, Kind, Request, Selector},
 };
 
@@ -41,21 +42,20 @@ enum Refusal {
 
 impl Refusal {
     fn words(self) -> [u64; 3] {
-        [
-            match self {
-                Self::Invalid => 2,
-                Self::Denied => 3,
-                Self::Stale => 4,
-                Self::Busy => 5,
-                Self::Expired => 7,
-                Self::AlreadyPublished => 8,
-                Self::Sequence => 9,
-                Self::Address => 10,
-                Self::Unsupported => 12,
-            },
-            0,
-            0,
-        ]
+        [Tag::new(self.transport(), Phase::Unobserved).encode(), 0, 0]
+    }
+    fn transport(self) -> Transport {
+        match self {
+            Self::Invalid => Transport::Invalid,
+            Self::Denied => Transport::Denied,
+            Self::Stale => Transport::Stale,
+            Self::Busy => Transport::Busy,
+            Self::Expired => Transport::Expired,
+            Self::AlreadyPublished => Transport::AlreadyPublished,
+            Self::Sequence => Transport::InvalidSequence,
+            Self::Address => Transport::Address,
+            Self::Unsupported => Transport::Unsupported,
+        }
     }
 }
 
@@ -133,11 +133,7 @@ fn request(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
     let destination = Handle::from_word(words[0]).ok_or(Refusal::Invalid)?;
     let entry = cage.resolve_wire(destination)?;
     let grant = HoldingSource::<Grant>::from((cage, entry)).discover()?;
-    let original = discover_route(&grant).map_err(|error| match error.tag() {
-        4 => Refusal::Stale,
-        5 => Refusal::Busy,
-        _ => Refusal::Denied,
-    })?;
+    let original = discover_route(&grant).map_err(identify::Error::refusal)?;
     let check = |held: &mut TurnAccess<'_>| {
         held.access(&current.room.state)
             .ok_or(Refusal::Denied)?
@@ -255,7 +251,7 @@ fn capture_buffer(
     let input = buffers.input.range();
     if contract == Contract::Interrupt && input.end - input.start == interrupt::REARM_BYTES {
         let words = current
-            .read_extended_request(input.start)
+            .read_user_buffer::<6>(input.start)
             .map_err(buffer_refusal)?;
         let request = interrupt::Operation::capture_rearm(words).map_err(|error| match error {
             RegisterError::Invalid => Refusal::Invalid,
@@ -270,7 +266,7 @@ fn capture_buffer(
         return Err(Refusal::Invalid);
     }
     let captured = current
-        .read_user_buffer(input.start)
+        .read_user_buffer::<2>(input.start)
         .map_err(buffer_refusal)?;
     if captured[0] == 0 {
         return Err(Refusal::Invalid);
@@ -306,8 +302,8 @@ impl Output {
             });
         };
         let capacity = span.end - span.start;
-        // This profile appoints exactly forty bytes, not an arbitrary page.
-        if capacity > InspectRoute::OUTPUT_BYTES {
+        // The continuation can retain at most this many output words.
+        if capacity > crate::basis::unit::RETURN_WORDS as u64 * 8 {
             return Err(Refusal::Address);
         }
         Ok(Self {
@@ -320,18 +316,18 @@ impl Output {
         })
     }
 
-    fn write<const N: usize>(self, current: &Current, tag: u64, words: [u64; N]) -> [u64; 3] {
-        let bytes = (N * 8) as u64;
+    fn write(self, current: &Current, tag: Tag, words: &[u64]) -> [u64; 3] {
+        let bytes = core::mem::size_of_val(words) as u64;
         if self.capacity < bytes {
-            return [tag | 11, bytes, 0];
+            return [tag.with_transport(Transport::OutputSize).encode(), bytes, 0];
         }
         if current
             .write_user_output(self.position.expect("nonempty output"), words)
             .is_err()
         {
-            return [tag | 10, 0, 0];
+            return [tag.with_transport(Transport::Address).encode(), 0, 0];
         }
-        [tag, bytes, 0]
+        [tag.encode(), bytes, 0]
     }
 }
 
@@ -349,23 +345,13 @@ fn return_result(
     output: Result<Option<Output>, Refusal>,
     result: CallResult,
 ) -> [u64; 3] {
-    fn write<const N: usize>(
-        current: &Current,
-        output: Result<Option<Output>, Refusal>,
-        tag: u64,
-        words: [u64; N],
-    ) -> [u64; 3] {
-        match output {
-            Ok(Some(output)) => output.write(current, tag, words),
-            Ok(None) => unreachable!("original Call form"),
-            Err(error) => [tag | error.words()[0], 0, 0],
-        }
-    }
     match result {
         CallResult::Register(words) => words,
-        CallResult::Buffer8 { tag, words } => write(current, output, u64::from(tag), words),
-        CallResult::Buffer16 { tag, words } => write(current, output, u64::from(tag), words),
-        CallResult::Buffer40 { tag, words } => write(current, output, u64::from(tag), words),
+        CallResult::Buffer(body) => match output {
+            Ok(Some(output)) => output.write(current, body.tag, body.words()),
+            Ok(None) => unreachable!("original Call form"),
+            Err(error) => [body.tag.with_transport(error.transport()).encode(), 0, 0],
+        },
     }
 }
 
@@ -416,12 +402,12 @@ fn receipt(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
             Observed::Resolved(decision) => {
                 return Ok(ReceiptReply::Immediate(result_for(decision, buffer, body)));
             }
-            Observed::Received => 1,
-            Observed::Admitted => 2,
+            Observed::Received => Phase::Received,
+            Observed::Admitted => Phase::Admitted,
         };
         if mode == 0 {
             return Ok(ReceiptReply::Immediate(CallResult::Register([
-                phase << 16,
+                Tag::new(Transport::Ok, phase).encode(),
                 0,
                 0,
             ])));

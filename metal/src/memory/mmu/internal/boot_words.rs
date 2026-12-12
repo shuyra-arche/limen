@@ -106,7 +106,13 @@ impl BootWords {
     /// # Safety
     /// Same as read, for this exact originally appointed writable position.
     pub unsafe fn write<const N: usize>(&self, context: Context, words: [u64; N]) -> bool {
-        if N == 0 || N > 5 {
+        unsafe { self.write_slice(context, &words) }
+    }
+
+    /// # Safety
+    /// The same live output appointment as [Self::write] covers the entire slice.
+    pub unsafe fn write_slice(&self, context: Context, words: &[u64]) -> bool {
+        if words.is_empty() || words.len() > 5 {
             return false;
         }
         #[cfg(target_arch = "riscv64")]

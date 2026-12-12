@@ -8,6 +8,7 @@ use crate::basis::{
 };
 use limen_treaty::{
     model::Handle,
+    reply::{Phase, Tag, Transport},
     routing::{Form, InspectRoute, InspectedRoute},
 };
 
@@ -94,16 +95,32 @@ pub(crate) enum Rejection {
 }
 
 impl Decision {
+    pub(crate) fn tag(self) -> Tag {
+        Tag::new(
+            Transport::Ok,
+            if matches!(self, Self::Rejected(_)) {
+                Phase::Rejected
+            } else {
+                Phase::Done
+            },
+        )
+    }
+
     pub(crate) fn words(self, body: bool) -> [u64; 3] {
+        let tag = self.tag();
+        if !body {
+            return [tag.encode(), 0, 0];
+        }
         match self {
-            Self::Word(value) if body => [4 << 16, value, 0],
-            Self::Identity([outcome, detail]) | Self::Wait([outcome, detail]) if body => {
-                [4 << 16, outcome, detail]
-            }
-            Self::Done | Self::Identity(_) | Self::Word(_) | Self::Wait(_) => [4 << 16, 0, 0],
-            Self::Inspected(_) if body => [(4 << 16) | 11, InspectRoute::OUTPUT_BYTES, 0],
-            Self::Inspected(_) => [4 << 16, 0, 0],
-            Self::Rejected(reason) => [3 << 16, if body { reason as u64 } else { 0 }, 0],
+            Self::Word(value) => [tag.encode(), value, 0],
+            Self::Identity([a, b]) | Self::Wait([a, b]) => [tag.encode(), a, b],
+            Self::Done => [tag.encode(), 0, 0],
+            Self::Inspected(_) => [
+                tag.with_transport(Transport::OutputSize).encode(),
+                InspectRoute::OUTPUT_BYTES,
+                0,
+            ],
+            Self::Rejected(reason) => [tag.encode(), reason as u64, 0],
         }
     }
 }
@@ -250,7 +267,7 @@ impl Route {
             Entry::Resolved(_) => {
                 self.requests.retained = false;
                 self.requests.retire_forgotten();
-                Ok([6 << 16, 0, 0])
+                Ok([Tag::new(Transport::Ok, Phase::Forgotten).encode(), 0, 0])
             }
         }
     }

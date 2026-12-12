@@ -6,6 +6,7 @@ use core::num::NonZeroU64;
 use {
     limen_treaty::{
         control::{Control, DecodeError, decode},
+        reply::{Phase, Tag, Transport},
         routing::{Identify, Kind, Selector},
     },
     metal::model::InternalAddress,
@@ -24,15 +25,8 @@ use {
 
 use super::{Current, Error, ExecutionEntry, current::Running, with_unit_room};
 
-const UNKNOWN: u64 = 1;
-const INVALID: u64 = 2;
-const BUSY: u64 = 5;
-const EXPIRED: u64 = 7;
-const ALREADY_PUBLISHED: u64 = 8;
-const INVALID_SEQUENCE: u64 = 9;
-const UNSUPPORTED: u64 = 12;
-const DONE: u64 = 4 << 16;
-const FORGOTTEN: u64 = 6 << 16;
+const DONE: u64 = Tag::new(Transport::Ok, Phase::Done).encode();
+const FORGOTTEN: u64 = Tag::new(Transport::Ok, Phase::Forgotten).encode();
 
 struct Yield {
     watermark: u64,
@@ -43,25 +37,25 @@ impl Yield {
     fn next(&self, sequence: NonZeroU64) -> Result<(), u64> {
         if sequence.get() <= self.watermark {
             return Err(if sequence.get() == self.watermark && self.retained {
-                ALREADY_PUBLISHED
+                Transport::AlreadyPublished as u64
             } else {
-                EXPIRED
+                Transport::Expired as u64
             });
         }
         if self.watermark.checked_add(1) != Some(sequence.get()) {
-            return Err(INVALID_SEQUENCE);
+            return Err(Transport::InvalidSequence as u64);
         }
         if self.retained {
-            return Err(BUSY);
+            return Err(Transport::Busy as u64);
         }
         Ok(())
     }
 
     fn result(&self, sequence: NonZeroU64) -> u64 {
         if sequence.get() > self.watermark {
-            INVALID_SEQUENCE
+            Transport::InvalidSequence as u64
         } else if sequence.get() != self.watermark || !self.retained {
-            EXPIRED
+            Transport::Expired as u64
         } else {
             DONE
         }
@@ -237,7 +231,7 @@ pub(in crate::cross) fn run(current: &mut Current, image: Image, terminal: Termi
             return fault(pc);
         };
         let reply = match decode(selector, words) {
-            Err(DecodeError::Routed) if funded => [UNSUPPORTED, 0, 0],
+            Err(DecodeError::Routed) if funded => [Transport::Unsupported as u64, 0, 0],
             Err(DecodeError::Routed) => routed(current, selector, words),
             decoded => [
                 match decoded {
@@ -282,8 +276,8 @@ pub(in crate::cross) fn run(current: &mut Current, image: Image, terminal: Termi
                             result
                         }
                     }
-                    Err(DecodeError::Unknown) => UNKNOWN,
-                    Err(DecodeError::Invalid) => INVALID,
+                    Err(DecodeError::Unknown) => Transport::Unknown as u64,
+                    Err(DecodeError::Invalid) => Transport::Invalid as u64,
                     Err(DecodeError::Routed) => unreachable!("routed call"),
                 },
                 0,
@@ -302,7 +296,7 @@ fn routed(current: &Current, word: u64, words: [u64; 6]) -> [u64; 3] {
     if selector.kind() == Kind::Recall && words[2] == 2 {
         return match Identify::capture(selector, words) {
             Ok(request) => super::call::identify(current, request),
-            Err(_) => [INVALID, 0, 0],
+            Err(_) => [Transport::Invalid as u64, 0, 0],
         };
     }
     super::call::reply(current, selector, words)

@@ -131,7 +131,10 @@ impl From<unit::Error> for Error {
             unit::Error::NotEnded => Self::UnitNotEnded,
             unit::Error::MembersRemaining | unit::Error::Inspected => Self::Busy,
             unit::Error::Inspection(error) => error.into(),
-            unit::Error::Custody | unit::Error::PageSize | unit::Error::WaitResult => Self::State,
+            unit::Error::Custody
+            | unit::Error::PageSize
+            | unit::Error::WaitResult
+            | unit::Error::CallState => Self::State,
         }
     }
 }
