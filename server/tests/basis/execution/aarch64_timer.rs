@@ -17,9 +17,12 @@ use {
         entry::boot::Boot,
     },
     metal::{
-        chrono::aarch64::{counter::VirtualCounter, description::GenericCounter},
         description::treaty::devicetree::DeviceTree,
-        interrupt::aarch64::{
+        memory::access::treaty::register::RegisterWindow, processor::treaty::Dispatchers,
+    },
+    metal_aarch64::{
+        chrono::{counter::VirtualCounter, description::GenericCounter},
+        interrupt::{
             gic::{
                 GicV3,
                 cpu_interface::CpuInterface,
@@ -30,8 +33,6 @@ use {
             },
             internal::timer::GenericTimer,
         },
-        memory::access::treaty::register::RegisterWindow,
-        processor::treaty::Dispatchers,
     },
 };
 

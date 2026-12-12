@@ -1,10 +1,10 @@
 //! Arm Generic Timer interrupt binding. No comparator is enabled by discovery.
 
-use crate::{
-    description::treaty::devicetree::{DeviceTree, Error, NodeId},
-    interrupt::aarch64::gic::redistributor::input::description::{
+use {
+    crate::interrupt::gic::redistributor::input::description::{
         PrivateInterrupt, PrivateInterrupts,
     },
+    metal::description::treaty::devicetree::{DeviceTree, Error, NodeId},
 };
 
 /// The virtual timer's checked role within one GIC domain.
@@ -86,37 +86,20 @@ fn virtual_interrupt_index(names: Option<&[u8]>, count: usize) -> Result<usize, 
     }
 }
 
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
 mod local;
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
 pub use local::LocalTimer;
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
 mod virtual_timer;
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
 #[doc(hidden)]
-pub use crate::interrupt::timer::ComparatorOperations;
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+pub use metal::interrupt::timer::ComparatorOperations;
+#[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
 pub use virtual_timer::VirtualTimer;
 
-/// Select the virtual comparator paired with the Platform's counter and PPI.
-#[cfg(all(limen_target, target_arch = "aarch64"))]
-#[macro_export]
-macro_rules! limen_virtual_comparator {
-    ($comparator:ty) => {
-        #[unsafe(no_mangle)]
-        static LIMEN_VIRTUAL_COMPARATOR:
-            $crate::interrupt::aarch64::internal::timer::ComparatorOperations =
-            $crate::interrupt::aarch64::internal::timer::ComparatorOperations::new::<$comparator>();
-    };
-}
-
 /// The native owners retain their respective unfinished effects on failure.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ReceptionFailure {
-    Comparator(Failure),
-    Receiver(super::super::gic::reception::Failure),
-    Empty,
-}
+pub use metal::interrupt::treaty::ReceptionFailure;
 
 mod programming;
 pub use programming::{Failure, State};

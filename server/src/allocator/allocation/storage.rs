@@ -58,8 +58,7 @@ impl<'a> MappedStorage<'a> {
     /// Initialize exclusive image storage before publishing any byte access.
     pub(crate) fn initialize_image(&mut self, image: &[u8]) -> Result<(), Error> {
         self.initialize_data(image)?;
-        #[cfg(all(limen_target, target_arch = "aarch64"))]
-        metal::memory::access::aarch64::publish_image(self.mapping.bytes());
+        self.mapping.publish_image();
         Ok(())
     }
 

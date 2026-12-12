@@ -589,6 +589,7 @@ dependencies = [
  "guest-kernel",
  "limen-treaty",
  "metal",
+ "metal-aarch64",
  "metal-platform",
  "uefi",
  "verification-build",

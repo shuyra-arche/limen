@@ -1,12 +1,6 @@
 //! The original CPU Interface claim through its exact priority and deactivation effects.
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Failure {
-    Scope,
-    Busy,
-    Exhausted,
-    Special(u32),
-}
+pub use metal::interrupt::treaty::GicFailure as Failure;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Mode {
@@ -100,5 +94,5 @@ impl State {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/interrupt/aarch64/gic/reception.rs"]
+#[path = "../../../tests/interrupt/gic/reception.rs"]
 mod tests;

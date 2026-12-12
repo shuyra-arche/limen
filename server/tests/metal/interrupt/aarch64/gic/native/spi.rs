@@ -6,20 +6,18 @@ use {
     limen_server::sync::treaty::LeafLock,
     metal::{
         boot::treaty as boot_diagnostic,
-        interrupt::{
-            aarch64::gic::{
-                GicV3,
-                cpu_interface::CpuInterface,
-                distributor::{
-                    Barrier, Destination, Distributor, Failure as RouteFailure, RetirementReceipt,
-                    RetirementRequest, Route, Slot, State,
-                },
-                reception::Failure,
-                redistributor::Frame,
-            },
-            treaty::{ClaimId, Completion, HardwareClaim, RouteControl},
-        },
+        interrupt::treaty::{ClaimId, Completion, HardwareClaim, RouteControl},
         memory::access::treaty::register::RegisterWindow,
+    },
+    metal_aarch64::interrupt::gic::{
+        GicV3,
+        cpu_interface::CpuInterface,
+        distributor::{
+            Barrier, Destination, Distributor, Failure as RouteFailure, RetirementReceipt,
+            RetirementRequest, Route, Slot, State,
+        },
+        reception::Failure,
+        redistributor::Frame,
     },
 };
 

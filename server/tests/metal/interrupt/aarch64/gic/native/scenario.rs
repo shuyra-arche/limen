@@ -31,10 +31,14 @@ use metal::model::{InternalAddress, PhysicalRange};
 use {
     limen_server::sync::treaty::{LeafLock, Supply, TurnAcquireError, TurnLock},
     metal::{
-        chrono::aarch64::{counter::VirtualCounter, description::GenericCounter},
         description::treaty::devicetree::DeviceTree,
         firmware::treaty::psci::{PsciDescription, starts_with_psci},
-        interrupt::aarch64::{
+        memory::access::treaty::register::RegisterWindow,
+        processor::description::aarch64::cpu::Aarch64Cpus,
+    },
+    metal_aarch64::{
+        chrono::{counter::VirtualCounter, description::GenericCounter},
+        interrupt::{
             gic::{
                 GicV3,
                 cpu_interface::{CpuInterface, Wake, available},
@@ -48,8 +52,6 @@ use {
             },
             internal::timer::{Failure as TimerFailure, GenericTimer, LocalTimer, VirtualTimer},
         },
-        memory::access::treaty::register::RegisterWindow,
-        processor::description::aarch64::cpu::Aarch64Cpus,
     },
 };
 

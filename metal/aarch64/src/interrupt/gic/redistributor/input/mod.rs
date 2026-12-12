@@ -1,9 +1,9 @@
 //! Original configuration and progress for the private inputs of one Frame.
 
 pub mod description;
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
 mod native;
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
 pub use native::{Ppi, StoppedPpi};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -14,7 +14,7 @@ pub(super) struct Setup {
 }
 
 #[cfg_attr(
-    not(any(test, all(limen_target, target_arch = "aarch64"))),
+    not(any(test, all(target_os = "uefi", target_arch = "aarch64"))),
     expect(
         dead_code,
         reason = "private-input setup and progress are observed at native admission"
@@ -34,7 +34,7 @@ pub(super) enum State {
 
 impl State {
     #[cfg_attr(
-        not(any(test, all(limen_target, target_arch = "aarch64"))),
+        not(any(test, all(target_os = "uefi", target_arch = "aarch64"))),
         expect(dead_code, reason = "only the actual Frame can retire a private input")
     )]
     fn retirement(self) -> Option<Setup> {
@@ -50,5 +50,5 @@ impl State {
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/interrupt/aarch64/gic/private_input.rs"]
+#[path = "../../../../../tests/interrupt/gic/private_input.rs"]
 mod tests;

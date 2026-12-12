@@ -72,3 +72,14 @@ impl Group1Operations {
         }
     }
 }
+
+/// Select the GIC Group 1 CPU registers of the linked Image's Platform.
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[macro_export]
+macro_rules! limen_gic_cpu_registers {
+    ($registers:ty) => {
+        #[unsafe(no_mangle)]
+        static LIMEN_GIC_GROUP1: $crate::interrupt::gic::Group1Operations =
+            $crate::interrupt::gic::Group1Operations::new::<$registers>();
+    };
+}

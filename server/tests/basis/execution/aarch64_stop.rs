@@ -24,11 +24,9 @@ use {
     metal::{
         boot::treaty::write,
         chrono::treaty::Clock,
-        interrupt::{
-            aarch64::internal::timer::LocalTimer,
-            treaty::{AbsoluteTimer, ReminderProgress, StopTimer, TimerReceipt},
-        },
+        interrupt::treaty::{AbsoluteTimer, ReminderProgress, StopTimer, TimerReceipt},
     },
+    metal_aarch64::interrupt::internal::timer::LocalTimer,
 };
 
 use super::reception;

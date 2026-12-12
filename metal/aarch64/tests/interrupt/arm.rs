@@ -1,14 +1,21 @@
 //! Interpret Arm platform descriptions on the ordinary Host, without native calls.
-use super::fixture::Fixture;
-use metal::{
-    chrono::aarch64::description::GenericCounter,
-    description::treaty::devicetree::{DeviceTree, Error},
-    firmware::treaty::psci::{Conduit, PsciDescription, PsciVersion, starts_with_psci},
-    interrupt::aarch64::{
-        gic::{GicV3, Trigger, redistributor::input::description::PrivateInterrupts},
-        internal::timer::GenericTimer,
+#[path = "../../../tests/description/devicetree/fixture.rs"]
+mod fixture;
+use fixture::Fixture;
+use std::{format, vec::Vec};
+use {
+    crate::{
+        chrono::description::GenericCounter,
+        interrupt::{
+            gic::{GicV3, Trigger, redistributor::input::description::PrivateInterrupts},
+            internal::timer::GenericTimer,
+        },
     },
-    processor::description::aarch64::cpu::Aarch64Cpus,
+    metal::{
+        description::treaty::devicetree::{DeviceTree, Error},
+        firmware::treaty::psci::{Conduit, PsciDescription, PsciVersion, starts_with_psci},
+        processor::description::aarch64::cpu::Aarch64Cpus,
+    },
 };
 
 fn cpus(affinities: &[u64]) -> Vec<u8> {
@@ -325,7 +332,7 @@ fn counter_and_timer_validate_only_their_own_facts() {
 
 #[test]
 fn shared_routes_retain_their_domain_and_exclude_private_and_special_ids() {
-    use metal::interrupt::aarch64::gic::distributor::Route;
+    use crate::interrupt::gic::distributor::Route;
     for (entry, expected) in [
         ([0, 0, 4], Ok((32, Trigger::LevelHigh))),
         ([0, 987, 1], Ok((1019, Trigger::EdgeRising))),

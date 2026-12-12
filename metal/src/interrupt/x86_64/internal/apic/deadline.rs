@@ -121,9 +121,7 @@ mod native {
             treaty::{Clock, Deadline},
             x86_64::counter::Tsc,
         },
-        interrupt::treaty::{
-            AbsoluteTimer, ReminderProgress, StopTimer, TimerReceipt, absolute::Sealed,
-        },
+        interrupt::treaty::{AbsoluteTimer, ReminderProgress, StopTimer, TimerReceipt},
         processor::{
             description::x86_64::isa::{Cpuid, X86Extension, X86Isa},
             treaty::Interrupt,
@@ -321,9 +319,7 @@ mod native {
         }
     }
 
-    impl Sealed for DeadlineTimer<'_, '_> {}
-
-    impl AbsoluteTimer for DeadlineTimer<'_, '_> {
+    unsafe impl AbsoluteTimer for DeadlineTimer<'_, '_> {
         type Failure = Failure;
 
         fn arm_at(&mut self, deadline: Deadline<'_>) -> Result<(), Failure> {

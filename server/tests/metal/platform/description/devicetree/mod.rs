@@ -183,6 +183,4 @@ mod cpu;
 
 mod riscv64;
 
-mod arm;
-
 mod pci;

@@ -9,9 +9,7 @@ use crate::{
     description::treaty::devicetree::Node,
     interrupt::{
         riscv64::internal::supervisor::{Cause, LIMEN_SUPERVISOR_INTERRUPTS, Reception},
-        treaty::{
-            AbsoluteTimer, ReminderProgress, StopTimer, TimerEffect, TimerReceipt, absolute::Sealed,
-        },
+        treaty::{AbsoluteTimer, ReminderProgress, StopTimer, TimerEffect, TimerReceipt},
     },
     processor::{
         description::{
@@ -335,9 +333,7 @@ impl StopTimer for Timer<'_> {
     }
 }
 
-impl Sealed for Timer<'_> {}
-
-impl AbsoluteTimer for Timer<'_> {
+unsafe impl AbsoluteTimer for Timer<'_> {
     type Failure = Failure;
 
     fn arm_at(&mut self, deadline: Deadline<'_>) -> Result<(), Failure> {

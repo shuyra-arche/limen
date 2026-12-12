@@ -1,13 +1,13 @@
 //! The original masked route and its destination's retirement observation.
 
-use crate::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 /// Physical scope observed through a locally admitted Group 1 interface.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Destination {
-    pub(in crate::interrupt::aarch64::gic) domain: PhysicalRange,
-    pub(in crate::interrupt::aarch64::gic) frame: PhysicalRange,
-    pub(in crate::interrupt::aarch64::gic) affinity: usize,
+    pub(in crate::interrupt::gic) domain: PhysicalRange,
+    pub(in crate::interrupt::gic) frame: PhysicalRange,
+    pub(in crate::interrupt::gic) affinity: usize,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -23,7 +23,7 @@ pub(super) struct RetirementKey {
 #[must_use]
 #[derive(Debug)]
 #[cfg_attr(
-    not(all(limen_target, target_arch = "aarch64")),
+    not(all(target_os = "uefi", target_arch = "aarch64")),
     expect(
         dead_code,
         reason = "the original CPU interface consumes requests on bare AArch64"
@@ -32,16 +32,13 @@ pub(super) struct RetirementKey {
 pub struct RetirementRequest(pub(super) RetirementKey);
 
 impl RetirementRequest {
-    #[cfg(all(limen_target, target_arch = "aarch64"))]
-    pub(in crate::interrupt::aarch64::gic) fn destination(&self) -> Destination {
+    #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
+    pub(in crate::interrupt::gic) fn destination(&self) -> Destination {
         self.0.destination
     }
 
-    #[cfg(all(limen_target, target_arch = "aarch64"))]
-    pub(in crate::interrupt::aarch64::gic) fn observed(
-        self,
-        received_through: u64,
-    ) -> RetirementReceipt {
+    #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
+    pub(in crate::interrupt::gic) fn observed(self, received_through: u64) -> RetirementReceipt {
         RetirementReceipt {
             key: self.0,
             received_through,

@@ -5,9 +5,9 @@ use core::{
     ptr,
 };
 use guest::platform::Vector;
-use metal::{
-    interrupt::{aarch64::internal::timer::LocalTimer, treaty::TimerReceipt},
-    processor::treaty::InstallError,
+use {
+    metal::{interrupt::treaty::TimerReceipt, processor::treaty::InstallError},
+    metal_aarch64::interrupt::internal::timer::LocalTimer,
 };
 
 static ZA: [u8; 16] = [0x47; 16];

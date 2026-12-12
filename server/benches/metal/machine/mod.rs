@@ -54,10 +54,12 @@ pub fn observe<const N: usize>(boot: &Boot<'_>, work: impl FnOnce(&Clock, [usize
     }
     #[cfg(target_arch = "aarch64")]
     {
-        use metal::{
-            chrono::aarch64::{counter::VirtualCounter, description::GenericCounter},
-            firmware::treaty::psci::starts_with_psci,
-            processor::description::aarch64::cpu::Aarch64Cpus,
+        use {
+            metal::{
+                firmware::treaty::psci::starts_with_psci,
+                processor::description::aarch64::cpu::Aarch64Cpus,
+            },
+            metal_aarch64::chrono::{counter::VirtualCounter, description::GenericCounter},
         };
 
         uefi_fixture::check_handoff(boot, None);

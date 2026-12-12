@@ -1,6 +1,6 @@
 //! One Group 1 SGI admitted by the actual destination and sent to its affinity.
 
-use crate::processor::description::aarch64::cpu::AFFINITY_MASK;
+use metal::processor::description::aarch64::cpu::AFFINITY_MASK;
 
 /// Encode ICC_SGI1R_EL1 with one destination and no Range Selector.
 pub const fn selection(affinity: u64, intid: u8) -> Option<u64> {
@@ -17,11 +17,11 @@ pub const fn selection(affinity: u64, intid: u8) -> Option<u64> {
     )
 }
 
-use crate::model::PhysicalRange;
 use core::marker::PhantomData;
+use metal::model::PhysicalRange;
 
 #[cfg_attr(
-    not(all(limen_target, target_arch = "aarch64")),
+    not(all(target_os = "uefi", target_arch = "aarch64")),
     expect(
         dead_code,
         reason = "only a native SGI operation can produce these phases"
@@ -38,7 +38,7 @@ pub(super) enum Phase {
 /// Linear qualification carried between source and destination. Its type
 /// retains the target's original backing and gives no access by address.
 #[cfg_attr(
-    not(all(limen_target, target_arch = "aarch64")),
+    not(all(target_os = "uefi", target_arch = "aarch64")),
     expect(
         dead_code,
         reason = "native delivery and retirement use the reserved register selection and original scope"
@@ -62,5 +62,5 @@ impl Sgi<'_> {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/interrupt/aarch64/gic/sgi.rs"]
+#[path = "../../../tests/interrupt/gic/sgi.rs"]
 mod tests;

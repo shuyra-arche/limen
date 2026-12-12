@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU32;
 
-use crate::description::treaty::devicetree::{DeviceTree, Error, NodeId, cell};
+use metal::description::treaty::devicetree::{DeviceTree, Error, NodeId, cell};
 
 /// Counter facts from the architected timer node, independent of IRQ delivery.
 #[derive(Clone, Copy, Debug)]

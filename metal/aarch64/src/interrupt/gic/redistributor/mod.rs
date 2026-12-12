@@ -1,10 +1,10 @@
 //! GICR geometry and an independently held frame for each described PE.
 use super::GicV3;
-use crate::memory::access::treaty::register::RegisterWindow;
-#[cfg(all(limen_target, target_arch = "aarch64"))]
-use crate::memory::access::treaty::register::synchronize_device;
-use crate::model::{ByteLength, PhysicalAddress, PhysicalRange};
 use core::marker::PhantomData;
+use metal::memory::access::treaty::register::RegisterWindow;
+#[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
+use metal::memory::access::treaty::register::synchronize_device;
+use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
 pub mod input;
 
@@ -231,7 +231,7 @@ impl<'map> Frame<'map> {
 
     /// Clear ProcessorSleep after ChildrenAsleep acknowledged entry to sleep.
     /// Poll the original PE until wake propagation finishes.
-    #[cfg(all(limen_target, target_arch = "aarch64"))]
+    #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
     pub fn wake(&mut self) -> Result<(), Failure> {
         if !super::cpu_interface::local(self.affinity()) {
             return Err(Failure::Scope);
@@ -305,5 +305,5 @@ impl<'origin> FrameHandoff<'origin> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/interrupt/aarch64/gic/redistributor.rs"]
+#[path = "../../../../tests/interrupt/gic/redistributor.rs"]
 mod tests;

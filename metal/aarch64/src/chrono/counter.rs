@@ -1,17 +1,14 @@
 //! Privileged counter admission and frequency inspection on the executing PE.
 
-use crate::chrono::CounterFrequency;
 use core::{
     marker::PhantomData,
     num::{NonZeroU32, NonZeroU64},
 };
+use metal::chrono::{CounterFrequency, Register};
 
 use super::description::GenericCounter;
-use crate::{
-    chrono::treaty::{
-        Clock,
-        counter::{BindError, Register},
-    },
+use metal::{
+    chrono::treaty::{BindError, Clock},
     description::treaty::devicetree::{Error, NodeId},
     processor::treaty::ProcessorId,
 };

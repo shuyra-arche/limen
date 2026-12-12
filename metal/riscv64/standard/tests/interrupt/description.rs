@@ -1,5 +1,5 @@
 //! Physical target indices, source scope and machine timer geometry.
-use std::{vec,vec::Vec,format};
+use std::{format, vec, vec::Vec};
 #[path = "../../../../tests/description/devicetree/fixture.rs"]
 mod fixture;
 use fixture::Fixture;

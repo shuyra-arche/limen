@@ -35,7 +35,7 @@ impl<'frame> TimerReceipt<'frame> {
     /// The interrupt owner has verified the original native timer expiry,
     /// actual reception and stopped delivery for this capture. Every remaining
     /// native effect is retained by its original owner.
-    pub(in crate::interrupt) unsafe fn accepted(capture: Interrupt<'frame>) -> Self {
+    pub unsafe fn accepted(capture: Interrupt<'frame>) -> Self {
         Self { capture }
     }
 
@@ -43,7 +43,7 @@ impl<'frame> TimerReceipt<'frame> {
         self.capture.processor()
     }
 
-    pub(crate) fn interrupt(&self) -> &Interrupt<'frame> {
+    pub fn interrupt(&self) -> &Interrupt<'frame> {
         &self.capture
     }
 
@@ -54,7 +54,7 @@ impl<'frame> TimerReceipt<'frame> {
     /// Use the admitted reference even on a relative-timer IRQ. A future
     /// Tock still bounds the next comparison; after it is due the dispatcher
     /// must recover control before the business wait can actually complete.
-    pub(in crate::interrupt) fn retry_deadline<'clock>(
+    pub fn retry_deadline<'clock>(
         &self,
         clock: &'clock Clock,
         delay: Duration,

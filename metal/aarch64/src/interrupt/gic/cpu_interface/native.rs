@@ -1,6 +1,6 @@
 //! Native Group 1 acknowledge and completion on the original PE.
 
-use crate::interrupt::gic::{EoiMode, Group1Operations};
+use metal::interrupt::gic::{EoiMode, Group1Operations};
 
 use super::super::{
     distributor::{Destination, RetirementReceipt, RetirementRequest},
@@ -11,14 +11,13 @@ use super::super::{
     },
     sgi::{Phase, Sgi},
 };
-use crate::{
+use metal::{
     interrupt::treaty::{ClaimConfirmation, ClaimId, Completion, HardwareClaim},
     processor::{
         description::aarch64::{
             isa::{Aarch64Extension, Aarch64Isa},
             status,
         },
-        executor::aarch64::entry::boot_identity,
         treaty::{can_switch, wait_for_interrupt},
     },
 };
@@ -27,11 +26,11 @@ unsafe extern "Rust" {
     safe static LIMEN_GIC_GROUP1: Group1Operations;
 }
 
-pub(in crate::interrupt::aarch64::gic) fn local(affinity: usize) -> bool {
+pub(in crate::interrupt::gic) fn local(affinity: usize) -> bool {
     let (el, mask) = unsafe { (LIMEN_GIC_GROUP1.status)() };
     status::CurrentEl::from_bits(el).el1()
         && status::Daif::from_bits(mask).irq_fiq_masked()
-        && boot_identity() == affinity
+        && unsafe { crate::processor::local::affinity() } == affinity
 }
 
 /// Inspect the executing PE's architectural GIC CPU Interface feature.
@@ -224,7 +223,7 @@ impl<'map> CpuInterface<'map> {
 
     /// Check delivery qualification for the original prepared timer input.
     /// The caller keeps this PE's routing and priority controls unchanged.
-    pub(in crate::interrupt::aarch64) fn prepare_timer(
+    pub(in crate::interrupt) fn prepare_timer(
         &mut self,
         ppi: &mut Ppi<'_, '_>,
     ) -> Result<(), Failure> {
@@ -232,10 +231,7 @@ impl<'map> CpuInterface<'map> {
         self.check_timer(ppi)
     }
 
-    pub(in crate::interrupt::aarch64) fn check_timer(
-        &mut self,
-        ppi: &Ppi<'_, '_>,
-    ) -> Result<(), Failure> {
+    pub(in crate::interrupt) fn check_timer(&mut self, ppi: &Ppi<'_, '_>) -> Result<(), Failure> {
         self.context()?;
         if self.state != State::Empty {
             return Err(Failure::Busy);
@@ -288,7 +284,7 @@ impl Claim<'_, '_> {
         self.id
     }
 
-    pub(in crate::interrupt::aarch64) fn matches_ppi(&self, ppi: &Ppi<'_, '_>) -> bool {
+    pub(in crate::interrupt) fn matches_ppi(&self, ppi: &Ppi<'_, '_>) -> bool {
         ppi.matches(&self.owner.frame, self.id)
     }
 
@@ -298,7 +294,7 @@ impl Claim<'_, '_> {
         if !stopped.matches(&self.owner.frame, self.id) {
             return Err(Failure::Scope);
         }
-        unsafe { crate::interrupt::treaty::HardwareClaim::finish(self)? };
+        unsafe { metal::interrupt::treaty::HardwareClaim::finish(self)? };
         stopped.complete();
         Ok(())
     }
@@ -385,7 +381,7 @@ unsafe impl HardwareClaim for Claim<'_, '_> {
     }
 }
 
-unsafe impl<'map> crate::interrupt::treaty::Receive for CpuInterface<'map> {
+unsafe impl<'map> metal::interrupt::treaty::Receive for CpuInterface<'map> {
     type Error = Failure;
     type Claim<'receiver>
         = Claim<'receiver, 'map>

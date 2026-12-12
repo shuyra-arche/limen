@@ -1,7 +1,7 @@
 use super::{
     FRAME_BYTES, FRAME_LIMIT, Failure, FrameHandoff, LAST, Slot, TYPER, VIRTUAL_LPI, scan,
 };
-use crate::model::{ByteLength, PhysicalAddress, PhysicalRange};
+use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
 fn region(bytes: usize) -> PhysicalRange {
     PhysicalAddress::new(0x080a_0000)

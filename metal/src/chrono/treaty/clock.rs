@@ -91,7 +91,7 @@ impl Clock {
 
     /// Sample the original counter after the native entry has verified its
     /// current processor. This does not grant ordinary protection or a Turn.
-    pub(crate) fn sample_on_interrupt(&self, interrupt: &Interrupt<'_>) -> Option<Sample<'_>> {
+    pub fn sample_on_interrupt(&self, interrupt: &Interrupt<'_>) -> Option<Sample<'_>> {
         unsafe { self.sample_at(interrupt.processor()) }
     }
 }

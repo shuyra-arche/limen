@@ -2,25 +2,27 @@ use core::arch::asm;
 use core::fmt::Write;
 use limen_server::entry::boot;
 use metal::boot::treaty as boot_diagnostic;
-use metal::interrupt::aarch64::gic::GicV3;
 use metal::processor::treaty::Startup;
-use metal::{
-    chrono::aarch64::{counter::VirtualCounter, description::GenericCounter},
-    firmware::treaty::psci::Psci,
-    interrupt::aarch64::{
-        gic::{Trigger, cpu_interface, redistributor::input::description::PrivateInterrupts},
-        internal::timer::GenericTimer,
-    },
-};
 use metal::{
     description::treaty::devicetree::{DeviceTree, Error as TreeError},
     firmware::treaty::psci::{Conduit, PsciDescription, starts_with_psci},
     processor::description::aarch64::cpu::Aarch64Cpus,
 };
+use metal_aarch64::interrupt::gic::GicV3;
 use uefi::Status;
 use uefi::{
     boot::PAGE_SIZE,
     mem::memory_map::{MemoryMap, MemoryType},
+};
+use {
+    metal::firmware::treaty::psci::Psci,
+    metal_aarch64::{
+        chrono::{counter::VirtualCounter, description::GenericCounter},
+        interrupt::{
+            gic::{Trigger, cpu_interface, redistributor::input::description::PrivateInterrupts},
+            internal::timer::GenericTimer,
+        },
+    },
 };
 
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

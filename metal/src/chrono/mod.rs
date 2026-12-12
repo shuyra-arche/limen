@@ -47,7 +47,6 @@ pub unsafe trait Register {
 
 mod counter;
 
-pub mod aarch64;
 pub mod hpet;
 pub mod riscv64;
 pub mod treaty;

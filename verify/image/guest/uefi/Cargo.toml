@@ -12,6 +12,7 @@ doctest = false
 
 [dependencies]
 metal.workspace = true
+metal-aarch64 = { path = "../../../../metal/aarch64" }
 metal-platform.workspace = true
 limen-server.workspace = true
 limen-treaty.workspace = true

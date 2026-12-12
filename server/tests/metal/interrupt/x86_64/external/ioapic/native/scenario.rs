@@ -9,8 +9,15 @@ mod route_consumer;
 
 use core::arch::asm;
 use metal::model::{ByteLength, InternalAddress};
-use {metal::{description::treaty::acpi::Madt, interrupt::x86_64::internal::apic::{Failure, LocalApic, Reception}, memory::access::treaty::register::RegisterWindow}, metal_x86_64::interrupt::ioapic::{Controller, route::State}};
 use uefi_fixture::q35::io;
+use {
+    metal::{
+        description::treaty::acpi::Madt,
+        interrupt::x86_64::internal::apic::{Failure, LocalApic, Reception},
+        memory::access::treaty::register::RegisterWindow,
+    },
+    metal_x86_64::interrupt::ioapic::{Controller, route::State},
+};
 
 use super::window::Window;
 

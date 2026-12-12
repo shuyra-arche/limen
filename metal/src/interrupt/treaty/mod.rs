@@ -14,7 +14,7 @@ pub use claim::{ClaimConfirmation, ClaimId, Completion, HardwareClaim, Receive};
 pub use ipi::{Issuance, NotifyProcessor};
 pub use reminder::{Reminder, ReminderError, ReminderProgress};
 pub use route::{RouteControl, RouteOperation, RouteState};
-pub use source::{StopFailure, StopSource};
+pub use source::{ComparatorFailure, GicFailure, ReceptionFailure, StopFailure, StopSource};
 pub use stop::StopTimer;
 pub use timer::TimerReceipt;
 

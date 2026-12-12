@@ -1,22 +1,22 @@
 //! Programming of the original PE's virtual comparator and timer PPI.
 
-use crate::interrupt::timer::{ComparatorOperations, TimerControl};
 use core::time::Duration;
+use metal::interrupt::timer::{ComparatorOperations, TimerControl};
 
 use super::{Failure, GenericTimer, ReceptionFailure, State};
-use crate::{
-    chrono::{
-        aarch64::counter::VirtualCounter,
-        treaty::{Clock, Deadline},
-    },
-    interrupt::{
-        aarch64::gic::{
+use {
+    crate::{
+        chrono::counter::VirtualCounter,
+        interrupt::gic::{
             cpu_interface::CpuInterface,
             redistributor::input::{Ppi, StoppedPpi},
         },
-        treaty::{AbsoluteTimer, TimerEffect, TimerReceipt, absolute::Sealed},
     },
-    processor::treaty::Interrupt,
+    metal::{
+        chrono::treaty::{Clock, Deadline},
+        interrupt::treaty::{AbsoluteTimer, TimerEffect, TimerReceipt},
+        processor::treaty::Interrupt,
+    },
 };
 
 unsafe extern "Rust" {
@@ -273,9 +273,7 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
     }
 }
 
-impl Sealed for VirtualTimer<'_, '_, '_> {}
-
-impl AbsoluteTimer for VirtualTimer<'_, '_, '_> {
+unsafe impl AbsoluteTimer for VirtualTimer<'_, '_, '_> {
     type Failure = Failure;
 
     fn arm_at(&mut self, target: Deadline<'_>) -> Result<(), Failure> {

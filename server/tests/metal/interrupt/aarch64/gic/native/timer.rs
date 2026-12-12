@@ -11,12 +11,10 @@ use {
         sync::treaty::{TurnAcquireError, TurnLock},
     },
     metal::{
-        interrupt::{
-            aarch64::internal::timer::LocalTimer,
-            treaty::{StopTimer, TimerReceipt},
-        },
+        interrupt::treaty::{StopTimer, TimerReceipt},
         processor::treaty::{InstallError, Interrupt, RuntimeTrap},
     },
+    metal_aarch64::interrupt::internal::timer::LocalTimer,
 };
 
 static IRQ_TURN: TurnLock<()> = TurnLock::new(());

@@ -1,18 +1,35 @@
 //! Bind one actual StopTimer for resident consumers without propagating
 //! its concrete type or discarding its original native failures.
 
-use super::{
-    AbsoluteTimer, ReminderProgress, StopTimer, TimerEffect, TimerReceipt, absolute::Sealed,
-};
+use super::{AbsoluteTimer, ReminderProgress, StopTimer, TimerEffect, TimerReceipt};
 use crate::{
     chrono::treaty::{Clock, Deadline},
     interrupt::{
-        aarch64::internal::timer::ReceptionFailure, riscv64::internal::timer::Failure,
-        x86_64::internal::apic::Failure as ApicFailure,
+        riscv64::internal::timer::Failure, x86_64::internal::apic::Failure as ApicFailure,
     },
     processor::treaty::Interrupt,
 };
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GicFailure {
+    Scope,
+    Busy,
+    Exhausted,
+    Special(u32),
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ComparatorFailure {
+    Scope,
+    Busy,
+    Range,
+    Unconfirmed,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReceptionFailure {
+    Comparator(ComparatorFailure),
+    Receiver(GicFailure),
+    Empty,
+}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StopFailure {
     Riscv(Failure),
@@ -53,9 +70,7 @@ impl<T: StopTimer> StopSource<T> {
     }
 }
 
-impl<T: StopTimer> Sealed for StopSource<T> where T::Failure: Into<StopFailure> {}
-
-impl<T: StopTimer> AbsoluteTimer for StopSource<T>
+unsafe impl<T: StopTimer> AbsoluteTimer for StopSource<T>
 where
     T::Failure: Into<StopFailure>,
 {

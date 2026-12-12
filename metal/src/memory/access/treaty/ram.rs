@@ -258,6 +258,12 @@ impl<'a> RetainedRange<'a> {
 }
 
 impl<'a> MappedRange<'a> {
+    /// Publish initialized executable bytes with the original mapping retained.
+    pub fn publish_image(&mut self) {
+        #[cfg(all(limen_target, target_arch = "aarch64"))]
+        crate::memory::access::aarch64::publish_image(self.bytes());
+    }
+
     /// # Safety
     /// The caller is the actual storage owner or its authorized borrower.
     /// If the geometric check succeeds, the entire slice must be ordinary

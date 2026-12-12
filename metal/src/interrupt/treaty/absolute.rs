@@ -2,8 +2,6 @@
 
 use crate::chrono::treaty::Deadline;
 
-pub trait Sealed {}
-
 /// Original effect retained by this bound comparator after an uncertain result.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TimerEffect {
@@ -20,7 +18,11 @@ pub enum TimerEffect {
 /// The target must originate from the bound Chrono clock. Expiry is separate
 /// from actual interrupt reception and its native completion. Each backend
 /// retains exclusive comparator access and the original effects on failure.
-pub trait AbsoluteTimer: Sealed {
+///
+/// # Safety
+/// Admit only a real comparator on its original clock. Preserve exclusive
+/// access and outstanding effects across programming, expiry and retries.
+pub unsafe trait AbsoluteTimer {
     type Failure;
 
     /// Start from a settled idle comparator and confirm the original target.

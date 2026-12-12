@@ -32,14 +32,12 @@ use {
     metal::{
         boot::treaty::write,
         chrono::treaty::{LocalTiming, StopBounds, TimingBounds},
-        interrupt::{
-            aarch64::{
-                gic::{cpu_interface::CpuInterface, redistributor::input::Ppi},
-                internal::timer::{LocalTimer, VirtualTimer},
-            },
-            treaty::StopSource,
-        },
+        interrupt::treaty::StopSource,
         processor::treaty::{InstallError, Interrupt, RuntimeTrap},
+    },
+    metal_aarch64::interrupt::{
+        gic::{cpu_interface::CpuInterface, redistributor::input::Ppi},
+        internal::timer::{LocalTimer, VirtualTimer},
     },
 };
 

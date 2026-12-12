@@ -1,12 +1,6 @@
 //! Original comparator requests and matching native completion.
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Failure {
-    Scope,
-    Busy,
-    Range,
-    Unconfirmed,
-}
+pub use metal::interrupt::treaty::ComparatorFailure as Failure;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum State {
@@ -78,5 +72,5 @@ impl State {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/interrupt/aarch64/internal/timer/programming.rs"]
+#[path = "../../../../tests/interrupt/internal/timer/programming.rs"]
 mod tests;

@@ -27,7 +27,8 @@ use {
         entry::boot::Boot,
         sync::treaty::LeafLock,
     },
-    metal::{interrupt::aarch64::gic::redistributor::Frame, processor::treaty::Dispatchers},
+    metal::processor::treaty::Dispatchers,
+    metal_aarch64::interrupt::gic::redistributor::Frame,
 };
 
 const RETURN: u64 = 0x4b17;

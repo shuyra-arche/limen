@@ -7,15 +7,17 @@ use super::{
     Setup, State,
     description::{PrivateInterrupt, PrivateInterrupts},
 };
-use crate::model::PhysicalRange;
-use crate::{
-    description::devicetree::NodeId,
-    interrupt::aarch64::gic::{
+use metal::model::PhysicalRange;
+use {
+    crate::interrupt::gic::{
         Trigger,
         cpu_interface::local,
         sgi::{Phase, Sgi},
     },
-    memory::access::treaty::register::synchronize_device as synchronize,
+    metal::{
+        description::devicetree::NodeId,
+        memory::access::treaty::register::synchronize_device as synchronize,
+    },
 };
 
 const SGI: usize = 0x1_0000;
@@ -63,23 +65,19 @@ impl<'tree, 'map> Ppi<'tree, 'map> {
         self.intid
     }
 
-    pub(in crate::interrupt::aarch64) fn local_to(&self, processor: usize) -> bool {
+    pub(in crate::interrupt) fn local_to(&self, processor: usize) -> bool {
         self.affinity == processor && local(self.affinity)
     }
 
-    pub(in crate::interrupt::aarch64::gic) fn matches(
-        &self,
-        frame: &Frame<'_>,
-        intid: u32,
-    ) -> bool {
+    pub(in crate::interrupt::gic) fn matches(&self, frame: &Frame<'_>, intid: u32) -> bool {
         frame.ppi_index(self).is_ok() && self.intid == intid
     }
 
-    pub(in crate::interrupt::aarch64) fn completed(&self) -> bool {
+    pub(in crate::interrupt) fn completed(&self) -> bool {
         self.state == PpiState::Completed
     }
 
-    pub(in crate::interrupt::aarch64) fn permits_programming(&self, replacement: bool) -> bool {
+    pub(in crate::interrupt) fn permits_programming(&self, replacement: bool) -> bool {
         self.state
             == if replacement {
                 PpiState::Producing
@@ -88,19 +86,17 @@ impl<'tree, 'map> Ppi<'tree, 'map> {
             }
     }
 
-    pub(in crate::interrupt::aarch64) fn producing(&mut self) {
+    pub(in crate::interrupt) fn producing(&mut self) {
         self.state = PpiState::Producing;
     }
 
     /// Called by the exact producer after its native stop is confirmed.
-    pub(in crate::interrupt::aarch64) fn stopped(&mut self) {
+    pub(in crate::interrupt) fn stopped(&mut self) {
         debug_assert_eq!(self.state, PpiState::Producing);
         self.state = PpiState::Stopped;
     }
 
-    pub(in crate::interrupt::aarch64) fn stopped_input(
-        &mut self,
-    ) -> Option<StoppedPpi<'_, 'tree, 'map>> {
+    pub(in crate::interrupt) fn stopped_input(&mut self) -> Option<StoppedPpi<'_, 'tree, 'map>> {
         (self.state == PpiState::Stopped).then_some(StoppedPpi(self))
     }
 }
@@ -110,15 +106,11 @@ impl<'tree, 'map> Ppi<'tree, 'map> {
 pub struct StoppedPpi<'input, 'tree, 'map>(&'input mut Ppi<'tree, 'map>);
 
 impl StoppedPpi<'_, '_, '_> {
-    pub(in crate::interrupt::aarch64::gic) fn matches(
-        &self,
-        frame: &Frame<'_>,
-        intid: u32,
-    ) -> bool {
+    pub(in crate::interrupt::gic) fn matches(&self, frame: &Frame<'_>, intid: u32) -> bool {
         self.0.matches(frame, intid)
     }
 
-    pub(in crate::interrupt::aarch64::gic) fn complete(self) {
+    pub(in crate::interrupt::gic) fn complete(self) {
         self.0.state = PpiState::Completed;
     }
 }
@@ -163,7 +155,7 @@ impl<'map> Frame<'map> {
         })
     }
 
-    pub(in crate::interrupt::aarch64::gic) fn prepare_ppi(
+    pub(in crate::interrupt::gic) fn prepare_ppi(
         &mut self,
         ppi: &mut Ppi<'_, '_>,
     ) -> Result<(), Failure> {
@@ -188,10 +180,7 @@ impl<'map> Frame<'map> {
     }
 
     /// Observe the exact enabled producer input and its programmed priority.
-    pub(in crate::interrupt::aarch64::gic) fn ppi_priority(
-        &mut self,
-        ppi: &Ppi<'_, '_>,
-    ) -> Option<u8> {
+    pub(in crate::interrupt::gic) fn ppi_priority(&mut self, ppi: &Ppi<'_, '_>) -> Option<u8> {
         let index = self.ppi_index(ppi).ok()?;
         let State::Enabled(setup) = self.private[index] else {
             return None;
@@ -262,7 +251,7 @@ impl<'map> Frame<'map> {
             .map_err(|failure| (ppi, failure))
     }
 
-    pub(in crate::interrupt::aarch64::gic) fn prepare_signal(
+    pub(in crate::interrupt::gic) fn prepare_signal(
         &mut self,
         id: u8,
         priority: u8,
@@ -270,7 +259,7 @@ impl<'map> Frame<'map> {
         if id >= 16 || !local(self.affinity()) {
             return Err(Failure::Scope);
         }
-        let address = crate::interrupt::aarch64::gic::sgi::selection(self.affinity() as u64, id)
+        let address = crate::interrupt::gic::sgi::selection(self.affinity() as u64, id)
             .ok_or(Failure::Scope)?;
         let index = usize::from(id);
         match self.private[index] {
@@ -288,7 +277,7 @@ impl<'map> Frame<'map> {
         })
     }
 
-    pub(in crate::interrupt::aarch64::gic) fn signal_priority(&mut self, id: u8) -> Option<u8> {
+    pub(in crate::interrupt::gic) fn signal_priority(&mut self, id: u8) -> Option<u8> {
         if id >= 16 {
             return None;
         }
@@ -302,7 +291,7 @@ impl<'map> Frame<'map> {
             .then_some(setup.priority)
     }
 
-    pub(in crate::interrupt::aarch64::gic) fn signal_pending(&mut self, id: u8) -> bool {
+    pub(in crate::interrupt::gic) fn signal_pending(&mut self, id: u8) -> bool {
         self.private_word(PENDING) & (1 << id) != 0
     }
 

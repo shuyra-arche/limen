@@ -3,7 +3,7 @@
 use super::super::cpu::{Cpu, Scope};
 use crate::description::treaty::devicetree::{DeviceTree, Error, Node, NodeId};
 
-pub(crate) const AFFINITY_MASK: u64 = 0xff00ffffff;
+pub const AFFINITY_MASK: u64 = 0xff00ffffff;
 const CPU_LIMIT: usize = 64;
 
 /// The validated CPU affinity declarations from one device tree.

@@ -249,7 +249,7 @@ pub use super::execution::runtime::{
 /// The caller retains the admitted wake route, has masked local dispatch and
 /// holds no borrow reachable by a delivered interrupt.
 #[cfg(limen_target)]
-pub(crate) unsafe fn wait_for_interrupt() -> bool {
+pub unsafe fn wait_for_interrupt() -> bool {
     executor_local::ordinary_local()
         .is_some_and(|local| unsafe { local.protection().wait_for_interrupt() })
 }

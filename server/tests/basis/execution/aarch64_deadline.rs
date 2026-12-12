@@ -21,13 +21,11 @@ use {
     },
     metal::{
         boot::treaty::write,
-        interrupt::{
-            aarch64::{
-                gic::reception::{Failure as GicFailure, State as Reception},
-                internal::timer::{LocalTimer, ReceptionFailure, VirtualTimer},
-            },
-            treaty::{AbsoluteTimer, ReminderProgress, StopTimer},
-        },
+        interrupt::treaty::{AbsoluteTimer, ReminderProgress, StopTimer},
+    },
+    metal_aarch64::interrupt::{
+        gic::reception::{Failure as GicFailure, State as Reception},
+        internal::timer::{LocalTimer, ReceptionFailure, VirtualTimer},
     },
 };
 

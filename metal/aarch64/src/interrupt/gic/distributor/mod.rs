@@ -4,9 +4,9 @@ use super::{GicV3, Trigger};
 
 mod retirement;
 mod route;
-#[cfg(all(limen_target, target_arch = "aarch64"))]
-use crate::memory::access::treaty::register::synchronize_device;
-use crate::{
+#[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
+use metal::memory::access::treaty::register::synchronize_device;
+use metal::{
     interrupt::treaty::{RouteControl, RouteOperation, RouteState},
     memory::access::treaty::register::RegisterWindow,
     processor::description::aarch64::cpu::AFFINITY_MASK,
@@ -87,16 +87,16 @@ pub struct Barrier {
 }
 
 impl Barrier {
-    #[cfg(all(limen_target, target_arch = "aarch64"))]
+    #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
     pub const fn native() -> Self {
         Self { private: () }
     }
 
     fn synchronize(&self) {
         let Self { private: () } = self;
-        #[cfg(all(limen_target, target_arch = "aarch64"))]
+        #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
         synchronize_device();
-        #[cfg(not(all(limen_target, target_arch = "aarch64")))]
+        #[cfg(not(all(target_os = "uefi", target_arch = "aarch64")))]
         unreachable!("GIC ordering requires an admitted AArch64 target");
     }
 }

@@ -3,18 +3,18 @@
 use core::time::Duration;
 
 use super::{Failure, ReceptionFailure, State, VirtualTimer};
-use crate::{
-    chrono::treaty::{Clock, Deadline},
-    interrupt::{
-        aarch64::gic::{
-            cpu_interface::CpuInterface,
-            reception::{Failure as GicFailure, State as Reception},
-        },
-        treaty::{
-            AbsoluteTimer, ReminderProgress, StopTimer, TimerEffect, TimerReceipt, absolute::Sealed,
-        },
+use {
+    crate::interrupt::gic::{
+        cpu_interface::CpuInterface,
+        reception::{Failure as GicFailure, State as Reception},
     },
-    processor::treaty::Interrupt,
+    metal::{
+        chrono::treaty::{Clock, Deadline},
+        interrupt::treaty::{
+            AbsoluteTimer, ReminderProgress, StopTimer, TimerEffect, TimerReceipt,
+        },
+        processor::treaty::Interrupt,
+    },
 };
 
 /// Retain both original owners across programming, actual reception and
@@ -73,9 +73,7 @@ impl<'scope, 'tree, 'map> LocalTimer<'scope, 'tree, 'map> {
     }
 }
 
-impl Sealed for LocalTimer<'_, '_, '_> {}
-
-impl AbsoluteTimer for LocalTimer<'_, '_, '_> {
+unsafe impl AbsoluteTimer for LocalTimer<'_, '_, '_> {
     type Failure = ReceptionFailure;
 
     fn arm_at(&mut self, target: Deadline<'_>) -> Result<(), Self::Failure> {

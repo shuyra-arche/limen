@@ -1,7 +1,7 @@
 //! One physical GICv3 domain with its shared firmware identity.
 
-use crate::description::devicetree::{DeviceTree, Error, Node, NodeId, cell};
-use crate::model::PhysicalRange;
+use metal::description::devicetree::{DeviceTree, Error, Node, NodeId, cell};
+use metal::model::PhysicalRange;
 
 pub mod cpu_interface;
 pub mod distributor;
@@ -116,3 +116,7 @@ fn interrupt_parent<'tree, 'a>(
         }
     }
 }
+#[cfg(all(target_arch = "aarch64", target_os = "uefi"))]
+mod registers;
+#[cfg(all(target_arch = "aarch64", target_os = "uefi"))]
+pub use registers::*;

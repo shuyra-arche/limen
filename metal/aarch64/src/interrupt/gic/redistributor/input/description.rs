@@ -1,7 +1,7 @@
 //! Firmware bindings for GICv3 private peripheral inputs.
 
-use crate::description::devicetree::{DeviceTree, Error, NodeId};
-use crate::interrupt::aarch64::gic::{GicV3, Trigger, interrupt_parent};
+use crate::interrupt::gic::{GicV3, Trigger, interrupt_parent};
+use metal::description::devicetree::{DeviceTree, Error, NodeId};
 
 fn ppi(bytes: &[u8; 12]) -> Result<(u32, Trigger), Error> {
     let [kind, number, flags] = *bytes.as_chunks::<4>().0.first_chunk::<3>().unwrap();
