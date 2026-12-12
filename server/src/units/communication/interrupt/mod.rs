@@ -103,32 +103,44 @@ struct Sender<const N: usize> {
     holding: HoldingAccess<SignPermit>,
 }
 
+#[derive(Clone, Copy)]
+enum Link<const N: usize> {
+    Bound(Sender<N>),
+    Shutting,
+}
+
+impl<const N: usize> Link<N> {
+    fn sender(self) -> Result<Sender<N>, Error> {
+        match self {
+            Self::Bound(sender) => Ok(sender),
+            Self::Shutting => Err(Error::Shutting),
+        }
+    }
+}
+
 enum State<const N: usize> {
     Vacant(Option<Generation>),
-    Bound(Binding, Sender<N>),
-    Shutting(Binding),
+    Registered(Binding, Link<N>),
 }
 
 impl<const N: usize> State<N> {
     fn original(&mut self, id: BindingId) -> Result<&mut Binding, Error> {
         match self {
-            Self::Bound(b, _) | Self::Shutting(b) if b.id() == id => Ok(b),
+            Self::Registered(b, _) if b.id() == id => Ok(b),
             _ => Err(Error::Stale),
         }
     }
 
     fn phase(&self, id: BindingId) -> Result<Phase, Error> {
-        match self {
-            Self::Bound(binding, _) if binding.id() == id => Ok(Phase::Bound),
-            Self::Shutting(binding) if binding.id() == id => Ok(Phase::Shutting),
-            _ => Err(Error::Stale),
-        }
+        Ok(match self.lookup(id)?.1 {
+            Link::Bound(_) => Phase::Bound,
+            Link::Shutting => Phase::Shutting,
+        })
     }
 
-    fn lookup(&self, id: BindingId) -> Result<(&Binding, Option<Sender<N>>), Error> {
+    fn lookup(&self, id: BindingId) -> Result<(&Binding, Link<N>), Error> {
         match self {
-            Self::Bound(binding, sender) if binding.id() == id => Ok((binding, Some(*sender))),
-            Self::Shutting(binding) if binding.id() == id => Ok((binding, None)),
+            Self::Registered(binding, link) if binding.id() == id => Ok((binding, *link)),
             _ => Err(Error::Stale),
         }
     }

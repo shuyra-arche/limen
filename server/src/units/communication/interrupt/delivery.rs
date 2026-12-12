@@ -1,5 +1,5 @@
 //! Copy the original claim identity, never the controller's completion authority.
-use super::{BindingId, Error, InterruptSource};
+use super::{BindingId, Error, InterruptSource, Link};
 use crate::{
     basis::pend::{CHAIN_TURNS, HOLDING_PINS},
     utils::sync::treaty::{TurnMode, TurnWorkspace},
@@ -106,8 +106,11 @@ impl<const N: usize> InterruptSource<N> {
     pub fn recover(&'static self, batch: Batch) -> Result<(), Error> {
         let id = batch.binding;
         let keys = self.state.acquire(|state| {
-            let (binding, sender) = state.lookup(id)?;
-            Ok::<_, Error>(sender.map(|_| binding.keys()))
+            let (binding, link) = state.lookup(id)?;
+            Ok::<_, Error>(match link {
+                Link::Bound(_) => Some(binding.keys()),
+                Link::Shutting => None,
+            })
         })??;
         let mut work = TurnWorkspace::<{ 2 * CHAIN_TURNS + 1 }>::new();
         let mut pins = [const { None }; 2 * HOLDING_PINS];
@@ -118,11 +121,11 @@ impl<const N: usize> InterruptSource<N> {
                 .map_err(super::SourceError::from)?;
         }
         plan.acquire(TurnMode::Slow, |held| {
-            let (binding, sender) = held.access(&self.state).expect("IRQ record").lookup(id)?;
+            let (binding, link) = held.access(&self.state).expect("IRQ record").lookup(id)?;
             if binding.hardware.delivery.active != Some(batch) {
                 return Err(Error::Stale);
             }
-            let mut pending = sender.is_some();
+            let mut pending = matches!(link, Link::Bound(_));
             if pending {
                 if keys != Some(binding.keys()) {
                     return Err(Error::Stale);

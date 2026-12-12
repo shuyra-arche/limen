@@ -1,6 +1,6 @@
 //! A single native destination, bounded original programming receipts and
 //! recovery through the retained controller route. No MMIO under a Turn.
-use super::{BindingId, Error, InterruptSource, State, delivery::Delivery};
+use super::{BindingId, Error, InterruptSource, Link, State, delivery::Delivery};
 use crate::{
     basis::pend::{CHAIN_TURNS, HOLDING_PINS, role::RolePermit},
     cross::holding::{CAGE_AUTHORITY_TURNS, HoldingSource, SourceError},
@@ -42,6 +42,11 @@ enum Association {
     Occupied(u64),
     Retiring(u64),
     Isolated(u64),
+}
+
+pub(super) enum Retirement {
+    Unprogrammed,
+    Native,
 }
 
 enum Drive {
@@ -87,7 +92,16 @@ impl Hardware {
         }
     }
 
-    pub(super) fn isolated(&self) -> bool {
+    pub(super) fn can_retire(&self, retirement: Retirement) -> bool {
+        self.delivery.drained()
+            && matches!(
+                (retirement, self.association),
+                (Retirement::Unprogrammed, Association::Software)
+                    | (Retirement::Native, Association::Isolated(_))
+            )
+    }
+
+    fn isolated(&self) -> bool {
         matches!(self.association, Association::Isolated(_))
     }
 
@@ -151,7 +165,7 @@ impl<const N: usize> InterruptSource<N> {
             return Err(Error::WrongSource);
         }
         self.state.acquire(|state| {
-            let State::Bound(b, _) = state else {
+            let State::Registered(b, Link::Bound(_)) = state else {
                 return Err(Error::Shutting);
             };
             if b.id() != id {
@@ -309,7 +323,7 @@ impl<const N: usize> InterruptSource<N> {
             return Err(Error::Pending);
         }
         self.state.acquire(|state| {
-            let State::Bound(b, _) = state else {
+            let State::Registered(b, Link::Bound(_)) = state else {
                 return Err(Error::Shutting);
             };
             if b.id() != id.binding {
@@ -346,7 +360,7 @@ impl<const N: usize> InterruptSource<N> {
         let destination = route.destination();
         let status = route.state();
         self.state.acquire(|state| {
-            let State::Shutting(b) = state else {
+            let State::Registered(b, Link::Shutting) = state else {
                 return Err(Error::Pending);
             };
             if b.id() != id {

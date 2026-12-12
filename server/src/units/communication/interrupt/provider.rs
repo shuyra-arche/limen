@@ -1,6 +1,6 @@
 //! Fixed-source Interrupt 2.0 provider. The role target and route owner
 //! jointly scope every operation. No wire identity contains an address.
-use super::{BindingId, Error, InterruptSource, Sender};
+use super::{BindingId, Error, InterruptSource, Link, Sender};
 use crate::{
     basis::{
         cage::Published,
@@ -192,9 +192,9 @@ impl<const N: usize> InterruptProvider<N> {
             }
             Call::Unbind(_, words) => {
                 let (id, _) = self.decode(words, false)?;
-                if let Some(sender) = source
+                if let Link::Bound(sender) = source
                     .state
-                    .acquire(|s| s.lookup(id).map(|(_, s)| s))
+                    .acquire(|s| s.lookup(id).map(|(_, link)| link))
                     .map_err(|_| Rejection::Busy)?
                     .map_err(reject)?
                 {

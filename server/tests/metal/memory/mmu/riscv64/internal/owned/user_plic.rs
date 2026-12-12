@@ -177,11 +177,11 @@ pub(super) fn check(
         // The first lease belongs to the routed User test until the RTC
         // has been cleared and the retained receiver has drained its claim.
         let mut original = unsafe { access.reserve(route, 3) }.unwrap();
+        use super::routed::interrupt::Action;
         use limen_server::{
             units::communication::interrupt::Progress, utils::sync::treaty::TurnMode::Fast,
         };
         use metal::interrupt::treaty::{Completion, HardwareClaim};
-        use super::routed::interrupt::Action;
         let (physical, _, number) = access
             .control(&mut original)
             .unwrap()
