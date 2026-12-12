@@ -21,7 +21,7 @@ use {
             pend::{self, HoldingAccess},
             room::{LeaveDestination, Occupancy, Room},
             sign::Sign,
-            unit::fault::{FaultSlot, FaultStep, FaultWait},
+            unit::fault::{FaultSlot, FaultWait},
         },
         sync::treaty::{TurnMode, TurnWorkspace},
     },
@@ -263,7 +263,7 @@ impl<'a> Stopped<'a> {
             {
                 return Err(Error::Timing);
             }
-            let FaultStep::Submitted(notice) = state.step else {
+            let Some(notice) = state.submitted() else {
                 return Err(Error::State);
             };
             if notice.occupancy != self.occupancy || state.unit != self.occupancy.unit() {
@@ -300,11 +300,7 @@ impl<'a> Stopped<'a> {
         if self.dispatchers.pending_page_fault(self.occupancy)? != Some(self.report) {
             return Err(Error::Gone);
         }
-        let state = self.slot.snapshot(self.occupancy.unit())?;
-        match state.step.notice() {
-            Some(n) if n.occupancy != self.occupancy => Err(Error::Gone),
-            n => Ok(n.map(|n| n.attempt)),
-        }
+        Ok(self.slot.delivered(self.occupancy)?)
     }
     fn deliver<const N: usize>(
         &self,
@@ -332,12 +328,8 @@ impl<'a> Stopped<'a> {
         self.native.plan(&mut plan)?;
         plan.acquire(mode, |held| {
             let slot = self.slot.observe(held, self.occupancy.unit())?;
-            if let Some(n) = slot.step.notice() {
-                return if n.occupancy == self.occupancy {
-                    Ok(n.attempt)
-                } else {
-                    Err(Error::Gone)
-                };
+            if let Some(attempt) = slot.delivered(self.occupancy)? {
+                return Ok(attempt);
             }
             let (binding, _) = held
                 .access(&self.units.state)
