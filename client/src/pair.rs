@@ -73,6 +73,9 @@ impl<T: Transport> Observer<T> {
             return Err(Error::Malformed);
         }
         let (tag, _) = returned(raw)?;
+        if tag.confirms_unpublished(Kind::Recall, [0, 0]) {
+            return Ok(tag);
+        }
         if !matches!(
             tag.phase,
             Phase::Received | Phase::Admitted | Phase::Rejected | Phase::Done | Phase::Failed

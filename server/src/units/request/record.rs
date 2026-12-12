@@ -41,6 +41,7 @@ pub(crate) enum History {
 }
 
 pub(super) enum Observed {
+    Unpublished,
     Received,
     Admitted,
     Resolved(Decision),
@@ -138,25 +139,32 @@ impl<Request: Copy + Eq, Admission: Copy + Eq, Initial, Observer>
         observer: None,
     };
 
-    fn present(&self, sequence: u64) -> Result<Entry<Request, Admission>, History> {
-        if sequence == 0 || sequence > self.watermark {
-            return Err(History::InvalidSequence);
+    // Only the immediate successor is evidence of an unpublished attempt.
+    // Observation never reserves that sequence or waits for a future publisher.
+    fn observe(&self, sequence: u64) -> Result<Observed, History> {
+        match Sequence::classify(self.watermark, sequence) {
+            Sequence::Invalid => Err(History::InvalidSequence),
+            Sequence::Next => Ok(Observed::Unpublished),
+            Sequence::Past => Err(History::Expired),
+            Sequence::Current => match self.current {
+                Record::Retained(Entry::Received(_)) => Ok(Observed::Received),
+                Record::Retained(Entry::Admitted(_)) => Ok(Observed::Admitted),
+                Record::Retained(Entry::Resolved(decision)) => Ok(Observed::Resolved(decision)),
+                Record::Returning(_) | Record::Vacant => Err(History::Expired),
+            },
         }
-        match self.current {
-            Record::Retained(entry) if sequence == self.watermark => Ok(entry),
-            _ => Err(History::Expired),
+    }
+
+    fn present(&self, sequence: u64) -> Result<Observed, History> {
+        match self.observe(sequence)? {
+            Observed::Unpublished => Err(History::InvalidSequence),
+            retained => Ok(retained),
         }
     }
 
     fn check_next(&self, sequence: u64, open: bool) -> Result<(), History> {
-        match Sequence::classify(self.watermark, sequence) {
-            Sequence::Invalid => return Err(History::InvalidSequence),
-            Sequence::Past => return Err(History::Expired),
-            Sequence::Current if matches!(self.current, Record::Retained(_)) => {
-                return Err(History::AlreadyPublished);
-            }
-            Sequence::Current => return Err(History::Expired),
-            Sequence::Next => {}
+        if !matches!(self.observe(sequence)?, Observed::Unpublished) {
+            return Err(History::AlreadyPublished);
         }
         if !open {
             return Err(History::Closed);
@@ -182,7 +190,7 @@ impl<Request: Copy + Eq, Admission: Copy + Eq, Initial, Observer>
     }
 
     fn reserve_observation(&mut self, sequence: u64) -> Result<Observation<'_, Observer>, History> {
-        if matches!(self.present(sequence)?, Entry::Resolved(_)) || self.observer.is_some() {
+        if matches!(self.present(sequence)?, Observed::Resolved(_)) || self.observer.is_some() {
             return Err(History::Busy);
         }
         Ok(Observation(&mut self.observer))
@@ -243,7 +251,7 @@ impl<Request: Copy + Eq, Admission: Copy + Eq, Initial, Observer>
     }
 
     fn forget(&mut self, sequence: u64) -> Result<(), History> {
-        let Entry::Resolved(decision) = self.present(sequence)? else {
+        let Observed::Resolved(decision) = self.present(sequence)? else {
             return Err(History::Busy);
         };
         self.current = Record::Returning(decision);
@@ -285,11 +293,7 @@ impl Route {
     }
 
     pub(super) fn observe(&self, sequence: u64) -> Result<Observed, History> {
-        match self.requests.present(sequence)? {
-            Entry::Received(_) => Ok(Observed::Received),
-            Entry::Admitted(_) => Ok(Observed::Admitted),
-            Entry::Resolved(decision) => Ok(Observed::Resolved(decision)),
-        }
+        self.requests.observe(sequence)
     }
 
     pub(crate) fn reserve_observation(

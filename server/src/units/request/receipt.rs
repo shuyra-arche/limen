@@ -34,6 +34,7 @@ impl Route {
             )));
         }
         let phase = match self.observe(access.sequence)? {
+            Observed::Unpublished => Phase::Unpublished,
             Observed::Resolved(decision) => {
                 return Ok(ReceiptReply::Immediate(result_for(
                     decision,
@@ -44,7 +45,7 @@ impl Route {
             Observed::Received => Phase::Received,
             Observed::Admitted => Phase::Admitted,
         };
-        if access.operation == ReceiptOperation::Wait {
+        if access.operation == ReceiptOperation::Wait && phase != Phase::Unpublished {
             return Ok(ReceiptReply::Wait);
         }
         Ok(ReceiptReply::Immediate(CallResult::Register([

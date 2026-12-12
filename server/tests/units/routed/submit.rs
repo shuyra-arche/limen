@@ -139,6 +139,7 @@ pub(in super::super) fn check_submit(
     );
     assert_eq!(execution.units.lifecycle(original), Ok(Lifecycle::Living));
     assert_eq!(RAN.load(Relaxed), 0);
+    const UNPUBLISHED: u64 = 7 << 16;
     const DONE: u64 = 4 << 16;
     const FORGOTTEN: u64 = 6 << 16;
     const BUFFER_REQUEST: u64 = REQUEST | (1 << 32);
@@ -148,15 +149,31 @@ pub(in super::super) fn check_submit(
     let cases = [
         [REQUEST, route_word, 0, 4, submit, 0, 0, 9, 0, 0],
         [REQUEST, route_word, 2, 4, submit, 0, 0, 9, 0, 0],
-        [REQUEST, route_word, 1, 4, 0, 0, 0, 2, 0, 0],
+        [RECALL, receipt, 0, 0, 0, 0, 0, 9, 0, 0],
+        [RECALL, receipt, 2, 1, 0, 0, 0, 9, 0, 0],
+        [FORGET, receipt, 1, 0, 0, 0, 0, 9, 0, 0],
+        [REQUEST, route_word, 1, 4, 0, 0, 0, UNPUBLISHED | 2, 0, 0],
+        [RECALL, receipt, 1, 1, 0, 0, 0, UNPUBLISHED, 0, 0],
         [REQUEST, route_word, 1, 4, submit, 0, 0, DONE, 0, 0],
         // Replaying with the inspect-only handle cannot replace a successful Submit.
         [REQUEST, route_word, 1, 4, inspect, 0, 0, 8, 0, 0],
         [REQUEST, route_word, 1, 0, 0, 5, 9, 8, 0, 0],
-        [REQUEST, route_word, 2, 4, submit, 0, 0, 5, 0, 0],
+        [
+            REQUEST,
+            route_word,
+            2,
+            4,
+            submit,
+            0,
+            0,
+            UNPUBLISHED | 5,
+            0,
+            0,
+        ],
         [RECALL, receipt, 1, 0, 0, 0, 0, DONE, 0, 0],
         [RECALL, receipt, 1, 1, 0, 0, 0, DONE, 0, 0],
         [FORGET, receipt, 1, 0, 0, 0, 0, FORGOTTEN, 0, 0],
+        [FORGET, receipt, 1, 0, 0, 0, 0, 7, 0, 0],
         [RECALL, receipt, 1, 0, 0, 0, 0, 7, 0, 0],
         [REQUEST, route_word, 1, 0, 0, 5, 9, 7, 0, 0],
         [REQUEST, route_word, 2, 4, inspect, 0, 0, 13, 0, 0],
@@ -173,11 +190,11 @@ pub(in super::super) fn check_submit(
             16,
             BOOT_OUTPUT,
             40,
-            10,
+            UNPUBLISHED | 10,
             0,
             0,
         ],
-        [RECALL, receipt, 3, 0, 0, 0, 0, 9, 0, 0],
+        [RECALL, receipt, 3, 0, 0, 0, 0, UNPUBLISHED, 0, 0],
         [
             BUFFER_REQUEST,
             route_word,
@@ -485,6 +502,7 @@ pub(in super::super) fn check_submit(
     table(
         &[
             [RECALL, status_receipt, 0, 2, status_route, 7, 1, 3, 0, 0],
+            [RECALL, status_receipt, 1, 0, 0, 0, 0, UNPUBLISHED, 0, 0],
             [
                 BUFFER_REQUEST,
                 status_route,
