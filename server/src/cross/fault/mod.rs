@@ -15,9 +15,7 @@ use {
     crate::{
         basis::{
             flat::BoundSource,
-            nest::{
-                DeckId, DeckPermit, FaultNotice, RecoveryAttempt, recovery::fault::FaultTarget,
-            },
+            nest::{DeckId, DeckPermit, RecoveryAttempt, recovery::fault::FaultTarget},
             pend::{self, HoldingAccess},
             room::{LeaveDestination, Occupancy, Room},
             sign::Sign,
@@ -313,12 +311,10 @@ impl<'a> Stopped<'a> {
         mode: TurnMode,
     ) -> Result<RecoveryAttempt, Error> {
         let continuation = self.slot.snapshot(self.occupancy.unit())?;
-        if target.terms.span != continuation.span {
+        if target.span() != continuation.span {
             return Err(Error::Gone);
         }
-        let request = target
-            .nest()
-            .prepare_request(target.terms, continuation.permit)?;
+        let admission = target.prepare(continuation.permit)?;
         let mut space = TurnWorkspace::<
             { 6 + BoundSource::TURNS + pend::HOLDING_TURNS + 2 * pend::CHAIN_TURNS },
         >::new();
@@ -327,8 +323,7 @@ impl<'a> Stopped<'a> {
         plan.insert(&self.units.state).expect("original Unit");
         plan.insert(&self.room.state).expect("original Room");
         self.slot.plan(&mut plan).expect("original fault");
-        request.plan(&mut plan)?;
-        target.plan(&mut plan)?;
+        admission.plan(&mut plan)?;
         self.native.plan(&mut plan)?;
         plan.acquire(mode, |held| {
             let slot = self.slot.observe(held, self.occupancy.unit())?;
@@ -359,19 +354,15 @@ impl<'a> Stopped<'a> {
                 return Err(Error::Timing);
             }
             self.native.check_execution(held)?;
-            target.validate(held)?;
-            let attempt = request.commit(held)?;
-            let notice = FaultNotice {
-                attempt,
-                target: target.terms,
-                occupancy: self.occupancy,
-                pc: self.report.pc,
-                cause: self.report.cause,
-                deadline: slot.deadline,
-            };
-            target.publish(held, notice);
+            let notice = admission.publish(
+                held,
+                self.occupancy,
+                self.report.pc,
+                self.report.cause,
+                slot.deadline,
+            )?;
             self.slot.submitted(held, notice);
-            Ok(attempt)
+            Ok(notice.attempt)
         })?
     }
 }

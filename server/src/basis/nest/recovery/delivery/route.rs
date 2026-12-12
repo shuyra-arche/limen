@@ -2,7 +2,7 @@
 use super::super::*;
 use super::{Close, Push, Queue, QueuePhase};
 use crate::basis::pend::{HoldingAccess, RegisteredUse, Registration, UseTarget};
-use crate::sync::treaty::TurnAccess;
+use crate::sync::treaty::{TurnAccess, TurnPlan};
 
 /// The exact delivery position owns the PUSH registration; the Nest
 /// keeps only the matching route locator.
@@ -261,6 +261,14 @@ impl super::super::super::State {
     }
 }
 impl FaultRoute {
+    pub(in crate::basis::nest::recovery) fn plan(
+        &self,
+        plan: &mut TurnPlan<'_, '_>,
+    ) -> Result<(), Error> {
+        self.queue.plan(plan)?;
+        self.grant.plan_admission(plan).map_err(Error::Pend)
+    }
+
     pub(in crate::basis::nest) fn check(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         if self.closing {
             return Err(Error::Shut);

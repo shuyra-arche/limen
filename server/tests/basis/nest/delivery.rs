@@ -121,28 +121,29 @@ fn publish(
         .logical
         .locate_fault(terms.address, terms.access)?
         .resolve_route(binding.qualification(), Privilege::Kernel)?;
-    assert_eq!(target.terms, terms);
-    let request = binding.logical.owner().prepare_request(terms, permit)?;
+    let admission = target.prepare(permit)?;
+    submit(binding, &admission, occupancy)
+}
+
+fn submit(
+    binding: Binding,
+    admission: &nest::recovery::fault::FaultAdmission<'_>,
+    occupancy: Occupancy,
+) -> Result<FaultNotice, nest::Error> {
     let mut space = TurnWorkspace::<TURNS>::new();
     let mut pins = [const { None }; PINS];
     let mut plan = space.plan_with_pins(&mut pins);
     binding.plan(&mut plan)?;
-    target.plan(&mut plan)?;
-    request.plan(&mut plan)?;
+    admission.plan(&mut plan)?;
     plan.acquire(Fast, |held| {
         binding.check_execution(held)?;
-        target.validate(held)?;
-        let attempt = request.commit(held)?;
-        let notice = FaultNotice {
-            attempt,
-            target: terms,
+        admission.publish(
+            held,
             occupancy,
-            pc: InternalAddress::new(never_entered as *const () as usize as u64),
-            cause: PageFaultCause::Load,
-            deadline: DEADLINE,
-        };
-        target.publish(held, notice);
-        Ok(notice)
+            InternalAddress::new(never_entered as *const () as usize as u64),
+            PageFaultCause::Load,
+            DEADLINE,
+        )
     })?
 }
 
@@ -218,6 +219,7 @@ pub fn check_delivery(
         .unwrap();
 
     let first = publish(binding, terms, permit, occupancy).unwrap();
+    assert_eq!(first.target, terms);
     let original_requests = requests(nest, terms.context);
     assert_eq!(original_requests.iter().flatten().count(), 1);
     assert_eq!(
@@ -296,6 +298,7 @@ pub fn check_delivery(
         .unwrap()
         .resolve_route(binding.qualification(), Privilege::Kernel)
         .unwrap();
+    let stale_admission = stale_route.prepare(permit).unwrap();
     let sweep = revoker.revoke().unwrap();
     let mut detached = false;
     for _ in 0..8 {
@@ -342,16 +345,14 @@ pub fn check_delivery(
         nest.settle_fault_route(terms.span, Fast),
         Err(nest::Error::Busy)
     );
-    let mut space = TurnWorkspace::<TURNS>::new();
-    let mut pins = [const { None }; PINS];
-    let mut plan = space.plan_with_pins(&mut pins);
-    binding.plan(&mut plan).unwrap();
-    stale_route.plan(&mut plan).unwrap();
+    let retained_requests = requests(nest, terms.context);
     assert_eq!(
-        plan.acquire(Fast, |held| stale_route.validate(held))
-            .unwrap(),
+        submit(binding, &stale_admission, occupancy),
         Err(nest::Error::Shut)
     );
+    assert_eq!(requests(nest, terms.context), retained_requests);
+    let mut space = TurnWorkspace::<TURNS>::new();
+    let mut pins = [const { None }; PINS];
     let mut plan = space.plan_with_pins(&mut pins);
     binding.plan(&mut plan).unwrap();
     stale_retry.plan(&mut plan).unwrap();
