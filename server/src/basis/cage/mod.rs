@@ -140,12 +140,12 @@ impl CageStorage {
     }
 
     fn initialize(&'static self, state: &mut State) -> Result<CageLocator, Error> {
-        let generation = state.lifecycle.next()?;
+        let generation = state.lifecycle.prepare()?;
         *state = State {
+            lifecycle: state.lifecycle,
             wire_last: state.wire_last,
             ..State::EMPTY
         };
-        state.lifecycle = Lifecycle::Preparing(generation);
         Ok(CageLocator {
             storage: self,
             generation,

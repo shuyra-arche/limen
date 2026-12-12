@@ -56,7 +56,7 @@ in one Turn. Forgetting the retained history is a separate operation.
 
 ## Internal View
 
-[The editor](../server/src/cross/custody/internal/view.rs) checks an active
+[The editor](../server/src/cross/custody/internal/view/advance.rs) checks an active
 mapping in place. Install, protect and remove lease the exact native effect.
 Returning a pending lease preserves the edit ticket. A busy acquisition can
 retry. A non-busy install or protection error requires removal on that same
