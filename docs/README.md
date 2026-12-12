@@ -5,6 +5,7 @@
 | [CPU boot](boot.md) | Major admission, minor launch records, readiness and retry |
 | [Platform contracts](platforms.md) | What the OpenSBI and UEFI images supply and what each backend establishes |
 | [Early exceptions](exceptions.md) | Emergency stack ownership, saved CPU state and failure shutdown |
+| [Server transitions](transitions.md) | Call capture, replay, IRQ close, projection edits and their owners |
 | [Kernel Unit execution](execution.md) | Independent Unit, Room and dispatcher supply, handoff and settlement |
 | [Flat and Cell maintenance](memory-maintenance.md) | Logical consent, physical access, bounded Copy and DELETE recovery |
 | [Verification](../server/tests/README.md) | Host checks, QEMU guests and their expected observations |
