@@ -254,7 +254,7 @@ impl<const N: usize> InterruptSource<N> {
                     {
                         return Err(Error::WrongSource);
                     }
-                    if !hw.completed() {
+                    if !hw.accepts_claim() {
                         return Err(Error::Pending);
                     }
                     next.claim.accept(claim)?;

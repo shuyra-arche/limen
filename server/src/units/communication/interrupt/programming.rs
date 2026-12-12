@@ -24,7 +24,7 @@ pub enum Progress {
     Awaiting = 3,
     Completed = 4,
     Cancelled = 5,
-    /// Reserved for controllers proving supersession of an uncertain write.
+    /// Ordered retirement covered an uncertain effect without proving success.
     Isolated = 6,
 }
 
@@ -49,32 +49,32 @@ pub(super) enum Retirement {
     Native,
 }
 
-enum Drive {
-    Finished(Progress),
-    Start,
-    Retry,
+impl ProgrammingId {
+    fn operation(self) -> RouteOperation {
+        if self.round == 0 {
+            RouteOperation::Publish
+        } else {
+            RouteOperation::Resume
+        }
+    }
 }
 
 impl Progress {
-    fn issue(&mut self) -> Drive {
-        let action = match *self {
-            Self::Recorded => Drive::Start,
-            Self::Issuing | Self::Awaiting => Drive::Retry,
-            Self::Completed | Self::Cancelled | Self::Isolated => return Drive::Finished(*self),
-        };
-        *self = Self::Issuing;
-        action
-    }
-
-    fn acknowledge(&mut self, confirmed: bool) -> Result<Self, Error> {
+    fn stopped(&mut self, status: RouteState) -> Result<Self, Error> {
         if *self != Self::Issuing {
             return Err(Error::Stale);
         }
-        *self = if confirmed {
-            Self::Completed
-        } else {
-            Self::Awaiting
-        };
+        *self = Self::Awaiting;
+        self.observe(status)
+    }
+
+    fn observe(&mut self, status: RouteState) -> Result<Self, Error> {
+        if *self != Self::Awaiting {
+            return Err(Error::Stale);
+        }
+        if status == RouteState::Open {
+            *self = Self::Completed;
+        }
         Ok(*self)
     }
 
@@ -119,8 +119,11 @@ impl Hardware {
             )
     }
 
-    fn isolated(&self) -> bool {
-        matches!(self.association, Association::Isolated(_))
+    fn check_route(&self, context: u64) -> Result<(), Error> {
+        match self.association {
+            Association::Occupied(c) | Association::Ready(c) if c == context => Ok(()),
+            _ => Err(Error::WrongSource),
+        }
     }
 
     fn attach(&mut self, context: u64) -> Result<(), Error> {
@@ -131,7 +134,11 @@ impl Hardware {
         Ok(())
     }
 
-    pub(super) fn completed(&self) -> bool {
+    pub(super) fn accepts_claim(&self) -> bool {
+        matches!(self.association, Association::Occupied(_)) && self.completed()
+    }
+
+    fn completed(&self) -> bool {
         self.count != 0 && self.rows[self.count - 1] == Some(Progress::Completed)
     }
 
@@ -194,29 +201,39 @@ impl Hardware {
         status: RouteState,
     ) -> Result<(), Error> {
         let context = self.context().ok_or(Error::WrongSource)?;
-        if !(matches!(
-            self.association,
-            Association::Retiring(_) | Association::Isolated(_)
-        ) && status == RouteState::Retired)
-            && destination != Some((source.0, context, source.1))
+        if status == RouteState::Retired {
+            return match self.association {
+                Association::Retiring(_) | Association::Isolated(_) => Ok(()),
+                _ => Err(Error::WrongSource),
+            };
+        }
+        if destination != Some((source.0, context, source.1))
+            || matches!(self.association, Association::Isolated(_))
         {
             return Err(Error::WrongSource);
         }
         if !self.delivery.drained()
-            || self.rows.contains(&Some(Progress::Issuing))
-            || self.rows.contains(&Some(Progress::Awaiting))
+            || self
+                .rows
+                .iter()
+                .any(|row| matches!(row, Some(Progress::Recorded | Progress::Issuing)))
         {
             return Err(Error::Pending);
         }
-        if !self.isolated() {
-            self.association = Association::Retiring(context);
-        }
+        // Seal ordinary programming before the first retirement step. The
+        // outstanding effect stays Awaiting until ordered retirement finishes.
+        self.association = Association::Retiring(context);
         Ok(())
     }
 
     fn finish_isolation(&mut self) -> Result<(), Error> {
         match self.association {
-            Association::Retiring(context) => self.association = Association::Isolated(context),
+            Association::Retiring(context) => {
+                if let Some(Some(last @ Progress::Awaiting)) = self.rows[..self.count].last_mut() {
+                    *last = Progress::Isolated;
+                }
+                self.association = Association::Isolated(context);
+            }
             Association::Isolated(_) => (),
             _ => return Err(Error::Stale),
         }
@@ -333,49 +350,94 @@ impl<const N: usize> InterruptSource<N> {
         plan.acquire(TurnMode::Fast, |held| self.progress_held(held, id))?
     }
 
-    /// Advance a recorded operation or recover a lost return. A controller
-    /// error leaves the same operation pending, never a fresh programming ID.
+    fn route_context(&self, route: &impl RouteControl) -> Result<u64, Error> {
+        let (controller, context, number) = route.destination().ok_or(Error::WrongSource)?;
+        if (controller, number) != self.source() {
+            return Err(Error::WrongSource);
+        }
+        Ok(context)
+    }
+
+    /// Only the Recorded winner can issue. Polling Issuing cannot transfer
+    /// the write window. Awaiting may only observe the original effect.
     ///
     /// # Safety
-    /// The exclusive native owner has installed all receiving contexts and
-    /// retained their claim storage. Any previous issuer has stopped. The
-    /// route is the original exclusive lease supplied to attach.
+    /// Retain the exclusive original lease and all receiver storage. Keep
+    /// execution pinned across issue and return. A replacement must first
+    /// exclude the original issuer before taking its controller borrow.
     pub unsafe fn drive(
         &self,
         id: ProgrammingId,
         route: &mut impl RouteControl,
     ) -> Result<Progress, Error> {
-        let (controller, context, number) = route.destination().ok_or(Error::WrongSource)?;
-        if (controller, number) != self.source() {
-            return Err(Error::WrongSource);
-        }
-        let action = self.state.acquire(|state| {
+        let context = self.route_context(route)?;
+        let operation = id.operation();
+        let ready = route.enable_ready(operation);
+        // The non-migrating machine window outlives the short source Turn.
+        // Never queue for a lock while it is open, including on handback.
+        #[cfg(limen_target)]
+        let _window = metal::processor::treaty::protect().ok_or(Error::Acquire(
+            crate::utils::sync::treaty::TurnAcquireError::Context,
+        ))?;
+        let previous = self.state.attempt(|state| {
             let hw = &mut state.original(id.binding)?.hardware;
-            if !matches!(hw.association, Association::Occupied(c) | Association::Ready(c) if c == context) {
-                return Err(Error::WrongSource);
+            hw.check_route(context)?;
+            let row = hw.row(id)?;
+            let previous = *row;
+            if previous == Progress::Recorded {
+                if !ready {
+                    return Err(Error::Pending);
+                }
+                *row = Progress::Issuing;
             }
-            Ok(hw.row(id)?.issue())
+            Ok(previous)
         })??;
-        if let Drive::Finished(progress) = action {
-            return Ok(progress);
+        match previous {
+            Progress::Recorded => {
+                // The native owner retains the authoritative phase even
+                // when the return itself was lost or carried an error.
+                let _ = if id.round == 0 {
+                    unsafe { route.publish() }
+                } else {
+                    unsafe { route.resume() }
+                };
+                unsafe { self.issuer_stopped(id, route) }
+            }
+            Progress::Awaiting => {
+                if route.state() == RouteState::Unconfirmed(operation) {
+                    let _ = route.confirm_enable(operation);
+                }
+                let status = route.state();
+                self.state.attempt(|state| {
+                    let hw = &mut state.original(id.binding)?.hardware;
+                    hw.check_route(context)?;
+                    hw.row(id)?.observe(status)
+                })?
+            }
+            progress => Ok(progress),
         }
-        let result = match (id.round, route.state()) {
-            (0, RouteState::Prepared | RouteState::Unconfirmed(RouteOperation::Publish)) => unsafe {
-                route.publish()
-            },
-            (1.., RouteState::Masked | RouteState::Unconfirmed(RouteOperation::Resume)) => unsafe {
-                route.resume()
-            },
-            (_, RouteState::Open) if matches!(action, Drive::Retry) => Ok(()),
-            _ => return Err(Error::Pending),
-        };
-        let confirmed = result.is_ok() && route.state() == RouteState::Open;
-        self.state.acquire(|state| {
-            state
-                .original(id.binding)?
-                .hardware
-                .row(id)?
-                .acknowledge(confirmed)
+    }
+
+    /// Hand back an exact issue window after a normal return or a lost
+    /// acknowledgement. Only the native Open receipt also settles the effect.
+    /// A contended handback leaves Issuing. Retry this handback with the
+    /// same stopped window and retained route, never the original write.
+    ///
+    /// # Safety
+    /// The original execution of this round cannot return to the write,
+    /// including through trap recovery. Keep the original route exclusive.
+    /// A timeout or worker exit alone cannot establish this fact.
+    pub unsafe fn issuer_stopped(
+        &self,
+        id: ProgrammingId,
+        route: &mut impl RouteControl,
+    ) -> Result<Progress, Error> {
+        let context = self.route_context(route)?;
+        let status = route.state();
+        self.state.attempt(|state| {
+            let hw = &mut state.original(id.binding)?.hardware;
+            hw.check_route(context)?;
+            hw.row(id)?.stopped(status)
         })?
     }
 

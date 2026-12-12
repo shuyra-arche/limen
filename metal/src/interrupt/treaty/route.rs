@@ -41,6 +41,21 @@ pub unsafe trait RouteControl {
         None
     }
 
+    /// Check native prerequisites under the exclusive route borrow before
+    /// consuming the single issue window. This must not program hardware.
+    fn enable_ready(&self, operation: RouteOperation) -> bool {
+        matches!(
+            (operation, self.state()),
+            (RouteOperation::Publish, RouteState::Prepared)
+                | (RouteOperation::Resume, RouteState::Masked)
+        )
+    }
+
+    /// Observe only the exact outstanding Publish or Resume. Never issue
+    /// another route write, including a missing step of a partial enable.
+    /// Success requires controller evidence and leaves the route Open.
+    fn confirm_enable(&mut self, operation: RouteOperation) -> Result<(), Self::Failure>;
+
     /// Enable delivery from the original prepared route.
     ///
     /// # Safety
@@ -60,6 +75,8 @@ pub unsafe trait RouteControl {
     unsafe fn resume(&mut self) -> Result<(), Self::Failure>;
 
     /// Close the original route and return its native retirement resources.
+    /// Retired must cover all possible earlier route effects. On a retry,
+    /// observe issued steps before advancing to any unissued cleanup step.
     ///
     /// # Safety
     /// The original source owner must have stopped new assertions and

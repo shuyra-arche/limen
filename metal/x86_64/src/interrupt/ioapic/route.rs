@@ -129,6 +129,15 @@ unsafe impl RouteControl for Control<'_, '_> {
         }
     }
 
+    fn confirm_enable(&mut self, operation: RouteOperation) -> Result<(), Failure> {
+        let effect = match operation {
+            RouteOperation::Publish => Effect::Publish,
+            RouteOperation::Resume => Effect::Resume,
+            _ => return Err(Failure::Scope),
+        };
+        self.owner.confirm_low(self.pin, effect)
+    }
+
     unsafe fn publish(&mut self) -> Result<(), Failure> {
         unsafe {
             self.owner
@@ -281,7 +290,18 @@ impl Controller<'_> {
         }
         let register = pin.low_register();
         self.port.write(register, low);
-        if self.port.read(register) & PROGRAMMABLE != low {
+        self.confirm_low(pin, effect)
+    }
+
+    fn confirm_low(&mut self, pin: Pin, effect: Effect) -> Result<(), Failure> {
+        let binding = self.routes[pin.index()].as_mut().ok_or(Failure::Busy)?;
+        if binding.phase != Phase::Unconfirmed(effect) {
+            return Err(Failure::Busy);
+        }
+        let low = binding
+            .route
+            .low(matches!(effect, Effect::Configure | Effect::Mask));
+        if self.port.read(pin.low_register()) & PROGRAMMABLE != low {
             return Err(Failure::Unconfirmed);
         }
         binding.phase = match effect {
@@ -320,7 +340,7 @@ impl Controller<'_> {
     /// and its handler are ready, including any necessary rearm after service.
     unsafe fn enable(&mut self, pin: Pin, ready: Phase, effect: Effect) -> Result<(), Failure> {
         let phase = self.binding(pin)?.phase;
-        if phase != ready && phase != Phase::Unconfirmed(effect) {
+        if phase != ready {
             return Err(Failure::Busy);
         }
         self.program(pin, effect)
@@ -330,12 +350,11 @@ impl Controller<'_> {
     fn mask(&mut self, pin: Pin) -> Result<(), Failure> {
         match self.binding(pin)?.phase {
             Phase::Masked => return Ok(()),
-            Phase::Enabled
-            | Phase::Unconfirmed(Effect::Publish | Effect::Resume | Effect::Mask) => {}
+            Phase::Unconfirmed(Effect::Mask) => return self.confirm_low(pin, Effect::Mask),
+            Phase::Enabled | Phase::Unconfirmed(Effect::Publish | Effect::Resume) => {}
             _ => return Err(Failure::Busy),
         }
-        // A previous enable/mask may already have taken effect. Both retain
-        // the same confirmed fixed route; a final mask write is idempotent.
+        // An ordered mask can contain an uncertain enable on this fixed route.
         self.program(pin, Effect::Mask)
     }
 

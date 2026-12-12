@@ -138,6 +138,16 @@ unsafe impl RouteControl for Control<'_, '_, '_> {
         }
     }
 
+    fn confirm_enable(&mut self, operation: RouteOperation) -> Result<(), Failure> {
+        let pending = match operation {
+            RouteOperation::Publish => State::Enabling,
+            RouteOperation::Resume => State::Resuming,
+            _ => return Err(Failure::State),
+        };
+        let slot = self.owner.bound_slot(self.binding)?;
+        self.owner.confirm_enable(slot, pending)
+    }
+
     unsafe fn publish(&mut self) -> Result<(), Failure> {
         let slot = self.owner.bound_slot(self.binding)?;
         unsafe { self.owner.enable(slot, State::Configured, State::Enabling) }
@@ -398,10 +408,18 @@ impl<'map, 'tree> Distributor<'map, 'tree> {
             self.slots[slot].route = Some((route, pending));
             self.write(Self::bank(ENABLE, id), Self::mask(id));
             self.barrier.synchronize();
-        } else if state != pending {
+        } else {
             return Err(Failure::State);
         }
-        if !self.bit(ENABLE, id) {
+        self.confirm_enable(slot, pending)
+    }
+
+    fn confirm_enable(&mut self, slot: usize, pending: State) -> Result<(), Failure> {
+        let (route, state) = self.slots[slot].route.unwrap();
+        if state != pending {
+            return Err(Failure::State);
+        }
+        if !self.bit(ENABLE, route.intid) {
             return Err(Failure::Unconfirmed);
         }
         self.slots[slot].route = Some((route, State::Enabled));

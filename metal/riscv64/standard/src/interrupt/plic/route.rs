@@ -105,6 +105,17 @@ unsafe impl RouteControl for Control<'_, '_, '_, '_> {
         }
     }
 
+    fn enable_ready(&self, operation: RouteOperation) -> bool {
+        self.owner
+            .bound_slot(self.binding)
+            .is_ok_and(|slot| self.owner.enable_ready(slot, operation))
+    }
+
+    fn confirm_enable(&mut self, operation: RouteOperation) -> Result<(), Failure> {
+        let slot = self.owner.bound_slot(self.binding)?;
+        self.owner.confirm_enable(slot, operation)
+    }
+
     unsafe fn publish(&mut self) -> Result<(), Failure> {
         let slot = self.owner.bound_slot(self.binding)?;
         unsafe { self.owner.enable(slot, RouteOperation::Publish) }
@@ -259,31 +270,57 @@ impl<'access, 'storage, 'tree> Access<'access, 'storage, 'tree> {
         self.program(register, change_enable(current, mask, enabled))
     }
 
+    fn enable_ready(&self, slot: usize, operation: RouteOperation) -> bool {
+        let binding = self.controller.routes[slot].0.unwrap();
+        let source = self.controller.sources[binding.source].0.unwrap();
+        matches!(
+            (operation, binding.state),
+            (RouteOperation::Publish, RouteState::Prepared)
+                | (RouteOperation::Resume, RouteState::Masked)
+        ) && self
+            .state(binding.context)
+            .is_ok_and(|state| state.excludes_source(source.id))
+            && !self.holds_claim(source.id)
+    }
+
     /// # Safety
     /// A compatible receiver and the source's handler are ready. An open
     /// Context may receive the interrupt immediately.
     unsafe fn enable(&mut self, slot: usize, operation: RouteOperation) -> Result<(), Failure> {
-        let binding = self.controller.routes[slot].0.unwrap();
-        let source = self.controller.sources[binding.source].0.unwrap();
-        let id = source.id;
-        if !self.state(binding.context)?.excludes_source(id) || self.holds_claim(id) {
+        if !self.enable_ready(slot, operation) {
             return Err(Failure::Busy);
         }
+        let binding = self.controller.routes[slot].0.unwrap();
+        let source = self.controller.sources[binding.source].0.unwrap();
+        if operation == RouteOperation::Publish {
+            self.set_route(slot, RouteState::Prioritizing);
+            self.program(priority(source.id), source.requested)?;
+            self.set_route(slot, RouteState::Enabling);
+            self.set_enabled(binding.context, source.id, true)?;
+        } else {
+            self.set_route(slot, RouteState::Reprioritizing);
+            self.program(priority(source.id), source.requested)?;
+        }
+        self.set_route(slot, RouteState::Enabled);
+        Ok(())
+    }
+
+    fn confirm_enable(&mut self, slot: usize, operation: RouteOperation) -> Result<(), Failure> {
+        let binding = self.controller.routes[slot].0.unwrap();
+        let source = self.controller.sources[binding.source].0.unwrap();
         match (operation, binding.state) {
-            (RouteOperation::Publish, RouteState::Prepared | RouteState::Prioritizing) => {
-                self.set_route(slot, RouteState::Prioritizing);
-                self.program(priority(id), source.requested)?;
-                self.set_route(slot, RouteState::Enabling);
-                self.set_enabled(binding.context, id, true)?;
+            // No IE write followed the failed priority check. Only ordered
+            // retirement may clean up this partial publication.
+            (RouteOperation::Publish, RouteState::Prioritizing) => {
+                return Err(Failure::Unconfirmed);
             }
-            (RouteOperation::Publish, RouteState::Enabling) => {
-                self.set_enabled(binding.context, id, true)?;
-            }
-            (RouteOperation::Resume, RouteState::Masked | RouteState::Reprioritizing) => {
-                self.set_route(slot, RouteState::Reprioritizing);
-                self.program(priority(id), source.requested)?;
-            }
+            (RouteOperation::Publish, RouteState::Enabling)
+            | (RouteOperation::Resume, RouteState::Reprioritizing) => {}
             _ => return Err(Failure::Busy),
+        }
+        let (word, mask) = enable(binding.context, source.id);
+        if self.read(priority(source.id)) != source.requested || self.read(word) & mask == 0 {
+            return Err(Failure::Unconfirmed);
         }
         self.set_route(slot, RouteState::Enabled);
         Ok(())
@@ -293,7 +330,15 @@ impl<'access, 'storage, 'tree> Access<'access, 'storage, 'tree> {
         let binding = self.controller.routes[slot].0.unwrap();
         match binding.state {
             RouteState::Masked => return Ok(()),
-            RouteState::Enabled | RouteState::Masking | RouteState::Reprioritizing => {}
+            RouteState::Enabled | RouteState::Reprioritizing => {}
+            RouteState::Masking => {
+                let id = self.controller.sources[binding.source].0.unwrap().id;
+                if self.read(priority(id)) != 0 {
+                    return Err(Failure::Unconfirmed);
+                }
+                self.set_route(slot, RouteState::Masked);
+                return Ok(());
+            }
             _ => return Err(Failure::Busy),
         }
         // Only this route owns the global priority. Keep the original IE
@@ -312,26 +357,42 @@ impl<'access, 'storage, 'tree> Access<'access, 'storage, 'tree> {
         let binding = self.controller.routes[slot].0.unwrap();
         let source = self.controller.sources[binding.source].0.unwrap();
         let id = source.id;
-        if !matches!(
-            binding.state,
-            RouteState::Prepared
-                | RouteState::Enabled
-                | RouteState::Masked
-                | RouteState::Disabling
-                | RouteState::Restoring
-        ) || !self.state(binding.context)?.excludes_source(id)
+        if !self.state(binding.context)?.excludes_source(id)
             || self.holds_claim(id)
             || self.read(PENDING + id as usize / 32 * 4) & (1 << (id % 32)) != 0
         {
             return Err(Failure::Busy);
         }
-        if binding.state != RouteState::Prepared {
-            if binding.state != RouteState::Restoring {
+        // Never rebuild or replay a previously issued shared enable word.
+        // A failed priority setup has not attempted to set IE.
+        match binding.state {
+            RouteState::Prepared | RouteState::Prioritizing | RouteState::Restoring => {}
+            RouteState::Disabling => {
+                let (word, mask) = enable(binding.context, id);
+                if self.read(word) & mask != 0 {
+                    return Err(Failure::Unconfirmed);
+                }
+            }
+            RouteState::Enabling
+            | RouteState::Enabled
+            | RouteState::Masking
+            | RouteState::Masked
+            | RouteState::Reprioritizing => {
                 self.set_route(slot, RouteState::Disabling);
                 self.set_enabled(binding.context, id, false)?;
-                self.set_route(slot, RouteState::Restoring);
             }
-            self.program(priority(id), source.inherited)?;
+        }
+        match binding.state {
+            RouteState::Prepared => {}
+            RouteState::Restoring => {
+                if self.read(priority(id)) != source.inherited {
+                    return Err(Failure::Unconfirmed);
+                }
+            }
+            _ => {
+                self.set_route(slot, RouteState::Restoring);
+                self.program(priority(id), source.inherited)?;
+            }
         }
         self.controller.routes[slot].0 = None;
         self.controller.sources[binding.source].0 = None;

@@ -128,13 +128,34 @@ changes Bound to Shutting under the same Turn. Repeating close on that binding
 leaves both registrations in place. A worker that already owns a batch must
 return it. Recovery during shutdown cannot enqueue a new notification.
 
-Programming records a round before issuing controller work outside the Turn.
-An unissued round can be cancelled by close. Issuing or Awaiting must recover
-the same round. A terminal receipt cannot issue another write. Software
-retirement requires an unprogrammed source. Native retirement requires confirmed
-isolation of the original route. Both require drained delivery. Retirement
-checks the original registrations, transfers history and releases the source
-in one Turn. Forgetting the retained history is a separate operation.
+[Programming](../server/src/units/communication/interrupt/programming.rs)
+records an exact binding and round. The controller owner retains the exclusive
+[route](../metal/src/interrupt/treaty/route.rs) across all attempts. Round zero
+publishes the route. A later round needs the previous completion, drained
+delivery, a masked route and device clearance. The native execution window
+uses nonblocking source access and releases the Turn before controller I/O.
+
+| Original round | Evidence or action | Result |
+| --- | --- | --- |
+| Recorded | Native prerequisites unavailable | Keep the round cancellable |
+| Recorded | Close wins before issue | Cancelled, with no write |
+| Recorded | Acquire the sole issue window | Issuing, with one Publish or Resume |
+| Issuing | Lost return or contended handback | Keep Issuing and exclude retirement |
+| Issuing | Original owner proves the window cannot write again | Awaiting, or Completed if the route already confirms Open |
+| Awaiting | Observe the matching enable effect | Only confirmed Open establishes Completed |
+| Awaiting | Sealed shutdown finishes ordered retirement | Isolated, preserving uncertainty about original success |
+
+After an interrupted handback, the controller owner must exclude return to the
+original write before calling `issuer_stopped`. Polling `drive` cannot do this.
+Confirmation never repeats an enable. A partially issued PLIC publication
+that stopped before its enable word must drain through retirement.
+
+Close drops queued software work. The active batch and the receiver's hardware
+claim must each settle, in either order. Native retirement also requires the
+original controller, device and gateway drain. Only a confirmed retirement
+can release an attached route. In one Turn, Finalize checks both registrations,
+unregisters them and transfers the exact round history. Forget releases that
+history independently.
 
 ## Internal View
 
