@@ -648,7 +648,7 @@ pub(super) fn appoint_boot_words(owner: &mut super::Custody<'_, '_>) {
         InternalAddress::new(BOOT_OUTPUT),
         extent(output, output + PAGE),
     );
-    unsafe { owner.appoint_boot_words(input, output, &mut *(&raw mut WORDS), Fast) }
+    unsafe { owner.appoint_boot_input::<6>(input, output, &mut *(&raw mut WORDS), Fast) }
         .map_err(|(_, error)| error)
         .unwrap();
     assert!(matches!(
@@ -2029,6 +2029,9 @@ fn set_case_table(address: u64, cases: &[[u64; 10]], limit: u64) {
             .copy_from_nonoverlapping(cases.as_ptr(), cases.len());
     }
 }
+
+#[path = "user_interrupt.rs"]
+pub(super) mod interrupt_call;
 
 #[path = "user_sign.rs"]
 pub(super) mod sign_call;

@@ -73,3 +73,52 @@ fn untimed_single_source_wait_checks_the_entire_result() {
         assert_eq!(Outcome::decode(words), None);
     }
 }
+
+#[test]
+fn interrupt_registers_and_extended_request_are_disjoint() {
+    use limen_treaty::units::communication::interrupt::{self, Operation::*};
+    assert_eq!(
+        (
+            interrupt::CONTRACT,
+            interrupt::MAJOR,
+            interrupt::REARM_BYTES
+        ),
+        (0x100b, 2, 48)
+    );
+    let h = Handle::from_word(42).unwrap();
+    let tick = Handle::from_word(43).unwrap();
+    for op in [
+        Bind(h, tick),
+        Unbind(h, [8, 9]),
+        InspectBinding(h, [8, 9]),
+        InspectProgramming(h, [9, 9]),
+    ] {
+        assert_eq!(
+            interrupt::Operation::capture(&register(op.register().unwrap())),
+            Ok(op)
+        );
+        assert!(op.rearm_words().is_none());
+    }
+    for round in [0, 1, u64::MAX] {
+        let r = Rearm(h, [8, 9], round);
+        assert_eq!(r.register(), None);
+        assert_eq!(
+            interrupt::Operation::capture_rearm(r.rearm_words().unwrap()),
+            Ok(r)
+        );
+    }
+    for bad in [[3, 1, 42, 8, 9, 0], [3, 0, 0, 8, 9, 1], [3, 0, 42, 0, 0, 1]] {
+        assert_eq!(interrupt::Operation::capture_rearm(bad), Err(Invalid));
+    }
+    assert_eq!(
+        interrupt::Operation::capture_rearm([2, 0, 42, 8, 9, 0]),
+        Err(Unsupported)
+    );
+    assert_eq!(
+        interrupt::Operation::capture(&register([3, 42, 8, 9])),
+        Err(Unsupported)
+    );
+    for bad in [[1, 42, 43, 1], [1, 42, 0, 0], [2, 42, 0, 0], [4, 0, 8, 9]] {
+        assert_eq!(interrupt::Operation::capture(&register(bad)), Err(Invalid));
+    }
+}

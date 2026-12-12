@@ -140,7 +140,7 @@ pub(super) struct Peer {
     pub(super) permit: Grant,
     satp: Context,
     charge_target: Option<FundPeer>,
-    service_supplies: ServiceSupplies,
+    pub(super) service_supplies: ServiceSupplies,
 }
 
 impl Peer {

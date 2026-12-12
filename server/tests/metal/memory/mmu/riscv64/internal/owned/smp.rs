@@ -732,6 +732,14 @@ fn configure_stacks() -> &'static mut Stacks {
 
 pub(super) fn start<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
     let peer = select_peer(boot);
+    // The peer nests the routed Interrupt provider under the PLIC fixture.
+    // Supply its resident execution stack independently of the startup stack.
+    static mut PEER_STACK: Stack<{ 128 * 1024 }> = Stack::new();
+    let dispatchers = unsafe { &mut *(&raw mut DISPATCHERS) };
+    dispatchers
+        .supply(0, unsafe { &mut *(&raw mut PEER_STACK) })
+        .ok()
+        .unwrap();
     let instance = Resident::new(
         boot.take_major().unwrap(),
         boot.terminal(),
@@ -740,7 +748,7 @@ pub(super) fn start<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
-        unsafe { &mut *(&raw mut DISPATCHERS) },
+        dispatchers,
     )
     .map_err(|failure| failure.reason)
     .unwrap();

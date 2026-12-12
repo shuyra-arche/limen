@@ -41,7 +41,11 @@ impl Routes {
         InspectedRoute {
             identity: id.words(),
             contract: NonZeroU64::new(self.contract as u64).expect("business contract"),
-            major: 1,
+            major: if self.contract == Contract::Interrupt {
+                limen_treaty::units::communication::interrupt::MAJOR
+            } else {
+                1
+            },
             minor: 0,
             class: RouteClass::Business,
         }

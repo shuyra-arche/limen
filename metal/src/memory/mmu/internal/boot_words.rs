@@ -11,6 +11,7 @@ use crate::model::{InternalAddress, PhysicalAddress, PhysicalRange};
 pub struct BootWords {
     root: PhysicalAddress,
     input: usize,
+    input_words: usize,
     output: usize,
 }
 
@@ -24,6 +25,21 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         output: (InternalAddress, PhysicalRange),
         mode: M::Mode,
     ) -> Result<BootWords, TableError<M::Error>> {
+        unsafe { self.boot_input::<2>(input, output, mode) }
+    }
+
+    /// Admit either the original pair or an explicitly funded six-word input.
+    /// # Safety
+    /// Retain all N words under the same conditions as [Self::boot_words].
+    pub unsafe fn boot_input<const N: usize>(
+        &mut self,
+        input: (InternalAddress, PhysicalRange),
+        output: (InternalAddress, PhysicalRange),
+        mode: M::Mode,
+    ) -> Result<BootWords, TableError<M::Error>> {
+        if !matches!(N, 2 | 6) {
+            return Err(TableError::Scope);
+        }
         #[cfg(target_arch = "riscv64")]
         {
             if input.1.overlaps(output.1) {
@@ -33,14 +49,15 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
                 .installed()
                 .and_then(|(_, ctx)| ctx.root())
                 .ok_or(TableError::State)?;
-            let input = self.user_words::<2>(input.0, input.1, false, true, mode)?;
+            let input = self.user_words::<N>(input.0, input.1, false, true, mode)?;
             let output = self.user_words::<5>(output.0, output.1, true, true, mode)?;
-            if input < output + 40 && output < input + 16 {
+            if input < output + 40 && output < input + N * 8 {
                 return Err(TableError::Scope);
             }
             Ok(BootWords {
                 root,
                 input,
+                input_words: N,
                 output,
             })
         }
@@ -64,6 +81,15 @@ impl BootWords {
     /// Retain the real original Source and checked local execution after
     /// the Turn. No suspension can intervene before the copy.
     pub unsafe fn read(&self, context: Context) -> Option<[u64; 2]> {
+        unsafe { self.read_input(context) }
+    }
+
+    /// # Safety
+    /// Same as [Self::read]. The appointed range must include every word.
+    pub unsafe fn read_input<const N: usize>(&self, context: Context) -> Option<[u64; N]> {
+        if N == 0 || N > self.input_words {
+            return None;
+        }
         #[cfg(target_arch = "riscv64")]
         {
             use super::riscv64::user::words::{copy_profile, load_words};

@@ -31,6 +31,7 @@ pub(crate) struct RecallWait {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Operation {
+    Interrupt(limen_treaty::units::communication::interrupt::Operation),
     Submit(Handle),
     SignWait(Handle),
     Inspect,
@@ -74,6 +75,8 @@ enum Entry {
 #[derive(Clone, Copy)]
 pub(crate) enum Decision {
     Done,
+    Word(u64),
+    Identity([u64; 2]),
     Wait([u64; 2]),
     Inspected(InspectedRoute),
     Rejected(Rejection),
@@ -93,8 +96,11 @@ pub(crate) enum Rejection {
 impl Decision {
     pub(crate) fn words(self, body: bool) -> [u64; 3] {
         match self {
-            Self::Wait([outcome, detail]) if body => [4 << 16, outcome, detail],
-            Self::Done | Self::Wait(_) => [4 << 16, 0, 0],
+            Self::Word(value) if body => [4 << 16, value, 0],
+            Self::Identity([outcome, detail]) | Self::Wait([outcome, detail]) if body => {
+                [4 << 16, outcome, detail]
+            }
+            Self::Done | Self::Identity(_) | Self::Word(_) | Self::Wait(_) => [4 << 16, 0, 0],
             Self::Inspected(_) if body => [(4 << 16) | 11, InspectRoute::OUTPUT_BYTES, 0],
             Self::Inspected(_) => [4 << 16, 0, 0],
             Self::Rejected(reason) => [3 << 16, if body { reason as u64 } else { 0 }, 0],

@@ -10,6 +10,7 @@ pub(super) const POSITIONS: usize = metal::processor::treaty::user::supported() 
 #[derive(Clone, Copy)]
 pub(crate) enum CallResult {
     Register([u64; 3]),
+    Buffer8 { tag: u32, words: [u64; 1] },
     Buffer16 { tag: u32, words: [u64; 2] },
     Buffer40 { tag: u32, words: [u64; 5] },
 }

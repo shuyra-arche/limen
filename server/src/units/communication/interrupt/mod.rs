@@ -2,6 +2,10 @@
 //! Hardware reception and programming remain with the controller.
 
 mod binding;
+#[cfg(limen_target)]
+mod provider;
+#[cfg(limen_target)]
+pub use provider::InterruptProvider;
 mod delivery;
 mod programming;
 mod retirement;

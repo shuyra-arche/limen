@@ -161,8 +161,8 @@ fn request(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
         Ok(())
     };
     let captured = if selector.form() == Form::Buffer {
-        call_turn(current, &grant, plan_route, check)?;
-        Some(capture_buffer(current, selector, words))
+        let (_, contract) = call_turn(current, &grant, plan_route, check)?;
+        Some(capture_buffer(current, contract, selector, words))
     } else {
         None
     };
@@ -170,7 +170,10 @@ fn request(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
         // The same check also wins over a failed capture after the gap.
         let (pend, contract) = check(held)?;
         let (operation, output) = match captured {
-            Some(result) => (Operation::Inspect, Some(result?)),
+            Some(result) => {
+                let (operation, output) = result?;
+                (operation, Some(output))
+            }
             None => (capture_register(contract, selector, words)?, None),
         };
         let request = Incoming {
@@ -241,13 +244,28 @@ fn capture_register(
 
 fn capture_buffer(
     current: &Current,
+    contract: Contract,
     selector: Selector,
     words: [u64; 6],
-) -> Result<Output, Refusal> {
+) -> Result<(Operation, Output), Refusal> {
+    use limen_treaty::units::{RegisterError, communication::interrupt};
     let buffers = Request::capture(selector, words)
         .and_then(|request| request.buffers())
         .map_err(|_| Refusal::Invalid)?;
     let input = buffers.input.range();
+    if contract == Contract::Interrupt && input.end - input.start == interrupt::REARM_BYTES {
+        let words = current
+            .read_extended_request(input.start)
+            .map_err(buffer_refusal)?;
+        let request = interrupt::Operation::capture_rearm(words).map_err(|error| match error {
+            RegisterError::Invalid => Refusal::Invalid,
+            RegisterError::Unsupported => Refusal::Unsupported,
+        })?;
+        return Ok((
+            Operation::Interrupt(request),
+            Output::prepare(current, buffers.output)?,
+        ));
+    }
     if input.end - input.start != 16 {
         return Err(Refusal::Invalid);
     }
@@ -261,7 +279,10 @@ fn capture_buffer(
         return Err(Refusal::Unsupported);
     }
     InspectRoute::capture(&captured).map_err(|_| Refusal::Invalid)?;
-    Output::prepare(current, buffers.output)
+    Ok((
+        Operation::Inspect,
+        Output::prepare(current, buffers.output)?,
+    ))
 }
 
 fn buffer_refusal(error: CurrentError) -> Refusal {
@@ -342,6 +363,7 @@ fn return_result(
     }
     match result {
         CallResult::Register(words) => words,
+        CallResult::Buffer8 { tag, words } => write(current, output, u64::from(tag), words),
         CallResult::Buffer16 { tag, words } => write(current, output, u64::from(tag), words),
         CallResult::Buffer40 { tag, words } => write(current, output, u64::from(tag), words),
     }

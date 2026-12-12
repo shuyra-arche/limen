@@ -68,7 +68,13 @@ pub(crate) fn result_for(decision: Decision, buffer: bool, body: bool) -> CallRe
                     words: [reason as u64, 0],
                 };
             }
-            Decision::Wait(words) => {
+            Decision::Word(value) => {
+                return CallResult::Buffer8 {
+                    tag: 4 << 16,
+                    words: [value],
+                };
+            }
+            Decision::Identity(words) | Decision::Wait(words) => {
                 return CallResult::Buffer16 {
                     tag: 4 << 16,
                     words,

@@ -50,6 +50,9 @@ impl Provision {
         })
     }
 
+    pub(in crate::units) fn namespace(&self) -> u64 {
+        self.namespace.get()
+    }
     pub(crate) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
         let _ = plan.insert(&self.ordinal);
     }
@@ -58,6 +61,7 @@ impl Provision {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Contract {
     Execution = limen_treaty::units::execution::CONTRACT as isize,
+    Interrupt = limen_treaty::units::communication::interrupt::CONTRACT as isize,
     Sign = limen_treaty::units::communication::sign::CONTRACT as isize,
 }
 
@@ -190,6 +194,10 @@ impl Contract {
         match self {
             Self::Execution => {
                 Submit::capture(request).map(|submit| record::Operation::Submit(submit.0))
+            }
+            Self::Interrupt => {
+                limen_treaty::units::communication::interrupt::Operation::capture(request)
+                    .map(record::Operation::Interrupt)
             }
             Self::Sign => Wait::capture(request).map(|wait| record::Operation::SignWait(wait.0)),
         }
