@@ -8,7 +8,7 @@ use guest::platform;
 
 const CLOSE_BEFORE_ENTER: bool = false;
 const PRIVATE_STACK_HANDOFF: bool = false;
-const PROCESSORS:usize=1;
+const PROCESSORS: usize = 1;
 const DISPATCHER_HANDOFF: bool = true;
 
 #[path = "../../../../server/tests/entry/boot/sbi/kernel_nest/mod.rs"]
