@@ -164,57 +164,155 @@ pub(super) fn prepare_arguments(funding: Funding, cage: &CageOwner) -> ArgumentP
     ArgumentPages { funding, object }
 }
 
+/// One retained private writer span. Neither half of this Cell is part of
+/// writable Direct. Each issue owns only its own two-page subrange.
+pub(super) struct Loader {
+    pages: ArgumentPages,
+    reserved: limen_server::basis::nest::SpanId,
+    leaf: PhysicalAddress,
+}
+
 impl ArgumentPages {
     pub(super) fn writer(
-        &self,
+        self,
         tree: &mut tables::Owner,
         custody: &mut Custody<'_, '_>,
     ) -> ArgumentWriter {
         let range = span(STACK, STACK + 2 * PAGE);
         let reserved = custody.reserve_span(range).unwrap();
         let address = InternalAddress::new(STACK);
-        let (branch, _) = tree.prepare_path(address);
+        let (branch, leaf) = tree.prepare_path(address);
         unsafe {
             custody
                 .supply_paths(reserved, range, &[branch], Fast)
                 .unwrap();
             custody.advance_supply(Fast).unwrap();
         }
-        let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
+        Loader {
+            pages: self,
+            reserved,
+            leaf,
+        }
+        .issue(custody, 0, &HOLDING, &ACCESS)
+    }
+}
+
+impl Loader {
+    fn issue(
+        self,
+        custody: &mut Custody<'_, '_>,
+        offset: u64,
+        holding: &'static HoldingSlot<CellPermit>,
+        receiver: &'static UseReceiver,
+    ) -> ArgumentWriter {
+        let bytes =
+            ByteRange::new(ByteOffset::new(offset), ByteOffset::new(offset + 2 * PAGE)).unwrap();
         let request = UseRequest::for_admitted(
             custody.context(),
             custody.qualification().id(),
             Rights::READ_WRITE,
         );
         let (grant, revoke) = self
+            .pages
             .object
             .issue_access(
-                RootSupply::new(self.funding.grants, &HOLDING),
+                RootSupply::new(self.pages.funding.grants, holding),
                 bytes,
                 request,
                 Fast,
             )
             .unwrap();
-        let access = ACCESS.prepare(grant, bytes, request, Fast).unwrap();
-        let view = unsafe { custody.map(reserved, address, &ACCESS, access, Fast) }.unwrap();
+        let access = receiver.prepare(grant, bytes, request, Fast).unwrap();
+        let view = unsafe {
+            custody.map(
+                self.reserved,
+                InternalAddress::new(STACK),
+                receiver,
+                access,
+                Fast,
+            )
+        }
+        .unwrap();
         assert!((0..8).any(
             |_| unsafe { custody.advance_projection(view, Fast) }.unwrap() == ViewProgress::Active
         ));
+        for n in 0..2 {
+            let pa = PhysicalAddress::new(RAM + offset + n * PAGE);
+            let expected = tables::FORMAT.leaf(pa, 0, LeafAccess::ReadWrite).unwrap();
+            assert_eq!(self.descriptor(n) & !0xc0, expected & !0xc0);
+        }
         ArgumentWriter {
+            loader: self,
             view,
             grant,
             revoke,
         }
     }
+
+    fn descriptor(&self, n: u64) -> u64 {
+        let index = tables::FORMAT
+            .index(InternalAddress::new(STACK + n * PAGE), 0)
+            .unwrap();
+        unsafe {
+            ptr::with_exposed_provenance::<u64>(self.leaf.get() as usize)
+                .add(index)
+                .read_volatile()
+        }
+    }
+
+    /// Issue independent backing to a later Loader after Seal. It exercises
+    /// the same custody, never the former Boot writer or a Shared edit.
+    pub(super) fn successor(self, custody: &mut Custody<'_, '_>) -> Self {
+        use limen_treaty::start::{Description, Start, Workspace};
+        static NEXT: HoldingSlot<CellPermit> = HoldingSlot::new();
+        static RECEIVER: UseReceiver = UseReceiver::new();
+        let writer = self.issue(custody, 2 * PAGE, &NEXT, &RECEIVER);
+        {
+            let bytes = unsafe {
+                core::slice::from_raw_parts_mut(
+                    ptr::with_exposed_provenance_mut(STACK as usize),
+                    2 * PAGE as usize,
+                )
+            };
+            bytes.fill(0);
+            let descriptor = Description {
+                clock_domain: 1,
+                handles: &[],
+                routes: &[],
+                arguments: b"successor",
+            };
+            let len = descriptor
+                .write(
+                    bytes,
+                    Workspace {
+                        handles: &mut [],
+                        identities: &mut [],
+                    },
+                )
+                .unwrap();
+            let read = Start::read(
+                &bytes[..len],
+                Workspace {
+                    handles: &mut [],
+                    identities: &mut [],
+                },
+            )
+            .unwrap();
+            assert_eq!(read.arguments(), b"successor");
+        }
+        writer.retire(custody)
+    }
 }
+
 pub(super) struct ArgumentWriter {
+    loader: Loader,
     view: ViewId,
     grant: HoldingAccess<CellPermit>,
     revoke: BranchRevoker,
 }
 
 impl ArgumentWriter {
-    pub(super) fn retire(self, custody: &mut Custody<'_, '_>) {
+    pub(super) fn retire(self, custody: &mut Custody<'_, '_>) -> Loader {
         custody.nest().begin_unmap(self.view.mapping()).unwrap();
         assert!((0..8).any(
             |_| unsafe { custody.advance_projection(self.view, Fast) }.unwrap()
@@ -222,6 +320,9 @@ impl ArgumentWriter {
         ));
         self.revoke.revoke().unwrap();
         self.grant.release().unwrap();
+        assert_eq!(self.loader.descriptor(0), 0);
+        assert_eq!(self.loader.descriptor(1), 0);
+        self.loader
     }
 }
 
@@ -236,7 +337,14 @@ pub(super) fn check(
     funding: Funding,
     cage: &CageOwner,
 ) -> Mapping {
-    let reserved = custody.reserve_span(span(GUARD, STACK + BYTES)).unwrap();
+    let (reserved, payload) = custody
+        .reserve_stack(span(GUARD, STACK + BYTES), BYTES)
+        .unwrap();
+    assert_eq!(payload, span(STACK, STACK + BYTES));
+    assert_eq!(
+        custody.missing_table(reserved, InternalAddress::new(GUARD), Fast),
+        Err(limen_server::basis::nest::Error::Scope)
+    );
     let stack = span(STACK, STACK + BYTES);
     let address = InternalAddress::new(STACK);
     assert_eq!(custody.missing_table(reserved, address, Fast), Ok(Some(1)));

@@ -1,6 +1,6 @@
 //! The one-way startup handoff to a resident, ordinarily scheduled Room.
 
-use core::{mem::MaybeUninit, ops::Range};
+use core::ops::Range;
 use metal::model::PhysicalRange;
 
 use super::{Retirement, startup::Startup};
@@ -8,24 +8,19 @@ use super::{Retirement, startup::Startup};
 use {
     crate::{
         basis::{
-            pend::HoldingAccess,
-            room::{AdmissionId, Admissions, Occupancy, Participants, Room},
-            unit::{Scope, Stacks, UnitId, UnitPermit, UnitRecord},
+            room::{Admissions, Occupancy, Participants, Room},
+            unit::{Scope, Stacks, UnitRecord},
         },
         cross::{
-            admission,
-            continuation::{Current, KernelBinding, UnitPool},
+            continuation::{KernelBinding, UnitPool},
             custody::internal::Binding,
             participation::{
                 self,
                 establishment::{EstablishError, EstablishFailure, establish_in},
             },
         },
-        units::request::StartupRoute,
     },
-    metal::processor::treaty::{
-        self, DispatchSet, Dispatchers, Major, ProcessorId, RuntimeEntry, Terminal,
-    },
+    metal::processor::treaty::{self, DispatchSet, Dispatchers, Major, ProcessorId},
 };
 
 /// The founding authority remaining after the original inputs and first
@@ -38,38 +33,13 @@ pub struct Seal {
     scope: Option<Scope>,
 }
 
-pub struct FirstUnits {
-    pub kernel: (UnitId, AdmissionId),
-    pub user: UnitId,
+/// Physical evidence scoped to the original Major stack alone.
+pub struct Departure(pub(super) PhysicalRange);
+impl Departure {
+    pub fn record_stack_departure(&self, retirement: &mut Retirement) -> bool {
+        retirement.record_stack_departure(self.0)
+    }
 }
-
-/// Inputs retained by their ordinary runtime owners across the switch.
-pub struct Launch {
-    pub units: &'static UnitPool,
-    pub room: &'static Room,
-    pub dispatchers: &'static DispatchSet<Occupancy>,
-    pub binding: Binding,
-    pub first: FirstUnits,
-    pub service: StartupRoute,
-    pub terminal: Terminal,
-}
-
-pub struct Runtime {
-    startup: Startup,
-    terminal: Terminal,
-    major: ProcessorId,
-    early_stack: Range<usize>,
-    early_physical_stack: PhysicalRange,
-    enter: fn(&'static Self) -> !,
-}
-
-pub struct PrepareFailure {
-    pub seal: Seal,
-    pub storage: &'static mut MaybeUninit<RuntimeEntry<Runtime>>,
-    pub reason: participation::Error,
-}
-
-pub struct Prepared(&'static RuntimeEntry<Runtime>);
 
 impl Seal {
     pub(super) fn from_boot(
@@ -97,7 +67,11 @@ impl Seal {
         participants: &'static mut Participants<P>,
         dispatchers: &'static mut Dispatchers<Occupancy, P>,
     ) -> Result<(UnitPool, Room, DispatchSet<Occupancy>), EstablishFailure<A, P, S>> {
-        if self.scope.is_some() || treaty::try_current_processor() != Some(self.major) {
+        if self.early_stack.len() != treaty::stack::MAJOR
+            || self.scope.is_some()
+            || treaty::try_current_processor() != Some(self.major)
+            || !dispatchers.prepare_runtime(self.major)
+        {
             return Err(EstablishFailure {
                 major,
                 stacks,
@@ -122,116 +96,27 @@ impl Seal {
         Ok((units, room, set))
     }
 
-    /// Move the original qualification into permanent launch storage. A
-    /// refused preparation preserves the qualification and the Room gate.
-    pub fn prepare(
-        self,
-        launch: Launch,
-        entry: fn(&'static Runtime) -> !,
-        storage: &'static mut MaybeUninit<RuntimeEntry<Runtime>>,
-    ) -> Result<Prepared, PrepareFailure> {
-        if self.scope != Some(launch.units.scope) {
-            return Err(PrepareFailure {
-                seal: self,
-                storage,
-                reason: participation::Error::Protection,
-            });
+    pub(super) fn check(&self, startup: Startup) -> Result<(), participation::Error> {
+        if self.scope != Some(startup.units.scope) {
+            return Err(participation::Error::Protection);
         }
-        let startup = Startup {
-            units: launch.units,
-            room: launch.room,
-            dispatchers: launch.dispatchers,
-            binding: launch.binding,
-            kernel: launch.first.kernel,
-            user: launch.first.user,
-            service: launch.service,
-        };
-        if let Err(reason) = startup.check(self.major, false) {
-            return Err(PrepareFailure {
-                seal: self,
-                storage,
-                reason,
-            });
+        startup.prepare(self.major)
+    }
+
+    pub(super) fn commit(&self, startup: Startup) -> Result<Departure, participation::Error> {
+        let stack = startup.dispatchers.resident_stack_range()?;
+        if (self.early_stack.start < stack.end && stack.start < self.early_stack.end)
+            || treaty::try_current_processor() != Some(self.major)
+            || self.scope != Some(startup.units.scope)
+        {
+            return Err(participation::Error::Protection);
         }
-        Ok(Prepared(storage.write(RuntimeEntry::new(
-            Runtime::arrive,
-            Runtime {
-                startup,
-                terminal: launch.terminal,
-                major: self.major,
-                early_stack: self.early_stack,
-                early_physical_stack: self.early_physical_stack,
-                enter: entry,
-            },
-        ))))
-    }
-}
-
-impl Prepared {
-    /// Switch to the actual resident dispatcher. Failure before the machine
-    /// switch leaves the same prepared launch and does not open the Room.
-    ///
-    /// # Safety
-    /// All retained input and recovery relationships must have durable owners.
-    /// The trusted image must keep the native context and dispatcher stack
-    /// mapped, with no live borrows or obligations on the abandoned stack.
-    pub unsafe fn enter(&self) -> Result<!, participation::Error> {
-        let runtime = self.0.input();
-        runtime.startup.check(runtime.major, false)?;
-        unsafe {
-            participation::run_in(runtime.startup.dispatchers, runtime.startup.binding, self.0)
+        // The dispatcher has abandoned the original Major frames. Keep the
+        // same backing as the terminal prefix before opening the Room.
+        if !unsafe { treaty::arm_secondary(self.early_stack.clone()) } {
+            return Err(participation::Error::Protection);
         }
-    }
-}
-
-impl Runtime {
-    fn arrive(&'static self) -> ! {
-        let check = || {
-            let stack = self.startup.dispatchers.resident_stack_range()?;
-            if self.early_stack.start < stack.end && stack.start < self.early_stack.end {
-                return Err(participation::Error::Protection);
-            }
-            self.startup.check(self.major, true)
-        };
-        if let Err(error) = check() {
-            self.terminal.reject(format_args!("Boot Seal: {error:?}"));
-        }
-        (self.enter)(self)
-    }
-
-    /// Account for switching off the original major stack. The retirement
-    /// owner still supplies applicable reader, translator and device evidence.
-    pub fn record_stack_departure(&self, retirement: &mut Retirement) -> bool {
-        retirement.record_stack_departure(self.early_physical_stack)
-    }
-
-    /// Only the original running K can open ordinary admission by submitting
-    /// the first U using the SUBMIT permit originally issued for it.
-    pub fn submit_first_user(
-        &self,
-        current: &Current,
-        authority: HoldingAccess<UnitPermit>,
-    ) -> Result<AdmissionId, admission::Error> {
-        self.startup.submit_user(current, authority)
-    }
-
-    pub fn room(&self) -> &'static Room {
-        self.startup.room
-    }
-
-    pub fn dispatchers(&self) -> &'static DispatchSet<Occupancy> {
-        self.startup.dispatchers
-    }
-
-    pub fn units(&self) -> &'static UnitPool {
-        self.startup.units
-    }
-
-    pub fn binding(&self) -> Binding {
-        self.startup.binding
-    }
-
-    pub fn terminal(&self) -> Terminal {
-        self.terminal
+        startup.seal(self.major)?;
+        Ok(Departure(self.early_physical_stack))
     }
 }

@@ -45,6 +45,8 @@ pub(crate) struct Running<'current> {
 /// position grants no access by itself, and it cannot be reused on Yield.
 #[must_use]
 pub struct UserStep {
+    #[cfg(limen_target)]
+    pub(super) initial: Option<&'static dyn super::FirstEnter>,
     occupancy: Occupancy,
     native: metal::memory::mmu::treaty::Context,
     local: PhantomData<*mut ()>,
@@ -134,6 +136,8 @@ impl Current {
             .filter(|root| root.root().is_some())
             .ok_or(Error::Unsupported)?;
         Ok(UserStep {
+            #[cfg(limen_target)]
+            initial: None,
             occupancy: running.occupancy,
             native,
             local: PhantomData,
@@ -145,6 +149,20 @@ impl Current {
         &self,
     ) -> Result<metal::memory::mmu::treaty::Context, Error> {
         Ok(self.user_step()?.native)
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn check_first_step(
+        &self,
+        held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
+        step: &UserStep,
+    ) -> Result<(), Error> {
+        let (units, room) = held
+            .access_pair(&self.units.state, &self.room.state)
+            .ok_or(Error::Protection)?;
+        room.check_continuing(step.occupancy)?;
+        units.live(self.unit)?;
+        Ok(())
     }
 
     /// Revalidate the original local dispatch before returning to User. The
@@ -168,6 +186,10 @@ impl Current {
             }
             Ok(())
         })?;
+        #[cfg(limen_target)]
+        if let Some(service) = step.initial {
+            service.authorize(self, &step)?;
+        }
         Ok(enter())
     }
 

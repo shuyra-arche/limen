@@ -7,6 +7,8 @@ pub fn user(
 ) -> crate::cross::continuation::UserProgram {
     crate::cross::continuation::UserProgram {
         image,
+        #[cfg(limen_target)]
+        initial: None,
         route: Some(call::routed),
     }
 }

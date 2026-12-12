@@ -6,6 +6,7 @@
 
 use guest::platform;
 
+const CLOSE_BEFORE_ENTER: bool = false;
 const PRIVATE_STACK_HANDOFF: bool = false;
 const DISPATCHER_HANDOFF: bool = true;
 
@@ -14,6 +15,6 @@ mod handoff;
 
 guest::entry! {
     platform: platform::Platform::native(2),
-    major: (192 * 1024, 30),
-    test: |boot| handoff::check(boot),
+    major: (metal::processor::treaty::stack::MAJOR, 30),
+    server: handoff::Machine,
 }

@@ -78,8 +78,8 @@ fn main() -> uefi::Status {
 }
 
 #[cfg(target_os = "uefi")]
-#[unsafe(no_mangle)]
-extern "Rust" fn limen_platform_ready(boot: guest::Boot<'_>) -> ! {
+fn receive(admission: metal::boot::treaty::Admission<'_>) -> ! {
+    let boot = guest::Boot::from_major(admission);
     collected();
     retention::check(boot);
     guest::finish()

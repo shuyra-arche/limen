@@ -248,6 +248,33 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         self.tree.root.table.format
     }
 
+    /// Seal the shared reservations into the original frozen root. Keep
+    /// them through native withdrawal, rebinding and unconfirmed effects.
+    ///
+    /// # Safety
+    /// The original image populated this exact tree from the supplied plan
+    /// and retained its fixed mappings and every inherited branch. Do not
+    /// expose the tree to any CPU before attaching the plan.
+    pub unsafe fn retain_layout(
+        &mut self,
+        plan: &'static super::layout::Plan<'static>,
+    ) -> Result<(), TableError<M::Error>> {
+        if self.tree.layout.runtime.is_some()
+            || !matches!(self.scope.local(),Ok(local) if local.phase==Phase::Prepared)
+        {
+            return Err(TableError::State);
+        }
+        self.tree.layout.runtime = Some(plan);
+        Ok(())
+    }
+
+    pub fn private_conflict(&self, range: InternalRange) -> Option<u128> {
+        self.tree
+            .layout
+            .runtime
+            .and_then(|layout| layout.conflict(range))
+    }
+
     pub fn supports_window(&self, range: InternalRange) -> bool {
         self.tree.root.table.format.is_canonical_range(range)
     }
@@ -272,7 +299,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         let last = InternalAddress::new(range.end().get() - 1);
         let level = self.tree.root.table.level;
         let format = self.tree.root.table.format;
-        if !format.is_canonical_range(range) {
+        if !format.is_canonical_range(range) || self.private_conflict(range).is_some() {
             return Ok(false);
         }
         let indices = (format.index(first, level), format.index(last, level));

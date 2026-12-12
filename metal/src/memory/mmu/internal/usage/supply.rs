@@ -181,6 +181,9 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         if self.has_live_peer() {
             return Err(TableError::State);
         }
+        if self.private_conflict(range).is_some() {
+            return Err(TableError::Scope);
+        }
         let length = range.length().get();
         if !range.start().get().is_multiple_of(PAGE_BYTES) || !length.is_multiple_of(PAGE_BYTES) {
             return Err(TableError::Layout);

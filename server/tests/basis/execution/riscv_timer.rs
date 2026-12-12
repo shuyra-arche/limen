@@ -41,7 +41,11 @@ static mut STACKS: Stacks = Stacks::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
 static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
-static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
+static mut DISPATCHERS: Dispatchers<Occupancy, 1> = {
+    use metal::processor::treaty::{Stack, stack};
+    static mut STORAGE: [Stack<{ stack::MINOR }>; 1] = [const { Stack::new() }; 1];
+    Dispatchers::resident(unsafe { &mut *(&raw mut STORAGE) })
+};
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();
 static mut TREE: [u8; 64 * 1024] = [0; 64 * 1024];
@@ -86,6 +90,13 @@ pub(super) fn run(
     let stacks = unsafe { &mut *(&raw mut STACKS) };
     if let Some(supply) = supply {
         supply(stacks);
+    } else {
+        static mut DEFAULT: [metal::processor::treaty::Stack<
+            { metal::processor::treaty::stack::UNIT },
+        >; 2] = [const { metal::processor::treaty::Stack::new() }; 2];
+        for (i, stack) in unsafe { &mut *(&raw mut DEFAULT) }.iter_mut().enumerate() {
+            stacks.supply(i, stack).ok().unwrap();
+        }
     }
     let execution = Resident::new(
         major,

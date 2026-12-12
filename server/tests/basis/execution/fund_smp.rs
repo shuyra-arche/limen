@@ -163,11 +163,19 @@ static SETTLEMENT_REJECTED: AtomicUsize = AtomicUsize::new(0);
 
 static mut TREE: [u8; 64 * 1024] = [0; 64 * 1024];
 static mut DESCRIPTION: MaybeUninit<DeviceTree<'static>> = MaybeUninit::uninit();
-static mut STACKS: Stacks<4> = Stacks::new();
+static mut STACKS: Stacks<4> = {
+    use metal::processor::treaty::{Stack, stack};
+    static mut STORAGE: [Stack<{ stack::UNIT }>; 4] = [const { Stack::new() }; 4];
+    Stacks::resident(unsafe { &mut *(&raw mut STORAGE) })
+};
 static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY }; 4];
 static mut ADMISSIONS: Admissions<4> = Admissions::new();
 static mut PARTICIPANTS: Participants<3> = Participants::new();
-static mut DISPATCHERS: Dispatchers<Occupancy, 3> = Dispatchers::new();
+static mut DISPATCHERS: Dispatchers<Occupancy, 3> = {
+    use metal::processor::treaty::{Stack, stack};
+    static mut STORAGE: [Stack<{ stack::MINOR }>; 3] = [const { Stack::new() }; 3];
+    Dispatchers::resident(unsafe { &mut *(&raw mut STORAGE) })
+};
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut MAJOR_RUNTIME: MaybeUninit<RuntimeEntry<fn() -> !>> = MaybeUninit::uninit();
 static MINOR_RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(schedule_minor, ());

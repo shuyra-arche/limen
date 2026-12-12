@@ -9,7 +9,7 @@ use metal::processor::{
     execution::x86_64::{USER_CALL, UserFrame, UserSelectors},
 };
 
-use crate::processor::terminal::LIMEN_X86_TERMINAL;
+use crate::processor::terminal::runtime_vectors;
 
 const FAULT_STRIDE: usize = 40;
 const FS_BASE: u32 = 0xc000_0100;
@@ -115,15 +115,14 @@ unsafe extern "sysv64" fn fault_vectors() -> ! {
         ".endif",
         "push user_vector",
         "jmp {capture}",
-        "3: mov rax, [rip + {terminal} + {terminal_vectors}]",
+        "3: lea rax, [rip + {terminal}]",
         "lea rax, [rax + user_vector * {terminal_stride}]",
         "jmp rax",
         ".fill {stride} - (. - 2b), 1, 0x90",
         ".set user_vector, user_vector + 1",
         ".endr",
         capture = sym capture,
-        terminal = sym LIMEN_X86_TERMINAL,
-        terminal_vectors = const TerminalSet::VECTORS,
+        terminal = sym runtime_vectors,
         terminal_stride = const TerminalSet::VECTOR_BYTES,
         stride = const FAULT_STRIDE,
     );

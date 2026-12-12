@@ -21,6 +21,7 @@ pub struct QualifiedRoot<M: TableMaterial> {
 }
 
 pub(super) struct Layout {
+    pub(super) runtime: Option<&'static crate::memory::mmu::internal::layout::Plan<'static>>,
     pub(super) available: [u64; CLAIM_WORDS],
 }
 
@@ -93,7 +94,10 @@ impl<M: TableMaterial> QualifiedRoot<M> {
         Ok((
             Self {
                 root,
-                layout: Layout { available },
+                layout: Layout {
+                    available,
+                    runtime: None,
+                },
             },
             qualification,
         ))

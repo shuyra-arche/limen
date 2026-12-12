@@ -7,7 +7,7 @@ use crate::{
     processor::{executor::local, treaty::Stack},
 };
 
-const BYTES: usize = 16 * 1024;
+use crate::processor::treaty::stack::PANIC as BYTES;
 const UNSUPPLIED: u8 = 0;
 const AVAILABLE: u8 = 1;
 const PANICKING: u8 = 2;

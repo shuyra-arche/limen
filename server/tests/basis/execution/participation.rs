@@ -14,7 +14,7 @@ use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
 use limen_server::cross::participation::Error as ParticipationError;
 use metal::processor::treaty::DispatchError;
-use metal::processor::treaty::RuntimeEntry;
+use metal::processor::treaty::{RuntimeEntry, stack};
 use {limen_server::utils::sync::treaty::Supply, metal::processor::treaty::Stack};
 pub const MAJOR_BYTES: usize = 40 * 1024;
 pub const MAJOR_NODES: usize = 5;
@@ -52,11 +52,15 @@ mod turn;
 use limen_server::utils::sync::treaty::TurnLock;
 static LEAVE: TurnLock<()> = TurnLock::new(());
 
-static mut STACKS: Stacks = Stacks::new();
+type UnitStorage = [Stack<{ stack::UNIT }>; 2];
+static mut UNIT_STORAGE: UnitStorage = [const { Stack::new() }; 2];
+static mut STACKS: Stacks = Stacks::resident(unsafe { &mut *(&raw mut UNIT_STORAGE) });
 static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<3> = Participants::new();
-static mut DISPATCHERS: metal::processor::treaty::Dispatchers<Occupancy, 3> =
-    metal::processor::treaty::Dispatchers::new();
+static mut DISPATCHERS: metal::processor::treaty::Dispatchers<Occupancy, 3> = {
+    static mut STORAGE: [Stack<{ stack::MINOR }>; 3] = [const { Stack::new() }; 3];
+    metal::processor::treaty::Dispatchers::resident(unsafe { &mut *(&raw mut STORAGE) })
+};
 static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY }; 4];
 static MINOR_STACK: Stack<MINOR_BYTES> = Stack::new();
 static MINOR_LOCAL: LocalStorage<MINOR_NODES> = LocalStorage::with_idle(Supply::new());
@@ -119,8 +123,8 @@ fn scenario() -> Scenario {
 
 fn stack_address(value: &usize) -> usize {
     let address = core::ptr::from_ref(black_box(value)).addr();
-    let base = (&raw const STACKS).addr();
-    assert!((base..base + size_of::<Stacks>()).contains(&address));
+    let base = (&raw const UNIT_STORAGE).addr();
+    assert!((base..base + size_of::<UnitStorage>()).contains(&address));
     address
 }
 

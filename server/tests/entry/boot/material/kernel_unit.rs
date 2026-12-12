@@ -48,7 +48,6 @@ struct Execution {
     permit: HoldingAccess<DeckPermit>,
     mapping: Mapping,
     nest: &'static Nest,
-    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     dispatch_range: core::ops::Range<usize>,
 }
 
@@ -78,11 +77,8 @@ pub(in super::super) fn run(
         .map_err(|(_, reason)| reason)
         .unwrap();
     let dispatch = unsafe { &mut *(&raw mut DISPATCH) };
-    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     let dispatch_range = {
         use metal::processor::treaty::Stack;
-        // This fixture pays for the larger Debug context-founding working
-        // set without changing the default resident stack on any target.
         static mut DISPATCH_STACK: Stack<{ 64 * 1024 }> = Stack::new();
         let stack = unsafe { &mut *(&raw mut DISPATCH_STACK) };
         let range = stack.range();
@@ -114,7 +110,6 @@ pub(in super::super) fn run(
                 permit,
                 mapping,
                 nest,
-                #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
                 dispatch_range,
             },
         ))
@@ -261,12 +256,10 @@ fn schedule(execution: &'static Execution) -> ! {
         permit,
         mapping,
         nest,
-        #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
         dispatch_range,
     } = execution;
     assert_eq!(native_root(), *native);
     participation::attach_in(room, dispatchers, *binding).unwrap();
-    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     assert_eq!(
         dispatchers.resident_stack_range(),
         Ok(dispatch_range.clone())

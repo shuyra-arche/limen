@@ -84,12 +84,18 @@ pub(super) unsafe fn install(tables: &RuntimeTables, failed: fn() -> !) -> Optio
         let vector = index as u8;
         let (address, ist) = match vector {
             vector if vector == tables.vector => (irq_entry, IRQ_IST),
-            NMI => (terminal.vector_address(vector), NMI_IST),
-            DOUBLE_FAULT => (terminal.vector_address(vector), DOUBLE_FAULT_IST),
+            NMI => (crate::processor::terminal::runtime_vector(vector), NMI_IST),
+            DOUBLE_FAULT => (
+                crate::processor::terminal::runtime_vector(vector),
+                DOUBLE_FAULT_IST,
+            ),
             0..32 if layout.user.is_some() && vector != 18 => {
                 (Native::user_fault_vector(vector), USER_IST)
             }
-            _ => (terminal.vector_address(vector), TERMINAL_IST),
+            _ => (
+                crate::processor::terminal::runtime_vector(vector),
+                TERMINAL_IST,
+            ),
         };
         if address == 0 {
             return None;

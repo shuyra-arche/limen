@@ -48,6 +48,51 @@ impl State {
         Ok(())
     }
 
+    /// First fit in a previously restricted private window. A conflict
+    /// advances past at least one retained entry, even while it is closing.
+    pub(crate) fn stack_candidate(
+        &self,
+        window: NestRange,
+        bytes: u64,
+    ) -> Result<NestRange, Error> {
+        use limen_treaty::model::NestAddress;
+        use metal::memory::mmu::internal::PAGE_BYTES;
+        let mut cursor = window.start().get().max(PAGE_BYTES);
+        loop {
+            let start = cursor
+                .checked_next_multiple_of(PAGE_BYTES)
+                .ok_or(Error::Scope)?;
+            let end = start.checked_add(bytes).ok_or(Error::Scope)?;
+            if end > window.end().get() {
+                return Err(Error::Capacity);
+            }
+            let range = NestRange::new(NestAddress::new(start), NestAddress::new(end))
+                .ok_or(Error::Scope)?;
+            let Some(hit) = self
+                .address
+                .spans
+                .conflict(range)
+                .or_else(|| self.address.mappings.conflict(range))
+            else {
+                return Ok(range);
+            };
+            cursor = hit.end().get();
+        }
+    }
+
+    pub(crate) fn reserve_stack_span(
+        &mut self,
+        nest: NestId,
+        range: NestRange,
+        payload: limen_treaty::model::NestAddress,
+    ) -> Result<SpanId, Error> {
+        if self.record(nest)?.phase != Phase::Living {
+            return Err(Error::Shut);
+        }
+        self.check_reservation(range)?;
+        self.address.spans.reserve_suffix(nest, range, payload)
+    }
+
     pub(crate) fn reserve_plain_span(
         &mut self,
         nest: NestId,

@@ -37,6 +37,7 @@ impl<const BYTES: usize> Default for Stack<BYTES> {
 }
 
 /// Private extent of an image-provided stack.
+#[derive(Clone)]
 pub(crate) struct StackExtent {
     base: *mut u8,
     bytes: usize,
@@ -46,6 +47,17 @@ pub(crate) struct StackExtent {
 unsafe impl Sync for StackExtent {}
 
 impl StackExtent {
+    /// Only the numeric extent is used. The actual mapping belongs to the
+    /// qualified launch and is never dereferenced through this descriptor.
+    pub(crate) const fn mapped(address: usize, bytes: usize) -> Self {
+        assert!(
+            address != 0 && address.is_multiple_of(4096) && address.checked_add(bytes).is_some()
+        );
+        Self {
+            base: core::ptr::without_provenance_mut(address),
+            bytes,
+        }
+    }
     pub(crate) fn range(&self) -> Range<usize> {
         self.base.addr()..self.top()
     }

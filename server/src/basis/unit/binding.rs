@@ -79,6 +79,7 @@ impl Affinity {
 
 /// Trusted entry and actual execution binding retained by one Unit.
 pub struct KernelBinding<Entry, Native> {
+    pub(super) first: Option<&'static super::FirstAdmission>,
     pub(super) fault: Option<&'static fault::FaultSlot>,
     pub(crate) entry: Entry,
     pub(crate) stoppable: bool,
@@ -94,6 +95,7 @@ impl<Entry, Native> KernelBinding<Entry, Native> {
     /// An unpublished ordinary direct binding.
     pub(crate) fn new(entry_point: Entry, affinity: Option<ProcessorId>) -> Self {
         Self {
+            first: None,
             fault: None,
             entry: entry_point,
             stoppable: false,
@@ -104,6 +106,18 @@ impl<Entry, Native> KernelBinding<Entry, Native> {
             span: None,
             extension: None,
         }
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn defer_first(&mut self, first: &'static super::FirstAdmission) {
+        assert!(self.first.is_none() && first.decision().is_none());
+        self.first = Some(first);
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn awaits(&self, first: &super::FirstAdmission) -> bool {
+        self.first
+            .is_some_and(|original| core::ptr::eq(original, first))
     }
 
     pub(crate) fn fault(&self) -> Option<&'static fault::FaultSlot> {

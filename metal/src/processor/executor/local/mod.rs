@@ -213,8 +213,15 @@ struct BoundMaterial {
     protection: ProtectionSource<'static>,
 }
 
+#[cfg(limen_target)]
+pub const PANIC_OFFSET: usize =
+    core::mem::offset_of!(Resident, executor) + core::mem::offset_of!(Executor, panic_top);
+
 /// Fixed storage belonging to the verified physical CPU that took this entry.
+#[repr(C)]
 pub(crate) struct Executor {
+    #[cfg(limen_target)]
+    panic_top: core::sync::atomic::AtomicUsize,
     #[cfg(limen_target)]
     identity: Cell<ProcessorId>,
     #[cfg(limen_target)]
@@ -236,6 +243,7 @@ impl Executor {
         Self {
             #[cfg(limen_target)]
             identity: Cell::new(ProcessorId::new(0)),
+            panic_top: core::sync::atomic::AtomicUsize::new(0),
             #[cfg(limen_target)]
             entry: Cell::new(None),
             #[cfg(limen_target)]
@@ -244,6 +252,25 @@ impl Executor {
             runtime: Cell::new(None),
             material: OnceCell::new(),
         }
+    }
+
+    #[cfg(limen_target)]
+    #[cfg(target_arch = "x86_64")]
+    pub(in crate::processor) fn panic_word(&self) -> usize {
+        self.panic_top.as_ptr().expose_provenance()
+    }
+
+    #[cfg(limen_target)]
+    pub(in crate::processor) fn arm_panic(&self, top: usize) {
+        // The dispatcher can bind exactly once. Never reset a claimed stack.
+        self.panic_top
+            .compare_exchange(
+                0,
+                top,
+                core::sync::atomic::Ordering::Release,
+                core::sync::atomic::Ordering::Relaxed,
+            )
+            .expect("first dispatcher");
     }
 
     #[cfg(limen_target)]

@@ -78,10 +78,19 @@ where
     })?
 }
 
+/// The original service owner joins final User authorization. A Ready
+/// withdrawal changes the admission but never replaces this relationship.
+#[cfg(limen_target)]
+pub(crate) trait FirstEnter: Sync {
+    fn authorize(&self, current: &Current, step: &UserStep) -> Result<(), Error>;
+}
+
 /// A trusted image and its same-image routed call entry, fixed before publication.
 /// Funded execution admits only intrinsic controls.
 #[derive(Clone, Copy)]
 pub struct UserProgram {
+    #[cfg(limen_target)]
+    pub(crate) initial: Option<&'static dyn FirstEnter>,
     pub(crate) image: treaty::user::Image,
     pub(crate) route: Option<fn(&Current, u64, [u64; 6]) -> [u64; 3]>,
 }

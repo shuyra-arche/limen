@@ -97,7 +97,14 @@ pub(super) fn map(
     let range = |first, end| extent(start + first * page, start + end * page);
     let stack = span(STACK, STACK + BYTES);
     let address = InternalAddress::new(STACK);
-    let reserved = custody.reserve_span(span(GUARD, STACK + BYTES)).unwrap();
+    let (reserved, payload) = custody
+        .reserve_stack(span(GUARD, STACK + BYTES), BYTES)
+        .unwrap();
+    assert_eq!(payload, span(STACK, STACK + BYTES));
+    assert_eq!(
+        custody.missing_table(reserved, InternalAddress::new(GUARD), Fast),
+        Err(limen_server::basis::nest::Error::Scope)
+    );
     assert_eq!(custody.missing_table(reserved, address, Fast), Ok(Some(2)));
     let nodes = [0, 1, 2].map(|level| unsafe {
         tree.prepare_node(

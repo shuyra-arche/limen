@@ -37,13 +37,18 @@ SECTIONS
     *(.got .got.*)
   } :writable
 
-  .bss (NOLOAD) : ALIGN(16) {
-    _bss_start = .;
+  .bss (NOLOAD) : ALIGN(0x1000) {
+    /* Image stacks have their own page guards. Neither can be cleared
+       after installing the first terminal vector. */
+    . += 0x1000;
     _major_stack_start = .;
     KEEP(*(.bss.limen_major_stack))
     _major_stack_end = .;
     ASSERT(_major_stack_end > _major_stack_start && (_major_stack_end & 15) == 0,
            "image must supply a nonempty aligned major stack")
+    . = ALIGN(0x1000);
+    KEEP(*(.bss.limen_early_terminal))
+    _bss_start = .;
     *(.bss .bss.* .sbss .sbss.*)
     *(COMMON)
     /* The fixed image owns complete leaf pages, including the tail. */

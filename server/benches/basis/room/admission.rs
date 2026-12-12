@@ -20,11 +20,19 @@ const WARMUP: usize = 256;
 const ITERATIONS: usize = 2048;
 const SAMPLES: usize = 9;
 
-static mut STACKS: Stacks<CAPACITY> = Stacks::new();
+static mut STACKS: Stacks<CAPACITY> = {
+    use metal::processor::treaty::{Stack, stack};
+    static mut STORAGE: [Stack<{ stack::UNIT }>; CAPACITY] = [const { Stack::new() }; CAPACITY];
+    Stacks::resident(unsafe { &mut *(&raw mut STORAGE) })
+};
 static mut RECORDS: [UnitRecord<KernelBinding>; CAPACITY] = [const { UnitRecord::EMPTY }; CAPACITY];
 static mut ADMISSIONS: Admissions<CAPACITY> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
-static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
+static mut DISPATCHERS: Dispatchers<Occupancy, 1> = {
+    use metal::processor::treaty::{Stack, stack};
+    static mut STORAGE: [Stack<{ stack::MINOR }>; 1] = [const { Stack::new() }; 1];
+    Dispatchers::resident(unsafe { &mut *(&raw mut STORAGE) })
+};
 
 pub struct Workload {
     resident: Resident,

@@ -78,3 +78,25 @@ fn span_lookup_and_source_withdrawal_preserve_reservation_identity() {
     assert!(matches!(spans.source(replacement), Ok(Source::Plain)));
     assert!(matches!(spans.source(b), Err(Error::Gone)));
 }
+
+#[test]
+fn guard_occupies_the_span_but_never_authorizes_a_leaf() {
+    let mut spans = SpanIndex::new(Box::leak(Box::new(SpanStorage::<2>::new()))).unwrap();
+    let nest = NestId {
+        scope: 1,
+        generation: Generation::FIRST,
+    };
+    let range = |a, b| NestRange::new(NestAddress::new(a), NestAddress::new(b)).unwrap();
+    let whole = range(4096, 24576);
+    let id = spans
+        .reserve_suffix(nest, whole, NestAddress::new(8192))
+        .unwrap();
+    assert_eq!(spans.check_map(id, whole), Err(Error::Scope));
+    assert_eq!(spans.check_map(id, range(4096, 8192)), Err(Error::Scope));
+    assert_eq!(spans.check_map(id, range(8192, 24576)), Ok(()));
+    assert_eq!(spans.reserve(nest, range(4096, 8192)), Err(Error::Conflict));
+    spans.close(id).unwrap();
+    assert_eq!(spans.conflict(whole), Some(whole));
+    spans.settle(id).unwrap();
+    assert_eq!(spans.conflict(whole), None);
+}

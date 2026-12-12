@@ -15,3 +15,7 @@ mod requester;
 #[cfg(test)]
 #[path = "../../tests/mmu/format.rs"]
 mod format_tests;
+
+#[cfg(test)]
+#[path = "../../tests/mmu/layout.rs"]
+mod layout_tests;

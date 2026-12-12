@@ -17,7 +17,7 @@ use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
 use metal::processor::treaty::DispatchError;
-use metal::processor::treaty::RuntimeEntry;
+use metal::processor::treaty::{RuntimeEntry, stack};
 use {
     limen_server::{
         basis::{
@@ -27,18 +27,23 @@ use {
         entry::boot::Boot,
         utils::sync::treaty::LeafLock,
     },
-    metal::processor::treaty::Dispatchers,
+    metal::processor::treaty::{Dispatchers, Stack},
     metal_aarch64::interrupt::gic::redistributor::Frame,
 };
 
 const RETURN: u64 = 0x4b17;
 const WOKEN_RETURN: u64 = 0x5a91;
 
-static mut STACKS: Stacks = Stacks::new();
+type UnitStorage = [Stack<{ stack::UNIT }>; 2];
+static mut UNIT_STORAGE: UnitStorage = [const { Stack::new() }; 2];
+static mut STACKS: Stacks = Stacks::resident(unsafe { &mut *(&raw mut UNIT_STORAGE) });
 static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
 static mut ADMISSIONS: Admissions<1> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
-static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
+static mut DISPATCHERS: Dispatchers<Occupancy, 1> = {
+    static mut STORAGE: [Stack<{ stack::MINOR }>; 1] = [const { Stack::new() }; 1];
+    Dispatchers::resident(unsafe { &mut *(&raw mut STORAGE) })
+};
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch, ());
 static PUBLISHED: LeafLock<Option<(UnitId, AdmissionId)>> = LeafLock::new(None);
@@ -101,8 +106,8 @@ fn retain(frame: Frame<'static>) {
 fn receive(current: &mut Current) -> u64 {
     let mark = black_box(RETURN);
     let address = black_box(&mark) as *const u64 as usize;
-    let stack = (&raw const STACKS).addr();
-    assert!((stack..stack + size_of::<Stacks>()).contains(&address));
+    let stack = (&raw const UNIT_STORAGE).addr();
+    assert!((stack..stack + size_of::<UnitStorage>()).contains(&address));
     assert_eq!(execution().dispatchers.pending_leave(), Ok(None));
     assert!(matches!(
         execution().room.observe_idle(&execution().dispatchers),

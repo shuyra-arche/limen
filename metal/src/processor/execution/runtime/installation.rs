@@ -18,6 +18,7 @@ pub enum InstallError {
 
 /// A permanent runtime entry and its exact selected native material.
 /// Claiming storage and publishing the admitted Executor are distinct facts.
+#[repr(C)]
 pub struct RuntimeTrap {
     pub(in crate::processor::execution) material: Material,
     claimed: AtomicBool,

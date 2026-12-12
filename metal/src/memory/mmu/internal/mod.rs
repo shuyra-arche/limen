@@ -12,6 +12,7 @@ pub use encoding::{CpuFormat, DescriptorEncoding};
 pub use format::InternalFormat;
 mod boot_words;
 pub(super) mod installation;
+pub mod layout;
 mod native_installation;
 mod table;
 pub use boot_words::BootWords;

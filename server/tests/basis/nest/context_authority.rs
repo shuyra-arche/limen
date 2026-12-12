@@ -2,25 +2,10 @@
 use limen_server::{
     basis::{
         nest::{DeckPermit, Nest, NestId},
-        pend::{self, PendId, PendPool, PooledRecord, RecordCursor, RecordDiscovery},
+        pend::{self, PendPool, RecordCursor, RecordDiscovery},
     },
     utils::sync::treaty::TurnMode::Fast,
 };
-
-pub(crate) fn child(
-    supply: &'static PendPool<DeckPermit>,
-    original: PendId,
-) -> PooledRecord<DeckPermit> {
-    let mut cursor = RecordCursor::default();
-    for _ in 0..64 {
-        match supply.discover_child(&mut cursor, 64).unwrap() {
-            RecordDiscovery::Found(record) if record.pend_id() == original => return record,
-            RecordDiscovery::Found(_) | RecordDiscovery::More => {}
-            RecordDiscovery::End => break,
-        }
-    }
-    panic!("the exact Context child remains in its original pool")
-}
 
 /// Settle each released leaf before its parent, then all available roots of
 /// this exact Nest. Live holdings and registered uses retain their records.

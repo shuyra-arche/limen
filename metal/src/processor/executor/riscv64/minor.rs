@@ -18,6 +18,7 @@ unsafe impl MinorLayout for Layout {
     const STATE: usize = launch::STATE_OFFSET;
     const PROCESSOR: usize = launch::PROCESSOR_OFFSET;
     const STACK: usize = launch::STACK_OFFSET;
+    const ROOT: usize = launch::ROOT_OFFSET;
     const PUBLISHED: u32 = launch::PUBLISHED;
     const ENTERED: u32 = launch::ENTERED;
 }
@@ -30,6 +31,12 @@ pub const fn configure<S: NativeStartup<Layout>>() -> StartupSet {
 unsafe extern "C" fn arrive(hart: usize, slot: *const ()) -> ! {
     // The selected native entry has acquired and claimed this descriptor.
     launch::arrive(hart, unsafe { &*slot.cast::<Minor>() })
+}
+
+pub(in crate::processor::executor) fn root() -> Option<usize> {
+    let context = crate::memory::mmu::internal::riscv64::context::Context::current()?;
+    context.root()?;
+    Some(context.bits() as usize)
 }
 
 pub enum Startup {

@@ -83,20 +83,6 @@ impl<'a> Boot<'a> {
         self.root_cage.take()
     }
 
-    /// Close the original input handoff after transferring its two
-    /// founding qualifications. The returned Seal retains no firmware data.
-    #[cfg(limen_target)]
-    pub fn into_seal(self) -> Result<super::seal::Seal, Self> {
-        if self.major.is_some() || self.root_cage.is_some() {
-            return Err(self);
-        }
-        Ok(super::seal::Seal::from_boot(
-            self.processor,
-            self.stack,
-            self.physical_stacks[0],
-        ))
-    }
-
     #[cfg_attr(
         not(any(limen_target, test)),
         expect(dead_code, reason = "native entry supplies the original stack ranges")
@@ -171,7 +157,9 @@ impl<'a> Boot<'a> {
     }
 
     #[cfg(limen_target)]
-    pub(super) fn from_major(admission: Admission<'a>) -> Self {
+    /// Direct receiver for standalone inspection images. Server workloads
+    /// enter through `boot::major` and never receive this owning value.
+    pub fn from_major(admission: Admission<'a>) -> Self {
         let physical_stacks = admission.physical_stacks();
         Self {
             processor: admission.processor,

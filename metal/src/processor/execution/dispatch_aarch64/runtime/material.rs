@@ -7,9 +7,10 @@ use crate::processor::{
     treaty::Stack,
 };
 
-const STACK_BYTES: usize = 16 * 1024;
+use crate::processor::treaty::stack::TRAP as STACK_BYTES;
 
 /// Permanent IRQ stack for one admitted Executor.
+#[repr(C)]
 pub(in crate::processor::execution) struct Material {
     pub(super) stack: Stack<STACK_BYTES>,
 }

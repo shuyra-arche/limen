@@ -310,7 +310,7 @@ impl Custody<'static, 'static> {
             .with_refreshed_view(id, self.qualification(), mode, |original, _| {
                 if original.projection().phase() != ViewPhase::Active
                     || original.projection().rights() != Rights::READ_WRITE
-                    || !matches!(original.placement, Placement::Reserved(_))
+                    || !original.stack_payload
                 {
                     return Err(Error::State);
                 }
@@ -318,6 +318,7 @@ impl Custody<'static, 'static> {
                 if effect.phase() != TranslationPhase::Active
                     || crate::basis::nest::logical_range(effect.range()) != original.range
                     || effect.access() != LeafAccess::ReadWrite
+                    || effect.privilege() != Privilege::Kernel
                 {
                     return Err(Error::State);
                 }

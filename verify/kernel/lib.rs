@@ -2,6 +2,8 @@
 #![no_std]
 
 macro_rules! native_fixture {
+    (@inspect $inspect:path, ($($arg:ident),*)) => {$inspect($($arg),*)};
+    (@observe $body:block) => {$body};
     ($module:item) => {
         #[cfg(limen_target)]
         $module

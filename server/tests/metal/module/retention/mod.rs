@@ -70,7 +70,7 @@ impl Write for Output {
 static MAJOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static MAJOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
 static MAJOR: boot_diagnostic::MajorMaterial =
-    boot_diagnostic::MajorMaterial::new(&MAJOR_STACK, &MAJOR_LOCAL);
+    boot_diagnostic::MajorMaterial::new(&MAJOR_STACK, &MAJOR_LOCAL, crate::receive);
 static TERMINAL: Terminal = Terminal::new(Some(board::write_byte), Some(board::reset));
 
 pub fn report(info: &core::panic::PanicInfo<'_>) {

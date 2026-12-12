@@ -369,6 +369,46 @@ impl Custody<'_, '_> {
     /// root's original unoccupied layout. This trusted owner does not imply
     /// a public NestPermit or a Recoverable Span.
     pub fn reserve_span(&mut self, range: NestRange) -> Result<SpanId, Error> {
+        self.reserve_window(range, None)
+    }
+
+    /// The trusted caller supplies one contiguous Private interval after
+    /// deducting Shared reservations. Only the payload can be mapped.
+    pub fn reserve_stack(
+        &mut self,
+        window: NestRange,
+        requested: u64,
+    ) -> Result<(SpanId, NestRange), Error> {
+        use limen_treaty::model::NestAddress;
+        let payload = requested
+            .max(metal::processor::treaty::stack::UNIT as u64)
+            .checked_next_multiple_of(PAGE_BYTES)
+            .ok_or(Error::Scope)?;
+        let bytes = payload.checked_add(PAGE_BYTES).ok_or(Error::Scope)?;
+        let mut remaining = window;
+        let extent = loop {
+            let candidate = self
+                .locator()
+                .state()
+                .acquire(|state| state.stack_candidate(remaining, bytes))??;
+            let Some(end) = self.payload.root.private_conflict(super::range(candidate)) else {
+                break candidate;
+            };
+            let next = u64::try_from(end).map_err(|_| Error::Capacity)?;
+            remaining =
+                NestRange::new(NestAddress::new(next), window.end()).ok_or(Error::Capacity)?;
+        };
+        let start = NestAddress::new(extent.start().get() + PAGE_BYTES);
+        let range = NestRange::new(start, extent.end()).ok_or(Error::Scope)?;
+        self.reserve_window(extent, Some(start))
+            .map(|id| (id, range))
+    }
+
+    fn reserve_window(
+        &mut self,
+        range: NestRange,
+        payload: Option<limen_treaty::model::NestAddress>,
+    ) -> Result<SpanId, Error> {
         self.check_span_reservation(range)?;
         let original = self.execution_binding();
         let mut workspace = TurnWorkspace::<3>::new();
@@ -378,7 +418,10 @@ impl Custody<'_, '_> {
             original.check_open(held)?;
             self.payload.root.installed().ok_or(Error::Scope)?;
             let state = held.access(self.locator().state()).expect("original Nest");
-            state.reserve_plain_span(self.id(), range)
+            match payload {
+                Some(start) => state.reserve_stack_span(self.id(), range, start),
+                None => state.reserve_plain_span(self.id(), range),
+            }
         })?
     }
 

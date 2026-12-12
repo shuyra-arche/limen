@@ -311,7 +311,7 @@ pub(in crate::basis::nest) struct MemoIndex {
     tree: Tree,
 }
 
-fn compare(range: NestRange, existing: NestRange) -> Ordering {
+pub(super) fn compare(range: NestRange, existing: NestRange) -> Ordering {
     if range.end() <= existing.start() {
         Ordering::Less
     } else if range.start() >= existing.end() {
@@ -415,6 +415,23 @@ impl MemoIndex {
                 compare(range, mapping.range)
             })
             .map_err(|_| Error::Conflict)
+    }
+
+    pub(super) fn conflict(&self, range: NestRange) -> Option<NestRange> {
+        let slot = self.tree.find(|slot| {
+            let (_, memo) = self
+                .entries
+                .published_at(slot.index())
+                .expect("indexed Memo");
+            compare(range, memo.range)
+        })?;
+        Some(
+            self.entries
+                .published_at(slot.index())
+                .expect("indexed Memo")
+                .1
+                .range,
+        )
     }
 
     pub(crate) fn overlaps(&self, range: NestRange) -> bool {

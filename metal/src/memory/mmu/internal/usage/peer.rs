@@ -32,6 +32,8 @@ enum Predecessor {
 
 /// Original, single-use installation and completion position for one remote hart.
 pub struct Peer {
+    #[cfg(limen_target)]
+    runtime: Option<&'static super::super::layout::Plan<'static>>,
     native: Context,
     format: InternalFormat,
     #[cfg(all(limen_target, target_arch = "x86_64"))]
@@ -120,6 +122,13 @@ impl Peer {
         &self,
         predecessor: &'a mut Usage<'_, 'scope, M>,
     ) -> Result<SharedInstallation<'_, 'a, 'scope>, SwitchError> {
+        // A native target cannot substitute a different Shared layout,
+        // even if the current PC happens to be mapped at the same address.
+        match (predecessor.tree.layout.runtime, self.runtime) {
+            (None, None) => {}
+            (Some(a), Some(b)) if core::ptr::eq(a, b) => {}
+            _ => return Err(SwitchError::Scope),
+        }
         #[cfg(target_arch = "riscv64")]
         {
             let local = predecessor.scope.local_mut()?;
@@ -409,7 +418,11 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         slot: &'static mut MaybeUninit<Peer>,
     ) -> Result<(usize, &'static Peer), SwitchError> {
         let (_, local) = self.installed().ok_or(SwitchError::Current)?;
-        if processor == local.processor()
+        if self.tree.layout.runtime.is_some_and(|layout| {
+            layout
+                .slot(crate::processor::ProcessorId::new(processor))
+                .is_none()
+        }) || processor == local.processor()
             || self.has_pending_edit()
             || self
                 .peers
@@ -425,6 +438,8 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             .position(|p| p.is_none_or(Peer::returned))
             .ok_or(SwitchError::Scope)?;
         let peer = slot.write(Peer {
+            #[cfg(limen_target)]
+            runtime: self.tree.layout.runtime,
             native: local.on_processor(processor),
             format: self.tree.root.table.format,
             #[cfg(all(limen_target, target_arch = "x86_64"))]

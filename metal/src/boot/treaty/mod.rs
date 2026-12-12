@@ -4,16 +4,6 @@
 pub use super::admission::Admission;
 
 #[cfg(limen_target)]
-pub(super) fn deliver(admission: Admission<'_>) -> ! {
-    unsafe { limen_major_admitted(admission) }
-}
-
-#[cfg(limen_target)]
-unsafe extern "Rust" {
-    fn limen_major_admitted(admission: Admission<'_>) -> !;
-}
-
-#[cfg(limen_target)]
 use crate::boot::handoff::DescriptionStorage;
 #[cfg(limen_target)]
 use crate::processor::treaty::{Console, Terminal};
@@ -39,6 +29,7 @@ use crate::processor::executor::local::{
 /// Resident materials supplied by the trusted image for its major CPU.
 #[cfg(limen_target)]
 pub struct MajorMaterial {
+    pub(in crate::boot) receive: fn(Admission<'_>) -> !,
     pub(in crate::boot) stack: StackExtent,
     pub(in crate::boot) local: local::Material,
     pub(in crate::boot) descriptions: DescriptionStorage,
@@ -51,9 +42,11 @@ impl MajorMaterial {
     pub const fn new<const BYTES: usize, S: local::LocalSupply, M: Masking>(
         stack: &'static Stack<BYTES>,
         local: &'static ProcessorLocalStorage<S, M>,
+        receive: fn(Admission<'_>) -> !,
         #[cfg(limen_handoff = "sbi")] sbi: SbiCall,
     ) -> Self {
         Self {
+            receive,
             stack: stack.extent(),
             local: local.material(),
             descriptions: DescriptionStorage::new(),
@@ -96,7 +89,7 @@ pub unsafe extern "C" fn riscv_arrive(hart: usize, dtb: usize, stack: usize) -> 
 #[macro_export]
 macro_rules! limen_riscv_major {
     (stack: $bytes:expr, supply: $supply:ty, protection: $masking:ty, firmware: $firmware:ty,
-     registers: $registers:ty, mmu: $mmu:ty, startup: $startup:ty, terminal: $terminal:ty $(,)?) => {
+     registers: $registers:ty, mmu: $mmu:ty, startup: $startup:ty, terminal: $terminal:ty, receive: $receive:path $(,)?) => {
         $crate::limen_processor_registers!($registers);
         $crate::limen_mmu_maintenance!($mmu);
         $crate::limen_mmu_root!($mmu);
@@ -122,6 +115,7 @@ macro_rules! limen_riscv_major {
             $crate::boot::treaty::MajorMaterial::new(
                 &LIMEN_MAJOR_STACK,
                 &LIMEN_MAJOR_LOCAL,
+                $receive,
                 $crate::boot::treaty::SbiCall::new::<$firmware>(),
             );
     };

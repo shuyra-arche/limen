@@ -115,16 +115,22 @@ impl RoomState {
         self.admissions.tree.len()
     }
 
-    pub(crate) fn submit(
+    pub(crate) fn admit(
+        &mut self,
+        input: crate::basis::unit::Submission<'_>,
+    ) -> Result<AdmissionId, Error> {
+        let (unit, processors, class) = input.placement();
+        let admission = self.submit(unit, processors, class)?;
+        input.commit(admission);
+        Ok(admission)
+    }
+
+    pub(in crate::basis::room) fn submit(
         &mut self,
         unit: UnitId,
         processors: Processors,
         class: Class,
     ) -> Result<AdmissionId, Error> {
-        #[cfg(limen_target)]
-        if matches!(self.boot, Some(super::super::BootGate::Sealed { .. })) {
-            return Err(Error::State);
-        }
         if unit.scope() != self.scope {
             return Err(Error::Gone);
         }
@@ -201,3 +207,8 @@ impl RoomState {
 #[cfg(test)]
 #[path = "../../../../tests/basis/room/admission.rs"]
 mod tests;
+
+native_fixture! {
+    #[path = "../../../../tests/basis/room/description.rs"]
+    mod description;
+}

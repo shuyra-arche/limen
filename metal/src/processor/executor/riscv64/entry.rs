@@ -24,14 +24,18 @@ unsafe impl EntryControl for Native {
     }
 
     fn initial() -> Option<Self::Controls> {
-        let status = status();
-        if !status.masked()
-            || !status.extensions_off()
-            || !supervisor::all_masked()
-            || Context::current() != Some(Context::BARE)
-        {
-            return None;
-        }
-        Some(terminal::entry())
+        initial_in(Context::BARE)
     }
+}
+
+pub(in crate::processor::executor) fn initial_in(expected: Context) -> Option<Entry> {
+    let status = status();
+    if !status.masked()
+        || !status.extensions_off()
+        || !supervisor::all_masked()
+        || Context::current() != Some(expected)
+    {
+        return None;
+    }
+    Some(terminal::entry())
 }

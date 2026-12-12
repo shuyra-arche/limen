@@ -24,7 +24,7 @@ use {
                 self, HoldingAccess, HoldingSlot, PendId, PendPool, RecordCursor, RecordDiscovery,
                 RootSupply,
             },
-            room::{Admissions, Class, Occupancy, Participants, Processors, Room},
+            room::{Admissions, Occupancy, Participants, Processors, Room},
             unit::{self, KernelProfile, Lifecycle, Stacks, UnitRecord, Units},
         },
         cross::custody::internal::{Binding, Custody},
@@ -54,11 +54,19 @@ extern "C" fn never_entered(_: *const ()) -> ! {
 
 fn description_sample(processor: ProcessorId) -> (&'static DescriptionSample, Occupancy) {
     static ONCE: AtomicBool = AtomicBool::new(false);
-    static mut STACKS: Stacks = Stacks::new();
+    static mut STACKS: Stacks = {
+        use metal::processor::treaty::{Stack, stack};
+        static mut STORAGE: [Stack<{ stack::UNIT }>; 2] = [const { Stack::new() }; 2];
+        Stacks::resident(unsafe { &mut *(&raw mut STORAGE) })
+    };
     static mut RECORDS: [UnitRecord<()>; 1] = [UnitRecord::EMPTY];
     static mut ADMISSIONS: Admissions<1> = Admissions::new();
     static mut PARTICIPANTS: Participants<1> = Participants::new();
-    static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
+    static mut DISPATCHERS: Dispatchers<Occupancy, 1> = {
+        use metal::processor::treaty::{Stack, stack};
+        static mut STORAGE: [Stack<{ stack::MINOR }>; 1] = [const { Stack::new() }; 1];
+        Dispatchers::resident(unsafe { &mut *(&raw mut STORAGE) })
+    };
     static mut SAMPLE: MaybeUninit<DescriptionSample> = MaybeUninit::uninit();
     assert!(!ONCE.swap(true, Ordering::Relaxed));
     // This one test owns the prepaid resident records for the image lifetime.
@@ -97,12 +105,8 @@ fn description_sample(processor: ProcessorId) -> (&'static DescriptionSample, Oc
             let unit = units.vacant().unwrap();
             units.publish(unit, (), unit::Origin::default()).unwrap();
             room.attach(processor).unwrap();
-            room.submit(
-                unit,
-                Processors::Qualified(processor, None),
-                Class::Ordinary,
-            )
-            .unwrap();
+            room.submit_description(unit, Processors::Qualified(processor, None))
+                .unwrap();
             let candidate = room.nominate(processor).unwrap().unwrap();
             assert_eq!(candidate.unit(), unit);
             room.occupy_candidate(candidate, false).unwrap()

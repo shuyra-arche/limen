@@ -9,15 +9,28 @@ vectors. All three backends then enter the shared Metal admission path.
 
 Common major admission checks the hardware stack pointer against the reserved
 range, reads back the installed CPU state and compares the CPU identity with
-the supplied ID. The selected firmware adapter validates its input. The entry
-calls the image-defined `limen_platform_ready(Boot)` once. The image receives the
-major ID and the admitted device-tree extent or firmware map when available.
-Metal validates the resident stack ranges against the image under the original
-trusted identity mapping. It delivers a single owned Admission through the
-Boot Treaty. Entry then calls the image; it uses the physical stack and
-firmware-buffer ranges carried by admission. A rejected handoff uses early
-diagnostics and requests failure shutdown.
-[Entry](../server/src/entry/boot/mod.rs) · [Boot Treaty](../metal/src/boot/treaty/mod.rs)
+the supplied ID. The selected firmware adapter validates its input. Metal
+validates both stack ranges against the image under the original trusted
+identity mapping. A rejected handoff uses early diagnostics and requests
+failure shutdown.
+
+The image sets a typed receiver in `MajorMaterial`. Metal delivers the owned
+`Admission` directly to that receiver once. Standalone inspection images may
+construct a `Boot` view. The two-processor Server profile selects
+[`boot::major`](../server/src/entry/boot/major.rs). It freezes the complete
+retained windows before publishing the root Cage and installing the native
+root. The machine borrows the admitted facts and carries a single successor
+across the switch.
+
+[Founding](../server/src/entry/boot/founding.rs) establishes the Room, K,
+U, the initial work Unit and their execution service. The Server closes
+the argument writer before waking the [peer](../server/src/entry/boot/minor.rs).
+The peer waits on its original Minor. The major switches to its own Minor,
+[seals the Room](../server/src/entry/boot/seal.rs), gives K its first Submit
+work and releases the peer. Both attach to the same
+[ordinary dispatcher](../server/src/units/dispatch.rs).
+Only the machine adapter supplies hardware retirement evidence.
+[Boot Treaty](../metal/src/boot/treaty/mod.rs)
 
 On RV64 the image links its materials with `limen_riscv_major!` and supplies
 the protection, local registers, SBI transport and MMU operations selected by

@@ -3,7 +3,7 @@ use crate::model::PhysicalRange;
 use crate::{
     boot::{
         handoff::{self, Descriptions, Facts, identity_extent},
-        treaty::{self, MajorMaterial},
+        treaty::MajorMaterial,
     },
     processor::{
         execution::terminal::trap,
@@ -93,7 +93,7 @@ pub(crate) unsafe extern "C" fn start(
             "FAIL Limen boot: local protection is not idle\n"
         )),
     };
-    treaty::deliver(Admission {
+    (material.receive)(Admission {
         processor: ProcessorId::new(processor),
         terminal,
         stack,

@@ -20,7 +20,7 @@ which modules its Cargo graph makes available. The native fixtures qualify the
 actual interrupt and timer inputs through the firmware description and hardware.
 
 An OpenSBI image supplies `KERNEL_LOAD_ADDRESS`, `DTB_WINDOW_START`,
-`DTB_WINDOW_END` and `limen_platform_ready`.
+`DTB_WINDOW_END` and the typed Admission receiver in `MajorMaterial`.
 The selected ELF layout provides the final image and BSS bounds. The Rust-owned stacks
 live in ordinary writable image storage. Firmware enters `_start` on the sole
 boot hart in supervisor mode with Bare translation, the hart ID in `a0` and the
