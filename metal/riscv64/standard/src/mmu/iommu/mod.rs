@@ -1,13 +1,13 @@
 //! RISC-V IOMMU 1.0 directory and command-queue control.
 
-use crate::memory::access::treaty::register::RegisterWindow;
-use crate::model::PhysicalAddress;
+use metal::memory::access::treaty::register::RegisterWindow;
+use metal::model::PhysicalAddress;
 
 mod binding;
 mod command;
 mod description;
 pub mod directory;
-#[cfg(limen_target)]
+#[cfg(all(target_arch = "riscv64", target_os = "none"))]
 pub mod fixed;
 pub mod queue;
 mod registers;
@@ -80,7 +80,7 @@ impl<'a> Controller<'a> {
         })
     }
 
-    pub fn registers(&self) -> crate::model::PhysicalRange {
+    pub fn registers(&self) -> metal::model::PhysicalRange {
         self.registers.scope()
     }
 
@@ -362,5 +362,5 @@ impl<'a> Controller<'a> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/memory/mmu/riscv64/external/iommu/mod.rs"]
+#[path = "../../../tests/mmu/iommu/mod.rs"]
 mod tests;

@@ -41,8 +41,8 @@ fn a_faulted_table_backing_refresh_keeps_both_fences_under_one_command() {
 fn check_second_fence(backing: bool) {
     use super::super::{DeviceOrder, Error, RegisterWindow};
     use super::{Commands, Page, Queue, Registers};
-    use crate::model::{ByteLength, InternalAddress};
     use core::cell::UnsafeCell;
+    use metal::model::{ByteLength, InternalAddress};
     use std::boxed::Box;
 
     const HEAD: usize = 0x20;

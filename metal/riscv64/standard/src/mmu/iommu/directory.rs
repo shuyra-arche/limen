@@ -6,8 +6,8 @@ use super::{
     registers::{DirectoryWord, Registers},
     translation::Roots,
 };
-use crate::model::PhysicalAddress;
 use core::ops::Range;
+use metal::model::PhysicalAddress;
 
 #[repr(C, align(4096))]
 pub struct Page([u64; PAGE_WORDS]);
@@ -325,5 +325,5 @@ impl<'a> Table<'a> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/memory/mmu/riscv64/external/iommu/directory.rs"]
+#[path = "../../../tests/mmu/iommu/directory.rs"]
 mod tests;

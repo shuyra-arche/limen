@@ -1,10 +1,13 @@
 //! Physical register access and original directory-pointer readback.
 
 use super::{Description, Directory, Error, Profile};
-use crate::memory::access::treaty::register::RegisterWindow;
-#[cfg(all(limen_target, target_arch = "riscv64"))]
-use crate::memory::access::treaty::register::synchronize_device;
-use crate::model::{ByteLength, PhysicalAddress, PhysicalRange};
+use metal::memory::access::treaty::register::RegisterWindow;
+#[cfg(all(
+    all(target_arch = "riscv64", target_os = "none"),
+    target_arch = "riscv64"
+))]
+use metal::memory::access::treaty::register::synchronize_device;
+use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
 const CAPABILITIES: usize = 0;
 const CONTROL: usize = 8;
@@ -19,7 +22,10 @@ pub struct DeviceOrder {
 }
 
 impl DeviceOrder {
-    #[cfg(all(limen_target, target_arch = "riscv64"))]
+    #[cfg(all(
+        all(target_arch = "riscv64", target_os = "none"),
+        target_arch = "riscv64"
+    ))]
     pub fn native() -> Self {
         Self { _private: () }
     }
@@ -31,9 +37,18 @@ impl DeviceOrder {
     }
 
     pub(super) fn fence(&self) {
-        #[cfg(all(limen_target, target_arch = "riscv64"))]
+        #[cfg(all(
+            all(target_arch = "riscv64", target_os = "none"),
+            target_arch = "riscv64"
+        ))]
         synchronize_device();
-        #[cfg(not(any(test, all(limen_target, target_arch = "riscv64"))))]
+        #[cfg(not(any(
+            test,
+            all(
+                all(target_arch = "riscv64", target_os = "none"),
+                target_arch = "riscv64"
+            )
+        )))]
         unreachable!("RISC-V IOMMU ordering requires a native riscv64 target");
     }
 }
@@ -137,7 +152,7 @@ impl<'a> Registers<'a> {
         }
     }
 
-    #[cfg(limen_target)]
+    #[cfg(all(target_arch = "riscv64", target_os = "none"))]
     pub(super) fn release(self) -> RegisterWindow<'a> {
         self.window
     }

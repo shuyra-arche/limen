@@ -1,5 +1,6 @@
 //! Image-supplied storage for an original typed device root lifecycle.
 
+use super::peer::{self, Peer};
 use super::source::{ProvidedControl, RequesterProvider};
 use super::{Error, Leaf, LeafAccess, PreparedPage, RequesterBinding, UsePhase, typed::Owner};
 use crate::memory::mmu::{
@@ -15,13 +16,21 @@ use core::{any::Any, ptr};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Receipt {
     slot: usize,
+    detail: Option<peer::Binding>,
     generation: Generation,
+}
+
+impl Receipt {
+    pub fn detail(self) -> Option<peer::Binding> {
+        self.detail
+    }
 }
 
 /// Prepaid storage for the original native root, binding and retirement.
 /// The Image owns the slot before attachment and may recover it after return.
 pub struct RootSlot<M: TableMaterial, C: RequesterProvider> {
     owner: Option<Owner<M, C>>,
+    peer: peer::Native<C>,
     generation: Option<Generation>,
 }
 
@@ -29,6 +38,7 @@ impl<M: TableMaterial, C: RequesterProvider> RootSlot<M, C> {
     pub const fn new() -> Self {
         Self {
             owner: None,
+            peer: peer::Native::Idle,
             generation: None,
         }
     }
@@ -52,10 +62,14 @@ impl<M: TableMaterial, C: RequesterProvider> RootSlot<M, C> {
     }
 
     fn receipt(&self, generation: Generation) -> RequesterBinding {
-        RequesterBinding::Provided(Receipt {
+        Receipt {
+            detail: self
+                .owner()
+                .binding()
+                .and_then(|(binding, _)| C::describe(binding)),
             slot: ptr::from_ref(self).addr(),
             generation,
-        })
+        }
     }
 }
 
@@ -66,6 +80,20 @@ impl<M: TableMaterial, C: RequesterProvider> Default for RootSlot<M, C> {
 }
 
 pub(super) trait StoredRoot<M: TableMaterial> {
+    fn check_peer(
+        &self,
+        peer: &Peer,
+        controller: &ProvidedControl,
+        input: u32,
+        address: &RootAddress,
+        tag: u32,
+    ) -> Result<(), Error>;
+    fn advance_peer(
+        &mut self,
+        peer: &mut Peer,
+        controller: &mut ProvidedControl,
+        closing: bool,
+    ) -> Result<bool, Error>;
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
     fn root_id(&self) -> Option<TableId>;
@@ -98,6 +126,41 @@ pub(super) trait StoredRoot<M: TableMaterial> {
 }
 
 impl<M: TableMaterial, C: RequesterProvider> StoredRoot<M> for RootSlot<M, C> {
+    fn check_peer(
+        &self,
+        peer: &Peer,
+        controller: &ProvidedControl,
+        input: u32,
+        address: &RootAddress,
+        tag: u32,
+    ) -> Result<(), Error> {
+        let id = self.owner().idle().ok_or(Error::State)?.id();
+        if !address.matches(id) {
+            return Err(Error::Scope);
+        }
+        controller.get::<C>().ok_or(Error::Scope)?.check_pair(
+            input,
+            peer.input(),
+            address.physical(),
+            tag,
+        )
+    }
+    fn advance_peer(
+        &mut self,
+        peer: &mut Peer,
+        controller: &mut ProvidedControl,
+        closing: bool,
+    ) -> Result<bool, Error> {
+        let Some((binding, true)) = self.owner().binding() else {
+            return Err(Error::State);
+        };
+        self.peer.advance_bound(
+            peer,
+            controller.get_mut::<C>().ok_or(Error::Scope)?,
+            binding,
+            closing,
+        )
+    }
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -110,14 +173,11 @@ impl<M: TableMaterial, C: RequesterProvider> StoredRoot<M> for RootSlot<M, C> {
     }
 
     fn is_idle(&self) -> bool {
-        self.owner().idle().is_some()
+        self.owner().is_idle()
     }
 
     fn address(&self, mode: M::Mode) -> Result<RootAddress, TableError<M::Error>> {
-        self.owner()
-            .idle()
-            .ok_or(TableError::State)?
-            .observe_address(mode)
+        self.owner().address(mode)
     }
 
     unsafe fn prepare_idle_page(
@@ -174,6 +234,9 @@ impl<M: TableMaterial, C: RequesterProvider> StoredRoot<M> for RootSlot<M, C> {
 
     unsafe fn begin_withdrawal(&mut self, controller: &mut ProvidedControl) -> Result<(), Error> {
         let controller = controller.get_mut::<C>().ok_or(Error::Scope)?;
+        if !matches!(self.peer, peer::Native::Idle) {
+            return Err(Error::State);
+        }
         unsafe { self.owner_mut().begin_withdrawal(controller) }
             .map_err(|error| Error::Provider(C::report(error)))
     }

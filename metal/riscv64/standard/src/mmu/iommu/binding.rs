@@ -1,7 +1,7 @@
 //! Requester identity and the sequence retained by its original controller.
 
 use super::{Error, directory::Context, translation::Roots};
-use crate::model::{PhysicalAddress, PhysicalRange};
+use metal::model::{PhysicalAddress, PhysicalRange};
 
 /// Sequence resident with the original physical register scope. The
 /// composition owner preserves it across reset and re-admission.
@@ -47,8 +47,8 @@ impl Sequence {
 /// binding live and grants no access to its translation tables.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Binding {
-    pub(super) controller: PhysicalAddress,
-    pub(super) generation: u64,
+    pub(in crate::mmu) controller: PhysicalAddress,
+    pub(in crate::mmu) generation: u64,
     pub(super) context: Context<Roots>,
 }
 
@@ -71,5 +71,5 @@ impl Binding {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/memory/mmu/riscv64/external/iommu/binding.rs"]
+#[path = "../../../tests/mmu/iommu/binding.rs"]
 mod tests;

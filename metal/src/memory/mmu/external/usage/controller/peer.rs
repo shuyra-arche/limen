@@ -1,16 +1,11 @@
 //! The second original PCI source, its native command and independent DMA drain.
-use super::{Controller as NativeController, Error, RequesterBinding};
+use super::{Error, source::RequesterProvider};
 use crate::model::{ByteLength, ExternalAddress};
 use crate::{
     memory::{
         access::treaty::command::{CommandControl, Direction},
-        mmu::{
-            external::iommu::{self, Binding, Controller},
-            table::{RootAddress, TableId},
-            treaty::{
-                BindingChange, BindingControl, BindingEffect, BindingProgress, BindingRejection,
-                BindingSubmission,
-            },
+        mmu::treaty::{
+            BindingChange, BindingEffect, BindingProgress, BindingRejection, BindingSubmission,
         },
     },
     pci::EcamBusMaster,
@@ -26,14 +21,25 @@ pub struct RequesterPeer {
 pub struct Peer {
     pub(crate) control: RequesterPeer,
     pub(crate) input: u32,
-    native: Native,
+    binding: Option<Binding>,
+    ready: bool,
     pub(crate) pending: bool,
 }
 
-enum Native {
+/// Read-only identity of the original controller-issued directory entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Binding {
+    pub controller: crate::model::PhysicalAddress,
+    pub generation: u64,
+    pub input: u32,
+    pub root: crate::model::PhysicalAddress,
+    pub tag: u32,
+}
+
+pub(super) enum Native<C: RequesterProvider> {
     Idle,
-    Pending(BindingChange<Controller<'static>>),
-    Active(Binding),
+    Pending(BindingChange<C>),
+    Active(C::Binding),
 }
 
 impl Peer {
@@ -61,7 +67,7 @@ impl Peer {
     }
 
     pub fn into_control(self) -> RequesterPeer {
-        assert!(!self.pending && matches!(self.native, Native::Idle));
+        assert!(!self.pending && self.binding.is_none());
         self.control
     }
 
@@ -69,53 +75,17 @@ impl Peer {
         Self {
             control,
             input,
-            native: Native::Idle,
+            binding: None,
+            ready: false,
             pending: false,
         }
     }
     pub fn binding(&self) -> Option<Binding> {
-        match self.native {
-            Native::Idle => None,
-            Native::Pending(change) => Some(change.effect().binding()),
-            Native::Active(binding) => Some(binding),
-        }
-    }
-
-    pub(super) fn check(
-        &self,
-        controller: &Controller<'_>,
-        primary: u32,
-        root: TableId,
-        address: &RootAddress,
-        tag: u32,
-    ) -> Result<(), Error> {
-        if !address.matches(root) {
-            return Err(Error::Scope);
-        }
-        controller
-            .check_pair(primary, self.input, address.physical(), tag)
-            .map_err(Error::Iommu)
-    }
-
-    pub fn advance_bound(
-        &mut self,
-        controller: &mut NativeController,
-        primary: RequesterBinding,
-        closing: bool,
-    ) -> Result<bool, Error> {
-        match (controller, primary) {
-            (NativeController::Riscv(controller), RequesterBinding::Riscv(binding)) => {
-                match self.advance(controller, binding, closing) {
-                    Err(iommu::Error::Busy) => Ok(false),
-                    other => other.map_err(Error::Iommu),
-                }
-            }
-            _ => Err(Error::Iommu(iommu::Error::Stale)),
-        }
+        self.binding
     }
 
     pub fn ready(&self) -> bool {
-        matches!(self.native, Native::Active(_))
+        self.ready
     }
 
     pub fn stopped(&mut self) -> Result<bool, Error> {
@@ -165,18 +135,40 @@ impl Peer {
         }
         self.stopped()
     }
+}
+
+impl<C: RequesterProvider> Native<C> {
+    pub(super) fn advance_bound(
+        &mut self,
+        peer: &mut Peer,
+        controller: &mut C,
+        primary: C::Binding,
+        closing: bool,
+    ) -> Result<bool, Error> {
+        let result = self.advance(controller, primary, peer.input, closing);
+        peer.ready = matches!(self, Self::Active(_));
+        peer.binding = match self {
+            Self::Idle => None,
+            Self::Pending(change) => C::describe(change.effect().binding()),
+            Self::Active(binding) => C::describe(*binding),
+        };
+        match result {
+            Err(error) if error == C::busy() => Ok(false),
+            other => other.map_err(|error| Error::Provider(C::report(error))),
+        }
+    }
 
     fn advance(
         &mut self,
-        controller: &mut Controller<'_>,
-        primary: Binding,
+        controller: &mut C,
+        primary: C::Binding,
+        input: u32,
         closing: bool,
-    ) -> Result<bool, iommu::Error> {
-        match self.native {
+    ) -> Result<bool, C::Error> {
+        match *self {
             Native::Idle if closing => return Ok(true),
             Native::Idle => {
-                let mut target = primary.context();
-                target.device = self.input;
+                let target = C::peer_context(primary, input)?;
                 self.retain_submission(unsafe { controller.begin_binding(target) })?;
             }
             Native::Active(_) if !closing => return Ok(true),
@@ -185,12 +177,12 @@ impl Peer {
             }
             Native::Pending(change) => match controller.observe_change(change) {
                 BindingProgress::Pending => {}
-                BindingProgress::Stale => return Err(iommu::Error::Stale),
+                BindingProgress::Stale => return Err(C::stale()),
                 BindingProgress::Unconfirmed(error) => return Err(error),
                 BindingProgress::Confirmed(BindingEffect::Bound(binding)) => {
-                    self.native = Native::Active(binding);
+                    *self = Native::Active(binding);
                 }
-                BindingProgress::Confirmed(BindingEffect::Unbound(_)) => self.native = Native::Idle,
+                BindingProgress::Confirmed(BindingEffect::Unbound(_)) => *self = Native::Idle,
                 BindingProgress::Confirmed(BindingEffect::Refreshed(_, _)) => {
                     unreachable!("peer binding cannot initiate a refresh")
                 }
@@ -199,16 +191,13 @@ impl Peer {
         Ok(false)
     }
 
-    fn retain_submission(
-        &mut self,
-        submission: BindingSubmission<Controller<'_>>,
-    ) -> Result<(), iommu::Error> {
+    fn retain_submission(&mut self, submission: BindingSubmission<C>) -> Result<(), C::Error> {
         let (change, result) = match submission {
             Ok(change) => (change, Ok(())),
             Err(BindingRejection::Unconfirmed { change, error }) => (change, Err(error)),
             Err(BindingRejection::Rejected(error)) => return Err(error),
         };
-        self.native = Native::Pending(change);
+        *self = Native::Pending(change);
         result
     }
 }

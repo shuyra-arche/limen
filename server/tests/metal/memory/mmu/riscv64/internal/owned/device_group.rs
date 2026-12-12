@@ -9,7 +9,7 @@ pub(super) fn recover(
     owner: &mut external::Custody,
     context: nest::DeckId,
     source: &'static external::RequesterSlot,
-) -> metal::memory::mmu::external::iommu::Binding {
+) -> metal::memory::mmu::external::usage::controller::peer::Binding {
     // The issuing holding has gone. The independent owner locates the original
     // live worker from Context and source records and can only advance its cleanup.
     assert_eq!(
@@ -56,7 +56,10 @@ pub(super) fn recover(
         nest.settle_requester_exclusion(duty, source),
         Err(nest::Error::Busy)
     );
-    assert!(matches!(source.reclaim_pair(), Err(nest::Error::Busy)));
+    assert!(matches!(
+        source.reclaim_pair::<external::Provided<metal_riscv64::mmu::iommu::Controller>>(),
+        Err(nest::Error::Busy)
+    ));
     assert_eq!(
         owner.advance_projection(duty.projection, Fast),
         Ok(ViewProgress::Pending)

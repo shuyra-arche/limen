@@ -1,8 +1,9 @@
 //! Whole-group protection of fixed coherent DMA through RISC-V DDTP Off/Bare.
 //! The platform retains all affected sources and grants before selecting Bare.
 use super::selection::Selection;
-use crate::model::{ExternalRange, PhysicalRange};
-use crate::{
+use super::super::{DeviceOrder,Directory,Error};
+use metal::model::{ExternalRange, PhysicalRange};
+use metal::{
     description::treaty::devicetree::Node,
     memory::{
         access::treaty::{
@@ -10,7 +11,6 @@ use crate::{
             ram::{MappedRange, RetainedRange},
             register::RegisterWindow,
         },
-        mmu::external::iommu::{DeviceOrder, Directory, Error},
     },
     pci::EcamBusMaster,
 };
@@ -80,7 +80,7 @@ impl<D: CommandControl + 'static> Member<D> {
             {
                 return Err(Error::Address);
             }
-            let scope = crate::memory::mmu::external::iommu::registers(controller)
+            let scope = crate::mmu::iommu::registers(controller)
                 .map_err(|_| Error::Address)?
                 .ok_or(Error::Address)?;
             if grant.ram.physical().length() != bus.length()

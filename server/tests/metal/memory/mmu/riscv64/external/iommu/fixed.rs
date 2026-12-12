@@ -6,14 +6,14 @@ use core::{
 };
 use metal::memory::access::treaty::command::{CommandControl, Direction};
 use metal::model::{ByteLength, ExternalAddress, ExternalRange, PhysicalAddress};
-use metal::{
-    description::treaty::devicetree::{DeviceTree, Node},
-    memory::{
-        access::treaty::{ram::MappedRange, register::RegisterWindow},
-        mmu::external::iommu::{
-            DeviceOrder, Error,
-            fixed::{Grant, Group, Member, Progress},
-        },
+use {
+    metal::{
+        description::treaty::devicetree::{DeviceTree, Node},
+        memory::access::treaty::{ram::MappedRange, register::RegisterWindow},
+    },
+    metal_riscv64::mmu::iommu::{
+        DeviceOrder, Error,
+        fixed::{Grant, Group, Member, Progress},
     },
 };
 

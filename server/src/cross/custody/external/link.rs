@@ -655,7 +655,7 @@ impl Custody {
             if phase == UsePhase::Active
                 && let Some(peer) = &mut local.peer
             {
-                match peer.advance_bound(controller, binding, association.withdrawing) {
+                match custody.advance_peer(peer, controller, association.withdrawing) {
                     Ok(true) => {}
                     Ok(false) => {
                         return Ok(RequesterProgress::Pending);

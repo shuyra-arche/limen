@@ -1,14 +1,17 @@
 //! Owned Sv39 device pages and their original native directory bindings.
-#[cfg(limen_target)]
-pub use crate::memory::mmu::external::table::Root;
+#[cfg(all(target_arch = "riscv64", target_os = "none"))]
+pub use metal::memory::mmu::external::table::Root;
 
 use super::{
     Context, Controller, Error,
     translation::{Access, Roots, Sv39},
 };
-#[cfg(all(limen_target, target_arch = "riscv64"))]
-use crate::memory::access::treaty::register::synchronize_device;
-use crate::memory::mmu::{
+#[cfg(all(
+    all(target_arch = "riscv64", target_os = "none"),
+    target_arch = "riscv64"
+))]
+use metal::memory::access::treaty::register::synchronize_device;
+use metal::memory::mmu::{
     external::{
         table::{self, Format, LeafAccess},
         usage::TreeBinding,
@@ -16,7 +19,7 @@ use crate::memory::mmu::{
     table::{TableError, TableId, TableStore},
     treaty::TableMaterial,
 };
-use crate::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 impl From<Access> for LeafAccess {
     fn from(access: Access) -> Self {
@@ -33,7 +36,7 @@ unsafe impl Format for Sv39 {
         3
     }
     fn accepts_iova(self, address: u64) -> bool {
-        crate::memory::mmu::sv::is_canonical(address, 39)
+        metal::memory::mmu::sv::is_canonical(address, 39)
     }
     fn table_page(self, address: u64) -> bool {
         self.branch_entry(PhysicalAddress::new(address)).is_ok()
@@ -50,7 +53,10 @@ unsafe impl Format for Sv39 {
         self.leaf_entry(PhysicalAddress::new(frame), access).ok()
     }
     unsafe fn publish(self, _bytes: *const u8, _length: usize) {
-        #[cfg(all(limen_target, target_arch = "riscv64"))]
+        #[cfg(all(
+            all(target_arch = "riscv64", target_os = "none"),
+            target_arch = "riscv64"
+        ))]
         synchronize_device();
     }
 }

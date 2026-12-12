@@ -6,14 +6,13 @@ use crate::description::treaty::acpi::Acpi;
 use crate::model::PhysicalRange;
 use crate::{
     description::treaty::devicetree::{DeviceTree, NodeId},
-    memory::mmu::external::iommu,
     pci::EcamBusMaster,
 };
 use core::any::Any;
 
 /// The source owner retains both independent controls. The first supported
 /// profile dedicates this controller to the slot until it is reclaimed.
-pub struct RequesterControl<C = iommu::Controller<'static>> {
+pub struct RequesterControl<C> {
     pub controller: C,
     pub function: EcamBusMaster<'static>,
 }
@@ -43,48 +42,6 @@ pub fn dt_input(
     }
     Ok(route.input)
 }
-impl RequesterControl<NativeController> {
-    pub(crate) fn dt_input(
-        &self,
-        tree: &DeviceTree<'_>,
-        host: NodeId<'_>,
-        rid: u16,
-    ) -> Result<u32, Error> {
-        match &self.controller {
-            NativeController::Riscv(c) => dt_input(
-                tree,
-                host,
-                rid,
-                self.function.physical(),
-                c.registers(),
-                |n| iommu::registers(n).ok().flatten(),
-            ),
-            _ => Err(Error::Scope),
-        }
-    }
-}
-impl RequesterControl<NativeController> {
-    pub fn rv_route(
-        &self,
-        tree: &DeviceTree<'_>,
-        host: NodeId<'_>,
-        rid: u16,
-        function: &EcamBusMaster<'_>,
-    ) -> Result<u32, Error> {
-        match &self.controller {
-            NativeController::Riscv(controller) => dt_input(
-                tree,
-                host,
-                rid,
-                function.physical(),
-                controller.registers(),
-                |node| iommu::registers(node).ok().flatten(),
-            ),
-            _ => Err(Error::Scope),
-        }
-    }
-}
-
 /// The firmware description supplied by the trusted boot path for one PCI input.
 pub enum Route<'a, 'fw> {
     DeviceTree(&'a DeviceTree<'fw>, NodeId<'fw>, u16),
@@ -94,14 +51,19 @@ pub enum Route<'a, 'fw> {
 
 impl RequesterControl<NativeController> {
     pub fn input(&self, route: Route<'_, '_>) -> Result<u32, Error> {
-        if let NativeController::Provided(control) = &self.controller {
-            return control.0.qualify(route, self.function.physical());
-        }
-        match route {
-            Route::DeviceTree(tree, host, rid) => self.dt_input(tree, host, rid),
-            #[cfg(target_arch = "x86_64")]
-            Route::Acpi(..) => Err(Error::Scope),
-        }
+        self.controller.0.qualify(route, self.function.physical())
+    }
+
+    pub fn peer_route(
+        &self,
+        tree: &DeviceTree<'_>,
+        host: NodeId<'_>,
+        rid: u16,
+        function: &EcamBusMaster<'_>,
+    ) -> Result<u32, Error> {
+        self.controller
+            .0
+            .qualify(Route::DeviceTree(tree, host, rid), function.physical())
     }
 }
 
@@ -118,6 +80,28 @@ pub unsafe trait RequesterProvider:
     fn qualify(&self, route: Route<'_, '_>, function: PhysicalRange) -> Result<u32, Error>;
 
     fn report(error: Self::Error) -> u32;
+
+    /// Paired sources require preflight of both positions on the original unit.
+    /// The default admits no additional member.
+    fn check_pair(
+        &self,
+        _first: u32,
+        _second: u32,
+        _root: crate::model::PhysicalAddress,
+        _tag: u32,
+    ) -> Result<(), Error> {
+        Err(Error::Scope)
+    }
+
+    /// Describe an actual retained binding without granting command authority.
+    fn describe(_binding: Self::Binding) -> Option<super::peer::Binding> {
+        None
+    }
+
+    /// Preserve the actual primary context when adding a second input.
+    fn peer_context(_binding: Self::Binding, _input: u32) -> Result<Self::Context, Self::Error> {
+        Err(Self::stale())
+    }
 }
 
 trait ProviderControl {
@@ -143,6 +127,9 @@ impl<C: RequesterProvider> ProviderControl for C {
 pub struct ProvidedControl(&'static mut dyn ProviderControl);
 
 impl ProvidedControl {
+    pub(super) fn get<C: RequesterProvider>(&self) -> Option<&C> {
+        self.0.as_any().downcast_ref::<C>()
+    }
     pub(super) fn get_mut<C: RequesterProvider>(&mut self) -> Option<&mut C> {
         self.0.as_any_mut().downcast_mut::<C>()
     }
@@ -178,45 +165,23 @@ impl<C: RequesterProvider> sealed::Sealed for Provided<C> {}
 
 impl<C: RequesterProvider> SourceProvider for Provided<C> {
     fn retain(self) -> NativeController {
-        NativeController::Provided(ProvidedControl(self.0))
+        ProvidedControl(self.0)
     }
 
     fn matches(control: &NativeController) -> bool {
-        matches!(control, NativeController::Provided(control) if control.0.as_any().is::<C>())
+        control.0.as_any().is::<C>()
     }
 
     fn recover(control: NativeController) -> Result<Self, NativeController> {
-        match control {
-            NativeController::Provided(control) if control.0.as_any().is::<C>() => {
-                let original = control
-                    .0
-                    .as_any_mut()
-                    .downcast_mut::<C>()
-                    .expect("original provider type");
-                Ok(Self(original))
-            }
-            other => Err(other),
+        if !Self::matches(&control) {
+            return Err(control);
         }
+        Ok(Self(
+            control
+                .0
+                .as_any_mut()
+                .downcast_mut::<C>()
+                .expect("original provider type"),
+        ))
     }
 }
-
-macro_rules! source_provider {
-    ($backend:ident, $variant:ident) => {
-        impl sealed::Sealed for $backend::Controller<'static> {}
-        impl SourceProvider for $backend::Controller<'static> {
-            fn retain(self) -> NativeController {
-                NativeController::$variant(self)
-            }
-            fn matches(control: &NativeController) -> bool {
-                matches!(control, NativeController::$variant(_))
-            }
-            fn recover(control: NativeController) -> Result<Self, NativeController> {
-                match control {
-                    NativeController::$variant(original) => Ok(original),
-                    other => Err(other),
-                }
-            }
-        }
-    };
-}
-source_provider!(iommu, Riscv);

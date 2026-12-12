@@ -1,5 +1,5 @@
 use super::iommu;
-use crate::memory::mmu::treaty::{
+use metal::memory::mmu::treaty::{
     BindingChange, BindingCommand, BindingControl, BindingEffect, BindingObservation,
     BindingRejection, BindingSubmission,
 };
@@ -63,6 +63,63 @@ unsafe impl BindingControl for iommu::Controller<'_> {
                 Err(iommu::Error::Busy) => Ok(None),
                 Err(error) => Err(error),
             }
+        })
+    }
+}
+
+use metal::{
+    memory::mmu::external::usage::{
+        Error,
+        controller::{
+            peer,
+            source::{RequesterProvider, Route, dt_input},
+        },
+    },
+    model::{PhysicalAddress, PhysicalRange},
+};
+// Each member uses its separately checked original directory entry. Peer
+// creation changes only the requester input of the admitted primary context.
+unsafe impl RequesterProvider for iommu::Controller<'static> {
+    fn qualify(&self, route: Route<'_, '_>, function: PhysicalRange) -> Result<u32, Error> {
+        match route {
+            Route::DeviceTree(tree, host, rid) => {
+                dt_input(tree, host, rid, function, self.registers(), |node| {
+                    iommu::registers(node).ok().flatten()
+                })
+            }
+            #[cfg(target_arch = "x86_64")]
+            Route::Acpi(..) => Err(Error::Scope),
+        }
+    }
+    fn report(error: Self::Error) -> u32 {
+        error as u32
+    }
+    fn check_pair(
+        &self,
+        first: u32,
+        second: u32,
+        root: PhysicalAddress,
+        tag: u32,
+    ) -> Result<(), Error> {
+        self.check_pair(first, second, root, tag)
+            .map_err(|e| Error::Provider(Self::report(e)))
+    }
+    fn peer_context(binding: Self::Binding, input: u32) -> Result<Self::Context, Self::Error> {
+        let mut context = binding.context();
+        context.device = input;
+        Ok(context)
+    }
+    fn describe(binding: Self::Binding) -> Option<peer::Binding> {
+        let context = binding.context();
+        let iommu::translation::Roots::Single(root) = context.root else {
+            return None;
+        };
+        Some(peer::Binding {
+            controller: binding.controller,
+            generation: binding.generation,
+            input: context.device,
+            root,
+            tag: context.pscid,
         })
     }
 }

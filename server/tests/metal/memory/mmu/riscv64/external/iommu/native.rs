@@ -13,11 +13,9 @@ use metal::memory::mmu::treaty::{BindingControl, BindingEffect, BindingRejection
 use metal::model::{InternalAddress, PhysicalAddress};
 use {
     limen_server::entry::boot::Boot,
-    metal::memory::{
-        access::treaty::register::RegisterWindow,
-        mmu::external::iommu::{
-            self, Context, Controller, DeviceOrder, Directory, Effect, Refresh, Sequence, Storage,
-        },
+    metal::memory::access::treaty::register::RegisterWindow,
+    metal_riscv64::mmu::iommu::{
+        self, Context, Controller, DeviceOrder, Directory, Effect, Refresh, Sequence, Storage,
     },
 };
 

@@ -1,7 +1,6 @@
 //! Retain the original tree until its native directory and withdrawal settle.
 use super::{Format, Root, TreeBinding};
 use crate::memory::mmu::{
-    external::iommu::{Binding, Command, Controller, Error, Refresh, translation::Sv39},
     table::{RootAddress, TableId},
     treaty::{BindingCommand, BindingEffect, BindingProgress, BindingRejection, TableMaterial},
 };
@@ -138,37 +137,5 @@ impl<M: TableMaterial, F: Format, B: Copy + Eq, R: Copy + Eq, I: Copy + Eq> Usag
         } else {
             Err(self)
         }
-    }
-}
-
-impl<M: TableMaterial> Root<M, Sv39> {
-    /// # Safety
-    /// Meet the native Sv39 binding contract and retain the original requester.
-    pub unsafe fn begin_binding(
-        self,
-        controller: &mut Controller<'_>,
-        address: &RootAddress,
-        device: u32,
-        pscid: u32,
-    ) -> Result<Usage<M, Sv39, Binding, Refresh, Command>, (Self, Error)> {
-        unsafe { self.begin_native(controller, address, device, pscid) }
-    }
-}
-
-impl<M: TableMaterial> Usage<M, Sv39, Binding, Refresh, Command> {
-    pub fn observe(
-        &mut self,
-        controller: &mut Controller<'_>,
-    ) -> Result<UsagePhase<Command>, Error> {
-        self.observe_native(controller)
-    }
-
-    /// # Safety
-    /// Stop the original requester and satisfy its native withdrawal contract.
-    pub unsafe fn begin_withdrawal(
-        &mut self,
-        controller: &mut Controller<'_>,
-    ) -> Result<(), Error> {
-        unsafe { self.withdraw_native(controller) }
     }
 }

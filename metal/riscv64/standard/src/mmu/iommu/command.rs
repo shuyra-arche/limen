@@ -235,5 +235,5 @@ impl Slot<'_> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/memory/mmu/riscv64/external/iommu/command.rs"]
+#[path = "../../../tests/mmu/iommu/command.rs"]
 mod tests;

@@ -31,9 +31,9 @@ pub(super) struct Controls<'a> {
     host: NodeId<'a>,
 }
 pub(super) use iommu::translation::Sv39;
-use metal::memory::{
-    access::treaty::register::RegisterWindow,
-    mmu::{external::iommu, table::TableStore},
+use {
+    metal::memory::{access::treaty::register::RegisterWindow, mmu::table::TableStore},
+    metal_riscv64::mmu::iommu,
 };
 
 type DeviceTable = TableStore<CellPage, Sv39>;
@@ -250,8 +250,10 @@ pub(super) fn with_controller(
         unsafe { EcamBusMaster::admit(config, || asm!("fence iorw, iorw", options(nostack))) }
             .ok()
             .unwrap();
+    static mut CONTROLLER: MaybeUninit<iommu::Controller<'static>> = MaybeUninit::uninit();
+    let original = unsafe { (&mut *(&raw mut CONTROLLER)).write(controller) };
     let mut original = external::RequesterControl {
-        controller,
+        controller: external::Provided::new(original),
         function: source,
     };
     assert!(!original.function.enabled().unwrap());
@@ -299,7 +301,9 @@ pub(super) fn with_controller(
         Err(nest::Error::Shut)
     );
     PRIOR_QUALIFICATION.close().unwrap();
-    let original = prior.reclaim::<iommu::Controller>().unwrap();
+    let original = prior
+        .reclaim::<external::Provided<iommu::Controller>>()
+        .unwrap();
     let (original, error) = unsafe {
         external::RequesterSlot::admit(
             &PRIOR_QUALIFICATION,
@@ -378,16 +382,23 @@ pub(super) fn with_controller(
     check(profile, slot, prior.id());
     slot.detach_command().unwrap();
     assert!(matches!(
-        slot.reclaim::<iommu::Controller>(),
+        slot.reclaim::<external::Provided<iommu::Controller>>(),
         Err(nest::Error::Busy)
     ));
     let (
         external::RequesterControl {
-            mut controller,
+            controller,
             mut function,
         },
         mut peer,
-    ) = slot.reclaim_pair().unwrap();
+    ) = slot
+        .reclaim_pair::<external::Provided<metal_riscv64::mmu::iommu::Controller>>()
+        .unwrap();
+    let controller = controller.into_original();
+    assert_eq!(
+        ptr::from_mut(controller).addr(),
+        (&raw mut CONTROLLER).addr()
+    );
     assert_eq!(function.physical(), controls.config);
     assert_eq!(peer.function.physical(), controls.peer_config);
     assert!(!peer.function.enabled().unwrap());
@@ -455,10 +466,17 @@ impl Fixture {
         context_supply: &'static PendPool<nest::DeckPermit>,
     ) -> Self {
         let id = self.root.id();
-        let (root, error) = unsafe {
-            external::attach_owned(
+        let ((root, _slot), error) = unsafe {
+            external::attach_owned_provided(
                 owner,
                 self.root,
+                {
+                    static mut ROOT_SLOT: external::RootSlot<
+                        limen_server::basis::cell::table::CellPage,
+                        metal_riscv64::mmu::iommu::Controller<'static>,
+                    > = external::RootSlot::new();
+                    &mut *(&raw mut ROOT_SLOT)
+                },
                 {
                     static CLOSE: DeckClose = DeckClose::new();
                     DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
@@ -487,9 +505,16 @@ impl Fixture {
         let original = self.root.id();
         // The sole original was frozen empty and has never been installed.
         let (mut native, admin, _) = unsafe {
-            external::attach_owned(
+            external::attach_owned_provided(
                 owner,
                 self.root,
+                {
+                    static mut ROOT_SLOT: external::RootSlot<
+                        limen_server::basis::cell::table::CellPage,
+                        metal_riscv64::mmu::iommu::Controller<'static>,
+                    > = external::RootSlot::new();
+                    &mut *(&raw mut ROOT_SLOT)
+                },
                 {
                     static CLOSE: DeckClose = DeckClose::new();
                     DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
@@ -585,9 +610,16 @@ pub(super) fn check_binding(
     );
     let original = page.root.id();
     let (mut native, admin, _) = unsafe {
-        external::attach_owned(
+        external::attach_owned_provided(
             owner,
             page.root,
+            {
+                static mut ROOT_SLOT: external::RootSlot<
+                    limen_server::basis::cell::table::CellPage,
+                    metal_riscv64::mmu::iommu::Controller<'static>,
+                > = external::RootSlot::new();
+                &mut *(&raw mut ROOT_SLOT)
+            },
             {
                 static CLOSE: DeckClose = DeckClose::new();
                 DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
@@ -633,7 +665,9 @@ pub(super) fn check_binding(
     assert_eq!(
         native.bind_requester(id, bind, source, 1 << 20, Fast),
         Err(nest::Error::External(
-            metal::memory::mmu::external::usage::controller::Error::Iommu(iommu::Error::Address)
+            metal::memory::mmu::external::usage::controller::Error::Provider(
+                iommu::Error::Address as u32
+            )
         ))
     );
     assert_eq!(source.association(), Ok(None));
@@ -645,12 +679,11 @@ pub(super) fn check_binding(
     );
     let first = native.bind_requester(id, bind, source, 5, Fast).unwrap();
     assert_eq!(native.observe_deck(id).unwrap().root, Some(original));
-    let metal::memory::mmu::external::usage::controller::RequesterBinding::Riscv(first_binding) =
-        first.binding
-    else {
-        panic!("original RV64 requester binding");
-    };
-    assert_eq!(first_binding.context().device, u32::from(RID));
+    let first_binding = first
+        .binding
+        .detail()
+        .expect("original RV64 requester binding");
+    assert_eq!(first_binding.input, u32::from(RID));
     assert_eq!(source.association(), Ok(Some(first)));
     assert_eq!(
         native.bind_requester(id, bind, source, 5, Fast),
@@ -663,7 +696,7 @@ pub(super) fn check_binding(
         Ok(Some(source.id()))
     );
     assert!(matches!(
-        source.reclaim::<iommu::Controller>(),
+        source.reclaim::<external::Provided<iommu::Controller>>(),
         Err(nest::Error::Busy)
     ));
     for _ in 0..100_000 {

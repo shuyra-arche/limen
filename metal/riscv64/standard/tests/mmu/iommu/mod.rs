@@ -1,5 +1,5 @@
 use super::{Directory, Error, registers::DirectoryWord};
-use crate::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 #[test]
 fn directory_readback_checks_the_installed_root() {
@@ -75,8 +75,8 @@ fn description_keeps_the_original_capability_and_control_words() {
 #[test]
 fn first_stage_tables_check_native_format_geometry_and_exact_bounds() {
     use super::{Profile, translation::Sv39};
-    use crate::memory::mmu::treaty::TableFormat;
     use core::mem::MaybeUninit;
+    use metal::memory::mmu::treaty::TableFormat;
     let profile = Profile {
         sv39: true,
         sv39x4: false,

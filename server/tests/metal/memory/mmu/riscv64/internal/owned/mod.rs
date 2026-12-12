@@ -642,9 +642,16 @@ fn check_contexts(
     static FILL: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     let (other_root, _) = device_projection::empty_path(tree, format, 6);
     let (mut other_custody, other_admin, _) = unsafe {
-        external::attach_owned(
+        external::attach_owned_provided(
             owner,
             other_root,
+            {
+                static mut ROOT_SLOT: external::RootSlot<
+                    limen_server::basis::cell::table::CellPage,
+                    metal_riscv64::mmu::iommu::Controller<'static>,
+                > = external::RootSlot::new();
+                &mut *(&raw mut ROOT_SLOT)
+            },
             {
                 static CLOSE: DeckClose = DeckClose::new();
                 DeckPublication::new(RootSupply::new(context_supply, &FILL), &CLOSE)

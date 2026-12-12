@@ -20,10 +20,8 @@ use {
         },
         nest::{MemoRetirement, Placement, ViewProgress},
     },
-    metal::memory::mmu::{
-        external::iommu::{table::Root, translation::Sv39},
-        table::{TableBranch, TableStore},
-    },
+    metal::memory::mmu::table::{TableBranch, TableStore},
+    metal_riscv64::mmu::iommu::{table::Root, translation::Sv39},
 };
 
 #[path = "../../../../../../basis/ordinary_ram/closing.rs"]
@@ -128,9 +126,16 @@ fn third_view(
     static ACCESS: UseReceiver = UseReceiver::new();
     let (root, pte) = empty_path(tree, format, 3);
     let (mut native, admin, _) = unsafe {
-        external::attach_owned(
+        external::attach_owned_provided(
             owner,
             root,
+            {
+                static mut ROOT_SLOT: external::RootSlot<
+                    limen_server::basis::cell::table::CellPage,
+                    metal_riscv64::mmu::iommu::Controller<'static>,
+                > = external::RootSlot::new();
+                &mut *(&raw mut ROOT_SLOT)
+            },
             {
                 static CLOSE: DeckClose = DeckClose::new();
                 DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
@@ -202,9 +207,16 @@ pub(super) fn check(
     let before = tree.allowance.balance().unwrap();
     let (root, pte) = empty_path(tree, format, 0);
     let (mut native, admin, _) = unsafe {
-        external::attach_owned(
+        external::attach_owned_provided(
             owner,
             root,
+            {
+                static mut ROOT_SLOT: external::RootSlot<
+                    limen_server::basis::cell::table::CellPage,
+                    metal_riscv64::mmu::iommu::Controller<'static>,
+                > = external::RootSlot::new();
+                &mut *(&raw mut ROOT_SLOT)
+            },
             {
                 static CLOSE: DeckClose = DeckClose::new();
                 DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
@@ -523,16 +535,12 @@ pub(super) fn check(
         Err(nest::Error::Scope)
     );
     let old_peer = source.observe_pair(read).unwrap().peer.unwrap();
-    let metal::memory::mmu::external::usage::controller::RequesterBinding::Riscv(read_binding) =
-        read.binding
-    else {
-        panic!("original RV64 read binding");
-    };
-    let primary_route = read_binding.context();
-    assert_eq!(primary_route.device, 0x30);
-    assert_eq!(old_peer.context().device, 0x38);
-    assert_eq!(old_peer.context().root, primary_route.root);
-    assert_eq!(old_peer.context().pscid, primary_route.pscid);
+    let read_binding = read.binding.detail().expect("original RV64 read binding");
+    let primary_route = read_binding;
+    assert_eq!(primary_route.input, 0x30);
+    assert_eq!(old_peer.input, 0x38);
+    assert_eq!(old_peer.root, primary_route.root);
+    assert_eq!(old_peer.tag, primary_route.tag);
     device::REVOKE_AT_ISSUE
         .acquire(|slot| *slot = Some(revoke))
         .unwrap();
@@ -701,14 +709,21 @@ pub(super) fn check(
     successor.release().unwrap();
     let next_peer = source.observe_pair(next).unwrap().peer.unwrap();
     assert_ne!(next_peer, old_peer);
-    assert_eq!(next_peer.context(), old_peer.context());
+    assert_eq!(
+        (next_peer.input, next_peer.root, next_peer.tag),
+        (old_peer.input, old_peer.root, old_peer.tag)
+    );
+    assert_ne!(next_peer.generation, old_peer.generation);
     assert_ne!(next, read);
-    let metal::memory::mmu::external::usage::controller::RequesterBinding::Riscv(next_binding) =
-        next.binding
-    else {
-        panic!("original RV64 successor binding");
-    };
-    assert_eq!(next_binding.context(), read_binding.context());
+    let next_binding = next
+        .binding
+        .detail()
+        .expect("original RV64 successor binding");
+    assert_eq!(
+        (next_binding.input, next_binding.root, next_binding.tag),
+        (read_binding.input, read_binding.root, read_binding.tag)
+    );
+    assert_ne!(next_binding.generation, read_binding.generation);
     assert_eq!(
         source.observe_pair(read).map(|v| v.pending),
         Err(nest::Error::Gone)

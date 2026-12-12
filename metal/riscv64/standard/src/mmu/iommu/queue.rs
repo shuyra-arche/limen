@@ -250,5 +250,5 @@ impl Queue {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/memory/mmu/riscv64/external/iommu/queue.rs"]
+#[path = "../../../tests/mmu/iommu/queue.rs"]
 mod tests;

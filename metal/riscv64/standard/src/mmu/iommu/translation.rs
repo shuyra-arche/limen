@@ -1,7 +1,7 @@
 //! Sv39 and nested Sv39/Sv39x4 for unprivileged device requests with no process ID.
 
 use super::{Error, PhysicalAddress, Profile};
-use crate::memory::mmu::sv::{ACCESSED, DIRTY, PAGE_BYTES, PageNumber, READ, USER, WRITE};
+use metal::memory::mmu::sv::{ACCESSED, DIRTY, PAGE_BYTES, PageNumber, READ, USER, WRITE};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {

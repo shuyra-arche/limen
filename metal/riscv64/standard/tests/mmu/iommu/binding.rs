@@ -14,7 +14,7 @@ fn a_prepared_binding_leaves_one_queue_identity_at_sequence_exhaustion() {
 
 #[test]
 fn sequence_cannot_move_to_another_register_scope() {
-    use crate::model::ByteLength;
+    use metal::model::ByteLength;
     let mut sequence = Sequence::FRESH;
     let bytes = ByteLength::new(4096);
     let first = PhysicalAddress::new(0x1000).range(bytes).unwrap();

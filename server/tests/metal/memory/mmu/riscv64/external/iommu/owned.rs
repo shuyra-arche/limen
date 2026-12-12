@@ -19,12 +19,10 @@ use {
         entry::boot::Boot,
         sync::treaty::TurnMode::Fast,
     },
-    metal::memory::mmu::{
-        external::iommu::{
-            table::{Root, map_leaf},
-            translation::{Access, Sv39},
-        },
-        table::{TableBranch, TableError, TableId, TableProgress, TableStore},
+    metal::memory::mmu::table::{TableBranch, TableError, TableId, TableProgress, TableStore},
+    metal_riscv64::mmu::iommu::{
+        table::{Root, map_leaf},
+        translation::{Access, Sv39},
     },
 };
 
@@ -198,22 +196,22 @@ pub(super) fn check(
     let charged = allowance.balance().unwrap();
     assert_ne!(charged, original);
     order();
-    let (tree, error) = unsafe { tree.begin_binding(controller, &root_address, u32::MAX, 9) }
+    let (tree, error) = unsafe { tree.begin_native(controller, &root_address, u32::MAX, 9) }
         .err()
         .unwrap();
     assert_eq!(tree.id(), r);
     assert_eq!(error, iommu::Error::Address);
-    let mut usage = unsafe { tree.begin_binding(controller, &root_address, endpoint.input(), 9) }
+    let mut usage = unsafe { tree.begin_native(controller, &root_address, endpoint.input(), 9) }
         .ok()
         .unwrap();
     assert!(matches!(usage.phase(), UsagePhase::Publishing(_)));
     assert_eq!(
-        unsafe { usage.begin_withdrawal(controller) },
+        unsafe { usage.withdraw_native(controller) },
         Err(iommu::Error::Busy)
     );
     let mut usage = usage.into_withdrawn_tree().err().unwrap();
     assert_eq!(
-        super::retry(|| usage.observe(controller)),
+        super::retry(|| usage.observe_native(controller)),
         UsagePhase::Active
     );
     assert_eq!(controller.binding(endpoint.input()), Some(usage.binding()));
@@ -229,7 +227,7 @@ pub(super) fn check(
     endpoint.transfer(IOVA, true);
     assert_eq!(unsafe { word.read_volatile() }, TAG);
     endpoint.source.stop().unwrap();
-    unsafe { usage.begin_withdrawal(controller) }.unwrap();
+    unsafe { usage.withdraw_native(controller) }.unwrap();
     assert!(matches!(usage.phase(), UsagePhase::Withdrawing(_)));
     let mut usage = usage.into_withdrawn_tree().err().unwrap();
     assert_eq!(allowance.balance(), Ok(charged));
@@ -237,7 +235,7 @@ pub(super) fn check(
         assert_eq!(store.locate(allocation), Ok(Some(id)));
     }
     assert_eq!(
-        super::retry(|| usage.observe(controller)),
+        super::retry(|| usage.observe_native(controller)),
         UsagePhase::Withdrawn
     );
     let mut tree = usage.into_withdrawn_tree().ok().unwrap();
@@ -257,11 +255,11 @@ pub(super) fn check(
         .ok()
         .unwrap();
     order();
-    let mut next = unsafe { tree.begin_binding(controller, &root_address, endpoint.input(), 9) }
+    let mut next = unsafe { tree.begin_native(controller, &root_address, endpoint.input(), 9) }
         .ok()
         .unwrap();
     assert_eq!(
-        super::retry(|| next.observe(controller)),
+        super::retry(|| next.observe_native(controller)),
         UsagePhase::Active
     );
     unsafe { endpoint.source.enable() }.unwrap();
@@ -271,9 +269,9 @@ pub(super) fn check(
     // back through a newly installed native write leaf in the next interval.
     endpoint.transfer(IOVA + PAGE as u32, false);
     endpoint.source.stop().unwrap();
-    unsafe { next.begin_withdrawal(controller) }.unwrap();
+    unsafe { next.withdraw_native(controller) }.unwrap();
     assert_eq!(
-        super::retry(|| next.observe(controller)),
+        super::retry(|| next.observe_native(controller)),
         UsagePhase::Withdrawn
     );
     let mut tree = next.into_withdrawn_tree().ok().unwrap();
@@ -283,11 +281,11 @@ pub(super) fn check(
     }
     .unwrap();
     order();
-    let mut last = unsafe { tree.begin_binding(controller, &root_address, endpoint.input(), 9) }
+    let mut last = unsafe { tree.begin_native(controller, &root_address, endpoint.input(), 9) }
         .ok()
         .unwrap();
     assert_eq!(
-        super::retry(|| last.observe(controller)),
+        super::retry(|| last.observe_native(controller)),
         UsagePhase::Active
     );
     unsafe {
@@ -297,9 +295,9 @@ pub(super) fn check(
     endpoint.transfer(IOVA, true);
     assert_eq!(unsafe { word.read_volatile() }, !TAG);
     endpoint.source.stop().unwrap();
-    unsafe { last.begin_withdrawal(controller) }.unwrap();
+    unsafe { last.withdraw_native(controller) }.unwrap();
     assert_eq!(
-        super::retry(|| last.observe(controller)),
+        super::retry(|| last.observe_native(controller)),
         UsagePhase::Withdrawn
     );
     let mut tree = last.into_withdrawn_tree().ok().unwrap();

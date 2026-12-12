@@ -1,5 +1,5 @@
 use super::{Context, Directory, DirectoryWord, Error, Page, Profile, Table};
-use crate::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 #[test]
 fn basic_and_extended_contexts_use_their_own_directory_boundaries() {
@@ -118,7 +118,7 @@ fn cutoff_keeps_the_requester_and_its_slot_until_original_retirement() {
 #[test]
 fn nested_roots_and_tags_preserve_both_address_spaces() {
     use super::{Binding, DeviceOrder};
-    use crate::memory::mmu::external::iommu::{
+    use crate::mmu::iommu::{
         Description,
         translation::{GuestPage, Roots},
     };
