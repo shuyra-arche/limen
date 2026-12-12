@@ -1,11 +1,8 @@
 //! The Unit's original continuation and terminal settlement.
-#[cfg(limen_target)]
 mod buffer;
 pub(in crate::cross) mod current;
 pub mod ending;
-#[cfg(limen_target)]
 pub use buffer::BootOutput;
-#[cfg(limen_target)]
 pub(crate) use buffer::UserOutput;
 #[cfg(limen_target)]
 mod segment;
@@ -86,7 +83,6 @@ where
 #[derive(Clone, Copy)]
 pub struct UserProgram {
     pub(crate) image: treaty::user::Image,
-    #[cfg(limen_target)]
     pub(crate) route: Option<fn(&Current, u64, [u64; 6]) -> [u64; 3]>,
 }
 

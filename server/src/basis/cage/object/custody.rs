@@ -62,7 +62,6 @@ impl<T: Send> ReturnCustody for ObjectSlot<T> {
 }
 
 impl<T: Send + 'static> ObjectSlot<T> {
-    #[cfg(limen_target)]
     pub(in crate::basis) fn plan_resident(&'static self, plan: &mut TurnPlan<'_, '_>) {
         self.plan(plan);
     }
@@ -77,7 +76,6 @@ impl<T: Send + 'static> ObjectSlot<T> {
 
     // An issuer can finish already accepted obligations after the
     // directory detaches its authority. This is not resident admission.
-    #[cfg(limen_target)]
     pub(in crate::basis) fn retained_mut_at<'a>(
         &'a self,
         held: &'a mut TurnAccess<'_>,
@@ -159,7 +157,6 @@ impl<T> ObjectSlot<T> {
         })?)
     }
 
-    #[cfg(limen_target)]
     pub(in crate::basis) fn take_returned_if(
         &'static self,
         original: RootRef,

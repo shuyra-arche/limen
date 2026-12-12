@@ -210,7 +210,6 @@ impl<const N: usize> InterruptSource<N> {
             .ok_or(Error::Stale)
     }
 
-    #[cfg(limen_target)]
     pub(super) fn observe_held(
         &self,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,

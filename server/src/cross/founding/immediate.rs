@@ -441,7 +441,12 @@ fn publish_user_local(
     if !treaty::user::supported() {
         return Err(Error::Unsupported);
     }
-    if !program.image.valid() {
+    // Only a funded entry can omit the routed-call receiver.
+    #[cfg(limen_target)]
+    let intrinsic = matches!(admission, ContextAdmission::FundedUser(..));
+    #[cfg(not(limen_target))]
+    let intrinsic = false;
+    if !program.image.valid() || program.route.is_none() != intrinsic {
         return Err(Error::State);
     }
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;

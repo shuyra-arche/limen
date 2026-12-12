@@ -247,7 +247,6 @@ impl Current {
     }
 }
 
-#[cfg(limen_target)]
 impl Running<'_> {
     /// Join the original Unit continuation and Room park in the caller's Turn.
     /// The caller has reserved the matching Route position before this commit.

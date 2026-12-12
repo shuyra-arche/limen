@@ -25,7 +25,6 @@ pub(super) struct Storage {
     stack: Stack,
     context: Continuation,
     funded_wait_reply: FundedWaitReply,
-    #[cfg(limen_target)]
     call: UnsafeCell<[Option<super::call::Call>; super::call::POSITIONS]>,
     supplied: Option<Supply>,
 }
@@ -185,7 +184,6 @@ pub(super) struct StackLease {
 }
 
 impl StackLease {
-    #[cfg(limen_target)]
     pub(super) fn call(&mut self) -> Result<&mut Option<super::call::Call>, Error> {
         // The nonduplicable lease and original Unit owner protect the
         // prepaid return field. Its address does not depend on stack frames
@@ -245,7 +243,6 @@ impl StackPool {
 
     /// The former Unit must have settled every use and forbidden future entry.
     pub(super) unsafe fn release(&mut self, lease: StackLease) {
-        #[cfg(limen_target)]
         let lease = {
             let mut lease = lease;
             if let Ok(slot) = lease.call() {

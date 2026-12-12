@@ -10,17 +10,13 @@ mod encoding;
 pub(super) mod format;
 pub use encoding::{CpuFormat, DescriptorEncoding};
 pub use format::InternalFormat;
-#[cfg(limen_target)]
 mod boot_words;
 pub(super) mod installation;
 mod native_installation;
 mod table;
-#[cfg(limen_target)]
 pub use boot_words::BootWords;
-#[cfg(limen_target)]
 mod user_buffer;
 pub use table::{OwnedBranch, OwnedTable, map_leaf, map_user_leaf, read_private};
-#[cfg(limen_target)]
 pub use user_buffer::{copy_view_word, supports_user_buffer, user_buffer_word};
 pub mod usage;
 pub use usage::{Peer, PeerSlots, SharedInstallation};

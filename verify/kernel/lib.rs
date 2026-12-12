@@ -14,7 +14,6 @@ pub mod basis;
 pub mod cross;
 #[path = "../../server/src/entry/mod.rs"]
 pub mod entry;
-#[cfg(limen_target)]
 #[path = "../../server/src/units/mod.rs"]
 pub mod units;
 #[path = "../../server/src/utils/mod.rs"]

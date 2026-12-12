@@ -1,5 +1,5 @@
+//! The single reserved request and retained result of a fixed local Route.
 use super::Operation;
-// The single reserved request and retained result of a fixed local Route.
 use super::route::{Grant, Route, RouteId};
 use crate::basis::{
     cage::{CageLocator, LocalHandle},

@@ -5,6 +5,7 @@ mod provider;
 mod receipt;
 mod record;
 mod route;
+#[cfg(limen_target)]
 mod startup;
 
 pub(crate) use super::contract::{Contract, Operation};
@@ -18,6 +19,7 @@ pub(crate) use record::{
 };
 pub use route::{Grant, RouteAccess, RouteId, RouteSlot};
 pub(crate) use route::{PreparedRoute, Provision, RouteRef};
+#[cfg(limen_target)]
 pub use startup::StartupRoute;
 
 use crate::{
