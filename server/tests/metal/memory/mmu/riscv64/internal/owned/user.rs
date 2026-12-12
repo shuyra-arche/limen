@@ -1273,9 +1273,9 @@ pub(super) fn check_route(
     use {
         limen_server::{
             basis::{
-                cage::{CageStorage, CloseProgress, ObjectProgress},
+                cage::{self, CageStorage, CloseProgress, ObjectProgress},
                 pend::{RecordCursor, RecordDiscovery},
-                service::{ReceiptRights, RouteSlot},
+                service::{self, ReceiptRights, RouteSlot},
                 unit::End,
             },
             cross::{
@@ -1332,6 +1332,30 @@ pub(super) fn check_route(
         (publication, handles, words)
     };
     let (full, full_handles, [route, receipt]) = receive(&FULL, ReceiptRights::FULL);
+    // With only one free position the pair cannot be reserved. A one-slot
+    // consent must not publish just the Route or consume its ordinal.
+    let partial = target.reserve_initial(1).unwrap();
+    assert_eq!(target.reserve_initial(2), Err(cage::Error::Capacity));
+    assert!(matches!(
+        provider.open(
+            &issuer,
+            &STATUS,
+            records,
+            RouteTarget {
+                unit,
+                cage: &target,
+                receive: partial,
+                rights: ReceiptRights::STATUS,
+            },
+            Fast,
+        ),
+        Err(service::Error::Cage(cage::Error::TypeMismatch))
+    ));
+    let receipts = target.receipts();
+    assert_eq!(receipts.initial_result(partial), Ok(None));
+    assert_eq!(receipts.cancel(partial), Ok(cage::Cancel::Cancelled));
+    receipts.forget(partial).unwrap();
+
     let (status, status_handles, [limited_route, limited_receipt]) =
         receive(&STATUS, ReceiptRights::STATUS);
     let [low, high] = full.id().words();
@@ -1377,7 +1401,7 @@ pub(super) fn check_route(
         );
     };
     let source = CageSource::from_owner(&target);
-    assert_eq!((limited_low != low, limited_high), (true, high));
+    assert_eq!([limited_low, limited_high], [low + 1, high]);
     cases(
         &[
             [receipt, route, 7, 0, 0, low, high],
@@ -1392,7 +1416,10 @@ pub(super) fn check_route(
                 limited_low,
                 limited_high,
             ],
+            [limited_receipt, limited_route, 3, 0, 3, 0, 0],
+            [limited_receipt, limited_route, 5, 0, 3, 0, 0],
             [limited_receipt, limited_route, 7, 0, 3, 0, 0],
+            [limited_receipt, route, 1, 0, 3, 0, 0],
             [receipt, limited_route, 1, 0, 3, 0, 0],
             [route, receipt, 1, 0, 3, 0, 0],
             [receipt, route, 7, 0, 0, low, high],
@@ -1592,6 +1619,8 @@ pub(super) fn check_submit(
         [REQUEST, route_word, 2, 4, submit, 0, 0, 9, 0, 0],
         [REQUEST, route_word, 1, 4, 0, 0, 0, 2, 0, 0],
         [REQUEST, route_word, 1, 4, submit, 0, 0, DONE, 0, 0],
+        // Replaying with the inspect-only handle cannot replace a successful Submit.
+        [REQUEST, route_word, 1, 4, inspect, 0, 0, 8, 0, 0],
         [REQUEST, route_word, 1, 0, 0, 5, 9, 8, 0, 0],
         [REQUEST, route_word, 2, 4, submit, 0, 0, 5, 0, 0],
         [RECALL, receipt, 1, 0, 0, 0, 0, DONE, 0, 0],
@@ -1600,6 +1629,8 @@ pub(super) fn check_submit(
         [RECALL, receipt, 1, 0, 0, 0, 0, 7, 0, 0],
         [REQUEST, route_word, 1, 0, 0, 5, 9, 7, 0, 0],
         [REQUEST, route_word, 2, 4, inspect, 0, 0, 3 << 16, 2, 0],
+        // Nor can the real submit authority repair an already rejected request.
+        [REQUEST, route_word, 2, 4, submit, 0, 0, 8, 0, 0],
         [RECALL, receipt, 2, 0, 0, 0, 0, 3 << 16, 2, 0],
         [FORGET, receipt, 2, 0, 0, 0, 0, FORGOTTEN, 0, 0],
         [RECALL, receipt, 0, 2, route_word, 7, 1, 0, low, high],
@@ -1752,7 +1783,10 @@ pub(super) fn check_submit(
     let second = depart(caller);
     assert_ne!(first, second);
     vacate(second);
-    assert_eq!(service(), Ok(true));
+    assert_eq!(commit(), Ok(true));
+    assert_eq!(commit(), Ok(false));
+    assert_eq!(recover(), Ok(true));
+    assert_eq!(recover(), Ok(false));
     assert_eq!(service(), Ok(false));
 
     let third = depart(caller);
