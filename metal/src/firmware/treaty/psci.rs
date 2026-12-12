@@ -1,11 +1,9 @@
 //! Describe and verify the exact PSCI conduit used by platform consumers.
 
-#[cfg(all(limen_target, target_arch = "aarch64"))]
-use super::super::psci::native::{AFFINITY_INFO, CPU_OFF, CPU_ON, FEATURES, VERSION};
 pub use super::super::psci::{Conduit, Psci, PsciDescription, PsciError, PsciVersion};
 use crate::description::treaty::devicetree::{DeviceTree, Error, Node, NodeId};
 #[cfg(all(limen_target, target_arch = "aarch64"))]
-use crate::firmware::psci::{Call, SYSTEM_OFF, Smccc};
+use crate::firmware::psci::{Call, Smccc};
 
 /// Interpret the original CPU node's firmware start method. This is only
 /// a binding declaration, not proof of a live conduit or startup authority.
@@ -69,26 +67,7 @@ impl PsciDescription<'_> {
     /// The description and call endpoint refer to the same platform.
     pub unsafe fn verify<P: Smccc>(self) -> Result<Psci, PsciError> {
         let call = Call::new::<P>(self.conduit);
-        let raw = unsafe { call.invoke(VERSION, 0, 0, 0) } as i32;
-        if raw < 0 {
-            return Err(PsciError::Firmware(raw));
-        }
-        let version = PsciVersion {
-            major: (raw >> 16) as u16,
-            minor: (raw & 0xffff) as u16,
-        };
-        let minimum = self.minimum_version();
-        if (version.major, version.minor) < (minimum.major, minimum.minor) {
-            return Err(PsciError::Version);
-        }
-        if version.major >= 1 {
-            for function in [CPU_ON, AFFINITY_INFO, SYSTEM_OFF] {
-                let raw = unsafe { call.invoke(FEATURES, function, 0, 0) } as i32;
-                if raw < 0 {
-                    return Err(PsciError::Firmware(raw));
-                }
-            }
-        }
+        let version = unsafe { P::verify(self.conduit, self.minimum_version()) }?;
         Ok(Psci { call, version })
     }
 }
@@ -106,14 +85,7 @@ impl Psci {
     /// original locks, readers, entry and device effects before departing.
     #[cfg(all(limen_target, target_arch = "aarch64"))]
     pub unsafe fn stop_current(self) -> Result<!, PsciError> {
-        if self.version.major >= 1 {
-            let features = unsafe { self.call.invoke(FEATURES, CPU_OFF, 0, 0) } as i32;
-            if features < 0 {
-                return Err(PsciError::Firmware(features));
-            }
-        }
-        let result = unsafe { self.call.invoke(CPU_OFF, 0, 0, 0) } as i32;
-        Err(PsciError::Firmware(result))
+        Err(unsafe { (self.call.cpu_off)(self.call.conduit, self.version) })
     }
 
     /// Check the current PSCI state of a described affinity at level zero.
@@ -122,12 +94,6 @@ impl Psci {
     /// The caller must have verified the conduit and the target affinity's scope.
     #[cfg(all(limen_target, target_arch = "aarch64"))]
     pub unsafe fn verify_affinity(self, affinity: usize, online: bool) -> Result<(), PsciError> {
-        let raw = unsafe { self.call.invoke(AFFINITY_INFO, affinity, 0, 0) } as i32;
-        match raw {
-            0 if online => Ok(()),
-            1 if !online => Ok(()),
-            code if code < 0 => Err(PsciError::Firmware(code)),
-            _ => Err(PsciError::Affinity),
-        }
+        unsafe { (self.call.affinity)(self.call.conduit, affinity, online) }
     }
 }

@@ -13,14 +13,20 @@ use crate::description::treaty::devicetree::{
 use crate::processor::treaty::Terminal;
 #[cfg(limen_handoff = "sbi")]
 use crate::{
-    boot::image::elf,
-    firmware::{
-        sbi::{extensions, reset, write_byte},
-        treaty::sbi::platform_services,
-    },
+    boot::image::elf, firmware::treaty::sbi::platform_services,
     processor::description::riscv64::cpu::RiscvCpus,
 };
 use core::{ops::Range, slice};
+
+#[cfg(limen_handoff = "sbi")]
+fn write_byte(byte: u8) -> bool {
+    unsafe { (crate::boot::treaty::sbi_transport().write_byte)(byte) }
+}
+
+#[cfg(limen_handoff = "sbi")]
+fn reset(success: bool) {
+    unsafe { (crate::boot::treaty::sbi_transport().reset)(success) }
+}
 
 #[cfg(limen_handoff = "sbi")]
 static TERMINAL: Terminal = Terminal::new(Some(write_byte), Some(reset));
@@ -29,7 +35,7 @@ static TERMINAL: Terminal = Terminal::new(Some(write_byte), Some(reset));
 // Probe the real firmware on this path; do not read a published terminal.
 #[cfg(limen_handoff = "sbi")]
 fn probe_terminal() -> (Terminal, bool) {
-    let available = extensions();
+    let available = unsafe { (crate::boot::treaty::sbi_transport().extensions)() };
     (
         Terminal::new(
             available.console.then_some(write_byte),

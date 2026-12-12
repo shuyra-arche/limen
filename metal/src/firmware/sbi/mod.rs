@@ -1,64 +1,86 @@
-/// Actual supervisor firmware entry selected by the trusted image.
-///
-/// # Safety
-/// The implementation must invoke the current processor's SBI endpoint,
-/// preserve the SBI register convention and return the original SBI result.
-pub unsafe trait Transport {
-    /// Order earlier ordinary memory accesses before any device I/O that a
-    /// subsequent SBI software-interrupt call can use for delivery.
-    fn order_ipi();
+//! Firmware observations and the exact SBI services selected by the image.
+use super::treaty::sbi::ProbeError;
 
-    /// # Safety
-    /// The execution environment has SBI access and the inputs and retained
-    /// effects meet the selected extension's contract.
-    unsafe fn invoke(
-        extension: usize,
-        function: usize,
-        first: usize,
-        second: usize,
-        third: usize,
-    ) -> (isize, usize);
+pub struct Extensions {
+    pub console: bool,
+    pub reset: bool,
 }
 
-type Invoke = unsafe fn(usize, usize, usize, usize, usize) -> (isize, usize);
+/// Observations only. The linked provider is the sole source for service admission.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Availability {
+    pub hart: Result<bool, ProbeError>,
+    pub timer: Result<bool, ProbeError>,
+    pub ipi: Result<bool, ProbeError>,
+}
 
-/// An immutable SBI entry supplied before the first native instruction.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HartState {
+    Started,
+    Stopped,
+    Other,
+}
+
+/// # Safety
+/// Use the executing hart's original endpoint. Probe each service separately,
+/// preserve actual firmware errors, and order IPI issue after ordinary stores.
+pub unsafe trait Transport {
+    /// # Safety
+    /// Probe only the admitted boot environment, including before BSS initialization.
+    unsafe fn extensions() -> Extensions;
+    /// # Safety
+    /// Probe in the original supervisor firmware environment.
+    unsafe fn services() -> Result<Availability, ProbeError>;
+    /// # Safety
+    /// Use only the confirmed terminal service.
+    unsafe fn write_byte(byte: u8) -> bool;
+    /// # Safety
+    /// Own shutdown and the confirmed reset service.
+    unsafe fn reset(success: bool);
+    /// # Safety
+    /// Use the admitted hart service with a described target.
+    unsafe fn state(hart: usize) -> Result<HartState, isize>;
+    /// # Safety
+    /// Own the target and retain its startup code, arguments and stack.
+    unsafe fn start(hart: usize, address: usize, opaque: usize) -> Result<(), isize>;
+    /// # Safety
+    /// Settle or transfer all duties of the departing hart.
+    unsafe fn stop() -> isize;
+    /// # Safety
+    /// Own the comparator and its original outstanding effects.
+    unsafe fn set_timer(count: u64) -> Result<(), isize>;
+    /// # Safety
+    /// Keep the original issue record and destination until settlement.
+    unsafe fn send(hart: usize) -> Result<(), isize>;
+}
+
+#[cfg(limen_firmware = "sbi")]
 #[derive(Clone, Copy)]
 pub struct Call {
-    invoke: Invoke,
-    order_ipi: fn(),
+    pub(crate) extensions: unsafe fn() -> Extensions,
+    pub(super) services: unsafe fn() -> Result<Availability, ProbeError>,
+    pub(crate) write_byte: unsafe fn(u8) -> bool,
+    pub(crate) reset: unsafe fn(bool),
+    pub(super) state: unsafe fn(usize) -> Result<HartState, isize>,
+    pub(super) start: unsafe fn(usize, usize, usize) -> Result<(), isize>,
+    pub(super) stop: unsafe fn() -> isize,
+    pub(super) set_timer: unsafe fn(u64) -> Result<(), isize>,
+    pub(super) send: unsafe fn(usize) -> Result<(), isize>,
 }
 
+#[cfg(limen_firmware = "sbi")]
 impl Call {
     pub const fn new<T: Transport>() -> Self {
         Self {
-            invoke: T::invoke,
-            order_ipi: T::order_ipi,
+            extensions: T::extensions,
+            services: T::services,
+            write_byte: T::write_byte,
+            reset: T::reset,
+            state: T::state,
+            start: T::start,
+            stop: T::stop,
+            set_timer: T::set_timer,
+            send: T::send,
         }
     }
-
-    pub fn order_ipi(self) {
-        (self.order_ipi)();
-    }
-
-    /// # Safety
-    /// The call meets the conditions of the selected SBI extension.
-    pub unsafe fn invoke(
-        self,
-        extension: usize,
-        function: usize,
-        first: usize,
-        second: usize,
-        third: usize,
-    ) -> (isize, usize) {
-        unsafe { (self.invoke)(extension, function, first, second, third) }
-    }
 }
-
-#[cfg(any(test, limen_firmware = "sbi"))]
-pub(in crate::firmware) mod probe;
-#[cfg(limen_firmware = "sbi")]
-pub(in crate::firmware) mod transport;
-
-#[cfg(limen_firmware = "sbi")]
-pub(crate) use transport::{extensions, reset, write_byte};

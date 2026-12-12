@@ -1,21 +1,7 @@
 //! Admitted SBI capabilities and the calls they authorize.
 
 #[cfg(limen_firmware = "sbi")]
-use super::super::sbi::{
-    probe::{HART_STATE_MANAGEMENT, INTER_PROCESSOR_INTERRUPT, TIMER},
-    transport::{BASE, call},
-};
-#[cfg(limen_firmware = "sbi")]
-use crate::boot::treaty::sbi_transport;
-
-#[cfg(limen_firmware = "sbi")]
-const HART_STOP: usize = 1;
-#[cfg(limen_firmware = "sbi")]
-const HART_STATUS: usize = 2;
-#[cfg(limen_firmware = "sbi")]
-const STARTED: usize = 0;
-#[cfg(limen_firmware = "sbi")]
-const STOPPED: usize = 1;
+use crate::{boot::treaty::sbi_transport, firmware::sbi::HartState};
 
 /// A failed BASE call or invalid/unsupported version is not absence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -63,23 +49,27 @@ impl SbiServices {
 /// Probe the running SBI implementation for its HSM, timer and IPI services.
 /// The current CPU must be executing in the supported SBI supervisor environment.
 pub fn platform_services() -> Result<SbiServices, ProbeError> {
-    SbiServices::probe(|function, extension| call(BASE, function, extension, 0, 0))
+    let found = unsafe { (sbi_transport().services)() }?;
+    Ok(SbiServices {
+        hart_state_management: found.hart.map(|present| present.then_some(HartService(()))),
+        timer: found
+            .timer
+            .map(|present| present.then_some(TimerService(()))),
+        ipi: found.ipi.map(|present| present.then_some(IpiService(()))),
+    })
 }
 
 #[cfg(limen_firmware = "sbi")]
 impl HartService {
     /// Check the live state of the exact Hart described by the caller.
     pub fn started(self, hart: usize) -> bool {
-        call(HART_STATE_MANAGEMENT, HART_STATUS, hart, 0, 0) == (0, STARTED)
+        unsafe { (sbi_transport().state)(hart) == Ok(HartState::Started) }
     }
 
     /// Observe whether SBI reports this hart fully stopped. The caller
     /// separately excludes restart and accounts for outstanding effects.
     pub fn is_stopped(self, hart: usize) -> Result<bool, isize> {
-        match call(HART_STATE_MANAGEMENT, HART_STATUS, hart, 0, 0) {
-            (0, state) => Ok(state == STOPPED),
-            (error, _) => Err(error),
-        }
+        unsafe { (sbi_transport().state)(hart) }.map(|state| state == HartState::Stopped)
     }
 
     /// Request a non-returning stop of the calling hart. Any returned SBI
@@ -90,14 +80,11 @@ impl HartService {
     /// masks, locks, readers and outstanding device obligations first, or
     /// hand those effects to a durable independent owner.
     pub unsafe fn stop_current(self) -> Result<!, isize> {
-        Err(call(HART_STATE_MANAGEMENT, HART_STOP, 0, 0, 0).0)
+        Err(unsafe { (sbi_transport().stop)() })
     }
 
     pub(crate) fn start(self, hart: usize, address: usize, opaque: usize) -> Result<(), isize> {
-        match call(HART_STATE_MANAGEMENT, 0, hart, address, opaque).0 {
-            0 => Ok(()),
-            error => Err(error),
-        }
+        unsafe { (sbi_transport().start)(hart, address, opaque) }
     }
 }
 
@@ -106,10 +93,7 @@ impl TimerService {
     /// # Safety
     /// The consumer owns the current Hart's comparator and its old obligations.
     pub unsafe fn set(self, count: u64) -> Result<(), isize> {
-        match call(TIMER, 0, count as usize, 0, 0).0 {
-            0 => Ok(()),
-            error => Err(error),
-        }
+        unsafe { (sbi_transport().set_timer)(count) }
     }
 }
 
@@ -119,10 +103,6 @@ impl IpiService {
     /// Retain the admitted destination and a pending issue record until
     /// firmware confirms delivery or the sender resolves the uncertainty.
     pub unsafe fn send(self, hart: usize) -> Result<(), isize> {
-        sbi_transport().order_ipi();
-        match call(INTER_PROCESSOR_INTERRUPT, 0, 1, hart, 0).0 {
-            0 => Ok(()),
-            error => Err(error),
-        }
+        unsafe { (sbi_transport().send)(hart) }
     }
 }

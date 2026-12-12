@@ -1,6 +1,5 @@
+#[cfg(all(limen_target, target_arch = "aarch64"))]
 use core::any::TypeId;
-
-pub const SYSTEM_OFF: usize = 0x8400_0008;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Conduit {
@@ -8,62 +7,77 @@ pub enum Conduit {
     Smc,
 }
 
-/// A Platform's actual PSCI transport on the advertised Arm conduit.
+/// The native PSCI protocol for an image-selected SMCCC conduit.
 ///
 /// # Safety
-/// The implementation performs the exact SMCCC call and result handling for
-/// the selected conduit, with the ordering that firmware requires.
+/// Use the exact conduit and preserve SMCCC call ordering, feature admission,
+/// signed error results and the level-zero affinity semantics.
 pub unsafe trait Smccc: 'static {
     /// # Safety
-    /// The caller has established the original firmware endpoint and meets
-    /// this call's privilege, input, memory and lifetime conditions.
-    unsafe fn invoke(
+    /// The original description must identify the executing PE's conduit.
+    unsafe fn verify(conduit: Conduit, minimum: PsciVersion) -> Result<PsciVersion, PsciError>;
+    /// # Safety
+    /// Own the admitted target, its entry code, and all retained startup inputs.
+    unsafe fn cpu_on(
         conduit: Conduit,
-        function: usize,
-        first: usize,
-        second: usize,
-        third: usize,
-    ) -> isize;
+        processor: usize,
+        entry: *const (),
+        context: usize,
+    ) -> Result<(), isize>;
+    /// # Safety
+    /// Own the departure of the calling PE and transfer outstanding obligations.
+    unsafe fn cpu_off(conduit: Conduit, version: PsciVersion) -> PsciError;
+    /// # Safety
+    /// Retain the admitted endpoint and exact target affinity.
+    unsafe fn affinity(conduit: Conduit, affinity: usize, online: bool) -> Result<(), PsciError>;
+    /// # Safety
+    /// Own platform shutdown on the confirmed conduit.
+    unsafe fn system_off(conduit: Conduit);
 }
 
-type Invoke = unsafe fn(Conduit, usize, usize, usize, usize) -> isize;
-
-/// An image-selected conduit retained by a specific firmware service.
+#[cfg(all(limen_target, target_arch = "aarch64"))]
 #[derive(Clone, Copy, Debug)]
-pub struct Call {
-    invoke: Invoke,
+pub(super) struct Call {
+    pub(super) conduit: Conduit,
     provider: TypeId,
-    conduit: Conduit,
+    cpu_on: unsafe fn(Conduit, usize, *const (), usize) -> Result<(), isize>,
+    pub(super) cpu_off: unsafe fn(Conduit, PsciVersion) -> PsciError,
+    pub(super) affinity: unsafe fn(Conduit, usize, bool) -> Result<(), PsciError>,
 }
 
+#[cfg(all(limen_target, target_arch = "aarch64"))]
 impl Call {
-    pub fn new<P: Smccc>(conduit: Conduit) -> Self {
+    pub(super) fn new<P: Smccc>(conduit: Conduit) -> Self {
         Self {
-            invoke: P::invoke,
             provider: TypeId::of::<P>(),
             conduit,
+            cpu_on: P::cpu_on,
+            cpu_off: P::cpu_off,
+            affinity: P::affinity,
         }
-    }
-
-    /// # Safety
-    /// Meet the admitted conduit's original firmware and call conditions.
-    pub unsafe fn invoke(
-        self,
-        function: usize,
-        first: usize,
-        second: usize,
-        third: usize,
-    ) -> isize {
-        unsafe { (self.invoke)(self.conduit, function, first, second, third) }
     }
 }
 
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+impl Psci {
+    pub(crate) unsafe fn cpu_on(
+        self,
+        processor: usize,
+        entry: *const (),
+        context: usize,
+    ) -> Result<(), isize> {
+        unsafe { (self.call.cpu_on)(self.call.conduit, processor, entry, context) }
+    }
+}
+
+#[cfg(all(limen_target, target_arch = "aarch64"))]
 impl PartialEq for Call {
     fn eq(&self, other: &Self) -> bool {
         self.conduit == other.conduit && self.provider == other.provider
     }
 }
 
+#[cfg(all(limen_target, target_arch = "aarch64"))]
 impl Eq for Call {}
 
 impl Conduit {
@@ -72,14 +86,11 @@ impl Conduit {
     /// # Safety
     /// The caller has verified the native conduit and owns platform shutdown.
     pub unsafe fn system_off<P: Smccc>(self) {
-        let _ = unsafe { P::invoke(self, SYSTEM_OFF, 0, 0, 0) };
+        unsafe { P::system_off(self) };
     }
 }
 
 use crate::description::treaty::devicetree::NodeId;
-
-#[cfg(all(limen_target, target_arch = "aarch64"))]
-pub(in crate::firmware) mod native;
 
 /// The original device-tree PSCI node and the conduit it describes.
 #[derive(Clone, Copy, Debug)]
