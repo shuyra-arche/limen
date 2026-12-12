@@ -40,7 +40,7 @@ pub(crate) enum History {
     Busy,
 }
 
-pub(crate) enum Observed {
+pub(super) enum Observed {
     Received,
     Admitted,
     Resolved(Decision),
@@ -284,7 +284,7 @@ impl Route {
             .expect("request checked under the same Turn");
     }
 
-    pub(crate) fn observe(&self, sequence: u64) -> Result<Observed, History> {
+    pub(super) fn observe(&self, sequence: u64) -> Result<Observed, History> {
         match self.requests.present(sequence)? {
             Entry::Received(_) => Ok(Observed::Received),
             Entry::Admitted(_) => Ok(Observed::Admitted),
@@ -345,7 +345,7 @@ impl Route {
             || self.observer().is_some()
     }
 
-    pub(crate) fn forget(&mut self, sequence: u64) -> Result<[u64; 3], History> {
+    pub(super) fn forget(&mut self, sequence: u64) -> Result<[u64; 3], History> {
         self.requests.forget(sequence)?;
         Ok([Tag::new(Transport::Ok, Phase::Forgotten).encode(), 0, 0])
     }

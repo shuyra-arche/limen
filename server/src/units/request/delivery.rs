@@ -56,7 +56,7 @@ impl From<TurnAcquireError> for DispatchError {
     }
 }
 
-pub(crate) fn result_for(decision: Decision, buffer: bool, body: bool) -> CallResult {
+pub(super) fn result_for(decision: Decision, buffer: bool, body: bool) -> CallResult {
     if buffer && body {
         let tag = decision.tag();
         match decision {
@@ -217,7 +217,10 @@ impl Routes {
             return Err(Rejection::Denied);
         }
         grant
-            .observation(observer.call.unit().binding(), 1)
+            .observation(
+                observer.call.unit().binding(),
+                super::ReceiptRights::STATUS.mask(),
+            )
             .map_err(|_| Rejection::Denied)
     }
 }

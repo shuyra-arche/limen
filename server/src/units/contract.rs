@@ -1,7 +1,12 @@
 //! Closed set of supported contracts for the resident service slots.
 //! The selected route determines how already captured operands are interpreted.
 pub(crate) use limen_treaty::units::RegisterError;
-use limen_treaty::{model::Handle, routing::InspectRoute, units::communication::interrupt};
+use limen_treaty::{
+    model::Handle,
+    routing::{Buffer, InspectRoute},
+    units::communication::interrupt,
+};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Operation {
     Interrupt(limen_treaty::units::communication::interrupt::Operation),
@@ -34,41 +39,45 @@ impl Contract {
     }
 }
 
-/// Appointed input extent. Entry copies it exactly once outside the Turn.
-pub(crate) enum Capture {
-    Header,
-    Extended,
+/// Entry supplies one bounded read after qualifying the original Route.
+/// The contract selects the array length before consuming that read.
+pub(crate) trait Input {
+    type Error: From<RegisterError>;
+
+    fn read<const N: usize>(self, address: u64) -> Result<[u64; N], Self::Error>;
 }
 
 impl Contract {
-    pub(crate) fn extent(self, bytes: u64) -> Result<Capture, RegisterError> {
-        match (self, bytes) {
-            (Self::Interrupt, interrupt::REARM_BYTES) => Ok(Capture::Extended),
-            (_, 16) => Ok(Capture::Header),
-            _ => Err(RegisterError::Invalid),
+    pub(crate) fn capture_buffer<I: Input>(
+        self,
+        buffer: Buffer,
+        input: I,
+    ) -> Result<Operation, I::Error> {
+        let span = buffer.range();
+        let bytes = span.end - span.start;
+        if self == Self::Interrupt && bytes == interrupt::REARM_BYTES {
+            let words = input.read(span.start)?;
+            return Ok(Operation::Interrupt(interrupt::Operation::capture_rearm(
+                words,
+            )?));
         }
-    }
-}
-
-impl Capture {
-    pub(crate) fn decode(self, words: &[u64]) -> Result<Operation, RegisterError> {
-        match self {
-            Self::Extended => interrupt::Operation::capture_rearm(
-                words.try_into().map_err(|_| RegisterError::Invalid)?,
-            )
-            .map(Operation::Interrupt),
-            Self::Header => {
-                match words.first().copied() {
-                    None | Some(0) => return Err(RegisterError::Invalid),
-                    Some(InspectRoute::OPERATION) => (),
-                    Some(_) => return Err(RegisterError::Unsupported),
-                }
-                InspectRoute::capture(words).map_err(|_| RegisterError::Invalid)?;
-                Ok(Operation::Inspect)
-            }
+        if bytes != core::mem::size_of_val(&InspectRoute::INPUT) as u64 {
+            return Err(RegisterError::Invalid.into());
         }
+        let words = input.read::<{ InspectRoute::INPUT.len() }>(span.start)?;
+        match words[0] {
+            0 => return Err(RegisterError::Invalid.into()),
+            InspectRoute::OPERATION => (),
+            _ => return Err(RegisterError::Unsupported.into()),
+        }
+        InspectRoute::capture(&words).map_err(|_| RegisterError::Invalid)?;
+        Ok(Operation::Inspect)
     }
 }
 
 /// Resident material of admitted operations for this service set.
 pub(super) type Obligation = super::communication::sign::AdmittedWait;
+
+#[cfg(test)]
+#[path = "../../tests/units/contract.rs"]
+mod tests;
