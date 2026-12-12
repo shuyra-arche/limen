@@ -12,7 +12,6 @@ use {
             unit::{Scope, Stacks, UnitId, UnitRecord},
         },
         cross::{
-            admission,
             continuation::{KernelBinding, UnitPool},
             custody::internal::Binding,
             participation::{
@@ -20,7 +19,7 @@ use {
                 establishment::{EstablishError, EstablishFailure, establish_in},
             },
         },
-        units::request::StartupRoute,
+        units::request::{FirstUser, StartupRoute},
     },
     metal::processor::treaty::{
         self, DispatchSet, Dispatchers, Major, ProcessorId, RuntimeEntry, Terminal,
@@ -235,8 +234,8 @@ impl Runtime {
     }
 
     /// Hand the confirmed first service dependency to the K entry.
-    pub fn first_user(&self) -> admission::FirstUser {
-        admission::FirstUser {
+    pub fn first_user(&self) -> FirstUser {
+        FirstUser {
             user: self.startup.user,
             service: self.startup.service,
         }

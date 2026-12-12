@@ -113,3 +113,75 @@ impl AuthorizedRoute {
         Ok(())
     }
 }
+
+#[cfg(limen_target)]
+use crate::{
+    basis::{
+        room::AdmissionId,
+        unit::{UnitPermit, UnitRights},
+    },
+    cross::{admission, continuation::Current, holding::HoldingSource},
+};
+
+/// The sealed service dependency carried by K. This is not a Submit
+/// authority. The real Current, holding and Route are checked on every try.
+#[cfg(limen_target)]
+#[derive(Clone, Copy)]
+pub struct FirstUser {
+    pub(crate) user: UnitId,
+    pub(crate) service: StartupRoute,
+}
+
+#[cfg(limen_target)]
+impl FirstUser {
+    /// Admit ordinary recovery and service work after K actually runs.
+    pub fn open_services(self, current: &Current) -> Result<(), admission::Error> {
+        let occupancy = current.occupancy().map_err(|_| admission::Error::Denied)?;
+        current
+            .room
+            .state
+            .acquire(|room| room.open_services(occupancy, self.user))??;
+        Ok(())
+    }
+
+    pub fn submit(
+        self,
+        current: &Current,
+        authority: HoldingAccess<UnitPermit>,
+    ) -> Result<AdmissionId, admission::Error> {
+        use crate::{
+            basis::pend::{HOLDING_AUTHORITY_TURNS, HOLDING_PINS},
+            cross::holding::unit::authorize,
+        };
+        let occupancy = current.occupancy().map_err(|_| admission::Error::Denied)?;
+        let service = self
+            .service
+            .discover(current.units, self.user)
+            .map_err(|_| admission::Error::Denied)?;
+        let authority = HoldingSource::from(authority).discover()?;
+        let mut workspace = TurnWorkspace::<{ 3 * HOLDING_AUTHORITY_TURNS + 4 }>::new();
+        let mut pins = [const { None }; 3 * HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
+        service
+            .plan(&mut plan)
+            .map_err(|_| admission::Error::Denied)?;
+        authority.plan_authority(&mut plan)?;
+        plan.include(&current.units.state);
+        plan.include(&current.room.state);
+        plan.acquire(TurnMode::Slow, |held| {
+            let (user, _) = authorize(&authority, held, UnitRights::SUBMIT)?;
+            if user != self.user {
+                return Err(admission::Error::Denied);
+            }
+            service
+                .check(held, user)
+                .map_err(|_| admission::Error::Denied)?;
+            let (units, room) = held
+                .access_pair(&current.units.state, &current.room.state)
+                .expect("startup owners");
+            room.submit_first_user(occupancy, user, |room| {
+                admission::submit_held(units, room, user)
+            })
+        })?
+    }
+}

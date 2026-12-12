@@ -123,11 +123,15 @@ impl RoomState {
 
     /// Only an actual Current of the sole original admission can release
     /// ordinary service work. The first User remains individually reserved.
-    pub(crate) fn open_services(&mut self, occupancy: Occupancy) -> Result<(), Error> {
+    pub(crate) fn open_services(
+        &mut self,
+        occupancy: Occupancy,
+        target: crate::basis::unit::UnitId,
+    ) -> Result<(), Error> {
         let Some(BootGate::Sealed { kernel, user }) = self.boot else {
             return Err(Error::State);
         };
-        if kernel != (occupancy.unit(), occupancy.admission()) {
+        if user != target || kernel != (occupancy.unit(), occupancy.admission()) {
             return Err(Error::State);
         }
         self.check_continuing(occupancy)?;

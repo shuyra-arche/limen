@@ -20,6 +20,8 @@ pub(crate) use record::{Decision, History, Incoming, RecallWait, Rejection};
 pub use route::{Grant, RouteAccess, RouteId, RouteSlot};
 pub(crate) use route::{PreparedRoute, Provision, RouteRef};
 #[cfg(limen_target)]
+pub use startup::FirstUser;
+#[cfg(limen_target)]
 pub use startup::StartupRoute;
 
 use crate::{
