@@ -43,11 +43,11 @@ impl AllocationPermitSlot {
         }
     }
 
-    pub(in crate::allocator) fn initial_access(&self) -> Option<InitialAccess> {
+    pub(in crate::utils::allocator) fn initial_access(&self) -> Option<InitialAccess> {
         self.initial
     }
 
-    pub(in crate::allocator) fn matches(&self, other: &Self) -> bool {
+    pub(in crate::utils::allocator) fn matches(&self, other: &Self) -> bool {
         ptr::eq(self, other)
     }
 }
@@ -102,11 +102,11 @@ impl AllocationPermit {
         Ok(())
     }
 
-    pub(in crate::allocator) fn slot(self) -> &'static AllocationPermitSlot {
+    pub(in crate::utils::allocator) fn slot(self) -> &'static AllocationPermitSlot {
         self.slot
     }
 
-    pub(in crate::allocator) fn check(
+    pub(in crate::utils::allocator) fn check(
         self,
         source: &Allocator,
         candidate: Candidate,

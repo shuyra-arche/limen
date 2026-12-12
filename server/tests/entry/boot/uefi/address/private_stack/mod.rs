@@ -6,7 +6,6 @@ use metal_aarch64::mmu::format::Descriptors;
 use metal_x86_64::mmu::format::Descriptors;
 use {
     limen_server::{
-        allocator::treaty::{AllocationConstruction, Allowance},
         basis::{
             cage::{CageOwner, ObjectSlot, Published},
             cell::{
@@ -17,7 +16,10 @@ use {
             pend::{HoldingAccess, HoldingSlot, RootSupply, initial::InitialSpend},
         },
         cross::custody::internal::Custody,
-        utils::sync::treaty::TurnMode::Fast,
+        utils::{
+            allocator::treaty::{AllocationConstruction, Allowance},
+            sync::treaty::TurnMode::Fast,
+        },
     },
     metal::memory::mmu::treaty::{LeafAccess, Memory, Privilege},
 };

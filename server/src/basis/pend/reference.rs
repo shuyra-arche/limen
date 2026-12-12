@@ -132,7 +132,7 @@ impl<Permit: Copy + Eq> WeakGrant<Permit> {
 /// holding owns one of these; a scoped observation can own another. Neither
 /// a locator nor a receipt contributes to this account.
 pub(super) struct PendRef(
-    pub(super) crate::allocator::treaty::pool::ProjectedReference<'static, Node>,
+    pub(super) crate::utils::allocator::treaty::pool::ProjectedReference<'static, Node>,
 );
 
 /// Storage retention limited to the scope of `HoldingAccess::with_borrow`.

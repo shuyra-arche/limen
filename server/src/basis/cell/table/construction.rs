@@ -7,9 +7,9 @@ use crate::basis::{
     pend::initial::Handle,
 };
 use {
-    crate::{
+    crate::utils::{
         allocator::treaty::{InitialAccess, MappedStorage, RamPurpose},
-        utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
     metal::memory::mmu::{
         table::{self, TableId},

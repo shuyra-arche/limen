@@ -5,12 +5,10 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use crate::{
+use crate::utils::{
     allocator::treaty::pool,
-    utils::{
-        identity::treaty::Generation,
-        sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
-    },
+    identity::treaty::Generation,
+    sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 use super::pend;

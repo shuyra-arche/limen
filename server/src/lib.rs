@@ -5,7 +5,6 @@ macro_rules! native_fixture {
     ($module:item) => {};
 }
 
-pub mod allocator;
 pub mod basis;
 pub mod cross;
 pub mod entry;

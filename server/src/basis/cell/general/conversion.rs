@@ -9,7 +9,7 @@ use crate::basis::cell::{
     OrdinaryPublication, State, TurnAccess, UseId,
 };
 use {
-    crate::allocator::treaty::{ConversionInput, MAX_CONVERSION_PARTS, Plot, Retired},
+    crate::utils::allocator::treaty::{ConversionInput, MAX_CONVERSION_PARTS, Plot, Retired},
     metal::memory::access::treaty::ram::{RetainedRange, RetainedSnapshot},
 };
 

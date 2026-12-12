@@ -59,7 +59,7 @@ fn check_retention(boot: &boot::Boot<'_>) {
             .unwrap()
             .is_none()
     );
-    let configuration = limen_server::allocator::treaty::Config {
+    let configuration = limen_server::utils::allocator::treaty::Config {
         granule,
         maximum: ByteLength::new(0),
         regions: 1,

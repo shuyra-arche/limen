@@ -3,23 +3,25 @@ use metal::boot::treaty as boot_diagnostic;
 
 use {
     limen_server::{
-        allocator::treaty::{
-            AllocationConstruction, AllocationId, Allocator, Allowance, BudgetObservation,
-            BudgetProgress, Cancellation, Candidate, Config, Error as SourceError, Initial,
-            LookupObservation, MappedStorage, Pending, Plot,
-            RamPurpose::Metadata,
-            Request, ReturnId, ReturnReceipt, Returned, Search,
-            pool::{
-                Error as PoolError, GroupId, GroupReceipt, GroupSlot, Growth, Occupied, Pool,
-                Reference, Retirement, Stable, StableOwner,
-            },
-        },
         basis::pend::{
             Error,
             initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
         },
         entry::boot::{Boot, Retirement as PhysicalRetirement},
-        utils::sync::treaty::TurnMode::Fast,
+        utils::{
+            allocator::treaty::{
+                AllocationConstruction, AllocationId, Allocator, Allowance, BudgetObservation,
+                BudgetProgress, Cancellation, Candidate, Config, Error as SourceError, Initial,
+                LookupObservation, MappedStorage, Pending, Plot,
+                RamPurpose::Metadata,
+                Request, ReturnId, ReturnReceipt, Returned, Search,
+                pool::{
+                    Error as PoolError, GroupId, GroupReceipt, GroupSlot, Growth, Occupied, Pool,
+                    Reference, Retirement, Stable, StableOwner,
+                },
+            },
+            sync::treaty::TurnMode::Fast,
+        },
     },
     metal::memory::access::treaty::ram::MappedRange,
 };

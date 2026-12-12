@@ -8,8 +8,6 @@ macro_rules! native_fixture {
     };
 }
 
-#[path = "../../server/src/allocator/mod.rs"]
-pub mod allocator;
 #[path = "../../server/src/basis/mod.rs"]
 pub mod basis;
 #[path = "../../server/src/cross/mod.rs"]

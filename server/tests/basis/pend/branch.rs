@@ -5,9 +5,11 @@ use std::boxed::Box;
 use crate::{basis::pend::RecordObservation, utils::identity::treaty::Generation};
 
 use crate::{
-    allocator::fund_pend_pool,
     basis::pend::{HoldingSlot, RecordCursor, RetirementProgress},
-    utils::sync::{local, treaty::TurnAcquireError},
+    utils::{
+        allocator::fund_pend_pool,
+        sync::{local, treaty::TurnAcquireError},
+    },
 };
 
 fn place() -> &'static HoldingSlot<u8> {
@@ -157,7 +159,7 @@ fn physical_receivers_share_and_move_the_original_ledger() {
 
 #[test]
 fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release() {
-    use crate::allocator::treaty::pool::REFERENCE_LIMIT;
+    use crate::utils::allocator::treaty::pool::REFERENCE_LIMIT;
 
     local::supply::<12>();
     let funding = fund_pend_pool::<u8>();
@@ -257,7 +259,7 @@ fn cancelled_shut_observation_preparation_returns_its_target_reference() {
         cage::{CageBind, CageStorage, ObjectSlot},
         pend::{HoldingSlot, RecordCursor, RecordDiscovery, RootSupply, ShutPermit},
     };
-    use crate::{allocator::fund_pend_pool, utils::sync::local};
+    use crate::utils::{allocator::fund_pend_pool, sync::local};
 
     local::supply::<8>();
     let targets = fund_pend_pool::<CageBind>();
@@ -302,7 +304,9 @@ fn cancelled_shut_observation_preparation_returns_its_target_reference() {
     }
     assert!(matches!(
         revoker.issue_shut_observer(RootSupply::new(observers.supply, observer), TurnMode::Slow,),
-        Err(Error::Pool(crate::allocator::treaty::pool::Error::Full))
+        Err(Error::Pool(
+            crate::utils::allocator::treaty::pool::Error::Full
+        ))
     ));
     for slot in reserved {
         slot.cancel().ok().unwrap();
@@ -502,7 +506,7 @@ fn busy_receive_keeps_transfer_source_and_retries_exactly_once() {
 
 #[test]
 fn retained_use_preparation_and_settlement_own_the_exact_reference() {
-    use crate::allocator::treaty::pool::REFERENCE_LIMIT;
+    use crate::utils::allocator::treaty::pool::REFERENCE_LIMIT;
 
     local::supply::<12>();
     let funding = fund_pend_pool::<u8>();

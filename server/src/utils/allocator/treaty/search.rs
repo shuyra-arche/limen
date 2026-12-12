@@ -16,7 +16,7 @@ pub enum RamPurpose {
 /// spending still revalidates these facts under the authorization's protection.
 #[derive(Clone, Copy, Debug)]
 pub struct Request {
-    pub(in crate::allocator) buddy: buddy::Request,
+    pub(in crate::utils::allocator) buddy: buddy::Request,
     attributes: Option<RegionOrigin>,
     purpose: RamPurpose,
 }
@@ -51,7 +51,7 @@ impl Request {
         self.purpose
     }
 
-    pub(in crate::allocator) fn accepts(self, region: RegionDescription) -> bool {
+    pub(in crate::utils::allocator) fn accepts(self, region: RegionDescription) -> bool {
         self.buddy
             .window()
             .is_some_and(|window| window.overlaps(region.physical))
@@ -64,9 +64,9 @@ impl Request {
 /// Physical observation only. The candidate is rechecked during occupation.
 #[derive(Clone, Copy)]
 pub struct Candidate {
-    pub(in crate::allocator) region: RegionId,
-    pub(in crate::allocator) physical: PhysicalRange,
-    pub(in crate::allocator) request: Request,
+    pub(in crate::utils::allocator) region: RegionId,
+    pub(in crate::utils::allocator) physical: PhysicalRange,
+    pub(in crate::utils::allocator) request: Request,
 }
 
 impl Candidate {

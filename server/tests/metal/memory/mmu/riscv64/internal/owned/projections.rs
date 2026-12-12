@@ -3,14 +3,13 @@ use super::*;
 use limen_server::cross::custody::internal::Custody;
 use limen_server::cross::custody::internal::DeckSlot;
 use limen_server::{
-    allocator::treaty::AllocationId,
     basis::{
         cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
         cell::{self, CellObject, CellPermit, CellReturn, Rights, UseId, UseReceiver, UseStorage},
         nest::{MemoRetirement, Placement, ProjectRequest, ViewId, ViewProgress},
         pend::{BranchRevoker, HoldingAccess},
     },
-    utils::sync::treaty::TurnLock,
+    utils::{allocator::treaty::AllocationId, sync::treaty::TurnLock},
 };
 use metal::model::{ByteOffset, ByteRange};
 use metal_riscv64::mmu::format::Descriptors;

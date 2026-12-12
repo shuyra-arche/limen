@@ -1,12 +1,14 @@
 //! Retire exact grants and return the original snapshot material.
 
 use crate::{
-    allocator::treaty::Retired,
     basis::{
         flat::{Phase, snapshot::Snapshot},
         pend,
     },
-    utils::sync::treaty::{TurnMode, TurnWorkspace},
+    utils::{
+        allocator::treaty::Retired,
+        sync::treaty::{TurnMode, TurnWorkspace},
+    },
 };
 
 use crate::basis::copy::Error;

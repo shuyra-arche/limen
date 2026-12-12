@@ -68,7 +68,7 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
     let narrow = PageOffset::new(0)
         .range(limen_treaty::model::PageCount::new(1))
         .unwrap();
-    let flat_funding = crate::allocator::fund_pend_pool::<FlatPermit>();
+    let flat_funding = crate::utils::allocator::fund_pend_pool::<FlatPermit>();
     let supply = flat_funding.supply;
     let initial = flat_funding.records.capacity().unwrap();
     let root = &*Box::leak(Box::new(HoldingSlot::new()));
@@ -188,7 +188,7 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
         ))
     ));
     // The other object still issues into its own open Origin.
-    let funding = crate::allocator::fund_pend_pool();
+    let funding = crate::utils::allocator::fund_pend_pool();
     let bind_slot = Box::leak(Box::new(HoldingSlot::new()));
     let (bind, _) = child_object
         .issue_bind(RootSupply::new(funding.supply, bind_slot), mode)

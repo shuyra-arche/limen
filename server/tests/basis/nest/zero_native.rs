@@ -7,13 +7,15 @@ use core::{
 };
 use limen_server::basis::cage::CageStorage;
 use limen_server::{
-    allocator::treaty::{Allowance, Config},
     basis::{
         nest::*,
         pend::{HoldingSlot, RootSupply},
     },
     entry::boot::Boot,
-    utils::sync::treaty::TurnMode::Fast,
+    utils::{
+        allocator::treaty::{Allowance, Config},
+        sync::treaty::TurnMode::Fast,
+    },
 };
 use {
     limen_treaty::model::{NestAddress, NestRange},

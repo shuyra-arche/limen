@@ -8,12 +8,12 @@ use group::{Group, group};
 use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
 use {
     limen_server::{
-        allocator::treaty::{
-            AllocationConstruction, Allowance,
-            pool::{GroupSlot, Pool, Stable},
-        },
         basis::pend::{
             EdgeMaterial, Pend, PendPool, RecordCursor, RetirementProgress, initial::InitialSpend,
+        },
+        utils::allocator::treaty::{
+            AllocationConstruction, Allowance,
+            pool::{GroupSlot, Pool, Stable},
         },
     },
     metal::memory::access::treaty::ram::MappedRange,

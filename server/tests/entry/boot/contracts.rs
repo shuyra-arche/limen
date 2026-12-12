@@ -1,6 +1,12 @@
 #![no_std]
 
-use limen_server::{basis::pend::{self, EdgeMaterial, HoldingSlot, Pend, PendPool, RootSupply, initial::Revoker}, allocator::treaty::{self as allocator, AllocationConstruction, pool::{Pool, Stable}}, utils::sync::treaty::TurnMode};
+use limen_server::{
+    basis::pend::{self, EdgeMaterial, HoldingSlot, Pend, PendPool, RootSupply, initial::Revoker},
+    utils::{
+        allocator::treaty::{self as allocator, AllocationConstruction, pool::{Pool, Stable}},
+        sync::treaty::TurnMode,
+    },
+};
 
 pub fn cancel(receiver: &'static AllocationConstruction) -> Result<(), allocator::Error> {
     receiver.shut()?;
@@ -28,7 +34,7 @@ pub fn raw_mapping(mapping: &metal::memory::access::treaty::ram::MappedRange<'_>
 }
 
 #[cfg(contract = "material")]
-pub fn raw_material(material: &limen_server::allocator::treaty::MappedStorage<'_>) {
+pub fn raw_material(material: &limen_server::utils::allocator::treaty::MappedStorage<'_>) {
     let _ = &material.allocation;
 }
 
@@ -41,7 +47,7 @@ pub fn reuse_mapping(mapping: metal::memory::access::treaty::ram::MappedRange<'_
 }
 
 #[cfg(contract = "material-move")]
-pub fn reuse_material(material: limen_server::allocator::treaty::MappedStorage<'_>) {
+pub fn reuse_material(material: limen_server::utils::allocator::treaty::MappedStorage<'_>) {
     let _ = material.into_parts();
     let _ = material.id();
 }

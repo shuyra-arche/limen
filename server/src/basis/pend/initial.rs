@@ -2,13 +2,13 @@
 
 use metal::model::{Alignment, ByteLength};
 
-use crate::{
+use crate::utils::{
     allocator::treaty::{
         self as allocator, AllocationConstruction, AllocationId, AllocationPermit,
         AllocationPermitSlot, Allowance, Candidate, InitialAccess, LayoutLimit, MappedStorage,
         RamPurpose,
     },
-    utils::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+    sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 use super::Error;

@@ -63,20 +63,20 @@ impl AllocationConstruction {
         }
     }
 
-    pub(in crate::allocator) const fn within(physical: PhysicalRange) -> Self {
+    pub(in crate::utils::allocator) const fn within(physical: PhysicalRange) -> Self {
         Self {
             physical: Some(physical),
             ..Self::new()
         }
     }
 
-    pub(in crate::allocator) fn delivered(&self, id: AllocationId) -> Result<bool, Error> {
+    pub(in crate::utils::allocator) fn delivered(&self, id: AllocationId) -> Result<bool, Error> {
         Ok(self.state.acquire(
             |state| matches!(state, Preparation::Issued(original, None) if *original == id),
         )?)
     }
 
-    pub(in crate::allocator) fn closed_empty(&self) -> Result<bool, Error> {
+    pub(in crate::utils::allocator) fn closed_empty(&self) -> Result<bool, Error> {
         Ok(self
             .state
             .acquire(|state| matches!(state, Preparation::Shut(None)))?)

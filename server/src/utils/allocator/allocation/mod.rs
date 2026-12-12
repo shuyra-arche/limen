@@ -76,7 +76,7 @@ impl Plot {
             .and_then(AllocationPermitSlot::initial_access)
     }
 
-    pub(in crate::allocator) fn access_from(
+    pub(in crate::utils::allocator) fn access_from(
         &self,
         permit: AllocationPermit,
     ) -> Result<InitialAccess, Error> {

@@ -6,10 +6,6 @@ use limen_server::cross::custody::internal::Custody;
 use core::{mem::MaybeUninit, num::NonZeroU64};
 use {
     limen_server::{
-        allocator::treaty::{
-            AllocationConstruction, AllocationId, Allowance, LookupObservation, MappedStorage,
-            RamPurpose, Request, Search,
-        },
         basis::{
             cage::{
                 CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
@@ -34,7 +30,13 @@ use {
                 initial::{Handle, Initial, InitialSpend, Revoker},
             },
         },
-        utils::sync::treaty::TurnMode::Fast,
+        utils::{
+            allocator::treaty::{
+                AllocationConstruction, AllocationId, Allowance, LookupObservation, MappedStorage,
+                RamPurpose, Request, Search,
+            },
+            sync::treaty::TurnMode::Fast,
+        },
     },
     metal::{boot::treaty::write, memory::access::treaty::ram::MappedRange},
 };

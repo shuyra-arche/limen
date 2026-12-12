@@ -21,7 +21,7 @@ use source::{Allocator, RegionId, SourceId};
 use treaty::{Candidate, Error, RamPurpose, RegionDescription, RegionOrigin};
 
 #[cfg(test)]
-#[path = "../../tests/metal/memory/allocator/mod.rs"]
+#[path = "../../../tests/utils/allocator/mod.rs"]
 mod tests;
 #[cfg(test)]
 pub(crate) use tests::{

@@ -35,7 +35,6 @@ use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
 use metal_platform::uefi::ProcessorMasking;
 use {
     limen_server::{
-        allocator::treaty::RegionDescription,
         basis::{
             cage::CageStorage,
             nest::{
@@ -51,7 +50,10 @@ use {
             boot::{Condition, Occupant, Retirement, seal::Runtime},
             hook,
         },
-        utils::sync::treaty::{Supply, TurnMode::Fast},
+        utils::{
+            allocator::treaty::RegionDescription,
+            sync::treaty::{Supply, TurnMode::Fast},
+        },
     },
     metal::{
         boot::treaty::write,
@@ -430,7 +432,7 @@ fn install_nest(
     previous: usize,
     root: paid::Node,
     cage: limen_server::basis::cage::CageOwner,
-    allowance: &limen_server::allocator::treaty::Allowance,
+    allowance: &limen_server::utils::allocator::treaty::Allowance,
     backing: PhysicalAddress,
 ) -> (
     limen_server::cross::custody::internal::Binding,

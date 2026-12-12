@@ -30,15 +30,15 @@ impl Request {
         self
     }
 
-    pub(in crate::allocator) fn length(self) -> ByteLength {
+    pub(in crate::utils::allocator) fn length(self) -> ByteLength {
         self.length
     }
 
-    pub(in crate::allocator) fn alignment(self) -> Alignment {
+    pub(in crate::utils::allocator) fn alignment(self) -> Alignment {
         self.alignment
     }
 
-    pub(in crate::allocator) fn window(self) -> Option<PhysicalRange> {
+    pub(in crate::utils::allocator) fn window(self) -> Option<PhysicalRange> {
         self.window
     }
 

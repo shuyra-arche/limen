@@ -19,11 +19,6 @@ use metal::model::{
 };
 use {
     limen_server::{
-        allocator::treaty::{
-            AllocationConstruction, AllocationId, Allocator, Allowance, Config, LookupObservation,
-            MappedStorage, RamPurpose, Request, Search,
-            pool::{self, GroupId, GroupReceipt, GroupSlot, Pool, Retirement, Stable},
-        },
         basis::{
             cage::{self, CageStorage, Cancel, CloseProgress},
             cell::{
@@ -40,7 +35,14 @@ use {
             unit::UnitPermit,
         },
         entry::boot::Boot,
-        utils::sync::treaty::{TurnAcquireError, TurnMode::Fast},
+        utils::{
+            allocator::treaty::{
+                AllocationConstruction, AllocationId, Allocator, Allowance, Config,
+                LookupObservation, MappedStorage, RamPurpose, Request, Search,
+                pool::{self, GroupId, GroupReceipt, GroupSlot, Pool, Retirement, Stable},
+            },
+            sync::treaty::{TurnAcquireError, TurnMode::Fast},
+        },
     },
     metal::memory::mmu::{
         internal::riscv64::{

@@ -9,20 +9,22 @@ use {
 };
 use {
     crate::{
-        allocator::treaty::{
-            Allocator, Allowance, BudgetObservation, BudgetProgress, Config, ConversionInput,
-            Error, Initial, LookupObservation, MAX_CONVERSION_PARTS, Pending, Plot,
-            RamPurpose::Metadata, RegionDescription, RegionOrigin, Request, Retired, ReturnReceipt,
-            Search,
-        },
         basis::pend::{
             Error as PendError,
             initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
         },
-        utils::sync::treaty::{
-            TurnAcquireError, TurnLock,
-            TurnMode::{Fast, Slow},
-            TurnWorkspace,
+        utils::{
+            allocator::treaty::{
+                Allocator, Allowance, BudgetObservation, BudgetProgress, Config, ConversionInput,
+                Error, Initial, LookupObservation, MAX_CONVERSION_PARTS, Pending, Plot,
+                RamPurpose::Metadata, RegionDescription, RegionOrigin, Request, Retired,
+                ReturnReceipt, Search,
+            },
+            sync::treaty::{
+                TurnAcquireError, TurnLock,
+                TurnMode::{Fast, Slow},
+                TurnWorkspace,
+            },
         },
     },
     metal::memory::access::treaty::ram::MappedRange,
@@ -63,11 +65,11 @@ const CONFIG: Config = Config {
 #[path = "flat_conversion.rs"]
 mod flat_conversion;
 
-#[path = "../../../basis/flat/instance_reuse.rs"]
+#[path = "../../basis/flat/instance_reuse.rs"]
 mod flat_instance_reuse;
-#[path = "../../../basis/flat/recoverable_integration.rs"]
+#[path = "../../basis/flat/recoverable_integration.rs"]
 mod recoverable_integration;
-#[path = "../../../basis/flat/shared.rs"]
+#[path = "../../basis/flat/shared.rs"]
 mod shared;
 
 fn pages(first: u64, last: u64) -> PhysicalRange {
@@ -358,11 +360,11 @@ pub(crate) fn cell_allowance() -> Allowance {
 pub(crate) fn one_cell_page(
     allowance: &Allowance,
 ) -> (
-    crate::allocator::treaty::MappedStorage<'static>,
+    crate::utils::allocator::treaty::MappedStorage<'static>,
     Handle,
     Revoker,
 ) {
-    use crate::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose};
+    use crate::utils::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose};
     let space = Box::leak(Box::new(InitialSpend::for_cells()));
     let mut spending = None;
     let mut closing = None;
@@ -562,7 +564,7 @@ fn metadata_spending(allowance: &Allowance) -> (Handle, Revoker) {
     (spending.unwrap(), closing.unwrap())
 }
 
-fn metadata_candidate(source: &'static Allocator) -> crate::allocator::treaty::Candidate {
+fn metadata_candidate(source: &'static Allocator) -> crate::utils::allocator::treaty::Candidate {
     let request = Request::new(
         ByteLength::new(PAGE),
         Alignment::new(PAGE).unwrap(),
@@ -584,9 +586,9 @@ fn metadata_candidate(source: &'static Allocator) -> crate::allocator::treaty::C
 
 #[test]
 fn initial_pend_limits_and_revalidates_the_original_spender() {
-    use crate::{
+    use crate::utils::{
         allocator::treaty::{AllocationConstruction, RamPurpose},
-        utils::sync::treaty::TurnWorkspace,
+        sync::treaty::TurnWorkspace,
     };
     use std::{sync::mpsc::sync_channel, thread};
 
@@ -798,7 +800,9 @@ fn initial_pend_limits_and_revalidates_the_original_spender() {
 
 #[test]
 fn table_page_spending_retains_its_origin_and_bounds() {
-    use crate::allocator::treaty::{AllocationConstruction, InitialAccess, RamPurpose::PageTable};
+    use crate::utils::allocator::treaty::{
+        AllocationConstruction, InitialAccess, RamPurpose::PageTable,
+    };
 
     let mut initial = None;
     let (source, allowance) = source(&mut initial, 8 * PAGE);
@@ -930,12 +934,16 @@ fn table_page_spending_retains_its_origin_and_bounds() {
 fn ordinary_cell_spending_cannot_publish_a_table_page() {
     use {
         crate::{
-            allocator::treaty::{AllocationConstruction, InitialAccess, MappedStorage, RamPurpose},
             basis::cell::{
                 CellStorage,
                 table::{MaterialError, TableError, publish as publish_table_cell},
             },
-            utils::sync::treaty::TurnWorkspace,
+            utils::{
+                allocator::treaty::{
+                    AllocationConstruction, InitialAccess, MappedStorage, RamPurpose,
+                },
+                sync::treaty::TurnWorkspace,
+            },
         },
         metal::memory::mmu::internal::riscv64::format::Format,
     };
@@ -1078,7 +1086,6 @@ fn flat_maintenance_drains_reopens_and_releases_the_original_round() {
 
 fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     use crate::{
-        allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose},
         basis::{
             cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
             cell::{
@@ -1090,6 +1097,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 Phase as FlatPhase,
             },
         },
+        utils::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose},
     };
     use {
         limen_treaty::model::PageOffset,
@@ -2149,10 +2157,12 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
 fn closing_the_allowance_rejects_first_cell_publication_and_retains_the_allocation() {
     use {
         crate::{
-            allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose::PageTable},
             basis::cell::{
                 CellStorage,
                 table::{MaterialError, TableError, publish as publish_table_cell},
+            },
+            utils::allocator::treaty::{
+                AllocationConstruction, MappedStorage, RamPurpose::PageTable,
             },
         },
         metal::memory::mmu::internal::riscv64::format::Format,
@@ -2228,7 +2238,7 @@ fn closing_the_allowance_rejects_first_cell_publication_and_retains_the_allocati
 
 #[test]
 fn reserve_and_revocation_order_the_original_holding() {
-    use crate::allocator::treaty::AllocationConstruction;
+    use crate::utils::allocator::treaty::AllocationConstruction;
     use std::{sync::Barrier, thread};
 
     let mut initial = None;
@@ -2268,7 +2278,7 @@ fn reserve_and_revocation_order_the_original_holding() {
 
 #[test]
 fn issue_and_allowance_shut_order_the_same_charge() {
-    use crate::allocator::treaty::AllocationConstruction;
+    use crate::utils::allocator::treaty::AllocationConstruction;
     use std::{sync::Barrier, thread};
 
     let mut initial = None;
@@ -2317,7 +2327,7 @@ fn issue_and_allowance_shut_order_the_same_charge() {
 
 #[test]
 fn issue_and_cancellation_have_one_winner() {
-    use crate::allocator::treaty::AllocationConstruction;
+    use crate::utils::allocator::treaty::AllocationConstruction;
     use std::{sync::Barrier, thread};
 
     let mut initial = None;
@@ -2817,7 +2827,7 @@ fn negative_search_checks_both_passes_and_rejects_new_geometry() {
 
 #[test]
 fn reservation_and_cancellation_use_the_complete_plan_under_contention() {
-    use crate::{allocator::treaty::AllocationConstruction, utils::sync::treaty::TurnWorkspace};
+    use crate::utils::{allocator::treaty::AllocationConstruction, sync::treaty::TurnWorkspace};
     use std::{sync::mpsc::sync_channel, thread};
 
     // The Host owner explicitly funds its single actual construction, with a
@@ -2889,7 +2899,7 @@ fn reservation_and_cancellation_use_the_complete_plan_under_contention() {
 
 #[test]
 fn initial_allowance_can_shut_and_reclaim_without_the_boot_result() {
-    use crate::{allocator::treaty::AllocationConstruction, utils::sync::treaty::TurnWorkspace};
+    use crate::utils::{allocator::treaty::AllocationConstruction, sync::treaty::TurnWorkspace};
     let mut initial = None;
     let (source, allowance) = source(&mut initial, 3 * PAGE);
     let capacity = initial_capacity(source);
@@ -2973,7 +2983,7 @@ fn initial_allowance_can_shut_and_reclaim_without_the_boot_result() {
 
 #[test]
 fn lost_return_response_replays_after_active_slot_reuse_and_history_saturation() {
-    use crate::allocator::treaty::AllocationConstruction;
+    use crate::utils::allocator::treaty::AllocationConstruction;
 
     let mut initial = None;
     let mut receiver = None;
@@ -3270,7 +3280,7 @@ fn source_directory_scale_is_independent_of_joint_lock_capacity() {
 
 #[test]
 fn region_address_index_preserves_identity_and_balances_real_admissions() {
-    use crate::allocator::directory::tests::verify;
+    use crate::utils::allocator::directory::tests::verify;
 
     // All permutations of four delayed Regions, after two initial Regions.
     // Each fixture has its own exclusive root and disjoint physical scope.
@@ -3401,7 +3411,6 @@ fn maintenance_copy_rejects_one_shared_edge_slot_without_adopting_either_side() 
 }
 
 fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>() {
-    use crate::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose};
     use crate::basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
         cell::{
@@ -3412,6 +3421,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
         flat::CareSlice,
         flat::{CareCopy, CareOutcome, CareReceiver},
     };
+    use crate::utils::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose};
     use {
         limen_treaty::model::PageOffset,
         metal::model::{ByteOffset, ByteRange, PageCount, PageSize},
@@ -3734,7 +3744,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
                     Fast,
                 ),
                 Err(flat::Error::Cell(CellError::Pend(PendError::Pool(
-                    crate::allocator::treaty::pool::Error::Full
+                    crate::utils::allocator::treaty::pool::Error::Full
                 ))))
             );
             assert_eq!(pool.capacity().unwrap().free, 1);

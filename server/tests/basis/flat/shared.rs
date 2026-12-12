@@ -5,7 +5,6 @@ use super::{
     flat_retirement, flat_slot, holding_request, pages, source,
 };
 use crate::{
-    allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose},
     basis::{
         cage::{CageStorage, CloseProgress, ObjectProgress, ObjectRoots, ObjectSlot, Published},
         cell::{
@@ -20,7 +19,10 @@ use crate::{
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply},
     },
-    utils::sync::local,
+    utils::{
+        allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose},
+        sync::local,
+    },
 };
 use {
     limen_treaty::model::{PageOffset, PageRange},
@@ -156,7 +158,7 @@ fn placement<const DELETE: bool>() {
             Fast,
         )
         .unwrap();
-    let flat_funding = crate::allocator::fund_pend_pool::<FlatPermit>();
+    let flat_funding = crate::utils::allocator::fund_pend_pool::<FlatPermit>();
     let supply = flat_funding.supply;
     let original_capacity = flat_funding.records.capacity().unwrap();
     let hold = grant(&left, &issuer, supply, range, FlatRight::Hold);
@@ -217,7 +219,7 @@ fn placement<const DELETE: bool>() {
 
     // Preparation retains the exact Cell, not a second physical holding.
     let consumer = Box::leak(Box::new(ByteRequest::new()));
-    let funding = crate::allocator::fund_pend_pool::<CellPermit>();
+    let funding = crate::utils::allocator::fund_pend_pool::<CellPermit>();
     let physical_grant = Box::leak(Box::new(HoldingSlot::new()));
     let byte = ByteOffset::new(0).range(ByteLength::new(1)).unwrap();
     let access_request = UseRequest::for_direct_bytes(consumer, Rights::READ);
@@ -420,7 +422,7 @@ fn check_maintenance(
     let successor = grant(flat, issuer, supply, window, FlatRight::Maintain);
     let bytes = ByteOffset::new(0).range(ByteLength::new(8)).unwrap();
     let consumer = Box::leak(Box::new(ByteRequest::new()));
-    let funding = crate::allocator::fund_pend_pool::<CellPermit>();
+    let funding = crate::utils::allocator::fund_pend_pool::<CellPermit>();
     let ordinary_slot = Box::leak(Box::new(HoldingSlot::new()));
     let (ordinary, _) = object
         .issue_access(

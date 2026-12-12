@@ -8,12 +8,6 @@ use core::{
 use metal::model::{Alignment, ByteLength, PhysicalRange};
 use {
     limen_server::{
-        allocator::treaty::{
-            AllocationConstruction, Allocator, Allowance, Candidate, Config, Error, Initial,
-            LookupObservation, Pending, Plot, RamPurpose, RegionId, Request, ReturnReceipt,
-            Returned, Search,
-            pool::{GroupSlot, Pool, Stable},
-        },
         basis::{
             cell::CellPermit,
             flat::FlatPermit,
@@ -23,7 +17,15 @@ use {
             },
         },
         entry::boot::Boot,
-        utils::sync::treaty::TurnMode::Fast,
+        utils::{
+            allocator::treaty::{
+                AllocationConstruction, Allocator, Allowance, Candidate, Config, Error, Initial,
+                LookupObservation, Pending, Plot, RamPurpose, RegionId, Request, ReturnReceipt,
+                Returned, Search,
+                pool::{GroupSlot, Pool, Stable},
+            },
+            sync::treaty::TurnMode::Fast,
+        },
     },
     metal::boot::treaty::write,
 };

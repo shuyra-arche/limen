@@ -12,10 +12,6 @@ use {
 
 use {
     crate::{
-        allocator::treaty::{
-            AllocationConstruction, Config, Initial, LookupObservation, MappedStorage, RamPurpose,
-            RegionOrigin, Request, Search,
-        },
         basis::{
             cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
             cell::{
@@ -34,7 +30,13 @@ use {
             Boot, Regions,
             tests::{describe, image, organization::retired, range},
         },
-        utils::sync::treaty::{TurnMode::Fast, TurnWorkspace},
+        utils::{
+            allocator::treaty::{
+                AllocationConstruction, Config, Initial, LookupObservation, MappedStorage,
+                RamPurpose, RegionOrigin, Request, Search,
+            },
+            sync::treaty::{TurnMode::Fast, TurnWorkspace},
+        },
     },
     metal::{
         boot::handoff::Descriptions, firmware::treaty::map::FirmwareMap,
@@ -177,7 +179,7 @@ fn boundaries() -> (Boundary, Boundary) {
         )
         .unwrap();
     let window = PageRange::new(PageOffset::new(0), PageOffset::new(1)).unwrap();
-    let flat_funding = crate::allocator::fund_pend_pool::<FlatPermit>();
+    let flat_funding = crate::utils::allocator::fund_pend_pool::<FlatPermit>();
     let grant = |right| {
         let receiver = Box::leak(Box::new(HoldingSlot::new()));
         issuer
@@ -243,7 +245,7 @@ fn boundaries() -> (Boundary, Boundary) {
     };
     let receiver = Box::leak(Box::new(CareZero::new()));
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(1)).unwrap();
-    let funding = crate::allocator::fund_pend_pool::<CellPermit>();
+    let funding = crate::utils::allocator::fund_pend_pool::<CellPermit>();
     let physical = Box::leak(Box::new(HoldingSlot::new()));
     let (authority, _) = object
         .issue_access(
@@ -639,7 +641,7 @@ fn issue(
     commit: impl for<'held> FnOnce(&mut TurnAccess<'held>, IssueId),
 ) -> (Evidence, consent::Revoker<FlatId, ContentEvidencePermit>) {
     let (source, [permit]) = ContentEvidencePermit::terms(spec);
-    let funding = Box::leak(Box::new(crate::allocator::fund_pend_pool()));
+    let funding = Box::leak(Box::new(crate::utils::allocator::fund_pend_pool()));
     let issuer = Box::leak(Box::new(ContentEvidenceIssue::new()))
         .claim(funding.supply)
         .unwrap();

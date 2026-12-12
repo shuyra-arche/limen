@@ -5,10 +5,6 @@ use core::mem::MaybeUninit;
 use metal::model::{Alignment, ByteLength, ExternalAddress, PhysicalAddress};
 use {
     limen_server::{
-        allocator::treaty::{
-            AllocationConstruction, AllocationId, Allowance, LookupObservation, MappedStorage,
-            RamPurpose, Request, Search,
-        },
         basis::{
             cell::{
                 CellStorage,
@@ -16,7 +12,13 @@ use {
             },
             pend::initial::{Handle, Initial, InitialSpend, Revoker},
         },
-        utils::sync::treaty::TurnMode::Fast,
+        utils::{
+            allocator::treaty::{
+                AllocationConstruction, AllocationId, Allowance, LookupObservation, MappedStorage,
+                RamPurpose, Request, Search,
+            },
+            sync::treaty::TurnMode::Fast,
+        },
     },
     metal::memory::mmu::{
         external::table::{Format, Root},

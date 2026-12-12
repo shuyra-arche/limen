@@ -26,7 +26,6 @@ use metal::processor::treaty::RuntimeEntry;
 use metal::model::InternalRange;
 use {
     limen_server::{
-        allocator::treaty::pool::{self, GroupSlot, Pool, Retirement},
         basis::{
             cage::{
                 self, CageLocator, CageOwner, CageStorage, CloseProgress, LocalHandle,
@@ -39,10 +38,13 @@ use {
         },
         cross::span::{Error as DeliveryError, ReserveDelivery, share_reserve_to_cage},
         entry::boot::Boot,
-        utils::sync::treaty::{
-            Supply, TurnAcquireError, TurnLock,
-            TurnMode::{Fast, Slow},
-            TurnWorkspace,
+        utils::{
+            allocator::treaty::pool::{self, GroupSlot, Pool, Retirement},
+            sync::treaty::{
+                Supply, TurnAcquireError, TurnLock,
+                TurnMode::{Fast, Slow},
+                TurnWorkspace,
+            },
         },
     },
     metal::{

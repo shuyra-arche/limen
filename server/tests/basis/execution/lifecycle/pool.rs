@@ -6,13 +6,13 @@ use core::{
 use metal::boot::treaty::write;
 
 use limen_server::{
-    allocator::treaty::{
+    entry::boot::Boot,
+    utils::allocator::treaty::{
         Allowance, Plot,
         pool::{
             GroupReceipt, GroupSlot, Pool, Prepared, Reservation, VALUE_ALIGNMENT, VALUE_BYTES,
         },
     },
-    entry::boot::Boot,
 };
 
 use super::pool_material::{group_extent_at, install_at};

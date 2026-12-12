@@ -83,15 +83,15 @@ impl<'a> MappedStorage<'a> {
         (self.allocation, self.mapping)
     }
 
-    pub(in crate::allocator) fn allocation(&self) -> &Plot {
+    pub(in crate::utils::allocator) fn allocation(&self) -> &Plot {
         &self.allocation
     }
 
-    pub(in crate::allocator) fn mapping(&self) -> &MappedRange<'a> {
+    pub(in crate::utils::allocator) fn mapping(&self) -> &MappedRange<'a> {
         &self.mapping
     }
 
-    pub(in crate::allocator) fn mapping_mut(&mut self) -> &mut MappedRange<'a> {
+    pub(in crate::utils::allocator) fn mapping_mut(&mut self) -> &mut MappedRange<'a> {
         &mut self.mapping
     }
 }

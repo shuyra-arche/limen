@@ -5,13 +5,15 @@ use core::mem::MaybeUninit;
 use metal::model::PhysicalRange;
 use {
     limen_server::{
-        allocator::treaty::pool::{GroupSlot, Pool, Stable},
         basis::{
             pend::{EdgeMaterial, Pend, PendPool},
             unit::UnitPermit,
         },
         entry::boot::Boot,
-        utils::sync::treaty::TurnLock,
+        utils::{
+            allocator::treaty::pool::{GroupSlot, Pool, Stable},
+            sync::treaty::TurnLock,
+        },
     },
     metal::boot::treaty::write,
 };

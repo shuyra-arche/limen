@@ -3,13 +3,15 @@
 use super::pend_material::{Return, install, refund};
 use core::mem::MaybeUninit;
 use limen_server::{
-    allocator::treaty::pool::{GroupSlot, Pool, Stable},
     basis::{
         cage::Published,
         pend::{EdgeMaterial, Pend, PendId, PendPool, RecordCursor, RecordDiscovery, ShutPermit},
     },
     entry::boot::Boot,
-    utils::sync::treaty::{TurnLock, TurnMode::Slow},
+    utils::{
+        allocator::treaty::pool::{GroupSlot, Pool, Stable},
+        sync::treaty::{TurnLock, TurnMode::Slow},
+    },
 };
 use metal::model::PhysicalRange;
 

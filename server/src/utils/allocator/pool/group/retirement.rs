@@ -7,9 +7,9 @@ use super::super::super::{
 use super::super::{Error, GroupId, Pool, SourceError};
 use super::{Chain, Group};
 
-pub(in crate::allocator::pool) struct Material {
-    pub(in crate::allocator::pool) allocation: Plot,
-    pub(in crate::allocator::pool) retirement: ReturnId,
+pub(in crate::utils::allocator::pool) struct Material {
+    pub(in crate::utils::allocator::pool) allocation: Plot,
+    pub(in crate::utils::allocator::pool) retirement: ReturnId,
 }
 
 impl Material {
@@ -24,14 +24,14 @@ impl Material {
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::allocator::pool) struct Receipt {
+pub(in crate::utils::allocator::pool) struct Receipt {
     source: &'static Allocator,
     allocation: AllocationId,
     physical: PhysicalRange,
     retirement: ReturnId,
 }
 
-pub(in crate::allocator::pool) enum GroupRecord<'storage, T> {
+pub(in crate::utils::allocator::pool) enum GroupRecord<'storage, T> {
     Open(Group<'storage, T>),
     Shutting(Material),
     Returning(Receipt),
@@ -39,7 +39,7 @@ pub(in crate::allocator::pool) enum GroupRecord<'storage, T> {
 }
 
 impl<T> GroupRecord<'_, T> {
-    pub(in crate::allocator::pool) fn allocation(&self) -> AllocationId {
+    pub(in crate::utils::allocator::pool) fn allocation(&self) -> AllocationId {
         match self {
             Self::Open(group) => group.material.allocation.id(),
             Self::Shutting(material) => material.allocation.id(),

@@ -7,8 +7,8 @@ use core::{
 use metal::model::{InternalAddress, PhysicalAddress};
 use {
     limen_server::{
-        allocator::treaty::Allowance, basis::cell::table::CellPage,
-        utils::sync::treaty::TurnMode::Fast,
+        basis::cell::table::CellPage,
+        utils::{allocator::treaty::Allowance, sync::treaty::TurnMode::Fast},
     },
     metal::{
         boot::treaty,

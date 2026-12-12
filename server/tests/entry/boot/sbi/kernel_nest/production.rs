@@ -15,10 +15,6 @@ use limen_server::basis::unit::KernelProfile;
 use limen_treaty::{manifest, start};
 use {
     limen_server::{
-        allocator::treaty::{
-            Allowance,
-            pool::{GroupReceipt, GroupSlot, Pool, Stable},
-        },
         basis::{
             cage::{CageOwner, CageStorage, ObjectSlot},
             nest::DeckPermit,
@@ -45,7 +41,13 @@ use {
             boot::seal::{FirstUnits, Launch, Prepared, Runtime, Seal},
             hook,
         },
-        utils::sync::treaty::{Supply, TurnMode::Fast},
+        utils::{
+            allocator::treaty::{
+                Allowance,
+                pool::{GroupReceipt, GroupSlot, Pool, Stable},
+            },
+            sync::treaty::{Supply, TurnMode::Fast},
+        },
     },
     metal::{
         boot::treaty::write,

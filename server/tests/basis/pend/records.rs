@@ -3,11 +3,11 @@ use core::mem::MaybeUninit;
 use metal::model::PhysicalRange;
 use {
     limen_server::{
-        allocator::treaty::{
+        basis::pend::{EdgeMaterial, Pend, PendPool, initial::InitialSpend},
+        utils::allocator::treaty::{
             AllocationConstruction, Allowance,
             pool::{GroupSlot, Pool, Stable},
         },
-        basis::pend::{EdgeMaterial, Pend, PendPool, initial::InitialSpend},
     },
     metal::memory::access::treaty::ram::MappedRange,
 };

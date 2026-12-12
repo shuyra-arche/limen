@@ -6,12 +6,10 @@ use core::{
     ptr,
 };
 
-use crate::{
+use crate::utils::{
     allocator::treaty::pool::{self, Pool, Stable, StableKey},
-    utils::{
-        identity::treaty::Generation,
-        sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
-    },
+    identity::treaty::Generation,
+    sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 use super::{

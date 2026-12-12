@@ -2,14 +2,14 @@ use super::*;
 use std::boxed::Box;
 
 use crate::{
-    allocator::{
-        cell_allowance, fund_pend_pool, one_cell_page,
-        treaty::{AllocationId, Allowance},
-    },
     basis::{
         cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
         cell::direct::ByteRequest,
         pend::{HoldingAccess, HoldingSlot, PendPool, PooledRecord, RootSupply},
+    },
+    utils::allocator::{
+        cell_allowance, fund_pend_pool, one_cell_page,
+        treaty::{AllocationId, Allowance},
     },
 };
 

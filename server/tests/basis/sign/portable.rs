@@ -23,7 +23,7 @@ mod publication;
 #[test]
 fn managed_tick_publication_failure_and_reuse_preserve_grants() {
     crate::utils::sync::local::supply::<10>();
-    let funding = crate::allocator::fund_pend_pool();
+    let funding = crate::utils::allocator::fund_pend_pool();
     capacity::check(funding.supply, funding.records);
     funding.finish();
 }
@@ -31,7 +31,7 @@ fn managed_tick_publication_failure_and_reuse_preserve_grants() {
 #[test]
 fn owner_cage_and_managed_tick_share_one_logical_authorization_path() {
     crate::utils::sync::local::supply::<10>();
-    let funding = crate::allocator::fund_pend_pool();
+    let funding = crate::utils::allocator::fund_pend_pool();
     let records = funding.supply;
     let grants = Box::leak(Box::new(TickGrants::<2>::new()));
     let supply = Tick::<1>::with_grants(
@@ -131,7 +131,7 @@ fn shutting_original_cage_returns_tick_while_external_grant_is_still_installed()
         sign::{GrantError, TickError},
     };
     crate::utils::sync::local::supply::<10>();
-    let funding = crate::allocator::fund_pend_pool();
+    let funding = crate::utils::allocator::fund_pend_pool();
     let records = funding.supply;
     let supply = Tick::<1>::with_grants(
         Box::leak(Box::new(core::mem::MaybeUninit::uninit())),

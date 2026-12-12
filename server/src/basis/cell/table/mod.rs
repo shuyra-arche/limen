@@ -6,12 +6,10 @@ use super::{
 use crate::basis::pend;
 use core::mem::MaybeUninit;
 use {
-    crate::{
+    crate::utils::{
         allocator::treaty::Retired,
-        utils::{
-            identity::treaty::Generation,
-            sync::treaty::{TurnAccess, TurnLock, TurnPlan},
-        },
+        identity::treaty::Generation,
+        sync::treaty::{TurnAccess, TurnLock, TurnPlan},
     },
     metal::memory::mmu::{
         table::{self, TableId},
@@ -20,9 +18,9 @@ use {
 };
 
 use {
-    crate::{
+    crate::utils::{
         allocator::treaty as allocator,
-        utils::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
+        sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
     },
     metal::memory::mmu::treaty::AcquireError,
 };

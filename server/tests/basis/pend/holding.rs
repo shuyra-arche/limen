@@ -1,5 +1,5 @@
 use super::*;
-use crate::{allocator::fund_pend_pool, utils::sync::local};
+use crate::utils::{allocator::fund_pend_pool, sync::local};
 use std::boxed::Box;
 
 impl<Permit: 'static> HoldingSlot<Permit> {
@@ -85,11 +85,10 @@ fn resolve_and_share_do_not_need_the_edge_supply_turn() {
 #[test]
 fn pooled_last_holding_settles_the_origin_before_returning_material() {
     use crate::{
-        allocator::with_pend_pool,
         basis::pend::{
             DistributionGate, HoldingSlot, RecordCursor, RetirementProgress, Root, RootSupply,
         },
-        utils::sync::local,
+        utils::{allocator::with_pend_pool, sync::local},
     };
 
     local::supply::<8>();

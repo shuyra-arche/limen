@@ -39,7 +39,7 @@ pub(crate) use reference::WeakGrant;
 pub use reference::{HoldingLocator, RecordObservation, StorageBorrow};
 pub use supply::{PooledRecord, RecordCursor, RecordDiscovery, RetirementProgress, RootSupply};
 
-use crate::{allocator::treaty as allocator, utils::sync::treaty::TurnAcquireError};
+use crate::utils::{allocator::treaty as allocator, sync::treaty::TurnAcquireError};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {

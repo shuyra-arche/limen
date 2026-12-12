@@ -10,7 +10,6 @@ use limen_server::cross::custody::external::{
     self, Custody, RequesterAssociation, RequesterProgress, RequesterSlot,
 };
 use limen_server::{
-    allocator::treaty::{AllocationConstruction, Allowance, Config},
     basis::{
         cell::{
             CellObject, CellPermit, CellReturn, CellStorage, Rights, UseReceiver, UseRequest,
@@ -23,7 +22,10 @@ use limen_server::{
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
     },
     entry::boot::{Boot, Condition, Retirement},
-    utils::sync::treaty::TurnMode::Fast,
+    utils::{
+        allocator::treaty::{AllocationConstruction, Allowance, Config},
+        sync::treaty::TurnMode::Fast,
+    },
 };
 use metal::memory::access::treaty::command::Direction;
 use metal::model::{

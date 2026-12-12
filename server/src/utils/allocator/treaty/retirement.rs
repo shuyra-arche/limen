@@ -13,7 +13,7 @@ pub struct ReturnReceipt {
 }
 
 impl ReturnReceipt {
-    pub(in crate::allocator) const fn new(source: &'static Allocator, id: ReturnId) -> Self {
+    pub(in crate::utils::allocator) const fn new(source: &'static Allocator, id: ReturnId) -> Self {
         Self { source, id }
     }
 

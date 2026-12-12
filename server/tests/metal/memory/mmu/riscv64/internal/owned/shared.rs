@@ -15,7 +15,6 @@ use limen_server::cross::occupancy::leave as occupancy_leave;
 use metal::model::{ByteOffset, ByteRange, PageCount, PageSize};
 use {
     limen_server::{
-        allocator::treaty::AllocationId,
         basis::{
             cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
             cell::{
@@ -23,6 +22,7 @@ use {
             },
             unit::End,
         },
+        utils::allocator::treaty::AllocationId,
     },
     metal::{
         description::treaty::devicetree::DeviceTree, memory::mmu::internal::Peer as HartPeer,

@@ -1,10 +1,12 @@
 use limen_server::{
-    allocator::treaty::{
-        Allowance, Config, Error, Initial, LookupObservation, Pending, Plot, RamPurpose::Metadata,
-        Request, ReturnReceipt, Search,
-    },
     entry::boot::Boot,
-    utils::sync::treaty::TurnMode::{Fast, Slow},
+    utils::{
+        allocator::treaty::{
+            Allowance, Config, Error, Initial, LookupObservation, Pending, Plot,
+            RamPurpose::Metadata, Request, ReturnReceipt, Search,
+        },
+        sync::treaty::TurnMode::{Fast, Slow},
+    },
 };
 use metal::boot::treaty as boot_diagnostic;
 

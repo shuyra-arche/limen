@@ -4,7 +4,7 @@ use super::{Boot, Exclusions, Retirement};
 use core::{alloc::Layout, iter};
 use metal::model::{Alignment, ByteLength, PhysicalRange};
 use {
-    crate::allocator::treaty::{
+    crate::utils::allocator::treaty::{
         Allocator, Allowance, Config, Error, Initial, InitialRegions, RegionDescription,
         RegionOrigin, RootInitialization, RootReservation, RootStorage,
     },

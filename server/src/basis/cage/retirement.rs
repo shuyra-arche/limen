@@ -1,6 +1,6 @@
 //! Resume an accepted close and settle its original obligations.
 
-use crate::allocator::treaty::pool::Pool;
+use crate::utils::allocator::treaty::pool::Pool;
 
 use super::{
     CageLocator, CageOwner, CageStorage, Error, LocalHandle, Ordering, RECEIVES, ReceiveState,

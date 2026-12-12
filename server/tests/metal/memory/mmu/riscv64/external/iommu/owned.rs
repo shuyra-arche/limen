@@ -5,10 +5,6 @@ use metal::memory::mmu::external::usage::UsagePhase;
 use metal::model::{Alignment, ByteLength, ExternalAddress, PhysicalAddress};
 use {
     limen_server::{
-        allocator::treaty::{
-            AllocationConstruction, AllocationId, Allowance, Config, LookupObservation,
-            MappedStorage, RamPurpose, Request, Search,
-        },
         basis::{
             cell::{
                 CellStorage,
@@ -17,7 +13,13 @@ use {
             pend::initial::{Handle, Initial, InitialSpend},
         },
         entry::boot::Boot,
-        utils::sync::treaty::TurnMode::Fast,
+        utils::{
+            allocator::treaty::{
+                AllocationConstruction, AllocationId, Allowance, Config, LookupObservation,
+                MappedStorage, RamPurpose, Request, Search,
+            },
+            sync::treaty::TurnMode::Fast,
+        },
     },
     metal::memory::mmu::table::{TableBranch, TableError, TableId, TableProgress, TableStore},
     metal_riscv64::mmu::iommu::{

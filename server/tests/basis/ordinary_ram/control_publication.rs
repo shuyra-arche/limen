@@ -1,12 +1,11 @@
 //! The actual endpoint gate participates in its one Cage publication.
 use super::*;
 use crate::{
-    allocator::fund_pend_pool,
     basis::{
         cage::{CageStorage, ObjectProgress},
         pend::{self, HoldingSlot, RecordCursor, RecordDiscovery},
     },
-    utils::sync::local,
+    utils::{allocator::fund_pend_pool, sync::local},
 };
 use std::boxed::Box;
 

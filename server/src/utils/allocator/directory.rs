@@ -68,5 +68,5 @@ impl Directory {
 }
 
 #[cfg(test)]
-#[path = "../../tests/metal/memory/allocator/directory.rs"]
+#[path = "../../../tests/utils/allocator/directory.rs"]
 pub(super) mod tests;

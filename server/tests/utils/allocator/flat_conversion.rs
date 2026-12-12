@@ -5,9 +5,6 @@ use super::{
     holding_request, pages, source,
 };
 use crate::{
-    allocator::treaty::{
-        AllocationConstruction, AllocationId, MappedStorage, RamPurpose, ReturnId,
-    },
     basis::{
         cage::{
             CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectRoots, ObjectSlot,
@@ -25,7 +22,12 @@ use crate::{
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply},
     },
-    utils::sync::local,
+    utils::{
+        allocator::treaty::{
+            AllocationConstruction, AllocationId, MappedStorage, RamPurpose, ReturnId,
+        },
+        sync::local,
+    },
 };
 use {
     limen_treaty::model::{PageOffset, PageRange},
@@ -308,7 +310,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
     let consumer = Box::leak(Box::new(ByteRequest::new()));
     let request = UseRequest::for_direct_bytes(consumer, Rights::READ);
     let byte_range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(1)).unwrap();
-    let funding = crate::allocator::fund_pend_pool::<CellPermit>();
+    let funding = crate::utils::allocator::fund_pend_pool::<CellPermit>();
     let grant = Box::leak(Box::new(HoldingSlot::new()));
     let (old, _) = object
         .issue_access(
@@ -336,7 +338,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
 
     let occupied = allowance.balance().unwrap();
     let (flat, issuer, delete, flat_home, flat_position, flat_object) = publish::<HOLDINGS>(2);
-    let flat_funding = crate::allocator::fund_pend_pool::<FlatPermit>();
+    let flat_funding = crate::utils::allocator::fund_pend_pool::<FlatPermit>();
     let supply = flat_funding.supply;
     let original_capacity = flat_funding.records.capacity().unwrap();
     let [start, cut, end] = [0, 1, 2].map(PageOffset::new);
@@ -655,7 +657,7 @@ fn multiway_conversion_preserves_order_and_refunds_the_original_source() {
         let occupied = allowance.balance().unwrap();
 
         let (flat, issuer, delete, flat_home, flat_position, flat_object) = publish::<3>(4);
-        let flat_funding = crate::allocator::fund_pend_pool::<FlatPermit>();
+        let flat_funding = crate::utils::allocator::fund_pend_pool::<FlatPermit>();
         let supply = flat_funding.supply;
         let original_capacity = flat_funding.records.capacity().unwrap();
         let [start, first, third, end] = [0, 1, 3, 4].map(PageOffset::new);
@@ -795,7 +797,7 @@ fn conversion_cannot_cancel_an_original_shared_return() {
             .unwrap();
         let occupied = allowance.balance().unwrap();
         let (flat, issuer, delete, flat_home, flat_position, flat_object) = publish::<2>(2);
-        let flat_funding = crate::allocator::fund_pend_pool::<FlatPermit>();
+        let flat_funding = crate::utils::allocator::fund_pend_pool::<FlatPermit>();
         let supply = flat_funding.supply;
         let original_capacity = flat_funding.records.capacity().unwrap();
         let [start, cut, end] = [0, 1, 2].map(PageOffset::new);
