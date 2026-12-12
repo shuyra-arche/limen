@@ -1,17 +1,35 @@
-//! Major CPU handoff. Consume the completed Metal admission and deliver Boot
-//! once to the trusted image.
+//! Server startup begins in [major]. The primary freezes the layout before
+//! the native root switch. [Successor::installed] founds the Room and Units,
+//! closes the Start writer, launches the peer and switches to its own Minor.
+//! Only major::arrive can Seal and hand work to K. The peer enters through
+//! minor::enter and waits on its own stack. Both attach and run the same
+//! ordinary execution dispatcher.
+#[cfg(limen_target)]
+mod founding;
+#[cfg(limen_target)]
+mod major;
+#[cfg(limen_target)]
+mod minor;
+#[cfg(limen_target)]
+pub use founding::{Payload, Supply};
+#[cfg(limen_target)]
+pub use major::{Geometry, Installed, Platform, Successor, major};
+#[cfg(limen_target)]
+pub use seal::Departure;
+native_fixture! {
+    #[path = "../../../tests/entry/boot/observer.rs"]
+    pub mod observer;
+}
 mod handoff;
 pub mod layout;
 mod physical;
 mod regions;
 #[cfg(limen_target)]
-pub mod seal;
+mod seal;
 #[cfg(limen_target)]
 mod startup;
 #[cfg(limen_target)]
 use crate::utils::allocator::treaty::RegionDescription;
-#[cfg(limen_target)]
-use metal::boot::treaty::Admission;
 #[cfg(limen_target)]
 use metal::model::ByteLength;
 
@@ -30,12 +48,6 @@ pub use physical::{Condition, Exclusion, Exclusions, Occupant, Retirement};
 pub use regions::{RegionError, Regions};
 
 #[cfg(limen_target)]
-#[unsafe(no_mangle)]
-extern "Rust" fn limen_major_admitted(admission: Admission<'_>) -> ! {
-    unsafe { limen_platform_ready(Boot::from_major(admission)) }
-}
-
-#[cfg(limen_target)]
 impl Boot<'_> {
     /// Organize the part of the firmware RAM backed by retirement evidence.
     pub fn regions<'a>(
@@ -51,11 +63,6 @@ impl Boot<'_> {
         let [major, trap] = self.physical_stacks();
         self.exclusions_for(major, trap)
     }
-}
-
-#[cfg(limen_target)]
-unsafe extern "Rust" {
-    fn limen_platform_ready(boot: Boot<'_>) -> !;
 }
 
 #[cfg(test)]

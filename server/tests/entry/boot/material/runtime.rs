@@ -77,7 +77,7 @@ static mut PROCESSORS: MaybeUninit<[Processor<'static>; 2]> = MaybeUninit::unini
 static mut PLAN: MaybeUninit<Plan<'static>> = MaybeUninit::uninit();
 
 /// Called once during initial construction, before any root loan.
-pub(crate) unsafe fn prepare(
+pub(crate) unsafe fn geometry(
     major: usize,
     peer: usize,
     base: u64,
@@ -86,7 +86,7 @@ pub(crate) unsafe fn prepare(
     inherited: Pages,
     direct: Pages,
     protected: Pages,
-) -> &'static Plan<'static> {
+) -> limen_server::entry::boot::Geometry {
     let processors = unsafe {
         (&mut *(&raw mut PROCESSORS)).write([
             super::PRIMARY.processor(major),
@@ -109,7 +109,16 @@ pub(crate) unsafe fn prepare(
         major: ProcessorId::new(major),
         processors,
     };
-    let plan = limen_server::entry::boot::layout::prepare(input, retained, &[protected]).unwrap();
+    limen_server::entry::boot::Geometry {
+        input,
+        retained: retained.try_into().unwrap(),
+        protected,
+        position: unsafe { &mut *(&raw mut PLAN) },
+    }
+}
+
+pub(crate) fn check(peer: usize, protected: Pages) {
+    let plan = plan();
     assert!(plan.direct_address(protected.start()).is_none());
     assert!(plan.direct_address((protected.end() - 1) as u64).is_none());
     let mut index = 0;
@@ -120,7 +129,6 @@ pub(crate) unsafe fn prepare(
         index += 1;
     })
     .unwrap();
-    unsafe { (&mut *(&raw mut PLAN)).write(plan) }
 }
 
 pub(crate) fn plan() -> &'static Plan<'static> {
@@ -179,4 +187,47 @@ pub(super) unsafe fn supply<T>(set: &mut Dispatchers<T, 2>) {
     })
     .ok()
     .unwrap();
+}
+
+use limen_server::{
+    basis::{
+        pend::PendPool,
+        room::Occupancy,
+        unit::{Stacks, UnitPermit},
+    },
+    units::request::Grant,
+};
+pub(super) unsafe fn material(
+    routes: &'static PendPool<Grant>,
+    units: &'static PendPool<UnitPermit>,
+) -> limen_server::entry::boot::Supply {
+    static mut STACKS: Stacks<3> = Stacks::new();
+    static mut K_STACK: Stack<{ 64 * 1024 }> = Stack::new();
+    static mut U_STACK: Stack<{ 64 * 1024 }> = Stack::new();
+    static mut WORK_STACK: Stack<{ 64 * 1024 }> = Stack::new();
+
+    static mut DISPATCH: Dispatchers<Occupancy, 2> = Dispatchers::new();
+    let stacks = unsafe { &mut *(&raw mut STACKS) };
+    stacks
+        .supply(0, unsafe { &mut *(&raw mut K_STACK) })
+        .ok()
+        .unwrap();
+    stacks
+        .supply(1, unsafe { &mut *(&raw mut U_STACK) })
+        .ok()
+        .unwrap();
+    stacks
+        .supply(2, unsafe { &mut *(&raw mut WORK_STACK) })
+        .ok()
+        .unwrap();
+    let dispatchers = unsafe { &mut *(&raw mut DISPATCH) };
+    unsafe { supply(dispatchers) };
+
+    limen_server::entry::boot::Supply {
+        stacks,
+        dispatchers,
+        routes,
+        units,
+        minor: &super::MINOR,
+    }
 }

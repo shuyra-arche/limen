@@ -1,0 +1,362 @@
+//! Native observations around the ordinary Server path. No replacement
+//! dispatcher or alternative launch protocol lives in this fixture.
+use super::startup::Startup;
+use crate::{
+    basis::{
+        nest::DeckPermit,
+        pend::HoldingAccess,
+        room::{AdmissionId, Admissions, Occupancy, Participants, Room},
+        unit::{End, FirstAdmission, PublishedUnit, Stacks, UnitId, UnitPermit, UnitRecord},
+    },
+    cross::{
+        admission,
+        continuation::{Current, KernelBinding, UnitPool, ending},
+        custody::internal::Binding,
+        founding::create_with_context_permit,
+        occupancy::entry,
+        participation,
+    },
+    units::{
+        dispatch::Dispatch,
+        request::{FirstUser, StartupRoute},
+    },
+    utils::sync::treaty::TurnMode::Fast,
+};
+use core::{
+    mem::MaybeUninit,
+    sync::atomic::{
+        AtomicBool,
+        Ordering::{Acquire, Release},
+    },
+};
+use metal::{
+    boot::treaty::write,
+    processor::treaty::{Dispatchers, Major},
+};
+
+const USER_RETURN: u64 = 0x7872;
+const WORK_RETURN: u64 = 0x7873;
+pub struct Probe {
+    pub check_context: fn(),
+    pub stop: fn() -> !,
+    pub stopped: fn() -> bool,
+    pub time: fn() -> u64,
+    pub ticks_per_second: u64,
+    pub finish: fn() -> !,
+    pub primary_stack: usize,
+    pub peer_stack: usize,
+    pub entry: usize,
+    pub close: bool,
+}
+static mut PROBE: MaybeUninit<Probe> = MaybeUninit::uninit();
+
+/// # Safety
+/// Publish once before founding. The native start publishes both records.
+pub unsafe fn observe(probe: Probe) {
+    unsafe { (&mut *(&raw mut PROBE)).write(probe) };
+}
+
+static MINOR_ATTACHED: AtomicBool = AtomicBool::new(false);
+static REQUEST_PARKED: AtomicBool = AtomicBool::new(false);
+static REQUEST_COMMITTED: AtomicBool = AtomicBool::new(false);
+
+struct BootUnits {
+    units: &'static UnitPool,
+    room: &'static Room,
+    kernel: UnitId,
+    user: UnitId,
+    work: UnitId,
+    position: &'static FirstAdmission,
+    submit_user: HoldingAccess<UnitPermit>,
+    context_grant: HoldingAccess<DeckPermit>,
+    binding: Binding,
+    work_object: &'static PublishedUnit,
+    first_user: &'static PublishedUnit,
+    platform: &'static Probe,
+}
+static mut FIRST: MaybeUninit<BootUnits> = MaybeUninit::uninit();
+static mut SPARE: Option<UnitId> = None;
+static DONE: AtomicBool = AtomicBool::new(false);
+
+type Material = (
+    Major,
+    &'static mut Stacks<3>,
+    &'static mut [UnitRecord<KernelBinding>],
+    &'static mut Admissions<2>,
+    &'static mut Participants<2>,
+    &'static mut Dispatchers<Occupancy, 2>,
+);
+
+pub(super) fn unqualified(
+    major: Major,
+    stacks: &'static mut Stacks<3>,
+    records: &'static mut [UnitRecord<KernelBinding>],
+    admissions: &'static mut Admissions<2>,
+    participants: &'static mut Participants<2>,
+    dispatchers: &'static mut Dispatchers<Occupancy, 2>,
+) -> Material {
+    #[cfg(target_arch = "riscv64")]
+    {
+        use participation::establishment::{EstablishError, establish_with_stacks};
+        let f = establish_with_stacks(
+            major,
+            crate::basis::unit::KernelProfile::Context,
+            stacks,
+            records,
+            admissions,
+            participants,
+            dispatchers,
+        )
+        .err()
+        .unwrap();
+        assert_eq!(f.reason, EstablishError::Unsupported);
+        (
+            f.major,
+            f.stacks,
+            f.records,
+            f.admissions,
+            f.participants,
+            f.dispatchers,
+        )
+    }
+    #[cfg(not(target_arch = "riscv64"))]
+    (
+        major,
+        stacks,
+        records,
+        admissions,
+        participants,
+        dispatchers,
+    )
+}
+
+pub(super) fn inspect(
+    startup: Startup,
+    dispatch: Dispatch,
+    context_grant: HoldingAccess<DeckPermit>,
+    work: UnitId,
+    work_object: &'static PublishedUnit,
+    first_user: &'static PublishedUnit,
+) {
+    static mut REVERSED: MaybeUninit<StartupRoute> = MaybeUninit::uninit();
+    static WRONG: FirstAdmission = FirstAdmission::new();
+    let reversed = unsafe { (&mut *(&raw mut REVERSED)).write(startup.service.reversed()) };
+    let processor = metal::processor::treaty::try_current_processor().unwrap();
+    for invalid in [
+        Startup {
+            service: reversed,
+            ..startup
+        },
+        Startup {
+            position: &WRONG,
+            ..startup
+        },
+    ] {
+        assert_eq!(
+            invalid.prepare(processor),
+            Err(participation::Error::Protection)
+        );
+    }
+    assert!(WRONG.decision().is_none() && startup.position.decision().is_none());
+    unsafe {
+        (&mut *(&raw mut FIRST)).write(BootUnits {
+            units: dispatch.units,
+            room: dispatch.room,
+            kernel: startup.kernel.0,
+            user: startup.user,
+            position: startup.position,
+            submit_user: startup.submit,
+            context_grant,
+            work,
+            work_object,
+            first_user,
+            binding: startup.binding,
+            platform: (&*(&raw const PROBE)).assume_init_ref(),
+        });
+    }
+}
+fn first() -> &'static BootUnits {
+    unsafe { (&*(&raw const FIRST)).assume_init_ref() }
+}
+
+pub(crate) fn before_submit(current: &Current, launch: FirstUser) {
+    let first = first();
+    assert_eq!(current.id(), first.kernel);
+    (first.platform.check_context)();
+    assert!(admission::submit(first.units, first.room, first.user).is_err());
+    assert!(
+        admission::submit_with_permit(first.units, first.room, first.submit_user, Fast).is_err()
+    );
+    let work = admission::submit(first.units, first.room, first.work).unwrap();
+    // Force a recoverable failure while the original Submit grant is live.
+    assert!(launch.submit(current, first.submit_user).is_err());
+    assert!(first.position.decision().is_none());
+    admission::withdraw_ready(first.units, first.room, first.work, work).unwrap();
+}
+pub(crate) fn after_submit(current: &Current, launch: FirstUser, admission: AdmissionId) {
+    let first = first();
+    admission::withdraw_ready(first.units, first.room, first.user, admission).unwrap();
+    let next =
+        admission::submit_with_permit(first.units, first.room, first.submit_user, Fast).unwrap();
+    assert_ne!(next, admission);
+    let committed = first.position.decision().unwrap();
+    assert!(launch.submit(current, first.submit_user).is_err());
+    assert_eq!(first.position.decision(), Some(committed));
+}
+pub fn work_entry(current: &mut Current) -> u64 {
+    assert_eq!(current.id(), first().work);
+    WORK_RETURN
+}
+
+pub(super) fn sealed(d: Dispatch, replay: Result<(), participation::Error>) {
+    let first = first();
+    (first.platform.check_context)();
+    assert_eq!(replay, Err(participation::Error::Gone));
+    assert_eq!(
+        d.set.resident_stack_range().unwrap().start,
+        first.platform.primary_stack
+    );
+    assert_eq!(
+        d.room.local_participation(d.set),
+        Err(crate::basis::room::Error::Gone)
+    );
+    assert!(matches!(
+        entry::enter(d.units, d.room, d.set, d.terminal),
+        Err(crate::cross::occupancy::Error::Unsupported)
+    ));
+}
+
+pub(super) fn wait_peer() {
+    (first().platform.check_context)();
+    wait_until(|| MINOR_ATTACHED.load(Acquire));
+}
+pub(super) fn attached() {
+    let first = first();
+    assert!(matches!(
+        admission::submit(first.units, first.room, first.user),
+        Err(admission::Error::Room(crate::basis::room::Error::State))
+    ));
+}
+
+fn wait_until(mut ready: impl FnMut() -> bool) {
+    let first = unsafe { (&*(&raw const FIRST)).assume_init_ref() };
+    let start = (first.platform.time)();
+    while !ready() {
+        assert!((first.platform.time)().wrapping_sub(start) < first.platform.ticks_per_second * 10);
+        core::hint::spin_loop();
+    }
+}
+
+pub(crate) fn idle(d: Dispatch) {
+    let first = first();
+    if d.set.resident_stack_range().unwrap().start == first.platform.peer_stack {
+        let participant = d.room.local_participation(d.set).unwrap();
+        MINOR_ATTACHED.store(true, Release);
+        wait_until(|| REQUEST_PARKED.load(Acquire));
+        if !first.platform.close {
+            assert_eq!(d.provider.commit_call(d.route, d.room, d.set), Ok(true));
+        }
+        assert_eq!(d.room.begin_detach(participant), Ok(None));
+        d.room.detach(d.set, participant).unwrap();
+        REQUEST_COMMITTED.store(true, Release);
+        (first.platform.stop)()
+    }
+    assert!(DONE.load(Acquire));
+    assert!((first.platform.stopped)());
+    #[cfg(target_arch = "riscv64")]
+    write(
+        "PASS Provider: original hart stopped after commit, survivor recovered the original return at saturation\n",
+    );
+    #[cfg(target_arch = "aarch64")]
+    write("PASS stop: PSCI reports the original Provider affinity OFF\n");
+    #[cfg(target_arch = "x86_64")]
+    write("PASS stop: NMI captured the original Provider after HLT with IF clear\n");
+    #[cfg(not(target_arch = "riscv64"))]
+    write(
+        "PASS Provider: original processor stopped after commit, survivor recovered the original return at saturation\n",
+    );
+    write(
+        "PASS Seal: permanent stack, original K Ready, normal Attach and K-to-U dispatch, repeated Seal refused\n",
+    );
+    write(
+        "PASS first User: readonly Start and Manifest, authenticated Route, Provider returns original committed Submit\n",
+    );
+    write(
+        "PASS startup: late Minor cannot take original K, saturated Provider recovery and scoped stack departure\n",
+    );
+
+    (first.platform.finish)()
+}
+
+pub(crate) fn after(d: Dispatch, unit: UnitId) {
+    let first = first();
+    let (units, room, set) = (d.units, d.room, d.set);
+    assert_eq!(
+        set.resident_stack_range().unwrap().start,
+        first.platform.primary_stack
+    );
+    if unit == first.kernel {
+        assert_eq!(units.reap(unit), Ok(End::Returned { value: 0 }));
+        if first.platform.close {
+            d.route.shut(Fast).unwrap();
+            return;
+        }
+        let spare = unsafe {
+            create_with_context_permit(
+                units,
+                |_| unreachable!("inadmissible spare"),
+                first.binding,
+                first.context_grant,
+                None,
+            )
+        }
+        .unwrap();
+
+        unsafe { (&raw mut SPARE).write(Some(spare)) };
+    } else if unit == first.work {
+        assert_eq!(
+            first.work_object.reap(units, Fast),
+            Ok(End::Returned { value: WORK_RETURN })
+        );
+    } else {
+        assert_eq!(unit, first.user);
+        if REQUEST_PARKED.load(Acquire) {
+            assert_eq!(
+                first.first_user.reap(units, Fast),
+                Ok(End::Returned { value: USER_RETURN })
+            );
+            DONE.store(true, Release);
+            return;
+        }
+        assert!(!(first.platform.stopped)());
+        REQUEST_PARKED.store(true, Release);
+        wait_until(|| REQUEST_COMMITTED.load(Acquire) && (first.platform.stopped)());
+        if first.platform.close {
+            let Ok(End::Faulted(fault)) = first.first_user.reap(units, Fast) else {
+                panic!("closed service reached User")
+            };
+            assert_eq!(
+                fault.instruction.unwrap().get(),
+                first.platform.entry as u64
+            );
+            write("PASS first Enter refused after service closure, Ready withdrawal and K exit\n");
+            (first.platform.finish)()
+        }
+        let spare = unsafe { (&mut *(&raw mut SPARE)).take().unwrap() };
+        assert_eq!(d.provider.commit_call(d.route, room, set), Ok(false));
+        assert_eq!(
+            admission::submit(units, room, spare),
+            Err(admission::Error::Capacity)
+        );
+        // Checkout of the result uses the original Park, even with both ordinary
+        // admissions occupied by the blocked User and the queued work.
+        assert_eq!(d.provider.service_call(d.route, room, set), Ok(true));
+        assert_eq!(
+            d.provider.routes().deliver_call(d.route, room, set),
+            Ok(false)
+        );
+        ending::stop_dormant(units, room, spare).unwrap();
+        ending::finish_end(units, room, spare).unwrap();
+        assert_eq!(units.reap(spare), Ok(End::Cancelled));
+    }
+}

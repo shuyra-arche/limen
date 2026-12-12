@@ -64,7 +64,7 @@ static LOCAL: ProcessorLocalStorage<
     limen_server::utils::sync::treaty::Supply<NODES>,
     ProcessorMasking,
 > = ProcessorLocalStorage::with_idle(Supply::new());
-static MATERIAL: MajorMaterial = MajorMaterial::new(&STACK, &LOCAL);
+static MATERIAL: MajorMaterial = MajorMaterial::new(&STACK, &LOCAL, receive);
 static TERMINAL: Terminal = Terminal::new(Some(write_byte), Some(|passed| outcome::finish(passed)));
 
 #[uefi::entry]
@@ -116,8 +116,8 @@ fn main() -> Status {
     unsafe { diagnostic::major(platform::boot_processor(), &input, &TERMINAL, &MATERIAL) }
 }
 
-#[unsafe(no_mangle)]
-extern "Rust" fn limen_platform_ready(mut boot: Boot<'_>) -> ! {
+fn receive(admission: diagnostic::Admission<'_>) -> ! {
+    let mut boot = Boot::from_major(admission);
     assert_eq!(boot.processor(), unsafe { platform::boot_processor() });
     assert_eq!(boot.stack_range(), STACK.range());
     assert!(boot.take_major().is_some());

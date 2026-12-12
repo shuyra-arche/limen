@@ -40,6 +40,7 @@ metal::limen_riscv_major!(
     mmu: MmuRegisters,
     startup: SupervisorStartup,
     terminal: SupervisorTerminal,
+    receive: receive,
 );
 static MINOR_STACK: Stack<{ 64 * 1024 }> = Stack::new();
 static MINOR_LOCAL: ProcessorLocalStorage<
@@ -48,8 +49,8 @@ static MINOR_LOCAL: ProcessorLocalStorage<
 > = ProcessorLocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 
-#[unsafe(no_mangle)]
-extern "Rust" fn limen_platform_ready(mut boot: Boot<'_>) -> ! {
+fn receive(admission: diagnostic::Admission<'_>) -> ! {
+    let mut boot = Boot::from_major(admission);
     let major = boot.processor();
     assert_ne!(major, usize::MAX);
     assert!(!boot.stack_range().is_empty());

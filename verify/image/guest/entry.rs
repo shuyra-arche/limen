@@ -4,6 +4,22 @@ macro_rules! entry {
     (
         platform: $platform:expr,
         $(prepare: $prepare:expr,)?
+        major: ($stack:expr, $nodes:expr),
+        server: $machine:ty,
+    ) => {
+        $crate::entry! {
+            @emit [
+                platform: $platform,
+                $(prepare: $prepare,)?
+                major: ($stack, $nodes),
+                server: $machine,
+            ] []
+            $crate::Purpose::Test, $crate::scenario, ()
+        }
+    };
+    (
+        platform: $platform:expr,
+        $(prepare: $prepare:expr,)?
         $(major: ($stack:expr, $nodes:expr),)?
         $(before: $before:expr,)?
         test: collected $(=> $after:expr)?,
@@ -75,6 +91,7 @@ macro_rules! entry {
             $(prepare: $prepare:expr,)?
             $(major: ($stack:expr, $nodes:expr),)?
             $(before: $before:expr,)?
+            $(server: $machine:ty,)?
         ]
         [$($item:item)*]
         $purpose:expr, $harness:path, $operation:expr
@@ -129,13 +146,8 @@ macro_rules! entry {
             $harness(cases);
         }
 
-        #[unsafe(no_mangle)]
-        extern "Rust" fn limen_platform_ready(boot: $crate::Boot<'_>) -> ! {
-            $(($before)(&boot);)?
-            collected();
-            let operation: fn($crate::Boot<'_>) = $operation;
-            operation(boot);
-            $crate::finish()
+        fn receive(admission: metal::boot::treaty::Admission<'_>) -> ! {
+            $crate::entry!(@receive admission, [$($machine)?], [$($before)?], $operation)
         }
 
         #[panic_handler]
@@ -143,6 +155,18 @@ macro_rules! entry {
             $crate::reject(info)
         }
     };
+    (@receive $admission:ident, [$machine:ty], [], $unused:expr) => {{
+        collected();
+        limen_server::entry::boot::major::<$machine>($admission)
+    }};
+    (@receive $admission:ident, [], [$($before:expr)?], $operation:expr) => {{
+        let boot = $crate::Boot::from_major($admission);
+        $(($before)(&boot);)?
+        collected();
+        let operation: fn($crate::Boot<'_>) = $operation;
+        operation(boot);
+        $crate::finish()
+    }};
     (@major) => {
         $crate::entry!(@major 32 * 1024, 5);
     };
@@ -160,15 +184,16 @@ macro_rules! entry {
             mmu: $crate::MmuRegisters,
             startup: $crate::SupervisorStartup,
             terminal: $crate::SupervisorTerminal,
+            receive: receive,
         );
     };
     (@load [] $($prepare:expr)?) => {
         $crate::entry!(@load [64 * 1024, 5] $($prepare)?)
     };
     (@load [$stack:expr, $nodes:expr]) => {
-        $crate::load_major!(|| Ok(()), $stack, $nodes)
+        $crate::load_major!(|| Ok(()), $stack, $nodes, receive)
     };
     (@load [$stack:expr, $nodes:expr] $prepare:expr) => {
-        $crate::load_major!($prepare, $stack, $nodes)
+        $crate::load_major!($prepare, $stack, $nodes, receive)
     };
 }

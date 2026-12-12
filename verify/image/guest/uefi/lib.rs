@@ -95,7 +95,7 @@ pub fn check_major_guard() {
 /// The standard guest major material is selected at the actual entry.
 #[macro_export]
 macro_rules! load_major {
-    ($prepare:expr, $bytes:expr, $nodes:expr) => {{
+    ($prepare:expr, $bytes:expr, $nodes:expr, $receive:path) => {{
         static STACK: $crate::MajorStack<{ $bytes }> = $crate::MajorStack::new();
         static LOCAL: metal::processor::treaty::ProcessorLocalStorage<
             limen_server::utils::sync::treaty::Supply<{ $nodes }>,
@@ -104,7 +104,7 @@ macro_rules! load_major {
             limen_server::utils::sync::treaty::Supply::new(),
         );
         static MATERIAL: metal::boot::treaty::MajorMaterial =
-            metal::boot::treaty::MajorMaterial::new(STACK.stack(), &LOCAL);
+            metal::boot::treaty::MajorMaterial::new(STACK.stack(), &LOCAL, $receive);
         static OBSERVATION: $crate::MajorObservation =
             $crate::MajorObservation::new(&STACK, &LOCAL);
         assert_eq!(STACK.stack().range(), $crate::major_range(&OBSERVATION));

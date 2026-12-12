@@ -23,6 +23,8 @@ pub(crate) use route::{PreparedRoute, Provision, RouteRef};
 pub use startup::FirstUser;
 #[cfg(limen_target)]
 pub use startup::StartupRoute;
+#[cfg(limen_target)]
+pub(crate) use startup::{first_kernel, install_first};
 
 use crate::{
     basis::{cage, pend, unit},

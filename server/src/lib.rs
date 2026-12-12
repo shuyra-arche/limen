@@ -2,6 +2,8 @@
 
 // Native guests supply the owner-local fixtures in their own crate root.
 macro_rules! native_fixture {
+    (@inspect $inspect:path, ($($arg:ident),*)) => {($($arg),*)};
+    (@observe $body:block) => {};
     ($module:item) => {};
 }
 

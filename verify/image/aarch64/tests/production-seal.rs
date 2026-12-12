@@ -19,5 +19,5 @@ guest::entry! {
     platform: platform::Platform::native(2),
     prepare: production::reserve,
     major: (metal::processor::treaty::stack::MAJOR, 32),
-    test: |boot| production::check(boot),
+    server: production::Machine,
 }

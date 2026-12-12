@@ -8,7 +8,7 @@ use crate::{
     },
     cross::continuation::UnitPool,
     units::request::{Error, Grant, RouteAccess},
-    utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+    utils::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 use super::Routes;
@@ -21,6 +21,15 @@ pub struct StartupRoute {
     route: &'static RouteAccess,
     cage: CageLocator,
     pair: [LocalHandle; 2],
+}
+
+native_fixture! {
+    impl StartupRoute {
+        pub(crate) fn reversed(mut self)->Self {
+            self.pair.swap(0,1);
+            self
+        }
+    }
 }
 
 impl StartupRoute {
@@ -216,4 +225,29 @@ impl FirstUser {
             admission::submit_first_held(units, room, user, self.position, self.service)
         })?
     }
+}
+
+// Published once by the major on its resident stack. Only the first K,
+// fixed to that same processor, can consume this request.
+static WORK: TurnLock<Option<FirstUser>> = TurnLock::new(None);
+
+pub(crate) fn install_first(work: FirstUser) {
+    WORK.acquire(|slot| {
+        assert!(slot.is_none());
+        *slot = Some(work);
+    })
+    .expect("install first Kernel work");
+}
+
+pub(crate) fn first_kernel(current: &mut Current) -> u64 {
+    let launch = WORK
+        .acquire(Option::take)
+        .unwrap()
+        .expect("first Kernel work");
+    native_fixture!(@observe { crate::entry::boot::observer::before_submit(current, launch); });
+    let _admission = launch
+        .submit(current, launch.submit)
+        .expect("first User Submit");
+    native_fixture!(@observe { crate::entry::boot::observer::after_submit(current, launch, _admission); });
+    0
 }
