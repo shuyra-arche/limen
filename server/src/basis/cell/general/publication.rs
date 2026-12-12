@@ -479,15 +479,21 @@ impl CellStorage {
             return Err((material, error.into()));
         }
         self.plan(&mut plan);
-        let (access, rights) = if let Some(image) = image {
+        let (access, rights) = if image.is_some() {
+            (InitialAccess::ReadExecute, Rights::READ_EXECUTE)
+        } else {
+            (InitialAccess::ReadWrite, Rights::READ_WRITE)
+        };
+        if let Err(error) = issuer.check_material(&material, access) {
+            return Err((material, error.into()));
+        }
+        if let Some(image) = image {
             if material.initialize_image(image).is_err() {
                 return Err((material, Error::Scope));
             }
-            (InitialAccess::ReadExecute, Rights::READ_EXECUTE)
         } else {
             material.clear();
-            (InitialAccess::ReadWrite, Rights::READ_WRITE)
-        };
+        }
         let mut original = Some(material);
         let result = plan.acquire(mode, |held| {
             if issuer.initial_access(held, original.as_ref().unwrap(), RamPurpose::Cell)? != access

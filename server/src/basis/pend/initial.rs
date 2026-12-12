@@ -219,6 +219,19 @@ impl Handle {
             .resolve()
     }
 
+    /// Early rejection before private byte initialization. Publication
+    /// always resolves the current authority again under its joint Turn.
+    pub(crate) fn check_material(
+        self,
+        material: &MappedStorage<'_>,
+        access: InitialAccess,
+    ) -> Result<(), Error> {
+        if material.initial_access(self.discover()?)? != access {
+            return Err(allocator::Error::PermitLimit.into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn check_origin(self, allowance: &Allowance) -> Result<(), Error> {
         let permit = self.discover()?;
         if !core::ptr::eq(permit.source(), allowance.source())

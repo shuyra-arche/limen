@@ -4120,6 +4120,22 @@ fn temporary_cell_borrow_ends_before_release_and_exact_reissue() {
         let (material, handle, revoker) = one_cell_page(&allowance);
         let allocation = material.id();
         let physical = material.physical();
+        let (material, _) = slot
+            .prepare_private(handle, material, Some(b"denied"), Fast)
+            .err()
+            .unwrap();
+        // This fixture initialized the entire private page to 0x7b.
+        let (plot, mut mapping) = material.into_parts();
+        assert!(
+            mapping
+                .bytes()
+                .iter()
+                .all(|byte| unsafe { byte.assume_init() } == 0x7b)
+        );
+        let material =
+            unsafe { crate::utils::allocator::treaty::MappedStorage::prepare(plot, mapping) }
+                .ok()
+                .unwrap();
         let prepared = slot
             .prepare_private(handle, material, None, Fast)
             .ok()
@@ -4197,4 +4213,36 @@ fn boot_metadata_retries_the_original_charge_and_refunds_both_groups() {
     );
     unsafe { groups.finish() }.unwrap();
     assert_eq!(short.balance(), Ok(before));
+}
+
+#[test]
+fn boot_metadata_failed_mapping_refunds_issued_material_without_installation() {
+    use crate::entry::boot::metadata::Storage;
+    unsafe fn wrong_range(_: PhysicalRange) -> MappedRange<'static> {
+        let bytes = Box::leak(Box::new(Mapped([MaybeUninit::uninit(); 2 * PAGE as usize])));
+        unsafe { MappedRange::new(pages(10, 11), &mut bytes.0[..PAGE as usize]) }.unwrap()
+    }
+    let allowance = cell_allowance();
+    let before = allowance.balance().unwrap();
+    for _ in 0..2 {
+        let storage = Box::leak(Box::new(Storage::<usize>::new()));
+        let mut group = storage
+            .prepare(pages(6, 7), Alignment::new(PAGE).unwrap())
+            .unwrap();
+        for _ in 0..2 {
+            assert!(matches!(
+                unsafe {
+                    group.install(&allowance, wrong_range, &mut [LookupObservation::EMPTY; 3])
+                },
+                Err(PendError::Source(Error::Range))
+            ));
+            assert_eq!(
+                allowance.balance().unwrap().occupied().get(),
+                before.occupied().get() + PAGE
+            );
+        }
+        unsafe { group.finish() }.unwrap();
+        unsafe { group.finish() }.unwrap();
+        assert_eq!(allowance.balance().unwrap(), before);
+    }
 }

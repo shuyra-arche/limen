@@ -73,6 +73,9 @@ enum State {
     Mapped(Option<MappedStorage<'static>>),
     Installed(GroupReceipt),
     Cancelling,
+    Retiring(Option<allocator::Retired>),
+    Refunding(allocator::ReturnReceipt),
+    Acknowledging(allocator::ReturnReceipt),
     Returned,
     Closed,
 }
@@ -95,8 +98,9 @@ pub struct Group<T: 'static> {
 impl<T> Group<T> {
     /// # Safety
     /// The caller holds founding authority over this exact share and keeps
-    /// this owner resident. The mapping function lends exclusive, stable
-    /// storage for the issued Plot, retained until the original group shuts.
+    /// this owner resident. A matching mapping must lend exclusive stable
+    /// storage for this Plot through retirement. A mismatched range must
+    /// be independently valid and safe to abandon without settlement.
     pub unsafe fn install(
         &mut self,
         allowance: &Allowance,
@@ -171,8 +175,8 @@ impl<T> Group<T> {
 
     /// # Safety
     /// All original uses, aliases and translation obligations must have
-    /// departed. Issued material requires completing installation first.
-    /// A pre-issue cancellation and a completed refund are both replayable.
+    /// departed. An issued but unpublished Plot uses its original Return.
+    /// Keep this owner for retry until its receipt is acknowledged.
     pub unsafe fn finish(&mut self) -> Result<(), Error> {
         match &self.state {
             State::Closed => return Ok(()),
@@ -189,8 +193,43 @@ impl<T> Group<T> {
                 receipt.acknowledge(self.pool).map_err(Error::Pool)?;
                 self.state = State::Returned;
             }
-            State::Issued | State::Owned(_) | State::Mapped(_) => return Err(Error::References),
-            State::Cancelling | State::Returned => {}
+            State::Issued => {
+                let mut plot = None;
+                unsafe { self.receiver.take(&mut plot) }?;
+                self.state = State::Owned(plot.expect("issued Plot"));
+            }
+            _ => {}
+        }
+        if matches!(self.state, State::Owned(_) | State::Mapped(_)) {
+            let plot = match core::mem::replace(&mut self.state, State::Issued) {
+                State::Owned(plot) => plot,
+                State::Mapped(Some(material)) => material.into_parts().0,
+                _ => unreachable!(),
+            };
+            self.state = State::Retiring(Some(unsafe { plot.retire() }));
+        }
+        if let State::Retiring(original) = &mut self.state {
+            let mut receipt = None;
+            let retired = original.take().expect("original retirement");
+            if let Err((retired, reason)) = unsafe { retired.begin_return(&mut receipt) } {
+                *original = Some(retired);
+                return Err(reason.into());
+            }
+            self.state = State::Refunding(receipt.expect("original Return"));
+        }
+        if let State::Refunding(receipt) = &self.state {
+            self.pool
+                .discard_returned(self.id, receipt, Fast)
+                .map_err(Error::Pool)?;
+            let State::Refunding(receipt) = core::mem::replace(&mut self.state, State::Returned)
+            else {
+                unreachable!()
+            };
+            self.state = State::Acknowledging(receipt);
+        }
+        if let State::Acknowledging(receipt) = &self.state {
+            receipt.acknowledge()?;
+            self.state = State::Returned;
         }
         if matches!(self.state, State::Cancelling) {
             self.receiver.cancel(Fast)?;
