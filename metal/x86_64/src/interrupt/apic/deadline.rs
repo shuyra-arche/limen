@@ -1,7 +1,7 @@
 //! Absolute TSC comparisons on the original local APIC.
 
 use super::Failure;
-use crate::interrupt::treaty::TimerEffect;
+use metal::interrupt::treaty::TimerEffect;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum State {
@@ -108,23 +108,23 @@ impl State {
     }
 }
 
-#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
 pub use native::DeadlineTimer;
-#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
 pub(super) use native::Record;
 
-#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
 mod native {
     use super::{Failure, State, TimerEffect};
-    use crate::{
-        chrono::{
-            treaty::{Clock, Deadline},
-            x86_64::counter::Tsc,
-        },
-        interrupt::treaty::{AbsoluteTimer, ReminderProgress, StopTimer, TimerReceipt},
-        processor::{
-            description::x86_64::isa::{Cpuid, X86Extension, X86Isa},
-            treaty::Interrupt,
+    use {
+        crate::chrono::counter::Tsc,
+        metal::{
+            chrono::treaty::{Clock, Deadline},
+            interrupt::treaty::{AbsoluteTimer, ReminderProgress, StopTimer, TimerReceipt},
+            processor::{
+                description::x86_64::isa::{Cpuid, X86Extension, X86Isa},
+                treaty::Interrupt,
+            },
         },
     };
 
@@ -136,7 +136,7 @@ mod native {
 
     const DEADLINE_MODE: u32 = 2 << 17;
 
-    pub(in crate::interrupt::x86_64::internal::apic) struct Record {
+    pub(in crate::interrupt::apic) struct Record {
         vector: VectorLease,
         state: State,
     }
@@ -510,5 +510,5 @@ mod native {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/interrupt/x86_64/internal/apic/deadline.rs"]
+#[path = "../../../tests/interrupt/apic/deadline.rs"]
 mod tests;

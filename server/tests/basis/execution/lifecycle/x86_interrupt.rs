@@ -12,12 +12,10 @@ use uefi_fixture::q35;
 use {
     limen_server::entry::{boot::Boot, hook::Binding},
     metal::{
-        interrupt::{
-            treaty::{Completion, HardwareClaim},
-            x86_64::internal::apic::{Countdown, Divider, LocalApic, Reception, TimerState},
-        },
+        interrupt::treaty::{Completion, HardwareClaim},
         processor::treaty::{Interrupt, RuntimeTrap},
     },
+    metal_x86_64::interrupt::apic::{Countdown, Divider, LocalApic, Reception, TimerState},
 };
 
 #[path = "../../../metal/interrupt/x86_64/prepare.rs"]

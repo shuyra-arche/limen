@@ -1,13 +1,13 @@
 //! Route encoding and progress for each occupied physical pin.
 
 use metal::model::PhysicalAddress;
-use metal::{
-    description::treaty::acpi::{Polarity, Trigger},
-    interrupt::{
-        treaty::{RouteControl, RouteOperation, RouteState},
-        x86_64::internal::apic::VectorLease,
+use {
+    crate::interrupt::apic::VectorLease,
+    metal::{
+        description::treaty::acpi::{Polarity, Trigger},
+        interrupt::treaty::{RouteControl, RouteOperation, RouteState},
+        processor::description::x86_64::cpu::X86Cpus,
     },
-    processor::description::x86_64::cpu::X86Cpus,
 };
 
 use super::{Controller, Failure, pin::Pin};

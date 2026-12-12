@@ -313,3 +313,8 @@ pub fn report_panic(info: &core::panic::PanicInfo) -> ! {
     }
     boot_diagnostic::shutdown(false)
 }
+
+#[cfg(target_arch = "aarch64")]
+pub use metal::processor::treaty::Startup;
+#[cfg(target_arch = "x86_64")]
+pub use metal_x86_64::interrupt::apic::Startup;

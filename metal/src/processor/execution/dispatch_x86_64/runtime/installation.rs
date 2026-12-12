@@ -50,7 +50,7 @@ impl RuntimeTrap {
     }
 
     /// Verify the original entry and exact vector in an ordinary masked window.
-    pub(crate) fn idle_entry(processor: ProcessorId, vector: u8) -> Option<&'static Self> {
+    pub fn idle_entry(processor: ProcessorId, vector: u8) -> Option<&'static Self> {
         let local = local::ordinary_local()?;
         let runtime = local.runtime()?;
         (local.identity() == processor && runtime.material.vector == vector && masked())

@@ -36,10 +36,12 @@ use {
     },
     metal::{
         boot::treaty::write,
-        chrono::hpet::Hpet,
-        interrupt::x86_64::internal::apic::{CountdownTimer, LocalApic},
         memory::access::treaty::register::RegisterWindow,
         processor::treaty::{Dispatchers, InstallError, Interrupt, RuntimeTrap},
+    },
+    metal_x86_64::{
+        chrono::hpet::Hpet,
+        interrupt::apic::{CountdownTimer, LocalApic},
     },
 };
 

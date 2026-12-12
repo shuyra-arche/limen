@@ -1,15 +1,14 @@
 //! Actual native x86 local-control observation, without MMIO ownership.
 
-use crate::interrupt::xapic::RegisterOperations;
+use metal::interrupt::xapic::RegisterOperations;
 
-use crate::{
+use metal::{
     description::acpi::Madt,
     processor::{
         description::x86_64::{
             isa::{Cpuid, X86Extension, X86Isa},
             status,
         },
-        executor::x86_64::entry::initial_identity,
         treaty::{Interrupt, try_current_processor},
     },
 };
@@ -41,13 +40,15 @@ fn masked() -> bool {
 /// Early discovery precedes installation of the ordinary processor-local record.
 pub(crate) fn matches_madt(processor: usize, madt: Madt<'_>) -> bool {
     base_bits().and_then(Base::decode).is_some_and(|base| {
-        base.major && initial_identity() == processor && base.matches(processor, madt)
+        base.major
+            && crate::processor::local::initial_apic_id() == processor
+            && base.matches(processor, madt)
     })
 }
 
 fn observe() -> Option<Observation> {
     let bits = base_bits()?;
-    let processor = initial_identity();
+    let processor = crate::processor::local::initial_apic_id();
     if !masked() || try_current_processor().is_none_or(|current| current.get() != processor) {
         return None;
     }

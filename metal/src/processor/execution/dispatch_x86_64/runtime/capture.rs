@@ -30,7 +30,7 @@ impl Interrupt<'_> {
         self._native.runtime.material.vector
     }
 
-    pub(crate) fn is_current(&self) -> bool {
+    pub fn is_current(&self) -> bool {
         local::interrupt_local().is_some_and(|(processor, runtime)| {
             processor == self.processor() && core::ptr::eq(runtime, self._native.runtime)
         })

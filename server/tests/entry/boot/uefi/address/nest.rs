@@ -100,14 +100,14 @@ pub(super) fn inspect(boot: &Boot<'_>) -> PhysicalRange {
 
 #[cfg(target_arch = "aarch64")]
 pub(super) struct UnitStartup {
-    pub(super) startup: metal::processor::treaty::Startup,
+    pub(super) startup: uefi_fixture::Startup,
     pub(super) major: metal::processor::treaty::Major,
     pub(super) terminal: metal::processor::treaty::Terminal,
 }
 
 #[cfg(target_arch = "aarch64")]
 pub(super) enum PeerStartup {
-    Native(metal::processor::treaty::Startup),
+    Native(uefi_fixture::Startup),
     Unit(UnitStartup),
 }
 

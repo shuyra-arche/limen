@@ -112,7 +112,7 @@ pub(super) enum Slot {
     Retiring(Inherited),
     Vacant,
     Bound(Timer),
-    #[cfg(all(limen_target, target_arch = "x86_64"))]
+    #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
     Deadline(super::deadline::Record),
 }
 
@@ -151,7 +151,7 @@ impl LocalApic<'_> {
             Slot::Retiring(original) => original,
             Slot::Vacant => return Ok(()),
             Slot::Bound(_) => return Err(Failure::Busy),
-            #[cfg(all(limen_target, target_arch = "x86_64"))]
+            #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
             Slot::Deadline(_) => return Err(Failure::Busy),
         };
         self.timer = Slot::Retiring(original);
@@ -275,10 +275,10 @@ impl LocalApic<'_> {
 
     /// Replace only a confirmed, expired one-shot whose original vector
     /// has been acknowledged on this live interrupt frame.
-    #[cfg(all(limen_target, target_arch = "x86_64"))]
+    #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
     pub(super) fn restart_countdown(
         &mut self,
-        irq: &crate::processor::treaty::Interrupt<'_>,
+        irq: &metal::processor::treaty::Interrupt<'_>,
         countdown: Countdown,
     ) -> Result<(), Failure> {
         self.interrupt_context(irq)?;
@@ -317,7 +317,7 @@ impl LocalApic<'_> {
 
     /// Verify the exact confirmed one-shot configuration at its expiration.
     /// The caller already holds the actual local interrupt context.
-    #[cfg(all(limen_target, target_arch = "x86_64"))]
+    #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
     pub(super) fn expired_countdown(&mut self) -> bool {
         let Ok(timer) = self.timer.bound() else {
             return false;
@@ -352,5 +352,5 @@ impl LocalApic<'_> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/interrupt/x86_64/internal/apic/timer.rs"]
+#[path = "../../../tests/interrupt/apic/timer.rs"]
 mod tests;

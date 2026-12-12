@@ -1,6 +1,10 @@
 //! Cross-processor Unit migration and its firmware-specific admission.
 
 use guest::LocalStorage;
+#[cfg(not(target_arch = "x86_64"))]
+use metal::processor::treaty::Startup;
+#[cfg(target_arch = "x86_64")]
+use metal_x86_64::interrupt::apic::Startup;
 mod participation;
 #[cfg(target_arch = "riscv64")]
 mod sbi;
@@ -46,7 +50,7 @@ use metal::boot::treaty as boot_diagnostic;
 use metal::processor::treaty::RuntimeEntry;
 use {
     limen_server::sync::treaty::Supply,
-    metal::processor::treaty::{Minor, Stack, StartError, Startup},
+    metal::processor::treaty::{Minor, Stack, StartError},
 };
 
 #[cfg(target_arch = "aarch64")]

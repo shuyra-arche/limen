@@ -5,7 +5,7 @@ use super::identity_extent;
 #[cfg(any(limen_handoff = "uefi", not(limen_target)))]
 use super::{Descriptions, Facts};
 #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-use crate::interrupt::x86_64::internal::apic::native::matches_madt;
+use crate::interrupt::xapic::matches_madt;
 #[cfg(limen_handoff = "uefi")]
 use crate::processor::{executor::startup::entry, treaty::Terminal};
 #[cfg(any(limen_handoff = "uefi", not(limen_target)))]

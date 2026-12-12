@@ -9,18 +9,18 @@ use uefi_fixture::q35;
 use {
     limen_server::entry::{boot, hook::Binding},
     metal::{
-        chrono::x86_64::{
+        interrupt::treaty::{HardwareClaim, StopFailure, StopSource, StopTimer},
+        processor::treaty::{Interrupt, RuntimeTrap},
+    },
+    metal_x86_64::{
+        chrono::{
             counter::Tsc,
             description::{Failure as TscFailure, TscDescription},
         },
-        interrupt::{
-            treaty::{HardwareClaim, StopFailure, StopSource, StopTimer},
-            x86_64::internal::apic::{
-                Countdown, DeadlineTimer, Divider, Failure, LocalApic, Probe, Reception,
-                TimerState, launch,
-            },
+        interrupt::apic::{
+            Countdown, DeadlineTimer, Divider, Failure, LocalApic, Probe, Reception, TimerState,
+            launch,
         },
-        processor::treaty::{Interrupt, RuntimeTrap},
     },
 };
 

@@ -1,6 +1,6 @@
 //! INIT/SIPI command encoding and original startup effects.
 
-use crate::model::PhysicalAddress;
+use metal::model::PhysicalAddress;
 
 use super::{
     Failure, LocalApic,

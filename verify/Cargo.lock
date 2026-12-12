@@ -591,6 +591,7 @@ dependencies = [
  "metal",
  "metal-aarch64",
  "metal-platform",
+ "metal-x86-64",
  "uefi",
  "verification-build",
 ]

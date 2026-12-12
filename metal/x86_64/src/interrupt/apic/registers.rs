@@ -1,8 +1,8 @@
 //! Physical xAPIC register layout and the single ICR transaction.
 
-use crate::model::{ByteLength, PhysicalAddress, PhysicalRange};
+use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
-use crate::{description::treaty::acpi::Madt, processor::description::x86_64::cpu::X86Cpus};
+use metal::{description::treaty::acpi::Madt, processor::description::x86_64::cpu::X86Cpus};
 
 use super::{LocalApic, ipi::IpiIssue, launch};
 

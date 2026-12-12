@@ -7,4 +7,3 @@ pub mod xapic;
 
 pub mod riscv64;
 pub mod treaty;
-pub mod x86_64;

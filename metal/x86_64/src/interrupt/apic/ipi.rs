@@ -4,13 +4,13 @@ use super::{
     Failure, LocalApic,
     registers::{Destination, Icr, LEVEL_ASSERT},
 };
-use crate::model::PhysicalAddress;
-use crate::{
+use core::sync::atomic::{Ordering, fence};
+use metal::model::PhysicalAddress;
+use metal::{
     description::treaty::acpi::Madt,
-    interrupt::treaty::{Issuance, NotifyProcessor, ipi::Sealed},
+    interrupt::treaty::{Issuance, NotifyProcessor},
     processor::description::x86_64::cpu::X86Cpus,
 };
-use core::sync::atomic::{Ordering, fence};
 
 /// An enabled physical destination and fixed interrupt vector.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,7 +39,7 @@ impl IpiTarget {
         self.vector
     }
 
-    #[cfg(all(limen_target, target_arch = "x86_64"))]
+    #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
     pub(super) fn controller(self) -> PhysicalAddress {
         self.controller
     }
@@ -70,9 +70,7 @@ pub struct IpiRoute<'a, 'map> {
     target: IpiTarget,
 }
 
-impl Sealed for IpiRoute<'_, '_> {}
-
-impl NotifyProcessor for IpiRoute<'_, '_> {
+unsafe impl NotifyProcessor for IpiRoute<'_, '_> {
     type Error = Failure;
     type Issue = IpiIssue;
 

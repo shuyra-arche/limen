@@ -1,7 +1,5 @@
 //! Point-to-point hints for work the recipient can independently recheck.
 
-pub trait Sealed {}
-
 /// Evidence on the sending processor. The recipient alone observes delivery.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Issuance<I, E> {
@@ -27,7 +25,11 @@ impl<I: Copy, E> Issuance<I, E> {
 /// Hints can coalesce. Recipients recheck independently published work
 /// after actual reception; a confirmed send is neither an interrupt claim
 /// nor evidence that the recipient observed any work.
-pub trait NotifyProcessor: Sealed {
+///
+/// # Safety
+/// Retain the admitted hardware and report its actual issue and completion
+/// state, including effects whose outcome is still unknown.
+pub unsafe trait NotifyProcessor {
     type Error;
     /// Exact original sending scope, destination and issue round. The shape
     /// is defined by the route's native mechanism.

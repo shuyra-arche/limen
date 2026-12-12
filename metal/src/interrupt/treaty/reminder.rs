@@ -4,8 +4,6 @@
 use super::AbsoluteTimer;
 use crate::chrono::treaty::{Clock, Deadline};
 
-pub trait Sealed {}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReminderProgress {
     Idle,
@@ -24,7 +22,11 @@ pub enum ReminderError<E> {
 /// request in the supplied admitted Clock. The caller retains the business
 /// deadline and alone determines whether it is due. This interface does not
 /// provide the confirmed absolute stop coverage required by Fund.
-pub trait Reminder: Sealed {
+///
+/// # Safety
+/// Retain the admitted hardware and report its actual issue and completion
+/// state, including effects whose outcome is still unknown.
+pub unsafe trait Reminder {
     type Failure;
 
     fn recheck(
@@ -34,9 +36,7 @@ pub trait Reminder: Sealed {
     ) -> Result<ReminderProgress, ReminderError<Self::Failure>>;
 }
 
-impl<T: AbsoluteTimer + ?Sized> Sealed for T {}
-
-impl<T: AbsoluteTimer + ?Sized> Reminder for T {
+unsafe impl<T: AbsoluteTimer + ?Sized> Reminder for T {
     type Failure = T::Failure;
 
     fn recheck(

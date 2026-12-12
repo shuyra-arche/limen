@@ -1,10 +1,10 @@
 //! The actual HPET counter owner and its retained register access.
 
-use crate::model::Alignment;
 use core::num::NonZeroU64;
+use metal::model::Alignment;
 
 use super::{Failure, frequency};
-use crate::{
+use metal::{
     chrono::treaty::Clock,
     description::treaty::acpi::Hpet as Description,
     memory::access::treaty::register::RegisterWindow,
@@ -140,7 +140,7 @@ impl Prepared {
         if !advanced {
             return Err((self, Failure::Unconfirmed));
         }
-        match Clock::bind_mapped(self.processor, self.frequency, self.window, observe) {
+        match unsafe { Clock::bind_mapped(self.processor, self.frequency, self.window, observe) } {
             Ok(clock) => Ok(Hpet { clock }),
             Err(window) => {
                 self.window = window;

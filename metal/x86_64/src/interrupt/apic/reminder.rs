@@ -49,23 +49,21 @@ impl Rate {
     }
 }
 
-#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
 pub use native::CountdownTimer;
 
-#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
 mod native {
     use super::super::{
         Countdown, Divider, Failure, LocalApic, Reception, TimerState, timer::CURRENT,
     };
     use super::{Observation, Rate};
-    use crate::{
+    use core::{num::NonZeroU32, time::Duration};
+    use metal::{
         chrono::treaty::{Clock, Deadline},
-        interrupt::treaty::{
-            Reminder, ReminderError, ReminderProgress as Progress, TimerReceipt, reminder::Sealed,
-        },
+        interrupt::treaty::{Reminder, ReminderError, ReminderProgress as Progress, TimerReceipt},
         processor::treaty::Interrupt,
     };
-    use core::{num::NonZeroU32, time::Duration};
 
     const DIVIDER: Divider = Divider::Sixteen;
     const OBSERVATIONS: usize = 1_000_000;
@@ -400,9 +398,7 @@ mod native {
         }
     }
 
-    impl Sealed for CountdownTimer<'_, '_> {}
-
-    impl Reminder for CountdownTimer<'_, '_> {
+    unsafe impl Reminder for CountdownTimer<'_, '_> {
         type Failure = Failure;
 
         fn recheck(
@@ -435,5 +431,5 @@ mod native {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/interrupt/x86_64/internal/apic/reminder.rs"]
+#[path = "../../../tests/interrupt/apic/reminder.rs"]
 mod tests;

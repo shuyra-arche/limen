@@ -38,16 +38,12 @@ use {
     metal::{
         boot::treaty::write,
         description::treaty::acpi::Madt,
-        interrupt::{
-            treaty::{Completion, HardwareClaim, Issuance, NotifyProcessor},
-            x86_64::internal::apic::{
-                Failure, IpiRoute, IpiTarget, LocalApic, Probe, Reception, Wake, WakeReceiver,
-            },
-        },
+        interrupt::treaty::{Completion, HardwareClaim, Issuance, NotifyProcessor},
         memory::access::treaty::register::RegisterWindow,
-        processor::treaty::{
-            Dispatchers, Interrupt, Minor, ProcessorId, RuntimeTrap, Stack, Startup,
-        },
+        processor::treaty::{Dispatchers, Interrupt, Minor, ProcessorId, RuntimeTrap, Stack},
+    },
+    metal_x86_64::interrupt::apic::{
+        Failure, IpiRoute, IpiTarget, LocalApic, Probe, Reception, Startup, Wake, WakeReceiver,
     },
 };
 

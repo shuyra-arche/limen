@@ -116,7 +116,8 @@ impl Minor {
         processor: usize,
         entry: fn(usize, usize) -> !,
         argument: usize,
-        method: &mut Startup,
+        #[cfg(target_arch = "x86_64")] method: &mut impl Startup,
+        #[cfg(not(target_arch = "x86_64"))] method: &mut Startup,
     ) -> Result<(), StartError> {
         if processor
             == crate::processor::treaty::try_current_processor()

@@ -1,6 +1,10 @@
 use guest::LocalStorage;
 use metal::boot::treaty as boot_diagnostic;
-use metal::processor::treaty::{Minor, StartError, Startup};
+#[cfg(not(target_arch = "x86_64"))]
+use metal::processor::treaty::Startup;
+use metal::processor::treaty::{Minor, StartError};
+#[cfg(target_arch = "x86_64")]
+use metal_x86_64::interrupt::apic::Startup;
 use {limen_server::sync::treaty::Supply, metal::processor::treaty::Stack};
 
 use limen_server::entry::boot;

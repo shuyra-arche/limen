@@ -1,35 +1,18 @@
 //! The exclusive local xAPIC mapping and mechanism admission.
 
-use crate::model::Alignment;
+use metal::model::Alignment;
 
-use crate::{description::acpi::Madt, memory::access::treaty::register::RegisterWindow};
+use metal::{description::acpi::Madt, memory::access::treaty::register::RegisterWindow};
 
 pub mod launch;
 mod registers;
 use registers::{Base, DESTINATION_SHIFT, ID, Icr, PAGE, VERSION, integrated};
 
-#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
 #[doc(hidden)]
-pub use crate::interrupt::xapic::RegisterOperations;
+pub use metal::interrupt::xapic::RegisterOperations;
 
-/// Select the local xAPIC register operations before firmware handoff.
-#[cfg(all(limen_target, target_arch = "x86_64"))]
-#[macro_export]
-macro_rules! limen_xapic_registers {
-    ($registers:ty) => {
-        #[unsafe(no_mangle)]
-        static LIMEN_XAPIC_REGISTERS:
-            $crate::interrupt::x86_64::internal::apic::RegisterOperations =
-            $crate::interrupt::x86_64::internal::apic::RegisterOperations::new::<$registers>();
-    };
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Failure {
-    Scope,
-    Busy,
-    Unconfirmed,
-}
+pub use metal::interrupt::treaty::ApicFailure as Failure;
 
 /// Fresh facts from the actual ordinary local CPU environment.
 struct Observation {
@@ -118,27 +101,31 @@ pub use reception::{Claim, Reception, VectorLease};
 mod timer;
 pub use timer::{Countdown, Divider, TimerState};
 
-#[cfg(any(test, all(limen_target, target_arch = "x86_64")))]
+#[cfg(any(test, all(target_os = "uefi", target_arch = "x86_64")))]
 mod deadline;
-#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
 pub use deadline::DeadlineTimer;
 
-#[cfg(any(test, all(limen_target, target_arch = "x86_64")))]
+#[cfg(any(test, all(target_os = "uefi", target_arch = "x86_64")))]
 mod reminder;
-#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
 pub use reminder::CountdownTimer;
 
 mod ipi;
 pub use ipi::{IpiIssue, IpiRoute, IpiTarget};
 
-#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
 mod wake;
-#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
 pub use wake::{Idle, Wake, WakeReceiver};
 
-#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
 pub(crate) mod native;
 
+#[cfg(all(target_arch = "x86_64", target_os = "uefi"))]
+mod startup;
 #[cfg(test)]
-#[path = "../../../../../tests/interrupt/x86_64/internal/apic/mod.rs"]
+#[path = "../../../tests/interrupt/apic/mod.rs"]
 mod tests;
+#[cfg(all(target_arch = "x86_64", target_os = "uefi"))]
+pub use startup::Startup;

@@ -1,6 +1,6 @@
 //! Legacy xAPIC startup. The loader reserves one executable SIPI page
 //! below 1 MiB. Its contents and the BSP's identity mappings stay resident.
-use crate::model::PhysicalAddress;
+
 use crate::processor::entry::x86_64::{
     MinorLayout, ResetParameters, Startup as NativeStartup, StartupSet,
 };
@@ -13,7 +13,6 @@ use crate::processor::{
     },
 };
 use crate::{
-    interrupt::x86_64::internal::apic::{Failure, LocalApic},
     memory::mmu::internal::x86_64::context::Controls,
     processor::execution::dispatch_x86_64::terminal,
 };
@@ -45,14 +44,22 @@ pub(in crate::processor::executor) const fn minor_context() -> MinorContext {
     MinorContext
 }
 
-/// The caller owns the low executable page and a timer valid after firmware exit.
-/// The delay takes microseconds and reports whether the full interval elapsed.
-pub enum Startup {
-    Xapic {
-        controller: LocalApic<'static>,
-        trampoline: core::ptr::NonNull<[core::mem::MaybeUninit<u8>; 4096]>,
-        delay: fn(u32) -> bool,
-    },
+/// Exclusive control of the actual startup transaction.
+///
+/// # Safety
+/// Reject conflicting ICR effects before calling `publish`. Start only
+/// after it has succeeded, using its original executable page. Report
+/// every possibly issued startup as unconfirmed until actually settled.
+pub unsafe trait Startup {
+    /// # Safety
+    /// Retain the actual trampoline and delay authority through wakeup.
+    unsafe fn wake(
+        &mut self,
+        processor: usize,
+        publish: impl FnOnce(
+            core::ptr::NonNull<[core::mem::MaybeUninit<u8>; 4096]>,
+        ) -> Result<(), StartError>,
+    ) -> Result<(), StartError>;
 }
 #[doc(hidden)]
 pub struct Layout;
@@ -70,56 +77,40 @@ pub const fn configure<S: NativeStartup<Layout>>() -> StartupSet {
     StartupSet::new::<Layout, S>(finish)
 }
 
-fn failure(error: Failure) -> StartError {
-    match error {
-        Failure::Scope => StartError::Rejected(-2),
-        Failure::Busy => StartError::Rejected(-1),
-        Failure::Unconfirmed => StartError::Unconfirmed(-1),
-    }
-}
-
 pub(in crate::processor::executor) unsafe fn wake_minor(
     slot: &Minor,
     processor: usize,
-    method: &mut Startup,
+    method: &mut impl Startup,
 ) -> Result<(), StartError> {
-    let Startup::Xapic {
-        controller,
-        trampoline,
-        delay,
-    } = method;
-    let page = PhysicalAddress::new(trampoline.addr().get() as u64);
-    // Reject conflicting or uncertain old ICR effects before rewriting
-    // the original trampoline.
-    let prepared = controller.prepare(processor, page).map_err(failure)?;
-    let controls = unsafe { Controls::current() };
-    let storage = local::ordinary_storage().ok_or(StartError::Rejected(-2))?;
-    let original = storage.launch().ok_or(StartError::Rejected(-2))?;
-    let (gdt, cs) = (original.gdt, original.code);
-    let low = |v: usize| u32::try_from(v).map_err(|_| StartError::Rejected(-2));
-    // The reset stub uses a 32-bit far pointer and four-level identity mappings.
-    if !controls.four_level_untagged() {
-        return Err(StartError::Rejected(-2));
-    }
-    let params = ResetParameters {
-        gdt_limit: gdt.limit,
-        gdt_base: low(gdt.base)?,
-        // Preserve PAE, PGE, OSFXSR and OSXMMEXCPT for the first Rust frame.
-        cr4: (controls.cr4 as u32) & 0x6a0,
-        cr3: low(controls.cr3)?,
-        efer: (controls.efer as u32 & (1 << 11)) | (1 << 8),
-        cr0: controls.cr0 as u32,
-        slot: low(ptr::from_ref(slot).expose_provenance())?,
-        destination: low(startup().minor as *const () as usize)?,
-        selector: cs,
+    let publish = |trampoline: core::ptr::NonNull<[core::mem::MaybeUninit<u8>; 4096]>| {
+        let controls = unsafe { Controls::current() };
+        let storage = local::ordinary_storage().ok_or(StartError::Rejected(-2))?;
+        let original = storage.launch().ok_or(StartError::Rejected(-2))?;
+        let (gdt, cs) = (original.gdt, original.code);
+        let low = |v: usize| u32::try_from(v).map_err(|_| StartError::Rejected(-2));
+        // The reset stub uses a 32-bit far pointer and four-level identity mappings.
+        if !controls.four_level_untagged() {
+            return Err(StartError::Rejected(-2));
+        }
+        let params = ResetParameters {
+            gdt_limit: gdt.limit,
+            gdt_base: low(gdt.base)?,
+            // Preserve PAE, PGE, OSFXSR and OSXMMEXCPT for the first Rust frame.
+            cr4: (controls.cr4 as u32) & 0x6a0,
+            cr3: low(controls.cr3)?,
+            efer: (controls.efer as u32 & (1 << 11)) | (1 << 8),
+            cr0: controls.cr0 as u32,
+            slot: low(ptr::from_ref(slot).expose_provenance())?,
+            destination: low(startup().minor as *const () as usize)?,
+            selector: cs,
+        };
+        let target = trampoline.cast::<u8>().as_ptr();
+        unsafe { (startup().prepare_reset)(target, params) };
+        core::sync::atomic::fence(Ordering::SeqCst);
+        slot.publish();
+        Ok(())
     };
-    let target = trampoline.cast::<u8>().as_ptr();
-    unsafe { (startup().prepare_reset)(target, params) };
-    core::sync::atomic::fence(Ordering::SeqCst);
-    slot.publish();
-    // The original caller keeps the trampoline and qualified APIC alive.
-    // Identity mapping of the trampoline is this boot profile's premise.
-    unsafe { prepared.start(*delay) }.map_err(failure)
+    unsafe { method.wake(processor, publish) }
 }
 
 unsafe extern "sysv64" fn finish(processor: usize, slot: *const ()) -> ! {

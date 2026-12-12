@@ -61,6 +61,6 @@ pub fn unqualified() {
 }
 
 #[cfg(all(target_arch = "x86_64", contract = "relative-reminder-stop"))]
-pub fn relative(timer: metal::interrupt::x86_64::internal::apic::CountdownTimer<'_, '_>) {
+pub fn relative(timer: metal_x86_64::interrupt::apic::CountdownTimer<'_, '_>) {
     let _ = metal::interrupt::treaty::StopSource::new(timer);
 }

@@ -2,10 +2,13 @@ use guest::LocalStorage;
 use limen_server::entry::hook::Binding;
 use metal::boot::treaty as boot_diagnostic;
 use metal::processor::description::x86_64::cpu::X86Cpus;
-use metal::processor::treaty::{InstallError, Interrupt, Minor, RuntimeTrap, Startup};
 use {
     limen_server::sync::treaty::{Supply, TurnAcquireError, TurnLock},
     metal::processor::treaty::Stack,
+};
+use {
+    metal::processor::treaty::{InstallError, Interrupt, Minor, RuntimeTrap},
+    metal_x86_64::interrupt::apic::Startup,
 };
 
 use core::{
@@ -24,14 +27,10 @@ use {
     limen_server::entry::boot,
     metal::{
         description::treaty::acpi::Madt,
-        interrupt::{
-            treaty::{HardwareClaim, Issuance, NotifyProcessor},
-            x86_64::internal::apic::{
-                Failure, IpiTarget, LocalApic, Probe, Reception, VectorLease,
-            },
-        },
+        interrupt::treaty::{HardwareClaim, Issuance, NotifyProcessor},
         memory::access::treaty::register::RegisterWindow,
     },
+    metal_x86_64::interrupt::apic::{Failure, IpiTarget, LocalApic, Probe, Reception, VectorLease},
 };
 
 #[path = "../../prepare.rs"]

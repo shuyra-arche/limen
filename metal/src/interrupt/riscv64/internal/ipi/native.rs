@@ -2,7 +2,7 @@
 
 use crate::{
     firmware::treaty::sbi::{HartService, IpiService},
-    interrupt::treaty::{Issuance, NotifyProcessor, ipi::Sealed},
+    interrupt::treaty::{Issuance, NotifyProcessor},
     processor::{
         description::riscv64::cpu::RiscvCpus,
         treaty::{Interrupt, can_switch, try_current_processor, wait_for_interrupt},
@@ -45,9 +45,7 @@ impl<'tree> IpiIssue<'tree> {
     }
 }
 
-impl Sealed for IpiRoute<'_, '_, '_> {}
-
-impl<'tree> NotifyProcessor for IpiRoute<'_, '_, 'tree> {
+unsafe impl<'tree> NotifyProcessor for IpiRoute<'_, '_, 'tree> {
     type Error = Error;
     type Issue = IpiIssue<'tree>;
 

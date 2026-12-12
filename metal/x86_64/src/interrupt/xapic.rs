@@ -9,6 +9,9 @@ const TSC_DEADLINE: u32 = 0x6e0;
 pub struct LocalRegisters;
 
 unsafe impl Registers for LocalRegisters {
+    fn matches_madt(processor: usize, madt: metal::description::acpi::Madt<'_>) -> bool {
+        super::apic::native::matches_madt(processor, madt)
+    }
     fn code_selector() -> u16 {
         let code: u16;
         unsafe { asm!("mov {:x}, cs", out(reg) code, options(nomem, nostack, preserves_flags)) };

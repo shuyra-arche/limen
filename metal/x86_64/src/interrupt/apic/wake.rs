@@ -2,7 +2,7 @@
 
 use core::{marker::PhantomData, ptr};
 
-use crate::processor::treaty::{ProcessorId, RuntimeTrap, can_switch, wait_for_interrupt};
+use metal::processor::treaty::{ProcessorId, RuntimeTrap, can_switch, wait_for_interrupt};
 
 use super::reception::{SOFTWARE_ENABLE, SPURIOUS, SUPPRESS_BROADCAST};
 use super::{Failure, IpiRoute, IpiTarget, LocalApic, Reception, VectorLease};

@@ -4,12 +4,16 @@
 use super::{AbsoluteTimer, ReminderProgress, StopTimer, TimerEffect, TimerReceipt};
 use crate::{
     chrono::treaty::{Clock, Deadline},
-    interrupt::{
-        riscv64::internal::timer::Failure, x86_64::internal::apic::Failure as ApicFailure,
-    },
+    interrupt::riscv64::internal::timer::Failure,
     processor::treaty::Interrupt,
 };
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ApicFailure {
+    Scope,
+    Busy,
+    Unconfirmed,
+}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GicFailure {
     Scope,

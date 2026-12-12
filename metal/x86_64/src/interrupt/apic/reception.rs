@@ -1,16 +1,16 @@
 //! Non-nested fixed-vector reception on the owning xAPIC processor.
 
 use super::{Failure, LocalApic};
-use crate::interrupt::treaty::{ClaimConfirmation, ClaimId, Completion, HardwareClaim};
-#[cfg(all(limen_target, target_arch = "x86_64"))]
-use crate::processor::treaty::Interrupt;
+use metal::interrupt::treaty::{ClaimConfirmation, ClaimId, Completion, HardwareClaim};
+#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
+use metal::processor::treaty::Interrupt;
 
 const ISR: usize = 0x100;
 const IRR: usize = 0x200;
 const EOI: usize = 0xb0;
-#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
 const TASK_PRIORITY: usize = 0x80;
-#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
 const PROCESSOR_PRIORITY: usize = 0xa0;
 pub(super) const SPURIOUS: usize = 0xf0;
 pub(super) const SOFTWARE_ENABLE: u32 = 1 << 8;
@@ -66,7 +66,7 @@ impl VectorLease {
 #[must_use]
 pub struct Claim<'a, 'map> {
     owner: &'a mut LocalApic<'map>,
-    #[cfg(all(limen_target, target_arch = "x86_64"))]
+    #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
     irq: Option<&'a Interrupt<'a>>,
     vector: u8,
 }
@@ -91,7 +91,7 @@ impl Claim<'_, '_> {
         self.owner.confirm_reception(self.vector)
     }
     fn check_context(&self) -> Result<(), Failure> {
-        #[cfg(all(limen_target, target_arch = "x86_64"))]
+        #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
         if let Some(irq) = self.irq {
             return self.owner.interrupt_context(irq);
         }
@@ -146,7 +146,7 @@ impl<'map> LocalApic<'map> {
         };
         Some(Claim {
             owner: self,
-            #[cfg(all(limen_target, target_arch = "x86_64"))]
+            #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
             irq: None,
             vector,
         })
@@ -165,7 +165,7 @@ impl<'map> LocalApic<'map> {
 
     /// Recheck the original local vector's admission to ordinary delivery.
     /// No caller may substitute software reservation for native priority.
-    #[cfg(all(limen_target, target_arch = "x86_64"))]
+    #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
     pub(super) fn delivery_ready(&mut self, vector: u8) -> Result<(), Failure> {
         self.reception_context()?;
         let svr = unsafe { self.window.read_u32(SPURIOUS) }.expect("xAPIC SVR");
@@ -208,7 +208,7 @@ impl<'map> LocalApic<'map> {
         self.record_reception(vector)?;
         Ok(Claim {
             owner: self,
-            #[cfg(all(limen_target, target_arch = "x86_64"))]
+            #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
             irq: None,
             vector,
         })
@@ -220,7 +220,7 @@ impl<'map> LocalApic<'map> {
     /// The callback retains the original binding and has reserved reception
     /// capacity for this non-nested IRQ. No other context may manipulate ISR,
     /// EOI or SVR while the original reception is outstanding.
-    #[cfg(all(limen_target, target_arch = "x86_64"))]
+    #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
     pub unsafe fn receive_irq<'claim>(
         &'claim mut self,
         irq: &'claim mut Interrupt<'_>,
@@ -333,5 +333,5 @@ unsafe impl HardwareClaim for Claim<'_, '_> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/interrupt/x86_64/internal/apic/reception.rs"]
+#[path = "../../../tests/interrupt/apic/reception.rs"]
 mod tests;

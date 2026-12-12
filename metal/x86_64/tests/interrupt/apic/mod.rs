@@ -1,4 +1,4 @@
-use crate::model::{ByteLength, PhysicalAddress};
+use metal::model::{ByteLength, PhysicalAddress};
 
 use super::{
     Base, Observation, Probe,

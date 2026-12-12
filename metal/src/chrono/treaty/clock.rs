@@ -75,7 +75,10 @@ impl Clock {
         Ok(clock)
     }
 
-    pub(in crate::chrono) fn bind_mapped(
+    /// # Safety
+    /// The exclusive mapping must retain the admitted physical counter and
+    /// its actual rate. Reads may only observe this original counter.
+    pub unsafe fn bind_mapped(
         processor: ProcessorId,
         frequency: core::num::NonZeroU64,
         window: crate::memory::access::treaty::register::RegisterWindow<'static>,

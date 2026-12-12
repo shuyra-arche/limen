@@ -1,12 +1,12 @@
 //! Compile the actual controller admission boundary without native authority.
 
-use {crate::interrupt::aplic, metal::interrupt::x86_64::internal::apic};
+use crate::interrupt::aplic;
 
 #[test]
 fn controller_admission_exists_in_the_ordinary_library() {
     // Resolve the real production operations, not a test-only copy or stub.
     // No native probe, mapping, or exclusive reception is fabricated or used.
-    let _ = (apic::LocalApic::admit, aplic::Domain::admit);
+    let _ = aplic::Domain::admit;
 }
 
 #[test]

@@ -9,11 +9,15 @@ use core::{
     },
 };
 use guest::{Boot, LocalStorage};
+#[cfg(not(target_arch = "x86_64"))]
+use metal::processor::treaty::Startup;
+#[cfg(target_arch = "x86_64")]
+use metal_x86_64::interrupt::apic::Startup;
 use {
     limen_server::sync::treaty::Supply,
     metal::{
         boot::treaty::console,
-        processor::treaty::{Minor, Stack, Startup},
+        processor::treaty::{Minor, Stack},
     },
 };
 

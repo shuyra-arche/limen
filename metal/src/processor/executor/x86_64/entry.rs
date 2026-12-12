@@ -1,4 +1,3 @@
-use super::super::registers;
 use super::startup;
 use crate::processor::{
     description::x86_64::{
@@ -9,12 +8,6 @@ use crate::processor::{
     execution::dispatch_x86_64::terminal::idt,
     treaty::entry::EntryControl,
 };
-
-/// The legacy initial ID used by the actual xAPIC profile. Startup separately
-/// corroborates any available full-width identity before installing an Executor.
-pub(crate) fn initial_identity() -> usize {
-    unsafe { registers::chosen().firmware_identity() }.expect("x86_64 firmware identity")
-}
 
 fn topology(leaf: TopologyLeaf) -> Result<Option<ExtendedIdentity>, Error> {
     ExtendedIdentity::describe(IdentitySource::Topology {

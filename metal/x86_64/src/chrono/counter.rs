@@ -1,13 +1,10 @@
 //! Local TSC admission and native reading.
 
-use crate::chrono::CounterRead;
 use core::{marker::PhantomData, num::NonZeroU64};
+use metal::chrono::{CounterRead, Register};
 
 use super::description::{Failure, TscDescription};
-use crate::chrono::treaty::{
-    Clock,
-    counter::{BindError, Register},
-};
+use metal::chrono::treaty::{BindError, Clock};
 
 /// The original invariant TSC on the bound local processor.
 #[must_use]
