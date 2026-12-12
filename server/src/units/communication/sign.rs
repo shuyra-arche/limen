@@ -89,21 +89,22 @@ impl<const N: usize> SignProvider<N> {
         let pending = plan.acquire(TurnMode::Slow, |held| {
             let original = route.work(held, &self.routes.supply)?;
             let pending = original.pending();
-            if let (Some(_), Some((call, _))) = (pending, original.initial()) {
-                held.access(&room.state)
-                    .expect("Room")
-                    .call_departed(call)?;
+            if let (Some((_, incoming)), Some((call, _))) = (pending, original.initial()) {
+                let room = held.access(&room.state).expect("Room");
+                match incoming.operation {
+                    Operation::SignWait(_) => room.check_call_arm(call)?,
+                    _ => room.call_departed(call)?,
+                }
             }
             Ok::<_, DispatchError>(pending)
         })??;
         let Some(pending @ (_, request)) = pending else {
             return Ok(false);
         };
-        let Operation::SignWait(source) = request.operation else {
-            return match request.operation {
-                Operation::Inspect => self.routes.inspect(route, room, pending),
-                _ => Err(request::Error::Denied.into()),
-            };
+        let source = match request.operation {
+            Operation::SignWait(source) => source,
+            Operation::Inspect => return self.routes.inspect(route, room, pending),
+            _ => return Err(request::Error::Denied.into()),
         };
 
         let units = self.routes.units;
@@ -153,7 +154,7 @@ impl<const N: usize> SignProvider<N> {
             let result = if let Some((call, _)) = original.initial() {
                 held.access(&room.state)
                     .expect("Room")
-                    .call_departed(call)?;
+                    .check_call_arm(call)?;
                 let _ = held
                     .access(&units.state)
                     .expect("Unit")
@@ -386,4 +387,9 @@ fn wait_decision(outcome: WaitOutcome, detail: u64) -> Decision {
         WaitOutcome::Cancelled => 4,
     };
     Decision::Wait([word, detail])
+}
+
+native_fixture! {
+    #[path = "../../../tests/units/communication/sign.rs"]
+    mod verification;
 }

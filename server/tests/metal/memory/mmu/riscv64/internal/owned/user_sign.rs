@@ -170,9 +170,13 @@ pub(in super::super) fn check(
             [REQUEST, request, 4, 4, listen_word, 0, 0, 13, 0, 0],
             [RECALL, receipt, 4, 0, 0, 0, 0, DONE, 4, 3],
             [FORGET, receipt, 4, 0, 0, 0, 0, FORGOTTEN, 0, 0],
-            [REQUEST, request, 5, 4, listen_word, 0, 0, DONE, 4, 1],
-            [RECALL, receipt, 5, 0, 0, 0, 0, DONE, 4, 1],
+            // Exhaust Tick registrations after allocating the private Tock.
+            [REQUEST, request, 5, 4, listen_word, 0, 0, 3 << 16, 4, 0],
+            [RECALL, receipt, 5, 0, 0, 0, 0, 3 << 16, 4, 0],
             [FORGET, receipt, 5, 0, 0, 0, 0, FORGOTTEN, 0, 0],
+            [REQUEST, request, 6, 4, listen_word, 0, 0, DONE, 4, 1],
+            [RECALL, receipt, 6, 0, 0, 0, 0, DONE, 4, 1],
+            [FORGET, receipt, 6, 0, 0, 0, 0, FORGOTTEN, 0, 0],
         ],
         OBSERVER_CASES,
     );
@@ -210,10 +214,15 @@ pub(in super::super) fn check(
     admission::submit(units, room, requestor).unwrap();
     let original = enter().unwrap().unwrap();
     assert_eq!(original.unit(), requestor);
-    // SR0 records the current admission gate. SR5 separates Arm from return.
-    assert_eq!(accept(), Err(DispatchError::Room(room::Error::Busy)));
-    leave::vacate(units, room, dispatchers, original).unwrap();
+    // The Call Park already exists. Its first observation may arm now.
     assert_eq!(accept(), Ok(true));
+    assert_eq!(accept(), Ok(false));
+    assert_eq!(recover(), Ok(false));
+    assert_eq!(
+        provider.withdraw_call(&route, room, original),
+        Err(DispatchError::Room(room::Error::Busy))
+    );
+    leave::vacate(units, room, dispatchers, original).unwrap();
     assert_eq!(accept(), Ok(false));
     admission::submit(units, room, watcher).unwrap();
     let waiter = depart(watcher);
@@ -235,16 +244,20 @@ pub(in super::super) fn check(
     assert_eq!(recover(), Ok(true));
     assert_eq!(recover(), Ok(true));
     assert_eq!(recover(), Ok(false));
-    let immediate = depart(requestor);
+    let immediate = enter().unwrap().unwrap();
+    assert_eq!(immediate.unit(), requestor);
     assert_ne!(immediate, original);
+    // A saved decision is not permission to resume a still-occupied Unit.
+    assert_eq!(accept(), Ok(true));
+    assert!(tick.lower_with_permit(source.holding, Fast).unwrap());
+    assert_eq!(recover(), Err(DispatchError::Room(room::Error::Busy)));
+    assert_eq!(accept(), Ok(false));
+    leave::vacate(units, room, dispatchers, immediate).unwrap();
     depart(watcher);
     ending::finish_end(units, room, watcher).unwrap();
     assert_eq!(units.reap(watcher), Ok(End::Returned { value: 0x759 }));
 
-    // The first Wait did not consume the Tick. Lower after immediate
-    // admission, before recovery, so the return must use the saved decision.
-    assert_eq!(accept(), Ok(true));
-    assert!(tick.lower_with_permit(source.holding, Fast).unwrap());
+    // Lower did not erase the decision captured before departure.
     assert_eq!(recover(), Ok(true));
     assert_eq!(recover(), Ok(false));
 
@@ -263,7 +276,14 @@ pub(in super::super) fn check(
     assert_eq!(recover(), Ok(true));
     assert_eq!(recover(), Ok(false));
     admission::submit(units, room, requestor).unwrap();
+    let rejected = depart(requestor);
+    assert_ne!(rejected, armed);
+    provider.with_full_tick(|| assert_eq!(accept(), Ok(true)));
+    assert_eq!(recover(), Ok(true));
+    assert_eq!(recover(), Ok(false));
+    // The same one-slot Tock and Tick must both be reusable.
     let last = depart(requestor);
+    assert_ne!(last, rejected);
     assert_ne!(last, armed);
     assert_eq!(accept(), Ok(true));
     route.route_revoker.revoke().unwrap();
