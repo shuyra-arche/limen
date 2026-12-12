@@ -214,10 +214,24 @@ pub(super) fn check(mut boot: Boot<'_>) -> ! {
         extent(low_read_only as u64, low_writable as u64),
         LeafAccess::ReadOnly,
     );
-    tree.identity(
-        extent(low_writable as u64, stable as u64),
-        LeafAccess::ReadWrite,
-    );
+    use limen_server::entry::boot::Occupant;
+    let guards = [Occupant::MajorStack, Occupant::TrapStack].map(|kind| {
+        let start = boot
+            .exclusions()
+            .entries()
+            .find(|e| e.occupant == kind)
+            .unwrap()
+            .physical
+            .start()
+            .get();
+        assert!(start.is_multiple_of(PAGE));
+        start.checked_sub(PAGE).unwrap()
+    });
+    for page in (low_writable as u64..stable as u64).step_by(PAGE as usize) {
+        if !guards.contains(&page) {
+            tree.map(page, page, LeafAccess::ReadWrite);
+        }
+    }
     // The authority keeps only this qualified boot window (not all RAM)
     // usable while the original allocator and table views remain borrowed.
     if crate::DISPATCHER_HANDOFF {
@@ -260,6 +274,33 @@ pub(super) fn check(mut boot: Boot<'_>) -> ! {
     // Same immutable bytes demonstrate a leaf available only in the new root.
     tree.map(ROOT_ONLY, stable as u64 + PAGE, LeafAccess::ReadOnly);
     if crate::DISPATCHER_HANDOFF {
+        use metal::memory::mmu::internal::layout::Pages;
+        static mut RESERVED: MaybeUninit<[Pages; 3]> = MaybeUninit::uninit();
+        let reserved = unsafe {
+            (&mut *(&raw mut RESERVED)).write([
+                Pages::new(low_entry as u64, stable as u128).unwrap(),
+                Pages::new(window.start().get(), window.end().get().into()).unwrap(),
+                Pages::new(dtb_pages.start().get(), dtb_pages.end().get().into()).unwrap(),
+            ])
+        };
+        let plan = unsafe {
+            production::runtime::prepare(
+                boot.processor(),
+                first.as_ref().unwrap().1.minor.0,
+                STABLE as u64 + 0x40000,
+                Pages::new(PAGE, 1 << 38).unwrap(),
+                reserved,
+            )
+        };
+        plan.populate(
+            metal_riscv64::mmu::format::internal(tables::FORMAT),
+            |va, pa, access, memory| {
+                assert_eq!(memory, metal::memory::mmu::treaty::Memory::Normal);
+                tree.map(va.get(), pa.get(), access);
+                Ok::<_, ()>(())
+            },
+        )
+        .unwrap();
         production::map_user(&mut tree);
     }
     let tree = tree.finish();
@@ -441,6 +482,9 @@ fn publish_root(
             .contains(&sp)
     );
     assert_eq!(vector, STABLE + 0x100);
+    if crate::DISPATCHER_HANDOFF {
+        unsafe { active.retain_layout(production::runtime::plan()) }.unwrap();
+    }
     unsafe { active.install() }.unwrap();
     assert_eq!(Context::current(), Some(current));
     // An installed tree cannot be detached and refunded.

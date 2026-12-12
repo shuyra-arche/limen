@@ -57,6 +57,8 @@ impl RequesterAudience {
 }
 
 pub(crate) struct ViewEdit<'a> {
+    #[cfg(limen_target)]
+    pub(crate) stack_payload: bool,
     pub(super) mapping: &'a mut Memo,
     pub(crate) placement: Placement,
     pub(crate) range: NestRange,

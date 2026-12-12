@@ -1,6 +1,13 @@
 //! Physical identity and checked local machine access for Processor consumers.
 
 mod fault;
+pub mod stack;
+#[cfg(limen_target)]
+#[doc(hidden)]
+pub use super::{
+    execution::terminal::trap::{SECONDARY, arm_secondary},
+    executor::local::PANIC_OFFSET,
+};
 pub use fault::{PageFaultCause, PageFaultOrigin, PageFaultReport, page_fault_supported};
 
 #[cfg(limen_target)]

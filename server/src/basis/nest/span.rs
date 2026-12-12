@@ -27,6 +27,8 @@ pub enum SpanPhase {
 pub struct SpanObservation {
     pub range: NestRange,
     pub phase: SpanPhase,
+    /// Only this suffix of the reservation may acquire a Memo.
+    pub mappable: NestRange,
 }
 
 #[derive(Clone, Copy)]
@@ -41,6 +43,7 @@ struct Span {
     mapping_cursor: usize,
     id: SpanId,
     range: NestRange,
+    map_start: NestAddress,
     // The owning Nest serializes this local gate. Shared authorization
     // dependencies are registered separately against the actual source Pend.
     phase: SpanPhase,
@@ -141,6 +144,7 @@ impl SpanIndex {
             mapping_cursor: 0,
             id,
             range,
+            map_start: range.start(),
             phase: SpanPhase::Open,
             authorization,
         };
@@ -152,6 +156,39 @@ impl SpanIndex {
         let (position, id) = self.prepare(nest, range)?;
         self.publish(position, id, range, None);
         Ok(id)
+    }
+
+    /// The owning Turn covers both reservation and restriction. No wider
+    /// mapping authority or intermediate observation escapes.
+    pub(super) fn reserve_suffix(
+        &mut self,
+        nest: NestId,
+        range: NestRange,
+        start: NestAddress,
+    ) -> Result<SpanId, Error> {
+        if start < range.start() || start >= range.end() {
+            return Err(Error::Scope);
+        }
+        let id = self.reserve(nest, range)?;
+        self.original(id).expect("new reservation").map_start = start;
+        Ok(id)
+    }
+
+    pub(super) fn conflict(&self, range: NestRange) -> Option<NestRange> {
+        let slot = self.tree.find(|slot| {
+            let (_, span) = self
+                .entries
+                .published_at(slot.index())
+                .expect("indexed Span");
+            super::memo::compare(range, span.range)
+        })?;
+        Some(
+            self.entries
+                .published_at(slot.index())
+                .expect("indexed Span")
+                .1
+                .range,
+        )
     }
 
     fn key(&self, id: SpanId) -> Key<usize> {
@@ -171,6 +208,7 @@ impl SpanIndex {
         Ok(SpanObservation {
             range: span.range,
             phase: span.phase,
+            mappable: NestRange::new(span.map_start, span.range.end()).expect("admitted suffix"),
         })
     }
 
@@ -234,7 +272,7 @@ impl SpanIndex {
         if span.phase != SpanPhase::Open {
             return Err(Error::Shut);
         }
-        if !span.range.covers(range) {
+        if range.start() < span.map_start || !span.range.covers(range) {
             return Err(Error::Scope);
         }
         Ok(())

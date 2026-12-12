@@ -92,7 +92,11 @@ static mut CONTEXTS: DeckStorage<1> = DeckStorage::new();
 static mut MEMBERS: nest::MemberStorage<3> = nest::MemberStorage::new();
 static ALIAS: AtomicUsize = AtomicUsize::new(0);
 static mut CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
-static mut STACKS: Stacks = Stacks::new();
+static mut STACKS: Stacks = {
+    use metal::processor::treaty::{Stack, stack};
+    static mut STORAGE: [Stack<{ stack::UNIT }>; 2] = [const { Stack::new() }; 2];
+    Stacks::resident(unsafe { &mut *(&raw mut STORAGE) })
+};
 static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY }; 4];
 static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();

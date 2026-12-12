@@ -122,7 +122,9 @@ impl RoomState {
         class: Class,
     ) -> Result<AdmissionId, Error> {
         #[cfg(limen_target)]
-        if matches!(self.boot, Some(super::super::BootGate::Sealed { .. })) {
+        if matches!(self.boot, Some(super::super::BootGate::Sealed { .. }))
+            || matches!(self.boot,Some(super::super::BootGate::Serving{ user,.. }) if unit==user)
+        {
             return Err(Error::State);
         }
         if unit.scope() != self.scope {

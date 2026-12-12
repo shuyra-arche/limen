@@ -165,6 +165,7 @@ fn align_up(value: usize) -> usize {
 }
 
 pub(crate) struct Image<'a> {
+    pub(crate) guards: Option<[usize; 2]>,
     pub(crate) start: usize,
     pub(crate) bytes: &'a [u8],
 }
@@ -222,6 +223,10 @@ impl Image<'_> {
             contains_entry |= execute && (start..end).contains(&entry);
             for offset in (start..end).step_by(PAGE) {
                 let at = self.start + offset;
+                if self.guards.is_some_and(|guards| guards.contains(&at)) {
+                    assert_eq!(access, LeafAccess::ReadWrite);
+                    continue;
+                }
                 tables.map(format, root, depth, at, at, access);
             }
         }
@@ -316,6 +321,7 @@ fn check_image(mut boot: Boot<'_>, scenario: Scenario) -> ! {
     assert_eq!(expected, region.physical.start().get());
 
     let image = Image {
+        guards: None,
         start: low.start,
         bytes: unsafe {
             core::slice::from_raw_parts(ptr::with_exposed_provenance(low.start), low.len())

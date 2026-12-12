@@ -310,7 +310,7 @@ impl Custody<'static, 'static> {
             .with_refreshed_view(id, self.qualification(), mode, |original, _| {
                 if original.projection().phase() != ViewPhase::Active
                     || original.projection().rights() != Rights::READ_WRITE
-                    || !matches!(original.placement, Placement::Reserved(_))
+                    || !original.stack_payload
                 {
                     return Err(Error::State);
                 }

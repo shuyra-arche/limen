@@ -55,7 +55,84 @@ impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
         }
     }
 
-    /// Pay for a larger resident dispatcher stack before binding this set.
+    /// Construct a fully funded resident set from exclusive image materials.
+    pub const fn resident(stacks: &'static mut [Stack<DISPATCH_BYTES>; CAPACITY]) -> Self {
+        let mut set = Self::new();
+        let mut i = 0;
+        while i < CAPACITY {
+            set.records[i].supplied_stack = Some(stacks[i].extent());
+            i += 1;
+        }
+        set
+    }
+
+    /// Reserve the original Minor for its own non-returning dispatcher entry.
+    /// No reference to the live stack's bytes is formed here.
+    pub fn supply_minor(
+        &mut self,
+        index: usize,
+        minor: &'static crate::processor::treaty::Minor,
+    ) -> bool {
+        let Some(record) = self.records.get_mut(index) else {
+            return false;
+        };
+        if record.supplied_stack.is_some() || minor.stack_range().len() != DISPATCH_BYTES {
+            return false;
+        }
+        record.supplied_stack = Some(minor.dispatch_extent());
+        record.minor = Some(minor);
+        true
+    }
+
+    /// Dedicate an independent, single-use terminal stack to this position.
+    pub fn supply_panic(
+        &mut self,
+        index: usize,
+        stack: &'static mut Stack<{ crate::processor::treaty::stack::PANIC }>,
+    ) -> Result<(), &'static mut Stack<{ crate::processor::treaty::stack::PANIC }>> {
+        let Some(record) = self.records.get_mut(index) else {
+            return Err(stack);
+        };
+        if record.panic.is_some() {
+            return Err(stack);
+        }
+        record.panic = Some(stack.extent());
+        Ok(())
+    }
+
+    /// Slot zero is the major's own Minor. All other records belong to
+    /// exact resident launch descriptors, independent of arrival order.
+    pub fn prepare_runtime(&mut self, major: ProcessorId) -> bool {
+        if CAPACITY == 0 || !self.runtime_ready() {
+            return false;
+        }
+        self.records[0].major = Some(major);
+        true
+    }
+
+    fn runtime_ready(&self) -> bool {
+        self.complete()
+            && self.records.iter().enumerate().all(|(index, record)| {
+                record.minor.is_some() == (index != 0)
+                    && record.panic.is_some()
+                    && record.stack_range().len() == DISPATCH_BYTES
+            })
+    }
+
+    pub fn complete(&self) -> bool {
+        self.records.iter().enumerate().all(|(i, record)| {
+            let Some(stack) = &record.supplied_stack else {
+                return false;
+            };
+            let range = stack.range();
+            self.records[..i].iter().all(|prior| {
+                let other = prior.stack_range();
+                range.end <= other.start || other.end <= range.start
+            })
+        })
+    }
+
+    /// Supply a resident dispatcher stack before binding this set.
     /// Rejection returns the original exclusive platform storage.
     pub fn supply<const BYTES: usize>(
         &mut self,
@@ -73,6 +150,7 @@ impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
     }
 
     pub fn bind(&'static mut self) -> DispatchSet<Occupancy> {
+        assert!(self.complete(), "incomplete dispatcher supply");
         DispatchSet {
             records: &self.records,
         }
@@ -445,13 +523,7 @@ enum State<Occupancy> {
     Stopped(LeaveReceipt<Occupancy>),
 }
 
-// The RV64 Fixed profile revalidates the original Cell and Pend branches
-// on the resident dispatcher. Its Debug integration also exercises original
-// receipt withdrawal on this stack before the next translated Unit enters.
-#[cfg(target_arch = "riscv64")]
-const DISPATCH_BYTES: usize = 64 * 1024;
-#[cfg(not(target_arch = "riscv64"))]
-const DISPATCH_BYTES: usize = 32 * 1024;
+use crate::processor::treaty::stack::MINOR as DISPATCH_BYTES;
 
 impl TimerRecovery {
     fn continuation(self) -> &'static Continuation {
@@ -479,8 +551,10 @@ enum Stop {
 
 pub struct Dispatcher<Occupancy> {
     reserved: AtomicBool,
-    stack: Stack<DISPATCH_BYTES>,
     supplied_stack: Option<StackExtent>,
+    major: Option<ProcessorId>,
+    panic: Option<StackExtent>,
+    minor: Option<&'static crate::processor::treaty::Minor>,
     dispatcher: Continuation,
     state: Cell<State<Occupancy>>,
     stop: Cell<Stop>,
@@ -500,8 +574,10 @@ impl<Occupancy> Dispatcher<Occupancy> {
     pub(in crate::processor) const fn new() -> Self {
         Self {
             reserved: AtomicBool::new(false),
-            stack: Stack::new(),
             supplied_stack: None,
+            major: None,
+            panic: None,
+            minor: None,
             dispatcher: Continuation::new(),
             state: Cell::new(State::Idle),
             stop: Cell::new(Stop::Closed),
@@ -512,7 +588,8 @@ impl<Occupancy> Dispatcher<Occupancy> {
     fn stack_range(&self) -> Range<usize> {
         self.supplied_stack
             .as_ref()
-            .map_or_else(|| self.stack.range(), StackExtent::range)
+            .expect("bound dispatcher stack")
+            .range()
     }
 
     /// The caller has established that this record belongs to the current Executor.
@@ -536,9 +613,27 @@ pub(crate) unsafe fn start_dispatcher<Occupancy: 'static>(
     if local::cooperative_bound() {
         return Err(DispatchError::Bound);
     }
+    let processor = try_current_processor().ok_or(DispatchError::Context)?;
+    let sp = local::stack_pointer();
+    // A launched Minor can never take another CPU's storage, even if it
+    // reaches this point before the major. A borrowed startup stack is
+    // eligible only for its own verified current processor and actual SP.
+    let own = records.iter().position(|record| {
+        record
+            .minor
+            .is_some_and(|minor| minor.running_on(processor.get(), sp))
+    });
     let slot = records
         .iter()
-        .position(|record| {
+        .enumerate()
+        .position(|(index, record)| {
+            if !match own {
+                Some(slot) => index == slot,
+                None => record.minor.is_none() && record.major.is_none_or(|id| id == processor),
+            } {
+                return false;
+            }
+
             record
                 .reserved
                 .compare_exchange(false, true, Relaxed, Relaxed)
@@ -546,6 +641,11 @@ pub(crate) unsafe fn start_dispatcher<Occupancy: 'static>(
         })
         .ok_or(DispatchError::Capacity)?;
     unsafe { local::bind_cooperative(records.as_ptr().addr(), slot) };
+    if let Some(stack) = &records[slot].panic {
+        local::ordinary_local()
+            .expect("bound executor")
+            .arm_panic(stack.top());
+    }
     unsafe { Saved::start_stack(records[slot].stack_range().end, entry, argument) }
 }
 

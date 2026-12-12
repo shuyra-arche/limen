@@ -52,11 +52,18 @@ mod turn;
 use limen_server::utils::sync::treaty::TurnLock;
 static LEAVE: TurnLock<()> = TurnLock::new(());
 
-static mut STACKS: Stacks = Stacks::new();
+static mut STACKS: Stacks = {
+    use metal::processor::treaty::{Stack, stack};
+    static mut STORAGE: [Stack<{ stack::UNIT }>; 2] = [const { Stack::new() }; 2];
+    Stacks::resident(unsafe { &mut *(&raw mut STORAGE) })
+};
 static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<3> = Participants::new();
-static mut DISPATCHERS: metal::processor::treaty::Dispatchers<Occupancy, 3> =
-    metal::processor::treaty::Dispatchers::new();
+static mut DISPATCHERS: metal::processor::treaty::Dispatchers<Occupancy, 3> = {
+    use metal::processor::treaty::{Stack, stack};
+    static mut STORAGE: [Stack<{ stack::MINOR }>; 3] = [const { Stack::new() }; 3];
+    metal::processor::treaty::Dispatchers::resident(unsafe { &mut *(&raw mut STORAGE) })
+};
 static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY }; 4];
 static MINOR_STACK: Stack<MINOR_BYTES> = Stack::new();
 static MINOR_LOCAL: LocalStorage<MINOR_NODES> = LocalStorage::with_idle(Supply::new());

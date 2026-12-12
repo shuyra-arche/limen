@@ -34,11 +34,19 @@ use {
 const RETURN: u64 = 0x4b17;
 const WOKEN_RETURN: u64 = 0x5a91;
 
-static mut STACKS: Stacks = Stacks::new();
+static mut STACKS: Stacks = {
+    use metal::processor::treaty::{Stack, stack};
+    static mut STORAGE: [Stack<{ stack::UNIT }>; 2] = [const { Stack::new() }; 2];
+    Stacks::resident(unsafe { &mut *(&raw mut STORAGE) })
+};
 static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
 static mut ADMISSIONS: Admissions<1> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
-static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
+static mut DISPATCHERS: Dispatchers<Occupancy, 1> = {
+    use metal::processor::treaty::{Stack, stack};
+    static mut STORAGE: [Stack<{ stack::MINOR }>; 1] = [const { Stack::new() }; 1];
+    Dispatchers::resident(unsafe { &mut *(&raw mut STORAGE) })
+};
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch, ());
 static PUBLISHED: LeafLock<Option<(UnitId, AdmissionId)>> = LeafLock::new(None);

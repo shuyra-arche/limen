@@ -37,6 +37,7 @@ impl<const BYTES: usize> Default for Stack<BYTES> {
 }
 
 /// Private extent of an image-provided stack.
+#[derive(Clone)]
 pub(crate) struct StackExtent {
     base: *mut u8,
     bytes: usize,

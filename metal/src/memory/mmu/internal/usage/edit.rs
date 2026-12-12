@@ -204,6 +204,9 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             return Err(TableError::Exhausted);
         }
         let range = address.range(length).ok_or(TableError::Layout)?;
+        if self.private_conflict(range).is_some() {
+            return Err(TableError::Scope);
+        }
         if privilege == Privilege::User && !self.tree.root.table.format.admits_user_range(range) {
             return Err(TableError::Scope);
         }

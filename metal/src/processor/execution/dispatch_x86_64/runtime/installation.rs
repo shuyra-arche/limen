@@ -66,6 +66,8 @@ unsafe impl RuntimeInstallation for RuntimeTrap {
         if material.published.load(Ordering::Acquire) {
             return Err(InstallError::Occupied);
         }
+        let local = local::ordinary_local().ok_or(InstallError::Context)?;
+        unsafe { material.idt.panic_word.get().write(local.panic_word()) };
         let layout =
             unsafe { (execution().install_tables)(&material.tables(), installation_failed) }
                 .ok_or(InstallError::Context)?;

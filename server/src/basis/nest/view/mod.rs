@@ -96,6 +96,21 @@ impl State {
         let (placement, range) = (mapping.placement, mapping.range);
         let projection = &mut self.projection_index.original_mut(id)?.projection;
         Ok(ViewEdit {
+            #[cfg(limen_target)]
+            stack_payload: match placement {
+                super::Placement::Standalone => false,
+                super::Placement::Reserved(id) => {
+                    let span = self.address.spans.observe(id)?;
+                    span.phase == super::SpanPhase::Open
+                        && span.mappable == range
+                        && span
+                            .range
+                            .start()
+                            .get()
+                            .checked_add(metal::memory::mmu::internal::PAGE_BYTES)
+                            == Some(range.start().get())
+                }
+            },
             mapping,
             placement,
             range,

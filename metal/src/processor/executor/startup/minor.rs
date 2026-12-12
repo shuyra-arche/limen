@@ -97,6 +97,17 @@ impl Minor {
         self.stack.range()
     }
 
+    pub(crate) fn dispatch_extent(&self) -> StackExtent {
+        self.stack.clone()
+    }
+
+    pub(crate) fn running_on(&self, processor: usize, sp: usize) -> bool {
+        // Ready is terminal. Its release publishes the immutable Launch.
+        self.ready()
+            && self.stack_range().contains(&sp)
+            && unsafe { (&*self.launch.get()).assume_init_ref() }.processor == processor
+    }
+
     /// Request startup of an exclusively owned, inactive CPU.
     ///
     /// # Safety

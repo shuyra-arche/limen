@@ -16,9 +16,20 @@ use crate::processor::{
 
 use super::super::execution;
 use crate::processor::execution::x86_64::{GDT_ENTRIES, InstalledTables as Layout, RuntimeTables};
-const IRQ_BYTES: usize = 16 * 1024;
+use crate::processor::treaty::stack::TRAP as IRQ_BYTES;
 const EMERGENCY_BYTES: usize = 4096;
 
+// A hardware IST may interrupt SWAPGS. Locate the claim through the
+// installed IDTR instead of assuming GS or the interrupted SP is usable.
+#[repr(C)]
+pub(super) struct Vectors {
+    gates: UnsafeCell<MaybeUninit<[Gate; IDT_ENTRIES]>>,
+    pub(super) panic_word: UnsafeCell<usize>,
+}
+const _: () =
+    assert!(core::mem::offset_of!(Vectors, panic_word) == IDT_ENTRIES * size_of::<Gate>());
+
+#[repr(C)]
 pub(in crate::processor::execution) struct Material {
     pub(super) irq: Stack<IRQ_BYTES>,
     pub(super) nmi: Stack<EMERGENCY_BYTES>,
@@ -26,7 +37,7 @@ pub(in crate::processor::execution) struct Material {
     pub(super) terminal: Stack<EMERGENCY_BYTES>,
     pub(super) task: UnsafeCell<MaybeUninit<TaskState>>,
     pub(super) gdt: UnsafeCell<MaybeUninit<[u64; GDT_ENTRIES]>>,
-    pub(super) idt: UnsafeCell<MaybeUninit<[Gate; IDT_ENTRIES]>>,
+    pub(super) idt: Vectors,
     pub(super) layout: UnsafeCell<MaybeUninit<Layout>>,
     pub(super) published: AtomicBool,
     pub(super) vector: u8,
@@ -47,7 +58,10 @@ impl Material {
             terminal: Stack::new(),
             task: UnsafeCell::new(MaybeUninit::uninit()),
             gdt: UnsafeCell::new(MaybeUninit::uninit()),
-            idt: UnsafeCell::new(MaybeUninit::uninit()),
+            idt: Vectors {
+                gates: UnsafeCell::new(MaybeUninit::uninit()),
+                panic_word: UnsafeCell::new(0),
+            },
             layout: UnsafeCell::new(MaybeUninit::uninit()),
             published: AtomicBool::new(false),
             vector,
@@ -61,7 +75,7 @@ impl Material {
 
     pub(super) fn entry(&self) -> machine::Entry {
         machine::Entry {
-            base: self.idt.get().addr(),
+            base: self.idt.gates.get().addr(),
             limit: (size_of::<[Gate; IDT_ENTRIES]>() - 1) as u16,
         }
     }
@@ -87,7 +101,7 @@ impl Material {
     pub(super) fn tables(&self) -> RuntimeTables {
         RuntimeTables {
             gdt: self.gdt.get().cast(),
-            idt: self.idt.get().cast(),
+            idt: self.idt.gates.get().cast(),
             task: self.task.get().cast(),
             irq: self.irq.top(),
             nmi: self.nmi.top(),

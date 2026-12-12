@@ -10,7 +10,7 @@ use crate::processor::{
 use super::panic_stack::{Binding, PanicStack};
 use super::{appointment::UserAppointment, user::Window};
 
-const STACK_BYTES: usize = 16 * 1024;
+use crate::processor::treaty::stack::TRAP as STACK_BYTES;
 
 /// The actual supervisor sources admitted by the installed receiver.
 #[derive(Clone, Copy)]

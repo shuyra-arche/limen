@@ -27,10 +27,9 @@ use core::{
 };
 use guest::Boot;
 use memory::{extent, mapped};
-#[cfg(target_arch = "aarch64")]
-use metal::memory::mmu::internal::map_leaf;
 #[cfg(target_arch = "x86_64")]
 use metal::memory::mmu::internal::map_user_leaf;
+use metal::memory::mmu::internal::{layout::Pages, map_leaf};
 use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
 use metal_platform::uefi::ProcessorMasking;
 use {
@@ -61,7 +60,7 @@ use {
             internal::{InternalFormat, QualifiedRoot, Usage},
             treaty::{LeafAccess, LocalContext, Memory, Privilege},
         },
-        processor::treaty::{Minor, ProcessorLocalStorage, RuntimeTrap, Stack},
+        processor::treaty::{Minor, ProcessorLocalStorage, RuntimeTrap},
     },
 };
 
@@ -69,12 +68,23 @@ const PAGE: usize = 4096;
 const TABLES: usize = 32;
 const ARENA: usize = 2 * TABLES + 4 + 32;
 static WINDOW: window::Window<ARENA> = window::Window::new();
-static STACK: Stack<{ 64 * 1024 }> = Stack::new();
+#[path = "../../../material/runtime.rs"]
+mod runtime;
+static PRIMARY: runtime::Storage = runtime::Storage::new(primary_trap());
+static SECONDARY: runtime::Storage = runtime::Storage::new(peer_trap());
+#[cfg(target_arch = "aarch64")]
+const fn peer_trap() -> RuntimeTrap {
+    RuntimeTrap::new(HOOK.entry())
+}
+#[cfg(target_arch = "x86_64")]
+const fn peer_trap() -> RuntimeTrap {
+    RuntimeTrap::new(48, HOOK.entry())
+}
 static LOCAL: ProcessorLocalStorage<
     limen_server::utils::sync::treaty::Supply<16>,
     ProcessorMasking,
 > = ProcessorLocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&STACK, &LOCAL);
+static MINOR: Minor = Minor::new(&SECONDARY.minor, &LOCAL);
 static RELEASE_MINOR: AtomicBool = AtomicBool::new(false);
 static mut MINOR_ENTRY: Option<fn(usize, usize) -> !> = None;
 #[cfg(target_arch = "aarch64")]
@@ -82,11 +92,16 @@ static mut PSCI: Option<metal::firmware::treaty::psci::Psci> = None;
 static HOOK: hook::Binding<()> =
     hook::Binding::new((), |_, _| panic!("unappointed startup interrupt"));
 #[cfg(target_arch = "aarch64")]
-static TRAP: RuntimeTrap = RuntimeTrap::new(HOOK.entry());
+const fn primary_trap() -> RuntimeTrap {
+    RuntimeTrap::new(HOOK.entry())
+}
 #[cfg(target_arch = "x86_64")]
-static USER_IST: Stack<{ 16 * 1024 }> = Stack::new();
+static USER_IST: metal::processor::treaty::Stack<{ 16 * 1024 }> =
+    metal::processor::treaty::Stack::new();
 #[cfg(target_arch = "x86_64")]
-static TRAP: RuntimeTrap = RuntimeTrap::with_user(48, HOOK.entry(), &USER_IST);
+const fn primary_trap() -> RuntimeTrap {
+    RuntimeTrap::with_user(48, HOOK.entry(), &USER_IST)
+}
 
 struct OldTables {
     region: RegionDescription,
@@ -225,7 +240,19 @@ pub fn check(mut boot: Boot<'_>) -> ! {
         .unwrap();
     assert_eq!(region.physical, original);
     let loaded = boot.image();
+    let early = boot
+        .exclusions()
+        .entries()
+        .find(|e| e.occupant == Occupant::TrapStack)
+        .unwrap()
+        .physical;
+    let guards = [stack, early].map(|s| {
+        let start = s.start().get() as usize;
+        assert!(start.is_multiple_of(PAGE));
+        start.checked_sub(PAGE).unwrap()
+    });
     let image = Pe {
+        guards: Some(guards),
         start: loaded.start().get() as usize,
         bytes: unsafe {
             slice::from_raw_parts(
@@ -270,6 +297,20 @@ pub fn check(mut boot: Boot<'_>) -> ! {
     let mut tree = unsafe {
         paid::Tree::prepare_with_delayed(&boot, allocator, &evidence, format, 10, Some(region))
     };
+    #[cfg(target_arch = "x86_64")]
+    let base = 1u64 << 39;
+    #[cfg(target_arch = "aarch64")]
+    let base = 0xffff_0000_0000_0000u64;
+    let slot_base = base + 0x40000;
+    unsafe {
+        runtime::prepare(
+            boot.processor(),
+            peer,
+            slot_base,
+            Pages::new(base, slot_base as u128).unwrap(),
+            &[],
+        )
+    };
     install_tree(&mut tree, format, user_pages, allocator.start());
     let [_, _, _, root] = tree.nodes;
     let final_root = root.store.material(root.id).unwrap().1.start().get() as usize;
@@ -309,7 +350,7 @@ pub fn check(mut boot: Boot<'_>) -> ! {
             owner: tree,
             format,
         }));
-        TRAP.install().unwrap();
+        runtime::install();
     }
     let platform = scenario::Platform {
         check_context,
@@ -371,6 +412,12 @@ fn install_tree(
     backing: PhysicalAddress,
 ) {
     let [leaf, _, _, _] = tree.nodes;
+    runtime::plan()
+        .populate(format, |va, pa, access, memory| {
+            let index = (va.get() as usize >> 12) & 511;
+            unsafe { map_leaf(leaf.store, leaf.id, index, pa, access, memory, Fast) }
+        })
+        .unwrap();
     #[cfg(target_arch = "x86_64")]
     {
         for (va, pa, access) in user::leaves(pages) {
@@ -480,7 +527,10 @@ fn install_nest(
     #[cfg(target_arch = "aarch64")]
     let usage = unsafe { Usage::prepare(root.store, root.id, control, Fast) };
     let mut usage = usage.unwrap();
-    unsafe { usage.install().unwrap() };
+    unsafe {
+        usage.retain_layout(runtime::plan()).unwrap();
+        usage.install().unwrap()
+    };
 
     static CLOSE: NestClose = NestClose::new();
     static DECK_CLOSE: DeckClose = DeckClose::new();

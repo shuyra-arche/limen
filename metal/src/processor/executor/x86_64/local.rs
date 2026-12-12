@@ -11,6 +11,7 @@ use crate::processor::{
 use super::minor::Launch;
 
 /// Original resident storage addressed by the native local register.
+#[repr(C)]
 pub(in crate::processor::executor) struct Storage {
     pub(in crate::processor::executor) executor: Executor,
     launch: OnceCell<Launch>,

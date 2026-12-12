@@ -65,6 +65,8 @@ pub(super) struct Funding {
     pub(super) units: &'static PendPool<UnitPermit>,
 }
 
+static RELEASE_MINOR: AtomicBool = AtomicBool::new(false);
+static MINOR_WAITING: AtomicBool = AtomicBool::new(false);
 static MINOR_ATTACHED: AtomicBool = AtomicBool::new(false);
 static REQUEST_PARKED: AtomicBool = AtomicBool::new(false);
 static REQUEST_COMMITTED: AtomicBool = AtomicBool::new(false);
@@ -105,7 +107,6 @@ pub(super) fn enter(
     static mut K_STACK: Stack<{ 64 * 1024 }> = Stack::new();
     static mut U_STACK: Stack<{ 64 * 1024 }> = Stack::new();
     static mut WORK_STACK: Stack<{ 64 * 1024 }> = Stack::new();
-    static mut RUNTIME_STACK: Stack<{ 128 * 1024 }> = Stack::new();
     static mut UNITS: [UnitRecord<KernelBinding>; 3] = [const { UnitRecord::EMPTY }; 3];
     static mut ADMISSIONS: Admissions<2> = Admissions::new();
     static mut PARTICIPANTS: Participants<2> = Participants::new();
@@ -141,10 +142,8 @@ pub(super) fn enter(
         .ok()
         .unwrap();
     let dispatchers = unsafe { &mut *(&raw mut DISPATCH) };
-    dispatchers
-        .supply(0, unsafe { &mut *(&raw mut RUNTIME_STACK) })
-        .ok()
-        .unwrap();
+    unsafe { super::runtime::supply(dispatchers) };
+    assert!(dispatchers.supply_minor(1, &super::MINOR));
     let (units, room, set) = seal
         .establish(
             major,
@@ -304,7 +303,10 @@ pub(super) fn enter(
         .prepare(launch(service), schedule, failure.storage)
         .map_err(|failure| failure.reason)
         .unwrap();
-    let prepared = unsafe { (&mut *(&raw mut PREPARED)).write(prepared) };
+    let prepared: &Prepared = unsafe { (&mut *(&raw mut PREPARED)).write(prepared) };
+    let first = unsafe { (&*(&raw const FIRST)).assume_init_ref() };
+    (first.platform.start)(late_minor);
+    wait_until(|| MINOR_WAITING.load(Acquire));
     unsafe { prepared.enter() }.unwrap()
 }
 
@@ -314,9 +316,16 @@ fn first_kernel(current: &mut Current) -> u64 {
     (first.platform.check_context)();
     let runtime = unsafe { (&raw const RUNTIME).read() }.unwrap();
     assert!(ptr::eq(runtime.units(), first.units) && ptr::eq(runtime.room(), first.room));
-    runtime
-        .submit_first_user(current, first.submit_user)
-        .unwrap();
+    let launch = runtime.first_user();
+    launch.open_services(current).unwrap();
+    assert!(launch.open_services(current).is_err());
+    assert!(admission::submit(first.units, first.room, first.user).is_err());
+    let work = admission::submit(first.units, first.room, first.work).unwrap();
+    // Force a recoverable failure while the original Submit grant is live.
+    assert!(launch.submit(current, first.submit_user).is_err());
+    admission::withdraw_ready(first.units, first.room, first.work, work).unwrap();
+    launch.submit(current, first.submit_user).unwrap();
+    assert!(launch.submit(current, first.submit_user).is_err());
     KERNEL_RETURN
 }
 
@@ -359,14 +368,20 @@ fn work_entry(current: &mut Current) -> u64 {
 }
 
 fn late_minor(_: usize, _: usize) -> ! {
-    let runtime = unsafe { (&raw const RUNTIME).read() }.unwrap();
-    unsafe { runtime.dispatchers().run(&MINOR_RUNTIME) }.unwrap()
+    let prepared = unsafe { (&*(&raw const PREPARED)).assume_init_ref() };
+    unsafe { prepared.enter_minor(&MINOR_RUNTIME) }.unwrap()
 }
 
 fn late_dispatch(_: &'static ()) -> ! {
+    MINOR_WAITING.store(true, Release);
+    wait_until(|| RELEASE_MINOR.load(Acquire));
     let runtime = unsafe { (&raw const RUNTIME).read() }.unwrap();
     let room = runtime.room();
     let dispatchers = runtime.dispatchers();
+    assert_eq!(
+        dispatchers.resident_stack_range().unwrap(),
+        super::MINOR.stack_range()
+    );
     participation::attach(room, dispatchers).unwrap();
     let occupancy = entry::enter(runtime.units(), room, dispatchers, runtime.terminal());
     // The original Ready K is fixed to the major's retained owned Context.
@@ -400,7 +415,10 @@ fn wait_until(mut ready: impl FnMut() -> bool) {
 fn schedule(runtime: &'static Runtime) -> ! {
     let first = unsafe { (&*(&raw const FIRST)).assume_init_ref() };
     (first.platform.check_context)();
-    runtime.dispatchers().resident_stack_range().unwrap();
+    assert_eq!(
+        runtime.dispatchers().resident_stack_range().unwrap().start,
+        super::runtime::addresses()[1]
+    );
     let prepared = unsafe { (&*(&raw const PREPARED)).assume_init_ref() };
     assert!(matches!(
         unsafe { prepared.enter() },
@@ -424,7 +442,7 @@ fn schedule(runtime: &'static Runtime) -> ! {
     unsafe {
         (&raw mut RUNTIME).write(Some(runtime));
     }
-    (first.platform.start)(late_minor);
+    RELEASE_MINOR.store(true, Release);
     wait_until(|| MINOR_ATTACHED.load(Acquire));
     participation::attach_in(runtime.room(), runtime.dispatchers(), runtime.binding()).unwrap();
 

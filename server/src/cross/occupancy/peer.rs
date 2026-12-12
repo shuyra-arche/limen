@@ -170,7 +170,7 @@ impl PeerDispatch<'_, '_> {
     /// Issue or continue the actual target installation. Keep this original
     /// duty on every failure; no Room release is performed here.
     pub fn install(&mut self) -> Result<(), SwitchError> {
-        if !self.local.prepared_peer(self.occupancy) {
+        if !self.local.on_dispatcher_stack() || !self.local.prepared_peer(self.occupancy) {
             return Err(SwitchError::Current);
         }
         unsafe { self.installation.install() }
@@ -190,7 +190,7 @@ impl PeerDispatch<'_, '_> {
         } = self;
         let occupancy = *occupancy;
         let target = *target;
-        if !local.prepared_peer(occupancy) {
+        if !local.on_dispatcher_stack() || !local.prepared_peer(occupancy) {
             return Err(Error::Gone);
         }
         let native = installation.installed_target().ok_or(Error::Protection)?;
@@ -218,6 +218,9 @@ impl PeerDispatch<'_, '_> {
     /// Retire the original target peer's native use and confirm the
     /// predecessor. Even an unentered target can owe native maintenance.
     pub fn restore(&mut self) -> Result<(), SwitchError> {
+        if !self.local.on_dispatcher_stack() {
+            return Err(SwitchError::Current);
+        }
         unsafe { self.installation.withdraw() }
     }
 

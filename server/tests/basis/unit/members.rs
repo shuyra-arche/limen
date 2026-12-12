@@ -29,12 +29,20 @@ mod unit_material;
 pub(crate) use unit_material::prepare_uefi;
 
 static INSPECT: HoldingSlot<UnitPermit> = HoldingSlot::new();
-static mut STACKS: Stacks<5> = Stacks::new();
+static mut STACKS: Stacks<5> = {
+    use metal::processor::treaty::{Stack, stack};
+    static mut STORAGE: [Stack<{ stack::UNIT }>; 5] = [const { Stack::new() }; 5];
+    Stacks::resident(unsafe { &mut *(&raw mut STORAGE) })
+};
 static mut RECORDS: [UnitRecord<KernelBinding>; 6] = [const { UnitRecord::EMPTY }; 6];
 static mut MEMBERS: MemberStorage<3> = MemberStorage::new();
 static mut ADMISSIONS: Admissions<1> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
-static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
+static mut DISPATCHERS: Dispatchers<Occupancy, 1> = {
+    use metal::processor::treaty::{Stack, stack};
+    static mut STORAGE: [Stack<{ stack::MINOR }>; 1] = [const { Stack::new() }; 1];
+    Dispatchers::resident(unsafe { &mut *(&raw mut STORAGE) })
+};
 
 fn never_entered(_: &mut Current) -> u64 {
     panic!("dormant test Unit entered");

@@ -14,6 +14,6 @@ mod handoff;
 
 guest::entry! {
     platform: platform::Platform::native(2),
-    major: (192 * 1024, 30),
+    major: (metal::processor::treaty::stack::MAJOR, 30),
     test: |boot| handoff::check(boot),
 }

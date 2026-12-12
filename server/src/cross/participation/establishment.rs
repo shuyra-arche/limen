@@ -168,6 +168,7 @@ fn establish_qualified<const ADMISSIONS: usize, const PARTICIPANTS: usize, const
         Some(EstablishError::SettlementSupply)
     } else if STACKS == 0
         || !stacks.allows(deck)
+        || !dispatchers.complete()
         || !Units::accepts(records)
         || !admissions.accepts()
         || !participants.accepts()

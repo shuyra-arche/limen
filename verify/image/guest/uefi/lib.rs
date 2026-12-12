@@ -29,7 +29,7 @@ const GUARD_WORD: u64 = 0x7bd3_0ca9_e164_58f2;
 
 // Each image supplies its actual selected stack and local nodes. The
 // sentinel describes the original admitted stack, not extra stack space.
-#[repr(C, align(16))]
+#[repr(C, align(4096))]
 pub struct MajorStack<const BYTES: usize> {
     guard: [AtomicU64; 512],
     stack: Stack<BYTES>,

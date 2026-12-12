@@ -18,6 +18,6 @@ mod production;
 guest::entry! {
     platform: platform::Platform::native(2),
     prepare: production::reserve,
-    major: (192 * 1024, 32),
+    major: (metal::processor::treaty::stack::MAJOR, 32),
     test: |boot| production::check(boot),
 }

@@ -9,6 +9,7 @@ use crate::processor::{
 };
 
 /// Original resident storage addressed by the native local register.
+#[repr(C)]
 pub(in crate::processor::executor) struct Storage {
     pub(in crate::processor::executor) executor: Executor,
 }

@@ -54,14 +54,22 @@ use {
 
 use metal::model::ByteLength;
 
-static mut STACKS: Stacks<2> = Stacks::new();
+static mut STACKS: Stacks<2> = {
+    use metal::processor::treaty::{Stack, stack};
+    static mut STORAGE: [Stack<{ stack::UNIT }>; 2] = [const { Stack::new() }; 2];
+    Stacks::resident(unsafe { &mut *(&raw mut STORAGE) })
+};
 static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
 static mut LARGE: InspectionStorage<6> = InspectionStorage::new();
 static mut SMALL: InspectionStorage<1> = InspectionStorage::new();
 static mut EMPTY: InspectionStorage<0> = InspectionStorage::new();
 static mut ADMISSIONS: Admissions<1> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
-static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
+static mut DISPATCHERS: Dispatchers<Occupancy, 1> = {
+    use metal::processor::treaty::{Stack, stack};
+    static mut STORAGE: [Stack<{ stack::MINOR }>; 1] = [const { Stack::new() }; 1];
+    Dispatchers::resident(unsafe { &mut *(&raw mut STORAGE) })
+};
 static mut UNITS: MaybeUninit<UnitPool> = MaybeUninit::uninit();
 static DIRECT: [HoldingSlot<UnitPermit>; 8] = [const { HoldingSlot::new() }; 8];
 static RECEIVER: CageStorage = CageStorage::new();

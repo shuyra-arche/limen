@@ -2,7 +2,6 @@
 
 use core::{
     cell::UnsafeCell,
-    mem::MaybeUninit,
     ptr,
     sync::atomic::{AtomicU8, Ordering},
 };
@@ -16,13 +15,10 @@ use {
     metal::processor::treaty::Continuation,
 };
 
-const STACK_BYTES: usize = 16 * 1024;
-
-#[repr(align(16))]
-struct Stack(UnsafeCell<[MaybeUninit<u8>; STACK_BYTES]>);
+#[cfg(limen_target)]
+use metal::processor::treaty::stack::UNIT as STACK_BYTES;
 
 pub(super) struct Storage {
-    stack: Stack,
     context: Continuation,
     funded_wait_reply: FundedWaitReply,
     call: UnsafeCell<[Option<super::call::Call>; super::call::POSITIONS]>,
@@ -34,8 +30,13 @@ pub(super) struct Storage {
     expect(dead_code, reason = "the native platform supplies external stacks")
 )]
 enum Supply {
+    #[cfg(limen_target)]
+    Default(&'static metal::processor::treaty::Stack<STACK_BYTES>),
     Resident(Range<usize>),
-    Mapped { range: Range<usize>, view: ViewId },
+    Mapped {
+        range: Range<usize>,
+        view: ViewId,
+    },
 }
 
 // Only the Unit holding the stack lease can use these bytes. Its actual
@@ -46,7 +47,6 @@ impl Storage {
     #[cfg(limen_target)]
     const fn new() -> Self {
         Self {
-            stack: Stack(UnsafeCell::new([MaybeUninit::uninit(); STACK_BYTES])),
             context: Continuation::new(),
             funded_wait_reply: FundedWaitReply(AtomicU8::new(0)),
             call: UnsafeCell::new([const { None }; super::call::POSITIONS]),
@@ -56,18 +56,18 @@ impl Storage {
 
     fn stack_range(&self) -> Range<usize> {
         match &self.supplied {
+            #[cfg(limen_target)]
+            Some(Supply::Default(stack)) => stack.range(),
             Some(Supply::Resident(range) | Supply::Mapped { range, .. }) => range.clone(),
-            None => {
-                let start = self.stack.0.get().cast::<u8>().addr();
-                start..start + STACK_BYTES
-            }
+            None => unreachable!("unfunded stack cannot enter the pool"),
         }
     }
 
     fn allows(&self, context: Option<DeckId>) -> bool {
         match self.supplied {
             Some(Supply::Mapped { view, .. }) => context == Some(view.context()),
-            _ => true,
+            Some(_) => true,
+            None => false,
         }
     }
 
@@ -76,7 +76,7 @@ impl Storage {
     }
 }
 
-/// Resident Kernel continuations, each with a private 16 KiB default stack.
+/// Resident Kernel continuations. Each position requires one explicit stack.
 /// The platform places this storage in the resident Kernel image.
 pub struct Stacks<const N: usize = 2> {
     storage: [Storage; N],
@@ -85,7 +85,20 @@ pub struct Stacks<const N: usize = 2> {
 
 #[cfg(limen_target)]
 impl<const N: usize> Stacks<N> {
-    /// Pay for a larger resident stack at a specific Unit pool position before
+    /// Construct an entirely resident pool from exclusive image materials.
+    pub const fn resident(
+        stacks: &'static mut [metal::processor::treaty::Stack<STACK_BYTES>; N],
+    ) -> Self {
+        let mut pool = Self::new();
+        let mut i = 0;
+        while i < N {
+            pool.storage[i].supplied = Some(Supply::Default(&stacks[i]));
+            i += 1;
+        }
+        pool
+    }
+
+    /// Supply a resident stack at a specific Unit pool position before
     /// establishment. Its exclusive storage then follows the ordinary stack
     /// lease through departure, retirement and reuse.
     pub fn supply<const BYTES: usize>(

@@ -105,8 +105,12 @@ static mut UNIT_STACKS: [metal::processor::treaty::Stack<UNIT_STACK_BYTES>; 2] =
     [const { metal::processor::treaty::Stack::new() }; 2];
 static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
-static mut DISPATCHERS: metal::processor::treaty::Dispatchers<Occupancy, 1> =
-    metal::processor::treaty::Dispatchers::new();
+static mut DISPATCH_STACKS: [metal::processor::treaty::Stack<
+    { metal::processor::treaty::stack::MINOR },
+>; 1] = [metal::processor::treaty::Stack::new()];
+static mut DISPATCHERS: metal::processor::treaty::Dispatchers<Occupancy, 1> = {
+    metal::processor::treaty::Dispatchers::resident(unsafe { &mut *(&raw mut DISPATCH_STACKS) })
+};
 static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY }; 4];
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();
@@ -136,9 +140,8 @@ fn trace_stack(stage: &str) {
 fn trace_storage() {
     let units = (&raw const UNIT_STACKS).addr();
     let unit_end = units + 2 * UNIT_STACK_BYTES;
-    let dispatcher = (&raw const DISPATCHERS).addr();
-    let dispatcher_end =
-        dispatcher + size_of::<metal::processor::treaty::Dispatchers<Occupancy, 1>>();
+    let dispatcher = (&raw const DISPATCH_STACKS).addr();
+    let dispatcher_end = dispatcher + metal::processor::treaty::stack::MINOR;
     let anchor = run_lifecycle as *const () as usize;
     if let Some(mut console) = metal::boot::treaty::console() {
         let _ = writeln!(

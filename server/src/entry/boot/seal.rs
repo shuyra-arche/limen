@@ -8,13 +8,12 @@ use super::{Retirement, startup::Startup};
 use {
     crate::{
         basis::{
-            pend::HoldingAccess,
             room::{AdmissionId, Admissions, Occupancy, Participants, Room},
-            unit::{Scope, Stacks, UnitId, UnitPermit, UnitRecord},
+            unit::{Scope, Stacks, UnitId, UnitRecord},
         },
         cross::{
             admission,
-            continuation::{Current, KernelBinding, UnitPool},
+            continuation::{KernelBinding, UnitPool},
             custody::internal::Binding,
             participation::{
                 self,
@@ -97,7 +96,11 @@ impl Seal {
         participants: &'static mut Participants<P>,
         dispatchers: &'static mut Dispatchers<Occupancy, P>,
     ) -> Result<(UnitPool, Room, DispatchSet<Occupancy>), EstablishFailure<A, P, S>> {
-        if self.scope.is_some() || treaty::try_current_processor() != Some(self.major) {
+        if self.early_stack.len() != treaty::stack::MAJOR
+            || self.scope.is_some()
+            || treaty::try_current_processor() != Some(self.major)
+            || !dispatchers.prepare_runtime(self.major)
+        {
             return Err(EstablishFailure {
                 major,
                 stacks,
@@ -146,7 +149,7 @@ impl Seal {
             user: launch.first.user,
             service: launch.service,
         };
-        if let Err(reason) = startup.check(self.major, false) {
+        if let Err(reason) = startup.prepare(self.major) {
             return Err(PrepareFailure {
                 seal: self,
                 storage,
@@ -168,6 +171,23 @@ impl Seal {
 }
 
 impl Prepared {
+    /// Restart a peer on its own original Minor before the major seals Boot.
+    /// The Room remains closed until the major arrives on its own Minor.
+    ///
+    /// # Safety
+    /// As for DispatchSet::run, settle every live obligation on the startup
+    /// frames. The continuation must wait for the actual Seal before Attach.
+    pub unsafe fn enter_minor<T>(
+        &self,
+        entry: &'static RuntimeEntry<T>,
+    ) -> Result<!, metal::processor::treaty::DispatchError> {
+        let runtime = self.0.input();
+        if treaty::try_current_processor() == Some(runtime.major) {
+            return Err(treaty::DispatchError::Context);
+        }
+        unsafe { runtime.startup.dispatchers.run(entry) }
+    }
+
     /// Switch to the actual resident dispatcher. Failure before the machine
     /// switch leaves the same prepared launch and does not open the Room.
     ///
@@ -175,9 +195,11 @@ impl Prepared {
     /// All retained input and recovery relationships must have durable owners.
     /// The trusted image must keep the native context and dispatcher stack
     /// mapped, with no live borrows or obligations on the abandoned stack.
+    /// Retain the Major, its claim and the terminal prefix at identical
+    /// addresses in every runtime root, with all old returns excluded.
     pub unsafe fn enter(&self) -> Result<!, participation::Error> {
         let runtime = self.0.input();
-        runtime.startup.check(runtime.major, false)?;
+        runtime.startup.prepare(runtime.major)?;
         unsafe {
             participation::run_in(runtime.startup.dispatchers, runtime.startup.binding, self.0)
         }
@@ -191,7 +213,14 @@ impl Runtime {
             if self.early_stack.start < stack.end && stack.start < self.early_stack.end {
                 return Err(participation::Error::Protection);
             }
-            self.startup.check(self.major, true)
+            // Prepared::enter transferred all old frame obligations.
+            // The original Major becomes terminal storage before Attach.
+            if treaty::try_current_processor() != Some(self.major)
+                || !unsafe { treaty::arm_secondary(self.early_stack.clone()) }
+            {
+                return Err(participation::Error::Protection);
+            }
+            self.startup.seal(self.major)
         };
         if let Err(error) = check() {
             self.terminal.reject(format_args!("Boot Seal: {error:?}"));
@@ -205,14 +234,12 @@ impl Runtime {
         retirement.record_stack_departure(self.early_physical_stack)
     }
 
-    /// Only the original running K can open ordinary admission by submitting
-    /// the first U using the SUBMIT permit originally issued for it.
-    pub fn submit_first_user(
-        &self,
-        current: &Current,
-        authority: HoldingAccess<UnitPermit>,
-    ) -> Result<AdmissionId, admission::Error> {
-        self.startup.submit_user(current, authority)
+    /// Hand the confirmed first service dependency to the K entry.
+    pub fn first_user(&self) -> admission::FirstUser {
+        admission::FirstUser {
+            user: self.startup.user,
+            service: self.startup.service,
+        }
     }
 
     pub fn room(&self) -> &'static Room {
