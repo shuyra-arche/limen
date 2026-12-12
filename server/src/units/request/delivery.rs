@@ -176,13 +176,7 @@ impl Routes {
         plan.include(&room.state);
         plan.acquire(TurnMode::Slow, |held| {
             let original = route.work(held, &self.supply)?;
-            if !original
-                .initial()
-                .is_some_and(|(occupancy, _)| occupancy == call)
-                && !original
-                    .observer()
-                    .is_some_and(|observer| observer.call == call)
-            {
+            if !original.owes_return(call) {
                 return Err(room::Error::Gone.into());
             }
             let (units, room) = held

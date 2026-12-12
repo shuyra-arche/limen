@@ -156,7 +156,7 @@ fn request(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
         }
         // Replay of the original sequence never accesses caller body words.
         let route = original.original(held, call.unit().binding())?;
-        let _ = route.next(words[1])?;
+        route.check_next(words[1])?;
         if selector.form() == Form::Buffer && !route.supports_inspect() {
             return Err(Refusal::Unsupported);
         }
@@ -194,9 +194,7 @@ fn request(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
         original
             .original(held, call.unit().binding())
             .expect("original route")
-            .next(words[1])
-            .expect("preflighted request")
-            .publish(request, selector.form());
+            .publish_request(words[1], request, selector.form());
         Ok((context, output))
     })?;
 

@@ -5,6 +5,28 @@ use core::{mem, num::NonZeroU32};
 use super::table::State;
 pub(crate) use super::table::{Entry, GenerationTable};
 
+/// A non-wrapping sequence starts at one. Retention and admission are
+/// policies of the caller, independent of this ordering.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Sequence {
+    Invalid,
+    Past,
+    Current,
+    Next,
+}
+
+impl Sequence {
+    pub(crate) fn classify(last: u64, candidate: u64) -> Self {
+        match candidate {
+            0 => Self::Invalid,
+            n if n < last => Self::Past,
+            n if n == last => Self::Current,
+            n if last.checked_add(1) == Some(n) => Self::Next,
+            _ => Self::Invalid,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Slot(u32);
 
