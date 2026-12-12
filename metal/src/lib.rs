@@ -4,7 +4,10 @@
 
 macro_rules! native_fixture {
     ($module:item) => {
-        #[cfg(all(limen_target, feature = "native-fixtures"))]
+        #[cfg(all(
+            any(limen_image = "elf", limen_image = "pecoff"),
+            feature = "native-fixtures"
+        ))]
         $module
     };
 }

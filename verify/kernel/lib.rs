@@ -5,7 +5,7 @@ macro_rules! native_fixture {
     (@inspect $inspect:path, ($($arg:ident),*)) => {$inspect($($arg),*)};
     (@observe $body:block) => {$body};
     ($module:item) => {
-        #[cfg(limen_target)]
+        #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
         $module
     };
 }
@@ -21,6 +21,6 @@ pub mod units;
 #[path = "../../server/src/utils/mod.rs"]
 pub mod utils;
 
-#[cfg(limen_target)]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 #[path = "../../server/tests/basis/nest/mod.rs"]
 pub mod verification;

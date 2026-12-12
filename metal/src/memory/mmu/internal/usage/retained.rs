@@ -126,7 +126,7 @@ impl<M: TableMaterial> QualifiedRoot<M> {
     /// While the target can have native effects, keep its original Usage and
     /// both trees live. Restore the predecessor before resuming ordinary work
     /// in it. An unconfirmed switch is neither withdrawal nor tree retirement.
-    #[cfg(all(limen_target, target_arch = "riscv64"))]
+    #[cfg(limen_handoff = "sbi")]
     pub unsafe fn bind_over<'local, 'scope>(
         self,
         predecessor: &'local mut Usage<'_, 'scope, M>,

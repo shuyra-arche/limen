@@ -45,7 +45,6 @@ impl<'c, 's> Custody<'c, 's> {
     /// must be independent of the old tables. The caller must qualify the
     /// physical continuation, including code, stacks, vectors and live data,
     /// before any eventual withdrawal to Bare.
-    #[cfg(limen_target)]
     pub unsafe fn retire_boot_predecessor(
         &mut self,
         root: metal::model::PhysicalAddress,
@@ -60,7 +59,6 @@ impl<'c, 's> Custody<'c, 's> {
     /// The platform must qualify shared mappings, the active dispatcher
     /// stack and the native receiver for both roots. Keep the original
     /// installation duty through any unconfirmed native effect.
-    #[cfg(limen_target)]
     pub unsafe fn bind_successor<'local>(
         &'local mut self,
         home: Binding,
@@ -76,7 +74,6 @@ impl<'c, 's> Custody<'c, 's> {
         })?
     }
 
-    #[cfg(limen_target)]
     pub(crate) unsafe fn claim_successor<'local>(
         &'local mut self,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
@@ -103,7 +100,6 @@ impl<'c, 's> Custody<'c, 's> {
     /// Own both ordinary RAM pages and retain their backing until all
     /// ordinary Unit and peer duties have ended. Exclude conflicting writers
     /// and Rust references. The initial translations may not be changed.
-    #[cfg(limen_target)]
     pub unsafe fn appoint_boot_words(
         &mut self,
         input: (metal::model::InternalAddress, metal::model::PhysicalRange),
@@ -122,7 +118,6 @@ impl<'c, 's> Custody<'c, 's> {
     /// # Safety
     /// Retain the full input and output positions under the conditions of
     /// [Self::appoint_boot_words]. Only two or six input words are accepted.
-    #[cfg(limen_target)]
     pub unsafe fn appoint_boot_input<const N: usize>(
         &mut self,
         input: (metal::model::InternalAddress, metal::model::PhysicalRange),

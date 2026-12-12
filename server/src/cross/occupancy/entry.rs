@@ -19,9 +19,7 @@ use {
 };
 
 use super::Error;
-#[cfg(limen_target)]
 use super::charge::entry::end;
-#[cfg(limen_target)]
 use crate::cross::continuation::{Current, local};
 
 pub(in crate::cross) fn dispatcher(
@@ -311,13 +309,6 @@ impl OrdinaryEntry {
     }
 }
 
-#[cfg_attr(
-    not(limen_target),
-    expect(
-        dead_code,
-        reason = "the native first-entry trampoline consumes this exact dispatch record"
-    )
-)]
 pub(super) struct Start {
     pub(super) terminal: Terminal,
     pub(super) units: &'static UnitPool,
@@ -329,7 +320,6 @@ pub(super) struct Start {
     pub(super) stoppable: bool,
 }
 
-#[cfg(limen_target)]
 pub(in crate::cross) extern "C" fn start(argument: *const ()) -> ! {
     // On first entry this points to the suspended dispatcher's live Start.
     let start = unsafe { argument.cast::<Start>().read() };
@@ -357,7 +347,6 @@ pub(in crate::cross) extern "C" fn start(argument: *const ()) -> ! {
             }
             crate::basis::unit::End::Returned { value }
         }
-        #[cfg(limen_target)]
         ExecutionEntry::FundedPeer(entry) => {
             if start.funded.is_none() {
                 start

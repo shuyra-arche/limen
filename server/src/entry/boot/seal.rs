@@ -42,6 +42,7 @@ impl Departure {
 }
 
 impl Seal {
+    #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
     pub(super) fn from_boot(
         major: ProcessorId,
         early_stack: Range<usize>,

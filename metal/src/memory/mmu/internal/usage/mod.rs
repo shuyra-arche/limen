@@ -16,12 +16,12 @@ use crate::model::{InternalAddress, InternalRange};
 
 mod control;
 mod edit;
-#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
 mod firmware_branch;
 mod installation;
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 mod owned_lower;
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 pub use owned_lower::LowerSwitch;
 mod path;
 mod peer;
@@ -106,7 +106,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
     /// until the successor has been withdrawn and the borrow detached.
     /// No software edits those descriptors; native A/D updates are allowed.
     /// Other original roots and CPUs retain their own independent obligations.
-    #[cfg(all(limen_target, target_arch = "x86_64"))]
+    #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
     pub unsafe fn prepare_shared(
         table: &'static TableStore<M>,
         id: TableId,
@@ -133,7 +133,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
     /// The predecessor and entire original shared subtree remain stable
     /// and retained until native withdrawal and settlement. Keep the
     /// independently held Upper and the admitted high switch path live.
-    #[cfg(all(limen_target, target_arch = "aarch64"))]
+    #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
     pub unsafe fn prepare_boot_lower(
         table: &'static TableStore<M>,
         id: TableId,
@@ -165,7 +165,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
             control.prepare_table(table.format, physical)
         })?;
         let result = Self::from_tree(tree, control, previous, next);
-        #[cfg(all(limen_target, any(target_arch = "x86_64", target_arch = "aarch64")))]
+        #[cfg(limen_handoff = "uefi")]
         let result = {
             let mut result = result;
             result.scope.local_mut().expect("new local use").inherited = borrowed;
@@ -195,12 +195,11 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
 
 impl<M: TableMaterial> Usage<'_, '_, M> {
     /// Withdraw the boot-only predecessor under its original installed owner.
-    #[cfg(limen_target)]
     pub unsafe fn retire_boot_predecessor(
         &mut self,
         root: crate::model::PhysicalAddress,
     ) -> Result<(), SwitchError> {
-        #[cfg(target_arch = "riscv64")]
+        #[cfg(limen_handoff = "sbi")]
         {
             if self.has_live_peer() || self.has_pending_edit() {
                 return Err(SwitchError::Scope);
@@ -214,7 +213,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             }?;
             Ok(())
         }
-        #[cfg(not(target_arch = "riscv64"))]
+        #[cfg(not(limen_handoff = "sbi"))]
         {
             let _ = root;
             Err(SwitchError::Scope)
@@ -243,7 +242,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         self.translations != 0
     }
 
-    #[cfg(all(limen_target, target_arch = "riscv64"))]
+    #[cfg(limen_handoff = "sbi")]
     pub(super) fn installed_format(&self) -> InternalFormat {
         self.tree.root.table.format
     }

@@ -1,6 +1,6 @@
 //! RISC-V physical interrupt controllers.
 
-#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[cfg(limen_handoff = "sbi")]
 use crate::memory::access::treaty::register::synchronize_device;
 
 pub mod controller;
@@ -13,16 +13,16 @@ pub struct Barrier {
 }
 
 impl Barrier {
-    #[cfg(all(limen_target, target_arch = "riscv64"))]
+    #[cfg(limen_handoff = "sbi")]
     pub const fn native() -> Self {
         Self { private: () }
     }
 
     pub fn synchronize(self) {
         let Self { private: () } = self;
-        #[cfg(all(limen_target, target_arch = "riscv64"))]
+        #[cfg(limen_handoff = "sbi")]
         synchronize_device();
-        #[cfg(not(all(limen_target, target_arch = "riscv64")))]
+        #[cfg(not(limen_handoff = "sbi"))]
         unreachable!("RV64 I/O ordering requires an admitted RV64 target");
     }
 }

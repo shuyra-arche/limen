@@ -1,24 +1,24 @@
 //! Trusted UEFI admission and retained description construction.
 
-#[cfg(any(limen_handoff = "uefi", not(limen_target)))]
+#[cfg(not(limen_handoff = "sbi"))]
 use super::identity_extent;
-#[cfg(any(limen_handoff = "uefi", not(limen_target)))]
+#[cfg(not(limen_handoff = "sbi"))]
 use super::{Descriptions, Facts};
 #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
 use crate::interrupt::xapic::matches_madt;
 #[cfg(limen_handoff = "uefi")]
 use crate::processor::{executor::startup::entry, treaty::Terminal};
-#[cfg(any(limen_handoff = "uefi", not(limen_target)))]
+#[cfg(not(limen_handoff = "sbi"))]
 use crate::{
     description::{acpi, devicetree},
     firmware::uefi::{DeviceTree, Loader, map::FirmwareMap},
 };
 
-#[cfg(any(limen_handoff = "uefi", not(limen_target)))]
+#[cfg(not(limen_handoff = "sbi"))]
 const LOADER_DATA: u32 = 2;
-#[cfg(any(limen_handoff = "uefi", not(limen_target)))]
+#[cfg(not(limen_handoff = "sbi"))]
 const ACPI_RECLAIM: u32 = 9;
-#[cfg(any(limen_handoff = "uefi", not(limen_target)))]
+#[cfg(not(limen_handoff = "sbi"))]
 const ACPI_NVS: u32 = 10;
 
 #[cfg(limen_handoff = "uefi")]
@@ -59,7 +59,7 @@ pub(crate) fn terminal_for_trap() -> Terminal {
 
 // The trusted loader supplies the original identity mapping for the retained
 // descriptor and DTB buffers. Host parser tests provide that relation in fixtures.
-#[cfg(any(limen_handoff = "uefi", not(limen_target)))]
+#[cfg(not(limen_handoff = "sbi"))]
 pub unsafe fn describe<'a, 'b>(
     loader: &Loader<'a>,
     descriptions: &mut Descriptions<'b>,

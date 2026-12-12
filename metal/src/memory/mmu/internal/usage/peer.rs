@@ -1,6 +1,6 @@
 //! A secondary processor using the original owned tree.
 //! The root remains the only editor and keeps the entire tree through withdrawal.
-#[cfg(all(limen_target, any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg(limen_handoff = "uefi")]
 use super::BorrowedBranch;
 use super::{TableMaterial, Usage};
 use crate::memory::mmu::{
@@ -26,21 +26,20 @@ const FENCING: u8 = 2;
 
 enum Predecessor {
     Direct,
-    #[cfg(all(limen_target, any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(limen_handoff = "uefi")]
     Inherited(BorrowedBranch),
 }
 
 /// Original, single-use installation and completion position for one remote hart.
 pub struct Peer {
-    #[cfg(limen_target)]
     runtime: Option<&'static super::super::layout::Plan<'static>>,
     native: Context,
     format: InternalFormat,
-    #[cfg(all(limen_target, target_arch = "x86_64"))]
+    #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
     predecessor: Option<crate::model::PhysicalAddress>,
-    #[cfg(all(limen_target, target_arch = "x86_64"))]
+    #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
     local_cr4: AtomicU8,
-    #[cfg(all(limen_target, any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(limen_handoff = "uefi")]
     inherited: Option<BorrowedBranch>,
     stage: AtomicU8,
     fence: AtomicU8,
@@ -49,12 +48,12 @@ pub struct Peer {
 
 impl Peer {
     fn target(&self) -> Context {
-        #[cfg(all(limen_target, target_arch = "x86_64"))]
+        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
         {
             self.native
                 .with_local_cr4_flags(self.local_cr4.load(Acquire))
         }
-        #[cfg(not(all(limen_target, target_arch = "x86_64")))]
+        #[cfg(not(all(limen_handoff = "uefi", target_arch = "x86_64")))]
         {
             self.native
         }
@@ -76,7 +75,6 @@ impl Peer {
             .compare_exchange(OFFERED, RETURNED, AcqRel, Acquire);
     }
 
-    #[cfg(limen_target)]
     pub fn processor(&self) -> usize {
         self.native.processor()
     }
@@ -117,7 +115,6 @@ impl Peer {
     /// # Safety
     /// Keep both working environments continuous and retain the returned
     /// installation through confirmation, withdrawal or recovery.
-    #[cfg(limen_target)]
     pub unsafe fn bind_over<'a, 'scope, M: TableMaterial>(
         &self,
         predecessor: &'a mut Usage<'_, 'scope, M>,
@@ -129,7 +126,7 @@ impl Peer {
             (Some(a), Some(b)) if core::ptr::eq(a, b) => {}
             _ => return Err(SwitchError::Scope),
         }
-        #[cfg(target_arch = "riscv64")]
+        #[cfg(limen_handoff = "sbi")]
         {
             let local = predecessor.scope.local_mut()?;
             local.confirmed().ok_or(SwitchError::Current)?;
@@ -139,7 +136,7 @@ impl Peer {
                 LocalContext::prepare_owned_successor,
             )
         }
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
         {
             let local = predecessor.scope.local_mut()?;
             local.confirmed().ok_or(SwitchError::Current)?;
@@ -153,7 +150,7 @@ impl Peer {
                 |control, format, root| unsafe { control.prepare_table(format, root) },
             )
         }
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         {
             let local = predecessor.scope.local_mut()?;
             local.confirmed().ok_or(SwitchError::Current)?;
@@ -167,11 +164,7 @@ impl Peer {
                 LocalContext::prepare_owned_lower,
             )
         }
-        #[cfg(not(any(
-            target_arch = "riscv64",
-            target_arch = "x86_64",
-            target_arch = "aarch64"
-        )))]
+        #[cfg(not(any(limen_image = "elf", limen_image = "pecoff",)))]
         {
             let _ = predecessor;
             Err(SwitchError::Scope)
@@ -189,9 +182,9 @@ impl Peer {
         ) -> Result<Context, SwitchError>,
     ) -> Result<SharedInstallation<'_, 'a, 'scope>, SwitchError> {
         let previous = control.current().ok_or(SwitchError::Unconfirmed)?;
-        #[cfg(not(all(limen_target, any(target_arch = "x86_64", target_arch = "aarch64"))))]
+        #[cfg(not(limen_handoff = "uefi"))]
         let _ = source;
-        #[cfg(all(limen_target, target_arch = "x86_64"))]
+        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
         {
             // Native Boot attachment still requires its exact predecessor.
             // The owned path accepts only the same live inherited slot and
@@ -211,7 +204,7 @@ impl Peer {
                 return Err(SwitchError::Scope);
             }
         }
-        #[cfg(all(limen_target, target_arch = "aarch64"))]
+        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         let owned_lower = match source {
             Predecessor::Direct => false,
             Predecessor::Inherited(branch) => {
@@ -234,7 +227,7 @@ impl Peer {
             self.native.root().ok_or(SwitchError::Scope)?,
         )?;
         let expected = self.native;
-        #[cfg(all(limen_target, target_arch = "x86_64"))]
+        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
         let expected = expected.with_local_cr4_flags(candidate.local_cr4_flags());
         if !previous.is_current() || candidate != expected || self.closing() {
             return Err(SwitchError::Scope);
@@ -242,14 +235,14 @@ impl Peer {
         self.stage
             .compare_exchange(OFFERED, CLAIMED, AcqRel, Acquire)
             .map_err(|_| SwitchError::Current)?;
-        #[cfg(all(limen_target, target_arch = "x86_64"))]
+        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
         self.local_cr4.store(candidate.local_cr4_flags(), Release);
         Ok(SharedInstallation {
             peer: self,
             control,
             previous,
             installed: false,
-            #[cfg(all(limen_target, target_arch = "aarch64"))]
+            #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
             owned_lower,
         })
     }
@@ -263,22 +256,19 @@ pub struct SharedInstallation<'peer, 'a, 'scope> {
     control: &'a mut LocalContext<'scope>,
     previous: Context,
     installed: bool,
-    #[cfg(all(limen_target, target_arch = "aarch64"))]
+    #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
     owned_lower: bool,
 }
 
 impl SharedInstallation<'_, '_, '_> {
-    #[cfg(limen_target)]
     pub fn installed_target(&self) -> Option<Context> {
         self.installed.then(|| self.peer.native_here()).flatten()
     }
 
-    #[cfg(limen_target)]
     pub fn installed_pair(&self) -> Option<(Context, &Peer, Context)> {
         Some((self.previous, self.peer, self.installed_target()?))
     }
 
-    #[cfg(limen_target)]
     pub fn restored_predecessor(&self) -> bool {
         self.peer.returned()
             && !self.installed
@@ -351,7 +341,7 @@ impl SharedInstallation<'_, '_, '_> {
                 self.control.retry()?;
             },
             Some(_) => return Err(SwitchError::Unconfirmed),
-            #[cfg(all(limen_target, target_arch = "aarch64"))]
+            #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
             None if self.owned_lower => unsafe {
                 self.control.install_owned_lower(from, to)?;
             },
@@ -438,15 +428,14 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             .position(|p| p.is_none_or(Peer::returned))
             .ok_or(SwitchError::Scope)?;
         let peer = slot.write(Peer {
-            #[cfg(limen_target)]
             runtime: self.tree.layout.runtime,
             native: local.on_processor(processor),
             format: self.tree.root.table.format,
-            #[cfg(all(limen_target, target_arch = "x86_64"))]
+            #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
             predecessor: self.scope.local()?.previous.root(),
-            #[cfg(all(limen_target, target_arch = "x86_64"))]
+            #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
             local_cr4: AtomicU8::new(0),
-            #[cfg(all(limen_target, any(target_arch = "x86_64", target_arch = "aarch64")))]
+            #[cfg(limen_handoff = "uefi")]
             inherited: self.scope.local()?.inherited,
             stage: AtomicU8::new(OFFERED),
             fence: AtomicU8::new(CLEAN),

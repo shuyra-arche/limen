@@ -546,3 +546,28 @@ fn a_call_can_arm_before_departure_but_only_its_own_wait_can_settle() {
     assert!(!state.admitted(unit));
     assert!(state.nominate(processor).unwrap().is_none());
 }
+
+#[test]
+fn only_the_original_major_can_open_participation_once() {
+    let (_units, [kernel, user]) = room_units::<2>();
+    let major = ProcessorId::new(19);
+    let peer = ProcessorId::new(291);
+    let mut room = state(kernel);
+    room.boot = Some(BootGate::Pending(major));
+    let admission = room
+        .submit(kernel, Processors::Qualified(major, None), Class::Ordinary)
+        .unwrap();
+    assert_eq!(
+        room.check_first_admission((kernel, admission), user),
+        Ok(())
+    );
+    assert_eq!(room.attach(peer), Err(Error::State));
+    assert_eq!(room.seal(peer), Err(Error::State));
+    assert_eq!(room.attach(major), Err(Error::State));
+    room.seal(major).unwrap();
+    assert_eq!(room.seal(major), Err(Error::Gone));
+    room.attach(peer).unwrap();
+    room.attach(major).unwrap();
+    assert_eq!(room.candidate(peer), Ok(None));
+    assert_eq!(room.candidate(major), Ok(Some(kernel)));
+}

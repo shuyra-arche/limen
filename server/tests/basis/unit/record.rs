@@ -684,3 +684,55 @@ fn pooled_founding_grant_admits_real_unit_operations_until_revoked() {
         assert_eq!(material.capacity().unwrap().free, capacity);
     });
 }
+
+#[test]
+fn first_admission_keeps_its_exact_position_through_capacity_rejection() {
+    use crate::basis::{
+        room::{Admissions, Error as RoomError, Participants, Room},
+        unit::{Affinity, FirstAdmission, KernelBinding},
+    };
+    use metal::processor::treaty::{DispatchIdentity, ProcessorId};
+    let storage = Box::leak(Box::new([const { Record::EMPTY }; 2]));
+    let mut units = Records::<KernelBinding<(), ()>, (), ()>::initialize((), storage);
+    let major = ProcessorId::new(13);
+    let peer = ProcessorId::new(1301);
+    let first = Box::leak(Box::new(FirstAdmission::new()));
+    let mut binding = KernelBinding::new((), None);
+    binding.affinity = Affinity::Paired {
+        original: major,
+        peer,
+    };
+    binding.defer_first(first);
+    let reserved = units.reserve_with(|_| Ok(())).unwrap();
+    let user = units.commit_reserved(reserved, binding, Origin::default());
+    let reserved = units.reserve_with(|_| Ok(())).unwrap();
+    let other = units.commit_reserved(reserved, KernelBinding::new((), None), Origin::default());
+    let mut room = Room::new(
+        units.scope(),
+        DispatchIdentity::of::<()>(&[]),
+        2,
+        Box::leak(Box::new(Admissions::<1>::new())),
+        Box::leak(Box::new(Participants::<2>::new())),
+    );
+    let room = room.state.get_mut();
+    let (input, _) = units.submission(other, None).unwrap().unwrap();
+    room.admit(input).unwrap();
+    assert!(units.submission(user, None).unwrap().is_none());
+    assert!(
+        units
+            .submission(user, Some(&FirstAdmission::new()))
+            .unwrap()
+            .is_none()
+    );
+    let (input, _) = units.submission(user, Some(first)).unwrap().unwrap();
+    assert!(
+        matches!(input.placement().1,crate::basis::room::Processors::Qualified(a,Some(b)) if (a,b)==(major,peer))
+    );
+    assert_eq!(room.admit(input), Err(RoomError::Capacity));
+    assert_eq!(first.decision(), None);
+    room.cancel_ready(other).unwrap();
+    let (input, _) = units.submission(user, Some(first)).unwrap().unwrap();
+    let admission = room.admit(input).unwrap();
+    assert_eq!(first.decision(), Some(admission.serial()));
+    assert!(units.submission(user, Some(first)).unwrap().is_none());
+}

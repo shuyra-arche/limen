@@ -6,21 +6,21 @@ mod material;
 pub use super::internal::installation::{Context, LocalContext, LocalInstall};
 pub use material::{AcquireError, TableMaterial, TableMaterialInfo};
 
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 #[doc(hidden)]
 pub use crate::memory::mmu::arm::El1Operations;
-#[cfg(limen_target)]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 #[doc(hidden)]
 pub use crate::memory::mmu::native::{MaintenanceSet, RootOperations};
-#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[cfg(limen_handoff = "sbi")]
 #[doc(hidden)]
 pub use crate::memory::mmu::riscv64::SupervisorOperations;
-#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
 #[doc(hidden)]
 pub use crate::memory::mmu::x86_64::LongModeOperations;
 
 /// Select original Arm EL1 translation registers and the sealed boot path.
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 #[macro_export]
 macro_rules! limen_arm_translation {
     ($registers:ty) => {
@@ -31,7 +31,7 @@ macro_rules! limen_arm_translation {
 }
 
 /// Select native RV64 supervisor access and the original Bare handoff.
-#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[cfg(limen_handoff = "sbi")]
 #[macro_export]
 macro_rules! limen_riscv_translation {
     ($registers:ty) => {
@@ -42,7 +42,7 @@ macro_rules! limen_riscv_translation {
 }
 
 /// Select native x86_64 local translation observations.
-#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
 #[macro_export]
 macro_rules! limen_x86_translation {
     ($registers:ty) => {
@@ -53,7 +53,7 @@ macro_rules! limen_x86_translation {
 }
 
 /// Select original page-table publication and invalidation for the linked Image.
-#[cfg(limen_target)]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 #[macro_export]
 macro_rules! limen_mmu_maintenance {
     ($operations:ty) => {
@@ -64,7 +64,7 @@ macro_rules! limen_mmu_maintenance {
 }
 
 /// Select the native word-sized root register for the linked Image.
-#[cfg(limen_target)]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 #[macro_export]
 macro_rules! limen_mmu_root {
     ($register:ty) => {

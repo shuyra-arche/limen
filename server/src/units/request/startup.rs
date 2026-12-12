@@ -123,7 +123,6 @@ impl AuthorizedRoute {
     }
 }
 
-#[cfg(limen_target)]
 use crate::{
     basis::{
         room::AdmissionId,
@@ -134,7 +133,6 @@ use crate::{
 
 /// Order closure and grant withdrawal against the real first Enter, not
 /// against K's earlier Submit. No Submit authority is required here.
-#[cfg(limen_target)]
 impl crate::cross::continuation::FirstEnter for StartupRoute {
     #[inline(never)]
     fn authorize(
@@ -168,7 +166,6 @@ impl crate::cross::continuation::FirstEnter for StartupRoute {
 
 /// The sealed service dependency carried by K. This is not a Submit
 /// authority. The real Current, holding and Route are checked on every try.
-#[cfg(limen_target)]
 #[derive(Clone, Copy)]
 pub struct FirstUser {
     pub(crate) kernel: (UnitId, AdmissionId),
@@ -178,7 +175,6 @@ pub struct FirstUser {
     pub(crate) service: &'static StartupRoute,
 }
 
-#[cfg(limen_target)]
 impl FirstUser {
     pub fn submit(
         self,

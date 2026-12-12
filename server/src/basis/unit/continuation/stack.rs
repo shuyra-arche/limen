@@ -15,7 +15,6 @@ use {
     metal::processor::treaty::Continuation,
 };
 
-#[cfg(limen_target)]
 use metal::processor::treaty::stack::UNIT as STACK_BYTES;
 
 pub(super) struct Storage {
@@ -25,18 +24,10 @@ pub(super) struct Storage {
     supplied: Option<Supply>,
 }
 
-#[cfg_attr(
-    not(limen_target),
-    expect(dead_code, reason = "the native platform supplies external stacks")
-)]
 enum Supply {
-    #[cfg(limen_target)]
     Default(&'static metal::processor::treaty::Stack<STACK_BYTES>),
     Resident(Range<usize>),
-    Mapped {
-        range: Range<usize>,
-        view: ViewId,
-    },
+    Mapped { range: Range<usize>, view: ViewId },
 }
 
 // Only the Unit holding the stack lease can use these bytes. Its actual
@@ -44,7 +35,6 @@ enum Supply {
 unsafe impl Sync for Storage {}
 
 impl Storage {
-    #[cfg(limen_target)]
     const fn new() -> Self {
         Self {
             context: Continuation::new(),
@@ -56,7 +46,6 @@ impl Storage {
 
     fn stack_range(&self) -> Range<usize> {
         match &self.supplied {
-            #[cfg(limen_target)]
             Some(Supply::Default(stack)) => stack.range(),
             Some(Supply::Resident(range) | Supply::Mapped { range, .. }) => range.clone(),
             None => unreachable!("unfunded stack cannot enter the pool"),
@@ -83,7 +72,6 @@ pub struct Stacks<const N: usize = 2> {
     next: [Option<usize>; N],
 }
 
-#[cfg(limen_target)]
 impl<const N: usize> Stacks<N> {
     /// Construct an entirely resident pool from exclusive image materials.
     pub const fn resident(
@@ -128,7 +116,6 @@ impl<const N: usize> Stacks<N> {
     }
 }
 
-#[cfg(limen_target)]
 impl Stacks<1> {
     /// The actual non-retiring native owner must have retained the checked
     /// View before passing it here. This is not a constructor from a VA.
@@ -147,7 +134,6 @@ impl Stacks<1> {
     }
 }
 
-#[cfg(limen_target)]
 impl<const N: usize> Default for Stacks<N> {
     fn default() -> Self {
         Self::new()
@@ -245,11 +231,13 @@ impl StackPool {
         }
         storage.funded_wait_reply.0.store(0, Ordering::Relaxed);
         // An available slot has no other continuation owner or machine user.
-        unsafe {
+        if !unsafe {
             storage
                 .context()
-                .prepare(storage.stack_range().end, self.start)
-        };
+                .try_prepare(storage.stack_range().end, self.start)
+        } {
+            return Err(Error::Custody);
+        }
         self.free = self.next[index].take();
         Ok(StackLease { index, storage })
     }

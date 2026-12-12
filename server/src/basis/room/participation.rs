@@ -192,7 +192,6 @@ impl RoomState {
         &self,
         processor: ProcessorId,
     ) -> Result<ParticipationId, Error> {
-        #[cfg(limen_target)]
         if matches!(self.boot, Some(super::BootGate::Pending(_))) {
             return Err(Error::State);
         }

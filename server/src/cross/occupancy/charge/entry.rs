@@ -2,7 +2,6 @@
 use super::{FundError, Reason as Error, dispatcher, settlement::vacate_funded};
 use crate::cross::continuation::{ExecutionEntry, UnitPool, current::FundEntry};
 use core::{num::NonZeroUsize, ops::Range};
-#[cfg(limen_target)]
 use {crate::cross::continuation::Current, metal::processor::treaty::MeterExit};
 use {
     crate::{
@@ -27,12 +26,10 @@ use {
     },
 };
 
-#[cfg(limen_target)]
 pub(in crate::cross) fn end(current: &Current, terminal: Terminal, value: u64) -> ! {
     end_metered(current, terminal, MeterExit::Returned(value))
 }
 
-#[cfg(limen_target)]
 pub(in crate::cross) fn end_user(
     current: &Current,
     terminal: Terminal,
@@ -54,7 +51,6 @@ pub(in crate::cross) fn end_user(
     end_metered(current, terminal, result)
 }
 
-#[cfg(limen_target)]
 fn end_metered(current: &Current, terminal: Terminal, result: MeterExit) -> ! {
     let Ok(running) = current.running() else {
         terminal.reject(format_args!("FAIL Fund terminal gate"));
@@ -77,7 +73,6 @@ fn end_metered(current: &Current, terminal: Terminal, result: MeterExit) -> ! {
     terminal.reject(format_args!("FAIL Fund terminal continuation resumed"));
 }
 
-#[cfg(limen_target)]
 pub(in crate::cross) fn end_peer(current: &Current, terminal: Terminal, result: MeterExit) -> ! {
     let Ok(running) = current.running() else {
         terminal.reject(format_args!("FAIL funded peer terminal gate"));
@@ -95,7 +90,6 @@ pub(in crate::cross) fn end_peer(current: &Current, terminal: Terminal, result: 
 #[derive(Clone, Copy)]
 enum Route {
     Local,
-    #[cfg(limen_target)]
     Peer {
         home: Binding,
         target: Binding,
@@ -226,12 +220,10 @@ fn prepare_for<const N: usize, const TURNS: usize>(
                     ExecutionEntry::Kernel(_) | ExecutionEntry::User8004(_) => {
                         Ok::<_, Error>(binding.memory.native())
                     }
-                    #[cfg(limen_target)]
                     ExecutionEntry::FundedPeer(_) => Err(Error::Unsupported),
                 }
             })
             .map_err(Error::from)??,
-        #[cfg(limen_target)]
         Route::Peer { home, .. } => Some(*home),
     };
     if native.is_some() != memory.is_some() {
@@ -273,7 +265,6 @@ fn prepare_for<const N: usize, const TURNS: usize>(
                     return Err(Error::Protection);
                 }
             }
-            #[cfg(limen_target)]
             if let Route::Peer { target, peer, .. } = route {
                 target
                     .check_peer(held, peer)
@@ -305,7 +296,6 @@ fn prepare_for<const N: usize, const TURNS: usize>(
                     }
                     (Some(span), binding.extension.is_some())
                 }
-                #[cfg(limen_target)]
                 (Route::Local, ExecutionEntry::User8004(_)) => {
                     if !native.is_some_and(treaty::user::funded_supported)
                         || binding.memory.native().map(|memory| memory.original.id) != link
@@ -315,7 +305,6 @@ fn prepare_for<const N: usize, const TURNS: usize>(
                     }
                     (None, false)
                 }
-                #[cfg(limen_target)]
                 (Route::Peer { home, target, .. }, ExecutionEntry::FundedPeer(bounded)) => {
                     if bounded.home != home.original.id
                         || binding.memory.native().map(|memory| memory.original.id)
@@ -358,7 +347,6 @@ fn prepare_for<const N: usize, const TURNS: usize>(
         if let Some(memory) = memory {
             memory.plan(&mut plan).map_err(|_| Error::Protection)?;
         }
-        #[cfg(limen_target)]
         if let Route::Peer { target, .. } = route {
             target.plan(&mut plan).map_err(|_| Error::Protection)?;
         }
@@ -404,14 +392,11 @@ impl Prepared {
                 Err((error, _original)) => {
                     // No other owner can recover an unexpected native
                     // change in this immediate, fixed-local path.
-                    #[cfg(limen_target)]
                     _original
                         .0
                         .start
                         .terminal
                         .reject(format_args!("FAIL Fund original preparation {error:?}"));
-                    #[cfg(not(limen_target))]
-                    Err(error.into())
                 }
             },
             Err(occupancy) => Ok(EntryOutcome::Unused(occupancy)),
@@ -539,13 +524,10 @@ impl Measuring {
                     span,
                 );
             } else {
-                #[cfg(limen_target)]
                 {
                     assert!(matches!(start.entry, ExecutionEntry::User8004(_)));
                     local.enter(occupancy, native, context, (&raw const start).cast());
                 }
-                #[cfg(not(limen_target))]
-                unreachable!("native Funded User entry")
             }
         };
         Self::close(local, occupancy);
@@ -562,7 +544,6 @@ impl Measuring {
     }
 }
 
-#[cfg(limen_target)]
 /// Run one trusted Unit through the exact published T Peer, using
 /// one original K Meter. The caller settles the returned original Leave.
 ///
@@ -661,7 +642,6 @@ pub unsafe fn enter_funded_peer<const N: usize>(
     Ok(Some(occupancy))
 }
 
-#[cfg(limen_target)]
 fn deny_after_peer(
     local: &LocalExecution<'static, Occupancy>,
     occupancy: Occupancy,
@@ -673,7 +653,6 @@ fn deny_after_peer(
     Measuring::close(local, occupancy);
 }
 
-#[cfg(limen_target)]
 impl Prepared {
     fn check_peer_entry(
         &self,

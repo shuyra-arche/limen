@@ -49,7 +49,7 @@ impl RegisterOperations {
 }
 
 /// Select the local xAPIC register operations before firmware handoff.
-#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
 #[macro_export]
 macro_rules! limen_xapic_registers {
     ($registers:ty) => {
@@ -58,7 +58,7 @@ macro_rules! limen_xapic_registers {
             $crate::interrupt::xapic::RegisterOperations::new::<$registers>();
     };
 }
-#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
 pub(crate) fn matches_madt(processor: usize, madt: crate::description::acpi::Madt<'_>) -> bool {
     unsafe extern "Rust" {
         safe static LIMEN_XAPIC_REGISTERS: RegisterOperations;

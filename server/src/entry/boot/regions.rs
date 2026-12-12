@@ -56,7 +56,7 @@ impl RootPlan {
 
 impl<'a> Regions<'a> {
     #[cfg_attr(
-        not(any(limen_target, test)),
+        not(any(limen_handoff = "sbi", limen_handoff = "uefi", test)),
         expect(dead_code, reason = "native entry supplies the original exclusions")
     )]
     pub(crate) fn organize(

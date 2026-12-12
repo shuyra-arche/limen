@@ -1,33 +1,33 @@
 //! Trusted image entry and early diagnostics.
 
-#[cfg(limen_target)]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 pub use super::admission::Admission;
 
-#[cfg(limen_target)]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 use crate::boot::handoff::DescriptionStorage;
-#[cfg(limen_target)]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 use crate::processor::treaty::{Console, Terminal};
 #[cfg(limen_handoff = "uefi")]
 use crate::{firmware::uefi::Loader, processor::executor::startup::major as startup};
-#[cfg(limen_target)]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 use core::fmt::Write;
 
 #[cfg(limen_handoff = "sbi")]
 #[doc(hidden)]
 pub use crate::firmware::sbi::Call as SbiCall;
-#[cfg(limen_target)]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 use crate::processor::Masking;
 #[cfg(limen_handoff = "sbi")]
 #[doc(hidden)]
 pub use crate::processor::entry::riscv64::{MajorArrival, StartupSet, TerminalSet};
-#[cfg(limen_target)]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 use crate::processor::executor::local::{
     self, ProcessorLocalStorage,
     stack::{Stack, StackExtent},
 };
 
 /// Resident materials supplied by the trusted image for its major CPU.
-#[cfg(limen_target)]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 pub struct MajorMaterial {
     pub(in crate::boot) receive: fn(Admission<'_>) -> !,
     pub(in crate::boot) stack: StackExtent,
@@ -37,7 +37,7 @@ pub struct MajorMaterial {
     sbi: SbiCall,
 }
 
-#[cfg(limen_target)]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 impl MajorMaterial {
     pub const fn new<const BYTES: usize, S: local::LocalSupply, M: Masking>(
         stack: &'static Stack<BYTES>,
@@ -122,13 +122,13 @@ macro_rules! limen_riscv_major {
 }
 
 /// Obtain early output when supplied by the boot environment.
-#[cfg(limen_target)]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 pub fn console() -> Option<Console> {
     Terminal::early().console()
 }
 
 /// Write a best-effort diagnostic.
-#[cfg(limen_target)]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 pub fn write(message: &str) {
     if let Some(mut console) = console() {
         let _ = console.write_str(message);
@@ -136,7 +136,7 @@ pub fn write(message: &str) {
 }
 
 /// Request platform termination and park if the request returns.
-#[cfg(limen_target)]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 pub fn shutdown(success: bool) -> ! {
     Terminal::early().shutdown(success)
 }

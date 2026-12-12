@@ -1,5 +1,4 @@
 //! Establish independent resident supplies on the original native major.
-#[cfg(limen_target)]
 use crate::cross::{
     continuation::settlement_nodes,
     continuation::{KernelBinding, UnitPool},
@@ -9,7 +8,6 @@ use crate::{
     basis::room::{Occupancy, Room},
     cross::occupancy::entry::start,
 };
-#[cfg(limen_target)]
 use {
     crate::basis::{
         room::{Admissions, Participants},
@@ -18,7 +16,6 @@ use {
     metal::processor::treaty::{self, Dispatchers, Major},
 };
 use {crate::utils::sync::treaty::turn_capacity, metal::processor::treaty::DispatchSet};
-#[cfg(limen_target)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EstablishError {
     WrongProcessor,
@@ -29,7 +26,6 @@ pub enum EstablishError {
 }
 
 /// The original handoff and independent supplies, returned before ownership.
-#[cfg(limen_target)]
 pub struct EstablishFailure<
     const ADMISSIONS: usize,
     const PARTICIPANTS: usize,
@@ -51,7 +47,6 @@ pub struct EstablishFailure<
 /// Terminal settlement can run on that executor without Room participation.
 /// There is no processor removal in this profile. Every attached worker
 /// must independently be able to perform the largest terminal commit.
-#[cfg(limen_target)]
 pub fn establish<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
     major: Major,
     profile: KernelProfile,
@@ -73,7 +68,6 @@ pub fn establish<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
 }
 
 /// Establish a Unit pool using the platform's actual prepaid stack count.
-#[cfg(limen_target)]
 pub fn establish_with_stacks<
     const ADMISSIONS: usize,
     const PARTICIPANTS: usize,

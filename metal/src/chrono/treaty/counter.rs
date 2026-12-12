@@ -3,7 +3,7 @@
 pub(in crate::chrono) use crate::chrono::Register;
 
 /// Rejection of a native register source during clock admission.
-#[cfg(limen_target)]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BindError<Failure> {
     /// The verified local processor did not match.

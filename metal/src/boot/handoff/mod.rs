@@ -1,7 +1,7 @@
 //! Facts retained from the firmware handoff.
 
 pub mod sbi;
-#[cfg(any(limen_handoff = "uefi", not(limen_target)))]
+#[cfg(not(limen_handoff = "sbi"))]
 pub mod uefi;
 
 #[cfg(limen_handoff = "sbi")]
@@ -11,7 +11,7 @@ pub(super) use self::uefi as selected;
 
 // The actual handoff supplies the early diagnostic capability. Terminal
 // consumes that operation without selecting a firmware protocol itself.
-#[cfg(limen_target)]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 pub(crate) use selected::terminal_for_trap;
 
 use crate::model::PhysicalRange;
@@ -23,7 +23,7 @@ use crate::{
     firmware::uefi::map::FirmwareMap,
 };
 
-#[cfg(any(limen_target, test))]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi", test))]
 use core::{
     cell::UnsafeCell,
     mem::MaybeUninit,
@@ -33,7 +33,7 @@ use core::{
 pub struct Facts<'a> {
     pub image: PhysicalRange,
     pub firmware_map: Option<FirmwareMap<'a>>,
-    #[cfg(limen_target)]
+    #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
     pub map_storage: Option<PhysicalRange>,
 }
 
@@ -67,7 +67,7 @@ impl Descriptions<'_> {
 }
 
 /// Major-image storage for the retained parsed descriptions.
-#[cfg(any(limen_target, test))]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi", test))]
 pub(super) struct DescriptionStorage {
     claimed: AtomicBool,
     value: UnsafeCell<MaybeUninit<Descriptions<'static>>>,
@@ -75,10 +75,10 @@ pub(super) struct DescriptionStorage {
 
 // Exactly one claimant initializes the storage. No operation can mutate
 // the descriptions after a borrow has been handed to the consumer.
-#[cfg(any(limen_target, test))]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi", test))]
 unsafe impl Sync for DescriptionStorage {}
 
-#[cfg(any(limen_target, test))]
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi", test))]
 impl DescriptionStorage {
     pub(super) const fn new() -> Self {
         Self {
@@ -87,7 +87,7 @@ impl DescriptionStorage {
         }
     }
 
-    #[cfg(limen_target)]
+    #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
     pub(super) fn range(&self) -> core::ops::Range<usize> {
         let start = core::ptr::from_ref(self);
         start.addr()..start.wrapping_add(1).addr()

@@ -179,7 +179,7 @@ impl<'clock> LocalTiming<'clock> {
     /// nominal frequency in the native description alone does not prove
     /// these bounds. The original validity interval must not repeat after
     /// reset or wrap while this binding is in use.
-    #[cfg(limen_target)]
+    #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
     pub unsafe fn admit(clock: &'clock Clock, bounds: TimingBounds) -> Option<Self> {
         unsafe { Self::admit_observed(clock, bounds, clock.sample()?) }
     }

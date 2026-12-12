@@ -50,7 +50,7 @@ impl ComparatorOperations {
 }
 
 /// Select the virtual comparator paired with the Platform's counter and PPI.
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 #[macro_export]
 macro_rules! limen_virtual_comparator {
     ($comparator:ty) => {

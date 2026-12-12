@@ -261,7 +261,6 @@ impl Custody<'_, '_> {
     }
 }
 
-#[cfg(limen_target)]
 impl Custody<'static, 'static> {
     /// Supply the exact original writable View to a resident one-slot Unit
     /// pool. The native editor is exclusively retained for the rest of the

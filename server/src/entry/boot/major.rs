@@ -1,14 +1,8 @@
 //! The unique Major owns admission, the frozen layout, founding and Seal.
 //! A machine can change roots and abandon its stack between these steps.
-use super::{
-    Boot, Departure, Payload, Supply, founding, layout, minor, seal::Seal, startup::Startup,
-};
+use super::{Boot, Departure, Payload, Supply, founding, minor, seal::Seal, startup::Startup};
 use crate::{
-    basis::{
-        cage::{CageOwner, CageStorage},
-        nest::DeckPermit,
-        pend::HoldingAccess,
-    },
+    basis::{cage::CageOwner, nest::DeckPermit, pend::HoldingAccess},
     cross::{custody::internal::Binding, participation},
     units::{
         dispatch::Dispatch,
@@ -17,7 +11,6 @@ use crate::{
 };
 use core::{marker::PhantomData, mem::MaybeUninit};
 use metal::{
-    boot::treaty::Admission,
     memory::mmu::internal::layout::{Input, Pages, Plan},
     processor::treaty::{Major, ProcessorId, RuntimeEntry, Terminal},
 };
@@ -71,7 +64,9 @@ pub struct Installed {
     pub ticks_per_second: u64,
 }
 
-pub fn major<P: Platform>(admission: Admission<'_>) -> ! {
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
+pub fn major<P: Platform>(admission: metal::boot::treaty::Admission<'_>) -> ! {
+    use crate::basis::cage::CageStorage;
     static HOME: CageStorage = CageStorage::new();
     let mut boot = Boot::from_major(admission);
     let major = boot.take_major().expect("Major");
@@ -90,7 +85,7 @@ pub fn major<P: Platform>(admission: Admission<'_>) -> ! {
     };
     assert_eq!(primary.id, processor);
     let peer = secondary.id;
-    let plan = layout::prepare(input, &retained, &[protected]).expect("Runtime Layout");
+    let plan = super::layout::prepare(input, &retained, &[protected]).expect("Runtime Layout");
     position.write(plan);
 
     // No root loan or permanent record issue before the complete windows
