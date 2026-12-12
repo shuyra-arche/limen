@@ -236,9 +236,13 @@ fn construct(
         assert_eq!(description.physical, scope);
         description
     });
+    let direct = early_tables.map(|_| production::direct(boot, end));
+    let delayed = early_tables
+        .zip(direct.as_ref())
+        .map(|(early, direct)| [early, direct.region]);
     let mut tree = tables::Trees::qualify(
         boot,
-        early_tables,
+        delayed.as_ref().map_or(&[], |pair| &pair[..]),
         extent(window.start().get(), end.min(EARLY_TABLES)),
     );
     let allowance = tree.allowance;
@@ -249,7 +253,7 @@ fn construct(
     let first = crate::DISPATCHER_HANDOFF.then(|| {
         (
             private_stack::prepare_arguments(private_stack::fund(allowance)),
-            production::fund(boot, allowance, end),
+            production::fund(boot, allowance, direct.unwrap()),
         )
     });
 

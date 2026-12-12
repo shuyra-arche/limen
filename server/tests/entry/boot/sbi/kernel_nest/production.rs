@@ -36,7 +36,7 @@ pub(super) struct Funding {
     hsm: Option<HartService>,
 }
 
-pub(super) fn fund(boot: &guest::Boot<'_>, allowance: &'static Allowance, end: u64) -> Funding {
+pub(super) fn direct(boot: &guest::Boot<'_>, end: u64) -> runtime::Direct {
     let range = super::extent(end, end + runtime::DIRECT_PAGES * PAGE);
     let evidence = super::retirement(boot, range);
     let mut scratch = [None];
@@ -51,7 +51,14 @@ pub(super) fn fund(boot: &guest::Boot<'_>, allowance: &'static Allowance, end: u
         .next()
         .unwrap();
     assert_eq!(region.physical, range);
-    let direct = runtime::Direct { region, evidence };
+    runtime::Direct { region, evidence }
+}
+
+pub(super) fn fund(
+    boot: &guest::Boot<'_>,
+    allowance: &'static Allowance,
+    direct: runtime::Direct,
+) -> Funding {
     let dtb = boot.device_tree().unwrap();
     // The native root transition retains this immutable source in both roots.
     let bytes: &'static [u8] =

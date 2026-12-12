@@ -8,17 +8,13 @@ use metal_riscv64::mmu::format::Descriptors;
 use {
     limen_server::{
         basis::{
-            cell::{
-                CellStorage,
-                table::{self, CellPage},
-            },
+            cell::{CellStorage, table::CellPage},
             pend::initial::{Handle, Initial, InitialSpend, Revoker},
         },
         entry::boot::{Condition, Retirement},
         utils::{
             allocator::treaty::{
-                AllocationConstruction, Allocator, Allowance, Config, LookupObservation,
-                MappedStorage, RegionDescription,
+                AllocationConstruction, Allocator, Allowance, LookupObservation, RegionDescription,
             },
             sync::treaty::TurnMode::Fast,
         },
@@ -78,7 +74,7 @@ pub(super) struct Trees {
 impl Trees {
     pub(super) fn qualify(
         boot: &Boot<'_>,
-        early: Option<RegionDescription>,
+        delayed: &[RegionDescription],
         scope: PhysicalRange,
     ) -> Self {
         let evidence = retirement(boot, scope);
@@ -87,21 +83,8 @@ impl Trees {
             .regions(ByteLength::new(PAGE), Some(&evidence), &mut descriptions)
             .unwrap();
         assert!(regions.entries().map(|region| region.physical).eq([scope]));
-        let delayed = early.map_or(0, |region| {
-            region.physical.length().get() / PAGE + super::production::runtime::DIRECT_PAGES
-        });
         let pages = scope.length().get() / PAGE;
-        let config = Config {
-            granule: ByteLength::new(PAGE),
-            maximum: ByteLength::new((pages + delayed) * PAGE),
-            regions: 1 + 2 * usize::from(early.is_some()),
-            grains: (pages + delayed) as usize,
-            roots: 24,
-            allocations: NODES + 10,
-            returns: NODES + 10,
-            allowances: 1,
-            edits: 256,
-        };
+        let config = regions.budget(delayed, 24, NODES + 10, 256).unwrap();
         let backing = extent(BASE, BASE + ROOT_PAGES * PAGE);
         assert!(config.layout().unwrap().size().div_ceil(PAGE as usize) <= ROOT_PAGES as usize);
         let mut allowance = None;
@@ -341,27 +324,19 @@ fn construct(
     cell: &'static CellStorage,
     table: &'static Store,
 ) -> (&'static Store, TableId) {
-    let mut observations = [LookupObservation::EMPTY; 3];
-    let allocation = handle
-        .allocate(
+    let (id, allocation) = unsafe {
+        limen_server::entry::boot::layout::table_page(
+            handle,
             physical,
-            Alignment::new(PAGE).unwrap(),
+            mapped,
             construction,
-            &mut observations,
-            Fast,
+            cell,
+            table,
+            &mut [LookupObservation::EMPTY; 3],
         )
-        .unwrap();
-    let mut received = None;
-    unsafe { construction.take(&mut received) }.unwrap();
-    let material = unsafe { MappedStorage::prepare(received.take().unwrap(), mapped(physical)) }
-        .ok()
-        .unwrap();
-    let id = table::publish(table, cell, handle, material, Fast)
-        .ok()
-        .unwrap();
-    table.prepare(id, Fast).unwrap();
-    table.accept(id, Fast).unwrap();
-    table.initialize(id, Fast).unwrap();
+    }
+    .ok()
+    .expect("prepaid table page");
     assert_eq!(table.locate(allocation), Ok(Some(id)));
     assert_eq!(table.material(id).unwrap().1, physical);
     (table, id)

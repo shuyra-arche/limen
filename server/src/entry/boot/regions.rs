@@ -87,6 +87,55 @@ impl<'a> Regions<'a> {
         self.entries[..self.length].iter().flatten().copied()
     }
 
+    /// Size one source from its actual early and deferred extents. The
+    /// latter reserve capacity only. They still require their original Grant.
+    /// One extra directory slot permits a root in the middle of a Region.
+    pub fn budget(
+        &self,
+        delayed: &[RegionDescription],
+        roots: usize,
+        allocations: usize,
+        edits: usize,
+    ) -> Result<Config, Error> {
+        let mut bytes = 0u64;
+        let granule = self.granule.get();
+        for (i, region) in delayed.iter().enumerate() {
+            let range = region.physical;
+            if !range.start().is_aligned(self.granule) || !range.end().is_aligned(self.granule) {
+                return Err(Error::Range);
+            }
+            if self
+                .entries()
+                .chain(delayed[..i].iter().copied())
+                .any(|r| r.physical.overlaps(range))
+            {
+                return Err(Error::Overlap);
+            }
+        }
+        for region in self.entries().chain(delayed.iter().copied()) {
+            bytes = bytes
+                .checked_add(region.physical.length().get())
+                .ok_or(Error::Capacity)?;
+        }
+        let config = Config {
+            granule: ByteLength::new(granule),
+            maximum: ByteLength::new(bytes),
+            regions: self
+                .length
+                .checked_add(delayed.len())
+                .and_then(|n| n.checked_add(1))
+                .ok_or(Error::Capacity)?,
+            grains: usize::try_from(bytes / granule).map_err(|_| Error::Capacity)?,
+            roots,
+            allocations,
+            returns: allocations,
+            allowances: 1,
+            edits,
+        };
+        config.layout()?;
+        Ok(config)
+    }
+
     fn collect(
         &mut self,
         boot: &Boot<'_>,

@@ -7,10 +7,7 @@ use metal::model::{Alignment, ByteLength, PhysicalRange};
 use {
     limen_server::{
         basis::{
-            cell::{
-                CellStorage,
-                table::{CellPage, publish as publish_table_cell},
-            },
+            cell::{CellStorage, table::CellPage},
             pend::{
                 self,
                 initial::{Initial, InitialSpend, Revoker},
@@ -19,8 +16,8 @@ use {
         entry::boot::{Boot, Retirement},
         utils::{
             allocator::treaty::{
-                AllocationConstruction, AllocationId, Allowance, Balance, Config,
-                LookupObservation, MappedStorage, Plot, RegionDescription,
+                AllocationConstruction, AllocationId, Allowance, Balance, LookupObservation,
+                RegionDescription,
             },
             sync::treaty::TurnMode::Fast,
         },
@@ -53,7 +50,6 @@ static mut TABLES: [MaybeUninit<TableStore>; LEVELS] = [const { MaybeUninit::uni
 static mut ALLOWANCE: Option<Allowance> = None;
 static mut HANDLE: Option<pend::initial::Handle> = None;
 static mut REVOCATION: Option<Revoker> = None;
-static mut ALLOCATION: Option<Plot> = None;
 
 unsafe fn make_table(
     store: &'static TableStore,
@@ -61,29 +57,19 @@ unsafe fn make_table(
     slot: usize,
     range: PhysicalRange,
 ) -> (TableId, AllocationId) {
-    let mut observations = [LookupObservation::EMPTY; 3];
-    let construction = &CONSTRUCTION[slot];
-    let allocation_id = handle
-        .allocate(
+    let (id, allocation_id) = unsafe {
+        limen_server::entry::boot::layout::table_page(
+            handle,
             range,
-            Alignment::new(PAGE).unwrap(),
-            construction,
-            &mut observations,
-            Fast,
+            mapped,
+            &CONSTRUCTION[slot],
+            &CELLS[slot],
+            store,
+            &mut [LookupObservation::EMPTY; 3],
         )
-        .unwrap();
-    let original = unsafe { &mut *(&raw mut ALLOCATION) };
-    unsafe { construction.take(original) }.unwrap();
-    // Exact Plot and its independently retained lower CPU mapping.
-    let material = unsafe { MappedStorage::prepare(original.take().unwrap(), mapped(range)) }
-        .ok()
-        .unwrap();
-    let id = publish_table_cell(store, &CELLS[slot], handle, material, Fast)
-        .ok()
-        .unwrap();
-    store.prepare(id, Fast).unwrap();
-    store.accept(id, Fast).unwrap();
-    store.initialize(id, Fast).unwrap();
+    }
+    .ok()
+    .expect("prepaid table page");
     assert_eq!(store.locate(allocation_id), Ok(Some(id)));
     (id, allocation_id)
 }
@@ -137,22 +123,7 @@ impl Tree {
             .regions(ByteLength::new(PAGE), Some(evidence), &mut scratch)
             .unwrap();
         assert!(regions.entries().map(|entry| entry.physical).eq([range]));
-        let maximum = range.length().get()
-            + delayed
-                .iter()
-                .map(|region| region.physical.length().get())
-                .sum::<u64>();
-        let config = Config {
-            granule: ByteLength::new(PAGE),
-            maximum: ByteLength::new(maximum),
-            regions: 1 + delayed.len(),
-            grains: (maximum / PAGE) as usize,
-            roots: 8,
-            allocations: pages,
-            returns: pages,
-            allowances: 1,
-            edits: 64,
-        };
+        let config = regions.budget(delayed, 8, pages, 64).unwrap();
         let root_pages = config
             .layout()
             .unwrap()
