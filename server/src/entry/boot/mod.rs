@@ -5,6 +5,8 @@
 //! minor::enter and waits on its own stack. All attach and run the same
 //! ordinary execution dispatcher.
 mod founding;
+mod kernel;
+pub use kernel::{KernelCandidate, KernelRoot, KernelStorage};
 mod major;
 mod minor;
 pub use founding::{Payload, Supply};

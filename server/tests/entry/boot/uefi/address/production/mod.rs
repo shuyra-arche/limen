@@ -28,14 +28,9 @@ use {
     limen_server::{
         basis::{
             cage::CageOwner,
-            nest::{
-                self, DeckClose, DeckPermit, DeckPublication, DeckStorage, LinkStorage,
-                MemoStorage, Nest, NestClose, NestDestination, SpanStorage, ViewStorage,
-            },
-            pend::{HoldingSlot, RootSupply},
+            nest::{DeckPermit, NestClose},
             unit::UnitPermit,
         },
-        cross::custody::internal::{Effects, Source},
         entry::{
             boot::{self, Condition, Departure, Occupant, Retirement},
             hook,
@@ -608,33 +603,14 @@ fn install_nest(
     };
 
     static CLOSE: NestClose = NestClose::new();
-    static DECK_CLOSE: DeckClose = DeckClose::new();
-    static QUALIFICATION: nest::Qualification = nest::Qualification::new();
-    static SOURCE: Source = Source::new(&QUALIFICATION);
-    static HOLDING: HoldingSlot<DeckPermit> = HoldingSlot::new();
     static mut RECORDS: pend::Storage<DeckPermit> = pend::Storage::new();
-    static mut EFFECTS: Effects<1> = Effects::new();
-    static mut SPANS: SpanStorage<1> = SpanStorage::new();
-    static mut MAPS: MemoStorage<1> = MemoStorage::new();
-    static mut VIEWS: ViewStorage<1> = ViewStorage::new();
-    static mut DECKS: DeckStorage<1> = DeckStorage::new();
-    static mut LINKS: LinkStorage<1> = LinkStorage::new();
-    static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
-    static mut CUSTODY: MaybeUninit<
-        limen_server::cross::custody::internal::Custody<'static, 'static>,
-    > = MaybeUninit::uninit();
-    let nest = unsafe {
-        (&mut *(&raw mut NEST)).write(
-            Nest::new(
-                &mut *(&raw mut SPANS),
-                &mut *(&raw mut MAPS),
-                &mut *(&raw mut VIEWS),
-                &mut *(&raw mut DECKS),
-                &mut *(&raw mut LINKS),
-            )
-            .unwrap(),
-        )
-    };
+    static mut STORAGE: boot::KernelStorage<1, 1, 1, 1> = boot::KernelStorage::new();
+    static mut ROOT: MaybeUninit<(boot::KernelRoot, CageOwner, pend::Funding<DeckPermit>)> =
+        MaybeUninit::uninit();
+    use limen_server::{basis::nest::Qualification, cross::custody::internal::Source};
+    static QUALIFICATION: Qualification = Qualification::new();
+    static SOURCE: Source = Source::new(&QUALIFICATION);
+    let mut candidate = unsafe { (&mut *(&raw mut STORAGE)).prepare(&CLOSE) }.unwrap();
     // This is the as-yet-unpublished permanent owner. Its stock was
     // established before the original construction root became active.
     let start = backing.get();
@@ -645,20 +621,13 @@ fn install_nest(
             mapped,
         )
     };
-    let publication = DeckPublication::new(RootSupply::new(records.pend, &HOLDING), &DECK_CLOSE);
-    let (custody, permit, _revoker, _object) = nest
-        .publish(
-            NestDestination::new(cage.directory(), &CLOSE),
-            usage,
-            unsafe { &mut *(&raw mut EFFECTS) },
-            &SOURCE,
-            publication,
-            Fast,
-        )
+    let mut usage = Some(usage);
+    let installed = candidate
+        .publish(&mut usage, &SOURCE, &cage, records.pend, Fast)
         .ok()
         .unwrap();
-    let custody = unsafe { (&mut *(&raw mut CUSTODY)).write(custody) };
-    (custody.execution_binding(), permit)
+    let (installed, _, _) = unsafe { (&mut *(&raw mut ROOT)).write((installed, cage, records)) };
+    (installed.custody.execution_binding(), installed.permit)
 }
 
 unsafe fn revoke_writers(lower: usize, depth: usize, arguments: usize) {

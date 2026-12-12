@@ -7,13 +7,9 @@ use {
     limen_server::{
         basis::{
             cage::{CageOwner, CageStorage, ObjectRoots},
-            nest::{
-                self, DeckClose, DeckPermit, DeckPublication, DeckStorage, LinkStorage,
-                MemoStorage, Nest, NestClose, NestDestination, SpanStorage, ViewStorage,
-            },
-            pend::{HoldingAccess, HoldingSlot, RootSupply},
+            nest::{self, DeckPermit, NestClose},
+            pend::HoldingAccess,
         },
-        cross::custody::internal::{Effects, Source},
         utils::{allocator::treaty::RegionDescription, sync::treaty::TurnMode::Fast},
     },
     metal::{
@@ -60,19 +56,6 @@ static mut EARLY: Tables = Tables::empty();
 static HOME: CageStorage = CageStorage::new();
 static mut ROOTS: ObjectRoots<3> = ObjectRoots::new();
 static CLOSE: NestClose = NestClose::with_roots(unsafe { &mut *(&raw mut ROOTS) });
-static QUALIFICATION: nest::Qualification = nest::Qualification::new();
-static CLOSED: nest::Qualification = nest::Qualification::new();
-static SOURCE: Source = Source::new(&QUALIFICATION);
-static REJECT: Source = Source::new(&CLOSED);
-static DECK_CLOSE: DeckClose = DeckClose::new();
-static DECK_HOLDING: HoldingSlot<DeckPermit> = HoldingSlot::new();
-static mut EFFECTS: Effects<1> = Effects::new();
-static mut SPANS: SpanStorage<1> = SpanStorage::new();
-static mut MAPS: MemoStorage<1> = MemoStorage::new();
-static mut VIEWS: ViewStorage<1> = ViewStorage::new();
-static mut DECK_INDEX: DeckStorage<1> = DeckStorage::new();
-static mut LINKS: LinkStorage<1> = LinkStorage::new();
-static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut RECORDS: pend::Storage<DeckPermit> = pend::Storage::new();
 
 unsafe extern "C" {
@@ -246,7 +229,7 @@ fn construct(
     let funding =
         unsafe { (&mut *(&raw mut RECORDS)).fund(allowance, extent(EDGES, DECKS), mapped) };
     let stack = crate::PRIVATE_STACK_HANDOFF.then(|| private_stack::fund(allowance));
-    CLOSED.close().unwrap();
+
     let first = crate::DISPATCHER_HANDOFF.then(|| {
         (
             private_stack::prepare_arguments(private_stack::fund(allowance)),
@@ -482,6 +465,49 @@ fn publish_root(
     &'static mut private_stack::ResidentCustody,
     HoldingAccess<DeckPermit>,
 ) {
+    let root_id = tree.retained.as_ref().unwrap().id();
+    let mut active = Some(bind_root(description, original, current, tree));
+    static mut STORAGE: boot::KernelStorage<1, 1, 1, 1> = boot::KernelStorage::new();
+    static mut ROOT: MaybeUninit<boot::KernelRoot> = MaybeUninit::uninit();
+    use limen_server::cross::custody::internal::Source;
+    static CLOSED: nest::Qualification = nest::Qualification::new();
+    static REJECT: Source = Source::new(&CLOSED);
+    static QUALIFICATION: nest::Qualification = nest::Qualification::new();
+    static SOURCE: Source = Source::new(&QUALIFICATION);
+    CLOSED.close().unwrap();
+    let mut candidate = unsafe { (&mut *(&raw mut STORAGE)).prepare(&CLOSE) }.unwrap();
+
+    assert!(matches!(
+        candidate.publish(&mut active, &REJECT, cage, funding.pend, Fast),
+        Err(nest::Error::Shut)
+    ));
+    assert!(active.is_some());
+    let installed = candidate
+        .publish(&mut active, &SOURCE, cage, funding.pend, Fast)
+        .ok()
+        .unwrap();
+    let installed = unsafe { (&mut *(&raw mut ROOT)).write(installed) };
+    let custody = &mut installed.custody;
+    assert_eq!(Context::current(), Some(current));
+    let observation = custody.observe_deck(custody.context()).unwrap();
+    assert_eq!(observation.root, Some(root_id));
+    assert_eq!(observation.phase, nest::Phase::Living);
+    assert_eq!(
+        tree.allowance.balance().unwrap().occupied().get(),
+        tree.charged
+    );
+    (custody, installed.permit)
+}
+
+/// End the native binding frame before the independent publication Turn.
+#[inline(never)]
+fn bind_root(
+    description: RiscvMmu<'static>,
+    original: Context,
+    current: Context,
+    tree: &mut tables::Owner,
+) -> metal::memory::mmu::internal::Usage<'static, 'static, limen_server::basis::cell::table::CellPage>
+{
     let mut ordinary = unsafe { admit_context(description) }.unwrap();
     let root = tree.retained.take().unwrap();
     let (root, _wrong_scope) = unsafe { root.bind(&mut ordinary, Fast) }
@@ -496,7 +522,7 @@ fn publish_root(
     let local = unsafe {
         (&mut *(&raw mut LOCAL)).write(admit_boot_successor(description, original).unwrap())
     };
-    let root_id = root.id();
+
     let mut active = unsafe { root.bind(local, Fast) }.ok().unwrap();
     let (sp, vector): (usize, usize);
     unsafe {
@@ -518,48 +544,5 @@ fn publish_root(
         .err()
         .expect("live native use keeps the original root");
 
-    let nest = unsafe {
-        (&mut *(&raw mut NEST)).write(
-            Nest::new(
-                &mut *(&raw mut SPANS),
-                &mut *(&raw mut MAPS),
-                &mut *(&raw mut VIEWS),
-                &mut *(&raw mut DECK_INDEX),
-                &mut *(&raw mut LINKS),
-            )
-            .unwrap(),
-        )
-    };
-    let destination = NestDestination::new(cage.directory(), &CLOSE);
-    let supply = DeckPublication::new(RootSupply::new(funding.pend, &DECK_HOLDING), &DECK_CLOSE);
-    let effects = unsafe { &mut *(&raw mut EFFECTS) };
-    let (active, effects, reason) = nest
-        .publish(destination, active, effects, &REJECT, supply, Fast)
-        .err()
-        .expect("closed source must return the real native ownership");
-    assert_eq!(reason, nest::Error::Shut);
-    assert_eq!(DECK_CLOSE.original(), Ok(None));
-    assert_eq!(Context::current(), Some(current));
-
-    let (custody, grant, _revoker, _published) = nest
-        .publish(
-            destination,
-            active,
-            effects,
-            &SOURCE,
-            DeckPublication::new(RootSupply::new(funding.pend, &DECK_HOLDING), &DECK_CLOSE),
-            Fast,
-        )
-        .ok()
-        .unwrap();
-    let observation = custody.observe_deck(custody.context()).unwrap();
-    assert_eq!(observation.root, Some(root_id));
-    assert_eq!(observation.phase, nest::Phase::Living);
-    assert_eq!(
-        tree.allowance.balance().unwrap().occupied().get(),
-        tree.charged
-    );
-    static mut CUSTODY: MaybeUninit<private_stack::ResidentCustody> = MaybeUninit::uninit();
-    let custody = unsafe { (&mut *(&raw mut CUSTODY)).write(custody) };
-    (custody, grant)
+    active
 }
