@@ -1,7 +1,7 @@
 //! An Allocator-issued limit carried by the current spending holding.
 
 use core::ptr;
-use metal::model::{Alignment, ByteLength};
+use metal::model::{Alignment, ByteLength, PhysicalRange};
 
 use crate::utils::sync::treaty::{TurnAccess, TurnPlan};
 
@@ -18,12 +18,14 @@ pub enum InitialAccess {
 /// Pend controls whether its single holding is installed or can still spend.
 pub(crate) struct AllocationPermitSlot {
     purpose: RamPurpose,
+    pub(crate) window: Option<PhysicalRange>,
     initial: Option<InitialAccess>,
 }
 
 impl AllocationPermitSlot {
     pub(crate) const fn metadata() -> Self {
         Self {
+            window: None,
             purpose: RamPurpose::Metadata,
             initial: None,
         }
@@ -31,6 +33,7 @@ impl AllocationPermitSlot {
 
     pub(crate) const fn page_tables() -> Self {
         Self {
+            window: None,
             purpose: RamPurpose::PageTable,
             initial: Some(InitialAccess::ReadWrite),
         }
@@ -38,6 +41,7 @@ impl AllocationPermitSlot {
 
     pub(crate) const fn cells(initial: InitialAccess) -> Self {
         Self {
+            window: None,
             purpose: RamPurpose::Cell,
             initial: Some(initial),
         }
@@ -115,7 +119,21 @@ impl AllocationPermit {
             return Err(Error::PermitOrigin);
         }
         let request = candidate.request();
-        if request.purpose() != self.slot.purpose
+        let description = source.region(candidate.region())?.description();
+        let physical = candidate.physical();
+        if !request.accepts(description)
+            || !description.physical.covers(physical)
+            || !request
+                .buddy
+                .window()
+                .is_some_and(|window| window.covers(physical))
+            || physical.length() != request.length()
+            || !physical.start().is_aligned(request.alignment())
+            || self
+                .slot
+                .window
+                .is_some_and(|window| !window.covers(physical))
+            || request.purpose() != self.slot.purpose
             || request.length() > self.limit.maximum
             || request.alignment() > self.limit.alignment
         {

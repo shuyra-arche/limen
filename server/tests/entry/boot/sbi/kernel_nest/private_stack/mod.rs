@@ -1,27 +1,23 @@
 //! The actual private stack mapping and its unmapped lower guard.
-use super::{DECKS, PAGE, PRIVATE, extent, mapped, pool, retirement, tables};
+use super::{DECKS, PAGE, PRIVATE, extent, mapped, pend, tables};
 use core::{mem::MaybeUninit, ptr};
-use guest::Boot;
+
 use metal_riscv64::mmu::format::Descriptors;
 use {
     limen_server::{
         basis::{
-            cage::{CageOwner, ObjectSlot, Published},
+            cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
             cell::{
-                CellObject, CellPermit, CellReturn, CellStorage, Rights, UseReceiver, UseRequest,
-                UseStorage,
+                CellObject, CellPermit, CellReturn, CellStorage, PreparedCell, Rights, UseReceiver,
+                UseRequest, UseStorage,
             },
             nest::{Placement, ViewId, ViewPhase, ViewProgress},
-            pend::{
-                BranchRevoker, HoldingAccess, HoldingSlot, Pend, PendPool, RootSupply,
-                initial::InitialSpend,
-            },
+            pend::{BranchRevoker, HoldingAccess, HoldingSlot, RootSupply, initial::InitialSpend},
         },
         cross::custody::internal::Custody,
         utils::{
             allocator::treaty::{
-                AllocationConstruction, Allowance, Config,
-                pool::{GroupReceipt, GroupSlot, Pool, Stable},
+                AllocationConstruction, AllocationId, Allowance, LookupObservation,
             },
             sync::treaty::TurnMode::Fast,
         },
@@ -30,7 +26,7 @@ use {
 };
 use {
     limen_treaty::model::{NestAddress, NestRange},
-    metal::model::{ByteLength, ByteOffset, ByteRange, InternalAddress, PhysicalAddress},
+    metal::model::{Alignment, ByteOffset, ByteRange, InternalAddress, PhysicalAddress},
 };
 
 #[path = "../../../../../basis/ordinary_ram/shared.rs"]
@@ -42,10 +38,7 @@ const BYTES: u64 = 4 * PAGE;
 const SUPPLY: u64 = DECKS + 2 * PAGE;
 const BACKING: u64 = 0x8463_3000;
 const RAM: u64 = BACKING + PAGE;
-type Records = Stable<Pend<CellPermit>>;
-static mut GROUP: [GroupSlot<'static, Records>; 1] = [GroupSlot::EMPTY];
-static mut POOL: MaybeUninit<Pool<'static, Records>> = MaybeUninit::uninit();
-static mut GRANTS: MaybeUninit<PendPool<CellPermit>> = MaybeUninit::uninit();
+static mut RECORDS: pend::Storage<CellPermit> = pend::Storage::new();
 static mut USES: UseStorage<1> = UseStorage::new();
 static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
 static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
@@ -60,75 +53,21 @@ pub(super) const fn window_end() -> u64 {
 }
 
 pub(super) struct Funding {
-    grants: &'static PendPool<CellPermit>,
-    allowance: Allowance,
-    _grant_allowance: Allowance,
-    _grant_receipt: GroupReceipt,
+    records: pend::Funding<CellPermit>,
+    allowance: &'static Allowance,
 }
 
-pub(super) fn fund(boot: &Boot<'_>) -> Funding {
-    let (mut allocation, mut grant_allowance, mut receipt) = (None, None, None);
-    let (records, _, _) = unsafe {
-        pool::install_at(
-            boot,
-            SUPPLY,
-            &mut *(&raw mut GROUP),
-            &mut allocation,
-            &mut grant_allowance,
-            &mut receipt,
-        )
+pub(super) fn fund(allowance: &'static Allowance) -> Funding {
+    let records = unsafe {
+        (&mut *(&raw mut RECORDS)).fund(allowance, extent(SUPPLY, SUPPLY + 2 * PAGE), mapped)
     };
-    let edges = unsafe { (&*(&raw const super::EDGE_POOL)).assume_init_ref() };
-    let records = unsafe { (&mut *(&raw mut POOL)).write(records) };
-    let grants = unsafe { (&mut *(&raw mut GRANTS)).write(PendPool::new(records, edges)) };
-
-    let physical = extent(BACKING, window_end());
-    let evidence = retirement(boot, physical);
-    let mut descriptions = [None];
-    let mut regions = boot
-        .regions(ByteLength::new(PAGE), Some(&evidence), &mut descriptions)
-        .unwrap();
-    assert!(
-        regions
-            .entries()
-            .map(|region| region.physical)
-            .eq([physical])
-    );
-    let config = Config {
-        granule: ByteLength::new(PAGE),
-        maximum: ByteLength::new(BYTES),
-        regions: 1,
-        grains: physical.length().as_usize().unwrap() / PAGE as usize,
-        roots: 1,
-        allocations: 1,
-        returns: 2,
-        allowances: 1,
-        edits: 32,
-    };
-    assert!(config.layout().unwrap().size() <= PAGE as usize);
-    let mut allowance = None;
-    unsafe {
-        regions.allocator(
-            &mut Some(mapped(extent(BACKING, RAM))),
-            config,
-            BYTES,
-            &mut allowance,
-            &mut [],
-        )
-    }
-    .unwrap()
-    .unwrap();
-    Funding {
-        grants,
-        allowance: allowance.unwrap(),
-        _grant_allowance: grant_allowance.unwrap(),
-        _grant_receipt: receipt.unwrap(),
-    }
+    Funding { records, allowance }
 }
 
 pub(super) struct Mapping {
     view: ViewId,
     funding: Funding,
+    occupied: u64,
     _object: Published<CellObject>,
     _grant: HoldingAccess<CellPermit>,
 }
@@ -138,36 +77,86 @@ pub(super) struct Mapping {
 pub(super) const ARGUMENT_RAM: u64 = RAM;
 pub(super) const ARGUMENT_WRITER: u64 = STACK;
 
+#[path = "../../../../../basis/ordinary_ram/authority.rs"]
+mod cell_authority;
+
+const NEXT: u64 = RAM + 2 * PAGE;
+static NEXT_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
+static NEXT_RETURN: CellReturn = CellReturn::new();
+
 pub(super) struct ArgumentPages {
     funding: Funding,
-    object: Published<CellObject>,
+    first: PreparedCell,
+    next: PreparedCell,
+    allocation: AllocationId,
+    spending: limen_server::basis::pend::initial::Handle,
+    closing: limen_server::basis::pend::initial::Revoker,
 }
 
-pub(super) fn prepare_arguments(funding: Funding, cage: &CageOwner) -> ArgumentPages {
+/// Bare is the original exclusive CPU borrow for both independent Plots.
+/// Carry only physical dispositions across the root switch.
+pub(super) fn prepare_arguments(funding: Funding) -> ArgumentPages {
+    static mut NEXT_USES: UseStorage<1> = UseStorage::new();
+    static mut NEXT_CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
+    static mut POSITIONS: [MaybeUninit<InitialSpend>; 2] = [const { MaybeUninit::uninit() }; 2];
+    static BUILD: AllocationConstruction = AllocationConstruction::new();
+    let [a, b] = unsafe { &mut *(&raw mut POSITIONS) };
+    let first_range = extent(RAM, NEXT);
+    let next_range = extent(NEXT, window_end());
     let storage = unsafe {
         (&mut *(&raw mut CELL)).write(CellStorage::for_ordinary(&mut *(&raw mut USES)).unwrap())
     };
-    let (object, _, _) = unsafe {
-        ordinary_ram::publish_shared(
-            &funding.allowance,
-            extent(RAM, RAM + BYTES),
+    let (material, handle, close) = unsafe {
+        ordinary_ram::allocation::allocate(
+            funding.allowance,
+            first_range,
             mapped,
-            storage,
-            &SPEND,
+            a.write(InitialSpend::for_cells().within(first_range)),
             &ALLOCATION,
-            cage,
-            &OBJECT,
-            &RETURN,
-            None,
         )
     };
-    ArgumentPages { funding, object }
+    let first = storage
+        .prepare_private(handle, material, None, Fast)
+        .ok()
+        .unwrap();
+    close.revoke().unwrap();
+    handle.release().unwrap();
+    let storage = unsafe {
+        (&mut *(&raw mut NEXT_CELL))
+            .write(CellStorage::for_ordinary(&mut *(&raw mut NEXT_USES)).unwrap())
+    };
+    let (material, spending, closing) = unsafe {
+        ordinary_ram::allocation::allocate(
+            funding.allowance,
+            next_range,
+            mapped,
+            b.write(InitialSpend::for_cells().within(next_range)),
+            &BUILD,
+        )
+    };
+    let allocation = material.id();
+    let next = storage
+        .prepare_private(spending, material, None, Fast)
+        .ok()
+        .unwrap();
+    ArgumentPages {
+        funding,
+        first,
+        next,
+        allocation,
+        spending,
+        closing,
+    }
 }
 
-/// One retained private writer span. Neither half of this Cell is part of
-/// writable Direct. Each issue owns only its own two-page subrange.
+/// A single private span is reused only after both writer leaves retire.
 pub(super) struct Loader {
-    pages: ArgumentPages,
+    funding: Funding,
+    first: Published<CellObject>,
+    next: Option<PreparedCell>,
+    allocation: AllocationId,
+    spending: limen_server::basis::pend::initial::Handle,
+    closing: limen_server::basis::pend::initial::Revoker,
     reserved: limen_server::basis::nest::SpanId,
     leaf: PhysicalAddress,
 }
@@ -177,7 +166,13 @@ impl ArgumentPages {
         self,
         tree: &mut tables::Owner,
         custody: &mut Custody<'_, '_>,
+        cage: &CageOwner,
     ) -> ArgumentWriter {
+        // The final root has no equal-address or Direct write alias.
+        let first = unsafe { self.first.confirm_closed() }
+            .publish_in(cage.directory(), &OBJECT, &RETURN, Fast)
+            .ok()
+            .unwrap();
         let range = span(STACK, STACK + 2 * PAGE);
         let reserved = custody.reserve_span(range).unwrap();
         let address = InternalAddress::new(STACK);
@@ -189,11 +184,16 @@ impl ArgumentPages {
             custody.advance_supply(Fast).unwrap();
         }
         Loader {
-            pages: self,
+            funding: self.funding,
+            first,
+            next: Some(self.next),
+            allocation: self.allocation,
+            spending: self.spending,
+            closing: self.closing,
             reserved,
             leaf,
         }
-        .issue(custody, 0, &HOLDING, &ACCESS)
+        .issue(custody, None, &HOLDING, &ACCESS)
     }
 }
 
@@ -201,22 +201,21 @@ impl Loader {
     fn issue(
         self,
         custody: &mut Custody<'_, '_>,
-        offset: u64,
+        next: Option<&Published<CellObject>>,
         holding: &'static HoldingSlot<CellPermit>,
         receiver: &'static UseReceiver,
     ) -> ArgumentWriter {
-        let bytes =
-            ByteRange::new(ByteOffset::new(offset), ByteOffset::new(offset + 2 * PAGE)).unwrap();
+        let offset = if next.is_some() { 2 * PAGE } else { 0 };
+        let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
         let request = UseRequest::for_admitted(
             custody.context(),
             custody.qualification().id(),
             Rights::READ_WRITE,
         );
-        let (grant, revoke) = self
-            .pages
-            .object
+        let (grant, revoke) = next
+            .unwrap_or(&self.first)
             .issue_access(
-                RootSupply::new(self.pages.funding.grants, holding),
+                RootSupply::new(self.funding.records.pend, holding),
                 bytes,
                 request,
                 Fast,
@@ -262,11 +261,21 @@ impl Loader {
 
     /// Issue independent backing to a later Loader after Seal. It exercises
     /// the same custody, never the former Boot writer or a Shared edit.
-    pub(super) fn successor(self, custody: &mut Custody<'_, '_>) -> Self {
+    pub(super) fn successor(mut self, custody: &mut Custody<'_, '_>) -> Self {
         use limen_treaty::start::{Description, Start, Workspace};
-        static NEXT: HoldingSlot<CellPermit> = HoldingSlot::new();
+        static NEXT_HOLDING: HoldingSlot<CellPermit> = HoldingSlot::new();
         static RECEIVER: UseReceiver = UseReceiver::new();
-        let writer = self.issue(custody, 2 * PAGE, &NEXT, &RECEIVER);
+        static HOME: limen_server::basis::cage::CageStorage =
+            limen_server::basis::cage::CageStorage::new();
+        let home = HOME.create().unwrap();
+        let next = self.next.take().unwrap();
+        let id = next.id();
+        let object = unsafe { next.confirm_closed() }
+            .publish_in(home.directory(), &NEXT_OBJECT, &NEXT_RETURN, Fast)
+            .ok()
+            .unwrap();
+        let writer = self.issue(custody, Some(&object), &NEXT_HOLDING, &RECEIVER);
+        let root = writer.grant.pend_id();
         {
             let bytes = unsafe {
                 core::slice::from_raw_parts_mut(
@@ -300,7 +309,64 @@ impl Loader {
             .unwrap();
             assert_eq!(read.arguments(), b"successor");
         }
-        writer.retire(custody)
+        let loader = writer.retire(custody);
+        object.revoke(Fast).unwrap();
+        assert!((0..32).any(|_| object.advance(Fast).unwrap() == ObjectProgress::Detached));
+        let returned = NEXT_OBJECT.returned().unwrap().unwrap();
+        returned.take().unwrap().release(Fast).ok().unwrap();
+        cell_authority::root(loader.funding.records.pend, &object, root)
+            .reclaim(Fast)
+            .unwrap();
+        returned.retire(Fast).unwrap();
+        let mut retired = None;
+        unsafe { NEXT_RETURN.retire(id, &mut retired, Fast) }.unwrap();
+        loader.refund(retired.unwrap());
+        home.begin_close().unwrap();
+        assert!((0..32).any(|_| home.advance_close(Fast).unwrap()
+            == limen_server::basis::cage::CloseProgress::Retired));
+        loader
+    }
+
+    fn refund(&self, retired: limen_server::utils::allocator::treaty::Retired) {
+        static REISSUE: AllocationConstruction = AllocationConstruction::new();
+        let allowance = self.funding.allowance;
+        let before = allowance.balance().unwrap().occupied().get();
+        let mut receipt = None;
+        unsafe { retired.begin_return(&mut receipt) }.ok().unwrap();
+        let receipt = receipt.unwrap();
+        let done = receipt.finish(Fast).unwrap();
+        assert_eq!(done.allocation, self.allocation);
+        assert_eq!(done.physical, extent(NEXT, window_end()));
+        receipt.acknowledge().unwrap();
+        let balance = allowance.balance().unwrap();
+        assert_eq!(balance.occupied().get() + 2 * PAGE, before);
+        let new = self
+            .spending
+            .allocate(
+                done.physical,
+                Alignment::new(2 * PAGE).unwrap(),
+                &REISSUE,
+                &mut [LookupObservation::EMPTY; 2],
+                Fast,
+            )
+            .unwrap();
+        assert_ne!(new, self.allocation);
+        let mut plot = None;
+        unsafe { REISSUE.take(&mut plot) }.unwrap();
+        self.closing.revoke().unwrap();
+        self.spending.release().unwrap();
+        // This reissue never acquired a CPU or device mapping.
+        let mut receipt = None;
+        unsafe { plot.unwrap().retire().begin_return(&mut receipt) }
+            .ok()
+            .unwrap();
+        let receipt = receipt.unwrap();
+        assert_eq!(receipt.finish(Fast).unwrap().allocation, new);
+        receipt.acknowledge().unwrap();
+        assert_eq!(allowance.balance().unwrap(), balance);
+        metal::boot::treaty::write(
+            "PASS independent Loader Cell refunded, exact physical range reissued and returned\n",
+        );
     }
 }
 
@@ -364,10 +430,11 @@ pub(super) fn check(
     let storage = unsafe {
         (&mut *(&raw mut CELL)).write(CellStorage::for_ordinary(&mut *(&raw mut USES)).unwrap())
     };
+    let before = funding.allowance.balance().unwrap().occupied().get();
     let physical = extent(RAM, RAM + BYTES);
     let (object, cell, _) = unsafe {
         ordinary_ram::publish_shared(
-            &funding.allowance,
+            funding.allowance,
             physical,
             mapped,
             storage,
@@ -387,7 +454,7 @@ pub(super) fn check(
     );
     let (grant, _) = object
         .issue_access(
-            RootSupply::new(funding.grants, &HOLDING),
+            RootSupply::new(funding.records.pend, &HOLDING),
             bytes,
             request,
             Fast,
@@ -412,7 +479,10 @@ pub(super) fn check(
     assert_eq!(use_state.phase, ViewPhase::Active);
     assert_eq!(use_state.rights, Rights::READ_WRITE);
     assert_eq!(use_state.access, access);
-    assert_eq!(funding.allowance.balance().unwrap().occupied().get(), BYTES);
+    assert_eq!(
+        funding.allowance.balance().unwrap().occupied().get(),
+        before + BYTES
+    );
 
     // Read the real retained leaf table through its original Normal RAM
     // relationship. RV64 may update A/D on valid leaves; no software editor
@@ -454,6 +524,7 @@ pub(super) fn check(
     Mapping {
         view,
         funding,
+        occupied: before + BYTES,
         _object: object,
         _grant: grant,
     }
@@ -467,7 +538,7 @@ impl Mapping {
         );
         assert_eq!(
             self.funding.allowance.balance().unwrap().occupied().get(),
-            BYTES
+            self.occupied
         );
     }
 }

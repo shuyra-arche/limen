@@ -88,7 +88,11 @@ impl UseReceiver {
         let access = {
             let mut locked = slot.locked(held);
             let ordinary = cell.state(&mut locked)?.ordinary_mut()?;
-            if !matches!(ordinary.record()?.storage, GeneralMaterial::Retained(_)) {
+            if !matches!(
+                (&ordinary.record()?.storage, audience),
+                (GeneralMaterial::Retained(_), _)
+                    | (GeneralMaterial::Unmapped, Audience::Context(_))
+            ) {
                 return Err(Error::Access);
             }
             ordinary

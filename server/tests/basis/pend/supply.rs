@@ -52,6 +52,10 @@ impl<P: Copy + Send + Sync + 'static> Storage<P> {
         assert_eq!(physical.length(), ByteLength::new(8192));
         let middle = physical.start().advance(ByteLength::new(4096)).unwrap();
         let (records, edges) = physical.split(middle).unwrap();
+        self.spending = [
+            InitialSpend::new().within(records),
+            InitialSpend::new().within(edges),
+        ];
         let records = unsafe {
             group(
                 allowance,

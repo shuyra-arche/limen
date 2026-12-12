@@ -210,7 +210,12 @@ impl<'held> ConversionOutput<'held> {
         allocation: Plot,
         storage: RetainedRange<'static>,
     ) -> Cell {
-        self.slot
-            .install_ordinary(held, self.publication, allocation, storage, None)
+        self.slot.install_ordinary(
+            held,
+            self.publication,
+            allocation,
+            GeneralMaterial::Retained(storage),
+            None,
+        )
     }
 }

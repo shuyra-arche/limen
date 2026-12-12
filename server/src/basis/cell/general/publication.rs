@@ -440,3 +440,80 @@ impl Published<CellObject> {
         })
     }
 }
+
+/// A fully initialized private Cell awaiting actual retirement of its
+/// construction access. It has no public grant or retained CPU address.
+#[must_use]
+pub struct PreparedCell(PrivateCell);
+
+impl PreparedCell {
+    pub fn id(&self) -> CellId {
+        self.0.id()
+    }
+
+    /// # Safety
+    /// The original construction mapping and all writable aliases must be
+    /// closed, including translation and visibility obligations for this
+    /// exact allocation. Retain this owner while completion is uncertain.
+    pub unsafe fn confirm_closed(self) -> PrivateCell {
+        self.0
+    }
+}
+
+impl CellStorage {
+    /// Initialize from a short, exclusive CPU borrow. On failure the original
+    /// Plot and borrow return together. On success only the private slot owns
+    /// the Plot. The mapping owner retains its independent unmap obligation.
+    pub fn prepare_private<'a>(
+        &'static self,
+        issuer: Handle,
+        mut material: MappedStorage<'a>,
+        image: Option<&[u8]>,
+        mode: TurnMode,
+    ) -> Result<PreparedCell, (MappedStorage<'a>, Error)> {
+        use crate::basis::cell::{GeneralMaterial, full_range};
+        use crate::utils::allocator::treaty::{InitialAccess, RamPurpose};
+        let mut workspace = TurnWorkspace::<3>::new();
+        let mut plan = workspace.plan();
+        if let Err(error) = issuer.plan_initial_access(&mut plan) {
+            return Err((material, error.into()));
+        }
+        self.plan(&mut plan);
+        let (access, rights) = if let Some(image) = image {
+            if material.initialize_image(image).is_err() {
+                return Err((material, Error::Scope));
+            }
+            (InitialAccess::ReadExecute, Rights::READ_EXECUTE)
+        } else {
+            material.clear();
+            (InitialAccess::ReadWrite, Rights::READ_WRITE)
+        };
+        let mut original = Some(material);
+        let result = plan.acquire(mode, |held| {
+            if issuer.initial_access(held, original.as_ref().unwrap(), RamPurpose::Cell)? != access
+            {
+                return Err(Error::Scope);
+            }
+            let publication = self.preflight_ordinary(held)?;
+            let (allocation, _mapping) = original.take().unwrap().into_parts();
+            let cell = self.install_ordinary(
+                held,
+                publication,
+                allocation,
+                GeneralMaterial::Unmapped,
+                None,
+            );
+            let permit = CellPermit {
+                cell: cell.reference(),
+                range: full_range(cell.physical()),
+                rights,
+                audience: None,
+            };
+            Ok(PreparedCell(PrivateCell::new(cell, permit)))
+        });
+        result
+            .map_err(Error::from)
+            .and_then(core::convert::identity)
+            .map_err(|error| (original.expect("uncommitted preparation"), error))
+    }
+}

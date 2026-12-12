@@ -1,25 +1,15 @@
 //! RV64 material, processor startup and retirement evidence.
-use super::{Context, PAGE, private_stack, tables};
+use super::{Context, PAGE, pend, private_stack, tables};
 use core::{arch::global_asm, mem::MaybeUninit, ptr, slice};
 use guest::LocalStorage;
 use limen_server::{
-    basis::{
-        nest::DeckPermit,
-        pend::{HoldingAccess, Pend, PendPool},
-        unit::UnitPermit,
-    },
+    basis::{nest::DeckPermit, pend::HoldingAccess, unit::UnitPermit},
     entry::{
         boot::{self, observer},
         hook,
     },
     units::request::Grant,
-    utils::{
-        allocator::treaty::{
-            Allowance,
-            pool::{GroupReceipt, GroupSlot, Pool, Stable},
-        },
-        sync::treaty::Supply,
-    },
+    utils::{allocator::treaty::Allowance, sync::treaty::Supply},
 };
 use metal::{
     boot::treaty::write,
@@ -41,52 +31,27 @@ pub(super) const fn window_end() -> u64 {
     UNIT_RAM + 2 * PAGE
 }
 
-type Records<P> = Pool<'static, Stable<Pend<P>>>;
-type RecordGroup<P> = GroupSlot<'static, Stable<Pend<P>>>;
-
 pub(super) struct Funding {
     early_stack: metal::model::PhysicalRange,
-    routes: &'static PendPool<Grant>,
-    units: &'static PendPool<UnitPermit>,
-    _allowances: [Allowance; 2],
-    _receipts: [GroupReceipt; 2],
+    routes: pend::Funding<Grant>,
+    units: pend::Funding<UnitPermit>,
     clock: Counter<'static>,
     pub(super) minor: (usize, HartService),
 }
 
-pub(super) fn fund(boot: &guest::Boot<'_>) -> Funding {
-    static mut ROUTES: [RecordGroup<Grant>; 1] = [GroupSlot::EMPTY];
-    static mut UNITS: [RecordGroup<UnitPermit>; 1] = [GroupSlot::EMPTY];
-    static mut ROUTE_POOL: MaybeUninit<Records<Grant>> = MaybeUninit::uninit();
-    static mut UNIT_POOL: MaybeUninit<Records<UnitPermit>> = MaybeUninit::uninit();
-    static mut ROUTE_GRANTS: MaybeUninit<PendPool<Grant>> = MaybeUninit::uninit();
-    static mut UNIT_GRANTS: MaybeUninit<PendPool<UnitPermit>> = MaybeUninit::uninit();
-
-    let (mut route_material, mut route_allowance, mut route_receipt) = (None, None, None);
-    let (mut unit_material, mut unit_allowance, mut unit_receipt) = (None, None, None);
-    let (routes, _, _) = unsafe {
-        super::pool::install_at(
-            boot,
-            ROUTE_RAM,
-            &mut *(&raw mut ROUTES),
-            &mut route_material,
-            &mut route_allowance,
-            &mut route_receipt,
+pub(super) fn fund(boot: &guest::Boot<'_>, allowance: &Allowance) -> Funding {
+    static mut ROUTES: pend::Storage<Grant> = pend::Storage::new();
+    static mut UNITS: pend::Storage<UnitPermit> = pend::Storage::new();
+    let routes = unsafe {
+        (&mut *(&raw mut ROUTES)).fund(allowance, super::extent(ROUTE_RAM, UNIT_RAM), super::mapped)
+    };
+    let units = unsafe {
+        (&mut *(&raw mut UNITS)).fund(
+            allowance,
+            super::extent(UNIT_RAM, window_end()),
+            super::mapped,
         )
     };
-    let (units, _, _) = unsafe {
-        super::pool::install_at(
-            boot,
-            UNIT_RAM,
-            &mut *(&raw mut UNITS),
-            &mut unit_material,
-            &mut unit_allowance,
-            &mut unit_receipt,
-        )
-    };
-    let edges = unsafe { (&*(&raw const super::EDGE_POOL)).assume_init_ref() };
-    let routes = unsafe { (&mut *(&raw mut ROUTE_POOL)).write(routes) };
-    let units = unsafe { (&mut *(&raw mut UNIT_POOL)).write(units) };
     let dtb = boot.device_tree().unwrap();
     // The native root transition retains this immutable source in both roots.
     let bytes: &'static [u8] =
@@ -112,10 +77,8 @@ pub(super) fn fund(boot: &guest::Boot<'_>) -> Funding {
     Funding {
         minor: (peer, hsm),
         early_stack,
-        routes: unsafe { (&mut *(&raw mut ROUTE_GRANTS)).write(PendPool::new(routes, edges)) },
-        units: unsafe { (&mut *(&raw mut UNIT_GRANTS)).write(PendPool::new(units, edges)) },
-        _allowances: [route_allowance.unwrap(), unit_allowance.unwrap()],
-        _receipts: [route_receipt.unwrap(), unit_receipt.unwrap()],
+        routes,
+        units,
         clock,
     }
 }
@@ -324,7 +287,7 @@ pub(super) fn enter(
     let installed = boot::Installed {
         binding,
         grant,
-        supply: unsafe { runtime::material(funding.routes, funding.units) },
+        supply: unsafe { runtime::material(funding.routes.pend, funding.units.pend) },
         payload: boot::Payload {
             image,
             work: observer::work_entry,

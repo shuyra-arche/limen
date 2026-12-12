@@ -6,8 +6,7 @@ use {
         basis::pend::initial::{Handle, Initial, InitialSpend, Revoker},
         utils::{
             allocator::treaty::{
-                AllocationConstruction, Allowance, LookupObservation, MappedStorage, RamPurpose,
-                Request, Search,
+                AllocationConstruction, Allowance, LookupObservation, MappedStorage,
                 pool::{GroupId, GroupReceipt, GroupSlot, Pool},
             },
             sync::treaty::TurnMode::Fast,
@@ -65,29 +64,16 @@ pub(crate) unsafe fn group<T>(
     }
     .unwrap();
     let spending = spending.unwrap();
-    let request = Request::new(
-        ByteLength::new(PAGE),
-        Alignment::new(PAGE).unwrap(),
-        physical,
-        None,
-        RamPurpose::Metadata,
-    )
-    .unwrap();
-    let mut observations = [LookupObservation::EMPTY; 1];
-    let mut lookup = allowance
-        .source()
-        .lookup(request, None, &mut observations)
+    let mut observations = [LookupObservation::EMPTY; 2];
+    spending
+        .allocate(
+            physical,
+            Alignment::new(physical.length().get()).unwrap(),
+            construction,
+            &mut observations,
+            Fast,
+        )
         .unwrap();
-    let candidate = loop {
-        match lookup.step().unwrap() {
-            Search::Candidate(candidate) => break candidate,
-            Search::Pending => {}
-            Search::NoRange => panic!("original metadata page is available"),
-        }
-    };
-    assert_eq!(candidate.physical(), physical);
-    let id = spending.reserve(candidate, construction, Fast).unwrap();
-    assert_eq!(spending.issue(construction, Fast), Ok(id));
     let mut allocation = None;
     unsafe { construction.take(&mut allocation) }.unwrap();
     let mut material = Some(

@@ -11,16 +11,10 @@ use {
                 self, DeckClose, DeckPermit, DeckPublication, DeckStorage, LinkStorage,
                 MemoStorage, Nest, NestClose, NestDestination, SpanStorage, ViewStorage,
             },
-            pend::{EdgeMaterial, HoldingAccess, HoldingSlot, Pend, PendPool, RootSupply},
+            pend::{HoldingAccess, HoldingSlot, RootSupply},
         },
         cross::custody::internal::{Effects, Source},
-        utils::{
-            allocator::treaty::{
-                Allowance, RegionDescription,
-                pool::{GroupReceipt, GroupSlot, Pool, Stable},
-            },
-            sync::treaty::TurnMode::Fast,
-        },
+        utils::{allocator::treaty::RegionDescription, sync::treaty::TurnMode::Fast},
     },
     metal::{
         boot::treaty,
@@ -43,8 +37,9 @@ use {
 
 #[path = "../../material/memory.rs"]
 mod memory;
-#[path = "../../material/pool.rs"]
-mod pool;
+#[path = "../../../../basis/pend/supply.rs"]
+#[allow(dead_code)]
+mod pend;
 use memory::{extent, mapped, retirement};
 mod private_stack;
 mod production;
@@ -78,12 +73,7 @@ static mut VIEWS: ViewStorage<1> = ViewStorage::new();
 static mut DECK_INDEX: DeckStorage<1> = DeckStorage::new();
 static mut LINKS: LinkStorage<1> = LinkStorage::new();
 static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
-static mut EDGE_GROUP: [GroupSlot<'static, EdgeMaterial>; 1] = [GroupSlot::EMPTY];
-static mut EDGE_POOL: MaybeUninit<Pool<'static, EdgeMaterial>> = MaybeUninit::uninit();
-type LocalRecords = Stable<Pend<DeckPermit>>;
-static mut DECK_GROUP: [GroupSlot<'static, LocalRecords>; 1] = [GroupSlot::EMPTY];
-static mut DECK_POOL: MaybeUninit<Pool<'static, LocalRecords>> = MaybeUninit::uninit();
-static mut DECK_SUPPLY: MaybeUninit<PendPool<DeckPermit>> = MaybeUninit::uninit();
+static mut RECORDS: pend::Storage<DeckPermit> = pend::Storage::new();
 
 unsafe extern "C" {
     static limen_test_image_entry: u8;
@@ -92,42 +82,7 @@ unsafe extern "C" {
     static _limen_low_edge: u8;
 }
 
-struct Funding {
-    supply: &'static PendPool<DeckPermit>,
-    allowances: [Allowance; 2],
-    _receipts: [GroupReceipt; 2],
-}
-
-fn fund(boot: &Boot<'_>) -> Funding {
-    let (mut edge_allocation, mut edge_allowance, mut edge_receipt) = (None, None, None);
-    let (mut deck_allocation, mut deck_allowance, mut deck_receipt) = (None, None, None);
-    unsafe {
-        let (edges, _, _) = pool::install_at(
-            boot,
-            EDGES,
-            &mut *(&raw mut EDGE_GROUP),
-            &mut edge_allocation,
-            &mut edge_allowance,
-            &mut edge_receipt,
-        );
-        let edges = (&mut *(&raw mut EDGE_POOL)).write(edges);
-        let (records, _, _) = pool::install_at(
-            boot,
-            DECKS,
-            &mut *(&raw mut DECK_GROUP),
-            &mut deck_allocation,
-            &mut deck_allowance,
-            &mut deck_receipt,
-        );
-        let records = (&mut *(&raw mut DECK_POOL)).write(records);
-        let supply = (&mut *(&raw mut DECK_SUPPLY)).write(PendPool::new(records, edges));
-        Funding {
-            supply,
-            allowances: [edge_allowance.unwrap(), deck_allowance.unwrap()],
-            _receipts: [edge_receipt.unwrap(), deck_receipt.unwrap()],
-        }
-    }
-}
+type Funding = pend::Funding<DeckPermit>;
 
 struct Handoff {
     entry: Option<BootEntry>,
@@ -283,17 +238,24 @@ fn construct(
         assert_eq!(description.physical, scope);
         description
     });
-    let mut tree = tables::Trees::qualify(boot, early_tables);
-    let funding = fund(boot);
-    let stack = crate::PRIVATE_STACK_HANDOFF.then(|| private_stack::fund(boot));
+    let mut tree = tables::Trees::qualify(
+        boot,
+        early_tables,
+        extent(window.start().get(), end.min(EARLY_TABLES)),
+    );
+    let allowance = tree.allowance;
+    let funding =
+        unsafe { (&mut *(&raw mut RECORDS)).fund(allowance, extent(EDGES, DECKS), mapped) };
+    let stack = crate::PRIVATE_STACK_HANDOFF.then(|| private_stack::fund(allowance));
     CLOSED.close().unwrap();
     let first = crate::DISPATCHER_HANDOFF.then(|| {
         (
-            private_stack::prepare_arguments(private_stack::fund(boot), &cage),
-            production::fund(boot),
+            private_stack::prepare_arguments(private_stack::fund(allowance)),
+            production::fund(boot, allowance),
         )
     });
 
+    tree.account_material();
     tree.identity(
         extent(low_entry as u64, low_read_only as u64),
         LeafAccess::ReadExecute,
@@ -479,7 +441,7 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
             "M2 RV64 predecessor={:#x} successor={:#x} charged-table-pages={} high-sp={:#x} vector={:#x} private-va={:#x}",
             original.bits(),
             current.bits(),
-            tree.charged / PAGE,
+            tree.table_pages(),
             sp,
             vector,
             PRIVATE
@@ -492,7 +454,7 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
     }
     if let Some(successor) = successor.take() {
         let (arguments, funding) = first.take().unwrap();
-        let writer = arguments.writer(tree, custody);
+        let writer = arguments.writer(tree, custody, cage);
         let early_tables = tree.boot_tables(early_tables.take().unwrap());
         production::enter(
             successor,
@@ -570,7 +532,7 @@ fn publish_root(
         )
     };
     let destination = NestDestination::new(cage.directory(), &CLOSE);
-    let supply = DeckPublication::new(RootSupply::new(funding.supply, &DECK_HOLDING), &DECK_CLOSE);
+    let supply = DeckPublication::new(RootSupply::new(funding.pend, &DECK_HOLDING), &DECK_CLOSE);
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
     let (active, effects, reason) = nest
         .publish(destination, active, effects, &REJECT, supply, Fast)
@@ -586,7 +548,7 @@ fn publish_root(
             active,
             effects,
             &SOURCE,
-            DeckPublication::new(RootSupply::new(funding.supply, &DECK_HOLDING), &DECK_CLOSE),
+            DeckPublication::new(RootSupply::new(funding.pend, &DECK_HOLDING), &DECK_CLOSE),
             Fast,
         )
         .ok()
@@ -598,13 +560,6 @@ fn publish_root(
         tree.allowance.balance().unwrap().occupied().get(),
         tree.charged
     );
-    assert!(
-        funding
-            .allowances
-            .iter()
-            .all(|owner| owner.balance().unwrap().occupied().get() == PAGE)
-    );
-
     static mut CUSTODY: MaybeUninit<private_stack::ResidentCustody> = MaybeUninit::uninit();
     let custody = unsafe { (&mut *(&raw mut CUSTODY)).write(custody) };
     (custody, grant)

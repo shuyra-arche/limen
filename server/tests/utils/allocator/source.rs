@@ -4073,3 +4073,76 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
     }
     assert_eq!(allowance.balance(), Ok(balance));
 }
+
+#[test]
+fn spending_window_is_rechecked_before_the_original_charge() {
+    use crate::utils::allocator::treaty::AllocationConstruction;
+    let mut initial = None;
+    let (source, allowance) = source(&mut initial, 8 * PAGE);
+    let candidate = metadata_candidate(source);
+    let space = Box::leak(Box::new(InitialSpend::new().within(pages(4, 5))));
+    let (mut spending, mut closing) = (None, None);
+    unsafe {
+        space.publish_initial(
+            &allowance,
+            ByteLength::new(PAGE),
+            Alignment::new(PAGE).unwrap(),
+            InitialPend {
+                spending: &mut spending,
+                closing: &mut closing,
+            },
+            Fast,
+        )
+    }
+    .unwrap();
+    let before = allowance.balance().unwrap();
+    let position = Box::leak(Box::new(AllocationConstruction::new()));
+    assert_eq!(
+        spending.unwrap().reserve(candidate, position, Fast),
+        Err(PendError::Source(Error::PermitLimit))
+    );
+    assert_eq!(allowance.balance(), Ok(before));
+    closing.unwrap().revoke().unwrap();
+    spending.unwrap().release().unwrap();
+}
+
+#[test]
+fn temporary_cell_borrow_ends_before_release_and_exact_reissue() {
+    use crate::basis::cell::{CellReturn, CellStorage, UseStorage};
+    let allowance = cell_allowance();
+    let before = allowance.balance().unwrap();
+    let slot = Box::leak(Box::new(
+        CellStorage::for_ordinary(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
+    ));
+    let exit = Box::leak(Box::new(CellReturn::new()));
+    let mut previous = None;
+    for _ in 0..2 {
+        let (material, handle, revoker) = one_cell_page(&allowance);
+        let allocation = material.id();
+        let physical = material.physical();
+        let prepared = slot
+            .prepare_private(handle, material, None, Fast)
+            .ok()
+            .unwrap();
+        let id = prepared.id();
+        revoker.revoke().unwrap();
+        handle.release().unwrap();
+        // Exclusive fixture memory has no hardware or other CPU users.
+        let private = unsafe { prepared.confirm_closed() };
+        private.release(exit, Fast).ok().unwrap();
+        let mut retired = None;
+        if let Some((old, old_allocation, old_physical)) = previous {
+            assert_eq!(physical, old_physical);
+            assert_ne!(id, old);
+            assert_ne!(allocation, old_allocation);
+            assert!(unsafe { exit.retire(old, &mut retired, Fast) }.is_err());
+            assert!(retired.is_none());
+        }
+        unsafe { exit.retire(id, &mut retired, Fast) }.unwrap();
+        let receipt = begin_return(retired.unwrap());
+        receipt.finish(Fast).unwrap();
+        receipt.acknowledge().unwrap();
+        assert_eq!(allowance.balance(), Ok(before));
+        previous = Some((id, allocation, physical));
+    }
+}

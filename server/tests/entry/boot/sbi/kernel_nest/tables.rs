@@ -17,7 +17,7 @@ use {
         utils::{
             allocator::treaty::{
                 AllocationConstruction, Allocator, Allowance, Config, LookupObservation,
-                MappedStorage, RamPurpose, RegionDescription, Request, Search,
+                MappedStorage, RegionDescription,
             },
             sync::treaty::TurnMode::Fast,
         },
@@ -33,13 +33,14 @@ use {
 
 pub(super) const FORMAT: Format = Format::Sv39;
 const BASE: u64 = 0x8460_0000;
-const NODES: usize = 14;
-const ROOT_PAGES: u64 = 8;
+const NODES: usize = 19;
+const ROOT_PAGES: u64 = 12;
 const PAGES: u64 = ROOT_PAGES + NODES as u64 + 1;
 type Store = OwnedTable<CellPage>;
 type Branch = OwnedBranch<CellPage>;
 
-static SPEND: InitialSpend = InitialSpend::for_page_tables();
+static mut SPEND: MaybeUninit<InitialSpend> = MaybeUninit::uninit();
+static mut ALLOWANCE: MaybeUninit<Allowance> = MaybeUninit::uninit();
 static CELLS: [CellStorage; NODES + 1] = [const { CellStorage::for_table() }; NODES + 1];
 static BUILD: [AllocationConstruction; NODES + 1] =
     [const { AllocationConstruction::new() }; NODES + 1];
@@ -65,7 +66,8 @@ struct Node {
 }
 
 pub(super) struct Trees {
-    allowance: Allowance,
+    pub(super) allowance: &'static Allowance,
+    prepaid: u64,
     handle: Handle,
     closing: Revoker,
     nodes: [Option<Node>; NODES],
@@ -73,29 +75,29 @@ pub(super) struct Trees {
 }
 
 impl Trees {
-    pub(super) fn qualify(boot: &Boot<'_>, early: Option<RegionDescription>) -> Self {
-        let evidence = retirement(boot, range());
+    pub(super) fn qualify(
+        boot: &Boot<'_>,
+        early: Option<RegionDescription>,
+        scope: PhysicalRange,
+    ) -> Self {
+        let evidence = retirement(boot, scope);
         let mut descriptions = [None];
         let mut regions = boot
             .regions(ByteLength::new(PAGE), Some(&evidence), &mut descriptions)
             .unwrap();
-        assert!(
-            regions
-                .entries()
-                .map(|region| region.physical)
-                .eq([range()])
-        );
+        assert!(regions.entries().map(|region| region.physical).eq([scope]));
         let delayed = early.map_or(0, |region| region.physical.length().get() / PAGE);
+        let pages = scope.length().get() / PAGE;
         let config = Config {
             granule: ByteLength::new(PAGE),
-            maximum: ByteLength::new((PAGES + delayed) * PAGE),
+            maximum: ByteLength::new((pages + delayed) * PAGE),
             regions: 1 + usize::from(early.is_some()),
-            grains: (PAGES + delayed) as usize,
-            roots: 8,
-            allocations: NODES + 1,
-            returns: NODES + 1,
+            grains: (pages + delayed) as usize,
+            roots: 24,
+            allocations: NODES + 10,
+            returns: NODES + 10,
             allowances: 1,
-            edits: 128,
+            edits: 256,
         };
         let backing = extent(BASE, BASE + ROOT_PAGES * PAGE);
         assert!(config.layout().unwrap().size().div_ceil(PAGE as usize) <= ROOT_PAGES as usize);
@@ -104,19 +106,22 @@ impl Trees {
             regions.allocator(
                 &mut Some(mapped(backing)),
                 config,
-                (NODES + 1) as u64 * PAGE,
+                (pages - ROOT_PAGES) * PAGE,
                 &mut allowance,
                 &mut [],
             )
         }
         .unwrap()
         .unwrap();
-        let allowance = allowance.unwrap();
+        let allowance = unsafe { (&mut *(&raw mut ALLOWANCE)).write(allowance.unwrap()) };
+        let spend = unsafe {
+            (&mut *(&raw mut SPEND)).write(InitialSpend::for_page_tables().within(range()))
+        };
         let mut spending = None;
         let mut closing = None;
         unsafe {
-            SPEND.publish_initial(
-                &allowance,
+            spend.publish_initial(
+                allowance,
                 ByteLength::new(PAGE),
                 Alignment::new(PAGE).unwrap(),
                 Initial {
@@ -131,11 +136,17 @@ impl Trees {
             allowance,
             handle: spending.unwrap(),
             closing: closing.unwrap(),
+            prepaid: 0,
             nodes: [None; NODES],
             used: 0,
         };
         tree.check_unused();
         tree
+    }
+
+    pub(super) fn account_material(&mut self) {
+        assert_eq!(self.used, 0);
+        self.prepaid = self.allowance.balance().unwrap().occupied().get();
     }
 
     fn check_unused(&mut self) {
@@ -156,7 +167,7 @@ impl Trees {
     }
 
     fn allocate(&self, slot: usize, level: usize, prefix: u64) -> Node {
-        allocate(&self.allowance, self.handle, slot, level, prefix)
+        allocate(self.handle, slot, level, prefix)
     }
 
     fn node(&mut self, level: usize, va: u64) -> Node {
@@ -268,7 +279,7 @@ impl Trees {
             .find(|node| node.level == 2)
             .unwrap();
         let retained = unsafe { QualifiedRoot::prepare(root.table, root.id, Fast) }.unwrap();
-        let charged = self.used as u64 * PAGE;
+        let charged = self.prepaid + self.used as u64 * PAGE;
         assert_eq!(self.allowance.balance().unwrap().occupied().get(), charged);
         Owner {
             retained: Some(retained),
@@ -286,13 +297,13 @@ pub(super) struct Owner {
     pub(super) retained: Option<QualifiedRoot<CellPage>>,
     pub(super) physical: PhysicalAddress,
     pub(super) charged: u64,
-    pub(super) allowance: Allowance,
+    pub(super) allowance: &'static Allowance,
     handle: Handle,
     used: usize,
     _closing: Revoker,
 }
 
-fn allocate(allowance: &Allowance, handle: Handle, slot: usize, level: usize, prefix: u64) -> Node {
+fn allocate(handle: Handle, slot: usize, level: usize, prefix: u64) -> Node {
     let start = BASE + (ROOT_PAGES + slot as u64) * PAGE;
     let physical = extent(start, start + PAGE);
     let store = unsafe { &mut *(&raw mut STORES).cast::<MaybeUninit<Store>>().add(slot) };
@@ -303,7 +314,6 @@ fn allocate(allowance: &Allowance, handle: Handle, slot: usize, level: usize, pr
         &mut branches[..]
     };
     let (table, id) = construct(
-        allowance.source(),
         handle,
         physical,
         &BUILD[slot],
@@ -327,33 +337,22 @@ fn allocate(allowance: &Allowance, handle: Handle, slot: usize, level: usize, pr
 }
 
 fn construct(
-    source: &'static Allocator,
     handle: Handle,
     physical: PhysicalRange,
     construction: &'static AllocationConstruction,
     cell: &'static CellStorage,
     table: &'static Store,
 ) -> (&'static Store, TableId) {
-    let request = Request::new(
-        ByteLength::new(PAGE),
-        Alignment::new(PAGE).unwrap(),
-        physical,
-        None,
-        RamPurpose::PageTable,
-    )
-    .unwrap();
     let mut observations = [LookupObservation::EMPTY; 2];
-    let mut lookup = source.lookup(request, None, &mut observations).unwrap();
-    let candidate = loop {
-        match lookup.step().unwrap() {
-            Search::Candidate(candidate) => break candidate,
-            Search::Pending => {}
-            Search::NoRange => panic!("original table capacity"),
-        }
-    };
-    assert_eq!(candidate.physical(), physical);
-    let allocation = handle.reserve(candidate, construction, Fast).unwrap();
-    assert_eq!(handle.issue(construction, Fast), Ok(allocation));
+    let allocation = handle
+        .allocate(
+            physical,
+            Alignment::new(PAGE).unwrap(),
+            construction,
+            &mut observations,
+            Fast,
+        )
+        .unwrap();
     let mut received = None;
     unsafe { construction.take(&mut received) }.unwrap();
     let material = unsafe { MappedStorage::prepare(received.take().unwrap(), mapped(physical)) }
@@ -434,7 +433,6 @@ impl BootTables {
         let table = unsafe { &mut *(&raw mut RECYCLE_STORE) };
         let branches = unsafe { &mut *(&raw mut RECYCLE_BRANCHES) };
         let (table, id) = construct(
-            source,
             handle,
             old_root,
             &RECYCLE_BUILD,
@@ -450,10 +448,32 @@ impl BootTables {
 }
 
 impl Owner {
+    pub(super) fn table_pages(&self) -> usize {
+        self.used
+    }
     pub(super) fn boot_tables(&self, description: RegionDescription) -> BootTables {
+        static mut RECYCLE: MaybeUninit<InitialSpend> = MaybeUninit::uninit();
+        static mut CLOSE: Option<Revoker> = None;
+        let mut spending = None;
+        unsafe {
+            let spend = (&mut *(&raw mut RECYCLE))
+                .write(InitialSpend::for_page_tables().within(description.physical));
+            spend
+                .publish_initial(
+                    self.allowance,
+                    ByteLength::new(PAGE),
+                    Alignment::new(PAGE).unwrap(),
+                    Initial {
+                        spending: &mut spending,
+                        closing: &mut *(&raw mut CLOSE),
+                    },
+                    Fast,
+                )
+                .unwrap();
+        }
         BootTables {
             source: self.allowance.source(),
-            handle: self.handle,
+            handle: spending.unwrap(),
             description,
         }
     }
@@ -466,14 +486,8 @@ impl Owner {
     ) -> ((&'static Store, TableId), PhysicalAddress) {
         assert!(self.used + 2 <= NODES);
         let prefix = address.get() >> 30;
-        let middle = allocate(&self.allowance, self.handle, self.used, 1, prefix);
-        let leaf = allocate(
-            &self.allowance,
-            self.handle,
-            self.used + 1,
-            0,
-            address.get() >> 21,
-        );
+        let middle = allocate(self.handle, self.used, 1, prefix);
+        let leaf = allocate(self.handle, self.used + 1, 0, address.get() >> 21);
         self.used += 2;
         let index = FORMAT.index(address, 1).unwrap();
         middle
