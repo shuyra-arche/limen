@@ -76,3 +76,41 @@ The [Host contracts](../server/tests/units/) check replay, sequence exhaustion,
 shutdown and retirement. The RV64 [routed scenarios](../server/tests/units/routed/)
 run inside `owned-root`. Run `view-withdrawal` for native projection settlement.
 See the [verification guide](../server/tests/README.md) for the guest commands.
+
+## Reviewing a transition
+
+Start with the owner of the fact that changes. Identify the original object and
+round, the request, its guard and the point where the change becomes visible.
+A refused admission leaves the previous obligations intact. Once an effect
+may have escaped, retain enough information to retry or settle that exact
+effect. Check which owner can release each resource and whether a duplicate is
+a replay, a no-op or stale. Capture those cases in tests using the same
+operations that production uses.
+
+For example, a hardware claim and a deferred notification can finish in
+either order. A second notification can arrive while a worker owns the first
+batch. Keep the claim separate from the batch, allow one coalesced successor
+and retain the batch identity through close. A live worker publishes the
+original batch or gives it back for retry. Shutdown cancels queued work and
+still waits for the active worker and hardware completion. Retiring a route
+also requires a confirmed controller return.
+
+Yield and routed submission share only the ordering of a nonzero sequence
+relative to the watermark. The Route owns closure, return reservations and
+admission. Yield owns its local retained result. In particular, after Forget,
+the successor of a Yield can run immediately while the successor of a routed
+request can still encounter an outstanding return.
+
+## Review of joint transitions
+
+| Owner and operation | Commit and protected invariant | Rejection or retry to exercise |
+| --- | --- | --- |
+| [Unit](../server/src/basis/unit/lifecycle.rs) ending | Begin retains execution and the original End. Finish transfers the material once after external settlement. | Repeating the same End succeeds. A different End is refused. A repeated finish returns no material. |
+| [Room](../server/src/basis/room/admission/park.rs) call departure | The original Occupancy may arm before Vacate. Only Waiting can settle. Under the joint Turn delivery publishes to the Unit and enqueues once. Withdrawal closes the gate and releases admission. | Before Vacate return Busy. A stale Occupancy cannot settle the successor. |
+| [Sign](../server/src/basis/sign/tock/mod.rs) resolution | One Tock retains the first decision. Source cleanup and deadline cleanup outlive the decision. | Event, timeout and cancellation compete. A late source must preserve the first decision and cannot free a linked record. |
+| [Pend](../server/src/basis/pend/holding/position.rs) holding supply | Reserve consumes a fresh generation at a vacant position. Authority and original holding material have separate lifetimes. | Reject an occupied position or exhausted generation. Release the original holding even after revoke. |
+| [Cage](../server/src/basis/cage/lifecycle.rs) close | Shut retains the generation and starts the close cursor once. A pending use can hold up retirement. | A second close preserves the cursor. A retired generation cannot be republished as the next one. |
+
+Keep these rules at the existing owners. Changes to the order of joint
+publication belong in the coordinating Turn. The local lifecycle alone cannot
+prove that a native departure or mapping removal has completed.
