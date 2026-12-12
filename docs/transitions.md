@@ -11,6 +11,21 @@ controls only. The routed receiver uses the authorized Route to select the
 operand decoding and provider decision. Entry copies the authorized extent
 outside the Turn. The joint admission rechecks the original authority.
 
+[Treaty](../treaty/src/routing.rs) decodes Recall, Forget and Identify and
+validates the numeric span. Sequence zero still reaches the authorized
+history for Poll, Wait and Forget. The [Receipt](../server/src/units/request/receipt.rs)
+selects the right, reads or forgets the record, and decides whether a Wait
+is still pending. [Entry](../server/src/entry/hook/call/receipt.rs) prepares
+the output outside the Turn, then rechecks the current caller, authority
+and decision before publishing a Park. A decision reached during that gap
+keeps its phase even if the output address fails.
+
+The [layout check](../tools/check-layout.sh) checks staged paths and source
+references, including grouped imports. Cross can use its local occupancy
+entry. Entry can import generic request and capture types. Concrete provider
+imports and service-specific decoding belong to Units. This source check
+does not resolve macros or follow arbitrary re-exports.
+
 A successful Yield retains the exact sequence across the leave. Poll and Wait
 observe it. Forget keeps its watermark and ends observation. A replay of the
 retained sequence reports AlreadyPublished. A request for its immediate

@@ -44,6 +44,32 @@ mkdir -p metal/x86_64/src/processor
 git mv metal/src/processor/backend.rs verify/image/backend.rs
 git mv metal/src/processor/inline.rs metal/x86_64/src/processor/
 bash "$checker"
+# The Cross occupancy module has its own entry. Entry may use the generic
+# Units contract and a Treaty module alongside it in one grouped import.
+printf '%s\n' 'use super::{Error, entry::OrdinaryEntry};' \
+    'use crate::{cross::occupancy::entry, basis::unit};' > server/src/cross/local.rs
+printf '%s\n' 'use {limen_treaty::routing::Selector, crate::units::{request::Grant, contract::Input}};' > server/src/entry/generic.rs
+git add server/src
+bash "$checker"
+printf '%s\n' 'use crate::{units::request::Routes};' > server/src/cross/group.rs
+printf '%s\n' 'pub(crate) use crate::{' '    basis::unit,' '    entry as hooks,' '};' > server/src/cross/layers.rs
+printf '%s\n' 'use crate::units::execution::ExecutionProvider;' > server/src/entry/submit.rs
+printf '%s\n' 'use crate::units::communication::sign::SignProvider;' > server/src/entry/wait.rs
+printf '%s\n' 'use crate::{' '    units::{request::Grant, communication as services},' '};' > server/src/entry/group.rs
+printf '%s\n' 'use limen_treaty::{routing::Buffer, units::execution};' > server/src/entry/treaty.rs
+printf '%s\n' 'let _ = Contract::Sign;' > server/src/entry/special.rs
+printf '%s\n' 'use crate::units::contract::Contract::{Execution, Sign};' > server/src/entry/variant.rs
+git add server/src
+# Index-only checks must see the violation even after a worktree edit.
+printf '%s\n' 'use crate::units::request::Routes;' > server/src/entry/submit.rs
+if bash "$checker" >errors 2>&1; then
+    echo 'missed service or reverse-layer dependency' >&2; exit 1
+fi
+for path in cross/{group,layers} entry/{submit,wait,group,treaty,special,variant}; do
+    grep -Fq "server/src/$path.rs" errors || { echo "missed $path" >&2; exit 1; }
+done
+git rm -qf server/src/cross/{group,layers}.rs server/src/entry/{submit,wait,group,treaty,special,variant}.rs
+bash "$checker"
 printf '%s\n' '#[cfg(all(' '    target_arch = "aarch64",' '    limen_target' '))]' > server/src/basis/room/park.rs
 printf '%s\n' 'use metal::memory::{riscv64::context::Context};' > server/src/cross/custody/fault.rs
 printf '%s\n' '#[cfg(any(limen_target, test))]' > server/src/basis/room/model.rs
