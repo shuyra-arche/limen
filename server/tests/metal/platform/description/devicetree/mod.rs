@@ -181,6 +181,4 @@ fn rejects_registers_in_an_unsupported_address_domain() {
 
 mod cpu;
 
-mod riscv64;
-
 mod pci;

@@ -2373,12 +2373,12 @@ pub(super) fn check_timer(
     current: &Current,
     trap: &'static RuntimeTrap,
     clock: &metal::chrono::treaty::Clock,
-    timer: &mut metal::interrupt::riscv64::internal::timer::Timer<'_>,
+    timer: &mut metal_riscv64::interrupt::timer::Timer<'_>,
 ) {
     use core::time::Duration;
-    use metal::{
-        interrupt::riscv64::internal::timer::State,
-        processor::treaty::{UserTimedReturn, UserTimerError},
+    use {
+        metal::processor::treaty::{UserTimedReturn, UserTimerError},
+        metal_riscv64::interrupt::timer::State,
     };
 
     let occupied = current.occupancy().unwrap();

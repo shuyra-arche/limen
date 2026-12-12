@@ -29,18 +29,8 @@ use {
         description::treaty::devicetree::DeviceTree,
         interrupt::{
             riscv64::{
-                external::{
-                    Barrier,
-                    plic::{
-                        ContextSlot, Controller, Destination, Failure, Limits, Route, RouteSlot,
-                        Source, SourceSlot, State,
-                    },
-                },
-                internal::{
-                    ipi::Receiver,
-                    supervisor::Reception,
-                    timer::{State as TimerState, Timer},
-                },
+                external::Barrier,
+                internal::{ipi::Receiver, supervisor::Reception},
             },
             treaty::{ClaimConfirmation, ClaimId, RouteControl},
         },
@@ -52,6 +42,13 @@ use {
             PlicService, RiscvCpus, RuntimeTrap, UserDoorbell, UserIpiStorage, UserPlicResources,
             UserPlicStorage, UserTimerStorage,
         },
+    },
+    metal_riscv64::interrupt::{
+        plic::{
+            ContextSlot, Controller, Destination, Failure, Limits, Route, RouteSlot, Source,
+            SourceSlot, State,
+        },
+        timer::{State as TimerState, Timer},
     },
 };
 
@@ -128,8 +125,8 @@ pub(super) fn check(
     timer: Timer<'static>,
     software: &mut Option<Receiver>,
 ) -> (Timer<'static>, Reception) {
-    static STORAGE: UserPlicStorage = UserPlicStorage::EMPTY;
-    static TIMER: UserTimerStorage = UserTimerStorage::EMPTY;
+    static STORAGE: UserPlicStorage<Controller<'static, 'static>> = UserPlicStorage::EMPTY;
+    static TIMER: UserTimerStorage<Timer<'static>> = UserTimerStorage::EMPTY;
     static SOFTWARE: UserIpiStorage = UserIpiStorage::EMPTY;
     static CAGE: CageStorage = CageStorage::new();
     static mut PLIC: MaybeUninit<Mapping> = MaybeUninit::uninit();

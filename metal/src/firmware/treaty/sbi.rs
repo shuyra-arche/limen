@@ -103,8 +103,9 @@ impl HartService {
 
 #[cfg(limen_firmware = "sbi")]
 impl TimerService {
+    /// # Safety
     /// The consumer owns the current Hart's comparator and its old obligations.
-    pub(crate) fn set(self, count: u64) -> Result<(), isize> {
+    pub unsafe fn set(self, count: u64) -> Result<(), isize> {
         match call(TIMER, 0, count as usize, 0, 0).0 {
             0 => Ok(()),
             error => Err(error),

@@ -3,7 +3,7 @@
 #[cfg(all(limen_target, target_arch = "riscv64"))]
 use crate::memory::access::treaty::register::synchronize_device;
 
-pub mod plic;
+pub mod controller;
 
 /// Ordering for an admitted RV64 I/O mapping. It does not independently
 /// prove a device's posted writes have reached its own completion point.

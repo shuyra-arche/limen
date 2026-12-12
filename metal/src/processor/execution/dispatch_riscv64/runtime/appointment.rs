@@ -10,7 +10,7 @@ use core::{
 
 use crate::{
     boot::handoff::terminal_for_trap,
-    interrupt::riscv64::internal::timer::{State, Timer},
+    interrupt::riscv64::internal::timer::UserTimer,
     processor::{
         execution::runtime::RuntimeTrap,
         treaty::{ProcessorId, try_current_processor},
@@ -24,16 +24,16 @@ use super::user::{
 
 /// Original resident source supply. Its storage is separate from the vector
 /// so unused platforms do not reserve retained-frame storage on each hart.
-pub struct UserTimerStorage {
+pub struct UserTimerStorage<T: UserTimer<'static> + 'static> {
     used: AtomicBool,
-    pub(super) position: UnsafeCell<Option<Appointment>>,
+    pub(super) position: UnsafeCell<Option<Appointment<T>>>,
 }
 
 // Atomic admission grants at most one installed Runtime the position. None
 // of the local access methods can reach it from another hart or trap stack.
-unsafe impl Sync for UserTimerStorage {}
+unsafe impl<T: UserTimer<'static> + 'static> Sync for UserTimerStorage<T> {}
 
-impl UserTimerStorage {
+impl<T: UserTimer<'static> + 'static> UserTimerStorage<T> {
     pub const EMPTY: Self = Self {
         used: AtomicBool::new(false),
         position: UnsafeCell::new(None),
@@ -42,8 +42,8 @@ impl UserTimerStorage {
 
 #[derive(Clone, Copy)]
 pub(super) struct UserAppointment {
-    pub(super) timer: Option<&'static UserTimerStorage>,
-    pub(super) external: Option<&'static super::ext_appointment::UserPlicStorage>,
+    pub(super) timer: Option<&'static dyn TimerSlot>,
+    pub(super) external: Option<&'static dyn super::ext_appointment::ExternalSlot>,
     #[cfg(limen_firmware = "sbi")]
     pub(super) software: Option<&'static super::doorbell::UserIpiStorage>,
 }
@@ -57,8 +57,8 @@ impl UserAppointment {
     };
 }
 
-pub(super) struct Appointment {
-    timer: Timer<'static>,
+pub(super) struct Appointment<T: UserTimer<'static> + 'static> {
+    timer: T,
     period: Duration,
     observed: UserTimerObservation,
     debt: Option<Debt>,
@@ -79,21 +79,21 @@ pub struct UserTimerObservation {
 
 /// Only the original, currently installed runtime may close this appointment.
 #[must_use]
-pub struct UserTimerLease {
+pub struct UserTimerLease<T: UserTimer<'static> + 'static> {
     runtime: &'static RuntimeTrap,
     processor: ProcessorId,
-    storage: &'static UserTimerStorage,
+    storage: &'static UserTimerStorage<T>,
     local: PhantomData<*mut ()>,
 }
 
-impl UserTimerLease {
+impl<T: UserTimer<'static> + 'static> UserTimerLease<T> {
     fn current(&self) -> bool {
         self.runtime.appointment_owner() == Some(self.processor)
             && self
                 .runtime
                 .user_appointment()
                 .timer
-                .is_some_and(|storage| ptr::eq(storage, self.storage))
+                .is_some_and(|storage| ptr::addr_eq(storage, self.storage as &dyn TimerSlot))
     }
 
     /// Diagnostics from completed comparisons only, never entry authority.
@@ -105,7 +105,7 @@ impl UserTimerLease {
     }
 
     /// Return the same quiescent source to its earlier owner.
-    pub fn retire(self) -> Result<Timer<'static>, Self> {
+    pub fn retire(self) -> Result<T, Self> {
         if !self.current() {
             return Err(self);
         }
@@ -120,14 +120,34 @@ impl UserTimerLease {
     }
 }
 
-impl Appointment {
+impl<T: UserTimer<'static> + 'static> Appointment<T> {
     fn idle(&self) -> bool {
-        self.debt.is_none()
-            && self.timer.state() == State::Idle
-            && self.timer.pending() == Ok(false)
+        self.debt.is_none() && self.timer.idle() && self.timer.pending() == Ok(false)
     }
+}
 
-    pub(super) unsafe fn enter(
+pub(super) trait TimerSlot: Sync {
+    /// # Safety
+    /// Only the admitted local runtime may borrow the occupied position.
+    /// Never reenter or retire the appointment during this borrow.
+    unsafe fn owner(&self) -> &mut (dyn ActiveTimer + 'static);
+}
+impl<T: UserTimer<'static> + 'static> TimerSlot for UserTimerStorage<T> {
+    unsafe fn owner(&self) -> &mut (dyn ActiveTimer + 'static) {
+        unsafe { (*self.position.get()).as_mut() }.expect("original local timer")
+    }
+}
+pub(super) trait ActiveTimer {
+    unsafe fn enter(
+        &mut self,
+        runtime: &'static RuntimeTrap,
+        continuation: UserContinuation,
+        admitted: UserSource,
+    ) -> Result<UserTimedReturn, UserContinuation>;
+    fn interrupted(&mut self, capture: UserTimerCapture) -> NativeUserStep;
+}
+impl<T: UserTimer<'static> + 'static> ActiveTimer for Appointment<T> {
+    unsafe fn enter(
         &mut self,
         runtime: &'static RuntimeTrap,
         continuation: UserContinuation,
@@ -161,7 +181,7 @@ impl Appointment {
         }
     }
 
-    pub(super) fn interrupted(&mut self, capture: UserTimerCapture) -> NativeUserStep {
+    fn interrupted(&mut self, capture: UserTimerCapture) -> NativeUserStep {
         let report = capture.report();
         self.observed.completed = self.observed.completed.saturating_add(1);
         self.observed.last = Some((capture.comparison(), report));
@@ -196,18 +216,18 @@ impl RuntimeTrap {
     /// # Safety
     /// The original local source has no other stop/wake obligation. Its
     /// clock and reception remain resident until the returned lease shuts it.
-    pub unsafe fn appoint_user_timer(
+    pub unsafe fn appoint_user_timer<T: UserTimer<'static> + 'static>(
         &'static self,
-        storage: &'static UserTimerStorage,
-        timer: Timer<'static>,
+        storage: &'static UserTimerStorage<T>,
+        timer: T,
         period: Duration,
-    ) -> Result<UserTimerLease, Timer<'static>> {
+    ) -> Result<UserTimerLease<T>, T> {
         let Some(processor) = self.appointment_owner() else {
             return Err(timer);
         };
         if !self.material.sources.timer()
             || timer.source_clock().processor() != processor.get()
-            || timer.state() != State::Idle
+            || !timer.idle()
             || !timer.pending().is_ok_and(|pending| !pending)
             || !crate::interrupt::riscv64::internal::supervisor::all_masked()
             || timer
@@ -278,10 +298,9 @@ impl RuntimeTrap {
     unsafe fn step_timer(
         &'static self,
         continuation: UserContinuation,
-        storage: &'static UserTimerStorage,
+        storage: &'static dyn TimerSlot,
     ) -> Option<NativeUserStep> {
-        let owner = unsafe { (*storage.position.get()).as_mut() }
-            .expect("registered source on the current runtime");
+        let owner = unsafe { storage.owner() };
         Some(
             match unsafe { owner.enter(self, continuation, UserSource::MASKED) }.ok()? {
                 UserTimedReturn::Trap(capture) => NativeUserStep::Trap(capture),

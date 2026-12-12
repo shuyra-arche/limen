@@ -19,10 +19,8 @@ use {
         entry::boot::Boot,
         sync::treaty::{TurnAcquireError, TurnLock},
     },
-    metal::{
-        chrono::riscv64::{counter::Counter, description::RiscvTimebase},
-        interrupt::riscv64::internal::ipi::{Error, Receiver, SendState, Sender, Target, Wake},
-    },
+    metal::interrupt::riscv64::internal::ipi::{Error, Receiver, SendState, Sender, Target, Wake},
+    metal_riscv64::chrono::{counter::Counter, description::RiscvTimebase},
 };
 
 #[path = "../../ipi.rs"]

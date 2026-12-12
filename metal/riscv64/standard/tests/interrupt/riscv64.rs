@@ -1,14 +1,19 @@
-use super::{DeviceTree, Error, Fixture};
+#[path = "../../../../tests/description/devicetree/fixture.rs"]
+mod fixture;
+use fixture::Fixture;
+use metal::description::treaty::devicetree::{DeviceTree, Error};
 
-use metal::{
-    chrono::riscv64::description::RiscvTimebase,
-    memory::mmu::internal::riscv64::{
-        description::{MaximumMode, RiscvMmu},
-        format::Format,
-    },
-    processor::description::riscv64::{
-        cpu::RiscvCpus,
-        isa::{RiscvExtension, RiscvIsa},
+use {
+    crate::chrono::description::RiscvTimebase,
+    metal::{
+        memory::mmu::internal::riscv64::{
+            description::{MaximumMode, RiscvMmu},
+            format::Format,
+        },
+        processor::description::riscv64::{
+            cpu::RiscvCpus,
+            isa::{RiscvExtension, RiscvIsa},
+        },
     },
 };
 

@@ -161,7 +161,7 @@ mod native {
             unsafe { (LIMEN_SUPERVISOR_INTERRUPTS.clear_software)() };
         }
 
-        pub(crate) fn pending(&self) -> bool {
+        pub fn pending(&self) -> bool {
             super::observed_pending(self.cause)
         }
     }

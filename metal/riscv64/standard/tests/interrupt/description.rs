@@ -169,7 +169,7 @@ fn controller_discovery_rejects_foreign_cpu_scope() {
 
 #[test]
 fn plic_supervisor_route_preserves_holes_and_rejects_ambiguous_contexts() {
-    use metal::interrupt::riscv64::external::plic::{Destination, Route, Source};
+    use crate::interrupt::plic::{Destination, Route, Source};
     for (targets, index) in [
         (vec![1, u32::MAX, 1, 9], Ok(1)),
         (vec![1, 11, 1, 9], Ok(1)),

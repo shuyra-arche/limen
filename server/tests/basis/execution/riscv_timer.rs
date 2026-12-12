@@ -17,14 +17,10 @@ use {
         entry::boot::Boot,
     },
     metal::{
-        chrono::riscv64::{counter::Counter, description::RiscvTimebase},
         description::treaty::devicetree::DeviceTree,
         firmware::treaty::sbi::TimerService,
         interrupt::{
-            riscv64::internal::{
-                supervisor::{Reception, Supervisor},
-                timer::{Failure, State, Timer},
-            },
+            riscv64::internal::supervisor::{Reception, Supervisor},
             treaty::{AbsoluteTimer, TimerEffect},
         },
         processor::{
@@ -34,6 +30,10 @@ use {
             },
             treaty::Dispatchers,
         },
+    },
+    metal_riscv64::{
+        chrono::{counter::Counter, description::RiscvTimebase},
+        interrupt::timer::{Failure, State, Timer},
     },
 };
 

@@ -36,7 +36,7 @@ pub fn observe<const N: usize>(boot: &Boot<'_>, work: impl FnOnce(&Clock, [usize
 
     #[cfg(target_arch = "riscv64")]
     {
-        use metal::chrono::riscv64::{counter::Counter, description::RiscvTimebase};
+        use metal_riscv64::chrono::{counter::Counter, description::RiscvTimebase};
 
         let processors = topology(
             major,

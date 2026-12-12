@@ -19,19 +19,17 @@ use {
     },
     metal::{
         boot::treaty::write,
-        chrono::{
-            riscv64::{counter::Counter, description::RiscvTimebase},
-            treaty::Clock,
-        },
+        chrono::treaty::Clock,
         description::treaty::devicetree::DeviceTree,
-        interrupt::riscv64::internal::{
-            supervisor::{Reception, Supervisor},
-            timer::{State, Timer},
-        },
+        interrupt::riscv64::internal::supervisor::{Reception, Supervisor},
         processor::{
             description::riscv64::isa::RiscvIsa,
             treaty::{RiscvCpus, RuntimeTrap, UserTimerStorage},
         },
+    },
+    metal_riscv64::{
+        chrono::{counter::Counter, description::RiscvTimebase},
+        interrupt::timer::{State, Timer},
     },
 };
 
@@ -129,7 +127,7 @@ fn run(
     trap: &'static RuntimeTrap,
     timer: Timer<'static>,
 ) -> Timer<'static> {
-    static STORAGE: UserTimerStorage = UserTimerStorage::EMPTY;
+    static STORAGE: UserTimerStorage<Timer<'static>> = UserTimerStorage::EMPTY;
     static CAGE: CageStorage = CageStorage::new();
     let cage = CAGE.create().unwrap();
     let image = user::published_timer_image();

@@ -1,14 +1,13 @@
 use super::{ClearStep, Clearing, Effect, Event, Failure, Prior, ProgramStep, State};
-#[cfg(limen_firmware = "sbi")]
-use crate::firmware::treaty::sbi::TimerService;
-use crate::{
-    chrono::{
-        riscv64::counter::Counter,
-        treaty::{Clock, Deadline},
-    },
+use crate::chrono::counter::Counter;
+use crate::interrupt::Supervisor;
+use metal::firmware::treaty::sbi::TimerService;
+use metal::interrupt::riscv::SupervisorRegisters;
+use metal::{
+    chrono::treaty::{Clock, Deadline},
     description::treaty::devicetree::Node,
     interrupt::{
-        riscv64::internal::supervisor::{Cause, LIMEN_SUPERVISOR_INTERRUPTS, Reception},
+        riscv64::internal::supervisor::{Cause, Reception},
         treaty::{AbsoluteTimer, ReminderProgress, StopTimer, TimerEffect, TimerReceipt},
     },
     processor::{
@@ -25,7 +24,6 @@ const OBSERVATIONS: usize = 1024;
 #[derive(Clone, Copy)]
 enum Comparator {
     Sstc,
-    #[cfg(limen_firmware = "sbi")]
     Sbi(TimerService),
 }
 
@@ -33,7 +31,6 @@ impl Comparator {
     fn read_comparison(self) -> Option<u64> {
         match self {
             Self::Sstc => Some(compare()),
-            #[cfg(limen_firmware = "sbi")]
             Self::Sbi(_) => None,
         }
     }
@@ -41,19 +38,18 @@ impl Comparator {
     fn set(self, count: u64) -> Result<(), Failure> {
         match self {
             Self::Sstc => {
-                unsafe { (LIMEN_SUPERVISOR_INTERRUPTS.set_comparison)(count) };
+                unsafe { Supervisor::set_comparison(count) };
                 (compare() == count)
                     .then_some(())
                     .ok_or(Failure::Unconfirmed)
             }
-            #[cfg(limen_firmware = "sbi")]
-            Self::Sbi(service) => service.set(count).map_err(Failure::Firmware),
+            Self::Sbi(service) => unsafe { service.set(count) }.map_err(Failure::Firmware),
         }
     }
 }
 
 fn compare() -> u64 {
-    unsafe { (LIMEN_SUPERVISOR_INTERRUPTS.comparison)() }
+    unsafe { Supervisor::comparison() }
 }
 
 /// One actual Hart's exclusive timer programming responsibility.
@@ -94,7 +90,6 @@ impl<'a> Timer<'a> {
     /// admitted time domain. Its original comparison and wake obligations
     /// have been settled or transferred. No other programmer may access
     /// the same comparator until this owner shuts successfully.
-    #[cfg(limen_firmware = "sbi")]
     pub unsafe fn admit_sbi(
         counter: &'a Counter<'a>,
         service: TimerService,
@@ -429,5 +424,17 @@ unsafe impl AbsoluteTimer for Timer<'_> {
             return Err(Failure::Busy);
         }
         unsafe { self.clear() }
+    }
+}
+
+unsafe impl<'a> metal::interrupt::riscv64::internal::timer::UserTimer<'a> for Timer<'a> {
+    fn source_clock(&self) -> &'a Clock {
+        self.source_clock()
+    }
+    fn idle(&self) -> bool {
+        self.state() == State::Idle
+    }
+    fn pending(&self) -> Result<bool, Failure> {
+        self.pending()
     }
 }

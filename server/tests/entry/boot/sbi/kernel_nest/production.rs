@@ -49,7 +49,6 @@ use {
     },
     metal::{
         boot::treaty::write,
-        chrono::riscv64::{counter::Counter, description::RiscvTimebase},
         firmware::treaty::sbi::HartService,
         memory::mmu::treaty::LeafAccess,
         processor::treaty::{
@@ -57,6 +56,7 @@ use {
             Startup, Terminal, user::Image,
         },
     },
+    metal_riscv64::chrono::{counter::Counter, description::RiscvTimebase},
 };
 
 const USER_TEXT: usize = 0x4000_0000;

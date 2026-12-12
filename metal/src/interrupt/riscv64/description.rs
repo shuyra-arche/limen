@@ -9,7 +9,7 @@ const TARGET_LIMIT: usize = 256;
 
 /// Resolve an actual CPU interrupt-controller phandle in the original tree.
 /// A physical Hart ID is not a controller's dense target index.
-pub(super) fn target_hart<'a>(
+pub fn target_hart<'a>(
     tree: &DeviceTree<'a>,
     cpus: &RiscvCpus<'a>,
     handle: u32,

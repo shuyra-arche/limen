@@ -47,9 +47,9 @@ use {
     },
     metal::{
         boot::treaty::write,
-        chrono::riscv64::description::RiscvTimebase,
         processor::treaty::{Dispatchers, Minor, Stack, Startup},
     },
+    metal_riscv64::chrono::description::RiscvTimebase,
 };
 
 use super::mapping::flat_recoverable::ram_pager::waits;
@@ -199,7 +199,7 @@ use limen_server::basis::nest::{DeckId, Nest};
 use metal::memory::mmu::treaty::LocalContext;
 use metal::model::PhysicalAddress;
 
-type PeerCounter = metal::chrono::riscv64::counter::Counter<'static>;
+type PeerCounter = metal_riscv64::chrono::counter::Counter<'static>;
 type FaultSign = limen_server::basis::sign::Sign<'static, 1, Occupancy>;
 static mut COUNTER: MaybeUninit<PeerCounter> = MaybeUninit::uninit();
 static mut SIGN: MaybeUninit<FaultSign> = MaybeUninit::uninit();

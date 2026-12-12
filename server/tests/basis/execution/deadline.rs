@@ -29,13 +29,11 @@ use {
         boot::treaty::write,
         firmware::treaty::sbi::TimerService,
         interrupt::{
-            riscv64::internal::{
-                ipi::Receiver,
-                timer::{Failure, Timer},
-            },
+            riscv64::internal::ipi::Receiver,
             treaty::{AbsoluteTimer, TimerEffect},
         },
     },
+    metal_riscv64::interrupt::timer::{Failure, Timer},
 };
 
 #[path = "deadline_stack.rs"]

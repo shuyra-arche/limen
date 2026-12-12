@@ -42,22 +42,20 @@ use {
     },
     metal::{
         boot::treaty::write,
-        chrono::{
-            riscv64::{counter::Counter, description::RiscvTimebase},
-            treaty::{LocalTiming, StopBounds, TimingBounds},
-        },
+        chrono::treaty::{LocalTiming, StopBounds, TimingBounds},
         description::treaty::devicetree::DeviceTree,
         interrupt::{
-            riscv64::internal::{
-                supervisor::{Error as ReceptionError, Reception, Supervisor},
-                timer::{Failure, Timer},
-            },
+            riscv64::internal::supervisor::{Error as ReceptionError, Reception, Supervisor},
             treaty::{AbsoluteTimer, StopFailure, StopSource, TimerEffect},
         },
         processor::{
             description::riscv64::{cpu::RiscvCpus, isa::RiscvIsa},
             treaty::{Dispatchers, Interrupt, Minor, RuntimeTrap, Sources, Stack, Startup},
         },
+    },
+    metal_riscv64::{
+        chrono::{counter::Counter, description::RiscvTimebase},
+        interrupt::timer::{Failure, Timer},
     },
 };
 

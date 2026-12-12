@@ -16,21 +16,16 @@ use metal::model::{InternalAddress, PhysicalRange};
 use {
     limen_server::entry::boot::Boot,
     metal::{
-        chrono::{
-            riscv64::{counter::Counter, description::RiscvTimebase},
-            treaty::Clock,
-        },
-        interrupt::riscv64::{
-            external::{
-                Barrier,
-                plic::{
-                    ContextSlot, Controller, Destination, Failure, Limits, Route, RouteSlot,
-                    RouteState, Source, SourceSlot, State,
-                },
-            },
-            internal::supervisor::Supervisor,
-        },
+        chrono::treaty::Clock,
+        interrupt::riscv64::{external::Barrier, internal::supervisor::Supervisor},
         memory::access::treaty::register::RegisterWindow,
+    },
+    metal_riscv64::{
+        chrono::{counter::Counter, description::RiscvTimebase},
+        interrupt::plic::{
+            ContextSlot, Controller, Destination, Failure, Limits, Route, RouteSlot, RouteState,
+            Source, SourceSlot, State,
+        },
     },
 };
 

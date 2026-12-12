@@ -406,7 +406,7 @@ pub(super) fn check(boot: &Boot<'_>) {
     static OTHER: UseReceiver = UseReceiver::new();
     static CONTROL: HoldingSlot<Permit> = HoldingSlot::new();
     let ticks = u64::from(
-        metal::chrono::riscv64::description::RiscvTimebase::describe(
+        metal_riscv64::chrono::description::RiscvTimebase::describe(
             &boot.device_tree_description().unwrap(),
         )
         .unwrap()

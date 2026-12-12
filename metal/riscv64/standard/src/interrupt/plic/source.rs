@@ -1,7 +1,7 @@
 //! Device source wiring and the original global priority register.
 
 use super::Domain;
-use crate::description::devicetree::{DeviceTree, Error, Node, NodeId, cell};
+use metal::description::devicetree::{DeviceTree, Error, Node, NodeId, cell};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Source<'a> {

@@ -2,8 +2,8 @@
 
 use crate::{
     interrupt::{
-        riscv64::external::plic::{Claim, Failure, Receiver},
-        treaty::{ClaimId, HardwareClaim, Receive},
+        riscv64::external::controller::{Failure, UserReceiver},
+        treaty::{ClaimId, HardwareClaim},
     },
     processor::execution::runtime::RuntimeTrap,
 };
@@ -27,14 +27,14 @@ pub(super) enum ExternalEntryError {
     Rejected(UserExternalError),
 }
 
-pub enum UserExternalReturn<'run, 'scope, 'access, 'storage, 'tree> {
-    External(UserPlicCapture<'run, 'scope, 'access, 'storage, 'tree>),
+pub enum UserExternalReturn<'run, R: UserReceiver> {
+    External(UserPlicCapture<'run, R>),
     Trap(UserCapture),
 }
 
 #[must_use]
-pub struct UserPlicCapture<'run, 'scope, 'access, 'storage, 'tree> {
-    receiver: &'run mut Receiver<'scope, 'access, 'storage, 'tree>,
+pub struct UserPlicCapture<'run, R: UserReceiver> {
+    receiver: &'run mut R,
     pub(super) capture: UserCapture,
     pub(super) original: Option<ClaimId>,
 }
@@ -59,14 +59,14 @@ impl UserExternalCapture {
     }
 }
 
-impl<'access, 'storage, 'tree> UserPlicCapture<'_, '_, 'access, 'storage, 'tree> {
+impl<R: UserReceiver> UserPlicCapture<'_, R> {
     pub fn report(&self) -> UserReport {
         self.capture.report()
     }
 
     /// Reborrow this capture's retained claim, or perform its only successful
     /// receive. Claim retains hardware custody on a failed device settlement.
-    pub fn claim(&mut self) -> Result<Option<Claim<'_, 'access, 'storage, 'tree>>, Failure> {
+    pub fn claim(&mut self) -> Result<Option<R::Claim<'_>>, Failure> {
         if let Some(original) = self.original {
             return match self.receiver.pending_claim()? {
                 Some(claim) if claim.identity() == original => Ok(Some(claim)),
@@ -108,14 +108,11 @@ impl RuntimeTrap {
     /// The caller meets enter_user's exact authorization and mapping
     /// contract. The bound controller and original route remain usable
     /// until every accepted claim settles, including unexpected claims.
-    pub unsafe fn enter_user_for_plic<'run, 'scope, 'access, 'storage, 'tree>(
+    pub unsafe fn enter_user_for_plic<'run, R: UserReceiver>(
         &'static self,
         continuation: UserContinuation,
-        receiver: &'run mut Receiver<'scope, 'access, 'storage, 'tree>,
-    ) -> Result<
-        UserExternalReturn<'run, 'scope, 'access, 'storage, 'tree>,
-        (UserContinuation, UserExternalError),
-    > {
+        receiver: &'run mut R,
+    ) -> Result<UserExternalReturn<'run, R>, (UserContinuation, UserExternalError)> {
         unsafe { self.enter_user_external(continuation, receiver) }.map_err(|(frame, known)| {
             (
                 frame,
@@ -127,14 +124,11 @@ impl RuntimeTrap {
         })
     }
 
-    pub(super) unsafe fn enter_user_external<'run, 'scope, 'access, 'storage, 'tree>(
+    pub(super) unsafe fn enter_user_external<'run, R: UserReceiver>(
         &'static self,
         continuation: UserContinuation,
-        receiver: &'run mut Receiver<'scope, 'access, 'storage, 'tree>,
-    ) -> Result<
-        UserExternalReturn<'run, 'scope, 'access, 'storage, 'tree>,
-        (UserContinuation, ExternalEntryError),
-    > {
+        receiver: &'run mut R,
+    ) -> Result<UserExternalReturn<'run, R>, (UserContinuation, ExternalEntryError)> {
         if !self.material.sources.external() {
             return Err((
                 continuation,
@@ -156,7 +150,7 @@ impl RuntimeTrap {
     }
 }
 
-pub(super) fn before_window(receiver: &Receiver<'_, '_, '_, '_>) -> Result<(), ExternalEntryError> {
+pub(super) fn before_window(receiver: &impl UserReceiver) -> Result<(), ExternalEntryError> {
     match receiver.user_window_pending() {
         Ok(false) => Ok(()),
         Ok(true) => Err(ExternalEntryError::Pending),
@@ -166,10 +160,10 @@ pub(super) fn before_window(receiver: &Receiver<'_, '_, '_, '_>) -> Result<(), E
     }
 }
 
-pub(super) fn captured<'run, 'scope, 'access, 'storage, 'tree>(
-    receiver: &'run mut Receiver<'scope, 'access, 'storage, 'tree>,
+pub(super) fn captured<'run, R: UserReceiver>(
+    receiver: &'run mut R,
     capture: UserCapture,
-) -> UserExternalReturn<'run, 'scope, 'access, 'storage, 'tree> {
+) -> UserExternalReturn<'run, R> {
     if capture.report().cause == EXTERNAL_CAUSE {
         UserExternalReturn::External(UserPlicCapture {
             receiver,

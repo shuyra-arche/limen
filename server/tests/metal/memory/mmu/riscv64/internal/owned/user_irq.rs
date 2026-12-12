@@ -8,22 +8,16 @@ use {
         boot::treaty::write,
         description::treaty::devicetree::DeviceTree,
         interrupt::{
-            riscv64::{
-                external::{
-                    Barrier,
-                    plic::{
-                        ContextSlot, Controller, Destination, Limits, Route, RouteSlot, Source,
-                        SourceSlot, State,
-                    },
-                },
-                internal::supervisor::Reception,
-            },
+            riscv64::{external::Barrier, internal::supervisor::Reception},
             treaty::{ClaimConfirmation, ClaimId, Completion, HardwareClaim, RouteControl},
         },
         memory::{
             access::treaty::register::RegisterMapping, mmu::internal::riscv64::context::Context,
         },
         processor::treaty::{RiscvCpus, RuntimeTrap, UserExternalReturn},
+    },
+    metal_riscv64::interrupt::plic::{
+        ContextSlot, Controller, Destination, Limits, Route, RouteSlot, Source, SourceSlot, State,
     },
 };
 

@@ -1,19 +1,11 @@
 //! One supervisor time comparator, with native Sstc or firmware SBI TIME programming.
 
-#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[cfg(all(target_os = "none", target_arch = "riscv64"))]
 mod native;
-#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[cfg(all(target_os = "none", target_arch = "riscv64"))]
 pub use native::Timer;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Failure {
-    Scope,
-    Context,
-    Busy,
-    Range,
-    Firmware(isize),
-    Unconfirmed,
-}
+pub use metal::interrupt::riscv64::internal::timer::Failure;
 
 /// The comparison write has not been confirmed, or the comparison is
 /// confirmed but the local timer enable is still owed.
@@ -170,7 +162,7 @@ impl State {
 
     /// Validate the entire next program while its expired predecessor still
     /// owns the clear. A rejected target leaves that exact IRQ retryable.
-    #[cfg(any(test, all(limen_target, target_arch = "riscv64")))]
+    #[cfg(any(test, all(target_os = "none", target_arch = "riscv64")))]
     fn prepare_retry(self, now: u64, target: u64) -> Result<Self, Failure> {
         match self {
             Self::Clearing(Clearing {
@@ -216,5 +208,5 @@ impl State {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/interrupt/riscv64/internal/timer/mod.rs"]
+#[path = "../../../tests/interrupt/timer/mod.rs"]
 mod tests;

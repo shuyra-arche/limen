@@ -29,7 +29,6 @@ use {
     },
     metal::{
         boot::treaty::write,
-        chrono::riscv64::description::RiscvTimebase,
         description::treaty::devicetree::DeviceTree,
         memory::mmu::{
             internal::{Peer, PeerSlots},
@@ -37,6 +36,7 @@ use {
         },
         processor::treaty::{Dispatchers, Minor, RiscvCpus, RuntimeEntry, Stack, Startup},
     },
+    metal_riscv64::chrono::description::RiscvTimebase,
 };
 
 const STACK_BYTES: usize = 64 * 1024;

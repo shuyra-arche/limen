@@ -4,7 +4,7 @@ use super::{
     Access, Domain, Failure,
     registers::{claim, enable, enables, threshold},
 };
-use crate::{
+use metal::{
     description::treaty::devicetree::{DeviceTree, Error},
     interrupt::{
         riscv64::{
@@ -152,7 +152,7 @@ pub struct Receiver<'scope, 'access, 'storage, 'tree> {
     slot: usize,
 }
 
-#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[cfg(all(target_os = "none", target_arch = "riscv64"))]
 impl Receiver<'_, '_, '_, '_> {
     /// Observe any old hint on the exact enabled, claim-free context.
     /// Only this Receiver owns the next destructive read.
@@ -378,7 +378,7 @@ impl<'access, 'storage, 'tree> Access<'access, 'storage, 'tree> {
 
     /// Observe the original hart's pending external line without claiming
     /// an event or changing the context or its reception.
-    #[cfg(all(limen_target, target_arch = "riscv64"))]
+    #[cfg(all(target_os = "none", target_arch = "riscv64"))]
     pub fn pending_hint(&self, index: usize, local: &Reception) -> Result<bool, Failure> {
         let slot = self.lookup_context(index)?;
         let context = self.controller.contexts[slot].0.unwrap();
@@ -525,7 +525,7 @@ impl<'access, 'storage, 'tree> Access<'access, 'storage, 'tree> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/interrupt/riscv64/external/plic/context.rs"]
+#[path = "../../../tests/interrupt/plic/context.rs"]
 mod tests;
 
 unsafe impl HardwareClaim for Claim<'_, '_, '_, '_> {

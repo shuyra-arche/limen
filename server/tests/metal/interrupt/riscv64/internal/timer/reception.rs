@@ -6,12 +6,15 @@ use core::{
     sync::atomic::{AtomicBool, AtomicPtr, Ordering},
 };
 use limen_server::entry::hook::Binding;
-use metal::{
-    interrupt::{
-        riscv64::internal::{supervisor::Cause, timer::Timer},
-        treaty::{StopTimer, TimerReceipt},
+use {
+    metal::{
+        interrupt::{
+            riscv64::internal::supervisor::Cause,
+            treaty::{StopTimer, TimerReceipt},
+        },
+        processor::treaty::{Interrupt, RuntimeTrap, Sources},
     },
-    processor::treaty::{Interrupt, RuntimeTrap, Sources},
+    metal_riscv64::interrupt::timer::Timer,
 };
 
 type AfterReceipt = for<'frame> fn(&mut Timer<'_>, TimerReceipt<'frame>);

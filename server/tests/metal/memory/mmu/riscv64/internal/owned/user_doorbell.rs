@@ -22,12 +22,10 @@ use {
     },
     metal::{
         boot::treaty::write,
-        interrupt::riscv64::internal::{
-            ipi::Receiver,
-            timer::{State, Timer},
-        },
+        interrupt::riscv64::internal::ipi::Receiver,
         processor::treaty::{RuntimeTrap, UserDoorbell, UserIpiStorage, UserTimerStorage},
     },
+    metal_riscv64::interrupt::timer::{State, Timer},
 };
 
 use super::{shared::Peer, smp, user};
@@ -72,7 +70,7 @@ pub(super) fn check(
     receiver: Receiver,
 ) -> Timer<'static> {
     static SOURCE: UserIpiStorage = UserIpiStorage::EMPTY;
-    static TIMER: UserTimerStorage = UserTimerStorage::EMPTY;
+    static TIMER: UserTimerStorage<Timer<'static>> = UserTimerStorage::EMPTY;
     static CAGE: CageStorage = CageStorage::new();
     let cage = CAGE.create().unwrap();
     let image = user::published_doorbell_image();

@@ -39,7 +39,7 @@ impl<'frame> TimerReceipt<'frame> {
         Self { capture }
     }
 
-    pub(crate) fn processor(&self) -> ProcessorId {
+    pub fn processor(&self) -> ProcessorId {
         self.capture.processor()
     }
 

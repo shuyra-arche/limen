@@ -5,12 +5,9 @@ use core::{marker::PhantomData, ops::Range, ptr};
 
 use crate::{
     chrono::treaty::Deadline,
-    interrupt::{
-        riscv64::internal::{
-            supervisor,
-            timer::{Failure as TimerFailure, Timer},
-        },
-        treaty::{AbsoluteTimer, StopTimer},
+    interrupt::riscv64::internal::{
+        supervisor,
+        timer::{Failure as TimerFailure, UserTimer},
     },
     memory::mmu::internal::riscv64::{context::Context, format::Format},
     processor::{
@@ -106,7 +103,7 @@ impl From<TimerFailure> for UserTimerError {
 /// continuation can be extracted until this physical comparison settles.
 #[must_use]
 pub struct UserTimedCapture<'timer, 'source> {
-    pub(super) timer: &'timer mut Timer<'source>,
+    pub(super) timer: &'timer mut (dyn UserTimer<'source> + 'source),
     pub(super) frame: TimedFrame,
 }
 
@@ -165,7 +162,7 @@ impl UserTimedCapture<'_, '_> {
 impl TimedFrame {
     pub(super) fn settle(
         mut self,
-        timer: &mut Timer<'_>,
+        timer: &mut (dyn UserTimer<'_> + '_),
     ) -> Result<UserTimedReturn, (Self, UserTimerError)> {
         let interrupt = self.capture.cause == TIMER_CAUSE;
         let cleared = if interrupt {
@@ -453,7 +450,7 @@ impl RuntimeTrap {
     pub unsafe fn enter_user_until<'timer, 'source>(
         &'static self,
         continuation: UserContinuation,
-        timer: &'timer mut Timer<'source>,
+        timer: &'timer mut (dyn UserTimer<'source> + 'source),
         deadline: Deadline<'_>,
     ) -> Result<UserTimedCapture<'timer, 'source>, UserTimerError> {
         unsafe { self.enter_user_timer(continuation, timer, deadline, UserSource::MASKED) }
@@ -465,7 +462,7 @@ impl RuntimeTrap {
     pub(super) unsafe fn enter_user_timer<'timer, 'source>(
         &'static self,
         continuation: UserContinuation,
-        timer: &'timer mut Timer<'source>,
+        timer: &'timer mut (dyn UserTimer<'source> + 'source),
         deadline: Deadline<'_>,
         admitted: UserSource,
     ) -> Result<UserTimedCapture<'timer, 'source>, (UserContinuation, UserTimerError)> {

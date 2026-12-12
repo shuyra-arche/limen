@@ -1,7 +1,7 @@
 //! Checked description and persistent serialized access to one physical PLIC.
 
-use crate::model::{Alignment, PhysicalRange};
-use crate::{
+use metal::model::{Alignment, PhysicalRange};
+use metal::{
     description::devicetree::{Error, Node, NodeId, cell},
     interrupt::riscv64::external::Barrier,
     memory::access::treaty::register::RegisterWindow,
@@ -69,14 +69,7 @@ impl<'a> Domain<'a> {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Failure {
-    Scope,
-    Busy,
-    Capacity,
-    Exhausted,
-    Unconfirmed,
-}
+pub use metal::interrupt::riscv64::external::controller::Failure;
 
 /// Legal programming range established for the admitted PLIC profile.
 #[derive(Clone, Copy)]
@@ -188,3 +181,6 @@ impl<'storage, 'tree> Controller<'storage, 'tree> {
         })
     }
 }
+
+#[cfg(all(target_os = "none", target_arch = "riscv64"))]
+mod user;

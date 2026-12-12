@@ -27,7 +27,6 @@ use {
         entry::{boot::Boot, hook::Binding},
     },
     metal::{
-        chrono::riscv64::description::RiscvTimebase,
         interrupt::{
             riscv64::internal::ipi::{Receiver, SendState, Sender, Target, Wake},
             treaty::{Issuance, NotifyProcessor},
@@ -37,6 +36,7 @@ use {
             extension::{Component, Floating, Image, Pause, Segment, Supply},
         },
     },
+    metal_riscv64::chrono::description::RiscvTimebase,
 };
 
 struct Reception {

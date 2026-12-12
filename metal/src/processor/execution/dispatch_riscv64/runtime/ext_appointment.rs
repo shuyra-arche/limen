@@ -13,7 +13,7 @@ use crate::{
         riscv64::{
             external::{
                 Barrier,
-                plic::{Claim, Controller, Destination, Failure, Receiver},
+                controller::{Failure, UserAccess, UserController, UserReceiver},
             },
             internal::supervisor::{self, Reception},
         },
@@ -26,7 +26,7 @@ use crate::{
 #[cfg(limen_firmware = "sbi")]
 use super::doorbell::UserIpiStorage;
 use super::{
-    appointment::{Appointment as TimerAppointment, NativeUserStep, UserTimerStorage},
+    appointment::{ActiveTimer as TimerAppointment, NativeUserStep, TimerSlot},
     external::{ExternalEntryError, UserExternalReturn, UserPlicCapture, before_window, captured},
     user::{
         UserCapture, UserContinuation, UserReport, UserSource, UserTimedReturn, UserTimerCapture,
@@ -51,37 +51,37 @@ pub struct PlicService {
     pub confirmation: fn(ClaimId) -> ClaimConfirmation,
 }
 
-pub struct UserPlicResources {
-    pub controller: Controller<'static, 'static>,
-    pub destination: Destination<'static>,
+pub struct UserPlicResources<C: UserController> {
+    pub controller: C,
+    pub destination: C::Destination,
     pub local: Reception,
     pub mapping: &'static mut dyn PlicAperture,
     pub device: PlicService,
 }
 
-pub struct UserPlicStorage {
+pub struct UserPlicStorage<C: UserController> {
     used: AtomicBool,
-    position: UnsafeCell<Option<Appointment>>,
+    position: UnsafeCell<Option<Appointment<C>>>,
 }
 
 // Only the unique installed Runtime may access the source and its retained
 // native obligation after atomic admission; that Runtime is hart-local.
-unsafe impl Sync for UserPlicStorage {}
+unsafe impl<C: UserController> Sync for UserPlicStorage<C> {}
 
-impl UserPlicStorage {
+impl<C: UserController> UserPlicStorage<C> {
     pub const EMPTY: Self = Self {
         used: AtomicBool::new(false),
         position: UnsafeCell::new(None),
     };
 }
 
-struct Appointment {
-    resources: UserPlicResources,
+struct Appointment<C: UserController> {
+    resources: UserPlicResources<C>,
     observed: UserPlicObservation,
     debt: Option<Debt>,
 }
 
-enum Debt {
+pub(super) enum Debt {
     Entry {
         _unentered: UserContinuation,
     },
@@ -99,21 +99,21 @@ pub struct UserPlicObservation {
 }
 
 #[must_use]
-pub struct UserPlicLease {
+pub struct UserPlicLease<C: UserController> {
     runtime: &'static RuntimeTrap,
     processor: ProcessorId,
-    storage: &'static UserPlicStorage,
+    storage: &'static UserPlicStorage<C>,
     local: PhantomData<*mut ()>,
 }
 
-impl UserPlicLease {
+impl<C: UserController> UserPlicLease<C> {
     fn current(&self) -> bool {
         self.runtime.appointment_owner() == Some(self.processor)
             && self
                 .runtime
                 .user_appointment()
                 .external
-                .is_some_and(|storage| ptr::eq(storage, self.storage))
+                .is_some_and(|storage| ptr::addr_eq(storage, self.storage as &dyn ExternalSlot))
     }
 
     pub fn observe(&self) -> Option<UserPlicObservation> {
@@ -136,10 +136,10 @@ impl UserPlicLease {
         let resources = &mut owner.resources;
         let mut mapping = resources.mapping.window();
         let mut access = unsafe { resources.controller.access(&mut mapping, Barrier::native()) }?;
-        let pending = access.pending_hint(resources.destination.number(), &resources.local);
+        let pending = access.pending_hint(C::index(resources.destination), &resources.local);
         let mut receiver = access.receiver(resources.destination, &resources.local)?;
         if let Some(claim) = receiver.pending_claim()? {
-            settle(claim, &resources.device)?;
+            settle::<<C::Access<'_> as UserAccess>::Receiver<'_>>(claim, &resources.device)?;
             return Ok(true);
         }
         if !pending? {
@@ -151,7 +151,7 @@ impl UserPlicLease {
 
     /// Return the original admitted controller, line and mapping. Only the
     /// original platform owner may subsequently retire their separate route.
-    pub fn retire(self) -> Result<UserPlicResources, Self> {
+    pub fn retire(self) -> Result<UserPlicResources<C>, Self> {
         if !self.current() || !supervisor::all_masked() {
             return Err(self);
         }
@@ -169,11 +169,11 @@ impl UserPlicLease {
     }
 }
 
-impl UserPlicResources {
+impl<C: UserController> UserPlicResources<C> {
     fn pending(&mut self) -> Result<bool, Failure> {
         let mut mapping = self.mapping.window();
         let access = unsafe { self.controller.access(&mut mapping, Barrier::native()) }?;
-        access.pending_hint(self.destination.number(), &self.local)
+        access.pending_hint(C::index(self.destination), &self.local)
     }
 }
 
@@ -186,11 +186,11 @@ impl RuntimeTrap {
     /// devices through settlement. The bounded device functions service only
     /// the matching original claim, supply actual platform acceptance and
     /// cannot yield, reenter the appointment, or change Room or native root.
-    pub unsafe fn appoint_user_plic(
+    pub unsafe fn appoint_user_plic<C: UserController>(
         &'static self,
-        storage: &'static UserPlicStorage,
-        mut resources: UserPlicResources,
-    ) -> Result<UserPlicLease, UserPlicResources> {
+        storage: &'static UserPlicStorage<C>,
+        mut resources: UserPlicResources<C>,
+    ) -> Result<UserPlicLease<C>, UserPlicResources<C>> {
         let Some(processor) = self.appointment_owner() else {
             return Err(resources);
         };
@@ -227,13 +227,11 @@ impl RuntimeTrap {
     pub(super) unsafe fn step_external(
         &'static self,
         continuation: UserContinuation,
-        storage: &'static UserPlicStorage,
-        timer: Option<&'static UserTimerStorage>,
+        storage: &'static dyn ExternalSlot,
+        timer: Option<&'static dyn TimerSlot>,
     ) -> Option<NativeUserStep> {
-        let owner = unsafe { (*storage.position.get()).as_mut() }.expect("original PLIC owner");
-        let mut timer = timer.map(|storage| {
-            unsafe { (*storage.position.get()).as_mut() }.expect("original timer owner")
-        });
+        let owner = unsafe { storage.owner() };
+        let mut timer = timer.map(|storage| unsafe { storage.owner() });
         let result = unsafe {
             owner.step(
                 self,
@@ -249,8 +247,8 @@ impl RuntimeTrap {
     pub(super) unsafe fn step_external_software(
         &'static self,
         continuation: UserContinuation,
-        external: &'static UserPlicStorage,
-        timer: Option<&'static UserTimerStorage>,
+        external: &'static dyn ExternalSlot,
+        timer: Option<&'static dyn TimerSlot>,
         software: &'static UserIpiStorage,
     ) -> Option<NativeUserStep> {
         let (step, notice, recheck) = {
@@ -258,11 +256,8 @@ impl RuntimeTrap {
                 unsafe { (*software.position.get()).as_mut() }.expect("original software owner");
             let (step, notice) = match software.open() {
                 Ok(()) => {
-                    let external = unsafe { (*external.position.get()).as_mut() }
-                        .expect("original PLIC owner");
-                    let mut timer = timer.map(|storage| {
-                        unsafe { (*storage.position.get()).as_mut() }.expect("original timer owner")
-                    });
+                    let external = unsafe { external.owner() };
+                    let mut timer = timer.map(|storage| unsafe { storage.owner() });
                     let result = unsafe {
                         external.step(
                             self,
@@ -277,7 +272,7 @@ impl RuntimeTrap {
                             // A timer or PLIC trap cannot acknowledge SSIP.
                             // The original mailbox still owns a pending hint.
                             if software.mask().is_err() {
-                                external.debt = Some(other.retain());
+                                external.retain(other.retain());
                                 unconfirmed()
                             }
                             (external.finish(other, timer)?, None)
@@ -295,17 +290,47 @@ impl RuntimeTrap {
     }
 }
 
-impl Appointment {
+pub(super) trait ExternalSlot: Sync {
+    /// # Safety
+    /// Only the original local runtime may access its live appointment.
+    /// Never reenter or retire the position while borrowed.
+    unsafe fn owner(&self) -> &mut dyn Active;
+}
+impl<C: UserController> ExternalSlot for UserPlicStorage<C> {
+    unsafe fn owner(&self) -> &mut dyn Active {
+        unsafe { (*self.position.get()).as_mut() }.expect("original external owner")
+    }
+}
+pub(super) trait Active {
     unsafe fn step(
         &mut self,
         trap: &'static RuntimeTrap,
         continuation: UserContinuation,
-        timer: Option<&mut TimerAppointment>,
+        timer: Option<&mut (dyn TimerAppointment + 'static)>,
+        sources: UserSource,
+    ) -> Step;
+    fn finish(
+        &mut self,
+        result: Step,
+        timer: Option<&mut (dyn TimerAppointment + 'static)>,
+    ) -> Option<NativeUserStep>;
+    fn retain(&mut self, debt: Debt);
+}
+impl<C: UserController> Active for Appointment<C> {
+    fn retain(&mut self, debt: Debt) {
+        self.debt = Some(debt);
+    }
+
+    unsafe fn step(
+        &mut self,
+        trap: &'static RuntimeTrap,
+        continuation: UserContinuation,
+        timer: Option<&mut (dyn TimerAppointment + 'static)>,
         sources: UserSource,
     ) -> Step {
         assert!(self.debt.is_none(), "unsettled external IRQ cannot reenter");
         let resources = &mut self.resources;
-        let index = resources.destination.number();
+        let index = C::index(resources.destination);
         let mut mapping = resources.mapping.window();
         let mut access =
             match unsafe { resources.controller.access(&mut mapping, Barrier::native()) } {
@@ -382,7 +407,7 @@ impl Appointment {
     fn finish(
         &mut self,
         result: Step,
-        timer: Option<&mut TimerAppointment>,
+        timer: Option<&mut (dyn TimerAppointment + 'static)>,
     ) -> Option<NativeUserStep> {
         Some(match result {
             Step::Trap(capture) => NativeUserStep::Trap(capture),
@@ -406,7 +431,7 @@ impl Appointment {
     }
 }
 
-enum Step {
+pub(super) enum Step {
     Trap(UserCapture),
     Older(UserContinuation),
     Captured(super::external::UserExternalCapture),
@@ -441,10 +466,10 @@ impl Step {
     }
 }
 
-fn native(mut capture: UserPlicCapture<'_, '_, '_, '_, '_>, device: &PlicService) -> Step {
+fn native<R: UserReceiver>(mut capture: UserPlicCapture<'_, R>, device: &PlicService) -> Step {
     let settled = (|| {
         let claim = capture.claim()?.ok_or(Failure::Busy)?;
-        settle(claim, device)
+        settle::<R>(claim, device)
     })();
     let original = if settled.is_ok() {
         match capture.settle() {
@@ -460,15 +485,15 @@ fn native(mut capture: UserPlicCapture<'_, '_, '_, '_, '_>, device: &PlicService
     })
 }
 
-fn settle_older(
-    receiver: &mut Receiver<'_, '_, '_, '_>,
-    device: &PlicService,
-) -> Result<(), Failure> {
-    settle(receiver.receive()?.ok_or(Failure::Busy)?, device)
+fn settle_older<R: UserReceiver>(receiver: &mut R, device: &PlicService) -> Result<(), Failure> {
+    settle::<R>(receiver.receive()?.ok_or(Failure::Busy)?, device)
 }
 
-fn settle(mut claim: Claim<'_, '_, '_, '_>, device: &PlicService) -> Result<(), Failure> {
-    if !claim.expected() {
+fn settle<'a, R: UserReceiver + 'a>(
+    mut claim: R::Claim<'a>,
+    device: &PlicService,
+) -> Result<(), Failure> {
+    if !R::expected(&claim) {
         return Err(Failure::Scope);
     }
     let id = claim.identity();

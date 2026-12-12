@@ -17,7 +17,7 @@ use crate::{
 };
 
 use super::{
-    appointment::{NativeUserStep, UserTimerStorage},
+    appointment::{NativeUserStep, TimerSlot},
     software::{SoftwareEntryError, UserIpiCapture, UserIpiReturn, open},
     user::{UserCapture, UserContinuation, UserReport, UserSource, UserTimedReturn},
 };
@@ -205,13 +205,13 @@ impl RuntimeTrap {
     pub(super) unsafe fn step_timer_software(
         &'static self,
         continuation: UserContinuation,
-        timer: &'static UserTimerStorage,
+        timer: &'static dyn TimerSlot,
         software: &'static UserIpiStorage,
     ) -> Option<NativeUserStep> {
         let (step, notice, recheck) = {
             let software =
                 unsafe { (*software.position.get()).as_mut() }.expect("original software owner");
-            let timer = unsafe { (*timer.position.get()).as_mut() }.expect("original timer owner");
+            let timer = unsafe { timer.owner() };
             let result = match software.open() {
                 Ok(()) => match unsafe { timer.enter(self, continuation, UserSource::SOFTWARE) } {
                     Ok(UserTimedReturn::Timer(capture)) => {

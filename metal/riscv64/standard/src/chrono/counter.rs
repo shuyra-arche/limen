@@ -1,14 +1,11 @@
 //! Native time-register access on the original Hart.
 
-use crate::chrono::CounterRead;
 use core::{convert::Infallible, marker::PhantomData, num::NonZeroU64};
+use metal::chrono::{CounterRead, Register, treaty::Clock};
 
-use crate::{description::treaty::devicetree::NodeId, processor::treaty::ProcessorId};
+use metal::{description::treaty::devicetree::NodeId, processor::treaty::ProcessorId};
 
-use super::{
-    super::treaty::{Clock, counter::Register},
-    description::RiscvTimebase,
-};
+use super::description::RiscvTimebase;
 
 /// Actual read access to the original counter on one admitted Hart.
 #[must_use]

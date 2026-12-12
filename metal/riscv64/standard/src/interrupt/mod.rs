@@ -9,3 +9,8 @@ pub mod aplic;
 #[cfg(test)]
 #[path = "../../tests/interrupt/description.rs"]
 mod description;
+pub mod plic;
+#[cfg(test)]
+#[path = "../../tests/interrupt/riscv64.rs"]
+mod riscv64;
+pub mod timer;

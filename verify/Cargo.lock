@@ -244,6 +244,7 @@ dependencies = [
  "metal",
  "metal-aarch64",
  "metal-platform",
+ "metal-riscv64",
  "metal-x86-64",
  "uefi",
  "uefi-fixture",

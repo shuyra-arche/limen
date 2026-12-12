@@ -36,15 +36,13 @@ use {
     metal::{
         boot::treaty::write,
         chrono::treaty::{LocalTiming, StopBounds, TimingBounds},
-        interrupt::{
-            riscv64::internal::timer::{Failure, Timer},
-            treaty::{StopFailure, StopSource},
-        },
+        interrupt::treaty::{StopFailure, StopSource},
         processor::treaty::{
             InstallError, Interrupt, RuntimeTrap, Sources,
             extension::{Component, Floating, Image, Pause, Segment, Supply},
         },
     },
+    metal_riscv64::interrupt::timer::{Failure, Timer},
 };
 
 #[path = "riscv_timer.rs"]

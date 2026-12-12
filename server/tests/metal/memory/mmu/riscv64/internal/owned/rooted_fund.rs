@@ -39,12 +39,10 @@ use {
     metal::{
         boot::treaty::write,
         chrono::treaty::{Clock, LocalTiming, StopBounds, TimingBounds},
-        interrupt::{
-            riscv64::internal::timer::{Failure, Timer},
-            treaty::{StopFailure, StopSource, StopTimer},
-        },
+        interrupt::treaty::{StopFailure, StopSource, StopTimer},
         memory::mmu::internal::{QualifiedRoot, SharedInstallation, riscv64::context::Context},
     },
+    metal_riscv64::interrupt::timer::{Failure, Timer},
 };
 
 use super::{shared::Peer, shared_stop, smp};

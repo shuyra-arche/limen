@@ -23,11 +23,9 @@ use {
     },
     metal::{
         boot::treaty::write,
-        interrupt::{
-            riscv64::internal::timer::Timer,
-            treaty::{AbsoluteTimer, TimerReceipt},
-        },
+        interrupt::treaty::{AbsoluteTimer, TimerReceipt},
     },
+    metal_riscv64::interrupt::timer::Timer,
 };
 
 use super::{check_comparison, clear_inherited, counter, execution, reception};

@@ -678,7 +678,6 @@ fn check_funded_peer(
 ) {
     use super::shared_stop;
     use core::time::Duration;
-    use metal::{chrono::riscv64::description::RiscvTimebase, interrupt::treaty::AbsoluteTimer};
     use {
         limen_server::{
             basis::{
@@ -697,19 +696,17 @@ fn check_funded_peer(
             },
         },
         metal::{
-            chrono::{
-                riscv64::counter::Counter,
-                treaty::{LocalTiming, StopBounds, TimingBounds},
-            },
+            chrono::treaty::{LocalTiming, StopBounds, TimingBounds},
             interrupt::{
-                riscv64::internal::{
-                    supervisor::{Reception, Supervisor},
-                    timer::Timer,
-                },
+                riscv64::internal::supervisor::{Reception, Supervisor},
                 treaty::StopSource,
             },
             processor::description::riscv64::isa::RiscvIsa,
         },
+        metal_riscv64::{chrono::counter::Counter, interrupt::timer::Timer},
+    };
+    use {
+        metal::interrupt::treaty::AbsoluteTimer, metal_riscv64::chrono::description::RiscvTimebase,
     };
     let (units, room, set) = (&execution.units, &execution.room, &execution.dispatchers);
     let ordinary = room.local_participation(set).unwrap();
