@@ -1,6 +1,6 @@
-#[path = "image/profile.rs"]
-mod profile;
+#[path = "../metal/image/mod.rs"]
+mod image;
 
 fn main() {
-    profile::configure();
+    image::configure();
 }

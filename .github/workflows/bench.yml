@@ -12,7 +12,7 @@ on:
       - '.cargo/**'
       - 'server/Cargo.toml'
       - 'server/build.rs'
-      - 'server/image/profile.rs'
+      - 'metal/image/**'
       - 'metal/platform/**/linker.ld'
       - 'verify/qemu.version'
       - 'verify/Cargo.toml'
