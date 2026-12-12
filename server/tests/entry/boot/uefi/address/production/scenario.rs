@@ -186,7 +186,7 @@ pub(super) fn enter(
     }
     .unwrap();
     let user =
-        unsafe { create_user_local(units, image, binding, grant, user_cage.reference()) }.unwrap();
+        unsafe { create_user_local(units, limen_server::entry::hook::user(image), binding, grant, user_cage.reference()) }.unwrap();
     let kernel_admission = admission::submit(units, room, kernel).unwrap();
     let work_object = units
         .publish_in(work, unit_issuer.directory(), &WORK, Fast)

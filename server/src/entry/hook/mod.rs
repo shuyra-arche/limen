@@ -1,4 +1,15 @@
-//! The semantic entry for a captured same-level interrupt.
+//! Trusted entry for captured calls, faults and same-level interrupts.
+mod call;
+
+/// Bind a trusted User image to the public routing ABI before founding it.
+pub fn user(
+    image: metal::processor::treaty::user::Image,
+) -> crate::cross::continuation::UserProgram {
+    crate::cross::continuation::UserProgram {
+        image,
+        route: Some(call::routed),
+    }
+}
 
 use metal::processor::treaty::{Capture, Entry, Handler, Interrupt};
 

@@ -22,8 +22,8 @@ pub(in crate::cross) struct FundEntry {
 
 /// The currently running trusted Unit, scoped to its entry and continuation.
 pub struct Current {
-    pub(in crate::cross) units: &'static UnitPool,
-    pub(in crate::cross) room: &'static Room,
+    pub(crate) units: &'static UnitPool,
+    pub(crate) room: &'static Room,
     dispatchers: &'static [Dispatcher<Occupancy>],
     unit: UnitId,
     local: PhantomData<*mut ()>,
@@ -34,10 +34,10 @@ pub struct Current {
 
 /// One observed local occupancy on the original dispatcher. An ordinary
 /// continuation acquires it again on each use, including after Yield.
-pub(in crate::cross) struct Running<'current> {
+pub(crate) struct Running<'current> {
     pub(in crate::cross) local: LocalExecution<'static, Occupancy>,
     current: PhantomData<&'current Current>,
-    pub(in crate::cross) occupancy: Occupancy,
+    pub(crate) occupancy: Occupancy,
     pub(in crate::cross) native: Option<metal::memory::mmu::treaty::Context>,
 }
 
@@ -51,7 +51,7 @@ pub struct UserStep {
 }
 
 impl Running<'_> {
-    pub(in crate::cross) fn check_leave(&self) -> Result<(), Error> {
+    pub(crate) fn check_leave(&self) -> Result<(), Error> {
         if !treaty::cooperative_ready_in(self.native) {
             return Err(Error::Unsupported);
         }
@@ -100,7 +100,7 @@ impl Current {
         self.funded.is_some()
     }
 
-    pub(in crate::cross) fn running(&self) -> Result<Running<'_>, Error> {
+    pub(crate) fn running(&self) -> Result<Running<'_>, Error> {
         self.room.check_scope(self.unit.scope())?;
         if self.room.dispatchers != DispatchIdentity::of(self.dispatchers) {
             return Err(Error::Protection);
@@ -244,5 +244,41 @@ impl Current {
                 unreachable!("terminal Kernel continuation resumed")
             }
         }
+    }
+}
+
+#[cfg(limen_target)]
+impl Running<'_> {
+    /// Join the original Unit continuation and Room park in the caller's Turn.
+    /// The caller has reserved the matching Route position before this commit.
+    pub(crate) fn park_call(
+        &self,
+        current: &Current,
+        held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
+    ) -> Result<&'static treaty::Continuation, Error> {
+        let call = self.occupancy;
+        let (units, room) = held
+            .access_pair(&current.units.state, &current.room.state)
+            .ok_or(Error::Protection)?;
+        if call.unit() != current.id() || !self.local.on_stack(units.stack_range(call.unit())?) {
+            return Err(Error::Protection);
+        }
+        let (_, context) = units.live(call.unit())?;
+        let park = units.call_park(call)?;
+        room.park_call(call)?;
+        park.publish();
+        Ok(context)
+    }
+
+    /// # Safety
+    /// The caller has jointly published this park and its reserved return,
+    /// released the Turn and retained this exact local stack.
+    pub(crate) unsafe fn leave_call(
+        self,
+        current: &Current,
+        context: &'static treaty::Continuation,
+    ) -> Result<unit::CallResult, Error> {
+        unsafe { self.local.leave(self.occupancy, context) };
+        current.resume_with(|units| units.take_call(self.occupancy))
     }
 }

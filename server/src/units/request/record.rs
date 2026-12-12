@@ -1,4 +1,5 @@
-//! The single reserved request and retained result of a fixed local Route.
+use super::Operation;
+// The single reserved request and retained result of a fixed local Route.
 use super::route::{Grant, Route, RouteId};
 use crate::basis::{
     cage::{CageLocator, LocalHandle},
@@ -7,7 +8,6 @@ use crate::basis::{
     sign::{Member, RegistrationId},
 };
 use limen_treaty::{
-    model::Handle,
     reply::{Phase, Tag, Transport},
     routing::{Form, InspectRoute, InspectedRoute},
 };
@@ -28,14 +28,6 @@ pub(crate) struct RecallWait {
     pub(crate) entry: LocalHandle,
     pub(crate) holding: HoldingAccess<Grant>,
     pub(crate) buffer: bool,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Operation {
-    Interrupt(limen_treaty::units::communication::interrupt::Operation),
-    Submit(Handle),
-    SignWait(Handle),
-    Inspect,
 }
 
 #[derive(Clone, Copy, Debug)]

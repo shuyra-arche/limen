@@ -3,8 +3,6 @@ mod error;
 #[cfg(limen_target)]
 pub mod establishment;
 pub mod funded;
-#[cfg(limen_target)]
-pub(crate) mod seal;
 
 use crate::cross::continuation::check_dispatchers;
 pub use error::Error;

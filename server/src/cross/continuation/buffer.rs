@@ -54,11 +54,7 @@ impl Current {
         self.write_boot_output(output, &words)
     }
 
-    pub(in crate::cross) fn write_boot_output(
-        &self,
-        output: BootOutput,
-        words: &[u64],
-    ) -> Result<(), Error> {
+    fn write_boot_output(&self, output: BootOutput, words: &[u64]) -> Result<(), Error> {
         let (source, native, link) = self.boot_word_source()?;
         if self.id() != output.unit
             || link != output.link
@@ -151,7 +147,7 @@ impl BufferAccess<'_> {
     }
 }
 
-pub(in crate::cross) enum UserOutput {
+pub(crate) enum UserOutput {
     Boot(BootOutput),
     Pageable(PageableOutput),
 }
@@ -159,7 +155,7 @@ pub(in crate::cross) enum UserOutput {
 // A bounded reply can touch the starting page and at most one successor.
 const _: () = assert!(OUTPUT_LIMIT <= metal::memory::mmu::internal::PAGE_BYTES);
 
-pub(in crate::cross) struct PageableOutput {
+pub(crate) struct PageableOutput {
     link: LinkId,
     unit: UnitId,
     address: u64,
@@ -205,7 +201,7 @@ impl Current {
         Ok(input)
     }
 
-    pub(in crate::cross) fn prepare_user_output(
+    pub(crate) fn prepare_user_output(
         &self,
         address: u64,
         capacity: u64,
@@ -240,11 +236,7 @@ impl Current {
         }
     }
 
-    pub(in crate::cross) fn write_user_output(
-        &self,
-        output: UserOutput,
-        words: &[u64],
-    ) -> Result<(), Error> {
+    pub(crate) fn write_user_output(&self, output: UserOutput, words: &[u64]) -> Result<(), Error> {
         match output {
             UserOutput::Boot(output) => self.write_boot_output(output, words),
             UserOutput::Pageable(output) => {

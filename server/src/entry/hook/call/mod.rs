@@ -3,7 +3,7 @@
 use limen_treaty::{
     model::Handle,
     reply::{Phase, Tag, Transport},
-    routing::{Buffer, Form, InspectRoute, Kind, Request, Selector},
+    routing::{Buffer, Form, Identify, Kind, Request, Selector},
 };
 
 use crate::{
@@ -17,6 +17,7 @@ use crate::{
         continuation::{Current, Error as CurrentError, UserOutput},
         holding::{Admission, HoldingSource, SourceError},
     },
+    units::contract::Capture,
     units::request::{
         self, Contract, Grant, History, Incoming, Observed, Operation, RecallWait, result_for,
     },
@@ -25,7 +26,16 @@ use crate::{
 
 mod identify;
 use identify::discover_route;
-pub(super) use identify::reply as identify;
+pub(super) fn routed(current: &Current, word: u64, words: [u64; 6]) -> [u64; 3] {
+    let selector = Selector::decode(word).expect("classified selector");
+    if selector.kind() == Kind::Recall && words[2] == 2 {
+        return match Identify::capture(selector, words) {
+            Ok(request) => identify::reply(current, request),
+            Err(_) => [Transport::Invalid as u64, 0, 0],
+        };
+    }
+    reply(current, selector, words)
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Refusal {
@@ -116,7 +126,7 @@ impl From<TurnAcquireError> for Refusal {
     }
 }
 
-pub(super) fn reply(current: &Current, selector: Selector, words: [u64; 6]) -> [u64; 3] {
+fn reply(current: &Current, selector: Selector, words: [u64; 6]) -> [u64; 3] {
     let answer = match selector.kind() {
         Kind::Request => request(current, selector, words),
         Kind::Recall | Kind::Forget => receipt(current, selector, words),
@@ -180,19 +190,7 @@ fn request(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
             operation,
         };
 
-        let (units, room) = held
-            .access_pair(&current.units.state, &current.room.state)
-            .ok_or(Refusal::Denied)?;
-        if !running
-            .local
-            .on_stack(units.stack_range(call.unit()).map_err(CurrentError::from)?)
-        {
-            return Err(Refusal::Denied);
-        }
-        let (_, context) = units.live(call.unit()).map_err(CurrentError::from)?;
-        let slot = units.call_park(call).map_err(CurrentError::from)?;
-        room.park_call(call).map_err(CurrentError::from)?;
-        slot.publish();
+        let context = running.park_call(current, held)?;
         original
             .original(held, call.unit().binding())
             .expect("original route")
@@ -203,8 +201,7 @@ fn request(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
     })?;
 
     // The saved output position stays on this original cooperative stack.
-    unsafe { running.local.leave(call, context) };
-    let result = current.resume_with(|units| units.take_call(call))?;
+    let result = unsafe { running.leave_call(current, context) }?;
     Ok(return_result(current, Ok(output), result))
 }
 
@@ -230,12 +227,18 @@ fn capture_register(
     selector: Selector,
     words: [u64; 6],
 ) -> Result<Operation, Refusal> {
-    use limen_treaty::units::RegisterError;
     let request = Request::capture(selector, words).map_err(|_| Refusal::Invalid)?;
-    contract.capture(&request).map_err(|error| match error {
-        RegisterError::Invalid => Refusal::Invalid,
-        RegisterError::Unsupported => Refusal::Unsupported,
-    })
+    Ok(contract.capture(&request)?)
+}
+
+impl From<crate::units::contract::RegisterError> for Refusal {
+    fn from(error: crate::units::contract::RegisterError) -> Self {
+        use crate::units::contract::RegisterError;
+        match error {
+            RegisterError::Invalid => Refusal::Invalid,
+            RegisterError::Unsupported => Refusal::Unsupported,
+        }
+    }
 }
 
 fn capture_buffer(
@@ -244,41 +247,24 @@ fn capture_buffer(
     selector: Selector,
     words: [u64; 6],
 ) -> Result<(Operation, Output), Refusal> {
-    use limen_treaty::units::{RegisterError, communication::interrupt};
     let buffers = Request::capture(selector, words)
         .and_then(|request| request.buffers())
         .map_err(|_| Refusal::Invalid)?;
     let input = buffers.input.range();
-    if contract == Contract::Interrupt && input.end - input.start == interrupt::REARM_BYTES {
-        let words = current
-            .read_user_buffer::<6>(input.start)
-            .map_err(buffer_refusal)?;
-        let request = interrupt::Operation::capture_rearm(words).map_err(|error| match error {
-            RegisterError::Invalid => Refusal::Invalid,
-            RegisterError::Unsupported => Refusal::Unsupported,
-        })?;
-        return Ok((
-            Operation::Interrupt(request),
-            Output::prepare(current, buffers.output)?,
-        ));
-    }
-    if input.end - input.start != 16 {
-        return Err(Refusal::Invalid);
-    }
-    let captured = current
-        .read_user_buffer::<2>(input.start)
-        .map_err(buffer_refusal)?;
-    if captured[0] == 0 {
-        return Err(Refusal::Invalid);
-    }
-    if captured[0] != InspectRoute::OPERATION {
-        return Err(Refusal::Unsupported);
-    }
-    InspectRoute::capture(&captured).map_err(|_| Refusal::Invalid)?;
-    Ok((
-        Operation::Inspect,
-        Output::prepare(current, buffers.output)?,
-    ))
+    let extent = contract.extent(input.end - input.start)?;
+    let operation = match extent {
+        Capture::Header => extent.decode(
+            &current
+                .read_user_buffer::<2>(input.start)
+                .map_err(buffer_refusal)?,
+        )?,
+        Capture::Extended => extent.decode(
+            &current
+                .read_user_buffer::<6>(input.start)
+                .map_err(buffer_refusal)?,
+        )?,
+    };
+    Ok((operation, Output::prepare(current, buffers.output)?))
 }
 
 fn buffer_refusal(error: CurrentError) -> Refusal {
@@ -420,19 +406,7 @@ fn receipt(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
         }
         let _ = route.reserve_observation(sequence)?;
         let cage = entry_grant_cage(current, held)?;
-        let (units, room) = held
-            .access_pair(&current.units.state, &current.room.state)
-            .ok_or(Refusal::Denied)?;
-        if !running
-            .local
-            .on_stack(units.stack_range(call.unit()).map_err(CurrentError::from)?)
-        {
-            return Err(Refusal::Denied);
-        }
-        let (_, context) = units.live(call.unit()).map_err(CurrentError::from)?;
-        let park = units.call_park(call).map_err(CurrentError::from)?;
-        room.park_call(call).map_err(CurrentError::from)?;
-        park.publish();
+        let context = running.park_call(current, held)?;
         checked
             .receipt(held, call.unit().binding(), 1)
             .expect("authorized Receipt")
@@ -474,10 +448,7 @@ fn receipt(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
             let reply = observe(Some(&output))?;
             let result = match reply {
                 ReceiptReply::Immediate(result) => result,
-                ReceiptReply::Parked(context) => {
-                    unsafe { running.local.leave(call, context) };
-                    current.resume_with(|units| units.take_call(call))?
-                }
+                ReceiptReply::Parked(context) => unsafe { running.leave_call(current, context) }?,
                 ReceiptReply::Wait { .. } => unreachable!("original observation preparation"),
             };
             Ok(return_result(current, output, result))

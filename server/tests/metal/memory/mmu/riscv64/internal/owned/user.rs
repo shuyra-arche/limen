@@ -1129,13 +1129,13 @@ pub(super) fn check_unit(
         ..image
     };
     assert_eq!(
-        unsafe { create_user_local(&execution.units, bad, binding, permit, cage.reference()) },
+        unsafe { create_user_local(&execution.units, limen_server::entry::hook::user(bad), binding, permit, cage.reference()) },
         Err(Error::State)
     );
     // The guest holds the original three User pages and the exact deck and
     // Cage used by this first published User Unit.
     let unit =
-        unsafe { create_user_local(&execution.units, image, binding, permit, cage.reference()) }
+        unsafe { create_user_local(&execution.units, limen_server::entry::hook::user(image), binding, permit, cage.reference()) }
             .unwrap();
     assert!(execution.units.cage(unit) == Ok(Some(cage.reference())));
     assert_eq!(execution.units.context(unit), Ok(Some(deck)));
@@ -1194,7 +1194,7 @@ pub(super) fn check_unit(
         ..image
     };
     let bad =
-        unsafe { create_user_local(&execution.units, image, binding, permit, cage.reference()) }
+        unsafe { create_user_local(&execution.units, limen_server::entry::hook::user(image), binding, permit, cage.reference()) }
             .unwrap();
     admission::submit(&execution.units, &execution.room, bad).unwrap();
     let receipt = entry::enter(
@@ -1306,7 +1306,7 @@ pub(super) fn check_route(
         ..pager_image()
     };
     let create = || unsafe {
-        create_user_local(&execution.units, image, binding, permit, target.reference()).unwrap()
+        create_user_local(&execution.units, limen_server::entry::hook::user(image), binding, permit, target.reference()).unwrap()
     };
     let unit = create();
     let open = |slot, rights, receive| {
@@ -1551,7 +1551,7 @@ pub(super) fn check_submit(
     let caller = unsafe {
         create_user_local(
             &execution.units,
-            image,
+            limen_server::entry::hook::user(image),
             binding,
             permit,
             consumer.reference(),
@@ -1924,7 +1924,7 @@ pub(super) fn check_submit(
     let observer = unsafe {
         create_user_local(
             &execution.units,
-            image,
+            limen_server::entry::hook::user(image),
             binding,
             permit,
             consumer.reference(),
@@ -2098,17 +2098,17 @@ pub(super) fn check_recall_wait(
         ..pager_image()
     };
     let requestor =
-        unsafe { create_user_local(&execution.units, image, binding, permit, caller.reference()) }
+        unsafe { create_user_local(&execution.units, limen_server::entry::hook::user(image), binding, permit, caller.reference()) }
             .unwrap();
     let watcher = unsafe {
         create_user_local(
             &execution.units,
-            Image {
+            limen_server::entry::hook::user(Image {
                 stack: (OBSERVER_STACK + PAGE) as usize,
                 writable_stack: (OBSERVER_STACK as usize, (OBSERVER_STACK + PAGE) as usize),
                 arguments: OBSERVER_CASES as usize,
                 ..image
-            },
+            }),
             binding,
             permit,
             observer.reference(),

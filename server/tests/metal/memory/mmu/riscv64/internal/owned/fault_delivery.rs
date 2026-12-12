@@ -81,7 +81,7 @@ impl PageableCall {
         let unit = unsafe {
             limen_server::cross::founding::create_user_local(
                 &exec.units,
-                super::user::pageable_call_entry(),
+                limen_server::entry::hook::user(super::user::pageable_call_entry()),
                 slot.execution_binding(context).unwrap(),
                 permit,
                 caller.reference(),
@@ -389,7 +389,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
             let unit = unsafe {
                 limen_server::cross::founding::create_user_local_recoverable(
                     &exec.units,
-                    access.image(),
+                    limen_server::entry::hook::user(access.image()),
                     slot.execution_binding(context).unwrap(),
                     permit,
                     cage.reference(),

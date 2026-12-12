@@ -2,6 +2,8 @@
 
 pub mod communication;
 #[cfg(limen_target)]
+pub(crate) mod contract;
+#[cfg(limen_target)]
 pub mod execution;
 #[cfg(limen_target)]
 pub mod request;

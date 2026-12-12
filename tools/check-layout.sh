@@ -30,9 +30,19 @@ if git grep --cached -nE \
     status=1
 fi
 if git grep --cached -nE \
-    'crate::(cross|entry)::|^[[:space:]]*(cross|entry)([[:space:]]*[,}]|::)|^[[:space:]]*use[[:space:]].*(cross|entry)::' \
+    'crate::(cross|entry|units)::|^[[:space:]]*(cross|entry|units)([[:space:]]*[,}]|::)|^[[:space:]]*use[[:space:]].*(cross|entry|units)::' \
     -- 'server/src/basis/*.rs'; then
-    printf '%s\n' 'Basis must not depend on Cross or Entry.' >&2
+    printf '%s\n' 'Basis must not depend on Cross, Entry or Units.' >&2
+    status=1
+fi
+if git grep --cached -nE \
+    'crate::(entry|units)::|^[[:space:]]*units::|^[[:space:]]*use[[:space:]].*crate::(entry|units)::' \
+    -- 'server/src/cross/*.rs'; then
+    printf '%s\n' 'Cross must not depend on Entry or service Units.' >&2
+    status=1
+fi
+if git grep --cached -nE 'limen_treaty::units::|communication::interrupt::|Contract::Interrupt' -- 'server/src/entry/*.rs'; then
+    printf '%s\n' 'Entry must use the generic routed capture contract.' >&2
     status=1
 fi
 # The shared crate may define native contracts but cannot issue ISA

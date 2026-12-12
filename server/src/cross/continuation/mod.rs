@@ -1,14 +1,12 @@
 //! The Unit's original continuation and terminal settlement.
 #[cfg(limen_target)]
 mod buffer;
-#[cfg(limen_target)]
-mod call;
 pub(in crate::cross) mod current;
 pub mod ending;
 #[cfg(limen_target)]
 pub use buffer::BootOutput;
 #[cfg(limen_target)]
-pub(in crate::cross) use buffer::UserOutput;
+pub(crate) use buffer::UserOutput;
 #[cfg(limen_target)]
 mod segment;
 #[cfg(limen_target)]
@@ -83,11 +81,20 @@ where
     })?
 }
 
+/// A trusted image and its same-image routed call entry, fixed before publication.
+/// Funded execution admits only intrinsic controls.
+#[derive(Clone, Copy)]
+pub struct UserProgram {
+    pub(crate) image: treaty::user::Image,
+    #[cfg(limen_target)]
+    pub(crate) route: Option<fn(&Current, u64, [u64; 6]) -> [u64; 3]>,
+}
+
 /// Immutable source of a Unit's first instruction.
 #[derive(Clone, Copy)]
 pub enum ExecutionEntry {
     Kernel(Entry),
-    User8004(treaty::user::Image),
+    User8004(UserProgram),
     #[cfg(limen_target)]
     FundedPeer(FundedPeerEntry),
 }

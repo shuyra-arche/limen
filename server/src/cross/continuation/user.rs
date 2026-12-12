@@ -7,7 +7,6 @@ use {
     limen_treaty::{
         control::{Control, DecodeError, decode},
         reply::{Phase, Tag, Transport},
-        routing::{Identify, Kind, Selector},
     },
     metal::model::InternalAddress,
 };
@@ -19,7 +18,7 @@ use {
     },
     metal::processor::treaty::{
         self, Continuation, MeterExit, Terminal,
-        user::{self, FundedStep, Image},
+        user::{self, FundedStep},
     },
 };
 
@@ -104,7 +103,12 @@ fn funded_execution<'a>(
     Ok((running, context))
 }
 
-pub(in crate::cross) fn run(current: &mut Current, image: Image, terminal: Terminal) -> End {
+pub(in crate::cross) fn run(
+    current: &mut Current,
+    program: super::UserProgram,
+    terminal: Terminal,
+) -> End {
+    let image = program.image;
     let funded = current.is_funded();
     let context = if funded {
         funded_execution(current, true)
@@ -232,7 +236,9 @@ pub(in crate::cross) fn run(current: &mut Current, image: Image, terminal: Termi
         };
         let reply = match decode(selector, words) {
             Err(DecodeError::Routed) if funded => [Transport::Unsupported as u64, 0, 0],
-            Err(DecodeError::Routed) => routed(current, selector, words),
+            Err(DecodeError::Routed) => {
+                program.route.expect("ordinary User entry")(current, selector, words)
+            }
             decoded => [
                 match decoded {
                     Ok(Control::Exit(value)) if funded => return End::Returned { value },
@@ -289,15 +295,4 @@ pub(in crate::cross) fn run(current: &mut Current, image: Image, terminal: Termi
         };
         ready = next;
     }
-}
-
-fn routed(current: &Current, word: u64, words: [u64; 6]) -> [u64; 3] {
-    let selector = Selector::decode(word).expect("classified selector");
-    if selector.kind() == Kind::Recall && words[2] == 2 {
-        return match Identify::capture(selector, words) {
-            Ok(request) => super::call::identify(current, request),
-            Err(_) => [Transport::Invalid as u64, 0, 0],
-        };
-    }
-    super::call::reply(current, selector, words)
 }

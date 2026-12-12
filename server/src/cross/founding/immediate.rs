@@ -1,7 +1,7 @@
 //! Trusted construction completed in one joint Turn, without retained request history.
 
 use crate::cross::continuation::{
-    Current, Entry, ExecutionEntry, KernelBinding, UnitPool, with_unit_room,
+    Current, Entry, ExecutionEntry, KernelBinding, UnitPool, UserProgram, with_unit_room,
 };
 use core::ops::Range;
 
@@ -338,12 +338,18 @@ pub unsafe fn create_local(
 /// supplied values are not read from an unqualified user pointer.
 pub unsafe fn create_user_local(
     units: &UnitPool,
-    image: treaty::user::Image,
+    program: UserProgram,
     native: Binding,
     permit: HoldingAccess<DeckPermit>,
     cage: CageLocator,
 ) -> Result<UnitId, Error> {
-    publish_user_local(units, image, native, cage, ContextAdmission::Permit(permit))
+    publish_user_local(
+        units,
+        program,
+        native,
+        cage,
+        ContextAdmission::Permit(permit),
+    )
 }
 
 /// Publish a fixed-local User on the exact root of the original Fund.
@@ -366,7 +372,7 @@ pub unsafe fn create_funded_user_local(
     room.check_scope(units.scope)?;
     publish_user_local(
         units,
-        image,
+        UserProgram { image, route: None },
         native,
         cage,
         ContextAdmission::FundedUser(permit, room, fund),
@@ -391,7 +397,7 @@ pub struct UserFaultSource<'clock, const N: usize> {
 /// the corresponding User recovery or terminal settlement.
 pub unsafe fn create_user_local_recoverable<const N: usize>(
     units: &UnitPool,
-    image: treaty::user::Image,
+    program: UserProgram,
     native: Binding,
     permit: HoldingAccess<DeckPermit>,
     cage: CageLocator,
@@ -418,7 +424,7 @@ pub unsafe fn create_user_local_recoverable<const N: usize>(
     };
     publish_user_local(
         units,
-        image,
+        program,
         native,
         cage,
         ContextAdmission::RecoverableUser(permit, &recovery),
@@ -427,7 +433,7 @@ pub unsafe fn create_user_local_recoverable<const N: usize>(
 
 fn publish_user_local(
     units: &UnitPool,
-    image: treaty::user::Image,
+    program: UserProgram,
     native: Binding,
     cage: CageLocator,
     admission: ContextAdmission<'_>,
@@ -435,11 +441,11 @@ fn publish_user_local(
     if !treaty::user::supported() {
         return Err(Error::Unsupported);
     }
-    if !image.valid() {
+    if !program.image.valid() {
         return Err(Error::State);
     }
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
-    let mut binding = KernelBinding::new(ExecutionEntry::User8004(image), Some(processor));
+    let mut binding = KernelBinding::new(ExecutionEntry::User8004(program), Some(processor));
     match admission {
         #[cfg(limen_target)]
         ContextAdmission::FundedUser(_, _, fund) => binding.class = Class::Funded(fund),

@@ -449,7 +449,7 @@ pub(super) fn enter(
     let user = unsafe {
         create_user_local(
             units,
-            Image {
+            limen_server::entry::hook::user(Image {
                 entry: USER_TEXT,
                 stack: USER_STACK + PAGE as usize,
                 arguments: USER_DATA,
@@ -457,7 +457,7 @@ pub(super) fn enter(
                 executable: (USER_TEXT, USER_TEXT + PAGE as usize),
                 writable_stack: (USER_STACK, USER_STACK + PAGE as usize),
                 readonly: (USER_DATA, USER_MANIFEST + PAGE as usize),
-            },
+            }),
             binding,
             grant,
             user_cage.reference(),

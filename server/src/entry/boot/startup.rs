@@ -19,7 +19,7 @@ use {
     metal::processor::treaty::{self, DispatchSet, ProcessorId},
 };
 
-use super::Error;
+use crate::cross::participation::Error;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Startup {

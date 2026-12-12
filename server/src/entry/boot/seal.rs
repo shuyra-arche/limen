@@ -3,7 +3,7 @@
 use core::{mem::MaybeUninit, ops::Range};
 use metal::model::PhysicalRange;
 
-use super::Retirement;
+use super::{Retirement, startup::Startup};
 
 use {
     crate::{
@@ -19,7 +19,6 @@ use {
             participation::{
                 self,
                 establishment::{EstablishError, EstablishFailure, establish_in},
-                seal::Startup,
             },
         },
         units::request::StartupRoute,

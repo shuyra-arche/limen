@@ -372,14 +372,21 @@ pub(in crate::cross) extern "C" fn start(argument: *const ()) -> ! {
                     metal::processor::treaty::MeterExit::Returned(body()),
                 ),
                 FundedPeerBody::User(image) => {
-                    let result =
-                        crate::cross::continuation::user::run(&mut current, *image, start.terminal);
+                    let result = crate::cross::continuation::user::run(
+                        &mut current,
+                        crate::cross::continuation::UserProgram {
+                            image: *image,
+                            route: None,
+                        },
+                        start.terminal,
+                    );
                     super::charge::entry::end_user(&current, start.terminal, result, true)
                 }
             }
         }
-        ExecutionEntry::User8004(image) => {
-            let result = crate::cross::continuation::user::run(&mut current, image, start.terminal);
+        ExecutionEntry::User8004(program) => {
+            let result =
+                crate::cross::continuation::user::run(&mut current, program, start.terminal);
             if start.funded.is_some() {
                 super::charge::entry::end_user(&current, start.terminal, result, false);
             }

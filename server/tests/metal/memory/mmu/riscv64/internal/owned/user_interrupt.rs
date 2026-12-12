@@ -105,7 +105,7 @@ pub(in super::super) fn check(
     };
     let (units, room, dispatchers) = (&execution.units, &execution.room, &execution.dispatchers);
     let requestor =
-        unsafe { create_user_local(units, image, binding, permit, caller.reference()) }.unwrap();
+        unsafe { create_user_local(units, limen_server::entry::hook::user(image), binding, permit, caller.reference()) }.unwrap();
 
     let publish = |caller: &limen_server::basis::cage::CageOwner,
                    storage: &'static mut MaybeUninit<Issuer>,
@@ -258,12 +258,12 @@ pub(in super::super) fn check(
     let sleeper = unsafe {
         create_user_local(
             units,
-            Image {
+            limen_server::entry::hook::user(Image {
                 stack: (OBSERVER_STACK + PAGE) as usize,
                 writable_stack: (OBSERVER_STACK as usize, (OBSERVER_STACK + PAGE) as usize),
                 arguments: OBSERVER_CASES as usize,
                 ..image
-            },
+            }),
             binding,
             permit,
             driver.reference(),
@@ -422,7 +422,7 @@ pub(in super::super) fn check(
     retire(&route);
     retire(&wait);
     let watcher =
-        unsafe { create_user_local(units, image, binding, permit, observer.reference()) }.unwrap();
+        unsafe { create_user_local(units, limen_server::entry::hook::user(image), binding, permit, observer.reference()) }.unwrap();
     let position = observer.reserve_initial(2).unwrap();
     let watch = provider
         .open(
