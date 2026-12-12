@@ -140,7 +140,7 @@ impl<P: Platform> Successor<P> {
                 .zip(self.peers)
                 .all(|(launch, p)| launch.id == p.id)
         );
-        assert!(supply.records.len() >= 3 && S >= 3 && A >= 2);
+
         let (startup, dispatch, launches) = founding::found(
             &mut seal, major, binding, grant, terminal, payload, supply, arguments,
         );

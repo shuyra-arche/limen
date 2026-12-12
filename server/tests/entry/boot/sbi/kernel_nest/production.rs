@@ -127,7 +127,7 @@ limen_seal_first_user:
     bne a1, t0, .Lseal_start_bad
     ld s0, 0(a0)
     ld t0, 8(a0)
-    li t1, 160
+    li t1, {encoded}
     bne t0, t1, .Lseal_start_bad
     ld t0, 0(s0)
     li t1, {start_magic}
@@ -138,13 +138,17 @@ limen_seal_first_user:
     ld t0, 32(s0)
     li t1, {clock}
     bne t0, t1, .Lseal_start_bad
-    ld s3, 80(s0)
-    ld s1, 128(s0)
-    ld s2, 136(s0)
-    ld t0, 144(s0)
+    li s4, {jobs}
+    ld t0, 40(s0)
+    bne t0, s4, .Lseal_start_bad
+    ld t0, 48(s0)
+    bne t0, s4, .Lseal_start_bad
+    addi s5, s0, 80
+    addi s6, s0, {routes}
+    ld t0, {arguments}(s0)
     li t1, {manifest}
     bne t0, t1, .Lseal_start_bad
-    ld t1, 152(s0)
+    ld t1, {length}(s0)
     li t2, 32
     bne t1, t2, .Lseal_start_bad
     ld t1, 0(t0)
@@ -153,6 +157,10 @@ limen_seal_first_user:
     ld t1, 8(t0)
     li t2, 0x2000200002
     bne t1, t2, .Lseal_start_bad
+.Lseal_route:
+    ld s3, 0(s5)
+    ld s1, 40(s6)
+    ld s2, 48(s6)
     // Authenticated Recall Identify checks the actual delivered pair.
     li a7, {recall}
     mv a0, s2
@@ -163,9 +171,9 @@ limen_seal_first_user:
     li a5, 0
     ecall
     bnez a0, .Lseal_start_bad
-    ld t0, 112(s0)
+    ld t0, 24(s6)
     bne a1, t0, .Lseal_start_bad
-    ld t0, 120(s0)
+    ld t0, 32(s6)
     bne a2, t0, .Lseal_start_bad
     // Submit the original authorized work and block for its true return.
     li a7, {request}
@@ -195,6 +203,10 @@ limen_seal_first_user:
     ecall
     li t0, 0x60000
     bne a0, t0, .Lseal_start_bad
+    addi s4, s4, -1
+    addi s5, s5, 8
+    addi s6, s6, 56
+    bnez s4, .Lseal_route
     li a3, {value}
     j .Lseal_start_exit
 .Lseal_start_bad:
@@ -218,6 +230,11 @@ limen_seal_first_user:
     manifest = const USER_MANIFEST,
     clock = const CLOCK_DOMAIN,
     value = const USER_RETURN,
+    jobs=const runtime::JOBS,
+    encoded=const 96+runtime::JOBS*64,
+    routes=const 80+runtime::JOBS*8,
+    arguments=const 80+runtime::JOBS*64,
+    length=const 88+runtime::JOBS*64,
 );
 
 pub(super) fn map_user(tree: &mut tables::Trees) {
@@ -306,17 +323,12 @@ pub(super) fn enter(
             close: crate::CLOSE_BEFORE_ENTER,
         });
     }
-    let (routes, units) = unsafe { runtime::fund(funding.allowance, funding.direct) };
+    let pools = unsafe { runtime::fund(funding.allowance, funding.direct) };
     let installed = boot::Installed {
         binding,
         grant,
-        supply: unsafe { runtime::material(routes, units) },
-        payload: boot::Payload {
-            image,
-            work: observer::work_entry,
-            manifest: &limen_treaty::manifest::EMPTY,
-            clock_domain: CLOCK_DOMAIN,
-        },
+        supply: unsafe { runtime::material(pools) },
+        payload: unsafe { runtime::payload(image, CLOCK_DOMAIN) },
         time,
         ticks_per_second,
     };

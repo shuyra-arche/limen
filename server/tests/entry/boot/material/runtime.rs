@@ -200,11 +200,26 @@ use limen_server::{
     entry::boot::Launch,
     units::request::Grant,
 };
-pub(super) unsafe fn material(
+pub(super) const JOBS: usize = if COUNT >= 4 { 2 } else { 1 };
+const STACKS: usize = JOBS + 2;
+use limen_server::{
+    basis::cage::Segment,
+    utils::allocator::treaty::pool::{GroupSlot, Pool},
+};
+pub(super) struct Pools {
+    extension: Option<&'static Pool<'static, Segment>>,
     routes: &'static PendPool<Grant>,
     units: &'static PendPool<UnitPermit>,
-) -> limen_server::entry::boot::Supply<3, 2, { COUNT + 1 }, COUNT> {
-    static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY }; 4];
+}
+pub(super) unsafe fn material(
+    Pools {
+        extension,
+        routes,
+        units,
+    }: Pools,
+) -> limen_server::entry::boot::Supply<STACKS, 2, { COUNT + 1 }, COUNT> {
+    static mut RECORDS: [UnitRecord<KernelBinding>; STACKS + 1] =
+        [const { UnitRecord::EMPTY }; STACKS + 1];
     static mut ADMISSIONS: Admissions<2> = Admissions::new();
     static mut PARTICIPANTS: Participants<{ COUNT + 1 }> = Participants::new();
     static mut LAUNCHES: MaybeUninit<[Launch; COUNT - 1]> = MaybeUninit::uninit();
@@ -213,29 +228,18 @@ pub(super) unsafe fn material(
             Launch::new(processors()[i + 1].id, super::minor(i), true)
         }))
     };
-    static mut STACKS: Stacks<3> = Stacks::new();
-    static mut K_STACK: Stack<{ 64 * 1024 }> = Stack::new();
-    static mut U_STACK: Stack<{ 64 * 1024 }> = Stack::new();
-    static mut WORK_STACK: Stack<{ 64 * 1024 }> = Stack::new();
-
+    static mut POSITIONS: Stacks<STACKS> = Stacks::new();
+    static mut BACKING: [Stack<{ 64 * 1024 }>; STACKS] = [const { Stack::new() }; STACKS];
     static mut DISPATCH: Dispatchers<Occupancy, COUNT> = Dispatchers::new();
-    let stacks = unsafe { &mut *(&raw mut STACKS) };
-    stacks
-        .supply(0, unsafe { &mut *(&raw mut K_STACK) })
-        .ok()
-        .unwrap();
-    stacks
-        .supply(1, unsafe { &mut *(&raw mut U_STACK) })
-        .ok()
-        .unwrap();
-    stacks
-        .supply(2, unsafe { &mut *(&raw mut WORK_STACK) })
-        .ok()
-        .unwrap();
+    let stacks = unsafe { &mut *(&raw mut POSITIONS) };
+    for (index, stack) in unsafe { &mut *(&raw mut BACKING) }.iter_mut().enumerate() {
+        stacks.supply(index, stack).ok().unwrap();
+    }
     let dispatchers = unsafe { &mut *(&raw mut DISPATCH) };
     unsafe { supply(dispatchers) };
 
     limen_server::entry::boot::Supply {
+        extension,
         stacks,
         dispatchers,
         routes,
@@ -256,7 +260,7 @@ use limen_server::{
 };
 use metal::{memory::access::treaty::ram::MappedRange, model::PhysicalRange};
 
-pub(crate) const DIRECT_PAGES: u64 = 4;
+pub(crate) const DIRECT_PAGES: u64 = if JOBS > 1 { 5 } else { 4 };
 pub(crate) struct Direct {
     pub(crate) region: RegionDescription,
     pub(crate) evidence: Retirement,
@@ -278,10 +282,7 @@ unsafe fn mapped(physical: PhysicalRange) -> MappedRange<'static> {
 }
 
 /// Called only on the admitted Major once the final root has been confirmed.
-pub(super) unsafe fn fund(
-    allowance: &Allowance,
-    direct: Direct,
-) -> (&'static PendPool<Grant>, &'static PendPool<UnitPermit>) {
+pub(super) unsafe fn fund(allowance: &Allowance, direct: Direct) -> Pools {
     use super::pend;
     static mut ROUTES: pend::Storage<Grant> = pend::Storage::new();
     static mut UNITS: pend::Storage<UnitPermit> = pend::Storage::new();
@@ -302,17 +303,87 @@ pub(super) unsafe fn fund(
         .start()
         .advance(metal::model::ByteLength::new(2 * PAGE_BYTES))
         .unwrap();
-    let (routes, units) = range.split(middle).unwrap();
     let before = allowance.balance().unwrap().occupied().get();
+    let (range, extension) = if DIRECT_PAGES > 4 {
+        use limen_server::{
+            basis::pend::initial::InitialSpend, utils::allocator::treaty::AllocationConstruction,
+        };
+        static mut EXTRA: InitialSpend = InitialSpend::new();
+        static RECORD: AllocationConstruction = AllocationConstruction::new();
+        static mut GROUPS: [GroupSlot<'static, Segment>; 1] = [GroupSlot::EMPTY];
+        static mut POOL: MaybeUninit<Pool<'static, Segment>> = MaybeUninit::uninit();
+        static mut OWNER: MaybeUninit<pend::group::Group<Segment>> = MaybeUninit::uninit();
+        let (base, extra) = range
+            .split(
+                middle
+                    .advance(metal::model::ByteLength::new(2 * PAGE_BYTES))
+                    .unwrap(),
+            )
+            .unwrap();
+        let group = unsafe {
+            EXTRA = InitialSpend::new().within(extra);
+            pend::group::group(
+                allowance,
+                extra,
+                mapped,
+                &*(&raw const EXTRA),
+                &RECORD,
+                &mut *(&raw mut GROUPS),
+                &mut *(&raw mut POOL),
+            )
+        };
+        let owner = unsafe { (&mut *(&raw mut OWNER)).write(group) };
+        (base, Some(owner.pool))
+    } else {
+        (range, None)
+    };
+    let (routes, units) = range.split(middle).unwrap();
     let routes = unsafe { (&mut *(&raw mut ROUTES)).fund(allowance, routes, mapped) };
     let units = unsafe { (&mut *(&raw mut UNITS)).fund(allowance, units, mapped) };
     let owners = unsafe { (&mut *(&raw mut OWNERS)).write((routes, units)) };
     assert_eq!(
         allowance.balance().unwrap().occupied().get(),
-        before + range.length().get()
+        before + DIRECT_PAGES * PAGE_BYTES
     );
     metal::boot::treaty::write(
         "PASS delayed Direct admitted once and used for Route and Unit pools\n",
     );
-    (owners.0.pend, owners.1.pend)
+    Pools {
+        routes: owners.0.pend,
+        units: owners.1.pend,
+        extension,
+    }
+}
+
+/// The image supplies a separate execution route for each Work.
+pub(super) unsafe fn payload(
+    image: metal::processor::treaty::user::Image,
+    clock_domain: u64,
+) -> limen_server::entry::boot::Payload {
+    use limen_server::entry::boot::{Endpoint, Payload, Service, Work, observer};
+    use limen_treaty::start;
+    static mut WORK: [Work; JOBS] = [const { Work::new(observer::work_entry) }; JOBS];
+    static mut SERVICES: [Service; JOBS] = [const { Service::new() }; JOBS];
+    static mut ENDPOINTS: [MaybeUninit<Endpoint>; JOBS] = [MaybeUninit::uninit(); JOBS];
+    static mut DESCRIPTIONS: [MaybeUninit<start::RouteDescription>; JOBS] =
+        [MaybeUninit::uninit(); JOBS];
+    static mut WORDS: [u64; JOBS] = [0; JOBS];
+    static mut SCRATCH: [u64; 3 * JOBS] = [0; 3 * JOBS];
+    static mut IDENTITIES: [[u64; 2]; JOBS] = [[0; 2]; JOBS];
+    unsafe {
+        Payload {
+            image,
+            clock_domain,
+            manifest: &limen_treaty::manifest::EMPTY,
+            work: &mut *(&raw mut WORK),
+            services: &mut *(&raw mut SERVICES),
+            endpoints: &mut *(&raw mut ENDPOINTS),
+            descriptions: &mut *(&raw mut DESCRIPTIONS),
+            handles: &mut *(&raw mut WORDS),
+            workspace: start::Workspace {
+                handles: &mut *(&raw mut SCRATCH),
+                identities: &mut *(&raw mut IDENTITIES),
+            },
+        }
+    }
 }

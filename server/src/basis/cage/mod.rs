@@ -121,6 +121,11 @@ pub struct CageStorage {
 }
 
 impl CageStorage {
+    /// Available to a fresh generation before any Handles are installed.
+    pub const fn handle_capacity(extended: bool) -> usize {
+        HANDLES + if extended { SUPPLIED_HANDLES } else { 0 }
+    }
+
     pub const fn new() -> Self {
         Self {
             distribution: pend::DistributionGate::new(),

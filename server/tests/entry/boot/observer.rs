@@ -72,6 +72,7 @@ struct BootUnits {
     context_grant: HoldingAccess<DeckPermit>,
     binding: Binding,
     work_object: &'static PublishedUnit,
+    second: Option<(UnitId, &'static PublishedUnit)>,
     first_user: &'static PublishedUnit,
     platform: &'static Probe,
 }
@@ -131,14 +132,21 @@ pub(super) fn unqualified<const S: usize, const A: usize, const P: usize, const 
     )
 }
 
+// Written by the Major before publication and consumed once by inspect.
+static mut WORK: [Option<(UnitId, &'static PublishedUnit)>; 2] = [None; 2];
+pub(super) fn record_work(id: UnitId, object: &'static PublishedUnit) {
+    let slots = unsafe { &mut *(&raw mut WORK) };
+    *slots.iter_mut().find(|slot| slot.is_none()).unwrap() = Some((id, object));
+}
+
 pub(super) fn inspect(
     startup: Startup,
     dispatch: Dispatch,
     context_grant: HoldingAccess<DeckPermit>,
-    work: UnitId,
-    work_object: &'static PublishedUnit,
     first_user: &'static PublishedUnit,
 ) {
+    let [sample, second] = unsafe { WORK };
+    let (work, work_object) = sample.unwrap();
     static mut REVERSED: MaybeUninit<StartupRoute> = MaybeUninit::uninit();
     static WRONG: FirstAdmission = FirstAdmission::new();
     let reversed = unsafe { (&mut *(&raw mut REVERSED)).write(startup.service.reversed()) };
@@ -170,6 +178,7 @@ pub(super) fn inspect(
             context_grant,
             work,
             work_object,
+            second,
             first_user,
             binding: startup.binding,
             platform: (&*(&raw const PROBE)).assume_init_ref(),
@@ -205,7 +214,9 @@ pub(crate) fn after_submit(current: &Current, launch: FirstUser, admission: Admi
     assert_eq!(first.position.decision(), Some(committed));
 }
 pub fn work_entry(current: &mut Current) -> u64 {
-    assert_eq!(current.id(), first().work);
+    assert!(
+        current.id() == first().work || first().second.is_some_and(|(id, _)| id == current.id())
+    );
     WORK_RETURN
 }
 
@@ -324,6 +335,12 @@ pub(crate) fn after(d: Dispatch, unit: UnitId) {
         .unwrap();
 
         unsafe { (&raw mut SPARE).write(Some(spare)) };
+    } else if let Some((_, second)) = first.second.filter(|(id, _)| *id == unit) {
+        assert_eq!(
+            second.reap(units, Fast),
+            Ok(End::Returned { value: WORK_RETURN })
+        );
+        write("PASS second execution route delivered a distinct Work and result\n");
     } else if unit == first.work {
         assert_eq!(
             first.work_object.reap(units, Fast),
@@ -332,6 +349,11 @@ pub(crate) fn after(d: Dispatch, unit: UnitId) {
     } else {
         assert_eq!(unit, first.user);
         if REQUEST_PARKED.load(Acquire) {
+            static NEXT: AtomicBool = AtomicBool::new(false);
+            if first.second.is_some() && !NEXT.swap(true, core::sync::atomic::Ordering::AcqRel) {
+                assert_eq!(d.additional.len(), 1);
+                return;
+            }
             assert_eq!(
                 first.first_user.reap(units, Fast),
                 Ok(End::Returned { value: USER_RETURN })

@@ -12,7 +12,7 @@ use {
     metal::memory::access::treaty::ram::MappedRange,
 };
 #[path = "group.rs"]
-mod group;
+pub(crate) mod group;
 use group::{Group, group};
 
 type Records<P> = Stable<Pend<P>>;

@@ -9,7 +9,8 @@ mod kernel;
 pub use kernel::{KernelCandidate, KernelRoot, KernelStorage};
 mod major;
 mod minor;
-pub use founding::{Payload, Supply};
+pub use crate::units::dispatch::{Endpoint, Service};
+pub use founding::{Payload, Supply, Work};
 #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 pub use major::major;
 pub use major::{Geometry, Installed, Platform, Successor};
