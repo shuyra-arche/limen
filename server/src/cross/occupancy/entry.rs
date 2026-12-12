@@ -1,6 +1,8 @@
 //! Joint entry and actual native occupation of a Room opportunity.
 
-use crate::cross::continuation::{UnitPool, check_dispatchers, current::FundEntry, with_unit_room};
+use crate::cross::continuation::{
+    ExecutionEntry, KernelBinding, UnitPool, check_dispatchers, current::FundEntry, with_unit_room,
+};
 use crate::cross::custody::internal::Binding;
 use core::ops::Range;
 use {
@@ -11,7 +13,9 @@ use {
         },
         sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
-    metal::processor::treaty::{DispatchSet, LocalExecution, ProcessorId, Terminal, TimerRecovery},
+    metal::processor::treaty::{
+        Continuation, DispatchSet, Dispatcher, LocalExecution, ProcessorId, Terminal, TimerRecovery,
+    },
 };
 
 use super::Error;
@@ -19,7 +23,6 @@ use super::Error;
 use super::charge::entry::end;
 #[cfg(limen_target)]
 use crate::cross::continuation::{Current, local};
-use metal::processor::treaty::Dispatcher;
 
 pub(in crate::cross) fn dispatcher(
     room: &Room,
@@ -99,17 +102,11 @@ pub fn enter(
         }) {
             return Err(Error::Unsupported);
         }
-        let entry = binding.entry;
-        Ok((
-            room.occupy_candidate(candidate, span.is_some())?,
-            context,
-            entry,
-            binding.extension.is_some(),
-            binding.stoppable,
-            span,
-        ))
+        let entry = OrdinaryEntry::capture(binding, context);
+        let occupancy = room.occupy_candidate(candidate, span.is_some())?;
+        Ok((occupancy, entry, span))
     };
-    let (occupancy, context, entry, segment, stoppable, span) = match (memory, native) {
+    let (occupancy, entry, span) = match (memory, native) {
         (Some(binding), Some(native)) if native.root().is_none() => {
             occupy_fixed(units, room, binding, unit, occupy)?
         }
@@ -124,16 +121,7 @@ pub fn enter(
             plan.acquire(TurnMode::Slow, occupy)??
         }
     };
-    let start = Start {
-        units,
-        room,
-        dispatchers: dispatchers.records(),
-        terminal,
-        entry,
-        funded: None,
-        stoppable,
-        segment,
-    };
+    let (context, start) = entry.start(units, room, dispatchers, terminal);
     // Room retains this exact occupancy until this processor completes the
     // leave. The initial continuation copies Start before it can suspend.
     let argument = (&raw const start).cast();
@@ -195,7 +183,7 @@ pub unsafe fn enter_recoverable(
     terminal: Terminal,
     span: Range<usize>,
 ) -> Result<Option<Occupancy>, Error> {
-    unsafe { enter_with_stop(units, room, dispatchers, terminal, span, false) }
+    unsafe { enter_with_stop(units, room, dispatchers, terminal, span, Stop::Recoverable) }
 }
 
 /// Run a fixed-local native segment whose original timer can end it.
@@ -214,7 +202,21 @@ pub unsafe fn enter_discardable_segment(
     terminal: Terminal,
     span: Range<usize>,
 ) -> Result<Option<Occupancy>, Error> {
-    unsafe { enter_with_stop(units, room, dispatchers, terminal, span, true) }
+    unsafe {
+        enter_with_stop(
+            units,
+            room,
+            dispatchers,
+            terminal,
+            span,
+            Stop::DiscardableSegment,
+        )
+    }
+}
+
+enum Stop {
+    Recoverable,
+    DiscardableSegment,
 }
 
 unsafe fn enter_with_stop(
@@ -223,13 +225,13 @@ unsafe fn enter_with_stop(
     dispatchers: &DispatchSet<Occupancy>,
     terminal: Terminal,
     span: Range<usize>,
-    discard: bool,
+    stop: Stop,
 ) -> Result<Option<Occupancy>, Error> {
     let (id, local) = dispatcher(room, dispatchers)?;
     if units.profile == KernelProfile::Context || span.is_empty() {
         return Err(Error::Unsupported);
     }
-    let Some((occupancy, context, entry, segment)) = with_unit_room(units, room, |units, room| {
+    let Some((occupancy, entry)) = with_unit_room(units, room, |units, room| {
         let Some(candidate) = room.nominate(id)? else {
             return Ok(None);
         };
@@ -238,46 +240,75 @@ unsafe fn enter_with_stop(
         if binding.stoppable
             || binding.span.is_some()
             || segment.is_some_and(|supply| supply.recovery() != Some((span.start, span.end)))
-            || (discard && (segment.is_none() || unsafe { context.suspended() }))
+            || (matches!(stop, Stop::DiscardableSegment)
+                && (segment.is_none() || unsafe { context.suspended() }))
             || !binding.affinity.fixed(id)
             || !unsafe { local.permits_recovery(context, &span) }
         {
             return Err(Error::Unsupported);
         }
-        Ok(Some((
-            room.occupy_candidate(candidate, true)?,
-            context,
-            binding.entry,
-            segment.is_some(),
-        )))
+        let entry = OrdinaryEntry::capture(binding, context);
+        let occupancy = room.occupy_candidate(candidate, true)?;
+        Ok(Some((occupancy, entry)))
     })?
     else {
         return Ok(None);
     };
-    let start = Start {
-        units,
-        room,
-        dispatchers: dispatchers.records(),
-        terminal,
-        entry,
-        funded: None,
-        stoppable: false,
-        segment,
-    };
+    let (context, start) = entry.start(units, room, dispatchers, terminal);
+    let argument = (&raw const start).cast();
     unsafe {
-        if discard {
-            local.enter_discardable(occupancy, context, (&raw const start).cast(), span);
-        } else {
-            local.enter_recoverable(
+        match stop {
+            Stop::DiscardableSegment => local.enter_discardable(occupancy, context, argument, span),
+            Stop::Recoverable => local.enter_recoverable(
                 occupancy,
                 None,
                 TimerRecovery::Targeted(context),
-                (&raw const start).cast(),
+                argument,
                 span,
-            );
+            ),
         }
     }
     Ok(Some(occupancy))
+}
+
+/// The original continuation and its ordinary entry properties leave the
+/// Unit Turn together. The dispatcher retains the separate Room occupancy.
+pub(super) struct OrdinaryEntry {
+    context: &'static Continuation,
+    entry: ExecutionEntry,
+    segment: bool,
+    stoppable: bool,
+}
+
+impl OrdinaryEntry {
+    pub(super) fn capture(binding: &KernelBinding, context: &'static Continuation) -> Self {
+        Self {
+            context,
+            entry: binding.entry,
+            segment: binding.extension.is_some(),
+            stoppable: binding.stoppable,
+        }
+    }
+
+    pub(super) fn start(
+        self,
+        units: &'static UnitPool,
+        room: &'static Room,
+        dispatchers: &DispatchSet<Occupancy>,
+        terminal: Terminal,
+    ) -> (&'static Continuation, Start) {
+        let start = Start {
+            units,
+            room,
+            dispatchers: dispatchers.records(),
+            terminal,
+            entry: self.entry,
+            funded: None,
+            segment: self.segment,
+            stoppable: self.stoppable,
+        };
+        (self.context, start)
+    }
 }
 
 #[cfg_attr(
@@ -287,15 +318,15 @@ unsafe fn enter_with_stop(
         reason = "the native first-entry trampoline consumes this exact dispatch record"
     )
 )]
-pub(in crate::cross) struct Start {
-    pub(in crate::cross) terminal: Terminal,
-    pub(in crate::cross) units: &'static UnitPool,
-    pub(in crate::cross) room: &'static Room,
-    pub(in crate::cross) dispatchers: &'static [Dispatcher<Occupancy>],
-    pub(in crate::cross) entry: crate::cross::continuation::ExecutionEntry,
-    pub(in crate::cross) funded: Option<FundEntry>,
-    pub(in crate::cross) segment: bool,
-    pub(in crate::cross) stoppable: bool,
+pub(super) struct Start {
+    pub(super) terminal: Terminal,
+    pub(super) units: &'static UnitPool,
+    pub(super) room: &'static Room,
+    pub(super) dispatchers: &'static [Dispatcher<Occupancy>],
+    pub(super) entry: ExecutionEntry,
+    pub(super) funded: Option<FundEntry>,
+    pub(super) segment: bool,
+    pub(super) stoppable: bool,
 }
 
 #[cfg(limen_target)]
@@ -319,7 +350,7 @@ pub(in crate::cross) extern "C" fn start(argument: *const ()) -> ! {
         ));
     }
     let result = match start.entry {
-        crate::cross::continuation::ExecutionEntry::Kernel(entry) => {
+        ExecutionEntry::Kernel(entry) => {
             let value = entry(&mut current);
             if start.funded.is_some() {
                 end(&current, start.terminal, value);
@@ -327,7 +358,7 @@ pub(in crate::cross) extern "C" fn start(argument: *const ()) -> ! {
             crate::basis::unit::End::Returned { value }
         }
         #[cfg(limen_target)]
-        crate::cross::continuation::ExecutionEntry::FundedPeer(entry) => {
+        ExecutionEntry::FundedPeer(entry) => {
             if start.funded.is_none() {
                 start
                     .terminal
@@ -347,7 +378,7 @@ pub(in crate::cross) extern "C" fn start(argument: *const ()) -> ! {
                 }
             }
         }
-        crate::cross::continuation::ExecutionEntry::User8004(image) => {
+        ExecutionEntry::User8004(image) => {
             let result = crate::cross::continuation::user::run(&mut current, image, start.terminal);
             if start.funded.is_some() {
                 super::charge::entry::end_user(&current, start.terminal, result, false);
