@@ -295,11 +295,12 @@ pub(super) fn user_root(
     let format = metal_riscv64::mmu::format::internal(tables::FORMAT);
     let (table, id) =
         unsafe { boot::user_tree::<3>(format, leaves, |level, base| tree.supply(level, base)) };
-    let current = Context::current().unwrap();
-    let control = unsafe { super::admit_boot_successor(description, current) }.unwrap();
+    let control = unsafe { super::admit_context(description) }.unwrap();
     unsafe {
         storage.publish(control, pool, |control| {
-            let mut usage = boot::Resident::prepare(table, id, control, super::Fast).unwrap();
+            let mut usage = home
+                .prepare_successor(table, id, control, super::Fast)
+                .unwrap();
             runtime::retain(&mut usage, next.is_some());
             for address in [(&raw const limen_seal_first_user).addr(), super::STABLE] {
                 home.lend_prefix(

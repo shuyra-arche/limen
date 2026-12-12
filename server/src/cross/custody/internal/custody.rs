@@ -32,6 +32,28 @@ pub struct Material<'control, 'scope> {
 pub type Custody<'control, 'scope> = super::super::Custody<Material<'control, 'scope>>;
 
 impl<'c, 's> Custody<'c, 's> {
+    /// Prepare a successor against this installed Deck, including after
+    /// the boot predecessor has permanently departed.
+    ///
+    /// # Safety
+    /// Retain both roots and lend the original local control exclusively
+    /// for each switch. No independent native edit may cross this loan.
+    pub unsafe fn prepare_successor<'a, 'b>(
+        &self,
+        table: &'static OwnedTable<CellPage>,
+        id: TableId,
+        control: &'a mut metal::memory::mmu::treaty::LocalContext<'b>,
+        mode: TurnMode,
+    ) -> Result<Usage<'a, 'b, CellPage>, Error> {
+        use metal::memory::mmu::internal::LocalTableError;
+        unsafe { Usage::prepare_successor(table, id, control, &self.payload.root, mode) }.map_err(
+            |error| match error {
+                LocalTableError::Switch(e) => Error::Switch(e),
+                LocalTableError::Table(e) => Error::Table(e),
+            },
+        )
+    }
+
     /// # Safety
     /// The permanent lender must retain the whole immutable supervisor
     /// prefix until the last target is withdrawn.

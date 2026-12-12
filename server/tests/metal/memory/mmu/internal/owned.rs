@@ -40,7 +40,7 @@ const PAGE: u64 = 4096;
 const LEVELS: usize = 4;
 
 static SPENDING: InitialSpend = InitialSpend::for_page_tables();
-const SPARES: usize = 10;
+const SPARES: usize = 13;
 static CONSTRUCTION: [AllocationConstruction; LEVELS + SPARES] =
     [const { AllocationConstruction::new() }; LEVELS + SPARES];
 static CELLS: [CellStorage; LEVELS + SPARES] =

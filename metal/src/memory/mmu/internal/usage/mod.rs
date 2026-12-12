@@ -98,6 +98,41 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
         unsafe { Self::retain(table, id, control, mode, None) }
     }
 
+    /// Prepare a local target under a live, owned predecessor. This does
+    /// not grant the right to retire a boot root or reopen an early scope.
+    ///
+    /// # Safety
+    /// Respect the same retention and exclusion contract as prepare. The
+    /// predecessor yields its local control to this installation through
+    /// each switch and remains resident until the final return.
+    pub unsafe fn prepare_successor(
+        table: &'static TableStore<M>,
+        id: TableId,
+        control: &'control mut LocalContext<'scope>,
+        lender: &Usage<'_, '_, M>,
+        mode: M::Mode,
+    ) -> Result<Self, LocalTableError<M::Error>> {
+        let (_, previous) = lender.installed().ok_or(SwitchError::Current)?;
+        if control.current() != Some(previous)
+            || lender.tree.root.table.format != table.format
+            || lender.has_pending_edit()
+            || lender.tree.root.id() == id
+        {
+            return Err(SwitchError::Scope.into());
+        }
+        let (tree, next) = QualifiedRoot::freeze(table, id, mode, None, |physical| {
+            #[cfg(limen_handoff = "sbi")]
+            {
+                control.prepare_owned_successor(table.format, physical)
+            }
+            #[cfg(not(limen_handoff = "sbi"))]
+            unsafe {
+                control.prepare_table(table.format, physical)
+            }
+        })?;
+        Ok(Self::from_tree(tree, control, previous, next))
+    }
+
     /// Retain one actual supervisor subtree of the original IA-32e root
     /// together with this private successor. The original entry is not edited.
     ///

@@ -277,7 +277,7 @@ unsafe impl boot::Platform for Machine {
             runtime::geometry(
                 [boot.processor(), peer],
                 slot_base,
-                Pages::new(base, slot_base as u128).unwrap(),
+                Pages::new(runtime::PRIVATE, (runtime::PRIVATE + 0x40000).into()).unwrap(),
                 retained,
                 inherited,
                 Pages::new(direct.start().get(), direct.end().get().into()).unwrap(),
@@ -396,11 +396,11 @@ unsafe impl boot::Platform for Machine {
                 allocator,
                 &evidence,
                 format,
-                24,
+                28,
                 &[region, delayed.region],
             )
         };
-        install_tree(&mut tree, format, user_pages + 2 * PAGE);
+        install_tree(&mut tree, format, user_pages + 2 * PAGE, allocator.start());
         let [_, _, _, root] = tree.nodes;
         let final_root = root.store.material(root.id).unwrap().1.start().get() as usize;
 
@@ -526,7 +526,12 @@ fn owned_format(processor: usize, _: native::Format) -> InternalFormat {
     metal_x86_64::mmu::format::internal(format)
 }
 
-fn install_tree(tree: &mut paid::Tree, format: InternalFormat, switch: usize) {
+fn install_tree(
+    tree: &mut paid::Tree,
+    format: InternalFormat,
+    switch: usize,
+    backing: PhysicalAddress,
+) {
     use metal::{memory::mmu::internal::layout::Path, model::InternalAddress};
     let [leaf, _, _, _] = tree.nodes;
     let path = Path::new(
@@ -545,6 +550,20 @@ fn install_tree(tree: &mut paid::Tree, format: InternalFormat, switch: usize) {
             unsafe { map_leaf(leaf.store, leaf.id, index, pa, access, memory, Fast) }
         })
         .unwrap();
+    // Only prepay the missing ancestors of the private writer and the
+    // guarded Kernel stack. On Arm this private interval is already in
+    // the retained supervisor upper path. On x86 it is a separate PML4
+    // slot, never included in either User loan.
+    let private = Path::new(format, InternalAddress::new(runtime::WRITER)).unwrap();
+    let missing = (0..path.indices().len())
+        .take_while(|&level| private.base(level) != path.base(level))
+        .count();
+    let mut extra = [None; 3];
+    for (level, slot) in extra[..missing].iter_mut().enumerate() {
+        let start = backing.get() + ((22 + level) * PAGE) as u64;
+        let node = unsafe { tree.prepare_node(format, level, extent(start, start + PAGE as u64)) };
+        *slot = Some((private.base(level).unwrap(), node.store, node.id));
+    }
     #[cfg(target_arch = "x86_64")]
     let _ = switch;
     #[cfg(target_arch = "aarch64")]
@@ -557,14 +576,15 @@ fn install_tree(tree: &mut paid::Tree, format: InternalFormat, switch: usize) {
         tree.nodes
             .iter()
             .enumerate()
-            .map(|(level, node)| (path.base(level).unwrap(), node.store, node.id)),
+            .map(|(level, node)| (path.base(level).unwrap(), node.store, node.id))
+            .chain(extra.into_iter().flatten()),
         Fast,
     )
     .unwrap();
     assert_eq!(root, tree.nodes.last().unwrap().id);
     assert_eq!(
         tree.allowance.balance().unwrap().occupied().get(),
-        tree.nodes.len() as u64 * PAGE as u64
+        (tree.nodes.len() + missing) as u64 * PAGE as u64
     );
 }
 
@@ -724,7 +744,10 @@ fn user_root(
             }
             #[cfg(target_arch = "x86_64")]
             {
-                let mut usage = boot::Resident::prepare(table, id, control, Fast).unwrap();
+                let mut usage = home
+                    .custody
+                    .prepare_successor(table, id, control, Fast)
+                    .unwrap();
                 runtime::retain(&mut usage, next);
                 for address in [0, 1 << 39] {
                     home.custody

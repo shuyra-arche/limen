@@ -22,8 +22,12 @@ const ROOT_BASE: usize = 1 << 39;
 const ROOT_BASE: usize = 0xffff_0000_0000_0000;
 #[cfg(target_arch = "riscv64")]
 const ROOT_BASE: usize = super::super::STABLE;
+#[cfg(target_arch = "x86_64")]
+pub(super) const PRIVATE: u64 = 3 << 39;
+#[cfg(target_arch = "aarch64")]
+pub(super) const PRIVATE: u64 = ROOT_BASE as u64;
 #[cfg(not(target_arch = "riscv64"))]
-pub(super) const WRITER: u64 = ROOT_BASE as u64 + 0x10000;
+pub(super) const WRITER: u64 = PRIVATE + 0x10000;
 pub(super) const PEER_MINOR: usize = ROOT_BASE + 3 * WIDTH as usize + 2 * PAGE;
 
 #[repr(C, align(4096))]
