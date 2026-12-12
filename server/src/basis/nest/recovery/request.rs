@@ -376,7 +376,7 @@ impl Nest {
         let mut pins = [const { None }; BoundSource::PINS + 2 * pend::HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         retry.plan(&mut plan)?;
-        plan.acquire(mode, |held| retry.commit(held, false))?
+        plan.acquire(mode, |held| retry.commit(held))?
     }
 
     pub(super) fn prepare_retry(&self, attempt: RecoveryAttempt) -> Result<Retry<'_>, Error> {
@@ -557,7 +557,7 @@ impl<'nest> RequestAdmission<'nest> {
 }
 
 pub(super) struct Retry<'a> {
-    nest: &'a Nest,
+    pub(super) nest: &'a Nest,
     pub(super) original: Request,
     source: BoundSource,
     reservation: Registration,
@@ -577,7 +577,6 @@ impl<'a> Retry<'a> {
     pub(super) fn commit(
         &self,
         held: &mut crate::sync::treaty::TurnAccess<'_>,
-        delivered: bool,
     ) -> Result<RecoveryAttempt, Error> {
         self.source.validate(held).map_err(Error::Flat)?;
         self.source
@@ -590,7 +589,7 @@ impl<'a> Retry<'a> {
         let state = held.access(&self.nest.state).expect("original Nest");
         state.check_recovery_address(self.original.terms)?;
         let r = state.request(self.original.attempt)?;
-        if r.delivered != delivered {
+        if r.delivered != self.original.delivered {
             return Err(Error::Scope);
         }
         if r.decision != RecoveryDecision::Waiting || r.grant_locator() != Some(self.grant) {

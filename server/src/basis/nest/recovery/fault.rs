@@ -121,10 +121,13 @@ impl FaultTarget {
 pub(crate) struct FaultRetry<'a> {
     retry: request::Retry<'a>,
     route: delivery::route::FaultRoute,
-    nest: &'a Nest,
+    notice: &'a FaultNotice,
 }
 impl Nest {
-    pub(crate) fn prepare_fault_retry(&self, notice: FaultNotice) -> Result<FaultRetry<'_>, Error> {
+    pub(crate) fn prepare_fault_retry<'a>(
+        &'a self,
+        notice: &'a FaultNotice,
+    ) -> Result<FaultRetry<'a>, Error> {
         let retry = self.prepare_retry(notice.attempt)?;
         if !retry.original.delivered || retry.original.terms != notice.target {
             return Err(Error::Scope);
@@ -137,7 +140,7 @@ impl Nest {
         Ok(FaultRetry {
             retry,
             route,
-            nest: self,
+            notice,
         })
     }
 }
@@ -147,25 +150,21 @@ impl<'a> FaultRetry<'a> {
         self.route.queue.plan(plan)?;
         self.route.grant.plan_admission(plan).map_err(Error::Pend)
     }
-    pub(crate) fn publish(
-        &self,
-        held: &mut TurnAccess<'_>,
-        previous: FaultNotice,
-    ) -> Result<FaultNotice, Error> {
+    pub(crate) fn publish(&self, held: &mut TurnAccess<'_>) -> Result<FaultNotice, Error> {
         let route = held
-            .access(&self.nest.state)
+            .access(&self.retry.nest.state)
             .expect("Nest")
-            .check_recovery_address(previous.target)?
+            .check_recovery_address(self.notice.target)?
             .route
             .ok_or(Error::Shut)?;
         if route.grant != self.route.grant {
             return Err(Error::Shut);
         }
         route.check(held)?;
-        let attempt = self.retry.commit(held, true)?;
+        let attempt = self.retry.commit(held)?;
         let next = FaultNotice {
             attempt,
-            ..previous
+            ..*self.notice
         };
         route.queue.publish(held, next);
         Ok(next)

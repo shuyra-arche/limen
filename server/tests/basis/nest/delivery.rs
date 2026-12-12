@@ -146,7 +146,7 @@ fn publish(
     })?
 }
 
-fn retry(binding: Binding, original: FaultNotice) -> Result<FaultNotice, nest::Error> {
+fn retry(binding: Binding, original: &FaultNotice) -> Result<FaultNotice, nest::Error> {
     let retry = binding.logical.owner().prepare_fault_retry(original)?;
     let mut space = TurnWorkspace::<TURNS>::new();
     let mut pins = [const { None }; PINS];
@@ -155,7 +155,7 @@ fn retry(binding: Binding, original: FaultNotice) -> Result<FaultNotice, nest::E
     retry.plan(&mut plan)?;
     plan.acquire(Fast, |held| {
         binding.check_continuation(held)?;
-        retry.publish(held, original)
+        retry.publish(held)
     })?
 }
 
@@ -225,7 +225,7 @@ pub fn check_delivery(
         Err(nest::Error::Delivery(delivery::Error::Capacity))
     );
     assert_eq!(
-        retry(binding, first),
+        retry(binding, &first),
         Err(nest::Error::Delivery(delivery::Error::Capacity))
     );
     assert_eq!(requests(nest, terms.context), original_requests);
@@ -271,7 +271,7 @@ pub fn check_delivery(
     assert_eq!(queue.receive(claim), Err(delivery::Error::Gone));
     assert_eq!(queue.receive(takeover), Ok(first));
 
-    let next = retry(binding, first).unwrap();
+    let next = retry(binding, &first).unwrap();
     assert_eq!(next.attempt.request, first.attempt.request);
     assert_ne!(next.attempt, first.attempt);
     assert_eq!(
@@ -285,10 +285,11 @@ pub fn check_delivery(
         nest.recovery_decision(first.attempt),
         Err(nest::Error::Gone)
     );
-    assert_eq!(retry(binding, first), Err(nest::Error::Gone));
+    assert_eq!(retry(binding, &first), Err(nest::Error::Gone));
     let (retained_claim, updated) = queue.claim(pull, Fast).unwrap().unwrap();
     assert_eq!(updated, next);
 
+    let stale_retry = nest.prepare_fault_retry(&next).unwrap();
     let stale_route = binding
         .logical
         .locate_fault(terms.address, terms.access)
@@ -314,7 +315,7 @@ pub fn check_delivery(
         nest.settle_fault_route(terms.span, Fast),
         Err(nest::Error::Gone)
     );
-    assert_eq!(retry(binding, next), Err(nest::Error::Shut));
+    assert_eq!(retry(binding, &next), Err(nest::Error::Shut));
     assert_eq!(
         nest.recovery_decision(next.attempt),
         Ok(RecoveryDecision::Waiting)
@@ -351,12 +352,25 @@ pub fn check_delivery(
             .unwrap(),
         Err(nest::Error::Shut)
     );
+    let mut plan = space.plan_with_pins(&mut pins);
+    binding.plan(&mut plan).unwrap();
+    stale_retry.plan(&mut plan).unwrap();
+    assert_eq!(
+        plan.acquire(Fast, |held| stale_retry.publish(held))
+            .unwrap(),
+        Err(nest::Error::Shut)
+    );
+    assert_eq!(
+        nest.recovery_decision(next.attempt),
+        Ok(RecoveryDecision::Waiting)
+    );
+    assert_eq!(close.claim_at(0), Ok(Some(retained_claim)));
     assert_eq!(close.close_route_at(0, Fast), Err(nest::Error::Busy));
 
     close.shut().unwrap();
     assert_eq!(queue.claim(pull, Fast), Err(delivery::Error::Shut));
     assert_eq!(
-        retry(binding, next),
+        retry(binding, &next),
         Err(nest::Error::Delivery(delivery::Error::Shut))
     );
     // The queue owner independently settles the replacement route while an

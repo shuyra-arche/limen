@@ -87,7 +87,7 @@ impl<'a> Parked<'a> {
         let retry = binding
             .logical
             .owner()
-            .prepare_fault_retry(self.wait.notice)?;
+            .prepare_fault_retry(&self.wait.notice)?;
         let mut space = TurnWorkspace::<{ 7 + BoundSource::TURNS + 3 * pend::CHAIN_TURNS }>::new();
         let mut pins = [const { None }; BoundSource::PINS + 3 * pend::HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
@@ -109,7 +109,7 @@ impl<'a> Parked<'a> {
             {
                 return Err(Error::Gone);
             }
-            let next = retry.publish(held, self.wait.notice)?;
+            let next = retry.publish(held)?;
             self.slot.redeliver(held, self.wait, next);
             Ok(next.attempt)
         })?
