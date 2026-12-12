@@ -108,9 +108,10 @@ unsafe impl NativeInstallation for NativeRoot<'_> {
     }
 
     fn supports(&self, _previous: Context, requested: Context) -> bool {
-        requested
-            .mode()
-            .is_none_or(|mode| self.profile().supports(mode))
+        requested == Context::BARE
+            || requested
+                .mode()
+                .is_some_and(|mode| self.profile().supports(mode))
     }
 
     fn prepare(&self, previous: Context, input: Context) -> Option<Context> {

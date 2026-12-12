@@ -1,7 +1,7 @@
 //! EL1 translation register replacement in the admitted walk.
 
 use core::arch::{asm, global_asm};
-use metal::memory::mmu::arm::{El1Controls, El1Registers, LowerPath, Walk};
+use metal::memory::mmu::arm::{El1Controls, El1Registers, LowerPath};
 
 use super::Translation;
 
@@ -18,7 +18,48 @@ const UPPER_WALK_DISABLED: u64 = 1 << 23;
 const UPPER_WALK_FIELDS: u64 = 0xffbf << 16;
 const UPPER_48BIT_WALK: u64 = 0xb510 << 16;
 
+use metal::model::PhysicalAddress;
 unsafe impl El1Registers for Translation {
+    fn untagged(controls: Snapshot) -> bool {
+        controls.ttbr0 >> 48 == 0
+    }
+    fn root(selected: Root, controls: Snapshot) -> PhysicalAddress {
+        PhysicalAddress::new(match selected {
+            Root::Lower => controls.ttbr0,
+            Root::Upper => controls.ttbr1,
+        })
+    }
+    fn with_root(
+        format: Format,
+        mut controls: Snapshot,
+        root: PhysicalAddress,
+        enabled: Option<u64>,
+    ) -> Option<Snapshot> {
+        if !root.get().is_multiple_of(4096) || root.get() >= 1 << format.physical_bits() {
+            return None;
+        }
+        if let Some(tcr) = enabled {
+            if format.root() == Root::Lower && root == Self::root(Root::Lower, controls) {
+                return Some(controls);
+            }
+            if root.get() == 0 {
+                return None;
+            }
+            controls.tcr = tcr;
+        }
+        match format.root() {
+            Root::Lower => controls.ttbr0 = root.get(),
+            Root::Upper => controls.ttbr1 = root.get(),
+        }
+        Some(controls)
+    }
+    unsafe fn install(selected: Root, next: Snapshot, path: Option<LowerPath>) {
+        if let Some(path) = path {
+            unsafe { Self::switch_lower(path, next.tcr, next.ttbr0) };
+            return;
+        }
+        unsafe { Self::replace(selected, next.tcr, Self::root(selected, next).get()) };
+    }
     fn inactive_upper(original: Snapshot) -> Option<u64> {
         if original.ttbr1 != 0
             || original.tcr & UPPER_WALK_DISABLED == 0
@@ -65,11 +106,6 @@ unsafe impl El1Registers for Translation {
         let enabled = (original.tcr & !LOWER_SIZE) | 16;
         Some(enabled)
     }
-    unsafe fn switch_lower(path: LowerPath, tcr: u64, root: u64) {
-        let transfer: unsafe extern "C" fn(u64, u64, usize, usize) =
-            unsafe { core::mem::transmute(path.entry) };
-        unsafe { transfer(tcr, root, path.stack_top, path.vector) };
-    }
 
     fn qualify(controls: Snapshot, root: Root, features: u64) -> Option<Format> {
         controls.format(root, Aarch64Mmu::describe(features))
@@ -96,27 +132,6 @@ unsafe impl El1Registers for Translation {
             asm!("mrs {}, ID_AA64MMFR0_EL1", out(reg) features, options(nostack, nomem, preserves_flags));
         }
         features
-    }
-
-    unsafe fn replace(walk: Walk, tcr: u64, root: u64) {
-        let disable_walk = match walk {
-            Walk::Lower => LOWER_WALK_DISABLED,
-            Walk::Upper => UPPER_WALK_DISABLED,
-        };
-        let disabled = tcr | disable_walk;
-        unsafe {
-            asm!("msr tcr_el1, {}", "isb", "dsb ishst", "tlbi vmalle1is", "dsb ish", "isb",
-            in(reg) disabled, options(nostack, preserves_flags));
-            match walk {
-                Walk::Lower => {
-                    asm!("msr ttbr0_el1, {}", in(reg) root, options(nostack, preserves_flags))
-                }
-                Walk::Upper => {
-                    asm!("msr ttbr1_el1, {}", in(reg) root, options(nostack, preserves_flags))
-                }
-            }
-            asm!("isb", "msr tcr_el1, {}", "isb", in(reg) tcr, options(nostack, preserves_flags));
-        }
     }
 
     fn boot_lower_code() -> &'static [u8] {
@@ -162,3 +177,31 @@ limen_boot_lower_start:
 limen_boot_lower_end:
 "#
 );
+
+impl Translation {
+    unsafe fn replace(walk: Root, tcr: u64, root: u64) {
+        let disable_walk = match walk {
+            Root::Lower => LOWER_WALK_DISABLED,
+            Root::Upper => UPPER_WALK_DISABLED,
+        };
+        let disabled = tcr | disable_walk;
+        unsafe {
+            asm!("msr tcr_el1, {}", "isb", "dsb ishst", "tlbi vmalle1is", "dsb ish", "isb",
+            in(reg) disabled, options(nostack, preserves_flags));
+            match walk {
+                Root::Lower => {
+                    asm!("msr ttbr0_el1, {}", in(reg) root, options(nostack, preserves_flags))
+                }
+                Root::Upper => {
+                    asm!("msr ttbr1_el1, {}", in(reg) root, options(nostack, preserves_flags))
+                }
+            }
+            asm!("isb", "msr tcr_el1, {}", "isb", in(reg) tcr, options(nostack, preserves_flags));
+        }
+    }
+    unsafe fn switch_lower(path: LowerPath, tcr: u64, root: u64) {
+        let transfer: unsafe extern "C" fn(u64, u64, usize, usize) =
+            unsafe { core::mem::transmute(path.entry) };
+        unsafe { transfer(tcr, root, path.stack_top, path.vector) };
+    }
+}

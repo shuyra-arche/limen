@@ -13,7 +13,22 @@ pub struct Translation;
 
 use crate::mmu::description::{Qualify, X86Mmu};
 use metal::memory::mmu::internal::x86_64::{context::Controls as Snapshot, format::Format};
+use metal::model::PhysicalAddress;
 unsafe impl LongModeTranslation for Translation {
+    fn untagged(controls: Snapshot) -> bool {
+        super::description::four_level_untagged(controls)
+    }
+    fn root(controls: Snapshot) -> PhysicalAddress {
+        PhysicalAddress::new(controls.cr3 as u64)
+    }
+    fn with_root(format: Format, controls: Snapshot, root: PhysicalAddress) -> Option<Snapshot> {
+        (root.get().is_multiple_of(4096) && root.get() < 1 << format.physical_bits()).then_some(
+            Snapshot {
+                cr3: root.get() as usize,
+                ..controls
+            },
+        )
+    }
     fn qualify(controls: Snapshot, features: PhysicalFeatures) -> Option<Format> {
         controls.format(X86Mmu::describe(features.address_size, features.extended))
     }

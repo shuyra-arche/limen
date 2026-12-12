@@ -11,10 +11,9 @@ pub struct Controls {
     pub pat: Option<u64>,
 }
 
+#[cfg(all(limen_target, target_arch = "x86_64"))]
 impl Controls {
     pub fn four_level_untagged(self) -> bool {
-        const LA57: usize = 1 << 12;
-        const PCIDE: usize = 1 << 17;
-        self.cr4 & (LA57 | PCIDE) == 0
+        (crate::memory::mmu::native_ops::x86_translation().untagged)(self)
     }
 }

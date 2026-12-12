@@ -40,6 +40,11 @@ impl X86Mmu {
 }
 
 use metal::memory::mmu::internal::x86_64::{context::Controls, format::Format};
+pub fn four_level_untagged(controls: Controls) -> bool {
+    const LA57: usize = 1 << 12;
+    const PCIDE: usize = 1 << 17;
+    controls.cr4 & (LA57 | PCIDE) == 0
+}
 pub trait Qualify {
     fn format(self, description: X86Mmu) -> Option<Format>;
 }
@@ -55,7 +60,7 @@ impl Qualify for Controls {
         const CET: usize = 1 << 23;
         const PKS: usize = 1 << 24;
         const LMA_NXE: u64 = (1 << 10) | (1 << 11);
-        if !(self.four_level_untagged()
+        if !(four_level_untagged(self)
             && self.cr0 & WP_PG == WP_PG
             && self.efer & LMA_NXE == LMA_NXE
             && self.cr4 & (PAE | PGE | PKE | CET | PKS) == PAE

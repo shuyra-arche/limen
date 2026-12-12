@@ -6,7 +6,7 @@ use metal::memory::mmu::{
     riscv64::{BootControls, BootHandoff, SUM, SupervisorTranslation},
 };
 
-pub struct Translation;
+use super::Translation;
 
 // These operations implement the admitted ASID-zero supervisor domain.
 unsafe impl Maintenance for Translation {

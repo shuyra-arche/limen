@@ -1,5 +1,11 @@
 //! RV64 privileged access to the original live translation.
 
+use super::internal::riscv64::{
+    context::{Context, Satp},
+    format::Format,
+};
+use crate::model::PhysicalAddress;
+
 pub const SUM: usize = 1 << 18;
 
 /// Actual registers at the native Bare handoff point.
@@ -30,7 +36,7 @@ pub struct BootHandoff {
 /// only over the exact aligned load or store and close it before returning.
 /// A confirmed boot switch enters the stable image with its original
 /// a0-a7 values. Return only when readback proves Bare is still active.
-pub unsafe trait SupervisorTranslation {
+pub unsafe trait SupervisorTranslation: Satp {
     /// # Safety
     /// Execute at the admitted supervisor entry.
     unsafe fn boot_controls() -> BootControls;
@@ -53,6 +59,9 @@ pub unsafe trait SupervisorTranslation {
 }
 
 pub struct SupervisorOperations {
+    pub paged: fn(Format, PhysicalAddress) -> Option<Context>,
+    pub from_bits: fn(u64) -> Option<Context>,
+    pub decode: fn(u64) -> Option<(Format, PhysicalAddress)>,
     pub boot_controls: unsafe fn() -> BootControls,
     pub read_user_word: unsafe fn(usize) -> u64,
     pub write_user_word: unsafe fn(usize, u64),
@@ -62,6 +71,9 @@ pub struct SupervisorOperations {
 impl SupervisorOperations {
     pub const fn new<R: SupervisorTranslation>() -> Self {
         Self {
+            paged: Context::paged_with::<R>,
+            from_bits: Context::from_bits_with::<R>,
+            decode: R::decode,
             boot_controls: R::boot_controls,
             read_user_word: R::read_user_word,
             write_user_word: R::write_user_word,

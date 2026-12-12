@@ -1,5 +1,6 @@
 //! Actual x86_64 local translation control observations.
 use super::internal::x86_64::{context::Controls as Snapshot, format::Format};
+use crate::model::PhysicalAddress;
 
 pub struct Controls {
     pub cr0: usize,
@@ -21,6 +22,9 @@ pub struct PhysicalFeatures {
 /// Return the actual local controls and feature leaves. Read PAT only after
 /// establishing that the executing processor implements it.
 pub unsafe trait LongModeTranslation {
+    fn untagged(controls: Snapshot) -> bool;
+    fn root(controls: Snapshot) -> PhysicalAddress;
+    fn with_root(format: Format, controls: Snapshot, root: PhysicalAddress) -> Option<Snapshot>;
     /// Interpret only supported active root profiles.
     fn qualify(controls: Snapshot, features: PhysicalFeatures) -> Option<Format>;
     /// # Safety
@@ -32,6 +36,9 @@ pub unsafe trait LongModeTranslation {
 }
 
 pub struct LongModeOperations {
+    pub untagged: fn(Snapshot) -> bool,
+    pub root: fn(Snapshot) -> PhysicalAddress,
+    pub with_root: fn(Format, Snapshot, PhysicalAddress) -> Option<Snapshot>,
     pub qualify: fn(Snapshot, PhysicalFeatures) -> Option<Format>,
     pub controls: unsafe fn() -> Controls,
     pub flags: fn() -> usize,
@@ -41,6 +48,9 @@ pub struct LongModeOperations {
 impl LongModeOperations {
     pub const fn new<R: LongModeTranslation>() -> Self {
         Self {
+            untagged: R::untagged,
+            root: R::root,
+            with_root: R::with_root,
             qualify: R::qualify,
             controls: R::controls,
             flags: R::flags,

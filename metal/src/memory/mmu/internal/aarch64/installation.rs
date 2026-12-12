@@ -6,7 +6,7 @@ use super::{
     context::Controls,
     format::{Format, Root},
 };
-use crate::memory::mmu::arm::{El1Controls, El1Operations, LowerPath, Walk};
+use crate::memory::mmu::arm::{El1Controls, El1Operations, LowerPath};
 use crate::memory::mmu::native_ops::maintenance;
 use crate::memory::mmu::treaty::{Context, LocalContext, SwitchError};
 use crate::model::PhysicalAddress;
@@ -61,7 +61,7 @@ pub unsafe fn admit_root(
     let format = unsafe { initial.local_format(selected) }.ok_or(SwitchError::Scope)?;
     let native = NativeRoot { format, boot: None };
     let root = native.root(initial);
-    if initial.ttbr0 >> 48 != 0 || native.with_root(initial, root).is_none() {
+    if !(LIMEN_ARM_TRANSLATION.untagged)(initial) || native.with_root(initial, root).is_none() {
         return Err(SwitchError::Scope);
     }
     Ok((LocalContext::bind(processor, native, initial), format))
@@ -211,46 +211,20 @@ pub(in crate::memory::mmu) struct NativeRoot {
 
 impl NativeRoot {
     fn root(&self, controls: Controls) -> PhysicalAddress {
-        PhysicalAddress::new(match self.format.root {
-            Root::Lower => controls.ttbr0,
-            Root::Upper => controls.ttbr1,
-        })
+        (LIMEN_ARM_TRANSLATION.root)(self.format.root(), controls)
     }
 
     fn with_root(&self, controls: Controls, root: PhysicalAddress) -> Option<Controls> {
-        if !root.get().is_multiple_of(4096) || root.get() >= 1 << self.format.physical_bits {
-            return None;
-        }
-        if let Some(Boot::InactiveUpper { original, enabled }) = &self.boot {
-            return (root.get() != 0).then_some(Controls {
-                ttbr1: root.get(),
-                tcr: *enabled,
-                ..*original
-            });
-        }
-        if let Some(Boot::Lower {
-            original, enabled, ..
-        }) = &self.boot
-        {
-            if root == self.root(*original) {
-                return Some(*original);
-            }
-            return (root.get() != 0).then_some(Controls {
-                ttbr0: root.get(),
-                tcr: *enabled,
-                ..*original
-            });
-        }
-        Some(match self.format.root {
-            Root::Lower => Controls {
-                ttbr0: root.get(),
-                ..controls
-            },
-            Root::Upper => Controls {
-                ttbr1: root.get(),
-                ..controls
-            },
-        })
+        let (prior, enabled) = match &self.boot {
+            Some(
+                Boot::InactiveUpper { original, enabled }
+                | Boot::Lower {
+                    original, enabled, ..
+                },
+            ) => (*original, Some(*enabled)),
+            _ => (controls, None),
+        };
+        (LIMEN_ARM_TRANSLATION.with_root)(self.format, prior, root, enabled)
     }
 
     // This is distinct from the two directions admitted by Boot::Lower.
@@ -381,15 +355,11 @@ unsafe impl NativeInstallation for NativeRoot {
     }
 
     unsafe fn install(&self, next: Controls) {
-        if let Some(Boot::Lower { path, .. }) = &self.boot {
-            unsafe { (LIMEN_ARM_TRANSLATION.switch_lower)(*path, next.tcr, next.ttbr0) };
-            return;
-        }
-        let (walk, base) = match self.format.root {
-            Root::Lower => (Walk::Lower, next.ttbr0),
-            Root::Upper => (Walk::Upper, next.ttbr1),
+        let path = match &self.boot {
+            Some(Boot::Lower { path, .. }) => Some(*path),
+            _ => None,
         };
-        unsafe { (LIMEN_ARM_TRANSLATION.replace)(walk, next.tcr, base) };
+        unsafe { (LIMEN_ARM_TRANSLATION.install)(self.format.root(), next, path) };
     }
 }
 

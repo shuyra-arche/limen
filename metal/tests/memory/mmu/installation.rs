@@ -90,12 +90,33 @@ fn an_unrelated_arm_root_change_cannot_complete_the_original_install() {
 
 #[test]
 fn satp_readback_carries_its_exact_mode_even_when_the_root_is_unchanged() {
-    use riscv64::{context::Context, format::Format};
+    use riscv64::{
+        context::{Context, Satp},
+        format::Format,
+    };
+    struct Standard;
+    // Fixed, independently known readbacks for this one retained page.
+    unsafe impl Satp for Standard {
+        fn encode(mode: Format, root: PhysicalAddress) -> Option<u64> {
+            (root.get() == 0x2000).then_some(match mode {
+                Format::Sv39 => 0x8000_0000_0000_0002,
+                Format::Sv48 => 0x9000_0000_0000_0002,
+                Format::Sv57 => 0xa000_0000_0000_0002,
+            })
+        }
+        fn decode(bits: u64) -> Option<(Format, PhysicalAddress)> {
+            let root = PhysicalAddress::new(0x2000);
+            [Format::Sv39, Format::Sv48, Format::Sv57]
+                .into_iter()
+                .find(|mode| Self::encode(*mode, root) == Some(bits))
+                .map(|mode| (mode, root))
+        }
+    }
 
     let root = PhysicalAddress::new(0x2000);
-    let previous = Context::paged(Format::Sv39, root).unwrap();
-    let requested = Context::paged(Format::Sv48, root).unwrap();
-    let unrelated = Context::paged(Format::Sv57, root).unwrap();
+    let previous = Context::paged_with::<Standard>(Format::Sv39, root).unwrap();
+    let requested = Context::paged_with::<Standard>(Format::Sv48, root).unwrap();
+    let unrelated = Context::paged_with::<Standard>(Format::Sv57, root).unwrap();
     let mut install = Installation::new(2, previous);
 
     install.issue(previous, previous, requested).unwrap();

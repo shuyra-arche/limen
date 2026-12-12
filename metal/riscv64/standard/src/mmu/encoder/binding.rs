@@ -96,7 +96,7 @@ impl<'module> Encoder<'module> {
     /// The active mapping and current Hart must permit calling both live
     /// modules with a suitable stack and instruction visibility.
     pub unsafe fn context(&self, address: PhysicalAddress) -> Option<Context> {
-        let context = Context::paged(self.mode, address)?;
+        let context = Context::paged_with::<crate::mmu::Translation>(self.mode, address)?;
         (unsafe { self.encode(address, Encoding::Context) } == context.bits()).then_some(context)
     }
 

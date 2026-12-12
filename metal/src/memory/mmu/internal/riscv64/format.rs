@@ -1,4 +1,4 @@
-//! CPU translation formats and native leaf permission encoding.
+//! CPU translation geometry. Mode identifiers retain their published values.
 
 use crate::memory::mmu::sv;
 use crate::model::{InternalAddress, InternalRange, PageSize};
@@ -14,7 +14,11 @@ pub enum Format {
 impl Format {
     /// Number of page-table levels. The base page is level zero.
     pub const fn levels(self) -> usize {
-        self as usize - 5
+        match self {
+            Self::Sv39 => 3,
+            Self::Sv48 => 4,
+            Self::Sv57 => 5,
+        }
     }
 
     pub const fn virtual_bits(self) -> u32 {

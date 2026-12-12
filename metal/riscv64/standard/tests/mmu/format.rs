@@ -1,4 +1,6 @@
+use crate::mmu::Translation;
 use crate::mmu::format::Descriptors;
+use metal::memory::mmu::internal::riscv64::context::Satp;
 use metal::memory::mmu::{
     internal::riscv64::{context::Context, format::Format},
     treaty::LeafAccess,
@@ -51,14 +53,19 @@ fn encodes_aligned_leaves_and_rejects_unrepresentable_inputs() {
     assert_eq!(Format::branch(unaligned), None);
 
     for (mode, satp) in [(Format::Sv39, 8), (Format::Sv48, 9), (Format::Sv57, 10)] {
-        let context = Context::paged(mode, physical).unwrap();
+        let context = Context::paged_with::<Translation>(mode, physical).unwrap();
         assert_eq!(context.bits(), (satp << 60) | physical.get() >> 12);
-        assert_eq!(Context::from_bits(context.bits()), Some(context));
-        assert_eq!(context.mode(), Some(mode));
-        assert_eq!(context.root(), Some(physical));
-        assert_eq!(Context::paged(mode, width_end), None);
-        assert_eq!(Context::paged(mode, unaligned), None);
-        assert_eq!(Context::from_bits(context.bits() | (1 << 44)), None);
+        assert_eq!(
+            Context::from_bits_with::<Translation>(context.bits()),
+            Some(context)
+        );
+        assert_eq!(Translation::decode(context.bits()), Some((mode, physical)));
+        assert_eq!(Context::paged_with::<Translation>(mode, width_end), None);
+        assert_eq!(Context::paged_with::<Translation>(mode, unaligned), None);
+        assert_eq!(
+            Context::from_bits_with::<Translation>(context.bits() | (1 << 44)),
+            None
+        );
         for level in 0..mode.levels() {
             let size = mode.leaf_size(level).unwrap().get();
             for (permission, flags) in permissions {
@@ -80,10 +87,13 @@ fn encodes_aligned_leaves_and_rejects_unrepresentable_inputs() {
         );
     }
 
-    assert_eq!(Context::from_bits(0), Some(Context::BARE));
-    assert_eq!(Context::BARE.root(), None);
-    assert_eq!(Context::from_bits(1), None);
-    assert_eq!(Context::from_bits(11 << 60), None);
+    assert_eq!(
+        Context::from_bits_with::<Translation>(0),
+        Some(Context::BARE)
+    );
+    assert_eq!(Translation::decode(Context::BARE.bits()), None);
+    assert_eq!(Context::from_bits_with::<Translation>(1), None);
+    assert_eq!(Context::from_bits_with::<Translation>(11 << 60), None);
 }
 
 #[test]

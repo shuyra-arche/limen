@@ -74,16 +74,10 @@ pub(in crate::memory::mmu) struct NativeRoot {
 
 impl NativeRoot {
     fn root(&self, controls: Controls) -> PhysicalAddress {
-        PhysicalAddress::new(controls.cr3 as u64)
+        (x86_translation().root)(controls)
     }
-
     fn with_root(&self, controls: Controls, root: PhysicalAddress) -> Option<Controls> {
-        (root.get().is_multiple_of(4096) && root.get() < 1 << self.format.physical_bits).then_some(
-            Controls {
-                cr3: root.get() as usize,
-                ..controls
-            },
-        )
+        (x86_translation().with_root)(self.format, controls, root)
     }
 }
 
