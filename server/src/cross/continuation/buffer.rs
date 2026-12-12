@@ -1,9 +1,14 @@
-//! Fixed initial User buffers qualified in the exact continuing Unit.
-use super::{Current, Error};
+//! Boot and pageable User buffers qualified in the exact continuing Unit.
+use super::{Current, Error, current::Running};
+use limen_treaty::routing::InspectRoute;
 use {
     crate::{
-        basis::nest::LinkId,
-        sync::treaty::{TurnMode, TurnWorkspace},
+        basis::{
+            nest::{LinkId, view::BufferPosition},
+            unit::UnitId,
+        },
+        cross::custody::internal::Binding,
+        sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
     metal::memory::mmu::{internal::BootWords, treaty::Context},
 };
@@ -12,7 +17,7 @@ use {
 /// occupancy must separately qualify the actual copy.
 #[must_use]
 pub struct BootOutput {
-    unit: crate::basis::unit::UnitId,
+    unit: UnitId,
     link: LinkId,
     position: &'static BootWords,
     address: u64,
@@ -68,45 +73,81 @@ impl Current {
     }
 
     fn boot_word_source(&self) -> Result<(&'static BootWords, Context, LinkId), Error> {
-        let running = self.running()?;
-        let occupancy = running.occupancy;
-        let binding = self.units.state.acquire(|units| {
-            let (unit, _) = units.live(occupancy.unit())?;
-            unit.memory.native().ok_or(Error::Unsupported)
-        })??;
+        let access = self.buffer_access()?;
         let mut workspace = TurnWorkspace::<5>::new();
         let mut plan = workspace.plan();
-        plan.insert(&self.units.state).expect("Unit");
-        plan.insert(&self.room.state).expect("Room");
-        binding.plan(&mut plan).map_err(|_| Error::Protection)?;
+        access.plan(&mut plan)?;
         plan.acquire(TurnMode::Slow, |held| {
-            let native = binding
-                .check_execution(held)
-                .map_err(|_| Error::Protection)?;
-            if Some(native) != running.native {
-                return Err(Error::Protection);
-            }
-            let position = binding
+            let native = access.context(held)?;
+            let position = access
+                .binding
                 .boot_words(held)
                 .map_err(|_| Error::Protection)?
                 .ok_or(Error::Unsupported)?;
-            let (units, room) = held
-                .access_pair(&self.units.state, &self.room.state)
-                .expect("original owners");
-            room.check_continuing(occupancy)?;
-            if !running.local.on_stack(units.stack_range(occupancy.unit())?)
-                || units
-                    .live(occupancy.unit())?
-                    .0
-                    .memory
-                    .native()
-                    .map(|actual| actual.original.id)
-                    != Some(binding.original.id)
-            {
-                return Err(Error::Protection);
-            }
-            Ok((position, native, binding.original.id))
+            access.check_owner(held)?;
+            Ok((position, native, access.binding.original.id))
         })?
+    }
+
+    fn buffer_access(&self) -> Result<BufferAccess<'_>, Error> {
+        let running = self.running()?;
+        let binding = self.units.state.acquire(|units| {
+            let (unit, _) = units.live(running.occupancy.unit())?;
+            unit.memory.native().ok_or(Error::Unsupported)
+        })??;
+        Ok(BufferAccess {
+            current: self,
+            running,
+            binding,
+        })
+    }
+}
+
+/// A candidate for one copy or preparation. Only the output position may
+/// survive a suspension. Each access checks the current occupancy anew.
+struct BufferAccess<'a> {
+    current: &'a Current,
+    running: Running<'a>,
+    binding: Binding,
+}
+
+impl BufferAccess<'_> {
+    fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        plan.insert(&self.current.units.state).expect("Unit");
+        plan.insert(&self.current.room.state).expect("Room");
+        self.binding.plan(plan).map_err(|_| Error::Protection)
+    }
+
+    fn context(&self, held: &mut TurnAccess<'_>) -> Result<Context, Error> {
+        let native = self
+            .binding
+            .check_execution(held)
+            .map_err(|_| Error::Protection)?;
+        if Some(native) != self.running.native {
+            return Err(Error::Protection);
+        }
+        Ok(native)
+    }
+
+    fn check_owner(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        let occupancy = self.running.occupancy;
+        let unit = occupancy.unit();
+        let (units, room) = held
+            .access_pair(&self.current.units.state, &self.current.room.state)
+            .expect("original owners");
+        room.check_continuing(occupancy)?;
+        if !self.running.local.on_stack(units.stack_range(unit)?)
+            || units
+                .live(unit)?
+                .0
+                .memory
+                .native()
+                .map(|actual| actual.original.id)
+                != Some(self.binding.original.id)
+        {
+            return Err(Error::Protection);
+        }
+        Ok(())
     }
 }
 
@@ -115,13 +156,16 @@ pub(in crate::cross) enum UserOutput {
     Pageable(PageableOutput),
 }
 
+// A bounded reply can touch the starting page and at most one successor.
+const _: () = assert!(InspectRoute::OUTPUT_BYTES <= metal::memory::mmu::internal::PAGE_BYTES);
+
 pub(in crate::cross) struct PageableOutput {
     link: LinkId,
-    unit: crate::basis::unit::UnitId,
+    unit: UnitId,
     address: u64,
     capacity: u64,
-    // InspectRoute is bounded to five words and can span up to two pages.
-    pages: [Option<crate::basis::nest::view::BufferPosition>; 2],
+    first: BufferPosition,
+    second: Option<BufferPosition>,
 }
 
 impl Current {
@@ -149,7 +193,10 @@ impl Current {
         match self.prepare_boot_output(address) {
             Ok(output) => Ok(UserOutput::Boot(output)),
             Err(Error::Protection | Error::Unsupported) => {
-                if capacity == 0 || capacity > 40 || !capacity.is_multiple_of(8) {
+                if capacity == 0
+                    || capacity > InspectRoute::OUTPUT_BYTES
+                    || !capacity.is_multiple_of(8)
+                {
                     return Err(Error::Protection);
                 }
                 let (link, first, _) =
@@ -168,7 +215,8 @@ impl Current {
                     unit: self.id(),
                     address,
                     capacity,
-                    pages: [Some(first), second],
+                    first,
+                    second,
                 }))
             }
             Err(error) => Err(error),
@@ -188,8 +236,11 @@ impl Current {
                 }
                 for (index, word) in words.into_iter().enumerate() {
                     let address = output.address + index as u64 * 8;
-                    let page = usize::from(page(address) != page(output.address));
-                    let position = output.pages[page].ok_or(Error::Protection)?;
+                    let position = if page(address) == page(output.address) {
+                        output.first
+                    } else {
+                        output.second.ok_or(Error::Protection)?
+                    };
                     self.buffer_word(
                         address,
                         BufferWord::Write(word),
@@ -220,8 +271,8 @@ impl Current {
         address: u64,
         operation: BufferWord,
         expected_link: Option<LinkId>,
-        expected: Option<crate::basis::nest::view::BufferPosition>,
-    ) -> Result<(LinkId, crate::basis::nest::view::BufferPosition, u64), Error> {
+        expected: Option<BufferPosition>,
+    ) -> Result<(LinkId, BufferPosition, u64), Error> {
         use limen_treaty::model::NestAddress;
         use {
             crate::basis::{
@@ -235,62 +286,33 @@ impl Current {
             return Err(Error::Protection);
         }
         let address = NestAddress::new(address);
-        let running = self.running()?;
-        let occupancy = running.occupancy;
-        let binding = self.units.state.acquire(|units| {
-            units
-                .live(occupancy.unit())?
-                .0
-                .memory
-                .native()
-                .ok_or(Error::Unsupported)
-        })??;
-        let link = binding.original.id;
+        let access = self.buffer_access()?;
+        let link = access.binding.original.id;
         if expected_link.is_some_and(|original| original != link) {
             return Err(Error::Protection);
         }
-        let view = binding
+        let view = access
+            .binding
             .logical
             .buffer_view(address)
             .map_err(|_| Error::Protection)?;
         let mut work = TurnWorkspace::<{ PROJECTION_TURNS + 4 }>::new();
         let mut pins = [const { None }; PROJECTION_PINS];
         let mut plan = work.plan_with_pins(&mut pins);
-        plan.insert(&self.units.state).expect("Unit");
-        plan.insert(&self.room.state).expect("Room");
-        binding.plan(&mut plan).map_err(|_| Error::Protection)?;
+        access.plan(&mut plan)?;
         view.plan(&mut plan).map_err(|_| Error::Protection)?;
 
         plan.acquire(TurnMode::Slow, |held| {
-            let native = binding
-                .check_execution(held)
-                .map_err(|_| Error::Protection)?;
-            if Some(native) != running.native {
-                return Err(Error::Protection);
-            }
-            let (units, room) = held
-                .access_pair(&self.units.state, &self.room.state)
-                .expect("original owners");
-            room.check_continuing(occupancy)?;
-            if !running.local.on_stack(units.stack_range(occupancy.unit())?)
-                || units
-                    .live(occupancy.unit())?
-                    .0
-                    .memory
-                    .native()
-                    .map(|actual| actual.original.id)
-                    != Some(link)
-            {
-                return Err(Error::Protection);
-            }
+            let native = access.context(held)?;
+            access.check_owner(held)?;
             let rights = match operation {
                 BufferWord::Read => Rights::READ,
                 BufferWord::Prepare | BufferWord::Write(_) => Rights::READ_WRITE,
             };
             let (position, word) = view
                 .with_buffer_word(
-                    binding.logical,
-                    occupancy.unit(),
+                    access.binding.logical,
+                    access.running.occupancy.unit(),
                     held,
                     address,
                     rights,
