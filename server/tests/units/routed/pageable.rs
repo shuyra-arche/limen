@@ -5,7 +5,7 @@ pub(in super::super) fn configure_pageable_calls(route: u64, receipt: u64, id: [
     const DONE: u64 = 4 << 16;
     const REQUEST_BUFFER: u64 = REQUEST | (1 << 32);
     const RECALL_BUFFER: u64 = RECALL | (1 << 32);
-    const ADDRESS: u64 = 10;
+    const ADDRESS: u64 = (7 << 16) | 10;
     // The next page contains the fixed route table, outside the recovery
     // View. Neither refusal may publish or consume the first sequence.
     const LAST_WORD: u64 = ROUTE_CASES - 8;

@@ -227,7 +227,7 @@ fn mismatch_closes_inspection_and_never_publishes_business_work() {
     ]);
     assert_eq!(
         Sign::new(&mut peer, route(sign::CONTRACT), one()).open(),
-        Err(Error::WrongRoute)
+        Err(Error::InspectionRejected(2))
     );
     assert!(peer.0.is_empty());
 }
@@ -249,12 +249,17 @@ fn no_slot_is_used_for_wrong_contract_failed_identify_or_status_only() {
     }
     let mut peer = Peer(&[
         Register(RECALL, STATUS, ID),
+        Register(RECALL, [8, 1, 0, 0, 0, 0], [UNPUBLISHED, 0, 0]),
         Register(RECALL, [8, 1, 0, 0, 0, 0], [2 << 16, 0, 0]),
         Register(RECALL, [8, 1, 1, 0, 0, 0], [DONE | 3 << 24, 0, 0]),
         Register(RECALL, [8, 1, 0, 0, 0, 0], [DONE, 1, 0]),
         Register(RECALL, [8, 1, 0, 0, 0, 0], [DONE | 11, 40, 0]),
     ]);
     let mut observer = Observer::new(&mut peer, route(sign::CONTRACT)).unwrap();
+    assert_eq!(
+        observer.recall(one(), Mode::Poll).unwrap().phase,
+        Phase::Unpublished
+    );
     assert_eq!(
         observer.recall(one(), Mode::Poll).unwrap().phase,
         Phase::Admitted
@@ -287,5 +292,206 @@ fn sequence_never_wraps_after_the_last_result() {
     client.forget().unwrap();
     assert_eq!(client.sequence(), None);
     assert_eq!(client.submit(subject()), Err(Error::Exhausted));
+    assert!(peer.0.is_empty());
+}
+
+const UNPUBLISHED: u64 = 7 << 16;
+const SUBMIT: [u64; 6] = [7, 2, 4, 17, 0, 0];
+const RECEIPT_TWO: [u64; 6] = [8, 2, 0, 0, 0, 0];
+
+#[test]
+fn publication_evidence_alone_releases_the_attempt() {
+    let mut peer = Peer(&[
+        Register(RECALL, FULL, ID),
+        Inspect(1, description(execution::CONTRACT), [DONE, 40, 0]),
+        close(1),
+        Register(REQUEST, SUBMIT, [UNPUBLISHED | 5, 0, 0]),
+        Register(REQUEST, SUBMIT, [5, 0, 0]),
+        Register(RECALL, RECEIPT_TWO, [9, 0, 0]),
+        Register(RECALL, RECEIPT_TWO, [UNPUBLISHED, 1, 0]),
+        Register(RECALL, [8, 2, 1, 0, 0, 0], [UNPUBLISHED, 0, 0]),
+        Register(REQUEST, SUBMIT, [3 << 16, 12, 0]),
+        close(2),
+    ]);
+    let mut client = Execution::new(&mut peer, route(execution::CONTRACT), one());
+    client.open().unwrap();
+    assert!(
+        matches!(client.submit(subject()), Err(Error::Transport { tag, .. }) if tag.phase == Phase::Unpublished && tag.transport == Status::Busy)
+    );
+    assert_eq!(client.recall(Mode::Poll), Err(Error::WrongState));
+    assert!(
+        matches!(client.submit(subject()), Err(Error::Transport { tag, .. }) if tag.phase == Phase::Unobserved)
+    );
+    assert!(
+        matches!(client.recall(Mode::Poll), Err(Error::Transport { tag, .. }) if tag.transport == Status::InvalidSequence)
+    );
+    assert_eq!(client.recall(Mode::Poll), Err(Error::Malformed));
+    assert_eq!(client.submit(subject()), Err(Error::WrongState));
+    assert_eq!(client.recall(Mode::Wait), Err(Error::Unpublished));
+    assert_eq!(client.sequence().unwrap().get(), 2);
+    assert_eq!(
+        client.submit(subject()).unwrap().decision,
+        Decision::Rejected(12)
+    );
+    assert_eq!(client.submit(subject()), Err(Error::WrongState));
+    client.forget().unwrap();
+    assert!(peer.0.is_empty());
+}
+
+#[test]
+fn lost_publication_and_close_recover_on_the_original_sequence() {
+    let mut peer = Peer(&[
+        Register(RECALL, FULL, ID),
+        Inspect(1, description(execution::CONTRACT), [DONE, 40, 0]),
+        close(1),
+        Register(REQUEST, SUBMIT, [1 << 63, 0, 0]),
+        Register(RECALL, RECEIPT_TWO, [1 << 16, 0, 0]),
+        Register(RECALL, RECEIPT_TWO, [UNPUBLISHED, 0, 0]),
+        Register(RECALL, RECEIPT_TWO, [DONE, 0, 0]),
+        Register(FORGET, RECEIPT_TWO, [6 << 16, 1, 0]),
+        Register(FORGET, RECEIPT_TWO, [7, 0, 1]),
+        Register(FORGET, RECEIPT_TWO, [7 | (1 << 24), 0, 0]),
+        Register(FORGET, RECEIPT_TWO, [7 | DONE, 0, 0]),
+        Register(FORGET, RECEIPT_TWO, [3, 0, 0]),
+        Register(FORGET, RECEIPT_TWO, [7, 0, 0]),
+        Register(REQUEST, [7, 3, 4, 17, 0, 0], [DONE, 0, 0]),
+    ]);
+    let mut client = Execution::new(&mut peer, route(execution::CONTRACT), one());
+    client.open().unwrap();
+    assert_eq!(client.submit(subject()), Err(Error::Malformed));
+    assert_eq!(client.forget(), Err(Error::WrongState));
+    assert_eq!(
+        client.recall(Mode::Poll).unwrap().decision,
+        Decision::Received
+    );
+    assert_eq!(client.recall(Mode::Poll), Err(Error::Malformed));
+    assert_eq!(client.submit(subject()), Err(Error::WrongState));
+    assert_eq!(
+        client.recall(Mode::Poll).unwrap().decision,
+        Decision::Done(())
+    );
+    for _ in 0..4 {
+        assert_eq!(client.forget(), Err(Error::Malformed));
+        assert_eq!(client.recall(Mode::Poll), Err(Error::WrongState));
+        assert_eq!(client.submit(subject()), Err(Error::WrongState));
+        assert_eq!(client.sequence().unwrap().get(), 2);
+    }
+    assert!(
+        matches!(client.forget(), Err(Error::Transport { tag, .. }) if tag.transport == Status::Denied)
+    );
+    client.forget().unwrap();
+    assert_eq!(client.forget(), Err(Error::WrongState));
+    assert_eq!(
+        client.submit(subject()).unwrap().decision,
+        Decision::Done(())
+    );
+    assert!(peer.0.is_empty());
+}
+
+#[test]
+fn inspection_retries_only_after_proof_and_preserves_refusal_across_close() {
+    let exact = description(execution::CONTRACT);
+    let mut peer = Peer(&[
+        Register(RECALL, FULL, ID),
+        Inspect(1, exact, [UNPUBLISHED | 10, 0, 0]),
+        Register(RECALL, FULL, ID),
+        Inspect(1, exact, [10, 0, 0]),
+        Recover(1, exact, [UNPUBLISHED, 0, 0]),
+        Register(RECALL, FULL, ID),
+        Inspect(1, [12, 0, 0, 0, 0], [3 << 16, 16, 0]),
+        Register(FORGET, [8, 1, 0, 0, 0, 0], [1 << 32, 0, 0]),
+        Register(FORGET, [8, 1, 0, 0, 0, 0], [7, 0, 0]),
+        Register(RECALL, FULL, ID),
+        Inspect(2, exact, [DONE | 10, 0, 0]),
+        Recover(2, exact, [UNPUBLISHED, 0, 0]),
+        Recover(2, exact, [DONE, 40, 0]),
+        close(2),
+    ]);
+    let mut client = Execution::new(&mut peer, route(execution::CONTRACT), one());
+    assert!(
+        matches!(client.open(), Err(Error::Transport{tag,..}) if tag.phase == Phase::Unpublished)
+    );
+    assert!(
+        matches!(client.open(), Err(Error::Transport{tag,..}) if tag.phase == Phase::Unobserved)
+    );
+    assert_eq!(client.open(), Err(Error::Unpublished));
+    assert_eq!(client.open(), Err(Error::Malformed));
+    assert_eq!(client.open(), Err(Error::InspectionRejected(12)));
+    assert_eq!(client.submit(subject()), Err(Error::WrongState));
+    assert!(matches!(client.open(), Err(Error::Transport{tag,..}) if tag.phase == Phase::Done));
+    assert_eq!(client.open(), Err(Error::Malformed));
+    client.open().unwrap();
+    assert_eq!(client.sequence().unwrap().get(), 3);
+    assert!(peer.0.is_empty());
+}
+
+#[test]
+fn expired_close_at_the_last_sequence_never_wraps() {
+    let last = u64::MAX;
+    let mut peer = Peer(&[
+        Register(RECALL, FULL, ID),
+        Inspect(last, description(execution::CONTRACT), [DONE, 40, 0]),
+        Register(FORGET, [8, last, 0, 0, 0, 0], [0, 0, 0]),
+        Register(FORGET, [8, last, 0, 0, 0, 0], [7, 0, 0]),
+    ]);
+    let mut client = Execution::new(&mut peer, route(execution::CONTRACT), NonZeroU64::MAX);
+    assert_eq!(client.open(), Err(Error::Malformed));
+    assert_eq!(client.open(), Err(Error::Exhausted));
+    assert_eq!(client.sequence(), None);
+    assert!(peer.0.is_empty());
+}
+
+#[test]
+fn malformed_request_cannot_release_a_sequence_or_invent_a_publication() {
+    for bad in [
+        [UNPUBLISHED, 0, 0],
+        [UNPUBLISHED | 5, 0, 1],
+        [UNPUBLISHED | 5 | (1 << 24), 0, 0],
+        [UNPUBLISHED | 13, 0, 0],
+        [DONE | 2, 0, 0],
+        [DONE, 0, 1],
+        [8, 1, 0],
+    ] {
+        let mut peer = Peer(&[
+            Register(RECALL, FULL, ID),
+            Inspect(1, description(execution::CONTRACT), [DONE, 40, 0]),
+            close(1),
+            Register(REQUEST, SUBMIT, bad),
+            Register(RECALL, RECEIPT_TWO, [UNPUBLISHED, 0, 0]),
+            Register(REQUEST, SUBMIT, [DONE, 0, 0]),
+        ]);
+        let mut client = Execution::new(&mut peer, route(execution::CONTRACT), one());
+        client.open().unwrap();
+        assert_eq!(client.submit(subject()), Err(Error::Malformed));
+        assert_eq!(client.submit(subject()), Err(Error::WrongState));
+        assert_eq!(client.recall(Mode::Poll), Err(Error::Unpublished));
+        assert_eq!(
+            client.submit(subject()).unwrap().decision,
+            Decision::Done(())
+        );
+        assert!(peer.0.is_empty());
+    }
+}
+
+#[test]
+fn expired_observation_cannot_acknowledge_an_unread_result() {
+    let mut peer = Peer(&[
+        Register(RECALL, FULL, ID),
+        Inspect(1, description(execution::CONTRACT), [DONE, 40, 0]),
+        close(1),
+        Register(REQUEST, SUBMIT, [5, 0, 0]),
+        Register(RECALL, RECEIPT_TWO, [7, 0, 0]),
+        Register(RECALL, RECEIPT_TWO, [UNPUBLISHED, 0, 0]),
+    ]);
+    let mut client = Execution::new(&mut peer, route(execution::CONTRACT), one());
+    client.open().unwrap();
+    assert!(client.submit(subject()).is_err());
+    assert!(
+        matches!(client.recall(Mode::Poll), Err(Error::Transport { tag, .. }) if tag.transport == Status::Expired)
+    );
+    assert_eq!(client.recall(Mode::Poll), Err(Error::Malformed));
+    assert_eq!(client.forget(), Err(Error::WrongState));
+    assert_eq!(client.submit(subject()), Err(Error::WrongState));
+    assert_eq!(client.sequence().unwrap().get(), 2);
     assert!(peer.0.is_empty());
 }

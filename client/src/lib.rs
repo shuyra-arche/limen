@@ -6,8 +6,13 @@
 //!
 //! Select the route supplied by the loader, then verify it through the
 //! current binding. A successful open consumes one InspectRoute sequence.
-//! Retry an uncertain open on this same client. After issuing Submit, use
-//! Recall to recover and Forget only after processing the terminal result.
+//! Retry an uncertain open on this same client. A Request error carrying
+//! Unpublished permits a fresh attempt with the same sequence. For uncertain
+//! transport or malformed replies, use Recall. Only Error::Unpublished on
+//! Recall releases that attempt. Process a complete terminal result before
+//! Forget. After starting Forget retry only Forget until closure is confirmed.
+//! An inspection refusal is reported after closing its own sequence. Retry
+//! open to check the route again. WrongRoute denotes an actual mismatch.
 //!
 //! ```
 //! use core::num::NonZeroU64;

@@ -31,6 +31,29 @@ observe it. Forget keeps its watermark and ends observation. A replay of the
 retained sequence reports AlreadyPublished. A request for its immediate
 successor reports Busy until Forget. Skipping a sequence is invalid.
 
+## Recovering an ordinary request
+
+The [Client](../client/src/call.rs) reserves its sequence locally before the
+trap. Only the Route's joint Publish consumes it. Under the original authority
+the exact successor may be refused with Unpublished, including Busy while the
+previous result still has a return. A failed lock acquisition before that
+check reports Unobserved. After the capture gap, history takes precedence
+over input failure. After Publish, a lost return cannot undo the request.
+
+For an uncertain attempt, Poll or Wait on the original Receipt. Both return
+Ok with Unpublished for the exact successor without reserving a future return.
+Zero and gaps remain InvalidSequence. A confirmed publication cannot revert
+to an unpublished attempt. AlreadyPublished, Interrupted and failed output
+delivery require recovery of the original decision. The ordinary client
+assumes one coordinated publisher and the correct starting sequence.
+
+After consuming the terminal decision, retry only Forget. Forgotten or a
+validated Expired on that close ends retention for the client. Expired on an
+ordinary observation cannot replace the missing decision. InspectRoute retains
+the comparison or the service refusal through the same close protocol. A
+refused inspection can be tried again after closure on the next sequence.
+A real description mismatch prevents business work.
+
 ## Routed record and returns
 
 [The record](../server/src/units/request/record.rs) reserves a single sequence

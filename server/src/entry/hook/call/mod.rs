@@ -40,6 +40,7 @@ pub(super) fn routed(current: &Current, word: u64, words: [u64; 6]) -> [u64; 3] 
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Refusal {
+    Unpublished(Transport),
     Invalid,
     Denied,
     Stale,
@@ -53,10 +54,21 @@ enum Refusal {
 
 impl Refusal {
     fn words(self) -> [u64; 3] {
-        [Tag::new(self.transport(), Phase::Unobserved).encode(), 0, 0]
+        let phase = match self {
+            Self::Unpublished(_) => Phase::Unpublished,
+            _ => Phase::Unobserved,
+        };
+        [Tag::new(self.transport(), phase).encode(), 0, 0]
     }
+
+    // Only while the authorized Route still proves the exact successor.
+    fn unpublished(self) -> Self {
+        Self::Unpublished(self.transport())
+    }
+
     fn transport(self) -> Transport {
         match self {
+            Self::Unpublished(transport) => transport,
             Self::Invalid => Transport::Invalid,
             Self::Denied => Transport::Denied,
             Self::Stale => Transport::Stale,
@@ -149,9 +161,15 @@ fn request(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
         }
         // Replay of the original sequence never accesses caller body words.
         let route = original.original(held, call.unit().binding())?;
-        route.check_next(words[1])?;
+        // Closure and slot occupancy are checked only after replay classification.
+        route
+            .check_next(words[1])
+            .map_err(|history| match history {
+                History::Closed | History::Busy => Refusal::from(history).unpublished(),
+                _ => history.into(),
+            })?;
         if selector.form() == Form::Buffer && !route.supports_inspect() {
-            return Err(Refusal::Unsupported);
+            return Err(Refusal::Unsupported.unpublished());
         }
         Ok::<_, Refusal>((entry_grant.pend_id(), route.contract))
     };
@@ -170,20 +188,25 @@ fn request(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
         let (pend, contract) = check(held)?;
         let (operation, output) = match captured {
             Some(result) => {
-                let (operation, output) = result?;
+                let (operation, output) = result.map_err(Refusal::unpublished)?;
                 (operation, Some(output))
             }
-            None => (capture_register(contract, selector, words)?, None),
+            None => (
+                capture_register(contract, selector, words).map_err(Refusal::unpublished)?,
+                None,
+            ),
         };
         let request = Incoming {
             call,
-            cage: entry_grant_cage(current, held)?,
+            cage: entry_grant_cage(current, held).map_err(Refusal::unpublished)?,
             entry,
             pend,
             operation,
         };
 
-        let context = running.park_call(current, held)?;
+        let context = running
+            .park_call(current, held)
+            .map_err(|error| Refusal::from(error).unpublished())?;
         original
             .original(held, call.unit().binding())
             .expect("original route")

@@ -88,7 +88,7 @@ fn withdrawal_leaves_the_admitted_operation_and_observer_intact() {
     slot.finish_return(Return::Observer);
     assert!(matches!(
         slot.present(1),
-        Ok(Entry::Resolved(Decision::Rejected(Rejection::Closed)))
+        Ok(Observed::Resolved(Decision::Rejected(Rejection::Closed)))
     ));
     slot.forget(1).unwrap();
     assert_eq!(slot.check_next(2, true), Ok(()));
@@ -117,4 +117,27 @@ fn only_an_unresolved_original_can_signal_withdrawal() {
     assert!(!slot.caller_withdrawn());
     slot.finish_return(Return::Observer);
     assert!(!slot.caller_withdrawn());
+}
+
+#[test]
+fn observing_the_successor_never_reserves_it_or_its_return() {
+    let mut slot = TestSlot::EMPTY;
+    assert!(matches!(slot.observe(0), Err(History::InvalidSequence)));
+    assert!(matches!(slot.observe(2), Err(History::InvalidSequence)));
+    assert!(matches!(slot.observe(1), Ok(Observed::Unpublished)));
+    assert_eq!(slot.forget(1), Err(History::InvalidSequence));
+    assert!(matches!(
+        slot.reserve_observation(1),
+        Err(History::InvalidSequence)
+    ));
+    slot.publish(1, true, 7, 3).unwrap();
+    assert!(matches!(slot.observe(1), Ok(Observed::Received)));
+    slot.resolve((1, 7), Decision::Done);
+    slot.forget(1).unwrap();
+    assert!(matches!(slot.observe(1), Err(History::Expired)));
+    assert!(matches!(slot.observe(2), Ok(Observed::Unpublished)));
+    assert_eq!(slot.publish(2, true, 8, 4), Err(History::Busy));
+    slot.finish_return(Return::Initial);
+    slot.publish(2, true, 8, 4).unwrap();
+    assert_eq!(slot.observer, None);
 }

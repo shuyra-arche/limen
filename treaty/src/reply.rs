@@ -1,7 +1,7 @@
 //! Independent fields of a routed return. A copy failure can accompany a
 //! completed operation. Decode the entire tag before interpreting the body.
 
-use crate::routing::Error;
+use crate::routing::{Error, Kind};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Transport {
@@ -33,6 +33,7 @@ pub enum Phase {
     Done = 4,
     Failed = 5,
     Forgotten = 6,
+    /// The authorized history saw the exact next sequence. No slot is reserved.
     Unpublished = 7,
 }
 
@@ -66,6 +67,32 @@ impl Tag {
 
     pub const fn with_transport(self, transport: Transport) -> Self {
         Self { transport, ..self }
+    }
+
+    /// Evidence for an ordinary Request or a Poll/Wait, never Identify.
+    /// A transport failure alone says nothing about publication.
+    pub fn confirms_unpublished(self, kind: Kind, words: [u64; 2]) -> bool {
+        use Transport::*;
+        self.phase == Phase::Unpublished
+            && self.guarantee == Guarantee::None
+            && words == [0, 0]
+            && match kind {
+                Kind::Request => matches!(
+                    self.transport,
+                    Invalid
+                        | Denied
+                        | Stale
+                        | Busy
+                        | Capacity
+                        | Address
+                        | Unsupported
+                        | NotAdmitted
+                        | Deadline
+                        | BudgetExhausted
+                ),
+                Kind::Recall => self.transport == Ok,
+                Kind::Forget => false,
+            }
     }
 
     /// The guarantee match includes the reserved high bits, which must be zero.
