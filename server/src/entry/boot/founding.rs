@@ -151,6 +151,13 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
         work.len() + 2 * services.len()
             <= CageStorage::handle_capacity(funding.extension.is_some())
     );
+    // Each Work receives Submit. The first User has independent Submit
+    // and Stop branches. Each service delivers a Route and its Receipt.
+    assert!(funding.units.free_records().unwrap() >= count);
+    assert!(funding.routes.free_records().unwrap() >= 2 * services.len());
+    if let Some(pool) = funding.extension {
+        assert!(pool.capacity().unwrap().free > 0);
+    }
     let offset = (16 + len).next_multiple_of(PAGE);
     assert!(clock_domain != 0 && arguments.len().is_multiple_of(PAGE));
     assert!(offset <= arguments.len() && manifest.len() <= arguments.len() - offset);
@@ -308,6 +315,7 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
         kernel: (kernel, kernel_admission),
         user,
         submit: submit_user,
+        stop: _owners.3.0,
         position,
         service,
     };

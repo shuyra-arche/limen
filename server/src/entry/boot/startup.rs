@@ -27,6 +27,7 @@ pub(crate) struct Startup {
     pub(crate) binding: Binding,
     pub(crate) kernel: (UnitId, AdmissionId),
     pub(crate) user: UnitId,
+    pub(crate) stop: HoldingAccess<UnitPermit>,
     pub(crate) submit: HoldingAccess<UnitPermit>,
     pub(crate) position: &'static crate::basis::unit::FirstAdmission,
     pub(crate) service: &'static StartupRoute,
@@ -60,10 +61,13 @@ impl Startup {
             .service
             .discover(self.units, self.user)
             .map_err(|_| Error::Protection)?;
-        let mut workspace = TurnWorkspace::<{ 3 * HOLDING_AUTHORITY_TURNS + 7 }>::new();
-        let mut pins = [const { None }; 3 * HOLDING_PINS];
+        let mut workspace = TurnWorkspace::<{ 4 * HOLDING_AUTHORITY_TURNS + 7 }>::new();
+        let mut pins = [const { None }; 4 * HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
         self.submit
+            .plan_authority(&mut plan)
+            .map_err(|_| Error::Protection)?;
+        self.stop
             .plan_authority(&mut plan)
             .map_err(|_| Error::Protection)?;
         service.plan(&mut plan).map_err(|_| Error::Protection)?;
@@ -75,7 +79,12 @@ impl Startup {
             .map_err(|_| Error::Protection)?;
         plan.acquire(TurnMode::Slow, |held| {
             let permit = self.submit.resolve(held).map_err(|_| Error::Protection)?;
-            if permit.unit() != self.user || !permit.rights().contains(UnitRights::SUBMIT) {
+            let stop = self.stop.resolve(held).map_err(|_| Error::Protection)?;
+            if permit.unit() != self.user
+                || permit.rights() != UnitRights::SUBMIT
+                || stop.unit() != self.user
+                || stop.rights() != UnitRights::STOP
+            {
                 return Err(Error::Protection);
             }
             service

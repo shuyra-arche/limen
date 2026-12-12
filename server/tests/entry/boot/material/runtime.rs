@@ -211,6 +211,48 @@ pub(super) struct Pools {
     routes: &'static PendPool<Grant>,
     units: &'static PendPool<UnitPermit>,
 }
+const MARK: u8 = 0xa5;
+const BYTES: usize = 64 * 1024;
+static mut BASES: [usize; STACKS] = [0; STACKS];
+static mut BACKING: [Stack<BYTES>; STACKS] = [const { Stack::new() }; STACKS];
+
+/// The terminal observer has left all Unit stacks. Inspect touched bytes,
+/// including native frame padding, without interpreting them as Rust values.
+/// This lower bound is evidence for the tested image only.
+pub(super) fn finish() -> ! {
+    use core::{arch::asm, fmt::Write};
+    if let Some(mut console) = metal::boot::treaty::console() {
+        for (index, base) in unsafe { BASES }.into_iter().enumerate() {
+            let mut untouched = 0;
+            while untouched < BYTES {
+                let addr = base + untouched;
+                let byte: usize;
+                unsafe {
+                    #[cfg(target_arch = "riscv64")]
+                    asm!("lbu {}, 0({})", out(reg) byte, in(reg) addr, options(readonly,nostack));
+                    #[cfg(target_arch = "aarch64")]
+                    asm!("ldrb {0:w}, [{1}]", out(reg) byte, in(reg) addr, options(readonly,nostack));
+                    #[cfg(target_arch = "x86_64")]
+                    asm!("movzx {}, byte ptr [{}]", out(reg) byte, in(reg) addr, options(readonly,nostack));
+                }
+                if byte != usize::from(MARK) {
+                    break;
+                }
+                untouched += 1;
+            }
+            assert!(untouched > 0);
+            let _ = writeln!(
+                console,
+                "Unit stack {} touched-depth={} bytes capacity={}",
+                index,
+                BYTES - untouched,
+                BYTES
+            );
+        }
+    }
+    guest::finish()
+}
+
 pub(super) unsafe fn material(
     Pools {
         extension,
@@ -229,10 +271,20 @@ pub(super) unsafe fn material(
         }))
     };
     static mut POSITIONS: Stacks<STACKS> = Stacks::new();
-    static mut BACKING: [Stack<{ 64 * 1024 }>; STACKS] = [const { Stack::new() }; STACKS];
+
     static mut DISPATCH: Dispatchers<Occupancy, COUNT> = Dispatchers::new();
     let stacks = unsafe { &mut *(&raw mut POSITIONS) };
     for (index, stack) in unsafe { &mut *(&raw mut BACKING) }.iter_mut().enumerate() {
+        // Paint only the actual backing, before handing out its exclusive lease.
+        let range = stack.range();
+        unsafe {
+            ptr::write_bytes(
+                ptr::with_exposed_provenance_mut::<u8>(range.start),
+                MARK,
+                range.len(),
+            )
+        };
+        unsafe { (&mut *(&raw mut BASES))[index] = range.start };
         stacks.supply(index, stack).ok().unwrap();
     }
     let dispatchers = unsafe { &mut *(&raw mut DISPATCH) };

@@ -23,7 +23,7 @@ pub(super) unsafe fn installed(
             stopped,
             time,
             ticks_per_second,
-            finish: guest::finish,
+            finish: runtime::finish,
             primary_stack: runtime::addresses()[1],
             peers: 1,
             peer_stack: Some(MINOR.stack_range().start),

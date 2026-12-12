@@ -315,7 +315,7 @@ pub(super) fn enter(
             stopped,
             time,
             ticks_per_second,
-            finish: guest::finish,
+            finish: runtime::finish,
             primary_stack: runtime::addresses()[1],
             peers: COUNT - 1,
             peer_stack: (COUNT > 1).then(|| minor(0).stack_range().start),

@@ -153,6 +153,10 @@ pub(super) fn inspect(
     let processor = metal::processor::treaty::try_current_processor().unwrap();
     for invalid in [
         Startup {
+            stop: startup.submit,
+            ..startup
+        },
+        Startup {
             service: reversed,
             ..startup
         },

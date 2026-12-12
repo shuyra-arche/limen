@@ -27,6 +27,13 @@ pub struct PendPool<Permit: 'static> {
 }
 
 impl<Permit: Copy + Send + Sync + 'static> PendPool<Permit> {
+    /// Snapshot only. The sole boot issuer preflights its private supplies
+    /// before exposing any bindings or releasing another processor.
+    pub(crate) fn free_records(
+        &self,
+    ) -> Result<usize, crate::utils::allocator::treaty::pool::Error> {
+        Ok(self.records.capacity()?.free)
+    }
     pub const fn new(
         records: &'static Pool<'static, Stable<Pend<Permit>>>,
         edges: &'static Pool<'static, EdgeMaterial>,
