@@ -1,28 +1,20 @@
-//! Native x86_64 execution and portable save-profile checks.
+//! Native x86_64 execution admission and dispatch.
 
-#[cfg(all(limen_target, target_arch = "x86_64"))]
 pub(super) mod continuation;
-#[cfg(all(limen_target, target_arch = "x86_64"))]
 pub(super) mod cooperative;
-#[cfg(all(limen_target, target_arch = "x86_64"))]
 pub(super) mod runtime;
-#[cfg(all(limen_target, target_arch = "x86_64"))]
 pub(crate) mod terminal;
 
-#[cfg(all(limen_target, target_arch = "x86_64"))]
 use crate::processor::execution::x86_64::{Execution, ExecutionSet};
 
-#[cfg(all(limen_target, target_arch = "x86_64"))]
 unsafe extern "Rust" {
     static LIMEN_X86_EXECUTION: ExecutionSet;
 }
 
-#[cfg(all(limen_target, target_arch = "x86_64"))]
 fn execution() -> &'static ExecutionSet {
     unsafe { &LIMEN_X86_EXECUTION }
 }
 
-#[cfg(all(limen_target, target_arch = "x86_64"))]
 #[doc(hidden)]
 pub const fn configure<E: Execution>() -> ExecutionSet {
     ExecutionSet::new::<E>(runtime::dispatch)

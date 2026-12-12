@@ -29,3 +29,28 @@ pub fn decode(deadline: metal::chrono::treaty::Deadline<'_>) -> u64 {
     // Only the original clock can perform the checked conversion.
     deadline.count
 }
+
+#[cfg(contract = "clock-send")]
+pub fn transfer_clock() {
+    fn transfer<T: Send>() {}
+    transfer::<metal::chrono::treaty::Clock>();
+}
+
+#[cfg(contract = "clock-sync")]
+pub fn share_clock() {
+    fn share<T: Sync>() {}
+    share::<metal::chrono::treaty::Clock>();
+}
+
+#[cfg(contract = "clock-sample-unchecked")]
+pub fn sample_unchecked(
+    clock: &metal::chrono::treaty::Clock,
+    processor: metal::processor::treaty::ProcessorId,
+) {
+    let _ = clock.sample_at(processor);
+}
+
+#[cfg(contract = "clock-deadline-escape")]
+pub fn escape(clock: metal::chrono::treaty::Clock) -> metal::chrono::treaty::Deadline<'static> {
+    clock.deadline(1)
+}

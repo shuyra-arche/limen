@@ -52,12 +52,6 @@ pub struct Frame {
     pub matrix: MaybeUninit<[u128; ZA_SLICES + 4]>,
 }
 
-pub struct ProfileControls {
-    pub features: u64,
-    pub additional: u64,
-    pub access: usize,
-}
-
 /// Native register image for one synchronous EL0 integer step.
 #[repr(C)]
 pub struct UserFrame {
@@ -121,14 +115,6 @@ pub unsafe trait Execution {
     unsafe fn maskable() -> bool;
 
     /// # Safety
-    /// Read the controls only in the admitted EL1 execution profile.
-    unsafe fn profile() -> ProfileControls;
-
-    /// # Safety
-    /// The live PE has the indicated vector access and instruction support.
-    unsafe fn fixed_width(streaming: bool) -> bool;
-
-    /// # Safety
     /// Observe the live privileged access controls on the original PE.
     unsafe fn integer_user() -> bool;
 }
@@ -137,19 +123,19 @@ pub unsafe trait Execution {
 #[repr(C)]
 pub struct ExecutionSet {
     dispatch: Dispatch,
-    pub vectors: Vectors,
+    pub(crate) vectors: Vectors,
     pub switch: unsafe extern "C" fn(*mut Saved, *const Saved, *const ()),
-    pub start_stack: unsafe extern "C" fn(usize, Entry, *const ()) -> !,
-    pub initial: fn(usize, Entry) -> Saved,
-    pub profile_ready: unsafe fn() -> bool,
-    pub valid_frame: fn(&Frame, &core::ops::Range<usize>) -> bool,
-    pub project_dispatcher: unsafe fn(&mut Frame, &Saved),
-    pub resume: unsafe fn(&Frame, *mut Saved),
+    pub(crate) start_stack: unsafe extern "C" fn(usize, Entry, *const ()) -> !,
+    pub(crate) initial: fn(usize, Entry) -> Saved,
+    pub(crate) profile_ready: unsafe fn() -> bool,
+    pub(crate) valid_frame: fn(&Frame, &core::ops::Range<usize>) -> bool,
+    pub(crate) project_dispatcher: unsafe fn(&mut Frame, &Saved),
+    pub(crate) resume: unsafe fn(&Frame, *mut Saved),
     pub install: unsafe fn(usize, Vectors),
-    pub ordinary_irq_stack: unsafe fn() -> Option<usize>,
-    pub maskable: unsafe fn() -> bool,
-    pub integer_user: unsafe fn() -> bool,
-    pub enter_user: unsafe extern "C" fn(*mut UserFrame),
+    pub(crate) ordinary_irq_stack: unsafe fn() -> Option<usize>,
+    pub(crate) maskable: unsafe fn() -> bool,
+    pub(crate) integer_user: unsafe fn() -> bool,
+    pub(crate) enter_user: unsafe extern "C" fn(*mut UserFrame),
 }
 
 impl ExecutionSet {

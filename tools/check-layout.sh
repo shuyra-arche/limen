@@ -35,6 +35,14 @@ if git grep --cached -nE \
     printf '%s\n' 'Basis must not depend on Cross or Entry.' >&2
     status=1
 fi
+# The shared crate may define native contracts but cannot issue ISA
+# instructions or import the provider chosen by the final image.
+if git grep --cached -nE \
+    '\b(asm|global_asm|naked_asm)[[:space:]]*!|\bmetal_(riscv64|aarch64|x86_64|platform)\b' \
+    -- 'metal/src/*.rs'; then
+    printf '%s\n' 'Native implementation belongs to the selected Metal backend.' >&2
+    status=1
+fi
 # Register access and ISA selection belong to Metal, including fault capture.
 if git grep --cached -nE \
     '\b(asm|global_asm|naked_asm)[[:space:]]*!|\bmetal_(riscv64|aarch64|x86_64|platform)\b|\btarget_arch[[:space:]]*=|\b(aarch64|riscv64|x86_64)[[:space:]]*::|::[[:space:]]*(aarch64|riscv64|x86_64)\b' \

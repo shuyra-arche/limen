@@ -6,7 +6,7 @@ use metal::processor::{
 };
 use metal::processor::{
     entry::arm::Vectors,
-    execution::arm::{Entry, Execution, ExecutionSet, Frame, ProfileControls, Saved, UserFrame},
+    execution::arm::{Entry, Execution, ExecutionSet, Frame, Saved, UserFrame},
 };
 
 mod cooperative;
@@ -113,37 +113,6 @@ unsafe impl Execution for El1Execution {
         control & NMI_CONTROLS == 0
     }
 
-    unsafe fn profile() -> ProfileControls {
-        let (features, additional, access);
-        unsafe {
-            asm!(
-                "mrs {}, ID_AA64PFR0_EL1",
-                "mrs {}, ID_AA64PFR1_EL1",
-                "mrs {}, CPACR_EL1",
-                out(reg) features, out(reg) additional, out(reg) access,
-                options(nomem, nostack, preserves_flags),
-            )
-        };
-        ProfileControls {
-            features,
-            additional,
-            access,
-        }
-    }
-
-    unsafe fn fixed_width(streaming: bool) -> bool {
-        let bytes: usize;
-        unsafe {
-            asm!(
-                ".arch_extension sve",
-                "rdvl {}, #1",
-                out(reg) bytes,
-                options(nomem, nostack, preserves_flags),
-            );
-        }
-        bytes == 16 && (!streaming || unsafe { sme_ready() })
-    }
-
     unsafe fn integer_user() -> bool {
         unsafe { user::integer() }
     }
@@ -174,4 +143,45 @@ unsafe fn sme_ready() -> bool {
         && (version == 0 || controls & ZT0_ENABLE != 0)
         && state == 0
         && bytes == 16
+}
+
+pub(crate) struct ProfileControls {
+    pub(crate) features: u64,
+    pub(crate) additional: u64,
+    pub(crate) access: usize,
+}
+impl El1Execution {
+    /// # Safety
+    /// Read the controls only in the admitted EL1 execution profile.
+    pub(crate) unsafe fn profile() -> ProfileControls {
+        let (features, additional, access);
+        unsafe {
+            asm!(
+                "mrs {}, ID_AA64PFR0_EL1",
+                "mrs {}, ID_AA64PFR1_EL1",
+                "mrs {}, CPACR_EL1",
+                out(reg) features, out(reg) additional, out(reg) access,
+                options(nomem, nostack, preserves_flags),
+            )
+        };
+        ProfileControls {
+            features,
+            additional,
+            access,
+        }
+    }
+    /// # Safety
+    /// The live PE has the indicated vector access and instruction support.
+    pub(crate) unsafe fn fixed_width(streaming: bool) -> bool {
+        let bytes: usize;
+        unsafe {
+            asm!(
+                ".arch_extension sve",
+                "rdvl {}, #1",
+                out(reg) bytes,
+                options(nomem, nostack, preserves_flags),
+            );
+        }
+        bytes == 16 && (!streaming || unsafe { sme_ready() })
+    }
 }

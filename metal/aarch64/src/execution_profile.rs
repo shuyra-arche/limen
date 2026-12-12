@@ -40,7 +40,6 @@ fn sme_128_allowed(isa: Aarch64Isa, access: Cpacr, pfr1: u64) -> bool {
 #[cfg(all(target_arch = "aarch64", target_os = "uefi"))]
 pub(crate) fn ready() -> bool {
     use crate::processor::execution::El1Execution;
-    use metal::processor::execution::arm::Execution;
     let controls = unsafe { El1Execution::profile() };
     let isa = Aarch64Isa::describe(controls.features);
     let access = Cpacr::from_bits(controls.access);

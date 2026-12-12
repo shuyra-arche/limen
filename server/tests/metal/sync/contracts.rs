@@ -87,3 +87,17 @@ mod timer_receipt;
 
 #[path = "../chrono/contracts.rs"]
 mod chrono;
+
+#[cfg(contract = "native-frame-scope")]
+pub fn replace_frame(
+    #[cfg(target_arch = "aarch64")] native: &metal::processor::execution::arm::ExecutionSet,
+    #[cfg(target_arch = "x86_64")] native: &metal::processor::execution::x86_64::ExecutionSet,
+    #[cfg(target_arch = "riscv64")] native: &metal::processor::execution::riscv64::ExecutionSet,
+) {
+    let _ = native.project_dispatcher;
+}
+
+#[cfg(contract = "firmware-service-forge")]
+pub fn forge_service() {
+    let _ = metal::firmware::treaty::sbi::HartService(());
+}

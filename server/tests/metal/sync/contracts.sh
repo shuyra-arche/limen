@@ -55,6 +55,12 @@ reject interrupt-forge E0624
 reject interrupt-escape E0521
 reject register-scope E0603
 reject clock-bind-scope E0133
+reject clock-send E0277
+reject clock-sync E0277
+reject clock-sample-unchecked E0133
+reject clock-deadline-escape E0515
+reject native-frame-scope E0616
+reject firmware-service-forge E0603
 reject sample-forge E0624
 reject deadline-issue-scope E0624
 reject deadline-count-scope E0616
@@ -64,6 +70,7 @@ reject timer-receipt-copy E0277
 reject timer-receipt-forge E0451
 reject timer-receipt-escape E0521
 reject timer-receipt-issue-scope E0133
+reject timer-receipt-reissue E0382
 reject timer-receipt-borrow-scope E0515
 reject timer-receipt-borrow-mut-scope E0624
 reject stop-without-receipt E0308

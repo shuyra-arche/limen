@@ -31,7 +31,7 @@ pub(crate) mod dispatch_riscv64;
 #[cfg(all(limen_target, target_arch = "x86_64"))]
 pub(crate) mod dispatch_x86_64;
 
-// Native execution is selected once. Host tests compile only pure profiles.
+// Native execution is selected once.
 #[cfg(all(limen_target, target_arch = "aarch64"))]
 pub(super) use self::dispatch_aarch64 as backend;
 #[cfg(all(limen_target, target_arch = "riscv64"))]

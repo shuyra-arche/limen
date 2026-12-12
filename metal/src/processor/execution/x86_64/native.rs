@@ -2,7 +2,7 @@
 
 use core::mem::offset_of;
 
-use crate::processor::entry::x86_64::{Descriptor, Gate, IDT_ENTRIES, TaskState, Vector};
+use crate::processor::entry::x86_64::{Gate, IDT_ENTRIES, TaskState};
 
 use super::{AVX_XSAVE_BYTES, FXSAVE_BYTES};
 
@@ -107,13 +107,6 @@ pub struct UserSelectors {
     pub data: u16,
 }
 
-/// Actual processor controls before selecting an execution save profile.
-pub struct ProfileControls {
-    pub cr0: usize,
-    pub cr4: usize,
-    pub flags: usize,
-}
-
 /// Original native context transfer on the Image's admitted processor.
 ///
 /// # Safety
@@ -135,25 +128,9 @@ pub unsafe trait Execution {
 
     const SWITCH: Switch;
     const START_STACK: StartStack;
-    const IRQ_VECTOR: Vector;
 
     fn initial(stack: usize, entry: Entry) -> Saved;
     fn flags() -> usize;
-    fn task_selector() -> u16;
-    fn user_fault_vector(vector: u8) -> usize;
-    fn cpuid(leaf: u32, subleaf: u32) -> [u32; 4];
-
-    /// # Safety
-    /// Observe the original admitted ring-zero processor.
-    unsafe fn controls() -> ProfileControls;
-
-    /// # Safety
-    /// The original processor has XSAVE enabled and permits XGETBV.
-    unsafe fn xcr0() -> u64;
-
-    /// # Safety
-    /// The original processor has the supervisor XSAVE capability.
-    unsafe fn xss() -> u64;
 
     /// # Safety
     /// The caller holds the admitted local processor and its exclusive controls.
@@ -163,11 +140,6 @@ pub unsafe trait Execution {
     /// The caller owns both continuations and their original local return
     /// relation. The saved frame and all referenced stack storage stay live.
     unsafe fn resume(frame: &Frame, outgoing: *mut Saved);
-
-    /// # Safety
-    /// The caller holds the masked processor and the initialized GDT/TSS
-    /// storage. Its original IDT selectors must remain valid.
-    unsafe fn install_task(gdt: Descriptor, task: u16);
 
     /// # Safety
     /// The masked local installer exclusively owns these disjoint resident
@@ -194,18 +166,18 @@ pub unsafe trait Execution {
 pub struct ExecutionSet {
     dispatch: Dispatch,
     pub switch: Switch,
-    pub start_stack: StartStack,
-    pub initial: fn(usize, Entry) -> Saved,
-    pub flags: fn() -> usize,
-    pub integer_user: unsafe fn() -> bool,
-    pub profile_ready: unsafe fn(bool) -> bool,
-    pub valid_frame: fn(&Frame, &core::ops::Range<usize>) -> bool,
-    pub project_dispatcher: unsafe fn(&mut Frame, &Saved),
-    pub resume: unsafe fn(&Frame, *mut Saved),
-    pub install_tables: unsafe fn(&RuntimeTables, fn() -> !) -> Option<InstalledTables>,
-    pub matches_tables: unsafe fn(&RuntimeTables, InstalledTables) -> bool,
-    pub initialize_idt: unsafe fn(*mut [Gate; IDT_ENTRIES]),
-    pub step_user: unsafe fn(&mut UserFrame, usize, UserSelectors),
+    pub(crate) start_stack: StartStack,
+    pub(crate) initial: fn(usize, Entry) -> Saved,
+    pub(crate) flags: fn() -> usize,
+    pub(crate) integer_user: unsafe fn() -> bool,
+    pub(crate) profile_ready: unsafe fn(bool) -> bool,
+    pub(crate) valid_frame: fn(&Frame, &core::ops::Range<usize>) -> bool,
+    pub(crate) project_dispatcher: unsafe fn(&mut Frame, &Saved),
+    pub(crate) resume: unsafe fn(&Frame, *mut Saved),
+    pub(crate) install_tables: unsafe fn(&RuntimeTables, fn() -> !) -> Option<InstalledTables>,
+    pub(crate) matches_tables: unsafe fn(&RuntimeTables, InstalledTables) -> bool,
+    pub(crate) initialize_idt: unsafe fn(*mut [Gate; IDT_ENTRIES]),
+    pub(crate) step_user: unsafe fn(&mut UserFrame, usize, UserSelectors),
 }
 
 impl ExecutionSet {

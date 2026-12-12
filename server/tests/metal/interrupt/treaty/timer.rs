@@ -67,3 +67,10 @@ pub fn unqualified() {
 pub fn relative(timer: metal_x86_64::interrupt::apic::CountdownTimer<'_, '_>) {
     let _ = metal::interrupt::treaty::StopSource::new(timer);
 }
+
+#[cfg(contract = "timer-receipt-reissue")]
+pub unsafe fn duplicate(capture: metal::processor::treaty::Interrupt<'_>) {
+    let first = unsafe { metal::interrupt::treaty::TimerReceipt::accepted(capture) };
+    let _second = unsafe { metal::interrupt::treaty::TimerReceipt::accepted(capture) };
+    drop(first);
+}

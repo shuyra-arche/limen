@@ -5,9 +5,7 @@ use core::ptr;
 use metal::processor::{
     description::x86_64::status,
     entry::x86_64::{Descriptor, IDT_ENTRIES},
-    execution::x86_64::{
-        Execution, GDT_ENTRIES, InstalledTables, RuntimeTables, USER_ANCHOR_BYTES,
-    },
+    execution::x86_64::{GDT_ENTRIES, InstalledTables, RuntimeTables, USER_ANCHOR_BYTES},
 };
 
 const IRQ_IST: u8 = 1;
@@ -33,7 +31,7 @@ pub(super) unsafe fn initialize(slots: *mut [metal::processor::entry::x86_64::Ga
 }
 
 fn prepare(user: bool) -> Option<(InstalledTables, Descriptor)> {
-    let flags = Native::flags();
+    let flags = crate::processor::flags();
     let code = unsafe { (LIMEN_X86_STARTUP.code)() };
     if !status::Flags::from_bits(flags).interrupts_masked() || code < 8 || code & 7 != 0 {
         return None;
@@ -64,7 +62,7 @@ fn prepare(user: bool) -> Option<(InstalledTables, Descriptor)> {
 
 pub(super) unsafe fn install(tables: &RuntimeTables, failed: fn() -> !) -> Option<InstalledTables> {
     let terminal = unsafe { &LIMEN_X86_TERMINAL };
-    let irq_entry = Native::IRQ_VECTOR as *const () as usize;
+    let irq_entry = super::irq::vector as *const () as usize;
     if tables.vector < 32 || irq_entry == 0 {
         return None;
     }

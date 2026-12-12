@@ -31,6 +31,19 @@ grep -q 'second Metal' errors
 mkdir -p metal/src
 git mv server/src/metal/processor metal/src/
 bash "$checker"
+# The shared crate must not regain native instructions or a provider import.
+printf '%s\n' 'unsafe { core::arch::asm!("nop") };' > metal/src/processor/inline.rs
+printf '%s\n' 'use metal_x86_64::processor;' > metal/src/processor/backend.rs
+git add metal/src
+if bash "$checker" >errors 2>&1; then
+    echo 'accepted native implementation in shared Metal' >&2; exit 1
+fi
+grep -q 'metal/src/processor/inline.rs' errors
+grep -q 'metal/src/processor/backend.rs' errors
+mkdir -p metal/x86_64/src/processor
+git mv metal/src/processor/backend.rs verify/image/backend.rs
+git mv metal/src/processor/inline.rs metal/x86_64/src/processor/
+bash "$checker"
 printf '%s\n' '#[cfg(all(' '    target_arch = "aarch64",' '    limen_target' '))]' > server/src/basis/room/park.rs
 printf '%s\n' 'use metal::memory::{riscv64::context::Context};' > server/src/cross/custody/fault.rs
 printf '%s\n' '#[cfg(any(limen_target, test))]' > server/src/basis/room/model.rs

@@ -8,8 +8,6 @@ use metal::processor::description::x86_64::{
     isa::{X86Extension, X86Isa},
     status::{Cr0, Cr4, XsaveReport},
 };
-#[cfg(all(target_arch = "x86_64", target_os = "uefi"))]
-use metal::processor::execution::x86_64::Execution;
 use metal::processor::execution::x86_64::{AVX_XCR0, AVX_XSAVE_BYTES};
 
 /// Where to check the enabled state components after validating the base controls.
