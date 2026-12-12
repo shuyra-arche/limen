@@ -2047,6 +2047,9 @@ fn set_case_table(address: u64, cases: &[[u64; 10]], limit: u64) {
 #[path = "user_interrupt.rs"]
 pub(super) mod interrupt_call;
 
+#[path = "user_copy.rs"]
+pub(super) mod copy_wait;
+
 #[path = "user_sign.rs"]
 pub(super) mod sign_call;
 

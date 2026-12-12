@@ -1,16 +1,15 @@
-//! A fixed-local Sign provider for an untimed Wait on one authorized Tick.
+//! A fixed-local Sign provider for an untimed Wait on a Tick or Copy head.
+mod source;
+use source::{Observer, Source};
 
 use {
     crate::{
         basis::{
             cage::CageOwner,
-            pend::{
-                self, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, PendPool,
-            },
+            copy::{CopyWaits, Queue, QueueId},
+            pend::{self, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS, PendPool},
             room::{Occupancy, Room},
-            sign::{
-                Member, SignPermit, SignRights, Tick, Tocks, WaitError, WaitOutcome, WaitSetId,
-            },
+            sign::{Member, Tick, Tocks, WaitError, WaitOutcome, WaitSetId},
         },
         cross::continuation::UnitPool,
         units::request::{
@@ -26,17 +25,34 @@ use crate::units::request::{DispatchError, RouteTarget, Routes, reject_cage, rej
 
 /// Trusted publication and durable wait custody. A dispatcher need only
 /// receive this provider and the exact route to service its accepted wait.
-pub struct SignProvider<const N: usize> {
+pub struct SignProvider<const N: usize, const W: usize = 1> {
     routes: Routes,
-    tick: &'static Tick<N>,
-    tocks: TurnLock<Tocks<WaitTarget, 1>>,
+    source: Source<N, W>,
+    tocks: TurnLock<Tocks<WaitTarget, W>>,
 }
 
 impl<const N: usize> SignProvider<N> {
     pub fn new(units: &'static UnitPool, tick: &'static Tick<N>) -> Result<Self, request::Error> {
         Ok(Self {
             routes: Routes::new(units, Contract::Sign)?,
-            tick,
+            source: Source::Tick(tick),
+            tocks: TurnLock::new(Tocks::new()),
+        })
+    }
+}
+
+impl<const N: usize, const W: usize> SignProvider<N, W> {
+    /// Both Tock capacity and registration storage are prepaid. Observers
+    /// wait for a published head. Only a separate Claim can own that head.
+    pub fn for_pull(
+        units: &'static UnitPool,
+        queue: &'static Queue<N>,
+        id: QueueId,
+        waits: &'static CopyWaits<W>,
+    ) -> Result<Self, request::Error> {
+        Ok(Self {
+            routes: Routes::new(units, Contract::Sign)?,
+            source: Source::Pull(queue, id, waits),
             tocks: TurnLock::new(Tocks::new()),
         })
     }
@@ -124,14 +140,11 @@ impl<const N: usize> SignProvider<N> {
                 .cage
                 .wire_handle(held, source, Some(proof))
                 .map_err(reject_cage)?;
-            let listen = request
-                .cage
-                .holding::<SignPermit>(held, word, Some(proof))
-                .map_err(reject_cage)?;
-            Ok::<_, Rejection>((entry, listen))
+            let observer = self.source.observer(held, request.cage, word, proof)?;
+            Ok::<_, Rejection>((entry, observer))
         })?;
 
-        let mut work = TurnWorkspace::<{ HOLDING_AUTHORITY_TURNS + HOLDING_TURNS + 6 }>::new();
+        let mut work = TurnWorkspace::<{ HOLDING_AUTHORITY_TURNS + HOLDING_TURNS + 7 }>::new();
         let mut pins = [const { None }; 2 * HOLDING_PINS];
         let mut plan = work.plan_with_pins(&mut pins);
         route.plan_call(&mut plan);
@@ -139,11 +152,11 @@ impl<const N: usize> SignProvider<N> {
         let _ = plan.insert(&units.state);
         let _ = plan.insert(&room.state);
         let _ = plan.insert(&self.tocks);
-        self.tick.plan(&mut plan);
-        let inputs = inputs.and_then(|(entry, listen)| {
+        self.source.plan(&mut plan);
+        let inputs = inputs.and_then(|(entry, observer)| {
             entry.plan_authority(&mut plan).map_err(reject_pend)?;
-            listen.plan(&mut plan).map_err(reject_pend)?;
-            Ok((entry, listen))
+            observer.plan(&mut plan).map_err(reject_pend)?;
+            Ok((entry, observer))
         });
         plan.acquire(TurnMode::Slow, |held| {
             let original = route.work(held, &self.routes.supply)?;
@@ -159,24 +172,21 @@ impl<const N: usize> SignProvider<N> {
                     .access(&units.state)
                     .expect("Unit")
                     .call_recipient(call)?;
-                qualify.and_then(|(entry, listen)| {
+                qualify.and_then(|(entry, observer)| {
                     let proof = self.routes.check_route(route, held, request, entry)?;
                     let word = request
                         .cage
                         .wire_handle(held, source, Some(proof))
                         .map_err(reject_cage)?;
-                    let checked = request
-                        .cage
-                        .holding::<SignPermit>(held, word, Some(proof))
-                        .map_err(reject_cage)?;
-                    if checked != listen {
+                    let checked = self.source.observer(held, request.cage, word, proof)?;
+                    if checked != observer {
                         return Err(Rejection::Stale);
                     }
                     let target = WaitTarget {
                         route: route.id(),
                         sequence: pending.0,
                     };
-                    self.arm(held, listen, target)
+                    self.arm(held, observer, target)
                 })
             } else {
                 Err(Rejection::NotAdmitted)
@@ -196,17 +206,11 @@ impl<const N: usize> SignProvider<N> {
     fn arm(
         &self,
         held: &mut TurnAccess<'_>,
-        listen: HoldingAccess<SignPermit>,
+        observer: Observer,
         target: WaitTarget,
     ) -> Result<Armed, Rejection> {
-        self.tick
-            .authorize_held(held, listen, Some(SignRights::LISTEN))
-            .map_err(|_| Rejection::Denied)?;
-        if let Some(outcome) = self
-            .tick
-            .condition_held(held)
-            .map_err(|_| Rejection::Stale)?
-        {
+        self.source.authorize(held, observer)?;
+        if let Some(outcome) = self.source.condition(held).map_err(|_| Rejection::Stale)? {
             return Ok(Armed::Immediate(wait_decision(outcome, 0)));
         }
         let identity = WaitSetId(core::ptr::from_ref(&self.tocks).addr());
@@ -217,15 +221,16 @@ impl<const N: usize> SignProvider<N> {
             .map_err(reject_wait)?;
         let member = Member { wait, index: 0 };
         let prepared = self
-            .tick
-            .reserve_observation(held, member)
+            .source
+            .reserve(held, member)
             .map_err(reject_wait)
             .and_then(|link| {
-                let use_target = self.tick.observation_table(held).use_target(link);
-                match listen.prepare_use(held, use_target) {
+                let use_target = self.source.local(held).use_target(link);
+                match observer.prepare_use(held, use_target) {
                     Ok(grant) => Ok((link, grant)),
                     Err(error) => {
-                        self.tick.observation_table(held).rollback(link, member);
+                        self.source.local(held).rollback(link, member);
+                        self.source.release(held);
                         Err(reject_pend(error))
                     }
                 }
@@ -241,9 +246,7 @@ impl<const N: usize> SignProvider<N> {
             }
         };
         let grant = grant.publish(held);
-        self.tick
-            .observation_table(held)
-            .publish(link, member, Some(grant));
+        self.source.local(held).publish(link, member, Some(grant));
         held.access(&self.tocks)
             .expect("Tocks")
             .bind_members(wait, target, 1);
@@ -287,18 +290,12 @@ impl<const N: usize> SignProvider<N> {
             link,
         } = original;
         let result = (|| {
-            self.tick
-                .service_grants(link, member, 1)
-                .map_err(DispatchError::Sign)?;
-            let grant = self
-                .tick
-                .locate_observation(link, member)??
-                .ok_or(WaitError::Gone)?;
-            let mut work = TurnWorkspace::<{ HOLDING_AUTHORITY_TURNS + 3 }>::new();
+            let grant = self.source.locate(link, member)?;
+            let mut work = TurnWorkspace::<{ HOLDING_AUTHORITY_TURNS + 4 }>::new();
             let mut pins = [const { None }; HOLDING_PINS];
             let mut plan = work.plan_with_pins(&mut pins);
             route.plan_call(&mut plan);
-            self.tick.plan(&mut plan);
+            self.source.plan(&mut plan);
             let _ = plan.insert(&self.tocks);
             grant
                 .plan_admission(&mut plan)
@@ -309,11 +306,7 @@ impl<const N: usize> SignProvider<N> {
                     return Ok(false);
                 }
                 let withdrawn = record.initial().is_none();
-                if self
-                    .tick
-                    .observation_table(held)
-                    .linked_grant(link, member)?
-                    != Some(grant)
+                if self.source.local(held).linked_grant(link, member)? != Some(grant)
                     || !held
                         .access(&self.tocks)
                         .expect("Tocks")
@@ -328,11 +321,7 @@ impl<const N: usize> SignProvider<N> {
                         Err(pend::Error::Revoked) => (WaitOutcome::Cancelled, 1),
                         Err(error) => return Err(request::Error::from(error).into()),
                         Ok(()) => {
-                            let Some(outcome) = self
-                                .tick
-                                .condition_held(held)
-                                .map_err(|error| DispatchError::Sign(error.into()))?
-                            else {
+                            let Some(outcome) = self.source.condition(held)? else {
                                 return Ok(false);
                             };
                             (outcome, 0)
@@ -343,7 +332,8 @@ impl<const N: usize> SignProvider<N> {
                     .expect("Tocks")
                     .select_member(member, target, outcome)?;
                 grant.unregister(held).expect("original linked use");
-                self.tick.observation_table(held).retire(link, member);
+                self.source.local(held).retire(link, member);
+                self.source.release(held);
                 let tocks = held.access(&self.tocks).expect("Tocks");
                 tocks.release_member(member, target);
                 let (answer, true) = tocks

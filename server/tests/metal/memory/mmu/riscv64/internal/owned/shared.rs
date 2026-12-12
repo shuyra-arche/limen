@@ -225,6 +225,7 @@ pub(super) fn on_peer(mut input: Peer, execution: &'static Resident) {
         input.service_supplies.0,
         input.service_supplies.2,
     );
+    super::user::copy_wait::check(execution, &input);
     super::user_timer::check_and_supply(execution, &input, &shared_stop::TRAP);
     let receiver =
         unsafe { metal::interrupt::riscv64::internal::ipi::Receiver::admit(smp::peer()) }.unwrap();
