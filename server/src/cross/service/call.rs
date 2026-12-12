@@ -11,16 +11,16 @@ use {
             cage,
             pend::{self, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HoldingAccess},
             room::{self, Occupancy, Room},
-            service::{
-                self, Contract, Decision, Grant, History, Incoming, Observed, Operation,
-                RecallWait, Rejection, RouteAccess,
-            },
             unit::{self, CallResult, UnitPermit, UnitRights},
         },
         cross::{
             admission,
             continuation::{Current, Error as CurrentError, UserOutput, check_dispatchers},
             holding::{Admission, HoldingSource, SourceError},
+        },
+        units::request::{
+            self, Contract, Decision, Grant, History, Incoming, Observed, Operation, RecallWait,
+            Rejection, RouteAccess,
         },
         utils::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
     },
@@ -94,11 +94,11 @@ impl From<pend::Error> for Refusal {
         }
     }
 }
-impl From<service::Error> for Refusal {
-    fn from(error: service::Error) -> Self {
+impl From<request::Error> for Refusal {
+    fn from(error: request::Error) -> Self {
         match error {
-            service::Error::Acquire(_) => Self::Busy,
-            service::Error::Cage(cage::Error::Gone) => Self::Stale,
+            request::Error::Acquire(_) => Self::Busy,
+            request::Error::Cage(cage::Error::Gone) => Self::Stale,
             _ => Self::Denied,
         }
     }
@@ -507,7 +507,7 @@ struct Inputs {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ServiceError {
-    Route(service::Error),
+    Route(request::Error),
     Room(room::Error),
     Unit(unit::Error),
     Acquire(TurnAcquireError),
@@ -522,8 +522,8 @@ impl From<crate::basis::sign::WaitError> for ServiceError {
     }
 }
 
-impl From<service::Error> for ServiceError {
-    fn from(error: service::Error) -> Self {
+impl From<request::Error> for ServiceError {
+    fn from(error: request::Error) -> Self {
         Self::Route(error)
     }
 }
@@ -690,7 +690,7 @@ impl ExecutionProvider {
         let authority = match observer.holding.plan_authority(&mut plan) {
             Ok(()) => true,
             Err(pend::Error::Exhausted | pend::Error::Receiver | pend::Error::Revoked) => false,
-            Err(error) => return Err(service::Error::from(error).into()),
+            Err(error) => return Err(request::Error::from(error).into()),
         };
         plan.acquire(TurnMode::Slow, |held| {
             let original = route.work(held, &self.supply)?;

@@ -751,7 +751,7 @@ pub(crate) unsafe fn check(
         &'static PendPool<delivery::Pull>,
     ),
     #[cfg(target_arch = "riscv64")] route_records: &'static PendPool<
-        limen_server::basis::service::Grant,
+        limen_server::units::request::Grant,
     >,
 ) {
     write("BEGIN recoverable flat\n");

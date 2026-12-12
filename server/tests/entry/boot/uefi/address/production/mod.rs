@@ -42,7 +42,6 @@ use {
                 MemoStorage, Nest, NestClose, NestDestination, SpanStorage, ViewStorage,
             },
             pend::{HoldingSlot, RootSupply},
-            service::Grant,
             unit::UnitPermit,
         },
         cross::custody::internal::{Effects, Source},
@@ -50,6 +49,7 @@ use {
             boot::{Condition, Occupant, Retirement, seal::Runtime},
             hook,
         },
+        units::request::Grant,
         utils::{
             allocator::treaty::RegionDescription,
             sync::treaty::{Supply, TurnMode::Fast},

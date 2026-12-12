@@ -5,6 +5,8 @@ mod holding;
 pub mod initial;
 mod issue;
 mod location;
+#[cfg(limen_target)]
+pub mod pair;
 mod record;
 mod reference;
 pub mod role;

@@ -12,7 +12,6 @@ use {
                 HoldingAccess, HoldingSlot, PendPool, RecordCursor, RecordDiscovery, RootSupply,
             },
             room,
-            service::{Grant, ReceiptRights, RouteSlot},
             sign::{SignPermit, SignRights, Tick, TickGrants, TickOwner},
             unit::End,
         },
@@ -25,6 +24,7 @@ use {
             occupancy::{entry, leave},
             service::{RouteTarget, ServiceError, SignProvider},
         },
+        units::request::{Grant, ReceiptRights, RouteSlot},
     },
     metal::processor::treaty::user::Image,
 };

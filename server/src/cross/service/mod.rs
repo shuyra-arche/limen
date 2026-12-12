@@ -15,13 +15,12 @@ use {
         basis::{
             cage::{CageOwner, InitialReceive},
             pend::{BranchRevoker, PendPool},
-            service::{
-                Contract, Error, Grant, PreparedRoute, Provision, ReceiptRights, RouteAccess,
-                RouteSlot,
-            },
             unit::UnitId,
         },
         cross::continuation::{ExecutionEntry, UnitPool},
+        units::request::{
+            Contract, Error, Grant, PreparedRoute, Provision, ReceiptRights, RouteAccess, RouteSlot,
+        },
         utils::sync::treaty::{TurnMode, TurnWorkspace},
     },
     metal::memory::mmu::internal::supports_user_buffer,
@@ -44,7 +43,7 @@ pub struct RouteTarget<'a> {
 impl ExecutionProvider {
     fn describe_route(
         &self,
-        id: crate::basis::service::RouteId,
+        id: crate::units::request::RouteId,
     ) -> limen_treaty::routing::InspectedRoute {
         use core::num::NonZeroU64;
         use limen_treaty::{routing::InspectedRoute, start::RouteClass};

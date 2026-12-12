@@ -91,8 +91,9 @@ impl sealed::Founding<super::flat::RecoverableObject, super::flat::RecoveryPermi
 }
 
 #[cfg(limen_target)]
-impl sealed::Founding<super::service::Route, super::service::Grant>
-    for super::service::FoundingSeal
+impl<S: Send + 'static>
+    sealed::Founding<super::pend::pair::Relation<S>, super::pend::pair::Grant<S>>
+    for super::pend::pair::FoundingSeal
 {
 }
 

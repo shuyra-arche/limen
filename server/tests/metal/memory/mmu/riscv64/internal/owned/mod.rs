@@ -31,10 +31,10 @@ use {
                 RetirementProgress, RootSupply,
                 initial::{Handle, Initial, InitialSpend},
             },
-            service::Grant as RouteGrant,
             unit::UnitPermit,
         },
         entry::boot::Boot,
+        units::request::Grant as RouteGrant,
         utils::{
             allocator::treaty::{
                 AllocationConstruction, AllocationId, Allocator, Allowance, Config,

@@ -7,12 +7,12 @@ use crate::{
     basis::{
         cage,
         pend::{self, HOLDING_AUTHORITY_TURNS, HOLDING_PINS},
-        service::{self, Grant, RouteId, RouteRef},
     },
     cross::{
         continuation::{Current, Error as CurrentError},
         holding::{Admission, HoldingSource, SourceError},
     },
+    units::request::{self, Grant, RouteId, RouteRef},
     utils::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
 
@@ -20,7 +20,7 @@ pub(super) enum Error {
     Current(CurrentError),
     Source(SourceError),
     Pend(pend::Error),
-    Route(service::Error),
+    Route(request::Error),
     Busy,
     Denied,
 }
@@ -40,8 +40,8 @@ impl From<pend::Error> for Error {
         Self::Pend(value)
     }
 }
-impl From<service::Error> for Error {
-    fn from(value: service::Error) -> Self {
+impl From<request::Error> for Error {
+    fn from(value: request::Error) -> Self {
         Self::Route(value)
     }
 }
@@ -54,17 +54,17 @@ impl From<TurnAcquireError> for Error {
 impl Error {
     pub(super) fn tag(self) -> u64 {
         match self {
-            Self::Route(service::Error::Unsupported) => 12,
+            Self::Route(request::Error::Unsupported) => 12,
             Self::Busy
             | Self::Current(CurrentError::Acquire(_))
             | Self::Source(SourceError::Acquire(_))
             | Self::Pend(pend::Error::Acquire(_))
-            | Self::Route(service::Error::Acquire(_)) => 5,
+            | Self::Route(request::Error::Acquire(_)) => 5,
             Self::Current(CurrentError::Gone)
             | Self::Source(SourceError::Cage(
                 cage::Error::StaleHandle | cage::Error::StaleBinding | cage::Error::Gone,
             ))
-            | Self::Route(service::Error::Cage(cage::Error::Gone))
+            | Self::Route(request::Error::Cage(cage::Error::Gone))
             | Self::Pend(pend::Error::Exhausted) => 4,
             _ => 3,
         }

@@ -40,11 +40,11 @@ static USER_SPAN: TurnLock<Option<nest::SpanId>> = TurnLock::new(None);
 static USER_CAGE: CageStorage = CageStorage::new();
 static USER_OWNER: TurnLock<Option<cage::CageOwner>> = TurnLock::new(None);
 static PAGEABLE_CALL: TurnLock<Option<PageableCall>> = TurnLock::new(None);
-type RouteGrant = limen_server::basis::service::Grant;
+type RouteGrant = limen_server::units::request::Grant;
 
 struct PageableCall {
     provider: limen_server::cross::service::ExecutionProvider,
-    route: limen_server::basis::service::RouteAccess,
+    route: limen_server::units::request::RouteAccess,
     issuer: cage::CageOwner,
     caller: cage::CageOwner,
     handles: [cage::LocalHandle; 2],
@@ -69,8 +69,8 @@ impl PageableCall {
         records: &'static PendPool<RouteGrant>,
     ) -> Self {
         use limen_server::{
-            basis::service::{ReceiptRights, RouteSlot},
             cross::service::{ExecutionProvider, RouteTarget},
+            units::request::{ReceiptRights, RouteSlot},
         };
         static ISSUER: CageStorage = CageStorage::new();
         static CALLER: CageStorage = CageStorage::new();

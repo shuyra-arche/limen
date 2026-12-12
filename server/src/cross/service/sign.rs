@@ -8,15 +8,15 @@ use {
                 self, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, PendPool,
             },
             room::{Occupancy, Room},
-            service::{
-                self, AdmittedWait, Contract, Decision, Grant, Operation, Rejection, RouteAccess,
-                RouteSlot, WaitTarget,
-            },
             sign::{
                 Member, SignPermit, SignRights, Tick, Tocks, WaitError, WaitOutcome, WaitSetId,
             },
         },
         cross::continuation::UnitPool,
+        units::request::{
+            self, AdmittedWait, Contract, Decision, Grant, Operation, Rejection, RouteAccess,
+            RouteSlot, WaitTarget,
+        },
         utils::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnWorkspace},
     },
     metal::processor::treaty::DispatchSet,
@@ -36,7 +36,7 @@ pub struct SignProvider<const N: usize> {
 }
 
 impl<const N: usize> SignProvider<N> {
-    pub fn new(units: &'static UnitPool, tick: &'static Tick<N>) -> Result<Self, service::Error> {
+    pub fn new(units: &'static UnitPool, tick: &'static Tick<N>) -> Result<Self, request::Error> {
         Ok(Self {
             routes: ExecutionProvider::for_contract(units, Contract::Sign)?,
             tick,
@@ -51,7 +51,7 @@ impl<const N: usize> SignProvider<N> {
         records: &'static PendPool<Grant>,
         target: RouteTarget<'_>,
         mode: TurnMode,
-    ) -> Result<RouteAccess, service::Error> {
+    ) -> Result<RouteAccess, request::Error> {
         self.routes.open(issuer, slot, records, target, mode)
     }
 
@@ -63,7 +63,7 @@ impl<const N: usize> SignProvider<N> {
         target: RouteTarget<'_>,
         observer: RouteTarget<'_>,
         mode: TurnMode,
-    ) -> Result<(RouteAccess, pend::BranchRevoker), service::Error> {
+    ) -> Result<(RouteAccess, pend::BranchRevoker), request::Error> {
         self.routes
             .open_with_observer(issuer, slot, records, target, observer, mode)
     }
@@ -301,7 +301,7 @@ impl<const N: usize> SignProvider<N> {
             let _ = plan.insert(&self.tocks);
             grant
                 .plan_admission(&mut plan)
-                .map_err(service::Error::from)?;
+                .map_err(request::Error::from)?;
             plan.acquire(TurnMode::Slow, |held| {
                 let record = route.work(held, &self.routes.supply)?;
                 if record.admitted_wait() != Some(original) {
@@ -325,7 +325,7 @@ impl<const N: usize> SignProvider<N> {
                 } else {
                     match grant.check_admission(held) {
                         Err(pend::Error::Revoked) => (WaitOutcome::Cancelled, 1),
-                        Err(error) => return Err(service::Error::from(error).into()),
+                        Err(error) => return Err(request::Error::from(error).into()),
                         Ok(()) => {
                             let Some(outcome) = self
                                 .tick

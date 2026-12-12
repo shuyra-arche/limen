@@ -1,14 +1,10 @@
 //! The single reserved request and retained result of a fixed local Route.
-use super::{Error, Grant, Provision, Role, Route, RouteAccess, RouteId, RouteRef};
-use crate::{
-    basis::{
-        cage::{CageLocator, LocalHandle},
-        pend::{HoldingAccess, PendId},
-        room::Occupancy,
-        sign::{Member, RegistrationId},
-        unit::ExecutionBindingId,
-    },
-    utils::sync::treaty::{TurnAccess, TurnPlan},
+use super::route::{Grant, Route, RouteId};
+use crate::basis::{
+    cage::{CageLocator, LocalHandle},
+    pend::{HoldingAccess, PendId},
+    room::Occupancy,
+    sign::{Member, RegistrationId},
 };
 use limen_treaty::{
     model::Handle,
@@ -137,58 +133,6 @@ impl Slot {
         if !self.retained && self.initial.is_none() && self.observer.is_none() {
             self.current = None;
         }
-    }
-}
-
-impl RouteRef {
-    pub(crate) fn original<'a>(
-        self,
-        held: &'a mut TurnAccess<'_>,
-        current: ExecutionBindingId,
-    ) -> Result<&'a mut Route, Error> {
-        let route = self.resident(held)?;
-        if route.origin != current {
-            return Err(Error::Denied);
-        }
-        Ok(route)
-    }
-
-    fn resident<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<&'a mut Route, Error> {
-        Ok(self.storage.resident_mut_at(held, self.origin)?)
-    }
-}
-
-impl Grant {
-    pub(crate) fn receipt<'a>(
-        self,
-        held: &'a mut TurnAccess<'_>,
-        current: ExecutionBindingId,
-        required: u8,
-    ) -> Result<(&'a mut Route, bool), Error> {
-        let body = self.observation(current, required)?;
-        Ok((self.reference.resident(held)?, body))
-    }
-
-    pub(crate) fn observation(
-        self,
-        current: ExecutionBindingId,
-        required: u8,
-    ) -> Result<bool, Error> {
-        let Role::Receipt { rights, audience } = self.role else {
-            return Err(Error::Denied);
-        };
-        if audience != current || rights.0 & required != required {
-            return Err(Error::Denied);
-        }
-        Ok(rights.0 & 2 != 0)
-    }
-
-    pub(crate) fn plan_receipt(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        if !matches!(self.role, Role::Receipt { .. }) {
-            return Err(Error::Denied);
-        }
-        self.reference.plan(plan);
-        Ok(())
     }
 }
 
@@ -338,33 +282,5 @@ impl Route {
     pub(crate) fn resolve(&mut self, original: (u64, Incoming), decision: Decision) {
         assert!(self.pending() == Some(original), "original request");
         self.requests.current = Some(Entry::Resolved(decision));
-    }
-}
-
-impl RouteAccess {
-    pub(crate) fn plan_call(&self, plan: &mut TurnPlan<'_, '_>) {
-        self.publication.plan_custody(plan);
-    }
-
-    pub(crate) fn work<'a>(
-        &self,
-        held: &'a mut TurnAccess<'_>,
-        owner: &Provision,
-    ) -> Result<&'a mut Route, Error> {
-        if self.id.provider != owner.namespace {
-            return Err(Error::Denied);
-        }
-        Ok(self
-            .reference
-            .storage
-            .retained_mut_at(held, self.reference.origin)?)
-    }
-
-    pub(crate) fn matches_grant(&self, grant: Grant) -> bool {
-        self.matches_route(grant.reference)
-    }
-
-    pub(crate) fn matches_route(&self, candidate: RouteRef) -> bool {
-        candidate == self.reference
     }
 }

@@ -1275,7 +1275,6 @@ pub(super) fn check_route(
             basis::{
                 cage::{self, CageStorage, CloseProgress, ObjectProgress},
                 pend::{RecordCursor, RecordDiscovery},
-                service::{self, ReceiptRights, RouteSlot},
                 unit::End,
             },
             cross::{
@@ -1286,6 +1285,7 @@ pub(super) fn check_route(
                 occupancy::{entry, leave},
                 service::{ExecutionProvider, RouteTarget},
             },
+            units::request::{self, ReceiptRights, RouteSlot},
         },
         metal::processor::treaty::user::Image,
     };
@@ -1307,22 +1307,22 @@ pub(super) fn check_route(
         create_user_local(&execution.units, image, binding, permit, target.reference()).unwrap()
     };
     let unit = create();
-    let receive = |slot, rights| {
-        let receive = target.reserve_initial(2).unwrap();
-        let publication = provider
-            .open(
-                &issuer,
-                slot,
-                records,
-                RouteTarget {
-                    unit,
-                    cage: &target,
-                    receive,
-                    rights,
-                },
-                Fast,
-            )
-            .unwrap();
+    let open = |slot, rights, receive| {
+        provider.open(
+            &issuer,
+            slot,
+            records,
+            RouteTarget {
+                unit,
+                cage: &target,
+                receive,
+                rights,
+            },
+            Fast,
+        )
+    };
+    let install_pair = |slot, rights, receive| {
+        let publication = open(slot, rights, receive).unwrap();
         let handles = target.receipts().initial_result(receive).unwrap().unwrap();
         let words = [
             target.expose_handle(handles.as_slice()[0]).unwrap().word(),
@@ -1331,36 +1331,35 @@ pub(super) fn check_route(
         target.receipts().forget(receive).unwrap();
         (publication, handles, words)
     };
-    let (full, full_handles, [route, receipt]) = receive(&FULL, ReceiptRights::FULL);
+    let initial = target.reserve_initial(2).unwrap();
+    let (full, full_handles, [route, receipt]) = install_pair(&FULL, ReceiptRights::FULL, initial);
+
     // With only one free position the pair cannot be reserved. A one-slot
     // consent must not publish just the Route or consume its ordinal.
     let partial = target.reserve_initial(1).unwrap();
     assert_eq!(target.reserve_initial(2), Err(cage::Error::Capacity));
     assert!(matches!(
-        provider.open(
-            &issuer,
-            &STATUS,
-            records,
-            RouteTarget {
-                unit,
-                cage: &target,
-                receive: partial,
-                rights: ReceiptRights::STATUS,
-            },
-            Fast,
-        ),
-        Err(service::Error::Cage(cage::Error::TypeMismatch))
+        open(&STATUS, ReceiptRights::STATUS, partial),
+        Err(request::Error::Cage(cage::Error::TypeMismatch))
     ));
     let receipts = target.receipts();
     assert_eq!(receipts.initial_result(partial), Ok(None));
     assert_eq!(receipts.cancel(partial), Ok(cage::Cancel::Cancelled));
     receipts.forget(partial).unwrap();
 
+    // A valid pair reservation survives a collision at the provider's slot.
+    // Retry the exact reservation on a free slot, without skipping an ordinal.
+    let pending = target.reserve_initial(2).unwrap();
+    assert!(matches!(
+        open(&FULL, ReceiptRights::STATUS, pending),
+        Err(request::Error::Cage(cage::Error::Installed))
+    ));
+    assert_eq!(target.receipts().initial_result(pending), Ok(None));
     let (status, status_handles, [limited_route, limited_receipt]) =
-        receive(&STATUS, ReceiptRights::STATUS);
+        install_pair(&STATUS, ReceiptRights::STATUS, pending);
     let [low, high] = full.id().words();
     let [limited_low, limited_high] = status.id().words();
-    assert_ne!(full.id(), status.id());
+    assert_eq!([limited_low, limited_high], [low + 1, high]);
     let cases = |rows: &[[u64; 7]], yielding: bool| {
         // This fixed-local fixture updates its physical page only after
         // the previous occupancy actually left. User has a read-only leaf.
@@ -1401,7 +1400,6 @@ pub(super) fn check_route(
         );
     };
     let source = CageSource::from_owner(&target);
-    assert_eq!([limited_low, limited_high], [low + 1, high]);
     cases(
         &[
             [receipt, route, 7, 0, 0, low, high],
@@ -1421,6 +1419,8 @@ pub(super) fn check_route(
             [limited_receipt, limited_route, 7, 0, 3, 0, 0],
             [limited_receipt, route, 1, 0, 3, 0, 0],
             [receipt, limited_route, 1, 0, 3, 0, 0],
+            [receipt, limited_route, 7, 1, 3, 0, 0],
+            [route, route, 1, 0, 3, 0, 0],
             [route, receipt, 1, 0, 3, 0, 0],
             [receipt, route, 7, 0, 0, low, high],
         ],
@@ -1504,7 +1504,6 @@ pub(super) fn check_submit(
                 cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
                 pend::{HoldingSlot, RecordCursor, RecordDiscovery, RootSupply},
                 room,
-                service::{ReceiptRights, RouteSlot},
                 unit::{End, Lifecycle, UnitCustody, UnitPermit, UnitRights},
             },
             cross::{
@@ -1515,6 +1514,7 @@ pub(super) fn check_submit(
                 occupancy::{entry, leave},
                 service::{ExecutionProvider, RouteTarget, ServiceError},
             },
+            units::request::{ReceiptRights, RouteSlot},
         },
         metal::processor::treaty::user::Image,
     };
@@ -1808,7 +1808,7 @@ pub(super) fn check_submit(
     assert!((0..16).any(|_| route.advance(Fast).unwrap() == ObjectProgress::Detached));
     assert_eq!(
         route.retire(Fast),
-        Err(limen_server::basis::service::Error::Cage(
+        Err(limen_server::units::request::Error::Cage(
             limen_server::basis::cage::Error::Pending
         ))
     );
@@ -1860,7 +1860,7 @@ pub(super) fn check_submit(
     assert_eq!(returned.take().unwrap().unit(), original);
     returned.retire(Fast).unwrap();
 
-    let retire = |access: &limen_server::basis::service::RouteAccess| {
+    let retire = |access: &limen_server::units::request::RouteAccess| {
         let mut cursor = RecordCursor::default();
         let mut retired = 0;
         for _ in 0..16 {
@@ -2023,7 +2023,6 @@ pub(super) fn check_recall_wait(
                 cage::{CageStorage, CloseProgress, ObjectProgress},
                 pend::{RecordCursor, RecordDiscovery},
                 room,
-                service::{ReceiptRights, RouteSlot},
                 unit::End,
             },
             cross::{
@@ -2034,6 +2033,7 @@ pub(super) fn check_recall_wait(
                 occupancy::{entry, leave},
                 service::{ExecutionProvider, RouteTarget, ServiceError},
             },
+            units::request::{ReceiptRights, RouteSlot},
         },
         metal::processor::treaty::user::Image,
     };
