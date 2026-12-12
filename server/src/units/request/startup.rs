@@ -123,6 +123,40 @@ use crate::{
     cross::{admission, continuation::Current, holding::HoldingSource},
 };
 
+/// Order closure and grant withdrawal against the real first Enter, not
+/// against K's earlier Submit. No Submit authority is required here.
+#[cfg(limen_target)]
+impl crate::cross::continuation::FirstEnter for StartupRoute {
+    #[inline(never)]
+    fn authorize(
+        &self,
+        current: &Current,
+        step: &crate::cross::continuation::UserStep,
+    ) -> Result<(), crate::cross::continuation::Error> {
+        use crate::{
+            basis::pend::{HOLDING_AUTHORITY_TURNS, HOLDING_PINS},
+            cross::continuation::Error as EnterError,
+        };
+        let service = self
+            .discover(current.units, current.id())
+            .map_err(|_| EnterError::Protection)?;
+        let mut workspace = TurnWorkspace::<{ 2 * HOLDING_AUTHORITY_TURNS + 4 }>::new();
+        let mut pins = [const { None }; 2 * HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
+        service
+            .plan(&mut plan)
+            .map_err(|_| EnterError::Protection)?;
+        plan.include(&current.units.state);
+        plan.include(&current.room.state);
+        plan.acquire(TurnMode::Slow, |held| {
+            current.check_first_step(held, step)?;
+            service
+                .check(held, current.id())
+                .map_err(|_| EnterError::Protection)
+        })?
+    }
+}
+
 /// The sealed service dependency carried by K. This is not a Submit
 /// authority. The real Current, holding and Route are checked on every try.
 #[cfg(limen_target)]
@@ -132,7 +166,7 @@ pub struct FirstUser {
     pub(crate) submit: HoldingAccess<UnitPermit>,
     pub(crate) position: &'static crate::basis::unit::FirstAdmission,
     pub(crate) user: UnitId,
-    pub(crate) service: StartupRoute,
+    pub(crate) service: &'static StartupRoute,
 }
 
 #[cfg(limen_target)]
@@ -179,7 +213,7 @@ impl FirstUser {
                 return Err(admission::Error::Denied);
             }
             room.check_continuing(occupancy)?;
-            admission::submit_first_held(units, room, user, self.position)
+            admission::submit_first_held(units, room, user, self.position, self.service)
         })?
     }
 }

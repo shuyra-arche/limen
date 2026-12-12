@@ -337,11 +337,14 @@ struct BootUnits {
 }
 
 static mut FIRST: MaybeUninit<BootUnits> = MaybeUninit::uninit();
+use limen_server::units::request::{FirstUser, StartupRoute};
+static mut K_WORK: Option<FirstUser> = None;
 static mut RUNTIME: Option<&'static Runtime> = None;
 static mut PREPARED: MaybeUninit<Prepared> = MaybeUninit::uninit();
 static mut BOOT_TABLES: Option<(
     &'static mut private_stack::ResidentCustody,
     tables::BootTables,
+    private_stack::Loader,
 )> = None;
 
 #[inline(never)]
@@ -530,7 +533,10 @@ pub(super) fn enter(
     let route = unsafe { (&mut *(&raw mut ACCESS)).write(access) };
     let role_handles = [pair.as_slice()[0], pair.as_slice()[1]];
     let target_cage = user_cage.reference();
-    let service = provider.startup_route(route, user_cage.reference(), role_handles);
+    static mut SERVICE: MaybeUninit<StartupRoute> = MaybeUninit::uninit();
+    let service: &'static StartupRoute = unsafe {
+        (&mut *(&raw mut SERVICE)).write(provider.startup_route(route, target_cage, role_handles))
+    };
     let description = start::RouteDescription {
         contract: 4097,
         major: 1,
@@ -542,7 +548,7 @@ pub(super) fn enter(
     };
     assert!(funding.clock.clock().sample().is_some());
     write_start(work_handle, description);
-    writer.retire(custody);
+    let loader = writer.retire(custody);
     // Neither of the successor's read-only U pages has a writable alias.
     unsafe {
         (&mut *(&raw mut FIRST)).write(BootUnits {
@@ -580,7 +586,14 @@ pub(super) fn enter(
         service,
         terminal,
     };
-    let reversed = provider.startup_route(route, target_cage, [role_handles[1], role_handles[0]]);
+    static mut REVERSED: MaybeUninit<StartupRoute> = MaybeUninit::uninit();
+    let reversed = unsafe {
+        (&mut *(&raw mut REVERSED)).write(provider.startup_route(
+            route,
+            target_cage,
+            [role_handles[1], role_handles[0]],
+        ))
+    };
     let failure = seal
         .prepare(launch(reversed), schedule, storage)
         .err()
@@ -603,7 +616,7 @@ pub(super) fn enter(
         .map_err(|failure| failure.reason)
         .unwrap();
     let prepared: &Prepared = unsafe { (&mut *(&raw mut PREPARED)).write(prepared) };
-    unsafe { (&raw mut BOOT_TABLES).write(Some((custody, early_tables))) };
+    unsafe { (&raw mut BOOT_TABLES).write(Some((custody, early_tables, loader))) };
     let (peer, hsm) = funding.minor;
     unsafe { MINOR.start(peer, late_minor, 0, &mut Startup::Sbi(hsm)) }.unwrap();
     wait_until(|| MINOR.ready());
@@ -615,9 +628,8 @@ fn first_kernel(current: &mut Current) -> u64 {
     let first = unsafe { (&*(&raw const FIRST)).assume_init_ref() };
     assert_eq!(current.id(), first.kernel);
     assert_eq!(Context::current(), Some(first.original));
-    let runtime = unsafe { (&raw const RUNTIME).read() }.unwrap();
-    assert!(ptr::eq(runtime.units(), first.units) && ptr::eq(runtime.room(), first.room));
-    let launch = runtime.first_user();
+    // The sole K consumes its own work, with no lookup of the Seal record.
+    let launch = unsafe { (&mut *(&raw mut K_WORK)).take().unwrap() };
     assert!(admission::submit(first.units, first.room, first.user).is_err());
     assert!(
         admission::submit_with_permit(first.units, first.room, first.submit_user, Fast).is_err()
@@ -627,7 +639,11 @@ fn first_kernel(current: &mut Current) -> u64 {
     assert!(launch.submit(current, first.submit_user).is_err());
     assert!(first.position.decision().is_none());
     admission::withdraw_ready(first.units, first.room, first.work, work).unwrap();
-    launch.submit(current, first.submit_user).unwrap();
+    let admission = launch.submit(current, first.submit_user).unwrap();
+    admission::withdraw_ready(first.units, first.room, first.user, admission).unwrap();
+    let next =
+        admission::submit_with_permit(first.units, first.room, first.submit_user, Fast).unwrap();
+    assert_ne!(next, admission);
     let committed = first.position.decision().unwrap();
     assert!(launch.submit(current, first.submit_user).is_err());
     assert_eq!(first.position.decision(), Some(committed));
@@ -700,10 +716,12 @@ fn late_dispatch(_: &'static ()) -> ! {
     wait_until(|| REQUEST_PARKED.load(Acquire));
 
     let first = unsafe { (&*(&raw const FIRST)).assume_init_ref() };
-    assert_eq!(
-        first.provider.commit_call(first.route, room, dispatchers),
-        Ok(true)
-    );
+    if !crate::CLOSE_BEFORE_ENTER {
+        assert_eq!(
+            first.provider.commit_call(first.route, room, dispatchers),
+            Ok(true)
+        );
+    }
     assert_eq!(room.begin_detach(participant), Ok(None));
     room.detach(dispatchers, participant).unwrap();
     // The original accepted effect and its decision both survive here.
@@ -727,7 +745,8 @@ fn time() -> u64 {
     value
 }
 
-fn schedule(runtime: &'static Runtime) -> ! {
+fn schedule(runtime: &'static Runtime, work: FirstUser) -> ! {
+    unsafe { (&raw mut K_WORK).write(Some(work)) };
     let first = unsafe { (&*(&raw const FIRST)).assume_init_ref() };
     assert_eq!(Context::current(), Some(first.original));
     let stack = runtime.dispatchers().resident_stack_range().unwrap();
@@ -755,8 +774,12 @@ fn schedule(runtime: &'static Runtime) -> ! {
     let mut other =
         limen_server::entry::boot::Retirement::new(super::extent(ROUTE_RAM, ROUTE_RAM + PAGE));
     assert!(!runtime.record_stack_departure(&mut other));
-    let (custody, tables) = unsafe { (&mut *(&raw mut BOOT_TABLES)).take().unwrap() };
+    let (custody, tables, loader) = unsafe { (&mut *(&raw mut BOOT_TABLES)).take().unwrap() };
     tables.retire(custody);
+    static mut RETAINED: MaybeUninit<private_stack::Loader> = MaybeUninit::uninit();
+    let loader = loader.successor(custody);
+    unsafe { (&mut *(&raw mut RETAINED)).write(loader) };
+    write("PASS successor Start prepared after Seal and both temporary writer leaves removed\n");
     assert_eq!(Context::current(), Some(first.original));
     write(
         "PASS Retirement: original Sv39 tables admitted once and old root reissued on the permanent stack\n",
@@ -796,6 +819,21 @@ fn schedule(runtime: &'static Runtime) -> ! {
             value: KERNEL_RETURN
         })
     );
+    if crate::CLOSE_BEFORE_ENTER {
+        // K is gone. The original Ready has already been withdrawn and
+        // resubmitted. Shutting the service must still block actual User.
+        first.route.shut(Fast).unwrap();
+        dispatch(first.user);
+        ending::finish_end(units, room, first.user).unwrap();
+        let Ok(End::Faulted(fault)) = first.first_user.reap(units, Fast) else {
+            panic!("closed service reached User");
+        };
+        assert_eq!(fault.instruction.unwrap().get(), USER_TEXT as u64);
+        REQUEST_PARKED.store(true, Release);
+        wait_until(|| REQUEST_COMMITTED.load(Acquire) && hsm.is_stopped(peer).unwrap());
+        write("PASS first Enter refused after service closure, Ready withdrawal and K exit\n");
+        guest::finish()
+    }
     let spare = unsafe {
         create_with_context_permit(
             units,

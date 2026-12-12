@@ -23,7 +23,7 @@ const ROOT_BASE: usize = 1 << 39;
 const ROOT_BASE: usize = 0xffff_0000_0000_0000;
 #[cfg(target_arch = "riscv64")]
 const ROOT_BASE: usize = super::super::STABLE;
-pub(super) const PEER_MINOR: usize = ROOT_BASE + 2 * WIDTH as usize + 2 * PAGE;
+pub(super) const PEER_MINOR: usize = ROOT_BASE + 3 * WIDTH as usize + 2 * PAGE;
 
 #[repr(C, align(4096))]
 struct Header(AtomicUsize);
@@ -82,7 +82,10 @@ pub(crate) unsafe fn prepare(
     peer: usize,
     base: u64,
     private: Pages,
-    reserved: &'static [Pages],
+    retained: &[Pages],
+    inherited: Pages,
+    direct: Pages,
+    protected: Pages,
 ) -> &'static Plan<'static> {
     let processors = unsafe {
         (&mut *(&raw mut PROCESSORS)).write([
@@ -90,19 +93,25 @@ pub(crate) unsafe fn prepare(
             super::SECONDARY.processor(peer),
         ])
     };
-    let plan = Plan::new(Input {
+    static mut RESERVED: MaybeUninit<[Pages; 1]> = MaybeUninit::uninit();
+    static mut RAM: MaybeUninit<[Pages; 1]> = MaybeUninit::uninit();
+    let reserved = unsafe { (&mut *(&raw mut RESERVED)).write([inherited]) };
+    let ram = unsafe { (&mut *(&raw mut RAM)).write([direct]) };
+    let input = Input {
         private,
-        shared: Pages::new(base, (base + 2 * WIDTH).into()).unwrap(),
+        shared: Pages::new(base, (base + 3 * WIDTH).into()).unwrap(),
         reserved,
         fixed: &[],
-        ram: &[],
+        ram,
         devices: &[],
         dynamic: 0,
         boundary: PAGE_BYTES,
         major: ProcessorId::new(major),
         processors,
-    })
-    .unwrap();
+    };
+    let plan = limen_server::entry::boot::layout::prepare(input, retained, &[protected]).unwrap();
+    assert!(plan.direct_address(protected.start()).is_none());
+    assert!(plan.direct_address((protected.end() - 1) as u64).is_none());
     let mut index = 0;
     plan.positions(ProcessorId::new(peer), |p| {
         if index == 1 {
@@ -149,6 +158,15 @@ pub(super) unsafe fn install() {
 }
 
 pub(super) unsafe fn supply<T>(set: &mut Dispatchers<T, 2>) {
+    // The dedicated RAM page has no allocator or device owner. Exercise
+    // the real Direct mapping only after installing the permanent root.
+    let direct = plan().direct().unwrap();
+    let probe = ptr::with_exposed_provenance_mut::<u64>(direct.start() as usize);
+    unsafe {
+        probe.write_volatile(0x0121_2657);
+        assert_eq!(probe.read_volatile(), 0x0121_2657);
+        probe.write_volatile(0);
+    }
     let [_, minor, _, panic] = addresses();
     set.supply::<{ stack::MINOR }>(0, unsafe { &mut *ptr::with_exposed_provenance_mut(minor) })
         .ok()

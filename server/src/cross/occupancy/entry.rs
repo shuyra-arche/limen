@@ -377,6 +377,7 @@ pub(in crate::cross) extern "C" fn start(argument: *const ()) -> ! {
                         crate::cross::continuation::UserProgram {
                             image: *image,
                             route: None,
+                            initial: None,
                         },
                         start.terminal,
                     );

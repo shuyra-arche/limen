@@ -1,7 +1,6 @@
 //! Shared startup and service chain for the two production UEFI guests.
 use core::{
     mem::MaybeUninit,
-    ptr,
     sync::atomic::{
         AtomicBool,
         Ordering::{Acquire, Release},
@@ -90,6 +89,8 @@ struct BootUnits {
 }
 
 static mut FIRST: MaybeUninit<BootUnits> = MaybeUninit::uninit();
+use limen_server::units::request::{FirstUser, StartupRoute};
+static mut K_WORK: Option<FirstUser> = None;
 static mut RUNTIME: Option<&'static Runtime> = None;
 static mut PREPARED: MaybeUninit<Prepared> = MaybeUninit::uninit();
 #[inline(never)]
@@ -257,7 +258,10 @@ pub(super) fn enter(
     let route = unsafe { (&mut *(&raw mut ACCESS)).write(access) };
     let role_handles = [pair.as_slice()[0], pair.as_slice()[1]];
     let target_cage = user_cage.reference();
-    let service = provider.startup_route(route, user_cage.reference(), role_handles);
+    static mut SERVICE: MaybeUninit<StartupRoute> = MaybeUninit::uninit();
+    let service: &'static StartupRoute = unsafe {
+        (&mut *(&raw mut SERVICE)).write(provider.startup_route(route, target_cage, role_handles))
+    };
     let description = start::RouteDescription {
         contract: 4097,
         major: 1,
@@ -302,7 +306,14 @@ pub(super) fn enter(
         service,
         terminal,
     };
-    let reversed = provider.startup_route(route, target_cage, [role_handles[1], role_handles[0]]);
+    static mut REVERSED: MaybeUninit<StartupRoute> = MaybeUninit::uninit();
+    let reversed = unsafe {
+        (&mut *(&raw mut REVERSED)).write(provider.startup_route(
+            route,
+            target_cage,
+            [role_handles[1], role_handles[0]],
+        ))
+    };
     let failure = seal
         .prepare(launch(reversed), schedule, storage)
         .err()
@@ -335,9 +346,8 @@ fn first_kernel(current: &mut Current) -> u64 {
     let first = unsafe { (&*(&raw const FIRST)).assume_init_ref() };
     assert_eq!(current.id(), first.kernel);
     (first.platform.check_context)();
-    let runtime = unsafe { (&raw const RUNTIME).read() }.unwrap();
-    assert!(ptr::eq(runtime.units(), first.units) && ptr::eq(runtime.room(), first.room));
-    let launch = runtime.first_user();
+    // The sole K consumes its own work, with no lookup of the Seal record.
+    let launch = unsafe { (&mut *(&raw mut K_WORK)).take().unwrap() };
     assert!(admission::submit(first.units, first.room, first.user).is_err());
     assert!(
         admission::submit_with_permit(first.units, first.room, first.submit_user, Fast).is_err()
@@ -347,7 +357,11 @@ fn first_kernel(current: &mut Current) -> u64 {
     assert!(launch.submit(current, first.submit_user).is_err());
     assert!(first.position.decision().is_none());
     admission::withdraw_ready(first.units, first.room, first.work, work).unwrap();
-    launch.submit(current, first.submit_user).unwrap();
+    let admission = launch.submit(current, first.submit_user).unwrap();
+    admission::withdraw_ready(first.units, first.room, first.user, admission).unwrap();
+    let next =
+        admission::submit_with_permit(first.units, first.room, first.submit_user, Fast).unwrap();
+    assert_ne!(next, admission);
     let committed = first.position.decision().unwrap();
     assert!(launch.submit(current, first.submit_user).is_err());
     assert_eq!(first.position.decision(), Some(committed));
@@ -437,7 +451,8 @@ fn wait_until(mut ready: impl FnMut() -> bool) {
     }
 }
 
-fn schedule(runtime: &'static Runtime) -> ! {
+fn schedule(runtime: &'static Runtime, work: FirstUser) -> ! {
+    unsafe { (&raw mut K_WORK).write(Some(work)) };
     let first = unsafe { (&*(&raw const FIRST)).assume_init_ref() };
     (first.platform.check_context)();
     assert_eq!(

@@ -275,21 +275,35 @@ pub(super) fn check(mut boot: Boot<'_>) -> ! {
     tree.map(ROOT_ONLY, stable as u64 + PAGE, LeafAccess::ReadOnly);
     if crate::DISPATCHER_HANDOFF {
         use metal::memory::mmu::internal::layout::Pages;
-        static mut RESERVED: MaybeUninit<[Pages; 3]> = MaybeUninit::uninit();
-        let reserved = unsafe {
-            (&mut *(&raw mut RESERVED)).write([
-                Pages::new(low_entry as u64, stable as u128).unwrap(),
-                Pages::new(window.start().get(), window.end().get().into()).unwrap(),
-                Pages::new(dtb_pages.start().get(), dtb_pages.end().get().into()).unwrap(),
-            ])
-        };
+        // Separate dedicated RAM after the last paid table. No equal-
+        // address mapping of this page survives in the successor root.
+        let direct = extent(end, end + PAGE);
+        let evidence = retirement(&boot, direct);
+        let mut supply = [None];
+        let regions = boot
+            .regions(ByteLength::new(PAGE), Some(&evidence), &mut supply)
+            .unwrap();
+        assert_eq!(regions.entries().next().unwrap().physical, direct);
+        let retained = [
+            Pages::new(low_entry as u64, stable as u128).unwrap(),
+            Pages::new(window.start().get(), window.end().get().into()).unwrap(),
+            Pages::new(dtb_pages.start().get(), dtb_pages.end().get().into()).unwrap(),
+        ];
         let plan = unsafe {
             production::runtime::prepare(
                 boot.processor(),
                 first.as_ref().unwrap().1.minor.0,
                 STABLE as u64 + 0x40000,
                 Pages::new(PAGE, 1 << 38).unwrap(),
-                reserved,
+                &retained,
+                // Full inherited Sv39 root branch, including vacant leaves.
+                Pages::new(2 << 30, 3 << 30).unwrap(),
+                Pages::new(end, (end + PAGE).into()).unwrap(),
+                Pages::new(
+                    private_stack::ARGUMENT_RAM,
+                    private_stack::window_end().into(),
+                )
+                .unwrap(),
             )
         };
         plan.populate(
@@ -426,7 +440,7 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
         private_stack::run(major, custody, mapping, grant, *terminal, current.bits());
     }
     if let Some(seal) = seal.take() {
-        let (arguments, funding) = first.as_ref().unwrap();
+        let (arguments, funding) = first.take().unwrap();
         let writer = arguments.writer(tree, custody);
         let early_tables = tree.boot_tables(early_tables.take().unwrap());
         production::enter(
@@ -437,7 +451,7 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
             *terminal,
             current,
             writer,
-            (funding, early_tables),
+            (&funding, early_tables),
         );
     }
     unsafe { witness::finish(current.bits(), header, expected, *original_image) }

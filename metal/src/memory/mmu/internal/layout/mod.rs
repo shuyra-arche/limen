@@ -53,7 +53,7 @@ impl Pages {
     fn intersects(self, other: Self) -> bool {
         u128::from(self.start) < other.end && u128::from(other.start) < self.end
     }
-    fn contains(self, other: Self) -> bool {
+    pub fn contains(self, other: Self) -> bool {
         self.start <= other.start && self.end >= other.end
     }
     fn canonical(self, format: InternalFormat) -> bool {
@@ -308,6 +308,17 @@ impl<'a> Plan<'a> {
                 Ok(())
             })?;
             count += 1;
+            Ok(())
+        })
+    }
+
+    /// Reject any Shared alias of material reserved for independently
+    /// controlled Private permissions, including sparse Direct and Slot pages.
+    pub fn exclude_backing(&self, physical: Pages) -> Result<(), Error> {
+        self.walk(|mapping| {
+            if mapping.backing()?.intersects(physical) {
+                return Err(Error::Overlap);
+            }
             Ok(())
         })
     }

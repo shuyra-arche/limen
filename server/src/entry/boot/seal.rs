@@ -51,7 +51,7 @@ pub struct Launch {
     pub dispatchers: &'static DispatchSet<Occupancy>,
     pub binding: Binding,
     pub first: FirstUnits,
-    pub service: StartupRoute,
+    pub service: &'static StartupRoute,
     pub terminal: Terminal,
 }
 
@@ -61,7 +61,7 @@ pub struct Runtime {
     major: ProcessorId,
     early_stack: Range<usize>,
     early_physical_stack: PhysicalRange,
-    enter: fn(&'static Self) -> !,
+    enter: fn(&'static Self, FirstUser) -> !,
 }
 
 pub struct PrepareFailure {
@@ -132,7 +132,7 @@ impl Seal {
     pub fn prepare(
         self,
         launch: Launch,
-        entry: fn(&'static Runtime) -> !,
+        entry: fn(&'static Runtime, FirstUser) -> !,
         storage: &'static mut MaybeUninit<RuntimeEntry<Runtime>>,
     ) -> Result<Prepared, PrepareFailure> {
         if self.scope != Some(launch.units.scope) {
@@ -229,7 +229,7 @@ impl Runtime {
         if let Err(error) = check() {
             self.terminal.reject(format_args!("Boot Seal: {error:?}"));
         }
-        (self.enter)(self)
+        (self.enter)(self, self.first_user())
     }
 
     /// Account for switching off the original major stack. The retirement
@@ -239,7 +239,7 @@ impl Runtime {
     }
 
     /// Hand the confirmed first service dependency to the K entry.
-    pub fn first_user(&self) -> FirstUser {
+    fn first_user(&self) -> FirstUser {
         FirstUser {
             user: self.startup.user,
             kernel: self.startup.kernel,

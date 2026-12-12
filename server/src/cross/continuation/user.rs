@@ -138,6 +138,7 @@ pub(in crate::cross) fn run(
     let Some(mut ready) = (unsafe { user::prepare(image, context, funded) }) else {
         return fault(None);
     };
+    let mut initial = program.initial;
     let mut yielding = Yield::Vacant(0);
     let mut pc = Some(image.entry as u64);
     loop {
@@ -165,13 +166,19 @@ pub(in crate::cross) fn run(
                 None => terminal.reject(format_args!("FAIL original Fund User coverage")),
             }
         } else {
-            let Ok(step) = current.user_step() else {
+            let Ok(mut step) = current.user_step() else {
                 return fault(pc);
             };
+            step.initial = initial;
             let Ok(Some(observed)) = current.enter_user_step(step, || unsafe { ready.enter() })
             else {
                 return fault(pc);
             };
+            // A pending doorbell can return Recheck before any User
+            // instruction. Keep the original dependency through that retry.
+            if !matches!(observed, user::Step::Recheck(_)) {
+                initial = None;
+            }
             observed
         };
         let frame = match observed {

@@ -66,7 +66,7 @@ use {
 
 const PAGE: usize = 4096;
 const TABLES: usize = 32;
-const ARENA: usize = 2 * TABLES + 4 + 32;
+const ARENA: usize = 2 * TABLES + 4 + 32 + 1;
 static WINDOW: window::Window<ARENA> = window::Window::new();
 #[path = "../../../material/runtime.rs"]
 mod runtime;
@@ -244,7 +244,14 @@ pub fn check(mut boot: Boot<'_>) -> ! {
     let stable = base + TABLES * PAGE;
     let user_pages = stable + TABLES * PAGE;
     let arguments = user_pages + 2 * PAGE;
-    let allocator = extent((user_pages + 4 * PAGE) as u64, ram.end().get());
+    let direct = extent(ram.end().get() - PAGE as u64, ram.end().get());
+    let allocator = extent((user_pages + 4 * PAGE) as u64, direct.start().get());
+    let proof = unused(direct);
+    let mut supplied = [None];
+    let regions = boot
+        .regions(ByteLength::new(PAGE as u64), Some(&proof), &mut supplied)
+        .unwrap();
+    assert_eq!(regions.entries().next().unwrap().physical, direct);
     let original = extent(base as u64, stable as u64);
     let table_range = extent(base as u64, user_pages as u64);
     let stack = boot
@@ -319,13 +326,29 @@ pub fn check(mut boot: Boot<'_>) -> ! {
     #[cfg(target_arch = "aarch64")]
     let base = 0xffff_0000_0000_0000u64;
     let slot_base = base + 0x40000;
+    #[cfg(target_arch = "x86_64")]
+    let inherited = Pages::new(0, 1 << 39).unwrap();
+    #[cfg(target_arch = "aarch64")]
+    let inherited = Pages::new(0, 1 << 48).unwrap();
+    let retained = [
+        Pages::new(table_range.start().get(), table_range.end().get().into()).unwrap(),
+        Pages::new(allocator.start().get(), allocator.end().get().into()).unwrap(),
+        Pages::new(
+            loaded.start().get(),
+            loaded.end().get().next_multiple_of(PAGE as u64).into(),
+        )
+        .unwrap(),
+    ];
     unsafe {
         runtime::prepare(
             boot.processor(),
             peer,
             slot_base,
             Pages::new(base, slot_base as u128).unwrap(),
-            &[],
+            &retained,
+            inherited,
+            Pages::new(direct.start().get(), direct.end().get().into()).unwrap(),
+            Pages::new(arguments as u64, (arguments + 2 * PAGE) as u128).unwrap(),
         )
     };
     install_tree(&mut tree, format, user_pages, allocator.start());

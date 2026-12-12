@@ -6,6 +6,7 @@
 
 use guest::platform;
 
+const CLOSE_BEFORE_ENTER: bool = false;
 const PRIVATE_STACK_HANDOFF: bool = true;
 const DISPATCHER_HANDOFF: bool = false;
 

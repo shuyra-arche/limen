@@ -373,7 +373,11 @@ pub unsafe fn create_funded_user_local(
     room.check_scope(units.scope)?;
     publish_user_local(
         units,
-        UserProgram { image, route: None },
+        UserProgram {
+            image,
+            route: None,
+            initial: None,
+        },
         native,
         cage,
         None,

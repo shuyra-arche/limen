@@ -1,6 +1,7 @@
 //! Major CPU handoff. Consume the completed Metal admission and deliver Boot
 //! once to the trusted image.
 mod handoff;
+pub mod layout;
 mod physical;
 mod regions;
 #[cfg(limen_target)]

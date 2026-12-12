@@ -46,7 +46,7 @@ impl<Entry: 'static, Native: 'static, Material: 'static, Supply>
         &mut self,
         unit: UnitId,
         first: Option<&FirstAdmission>,
-    ) -> Result<Option<Submission<'_>>, Error> {
+    ) -> Result<Option<(Submission<'_>, &mut Entry)>, Error> {
         let State::Living(bound) = &mut self.record(unit)?.state else {
             return Err(Error::NotLive);
         };
@@ -70,11 +70,14 @@ impl<Entry: 'static, Native: 'static, Material: 'static, Supply>
             }
         };
 
-        Ok(Some(Submission {
-            unit,
-            processors,
-            class: binding.class,
-            original: &mut binding.first,
-        }))
+        Ok(Some((
+            Submission {
+                unit,
+                processors,
+                class: binding.class,
+                original: &mut binding.first,
+            },
+            &mut binding.entry,
+        )))
     }
 }

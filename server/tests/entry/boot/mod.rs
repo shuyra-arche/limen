@@ -10,6 +10,7 @@ use metal::{
 };
 
 mod exclusions;
+mod layout;
 mod memory;
 pub(crate) mod organization;
 
