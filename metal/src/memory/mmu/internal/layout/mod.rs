@@ -1,6 +1,8 @@
 //! Checked, allocation-free construction of an immutable supervisor layout.
 //! The image owns all memory and controls. This module neither grants access
 //! nor allocates pages for empty reservations.
+mod budget;
+pub use budget::{Budget, Path};
 mod slot;
 use super::{InternalFormat, PAGE_BYTES};
 use crate::{

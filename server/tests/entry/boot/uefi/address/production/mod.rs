@@ -29,13 +29,11 @@ use {
         basis::{
             cage::CageOwner,
             nest::{DeckPermit, NestClose},
-            unit::UnitPermit,
         },
         entry::{
             boot::{self, Condition, Departure, Occupant, Retirement},
             hook,
         },
-        units::request::Grant,
         utils::{
             allocator::treaty::RegionDescription,
             sync::treaty::{Supply, TurnMode::Fast},
@@ -53,7 +51,7 @@ use {
 
 const PAGE: usize = 4096;
 const TABLES: usize = 32;
-const ARENA: usize = 2 * TABLES + 4 + 32 + 1;
+const ARENA: usize = 2 * TABLES + 4 + 32 + runtime::DIRECT_PAGES as usize;
 static WINDOW: window::Window<ARENA> = window::Window::new();
 #[path = "../../../material/runtime.rs"]
 mod runtime;
@@ -208,6 +206,7 @@ pub struct Machine {
     startup: uefi_fixture::Startup,
     ticks_per_second: u64,
     ram: PhysicalRange,
+    delayed: runtime::Direct,
     protected: Pages,
 }
 unsafe impl boot::Platform for Machine {
@@ -252,14 +251,22 @@ unsafe impl boot::Platform for Machine {
         let stable = base + TABLES * PAGE;
         let user_pages = stable + TABLES * PAGE;
         let arguments = user_pages + 2 * PAGE;
-        let direct = extent(ram.end().get() - PAGE as u64, ram.end().get());
+        let direct = extent(
+            ram.end().get() - runtime::DIRECT_PAGES * PAGE as u64,
+            ram.end().get(),
+        );
         let allocator = extent((user_pages + 4 * PAGE) as u64, direct.start().get());
         let proof = unused(direct);
         let mut supplied = [None];
         let regions = boot
             .regions(ByteLength::new(PAGE as u64), Some(&proof), &mut supplied)
             .unwrap();
-        assert_eq!(regions.entries().next().unwrap().physical, direct);
+        let region = regions.entries().next().unwrap();
+        assert_eq!(region.physical, direct);
+        let delayed = runtime::Direct {
+            region,
+            evidence: proof,
+        };
 
         let table_range = extent(base as u64, user_pages as u64);
         let loaded = boot.image();
@@ -282,6 +289,20 @@ unsafe impl boot::Platform for Machine {
             )
             .unwrap(),
         ];
+        #[cfg(target_arch = "x86_64")]
+        let devices = {
+            use metal::memory::mmu::internal::layout::Device;
+            static mut DEVICES: MaybeUninit<[Device; 1]> = MaybeUninit::uninit();
+            let address = x86_stop::apic() as u64;
+            unsafe {
+                (&mut *(&raw mut DEVICES)).write([Device {
+                    physical: Pages::new(address, (address + PAGE as u64).into()).unwrap(),
+                    alignment: PAGE as u64,
+                }])
+            }
+        };
+        #[cfg(target_arch = "aarch64")]
+        let devices = &[];
         let geometry = unsafe {
             runtime::geometry(
                 [boot.processor(), peer],
@@ -291,6 +312,8 @@ unsafe impl boot::Platform for Machine {
                 inherited,
                 Pages::new(direct.start().get(), direct.end().get().into()).unwrap(),
                 Pages::new(arguments as u64, (arguments + 2 * PAGE) as u128).unwrap(),
+                &[],
+                devices,
             )
         };
         let protected = geometry.protected;
@@ -300,6 +323,7 @@ unsafe impl boot::Platform for Machine {
                 startup,
                 ticks_per_second,
                 ram,
+                delayed,
                 protected,
             },
             geometry,
@@ -317,6 +341,7 @@ unsafe impl boot::Platform for Machine {
             mut startup,
             ticks_per_second,
             ram,
+            delayed,
             protected,
         } = self;
         let peer = uefi_fixture::target();
@@ -325,7 +350,10 @@ unsafe impl boot::Platform for Machine {
         let stable = base + TABLES * PAGE;
         let user_pages = stable + TABLES * PAGE;
         let arguments = user_pages + 2 * PAGE;
-        let direct = extent(ram.end().get() - PAGE as u64, ram.end().get());
+        let direct = extent(
+            ram.end().get() - runtime::DIRECT_PAGES * PAGE as u64,
+            ram.end().get(),
+        );
         let allocator = extent((user_pages + 4 * PAGE) as u64, direct.start().get());
         let original = extent(base as u64, stable as u64);
         let table_range = extent(base as u64, user_pages as u64);
@@ -393,13 +421,22 @@ unsafe impl boot::Platform for Machine {
         );
         let format = owned_format(boot.processor(), machine.high());
         let evidence = unused(allocator);
+        let budget = runtime::plan().budget(format).unwrap();
+        assert_eq!(budget.levels(), &[1, 1, 1, 1], "one funded upper path");
         let mut tree = unsafe {
-            paid::Tree::prepare_with_delayed(boot, allocator, &evidence, format, 10, Some(region))
+            paid::Tree::prepare_with_delayed(
+                boot,
+                allocator,
+                &evidence,
+                format,
+                10,
+                &[region, delayed.region],
+            )
         };
         install_tree(&mut tree, format, user_pages, allocator.start());
         let [_, _, _, root] = tree.nodes;
         let final_root = root.store.material(root.id).unwrap().1.start().get() as usize;
-        let funding = fund(&tree, allocator.start());
+
         let processor = boot.processor();
         unsafe {
             machine.install_roots(early_lower, early_upper);
@@ -416,6 +453,8 @@ unsafe impl boot::Platform for Machine {
             allocator.start(),
         );
         assert_eq!(live_roots().1, final_root);
+        let (routes, units) = unsafe { runtime::fund(tree.allowance, delayed) };
+        let funding = scenario::Funding { routes, units };
         unsafe {
             (&raw mut ACTIVE).write(live_roots());
             (&raw mut RETIRING).write(Some(OldTables {
@@ -481,17 +520,28 @@ fn install_tree(
     pages: usize,
     backing: PhysicalAddress,
 ) {
+    use metal::{memory::mmu::internal::layout::Path, model::InternalAddress};
     let [leaf, _, _, _] = tree.nodes;
+    let path = Path::new(
+        format,
+        InternalAddress::new(runtime::plan().slots().start()),
+    )
+    .unwrap();
+    let index = |address| {
+        let next = Path::new(format, address).unwrap();
+        assert_eq!(next.base(0), path.base(0));
+        next.indices()[0]
+    };
     runtime::plan()
         .populate(format, |va, pa, access, memory| {
-            let index = (va.get() as usize >> 12) & 511;
+            let index = index(va);
             unsafe { map_leaf(leaf.store, leaf.id, index, pa, access, memory, Fast) }
         })
         .unwrap();
     #[cfg(target_arch = "x86_64")]
     {
         for (va, pa, access) in user::leaves(pages) {
-            let index = (va >> 12) & 511;
+            let index = index(InternalAddress::new(va as u64));
             unsafe {
                 map_user_leaf(
                     leaf.store,
@@ -504,7 +554,7 @@ fn install_tree(
             }
             .unwrap();
         }
-        tree.link([0, 0, 1]);
+
         let _ = (format, backing);
     }
     #[cfg(target_arch = "aarch64")]
@@ -521,26 +571,10 @@ fn install_tree(
             )
         }
         .unwrap();
-        tree.link([0, 0, 0]);
-        let _ = (format, pages);
-    }
-}
 
-fn fund(tree: &paid::Tree, backing: PhysicalAddress) -> scenario::Funding {
-    static mut ROUTES: pend::Storage<Grant> = pend::Storage::new();
-    static mut UNITS: pend::Storage<UnitPermit> = pend::Storage::new();
-    let range = |n: u64| {
-        extent(
-            backing.get() + n * PAGE as u64,
-            backing.get() + (n + 2) * PAGE as u64,
-        )
-    };
-    let routes = unsafe { (&mut *(&raw mut ROUTES)).fund(tree.allowance, range(6), mapped) };
-    let units = unsafe { (&mut *(&raw mut UNITS)).fund(tree.allowance, range(8), mapped) };
-    scenario::Funding {
-        routes: routes.pend,
-        units: units.pend,
+        let _ = pages;
     }
+    tree.link(path.indices()[1..].try_into().unwrap());
 }
 
 fn install_nest(

@@ -64,7 +64,7 @@ pub(crate) unsafe fn group<T>(
     }
     .unwrap();
     let spending = spending.unwrap();
-    let mut observations = [LookupObservation::EMPTY; 2];
+    let mut observations = [LookupObservation::EMPTY; 3];
     spending
         .allocate(
             physical,

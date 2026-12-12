@@ -20,8 +20,7 @@ use {
         utils::{
             allocator::treaty::{
                 AllocationConstruction, AllocationId, Allowance, Balance, Config,
-                LookupObservation, MappedStorage, Plot, RamPurpose, RegionDescription, Request,
-                Search,
+                LookupObservation, MappedStorage, Plot, RegionDescription,
             },
             sync::treaty::TurnMode::Fast,
         },
@@ -58,35 +57,21 @@ static mut ALLOCATION: Option<Plot> = None;
 
 unsafe fn make_table(
     store: &'static TableStore,
-    allowance: &Allowance,
     handle: pend::initial::Handle,
     slot: usize,
     range: PhysicalRange,
 ) -> (TableId, AllocationId) {
-    let request = Request::new(
-        ByteLength::new(PAGE),
-        Alignment::new(PAGE).unwrap(),
-        range,
-        None,
-        RamPurpose::PageTable,
-    )
-    .unwrap();
-    let mut observations = [LookupObservation::EMPTY; 2];
-    let mut lookup = allowance
-        .source()
-        .lookup(request, None, &mut observations)
-        .unwrap();
-    let candidate = loop {
-        match lookup.step().unwrap() {
-            Search::Candidate(value) => break value,
-            Search::Pending => {}
-            Search::NoRange => panic!("owned table page is available"),
-        }
-    };
-    assert_eq!(candidate.physical(), range);
+    let mut observations = [LookupObservation::EMPTY; 3];
     let construction = &CONSTRUCTION[slot];
-    let allocation_id = handle.reserve(candidate, construction, Fast).unwrap();
-    assert_eq!(handle.issue(construction, Fast), Ok(allocation_id));
+    let allocation_id = handle
+        .allocate(
+            range,
+            Alignment::new(PAGE).unwrap(),
+            construction,
+            &mut observations,
+            Fast,
+        )
+        .unwrap();
     let original = unsafe { &mut *(&raw mut ALLOCATION) };
     unsafe { construction.take(original) }.unwrap();
     // Exact Plot and its independently retained lower CPU mapping.
@@ -130,7 +115,7 @@ impl Tree {
         format: InternalFormat,
         additional_pages: usize,
     ) -> Self {
-        unsafe { Self::prepare_with_delayed(boot, range, evidence, format, additional_pages, None) }
+        unsafe { Self::prepare_with_delayed(boot, range, evidence, format, additional_pages, &[]) }
     }
 
     pub(super) unsafe fn prepare_with_delayed(
@@ -139,25 +124,28 @@ impl Tree {
         evidence: &Retirement,
         format: InternalFormat,
         additional_pages: usize,
-        delayed: Option<RegionDescription>,
+        delayed: &[RegionDescription],
     ) -> Self {
         let pages = LEVELS
             .checked_add(additional_pages)
             .expect("fixture capacity");
         let grains = usize::try_from(range.length().get() / PAGE).unwrap();
-        assert!(pages <= grains - 2);
+
         let start = range.start().get();
         let mut scratch = [None; 1];
         let mut regions = boot
             .regions(ByteLength::new(PAGE), Some(evidence), &mut scratch)
             .unwrap();
         assert!(regions.entries().map(|entry| entry.physical).eq([range]));
-        let maximum =
-            range.length().get() + delayed.map_or(0, |region| region.physical.length().get());
+        let maximum = range.length().get()
+            + delayed
+                .iter()
+                .map(|region| region.physical.length().get())
+                .sum::<u64>();
         let config = Config {
             granule: ByteLength::new(PAGE),
             maximum: ByteLength::new(maximum),
-            regions: 1 + usize::from(delayed.is_some()),
+            regions: 1 + delayed.len(),
             grains: (maximum / PAGE) as usize,
             roots: 8,
             allocations: pages,
@@ -165,7 +153,14 @@ impl Tree {
             allowances: 1,
             edits: 64,
         };
-        let backing = extent(start, start + 2 * PAGE);
+        let root_pages = config
+            .layout()
+            .unwrap()
+            .size()
+            .div_ceil(PAGE as usize)
+            .max(2);
+        assert!(root_pages + pages <= grains);
+        let backing = extent(start, start + root_pages as u64 * PAGE);
         let allowance = unsafe { &mut *(&raw mut ALLOWANCE) };
         let source = unsafe {
             regions.allocator(
@@ -205,16 +200,9 @@ impl Tree {
                 let links = &mut links[..2 * usize::from(level != 0)];
                 let store: &'static TableStore =
                     table.write(TableStore::for_level(format, level, links).unwrap());
-                let physical = start + (level as u64 + 2) * PAGE;
-                let (id, allocation) = unsafe {
-                    make_table(
-                        store,
-                        allowance,
-                        handle,
-                        level,
-                        extent(physical, physical + PAGE),
-                    )
-                };
+                let physical = backing.end().get() + level as u64 * PAGE;
+                let (id, allocation) =
+                    unsafe { make_table(store, handle, level, extent(physical, physical + PAGE)) };
                 (store, id, allocation)
             });
 
@@ -265,8 +253,7 @@ impl Tree {
             TableStore::for_level(format, level, &mut branches[..2 * usize::from(level != 0)])
                 .unwrap(),
         );
-        let (id, allocation) =
-            unsafe { make_table(store, self.allowance, self.handle, LEVELS + index, range) };
+        let (id, allocation) = unsafe { make_table(store, self.handle, LEVELS + index, range) };
         let node = Node {
             store,
             id,

@@ -98,9 +98,8 @@ unsafe impl boot::Platform for Machine {
             (description.end as u64 + PAGE - 1) & !(PAGE - 1),
         );
         use metal::memory::mmu::internal::layout::Pages;
-        // Separate dedicated RAM after the last paid table. No equal-
-        // address mapping of this page survives in the successor root.
-        let direct = extent(end, end + PAGE);
+        // No equal-address mapping of the delayed pool pages survives.
+        let direct = extent(end, end + production::runtime::DIRECT_PAGES * PAGE);
         let evidence = retirement(boot, direct);
         let mut supply = [None];
         let regions = boot
@@ -112,6 +111,25 @@ unsafe impl boot::Platform for Machine {
             Pages::new(window.start().get(), window.end().get().into()).unwrap(),
             Pages::new(dtb_pages.start().get(), dtb_pages.end().get().into()).unwrap(),
         ];
+        use metal::memory::mmu::{internal::layout::Mapping, treaty::Memory};
+        static mut FIXED: MaybeUninit<[Mapping; 3]> = MaybeUninit::uninit();
+        let segment = |first: u64, pages: u64, offset: u64, access| Mapping {
+            virtual_pages: Pages::new(
+                STABLE as u64 + first * PAGE,
+                (STABLE as u64 + (first + pages) * PAGE).into(),
+            )
+            .unwrap(),
+            physical: stable as u64 + offset * PAGE,
+            access,
+            memory: Memory::Normal,
+        };
+        let fixed = unsafe {
+            (&mut *(&raw mut FIXED)).write([
+                segment(0, 1, 0, LeafAccess::ReadExecute),
+                segment(1, 1, 1, LeafAccess::ReadOnly),
+                segment(3, STACK_PAGES, 2, LeafAccess::ReadWrite),
+            ])
+        };
         let geometry = unsafe {
             production::runtime::geometry(
                 production::identities(boot),
@@ -120,12 +138,14 @@ unsafe impl boot::Platform for Machine {
                 retained,
                 // Full inherited Sv39 root branch, including vacant leaves.
                 Pages::new(2 << 30, 3 << 30).unwrap(),
-                Pages::new(end, (end + PAGE).into()).unwrap(),
+                Pages::new(end, direct.end().get().into()).unwrap(),
                 Pages::new(
                     private_stack::ARGUMENT_RAM,
                     private_stack::window_end().into(),
                 )
                 .unwrap(),
+                fixed,
+                &[],
             )
         };
         let protected = geometry.protected;
@@ -233,87 +253,94 @@ fn construct(
     let first = crate::DISPATCHER_HANDOFF.then(|| {
         (
             private_stack::prepare_arguments(private_stack::fund(allowance)),
-            production::fund(boot, allowance),
+            production::fund(boot, allowance, end),
         )
     });
 
     tree.account_material();
-    tree.identity(
-        extent(low_entry as u64, low_read_only as u64),
-        LeafAccess::ReadExecute,
-    );
-    tree.identity(
-        extent(low_read_only as u64, low_writable as u64),
-        LeafAccess::ReadOnly,
-    );
-    use limen_server::entry::boot::Occupant;
-    let guards = [Occupant::MajorStack, Occupant::TrapStack].map(|kind| {
-        let start = boot
-            .exclusions()
-            .entries()
-            .find(|e| e.occupant == kind)
-            .unwrap()
-            .physical
-            .start()
-            .get();
-        assert!(start.is_multiple_of(PAGE));
-        start.checked_sub(PAGE).unwrap()
-    });
-    for page in (low_writable as u64..stable as u64).step_by(PAGE as usize) {
-        if !guards.contains(&page) {
-            tree.map(page, page, LeafAccess::ReadWrite);
+    let populate = |tree: &mut tables::Trees| {
+        tree.identity(
+            extent(low_entry as u64, low_read_only as u64),
+            LeafAccess::ReadExecute,
+        );
+        tree.identity(
+            extent(low_read_only as u64, low_writable as u64),
+            LeafAccess::ReadOnly,
+        );
+        use limen_server::entry::boot::Occupant;
+        let guards = [Occupant::MajorStack, Occupant::TrapStack].map(|kind| {
+            let start = boot
+                .exclusions()
+                .entries()
+                .find(|e| e.occupant == kind)
+                .unwrap()
+                .physical
+                .start()
+                .get();
+            assert!(start.is_multiple_of(PAGE));
+            start.checked_sub(PAGE).unwrap()
+        });
+        for page in (low_writable as u64..stable as u64).step_by(PAGE as usize) {
+            if !guards.contains(&page) {
+                tree.map(page, page, LeafAccess::ReadWrite);
+            }
         }
-    }
-    // The authority keeps only this qualified boot window (not all RAM)
-    // usable while the original allocator and table views remain borrowed.
-    if crate::DISPATCHER_HANDOFF {
-        tree.identity(
-            extent(window.start().get(), private_stack::ARGUMENT_RAM),
-            LeafAccess::ReadWrite,
+        // The authority keeps only this qualified boot window (not all RAM)
+        // usable while the original allocator and table views remain borrowed.
+        if crate::DISPATCHER_HANDOFF {
+            tree.identity(
+                extent(window.start().get(), private_stack::ARGUMENT_RAM),
+                LeafAccess::ReadWrite,
+            );
+            tree.identity(
+                extent(private_stack::window_end(), end),
+                LeafAccess::ReadWrite,
+            );
+        } else {
+            tree.identity(window, LeafAccess::ReadWrite);
+        }
+        if !crate::DISPATCHER_HANDOFF {
+            tree.map(STABLE as u64, stable as u64, LeafAccess::ReadExecute);
+            tree.map(
+                STABLE as u64 + PAGE,
+                stable as u64 + PAGE,
+                LeafAccess::ReadOnly,
+            );
+            for n in 0..STACK_PAGES {
+                tree.map(
+                    STABLE as u64 + (3 + n) * PAGE,
+                    stable as u64 + (2 + n) * PAGE,
+                    LeafAccess::ReadWrite,
+                );
+            }
+        }
+        assert!(
+            boot.dtb_memory()
+                .unwrap()
+                .ram()
+                .any(|ram| ram.covers(dtb_pages))
         );
-        tree.identity(
-            extent(private_stack::window_end(), end),
-            LeafAccess::ReadWrite,
-        );
-    } else {
-        tree.identity(window, LeafAccess::ReadWrite);
-    }
-    tree.map(STABLE as u64, stable as u64, LeafAccess::ReadExecute);
-    tree.map(
-        STABLE as u64 + PAGE,
-        stable as u64 + PAGE,
-        LeafAccess::ReadOnly,
-    );
-    for n in 0..STACK_PAGES {
-        tree.map(
-            STABLE as u64 + (3 + n) * PAGE,
-            stable as u64 + (2 + n) * PAGE,
-            LeafAccess::ReadWrite,
-        );
-    }
-    assert!(
-        boot.dtb_memory()
-            .unwrap()
-            .ram()
-            .any(|ram| ram.covers(dtb_pages))
-    );
-    tree.identity(dtb_pages, LeafAccess::ReadOnly);
-    tree.map(DTB_VA, dtb_pages.start().get(), LeafAccess::ReadOnly);
-    // Same immutable bytes demonstrate a leaf available only in the new root.
-    tree.map(ROOT_ONLY, stable as u64 + PAGE, LeafAccess::ReadOnly);
-    if crate::DISPATCHER_HANDOFF {
-        production::runtime::plan()
-            .populate(
-                metal_riscv64::mmu::format::internal(tables::FORMAT),
-                |va, pa, access, memory| {
-                    assert_eq!(memory, metal::memory::mmu::treaty::Memory::Normal);
-                    tree.map(va.get(), pa.get(), access);
-                    Ok::<_, ()>(())
-                },
-            )
-            .unwrap();
-        production::map_user(&mut tree);
-    }
+        tree.identity(dtb_pages, LeafAccess::ReadOnly);
+        tree.map(DTB_VA, dtb_pages.start().get(), LeafAccess::ReadOnly);
+        // Same immutable bytes demonstrate a leaf available only in the new root.
+        tree.map(ROOT_ONLY, stable as u64 + PAGE, LeafAccess::ReadOnly);
+        if crate::DISPATCHER_HANDOFF {
+            production::runtime::plan()
+                .populate(
+                    metal_riscv64::mmu::format::internal(tables::FORMAT),
+                    |va, pa, access, memory| {
+                        assert_eq!(memory, metal::memory::mmu::treaty::Memory::Normal);
+                        tree.map(va.get(), pa.get(), access);
+                        Ok::<_, ()>(())
+                    },
+                )
+                .unwrap();
+            production::map_user(tree);
+        }
+    };
+    populate(&mut tree);
+    tree.materialize();
+    populate(&mut tree);
     let tree = tree.finish();
     let image_layout = Image {
         low_entry,
@@ -445,7 +472,7 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
             grant,
             current,
             writer,
-            (&funding, early_tables),
+            (funding, early_tables),
         );
     }
     unsafe { witness::finish(current.bits(), header, expected, *original_image) }

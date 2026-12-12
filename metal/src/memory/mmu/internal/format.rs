@@ -15,7 +15,7 @@ use crate::memory::mmu::{
     treaty::{LeafAccess, Memory, Privilege, TableFormat, TableLayout, TableMaterial},
 };
 
-const MAX_LEVELS: usize = 5;
+pub(super) const MAX_LEVELS: usize = 5;
 
 pub(super) const CLAIM_WORDS: usize = TABLE_ENTRIES.div_ceil(u64::BITS as usize);
 

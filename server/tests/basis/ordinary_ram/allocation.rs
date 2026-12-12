@@ -39,7 +39,7 @@ pub(crate) unsafe fn allocate(
     }
     .unwrap();
     let spending = spending.unwrap();
-    let mut observations = [LookupObservation::EMPTY; 2];
+    let mut observations = [LookupObservation::EMPTY; 3];
     spending
         .allocate(
             physical,

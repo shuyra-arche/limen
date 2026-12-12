@@ -219,3 +219,38 @@ fn top_endpoint_capacity_and_duplicate_id_are_checked() {
         Error::Alignment
     );
 }
+
+#[test]
+fn budget_uses_complete_prefixes_skipping_holes_and_unused_guards() {
+    let cpus = [cpu(77, 0x100000)];
+    let ram = [
+        pages((1 << 30) + Q, Q),
+        pages(0, Q),
+        pages((1 << 21) - Q, 2 * Q),
+    ];
+    let plan = Plan::new(Input {
+        ram: &ram,
+        dynamic: 1 << 30,
+        ..input(&cpus)
+    })
+    .unwrap();
+    let format = super::format::internal(Format::Sv39);
+    let budget = plan.budget(format).unwrap();
+    // The final Slot occupies a third GiB. The first Direct segment
+    // crosses a 2 MiB boundary even though the input is not sorted.
+    assert_eq!(budget.levels(), &[4, 3, 1]);
+    assert_eq!(budget.nodes(), 8);
+    assert_eq!(budget.edges(), 7);
+    let mut leaves = 0;
+    plan.populate(format, |_, _, _, _| {
+        leaves += 1;
+        Ok::<_, ()>(())
+    })
+    .unwrap();
+    assert_eq!(budget.leaves(), leaves);
+    let path = Path::new(format, InternalAddress::new(HIGH + (1 << 30) + Q)).unwrap();
+    assert_eq!(path.indices(), &[1, 0, 257]);
+    assert_eq!(path.base(0), Some(HIGH + (1 << 30)));
+    assert_eq!(path.base(2), Some(0));
+    assert_eq!(path.base(3), None);
+}

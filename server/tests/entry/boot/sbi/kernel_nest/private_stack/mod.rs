@@ -346,7 +346,7 @@ impl Loader {
                 done.physical,
                 Alignment::new(2 * PAGE).unwrap(),
                 &REISSUE,
-                &mut [LookupObservation::EMPTY; 2],
+                &mut [LookupObservation::EMPTY; 3],
                 Fast,
             )
             .unwrap();

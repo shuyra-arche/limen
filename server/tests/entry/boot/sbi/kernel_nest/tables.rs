@@ -2,6 +2,7 @@
 use super::{PAGE, extent, mapped, retirement};
 use core::mem::MaybeUninit;
 use guest::Boot;
+use metal::memory::mmu::internal::layout::Path;
 use metal::model::{Alignment, ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
 use metal_riscv64::mmu::format::Descriptors;
 use {
@@ -70,6 +71,7 @@ pub(super) struct Trees {
     prepaid: u64,
     handle: Handle,
     closing: Revoker,
+    paths: [Option<(usize, u64)>; NODES],
     nodes: [Option<Node>; NODES],
     used: usize,
 }
@@ -86,12 +88,14 @@ impl Trees {
             .regions(ByteLength::new(PAGE), Some(&evidence), &mut descriptions)
             .unwrap();
         assert!(regions.entries().map(|region| region.physical).eq([scope]));
-        let delayed = early.map_or(0, |region| region.physical.length().get() / PAGE);
+        let delayed = early.map_or(0, |region| {
+            region.physical.length().get() / PAGE + super::production::runtime::DIRECT_PAGES
+        });
         let pages = scope.length().get() / PAGE;
         let config = Config {
             granule: ByteLength::new(PAGE),
             maximum: ByteLength::new((pages + delayed) * PAGE),
-            regions: 1 + usize::from(early.is_some()),
+            regions: 1 + 2 * usize::from(early.is_some()),
             grains: (pages + delayed) as usize,
             roots: 24,
             allocations: NODES + 10,
@@ -132,16 +136,15 @@ impl Trees {
             )
         }
         .unwrap();
-        let mut tree = Self {
+        Self {
             allowance,
             handle: spending.unwrap(),
             closing: closing.unwrap(),
             prepaid: 0,
+            paths: [None; NODES],
             nodes: [None; NODES],
             used: 0,
-        };
-        tree.check_unused();
-        tree
+        }
     }
 
     pub(super) fn account_material(&mut self) {
@@ -170,32 +173,52 @@ impl Trees {
         allocate(self.handle, slot, level, prefix)
     }
 
-    fn node(&mut self, level: usize, va: u64) -> Node {
-        let prefix = if level == 2 {
-            0
-        } else {
-            va >> (12 + 9 * (level + 1))
-        };
-        if let Some(node) = self
-            .nodes
-            .iter()
-            .flatten()
-            .find(|node| node.level == level && node.prefix == prefix)
-        {
-            return *node;
+    fn plan(&mut self, va: u64) -> Option<Node> {
+        let path = Path::new(
+            metal_riscv64::mmu::format::internal(FORMAT),
+            InternalAddress::new(va),
+        )
+        .unwrap();
+        let key = (0, path.base(0).unwrap());
+        if self.nodes[0].is_some() {
+            return Some(
+                self.nodes[self
+                    .paths
+                    .iter()
+                    .position(|k| *k == Some(key))
+                    .expect("budgeted leaf")]
+                .unwrap(),
+            );
         }
-        let slot = self.used;
-        assert!(slot < NODES, "owned upper and lower table budget");
-        let node = self.allocate(slot, level, prefix);
-        self.nodes[slot] = Some(node);
-        self.used += 1;
-        node
+        for level in 0..path.indices().len() {
+            let key = Some((level, path.base(level).unwrap()));
+            if !self.paths[..self.used].contains(&key) {
+                assert!(self.used < NODES, "table supply");
+                self.paths[self.used] = key;
+                self.used += 1;
+            }
+        }
+        None
+    }
+
+    pub(super) fn materialize(&mut self) {
+        let later = usize::from(crate::PRIVATE_STACK_HANDOFF || crate::DISPATCHER_HANDOFF) * 2;
+        assert!(self.used + later <= NODES);
+        if crate::DISPATCHER_HANDOFF {
+            let shared = super::production::runtime::plan()
+                .budget(metal_riscv64::mmu::format::internal(FORMAT))
+                .unwrap();
+            assert!(shared.nodes() <= self.used as u64);
+        }
+        self.check_unused();
+        for i in 0..self.used {
+            let (level, base) = self.paths[i].unwrap();
+            self.nodes[i] = Some(self.allocate(i, level, base));
+        }
     }
 
     pub(super) fn map(&mut self, va: u64, pa: u64, access: LeafAccess) {
-        let leaf = self.node(0, va);
-        self.node(1, va);
-        self.node(2, va);
+        let Some(leaf) = self.plan(va) else { return };
         let index = FORMAT.index(InternalAddress::new(va), 0).unwrap();
         let physical = PhysicalAddress::new(pa);
         unsafe {
@@ -217,9 +240,9 @@ impl Trees {
     }
 
     pub(super) fn map_user(&mut self, va: usize, pa: usize, access: LeafAccess) {
-        let leaf = self.node(0, va as u64);
-        self.node(1, va as u64);
-        self.node(2, va as u64);
+        let Some(leaf) = self.plan(va as u64) else {
+            return;
+        };
         let index = FORMAT.index(InternalAddress::new(va as u64), 0).unwrap();
         let physical = PhysicalAddress::new(pa as u64);
         let owned = physical.range(ByteLength::new(PAGE)).unwrap();
@@ -241,31 +264,26 @@ impl Trees {
     }
 
     pub(super) fn finish(self) -> Owner {
-        for level in 0..2 {
+        let top = FORMAT.levels() - 1;
+        for level in 0..top {
             for node in self
                 .nodes
                 .iter()
                 .flatten()
                 .filter(|node| node.level == level)
             {
-                let va = node.prefix << (12 + 9 * (node.level + 1));
+                let path = Path::new(
+                    metal_riscv64::mmu::format::internal(FORMAT),
+                    InternalAddress::new(node.prefix),
+                )
+                .unwrap();
                 let parent = self
                     .nodes
                     .iter()
                     .flatten()
-                    .find(|parent| {
-                        parent.level == node.level + 1
-                            && parent.prefix
-                                == if parent.level == 2 {
-                                    0
-                                } else {
-                                    va >> (12 + 9 * (parent.level + 1))
-                                }
-                    })
+                    .find(|p| p.level == level + 1 && Some(p.prefix) == path.base(p.level))
                     .unwrap();
-                let index = FORMAT
-                    .index(InternalAddress::new(va), parent.level)
-                    .unwrap();
+                let index = path.indices()[parent.level];
                 parent
                     .table
                     .link_child(parent.id, index, node.table, node.id, Fast)
@@ -276,7 +294,7 @@ impl Trees {
             .nodes
             .iter()
             .flatten()
-            .find(|node| node.level == 2)
+            .find(|node| node.level == top)
             .unwrap();
         let retained = unsafe { QualifiedRoot::prepare(root.table, root.id, Fast) }.unwrap();
         let charged = self.prepaid + self.used as u64 * PAGE;
@@ -343,7 +361,7 @@ fn construct(
     cell: &'static CellStorage,
     table: &'static Store,
 ) -> (&'static Store, TableId) {
-    let mut observations = [LookupObservation::EMPTY; 2];
+    let mut observations = [LookupObservation::EMPTY; 3];
     let allocation = handle
         .allocate(
             physical,
@@ -485,9 +503,10 @@ impl Owner {
         address: InternalAddress,
     ) -> ((&'static Store, TableId), PhysicalAddress) {
         assert!(self.used + 2 <= NODES);
-        let prefix = address.get() >> 30;
+        let path = Path::new(metal_riscv64::mmu::format::internal(FORMAT), address).unwrap();
+        let prefix = path.base(1).unwrap();
         let middle = allocate(self.handle, self.used, 1, prefix);
-        let leaf = allocate(self.handle, self.used + 1, 0, address.get() >> 21);
+        let leaf = allocate(self.handle, self.used + 1, 0, path.base(0).unwrap());
         self.used += 2;
         let index = FORMAT.index(address, 1).unwrap();
         middle

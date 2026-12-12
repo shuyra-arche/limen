@@ -84,6 +84,8 @@ pub(crate) unsafe fn geometry(
     inherited: Pages,
     direct: Pages,
     protected: Pages,
+    fixed: &'static [metal::memory::mmu::internal::layout::Mapping],
+    devices: &'static [metal::memory::mmu::internal::layout::Device],
 ) -> limen_server::entry::boot::Geometry {
     static mut RETAINED: MaybeUninit<[Pages; 3]> = MaybeUninit::uninit();
     let retained = unsafe { (&mut *(&raw mut RETAINED)).write(retained) };
@@ -100,9 +102,9 @@ pub(crate) unsafe fn geometry(
         private,
         shared: Pages::new(base, (base + (COUNT as u64 + 1) * WIDTH).into()).unwrap(),
         reserved,
-        fixed: &[],
+        fixed,
         ram,
-        devices: &[],
+        devices,
         dynamic: PAGE_BYTES,
         boundary: PAGE_BYTES,
         major: ProcessorId::new(ids[0]),
@@ -172,15 +174,6 @@ pub(super) unsafe fn install() {
 }
 
 pub(super) unsafe fn supply<T>(set: &mut Dispatchers<T, COUNT>) {
-    // The dedicated RAM page has no allocator or device owner. Exercise
-    // the real Direct mapping only after installing the permanent root.
-    let direct = plan().direct().unwrap();
-    let probe = ptr::with_exposed_provenance_mut::<u64>(direct.start() as usize);
-    unsafe {
-        probe.write_volatile(0x0121_2657);
-        assert_eq!(probe.read_volatile(), 0x0121_2657);
-        probe.write_volatile(0);
-    }
     let [_, minor, _, panic] = addresses();
     set.supply::<{ stack::MINOR }>(0, unsafe { &mut *ptr::with_exposed_provenance_mut(minor) })
         .ok()
@@ -252,4 +245,74 @@ pub(super) unsafe fn material(
         admissions: unsafe { &mut *(&raw mut ADMISSIONS) },
         participants: unsafe { &mut *(&raw mut PARTICIPANTS) },
     }
+}
+
+use limen_server::{
+    entry::boot::Retirement,
+    utils::{
+        allocator::treaty::{Allowance, RegionDescription},
+        sync::treaty::TurnMode::Fast,
+    },
+};
+use metal::{memory::access::treaty::ram::MappedRange, model::PhysicalRange};
+
+pub(crate) const DIRECT_PAGES: u64 = 4;
+pub(crate) struct Direct {
+    pub(crate) region: RegionDescription,
+    pub(crate) evidence: Retirement,
+}
+
+/// The original installed Usage owns Direct for the rest of the image.
+/// Metadata is taken only after its allocator has issued the exact page.
+unsafe fn mapped(physical: PhysicalRange) -> MappedRange<'static> {
+    let address = plan().direct_address(physical.start().get()).unwrap();
+    let len = physical.length().as_usize().unwrap();
+    assert_eq!(
+        plan().direct_address(physical.end().get() - 1),
+        Some(address + len as u64 - 1)
+    );
+    let bytes = unsafe {
+        core::slice::from_raw_parts_mut(ptr::with_exposed_provenance_mut(address as usize), len)
+    };
+    unsafe { MappedRange::new(physical, bytes) }.unwrap()
+}
+
+/// Called only on the admitted Major once the final root has been confirmed.
+pub(super) unsafe fn fund(
+    allowance: &Allowance,
+    direct: Direct,
+) -> (&'static PendPool<Grant>, &'static PendPool<UnitPermit>) {
+    use super::pend;
+    static mut ROUTES: pend::Storage<Grant> = pend::Storage::new();
+    static mut UNITS: pend::Storage<UnitPermit> = pend::Storage::new();
+    static mut OWNERS: MaybeUninit<(pend::Funding<Grant>, pend::Funding<UnitPermit>)> =
+        MaybeUninit::uninit();
+    let source = allowance.source();
+    let range = direct.region.physical;
+    assert_eq!(range.length().get(), DIRECT_PAGES * PAGE_BYTES);
+    assert!(source.regions().all(|(_, r)| !r.physical.overlaps(range)));
+    assert_eq!(
+        plan().direct().unwrap().bytes(),
+        u128::from(range.length().get())
+    );
+    let mut grant = unsafe { direct.evidence.grant(source, direct.region) }.unwrap();
+    let id = grant.admit(Fast).unwrap();
+    assert_eq!(grant.admit(Fast), Ok(id));
+    let middle = range
+        .start()
+        .advance(metal::model::ByteLength::new(2 * PAGE_BYTES))
+        .unwrap();
+    let (routes, units) = range.split(middle).unwrap();
+    let before = allowance.balance().unwrap().occupied().get();
+    let routes = unsafe { (&mut *(&raw mut ROUTES)).fund(allowance, routes, mapped) };
+    let units = unsafe { (&mut *(&raw mut UNITS)).fund(allowance, units, mapped) };
+    let owners = unsafe { (&mut *(&raw mut OWNERS)).write((routes, units)) };
+    assert_eq!(
+        allowance.balance().unwrap().occupied().get(),
+        before + range.length().get()
+    );
+    metal::boot::treaty::write(
+        "PASS delayed Direct admitted once and used for Route and Unit pools\n",
+    );
+    (owners.0.pend, owners.1.pend)
 }

@@ -3,12 +3,11 @@ use super::{Context, PAGE, pend, private_stack, tables};
 use core::{arch::global_asm, mem::MaybeUninit, ptr, slice};
 use guest::LocalStorage;
 use limen_server::{
-    basis::{nest::DeckPermit, pend::HoldingAccess, unit::UnitPermit},
+    basis::{nest::DeckPermit, pend::HoldingAccess},
     entry::{
         boot::{self, observer},
         hook,
     },
-    units::request::Grant,
     utils::{allocator::treaty::Allowance, sync::treaty::Supply},
 };
 use metal::{
@@ -23,35 +22,36 @@ const USER_STACK: usize = USER_TEXT + 2 * PAGE as usize;
 const USER_DATA: usize = USER_TEXT + 3 * PAGE as usize;
 const USER_MANIFEST: usize = USER_DATA + PAGE as usize;
 const USER_RETURN: u64 = 0x7872;
-const ROUTE_RAM: u64 = private_stack::window_end();
-const UNIT_RAM: u64 = ROUTE_RAM + 2 * PAGE;
 const CLOCK_DOMAIN: u64 = 1;
 
 pub(super) const fn window_end() -> u64 {
-    UNIT_RAM + 2 * PAGE
+    private_stack::window_end()
 }
 
 pub(super) struct Funding {
     early_stack: metal::model::PhysicalRange,
-    routes: pend::Funding<Grant>,
-    units: pend::Funding<UnitPermit>,
+    allowance: &'static Allowance,
+    direct: runtime::Direct,
     clock: Counter<'static>,
     hsm: Option<HartService>,
 }
 
-pub(super) fn fund(boot: &guest::Boot<'_>, allowance: &Allowance) -> Funding {
-    static mut ROUTES: pend::Storage<Grant> = pend::Storage::new();
-    static mut UNITS: pend::Storage<UnitPermit> = pend::Storage::new();
-    let routes = unsafe {
-        (&mut *(&raw mut ROUTES)).fund(allowance, super::extent(ROUTE_RAM, UNIT_RAM), super::mapped)
-    };
-    let units = unsafe {
-        (&mut *(&raw mut UNITS)).fund(
-            allowance,
-            super::extent(UNIT_RAM, window_end()),
-            super::mapped,
+pub(super) fn fund(boot: &guest::Boot<'_>, allowance: &'static Allowance, end: u64) -> Funding {
+    let range = super::extent(end, end + runtime::DIRECT_PAGES * PAGE);
+    let evidence = super::retirement(boot, range);
+    let mut scratch = [None];
+    let region = boot
+        .regions(
+            metal::model::ByteLength::new(PAGE),
+            Some(&evidence),
+            &mut scratch,
         )
-    };
+        .unwrap()
+        .entries()
+        .next()
+        .unwrap();
+    assert_eq!(region.physical, range);
+    let direct = runtime::Direct { region, evidence };
     let dtb = boot.device_tree().unwrap();
     // The native root transition retains this immutable source in both roots.
     let bytes: &'static [u8] =
@@ -77,8 +77,8 @@ pub(super) fn fund(boot: &guest::Boot<'_>, allowance: &Allowance) -> Funding {
     Funding {
         hsm,
         early_stack,
-        routes,
-        units,
+        allowance,
+        direct,
         clock,
     }
 }
@@ -273,7 +273,7 @@ pub(super) fn enter(
     grant: HoldingAccess<DeckPermit>,
     original: Context,
     writer: private_stack::ArgumentWriter,
-    (funding, early_tables): (&Funding, tables::BootTables),
+    (funding, early_tables): (Funding, tables::BootTables),
 ) -> ! {
     let binding = custody.execution_binding();
     let hsm = funding.hsm;
@@ -306,10 +306,11 @@ pub(super) fn enter(
             close: crate::CLOSE_BEFORE_ENTER,
         });
     }
+    let (routes, units) = unsafe { runtime::fund(funding.allowance, funding.direct) };
     let installed = boot::Installed {
         binding,
         grant,
-        supply: unsafe { runtime::material(funding.routes.pend, funding.units.pend) },
+        supply: unsafe { runtime::material(routes, units) },
         payload: boot::Payload {
             image,
             work: observer::work_entry,
@@ -377,8 +378,10 @@ fn time() -> u64 {
 pub(super) fn retire(runtime: boot::Departure) {
     let mut stack_departed = limen_server::entry::boot::Retirement::new(hardware().2);
     assert!(runtime.record_stack_departure(&mut stack_departed));
-    let mut other =
-        limen_server::entry::boot::Retirement::new(super::extent(ROUTE_RAM, ROUTE_RAM + PAGE));
+    let mut other = limen_server::entry::boot::Retirement::new(super::extent(
+        window_end(),
+        window_end() + PAGE,
+    ));
     assert!(!runtime.record_stack_departure(&mut other));
     let (custody, tables, loader) = unsafe { (&mut *(&raw mut BOOT_TABLES)).take().unwrap() };
     tables.retire(custody);
