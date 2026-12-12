@@ -348,6 +348,7 @@ pub unsafe fn create_user_local(
         program,
         native,
         cage,
+        None,
         ContextAdmission::Permit(permit),
     )
 }
@@ -375,6 +376,7 @@ pub unsafe fn create_funded_user_local(
         UserProgram { image, route: None },
         native,
         cage,
+        None,
         ContextAdmission::FundedUser(permit, room, fund),
     )
 }
@@ -427,8 +429,42 @@ pub unsafe fn create_user_local_recoverable<const N: usize>(
         program,
         native,
         cage,
+        None,
         ContextAdmission::RecoverableUser(permit, &recovery),
     )
+}
+
+/// Publish U with its original, one-use first-admission position. Rejection
+/// returns the same untouched supply before the binding becomes visible.
+///
+/// # Safety
+/// The prerequisites and lifetime of create_user_local apply.
+#[cfg(limen_target)]
+pub unsafe fn create_first_user_local(
+    units: &UnitPool,
+    program: UserProgram,
+    native: Binding,
+    permit: HoldingAccess<DeckPermit>,
+    cage: CageLocator,
+    first: &'static mut crate::basis::unit::FirstAdmission,
+) -> Result<
+    (UnitId, &'static crate::basis::unit::FirstAdmission),
+    (Error, &'static mut crate::basis::unit::FirstAdmission),
+> {
+    let original = core::ptr::from_mut(first);
+    let position = unsafe { &*original };
+    match publish_user_local(
+        units,
+        program,
+        native,
+        cage,
+        Some(position),
+        ContextAdmission::Permit(permit),
+    ) {
+        Ok(id) => Ok((id, position)),
+        // An unpublished binding cannot have escaped with the reference.
+        Err(error) => Err((error, unsafe { &mut *original })),
+    }
 }
 
 fn publish_user_local(
@@ -436,6 +472,7 @@ fn publish_user_local(
     program: UserProgram,
     native: Binding,
     cage: CageLocator,
+    first: Option<&'static crate::basis::unit::FirstAdmission>,
     admission: ContextAdmission<'_>,
 ) -> Result<UnitId, Error> {
     if !treaty::user::supported() {
@@ -451,6 +488,12 @@ fn publish_user_local(
     }
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
     let mut binding = KernelBinding::new(ExecutionEntry::User8004(program), Some(processor));
+    #[cfg(limen_target)]
+    if let Some(first) = first {
+        binding.defer_first(first);
+    }
+    #[cfg(not(limen_target))]
+    let _ = first;
     match admission {
         #[cfg(limen_target)]
         ContextAdmission::FundedUser(_, _, fund) => binding.class = Class::Funded(fund),

@@ -24,7 +24,7 @@ use {
                 self, HoldingAccess, HoldingSlot, PendId, PendPool, RecordCursor, RecordDiscovery,
                 RootSupply,
             },
-            room::{Admissions, Class, Occupancy, Participants, Processors, Room},
+            room::{Admissions, Occupancy, Participants, Processors, Room},
             unit::{self, KernelProfile, Lifecycle, Stacks, UnitRecord, Units},
         },
         cross::custody::internal::{Binding, Custody},
@@ -105,12 +105,8 @@ fn description_sample(processor: ProcessorId) -> (&'static DescriptionSample, Oc
             let unit = units.vacant().unwrap();
             units.publish(unit, (), unit::Origin::default()).unwrap();
             room.attach(processor).unwrap();
-            room.submit(
-                unit,
-                Processors::Qualified(processor, None),
-                Class::Ordinary,
-            )
-            .unwrap();
+            room.submit_description(unit, Processors::Qualified(processor, None))
+                .unwrap();
             let candidate = room.nominate(processor).unwrap().unwrap();
             assert_eq!(candidate.unit(), unit);
             room.occupy_candidate(candidate, false).unwrap()

@@ -21,7 +21,9 @@ pub use immediate::{
     create_user_local, create_user_local_recoverable, create_with_context_permit,
 };
 #[cfg(limen_target)]
-pub use immediate::{create_funded_user_local, create_migratable_in_context};
+pub use immediate::{
+    create_first_user_local, create_funded_user_local, create_migratable_in_context,
+};
 use materials::Materials;
 use request::Stage;
 pub use request::{CreateKey, CreateReceipt, CreateSlot, CreateStatus, PreparedUnit};

@@ -8,8 +8,9 @@ use super::{Retirement, startup::Startup};
 use {
     crate::{
         basis::{
+            pend::HoldingAccess,
             room::{AdmissionId, Admissions, Occupancy, Participants, Room},
-            unit::{Scope, Stacks, UnitId, UnitRecord},
+            unit::{Scope, Stacks, UnitId, UnitPermit, UnitRecord},
         },
         cross::{
             continuation::{KernelBinding, UnitPool},
@@ -39,6 +40,8 @@ pub struct Seal {
 pub struct FirstUnits {
     pub kernel: (UnitId, AdmissionId),
     pub user: UnitId,
+    pub submit: HoldingAccess<UnitPermit>,
+    pub position: &'static crate::basis::unit::FirstAdmission,
 }
 
 /// Inputs retained by their ordinary runtime owners across the switch.
@@ -146,6 +149,8 @@ impl Seal {
             binding: launch.binding,
             kernel: launch.first.kernel,
             user: launch.first.user,
+            submit: launch.first.submit,
+            position: launch.first.position,
             service: launch.service,
         };
         if let Err(reason) = startup.prepare(self.major) {
@@ -237,6 +242,9 @@ impl Runtime {
     pub fn first_user(&self) -> FirstUser {
         FirstUser {
             user: self.startup.user,
+            kernel: self.startup.kernel,
+            submit: self.startup.submit,
+            position: self.startup.position,
             service: self.startup.service,
         }
     }

@@ -12,6 +12,12 @@ use {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AdmissionId(pub(super) NonZeroU64);
 
+impl AdmissionId {
+    pub(in crate::basis) fn serial(self) -> NonZeroU64 {
+        self.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ParticipationId {
     pub(super) slot: Slot,

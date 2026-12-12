@@ -3,9 +3,9 @@
 use {
     crate::{
         basis::{
-            pend::{HOLDING_AUTHORITY_TURNS, HOLDING_PINS},
+            pend::{HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HoldingAccess},
             room::{AdmissionId, Class, Occupancy, Room, RoomState},
-            unit::UnitId,
+            unit::{UnitId, UnitPermit, UnitRights},
         },
         cross::{
             continuation::{ExecutionEntry, UnitPool, check_dispatchers},
@@ -27,6 +27,8 @@ pub(crate) struct Startup {
     pub(crate) binding: Binding,
     pub(crate) kernel: (UnitId, AdmissionId),
     pub(crate) user: UnitId,
+    pub(crate) submit: HoldingAccess<UnitPermit>,
+    pub(crate) position: &'static crate::basis::unit::FirstAdmission,
     pub(crate) service: StartupRoute,
 }
 
@@ -39,10 +41,7 @@ impl Startup {
         if self.dispatchers.resident_processor()? != major {
             return Err(Error::Protection);
         }
-        self.checked(major, |room| {
-            room.seal(major, self.kernel, self.user)
-                .map_err(Error::from)
-        })
+        self.checked(major, |room| room.seal(major).map_err(Error::from))
     }
 
     fn checked(
@@ -61,9 +60,12 @@ impl Startup {
             .service
             .discover(self.units, self.user)
             .map_err(|_| Error::Protection)?;
-        let mut workspace = TurnWorkspace::<{ 2 * HOLDING_AUTHORITY_TURNS + 7 }>::new();
-        let mut pins = [const { None }; 2 * HOLDING_PINS];
+        let mut workspace = TurnWorkspace::<{ 3 * HOLDING_AUTHORITY_TURNS + 7 }>::new();
+        let mut pins = [const { None }; 3 * HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
+        self.submit
+            .plan_authority(&mut plan)
+            .map_err(|_| Error::Protection)?;
         service.plan(&mut plan).map_err(|_| Error::Protection)?;
         plan.insert(&self.units.state)
             .map_err(|_| Error::Capacity)?;
@@ -72,6 +74,10 @@ impl Startup {
             .plan(&mut plan)
             .map_err(|_| Error::Protection)?;
         plan.acquire(TurnMode::Slow, |held| {
+            let permit = self.submit.resolve(held).map_err(|_| Error::Protection)?;
+            if permit.unit() != self.user || !permit.rights().contains(UnitRights::SUBMIT) {
+                return Err(Error::Protection);
+            }
             service
                 .check(held, self.user)
                 .map_err(|_| Error::Protection)?;
@@ -87,7 +93,8 @@ impl Startup {
                 return Err(Error::Protection);
             }
             let user = units.live_binding(self.user).map_err(|_| Error::Gone)?;
-            if !matches!(user.entry, ExecutionEntry::User8004(_))
+            if !user.awaits(self.position)
+                || !matches!(user.entry, ExecutionEntry::User8004(_))
                 || !self.matches_local(user, major)
             {
                 return Err(Error::Protection);

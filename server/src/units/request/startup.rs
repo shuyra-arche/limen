@@ -128,22 +128,15 @@ use crate::{
 #[cfg(limen_target)]
 #[derive(Clone, Copy)]
 pub struct FirstUser {
+    pub(crate) kernel: (UnitId, AdmissionId),
+    pub(crate) submit: HoldingAccess<UnitPermit>,
+    pub(crate) position: &'static crate::basis::unit::FirstAdmission,
     pub(crate) user: UnitId,
     pub(crate) service: StartupRoute,
 }
 
 #[cfg(limen_target)]
 impl FirstUser {
-    /// Admit ordinary recovery and service work after K actually runs.
-    pub fn open_services(self, current: &Current) -> Result<(), admission::Error> {
-        let occupancy = current.occupancy().map_err(|_| admission::Error::Denied)?;
-        current
-            .room
-            .state
-            .acquire(|room| room.open_services(occupancy, self.user))??;
-        Ok(())
-    }
-
     pub fn submit(
         self,
         current: &Current,
@@ -153,6 +146,9 @@ impl FirstUser {
             basis::pend::{HOLDING_AUTHORITY_TURNS, HOLDING_PINS},
             cross::holding::unit::authorize,
         };
+        if self.submit != authority {
+            return Err(admission::Error::Denied);
+        }
         let occupancy = current.occupancy().map_err(|_| admission::Error::Denied)?;
         let service = self
             .service
@@ -179,9 +175,11 @@ impl FirstUser {
             let (units, room) = held
                 .access_pair(&current.units.state, &current.room.state)
                 .expect("startup owners");
-            room.submit_first_user(occupancy, user, |room| {
-                admission::submit_held(units, room, user)
-            })
+            if self.kernel != (occupancy.unit(), occupancy.admission()) {
+                return Err(admission::Error::Denied);
+            }
+            room.check_continuing(occupancy)?;
+            admission::submit_first_held(units, room, user, self.position)
         })?
     }
 }

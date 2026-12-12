@@ -6,7 +6,7 @@ use crate::cross::holding::{
 };
 use crate::{
     basis::{
-        room::{self, AdmissionId, Class, Processors, Room, RoomState},
+        room::{self, AdmissionId, Class, Room, RoomState},
         unit::{self, KernelBinding, Pool, Records, UnitId, UnitPermit, UnitRights},
     },
     cross::holding::HoldingSource,
@@ -93,19 +93,21 @@ pub(crate) fn submit_held<Entry, Native, Material, Supply>(
     room: &mut RoomState,
     unit: UnitId,
 ) -> Result<AdmissionId, Error> {
-    let binding = units.live_binding(unit)?;
-    use crate::basis::unit::Affinity;
-    let processors = match (&binding.extension, binding.affinity) {
-        (Some(lease), _) => {
-            let (original, peer) = lease.supply().processors();
-            Processors::Qualified(original, peer)
-        }
-        (None, Affinity::Fixed(original)) => Processors::Qualified(original, None),
-        (None, Affinity::Any) => Processors::Any,
-        #[cfg(limen_target)]
-        (None, Affinity::Paired { original, peer }) => Processors::Qualified(original, Some(peer)),
-    };
-    Ok(room.submit(unit, processors, binding.class)?)
+    let input = units.submission(unit, None)?.ok_or(room::Error::State)?;
+    Ok(room.admit(input)?)
+}
+
+#[cfg(limen_target)]
+pub(crate) fn submit_first_held(
+    units: &mut crate::basis::unit::Units<crate::cross::continuation::KernelBinding>,
+    room: &mut RoomState,
+    unit: UnitId,
+    first: &crate::basis::unit::FirstAdmission,
+) -> Result<AdmissionId, Error> {
+    let input = units
+        .submission(unit, Some(first))?
+        .ok_or(room::Error::State)?;
+    Ok(room.admit(input)?)
 }
 
 pub fn submit_with_permit<'a, Entry, Native, Material, Supply>(

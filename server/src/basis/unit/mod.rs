@@ -1,5 +1,8 @@
 //! Logical Unit identity and lifecycle, with native resident material at its owner.
 
+mod admission;
+pub use admission::FirstAdmission;
+pub(crate) use admission::Submission;
 mod authority;
 mod binding;
 mod continuation;

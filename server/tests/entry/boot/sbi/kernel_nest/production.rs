@@ -27,7 +27,7 @@ use {
         cross::{
             admission,
             continuation::{Current, KernelBinding, UnitPool, ending},
-            founding::{create_user_local, create_with_context_permit},
+            founding::{create_first_user_local, create_with_context_permit},
             holding::unit::transfer_permit_to_cage,
             occupancy::{entry, leave},
             participation::{
@@ -325,6 +325,7 @@ struct BootUnits {
     original: Context,
     provider: &'static ExecutionProvider,
     route: &'static RouteAccess,
+    position: &'static limen_server::basis::unit::FirstAdmission,
     submit_user: HoldingAccess<UnitPermit>,
     context_grant: HoldingAccess<DeckPermit>,
     early_stack: metal::model::PhysicalRange,
@@ -449,8 +450,10 @@ pub(super) fn enter(
         )
     }
     .unwrap();
-    let user = unsafe {
-        create_user_local(
+    static mut POSITION: limen_server::basis::unit::FirstAdmission =
+        limen_server::basis::unit::FirstAdmission::new();
+    let (user, position) = unsafe {
+        create_first_user_local(
             units,
             limen_server::entry::hook::user(Image {
                 entry: USER_TEXT,
@@ -464,9 +467,13 @@ pub(super) fn enter(
             binding,
             grant,
             user_cage.reference(),
+            &mut *(&raw mut POSITION),
         )
     }
+    .map_err(|failure| failure.0)
     .unwrap();
+    assert!(admission::submit(units, room, user).is_err());
+    assert!(position.decision().is_none());
     let kernel_admission = admission::submit(units, room, kernel).unwrap();
     let work_object = units
         .publish_in(work, unit_issuer.directory(), &WORK, Fast)
@@ -547,6 +554,7 @@ pub(super) fn enter(
             work,
             provider,
             route,
+            position,
             submit_user,
             context_grant: grant,
             early_stack: funding.early_stack,
@@ -565,6 +573,8 @@ pub(super) fn enter(
         binding,
         first: FirstUnits {
             kernel: (kernel, kernel_admission),
+            submit: submit_user,
+            position,
             user,
         },
         service,
@@ -576,6 +586,17 @@ pub(super) fn enter(
         .err()
         .unwrap();
     assert_eq!(failure.reason, participation::Error::Protection);
+    static WRONG: limen_server::basis::unit::FirstAdmission =
+        limen_server::basis::unit::FirstAdmission::new();
+    let mut unrelated = launch(service);
+    unrelated.first.position = &WRONG;
+    let failure = failure
+        .seal
+        .prepare(unrelated, schedule, failure.storage)
+        .err()
+        .unwrap();
+    assert_eq!(failure.reason, participation::Error::Protection);
+    assert!(WRONG.decision().is_none() && position.decision().is_none());
     let prepared = failure
         .seal
         .prepare(launch(service), schedule, failure.storage)
@@ -597,15 +618,19 @@ fn first_kernel(current: &mut Current) -> u64 {
     let runtime = unsafe { (&raw const RUNTIME).read() }.unwrap();
     assert!(ptr::eq(runtime.units(), first.units) && ptr::eq(runtime.room(), first.room));
     let launch = runtime.first_user();
-    launch.open_services(current).unwrap();
-    assert!(launch.open_services(current).is_err());
     assert!(admission::submit(first.units, first.room, first.user).is_err());
+    assert!(
+        admission::submit_with_permit(first.units, first.room, first.submit_user, Fast).is_err()
+    );
     let work = admission::submit(first.units, first.room, first.work).unwrap();
     // Force a recoverable failure while the original Submit grant is live.
     assert!(launch.submit(current, first.submit_user).is_err());
+    assert!(first.position.decision().is_none());
     admission::withdraw_ready(first.units, first.room, first.work, work).unwrap();
     launch.submit(current, first.submit_user).unwrap();
+    let committed = first.position.decision().unwrap();
     assert!(launch.submit(current, first.submit_user).is_err());
+    assert_eq!(first.position.decision(), Some(committed));
     KERNEL_RETURN
 }
 

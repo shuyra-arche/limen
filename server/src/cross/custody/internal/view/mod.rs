@@ -318,6 +318,7 @@ impl Custody<'static, 'static> {
                 if effect.phase() != TranslationPhase::Active
                     || crate::basis::nest::logical_range(effect.range()) != original.range
                     || effect.access() != LeafAccess::ReadWrite
+                    || effect.privilege() != Privilege::Kernel
                 {
                     return Err(Error::State);
                 }

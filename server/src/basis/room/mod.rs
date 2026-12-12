@@ -59,15 +59,7 @@ enum Gate {
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum BootGate {
     Pending(ProcessorId),
-    Sealed {
-        kernel: (crate::basis::unit::UnitId, AdmissionId),
-        user: crate::basis::unit::UnitId,
-    },
-    Serving {
-        kernel: (crate::basis::unit::UnitId, AdmissionId),
-        user: crate::basis::unit::UnitId,
-    },
-    Running,
+    Sealed,
 }
 
 pub(crate) struct RoomState {
@@ -103,68 +95,15 @@ impl RoomState {
     pub(crate) fn check_seal(&self, processor: ProcessorId) -> Result<(), Error> {
         match self.boot {
             Some(BootGate::Pending(original)) if original == processor => Ok(()),
-            Some(BootGate::Sealed { .. } | BootGate::Serving { .. } | BootGate::Running) => {
-                Err(Error::Gone)
-            }
+            Some(BootGate::Sealed) => Err(Error::Gone),
             _ => Err(Error::State),
         }
     }
 
-    pub(crate) fn seal(
-        &mut self,
-        processor: ProcessorId,
-        kernel: (crate::basis::unit::UnitId, AdmissionId),
-        user: crate::basis::unit::UnitId,
-    ) -> Result<(), Error> {
+    pub(crate) fn seal(&mut self, processor: ProcessorId) -> Result<(), Error> {
         self.check_seal(processor)?;
-        self.boot = Some(BootGate::Sealed { kernel, user });
+        self.boot = Some(BootGate::Sealed);
         Ok(())
-    }
-
-    /// Only an actual Current of the sole original admission can release
-    /// ordinary service work. The first User remains individually reserved.
-    pub(crate) fn open_services(
-        &mut self,
-        occupancy: Occupancy,
-        target: crate::basis::unit::UnitId,
-    ) -> Result<(), Error> {
-        let Some(BootGate::Sealed { kernel, user }) = self.boot else {
-            return Err(Error::State);
-        };
-        if user != target || kernel != (occupancy.unit(), occupancy.admission()) {
-            return Err(Error::State);
-        }
-        self.check_continuing(occupancy)?;
-        self.boot = Some(BootGate::Serving { kernel, user });
-        Ok(())
-    }
-
-    pub(crate) fn submit_first_user<E>(
-        &mut self,
-        occupancy: Occupancy,
-        user: crate::basis::unit::UnitId,
-        submit: impl FnOnce(&mut Self) -> Result<AdmissionId, E>,
-    ) -> Result<AdmissionId, E>
-    where
-        E: From<Error>,
-    {
-        let gate = self.boot;
-        let qualified = Some(BootGate::Serving {
-            kernel: (occupancy.unit(), occupancy.admission()),
-            user,
-        });
-        if gate != qualified {
-            return Err(Error::State.into());
-        }
-        self.check_continuing(occupancy)?;
-        // No observer can see the open gate until this original Submit has
-        // succeeded. An ordinary admission refusal preserves the startup gate.
-        self.boot = Some(BootGate::Running);
-        let result = submit(self);
-        if result.is_err() {
-            self.boot = gate;
-        }
-        result
     }
 }
 
