@@ -123,7 +123,9 @@ impl Tree {
             .regions(ByteLength::new(PAGE), Some(evidence), &mut scratch)
             .unwrap();
         assert!(regions.entries().map(|entry| entry.physical).eq([range]));
-        let config = regions.budget(delayed, 8, pages, 64).unwrap();
+        let config = regions
+            .budget(range.start(), delayed, 8, pages, 64)
+            .unwrap();
         let root_pages = config
             .layout()
             .unwrap()

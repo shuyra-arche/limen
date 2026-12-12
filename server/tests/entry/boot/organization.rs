@@ -270,7 +270,9 @@ fn deferred_ram_is_prepaid_once_without_admission() {
     };
     for rejected in [&[first][..], &[later, later]] {
         assert_eq!(
-            initial.budget(rejected, 8, 4, 64).err(),
+            initial
+                .budget(first.physical.start(), rejected, 8, 4, 64)
+                .err(),
             Some(Error::Overlap)
         );
     }
@@ -279,10 +281,25 @@ fn deferred_ram_is_prepaid_once_without_admission() {
         ..first
     };
     assert_eq!(
-        initial.budget(&[misaligned], 8, 4, 64).err(),
+        initial
+            .budget(first.physical.start(), &[misaligned], 8, 4, 64)
+            .err(),
         Some(Error::Range)
     );
-    let config = initial.budget(&[later], 8, 4, 64).unwrap();
+    let config = initial
+        .budget(first.physical.start(), &[later], 8, 4, 64)
+        .unwrap();
+    assert_eq!(config.regions, 2);
+    let interior = initial
+        .budget(PhysicalAddress::new(0x3000), &[later], 8, 4, 64)
+        .unwrap();
+    assert_eq!(interior.regions, 3);
+    assert_eq!(
+        initial
+            .budget(later.physical.start(), &[later], 8, 4, 64)
+            .err(),
+        Some(Error::Range)
+    );
     assert_eq!(config.grains, 9);
     assert_eq!(config.maximum.get(), 9 * 4096);
     assert!(initial.entries().eq([first]));

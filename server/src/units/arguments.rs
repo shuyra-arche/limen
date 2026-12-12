@@ -328,6 +328,14 @@ impl Pages {
             )
             .unwrap();
         assert_ne!(next, origin.allocation);
+        assert_eq!(
+            receipt.finish(Fast),
+            Err(crate::utils::allocator::treaty::Error::Stale)
+        );
+        assert_eq!(
+            receipt.acknowledge(),
+            Err(crate::utils::allocator::treaty::Error::Stale)
+        );
         let mut plot = None;
         unsafe { origin.reissue.take(&mut plot) }.unwrap();
         origin.closing.revoke().unwrap();

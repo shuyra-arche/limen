@@ -89,14 +89,24 @@ impl<'a> Regions<'a> {
 
     /// Size one source from its actual early and deferred extents. The
     /// latter reserve capacity only. They still require their original Grant.
-    /// One extra directory slot permits a root in the middle of a Region.
+    /// A root at the start consumes a prefix. Only an interior root can
+    /// split an initial Region and require a second directory position.
     pub fn budget(
         &self,
+        root: metal::model::PhysicalAddress,
         delayed: &[RegionDescription],
         roots: usize,
         allocations: usize,
         edits: usize,
     ) -> Result<Config, Error> {
+        let owner = self
+            .entries()
+            .find(|r| r.physical.contains(root))
+            .ok_or(Error::Range)?;
+        if !root.is_aligned(self.granule) {
+            return Err(Error::Range);
+        }
+        let split = usize::from(root != owner.physical.start());
         let mut bytes = 0u64;
         let granule = self.granule.get();
         for (i, region) in delayed.iter().enumerate() {
@@ -123,7 +133,7 @@ impl<'a> Regions<'a> {
             regions: self
                 .length
                 .checked_add(delayed.len())
-                .and_then(|n| n.checked_add(1))
+                .and_then(|n| n.checked_add(split))
                 .ok_or(Error::Capacity)?,
             grains: usize::try_from(bytes / granule).map_err(|_| Error::Capacity)?,
             roots,

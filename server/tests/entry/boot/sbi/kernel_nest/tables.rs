@@ -84,7 +84,9 @@ impl Trees {
             .unwrap();
         assert!(regions.entries().map(|region| region.physical).eq([scope]));
         let pages = scope.length().get() / PAGE;
-        let config = regions.budget(delayed, 24, NODES + 10, 256).unwrap();
+        let config = regions
+            .budget(scope.start(), delayed, 24, NODES + 10, 256)
+            .unwrap();
         let backing = extent(BASE, BASE + ROOT_PAGES * PAGE);
         assert!(config.layout().unwrap().size().div_ceil(PAGE as usize) <= ROOT_PAGES as usize);
         let mut allowance = None;
