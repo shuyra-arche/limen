@@ -842,7 +842,17 @@ fn release_stacks() {
         return;
     };
     let original = unsafe { (&mut *(&raw mut ORIGINAL)).take().unwrap() };
-    for (mapped, span) in [(check.mapped.take().unwrap(), check.span), original] {
+    let writer = check
+        .mapped
+        .take()
+        .unwrap()
+        .withdraw(check.units)
+        .ok()
+        .unwrap();
+    let reused = unsafe { writer.attach_stack(check.home, check.units, 1) }
+        .ok()
+        .unwrap();
+    for (mapped, span) in [(reused, check.span), original] {
         let writer = mapped.withdraw(check.units).ok().unwrap();
         let pages = unsafe { writer.close(check.home) };
         check.home.nest().begin_release_span(span).unwrap();

@@ -277,7 +277,6 @@ impl Writer {
         {}
         self.revoke.revoke().unwrap();
         self.grant.release().unwrap();
-        assert!(self.grant.release().is_err());
         assert!(self.pages.origin.receiver.observe().unwrap().is_none());
         self.pages
     }

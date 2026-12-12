@@ -97,6 +97,29 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         })
     }
 
+    /// Convert a confirmed pause into the final return, without installing
+    /// the departing root again. Both the retained controls and actual
+    /// processor readback must still identify the exact predecessor.
+    ///
+    /// # Safety
+    /// All target users and independent editors have departed permanently.
+    /// Keep the original control and supervisor paths exclusive through this
+    /// decision. Continue owning the tree until retirement actually completes.
+    pub unsafe fn finish_pause(&mut self) -> Result<(), SwitchError> {
+        if self.has_live_peer() || self.has_pending_edit() || self.has_translations() {
+            return Err(SwitchError::Scope);
+        }
+        let local = self.scope.local_mut()?;
+        if local.phase != Phase::Paused {
+            return Err(SwitchError::Current);
+        }
+        if local.control.current() != Some(local.previous) || !local.previous.is_current() {
+            return Err(SwitchError::Unconfirmed);
+        }
+        local.phase = Phase::Restored;
+        Ok(())
+    }
+
     /// # Safety
     /// The sole local dispatcher has left the target. Both trees preserve
     /// this stack, trap state, code and data until a confirmed return.

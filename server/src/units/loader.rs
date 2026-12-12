@@ -192,8 +192,9 @@ impl Loading {
             records,
             position: &target.position,
             next: None,
-            issued: false,
+            admission: Admission::Pending,
             stage: Stage::Reap,
+            cursor: RecordCursor::default(),
             end: None,
         })
     }
@@ -348,11 +349,21 @@ enum Stage {
     Done,
 }
 
+#[derive(Clone, Copy)]
+enum Admission {
+    Pending,
+    Submitted,
+    Cancelling,
+    Ending,
+    Retiring,
+}
+
 #[must_use]
 pub struct Loaded {
     pub(crate) next: Option<&'static mut Loaded>,
-    pub(crate) issued: bool,
+    admission: Admission,
     stage: Stage,
+    cursor: RecordCursor,
     end: Option<End>,
     pub(crate) root: &'static mut KernelRoot,
     pub(crate) id: UnitId,
@@ -364,6 +375,41 @@ pub struct Loaded {
     position: &'static ObjectSlot<UnitCustody>,
 }
 impl Loaded {
+    /// Capacity is backpressure. A permanent rejection cancels only this
+    /// unsubmitted Unit. Never occupy it or abandon its publication.
+    pub(crate) fn advance(
+        &mut self,
+        units: &UnitPool,
+        room: &crate::basis::room::Room,
+    ) -> Result<Option<End>, Error> {
+        use crate::cross::{admission, continuation::ending};
+        self.admission = match self.admission {
+            Admission::Pending => match admission::submit(units, room, self.id) {
+                Ok(_) => Admission::Submitted,
+                Err(admission::Error::Busy | admission::Error::Capacity) => Admission::Pending,
+                Err(_) => Admission::Cancelling,
+            },
+            Admission::Submitted => Admission::Submitted,
+            Admission::Cancelling => {
+                ending::stop_dormant(units, room, self.id).map_err(Error::Ending)?;
+                Admission::Ending
+            }
+            Admission::Ending => {
+                ending::finish_end(units, room, self.id).map_err(Error::Ending)?;
+                Admission::Retiring
+            }
+            // Only terminal departure or confirmed cancellation reaches here.
+            Admission::Retiring => return unsafe { self.retire(units) },
+        };
+        Ok(None)
+    }
+    pub(crate) fn departing(&mut self) {
+        self.admission = Admission::Retiring;
+    }
+    pub(crate) fn submitted(&self) -> bool {
+        matches!(self.admission, Admission::Submitted)
+    }
+
     pub fn stop(&self) -> HoldingAccess<UnitPermit> {
         self.stop.0
     }
@@ -399,29 +445,25 @@ impl Loaded {
                 publication.revoke(Fast).map_err(Error::Cage)?;
                 Detach
             }
-            Detach => {
-                if publication.advance(Fast).map_err(Error::Cage)? == ObjectProgress::Detached {
+            Detach => match publication.advance(Fast).map_err(Error::Cage)? {
+                ObjectProgress::Detached => Records,
+                ObjectProgress::Pending => Detach,
+                ObjectProgress::AwaitUse(_) => {
+                    return Err(Error::Cage(crate::basis::cage::Error::Pending));
+                }
+            },
+            Records => match publication
+                .discover_root(self.records, &mut self.cursor, 64)
+                .map_err(Error::Cage)?
+            {
+                RecordDiscovery::Found(record) => {
+                    self.cursor = RecordCursor::default();
+                    record.reclaim(Fast).map_err(Error::Pend)?;
                     Records
-                } else {
-                    Detach
                 }
-            }
-            Records => {
-                let mut cursor = RecordCursor::default();
-                loop {
-                    match publication
-                        .discover_root(self.records, &mut cursor, 64)
-                        .map_err(Error::Cage)?
-                    {
-                        RecordDiscovery::Found(record) => {
-                            record.reclaim(Fast).map_err(Error::Pend)?;
-                            break Records;
-                        }
-                        RecordDiscovery::More => (),
-                        RecordDiscovery::End => break Take,
-                    }
-                }
-            }
+                RecordDiscovery::More => Records,
+                RecordDiscovery::End => Take,
+            },
             Take => {
                 let returned = self
                     .position

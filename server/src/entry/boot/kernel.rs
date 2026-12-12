@@ -92,6 +92,7 @@ pub struct KernelRoot {
     pool: &'static PendPool<DeckPermit>,
     pub(super) directory: Option<&'static CageOwner>,
     withdrawal: Withdrawal,
+    records: crate::basis::pend::RecordCursor,
     returned: Option<NestOwner>,
 }
 
@@ -127,7 +128,8 @@ impl<const E: usize> KernelCandidate<E> {
                 deck: self.deck,
                 pool,
                 directory: None,
-                withdrawal: Withdrawal::Grant,
+                withdrawal: Withdrawal::Confirm,
+                records: Default::default(),
                 returned: None,
             }),
             Err((root, effects, reason)) => {
@@ -141,13 +143,14 @@ impl<const E: usize> KernelCandidate<E> {
 
 #[derive(Clone, Copy)]
 enum Withdrawal {
+    Confirm,
     Grant,
     Holding,
     Publication,
     Detach,
     Records,
     Take,
-    Resume,
+    Validate,
     Delete,
     Drain,
     Tree,
@@ -163,8 +166,8 @@ impl KernelRoot {
     /// Advance the original duty. A refusal leaves the next unpaid step here.
     /// # Safety
     /// Start with a paused private installation after the last execution.
-    /// Keep both switch paths exclusive on the original processor across
-    /// retries, including an unconfirmed resume or withdrawal.
+    /// Keep the original owner on the same processor. Confirm final pause
+    /// before any logical step. Subsequent steps issue no local root switch.
     #[inline(never)]
     pub unsafe fn retire_user(&mut self) -> Result<bool, Error> {
         use crate::basis::{
@@ -178,6 +181,10 @@ impl KernelRoot {
         let id = self.custody.context();
         let nest = self.custody.nest();
         self.withdrawal = match self.withdrawal {
+            Confirm => {
+                unsafe { self.custody.payload.root.finish_pause() }.map_err(Error::Switch)?;
+                Grant
+            }
             Grant => {
                 self.revoker.revoke().map_err(Error::Pend)?;
                 Holding
@@ -190,35 +197,30 @@ impl KernelRoot {
                 self.owner.revoke(Fast)?;
                 Detach
             }
-            Detach => {
-                if self.owner.advance(Fast)? == ObjectProgress::Detached {
+            Detach => match self.owner.advance(Fast)? {
+                ObjectProgress::Detached => Records,
+                ObjectProgress::Pending => Detach,
+                ObjectProgress::AwaitUse(_) => {
+                    return Err(Error::Cage(crate::basis::cage::Error::Pending));
+                }
+            },
+            Records => match self.owner.discover_root(self.pool, &mut self.records, 64)? {
+                RecordDiscovery::Found(record) => {
+                    self.records = RecordCursor::default();
+                    record.reclaim(Fast).map_err(Error::Pend)?;
                     Records
-                } else {
-                    Detach
                 }
-            }
-            Records => {
-                let mut cursor = RecordCursor::default();
-                loop {
-                    match self.owner.discover_root(self.pool, &mut cursor, 64)? {
-                        RecordDiscovery::Found(record) => {
-                            record.reclaim(Fast).map_err(Error::Pend)?;
-                            break Records;
-                        }
-                        RecordDiscovery::More => (),
-                        RecordDiscovery::End => break Take,
-                    }
-                }
-            }
+                RecordDiscovery::More => Records,
+                RecordDiscovery::End => Take,
+            },
             Take => {
                 self.returned = Some(self.close.returned()?.ok_or(Error::Busy)?.take()?);
-                Resume
+                Validate
             }
-            Resume => {
+            Validate => {
                 if self.returned.as_ref().ok_or(Error::State)?.id() != id.nest() {
                     return Err(Error::Gone);
                 }
-                unsafe { self.custody.resume_local() }?;
                 Delete
             }
             Delete => {

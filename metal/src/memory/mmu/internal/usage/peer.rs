@@ -33,7 +33,6 @@ pub struct Peer {
     runtime: Option<&'static super::super::layout::Plan<'static>>,
     native: Context,
     format: InternalFormat,
-    #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
     predecessor: Option<crate::model::PhysicalAddress>,
     #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
     local_cr4: AtomicU8,
@@ -135,6 +134,11 @@ impl Peer {
                 && target.original == branch.original
                 && target.index == branch.index =>
             {
+                if matches!(self.format, InternalFormat::X86_64(_))
+                    && self.predecessor != Some(branch.original)
+                {
+                    return Err(SwitchError::Scope);
+                }
                 let mask = if matches!(self.format, InternalFormat::X86_64(_)) {
                     !(1 << 5)
                 } else {
@@ -165,13 +169,15 @@ impl Peer {
         ) -> Result<Context, SwitchError>,
     ) -> Result<SharedInstallation<'_, 'a, 'scope>, SwitchError> {
         let previous = control.current().ok_or(SwitchError::Unconfirmed)?;
-        let _inherited = matches!(source, Predecessor::Inherited);
-        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        if !_inherited && previous.root() != self.predecessor {
+        let inherited = matches!(source, Predecessor::Inherited);
+        if matches!(self.format, InternalFormat::X86_64(_))
+            && !inherited
+            && previous.root() != self.predecessor
+        {
             return Err(SwitchError::Scope);
         }
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        let owned_lower = _inherited;
+        let owned_lower = inherited;
         let candidate = prepare(
             control,
             self.format,
@@ -382,7 +388,6 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             runtime: self.tree.layout.runtime,
             native: local.on_processor(processor),
             format: self.tree.root.table.format,
-            #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
             predecessor: self.scope.local()?.previous.root(),
             #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
             local_cr4: AtomicU8::new(0),

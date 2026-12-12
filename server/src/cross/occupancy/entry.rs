@@ -42,6 +42,26 @@ pub fn enter(
     enter_local(units, room, dispatchers, terminal, |_| None)
 }
 
+/// Keep the original result (including the exact occupied Room position)
+/// private until the switch is acknowledged. Metal can settle an outstanding
+/// write from readback or reapply its original pair. A second unknown
+/// observation, or a different rejection, requires the trusted terminal.
+fn confirm<T>(
+    retained: T,
+    mut switch: impl FnMut() -> Result<(), crate::basis::nest::Error>,
+) -> Result<T, (T, crate::basis::nest::Error)> {
+    use crate::basis::nest::Error::Switch;
+    use metal::memory::mmu::treaty::SwitchError::Unconfirmed;
+    match switch() {
+        Ok(()) => Ok(retained),
+        Err(Switch(Unconfirmed)) => match switch() {
+            Ok(()) => Ok(retained),
+            Err(error) => Err((retained, error)),
+        },
+        Err(error) => Err((retained, error)),
+    }
+}
+
 use crate::cross::custody::internal::Custody;
 pub(crate) fn enter_local<'a>(
     units: &'static UnitPool,
@@ -84,7 +104,9 @@ pub(crate) fn enter_local<'a>(
         {
             return Err(Error::Protection);
         }
-        unsafe { owner.resume_local() }?;
+        if let Err((_, error)) = confirm((), || unsafe { owner.resume_local() }) {
+            terminal.reject(format_args!("FAIL resume {unit:?} {error:?}\n"));
+        }
     }
     let result = (|| {
         let native = memory.map(Binding::native).transpose()?;
@@ -164,18 +186,18 @@ pub(crate) fn enter_local<'a>(
         };
         Ok(Some(occupancy))
     })();
-    if let Some(owner) = target {
-        // The original occupancy, if any, must not be lost on unconfirmed
-        // readback. No other dispatch or service can run under the User tree.
-        while let Err(crate::basis::nest::Error::Switch(
-            metal::memory::mmu::treaty::SwitchError::Unconfirmed,
-        )) = unsafe { owner.pause_local() }
-        {
-            core::hint::spin_loop();
-        }
+    let Some(owner) = target else {
+        return result;
+    };
+    match confirm(result, || unsafe { owner.pause_local() }) {
+        Ok(confirmed) => confirmed,
+        Err((_held, error)) => terminal.reject(format_args!("FAIL restore {unit:?} {error:?}\n")),
     }
-    result
 }
+
+#[cfg(test)]
+#[path = "../../../tests/cross/occupancy/entry.rs"]
+mod tests;
 
 // Keep the bounded projection plan off the ordinary dispatcher's stack.
 #[inline(never)]
