@@ -19,6 +19,9 @@ pub(super) unsafe fn installed(
     let image = user::image();
     unsafe {
         observer::observe(observer::Probe {
+            loader: runtime::load,
+            loaded: runtime::loaded,
+            refund: runtime::refund,
             check_context,
             stop,
             stopped,

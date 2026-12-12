@@ -238,7 +238,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
         {
             return Err((self, TableError::State));
         }
-        if self.loans.iter().any(|word| *word != 0) {
+        if self.loans.is_some() {
             return Err((self, TableError::Scope));
         }
         let transferable = self

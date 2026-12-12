@@ -122,6 +122,7 @@ impl UserStorage {
                 .publish(&mut active, source, owner, pool, Fast)
                 .unwrap(),
         );
+        root.directory = Some(owner);
         unsafe { root.custody.pause_local() }.unwrap();
         root
     }

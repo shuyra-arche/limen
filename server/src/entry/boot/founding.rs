@@ -311,7 +311,7 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
         service,
     };
     native_fixture!(@observe {
-        super::observer::inspect(startup,dispatch,grant,&_owners.1);
+        super::observer::inspect(startup,dispatch,grant,&_owners.1,pools.units,pools.routes,&_owners.0[1]);
     });
     (startup, dispatch, funding.launches)
 }

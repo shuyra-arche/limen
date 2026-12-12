@@ -1,9 +1,11 @@
 //! Kernel-provided operations and their shared request rules.
 
+pub mod arguments;
 pub mod communication;
 pub(crate) mod contract;
 pub(crate) mod dispatch;
 pub mod execution;
+pub mod loader;
 pub mod request;
 
 use crate::{

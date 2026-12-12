@@ -123,6 +123,19 @@ global_asm!(
     .balign 4096
     .global limen_seal_first_user
 limen_seal_first_user:
+    li t0, 1
+    bne a1,t0,.Lfirst
+    ld t0,0(a0)
+    li t1,{start_magic}
+    bne t0,t1,.Lseal_start_bad
+    ld t0,80(a0)
+    li t1,{message}
+    sd t0,-8(sp)
+    ld t0,-8(sp)
+    bne t0,t1,.Lseal_start_bad
+    li a3,0x7874
+    j .Lseal_start_exit
+.Lfirst:
     li t0, 2
     bne a1, t0, .Lseal_start_bad
     ld s0, 0(a0)
@@ -225,6 +238,7 @@ limen_seal_first_user:
     request = const limen_treaty::control::REQUEST,
     recall = const limen_treaty::control::RECALL,
     forget = const limen_treaty::control::FORGET,
+    message=const u64::from_le_bytes(*b"success!"),
     start_magic = const u64::from_le_bytes(*b"SHYRSTRT"),
     manifest_magic = const u64::from_le_bytes(*b"SHYRMNF\0"),
     manifest = const USER_MANIFEST,
@@ -243,10 +257,12 @@ pub(super) fn user_root(
     home: &private_stack::ResidentCustody,
     description: super::RiscvMmu<'static>,
     pool: &'static limen_server::basis::pend::PendPool<DeckPermit>,
+    next: Option<usize>,
 ) -> &'static mut boot::KernelRoot {
     use metal::model::InternalAddress;
     static mut FIRST: boot::UserStorage = boot::UserStorage::new();
-    let leaves = [
+    static mut SECOND: boot::UserStorage = boot::UserStorage::new();
+    let mut leaves = [
         (
             USER_TEXT,
             (&raw const limen_seal_first_user).addr(),
@@ -268,14 +284,23 @@ pub(super) fn user_root(
             LeafAccess::ReadOnly,
         ),
     ];
+    let storage = if let Some(base) = next {
+        leaves[1].1 = base + PAGE as usize;
+        leaves[2].1 = base;
+        unsafe { &mut *(&raw mut SECOND) }
+    } else {
+        unsafe { &mut *(&raw mut FIRST) }
+    };
+    let leaves = &leaves[..if next.is_some() { 3 } else { 4 }];
     let format = metal_riscv64::mmu::format::internal(tables::FORMAT);
     let (table, id) =
-        unsafe { boot::user_tree::<3>(format, &leaves, |level, base| tree.supply(level, base)) };
+        unsafe { boot::user_tree::<3>(format, leaves, |level, base| tree.supply(level, base)) };
     let current = Context::current().unwrap();
     let control = unsafe { super::admit_boot_successor(description, current) }.unwrap();
     unsafe {
-        (&mut *(&raw mut FIRST)).publish(control, pool, |control| {
+        storage.publish(control, pool, |control| {
             let mut usage = boot::Resident::prepare(table, id, control, super::Fast).unwrap();
+            runtime::retain(&mut usage, next.is_some());
             for address in [(&raw const limen_seal_first_user).addr(), super::STABLE] {
                 home.lend_prefix(
                     &mut usage,
@@ -308,7 +333,7 @@ pub(super) fn identities(boot: &guest::Boot<'_>) -> [usize; COUNT] {
 static mut BOOT_TABLES: Option<(
     &'static mut private_stack::ResidentCustody,
     tables::BootTables,
-    private_stack::Loader,
+    runtime::Loader,
 )> = None;
 
 #[inline(never)]
@@ -319,7 +344,7 @@ pub(super) fn enter(
     grant: HoldingAccess<DeckPermit>,
     original: Context,
     user: &'static mut boot::KernelRoot,
-    writer: private_stack::ArgumentWriter,
+    writer: runtime::Writing,
     (funding, early_tables): (Funding, tables::BootTables),
 ) -> ! {
     let binding = custody.execution_binding();
@@ -340,6 +365,9 @@ pub(super) fn enter(
         runtime::install();
         (&raw mut HARDWARE).write(Some((original, hsm, funding.early_stack)));
         observer::observe(observer::Probe {
+            loader: runtime::load,
+            loaded: runtime::loaded,
+            refund: runtime::refund,
             check_context,
             stop,
             stopped,
@@ -371,7 +399,7 @@ pub(super) fn enter(
         )
     };
     let close = || {
-        let loader = writer.retire(custody);
+        let loader = unsafe { writer.close(custody) };
         unsafe {
             (&raw mut BOOT_TABLES).write(Some((custody, early_tables, loader)));
         }
@@ -429,12 +457,41 @@ pub(super) fn retire(runtime: boot::Departure) {
     assert!(!runtime.record_stack_departure(&mut other));
     let (custody, tables, loader) = unsafe { (&mut *(&raw mut BOOT_TABLES)).take().unwrap() };
     tables.retire(custody);
-    static mut RETAINED: MaybeUninit<private_stack::Loader> = MaybeUninit::uninit();
-    let loader = loader.successor(custody);
-    unsafe { (&mut *(&raw mut RETAINED)).write(loader) };
-    write("PASS successor Start prepared after Seal and both temporary writer leaves removed\n");
+    unsafe { (&raw mut RETAINED).write(Some((custody, loader))) };
     assert_eq!(Context::current(), Some(hardware().0));
     write(
         "PASS Retirement: original Sv39 tables admitted once and old root reissued on the permanent stack\n",
     );
+}
+
+static mut RETAINED: Option<(&'static mut private_stack::ResidentCustody, runtime::Loader)> = None;
+type Inputs = (
+    &'static mut tables::Owner,
+    super::RiscvMmu<'static>,
+    &'static limen_server::basis::pend::PendPool<DeckPermit>,
+);
+static mut INPUTS: Option<Inputs> = None;
+pub(super) unsafe fn retain(
+    tree: &'static mut tables::Owner,
+    description: super::RiscvMmu<'static>,
+    pool: &'static limen_server::basis::pend::PendPool<DeckPermit>,
+) {
+    unsafe { (&raw mut INPUTS).write(Some((tree, description, pool))) };
+}
+#[inline(never)]
+fn load() -> (&'static mut boot::KernelRoot, Image) {
+    let (home, loader) = unsafe { (&mut *(&raw mut RETAINED)).take().unwrap() };
+    let (tree, description, pool) = unsafe { (&mut *(&raw mut INPUTS)).take().unwrap() };
+    let base = unsafe { loader.fill(home, tree.allowance) };
+    let root = user_root(tree, home, description, pool, Some(base));
+    let image = Image {
+        entry: USER_TEXT,
+        stack: USER_STACK + PAGE as usize,
+        arguments: USER_DATA,
+        argument_count: 1,
+        executable: (USER_TEXT, USER_TEXT + PAGE as usize),
+        writable_stack: (USER_STACK, USER_STACK + PAGE as usize),
+        readonly: (USER_DATA, USER_DATA + PAGE as usize),
+    };
+    (root, image)
 }

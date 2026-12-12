@@ -53,6 +53,21 @@ global_asm!(r#"
     .balign 4
     .globl limen_uefi_user_start
 limen_uefi_user_start:
+    cmp x1,#1
+    b.ne .Lfirst
+    ldr x9,[x0]
+    ldr x10,.Luefi_start_magic
+    cmp x9,x10
+    b.ne .Luefi_bad
+    ldr x9,[x0,#80]
+    str x9,[sp,#-16]!
+    ldr x9,[sp],#16
+    ldr x10,.Lmessage
+    cmp x9,x10
+    b.ne .Luefi_bad
+    mov x3,#0x7874
+    b .Luefi_exit
+.Lfirst:
     cmp x1, #2
     b.ne .Luefi_bad
     ldp x19, x9, [x0]
@@ -138,6 +153,7 @@ limen_uefi_user_start:
     svc #0
     udf #0
     .balign 8
+.Lmessage: .quad {message}
 .Luefi_request: .quad {request}
 .Luefi_recall: .quad {recall}
 .Luefi_forget: .quad {forget}
@@ -151,6 +167,7 @@ limen_uefi_user_end:
     request = const limen_treaty::control::REQUEST,
     recall = const limen_treaty::control::RECALL,
     forget = const limen_treaty::control::FORGET,
+    message=const u64::from_le_bytes(*b"success!"),
     start_magic = const u64::from_le_bytes(*b"SHYRSTRT"),
     manifest_magic = const u64::from_le_bytes(*b"SHYRMNF\0"),
     manifest = const MANIFEST, clock = const CLOCK_DOMAIN, result = const USER_RETURN,
@@ -161,6 +178,20 @@ global_asm!(r#"
     .text
     .globl limen_uefi_user_start
 limen_uefi_user_start:
+    cmp rsi, 1
+    jne .Lfirst
+    movabs r11, {start_magic}
+    cmp [rdi],r11
+    jne .Luefi_bad
+    mov r11,[rdi + 80]
+    push r11
+    pop r11
+    movabs r10,{message}
+    cmp r11,r10
+    jne .Luefi_bad
+    mov r10d,0x7874
+    jmp .Luefi_exit
+.Lfirst:
     cmp rsi, 2
     jne .Luefi_bad
     mov rbx, [rdi]
@@ -248,6 +279,7 @@ limen_uefi_user_end:
     request = const limen_treaty::control::REQUEST,
     recall = const limen_treaty::control::RECALL,
     forget = const limen_treaty::control::FORGET,
+    message=const u64::from_le_bytes(*b"success!"),
     start_magic = const u64::from_le_bytes(*b"SHYRSTRT"),
     manifest_magic = const u64::from_le_bytes(*b"SHYRMNF\0"),
     manifest = const MANIFEST, clock = const CLOCK_DOMAIN, result = const USER_RETURN,

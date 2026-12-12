@@ -87,6 +87,10 @@ pub struct KernelRoot {
     pub permit: HoldingAccess<DeckPermit>,
     pub revoker: BranchRevoker,
     pub owner: Published<NestOwner>,
+    close: &'static NestClose,
+    deck: &'static DeckClose,
+    pool: &'static PendPool<DeckPermit>,
+    pub(super) directory: Option<&'static CageOwner>,
 }
 
 type Installed = Usage<'static, 'static, CellPage>;
@@ -117,6 +121,10 @@ impl<const E: usize> KernelCandidate<E> {
                 permit,
                 revoker,
                 owner,
+                close: self.close,
+                deck: self.deck,
+                pool,
+                directory: None,
             }),
             Err((root, effects, reason)) => {
                 *installed = Some(root);
@@ -124,5 +132,51 @@ impl<const E: usize> KernelCandidate<E> {
                 Err(reason)
             }
         }
+    }
+}
+
+impl KernelRoot {
+    /// # Safety
+    /// A paused private installation, without remaining executions, in the
+    /// exclusive custody of the original processor on its mapped Minor.
+    #[inline(never)]
+    pub unsafe fn retire_user(&mut self) {
+        use crate::basis::{
+            cage::{CloseProgress, ObjectProgress},
+            nest::Progress,
+            pend::{RecordCursor, RecordDiscovery},
+        };
+        use TurnMode::Fast;
+        let directory = self.directory.take().expect("independent User directory");
+        let id = self.custody.context();
+        let nest = self.custody.nest();
+        self.revoker.revoke().unwrap();
+        self.permit.release().unwrap();
+        self.owner.revoke(Fast).unwrap();
+        assert!((0..32).any(|_| self.owner.advance(Fast).unwrap() == ObjectProgress::Detached));
+        let mut cursor = RecordCursor::default();
+        loop {
+            match self
+                .owner
+                .discover_root(self.pool, &mut cursor, 64)
+                .unwrap()
+            {
+                RecordDiscovery::Found(record) => record.reclaim(Fast).unwrap(),
+                RecordDiscovery::More => (),
+                RecordDiscovery::End => break,
+            }
+        }
+        let returned = self.close.returned().unwrap().unwrap();
+        let owner = returned.take().unwrap();
+        assert_eq!(owner.id(), id.nest());
+        unsafe { self.custody.resume_local() }.unwrap();
+        self.custody.begin_delete().unwrap();
+        self.custody.begin_drain().unwrap();
+        while unsafe { self.custody.advance_retirement() }.unwrap() != Progress::Retired {}
+        self.deck.acknowledge(nest, id, Fast).unwrap();
+        owner.acknowledge(Fast).unwrap();
+        returned.retire(Fast).unwrap();
+        directory.begin_close().unwrap();
+        assert!((0..64).any(|_| directory.advance_close(Fast).unwrap() == CloseProgress::Retired));
     }
 }

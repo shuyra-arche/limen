@@ -22,6 +22,8 @@ const ROOT_BASE: usize = 1 << 39;
 const ROOT_BASE: usize = 0xffff_0000_0000_0000;
 #[cfg(target_arch = "riscv64")]
 const ROOT_BASE: usize = super::super::STABLE;
+#[cfg(not(target_arch = "riscv64"))]
+pub(super) const WRITER: u64 = ROOT_BASE as u64 + 0x10000;
 pub(super) const PEER_MINOR: usize = ROOT_BASE + 3 * WIDTH as usize + 2 * PAGE;
 
 #[repr(C, align(4096))]
@@ -380,4 +382,161 @@ pub(super) unsafe fn payload(
             },
         }
     }
+}
+
+use limen_server::units::loader::{Destination, Loaded};
+static mut LOADED: Option<Loaded> = None;
+static DESTINATION: Destination = Destination::new();
+
+/// Called once by the ordinary kernel Loader on its own stack.
+pub(super) fn load(current: &mut limen_server::cross::continuation::Current) -> u64 {
+    let (root, image) = super::load();
+    let records = limen_server::entry::boot::observer::records();
+    let loaded = unsafe { DESTINATION.load(current, root, image, records) };
+    unsafe { (&raw mut LOADED).write(Some(loaded)) };
+    0
+}
+pub(super) fn loaded() -> Loaded {
+    unsafe { (&mut *(&raw mut LOADED)).take().unwrap() }
+}
+
+use limen_server::{
+    basis::{cell::CellPermit, nest::SpanId, pend::PendPool},
+    cross::custody::internal::Custody,
+    units::arguments,
+};
+pub(crate) struct Arguments {
+    pub(crate) first: arguments::Candidate,
+    pub(crate) next: arguments::Candidate,
+    pub(crate) pool: &'static PendPool<CellPermit>,
+}
+
+pub(crate) fn prepare(
+    allowance: &'static Allowance,
+    pool: &'static PendPool<CellPermit>,
+    start: u64,
+    access: unsafe fn(PhysicalRange) -> MappedRange<'static>,
+) -> Arguments {
+    static mut INITIAL: arguments::Storage = arguments::Storage::new();
+    static mut NEXT: arguments::Storage = arguments::Storage::new();
+    let range = |base| {
+        metal::model::PhysicalAddress::new(base)
+            .range(metal::model::ByteLength::new(2 * PAGE_BYTES))
+            .unwrap()
+    };
+    unsafe {
+        Arguments {
+            first: (&mut *(&raw mut INITIAL)).prepare(allowance, range(start), access),
+            next: (&mut *(&raw mut NEXT)).prepare(allowance, range(start + 2 * PAGE_BYTES), access),
+            pool,
+        }
+    }
+}
+
+pub(crate) struct Writing {
+    first: arguments::Writer,
+    next: arguments::Candidate,
+    pool: &'static PendPool<CellPermit>,
+    span: SpanId,
+    address: usize,
+}
+impl Arguments {
+    pub(crate) unsafe fn open(
+        self,
+        home: &mut Custody<'_, '_>,
+        span: SpanId,
+        address: usize,
+    ) -> Writing {
+        let first = unsafe { self.first.open(home, span, address, self.pool) };
+        Writing {
+            first,
+            next: self.next,
+            pool: self.pool,
+            span,
+            address,
+        }
+    }
+}
+pub(crate) struct Loader {
+    initial: arguments::Pages,
+    next: arguments::Candidate,
+    pool: &'static PendPool<CellPermit>,
+    span: SpanId,
+    address: usize,
+}
+impl Writing {
+    pub(crate) unsafe fn close(self, home: &mut Custody<'_, '_>) -> Loader {
+        let initial = unsafe { self.first.close(home) };
+        Loader {
+            initial,
+            next: self.next,
+            pool: self.pool,
+            span: self.span,
+            address: self.address,
+        }
+    }
+}
+
+static mut RETURN: Option<(arguments::Pages, &'static Allowance, u64)> = None;
+impl Loader {
+    #[inline(never)]
+    pub(crate) unsafe fn fill(
+        self,
+        home: &mut Custody<'_, '_>,
+        allowance: &'static Allowance,
+    ) -> usize {
+        use limen_treaty::start::{Description, Start, Workspace};
+        unsafe { self.initial.refund() };
+        let before = allowance.balance().unwrap().occupied().get();
+        let mut writer = unsafe { self.next.open(home, self.span, self.address, self.pool) };
+        {
+            let bytes = unsafe { writer.bytes() };
+            assert!(bytes.iter().all(|b| *b == 0));
+            let workspace = || Workspace {
+                handles: &mut [],
+                identities: &mut [],
+            };
+            let description = Description {
+                clock_domain: 1,
+                handles: &[],
+                routes: &[],
+                arguments: b"success!",
+            };
+            let len = description.write(bytes, workspace()).unwrap();
+            let start = Start::read(&bytes[..len], workspace()).unwrap();
+            assert_eq!(start.arguments(), b"success!");
+        }
+        let pages = unsafe { writer.close(home) };
+        let physical = pages.range().start().get() as usize;
+        unsafe { (&raw mut RETURN).write(Some((pages, allowance, before))) };
+        metal::boot::treaty::write(
+            "PASS successor Start prepared after Seal and both temporary writer leaves removed\n",
+        );
+        physical
+    }
+}
+pub(super) fn refund() {
+    let (pages, allowance, before) = unsafe { (&mut *(&raw mut RETURN)).take().unwrap() };
+    assert_eq!(allowance.balance().unwrap().occupied().get(), before);
+    unsafe { pages.refund() };
+    assert_eq!(
+        allowance.balance().unwrap().occupied().get() + 2 * PAGE_BYTES,
+        before
+    );
+    metal::boot::treaty::write(
+        "PASS independent Loader Cell refunded, exact physical range reissued and returned\n",
+    );
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+pub(crate) unsafe fn retain(usage: &mut limen_server::entry::boot::Resident, second: bool) {
+    use metal::memory::mmu::internal::Prefixes;
+    static mut FIRST: Prefixes = Prefixes::new();
+    static mut NEXT: Prefixes = Prefixes::new();
+    let storage = if second {
+        unsafe { &mut *(&raw mut NEXT) }
+    } else {
+        unsafe { &mut *(&raw mut FIRST) }
+    };
+    usage.retain_prefixes(storage).unwrap();
 }

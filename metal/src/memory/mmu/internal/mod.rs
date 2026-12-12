@@ -20,7 +20,7 @@ mod user_buffer;
 pub use table::{OwnedBranch, OwnedTable, map_leaf, map_user_leaf, read_private};
 pub use user_buffer::{copy_view_word, supports_user_buffer, user_buffer_word};
 pub mod usage;
-pub use usage::{Peer, PeerSlots, SharedInstallation};
+pub use usage::{Peer, PeerSlots, Prefixes, SharedInstallation};
 pub use usage::{QualifiedRoot, Usage};
 pub use usage::{RootRetirement, Translation, TranslationPhase};
 

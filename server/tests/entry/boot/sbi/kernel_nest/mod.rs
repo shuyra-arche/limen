@@ -78,7 +78,7 @@ struct Handoff {
     funding: Funding,
     stack: Option<private_stack::Funding>,
     successor: Option<boot::Successor<Machine>>,
-    first: Option<(private_stack::ArgumentPages, production::Funding)>,
+    first: Option<(production::runtime::Arguments, production::Funding)>,
     early_tables: Option<RegionDescription>,
 }
 
@@ -463,9 +463,10 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
     if let Some(successor) = successor.take() {
         let pool = funding.pend;
         let (arguments, funding) = first.take().unwrap();
-        let writer = arguments.writer(tree, custody, cage);
-        let user = production::user_root(tree, custody, *description, pool);
+        let writer = private_stack::writer(arguments, tree, custody);
+        let user = production::user_root(tree, custody, *description, pool, None);
         let early_tables = tree.boot_tables(early_tables.take().unwrap());
+        unsafe { production::retain(tree, *description, pool) };
         production::enter(
             successor,
             major,

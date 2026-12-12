@@ -5,7 +5,31 @@ use super::{Exposure, Node, Phase, SwitchError, TableError, TableMaterial, Usage
 use crate::memory::mmu::internal::table::live_entry;
 use crate::model::InternalAddress;
 
+/// Original bitmap of borrowed native root slots. Only borrowers pay for it.
+pub struct Prefixes(pub(super) [u64; super::super::format::CLAIM_WORDS]);
+impl Prefixes {
+    pub const fn new() -> Self {
+        Self([0; super::super::format::CLAIM_WORDS])
+    }
+}
+impl Default for Prefixes {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<M: TableMaterial> Usage<'_, '_, M> {
+    pub fn retain_prefixes(&mut self, storage: &'static mut Prefixes) -> Result<(), SwitchError> {
+        if self.loans.is_some()
+            || self.scope.local()?.phase != Phase::Prepared
+            || storage.0.iter().any(|word| *word != 0)
+        {
+            return Err(SwitchError::Scope);
+        }
+        self.loans = Some(storage);
+        Ok(())
+    }
+
     /// Borrow the entire frozen prefix containing this supervisor address.
     /// No address in it is available for private supply, even an empty leaf.
     ///
@@ -34,6 +58,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         {
             return Err(TableError::Scope);
         }
+        let loans = self.loans.as_deref_mut().ok_or(TableError::Exhausted)?;
         let index = format
             .index(address, target.table.level)
             .ok_or(TableError::Layout)?;
@@ -67,7 +92,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             }
             unsafe { entry.write(value) };
             self.tree.layout.available[index / 64] &= !bit;
-            self.loans[index / 64] |= bit;
+            loans.0[index / 64] |= bit;
             Ok(())
         })
     }

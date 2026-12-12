@@ -47,7 +47,7 @@ impl Default for Service {
 #[derive(Clone, Copy)]
 pub struct Endpoint {
     provider: &'static ExecutionProvider,
-    route: &'static RouteAccess,
+    pub(crate) route: &'static RouteAccess,
     service: &'static StartupRoute,
 }
 
@@ -196,7 +196,7 @@ impl Dispatch {
                 }
                 native_fixture!(@observe { crate::entry::boot::observer::after(self,unit); });
             } else {
-                native_fixture!(@observe { crate::entry::boot::observer::idle(self); });
+                native_fixture!(@observe { crate::entry::boot::observer::idle(self,user.as_deref_mut()); });
                 core::hint::spin_loop();
             }
             provider

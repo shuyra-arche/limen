@@ -32,6 +32,7 @@ mod supply;
 
 pub use control::Control;
 pub use edit::{Translation, TranslationPhase};
+pub use local::Prefixes;
 pub use peer::{Peer, PeerSlots, SharedInstallation};
 pub use retained::{QualifiedRoot, RootRetirement};
 
@@ -71,7 +72,7 @@ pub struct Usage<'control, 'scope, M: TableMaterial> {
     tree: QualifiedRoot<M>,
     scope: Scope<'control, 'scope>,
     peers: &'static mut [Option<&'static Peer>],
-    loans: [u64; super::format::CLAIM_WORDS],
+    loans: Option<&'static mut Prefixes>,
     translations: usize,
     supply: Option<supply::Pending<M>>,
     pruning: Option<prune::Pruning<M>>,
@@ -187,7 +188,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
             tree,
             scope: Scope::Local(Installation::prepare(control, previous, next)),
             peers: &mut [],
-            loans: [0; super::format::CLAIM_WORDS],
+            loans: None,
             translations: 0,
             supply: None,
             pruning: None,
@@ -419,7 +420,12 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
                 // has completed maintenance and confirmed withdrawal. Detach the
                 // inherited descriptor before reopening ordinary root operations.
                 unsafe { page.thaw_root(held, borrowed, next) }?;
-                for (word, mut bits) in self.loans.iter().copied().enumerate() {
+                for (word, mut bits) in self
+                    .loans
+                    .iter()
+                    .flat_map(|p| p.0.iter().copied())
+                    .enumerate()
+                {
                     while bits != 0 {
                         let index = word * 64 + bits.trailing_zeros() as usize;
                         descriptor::encode(
