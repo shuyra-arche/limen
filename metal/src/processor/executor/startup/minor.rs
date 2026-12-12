@@ -42,6 +42,8 @@ enum State {
 struct Launch {
     processor: usize,
     stack: usize,
+    #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
+    root: usize,
     entry: fn(usize, usize) -> !,
     argument: usize,
 }
@@ -52,6 +54,8 @@ pub struct Minor {
     state: AtomicU32,
     launch: UnsafeCell<MaybeUninit<Launch>>,
     stack: StackExtent,
+    #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
+    mapped: bool,
     pub(in crate::processor::executor) context: native::MinorContext,
     local: local::Material,
 }
@@ -66,7 +70,46 @@ pub(crate) const STATE_OFFSET: usize = offset_of!(Minor, state);
 pub(crate) const PROCESSOR_OFFSET: usize =
     offset_of!(Minor, launch) + offset_of!(Launch, processor);
 pub(crate) const STACK_OFFSET: usize = offset_of!(Minor, launch) + offset_of!(Launch, stack);
+#[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
+pub(crate) const ROOT_OFFSET: usize = offset_of!(Minor, launch) + offset_of!(Launch, root);
 impl Minor {
+    /// Final Slot address. The launch descriptor and Local remain in the
+    /// permanent image, available before and after enabling translation.
+    ///
+    /// # Safety
+    /// The supplied address is the page-aligned start of this processor's
+    /// private Minor material within Shared. Retain the complete current
+    /// translation and launch dependencies through stop or unknown delivery.
+    /// On x86 retain the original firmware CR3 as the SIPI bridge, including
+    /// the identity-addressed reset page and original launch descriptor.
+    pub const unsafe fn mapped<S: local::LocalSupply, M: Masking>(
+        address: usize,
+        local: &'static ProcessorLocalStorage<S, M>,
+    ) -> Self {
+        Self {
+            state: AtomicU32::new(State::Idle as u32),
+            launch: UnsafeCell::new(MaybeUninit::uninit()),
+            stack: StackExtent::mapped(address, crate::processor::treaty::stack::MINOR),
+            #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
+            mapped: true,
+            context: native::minor_context(),
+            local: local.material(),
+        }
+    }
+
+    #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
+    pub(in crate::processor::executor) fn is_mapped(&self) -> bool {
+        self.mapped
+    }
+
+    #[cfg(target_arch = "riscv64")]
+    pub(in crate::processor) fn active_root(&self) -> bool {
+        self.ready()
+            && self.mapped
+            && native::root()
+                .is_some_and(|root| root == unsafe { (&*self.launch.get()).assume_init_ref() }.root)
+    }
+
     /// Construct a launch record with the original fixed startup materials.
     pub const fn new<const BYTES: usize, S: local::LocalSupply, M: Masking>(
         stack: &'static Stack<BYTES>,
@@ -76,6 +119,8 @@ impl Minor {
             state: AtomicU32::new(State::Idle as u32),
             launch: UnsafeCell::new(MaybeUninit::uninit()),
             stack: stack.extent(),
+            #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
+            mapped: false,
             context: native::minor_context(),
             local: local.material(),
         }
@@ -137,6 +182,12 @@ impl Minor {
         {
             return Err(StartError::Busy);
         }
+        #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
+        let root = if self.is_mapped() {
+            native::root().ok_or(StartError::Rejected(-2))?
+        } else {
+            0
+        };
         self.state
             .compare_exchange(
                 State::Idle as u32,
@@ -149,6 +200,8 @@ impl Minor {
             self.launch.get().write(MaybeUninit::new(Launch {
                 processor,
                 stack: self.stack.top(),
+                #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
+                root,
                 entry,
                 argument,
             }));
@@ -167,7 +220,15 @@ pub(crate) extern "C" fn arrive(processor: usize, minor: &'static Minor) -> ! {
     assert_eq!(processor, launch.processor);
     // `Entered` identifies this CPU as the sole initializer of this resident
     // local record. The terminal vectors cannot observe its partial setup.
-    match unsafe { entry::install(processor, minor.stack_range(), &minor.local) } {
+    #[cfg(target_arch = "riscv64")]
+    let installed = if minor.is_mapped() {
+        unsafe { entry::install_mapped(processor, minor.stack_range(), &minor.local, launch.root) }
+    } else {
+        unsafe { entry::install(processor, minor.stack_range(), &minor.local) }
+    };
+    #[cfg(not(target_arch = "riscv64"))]
+    let installed = unsafe { entry::install(processor, minor.stack_range(), &minor.local) };
+    match installed {
         Ok(_) => {}
         Err(entry::Failure::Entry) => panic!("verified minor entry"),
         Err(entry::Failure::Protection) => panic!("minor processor protection is not idle"),

@@ -160,6 +160,12 @@ pub fn calibrate() -> Result<(), Status> {
     Ok(())
 }
 
+pub fn reset_page() -> usize {
+    let page = TRAMPOLINE.load(Ordering::Acquire);
+    assert!(!page.is_null());
+    page.addr()
+}
+
 /// Reserve a low, executable startup page before firmware services exit.
 pub fn prepare_minor() -> Result<(), Status> {
     calibrate()?;

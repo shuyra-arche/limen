@@ -186,6 +186,28 @@ impl<T: 'static> RuntimeEntry<T> {
 }
 
 impl<Occupancy: 'static> DispatchSet<Occupancy> {
+    /// A translated startup CPU must still have the exact root and stack
+    /// selected by its own permanent launch before Room attachment.
+    pub fn on_mapped_minor(&self) -> bool {
+        #[cfg(target_arch = "riscv64")]
+        {
+            let Some(id) = try_current_processor() else {
+                return false;
+            };
+            let sp = local::stack_pointer();
+            cooperative::masked_integer()
+                && self.records.iter().any(|record| {
+                    record
+                        .minor
+                        .is_some_and(|minor| minor.running_on(id.get(), sp) && minor.active_root())
+                })
+        }
+        #[cfg(not(target_arch = "riscv64"))]
+        {
+            false
+        }
+    }
+
     /// Transfer once to the current Executor's resident dispatcher stack.
     /// The entry can then attach this Executor to Room. Success never returns.
     ///
@@ -227,7 +249,7 @@ impl<Occupancy: 'static> DispatchSet<Occupancy> {
         entry: &'static RuntimeEntry<T>,
     ) -> Result<!, DispatchError> {
         try_current_processor().ok_or(DispatchError::Context)?;
-        if !cooperative_ready_in(context) {
+        if !cooperative_ready_in(context) && !(context.is_none() && self.on_mapped_minor()) {
             return Err(DispatchError::Unsupported);
         }
         if !can_switch() {

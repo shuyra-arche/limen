@@ -44,6 +44,7 @@ pub unsafe trait MinorLayout {
     const STATE: usize;
     const PROCESSOR: usize;
     const STACK: usize;
+    const ROOT: usize;
     const PUBLISHED: u32;
     const ENTERED: u32;
 }

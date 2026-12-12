@@ -97,7 +97,14 @@ pub(in crate::cross) fn qualify_attachment(
     dispatchers: &DispatchSet<Occupancy>,
 ) -> Result<(ProcessorId, LocalExecution<'static, Occupancy>), Error> {
     check_dispatchers(room, dispatchers).map_err(|_| Error::Protection)?;
+    #[cfg(not(limen_target))]
     let local = dispatchers.current_dispatcher()?;
+    #[cfg(limen_target)]
+    let local = if dispatchers.on_mapped_minor() {
+        dispatchers.resident_dispatcher()?
+    } else {
+        dispatchers.current_dispatcher()?
+    };
     if turn_capacity().ok_or(Error::Protection)? < room.settlement_nodes {
         return Err(TurnAcquireError::Capacity.into());
     }

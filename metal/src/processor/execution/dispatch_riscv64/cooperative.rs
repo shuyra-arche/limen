@@ -21,6 +21,10 @@ pub(in crate::processor::execution) fn ready() -> bool {
                 .is_some_and(|runtime| runtime.covers_enabled()))
 }
 
+pub(in crate::processor::execution) fn masked_integer() -> bool {
+    (execution().integer)(status()) && supervisor::all_masked()
+}
+
 /// A fixed-local supervisor Unit may switch stacks in its original
 /// confirmed working tree. IRQ-driven entry and terminal stack coverage
 /// retain their separate admission, so every individual source stays masked.

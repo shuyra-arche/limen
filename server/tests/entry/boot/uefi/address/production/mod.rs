@@ -84,7 +84,7 @@ static LOCAL: ProcessorLocalStorage<
     limen_server::utils::sync::treaty::Supply<16>,
     ProcessorMasking,
 > = ProcessorLocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&SECONDARY.minor, &LOCAL);
+static MINOR: Minor = unsafe { Minor::mapped(runtime::PEER_MINOR, &LOCAL) };
 static RELEASE_MINOR: AtomicBool = AtomicBool::new(false);
 static mut MINOR_ENTRY: Option<fn(usize, usize) -> !> = None;
 #[cfg(target_arch = "aarch64")]
@@ -135,6 +135,19 @@ fn prepare_map(
     let (format, levels) = machine.low();
     #[cfg(target_arch = "x86_64")]
     {
+        // H0 writes the reset prefix through a non-executable mapping.
+        // The AP executes it only under the retained firmware identity root.
+        let reset = uefi_fixture::q35::reset_page();
+        tables.map_with_rights(
+            format,
+            lower,
+            levels,
+            reset,
+            reset,
+            LeafAccess::ReadWrite,
+            Memory::Normal,
+            Privilege::Kernel,
+        );
         let address = x86_stop::apic();
         tables.map_with_rights(
             format,
@@ -200,7 +213,17 @@ fn prepare_map(
 }
 
 pub fn check(mut boot: Boot<'_>) -> ! {
-    let view = uefi_fixture::check_handoff(&boot, Some(&MINOR));
+    let view = uefi_fixture::check_handoff(&boot, None);
+    // The launch SP is virtual. Qualify the original physical backing here
+    // and check the exact translated SP again on the entering processor.
+    let backing = SECONDARY.minor.range();
+    assert!(
+        boot.image()
+            .covers(extent(backing.start as u64, backing.end as u64))
+    );
+    let major = boot.stack_range();
+    assert!(major.end <= backing.start || backing.end <= major.start);
+    assert!(backing.start.is_multiple_of(PAGE) && backing.end.is_multiple_of(PAGE));
     let mut startup = uefi_fixture::inspect(&boot, &view);
     let peer = uefi_fixture::target();
     #[cfg(target_arch = "aarch64")]
@@ -262,12 +285,6 @@ pub fn check(mut boot: Boot<'_>) -> ! {
         },
     };
     let machine = native::Machine::current(boot.processor(), &image);
-    // The minor retains the original firmware mapping and is released to
-    // ordinary Room attachment only after Seal. It never selected either
-    // newly built construction root. Neither processor owns a DMA requester.
-    unsafe { MINOR.start(peer, wait_minor, 0, &mut startup) }.unwrap();
-    wait(ticks_per_second, || MINOR.ready());
-    uefi_fixture::inspect_started(&startup, peer);
     unsafe {
         ptr::with_exposed_provenance_mut::<u8>(base).write_bytes(0, (2 * TABLES + 4) * PAGE);
         user::install(user_pages);
@@ -350,8 +367,13 @@ pub fn check(mut boot: Boot<'_>) -> ! {
             owner: tree,
             format,
         }));
-        runtime::install();
     }
+    // The final tree is immutable and retained through peer stop. Firmware
+    // still owns the reset bridge. Neither temporary tree is a peer root.
+    unsafe { MINOR.start(peer, wait_minor, 0, &mut startup) }.unwrap();
+    wait(ticks_per_second, || MINOR.ready());
+    uefi_fixture::inspect_started(&startup, peer);
+    unsafe { runtime::install() };
     let platform = scenario::Platform {
         check_context,
         retire,
@@ -690,6 +712,9 @@ fn retire(runtime: &Runtime) {
 
 fn wait_minor(processor: usize, argument: usize) -> ! {
     uefi_fixture::check_minor(&MINOR, processor);
+    check_context();
+    assert_eq!(MINOR.stack_range().start, runtime::addresses()[1]);
+    unsafe { runtime::install() };
     while !RELEASE_MINOR.load(Acquire) {
         core::hint::spin_loop();
     }

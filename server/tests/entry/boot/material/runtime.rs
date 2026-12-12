@@ -1,6 +1,6 @@
 //! Slot pages for the two processors of the sealed images. Their backing is
-//! packed in the image without guard or stride padding. Only a CPU still on
-//! its original firmware mapping uses the startup alias.
+//! packed in the image without guard or stride padding. Both CPUs use
+//! their final virtual stack before the first ordinary dispatcher entry.
 use core::{
     alloc::Layout,
     cell::UnsafeCell,
@@ -17,6 +17,13 @@ use metal::{
 };
 
 const PAGE: usize = PAGE_BYTES as usize;
+#[cfg(target_arch = "x86_64")]
+const ROOT_BASE: usize = 1 << 39;
+#[cfg(target_arch = "aarch64")]
+const ROOT_BASE: usize = 0xffff_0000_0000_0000;
+#[cfg(target_arch = "riscv64")]
+const ROOT_BASE: usize = super::super::STABLE;
+pub(super) const PEER_MINOR: usize = ROOT_BASE + 2 * WIDTH as usize + 2 * PAGE;
 
 #[repr(C, align(4096))]
 struct Header(AtomicUsize);
@@ -96,6 +103,14 @@ pub(crate) unsafe fn prepare(
         processors,
     })
     .unwrap();
+    let mut index = 0;
+    plan.positions(ProcessorId::new(peer), |p| {
+        if index == 1 {
+            assert_eq!(p.start as usize, PEER_MINOR);
+        }
+        index += 1;
+    })
+    .unwrap();
     unsafe { (&mut *(&raw mut PLAN)).write(plan) }
 }
 
@@ -116,7 +131,7 @@ pub(super) fn addresses() -> [usize; 4] {
             index += 1;
         })
         .unwrap();
-    assert_eq!(addresses[0], plan().slots().start() as usize);
+    assert_eq!(addresses[0], plan().slot(id).unwrap() as usize);
     assert_eq!(
         unsafe { &*ptr::with_exposed_provenance::<Header>(addresses[0]) }
             .0
@@ -126,8 +141,7 @@ pub(super) fn addresses() -> [usize; 4] {
     addresses
 }
 
-/// Use the high slot only after the original CPU has installed the new root.
-/// Keep the peer on its original firmware alias for bare/firmware execution.
+/// Called by each processor after confirming its own final controls.
 pub(super) unsafe fn install() {
     let address = addresses()[2];
     let trap = unsafe { &*ptr::with_exposed_provenance::<RuntimeTrap>(address) };
@@ -142,7 +156,9 @@ pub(super) unsafe fn supply<T>(set: &mut Dispatchers<T, 2>) {
     set.supply_panic(0, unsafe { &mut *ptr::with_exposed_provenance_mut(panic) })
         .ok()
         .unwrap();
-    set.supply_panic(1, unsafe { &mut *super::SECONDARY.panic.get() })
-        .ok()
-        .unwrap();
+    set.supply_panic(1, unsafe {
+        &mut *ptr::with_exposed_provenance_mut(panic + WIDTH as usize)
+    })
+    .ok()
+    .unwrap();
 }

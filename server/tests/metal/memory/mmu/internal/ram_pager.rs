@@ -309,7 +309,7 @@ pub(super) fn start(
     finish();
     assert_eq!(nest.recovery_decision(retry), Ok(RecoveryDecision::Waiting));
     inspect.release().unwrap();
-    super::super::context_authority::child(context_supply, revoke.pend_id())
+    context_child(context_supply, revoke.pend_id())
         .reclaim(Fast)
         .unwrap();
 
@@ -659,4 +659,19 @@ pub(super) fn restore(
         "PASS ram-pager original-writer=1 two-retirements=1 independent-receive=1 candidate-fill=1 restore=1 original-instruction=1 sentinel=1 replay=1 claim-takeover=1 cancelled-wait=1 source-closed=1 material-busy=1 failed-save-fill=1\n",
     );
     page
+}
+
+fn context_child(
+    supply: &'static PendPool<DeckPermit>,
+    original: pend::PendId,
+) -> pend::PooledRecord<DeckPermit> {
+    let mut cursor = pend::RecordCursor::default();
+    for _ in 0..64 {
+        match supply.discover_child(&mut cursor, 64).unwrap() {
+            pend::RecordDiscovery::Found(record) if record.pend_id() == original => return record,
+            pend::RecordDiscovery::Found(_) | pend::RecordDiscovery::More => {}
+            pend::RecordDiscovery::End => break,
+        }
+    }
+    panic!("the exact Context child remains in its original pool")
 }

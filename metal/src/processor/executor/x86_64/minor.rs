@@ -25,6 +25,7 @@ use super::startup;
 #[derive(Clone, Copy)]
 pub(super) struct Launch {
     gdt: Descriptor,
+    bridge: usize,
     code: u16,
 }
 
@@ -32,12 +33,17 @@ impl Launch {
     pub(super) fn observe() -> Self {
         Self {
             gdt: machine::current_gdt(),
+            bridge: unsafe { Controls::current() }.cr3,
             code: machine::current_code(),
         }
     }
 }
 
 pub type DeliveryError = isize;
+pub(in crate::processor::executor) fn root() -> Option<usize> {
+    let controls = unsafe { Controls::current() };
+    (controls.four_level_untagged() && controls.cr3 != 0).then_some(controls.cr3)
+}
 
 pub(in crate::processor::executor) struct MinorContext;
 pub(in crate::processor::executor) const fn minor_context() -> MinorContext {
@@ -68,6 +74,7 @@ unsafe impl MinorLayout for Layout {
     const STATE: usize = launch::STATE_OFFSET;
     const PROCESSOR: usize = launch::PROCESSOR_OFFSET;
     const STACK: usize = launch::STACK_OFFSET;
+    const ROOT: usize = launch::ROOT_OFFSET;
     const PUBLISHED: u32 = launch::PUBLISHED;
     const ENTERED: u32 = launch::ENTERED;
 }
@@ -97,7 +104,11 @@ pub(in crate::processor::executor) unsafe fn wake_minor(
             gdt_base: low(gdt.base)?,
             // Preserve PAE, PGE, OSFXSR and OSXMMEXCPT for the first Rust frame.
             cr4: (controls.cr4 as u32) & 0x6a0,
-            cr3: low(controls.cr3)?,
+            cr3: low(if slot.is_mapped() {
+                original.bridge
+            } else {
+                controls.cr3
+            })?,
             efer: (controls.efer as u32 & (1 << 11)) | (1 << 8),
             cr0: controls.cr0 as u32,
             slot: low(ptr::from_ref(slot).expose_provenance())?,

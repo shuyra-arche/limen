@@ -48,3 +48,26 @@ pub(crate) unsafe fn install(
 pub(crate) fn matches_identity(processor: usize) -> bool {
     native::matches_identity(processor)
 }
+
+/// The descriptor was claimed on this hart and the assembly prefix has
+/// selected its frozen root before the first Rust instruction.
+#[cfg(target_arch = "riscv64")]
+pub(super) unsafe fn install_mapped(
+    processor: usize,
+    stack: Range<usize>,
+    material: &local::Material,
+    root: usize,
+) -> Result<&'static local::Executor, Failure> {
+    use crate::memory::mmu::internal::riscv64::context::Context;
+    let expected = Context::from_bits(root as u64).ok_or(Failure::Entry)?;
+    if expected.root().is_none() || !stack.contains(&local::stack_pointer()) {
+        return Err(Failure::Entry);
+    }
+    let controls = native::initial_in(expected).ok_or(Failure::Entry)?;
+    let entry = Entry::admit(controls, diagnostic::stack_range()).ok_or(Failure::Entry)?;
+    let local = unsafe { material.install(processor, entry) };
+    if !can_switch() {
+        return Err(Failure::Protection);
+    }
+    Ok(local)
+}

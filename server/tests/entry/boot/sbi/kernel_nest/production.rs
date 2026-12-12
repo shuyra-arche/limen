@@ -174,7 +174,7 @@ static PRIMARY: runtime::Storage =
 static SECONDARY: runtime::Storage =
     runtime::Storage::new(RuntimeTrap::new(BOOT_HOOK.entry(), Sources::All));
 static MINOR_LOCAL: LocalStorage<8> = LocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&SECONDARY.minor, &MINOR_LOCAL);
+static MINOR: Minor = unsafe { Minor::mapped(runtime::PEER_MINOR, &MINOR_LOCAL) };
 static RELEASE_MINOR: AtomicBool = AtomicBool::new(false);
 static MINOR_WAITING: AtomicBool = AtomicBool::new(false);
 static MINOR_ATTACHED: AtomicBool = AtomicBool::new(false);
@@ -649,7 +649,9 @@ fn work_entry(current: &mut Current) -> u64 {
 fn late_minor(processor: usize, _: usize) -> ! {
     let first = unsafe { (&*(&raw const FIRST)).assume_init_ref() };
     assert_eq!(processor, first.minor.0);
-    assert_eq!(Context::current(), Some(Context::BARE));
+    assert_eq!(Context::current(), Some(first.original));
+    assert_eq!(MINOR.stack_range().start, runtime::addresses()[1]);
+    unsafe { runtime::install() };
     let prepared = unsafe { (&*(&raw const PREPARED)).assume_init_ref() };
     unsafe { prepared.enter_minor(&MINOR_RUNTIME) }.unwrap()
 }
