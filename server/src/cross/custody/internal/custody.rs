@@ -32,6 +32,28 @@ pub struct Material<'control, 'scope> {
 pub type Custody<'control, 'scope> = super::super::Custody<Material<'control, 'scope>>;
 
 impl<'c, 's> Custody<'c, 's> {
+    /// # Safety
+    /// The permanent lender must retain the whole immutable supervisor
+    /// prefix until the last target is withdrawn.
+    pub unsafe fn lend_prefix(
+        &self,
+        target: &mut Usage<'_, '_, CellPage>,
+        address: metal::model::InternalAddress,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        unsafe { target.inherit(&self.payload.root, address, mode) }.map_err(Error::Table)
+    }
+
+    /// # Safety
+    /// Exclude target users and preserve the original shared switch path.
+    pub unsafe fn pause_local(&mut self) -> Result<(), Error> {
+        unsafe { self.payload.root.pause() }.map_err(Error::Switch)
+    }
+    /// # Safety
+    /// Only the original local owner may resume, with both trees retained.
+    pub unsafe fn resume_local(&mut self) -> Result<(), Error> {
+        unsafe { self.payload.root.resume() }.map_err(Error::Switch)
+    }
     pub(crate) fn installed_usage(&self) -> &Usage<'c, 's, CellPage> {
         &self.payload.root
     }

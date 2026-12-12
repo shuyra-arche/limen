@@ -169,7 +169,7 @@ impl Dispatch {
         )
     }
 
-    pub fn run(self) -> ! {
+    pub fn run(self, mut user: Option<&mut crate::entry::boot::KernelRoot>) -> ! {
         let Self {
             units,
             room,
@@ -180,7 +180,15 @@ impl Dispatch {
             additional,
         } = self;
         loop {
-            if let Some(occupancy) = entry::enter(units, room, set, terminal).expect("Room Enter") {
+            if let Some(occupancy) = entry::enter_local(
+                units,
+                room,
+                set,
+                terminal,
+                user.as_deref_mut().map(|root| &mut root.custody),
+            )
+            .expect("Room Enter")
+            {
                 let unit = occupancy.unit();
                 leave::vacate(units, room, set, occupancy).expect("Room Leave");
                 if units.lifecycle(unit) == Ok(Lifecycle::Ending) {

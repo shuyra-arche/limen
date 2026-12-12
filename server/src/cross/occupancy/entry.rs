@@ -39,6 +39,26 @@ pub fn enter(
     dispatchers: &DispatchSet<Occupancy>,
     terminal: Terminal,
 ) -> Result<Option<Occupancy>, Error> {
+    enter_local(units, room, dispatchers, terminal, None)
+}
+
+use crate::cross::custody::internal::Custody;
+struct Restore<'a>(&'a mut Custody<'static, 'static>);
+impl Drop for Restore<'_> {
+    fn drop(&mut self) {
+        // Native departure already returned to the shared Minor. There is
+        // no ordinary dispatch or service work under a private User root.
+        unsafe { self.0.pause_local() }.expect("restore dispatcher root");
+    }
+}
+
+pub(crate) fn enter_local(
+    units: &'static UnitPool,
+    room: &'static Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    terminal: Terminal,
+    target: Option<&mut Custody<'static, 'static>>,
+) -> Result<Option<Occupancy>, Error> {
     let (id, local) = if units.profile == KernelProfile::Context {
         check_dispatchers(room, dispatchers)?;
         dispatchers.resident_dispatcher()?
@@ -60,6 +80,21 @@ pub fn enter(
         return Ok(None);
     };
     let unit = candidate.unit();
+    // The nomination alone grants no execution. Resume only the exact
+    // retained owner, then revalidate the candidate and real controls
+    // under the original joint Turn before occupation.
+    let _restore = match (target, memory) {
+        (Some(owner), Some(origin))
+            if owner.execution_binding().original.id == origin.original.id =>
+        {
+            if !local.on_dispatcher_stack() {
+                return Err(Error::Protection);
+            }
+            unsafe { owner.resume_local() }?;
+            Some(Restore(owner))
+        }
+        _ => None,
+    };
     let native = memory.map(Binding::native).transpose()?;
     if native.is_some() && !metal::processor::treaty::cooperative_ready_in(native) {
         return Err(Error::Unsupported);

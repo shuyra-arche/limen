@@ -113,6 +113,7 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
     major: Major,
     binding: Binding,
     grant: HoldingAccess<DeckPermit>,
+    target: &mut super::KernelRoot,
     terminal: Terminal,
     payload: Payload,
     funding: Supply<S, A, P, D>,
@@ -216,18 +217,22 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
     .unwrap();
     static mut POSITION: crate::basis::unit::FirstAdmission =
         crate::basis::unit::FirstAdmission::new();
+    let user_binding = target.custody.execution_binding();
+    assert_ne!(binding.context().nest(), user_binding.context().nest());
     let (user, position) = unsafe {
+        target.custody.resume_local().expect("private User root");
         create_first_user_local(
             units,
             crate::entry::hook::user(image),
-            binding,
-            grant,
+            user_binding,
+            target.permit,
             user_cage.reference(),
             &mut *(&raw mut POSITION),
         )
     }
     .map_err(|failure| failure.0)
     .unwrap();
+    unsafe { target.custody.pause_local() }.expect("return to permanent root");
     native_fixture!(@observe { assert!(admission::submit(units, room, user).is_err());assert!(position.decision().is_none()); });
     let kernel_admission = admission::submit(units, room, kernel).unwrap();
     for (job, handle) in work.iter_mut().zip(handles.iter_mut()) {
@@ -293,6 +298,7 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
         ))
     };
     let startup = Startup {
+        user_binding,
         units,
         room,
         dispatchers,

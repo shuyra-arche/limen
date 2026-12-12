@@ -238,21 +238,6 @@ impl Trees {
         );
     }
 
-    pub(super) fn map_user(&mut self, va: usize, pa: usize, access: LeafAccess) {
-        let Some(leaf) = self.plan(va as u64) else {
-            return;
-        };
-        let index = FORMAT.index(InternalAddress::new(va as u64), 0).unwrap();
-        let physical = PhysicalAddress::new(pa as u64);
-        let owned = physical.range(ByteLength::new(PAGE)).unwrap();
-        unsafe {
-            metal::memory::mmu::internal::riscv64::map_user_page(
-                leaf.table, leaf.id, index, owned, physical, access, Fast,
-            )
-        }
-        .unwrap();
-    }
-
     pub(super) fn identity(&mut self, region: PhysicalRange, access: LeafAccess) {
         assert!(
             region.start().get().is_multiple_of(PAGE) && region.end().get().is_multiple_of(PAGE)
@@ -461,6 +446,12 @@ impl BootTables {
 }
 
 impl Owner {
+    pub(super) fn supply(&mut self, level: usize, base: u64) -> super::boot::Node {
+        assert!(self.used < NODES);
+        let node = allocate(self.handle, self.used, level, base);
+        self.used += 1;
+        (node.table, node.id)
+    }
     pub(super) fn table_pages(&self) -> usize {
         self.used
     }

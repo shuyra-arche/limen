@@ -237,27 +237,56 @@ limen_seal_first_user:
     length=const 88+runtime::JOBS*64,
 );
 
-pub(super) fn map_user(tree: &mut tables::Trees) {
-    tree.map_user(
-        USER_TEXT,
-        (&raw const limen_seal_first_user).addr(),
-        LeafAccess::ReadExecute,
-    );
-    tree.map_user(
-        USER_STACK,
-        unsafe { (&raw const USER_STACK_PAGE.0).addr() },
-        LeafAccess::ReadWrite,
-    );
-    tree.map_user(
-        USER_DATA,
-        private_stack::ARGUMENT_RAM as usize,
-        LeafAccess::ReadOnly,
-    );
-    tree.map_user(
-        USER_MANIFEST,
-        (private_stack::ARGUMENT_RAM + PAGE) as usize,
-        LeafAccess::ReadOnly,
-    );
+#[inline(never)]
+pub(super) fn user_root(
+    tree: &mut tables::Owner,
+    home: &private_stack::ResidentCustody,
+    description: super::RiscvMmu<'static>,
+    pool: &'static limen_server::basis::pend::PendPool<DeckPermit>,
+) -> &'static mut boot::KernelRoot {
+    use metal::model::InternalAddress;
+    static mut FIRST: boot::UserStorage = boot::UserStorage::new();
+    let leaves = [
+        (
+            USER_TEXT,
+            (&raw const limen_seal_first_user).addr(),
+            LeafAccess::ReadExecute,
+        ),
+        (
+            USER_STACK,
+            unsafe { (&raw const USER_STACK_PAGE.0).addr() },
+            LeafAccess::ReadWrite,
+        ),
+        (
+            USER_DATA,
+            private_stack::ARGUMENT_RAM as usize,
+            LeafAccess::ReadOnly,
+        ),
+        (
+            USER_MANIFEST,
+            (private_stack::ARGUMENT_RAM + PAGE) as usize,
+            LeafAccess::ReadOnly,
+        ),
+    ];
+    let format = metal_riscv64::mmu::format::internal(tables::FORMAT);
+    let (table, id) =
+        unsafe { boot::user_tree::<3>(format, &leaves, |level, base| tree.supply(level, base)) };
+    let current = Context::current().unwrap();
+    let control = unsafe { super::admit_boot_successor(description, current) }.unwrap();
+    unsafe {
+        (&mut *(&raw mut FIRST)).publish(control, pool, |control| {
+            let mut usage = boot::Resident::prepare(table, id, control, super::Fast).unwrap();
+            for address in [(&raw const limen_seal_first_user).addr(), super::STABLE] {
+                home.lend_prefix(
+                    &mut usage,
+                    InternalAddress::new(address as u64),
+                    super::Fast,
+                )
+                .unwrap();
+            }
+            usage
+        })
+    }
 }
 
 pub(super) fn identities(boot: &guest::Boot<'_>) -> [usize; COUNT] {
@@ -289,6 +318,7 @@ pub(super) fn enter(
     custody: &'static mut private_stack::ResidentCustody,
     grant: HoldingAccess<DeckPermit>,
     original: Context,
+    user: &'static mut boot::KernelRoot,
     writer: private_stack::ArgumentWriter,
     (funding, early_tables): (Funding, tables::BootTables),
 ) -> ! {
@@ -325,6 +355,7 @@ pub(super) fn enter(
     }
     let direct = unsafe { runtime::input(funding.allowance, funding.direct) };
     let installed = boot::Installed {
+        user,
         binding,
         grant,
         direct,

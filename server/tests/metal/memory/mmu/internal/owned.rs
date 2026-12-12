@@ -40,7 +40,7 @@ const PAGE: u64 = 4096;
 const LEVELS: usize = 4;
 
 static SPENDING: InitialSpend = InitialSpend::for_page_tables();
-const SPARES: usize = if cfg!(target_arch = "aarch64") { 10 } else { 5 };
+const SPARES: usize = 10;
 static CONSTRUCTION: [AllocationConstruction; LEVELS + SPARES] =
     [const { AllocationConstruction::new() }; LEVELS + SPARES];
 static CELLS: [CellStorage; LEVELS + SPARES] =

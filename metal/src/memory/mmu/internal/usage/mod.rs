@@ -19,6 +19,7 @@ mod edit;
 #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
 mod firmware_branch;
 mod installation;
+mod local;
 #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 mod owned_lower;
 #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
@@ -70,6 +71,7 @@ pub struct Usage<'control, 'scope, M: TableMaterial> {
     tree: QualifiedRoot<M>,
     scope: Scope<'control, 'scope>,
     peers: &'static mut [Option<&'static Peer>],
+    loans: [u64; super::format::CLAIM_WORDS],
     translations: usize,
     supply: Option<supply::Pending<M>>,
     pruning: Option<prune::Pruning<M>>,
@@ -185,6 +187,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
             tree,
             scope: Scope::Local(Installation::prepare(control, previous, next)),
             peers: &mut [],
+            loans: [0; super::format::CLAIM_WORDS],
             translations: 0,
             supply: None,
             pruning: None,
@@ -416,6 +419,16 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
                 // has completed maintenance and confirmed withdrawal. Detach the
                 // inherited descriptor before reopening ordinary root operations.
                 unsafe { page.thaw_root(held, borrowed, next) }?;
+                for (word, mut bits) in self.loans.iter().copied().enumerate() {
+                    while bits != 0 {
+                        let index = word * 64 + bits.trailing_zeros() as usize;
+                        descriptor::encode(
+                            private_entry(page, held, index).expect("retained prefix"),
+                            0,
+                        );
+                        bits &= bits - 1;
+                    }
+                }
                 if let Some(branch) = borrowed {
                     descriptor::encode(
                         private_entry(page, held, branch.index).expect("original retained branch"),

@@ -238,6 +238,9 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
         {
             return Err((self, TableError::State));
         }
+        if self.loans.iter().any(|word| *word != 0) {
+            return Err((self, TableError::Scope));
+        }
         let transferable = self
             .tree
             .root

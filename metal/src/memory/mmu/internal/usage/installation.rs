@@ -13,6 +13,9 @@ pub(super) enum Phase {
     Prepared,
     Installing,
     Installed,
+    Pausing,
+    Paused,
+    Resuming,
     Restoring,
     Restored,
 }
@@ -94,7 +97,7 @@ impl<'control, 'scope> Installation<'control, 'scope> {
         Ok(())
     }
 
-    unsafe fn switch(&mut self, from: Context, to: Context) -> Result<(), SwitchError> {
+    pub(super) unsafe fn switch(&mut self, from: Context, to: Context) -> Result<(), SwitchError> {
         let installed = match self.control.pending() {
             Some(pair) if pair == (from, to) => unsafe { self.control.retry() }?,
             Some(_) => return Err(SwitchError::Unconfirmed),

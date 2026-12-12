@@ -157,7 +157,7 @@ extern "win64" fn run(trip: *mut ()) {
     unsafe { native::expect_unmapped(GUARD) };
 
     let arena = NonNull::new(ptr::with_exposed_provenance_mut(original)).unwrap();
-    let [Some(unused), Some(leaf), Some(l1), Some(l2), Some(root)] = tree.spares else {
+    let [Some(unused), Some(leaf), Some(l1), Some(l2), Some(root), ..] = tree.spares else {
         unreachable!("one retired and four live table allocations")
     };
     let nodes = [leaf, l1, l2, root];

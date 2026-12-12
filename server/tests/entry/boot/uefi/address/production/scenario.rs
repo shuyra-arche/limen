@@ -12,6 +12,7 @@ pub(super) const CLOCK_DOMAIN: u64 = 1;
 pub(super) unsafe fn installed(
     binding: Binding,
     grant: HoldingAccess<DeckPermit>,
+    user: &'static mut limen_server::entry::boot::KernelRoot,
     funding: limen_server::entry::boot::Direct,
     ticks_per_second: u64,
 ) -> Installed<3, 2, 3, 2> {
@@ -32,6 +33,7 @@ pub(super) unsafe fn installed(
         })
     };
     Installed {
+        user,
         binding,
         grant,
         direct: funding,

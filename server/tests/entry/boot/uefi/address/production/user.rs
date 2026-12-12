@@ -7,10 +7,7 @@ use super::{
 use core::{arch::global_asm, ptr};
 use metal::{memory::mmu::treaty::LeafAccess, processor::treaty::user::Image};
 
-#[cfg(target_arch = "aarch64")]
-const TEXT: usize = 0x1_2000_0000;
-#[cfg(target_arch = "x86_64")]
-const TEXT: usize = 1 << 39;
+const TEXT: usize = 2 << 39;
 const STACK: usize = TEXT + 2 * PAGE;
 const DATA: usize = TEXT + 3 * PAGE;
 const MANIFEST: usize = DATA + PAGE;

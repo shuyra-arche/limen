@@ -57,6 +57,7 @@ pub struct Successor<P> {
 }
 
 pub struct Installed<const S: usize, const A: usize, const P: usize, const D: usize> {
+    pub user: &'static mut super::KernelRoot,
     pub binding: Binding,
     pub grant: HoldingAccess<DeckPermit>,
     pub direct: super::Direct,
@@ -100,6 +101,7 @@ pub fn major<P: Platform>(admission: metal::boot::treaty::Admission<'_>) -> ! {
 }
 
 struct Transfer {
+    user: core::cell::Cell<Option<&'static mut super::KernelRoot>>,
     startup: Startup,
     seal: Seal,
     dispatch: Dispatch,
@@ -128,6 +130,7 @@ impl<P: Platform> Successor<P> {
         ) -> minor::Delivery,
     ) -> ! {
         let Installed {
+            user,
             binding,
             grant,
             direct,
@@ -150,7 +153,7 @@ impl<P: Platform> Successor<P> {
 
         let pools = unsafe { direct.install(self.plan) }.expect("Direct metadata");
         let (startup, dispatch, launches) = founding::found(
-            &mut seal, major, binding, grant, terminal, payload, supply, pools, arguments,
+            &mut seal, major, binding, grant, user, terminal, payload, supply, pools, arguments,
         );
         close();
         seal.check(startup).expect("initial Room");
@@ -161,6 +164,7 @@ impl<P: Platform> Successor<P> {
             (&mut *(&raw mut ENTRY)).write(RuntimeEntry::new(
                 arrive::<P>,
                 Transfer {
+                    user: core::cell::Cell::new(Some(user)),
                     startup,
                     seal,
                     dispatch,
@@ -187,6 +191,7 @@ impl<P: Platform> Successor<P> {
 
 fn arrive<P: Platform>(transfer: &'static Transfer) -> ! {
     let Transfer {
+        user,
         startup,
         seal,
         dispatch,
@@ -212,5 +217,5 @@ fn arrive<P: Platform>(transfer: &'static Transfer) -> ! {
     native_fixture!(@observe { super::observer::wait_peer(); });
     participation::attach_in(dispatch.room, dispatch.set, startup.binding).expect("major Attach");
     native_fixture!(@observe { super::observer::attached(); });
-    dispatch.run()
+    dispatch.run(Some(user.take().expect("unique local installation")))
 }

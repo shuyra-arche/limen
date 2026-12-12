@@ -335,7 +335,6 @@ fn construct(
                     },
                 )
                 .unwrap();
-            production::map_user(tree);
         }
     };
     populate(&mut tree);
@@ -462,8 +461,10 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
         private_stack::run(major, custody, mapping, grant, *terminal, current.bits());
     }
     if let Some(successor) = successor.take() {
+        let pool = funding.pend;
         let (arguments, funding) = first.take().unwrap();
         let writer = arguments.writer(tree, custody, cage);
+        let user = production::user_root(tree, custody, *description, pool);
         let early_tables = tree.boot_tables(early_tables.take().unwrap());
         production::enter(
             successor,
@@ -471,6 +472,7 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
             custody,
             grant,
             current,
+            user,
             writer,
             (funding, early_tables),
         );
