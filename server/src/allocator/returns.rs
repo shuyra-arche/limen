@@ -1,8 +1,8 @@
 //! Independently prepaid Return positions and retained settlement history.
 
 use crate::{
-    identity::treaty::Key,
     sync::treaty::{TurnLock, TurnMode, TurnWorkspace},
+    utils::identity::treaty::Key,
 };
 use metal::model::PhysicalRange;
 

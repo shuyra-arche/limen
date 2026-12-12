@@ -11,8 +11,8 @@ use crate::{
         sign::{Member, RegistrationId, WaitOutcome},
         unit::{Observation, ObservationLocator, UnitId},
     },
-    identity::treaty::Slot,
     sync::treaty::{TurnAccess, TurnPlan},
+    utils::identity::treaty::Slot,
 };
 
 use super::{

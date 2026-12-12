@@ -1,8 +1,8 @@
 //! The admitted range facts and original delayed admission authority.
 
 use crate::{
-    identity::treaty::Slot,
     sync::treaty::{TurnMode, TurnWorkspace},
+    utils::identity::treaty::Slot,
 };
 use core::sync::atomic::Ordering::{Acquire, Release};
 use metal::model::PhysicalRange;

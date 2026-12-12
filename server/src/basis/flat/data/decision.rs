@@ -2,7 +2,7 @@
 use super::{FlatId, HeldAt, Publication};
 use crate::{
     basis::cell::{CareId, UseId},
-    identity::treaty::Key,
+    utils::identity::treaty::Key,
 };
 use core::num::NonZeroU64;
 

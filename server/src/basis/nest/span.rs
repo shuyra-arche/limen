@@ -6,8 +6,8 @@ use limen_treaty::model::{NestAddress, NestRange};
 
 use crate::{
     basis::pend::{RegisteredUse, Registration},
-    identity::treaty::{Entry, GenerationTable, Key, ReserveError},
     index::{Insertion, Link, Tree},
+    utils::identity::treaty::{Entry, GenerationTable, Key, ReserveError},
 };
 
 use super::{Error, NestId};

@@ -2,7 +2,7 @@ use super::*;
 use core::ptr;
 use std::boxed::Box;
 
-use crate::{basis::pend::RecordObservation, identity::treaty::Generation};
+use crate::{basis::pend::RecordObservation, utils::identity::treaty::Generation};
 
 use crate::{
     allocator::fund_pend_pool,
@@ -513,7 +513,7 @@ fn retained_use_preparation_and_settlement_own_the_exact_reference() {
     let target = UseTarget::new::<u8>(
         ptr::from_ref(original).addr(),
         Generation::FIRST,
-        crate::identity::treaty::Slot::new(0).unwrap(),
+        crate::utils::identity::treaty::Slot::new(0).unwrap(),
         Generation::FIRST,
     );
     let mut shares = std::vec::Vec::new();
@@ -575,7 +575,7 @@ fn retained_use_preparation_and_settlement_own_the_exact_reference() {
 
 #[test]
 fn same_target_uses_unregister_only_the_original_registration() {
-    use crate::identity::treaty::Slot as IdentitySlot;
+    use crate::utils::identity::treaty::Slot as IdentitySlot;
 
     local::supply::<12>();
     let funding = fund_pend_pool::<u8>();
@@ -668,7 +668,7 @@ fn same_target_uses_unregister_only_the_original_registration() {
 
 #[test]
 fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
-    use crate::identity::treaty::Slot as IdentitySlot;
+    use crate::utils::identity::treaty::Slot as IdentitySlot;
 
     local::supply::<12>();
     let funding = fund_pend_pool::<u8>();
@@ -914,8 +914,8 @@ fn racing_derive_and_ancestor_close_has_one_protected_order() {
 
 #[test]
 fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
-    use crate::identity::treaty::Slot as IdentitySlot;
     use crate::sync::treaty::TurnAcquireError;
+    use crate::utils::identity::treaty::Slot as IdentitySlot;
     use std::{sync::mpsc, thread};
 
     local::supply::<12>();
@@ -1066,7 +1066,7 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
 #[test]
 fn use_target_preserves_the_owner_kind_and_full_generation_width() {
     use core::num::NonZeroU64;
-    let slot = crate::identity::treaty::Slot::new(0).unwrap();
+    let slot = crate::utils::identity::treaty::Slot::new(0).unwrap();
     let wide = NonZeroU64::new(1 + u64::from(u32::MAX)).unwrap();
     let first = UseTarget::new::<u8>(7, Generation::FIRST, slot, Generation::FIRST);
     let later = UseTarget::new::<u8>(7, Generation::FIRST, slot, wide);

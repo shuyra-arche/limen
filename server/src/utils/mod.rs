@@ -1,0 +1,3 @@
+//! Server-owned mechanisms shared by Basis, Cross and Entry.
+
+pub(crate) mod identity;

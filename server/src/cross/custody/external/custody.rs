@@ -11,8 +11,8 @@ use crate::basis::{
 use crate::cross::custody::{RootObservation, effect::EffectStorage, internal};
 use {
     crate::{
-        identity::treaty::Slot,
         sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+        utils::identity::treaty::Slot,
     },
     metal::memory::mmu::external::table::Root,
 };

@@ -12,8 +12,8 @@ use super::{ErasedHoldingRef, HeldPend, HoldingAccess};
 #[cfg(test)]
 use crate::sync::treaty::{TurnMode, TurnWorkspace};
 use crate::{
-    identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnLock, TurnPlan},
+    utils::identity::treaty::Generation,
 };
 
 pub struct HoldingPosition {

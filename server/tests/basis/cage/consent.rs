@@ -211,7 +211,7 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
         let target = crate::basis::pend::UseTarget::new::<u32>(
             ptr::from_ref(&domain).addr(),
             Generation::FIRST,
-            crate::identity::treaty::Slot::new(0).unwrap(),
+            crate::utils::identity::treaty::Slot::new(0).unwrap(),
             Generation::FIRST,
         );
         let registered = {

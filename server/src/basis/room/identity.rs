@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU64;
 
-use crate::identity::treaty::Slot;
+use crate::utils::identity::treaty::Slot;
 
 use {
     crate::basis::unit::{Scope as UnitScope, UnitId},

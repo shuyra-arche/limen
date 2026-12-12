@@ -7,8 +7,8 @@ use crate::{
         nest::{DeckId, DeckPermit, Error, MemoId, Nest, NestId, SpanId, ViewId},
         pend::{self, HOLDING_TURNS, HoldingAccess, RegisteredUse, Registration, UseTarget},
     },
-    identity::treaty::{Generation, Key, Slot},
     sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    utils::identity::treaty::{Generation, Key, Slot},
 };
 use limen_treaty::model::NestAddress;
 

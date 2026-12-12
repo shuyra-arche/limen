@@ -15,8 +15,8 @@ use core::{num::NonZeroUsize, ptr};
 
 use crate::{
     basis::pend::HoldingAccess,
-    identity::treaty::{Generation, Slot},
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode},
+    utils::identity::treaty::{Generation, Slot},
 };
 
 use super::{Error, MessageId, Payload, Permit, PullKey, Rights, message::Message};

@@ -3,8 +3,8 @@
 use core::{any::TypeId, num::NonZeroU64};
 
 use crate::{
-    identity::treaty::{Generation, Slot as IdentitySlot},
     sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+    utils::identity::treaty::{Generation, Slot as IdentitySlot},
 };
 
 use super::index::EdgeState;

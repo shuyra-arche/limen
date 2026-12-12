@@ -10,7 +10,7 @@ use super::{
 use {
     crate::{
         basis::{nest::LinkId, sign::SignId},
-        identity::treaty::Slot,
+        utils::identity::treaty::Slot,
     },
     metal::processor::treaty::{DispatchSet, ProcessorId},
 };

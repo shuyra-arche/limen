@@ -9,9 +9,9 @@ pub mod allocator;
 pub mod basis;
 pub mod cross;
 pub mod entry;
-pub(crate) mod identity;
 pub(crate) mod index;
 pub mod sync;
+pub mod utils;
 
 #[cfg(test)]
 extern crate std;

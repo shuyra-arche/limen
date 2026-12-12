@@ -650,7 +650,7 @@ fn issue(
     let consent = receiver.consent(offer, 0, source, permit, Fast).unwrap();
     let owner = Box::leak(Box::new(crate::basis::pend::Root::new()));
     let gate = Box::leak(Box::new(crate::basis::pend::DistributionGate::new()));
-    let generation = crate::identity::treaty::Generation::FIRST;
+    let generation = crate::utils::identity::treaty::Generation::FIRST;
     gate.open(generation);
     let mut workspace = TurnWorkspace::<4>::new();
     let mut plan = workspace.plan();

@@ -9,7 +9,7 @@ use crate::{
         sign::{DeadlineId, TockId},
         unit::UnitId,
     },
-    identity::treaty::Slot,
+    utils::identity::treaty::Slot,
 };
 
 #[derive(Clone, Copy, Eq, PartialEq)]

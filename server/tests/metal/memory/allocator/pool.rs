@@ -2097,7 +2097,7 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
             RootSupply, SweepProgress, UseTarget,
         },
     };
-    use crate::identity::treaty::Generation;
+    use crate::utils::identity::treaty::Generation;
     use std::boxed::Box;
 
     crate::sync::local::supply::<7>();

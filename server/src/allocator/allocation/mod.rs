@@ -8,7 +8,9 @@ pub use storage::MappedStorage;
 
 use core::ptr;
 
-use crate::identity::treaty::{GenerationTable, Key, Reservation as SlotReservation, ReserveError};
+use crate::utils::identity::treaty::{
+    GenerationTable, Key, Reservation as SlotReservation, ReserveError,
+};
 use metal::model::PhysicalRange;
 
 use super::{

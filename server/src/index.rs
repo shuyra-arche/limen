@@ -2,7 +2,7 @@
 
 use core::cmp::Ordering;
 
-use crate::identity::treaty::Slot;
+use crate::utils::identity::treaty::Slot;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Color {

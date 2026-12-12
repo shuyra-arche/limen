@@ -5,8 +5,8 @@ use core::cmp::Ordering;
 use metal::model::{ByteLength, PhysicalRange};
 
 use crate::{
-    identity::treaty::Slot,
     index::{Insertion as Position, Tree},
+    utils::identity::treaty::Slot,
 };
 
 pub(super) use crate::index::Link;

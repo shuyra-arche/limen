@@ -6,7 +6,7 @@ use {
             room::{Error, LeaveDestination, LeaveRequest, Occupancy, Placement},
             sign::DeadlineId,
         },
-        identity::treaty::Slot,
+        utils::identity::treaty::Slot,
     },
     metal::{chrono::treaty::MeterReceipt, processor::treaty::LeaveReceipt},
 };

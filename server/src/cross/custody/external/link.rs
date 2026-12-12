@@ -3,12 +3,12 @@ use super::{Custody, Material};
 
 use crate::basis::nest::{DeckId, DeckOperation, DeckPermit, Error, Nest, NestId, Phase, PierId};
 use crate::basis::nest::{DeckLocator, Exclusion, LinkId, Qualification, ViewId};
-use crate::identity::treaty::Generation;
 use crate::sync::treaty::TurnMode;
+use crate::utils::identity::treaty::Generation;
 use crate::{
     basis::pend::{self, HOLDING_TURNS, HoldingAccess},
-    identity::treaty::Key,
     sync::treaty::TurnWorkspace,
+    utils::identity::treaty::Key,
 };
 use core::{cell::RefCell, num::NonZeroUsize, ptr};
 use metal::memory::access::treaty::command::CommandControl;

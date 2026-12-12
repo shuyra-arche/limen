@@ -7,8 +7,8 @@ use super::super::{
 };
 use super::{HeldPend, HoldingSlot, PositionRef, PreparedPosition};
 use crate::{
-    identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+    utils::identity::treaty::Generation,
 };
 
 /// An exact position observation. A typed projection checks the original

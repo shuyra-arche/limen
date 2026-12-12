@@ -3,7 +3,7 @@ use super::{EffectPosition, Installation, View};
 use super::{ViewEdit, ViewId, ViewPhase, ViewProgress};
 use crate::{
     basis::{cell::UseCandidate, nest::CustodyPosition, pend::RegisteredUse},
-    identity::treaty::Slot,
+    utils::identity::treaty::Slot,
 };
 use crate::{
     basis::{

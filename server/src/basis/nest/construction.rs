@@ -7,8 +7,8 @@ use crate::basis::pend::{
     BranchRevoker, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HoldingAccess, RootSupply,
 };
 use crate::{
-    identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+    utils::identity::treaty::Generation,
 };
 use core::ptr;
 use limen_treaty::model::NestRange;

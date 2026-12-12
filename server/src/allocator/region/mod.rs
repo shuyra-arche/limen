@@ -8,8 +8,8 @@ use super::{
     returns::{ReturnRecord, ReturnScope},
 };
 use crate::{
-    identity::treaty::{Entry, GenerationTable},
     sync::treaty::TurnLock,
+    utils::identity::treaty::{Entry, GenerationTable},
 };
 
 use buddy::{Buddy, Geometry, Root};

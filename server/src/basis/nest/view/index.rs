@@ -5,7 +5,7 @@ use crate::{
         nest::{DeckId, NestId, State},
         pend::{RegisteredUse, Registration, UseTarget},
     },
-    identity::treaty::{Entry, GenerationTable, Key, ReserveError},
+    utils::identity::treaty::{Entry, GenerationTable, Key, ReserveError},
 };
 
 pub(super) struct ViewRecord {

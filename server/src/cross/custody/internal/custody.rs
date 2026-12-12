@@ -14,8 +14,8 @@ use {
             },
             pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
-        identity::treaty::Slot,
         sync::treaty::{TurnMode, TurnWorkspace},
+        utils::identity::treaty::Slot,
     },
     metal::memory::mmu::{internal::Usage, table::TableProgress},
 };

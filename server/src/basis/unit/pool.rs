@@ -3,7 +3,7 @@ use super::{
     End, Error, KernelProfile, Lifecycle, Origin, Record, Scope, State, UnitId,
     continuation::Execution,
 };
-use crate::{identity::treaty::Slot, sync::treaty::TurnLock};
+use crate::{sync::treaty::TurnLock, utils::identity::treaty::Slot};
 use core::num::NonZeroU64;
 
 /// One protected owner of the resident records and their actual material supply.

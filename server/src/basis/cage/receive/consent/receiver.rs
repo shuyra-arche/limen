@@ -5,8 +5,8 @@ use crate::basis::pend::{
     PreparedUse, RootReceipt, Sweep, UseTarget,
 };
 use crate::{
-    identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+    utils::identity::treaty::Generation,
 };
 use core::{any::TypeId, ptr};
 

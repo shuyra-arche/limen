@@ -359,5 +359,5 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/metal/identity/mod.rs"]
+#[path = "../../../../tests/utils/identity/mod.rs"]
 mod tests;

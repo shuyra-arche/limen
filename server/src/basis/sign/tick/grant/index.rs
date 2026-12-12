@@ -5,8 +5,8 @@ use core::cmp::Ordering;
 use super::SignPermit;
 use crate::{
     basis::pend::{HoldingAccess, PendId, WeakGrant},
-    identity::treaty::Slot,
     index::{Link, Tree},
+    utils::identity::treaty::Slot,
 };
 
 type Grant = WeakGrant<SignPermit>;

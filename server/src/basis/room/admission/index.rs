@@ -8,8 +8,8 @@ use crate::basis::{
     unit::UnitId,
 };
 use crate::{
-    identity::treaty::Slot,
     index::{Link, Tree},
+    utils::identity::treaty::Slot,
 };
 use core::{
     num::NonZeroU64,

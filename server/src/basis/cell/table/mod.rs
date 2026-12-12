@@ -8,8 +8,8 @@ use core::mem::MaybeUninit;
 use {
     crate::{
         allocator::treaty::Retired,
-        identity::treaty::Generation,
         sync::treaty::{TurnAccess, TurnLock, TurnPlan},
+        utils::identity::treaty::Generation,
     },
     metal::memory::mmu::{
         table::{self, TableId},

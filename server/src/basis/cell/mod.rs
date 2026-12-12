@@ -9,8 +9,8 @@ use metal::model::{ByteOffset, ByteRange, PhysicalRange};
 use {
     crate::{
         allocator::treaty::{AllocationId, MappedStorage, Plot},
-        identity::treaty::{Entry, Generation, GenerationTable, Key, ReserveError},
         sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+        utils::identity::treaty::{Entry, Generation, GenerationTable, Key, ReserveError},
     },
     metal::memory::access::treaty::ram::{MappedRange, RetainedRange},
 };
@@ -22,7 +22,7 @@ pub use identity::{CellId, Slice};
 mod general;
 use general::{Admission, GeneralRecord, GeneralStorage, Material as GeneralMaterial};
 pub mod table;
-use crate::identity::treaty::Slot;
+use crate::utils::identity::treaty::Slot;
 use table::TableSlot;
 
 struct State {

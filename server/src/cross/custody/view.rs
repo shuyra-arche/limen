@@ -9,8 +9,8 @@ use crate::{
         },
         pend::{HoldingAccess, Registration},
     },
-    identity::treaty::Slot,
     sync::treaty::TurnAccess,
+    utils::identity::treaty::Slot,
 };
 use limen_treaty::model::NestRange;
 

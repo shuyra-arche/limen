@@ -11,8 +11,8 @@ use {
                 ViewId, ViewProgress,
             },
         },
-        identity::treaty::Generation,
         sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+        utils::identity::treaty::Generation,
     },
     metal::memory::mmu::{
         internal::{Peer, PeerSlots, QualifiedRoot, usage::Control as NativeControl},
@@ -369,7 +369,7 @@ impl Association {
                 return Err(Error::Scope);
             }
             let state = held.access(logical.state()).expect("Nest");
-            state.check_custody(id, crate::identity::treaty::Slot::new(0).unwrap())?;
+            state.check_custody(id, crate::utils::identity::treaty::Slot::new(0).unwrap())?;
             let position = state.prepare_link()?;
             let Some(Residence::Offered { tree, .. }) = original.state(held)?.residence.take()
             else {
@@ -723,7 +723,7 @@ impl super::Custody<'_, '_> {
                     slot: core::num::NonZeroUsize::new(core::ptr::from_ref(peer).addr())
                         .expect("permanent peer slot"),
                 },
-                generation: crate::identity::treaty::Generation::FIRST,
+                generation: crate::utils::identity::treaty::Generation::FIRST,
             };
             let returned = self.payload.source.state(held)?.peers[index].replace(PeerUse {
                 native: peer,

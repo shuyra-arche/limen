@@ -246,8 +246,8 @@ fn accepted_completion_retains_record_after_last_external_grant() {
             sign::{Member, Tocks, WaitSetId},
             unit::{Observation, ObservationLocator, UnitRights},
         },
-        identity::treaty::Generation,
         sync::treaty::{TurnMode, TurnWorkspace},
+        utils::identity::treaty::Generation,
     };
 
     let (mut units, _) = records::<2>();

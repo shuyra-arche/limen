@@ -11,8 +11,8 @@ use metal::model::{Alignment, ByteLength, PhysicalRange};
 
 use {
     crate::{
-        identity::treaty::{Entry, Generation, Slot},
         sync::treaty::TurnLock,
+        utils::identity::treaty::{Entry, Generation, Slot},
     },
     metal::memory::access::treaty::ram::MappedRange,
 };

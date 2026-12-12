@@ -5,7 +5,7 @@ use crate::basis::cell::{
 };
 use crate::{
     allocator::treaty::Retired,
-    identity::treaty::{Generation, Key, Slot},
+    utils::identity::treaty::{Generation, Key, Slot},
 };
 use core::mem::MaybeUninit;
 

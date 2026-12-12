@@ -8,7 +8,7 @@ members = [
     "metal/aarch64",
     "metal/x86_64",
     "metal/platform",
-    "server/tests/metal/identity/host",
+    "server/tests/utils/identity/host",
     "server/tests/metal/module/host",
 ]
 
