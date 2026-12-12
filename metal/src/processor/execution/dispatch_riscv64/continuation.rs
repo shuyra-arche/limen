@@ -1,14 +1,11 @@
-//! Server control of the original RV64 continuations.
+//! Metal control of the original RV64 continuations.
 
 pub(in crate::processor::execution) use crate::processor::execution::riscv64::{Frame, Saved};
 use core::ops::Range;
 
-use crate::processor::{
-    description::riscv64::status::Status,
-    treaty::execution::{NativeFrame, NativeSwitch},
-};
+use crate::processor::treaty::execution::{NativeFrame, NativeSwitch};
 
-use super::{execution, profile};
+use super::execution;
 
 unsafe impl NativeSwitch for Saved {
     const EMPTY: Self = Saved::EMPTY;
@@ -34,12 +31,11 @@ unsafe impl NativeFrame for Frame {
     type Saved = Saved;
 
     fn valid_for(&self, span: &Range<usize>) -> bool {
-        let status = Status::from_bits(self.status);
-        span.contains(&self.pc) && status.previous_supervisor() && profile::integer(status)
+        (super::execution().valid_frame)(self, span)
     }
 
     unsafe fn return_to(&mut self, saved: &Saved) {
-        unsafe { self.project_dispatcher(saved) };
+        unsafe { (super::execution().project_dispatcher)(self, saved) };
     }
 
     unsafe fn resume(&self, outgoing: *mut Saved) {

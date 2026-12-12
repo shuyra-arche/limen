@@ -2,6 +2,9 @@
 
 use core::arch::asm;
 use metal::processor::{
+    description::aarch64::status::SavedStatus, execution::arm::STREAMING_ENABLED,
+};
+use metal::processor::{
     entry::arm::Vectors,
     execution::arm::{Entry, Execution, ExecutionSet, Frame, ProfileControls, Saved, UserFrame},
 };
@@ -28,6 +31,35 @@ pub struct El1Execution;
 
 // The IRQ stack and dispatch are installed explicitly by the Image consumer.
 unsafe impl Execution for El1Execution {
+    fn valid_frame(frame: &Frame, span: &core::ops::Range<usize>) -> bool {
+        SavedStatus::from_bits(frame.state).el1h()
+            && frame.stack.is_multiple_of(16)
+            && frame.pc.is_multiple_of(4)
+            && span.contains(&frame.pc)
+    }
+    /// Project an ordinary dispatcher after its exact return was admitted.
+    ///
+    /// # Safety
+    /// The caller owns this frame and the original saved dispatcher. The
+    /// replaced asynchronous state is already retained or legally abandoned.
+    unsafe fn project_dispatcher(frame: &mut Frame, saved: &Saved) {
+        const MASKED: usize = 0b1111 << 6;
+        let platform = frame.registers[18];
+        frame.registers = [0; 31];
+        frame.registers[18] = platform;
+        frame.registers[19..30].copy_from_slice(&saved.preserved);
+        frame.registers[30] = saved.resume;
+        frame.simd = [0; 32];
+        frame.simd[8..16].copy_from_slice(&saved.vectors);
+        frame.stack = saved.stack;
+        frame.fpcr = saved.fpcr;
+        frame.fpsr = saved.fpsr;
+        frame.pc = saved.resume;
+        frame.state |= MASKED;
+        frame.predicates.fill(0);
+        frame.streaming &= STREAMING_ENABLED;
+    }
+
     const VECTORS: Vectors = irq::vectors;
     const SWITCH: unsafe extern "C" fn(*mut Saved, *const Saved, *const ()) = cooperative::switch;
     const START_STACK: unsafe extern "C" fn(usize, Entry, *const ()) -> ! =

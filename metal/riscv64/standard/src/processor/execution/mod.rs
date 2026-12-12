@@ -2,6 +2,10 @@
 
 use core::arch::asm;
 use metal::processor::{
+    description::riscv64::status::Status,
+    execution::riscv64::{EXTENSION_MASK, INTERRUPTS_PREVIOUS, SIE},
+};
+use metal::processor::{
     entry::riscv64::{Entry as EntryRegisters, Vector},
     execution::riscv64::{
         EnterUser, Execution, ExecutionSet, Frame, RunWindow, Saved, StartStack, Switch,
@@ -37,6 +41,33 @@ mod vector;
 pub struct SupervisorExecution;
 
 unsafe impl Execution for SupervisorExecution {
+    fn valid_frame(frame: &Frame, span: &core::ops::Range<usize>) -> bool {
+        let status = Status::from_bits(frame.status);
+        span.contains(&frame.pc)
+            && status.previous_supervisor()
+            && status.masked()
+            && status.extensions_off()
+    }
+    /// Project an already authorized ordinary dispatcher onto this frame.
+    ///
+    /// # Safety
+    /// The caller owns the frame and saved dispatcher. The old state is
+    /// already retained or its abandonment has independently been authorized.
+    unsafe fn project_dispatcher(frame: &mut Frame, saved: &Saved) {
+        let global = frame.registers[3];
+        let local = frame.registers[4];
+        frame.registers = [0; 32];
+        frame.registers[1] = saved.resume;
+        frame.registers[2] = saved.stack;
+        frame.registers[3] = global;
+        frame.registers[4] = local;
+        frame.registers[8..10].copy_from_slice(&saved.preserved[..2]);
+        frame.registers[18..28].copy_from_slice(&saved.preserved[2..]);
+        frame.pc = saved.resume;
+        frame.status &= !(SIE | INTERRUPTS_PREVIOUS | EXTENSION_MASK);
+        frame.extension = 0;
+    }
+
     const VECTOR: Vector = irq::vector;
     const SWITCH: Switch = cooperative::switch;
     const START_STACK: StartStack = cooperative::start_stack;

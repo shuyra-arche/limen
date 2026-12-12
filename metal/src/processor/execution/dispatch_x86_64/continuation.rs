@@ -1,12 +1,9 @@
-//! Server admission and authority for the original x86_64 continuations.
+//! Metal admission and authority for the original x86_64 continuations.
 
 pub(in crate::processor::execution) use crate::processor::execution::x86_64::{Frame, Saved};
 use core::ops::Range;
 
-use crate::processor::{
-    description::x86_64::status,
-    treaty::execution::{NativeFrame, NativeSwitch},
-};
+use crate::processor::treaty::execution::{NativeFrame, NativeSwitch};
 
 use super::execution;
 
@@ -34,17 +31,11 @@ unsafe impl NativeFrame for Frame {
     type Saved = Saved;
 
     fn valid_for(&self, span: &Range<usize>) -> bool {
-        let flags = status::Flags::from_bits(self.flags);
-        status::CodeSelector::from_bits(self.cs as u16).ring_zero()
-            && !flags.nested_task()
-            && !flags.virtual_8086()
-            && !flags.trap_enabled()
-            && self.rsp != 0
-            && span.contains(&self.rip)
+        (super::execution().valid_frame)(self, span)
     }
 
     unsafe fn return_to(&mut self, saved: &Self::Saved) {
-        unsafe { self.project_dispatcher(saved) };
+        unsafe { (super::execution().project_dispatcher)(self, saved) };
     }
 
     unsafe fn resume(&self, outgoing: *mut Self::Saved) {

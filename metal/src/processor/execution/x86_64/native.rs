@@ -9,8 +9,6 @@ use super::{AVX_XSAVE_BYTES, FXSAVE_BYTES};
 pub const USER_ANCHOR_BYTES: usize = 32;
 pub const USER_CALL: u64 = 0x100;
 
-const DISPATCHER_FLAGS: usize = (1 << 8) | (1 << 9) | (1 << 10) | (1 << 16);
-
 pub type Entry = extern "C" fn(*const ()) -> !;
 pub type Switch = unsafe extern "win64" fn(*mut Saved, *const Saved, *const ());
 pub type StartStack = unsafe extern "win64" fn(usize, Entry, *const ()) -> !;
@@ -57,29 +55,6 @@ pub struct Frame {
     pub wide: usize,
 }
 
-impl Frame {
-    /// Replace a captured state with an already authorized dispatcher.
-    ///
-    /// # Safety
-    /// The caller owns the frame and original saved dispatcher. The old
-    /// asynchronous state is retained or its abandonment is authorized.
-    pub unsafe fn project_dispatcher(&mut self, saved: &Saved) {
-        self.registers = [0; 15];
-        for (slot, value) in [11, 10, 8, 9, 3, 2, 1, 0].into_iter().zip(saved.preserved) {
-            self.registers[slot] = value;
-        }
-        self.floating[..FXSAVE_BYTES].copy_from_slice(&saved.floating);
-        if self.wide != 0 {
-            self.floating[FXSAVE_BYTES..].fill(0);
-            // The ordinary dispatcher starts with base xstate and no upper lanes.
-            self.floating[FXSAVE_BYTES] = 0b11;
-        }
-        self.rsp = saved.stack;
-        self.rip = saved.resume;
-        self.flags &= !DISPATCHER_FLAGS;
-    }
-}
-
 /// The integer image captured when the admitted User step returns.
 #[repr(C)]
 pub struct UserFrame {
@@ -124,6 +99,13 @@ pub struct ProfileControls {
 /// the original frame. User entry must return to its original supervisor
 /// caller and restore its MSRs and local registers.
 pub unsafe trait Execution {
+    /// Validate the original interrupted privilege, state and instruction span.
+    fn valid_frame(frame: &Frame, span: &core::ops::Range<usize>) -> bool;
+    /// # Safety
+    /// The original frame and dispatcher are exclusive. Retain or settle the
+    /// captured state before replacing it with this exact saved continuation.
+    unsafe fn project_dispatcher(frame: &mut Frame, saved: &Saved);
+
     const SWITCH: Switch;
     const START_STACK: StartStack;
     const IRQ_VECTOR: Vector;
@@ -181,6 +163,8 @@ pub struct ExecutionSet {
     pub xcr0: unsafe fn() -> u64,
     pub xss: unsafe fn() -> u64,
     pub integer_user: unsafe fn() -> bool,
+    pub valid_frame: fn(&Frame, &core::ops::Range<usize>) -> bool,
+    pub project_dispatcher: unsafe fn(&mut Frame, &Saved),
     pub resume: unsafe fn(&Frame, *mut Saved),
     pub install_task: unsafe fn(Descriptor, u16),
     pub step_user: unsafe fn(&mut UserFrame, usize, UserSelectors),
@@ -204,6 +188,8 @@ impl ExecutionSet {
             xcr0: E::xcr0,
             xss: E::xss,
             integer_user: E::integer_user,
+            valid_frame: E::valid_frame,
+            project_dispatcher: E::project_dispatcher,
             resume: E::resume,
             install_task: E::install_task,
             step_user: E::step_user,

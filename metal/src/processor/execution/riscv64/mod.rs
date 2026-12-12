@@ -69,26 +69,6 @@ impl Frame {
         extension: 0,
         reserved: 0,
     };
-
-    /// Project an already authorized ordinary dispatcher onto this frame.
-    ///
-    /// # Safety
-    /// The caller owns the frame and saved dispatcher. The old state is
-    /// already retained or its abandonment has independently been authorized.
-    pub unsafe fn project_dispatcher(&mut self, saved: &Saved) {
-        let global = self.registers[3];
-        let local = self.registers[4];
-        self.registers = [0; 32];
-        self.registers[1] = saved.resume;
-        self.registers[2] = saved.stack;
-        self.registers[3] = global;
-        self.registers[4] = local;
-        self.registers[8..10].copy_from_slice(&saved.preserved[..2]);
-        self.registers[18..28].copy_from_slice(&saved.preserved[2..]);
-        self.pc = saved.resume;
-        self.status &= !(SIE | INTERRUPTS_PREVIOUS | EXTENSION_MASK);
-        self.extension = 0;
-    }
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -107,6 +87,13 @@ const _: () = {
 /// original supervisor caller. Callers retain the storage, admission and
 /// authority for any installation, resume or component transfer.
 pub unsafe trait Execution {
+    /// Validate the original interrupted privilege, state and instruction span.
+    fn valid_frame(frame: &Frame, span: &core::ops::Range<usize>) -> bool;
+    /// # Safety
+    /// The original frame and dispatcher are exclusive. Retain or settle the
+    /// captured state before replacing it with this exact saved continuation.
+    unsafe fn project_dispatcher(frame: &mut Frame, saved: &Saved);
+
     const VECTOR: Vector;
     const SWITCH: Switch;
     const START_STACK: StartStack;
@@ -160,6 +147,8 @@ pub struct ExecutionSet {
     pub float_single: Registers,
     pub float_double: Registers,
     pub vector_registers: Registers,
+    pub valid_frame: fn(&Frame, &core::ops::Range<usize>) -> bool,
+    pub project_dispatcher: unsafe fn(&mut Frame, &Saved),
     pub resume: unsafe fn(&Frame, *mut Saved),
     pub install: unsafe fn(EntryRegisters),
     pub fault: unsafe fn() -> (usize, u64),
@@ -184,6 +173,8 @@ impl ExecutionSet {
             float_single: E::FLOAT_SINGLE,
             float_double: E::FLOAT_DOUBLE,
             vector_registers: E::VECTOR_REGISTERS,
+            valid_frame: E::valid_frame,
+            project_dispatcher: E::project_dispatcher,
             resume: E::resume,
             install: E::install,
             fault: E::fault,

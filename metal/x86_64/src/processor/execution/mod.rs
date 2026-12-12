@@ -1,6 +1,7 @@
 //! Win64 transfer, IRQ state and bounded User execution for long mode.
 
 use core::arch::{asm, x86_64::__cpuid_count};
+use metal::processor::{description::x86_64::status, execution::x86_64::FXSAVE_BYTES};
 use metal::processor::{
     entry::x86_64::{Descriptor, Vector},
     execution::x86_64::{
@@ -21,6 +22,37 @@ unsafe extern "Rust" {
 pub struct LongModeExecution;
 
 unsafe impl Execution for LongModeExecution {
+    fn valid_frame(frame: &Frame, span: &core::ops::Range<usize>) -> bool {
+        let flags = status::Flags::from_bits(frame.flags);
+        status::CodeSelector::from_bits(frame.cs as u16).ring_zero()
+            && !flags.nested_task()
+            && !flags.virtual_8086()
+            && !flags.trap_enabled()
+            && frame.rsp != 0
+            && span.contains(&frame.rip)
+    }
+    /// Replace a captured state with an already authorized dispatcher.
+    ///
+    /// # Safety
+    /// The caller owns the frame and original saved dispatcher. The old
+    /// asynchronous state is retained or its abandonment is authorized.
+    unsafe fn project_dispatcher(frame: &mut Frame, saved: &Saved) {
+        const DISPATCHER_FLAGS: usize = (1 << 8) | (1 << 9) | (1 << 10) | (1 << 16);
+        frame.registers = [0; 15];
+        for (slot, value) in [11, 10, 8, 9, 3, 2, 1, 0].into_iter().zip(saved.preserved) {
+            frame.registers[slot] = value;
+        }
+        frame.floating[..FXSAVE_BYTES].copy_from_slice(&saved.floating);
+        if frame.wide != 0 {
+            frame.floating[FXSAVE_BYTES..].fill(0);
+            // The ordinary dispatcher starts with base xstate and no upper lanes.
+            frame.floating[FXSAVE_BYTES] = 0b11;
+        }
+        frame.rsp = saved.stack;
+        frame.rip = saved.resume;
+        frame.flags &= !DISPATCHER_FLAGS;
+    }
+
     const SWITCH: Switch = cooperative::switch;
     const START_STACK: StartStack = cooperative::start_stack;
     const IRQ_VECTOR: Vector = irq::vector;

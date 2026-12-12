@@ -12,8 +12,6 @@ pub const STREAMING_ENABLED: usize = 1 << 2;
 pub const HAS_ZT0: usize = 1 << 3;
 pub const ZA_SLICES: usize = 16;
 
-const MASKED: usize = 0b1111 << 6;
-
 /// The ordinary AAPCS64 save shape, independent of its owner.
 #[repr(C, align(16))]
 pub struct Saved {
@@ -54,30 +52,6 @@ pub struct Frame {
     pub matrix: MaybeUninit<[u128; ZA_SLICES + 4]>,
 }
 
-impl Frame {
-    /// Project an ordinary dispatcher after its exact return was admitted.
-    ///
-    /// # Safety
-    /// The caller owns this frame and the original saved dispatcher. The
-    /// replaced asynchronous state is already retained or legally abandoned.
-    pub unsafe fn project_dispatcher(&mut self, saved: &Saved) {
-        let platform = self.registers[18];
-        self.registers = [0; 31];
-        self.registers[18] = platform;
-        self.registers[19..30].copy_from_slice(&saved.preserved);
-        self.registers[30] = saved.resume;
-        self.simd = [0; 32];
-        self.simd[8..16].copy_from_slice(&saved.vectors);
-        self.stack = saved.stack;
-        self.fpcr = saved.fpcr;
-        self.fpsr = saved.fpsr;
-        self.pc = saved.resume;
-        self.state |= MASKED;
-        self.predicates.fill(0);
-        self.streaming &= STREAMING_ENABLED;
-    }
-}
-
 pub struct ProfileControls {
     pub features: u64,
     pub additional: u64,
@@ -110,6 +84,13 @@ impl UserFrame {
 /// with the original frame borrow. If dispatch rejects it, the vector selects
 /// the original terminal entry without continuing the interrupted context.
 pub unsafe trait Execution {
+    /// Validate the original interrupted privilege, state and instruction span.
+    fn valid_frame(frame: &Frame, span: &core::ops::Range<usize>) -> bool;
+    /// # Safety
+    /// The original frame and dispatcher are exclusive. Retain or settle the
+    /// captured state before replacing it with this exact saved continuation.
+    unsafe fn project_dispatcher(frame: &mut Frame, saved: &Saved);
+
     const VECTORS: Vectors;
     const SWITCH: unsafe extern "C" fn(*mut Saved, *const Saved, *const ());
     const START_STACK: unsafe extern "C" fn(usize, Entry, *const ()) -> !;
@@ -157,6 +138,8 @@ pub struct ExecutionSet {
     pub switch: unsafe extern "C" fn(*mut Saved, *const Saved, *const ()),
     pub start_stack: unsafe extern "C" fn(usize, Entry, *const ()) -> !,
     pub initial: fn(usize, Entry) -> Saved,
+    pub valid_frame: fn(&Frame, &core::ops::Range<usize>) -> bool,
+    pub project_dispatcher: unsafe fn(&mut Frame, &Saved),
     pub resume: unsafe fn(&Frame, *mut Saved),
     pub install: unsafe fn(usize, Vectors),
     pub ordinary_irq_stack: unsafe fn() -> Option<usize>,
@@ -177,6 +160,8 @@ impl ExecutionSet {
             switch: E::SWITCH,
             start_stack: E::START_STACK,
             initial: E::initial,
+            valid_frame: E::valid_frame,
+            project_dispatcher: E::project_dispatcher,
             resume: E::resume,
             install: E::install,
             ordinary_irq_stack: E::ordinary_irq_stack,

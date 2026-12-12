@@ -1,13 +1,10 @@
-//! Server control of the original linked native continuations.
+//! Metal control of the original linked native continuations.
 
 use core::ops::Range;
 
 pub(in crate::processor::execution) use crate::processor::execution::arm::{Frame, Saved};
 
-use crate::processor::{
-    description::aarch64::status::SavedStatus,
-    treaty::execution::{NativeFrame, NativeSwitch},
-};
+use crate::processor::treaty::execution::{NativeFrame, NativeSwitch};
 
 unsafe impl NativeSwitch for Saved {
     const EMPTY: Self = Saved::EMPTY;
@@ -33,14 +30,11 @@ unsafe impl NativeFrame for Frame {
     type Saved = Saved;
 
     fn valid_for(&self, span: &Range<usize>) -> bool {
-        SavedStatus::from_bits(self.state).el1h()
-            && self.stack.is_multiple_of(16)
-            && self.pc.is_multiple_of(4)
-            && span.contains(&self.pc)
+        (super::execution().valid_frame)(self, span)
     }
 
     unsafe fn return_to(&mut self, saved: &Saved) {
-        unsafe { self.project_dispatcher(saved) };
+        unsafe { (super::execution().project_dispatcher)(self, saved) };
     }
 
     unsafe fn resume(&self, outgoing: *mut Saved) {
