@@ -29,10 +29,9 @@ use {
             participation,
         },
         entry::boot::seal::{FirstUnits, Launch, Prepared, Runtime, Seal},
-        units::request::{Grant, ReceiptRights, RouteAccess, RouteSlot},
         units::{
-            execution::{ExecutionProvider, StartupRoute},
-            request::RouteTarget,
+            execution::ExecutionProvider,
+            request::{Grant, ReceiptRights, RouteAccess, RouteSlot, RouteTarget},
         },
         utils::sync::treaty::TurnMode::Fast,
     },
@@ -243,7 +242,7 @@ pub(super) fn enter(
     let route = unsafe { (&mut *(&raw mut ACCESS)).write(access) };
     let role_handles = [pair.as_slice()[0], pair.as_slice()[1]];
     let target_cage = user_cage.reference();
-    let service = StartupRoute::new(provider, route, user_cage.reference(), role_handles);
+    let service = provider.startup_route(route, user_cage.reference(), role_handles);
     let description = start::RouteDescription {
         contract: 4097,
         major: 1,
@@ -285,12 +284,7 @@ pub(super) fn enter(
         service,
         terminal,
     };
-    let reversed = StartupRoute::new(
-        provider,
-        route,
-        target_cage,
-        [role_handles[1], role_handles[0]],
-    );
+    let reversed = provider.startup_route(route, target_cage, [role_handles[1], role_handles[0]]);
     let failure = seal
         .prepare(launch(reversed), schedule, storage)
         .err()

@@ -23,10 +23,9 @@ use {
             holding::CageSource,
             occupancy::{entry, leave},
         },
-        units::request::{Grant, ReceiptRights, RouteSlot},
         units::{
             communication::sign::SignProvider,
-            request::{DispatchError, RouteTarget},
+            request::{DispatchError, Grant, ReceiptRights, RouteSlot, RouteTarget},
         },
     },
     metal::processor::treaty::user::Image,

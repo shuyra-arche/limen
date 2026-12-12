@@ -1284,8 +1284,10 @@ pub(super) fn check_route(
                 holding::CageSource,
                 occupancy::{entry, leave},
             },
-            units::request::{self, ReceiptRights, RouteSlot},
-            units::{execution::ExecutionProvider, request::RouteTarget},
+            units::{
+                execution::ExecutionProvider,
+                request::{self, ReceiptRights, RouteSlot, RouteTarget},
+            },
         },
         metal::processor::treaty::user::Image,
     };
@@ -1513,10 +1515,9 @@ pub(super) fn check_submit(
                 holding::{CageSource, unit::transfer_permit_to_cage},
                 occupancy::{entry, leave},
             },
-            units::request::{ReceiptRights, RouteSlot},
             units::{
                 execution::ExecutionProvider,
-                request::{DispatchError, RouteTarget},
+                request::{DispatchError, ReceiptRights, RouteSlot, RouteTarget},
             },
         },
         metal::processor::treaty::user::Image,
@@ -2055,10 +2056,9 @@ pub(super) fn check_recall_wait(
                 holding::CageSource,
                 occupancy::{entry, leave},
             },
-            units::request::{ReceiptRights, RouteSlot},
             units::{
                 execution::ExecutionProvider,
-                request::{DispatchError, RouteTarget},
+                request::{DispatchError, ReceiptRights, RouteSlot, RouteTarget},
             },
         },
         metal::processor::treaty::user::Image,

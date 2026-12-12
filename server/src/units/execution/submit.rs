@@ -13,8 +13,9 @@ use crate::{
     },
     utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
+use limen_treaty::model::Handle;
 use metal::processor::treaty::DispatchSet;
-#[derive(Clone, Copy)]
+
 struct Inputs {
     route: HoldingAccess<Grant>,
     subject: HoldingAccess<UnitPermit>,
@@ -50,7 +51,7 @@ impl ExecutionProvider {
         let target = match request.operation {
             Operation::Inspect => return self.routes.inspect(route, room, pending),
             Operation::Submit(target) => target,
-            Operation::SignWait(_) => return Err(request::Error::Denied.into()),
+            _ => return Err(request::Error::Denied.into()),
         };
         let inputs = self.discover_call(request, target)?;
         let mut work = TurnWorkspace::<{ 2 * HOLDING_AUTHORITY_TURNS + 4 }>::new();
@@ -106,7 +107,7 @@ impl ExecutionProvider {
     fn discover_call(
         &self,
         request: Incoming,
-        target: limen_treaty::model::Handle,
+        target: Handle,
     ) -> Result<Result<Inputs, Rejection>, DispatchError> {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
@@ -137,7 +138,7 @@ impl ExecutionProvider {
         owner: &RouteAccess,
         held: &mut TurnAccess<'_>,
         request: Incoming,
-        target: limen_treaty::model::Handle,
+        target: Handle,
         inputs: Inputs,
     ) -> Result<unit::UnitId, Rejection> {
         let binding = self

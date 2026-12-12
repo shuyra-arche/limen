@@ -1,21 +1,21 @@
 //! Execution owns Submit. Provider return and inspection use the same
 //! request relationship as the original caller.
-mod startup;
+mod submit;
+
 use crate::{
     basis::{
-        cage::CageOwner,
+        cage::{CageLocator, CageOwner, LocalHandle},
         pend::{self, PendPool},
         room::{Occupancy, Room},
     },
     cross::continuation::UnitPool,
     units::request::{
         self, Contract, DispatchError, Grant, RouteAccess, RouteSlot, RouteTarget, Routes,
+        StartupRoute,
     },
     utils::sync::treaty::TurnMode,
 };
 use metal::processor::treaty::DispatchSet;
-pub use startup::StartupRoute;
-mod submit;
 
 pub struct ExecutionProvider {
     routes: Routes,
@@ -26,6 +26,17 @@ impl ExecutionProvider {
         Ok(Self {
             routes: Routes::new(units, Contract::Execution)?,
         })
+    }
+
+    /// Appoint the exact pair for the first User. Startup rechecks it under
+    /// the original provider and both installed authorities.
+    pub fn startup_route(
+        &'static self,
+        route: &'static RouteAccess,
+        cage: CageLocator,
+        pair: [LocalHandle; 2],
+    ) -> StartupRoute {
+        StartupRoute::new(&self.routes, route, cage, pair)
     }
 
     pub fn open(

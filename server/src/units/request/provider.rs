@@ -153,9 +153,7 @@ impl Routes {
             )
         })?
     }
-}
 
-impl Routes {
     pub(in crate::units) fn check_dispatcher(
         &self,
         room: &Room,
