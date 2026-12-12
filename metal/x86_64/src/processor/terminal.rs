@@ -12,6 +12,21 @@ unsafe extern "Rust" {
 pub struct LongModeTerminal;
 
 unsafe impl Terminal for LongModeTerminal {
+    const USER_SEGMENTS: [u64; 2] = [0x00af_fb00_0000_ffff, 0x00cf_f300_0000_ffff];
+    fn gate(address: usize, selector: u16, ist: u8) -> [u8; 16] {
+        super::descriptor::gate(address, selector, ist)
+    }
+    fn task_state(stacks: [u64; 7]) -> [u8; 104] {
+        super::descriptor::task_state(stacks)
+    }
+    fn task_descriptor(base: usize, busy: bool) -> [u64; 2] {
+        let [low, high] = super::descriptor::task_descriptor(base);
+        [low | (u64::from(busy) << 41), high]
+    }
+    fn long_kernel_code(descriptor: u64) -> bool {
+        super::descriptor::long_kernel_code(descriptor)
+    }
+
     const VECTORS: Vector = vectors;
 
     unsafe fn load_idt(idtr: Descriptor) {

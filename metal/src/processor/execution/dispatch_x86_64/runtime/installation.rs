@@ -7,10 +7,8 @@ use core::{
 };
 
 use crate::processor::{
-    description::x86_64::{
-        descriptor::{Descriptor, Gate, IDT_ENTRIES, TaskState, long_kernel_code, task_descriptor},
-        status,
-    },
+    description::x86_64::status,
+    entry::x86_64::{Descriptor, Gate, IDT_ENTRIES, TaskState},
     execution::{
         runtime::{InstallError, RuntimeTrap},
         terminal::Terminal,
@@ -170,7 +168,7 @@ impl Material {
             ptr::copy_nonoverlapping(original, gdt.cast::<u8>(), usize::from(layout.task));
         }
         let code = unsafe { gdt.add(usize::from(layout.code) / size_of::<u64>()).read() };
-        if !long_kernel_code(code) {
+        if !(terminal::operations().long_kernel_code)(code) {
             return Err(InstallError::Context);
         }
         for index in 0..IDT_ENTRIES {
@@ -189,7 +187,7 @@ impl Material {
             }
             unsafe {
                 idt.add(index)
-                    .write(Gate::interrupt(address, layout.code, ist))
+                    .write((terminal::operations().gate)(address, layout.code, ist))
             };
         }
 
@@ -201,16 +199,19 @@ impl Material {
         if let Some(stack) = self.user_stack {
             stacks[usize::from(USER_IST - 1)] = (stack.top() - USER_ANCHOR_BYTES) as u64;
         }
-        let [task_low, task_high] = task_descriptor(task.expose_provenance());
+        let [task_low, task_high] =
+            (terminal::operations().task_descriptor)(task.expose_provenance(), false);
         unsafe {
-            task.write(TaskState::kernel(stacks));
+            task.write((terminal::operations().task_state)(stacks));
             gdt.add(task_slot).write(task_low);
             gdt.add(task_slot + 1).write(task_high);
             if layout.user {
                 // Flat present, accessed DPL-3 segments. CS.L and SS.B
                 // describe the native 64-bit entry returned by IRETQ.
-                gdt.add(task_slot + 2).write(0x00af_fb00_0000_ffff);
-                gdt.add(task_slot + 3).write(0x00cf_f300_0000_ffff);
+                gdt.add(task_slot + 2)
+                    .write(terminal::operations().user_segments[0]);
+                gdt.add(task_slot + 3)
+                    .write(terminal::operations().user_segments[1]);
             }
         }
         let gdtr = Descriptor {
@@ -250,9 +251,9 @@ impl Material {
         }
         let slot = usize::from(task) / size_of::<u64>();
         let gdt = self.gdt.get().cast::<u64>();
-        let [low, high] = task_descriptor(self.task.get().addr());
+        let [busy, high] = (terminal::operations().task_descriptor)(self.task.get().addr(), true);
         // LTR marks the loaded 64-bit available TSS descriptor busy.
-        let busy = low | (1 << 41);
+
         unsafe {
             gdt.add(slot).read_volatile() == busy && gdt.add(slot + 1).read_volatile() == high
         }

@@ -1,7 +1,7 @@
 //! EL1 translation register replacement in the admitted walk.
 
 use core::arch::{asm, global_asm};
-use metal::memory::mmu::arm::{El1Controls, El1Registers, Walk};
+use metal::memory::mmu::arm::{El1Controls, El1Registers, LowerPath, Walk};
 
 use super::Translation;
 
@@ -10,7 +10,67 @@ use metal::memory::mmu::internal::aarch64::{
     context::Controls as Snapshot,
     format::{Format, Root},
 };
+const LOWER_SIZE: u64 = 0x3f;
+const LOWER_WALK_DISABLED: u64 = 1 << 7;
+const UPPER_WALK_DISABLED: u64 = 1 << 23;
+// The upper root may configure only T1SZ, EPD1, walk cache/shareability
+// and TG1. In particular ASID selection and all lower controls stay exact.
+const UPPER_WALK_FIELDS: u64 = 0xffbf << 16;
+const UPPER_48BIT_WALK: u64 = 0xb510 << 16;
+
 unsafe impl El1Registers for Translation {
+    fn inactive_upper(original: Snapshot) -> Option<u64> {
+        if original.ttbr1 != 0
+            || original.tcr & UPPER_WALK_DISABLED == 0
+            || original.tcr & LOWER_WALK_DISABLED != 0
+            || original.ttbr0 >> 48 != 0
+        {
+            return None;
+        }
+        let enabled = (original.tcr & !UPPER_WALK_FIELDS) | UPPER_48BIT_WALK;
+        Some(enabled)
+    }
+    fn active_upper(original: Snapshot) -> bool {
+        if original.ttbr0 >> 48 != 0
+            || original.ttbr1 == 0
+            || original.tcr & (LOWER_WALK_DISABLED | UPPER_WALK_DISABLED) != 0
+        {
+            return false;
+        }
+        true
+    }
+    fn boot_lower(original: Snapshot, upper: Format, path: LowerPath) -> Option<u64> {
+        let LowerPath {
+            entry,
+            stack_top,
+            vector,
+        } = path;
+        let stable_address =
+            |address: usize| upper.is_canonical(metal::model::InternalAddress::new(address as u64));
+        if original.ttbr0 == 0
+            || original.ttbr0 >> 48 != 0
+            || original.ttbr1 == 0
+            || original.ttbr1 >> 48 != 0
+            || original.tcr & (LOWER_WALK_DISABLED | UPPER_WALK_DISABLED) != 0
+            || !(16..=24).contains(&(original.tcr & LOWER_SIZE))
+            || !stable_address(entry)
+            || !entry.is_multiple_of(4)
+            || !stable_address(stack_top)
+            || !stack_top.is_multiple_of(16)
+            || !stable_address(vector)
+            || !vector.is_multiple_of(2048)
+        {
+            return None;
+        }
+        let enabled = (original.tcr & !LOWER_SIZE) | 16;
+        Some(enabled)
+    }
+    unsafe fn switch_lower(path: LowerPath, tcr: u64, root: u64) {
+        let transfer: unsafe extern "C" fn(u64, u64, usize, usize) =
+            unsafe { core::mem::transmute(path.entry) };
+        unsafe { transfer(tcr, root, path.stack_top, path.vector) };
+    }
+
     fn qualify(controls: Snapshot, root: Root, features: u64) -> Option<Format> {
         controls.format(root, Aarch64Mmu::describe(features))
     }
@@ -40,8 +100,8 @@ unsafe impl El1Registers for Translation {
 
     unsafe fn replace(walk: Walk, tcr: u64, root: u64) {
         let disable_walk = match walk {
-            Walk::Lower => 1 << 7,
-            Walk::Upper => 1 << 23,
+            Walk::Lower => LOWER_WALK_DISABLED,
+            Walk::Upper => UPPER_WALK_DISABLED,
         };
         let disabled = tcr | disable_walk;
         unsafe {

@@ -5,7 +5,7 @@ use crate::processor::entry::x86_64::{
     MinorLayout, ResetParameters, Startup as NativeStartup, StartupSet,
 };
 use crate::processor::{
-    description::x86_64::descriptor::Descriptor,
+    entry::x86_64::Descriptor,
     executor::{
         local,
         startup::minor::{self as launch, Minor, StartError},

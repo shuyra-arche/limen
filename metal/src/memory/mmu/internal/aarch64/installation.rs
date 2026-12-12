@@ -6,7 +6,7 @@ use super::{
     context::Controls,
     format::{Format, Root},
 };
-use crate::memory::mmu::arm::{El1Controls, El1Operations, Walk};
+use crate::memory::mmu::arm::{El1Controls, El1Operations, LowerPath, Walk};
 use crate::memory::mmu::native_ops::maintenance;
 use crate::memory::mmu::treaty::{Context, LocalContext, SwitchError};
 use crate::model::PhysicalAddress;
@@ -16,14 +16,6 @@ use core::ptr::NonNull;
 unsafe extern "Rust" {
     safe static LIMEN_ARM_TRANSLATION: El1Operations;
 }
-
-const LOWER_SIZE: u64 = 0x3f;
-const LOWER_WALK_DISABLED: u64 = 1 << 7;
-const UPPER_WALK_DISABLED: u64 = 1 << 23;
-// The upper root may configure only T1SZ, EPD1, walk cache/shareability
-// and TG1. In particular ASID selection and all lower controls stay exact.
-const UPPER_WALK_FIELDS: u64 = 0xffbf << 16;
-const UPPER_48BIT_WALK: u64 = 0xb510 << 16;
 
 impl Controls {
     /// # Safety
@@ -89,14 +81,7 @@ pub unsafe fn admit_inactive_upper(
 ) -> Result<(LocalContext<'static>, Format), SwitchError> {
     NativeRoot::check(processor)?;
     let original = unsafe { Controls::current() };
-    if original.ttbr1 != 0
-        || original.tcr & UPPER_WALK_DISABLED == 0
-        || original.tcr & LOWER_WALK_DISABLED != 0
-        || original.ttbr0 >> 48 != 0
-    {
-        return Err(SwitchError::Scope);
-    }
-    let enabled = (original.tcr & !UPPER_WALK_FIELDS) | UPPER_48BIT_WALK;
+    let enabled = (LIMEN_ARM_TRANSLATION.inactive_upper)(original).ok_or(SwitchError::Scope)?;
     let candidate = Controls {
         tcr: enabled,
         ..original
@@ -125,10 +110,7 @@ pub unsafe fn admit_boot_upper(
     if unsafe { Controls::current() } != original {
         return Err(SwitchError::Current);
     }
-    if original.ttbr0 >> 48 != 0
-        || original.ttbr1 == 0
-        || original.tcr & (LOWER_WALK_DISABLED | UPPER_WALK_DISABLED) != 0
-    {
+    if !(LIMEN_ARM_TRANSLATION.active_upper)(original) {
         return Err(SwitchError::Scope);
     }
     let format = unsafe { original.local_format(Root::Upper) }.ok_or(SwitchError::Scope)?;
@@ -170,24 +152,13 @@ pub unsafe fn admit_boot_lower(
         return Err(SwitchError::Current);
     }
     let upper = unsafe { original.local_format(Root::Upper) }.ok_or(SwitchError::Scope)?;
-    let stable_address =
-        |address: usize| upper.is_canonical(crate::model::InternalAddress::new(address as u64));
-    if original.ttbr0 == 0
-        || original.ttbr0 >> 48 != 0
-        || original.ttbr1 == 0
-        || original.ttbr1 >> 48 != 0
-        || original.tcr & (LOWER_WALK_DISABLED | UPPER_WALK_DISABLED) != 0
-        || !(16..=24).contains(&(original.tcr & LOWER_SIZE))
-        || !stable_address(entry)
-        || !entry.is_multiple_of(4)
-        || !stable_address(stack_top)
-        || !stack_top.is_multiple_of(16)
-        || !stable_address(vector)
-        || !vector.is_multiple_of(2048)
-    {
-        return Err(SwitchError::Scope);
-    }
-    let enabled = (original.tcr & !LOWER_SIZE) | 16;
+    let path = LowerPath {
+        entry,
+        stack_top,
+        vector,
+    };
+    let enabled =
+        (LIMEN_ARM_TRANSLATION.boot_lower)(original, upper, path).ok_or(SwitchError::Scope)?;
     let format = unsafe {
         (Controls {
             tcr: enabled,
@@ -207,11 +178,6 @@ pub unsafe fn admit_boot_lower(
     {
         return Err(SwitchError::Scope);
     }
-    let path = LowerPath {
-        entry,
-        stack_top,
-        vector,
-    };
     let native = NativeRoot {
         format,
         boot: Some(Boot::Lower {
@@ -221,13 +187,6 @@ pub unsafe fn admit_boot_lower(
         }),
     };
     Ok((LocalContext::bind(processor, native, original), format))
-}
-
-#[derive(Clone, Copy)]
-struct LowerPath {
-    entry: usize,
-    stack_top: usize,
-    vector: usize,
 }
 
 enum Boot {
@@ -423,9 +382,7 @@ unsafe impl NativeInstallation for NativeRoot {
 
     unsafe fn install(&self, next: Controls) {
         if let Some(Boot::Lower { path, .. }) = &self.boot {
-            let transfer: unsafe extern "C" fn(u64, u64, usize, usize) =
-                unsafe { core::mem::transmute(path.entry) };
-            unsafe { transfer(next.tcr, next.ttbr0, path.stack_top, path.vector) };
+            unsafe { (LIMEN_ARM_TRANSLATION.switch_lower)(*path, next.tcr, next.ttbr0) };
             return;
         }
         let (walk, base) = match self.format.root {

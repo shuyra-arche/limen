@@ -22,6 +22,7 @@ pub struct Peer {
     pub(crate) control: RequesterPeer,
     pub(crate) input: u32,
     binding: Option<Binding>,
+    retained: bool,
     ready: bool,
     pub(crate) pending: bool,
 }
@@ -67,7 +68,7 @@ impl Peer {
     }
 
     pub fn into_control(self) -> RequesterPeer {
-        assert!(!self.pending && self.binding.is_none());
+        assert!(!self.pending && !self.retained);
         self.control
     }
 
@@ -76,10 +77,17 @@ impl Peer {
             control,
             input,
             binding: None,
+            retained: false,
             ready: false,
             pending: false,
         }
     }
+    /// A native effect may be retained even when its provider exposes no
+    /// diagnostic binding identity.
+    pub fn retained(&self) -> bool {
+        self.retained
+    }
+
     pub fn binding(&self) -> Option<Binding> {
         self.binding
     }
@@ -146,6 +154,7 @@ impl<C: RequesterProvider> Native<C> {
         closing: bool,
     ) -> Result<bool, Error> {
         let result = self.advance(controller, primary, peer.input, closing);
+        peer.retained = !matches!(self, Self::Idle);
         peer.ready = matches!(self, Self::Active(_));
         peer.binding = match self {
             Self::Idle => None,

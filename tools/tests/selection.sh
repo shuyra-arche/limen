@@ -52,7 +52,7 @@ scope metal/src/processor/execution/dispatch_aarch64/runtime/capture.rs '((.host
 scope metal/src/processor/execution/dispatch_x86_64/runtime/material.rs '((.host or .runner or .riscv64) | not)'
 scope metal/src/processor/execution/dispatch_x86_64/runtime/installation.rs '((.host or .runner or .riscv64) | not)'
 scope metal/src/processor/execution/dispatch_x86_64/runtime/capture.rs '((.host or .runner or .riscv64) | not)'
-scope metal/src/processor/description/x86_64/descriptor.rs '.host and ((.runner or .riscv64) | not)'
+scope metal/x86_64/src/processor/descriptor.rs '.host and ((.runner or .riscv64) | not)'
 scope metal/src/processor/execution/dispatch_riscv64/runtime/installation.rs '.host and .riscv64 and (.runner | not)'
 scope metal/src/processor/execution/dispatch_riscv64/continuation.rs '.host and .riscv64 and (.runner | not)'
 scope metal/src/processor/execution/continuation.rs '.host and .riscv64 and (.runner | not)'

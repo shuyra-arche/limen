@@ -2,9 +2,9 @@ use super::startup;
 use crate::processor::{
     description::x86_64::{
         cpu::{Error, ExtendedIdentity, IdentitySource, TopologyLeaf, legacy_apic_id},
-        descriptor::Descriptor,
         status,
     },
+    entry::x86_64::Descriptor,
     execution::dispatch_x86_64::terminal::idt,
     treaty::entry::EntryControl,
 };

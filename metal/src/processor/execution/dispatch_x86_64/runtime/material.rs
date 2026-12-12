@@ -8,7 +8,7 @@ use core::{
 };
 
 use crate::processor::{
-    description::x86_64::descriptor::{Gate, IDT_ENTRIES, TaskState},
+    entry::x86_64::{Gate, IDT_ENTRIES, TaskState},
     execution::runtime::{Entry, RuntimeTrap},
     executor::x86_64::entry as machine,
     treaty::Stack,

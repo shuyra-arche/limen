@@ -130,7 +130,7 @@ impl RequesterSlot {
             || local.command.is_some()
             || local.position.reservation().is_some()
             || peer.pending()
-            || peer.binding().is_some()
+            || peer.retained()
         {
             return Err(Error::Busy);
         }

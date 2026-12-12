@@ -1,12 +1,13 @@
 use super::*;
+use metal::processor::entry::x86_64::{Descriptor, IDT_ENTRIES};
 
 #[test]
 fn native_gate_encodes_one_entry_for_terminal_and_runtime() {
     let address = 0xfedc_ba98_7654_3210usize;
     for ist in 0..=7 {
-        let gate = Gate::interrupt(address, 0x38, ist);
+        let gate = gate(address, 0x38, ist);
         // The packed machine representation has no padding.
-        let bytes: [u8; 16] = unsafe { core::mem::transmute(gate) };
+        let bytes = gate;
         assert_eq!(
             bytes,
             [
@@ -26,9 +27,9 @@ fn task_descriptor_encodes_original_address_and_tss_extent() {
     assert_eq!((low >> 40) & 0xff, 0x89);
     assert_eq!(low >> 56, 0xab);
     assert_eq!(high, 0x1234);
-    let tss = TaskState::kernel([1, 2, 3, 4, 5, 6, 7]);
+    let tss = task_state([1, 2, 3, 4, 5, 6, 7]);
     // The packed native TSS has no padding bytes.
-    let bytes: [u8; 104] = unsafe { core::mem::transmute(tss) };
+    let bytes = tss;
     for (index, slot) in bytes[36..92].chunks_exact(8).enumerate() {
         assert_eq!(
             u64::from_le_bytes(slot.try_into().unwrap()),
