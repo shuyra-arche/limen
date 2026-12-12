@@ -20,8 +20,8 @@ pub(super) unsafe fn installed(
     unsafe {
         observer::observe(observer::Probe {
             loader: runtime::load,
-            loaded: runtime::loaded,
             refund: runtime::refund,
+            exercise: runtime::exercise_stack,
             check_context,
             stop,
             stopped,

@@ -282,7 +282,7 @@ impl Custody<'static, 'static> {
             Ok(range) => range,
             Err(error) => return Err((self, error)),
         };
-        if !unsafe { stacks.supply_mapping(view, range) } {
+        if !unsafe { stacks.supply_mapping(0, view, range) } {
             return Err((self, Error::State));
         }
         Ok(self.execution_binding())

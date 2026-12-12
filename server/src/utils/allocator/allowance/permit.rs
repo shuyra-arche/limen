@@ -168,3 +168,74 @@ impl Allowance {
         })
     }
 }
+
+/// A bounded ordinary spending position. Its original Allowance owns the
+/// balance and shut decision. No region or allocation is reserved by issuance.
+pub struct CellBudget {
+    allowance: &'static Allowance,
+    slot: AllocationPermitSlot,
+    window: PhysicalRange,
+    limit: LayoutLimit,
+}
+
+impl CellBudget {
+    /// # Safety
+    /// The original allowance owner authorizes this exclusive RAM window
+    /// for ordinary writable Cells until the share is shut.
+    pub unsafe fn new(
+        allowance: &'static Allowance,
+        window: PhysicalRange,
+        alignment: Alignment,
+    ) -> Result<Self, Error> {
+        let mut slot = AllocationPermitSlot::cells(InitialAccess::ReadWrite);
+        slot.window = Some(window);
+        Ok(Self {
+            allowance,
+            slot,
+            window,
+            limit: LayoutLimit::new(window.length(), alignment)?,
+        })
+    }
+    pub(crate) fn permit(&'static self) -> AllocationPermit {
+        AllocationPermit {
+            source: self.allowance.source(),
+            allowance: self.allowance.id(),
+            slot: &self.slot,
+            limit: self.limit,
+        }
+    }
+    pub(crate) fn allocate(
+        &'static self,
+        receiver: &'static super::super::AllocationConstruction,
+        observations: &mut [super::super::treaty::LookupObservation],
+    ) -> Result<super::super::AllocationId, Error> {
+        use super::super::treaty::{Request, Search};
+        use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
+        let permit = self.permit();
+        let source = permit.source();
+        let request = Request::new(
+            self.window.length(),
+            self.limit.alignment,
+            self.window,
+            None,
+            RamPurpose::Cell,
+        )?;
+        let mut lookup = source.lookup(request, None, observations)?;
+        let candidate = loop {
+            match lookup.step()? {
+                Search::Pending => continue,
+                Search::NoRange => return Err(Error::Range),
+                Search::Candidate(candidate) => break candidate,
+            }
+        };
+        let mut work = TurnWorkspace::<3>::new();
+        let mut plan = work.plan();
+        source.plan_construction(&mut plan, candidate.region(), permit.allowance(), receiver)?;
+        plan.acquire(TurnMode::Fast, |held| {
+            // Original balance, receiver and candidate region remain locked
+            // through both transitions. Shut cannot split reserve from issue.
+            unsafe { source.reserve(held, candidate, permit, receiver) }?;
+            unsafe { source.issue(held, receiver, permit) }
+        })?
+    }
+}

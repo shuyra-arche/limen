@@ -27,7 +27,6 @@ pub(super) struct Storage {
 enum Supply {
     Default(&'static metal::processor::treaty::Stack<STACK_BYTES>),
     Resident(Range<usize>),
-    Mapped { range: Range<usize>, view: ViewId },
 }
 
 // Only the Unit holding the stack lease can use these bytes. Its actual
@@ -47,16 +46,8 @@ impl Storage {
     fn stack_range(&self) -> Range<usize> {
         match &self.supplied {
             Some(Supply::Default(stack)) => stack.range(),
-            Some(Supply::Resident(range) | Supply::Mapped { range, .. }) => range.clone(),
+            Some(Supply::Resident(range)) => range.clone(),
             None => unreachable!("unfunded stack cannot enter the pool"),
-        }
-    }
-
-    fn allows(&self, context: Option<DeckId>) -> bool {
-        match self.supplied {
-            Some(Supply::Mapped { view, .. }) => context == Some(view.context()),
-            Some(_) => true,
-            None => false,
         }
     }
 
@@ -68,6 +59,7 @@ impl Storage {
 /// Resident Kernel continuations. Each position requires one explicit stack.
 /// The platform places this storage in the resident Kernel image.
 pub struct Stacks<const N: usize = 2> {
+    mapped: [Option<Mapping>; N],
     storage: [Storage; N],
     next: [Option<usize>; N],
 }
@@ -97,7 +89,7 @@ impl<const N: usize> Stacks<N> {
         let Some(slot) = self.storage.get_mut(index) else {
             return Err(storage);
         };
-        if BYTES < STACK_BYTES || slot.supplied.is_some() {
+        if BYTES < STACK_BYTES || slot.supplied.is_some() || self.mapped[index].is_some() {
             return Err(storage);
         }
         slot.supplied = Some(Supply::Resident(storage.range()));
@@ -105,37 +97,107 @@ impl<const N: usize> Stacks<N> {
     }
 
     pub(crate) fn allows(&self, context: Option<DeckId>) -> bool {
-        self.storage.iter().all(|slot| slot.allows(context))
+        self.storage
+            .iter()
+            .zip(&self.mapped)
+            .all(|(slot, mapping)| allows(slot, mapping, context))
     }
 
     pub const fn new() -> Self {
         Self {
             storage: [const { Storage::new() }; N],
+            mapped: [const { None }; N],
             next: [None; N],
         }
     }
 }
 
 impl<const N: usize> Stacks<N> {
-    /// The actual non-retiring native owner must have retained the checked
-    /// View before passing it here. This is not a constructor from a VA.
-    ///
     /// # Safety
-    /// The exact original native owner is permanently retained and cannot
-    /// edit or withdraw the writable view. Its entire extent is exclusive
-    /// for stack use and reserved for the original Deck.
-    pub(crate) unsafe fn supply_mapping(&mut self, view: ViewId, range: Range<usize>) -> bool {
-        let Some(slot) = self.storage.first_mut() else {
-            return false;
-        };
-        if slot.supplied.is_some() || range.len() < STACK_BYTES || !range.end.is_multiple_of(16) {
+    /// Retain this original writable View exclusively until the established
+    /// pool releases the exact free slot, including every intervening lease.
+    pub(crate) unsafe fn supply_mapping(
+        &mut self,
+        index: usize,
+        view: ViewId,
+        range: Range<usize>,
+    ) -> bool {
+        if self.storage.get(index).is_none_or(|s| s.supplied.is_some()) {
             return false;
         }
-        slot.supplied = Some(Supply::Mapped { range, view });
-        true
+        install(&mut self.mapped, index, view, range).is_ok()
     }
 }
 
+struct Mapping {
+    view: ViewId,
+    range: Range<usize>,
+}
+fn allows(slot: &Storage, mapping: &Option<Mapping>, context: Option<DeckId>) -> bool {
+    match mapping {
+        Some(mapping) => Some(mapping.view.context()) == context,
+        None => slot.supplied.is_some(),
+    }
+}
+fn install(
+    mapped: &mut [Option<Mapping>],
+    index: usize,
+    view: ViewId,
+    range: Range<usize>,
+) -> Result<(), Error> {
+    if range.len() < STACK_BYTES
+        || !range.end.is_multiple_of(16)
+        || mapped.iter().flatten().any(|m| {
+            m.view == view
+                || (m.view.context() == view.context()
+                    && range.start < m.range.end
+                    && m.range.start < range.end)
+        })
+    {
+        return Err(Error::Custody);
+    }
+    let slot = mapped.get_mut(index).ok_or(Error::Capacity)?;
+    if slot.is_some() {
+        return Err(Error::Custody);
+    }
+    *slot = Some(Mapping { view, range });
+    Ok(())
+}
+
+impl<B: 'static> super::KernelPool<B> {
+    /// Change only an unleased position under the original Unit Turn.
+    /// A mapped stack temporarily replaces the resident fallback, if any.
+    pub(crate) fn map_stack(
+        &self,
+        index: usize,
+        view: ViewId,
+        range: Range<usize>,
+    ) -> Result<(), Error> {
+        self.state.acquire(|units| {
+            let pool = &mut units.supply;
+            let previous = pool.available(index)?;
+            install(pool.mapped, index, view, range)?;
+            if let Some(previous) = previous {
+                pool.next[previous] = pool.next[index];
+                pool.next[index] = pool.free;
+                pool.free = Some(index);
+            }
+            Ok(())
+        })?
+    }
+    pub(crate) fn unmap_stack(&self, index: usize, view: ViewId) -> Result<(), Error> {
+        self.state.acquire(|units| {
+            let pool = &mut units.supply;
+            pool.available(index)?;
+            let slot = &mut pool.mapped[index];
+            if slot.as_ref().is_none_or(|mapping| mapping.view != view) {
+                return Err(Error::Custody);
+            }
+            *slot = None;
+            Ok(())
+        })?
+    }
+}
 impl<const N: usize> Default for Stacks<N> {
     fn default() -> Self {
         Self::new()
@@ -144,6 +206,7 @@ impl<const N: usize> Default for Stacks<N> {
 
 /// The Unit owner keeps its leased continuations independent of End records.
 pub struct StackPool {
+    mapped: &'static mut [Option<Mapping>],
     supply: &'static [Storage],
     next: &'static mut [Option<usize>],
     free: Option<usize>,
@@ -180,6 +243,7 @@ impl FundedWaitReply {
 }
 
 pub(super) struct StackLease {
+    range: Range<usize>,
     index: usize,
     storage: &'static Storage,
 }
@@ -199,7 +263,7 @@ impl StackLease {
     }
 
     pub(super) fn range(&self) -> core::ops::Range<usize> {
-        self.storage.stack_range()
+        self.range.clone()
     }
 
     pub(super) fn context(&self) -> &'static Continuation {
@@ -208,6 +272,19 @@ impl StackLease {
 }
 
 impl StackPool {
+    fn available(&self, wanted: usize) -> Result<Option<usize>, Error> {
+        let mut previous = None;
+        let mut cursor = self.free;
+        while let Some(index) = cursor {
+            if index == wanted {
+                return Ok(previous);
+            }
+            previous = cursor;
+            cursor = self.next[index];
+        }
+        Err(Error::Custody)
+    }
+
     pub(super) fn new<const N: usize>(
         stacks: &'static mut Stacks<N>,
         start: extern "C" fn(*const ()) -> !,
@@ -219,6 +296,7 @@ impl StackPool {
         }
         Self {
             supply: &stacks.storage,
+            mapped: &mut stacks.mapped,
             next: &mut stacks.next,
             free,
             start,
@@ -230,18 +308,17 @@ impl StackPool {
         // from claiming a compatible continuation farther down the list.
         let mut previous: Option<usize> = None;
         let mut index = self.free.ok_or(Error::Capacity)?;
-        while !self.supply[index].allows(context) {
+        while !allows(&self.supply[index], &self.mapped[index], context) {
             previous = Some(index);
             index = self.next[index].ok_or(Error::Custody)?;
         }
         let storage = &self.supply[index];
+        let range = self.mapped[index]
+            .as_ref()
+            .map_or_else(|| storage.stack_range(), |m| m.range.clone());
         storage.funded_wait_reply.0.store(0, Ordering::Relaxed);
         // An available slot has no other continuation owner or machine user.
-        if !unsafe {
-            storage
-                .context()
-                .try_prepare(storage.stack_range().end, self.start)
-        } {
+        if !unsafe { storage.context().try_prepare(range.end, self.start) } {
             return Err(Error::Custody);
         }
         let successor = self.next[index].take();
@@ -250,7 +327,11 @@ impl StackPool {
         } else {
             self.free = successor;
         }
-        Ok(StackLease { index, storage })
+        Ok(StackLease {
+            index,
+            storage,
+            range,
+        })
     }
 
     /// The former Unit must have settled every use and forbidden future entry.

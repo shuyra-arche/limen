@@ -1,6 +1,5 @@
 //! The original processor's control, before, during and after a root switch.
 
-#[cfg(limen_handoff = "uefi")]
 use super::BorrowedBranch;
 use super::{Context, LocalContext, SwitchError};
 
@@ -27,7 +26,6 @@ pub(super) struct Installation<'control, 'scope> {
     pub(super) phase: Phase,
     // Projection of the immutable continuation loan for this local use.
     // The table exposure still owns the physical descriptor and its release.
-    #[cfg(limen_handoff = "uefi")]
     pub(super) inherited: Option<BorrowedBranch>,
     #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
     pub(super) owned_lower: bool,
@@ -44,7 +42,6 @@ impl<'control, 'scope> Installation<'control, 'scope> {
             previous,
             next,
             phase: Phase::Prepared,
-            #[cfg(limen_handoff = "uefi")]
             inherited: None,
             #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
             owned_lower: false,

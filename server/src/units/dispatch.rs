@@ -53,6 +53,8 @@ pub struct Endpoint {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Dispatch {
+    first: UnitId,
+    loaded: super::loader::Delivery,
     pub units: &'static UnitPool,
     pub room: &'static Room,
     pub set: &'static DispatchSet<Occupancy>,
@@ -125,6 +127,7 @@ impl Dispatch {
     /// The first route is the mandatory first-Enter dependency. Every
     /// additional service progresses under the same ordinary dispatcher.
     pub(crate) fn establish(
+        loaded: super::loader::Delivery,
         units: &'static UnitPool,
         room: &'static Room,
         set: &'static DispatchSet<Occupancy>,
@@ -157,6 +160,8 @@ impl Dispatch {
             .unwrap();
         (
             Self {
+                first: user,
+                loaded,
                 units,
                 room,
                 set,
@@ -178,25 +183,82 @@ impl Dispatch {
             provider,
             route,
             additional,
+            ..
         } = self;
+        let mut pending: Option<&'static mut super::loader::Loaded> = None;
         loop {
-            if let Some(occupancy) = entry::enter_local(
-                units,
-                room,
-                set,
-                terminal,
-                user.as_deref_mut().map(|root| &mut root.custody),
-            )
-            .expect("Room Enter")
-            {
+            // Each Loader pays for one link. Capacity refusal leaves the
+            // actual owner here while other admissions make progress.
+            let mut cursor = pending.as_deref_mut();
+            while let Some(item) = cursor {
+                if !item.issued {
+                    item.issued = crate::cross::admission::submit(units, room, item.id()).is_ok();
+                }
+                cursor = item.next.as_deref_mut();
+            }
+            let entered = entry::enter_local(units, room, set, terminal, |origin| {
+                let matches = |root: &crate::entry::boot::KernelRoot| {
+                    let binding = root.custody.execution_binding();
+                    binding.original.id == origin.original.id
+                        && binding.context() == origin.context()
+                };
+                if let Some(first) = user.as_deref_mut().filter(|root| matches(root)) {
+                    return Some(&mut first.custody);
+                }
+                let mut cursor = pending.as_deref_mut();
+                while let Some(item) = cursor {
+                    if matches(item.root) {
+                        return Some(&mut item.root.custody);
+                    }
+                    cursor = item.next.as_deref_mut();
+                }
+                None
+            });
+            let occupancy = match entered {
+                Ok(value) => value,
+                Err(crate::cross::occupancy::Error::Busy) => continue,
+                Err(error) => panic!("Room Enter: {error:?}"),
+            };
+            if let Some(occupancy) = occupancy {
                 let unit = occupancy.unit();
                 leave::vacate(units, room, set, occupancy).expect("Room Leave");
-                if units.lifecycle(unit) == Ok(Lifecycle::Ending) {
+                let terminal = units.lifecycle(unit) == Ok(Lifecycle::Ending);
+                if terminal {
                     ending::finish_end(units, room, unit).expect("Unit End");
                 }
-                native_fixture!(@observe { crate::entry::boot::observer::after(self,unit); });
+                native_fixture!(@observe {crate::entry::boot::observer::after(self,unit);});
+                if terminal {
+                    if unit == self.first
+                        && let Some(first) = user.take()
+                    {
+                        native_fixture!(@observe {crate::entry::boot::observer::original(first.custody.id());});
+                        while !unsafe { first.retire_user() }.expect("original Nest withdrawal") {}
+                    }
+                    let mut link = &mut pending;
+                    while link.is_some() {
+                        if link.as_ref().is_some_and(|item| item.id() == unit) {
+                            let item = link.take().unwrap();
+                            let _end = loop {
+                                if let Some(end) =
+                                    unsafe { item.retire(units) }.expect("local withdrawal")
+                                {
+                                    break end;
+                                }
+                            };
+                            *link = item.next.take();
+                            native_fixture!(@observe {crate::entry::boot::observer::retired(unit,_end);});
+                            break;
+                        }
+                        link = &mut link.as_mut().unwrap().next;
+                    }
+                    if let Some(item) = (self.loaded)(unit) {
+                        native_fixture!(@observe {crate::entry::boot::observer::delivered(self,item);});
+                        item.next = pending.take();
+                        pending = Some(item);
+                    }
+                }
             } else {
-                native_fixture!(@observe { crate::entry::boot::observer::idle(self,user.as_deref_mut()); });
+                native_fixture!(@observe { crate::entry::boot::observer::idle(self); });
                 core::hint::spin_loop();
             }
             provider

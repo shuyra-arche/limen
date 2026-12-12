@@ -532,6 +532,33 @@ impl Custody<'_, '_> {
         self.check_layout(placement, range, mode)
     }
 
+    /// A private temporary Kernel translation for an exact, issued Plot.
+    /// The caller keeps this exclusive custody through confirmed removal.
+    pub(crate) fn prepare_construction(
+        &mut self,
+        span: SpanId,
+        address: InternalAddress,
+        plot: &crate::utils::allocator::treaty::Plot,
+    ) -> Result<metal::memory::mmu::internal::Translation<CellPage>, Error> {
+        let physical = plot.physical();
+        let range = address.range(physical.length()).ok_or(Error::Scope)?;
+        self.check_supply(
+            span.into(),
+            crate::basis::nest::logical_range(range),
+            TurnMode::Fast,
+        )?;
+        self.payload
+            .root
+            .prepare_translation(
+                address,
+                physical.start(),
+                physical.length(),
+                metal::memory::mmu::treaty::LeafAccess::ReadWrite,
+                TurnMode::Fast,
+            )
+            .map_err(Error::Table)
+    }
+
     /// Locate the next real missing table for this admissible address range.
     pub fn missing_table(
         &self,

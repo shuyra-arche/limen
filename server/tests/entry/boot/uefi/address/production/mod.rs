@@ -728,39 +728,42 @@ fn user_root(
         })
     };
     unsafe {
-        storage.publish(control, pool, |control| {
-            #[cfg(target_arch = "aarch64")]
-            {
-                let _ = home;
-                let lower = live_roots().0;
-                boot::Resident::prepare_boot_lower(
-                    table,
-                    id,
-                    control,
-                    ptr::NonNull::new(ptr::with_exposed_provenance_mut(lower)).unwrap(),
-                    Fast,
-                )
-                .unwrap()
-            }
-            #[cfg(target_arch = "x86_64")]
-            {
-                let mut usage = home
-                    .custody
-                    .prepare_successor(table, id, control, Fast)
-                    .unwrap();
-                runtime::retain(&mut usage, next);
-                for address in [0, 1 << 39] {
-                    home.custody
-                        .lend_prefix(
-                            &mut usage,
-                            metal::model::InternalAddress::new(address),
-                            Fast,
-                        )
-                        .unwrap();
+        let attempt = storage
+            .prepare(control, |control| {
+                #[cfg(target_arch = "aarch64")]
+                {
+                    let _ = home;
+                    let lower = live_roots().0;
+                    boot::Resident::prepare_boot_lower(
+                        table,
+                        id,
+                        control,
+                        ptr::NonNull::new(ptr::with_exposed_provenance_mut(lower)).unwrap(),
+                        Fast,
+                    )
+                    .unwrap()
                 }
-                usage
-            }
-        })
+                #[cfg(target_arch = "x86_64")]
+                {
+                    let mut usage = home
+                        .custody
+                        .prepare_successor(table, id, control, Fast)
+                        .unwrap();
+                    runtime::retain(&mut usage, next);
+                    for address in [0, 1 << 39] {
+                        home.custody
+                            .lend_prefix(
+                                &mut usage,
+                                metal::model::InternalAddress::new(address),
+                                Fast,
+                            )
+                            .unwrap();
+                    }
+                    usage
+                }
+            })
+            .unwrap();
+        runtime::publish(attempt, pool, next)
     }
 }
 
@@ -794,6 +797,7 @@ fn load() -> (
     let mut image = user::image();
     image.argument_count = 1;
     image.readonly.1 = image.arguments + PAGE;
+    runtime::retain_home(&mut home.custody);
     (root, image)
 }
 

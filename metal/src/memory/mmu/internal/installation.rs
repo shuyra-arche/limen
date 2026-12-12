@@ -347,6 +347,30 @@ mod bound {
             Ok(self.describe(next))
         }
 
+        pub(in crate::memory::mmu::internal) fn prepare_owned_successor(
+            &self,
+            table: InternalFormat,
+            root: PhysicalAddress,
+        ) -> Result<Context, SwitchError> {
+            let (native, previous) = self.confirmed_native()?;
+            let next = native
+                .prepare_successor(previous, table, root)
+                .ok_or(SwitchError::Scope)?;
+            Ok(self.describe(next))
+        }
+
+        pub(in crate::memory::mmu::internal) fn prepare_owned_peer(
+            &self,
+            table: InternalFormat,
+            root: PhysicalAddress,
+        ) -> Result<Context, SwitchError> {
+            let (native, previous) = self.confirmed_native()?;
+            let next = native
+                .prepare_peer(previous, table, root)
+                .ok_or(SwitchError::Scope)?;
+            Ok(self.describe(next))
+        }
+
         /// Pure preparation using the real native input shape. The public
         /// native operation retains its own safety contract.
         #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]

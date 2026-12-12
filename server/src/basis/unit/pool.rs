@@ -81,7 +81,7 @@ pub(crate) struct Records<Binding: 'static, Material: 'static, Supply> {
     pub(super) records: &'static mut [Record<Binding, Material>],
     free: Option<Slot>,
     retired: usize,
-    supply: Supply,
+    pub(super) supply: Supply,
 }
 
 impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Supply> {

@@ -10,7 +10,7 @@ mod founding;
 mod kernel;
 mod user;
 pub use kernel::{KernelCandidate, KernelRoot, KernelStorage};
-pub use user::{Node, Resident, UserStorage, user_tree};
+pub use user::{Node, Resident, UserPublication, UserStorage, user_tree};
 mod major;
 pub mod metadata;
 mod minor;

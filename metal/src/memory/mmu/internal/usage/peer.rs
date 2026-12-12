@@ -1,6 +1,5 @@
 //! A secondary processor using the original owned tree.
 //! The root remains the only editor and keeps the entire tree through withdrawal.
-#[cfg(limen_handoff = "uefi")]
 use super::BorrowedBranch;
 use super::{TableMaterial, Usage};
 use crate::memory::mmu::{
@@ -26,8 +25,7 @@ const FENCING: u8 = 2;
 
 enum Predecessor {
     Direct,
-    #[cfg(limen_handoff = "uefi")]
-    Inherited(BorrowedBranch),
+    Inherited,
 }
 
 /// Original, single-use installation and completion position for one remote hart.
@@ -39,7 +37,6 @@ pub struct Peer {
     predecessor: Option<crate::model::PhysicalAddress>,
     #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
     local_cr4: AtomicU8,
-    #[cfg(limen_handoff = "uefi")]
     inherited: Option<BorrowedBranch>,
     stage: AtomicU8,
     fence: AtomicU8,
@@ -126,49 +123,35 @@ impl Peer {
             (Some(a), Some(b)) if core::ptr::eq(a, b) => {}
             _ => return Err(SwitchError::Scope),
         }
-        #[cfg(limen_handoff = "sbi")]
-        {
-            let local = predecessor.scope.local_mut()?;
-            local.confirmed().ok_or(SwitchError::Current)?;
-            self.bind_selected(
-                &mut *local.control,
-                Predecessor::Direct,
-                LocalContext::prepare_owned_successor,
-            )
-        }
-        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        {
-            let local = predecessor.scope.local_mut()?;
-            local.confirmed().ok_or(SwitchError::Current)?;
-            let branch = local.inherited.ok_or(SwitchError::Scope)?;
-            if local.previous.root() != Some(branch.original) {
-                return Err(SwitchError::Scope);
+        let local = predecessor.scope.local_mut()?;
+        local.confirmed().ok_or(SwitchError::Current)?;
+        let source = match (self.format, local.inherited, self.inherited) {
+            (InternalFormat::Riscv64(_), None, None) => Predecessor::Direct,
+            (
+                InternalFormat::X86_64(_) | InternalFormat::Aarch64(_),
+                Some(branch),
+                Some(target),
+            ) if local.previous.root() == Some(branch.original)
+                && target.original == branch.original
+                && target.index == branch.index =>
+            {
+                let mask = if matches!(self.format, InternalFormat::X86_64(_)) {
+                    !(1 << 5)
+                } else {
+                    u64::MAX
+                };
+                if target.descriptor & mask != branch.descriptor & mask {
+                    return Err(SwitchError::Scope);
+                }
+                Predecessor::Inherited
             }
-            self.bind_selected(
-                &mut *local.control,
-                Predecessor::Inherited(branch),
-                |control, format, root| unsafe { control.prepare_table(format, root) },
-            )
-        }
-        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        {
-            let local = predecessor.scope.local_mut()?;
-            local.confirmed().ok_or(SwitchError::Current)?;
-            let branch = local.inherited.ok_or(SwitchError::Scope)?;
-            if local.previous.root() != Some(branch.original) {
-                return Err(SwitchError::Scope);
-            }
-            self.bind_selected(
-                &mut *local.control,
-                Predecessor::Inherited(branch),
-                LocalContext::prepare_owned_lower,
-            )
-        }
-        #[cfg(not(any(limen_image = "elf", limen_image = "pecoff",)))]
-        {
-            let _ = predecessor;
-            Err(SwitchError::Scope)
-        }
+            _ => return Err(SwitchError::Scope),
+        };
+        self.bind_selected(
+            &mut *local.control,
+            source,
+            LocalContext::prepare_owned_peer,
+        )
     }
 
     fn bind_selected<'a, 'scope>(
@@ -182,45 +165,13 @@ impl Peer {
         ) -> Result<Context, SwitchError>,
     ) -> Result<SharedInstallation<'_, 'a, 'scope>, SwitchError> {
         let previous = control.current().ok_or(SwitchError::Unconfirmed)?;
-        #[cfg(not(limen_handoff = "uefi"))]
-        let _ = source;
+        let _inherited = matches!(source, Predecessor::Inherited);
         #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        {
-            // Native Boot attachment still requires its exact predecessor.
-            // The owned path accepts only the same live inherited slot and
-            // descriptor. Accessed is the only mutable non-leaf hardware bit.
-            let allowed = match source {
-                Predecessor::Direct => previous.root() == self.predecessor,
-                Predecessor::Inherited(branch) => {
-                    self.predecessor == Some(branch.original)
-                        && self.inherited.is_some_and(|target| {
-                            target.original == branch.original
-                                && target.index == branch.index
-                                && target.descriptor & !(1 << 5) == branch.descriptor & !(1 << 5)
-                        })
-                }
-            };
-            if !allowed {
-                return Err(SwitchError::Scope);
-            }
+        if !_inherited && previous.root() != self.predecessor {
+            return Err(SwitchError::Scope);
         }
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        let owned_lower = match source {
-            Predecessor::Direct => false,
-            Predecessor::Inherited(branch) => {
-                // An owned Lower can cross only under the same retained
-                // branch. Native preparation also compares the fixed Upper
-                // and all remaining controls against the published target.
-                if self.inherited.is_none_or(|target| {
-                    target.original != branch.original
-                        || target.index != branch.index
-                        || target.descriptor != branch.descriptor
-                }) {
-                    return Err(SwitchError::Scope);
-                }
-                true
-            }
-        };
+        let owned_lower = _inherited;
         let candidate = prepare(
             control,
             self.format,
@@ -435,7 +386,6 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             predecessor: self.scope.local()?.previous.root(),
             #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
             local_cr4: AtomicU8::new(0),
-            #[cfg(limen_handoff = "uefi")]
             inherited: self.scope.local()?.inherited,
             stage: AtomicU8::new(OFFERED),
             fence: AtomicU8::new(CLEAN),

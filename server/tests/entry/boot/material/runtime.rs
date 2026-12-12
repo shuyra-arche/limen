@@ -248,6 +248,7 @@ pub(super) fn finish() -> ! {
             );
         }
     }
+    release_stacks();
     guest::finish()
 }
 
@@ -295,7 +296,7 @@ pub(super) unsafe fn material() -> limen_server::entry::boot::Supply<STACKS, 2, 
 
 use limen_server::{
     entry::boot::Retirement,
-    utils::allocator::treaty::{Allowance, RegionDescription},
+    utils::allocator::treaty::{Allowance, CellBudget, RegionDescription},
 };
 use metal::{memory::access::treaty::ram::MappedRange, model::PhysicalRange};
 
@@ -375,6 +376,7 @@ pub(super) unsafe fn payload(
     static mut IDENTITIES: [[u64; 2]; JOBS] = [[0; 2]; JOBS];
     unsafe {
         Payload {
+            loaded,
             image,
             clock_domain,
             manifest: &limen_treaty::manifest::EMPTY,
@@ -391,20 +393,100 @@ pub(super) unsafe fn payload(
     }
 }
 
+use limen_server::basis::unit::UnitId;
 use limen_server::units::loader::{Destination, Loaded};
-static mut LOADED: Option<Loaded> = None;
+static mut LOADED: Option<(UnitId, &'static mut Loaded)> = None;
 static DESTINATION: Destination = Destination::new();
+
+use limen_server::{
+    basis::pend::{EdgeMaterial, Pend},
+    utils::allocator::treaty::pool::{GroupSlot, Pool, Stable},
+};
+struct Empty<T: 'static> {
+    directory: [GroupSlot<'static, T>; 1],
+    pool: MaybeUninit<Pool<'static, T>>,
+}
+impl<T> Empty<T> {
+    const fn new() -> Self {
+        Self {
+            directory: [GroupSlot::EMPTY],
+            pool: MaybeUninit::uninit(),
+        }
+    }
+    fn install(&'static mut self) -> &'static Pool<'static, T> {
+        self.pool.write(Pool::new(&mut self.directory).unwrap())
+    }
+}
+struct Refusal<T: 'static> {
+    records: Empty<Stable<Pend<T>>>,
+    edges: Empty<EdgeMaterial>,
+    pool: MaybeUninit<PendPool<T>>,
+}
+impl<T: Copy + Send + Sync> Refusal<T> {
+    const fn new() -> Self {
+        Self {
+            records: Empty::new(),
+            edges: Empty::new(),
+            pool: MaybeUninit::uninit(),
+        }
+    }
+    fn empty(&'static mut self) -> &'static PendPool<T> {
+        self.pool
+            .write(PendPool::new(self.records.install(), self.edges.install()))
+    }
+}
+
+pub(crate) unsafe fn publish(
+    attempt: &mut limen_server::entry::boot::UserPublication,
+    pool: &'static PendPool<limen_server::basis::nest::DeckPermit>,
+    second: bool,
+) -> &'static mut limen_server::entry::boot::KernelRoot {
+    if second {
+        static mut EMPTY: Refusal<limen_server::basis::nest::DeckPermit> = Refusal::new();
+        let empty = unsafe { (&mut *(&raw mut EMPTY)).empty() };
+        assert!(unsafe { attempt.publish(empty) }.is_err());
+    }
+    unsafe { attempt.publish(pool) }.unwrap()
+}
 
 /// Called once by the ordinary kernel Loader on its own stack.
 pub(super) fn load(current: &mut limen_server::cross::continuation::Current) -> u64 {
+    static mut LOADING: MaybeUninit<limen_server::units::loader::Loading> = MaybeUninit::uninit();
+    static mut RESULT: MaybeUninit<Loaded> = MaybeUninit::uninit();
     let (root, image) = super::load();
     let records = limen_server::entry::boot::observer::records();
-    let loaded = unsafe { DESTINATION.load(current, root, image, records) };
-    unsafe { (&raw mut LOADED).write(Some(loaded)) };
+    unsafe {
+        let attempt = (&mut *(&raw mut LOADING)).write(DESTINATION.prepare(root, image));
+        static mut EMPTY: Refusal<limen_server::basis::unit::UnitPermit> = Refusal::new();
+        let empty = (&mut *(&raw mut EMPTY)).empty();
+        assert!(matches!(
+            attempt.load(current, empty),
+            Err(limen_server::units::loader::Error::Permit(_))
+        ));
+        let root = loop {
+            if let Some(root) = attempt.cancel(current).unwrap() {
+                break root;
+            }
+        };
+        static RETRY: Destination = Destination::new();
+        let attempt = (&mut *(&raw mut LOADING)).write(RETRY.prepare(root, image));
+        assert!(matches!(
+            attempt.load(current, empty),
+            Err(limen_server::units::loader::Error::Permit(_))
+        ));
+        let loaded = (&mut *(&raw mut RESULT)).write(attempt.load(current, records).unwrap());
+        (&raw mut LOADED).write(Some((current.id(), loaded)));
+    }
     0
 }
-pub(super) fn loaded() -> Loaded {
-    unsafe { (&mut *(&raw mut LOADED)).take().unwrap() }
+fn loaded(unit: UnitId) -> Option<&'static mut Loaded> {
+    if metal::processor::treaty::try_current_processor() != Some(processors()[0].id) {
+        return None;
+    }
+    // Only the original dispatcher visits this slot after Loader departure.
+    let slot = unsafe { &mut *(&raw mut LOADED) };
+    slot.take_if(|(id, _)| *id == unit)
+        .map(|(_, loaded)| loaded)
 }
 
 use limen_server::{
@@ -415,7 +497,7 @@ use limen_server::{
 pub(crate) struct Arguments {
     kernel: arguments::Candidate,
     pub(crate) first: arguments::Candidate,
-    pub(crate) next: arguments::Candidate,
+    pub(crate) budget: &'static CellBudget,
     pub(crate) pool: &'static PendPool<CellPermit>,
 }
 
@@ -427,7 +509,7 @@ pub(crate) fn prepare(
 ) -> Arguments {
     static mut KERNEL: arguments::Storage = arguments::Storage::new();
     static mut INITIAL: arguments::Storage = arguments::Storage::new();
-    static mut NEXT: arguments::Storage = arguments::Storage::new();
+    static mut BUDGET: MaybeUninit<CellBudget> = MaybeUninit::uninit();
     let range = |base| {
         metal::model::PhysicalAddress::new(base)
             .range(metal::model::ByteLength::new(2 * PAGE_BYTES))
@@ -443,7 +525,14 @@ pub(crate) fn prepare(
                 access,
             ),
             first: (&mut *(&raw mut INITIAL)).prepare(allowance, range(start), access),
-            next: (&mut *(&raw mut NEXT)).prepare(allowance, range(start + 2 * PAGE_BYTES), access),
+            budget: (&mut *(&raw mut BUDGET)).write(
+                CellBudget::new(
+                    allowance,
+                    range(start + 2 * PAGE_BYTES),
+                    metal::model::Alignment::new(2 * PAGE_BYTES).unwrap(),
+                )
+                .unwrap(),
+            ),
             pool,
         }
     }
@@ -451,7 +540,7 @@ pub(crate) fn prepare(
 
 pub(crate) struct Writing {
     first: arguments::Writer,
-    next: arguments::Candidate,
+    budget: &'static CellBudget,
     pool: &'static PendPool<CellPermit>,
     span: SpanId,
     address: usize,
@@ -464,7 +553,7 @@ impl Arguments {
         address: usize,
     ) -> Writing {
         use limen_treaty::model::{NestAddress, NestRange};
-        static mut ORIGINAL: MaybeUninit<arguments::Writer> = MaybeUninit::uninit();
+
         let base = address + 4 * PAGE;
         let window = NestRange::new(
             NestAddress::new((base - PAGE) as u64),
@@ -474,18 +563,19 @@ impl Arguments {
         let (reserved, payload) = home.reserve_stack(window, FIRST_BYTES as u64).unwrap();
         assert_eq!(payload.start().get(), base as u64);
         unsafe {
-            let stack = (&mut *(&raw mut ORIGINAL))
-                .write(self.kernel.open(home, reserved, base, self.pool));
+            let mut stack = self.kernel.open(home, reserved, base, self.pool);
             stack.bytes().fill(MARK);
             (&mut *(&raw mut BASES))[0] = base;
-            stack
-                .supply_stack(home, &mut *(&raw mut POSITIONS))
+            let mapped = stack
+                .supply_stack(home, &mut *(&raw mut POSITIONS), 0)
+                .ok()
                 .unwrap();
+            (&raw mut ORIGINAL).write(Some((mapped, reserved)));
         }
         let first = unsafe { self.first.open(home, span, address, self.pool) };
         Writing {
             first,
-            next: self.next,
+            budget: self.budget,
             pool: self.pool,
             span,
             address,
@@ -494,7 +584,7 @@ impl Arguments {
 }
 pub(crate) struct Loader {
     initial: arguments::Pages,
-    next: arguments::Candidate,
+    budget: &'static CellBudget,
     pool: &'static PendPool<CellPermit>,
     span: SpanId,
     address: usize,
@@ -504,7 +594,7 @@ impl Writing {
         let initial = unsafe { self.first.close(home) };
         Loader {
             initial,
-            next: self.next,
+            budget: self.budget,
             pool: self.pool,
             span: self.span,
             address: self.address,
@@ -512,7 +602,32 @@ impl Writing {
     }
 }
 
-static mut RETURN: Option<(arguments::Pages, &'static Allowance, u64)> = None;
+struct Reuse {
+    pages: arguments::Pages,
+    allowance: &'static Allowance,
+    before: u64,
+    budget: &'static CellBudget,
+    pool: &'static PendPool<CellPermit>,
+    span: SpanId,
+    address: usize,
+}
+static mut RETURN: Option<Reuse> = None;
+static mut HOME: Option<&'static mut Custody<'static, 'static>> = None;
+pub(crate) fn retain_home(home: &'static mut Custody<'static, 'static>) {
+    unsafe { (&raw mut HOME).write(Some(home)) };
+}
+#[inline(never)]
+unsafe fn fresh(
+    home: &mut Custody<'_, '_>,
+    budget: &'static CellBudget,
+    span: SpanId,
+    address: usize,
+    storage: &'static mut arguments::Storage,
+    attempt: &'static mut MaybeUninit<arguments::Construction>,
+) -> arguments::Candidate {
+    let position = attempt.write(storage.ordinary(budget, span, address).unwrap());
+    unsafe { position.prepare(home) }.unwrap()
+}
 impl Loader {
     #[inline(never)]
     pub(crate) unsafe fn fill(
@@ -521,9 +636,29 @@ impl Loader {
         allowance: &'static Allowance,
     ) -> usize {
         use limen_treaty::start::{Description, Start, Workspace};
-        unsafe { self.initial.refund() };
+        static mut STORAGE: arguments::Storage = arguments::Storage::new();
+        static mut ATTEMPT: MaybeUninit<arguments::Construction> = MaybeUninit::uninit();
+        let (_, initial) = unsafe { self.initial.refund() };
+        assert_eq!(
+            initial.acknowledge(),
+            Err(limen_server::utils::allocator::treaty::Error::Stale)
+        );
         let before = allowance.balance().unwrap().occupied().get();
-        let mut writer = unsafe { self.next.open(home, self.span, self.address, self.pool) };
+        let cell = unsafe {
+            fresh(
+                home,
+                self.budget,
+                self.span,
+                self.address,
+                &mut *(&raw mut STORAGE),
+                &mut *(&raw mut ATTEMPT),
+            )
+        };
+        assert_eq!(
+            allowance.balance().unwrap().occupied().get(),
+            before + 2 * PAGE_BYTES
+        );
+        let mut writer = unsafe { cell.open(home, self.span, self.address, self.pool) };
         {
             let bytes = unsafe { writer.bytes() };
             assert!(bytes.iter().all(|b| *b == 0));
@@ -543,21 +678,66 @@ impl Loader {
         }
         let pages = unsafe { writer.close(home) };
         let physical = pages.range().start().get() as usize;
-        unsafe { (&raw mut RETURN).write(Some((pages, allowance, before))) };
+        unsafe {
+            (&raw mut RETURN).write(Some(Reuse {
+                pages,
+                allowance,
+                before,
+                budget: self.budget,
+                pool: self.pool,
+                span: self.span,
+                address: self.address,
+            }))
+        };
         metal::boot::treaty::write(
             "PASS successor Start prepared after Seal and both temporary writer leaves removed\n",
         );
         physical
     }
 }
-pub(super) fn refund() {
-    let (pages, allowance, before) = unsafe { (&mut *(&raw mut RETURN)).take().unwrap() };
+pub(super) fn refund(units: &'static UnitPool) {
+    use limen_server::utils::allocator::treaty::Error;
+    static mut STORAGE: arguments::Storage = arguments::Storage::new();
+    static mut ATTEMPT: MaybeUninit<arguments::Construction> = MaybeUninit::uninit();
+    let Reuse {
+        pages,
+        allowance,
+        before,
+        budget,
+        pool,
+        span,
+        address,
+    } = unsafe { (&mut *(&raw mut RETURN)).take().unwrap() };
+    let home = unsafe { (&mut *(&raw mut HOME)).take().unwrap() };
+    let range = pages.range();
+    let (old, receipt) = unsafe { pages.refund() };
     assert_eq!(allowance.balance().unwrap().occupied().get(), before);
-    unsafe { pages.refund() };
+    let cell = unsafe {
+        fresh(
+            home,
+            budget,
+            span,
+            address,
+            &mut *(&raw mut STORAGE),
+            &mut *(&raw mut ATTEMPT),
+        )
+    };
+    assert_ne!(old, cell.allocation());
     assert_eq!(
-        allowance.balance().unwrap().occupied().get() + 2 * PAGE_BYTES,
-        before
+        receipt.finish(limen_server::utils::sync::treaty::TurnMode::Fast),
+        Err(Error::Stale)
     );
+    assert_eq!(receipt.acknowledge(), Err(Error::Stale));
+    let mut writer = unsafe { cell.open(home, span, address, pool) };
+    assert!(unsafe { writer.bytes() }.iter().all(|b| *b == 0));
+    let rebuilt = unsafe { writer.close(home) };
+    assert_eq!(rebuilt.range(), range);
+    let (_, receipt) = unsafe { rebuilt.refund() };
+    assert_eq!(receipt.acknowledge(), Err(Error::Stale));
+    assert_eq!(allowance.balance().unwrap().occupied().get(), before);
+    home.nest().begin_release_span(span).unwrap();
+    home.finish_release_span(span).unwrap();
+    unsafe { second_stack(home, units, allowance, pool, range, address, before) };
     metal::boot::treaty::write(
         "PASS independent Loader Cell refunded, exact physical range reissued and returned\n",
     );
@@ -574,4 +754,106 @@ pub(crate) unsafe fn retain(usage: &mut limen_server::entry::boot::Resident, sec
         unsafe { &mut *(&raw mut FIRST) }
     };
     usage.retain_prefixes(storage).unwrap();
+}
+
+use limen_server::cross::continuation::{Current, UnitPool};
+static mut ORIGINAL: Option<(arguments::MappedStack, SpanId)> = None;
+struct Check {
+    units: &'static UnitPool,
+    home: &'static mut Custody<'static, 'static>,
+    allowance: &'static Allowance,
+    before: u64,
+    mapped: Option<arguments::MappedStack>,
+    base: usize,
+    span: SpanId,
+}
+static mut CHECK: Option<Check> = None;
+
+#[inline(never)]
+unsafe fn second_stack(
+    home: &'static mut Custody<'static, 'static>,
+    units: &'static UnitPool,
+    allowance: &'static Allowance,
+    pool: &'static PendPool<CellPermit>,
+    range: PhysicalRange,
+    address: usize,
+    before: u64,
+) {
+    use limen_treaty::model::{NestAddress, NestRange};
+    use metal::model::{Alignment, ByteLength, PhysicalAddress};
+    static mut STORAGE: arguments::Storage = arguments::Storage::new();
+    static mut ATTEMPT: MaybeUninit<arguments::Construction> = MaybeUninit::uninit();
+    static mut BUDGET: MaybeUninit<CellBudget> = MaybeUninit::uninit();
+    let base = address + 10 * PAGE;
+    let window = NestRange::new(
+        NestAddress::new((base - PAGE) as u64),
+        NestAddress::new((base + FIRST_BYTES) as u64),
+    )
+    .unwrap();
+    let (span, payload) = home.reserve_stack(window, FIRST_BYTES as u64).unwrap();
+    assert_eq!(payload.start().get(), base as u64);
+    let ram = PhysicalAddress::new(range.start().get() - 2 * PAGE_BYTES)
+        .range(ByteLength::new(FIRST_BYTES as u64))
+        .unwrap();
+    let budget = unsafe {
+        (&mut *(&raw mut BUDGET)).write(
+            CellBudget::new(allowance, ram, Alignment::new(FIRST_BYTES as u64).unwrap()).unwrap(),
+        )
+    };
+    let cell = unsafe {
+        fresh(
+            home,
+            budget,
+            span,
+            base,
+            &mut *(&raw mut STORAGE),
+            &mut *(&raw mut ATTEMPT),
+        )
+    };
+    let writer = unsafe { cell.open(home, span, base, pool) };
+    // The original slot is still assigned, even after its first Unit left.
+    let writer = unsafe { writer.attach_stack(home, units, 0) }
+        .err()
+        .unwrap();
+    let mapped = unsafe { writer.attach_stack(home, units, 1) }.ok().unwrap();
+    unsafe {
+        (&raw mut CHECK).write(Some(Check {
+            home,
+            units,
+            allowance,
+            before,
+            mapped: Some(mapped),
+            base,
+            span,
+        }))
+    };
+}
+pub(super) fn exercise_stack(_: &mut Current) -> u64 {
+    let check = unsafe { (&mut *(&raw mut CHECK)).as_mut().unwrap() };
+    let word = 0u64;
+    assert!((check.base..check.base + FIRST_BYTES).contains(&(&raw const word).addr()));
+    let held = check.mapped.take().unwrap();
+    check.mapped = Some(held.withdraw(check.units).err().unwrap());
+    0x7875
+}
+#[inline(never)]
+fn release_stacks() {
+    let Some(mut check) = (unsafe { (&mut *(&raw mut CHECK)).take() }) else {
+        return;
+    };
+    let original = unsafe { (&mut *(&raw mut ORIGINAL)).take().unwrap() };
+    for (mapped, span) in [(check.mapped.take().unwrap(), check.span), original] {
+        let writer = mapped.withdraw(check.units).ok().unwrap();
+        let pages = unsafe { writer.close(check.home) };
+        check.home.nest().begin_release_span(span).unwrap();
+        check.home.finish_release_span(span).unwrap();
+        let _settled = unsafe { pages.refund() };
+    }
+    assert_eq!(
+        check.allowance.balance().unwrap().occupied().get() + FIRST_BYTES as u64,
+        check.before
+    );
+    metal::boot::treaty::write(
+        "PASS two guarded stack slots, live withdrawal refused, both Views and Allocations returned\n",
+    );
 }

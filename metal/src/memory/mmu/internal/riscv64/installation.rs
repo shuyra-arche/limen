@@ -118,6 +118,21 @@ unsafe impl NativeInstallation for NativeRoot<'_> {
         self.supports(previous, input).then_some(input)
     }
 
+    fn prepare_successor(
+        &self,
+        previous: Context,
+        table: InternalFormat,
+        root: PhysicalAddress,
+    ) -> Option<Context> {
+        let InternalFormat::Riscv64(format) = table else {
+            return None;
+        };
+        if previous.mode() != Some(format.profile) || previous.root() == Some(root) {
+            return None;
+        }
+        self.prepare(previous, Context::paged(format.profile, root)?)
+    }
+
     fn prepare_table(
         &self,
         previous: Context,
@@ -163,24 +178,6 @@ fn read() -> u64 {
 }
 
 impl LocalContext<'_> {
-    // Binding from a live owned predecessor supplies a stronger qualification
-    // than the Bare / early-boot table preparation path.
-    pub(in crate::memory::mmu::internal) fn prepare_owned_successor(
-        &self,
-        table: InternalFormat,
-        root: PhysicalAddress,
-    ) -> Result<PreparedContext, SwitchError> {
-        let (_, previous) = self.confirmed_native()?;
-        let InternalFormat::Riscv64(format) = table else {
-            return Err(SwitchError::Scope);
-        };
-        if previous.mode() != Some(format.profile) || previous.root() == Some(root) {
-            return Err(SwitchError::Scope);
-        }
-        let next = Context::paged(format.profile, root).ok_or(SwitchError::Scope)?;
-        self.prepare_native(next)
-    }
-
     /// Qualify the exact retained Bare or ASID-zero paged context.
     ///
     /// # Safety

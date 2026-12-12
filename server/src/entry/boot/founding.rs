@@ -94,6 +94,8 @@ impl Work {
 }
 
 pub struct Payload {
+    /// Local, single-consumer handoff of a completed Loader's product.
+    pub loaded: crate::units::loader::Delivery,
     pub image: Image,
     pub work: &'static mut [Work],
     pub services: &'static mut [super::Service],
@@ -121,6 +123,7 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
     arguments: &mut [u8],
 ) -> (Startup, Dispatch, &'static mut [super::Launch]) {
     let Payload {
+        loaded,
         image,
         work,
         services,
@@ -259,6 +262,7 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
         )
         .unwrap();
     let (dispatch, service) = Dispatch::establish(
+        loaded,
         units,
         room,
         dispatchers,

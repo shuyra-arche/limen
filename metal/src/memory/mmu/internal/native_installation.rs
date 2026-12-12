@@ -39,6 +39,25 @@ pub(super) unsafe trait NativeInstallation {
         root: PhysicalAddress,
     ) -> Option<Self::Controls>;
 
+    /// A confirmed, already owned predecessor can carry a different
+    /// qualification from the first machine installation.
+    fn prepare_successor(
+        &self,
+        previous: Self::Controls,
+        table: InternalFormat,
+        root: PhysicalAddress,
+    ) -> Option<Self::Controls> {
+        self.prepare_table(previous, table, root)
+    }
+    fn prepare_peer(
+        &self,
+        previous: Self::Controls,
+        table: InternalFormat,
+        root: PhysicalAddress,
+    ) -> Option<Self::Controls> {
+        self.prepare_successor(previous, table, root)
+    }
+
     /// # Safety
     /// The caller retains both actual roots, original controls and all
     /// necessary mappings. The original effect has already been issued.

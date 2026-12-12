@@ -121,14 +121,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
             return Err(SwitchError::Scope.into());
         }
         let (tree, next) = QualifiedRoot::freeze(table, id, mode, None, |physical| {
-            #[cfg(limen_handoff = "sbi")]
-            {
-                control.prepare_owned_successor(table.format, physical)
-            }
-            #[cfg(not(limen_handoff = "sbi"))]
-            unsafe {
-                control.prepare_table(table.format, physical)
-            }
+            control.prepare_owned_successor(table.format, physical)
         })?;
         Ok(Self::from_tree(tree, control, previous, next))
     }
@@ -203,7 +196,6 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
             control.prepare_table(table.format, physical)
         })?;
         let result = Self::from_tree(tree, control, previous, next);
-        #[cfg(limen_handoff = "uefi")]
         let result = {
             let mut result = result;
             result.scope.local_mut().expect("new local use").inherited = borrowed;

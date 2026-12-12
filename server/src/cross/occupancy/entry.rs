@@ -39,25 +39,16 @@ pub fn enter(
     dispatchers: &DispatchSet<Occupancy>,
     terminal: Terminal,
 ) -> Result<Option<Occupancy>, Error> {
-    enter_local(units, room, dispatchers, terminal, None)
+    enter_local(units, room, dispatchers, terminal, |_| None)
 }
 
 use crate::cross::custody::internal::Custody;
-struct Restore<'a>(&'a mut Custody<'static, 'static>);
-impl Drop for Restore<'_> {
-    fn drop(&mut self) {
-        // Native departure already returned to the shared Minor. There is
-        // no ordinary dispatch or service work under a private User root.
-        unsafe { self.0.pause_local() }.expect("restore dispatcher root");
-    }
-}
-
-pub(crate) fn enter_local(
+pub(crate) fn enter_local<'a>(
     units: &'static UnitPool,
     room: &'static Room,
     dispatchers: &DispatchSet<Occupancy>,
     terminal: Terminal,
-    target: Option<&mut Custody<'static, 'static>>,
+    resolve: impl FnOnce(Binding) -> Option<&'a mut Custody<'static, 'static>>,
 ) -> Result<Option<Occupancy>, Error> {
     let (id, local) = if units.profile == KernelProfile::Context {
         check_dispatchers(room, dispatchers)?;
@@ -83,94 +74,107 @@ pub(crate) fn enter_local(
     // The nomination alone grants no execution. Resume only the exact
     // retained owner, then revalidate the candidate and real controls
     // under the original joint Turn before occupation.
-    let _restore = match (target, memory) {
-        (Some(owner), Some(origin))
-            if owner.execution_binding().original.id == origin.original.id =>
+    let mut target = memory.and_then(resolve);
+    if let Some(owner) = target.as_deref_mut() {
+        let origin = memory.ok_or(Error::State)?;
+        if !local.on_dispatcher_stack()
+            || owner.context() != origin.context()
+            || owner.execution_binding().original.id != origin.original.id
+            || origin.native()?.processor() != id.get()
         {
-            if !local.on_dispatcher_stack() {
-                return Err(Error::Protection);
-            }
-            unsafe { owner.resume_local() }?;
-            Some(Restore(owner))
+            return Err(Error::Protection);
         }
-        _ => None,
-    };
-    let native = memory.map(Binding::native).transpose()?;
-    if native.is_some() && !metal::processor::treaty::cooperative_ready_in(native) {
-        return Err(Error::Unsupported);
+        unsafe { owner.resume_local() }?;
     }
-    let occupy = |held: &mut TurnAccess<'_>| {
-        if let Some(origin) = memory {
-            if Some(origin.check_execution(held)?) != native {
-                return Err(Error::Busy);
+    let result = (|| {
+        let native = memory.map(Binding::native).transpose()?;
+        if native.is_some() && !metal::processor::treaty::cooperative_ready_in(native) {
+            return Err(Error::Unsupported);
+        }
+        let occupy = |held: &mut TurnAccess<'_>| {
+            if let Some(origin) = memory {
+                if Some(origin.check_execution(held)?) != native {
+                    return Err(Error::Busy);
+                }
             }
-        }
-        let (units, room) = held
-            .access_pair(&units.state, &room.state)
-            .expect("original owners");
-        room.check_candidate_ready(candidate)?;
-        let (binding, context) = units.live(unit)?;
-        if binding.memory.context() != memory.map(Binding::context)
-            || binding.memory.native().map(|origin| origin.original.id)
-                != memory.map(|origin| origin.original.id)
-        {
-            return Err(Error::State);
-        }
-        let span = binding.span.map(|(start, end)| start..end);
-        if let Some(span) = &span {
-            // Only create_preemptible appoints a span on the ordinary queue.
-            // Its binding survives yield, interception and redispatch.
-            if !binding.affinity.fixed(id)
-                || !metal::processor::treaty::stop_ready()
-                || !unsafe { local.permits_recovery(context, span) }
+            let (units, room) = held
+                .access_pair(&units.state, &room.state)
+                .expect("original owners");
+            room.check_candidate_ready(candidate)?;
+            let (binding, context) = units.live(unit)?;
+            if binding.memory.context() != memory.map(Binding::context)
+                || binding.memory.native().map(|origin| origin.original.id)
+                    != memory.map(|origin| origin.original.id)
             {
+                return Err(Error::State);
+            }
+            let span = binding.span.map(|(start, end)| start..end);
+            if let Some(span) = &span {
+                // Only create_preemptible appoints a span on the ordinary queue.
+                // Its binding survives yield, interception and redispatch.
+                if !binding.affinity.fixed(id)
+                    || !metal::processor::treaty::stop_ready()
+                    || !unsafe { local.permits_recovery(context, span) }
+                {
+                    return Err(Error::Unsupported);
+                }
+            } else if unsafe { context.suspended() } {
                 return Err(Error::Unsupported);
             }
-        } else if unsafe { context.suspended() } {
-            return Err(Error::Unsupported);
-        }
-        if binding.extension.as_ref().is_some_and(|lease| {
-            let supply = lease.supply();
-            supply.recovery().is_some() || !supply.permits(id)
-        }) {
-            return Err(Error::Unsupported);
-        }
-        let entry = OrdinaryEntry::capture(binding, context);
-        let occupancy = room.occupy_candidate(candidate, span.is_some())?;
-        Ok((occupancy, entry, span))
-    };
-    let (occupancy, entry, span) = match (memory, native) {
-        (Some(binding), Some(native)) if native.root().is_none() => {
-            occupy_fixed(units, room, binding, unit, occupy)?
-        }
-        _ => {
-            let mut workspace = TurnWorkspace::<5>::new();
-            let mut plan = workspace.plan();
-            plan.insert(&units.state).expect("Unit owner");
-            plan.insert(&room.state).expect("Room owner");
-            if let Some(nest) = memory {
-                nest.plan(&mut plan)?;
+            if binding.extension.as_ref().is_some_and(|lease| {
+                let supply = lease.supply();
+                supply.recovery().is_some() || !supply.permits(id)
+            }) {
+                return Err(Error::Unsupported);
             }
-            plan.acquire(TurnMode::Slow, occupy)??
+            let entry = OrdinaryEntry::capture(binding, context);
+            let occupancy = room.occupy_candidate(candidate, span.is_some())?;
+            Ok((occupancy, entry, span))
+        };
+        let (occupancy, entry, span) = match (memory, native) {
+            (Some(binding), Some(native)) if native.root().is_none() => {
+                occupy_fixed(units, room, binding, unit, occupy)?
+            }
+            _ => {
+                let mut workspace = TurnWorkspace::<5>::new();
+                let mut plan = workspace.plan();
+                plan.insert(&units.state).expect("Unit owner");
+                plan.insert(&room.state).expect("Room owner");
+                if let Some(nest) = memory {
+                    nest.plan(&mut plan)?;
+                }
+                plan.acquire(TurnMode::Slow, occupy)??
+            }
+        };
+        let (context, start) = entry.start(units, room, dispatchers, terminal);
+        // Room retains this exact occupancy until this processor completes the
+        // leave. The initial continuation copies Start before it can suspend.
+        let argument = (&raw const start).cast();
+        unsafe {
+            match span {
+                Some(span) => local.enter_recoverable(
+                    occupancy,
+                    native,
+                    TimerRecovery::SchedulingTick(context),
+                    argument,
+                    span,
+                ),
+                None => local.enter(occupancy, native, context, argument),
+            }
+        };
+        Ok(Some(occupancy))
+    })();
+    if let Some(owner) = target {
+        // The original occupancy, if any, must not be lost on unconfirmed
+        // readback. No other dispatch or service can run under the User tree.
+        while let Err(crate::basis::nest::Error::Switch(
+            metal::memory::mmu::treaty::SwitchError::Unconfirmed,
+        )) = unsafe { owner.pause_local() }
+        {
+            core::hint::spin_loop();
         }
-    };
-    let (context, start) = entry.start(units, room, dispatchers, terminal);
-    // Room retains this exact occupancy until this processor completes the
-    // leave. The initial continuation copies Start before it can suspend.
-    let argument = (&raw const start).cast();
-    unsafe {
-        match span {
-            Some(span) => local.enter_recoverable(
-                occupancy,
-                native,
-                TimerRecovery::SchedulingTick(context),
-                argument,
-                span,
-            ),
-            None => local.enter(occupancy, native, context, argument),
-        }
-    };
-    Ok(Some(occupancy))
+    }
+    result
 }
 
 // Keep the bounded projection plan off the ordinary dispatcher's stack.

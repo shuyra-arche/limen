@@ -313,6 +313,15 @@ unsafe impl NativeInstallation for NativeRoot {
         self.supports(previous, next).then_some(next)
     }
 
+    fn prepare_peer(
+        &self,
+        previous: Controls,
+        table: InternalFormat,
+        root: PhysicalAddress,
+    ) -> Option<Controls> {
+        self.prepare_owned_lower(previous, table, root)
+    }
+
     fn prepare_table(
         &self,
         previous: Controls,

@@ -304,21 +304,24 @@ pub(super) fn user_root(
         unsafe { boot::user_tree::<3>(format, leaves, |level, base| tree.supply(level, base)) };
     let control = unsafe { super::admit_context(description) }.unwrap();
     unsafe {
-        storage.publish(control, pool, |control| {
-            let mut usage = home
-                .prepare_successor(table, id, control, super::Fast)
-                .unwrap();
-            runtime::retain(&mut usage, next.is_some());
-            for address in [(&raw const limen_seal_first_user).addr(), super::STABLE] {
-                home.lend_prefix(
-                    &mut usage,
-                    InternalAddress::new(address as u64),
-                    super::Fast,
-                )
-                .unwrap();
-            }
-            usage
-        })
+        let attempt = storage
+            .prepare(control, |control| {
+                let mut usage = home
+                    .prepare_successor(table, id, control, super::Fast)
+                    .unwrap();
+                runtime::retain(&mut usage, next.is_some());
+                for address in [(&raw const limen_seal_first_user).addr(), super::STABLE] {
+                    home.lend_prefix(
+                        &mut usage,
+                        InternalAddress::new(address as u64),
+                        super::Fast,
+                    )
+                    .unwrap();
+                }
+                usage
+            })
+            .unwrap();
+        runtime::publish(attempt, pool, next.is_some())
     }
 }
 
@@ -374,8 +377,8 @@ pub(super) fn enter(
         (&raw mut HARDWARE).write(Some((original, hsm, funding.early_stack)));
         observer::observe(observer::Probe {
             loader: runtime::load,
-            loaded: runtime::loaded,
             refund: runtime::refund,
+            exercise: runtime::exercise_stack,
             check_context,
             stop,
             stopped,
@@ -501,5 +504,6 @@ fn load() -> (&'static mut boot::KernelRoot, Image) {
         writable_stack: (USER_STACK, USER_STACK + PAGE as usize),
         readonly: (USER_DATA, USER_DATA + PAGE as usize),
     };
+    runtime::retain_home(home);
     (root, image)
 }

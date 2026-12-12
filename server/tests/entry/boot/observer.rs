@@ -38,8 +38,8 @@ const USER_RETURN: u64 = 0x7872;
 const WORK_RETURN: u64 = 0x7873;
 pub struct Probe {
     pub loader: fn(&mut Current) -> u64,
-    pub loaded: fn() -> crate::units::loader::Loaded,
-    pub refund: fn(),
+    pub refund: fn(&'static UnitPool),
+    pub exercise: fn(&mut Current) -> u64,
     pub check_context: fn(),
     pub stop: fn() -> !,
     pub stopped: fn() -> bool,
@@ -275,7 +275,7 @@ fn wait_until(mut ready: impl FnMut() -> bool) {
     }
 }
 
-pub(crate) fn idle(d: Dispatch, root: Option<&mut super::KernelRoot>) {
+pub(crate) fn idle(d: Dispatch) {
     let first = first();
     let stack = d.set.resident_stack_range().unwrap().start;
     if stack != first.platform.primary_stack {
@@ -296,11 +296,14 @@ pub(crate) fn idle(d: Dispatch, root: Option<&mut super::KernelRoot>) {
         (first.platform.stop)()
     }
     assert!(DONE.load(Acquire));
-    let original = root.unwrap();
-    let predecessor = original.custody.id();
-    unsafe { original.retire_user() };
+    if !STARTED.swap(true, core::sync::atomic::Ordering::AcqRel) {
+        successor(d, first);
+        return;
+    }
+    assert!(FINISHED.load(Acquire));
+    let probe = unsafe { (&mut *(&raw mut STACK_PROBE)).take().unwrap() };
+    assert_eq!(first.units.reap(probe), Ok(End::Returned { value: 0x7875 }));
     close_services(d, first);
-    successor(d, first, predecessor);
     (first.platform.check_context)();
 
     if first.platform.peers == 0 {
@@ -334,6 +337,9 @@ pub(crate) fn idle(d: Dispatch, root: Option<&mut super::KernelRoot>) {
 }
 
 pub(crate) fn after(d: Dispatch, unit: UnitId) {
+    if DONE.load(Acquire) {
+        return;
+    }
     let first = first();
     let (units, room, set) = (d.units, d.room, d.set);
     assert_eq!(
@@ -456,25 +462,19 @@ fn close_services(d: Dispatch, first: &BootUnits) {
     write("PASS first User Nest retired, Route and Receipt records recovered\n");
 }
 
+static STARTED: AtomicBool = AtomicBool::new(false);
+static mut STACK_PROBE: Option<UnitId> = None;
+static FINISHED: AtomicBool = AtomicBool::new(false);
+static mut PREDECESSOR: Option<crate::basis::nest::NestId> = None;
+static mut LOADER: Option<(UnitId, crate::basis::cage::CageOwner, usize)> = None;
+static mut SECOND: Option<(UnitId, usize)> = None;
+pub(crate) fn original(id: crate::basis::nest::NestId) {
+    unsafe { (&raw mut PREDECESSOR).write(Some(id)) };
+}
+
 #[inline(never)]
-fn successor(d: Dispatch, first: &BootUnits, predecessor: crate::basis::nest::NestId) {
-    use crate::basis::cage::{CageStorage, CloseProgress};
-    use crate::cross::occupancy::leave;
-    let run = |id, target: Option<&mut super::KernelRoot>| {
-        admission::submit(d.units, d.room, id).unwrap();
-        let occupancy = entry::enter_local(
-            d.units,
-            d.room,
-            d.set,
-            d.terminal,
-            target.map(|t| &mut t.custody),
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(occupancy.unit(), id);
-        leave::vacate(d.units, d.room, d.set, occupancy).unwrap();
-        ending::finish_end(d.units, d.room, id).unwrap();
-    };
+fn successor(d: Dispatch, first: &BootUnits) {
+    use crate::basis::cage::CageStorage;
     static HOME: CageStorage = CageStorage::new();
     let cage = HOME.create().unwrap();
     let free = first.records.free_records().unwrap();
@@ -488,23 +488,44 @@ fn successor(d: Dispatch, first: &BootUnits, predecessor: crate::basis::nest::Ne
         )
     }
     .unwrap();
-    run(loader, None);
+    unsafe { (&raw mut LOADER).write(Some((loader, cage, free))) };
+    admission::submit(d.units, d.room, loader).unwrap();
+}
+pub(crate) fn delivered(d: Dispatch, loaded: &crate::units::loader::Loaded) {
+    use crate::basis::cage::CloseProgress;
+    let first = first();
+    let predecessor = unsafe { (&mut *(&raw mut PREDECESSOR)).take().unwrap() };
+    let (loader, cage, free) = unsafe { (&mut *(&raw mut LOADER)).take().unwrap() };
     assert_eq!(d.units.reap(loader), Ok(End::Returned { value: 0 }));
     cage.begin_close().unwrap();
     assert!((0..32).any(|_| cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
-    let loaded = (first.platform.loaded)();
     assert_ne!(loaded.root.custody.id(), predecessor);
     assert_ne!(loaded.root.custody.id(), first.binding.context().nest());
     assert_ne!(loaded.id(), first.user);
     assert_eq!(first.records.free_records().unwrap() + 1, free);
     assert!(admission::submit_with_permit(d.units, d.room, loaded.stop(), Fast).is_err());
-    run(loaded.id(), Some(loaded.root));
-    assert_eq!(
-        unsafe { loaded.retire(d.units) },
-        End::Returned { value: 0x7874 }
-    );
+    unsafe { (&raw mut SECOND).write(Some((loaded.id(), free))) };
+}
+pub(crate) fn retired(id: UnitId, end: End) {
+    let first = first();
+    let (expected, free) = unsafe { (&mut *(&raw mut SECOND)).take().unwrap() };
+    assert_eq!(id, expected);
+    assert_eq!(end, End::Returned { value: 0x7874 });
+    FINISHED.store(true, Release);
     assert_eq!(first.records.free_records().unwrap(), free);
-    (first.platform.refund)();
+    (first.platform.refund)(first.units);
+    let work = unsafe {
+        create_with_context_permit(
+            first.units,
+            first.platform.exercise,
+            first.binding,
+            first.context_grant,
+            None,
+        )
+    }
+    .unwrap();
+    unsafe { (&raw mut STACK_PROBE).write(Some(work)) };
+    admission::submit(first.units, first.room, work).unwrap();
     write(
         "PASS ordinary Loader exited before second User, private Nest, STOP and allocations retired\n",
     );
