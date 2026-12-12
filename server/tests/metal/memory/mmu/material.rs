@@ -163,7 +163,9 @@ fn prepared_page(allowance: &Allowance, spending: Handle) -> Page {
         .ok()
         .unwrap();
     let slot = Box::leak(Box::new(CellStorage::for_table()));
-    let table = Box::leak(Box::new(InternalFormat::Riscv64(Format::Sv39).root()));
+    let table = Box::leak(Box::new(
+        metal_riscv64::mmu::format::internal(Format::Sv39).root(),
+    ));
     let id = publish(table, slot, spending, storage, Fast).ok().unwrap();
     Page {
         table,

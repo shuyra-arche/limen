@@ -128,12 +128,12 @@ unsafe impl NativeInstallation for NativeRoot<'_> {
         };
         if previous != Context::BARE
             && (self.boot != Some(previous)
-                || previous.mode() != Some(format)
+                || previous.mode() != Some(format.profile)
                 || previous.root() == Some(root))
         {
             return None;
         }
-        self.prepare(previous, Context::paged(format, root)?)
+        self.prepare(previous, Context::paged(format.profile, root)?)
     }
 
     unsafe fn order_table(&self) {
@@ -173,10 +173,10 @@ impl LocalContext<'_> {
         let InternalFormat::Riscv64(format) = table else {
             return Err(SwitchError::Scope);
         };
-        if previous.mode() != Some(format) || previous.root() == Some(root) {
+        if previous.mode() != Some(format.profile) || previous.root() == Some(root) {
             return Err(SwitchError::Scope);
         }
-        let next = Context::paged(format, root).ok_or(SwitchError::Scope)?;
+        let next = Context::paged(format.profile, root).ok_or(SwitchError::Scope)?;
         self.prepare_native(next)
     }
 

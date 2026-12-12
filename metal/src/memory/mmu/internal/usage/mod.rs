@@ -117,7 +117,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
     ) -> Result<Self, LocalTableError<M::Error>> {
         let previous = control.current().ok_or(SwitchError::Unconfirmed)?;
         let root = previous.root().ok_or(TableError::Scope)?;
-        let descriptor = unsafe { control.original_branch(original, index) }?;
+        let descriptor = unsafe { control.original_branch(table.format, original, index) }?;
         let borrowed = BorrowedBranch {
             original: root,
             index,
@@ -145,7 +145,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
         let branch = BorrowedBranch {
             original: previous.root().ok_or(SwitchError::Scope)?,
             index: 0,
-            descriptor: unsafe { control.boot_lower_branch(original) }?,
+            descriptor: unsafe { control.boot_lower_branch(table.format, original) }?,
         };
         unsafe { Self::retain(table, id, control, mode, Some(branch)) }
     }
@@ -241,6 +241,11 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
 
     pub fn has_translations(&self) -> bool {
         self.translations != 0
+    }
+
+    #[cfg(all(limen_target, target_arch = "riscv64"))]
+    pub(super) fn installed_format(&self) -> InternalFormat {
+        self.tree.root.table.format
     }
 
     pub fn supports_window(&self, range: InternalRange) -> bool {

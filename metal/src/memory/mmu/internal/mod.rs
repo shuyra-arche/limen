@@ -6,7 +6,9 @@ pub mod x86_64;
 
 use super::descriptor;
 pub use descriptor::PAGE_BYTES;
+mod encoding;
 pub(super) mod format;
+pub use encoding::{CpuFormat, DescriptorEncoding};
 pub use format::InternalFormat;
 #[cfg(limen_target)]
 mod boot_words;

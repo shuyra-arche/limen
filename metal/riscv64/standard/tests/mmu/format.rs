@@ -1,3 +1,4 @@
+use crate::mmu::format::Descriptors;
 use metal::memory::mmu::{
     internal::riscv64::{context::Context, format::Format},
     treaty::LeafAccess,

@@ -6,6 +6,7 @@ use metal::memory::mmu::{
     treaty::{LeafAccess, Memory, Privilege, SwitchError},
 };
 use metal::model::PhysicalAddress;
+use metal_aarch64::mmu::format::Descriptors;
 use pages::{DATA, LAST, MIDDLE, NEXT, TOP, physical};
 
 #[path = "../internal/installation.rs"]

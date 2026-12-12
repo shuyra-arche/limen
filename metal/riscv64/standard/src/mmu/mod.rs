@@ -1,7 +1,13 @@
+pub mod format;
 #[cfg(all(target_arch = "riscv64", target_os = "none"))]
 mod registers;
+mod sv;
 #[cfg(all(target_arch = "riscv64", target_os = "none"))]
 pub use registers::*;
 pub mod encoder;
 pub mod iommu;
 mod requester;
+
+#[cfg(test)]
+#[path = "../../tests/mmu/format.rs"]
+mod format_tests;

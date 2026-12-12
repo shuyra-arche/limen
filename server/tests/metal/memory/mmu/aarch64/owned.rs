@@ -3,8 +3,8 @@
 use core::{arch::asm, mem::MaybeUninit, ptr};
 use limen_server::basis::nest::{DeckClose, DeckPublication, Qualification};
 use limen_server::basis::nest::{DeckStorage, ViewStorage};
-use metal::memory::mmu::internal::InternalFormat;
 use metal::memory::mmu::internal::{Usage, map_leaf};
+use metal_aarch64::mmu::format::Descriptors;
 
 use metal::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
 use {
@@ -98,8 +98,15 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     verify_lower_writable(range);
     let original = unsafe { Controls::current() };
     let (mut control, profile) = unsafe { admit_inactive_upper(boot.processor()) }.unwrap();
-    let mut tree =
-        unsafe { Tree::prepare(boot, range, evidence, InternalFormat::Aarch64(profile), 19) };
+    let mut tree = unsafe {
+        Tree::prepare(
+            boot,
+            range,
+            evidence,
+            metal_aarch64::mmu::format::internal(profile),
+            19,
+        )
+    };
     let [leaf, _, _, root] = tree.nodes;
 
     let lower = ptr::from_ref(&WITNESS).addr() as u64;
@@ -335,7 +342,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         let start = spare_start + index as u64 * PAGE;
         unsafe {
             tree.prepare_node(
-                InternalFormat::Aarch64(profile),
+                metal_aarch64::mmu::format::internal(profile),
                 usize::from(index == 0),
                 extent(start, start + PAGE),
             )

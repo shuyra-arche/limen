@@ -82,11 +82,12 @@ pub unsafe fn map_user_leaf<M: TableMaterial>(
     let InternalFormat::X86_64(format) = table.format else {
         return Err(TableError::Layout);
     };
-    if table.level != 0 || !format.admits_user() {
+    if table.level != 0 || !format.profile.user_branches() {
         return Err(TableError::Layout);
     }
-    let leaf = format
-        .leaf(physical, 0, Privilege::User, access, Memory::Normal)
+    let leaf = table
+        .format
+        .encode_leaf(physical, 0, Privilege::User, access, Memory::Normal)
         .ok_or(TableError::Layout)?;
     install_private(table, id, index, leaf, mode)
 }

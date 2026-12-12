@@ -71,14 +71,14 @@ fn command(n: usize) {
 unsafe fn admit(cpu: usize) -> (LocalContext<'static>, InternalFormat) {
     let (control, format) =
         unsafe { metal::memory::mmu::internal::x86_64::installation::admit_root(cpu) }.unwrap();
-    (control, InternalFormat::X86_64(format))
+    (control, metal_x86_64::mmu::format::internal(format))
 }
 #[cfg(target_arch = "aarch64")]
 unsafe fn admit(cpu: usize) -> (LocalContext<'static>, InternalFormat) {
     let (control, format) =
         unsafe { metal::memory::mmu::internal::aarch64::installation::admit_inactive_upper(cpu) }
             .unwrap();
-    (control, InternalFormat::Aarch64(format))
+    (control, metal_aarch64::mmu::format::internal(format))
 }
 
 #[cfg(target_arch = "x86_64")]

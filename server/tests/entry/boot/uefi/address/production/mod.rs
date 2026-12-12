@@ -349,7 +349,7 @@ fn unused(range: PhysicalRange) -> Retirement {
 
 #[cfg(target_arch = "aarch64")]
 fn owned_format(_: usize, high: native::Format) -> InternalFormat {
-    InternalFormat::Aarch64(high)
+    metal_aarch64::mmu::format::internal(high)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -357,7 +357,7 @@ fn owned_format(processor: usize, _: native::Format) -> InternalFormat {
     let (_, format) =
         unsafe { metal::memory::mmu::internal::x86_64::installation::admit_user_root(processor) }
             .unwrap();
-    InternalFormat::X86_64(format)
+    metal_x86_64::mmu::format::internal(format)
 }
 
 fn install_tree(
@@ -454,11 +454,11 @@ fn install_nest(
     assert_eq!(format, {
         #[cfg(target_arch = "aarch64")]
         {
-            InternalFormat::Aarch64(confirmed)
+            metal_aarch64::mmu::format::internal(confirmed)
         }
         #[cfg(target_arch = "x86_64")]
         {
-            InternalFormat::X86_64(confirmed)
+            metal_x86_64::mmu::format::internal(confirmed)
         }
     });
     let control = unsafe { (&mut *(&raw mut CONTROL)).write(control) };

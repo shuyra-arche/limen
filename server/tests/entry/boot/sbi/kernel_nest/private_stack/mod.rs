@@ -2,6 +2,7 @@
 use super::{DECKS, PAGE, PRIVATE, extent, mapped, pool, retirement, tables};
 use core::{mem::MaybeUninit, ptr};
 use guest::Boot;
+use metal_riscv64::mmu::format::Descriptors;
 use {
     limen_server::{
         allocator::treaty::{

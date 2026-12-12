@@ -23,7 +23,7 @@ pub unsafe fn map_io_page<M: TableMaterial>(
     access: LeafAccess,
     mode: M::Mode,
 ) -> Result<(), TableError<M::Error>> {
-    let InternalFormat::Riscv64(format) = table.format else {
+    let InternalFormat::Riscv64(_) = table.format else {
         return Err(TableError::Layout);
     };
     let page = physical
@@ -32,6 +32,14 @@ pub unsafe fn map_io_page<M: TableMaterial>(
     if table.level != 0 || access == LeafAccess::ReadExecute || !window.covers(page) {
         return Err(TableError::Layout);
     }
-    let leaf = format.leaf(physical, 0, access).ok_or(TableError::Layout)?;
+    let leaf = table
+        .format
+        .leaf(
+            physical,
+            0,
+            access,
+            crate::memory::mmu::treaty::Memory::Normal,
+        )
+        .ok_or(TableError::Layout)?;
     install_private(table, id, index, leaf, mode)
 }

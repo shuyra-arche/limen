@@ -62,7 +62,7 @@ fn format(boot: &Boot<'_>) -> InternalFormat {
         panic!("no physical table format on the original Hart");
     };
     assert!(mode >= Format::Sv39);
-    InternalFormat::Riscv64(mode)
+    metal_riscv64::mmu::format::internal(mode)
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -82,7 +82,7 @@ fn format(_: &Boot<'_>) -> InternalFormat {
         tcr: (original.tcr & !(0xffbf << 16)) | (0xb510 << 16),
         ..original
     };
-    InternalFormat::Aarch64(
+    metal_aarch64::mmu::format::internal(
         candidate
             .format(Root::Upper, Aarch64Mmu::describe(features))
             .expect("supported EL1 table format"),
@@ -94,7 +94,7 @@ fn format(boot: &Boot<'_>) -> InternalFormat {
     use metal::memory::mmu::internal::x86_64::installation::admit_root;
     let (_, format) =
         unsafe { admit_root(boot.processor()) }.expect("original IA-32e table format");
-    InternalFormat::X86_64(format)
+    metal_x86_64::mmu::format::internal(format)
 }
 
 /// The fixture owns the supplied subrange and its live identity view.

@@ -937,7 +937,7 @@ fn ordinary_cell_spending_cannot_publish_a_table_page() {
             },
             sync::treaty::TurnWorkspace,
         },
-        metal::memory::mmu::internal::{InternalFormat, riscv64::format::Format},
+        metal::memory::mmu::internal::riscv64::format::Format,
     };
 
     let mut original = None;
@@ -1019,7 +1019,9 @@ fn ordinary_cell_spending_cannot_publish_a_table_page() {
     );
 
     let cell = Box::leak(Box::new(CellStorage::for_table()));
-    let tables = Box::leak(Box::new(InternalFormat::Riscv64(Format::Sv39).root()));
+    let tables = Box::leak(Box::new(
+        metal_riscv64::mmu::format::internal(Format::Sv39).root(),
+    ));
     let (storage, error) = publish_table_cell(tables, cell, spending, storage, Fast)
         .err()
         .unwrap();
@@ -2153,7 +2155,7 @@ fn closing_the_allowance_rejects_first_cell_publication_and_retains_the_allocati
                 table::{MaterialError, TableError, publish as publish_table_cell},
             },
         },
-        metal::memory::mmu::internal::{InternalFormat, riscv64::format::Format},
+        metal::memory::mmu::internal::riscv64::format::Format,
     };
 
     let mut original = None;
@@ -2207,7 +2209,9 @@ fn closing_the_allowance_rejects_first_cell_publication_and_retains_the_allocati
         .ok()
         .unwrap();
     let cell = Box::leak(Box::new(CellStorage::for_table()));
-    let tables = Box::leak(Box::new(InternalFormat::Riscv64(Format::Sv39).root()));
+    let tables = Box::leak(Box::new(
+        metal_riscv64::mmu::format::internal(Format::Sv39).root(),
+    ));
     let (storage, error) = publish_table_cell(tables, cell, spending, storage, Fast)
         .err()
         .unwrap();

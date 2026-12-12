@@ -3,6 +3,7 @@ use super::{PAGE, extent, mapped, retirement};
 use core::mem::MaybeUninit;
 use guest::Boot;
 use metal::model::{Alignment, ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
+use metal_riscv64::mmu::format::Descriptors;
 use {
     limen_server::{
         allocator::treaty::{
@@ -21,8 +22,7 @@ use {
     },
     metal::memory::mmu::{
         internal::{
-            InternalFormat, OwnedBranch, OwnedTable, QualifiedRoot, map_leaf, read_private,
-            riscv64::format::Format,
+            OwnedBranch, OwnedTable, QualifiedRoot, map_leaf, read_private, riscv64::format::Format,
         },
         table::{TableId, TableProgress},
         treaty::{LeafAccess, Memory},
@@ -306,7 +306,14 @@ fn allocate(allowance: &Allowance, handle: Handle, slot: usize, level: usize, pr
         physical,
         &BUILD[slot],
         &CELLS[slot],
-        store.write(Store::for_level(InternalFormat::Riscv64(FORMAT), level, branches).unwrap()),
+        store.write(
+            Store::for_level(
+                metal_riscv64::mmu::format::internal(FORMAT),
+                level,
+                branches,
+            )
+            .unwrap(),
+        ),
     );
     Node {
         level,
@@ -430,7 +437,10 @@ impl BootTables {
             old_root,
             &RECYCLE_BUILD,
             &RECYCLE_CELL,
-            table.write(Store::for_level(InternalFormat::Riscv64(FORMAT), 2, branches).unwrap()),
+            table.write(
+                Store::for_level(metal_riscv64::mmu::format::internal(FORMAT), 2, branches)
+                    .unwrap(),
+            ),
         );
         // Prove the original physical root now belongs to a fresh owner.
         let _retained = unsafe { QualifiedRoot::prepare(table, id, Fast) }.unwrap();

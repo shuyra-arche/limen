@@ -15,6 +15,7 @@ use metal::memory::mmu::{
     treaty::{LeafAccess, LocalContext, Memory, SwitchError},
 };
 use metal::model::{PhysicalAddress, PhysicalRange};
+use metal_aarch64::mmu::format::Descriptors;
 
 pub(super) const HIGH: usize = 0xffff_0000_0000_0000;
 const UPPER_FIELDS: u64 = 0xffbf << 16;
@@ -176,7 +177,7 @@ impl Machine {
 }
 
 pub(super) fn internal(format: Format) -> InternalFormat {
-    InternalFormat::Aarch64(format)
+    metal_aarch64::mmu::format::internal(format)
 }
 
 pub(super) fn admit_owned(processor: usize, lower: usize, upper: usize) -> LocalContext<'static> {

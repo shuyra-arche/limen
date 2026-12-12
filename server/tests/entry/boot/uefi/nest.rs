@@ -9,6 +9,10 @@ use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
+#[cfg(target_arch = "aarch64")]
+use metal_aarch64::mmu::format::Descriptors;
+#[cfg(target_arch = "x86_64")]
+use metal_x86_64::mmu::format::Descriptors;
 
 use core::{
     arch::asm,
@@ -25,7 +29,6 @@ use limen_server::cross::holding::{CageSource, SourceError};
 use limen_server::cross::span::{
     Error as DeliveryError, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage,
 };
-use metal::memory::mmu::internal::InternalFormat;
 use metal::memory::mmu::internal::{Usage, map_leaf, read_private};
 use metal::model::{InternalAddress, InternalRange, PhysicalAddress, PhysicalRange};
 use metal::processor::treaty::{ProcessorId, RuntimeEntry};
@@ -648,7 +651,7 @@ fn construct(boot: &Boot<'_>) -> Installed {
             boot,
             physical,
             &evidence,
-            InternalFormat::X86_64(format),
+            metal_x86_64::mmu::format::internal(format),
             19,
         )
     };
@@ -897,7 +900,7 @@ fn check_memory(installed: Installed) -> Prepared {
         let start = spare_start + index as u64 * 4096;
         unsafe {
             tree.prepare_node(
-                InternalFormat::X86_64(format),
+                metal_x86_64::mmu::format::internal(format),
                 usize::from(index == 0),
                 memory::extent(start, start + 4096),
             )

@@ -17,7 +17,11 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             return Err(SwitchError::Current.into());
         }
         let branch = BorrowedBranch {
-            descriptor: unsafe { local.control.original_branch(original, index) }?,
+            descriptor: unsafe {
+                local
+                    .control
+                    .original_branch(self.tree.root.table.format, original, index)
+            }?,
             original: local.previous.root().ok_or(SwitchError::Scope)?,
             index,
         };

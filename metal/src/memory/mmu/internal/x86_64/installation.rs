@@ -129,7 +129,7 @@ unsafe impl NativeInstallation for NativeRoot {
         table: InternalFormat,
         root: PhysicalAddress,
     ) -> Option<Controls> {
-        if table != InternalFormat::X86_64(self.format)
+        if !matches!(table,InternalFormat::X86_64(f) if f.profile==self.format)
             || self.physical_root(previous) == Some(root)
         {
             return None;
@@ -172,6 +172,7 @@ impl LocalContext<'_> {
     /// The caller holds the real original subtree and its stable structure.
     pub(crate) unsafe fn original_branch(
         &self,
+        table: InternalFormat,
         original: core::ptr::NonNull<u64>,
         index: usize,
     ) -> Result<u64, SwitchError> {
@@ -182,14 +183,14 @@ impl LocalContext<'_> {
         // A volatile scalar observation, not an exclusive byte reference:
         // hardware may update Accessed on the retained original root.
         let entry = unsafe { original.as_ptr().add(index).read_volatile() };
-        const ADDRESS: u64 = 0x000f_ffff_ffff_f000;
-        if entry & ADDRESS == previous.cr3 as u64 {
-            // Recursive roots are not independent retained subtrees.
+        let InternalFormat::X86_64(f) = table else {
+            return Err(SwitchError::Scope);
+        };
+        if f.profile != native.profile() {
             return Err(SwitchError::Scope);
         }
-        native
-            .profile()
-            .inherited_branch(entry)
+        f.encoding
+            .inherited(f.profile, PhysicalAddress::new(previous.cr3 as u64), entry)
             .ok_or(SwitchError::Scope)
     }
 }

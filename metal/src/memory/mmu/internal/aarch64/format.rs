@@ -1,8 +1,7 @@
 //! EL1 stage-one, 4 KiB granule, 48-bit VA and up to 48-bit output addresses.
 //! As in the other internal encoders, level zero denotes the base page.
 
-use crate::memory::mmu::treaty::{LeafAccess, Memory, Privilege};
-use crate::model::{InternalAddress, InternalRange, PhysicalAddress};
+use crate::model::{InternalAddress, InternalRange};
 
 /// Actual EL1 translation registers, also inherited at secondary startup.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -19,8 +18,7 @@ pub struct Format {
 }
 
 impl Format {
-    #[cfg(all(limen_target, target_arch = "aarch64"))]
-    pub(in crate::memory::mmu) const fn root(self) -> Root {
+    pub const fn root(self) -> Root {
         self.root
     }
 
@@ -43,54 +41,10 @@ impl Format {
             .then(|| ((address.get() >> (12 + 9 * level)) & 0x1ff) as usize)
     }
 
-    pub fn branch(self, address: PhysicalAddress) -> Option<u64> {
-        let raw = address.get();
-        (raw.is_multiple_of(4096) && raw < 1 << self.physical_bits).then_some(raw | 3)
+    pub const fn physical_bits(self) -> u8 {
+        self.physical_bits
     }
-
-    /// Encode Normal WB or Device-nGnRnE using a matching real MAIR slot.
-    /// Page paths and physical aliases must agree on the selected attributes.
-    pub fn leaf(
-        self,
-        address: PhysicalAddress,
-        level: usize,
-        privilege: Privilege,
-        access: LeafAccess,
-        memory: Memory,
-    ) -> Option<u64> {
-        if level > 2 || memory == Memory::Device && access == LeafAccess::ReadExecute {
-            return None;
-        }
-        let raw = address.get();
-        if !raw.is_multiple_of(1 << (12 + 9 * level)) || raw >= 1 << self.physical_bits {
-            return None;
-        }
-        let encoding = match memory {
-            Memory::Normal => 0xff,
-            Memory::Device => 0x00,
-        };
-        let attr = (0u64..8).find(|index| (self.mair >> (8 * index)) & 0xff == encoding)?;
-        let mut entry = raw | (attr << 2) | (1 << 10);
-        // SH=Inner Shareable for Normal WB; Device is always Outer Shareable.
-        if memory == Memory::Normal {
-            entry |= 3 << 8;
-        } else {
-            entry |= 2 << 8;
-        }
-        entry |= if level == 0 { 3 } else { 1 };
-        const UXN: u64 = 1 << 54;
-        const PXN: u64 = 1 << 53;
-        if privilege == Privilege::User {
-            entry |= (1 << 6) | (1 << 11) | PXN;
-        } else {
-            entry |= UXN;
-        }
-        if access != LeafAccess::ReadWrite {
-            entry |= 1 << 7;
-        }
-        if access != LeafAccess::ReadExecute {
-            entry |= PXN | UXN;
-        }
-        Some(entry)
+    pub const fn mair(self) -> u64 {
+        self.mair
     }
 }

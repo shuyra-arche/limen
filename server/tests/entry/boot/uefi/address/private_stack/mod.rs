@@ -1,5 +1,9 @@
 //! Paid ordinary private stack and native Guard in the owned UEFI root.
 use core::{mem::MaybeUninit, ptr};
+#[cfg(target_arch = "aarch64")]
+use metal_aarch64::mmu::format::Descriptors;
+#[cfg(target_arch = "x86_64")]
+use metal_x86_64::mmu::format::Descriptors;
 use {
     limen_server::{
         allocator::treaty::{AllocationConstruction, Allowance},

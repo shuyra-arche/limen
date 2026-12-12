@@ -1,3 +1,4 @@
+use crate::mmu::format::Descriptors;
 use metal::memory::mmu::{
     internal::aarch64::{context::Controls, description::Aarch64Mmu, format::Root},
     treaty::{

@@ -1,3 +1,4 @@
+use crate::mmu::format::Descriptors;
 use metal::memory::mmu::{
     internal::x86_64::{context::Controls, description::X86Mmu},
     treaty::{

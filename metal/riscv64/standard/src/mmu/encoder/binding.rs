@@ -1,5 +1,6 @@
 //! Native calls through the installed encoder and its held geometry import.
 
+use crate::mmu::format::Descriptors;
 use core::mem;
 
 use super::{Format, contract, geometry};

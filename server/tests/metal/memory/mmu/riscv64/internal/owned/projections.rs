@@ -13,6 +13,7 @@ use limen_server::{
     sync::treaty::TurnLock,
 };
 use metal::model::{ByteOffset, ByteRange};
+use metal_riscv64::mmu::format::Descriptors;
 
 #[path = "../../../../../../basis/ordinary_ram/allocation.rs"]
 mod allocation;

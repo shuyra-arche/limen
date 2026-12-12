@@ -37,20 +37,4 @@ impl PageNumber {
     pub const fn get(self) -> u64 {
         self.0
     }
-
-    pub const fn branch(self) -> u64 {
-        self.0 << 10 | VALID
-    }
-
-    pub const fn leaf(self, flags: u64) -> u64 {
-        self.branch() | flags
-    }
 }
-
-const VALID: u64 = 1;
-pub const READ: u64 = 1 << 1;
-pub const WRITE: u64 = 1 << 2;
-pub const EXECUTE: u64 = 1 << 3;
-pub const USER: u64 = 1 << 4;
-pub const ACCESSED: u64 = 1 << 6;
-pub const DIRTY: u64 = 1 << 7;

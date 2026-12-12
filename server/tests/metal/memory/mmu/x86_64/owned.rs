@@ -4,7 +4,6 @@ use core::{
     arch::asm,
     ptr::{self, NonNull},
 };
-use metal::memory::mmu::internal::InternalFormat;
 use metal::memory::mmu::internal::{LocalTableError, Usage, map_leaf, read_private};
 
 use metal::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
@@ -67,8 +66,15 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert!(boot.image().end().get() <= COVERAGE);
     assert!(range.end().get() <= COVERAGE && (original.cr3 as u64) < COVERAGE);
 
-    let mut tree =
-        unsafe { Tree::prepare(boot, range, evidence, InternalFormat::X86_64(format), 1) };
+    let mut tree = unsafe {
+        Tree::prepare(
+            boot,
+            range,
+            evidence,
+            metal_x86_64::mmu::format::internal(format),
+            1,
+        )
+    };
     let [leaf, _, _, root] = tree.nodes;
     let witness = ptr::from_ref(&WITNESS).addr() as u64;
     assert!(boot.image().covers(extent(witness, witness + PAGE)));
@@ -88,7 +94,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     let start = range.start().get() + 6 * PAGE;
     let kernel = unsafe {
         tree.prepare_node(
-            InternalFormat::X86_64(format),
+            metal_x86_64::mmu::format::internal(format),
             3,
             extent(start, start + PAGE),
         )

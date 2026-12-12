@@ -5,7 +5,25 @@ mod mapping;
 use core::{arch::asm, mem::MaybeUninit, ops::Range, ptr::NonNull};
 use mapping::PAGE;
 use metal::model::{ByteLength, InternalAddress, PageSize, PhysicalAddress, PhysicalRange};
-use {limen_server::entry::boot::{Boot, Occupant}, metal::{memory::{access::treaty::ram::MappedRange, mmu::{internal::riscv64::{context::Context, description::RiscvMmu, format::Format, installation::admit_context}, treaty::{GEOMETRY, LeafAccess, LocalContext}}}, module::treaty::{Contract, Layout, Machine, ModuleImage, ModuleSlots, SegmentPermissions, UseError}}, metal_riscv64::mmu::encoder};
+use {
+    limen_server::entry::boot::{Boot, Occupant},
+    metal::{
+        memory::{
+            access::treaty::ram::MappedRange,
+            mmu::{
+                internal::riscv64::{
+                    context::Context, description::RiscvMmu, format::Format,
+                    installation::admit_context,
+                },
+                treaty::{GEOMETRY, LeafAccess, LocalContext},
+            },
+        },
+        module::treaty::{
+            Contract, Layout, Machine, ModuleImage, ModuleSlots, SegmentPermissions, UseError,
+        },
+    },
+    metal_riscv64::mmu::encoder,
+};
 
 const IMAGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/module.elf"));
 const MODES: [Format; 3] = [Format::Sv39, Format::Sv48, Format::Sv57];

@@ -16,7 +16,7 @@ use {
         boot::treaty,
         memory::mmu::{
             internal::{
-                InternalFormat, Usage, map_leaf,
+                Usage, map_leaf,
                 x86_64::{context::Controls, format::Format, installation::admit_root},
             },
             treaty::{LeafAccess, LocalContext, Memory},
@@ -110,7 +110,7 @@ pub fn check(mut boot: Boot<'_>) -> ! {
     let (control, format) = unsafe { admit_root(boot.processor()) }.unwrap();
     let original = unsafe { Controls::current() };
     let control = unsafe { (&mut *(&raw mut MAJOR_CONTROL)).write(control) };
-    let format_kind = InternalFormat::X86_64(format);
+    let format_kind = metal_x86_64::mmu::format::internal(format);
     let mut tree = unsafe { tables::Tree::prepare(&boot, range, &evidence, format_kind, 6) };
     let high = InternalAddress::new(HIGH as u64);
     let indices = [1, 2, 3].map(|level| format.index(high, level).unwrap());

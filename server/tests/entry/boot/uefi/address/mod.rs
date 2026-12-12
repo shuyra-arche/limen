@@ -13,6 +13,10 @@ use metal::{
     boot::treaty,
     memory::mmu::treaty::{LeafAccess, Memory, Privilege},
 };
+#[cfg(target_arch = "aarch64")]
+use metal_aarch64::mmu::format::Descriptors;
+#[cfg(target_arch = "x86_64")]
+use metal_x86_64::mmu::format::Descriptors;
 use uefi::{
     Status,
     boot::{AllocateType, MemoryType},

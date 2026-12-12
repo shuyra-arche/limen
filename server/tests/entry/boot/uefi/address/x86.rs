@@ -12,6 +12,7 @@ use metal::memory::mmu::{
     treaty::{LeafAccess, LocalContext, Privilege},
 };
 use metal::model::{PhysicalAddress, PhysicalRange};
+use metal_x86_64::mmu::format::Descriptors;
 
 pub(super) const HIGH: usize = 0xffff_8000_0000_0000;
 
@@ -145,7 +146,7 @@ impl Machine {
 }
 
 pub(super) fn internal(format: Format) -> InternalFormat {
-    InternalFormat::X86_64(format)
+    metal_x86_64::mmu::format::internal(format)
 }
 
 pub(super) fn admit_owned(processor: usize, lower: usize, upper: usize) -> LocalContext<'static> {

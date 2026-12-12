@@ -5,6 +5,7 @@ use core::{
     ops::Range,
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
+use metal_riscv64::mmu::format::Descriptors;
 
 use metal::memory::mmu::{
     internal::riscv64::{context::Context, format::Format},

@@ -1,13 +1,13 @@
 //! Build an owned Sv39 successor of the real Bare boot environment.
 //! The guest maps only its retained image, qualified RAM, original DTB and the major's IOMMU control window.
 use limen_server::cross::custody::internal::{Custody, PreparedSharedOffer, RootCustody, Use};
+use metal_riscv64::mmu::format::Descriptors;
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
 use limen_server::basis::nest::ViewStorage;
 use limen_server::basis::nest::{DeckClose, DeckPublication};
 use limen_server::cross::custody::external;
 use limen_server::cross::holding::{CageSource, SourceError};
-use metal::memory::mmu::internal::InternalFormat;
 use metal::memory::mmu::internal::{QualifiedRoot, Usage, map_leaf, read_private};
 use metal::memory::mmu::table::TableId;
 
@@ -304,8 +304,10 @@ impl Tree<'_> {
         } else {
             &mut branches[..]
         };
-        let store = table
-            .write(TableStore::for_level(InternalFormat::Riscv64(FORMAT), level, links).unwrap());
+        let store = table.write(
+            TableStore::for_level(metal_riscv64::mmu::format::internal(FORMAT), level, links)
+                .unwrap(),
+        );
         let id = publish_table_cell(store, &CELLS[slot], self.handle, material, Fast)
             .ok()
             .unwrap();

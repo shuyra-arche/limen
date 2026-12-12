@@ -2,6 +2,7 @@
 
 use super::{CellPage, FORMAT, Fast, LeafAccess, PAGE, Tree, Usage, extent, read_private};
 use core::{arch::global_asm, cell::UnsafeCell};
+use metal_riscv64::mmu::format::Descriptors;
 use {
     limen_server::{
         cross::continuation::{Current, Error as ContinuationError, UserStep},

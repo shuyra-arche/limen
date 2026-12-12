@@ -321,7 +321,7 @@ impl NativeRoot {
         table: InternalFormat,
         root: PhysicalAddress,
     ) -> Option<Controls> {
-        if table != InternalFormat::Aarch64(self.format) {
+        if !matches!(table,InternalFormat::Aarch64(f) if f.profile==self.format) {
             return None;
         }
         let next = self.with_root(current, root)?;
@@ -399,7 +399,7 @@ unsafe impl NativeInstallation for NativeRoot {
         if previous != original
             || root.get() == 0
             || root == self.root(original)
-            || table != InternalFormat::Aarch64(self.format)
+            || !matches!(table,InternalFormat::Aarch64(f) if f.profile==self.format)
         {
             return None;
         }
@@ -440,7 +440,11 @@ unsafe impl NativeInstallation for NativeRoot {
 impl LocalContext<'_> {
     /// Read the single exact Lower slot shared from the actual predecessor.
     /// The trusted platform keeps its true identity mapping and descendants.
-    pub(crate) unsafe fn boot_lower_branch(&self, root: NonNull<u64>) -> Result<u64, SwitchError> {
+    pub(crate) unsafe fn boot_lower_branch(
+        &self,
+        table: InternalFormat,
+        root: NonNull<u64>,
+    ) -> Result<u64, SwitchError> {
         let (native, previous) = self.confirmed_native()?;
         if !matches!(&native.boot, Some(Boot::Lower { original, .. }) if previous == *original)
             || root.addr().get() as u64 != previous.ttbr0
@@ -448,14 +452,15 @@ impl LocalContext<'_> {
             return Err(SwitchError::Scope);
         }
         let descriptor = unsafe { root.as_ptr().read_volatile() };
-        let child = PhysicalAddress::new(descriptor & 0x0000_ffff_ffff_f000);
-        if child.get() == 0
-            || child.get() == previous.ttbr0
-            || native.format.branch(child) != Some(descriptor)
-        {
+        let InternalFormat::Aarch64(f) = table else {
+            return Err(SwitchError::Scope);
+        };
+        if f.profile != native.format {
             return Err(SwitchError::Scope);
         }
-        Ok(descriptor)
+        f.encoding
+            .inherited(f.profile, PhysicalAddress::new(previous.ttbr0), descriptor)
+            .ok_or(SwitchError::Scope)
     }
 
     /// Qualify a retained root for the original native controls and format.

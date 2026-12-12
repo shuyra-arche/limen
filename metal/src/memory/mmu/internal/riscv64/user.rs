@@ -23,7 +23,7 @@ pub unsafe fn map_user_page<M: TableMaterial>(
     access: LeafAccess,
     mode: M::Mode,
 ) -> Result<(), TableError<M::Error>> {
-    let InternalFormat::Riscv64(format) = table.format else {
+    let InternalFormat::Riscv64(_) = table.format else {
         return Err(TableError::Layout);
     };
     let page = physical
@@ -32,15 +32,20 @@ pub unsafe fn map_user_page<M: TableMaterial>(
     if table.level != 0 || !owned.covers(page) {
         return Err(TableError::Layout);
     }
-    let leaf = format
-        .user_page(physical, access)
+    let leaf = table
+        .format
+        .normal_leaf(
+            physical,
+            crate::memory::mmu::treaty::Privilege::User,
+            access,
+        )
         .ok_or(TableError::Layout)?;
     install_private(table, id, index, leaf, mode)
 }
 
 #[cfg(all(limen_target, target_arch = "riscv64"))]
 pub(in crate::memory::mmu::internal) mod words {
-    use super::{PAGE_BYTES, PhysicalAddress, PhysicalRange, TableError};
+    use super::{PAGE_BYTES, PhysicalRange, TableError};
     use crate::memory::mmu::native_ops::riscv_translation;
     use crate::memory::mmu::riscv64::SUM;
     use crate::model::{ByteLength, InternalAddress};
@@ -50,15 +55,12 @@ pub(in crate::memory::mmu::internal) mod words {
                 Usage,
                 riscv64::{context::Context, format::Format},
             },
-            sv::{ACCESSED, DIRTY, PageNumber, READ, USER, WRITE},
             treaty::TableMaterial,
         },
         processor::{executor::riscv64::entry, treaty},
     };
     use core::mem::size_of;
 
-    const VALID: u64 = 1;
-    const PPN: u64 = PageNumber::MASK << 10;
     const MAX_WORDS: usize = 5;
 
     impl<M: TableMaterial> Usage<'_, '_, M> {
@@ -124,14 +126,13 @@ pub(in crate::memory::mmu::internal) mod words {
                 return Err(TableError::Scope);
             }
             let value = self.read_base_leaf(address, initial, mode)?;
-            let required = VALID | READ | USER | ACCESSED | if write { WRITE | DIRTY } else { 0 };
-            // Limit to the base, non-executable, normal-memory User profile.
-            // SUM is not proof of U; it also permits supervisor-only pages.
-            let permitted = PPN | VALID | READ | WRITE | USER | ACCESSED | DIRTY;
-            if value & required != required || value & !permitted != 0 {
+            let super::InternalFormat::Riscv64(f) = self.installed_format() else {
                 return Err(TableError::Scope);
-            }
-            let physical = PhysicalAddress::new(((value & PPN) >> 10) * PAGE_BYTES);
+            };
+            let physical = f
+                .encoding
+                .user_data(f.profile, value, write)
+                .ok_or(TableError::Scope)?;
             let page = physical
                 .range(ByteLength::new(PAGE_BYTES))
                 .ok_or(TableError::Scope)?;

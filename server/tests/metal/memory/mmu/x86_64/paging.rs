@@ -7,6 +7,7 @@ use metal::memory::mmu::{
     treaty::{LeafAccess, Memory, Privilege, SwitchError},
 };
 use metal::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
+use metal_x86_64::mmu::format::Descriptors;
 use pages::{DATA, LAST, MIDDLE, NEXT, Page, TOP, physical};
 
 #[path = "../internal/installation.rs"]

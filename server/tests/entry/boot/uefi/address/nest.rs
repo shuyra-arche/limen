@@ -1,6 +1,10 @@
 //! The UEFI Major's stable image is retained by a real allocated Runtime Nest.
 use core::{fmt::Write, mem::MaybeUninit};
 use guest::Boot;
+#[cfg(target_arch = "aarch64")]
+use metal_aarch64::mmu::format::Descriptors;
+#[cfg(target_arch = "x86_64")]
+use metal_x86_64::mmu::format::Descriptors;
 use {
     limen_server::{
         basis::{
