@@ -160,8 +160,9 @@ impl Routes {
         Ok(())
     }
 
-    /// Withdraw the exact departed call's admission without cancelling its
-    /// original business request or another Unit's observation.
+    /// Close only this departed return and publish Interrupted together.
+    /// The provider still owes the decision, including cancellation for an
+    /// admitted Wait. A separate observer keeps its own return position.
     pub fn withdraw_call(
         &self,
         route: &RouteAccess,

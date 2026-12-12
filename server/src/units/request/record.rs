@@ -195,6 +195,16 @@ impl<Request: Copy + Eq, Admission: Copy + Eq, Initial, Observer>
         }
     }
 
+    // Before a decision the only way to lose the initial return is
+    // withdrawal. After resolution, absence can also mean delivery.
+    fn caller_withdrawn(&self) -> bool {
+        self.initial.is_none()
+            && matches!(
+                self.current,
+                Record::Retained(Entry::Received(_) | Entry::Admitted(_))
+            )
+    }
+
     fn obligation(&self) -> Option<Admission> {
         match self.current {
             Record::Retained(Entry::Admitted(obligation)) => Some(obligation),
@@ -289,15 +299,15 @@ impl Route {
         self.requests.reserve_observation(sequence)
     }
 
-    pub(crate) fn initial(&self) -> Option<(Occupancy, Form)> {
+    pub(super) fn initial(&self) -> Option<(Occupancy, Form)> {
         self.requests.initial
     }
 
-    pub(crate) fn observer(&self) -> Option<RecallWait> {
+    pub(super) fn observer(&self) -> Option<RecallWait> {
         self.requests.observer
     }
 
-    pub(crate) fn decision(&self) -> Option<Decision> {
+    pub(super) fn decision(&self) -> Option<Decision> {
         match self.requests.current {
             Record::Retained(Entry::Resolved(decision)) | Record::Returning(decision) => {
                 Some(decision)
@@ -340,15 +350,19 @@ impl Route {
         Ok([Tag::new(Transport::Ok, Phase::Forgotten).encode(), 0, 0])
     }
 
-    pub(crate) fn pending(&self) -> Option<(u64, Incoming)> {
+    pub(super) fn pending(&self) -> Option<(u64, Incoming)> {
         self.requests.pending()
+    }
+
+    pub(in crate::units) fn caller_withdrawn(&self) -> bool {
+        self.requests.caller_withdrawn()
     }
 
     pub(in crate::units) fn obligation(&self) -> Option<Obligation> {
         self.requests.obligation()
     }
 
-    pub(in crate::units) fn accept(&mut self, original: (u64, Incoming), obligation: Obligation) {
+    pub(super) fn accept(&mut self, original: (u64, Incoming), obligation: Obligation) {
         self.requests.accept(original, obligation)
     }
 
@@ -356,11 +370,11 @@ impl Route {
         self.requests.settle(original, decision)
     }
 
-    pub(crate) fn admit(&self) -> Result<(), Rejection> {
+    pub(super) fn admit(&self) -> Result<(), Rejection> {
         self.open.then_some(()).ok_or(Rejection::Closed)
     }
 
-    pub(crate) fn resolve(&mut self, original: (u64, Incoming), decision: Decision) {
+    pub(super) fn resolve(&mut self, original: (u64, Incoming), decision: Decision) {
         self.requests.resolve(original, decision)
     }
 }

@@ -140,6 +140,22 @@ pub(in super::super) fn check_recall_wait(
             [BUFFER_REQUEST, request, 2, BOOT_INPUT, 16, 0, 0, 13, 0, 0],
             [RECALL, receipt, 2, 1, 0, 0, 0, DONE | 11, 40, 0],
             [FORGET, receipt, 2, 0, 0, 0, 0, FORGOTTEN, 0, 0],
+            // Shut after publication rejects Inspect. The short output
+            // preserves Rejected, and the Receipt still reports Closed.
+            [
+                BUFFER_REQUEST,
+                request,
+                3,
+                BOOT_INPUT,
+                16,
+                0,
+                0,
+                (3 << 16) | 11,
+                16,
+                0,
+            ],
+            [RECALL, receipt, 3, 0, 0, 0, 0, 3 << 16, 9, 0],
+            [FORGET, receipt, 3, 0, 0, 0, 0, FORGOTTEN, 0, 0],
         ],
         OBSERVER_CASES,
     );
@@ -221,6 +237,13 @@ pub(in super::super) fn check_recall_wait(
     assert_eq!(commit(), Ok(true));
     assert_eq!(recover(), Ok(false));
     admission::submit(&execution.units, &execution.room, requestor).unwrap();
+    let third = depart(requestor);
+    assert_ne!(third, second);
+    route.shut(Fast).unwrap();
+    assert_eq!(commit(), Ok(true));
+    assert_eq!(commit(), Ok(false));
+    assert_eq!(recover(), Ok(true));
+    assert_eq!(recover(), Ok(false));
     depart(requestor);
     ending::finish_end(&execution.units, &execution.room, requestor).unwrap();
     assert_eq!(

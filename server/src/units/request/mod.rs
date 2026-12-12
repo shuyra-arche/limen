@@ -1,4 +1,5 @@
 //! Provider-owned request storage and the public relationship's local rules.
+mod admission;
 mod delivery;
 mod inspect;
 mod provider;
@@ -10,6 +11,7 @@ mod startup;
 
 pub(crate) use super::contract::{Contract, Operation};
 pub use crate::basis::pend::pair::ReceiptRights;
+pub(super) use admission::Admission;
 pub use delivery::DispatchError;
 pub(crate) use delivery::result_for;
 pub use provider::{RouteTarget, Routes};

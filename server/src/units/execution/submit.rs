@@ -8,8 +8,8 @@ use crate::{
     },
     cross::admission,
     units::request::{
-        self, Decision, DispatchError, Grant, Incoming, Operation, Rejection, RouteAccess,
-        reject_cage, reject_pend,
+        self, Admission, Decision, DispatchError, Grant, Incoming, Operation, Rejection,
+        RouteAccess, reject_cage, reject_pend,
     },
     utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
@@ -30,22 +30,8 @@ impl ExecutionProvider {
         room: &Room,
         dispatchers: &DispatchSet<Occupancy>,
     ) -> Result<bool, DispatchError> {
-        self.routes.check_dispatcher(room, dispatchers)?;
-        let mut probe = TurnWorkspace::<2>::new();
-        let mut plan = probe.plan();
-        route.plan_call(&mut plan);
-        plan.include(&room.state);
-        let pending = plan.acquire(TurnMode::Slow, |held| {
-            let original = route.work(held, &self.routes.supply)?;
-            let pending = original.pending();
-            if let (Some(_), Some((call, _))) = (pending, original.initial()) {
-                held.access(&room.state)
-                    .expect("Room")
-                    .call_departed(call)?;
-            }
-            Ok::<_, DispatchError>(pending)
-        })??;
-        let Some(pending @ (_, request)) = pending else {
+        let Some(pending @ (_, request)) = self.routes.pending_call(route, room, dispatchers)?
+        else {
             return Ok(false);
         };
         let target = match request.operation {
@@ -73,34 +59,14 @@ impl ExecutionProvider {
             Ok(inputs)
         });
         plan.acquire(TurnMode::Slow, |held| {
-            let original = route.work(held, &self.routes.supply)?;
-            if original.pending() != Some(pending) {
-                return Ok(false);
-            }
-            let initial = original.initial();
-            let open = original.admit();
-            let authority = open
-                .and(inputs)
-                .and_then(|inputs| self.admit_call(route, held, request, target, inputs));
-            let (units, room) = held
-                .access_pair(&self.routes.units.state, &room.state)
-                .ok_or(DispatchError::WrongDispatcher)?;
-            if let Some((call, _)) = initial {
-                room.call_departed(call)?;
-                let _ = units.call_recipient(call)?;
-            }
-            let decision = match authority {
-                Ok(target) => match admission::submit_held(units, room, target) {
-                    Ok(_) => Decision::Done,
-                    Err(error) => Decision::Rejected(reject_admission(error)),
-                },
-                Err(error) => Decision::Rejected(error),
-            };
-            route
-                .work(held, &self.routes.supply)
-                .expect("qualified route")
-                .resolve(pending, decision);
-            Ok(true)
+            self.routes.decide(held, route, room, pending, |held| {
+                let target = self.admit_call(route, held, request, target, inputs?)?;
+                let (units, room) = held
+                    .access_pair(&self.routes.units.state, &room.state)
+                    .expect("planned Unit and Room");
+                admission::submit_held(units, room, target).map_err(reject_admission)?;
+                Ok(Admission::Immediate(Decision::Done))
+            })
         })?
     }
 

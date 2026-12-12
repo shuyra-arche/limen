@@ -38,6 +38,50 @@ have separate effects on authority and return custody. An output copy error
 preserves the operation phase in the [reply tag](../treaty/src/reply.rs).
 The continuation reserves five words and copies only the recorded length.
 
+## Joint admission and return
+
+The [admission code](../server/src/units/request/admission.rs) probes for
+work and checks the original placement. The probe reserves nothing. When
+the provider has planned its inputs, the committing Turn must still find the
+same provider, Route, sequence and request. If a return remains, it must
+also find the original Room placement and parked Unit continuation. Another
+worker winning the race leaves no work for this probe. A placement error
+leaves the request pending. A business refusal becomes a retained decision.
+
+| Operation | Before Vacate with a parked caller | Original return withdrawn while Received | Successful admission |
+| --- | --- | --- | --- |
+| Submit | Busy | Recheck the Route and Unit permit | Publish the target admission and decision together |
+| Interrupt | Busy | Recheck the Route, role and operands | Commit the source change or inspection with the decision |
+| InspectRoute | Busy, including on a Sign Route | Recheck the Route and inspection support | Retain the description |
+| Sign Wait | May arm | Reject with NotAdmitted, even if Shut also occurred | Capture an immediate outcome or publish the Tock, link and Admitted record together |
+
+The original Unit and Cage must still qualify for independent operations.
+Withdrawing one return grants no authority. A recorded Interrupt programming
+round can outlive the request decision. Its controller work remains separate.
+
+| Event | Received | Admitted Sign Wait | Resolved |
+| --- | --- | --- | --- |
+| Withdraw original return | Apply the operation rule above | Recover the original registration and settle cancellation | Keep the decision for Recall |
+| Withdraw observer | Release only its return | Leave the waiter armed | Preserve the original return |
+| Shut Route | Reject new admission with Closed, subject to the waiter rule above | Keep the registration | Keep existing Receipt rights |
+| Revoke Route branch | Recheck authority before the effect | The source grant still governs settlement | Keep the independent Receipt |
+| Revoke LISTEN | Recheck the grant before arming | Select cancellation on recovery | Preserve the decision |
+| Forget | Busy | Busy | End new observation and keep any owed returns |
+
+[Delivery](../server/src/units/request/delivery.rs) requires actual departure.
+Under one Turn it publishes the saved result, settles the Room placement and
+releases that return. Withdrawal closes the admission gate and returns
+Interrupted on the original continuation. Only while a request is unresolved
+does a missing original return prove withdrawal. A revoked observer can be
+denied independently. Revoking the whole publication also affects Receipt
+authority, and retirement must still wait for outstanding work.
+
+The RV64 guest checks [withdrawal after a Submit decision](../server/tests/units/routed/submit.rs),
+[withdrawal before Unbind](../server/tests/units/routed/interrupt.rs),
+[Shut before Inspect and independent Recall](../server/tests/units/routed/recall.rs)
+and [Route and LISTEN revocation after arming](../server/tests/units/routed/sign.rs).
+Repeated service must leave the same result and deliver each return at most once.
+
 ## Interrupt
 
 The [source](../server/src/units/communication/interrupt/) owns the original

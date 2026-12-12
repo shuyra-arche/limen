@@ -12,7 +12,7 @@ use {
         },
         cross::continuation::UnitPool,
         units::request::{
-            self, Contract, Decision, Grant, Operation, Rejection, RouteAccess, RouteId,
+            self, Admission, Contract, Decision, Grant, Operation, Rejection, RouteAccess, RouteId,
         },
         utils::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnWorkspace},
     },
@@ -79,24 +79,8 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
         room: &Room,
         dispatchers: &DispatchSet<Occupancy>,
     ) -> Result<bool, DispatchError> {
-        self.routes.check_dispatcher(room, dispatchers)?;
-        let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
-        route.plan_call(&mut plan);
-        plan.include(&room.state);
-        let pending = plan.acquire(TurnMode::Slow, |held| {
-            let original = route.work(held, &self.routes.supply)?;
-            let pending = original.pending();
-            if let (Some((_, incoming)), Some((call, _))) = (pending, original.initial()) {
-                let room = held.access(&room.state).expect("Room");
-                match incoming.operation {
-                    Operation::SignWait(_) => room.check_call_arm(call)?,
-                    _ => room.call_departed(call)?,
-                }
-            }
-            Ok::<_, DispatchError>(pending)
-        })??;
-        let Some(pending @ (_, request)) = pending else {
+        let Some(pending @ (_, request)) = self.routes.pending_call(route, room, dispatchers)?
+        else {
             return Ok(false);
         };
         let source = match request.operation {
@@ -141,56 +125,27 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
             Ok((entry, observer))
         });
         plan.acquire(TurnMode::Slow, |held| {
-            let original = route.work(held, &self.routes.supply)?;
-            if original.pending() != Some(pending) {
-                return Ok(false);
-            }
-            let qualify = original.admit().and(inputs);
-            let result = if let Some((call, _)) = original.initial() {
-                held.access(&room.state)
-                    .expect("Room")
-                    .check_call_arm(call)?;
-                let _ = held
-                    .access(&units.state)
-                    .expect("Unit")
-                    .call_recipient(call)?;
-                qualify.and_then(|(entry, observer)| {
-                    let proof = self.routes.check_route(route, held, request, entry)?;
-                    let word = request
-                        .cage
-                        .wire_handle(held, source, Some(proof))
-                        .map_err(reject_cage)?;
-                    let checked = self.source.observer(held, request.cage, word, proof)?;
-                    if checked != observer {
-                        return Err(Rejection::Stale);
-                    }
-                    let target = WaitTarget {
-                        route: route.id(),
-                        sequence: pending.0,
-                    };
-                    self.arm(held, observer, target)
-                })
-            } else {
-                Err(Rejection::NotAdmitted)
-            };
-            let original = route
-                .work(held, &self.routes.supply)
-                .expect("original Route");
-            match result {
-                Ok(Armed::Immediate(decision)) => original.resolve(pending, decision),
-                Ok(Armed::Wait(wait)) => {
-                    assert_eq!(
-                        wait.target,
-                        WaitTarget {
-                            route: route.id(),
-                            sequence: pending.0
-                        }
-                    );
-                    original.accept(pending, wait)
+            self.routes.decide(held, route, room, pending, |held| {
+                let (entry, observer) = inputs?;
+                let proof = self.routes.check_route(route, held, request, entry)?;
+                let word = request
+                    .cage
+                    .wire_handle(held, source, Some(proof))
+                    .map_err(reject_cage)?;
+                let checked = self.source.observer(held, request.cage, word, proof)?;
+                if checked != observer {
+                    return Err(Rejection::Stale);
                 }
-                Err(reason) => original.resolve(pending, Decision::Rejected(reason)),
-            }
-            Ok(true)
+                let target = WaitTarget {
+                    route: route.id(),
+                    sequence: pending.0,
+                };
+                let admission = self.arm(held, observer, target)?;
+                if let Admission::Deferred(wait) = &admission {
+                    assert_eq!(wait.target, target);
+                }
+                Ok(admission)
+            })
         })?
     }
 
@@ -199,10 +154,10 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
         held: &mut TurnAccess<'_>,
         observer: Observer,
         target: WaitTarget,
-    ) -> Result<Armed, Rejection> {
+    ) -> Result<Admission, Rejection> {
         self.source.authorize(held, observer)?;
         if let Some(outcome) = self.source.condition(held).map_err(|_| Rejection::Stale)? {
-            return Ok(Armed::Immediate(wait_decision(outcome, 0)));
+            return Ok(Admission::Immediate(wait_decision(outcome, 0)));
         }
         let identity = WaitSetId(core::ptr::from_ref(&self.tocks).addr());
         let wait = held
@@ -241,7 +196,7 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
         held.access(&self.tocks)
             .expect("Tocks")
             .bind_members(wait, target, 1);
-        Ok(Armed::Wait(AdmittedWait {
+        Ok(Admission::Deferred(AdmittedWait {
             target,
             member,
             link,
@@ -296,7 +251,7 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
                 if record.obligation() != Some(original) {
                     return Ok(false);
                 }
-                let withdrawn = record.initial().is_none();
+                let withdrawn = record.caller_withdrawn();
                 if self.source.local(held).linked_grant(link, member)? != Some(grant)
                     || !held
                         .access(&self.tocks)
@@ -346,11 +301,6 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
             result => result,
         }
     }
-}
-
-enum Armed {
-    Immediate(Decision),
-    Wait(AdmittedWait),
 }
 
 fn reject_wait(error: WaitError) -> Rejection {
