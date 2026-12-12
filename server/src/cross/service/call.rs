@@ -234,22 +234,16 @@ fn capture_register(
     selector: Selector,
     words: [u64; 6],
 ) -> Result<Operation, Refusal> {
-    let (operation, [subject, unused1, unused2]) = Request::capture(selector, words)
-        .and_then(|request| request.register())
-        .map_err(|_| Refusal::Invalid)?;
-    if operation.get() != 4 {
-        return Err(Refusal::Unsupported);
+    use limen_treaty::units::{RegisterError, communication::sign::Wait, execution::Submit};
+
+    let request = Request::capture(selector, words).map_err(|_| Refusal::Invalid)?;
+    match contract {
+        Contract::Execution => Submit::capture(&request).map(|submit| Operation::Submit(submit.0)),
+        Contract::Sign => Wait::capture(&request).map(|wait| Operation::SignWait(wait.0)),
     }
-    if unused1 != 0 || unused2 != 0 {
-        return Err(match contract {
-            Contract::Execution => Refusal::Invalid,
-            Contract::Sign => Refusal::Unsupported,
-        });
-    }
-    let target = Handle::from_word(subject).ok_or(Refusal::Invalid)?;
-    Ok(match contract {
-        Contract::Execution => Operation::Submit(target),
-        Contract::Sign => Operation::SignWait(target),
+    .map_err(|error| match error {
+        RegisterError::Invalid => Refusal::Invalid,
+        RegisterError::Unsupported => Refusal::Unsupported,
     })
 }
 

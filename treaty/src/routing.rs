@@ -31,6 +31,35 @@ pub struct Selector {
 }
 
 impl Selector {
+    pub const fn register(kind: Kind) -> Self {
+        Self {
+            kind,
+            form: Form::Register,
+        }
+    }
+
+    pub const BUFFER_REQUEST: Self = Self {
+        kind: Kind::Request,
+        form: Form::Buffer,
+    };
+    pub const BUFFER_RECALL: Self = Self {
+        kind: Kind::Recall,
+        form: Form::Buffer,
+    };
+
+    pub const fn word(self) -> u64 {
+        let kind = match self.kind {
+            Kind::Request => 1,
+            Kind::Recall => 2,
+            Kind::Forget => 3,
+        };
+        let form = match self.form {
+            Form::Register => 0,
+            Form::Buffer => 1,
+        };
+        (PROFILE << 48) | (kind << 40) | (form << 32)
+    }
+
     pub fn decode(word: u64) -> Result<Self, Error> {
         if word >> 48 != PROFILE {
             return Err(Error::Unknown);
@@ -208,6 +237,17 @@ pub struct Identify {
 }
 
 impl Identify {
+    pub const fn words(self) -> [u64; 6] {
+        [
+            self.receipt.word(),
+            0,
+            2,
+            self.route.word(),
+            self.required_mask as u64,
+            self.inspect as u64,
+        ]
+    }
+
     pub fn capture(selector: Selector, words: [u64; 6]) -> Result<Self, Error> {
         let [receipt, sequence, mode, route, required, inspect] = words;
         if selector.kind != Kind::Recall

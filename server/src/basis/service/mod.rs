@@ -95,8 +95,8 @@ impl Provision {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Contract {
-    Execution = 4097,
-    Sign = 4104,
+    Execution = limen_treaty::units::execution::CONTRACT as isize,
+    Sign = limen_treaty::units::communication::sign::CONTRACT as isize,
 }
 
 pub(crate) struct Route {

@@ -4,15 +4,11 @@
 
 use core::num::NonZeroU64;
 
-use crate::{
-    routing::{self, Form, Selector},
-    start::PROFILE,
-};
+use crate::routing::{self, Form, Kind, Selector};
 
-const REGISTER: u64 = PROFILE << 48;
-pub const REQUEST: u64 = REGISTER | (1 << 40);
-pub const RECALL: u64 = REGISTER | (2 << 40);
-pub const FORGET: u64 = REGISTER | (3 << 40);
+pub const REQUEST: u64 = Selector::register(Kind::Request).word();
+pub const RECALL: u64 = Selector::register(Kind::Recall).word();
+pub const FORGET: u64 = Selector::register(Kind::Forget).word();
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Control {

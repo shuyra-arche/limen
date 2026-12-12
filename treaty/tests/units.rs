@@ -1,0 +1,75 @@
+use limen_treaty::{
+    control::REQUEST,
+    model::Handle,
+    routing::{Request, Selector},
+    units::{
+        RegisterError::{Invalid, Unsupported},
+        communication::sign::{self, Cancellation, Outcome, Wait},
+        execution::{self, Submit},
+    },
+};
+
+fn register([operation, subject, first, second]: [u64; 4]) -> Request {
+    Request::capture(
+        Selector::decode(REQUEST).unwrap(),
+        [7, 1, operation, subject, first, second],
+    )
+    .unwrap()
+}
+
+#[test]
+fn operation_four_has_two_distinct_route_contracts() {
+    assert_eq!((execution::CONTRACT, sign::CONTRACT), (0x1001, 0x1008));
+    let handle = Handle::from_word(42).unwrap();
+    let submit = Submit(handle);
+    let wait = Wait(handle);
+    assert_eq!(submit.words(), [4, 42, 0, 0]);
+    assert_eq!(wait.words(), submit.words());
+    assert_eq!(Submit::capture(&register(submit.words())), Ok(submit));
+    assert_eq!(Wait::capture(&register(wait.words())), Ok(wait));
+}
+
+#[test]
+fn classify_the_operation_and_form_before_the_subject() {
+    for (words, error) in [
+        ([0, 0, 1, 1], Invalid),
+        ([5, 0, 1, 1], Unsupported),
+        ([4, 0, 0, 0], Invalid),
+    ] {
+        let request = register(words);
+        assert_eq!(Submit::capture(&request), Err(error));
+        assert_eq!(Wait::capture(&request), Err(error));
+    }
+    for words in [[4, 0, 1, 0], [4, 42, 0, 1]] {
+        let request = register(words);
+        assert_eq!(Submit::capture(&request), Err(Invalid));
+        assert_eq!(Wait::capture(&request), Err(Unsupported));
+    }
+    let buffer = Request::capture(
+        Selector::decode(REQUEST | (1 << 32)).unwrap(),
+        [7, 1, 4, 42, 0, 0],
+    )
+    .unwrap();
+    assert_eq!(Submit::capture(&buffer), Err(Invalid));
+    assert_eq!(Wait::capture(&buffer), Err(Invalid));
+}
+
+#[test]
+fn untimed_single_source_wait_checks_the_entire_result() {
+    assert_eq!(Outcome::decode([1, 0]), Some(Outcome::Event));
+    assert_eq!(Outcome::decode([2, 0]), Some(Outcome::SourceShut));
+    for (detail, reason) in [
+        (1, Cancellation::Revoked),
+        (2, Cancellation::UnitEnded),
+        (3, Cancellation::Withdrawn),
+        (4, Cancellation::Explicit),
+    ] {
+        assert_eq!(
+            Outcome::decode([4, detail]),
+            Some(Outcome::Cancelled(reason))
+        );
+    }
+    for words in [[0, 0], [1, 1], [2, 1], [3, 0], [4, 0], [4, 5], [5, 0]] {
+        assert_eq!(Outcome::decode(words), None);
+    }
+}

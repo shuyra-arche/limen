@@ -1,0 +1,12 @@
+[package]
+name = "limen-client"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+test = false
+bench = false
+
+[dependencies]
+limen-treaty = { path = "../treaty" }
