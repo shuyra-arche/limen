@@ -219,6 +219,16 @@ impl Handle {
             .resolve()
     }
 
+    pub(crate) fn check_origin(self, allowance: &Allowance) -> Result<(), Error> {
+        let permit = self.discover()?;
+        if !core::ptr::eq(permit.source(), allowance.source())
+            || permit.allowance() != allowance.id()
+        {
+            return Err(allocator::Error::PermitOrigin.into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn plan_initial_access(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         let permit = self.discover()?;
         plan.insert(&self.position.record)

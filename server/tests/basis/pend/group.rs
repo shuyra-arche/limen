@@ -1,94 +1,34 @@
-//! Real metadata allocation, installation and exact native return of a Pool group.
-use core::mem::MaybeUninit;
-use metal::model::{Alignment, ByteLength, PhysicalRange};
-use {
-    limen_server::{
-        basis::pend::initial::{Handle, Initial, InitialSpend, Revoker},
-        utils::{
-            allocator::treaty::{
-                AllocationConstruction, Allowance, LookupObservation, MappedStorage,
-                pool::{GroupId, GroupReceipt, GroupSlot, Pool},
-            },
-            sync::treaty::TurnMode::Fast,
-        },
-    },
-    metal::memory::access::treaty::ram::MappedRange,
+//! Single-page fixture sharing the original Server metadata owner.
+use limen_server::{
+    entry::boot::metadata,
+    utils::allocator::treaty::{Allowance, LookupObservation, pool::Pool},
 };
-
-const PAGE: u64 = 4096;
+use metal::{
+    memory::access::treaty::ram::MappedRange,
+    model::{Alignment, PhysicalRange},
+};
 
 pub(crate) struct Group<T: 'static> {
     pub(crate) pool: &'static Pool<'static, T>,
-    group: GroupId,
-    receipt: GroupReceipt,
-    spending: Handle,
-    closing: Revoker,
+    owner: metadata::Group<T>,
 }
-
 impl<T> Group<T> {
-    pub(crate) unsafe fn finish(self) {
-        self.pool.shut(self.group).unwrap();
-        unsafe { self.pool.begin_return(self.group, Fast) }.unwrap();
-        self.pool.finish_return(self.group, Fast).unwrap();
-        self.receipt.acknowledge(self.pool).unwrap();
-        self.closing.revoke().unwrap();
-        self.spending.release().unwrap();
+    pub(crate) unsafe fn finish(mut self) {
+        unsafe { self.owner.finish() }.unwrap();
     }
 }
 
-// Each group is backed by its own actual metadata allocation. The caller
-// keeps the fixture's qualified writable mapping and exclusive ownership.
 #[inline(never)]
 pub(crate) unsafe fn group<T>(
+    storage: &'static mut metadata::Storage<T>,
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
-    spending_position: &'static InitialSpend,
-    construction: &'static AllocationConstruction,
-    directory: &'static mut [GroupSlot<'static, T>],
-    storage: &'static mut MaybeUninit<Pool<'static, T>>,
 ) -> Group<T> {
-    let mut spending = None;
-    let mut closing = None;
-    unsafe {
-        spending_position.publish_initial(
-            allowance,
-            ByteLength::new(PAGE),
-            Alignment::new(PAGE).unwrap(),
-            Initial {
-                spending: &mut spending,
-                closing: &mut closing,
-            },
-            Fast,
-        )
-    }
-    .unwrap();
-    let spending = spending.unwrap();
-    let mut observations = [LookupObservation::EMPTY; 3];
-    spending
-        .allocate(
-            physical,
-            Alignment::new(physical.length().get()).unwrap(),
-            construction,
-            &mut observations,
-            Fast,
-        )
+    let mut owner = storage
+        .prepare(physical, Alignment::new(4096).unwrap())
         .unwrap();
-    let mut allocation = None;
-    unsafe { construction.take(&mut allocation) }.unwrap();
-    let mut material = Some(
-        unsafe { MappedStorage::prepare(allocation.take().unwrap(), mapped(physical)) }
-            .ok()
-            .unwrap(),
-    );
-    let pool = storage.write(Pool::new(directory).unwrap());
-    let mut receipt = None;
-    let group = unsafe { pool.install(&mut material, &mut receipt) }.unwrap();
-    Group {
-        pool,
-        group,
-        receipt: receipt.unwrap(),
-        spending,
-        closing: closing.unwrap(),
-    }
+    let pool =
+        unsafe { owner.install(allowance, mapped, &mut [LookupObservation::EMPTY; 3]) }.unwrap();
+    Group { pool, owner }
 }

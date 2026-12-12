@@ -8,6 +8,7 @@ mod founding;
 mod kernel;
 pub use kernel::{KernelCandidate, KernelRoot, KernelStorage};
 mod major;
+pub mod metadata;
 mod minor;
 pub use crate::units::dispatch::{Endpoint, Service};
 pub use founding::{Payload, Supply, Work};

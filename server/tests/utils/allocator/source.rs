@@ -4146,3 +4146,55 @@ fn temporary_cell_borrow_ends_before_release_and_exact_reissue() {
         previous = Some((id, allocation, physical));
     }
 }
+
+#[test]
+fn boot_metadata_retries_the_original_charge_and_refunds_both_groups() {
+    use crate::entry::boot::metadata::PendStorage;
+
+    unsafe fn map(physical: PhysicalRange) -> MappedRange<'static> {
+        let bytes = Box::leak(Box::new(Mapped([MaybeUninit::uninit(); 2 * PAGE as usize])));
+        unsafe { MappedRange::new(physical, &mut bytes.0[..PAGE as usize]) }.unwrap()
+    }
+
+    let allowance = cell_allowance();
+    let other = cell_allowance();
+    let before = allowance.balance().unwrap();
+    let alignment = Alignment::new(PAGE).unwrap();
+    let pair = || Box::leak(Box::new(PendStorage::<usize>::new()));
+    assert!(matches!(
+        pair().prepare(pages(6, 7), pages(6, 7), alignment),
+        Err(PendError::Source(Error::Overlap))
+    ));
+    let mut groups = pair().prepare(pages(6, 7), pages(7, 8), alignment).unwrap();
+    let mut scratch = [LookupObservation::EMPTY; 3];
+    assert!(unsafe { groups.install(&allowance, map, &mut []) }.is_err());
+    assert!(matches!(
+        unsafe { groups.install(&other, map, &mut scratch) },
+        Err(PendError::Source(Error::PermitOrigin))
+    ));
+    let (_, edges) = unsafe { groups.install(&allowance, map, &mut scratch) }.unwrap();
+    assert!(edges.capacity().unwrap().free > 0);
+    assert_eq!(
+        allowance.balance().unwrap().occupied().get(),
+        before.occupied().get() + 2 * PAGE
+    );
+    assert!(matches!(
+        unsafe { groups.install(&allowance, map, &mut scratch) },
+        Err(PendError::Installed)
+    ));
+    unsafe { groups.finish() }.unwrap();
+    unsafe { groups.finish() }.unwrap();
+    assert_eq!(allowance.balance(), Ok(before));
+
+    // One genuine spare page. Reject the second group without leaking the first.
+    let (_, short) = source(&mut None, 4 * PAGE);
+    let before = short.balance().unwrap();
+    let mut groups = pair().prepare(pages(6, 7), pages(7, 8), alignment).unwrap();
+    assert!(unsafe { groups.install(&short, map, &mut scratch) }.is_err());
+    assert_eq!(
+        short.balance().unwrap().occupied().get(),
+        before.occupied().get() + PAGE
+    );
+    unsafe { groups.finish() }.unwrap();
+    assert_eq!(short.balance(), Ok(before));
+}

@@ -8,32 +8,18 @@ use group::{Group, group};
 use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
 use {
     limen_server::{
-        basis::pend::{
-            EdgeMaterial, Pend, PendPool, RecordCursor, RetirementProgress, initial::InitialSpend,
-        },
-        utils::allocator::treaty::{
-            AllocationConstruction, Allowance,
-            pool::{GroupSlot, Pool, Stable},
-        },
+        basis::pend::{EdgeMaterial, Pend, PendPool, RecordCursor, RetirementProgress},
+        utils::allocator::treaty::{Allowance, pool::Stable},
     },
     metal::memory::access::treaty::ram::MappedRange,
 };
 
 type Records<P> = Stable<Pend<P>>;
 
-static SPENDING: [InitialSpend; 3] = [const { InitialSpend::new() }; 3];
-static ALLOCATIONS: [AllocationConstruction; 3] = [const { AllocationConstruction::new() }; 3];
-
-static mut RECOVERY_GROUPS: [GroupSlot<'static, Records<flat::RecoveryPermit>>; 1] =
-    [GroupSlot::EMPTY];
-static mut EVIDENCE_GROUPS: [GroupSlot<'static, Records<ContentEvidencePermit>>; 1] =
-    [GroupSlot::EMPTY];
-static mut EDGE_GROUPS: [GroupSlot<'static, EdgeMaterial>; 1] = [GroupSlot::EMPTY];
-static mut RECOVERY_POOL: MaybeUninit<Pool<'static, Records<flat::RecoveryPermit>>> =
-    MaybeUninit::uninit();
-static mut EVIDENCE_POOL: MaybeUninit<Pool<'static, Records<ContentEvidencePermit>>> =
-    MaybeUninit::uninit();
-static mut EDGE_POOL: MaybeUninit<Pool<'static, EdgeMaterial>> = MaybeUninit::uninit();
+use limen_server::entry::boot::metadata::Storage;
+static mut RECOVERY: Storage<Records<flat::RecoveryPermit>> = Storage::new();
+static mut EVIDENCE: Storage<Records<ContentEvidencePermit>> = Storage::new();
+static mut EDGES: Storage<EdgeMaterial> = Storage::new();
 static mut RECOVERY_SUPPLY: MaybeUninit<PendPool<flat::RecoveryPermit>> = MaybeUninit::uninit();
 static mut EVIDENCE_SUPPLY: MaybeUninit<PendPool<ContentEvidencePermit>> = MaybeUninit::uninit();
 
@@ -89,39 +75,9 @@ pub(super) unsafe fn fund(
         )
         .unwrap()
     };
-    let records = unsafe {
-        group(
-            allowance,
-            page(0),
-            mapped,
-            &SPENDING[0],
-            &ALLOCATIONS[0],
-            &mut *(&raw mut RECOVERY_GROUPS),
-            &mut *(&raw mut RECOVERY_POOL),
-        )
-    };
-    let proofs = unsafe {
-        group(
-            allowance,
-            page(1),
-            mapped,
-            &SPENDING[1],
-            &ALLOCATIONS[1],
-            &mut *(&raw mut EVIDENCE_GROUPS),
-            &mut *(&raw mut EVIDENCE_POOL),
-        )
-    };
-    let edges = unsafe {
-        group(
-            allowance,
-            page(2),
-            mapped,
-            &SPENDING[2],
-            &ALLOCATIONS[2],
-            &mut *(&raw mut EDGE_GROUPS),
-            &mut *(&raw mut EDGE_POOL),
-        )
-    };
+    let records = unsafe { group(&mut *(&raw mut RECOVERY), allowance, page(0), mapped) };
+    let proofs = unsafe { group(&mut *(&raw mut EVIDENCE), allowance, page(1), mapped) };
+    let edges = unsafe { group(&mut *(&raw mut EDGES), allowance, page(2), mapped) };
     assert!(records.pool.capacity().unwrap().free >= flat::RECOVERY_ROLE_COUNT);
     assert!(proofs.pool.capacity().unwrap().free >= 6);
     let recovery = unsafe {

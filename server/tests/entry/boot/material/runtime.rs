@@ -202,10 +202,7 @@ use limen_server::{
 };
 pub(super) const JOBS: usize = if COUNT >= 4 { 2 } else { 1 };
 const STACKS: usize = JOBS + 2;
-use limen_server::{
-    basis::cage::Segment,
-    utils::allocator::treaty::pool::{GroupSlot, Pool},
-};
+use limen_server::{basis::cage::Segment, utils::allocator::treaty::pool::Pool};
 pub(super) struct Pools {
     extension: Option<&'static Pool<'static, Segment>>,
     routes: &'static PendPool<Grant>,
@@ -357,14 +354,9 @@ pub(super) unsafe fn fund(allowance: &Allowance, direct: Direct) -> Pools {
         .unwrap();
     let before = allowance.balance().unwrap().occupied().get();
     let (range, extension) = if DIRECT_PAGES > 4 {
-        use limen_server::{
-            basis::pend::initial::InitialSpend, utils::allocator::treaty::AllocationConstruction,
-        };
-        static mut EXTRA: InitialSpend = InitialSpend::new();
-        static RECORD: AllocationConstruction = AllocationConstruction::new();
-        static mut GROUPS: [GroupSlot<'static, Segment>; 1] = [GroupSlot::EMPTY];
-        static mut POOL: MaybeUninit<Pool<'static, Segment>> = MaybeUninit::uninit();
-        static mut OWNER: MaybeUninit<pend::group::Group<Segment>> = MaybeUninit::uninit();
+        use limen_server::{entry::boot::metadata, utils::allocator::treaty::LookupObservation};
+        static mut EXTRA: metadata::Storage<Segment> = metadata::Storage::new();
+        static mut OWNER: MaybeUninit<metadata::Group<Segment>> = MaybeUninit::uninit();
         let (base, extra) = range
             .split(
                 middle
@@ -372,20 +364,13 @@ pub(super) unsafe fn fund(allowance: &Allowance, direct: Direct) -> Pools {
                     .unwrap(),
             )
             .unwrap();
-        let group = unsafe {
-            EXTRA = InitialSpend::new().within(extra);
-            pend::group::group(
-                allowance,
-                extra,
-                mapped,
-                &*(&raw const EXTRA),
-                &RECORD,
-                &mut *(&raw mut GROUPS),
-                &mut *(&raw mut POOL),
-            )
-        };
+        let group = unsafe { &mut *(&raw mut EXTRA) }
+            .prepare(extra, metal::model::Alignment::new(PAGE_BYTES).unwrap())
+            .unwrap();
         let owner = unsafe { (&mut *(&raw mut OWNER)).write(group) };
-        (base, Some(owner.pool))
+        let pool = unsafe { owner.install(allowance, mapped, &mut [LookupObservation::EMPTY; 3]) }
+            .unwrap();
+        (base, Some(pool))
     } else {
         (range, None)
     };
