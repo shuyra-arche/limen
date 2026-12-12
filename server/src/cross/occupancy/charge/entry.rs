@@ -113,24 +113,22 @@ pub fn enter_funded<const N: usize>(
     fund: FundId,
     sign: &Sign<'_, N, Occupancy>,
 ) -> Result<Option<Occupancy>, FundError> {
-    let Some((local, prepared)) = prepare_funded(units, room, dispatchers, terminal, fund, sign)?
-    else {
-        return Ok(None);
+    // Match directly so debug builds keep no extra copy of the prepared
+    // entry on the bounded dispatcher stack while acquiring the Turn.
+    let outcome = match prepare_funded(units, room, dispatchers, terminal, fund, sign) {
+        Ok(Some((local, prepared))) => prepared.enter(&local)?,
+        Ok(None) => return Ok(None),
+        Err(error) => return Err(error),
     };
-    let outcome = prepared.enter(&local)?;
-    match outcome {
-        EntryOutcome::Entered(occupancy) => Ok(Some(occupancy)),
-        EntryOutcome::Unused(occupancy) => {
-            // An unsettled timer effect retains the original receipts
-            // for a later Vacate. No other occupation may consume them.
-            vacate_funded(units, room, dispatchers, fund, occupancy)?;
-            Err(Error::Timing.into())
-        }
-        EntryOutcome::PreparationDenied(occupancy, reason) => {
-            vacate_funded(units, room, dispatchers, fund, occupancy)?;
-            Err(reason.into())
-        }
-    }
+    let (occupancy, reason) = match outcome {
+        EntryOutcome::Entered(occupancy) => return Ok(Some(occupancy)),
+        EntryOutcome::Unused(occupancy) => (occupancy, Error::Timing),
+        EntryOutcome::PreparationDenied(occupancy, reason) => (occupancy, reason),
+    };
+    // An unsettled timer effect retains the original receipts for a later
+    // Vacate. No other occupation may consume them.
+    vacate_funded(units, room, dispatchers, fund, occupancy)?;
+    Err(reason.into())
 }
 
 /// Material captured in the Turn that arms the Charge and Meter.
@@ -340,7 +338,7 @@ fn prepare_for<const N: usize, const TURNS: usize>(
             if !timing.can_start(opening, opens, planned, confirmed, stop.start) {
                 return Err(Error::Timing);
             }
-            let occupancy = room.occupy_funded(proposal)?;
+            let occupancy = room.occupy_funded(&proposal)?;
             // The prepaid Charge and preallocated local Meter become
             // Armed together. Dispatch can still be safely cancelled.
             local.arm_meter(occupancy);

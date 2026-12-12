@@ -294,7 +294,10 @@ impl RoomState {
         }))
     }
 
-    pub(crate) fn occupy_funded(&mut self, candidate: FundedCandidate) -> Result<Occupancy, Error> {
+    pub(crate) fn occupy_funded(
+        &mut self,
+        candidate: &FundedCandidate,
+    ) -> Result<Occupancy, Error> {
         let class = Class::Funded(candidate.period.fund());
         let index = self.available(candidate.ready.processor(), class)?;
         let periods = self.periods(index);
