@@ -192,22 +192,14 @@ pub(super) unsafe fn supply<T>(set: &mut Dispatchers<T, COUNT>) {
 
 use limen_server::{
     basis::{
-        pend::PendPool,
         room::{Admissions, Occupancy, Participants},
-        unit::{Stacks, UnitPermit, UnitRecord},
+        unit::{Stacks, UnitRecord},
     },
     cross::continuation::KernelBinding,
     entry::boot::Launch,
-    units::request::Grant,
 };
 pub(super) const JOBS: usize = if COUNT >= 4 { 2 } else { 1 };
 const STACKS: usize = JOBS + 2;
-use limen_server::{basis::cage::Segment, utils::allocator::treaty::pool::Pool};
-pub(super) struct Pools {
-    extension: Option<&'static Pool<'static, Segment>>,
-    routes: &'static PendPool<Grant>,
-    units: &'static PendPool<UnitPermit>,
-}
 const MARK: u8 = 0xa5;
 const BYTES: usize = 64 * 1024;
 static mut BASES: [usize; STACKS] = [0; STACKS];
@@ -250,13 +242,8 @@ pub(super) fn finish() -> ! {
     guest::finish()
 }
 
-pub(super) unsafe fn material(
-    Pools {
-        extension,
-        routes,
-        units,
-    }: Pools,
-) -> limen_server::entry::boot::Supply<STACKS, 2, { COUNT + 1 }, COUNT> {
+pub(super) unsafe fn material() -> limen_server::entry::boot::Supply<STACKS, 2, { COUNT + 1 }, COUNT>
+{
     static mut RECORDS: [UnitRecord<KernelBinding>; STACKS + 1] =
         [const { UnitRecord::EMPTY }; STACKS + 1];
     static mut ADMISSIONS: Admissions<2> = Admissions::new();
@@ -288,11 +275,8 @@ pub(super) unsafe fn material(
     unsafe { supply(dispatchers) };
 
     limen_server::entry::boot::Supply {
-        extension,
         stacks,
         dispatchers,
-        routes,
-        units,
         launches,
         records: unsafe { &mut *(&raw mut RECORDS) },
         admissions: unsafe { &mut *(&raw mut ADMISSIONS) },
@@ -302,10 +286,7 @@ pub(super) unsafe fn material(
 
 use limen_server::{
     entry::boot::Retirement,
-    utils::{
-        allocator::treaty::{Allowance, RegionDescription},
-        sync::treaty::TurnMode::Fast,
-    },
+    utils::allocator::treaty::{Allowance, RegionDescription},
 };
 use metal::{memory::access::treaty::ram::MappedRange, model::PhysicalRange};
 
@@ -318,7 +299,7 @@ pub(crate) struct Direct {
 /// The original installed Usage owns Direct for the rest of the image.
 /// Metadata is taken only after its allocator has issued the exact page.
 unsafe fn mapped(physical: PhysicalRange) -> MappedRange<'static> {
-    let address = plan().direct_address(physical.start().get()).unwrap();
+    let address = plan().direct_range(physical).unwrap();
     let len = physical.length().as_usize().unwrap();
     assert_eq!(
         plan().direct_address(physical.end().get() - 1),
@@ -330,65 +311,41 @@ unsafe fn mapped(physical: PhysicalRange) -> MappedRange<'static> {
     unsafe { MappedRange::new(physical, bytes) }.unwrap()
 }
 
-/// Called only on the admitted Major once the final root has been confirmed.
-pub(super) unsafe fn fund(allowance: &Allowance, direct: Direct) -> Pools {
-    use super::pend;
-    static mut ROUTES: pend::Storage<Grant> = pend::Storage::new();
-    static mut UNITS: pend::Storage<UnitPermit> = pend::Storage::new();
-    static mut OWNERS: MaybeUninit<(pend::Funding<Grant>, pend::Funding<UnitPermit>)> =
-        MaybeUninit::uninit();
-    let source = allowance.source();
+/// Choose actual physical extents and supply the original stable records.
+/// Only Server grants or spends these pages.
+pub(super) unsafe fn input(
+    allowance: &'static Allowance,
+    direct: Direct,
+) -> limen_server::entry::boot::Direct {
+    use limen_server::{
+        entry::boot::{self, DirectStorage, Region},
+        utils::allocator::treaty::LookupObservation,
+    };
+    use metal::model::ByteLength;
+    static mut STORAGE: DirectStorage = DirectStorage::new();
+    static mut REGIONS: MaybeUninit<[Region; 1]> = MaybeUninit::uninit();
+    static mut SCRATCH: [LookupObservation; 3] = [LookupObservation::EMPTY; 3];
     let range = direct.region.physical;
     assert_eq!(range.length().get(), DIRECT_PAGES * PAGE_BYTES);
-    assert!(source.regions().all(|(_, r)| !r.physical.overlaps(range)));
-    assert_eq!(
-        plan().direct().unwrap().bytes(),
-        u128::from(range.length().get())
-    );
-    let mut grant = unsafe { direct.evidence.grant(source, direct.region) }.unwrap();
-    let id = grant.admit(Fast).unwrap();
-    assert_eq!(grant.admit(Fast), Ok(id));
-    let middle = range
-        .start()
-        .advance(metal::model::ByteLength::new(2 * PAGE_BYTES))
-        .unwrap();
-    let before = allowance.balance().unwrap().occupied().get();
-    let (range, extension) = if DIRECT_PAGES > 4 {
-        use limen_server::{entry::boot::metadata, utils::allocator::treaty::LookupObservation};
-        static mut EXTRA: metadata::Storage<Segment> = metadata::Storage::new();
-        static mut OWNER: MaybeUninit<metadata::Group<Segment>> = MaybeUninit::uninit();
-        let (base, extra) = range
-            .split(
-                middle
-                    .advance(metal::model::ByteLength::new(2 * PAGE_BYTES))
-                    .unwrap(),
-            )
-            .unwrap();
-        let group = unsafe { &mut *(&raw mut EXTRA) }
-            .prepare(extra, metal::model::Alignment::new(PAGE_BYTES).unwrap())
-            .unwrap();
-        let owner = unsafe { (&mut *(&raw mut OWNER)).write(group) };
-        let pool = unsafe { owner.install(allowance, mapped, &mut [LookupObservation::EMPTY; 3]) }
-            .unwrap();
-        (base, Some(pool))
-    } else {
-        (range, None)
+    let page = |index| {
+        range
+            .start()
+            .advance(ByteLength::new(index * PAGE_BYTES))
+            .unwrap()
+            .range(ByteLength::new(PAGE_BYTES))
+            .unwrap()
     };
-    let (routes, units) = range.split(middle).unwrap();
-    let routes = unsafe { (&mut *(&raw mut ROUTES)).fund(allowance, routes, mapped) };
-    let units = unsafe { (&mut *(&raw mut UNITS)).fund(allowance, units, mapped) };
-    let owners = unsafe { (&mut *(&raw mut OWNERS)).write((routes, units)) };
-    assert_eq!(
-        allowance.balance().unwrap().occupied().get(),
-        before + DIRECT_PAGES * PAGE_BYTES
-    );
-    metal::boot::treaty::write(
-        "PASS delayed Direct admitted once and used for Route and Unit pools\n",
-    );
-    Pools {
-        routes: owners.0.pend,
-        units: owners.1.pend,
-        extension,
+    boot::Direct {
+        allowance,
+        delayed: unsafe {
+            (&mut *(&raw mut REGIONS)).write([Region::new(direct.region, direct.evidence)])
+        },
+        routes: [page(0), page(1)],
+        units: [page(2), page(3)],
+        extension: (DIRECT_PAGES > 4).then(|| page(4)),
+        storage: unsafe { &mut *(&raw mut STORAGE) },
+        mapped,
+        observations: unsafe { &mut *(&raw mut SCRATCH) },
     }
 }
 

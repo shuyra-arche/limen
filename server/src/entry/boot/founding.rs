@@ -1,9 +1,6 @@
 //! Found the initial execution service using the image’s prepaid records.
 use super::{seal::Seal, startup::Startup};
-use crate::units::{
-    dispatch::Dispatch,
-    request::{Grant, first_kernel},
-};
+use crate::units::{dispatch::Dispatch, request::first_kernel};
 use core::mem::MaybeUninit;
 use limen_treaty::start;
 use {
@@ -32,11 +29,6 @@ use {
 const PAGE: usize = 4096;
 
 pub struct Supply<const S: usize, const A: usize, const P: usize, const D: usize> {
-    pub extension: Option<
-        &'static crate::utils::allocator::treaty::pool::Pool<'static, crate::basis::cage::Segment>,
-    >,
-    pub routes: &'static PendPool<Grant>,
-    pub units: &'static PendPool<UnitPermit>,
     pub stacks: &'static mut Stacks<S>,
     pub records: &'static mut [UnitRecord<KernelBinding>],
     pub admissions: &'static mut Admissions<A>,
@@ -124,6 +116,7 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
     terminal: Terminal,
     payload: Payload,
     funding: Supply<S, A, P, D>,
+    pools: super::direct::Pools,
     arguments: &mut [u8],
 ) -> (Startup, Dispatch, &'static mut [super::Launch]) {
     let Payload {
@@ -148,14 +141,13 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
             && workspace.identities.len() >= services.len()
     );
     assert!(
-        work.len() + 2 * services.len()
-            <= CageStorage::handle_capacity(funding.extension.is_some())
+        work.len() + 2 * services.len() <= CageStorage::handle_capacity(pools.extension.is_some())
     );
     // Each Work receives Submit. The first User has independent Submit
     // and Stop branches. Each service delivers a Route and its Receipt.
-    assert!(funding.units.free_records().unwrap() >= count);
-    assert!(funding.routes.free_records().unwrap() >= 2 * services.len());
-    if let Some(pool) = funding.extension {
+    assert!(pools.units.free_records().unwrap() >= count);
+    assert!(pools.routes.free_records().unwrap() >= 2 * services.len());
+    if let Some(pool) = pools.extension {
         assert!(pool.capacity().unwrap().free > 0);
     }
     let offset = (16 + len).next_multiple_of(PAGE);
@@ -206,7 +198,7 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
     let dispatchers = unsafe { (&mut *(&raw mut SET)).write(set) };
     let kernel_cage = K_CAGE.create().unwrap();
     let user_cage = U_CAGE.create().unwrap();
-    if let Some(pool) = funding.extension {
+    if let Some(pool) = pools.extension {
         user_cage.supply(pool, Fast).unwrap();
     }
 
@@ -239,14 +231,7 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
     native_fixture!(@observe { assert!(admission::submit(units, room, user).is_err());assert!(position.decision().is_none()); });
     let kernel_admission = admission::submit(units, room, kernel).unwrap();
     for (job, handle) in work.iter_mut().zip(handles.iter_mut()) {
-        *handle = job.install(
-            units,
-            binding,
-            grant,
-            &unit_issuer,
-            funding.units,
-            &user_cage,
-        );
+        *handle = job.install(units, binding, grant, &unit_issuer, pools.units, &user_cage);
     }
     let first_user = units
         .publish_in(user, unit_issuer.directory(), &FIRST_USER, Fast)
@@ -256,7 +241,7 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
         .issue_permit(
             units,
             UnitRights::STOP,
-            RootSupply::new(funding.units, &STOP),
+            RootSupply::new(pools.units, &STOP),
             Fast,
         )
         .unwrap();
@@ -264,7 +249,7 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
         .issue_permit(
             units,
             UnitRights::SUBMIT,
-            RootSupply::new(funding.units, &FIRST_SUBMIT),
+            RootSupply::new(pools.units, &FIRST_SUBMIT),
             Fast,
         )
         .unwrap();
@@ -274,7 +259,7 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
         dispatchers,
         terminal,
         &route_issuer,
-        funding.routes,
+        pools.routes,
         user,
         &user_cage,
         services,

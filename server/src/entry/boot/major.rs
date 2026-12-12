@@ -50,6 +50,7 @@ pub struct Geometry {
 /// The original launch, issued only after successful layout validation.
 pub struct Successor<P> {
     seal: Seal,
+    plan: &'static Plan<'static>,
     peers: &'static [Processor<'static>],
     terminal: Terminal,
     platform: PhantomData<P>,
@@ -58,6 +59,7 @@ pub struct Successor<P> {
 pub struct Installed<const S: usize, const A: usize, const P: usize, const D: usize> {
     pub binding: Binding,
     pub grant: HoldingAccess<DeckPermit>,
+    pub direct: super::Direct,
     pub supply: Supply<S, A, P, D>,
     pub payload: Payload,
     pub time: fn() -> u64,
@@ -82,12 +84,13 @@ pub fn major<P: Platform>(admission: metal::boot::treaty::Admission<'_>) -> ! {
     assert_eq!(input.major, processor);
     let peers = input.processors.get(1..).expect("missing Major");
     let plan = super::layout::prepare(input, retained, &[protected]).expect("Runtime Layout");
-    position.write(plan);
+    let plan = position.write(plan);
 
     // No root loan or permanent record issue before the complete windows
     // are frozen. Platform retains only borrowed admission facts.
     let cage = seed.publish(&HOME).ok().unwrap();
     let successor = Successor {
+        plan,
         seal: Seal::from_boot(processor, boot.stack_range(), boot.physical_stacks()[0]),
         peers,
         terminal: boot.terminal(),
@@ -107,7 +110,10 @@ impl<P: Platform> Successor<P> {
     /// # Safety
     /// The installed root must provide the admitted image and stacks.
     /// Close the only writer after encoding Start, before starting the
-    /// peer. Transfer all obligations off the original Major frames.
+    /// peers. The installed Direct mappings cover the full delayed inputs
+    /// and remain stable for the lifetime of their pools. The supplied
+    /// access must correspond to each exclusive, freshly issued Plot.
+    /// Transfer all obligations off the original Major frames.
     pub unsafe fn installed<const S: usize, const A: usize, const N: usize, const D: usize>(
         self,
         major: Major,
@@ -124,6 +130,7 @@ impl<P: Platform> Successor<P> {
         let Installed {
             binding,
             grant,
+            direct,
             supply,
             payload,
             time,
@@ -141,8 +148,9 @@ impl<P: Platform> Successor<P> {
                 .all(|(launch, p)| launch.id == p.id)
         );
 
+        let pools = unsafe { direct.install(self.plan) }.expect("Direct metadata");
         let (startup, dispatch, launches) = founding::found(
-            &mut seal, major, binding, grant, terminal, payload, supply, arguments,
+            &mut seal, major, binding, grant, terminal, payload, supply, pools, arguments,
         );
         close();
         seal.check(startup).expect("initial Room");

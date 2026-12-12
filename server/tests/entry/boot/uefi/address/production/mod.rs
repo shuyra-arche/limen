@@ -453,7 +453,7 @@ unsafe impl boot::Platform for Machine {
             allocator.start(),
         );
         assert_eq!(live_roots().1, final_root);
-        let funding = unsafe { runtime::fund(tree.allowance, delayed) };
+        let funding = unsafe { runtime::input(tree.allowance, delayed) };
         unsafe {
             (&raw mut ACTIVE).write(live_roots());
             (&raw mut RETIRING).write(Some(OldTables {

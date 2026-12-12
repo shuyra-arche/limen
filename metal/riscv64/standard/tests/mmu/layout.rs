@@ -95,6 +95,14 @@ fn page_emission_keeps_guards_holes_and_dynamic_vacant() {
         ..input(&cpus)
     })
     .unwrap();
+    use metal::model::{ByteLength, PhysicalAddress};
+    let range = |bytes| {
+        PhysicalAddress::new(Q)
+            .range(ByteLength::new(bytes))
+            .unwrap()
+    };
+    assert_eq!(plan.direct_range(range(Q)), Some(HIGH));
+    assert_eq!(plan.direct_range(range(3 * Q)), None);
     assert_eq!(plan.direct_address(2 * Q), None);
     assert_eq!(plan.direct_address(3 * Q + 45), Some(HIGH + 2 * Q + 45));
     let mut mapped = Vec::new();

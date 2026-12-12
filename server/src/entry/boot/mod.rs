@@ -4,6 +4,8 @@
 //! Only major::arrive can Seal and hand work to K. Each peer enters through
 //! minor::enter and waits on its own stack. All attach and run the same
 //! ordinary execution dispatcher.
+mod direct;
+pub use direct::{Direct, DirectStorage, Region};
 mod founding;
 mod kernel;
 pub use kernel::{KernelCandidate, KernelRoot, KernelStorage};

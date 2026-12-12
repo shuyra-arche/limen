@@ -1,5 +1,5 @@
 //! RV64 material, processor startup and retirement evidence.
-use super::{Context, PAGE, pend, private_stack, tables};
+use super::{Context, PAGE, private_stack, tables};
 use core::{arch::global_asm, mem::MaybeUninit, ptr, slice};
 use guest::LocalStorage;
 use limen_server::{
@@ -323,11 +323,12 @@ pub(super) fn enter(
             close: crate::CLOSE_BEFORE_ENTER,
         });
     }
-    let pools = unsafe { runtime::fund(funding.allowance, funding.direct) };
+    let direct = unsafe { runtime::input(funding.allowance, funding.direct) };
     let installed = boot::Installed {
         binding,
         grant,
-        supply: unsafe { runtime::material(pools) },
+        direct,
+        supply: unsafe { runtime::material() },
         payload: unsafe { runtime::payload(image, CLOCK_DOMAIN) },
         time,
         ticks_per_second,

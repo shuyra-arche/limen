@@ -248,6 +248,23 @@ impl<'a> Plan<'a> {
         })
     }
 
+    /// Translate an entire physical extent. A hole between valid endpoints
+    /// must never become a usable metadata mapping.
+    pub fn direct_range(&self, physical: crate::model::PhysicalRange) -> Option<u64> {
+        let start = physical.start().get();
+        let end = u128::from(physical.end().get());
+        let mut cursor = u128::from(start);
+        while cursor < end {
+            let next = self
+                .input
+                .ram
+                .iter()
+                .find(|pages| u128::from(pages.start) <= cursor && cursor < pages.end)?;
+            cursor = next.end;
+        }
+        self.direct_address(start)
+    }
+
     pub fn direct_address(&self, physical: u64) -> Option<u64> {
         self.input
             .ram

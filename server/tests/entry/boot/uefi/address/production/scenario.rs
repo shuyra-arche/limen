@@ -12,7 +12,7 @@ pub(super) const CLOCK_DOMAIN: u64 = 1;
 pub(super) unsafe fn installed(
     binding: Binding,
     grant: HoldingAccess<DeckPermit>,
-    funding: runtime::Pools,
+    funding: limen_server::entry::boot::Direct,
     ticks_per_second: u64,
 ) -> Installed<3, 2, 3, 2> {
     let image = user::image();
@@ -34,7 +34,8 @@ pub(super) unsafe fn installed(
     Installed {
         binding,
         grant,
-        supply: unsafe { runtime::material(funding) },
+        direct: funding,
+        supply: unsafe { runtime::material() },
         payload: unsafe { runtime::payload(image, CLOCK_DOMAIN) },
         time,
         ticks_per_second,
