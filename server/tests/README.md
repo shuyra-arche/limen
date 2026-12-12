@@ -216,7 +216,10 @@ For all ordinary guests, select
 `-p kernel-guest -p riscv64-guest --tests`
 (or the actual ISA-specific package). Target CI uses `--tests` for the
 selected execution packages. Check verifies package coverage with Cargo
-metadata; it never classifies individual test names. Each architecture/profile
+metadata. The guest dependency check resolves each target separately and
+requires its native Metal backend. The common boot image reports the shared
+layout and its own backend's table types. Host model tests continue to cover
+all backends. Each architecture/profile
 job builds the runner once. Host observers, ordinary guests and Module
 guests run as separate required steps with Cargo's `--no-fail-fast`.
 A failing stage does not suppress another stage whose prerequisites are
@@ -327,7 +330,11 @@ libtest and the shared runner library. Its tests require a selected guest
 architecture, profile and machine tools. The default runner Host tests do
 not select this package. Nested guest Cargo invocations use
 `verify/target/observed/` to keep their build lock and artifacts
-separate from the outer Host test invocation. Cargo discovers all its integration targets with
+separate from the outer Host test invocation. Target CI runs up to two
+independent Host cases per integration executable. After the Host process
+exits, ordinary and Module guest builds reuse this guest target directory.
+Each invocation still creates its own evidence directory and launches a new
+machine. Cargo discovers all its integration targets with
 `--tests`. A small build script derives the observed ISA from the actual
 `LIMEN_TEST_TARGET` triple, independently of the Host compiler target.
 The Boot Fault suite compiles the common observation and diagnostic tests on
@@ -336,7 +343,9 @@ on Unix; other guest architectures do not register that case. This is a
 firmware-entry-specific BSS contract, not proof of UEFI early fault behavior.
 The full-duration timeout probe remains explicitly ignored in its own test
 definition because of its cost; CI names neither case. The outcome Guest
-owns transport and nested compiler-collection probes; ordinary synchronization
+owns transport and nested compiler-collection probes. The observer passes
+a bounded [boot input](../../verify/runner/README.md) and checks that all
+transport cases in a run share the same image digest. Ordinary synchronization
 tests do not contain injected harness failures.
 
 A terminal boot fault cannot execute a normal guest test assertion. The

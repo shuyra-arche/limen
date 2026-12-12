@@ -50,8 +50,8 @@ materials at the firmware handoff. [CPU boot](docs/boot.md)
 rustc -Vv
 rustup component add rustfmt clippy
 rustup target add riscv64gc-unknown-none-elf x86_64-unknown-uefi aarch64-unknown-uefi
-cargo build --locked --workspace --target riscv64gc-unknown-none-elf
-cargo build --locked --workspace --release --target riscv64gc-unknown-none-elf
+cargo build --locked -p limen-server -p limen-client -p metal-platform --target riscv64gc-unknown-none-elf
+cargo build --locked -p limen-server -p limen-client -p metal-platform --release --target riscv64gc-unknown-none-elf
 RUSTFLAGS=-Dwarnings cargo build --locked -p limen-server --target x86_64-unknown-uefi
 RUSTFLAGS=-Dwarnings cargo build --locked -p limen-server --target aarch64-unknown-uefi
 ```

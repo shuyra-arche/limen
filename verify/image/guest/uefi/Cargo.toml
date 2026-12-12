@@ -12,8 +12,6 @@ doctest = false
 
 [dependencies]
 metal.workspace = true
-metal-x86-64 = { path = "../../../../metal/x86_64" }
-metal-aarch64 = { path = "../../../../metal/aarch64" }
 metal-platform.workspace = true
 limen-server.workspace = true
 limen-treaty.workspace = true
@@ -21,3 +19,9 @@ uefi.workspace = true
 
 [build-dependencies]
 verification-build.workspace = true
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+metal-x86-64 = { path = "../../../../metal/x86_64" }
+
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+metal-aarch64 = { path = "../../../../metal/aarch64" }

@@ -4,6 +4,8 @@
 use core::{fmt::Write, panic::PanicInfo};
 pub use guest_support::{Purpose, declare, platform, run, scenario};
 
+mod input;
+pub use input::Cases;
 pub use limen_server::entry::boot::Boot;
 #[cfg(limen_handoff = "uefi")]
 #[doc(hidden)]

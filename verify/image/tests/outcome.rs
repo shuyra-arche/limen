@@ -23,6 +23,7 @@ use {
 
 #[cfg(target_os = "uefi")]
 fn prepare() -> Result<(), uefi::Status> {
+    CASES.prepare()?;
     #[cfg(target_arch = "x86_64")]
     if matches!(case(), "minor-pass" | "minor-panic") {
         uefi_fixture::q35::prepare_minor()?;
@@ -35,8 +36,21 @@ static MINOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static COMPLETED: AtomicUsize = AtomicUsize::new(usize::MAX);
 
+static CASES: guest::Cases = guest::Cases::new(&[
+    "pass",
+    "panic",
+    "minor-pass",
+    "minor-panic",
+    "reset",
+    "shutdown",
+    "fake-log",
+    "trap",
+    "timeout",
+    "discovery-panic",
+]);
+
 fn case() -> &'static str {
-    option_env!("LIMEN_TEST_CASE").unwrap_or("pass")
+    CASES.selected().unwrap_or("pass")
 }
 
 fn minor(processor: usize, major: usize) -> ! {
@@ -162,6 +176,7 @@ fn check(boot: Boot<'_>) {
 guest::entry! {
     platform: platform::Platform::native(4),
     prepare: prepare,
+    before: |boot| CASES.before_collection(boot),
     test: collected => check,
 }
 

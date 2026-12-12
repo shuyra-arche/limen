@@ -6,6 +6,7 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     process::{Command, Output},
+    sync::OnceLock,
 };
 
 fn receipt(path: &Path) -> Value {
@@ -35,7 +36,7 @@ fn run(case: &str, verdict: &str) -> (Value, PathBuf, String) {
     let logs = root.join(".integration/transport/cargo").join(case);
     fs::create_dir_all(&logs).unwrap();
     assert!(!evidence.exists(), "transport requires fresh evidence");
-    let mut runner = vec![runner, "native"];
+    let mut runner = vec![runner, "native", "--input", case];
     if case == "reset" {
         runner.push("--observe");
     }
@@ -59,7 +60,6 @@ fn run(case: &str, verdict: &str) -> (Value, PathBuf, String) {
                 "--target",
                 &target,
             ])
-            .env("LIMEN_TEST_CASE", case)
             .env("LIMEN_TEST_EVIDENCE", &evidence);
         match profile.as_str() {
             "debug" => {}
@@ -87,6 +87,12 @@ fn run(case: &str, verdict: &str) -> (Value, PathBuf, String) {
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );
+    // All independent boots must use the same linked image in this suite.
+    static IMAGE: OnceLock<String> = OnceLock::new();
+    let machine = receipt(&evidence.join("platform.json"));
+    assert_eq!(machine["input"], case);
+    let digest = machine["image_sha256"].as_str().unwrap();
+    assert_eq!(IMAGE.get_or_init(|| digest.to_owned()), digest);
     let result = receipt(&evidence.join("result.json"));
     assert_eq!(result["verdict"], verdict, "{case}: {result}");
     let process = receipt(&evidence.join("process.json"));

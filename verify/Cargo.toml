@@ -37,5 +37,13 @@ uefi-fixture = { path = "image/guest/uefi" }
 [profile.dev]
 panic = "abort"
 
+# Every guest records exact firmware and executable digests. Keep the
+# streaming hash optimized even for an unoptimized host test harness.
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.digest]
+opt-level = 3
+
 [profile.release]
 panic = "abort"

@@ -15,6 +15,8 @@ enum Commands {
         #[arg(long)]
         observe: bool,
         #[arg(long)]
+        input: Option<String>,
+        #[arg(long)]
         evidence_root: Option<PathBuf>,
         image: PathBuf,
     },
@@ -48,9 +50,17 @@ fn main() {
     let result: Result<()> = match Cli::parse().command {
         Commands::Native {
             observe,
+            input,
             evidence_root,
             image,
-        } => native::run(&image, Purpose::Test, observe, evidence_root.as_deref()).map(|_| ()),
+        } => native::run_with_input(
+            &image,
+            Purpose::Test,
+            observe,
+            evidence_root.as_deref(),
+            input.as_deref(),
+        )
+        .map(|_| ()),
         Commands::Bench {
             evidence_root,
             image,

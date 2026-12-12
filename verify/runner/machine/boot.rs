@@ -137,7 +137,10 @@ impl Uefi {
                     .arg(format!("format=raw,file=fat:rw:{}", esp.display()));
             }
             Self::Aarch64 => {
+                // AAVMF reads QEMU's boot-menu wait from fw_cfg only with
+                // the menu enabled. No interactive delay on headless boots.
                 command
+                    .args(["-boot", "menu=on,splash-time=0"])
                     .args(["-m", "256M", "-drive"])
                     .arg(format!(
                         "if=none,id=esp,format=raw,file=fat:rw:{}",
@@ -157,6 +160,32 @@ pub(super) fn attach(
     directory: &Path,
 ) -> Result<()> {
     Material::locate(firmware).attach(command, image, directory)
+}
+
+/// Only observer-controlled guests opt in. A new ESP is already private
+/// to the run. The SBI command line is passed through /chosen/bootargs.
+pub(super) fn input(
+    command: &mut Command,
+    firmware: Firmware,
+    directory: &Path,
+    value: &str,
+) -> Result<()> {
+    require(
+        (1..=32).contains(&value.len())
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+        "invalid guest input",
+    )?;
+    match firmware {
+        Firmware::OpenSbi => {
+            command.arg("-append").arg(format!("limen.case={value}"));
+        }
+        Firmware::Ovmf | Firmware::OvmfStrictNx | Firmware::Aavmf | Firmware::AavmfStrictNx => {
+            fs::write(directory.join("esp/LIMEN.IN"), value)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
