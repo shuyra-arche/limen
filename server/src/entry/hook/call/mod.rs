@@ -45,6 +45,7 @@ enum Refusal {
     Denied,
     Stale,
     Busy,
+    Capacity,
     Expired,
     AlreadyPublished,
     Sequence,
@@ -73,6 +74,7 @@ impl Refusal {
             Self::Denied => Transport::Denied,
             Self::Stale => Transport::Stale,
             Self::Busy => Transport::Busy,
+            Self::Capacity => Transport::Capacity,
             Self::Expired => Transport::Expired,
             Self::AlreadyPublished => Transport::AlreadyPublished,
             Self::Sequence => Transport::InvalidSequence,
@@ -88,7 +90,10 @@ impl From<History> for Refusal {
             History::InvalidSequence => Self::Sequence,
             History::Expired => Self::Expired,
             History::AlreadyPublished => Self::AlreadyPublished,
-            History::Busy => Self::Busy,
+            History::SlotOccupied | History::DecisionPending | History::AlreadyResolved => {
+                Self::Busy
+            }
+            History::ObserverCapacity => Self::Capacity,
             History::Closed => Self::Denied,
         }
     }
@@ -96,29 +101,47 @@ impl From<History> for Refusal {
 impl From<SourceError> for Refusal {
     fn from(error: SourceError) -> Self {
         match error {
-            SourceError::Acquire(_) | SourceError::Cage(cage::Error::Acquire(_)) => Self::Busy,
-            SourceError::Cage(
-                cage::Error::StaleHandle | cage::Error::StaleBinding | cage::Error::Gone,
-            ) => Self::Stale,
+            SourceError::Acquire(error) => error.into(),
+            SourceError::Cage(error) => error.into(),
             SourceError::Pend(error) => error.into(),
             _ => Self::Denied,
         }
     }
 }
-impl From<pend::Error> for Refusal {
-    fn from(error: pend::Error) -> Self {
+
+impl From<cage::Error> for Refusal {
+    fn from(error: cage::Error) -> Self {
         match error {
-            pend::Error::Acquire(_) => Self::Busy,
-            pend::Error::Exhausted => Self::Stale,
+            cage::Error::StaleHandle | cage::Error::StaleBinding | cage::Error::Gone => Self::Stale,
+            cage::Error::Capacity | cage::Error::IdentityExhausted => Self::Capacity,
+            cage::Error::Acquire(error) => error.into(),
+            cage::Error::Pend(error) => error.into(),
             _ => Self::Denied,
         }
     }
 }
+
+impl From<pend::Error> for Refusal {
+    fn from(error: pend::Error) -> Self {
+        match error {
+            pend::Error::Acquire(error) => error.into(),
+            pend::Error::Exhausted => Self::Stale,
+            pend::Error::Capacity
+            | pend::Error::IdentityExhausted
+            | pend::Error::OrdinalExhausted => Self::Capacity,
+            _ => Self::Denied,
+        }
+    }
+}
+
 impl From<request::Error> for Refusal {
     fn from(error: request::Error) -> Self {
         match error {
-            request::Error::Acquire(_) => Self::Busy,
-            request::Error::Cage(cage::Error::Gone) => Self::Stale,
+            request::Error::Acquire(error) => error.into(),
+            request::Error::Cage(error) => error.into(),
+            request::Error::Pend(error) => error.into(),
+            request::Error::IdentityExhausted => Self::Capacity,
+            request::Error::Unsupported => Self::Unsupported,
             _ => Self::Denied,
         }
     }
@@ -126,7 +149,13 @@ impl From<request::Error> for Refusal {
 impl From<CurrentError> for Refusal {
     fn from(error: CurrentError) -> Self {
         match error {
-            CurrentError::Acquire(_) | CurrentError::Room(room::Error::Busy) => Self::Busy,
+            CurrentError::Acquire(error) | CurrentError::Room(room::Error::Acquire(error)) => {
+                error.into()
+            }
+            CurrentError::Room(room::Error::Busy) => Self::Busy,
+            CurrentError::Room(room::Error::Capacity | room::Error::IdentityExhausted) => {
+                Self::Capacity
+            }
             CurrentError::Gone => Self::Stale,
             CurrentError::Unsupported => Self::Unsupported,
             _ => Self::Denied,
@@ -134,8 +163,12 @@ impl From<CurrentError> for Refusal {
     }
 }
 impl From<TurnAcquireError> for Refusal {
-    fn from(_: TurnAcquireError) -> Self {
-        Self::Busy
+    fn from(error: TurnAcquireError) -> Self {
+        match error {
+            TurnAcquireError::Busy => Self::Busy,
+            TurnAcquireError::Capacity => Self::Capacity,
+            TurnAcquireError::Context | TurnAcquireError::Empty => Self::Denied,
+        }
     }
 }
 
@@ -148,7 +181,7 @@ fn request(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
     let destination = Handle::from_word(words[0]).ok_or(Refusal::Invalid)?;
     let entry = cage.resolve_wire(destination)?;
     let grant = HoldingSource::<Grant>::from((cage, entry)).discover()?;
-    let original = discover_route(&grant).map_err(identify::Error::refusal)?;
+    let original = discover_route(&grant)?;
     let check = |held: &mut TurnAccess<'_>| {
         held.access(&current.room.state)
             .ok_or(Refusal::Denied)?
@@ -165,7 +198,7 @@ fn request(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
         route
             .check_next(words[1])
             .map_err(|history| match history {
-                History::Closed | History::Busy => Refusal::from(history).unpublished(),
+                History::Closed | History::SlotOccupied => Refusal::from(history).unpublished(),
                 _ => history.into(),
             })?;
         if selector.form() == Form::Buffer && !route.supports_inspect() {
@@ -350,3 +383,7 @@ fn return_result(
         },
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/entry/call.rs"]
+mod tests;

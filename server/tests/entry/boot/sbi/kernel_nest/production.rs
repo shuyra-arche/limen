@@ -774,11 +774,11 @@ fn schedule(runtime: &'static Runtime) -> ! {
     // Checkout of the result uses the original Park, even with both ordinary
     // admissions occupied by the blocked User and the queued work.
     assert_eq!(
-        first.provider.recover_call(first.route, room, set),
+        first.provider.routes().deliver_call(first.route, room, set),
         Ok(true)
     );
     assert_eq!(
-        first.provider.recover_call(first.route, room, set),
+        first.provider.routes().deliver_call(first.route, room, set),
         Ok(false)
     );
     ending::stop_dormant(units, room, spare).unwrap();

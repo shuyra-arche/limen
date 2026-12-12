@@ -8,7 +8,10 @@ use {
             copy::{CopyWaits, Queue, QueueId},
             pend::{self, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS},
             room::{Occupancy, Room},
-            sign::{Member, RegistrationId, Tick, Tocks, WaitError, WaitOutcome, WaitSetId},
+            sign::{
+                GrantError, Member, RegistrationId, Tick, TickError, Tocks, WaitError, WaitOutcome,
+                WaitSetId,
+            },
         },
         cross::continuation::UnitPool,
         units::request::{
@@ -213,7 +216,7 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
     ) -> Result<bool, DispatchError> {
         self.routes.check_dispatcher(room, dispatchers)?;
         let settled = self.settle(route)?;
-        let returned = self.routes.recover_call(route, room, dispatchers)?;
+        let returned = self.routes.deliver_call(route, room, dispatchers)?;
         Ok(settled || returned)
     }
 
@@ -303,6 +306,23 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
     }
 }
 
+// Routed LISTEN and Interrupt RAISE use the same Tick grant contract.
+impl From<GrantError> for Rejection {
+    fn from(error: GrantError) -> Self {
+        match error {
+            GrantError::Pend(error) => reject_pend(error),
+            GrantError::Cage(error) => reject_cage(error),
+            GrantError::Tick(TickError::Acquire(error)) => error.into(),
+            GrantError::Tick(TickError::Capacity | TickError::IdentityExhausted) => Self::Capacity,
+            GrantError::Tick(TickError::Shutting) => Self::Closed,
+            GrantError::Tick(TickError::Gone) => Self::Stale,
+            GrantError::Rights | GrantError::Tick(TickError::Denied | TickError::State) => {
+                Self::Denied
+            }
+        }
+    }
+}
+
 fn reject_wait(error: WaitError) -> Rejection {
     match error {
         WaitError::Capacity | WaitError::IdentityExhausted => Rejection::Capacity,
@@ -317,7 +337,7 @@ fn wait_decision(outcome: WaitOutcome, detail: u64) -> Decision {
         WaitOutcome::TimedOut => 3,
         WaitOutcome::Cancelled => 4,
     };
-    Decision::Wait([word, detail])
+    Decision::Pair([word, detail])
 }
 
 native_fixture! {

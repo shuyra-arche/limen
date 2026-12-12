@@ -202,7 +202,11 @@ pub(in super::super) fn check_recall_wait(
         occupied
     };
     let commit = || provider.commit_call(&route, &execution.room, &execution.dispatchers);
-    let recover = || provider.recover_call(&route, &execution.room, &execution.dispatchers);
+    let recover = || {
+        provider
+            .routes()
+            .deliver_call(&route, &execution.room, &execution.dispatchers)
+    };
     admission::submit(&execution.units, &execution.room, requestor).unwrap();
     let first = depart(requestor);
     admission::submit(&execution.units, &execution.room, watcher).unwrap();

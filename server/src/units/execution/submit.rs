@@ -134,6 +134,7 @@ fn reject_admission(error: admission::Error) -> Rejection {
         admission::Error::Capacity | admission::Error::IdentityExhausted => Rejection::Capacity,
         admission::Error::Unsupported => Rejection::Unsupported,
         admission::Error::Busy => Rejection::Busy,
+        admission::Error::Acquire(error) => error.into(),
         admission::Error::Gone => Rejection::Stale,
         _ => Rejection::NotAdmitted,
     }

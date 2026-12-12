@@ -12,7 +12,7 @@ use {
             Contract, DispatchError, Error, Grant, Incoming, PreparedRoute, Provision,
             ReceiptRights, Rejection, RouteAccess, RouteSlot,
         },
-        utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnWorkspace},
     },
     metal::memory::mmu::internal::supports_user_buffer,
     metal::processor::treaty::DispatchSet,
@@ -43,11 +43,7 @@ impl Routes {
         InspectedRoute {
             identity: id.words(),
             contract: NonZeroU64::new(self.contract as u64).expect("business contract"),
-            major: if self.contract == Contract::Interrupt {
-                limen_treaty::units::communication::interrupt::MAJOR
-            } else {
-                1
-            },
+            major: self.contract.major(),
             minor: 0,
             class: RouteClass::Business,
         }
@@ -215,9 +211,25 @@ impl Routes {
         Ok(binding)
     }
 }
+
+impl From<TurnAcquireError> for Rejection {
+    fn from(error: TurnAcquireError) -> Self {
+        match error {
+            TurnAcquireError::Busy => Self::Busy,
+            TurnAcquireError::Capacity => Self::Capacity,
+            TurnAcquireError::Context | TurnAcquireError::Empty => Self::Denied,
+        }
+    }
+}
+
 pub(in crate::units) fn reject_cage(error: cage::Error) -> Rejection {
     match error {
-        cage::Error::TypeMismatch | cage::Error::WrongAudience => Rejection::Denied,
+        cage::Error::Acquire(error) => error.into(),
+        cage::Error::Pend(error) => reject_pend(error),
+        cage::Error::Capacity | cage::Error::IdentityExhausted => Rejection::Capacity,
+        cage::Error::TypeMismatch | cage::Error::WrongAudience | cage::Error::Protection => {
+            Rejection::Denied
+        }
         _ => Rejection::Stale,
     }
 }
@@ -225,7 +237,10 @@ pub(in crate::units) fn reject_cage(error: cage::Error) -> Rejection {
 pub(in crate::units) fn reject_pend(error: pend::Error) -> Rejection {
     match error {
         pend::Error::Exhausted => Rejection::Stale,
-        pend::Error::Capacity => Rejection::Capacity,
+        pend::Error::Acquire(error) => error.into(),
+        pend::Error::Capacity | pend::Error::IdentityExhausted | pend::Error::OrdinalExhausted => {
+            Rejection::Capacity
+        }
         _ => Rejection::Denied,
     }
 }

@@ -37,7 +37,10 @@ pub(crate) enum History {
     Expired,
     AlreadyPublished,
     Closed,
-    Busy,
+    SlotOccupied,
+    ObserverCapacity,
+    AlreadyResolved,
+    DecisionPending,
 }
 
 pub(super) enum Observed {
@@ -58,8 +61,7 @@ enum Entry<Request, Admission> {
 pub(crate) enum Decision {
     Done,
     Word(u64),
-    Identity([u64; 2]),
-    Wait([u64; 2]),
+    Pair([u64; 2]),
     Inspected(InspectedRoute),
     Rejected(Rejection),
 }
@@ -94,7 +96,7 @@ impl Decision {
         }
         match self {
             Self::Word(value) => [tag.encode(), value, 0],
-            Self::Identity([a, b]) | Self::Wait([a, b]) => [tag.encode(), a, b],
+            Self::Pair([a, b]) => [tag.encode(), a, b],
             Self::Done => [tag.encode(), 0, 0],
             Self::Inspected(_) => [
                 tag.with_transport(Transport::OutputSize).encode(),
@@ -170,7 +172,7 @@ impl<Request: Copy + Eq, Admission: Copy + Eq, Initial, Observer>
             return Err(History::Closed);
         }
         if !matches!(self.current, Record::Vacant) {
-            return Err(History::Busy);
+            return Err(History::SlotOccupied);
         }
         Ok(())
     }
@@ -190,8 +192,11 @@ impl<Request: Copy + Eq, Admission: Copy + Eq, Initial, Observer>
     }
 
     fn reserve_observation(&mut self, sequence: u64) -> Result<Observation<'_, Observer>, History> {
-        if matches!(self.present(sequence)?, Observed::Resolved(_)) || self.observer.is_some() {
-            return Err(History::Busy);
+        if matches!(self.present(sequence)?, Observed::Resolved(_)) {
+            return Err(History::AlreadyResolved);
+        }
+        if self.observer.is_some() {
+            return Err(History::ObserverCapacity);
         }
         Ok(Observation(&mut self.observer))
     }
@@ -252,7 +257,7 @@ impl<Request: Copy + Eq, Admission: Copy + Eq, Initial, Observer>
 
     fn forget(&mut self, sequence: u64) -> Result<(), History> {
         let Observed::Resolved(decision) = self.present(sequence)? else {
-            return Err(History::Busy);
+            return Err(History::DecisionPending);
         };
         self.current = Record::Returning(decision);
         self.retire_forgotten();

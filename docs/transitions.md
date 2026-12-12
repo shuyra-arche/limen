@@ -78,6 +78,12 @@ The continuation reserves five words and copies only the recorded length.
 
 ## Joint admission and return
 
+The service contract decides whether an operation waits on its caller.
+The record distinguishes a prior slot still in use, Forget before a decision
+and exhausted observer storage. The first two report Busy. A second pending
+Wait reports Capacity without displacing the first. Only an authorized check
+of the exact successor can attach Unpublished to a refusal.
+
 The [admission code](../server/src/units/request/admission.rs) probes for
 work and checks the original placement. The probe reserves nothing. When
 the provider has planned its inputs, the committing Turn must still find the
@@ -138,6 +144,10 @@ in one Turn. Forgetting the retained history is a separate operation.
 
 ## Internal View
 
+Nest checks the same rights transition at preparation and joint admission.
+The editor translates rights and checks the original effect. Completion
+checks physical evidence and consumes the admitted replacement or narrowing.
+
 [The editor](../server/src/cross/custody/internal/view/advance.rs) checks an active
 mapping in place. Install, protect and remove lease the exact native effect.
 Returning a pending lease preserves the edit ticket. A busy acquisition can
@@ -149,8 +159,10 @@ Another projection cannot take over the editing position.
 
 Trusted founders pass `entry::hook::user(image)` to `create_user_local` or
 `create_user_local_recoverable`. Providers expose `routes()` for `open`,
-`open_with_observer` and `withdraw_call`. Provider-specific recovery stays
-with the service. Call continuation mismatches report `unit::Error::CallState`.
+`open_with_observer`, `withdraw_call` and `deliver_call`. Execution and Interrupt
+deliver retained decisions directly. Sign uses `recover_call` to settle an
+admitted wait before attempting delivery. Call continuation mismatches
+report `unit::Error::CallState`.
 The public register selectors, reply bit positions and buffer lengths stay
 unchanged.
 

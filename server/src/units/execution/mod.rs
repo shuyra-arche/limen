@@ -49,16 +49,7 @@ impl ExecutionProvider {
         dispatchers: &DispatchSet<Occupancy>,
     ) -> Result<bool, DispatchError> {
         let committed = self.commit_call(route, room, dispatchers)?;
-        let returned = self.recover_call(route, room, dispatchers)?;
+        let returned = self.routes.deliver_call(route, room, dispatchers)?;
         Ok(committed || returned)
-    }
-
-    pub fn recover_call(
-        &self,
-        route: &RouteAccess,
-        room: &Room,
-        dispatchers: &DispatchSet<Occupancy>,
-    ) -> Result<bool, DispatchError> {
-        self.routes.recover_call(route, room, dispatchers)
     }
 }

@@ -918,17 +918,10 @@ impl Editor<'_, '_, '_> {
             .map(|(receiver, id)| projection_input(receiver, id).map(|(input, _)| input))
             .transpose()
             .map_err(Error::Cell)?;
-        let (effect, range, original_rights) = binding
-            .state()
-            .acquire(|state| state.protection_position(id, revision, qualification))??;
-        let leaf = match (original_rights, rights, input.is_some()) {
-            (Rights::READ_WRITE | Rights::READ_EXECUTE, Rights::READ, false) => {
-                LeafAccess::ReadOnly
-            }
-            (Rights::READ, Rights::READ_WRITE, true) => LeafAccess::ReadWrite,
-            (Rights::READ, Rights::READ_EXECUTE, true) => LeafAccess::ReadExecute,
-            _ => return Err(Error::Scope),
-        };
+        let (effect, range, original_rights) = binding.state().acquire(|state| {
+            state.protection_position(id, revision, qualification, rights, input.as_ref())
+        })??;
+        let leaf = leaf(rights).map_err(Error::Cell)?;
         let ticket = EffectTicket {
             slot: effect.local.ok_or(Error::Scope)?,
             projection: id,
