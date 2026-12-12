@@ -187,21 +187,12 @@ pub(super) fn check(runtime: &'static Resident) {
         let key = QUEUE
             .claim(id, second_grant, &receiver, target, &PULL, Slow)
             .unwrap();
-        let PullOutcome::Delivered(result) = QUEUE.receive(key, Slow).unwrap() else {
-            panic!("missing original FIFO result")
-        };
+        assert_eq!(QUEUE.receive(key, Slow), Ok(PullOutcome::Delivered));
+        let result = receiver.receipts().bytes_result(target).unwrap().unwrap();
         if let Some(expected) = expected {
             assert_eq!(result.message, expected);
         }
-        assert_eq!(
-            receiver
-                .receipts()
-                .bytes_result(target)
-                .unwrap()
-                .unwrap()
-                .as_slice(),
-            value
-        );
+        assert_eq!(result.as_slice(), value);
         receiver.receipts().forget(target).unwrap();
         key.forget().unwrap();
     }

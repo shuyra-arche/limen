@@ -298,29 +298,25 @@ unsafe fn deliver(
         } else {
             assert_eq!(super::copy_material::payload_capacity(), capacity);
         }
-        assert!(
-            matches!(received, PullOutcome::Delivered(receipt) if receipt.message == original && receipt.length == length)
-        );
+        assert_eq!(received, PullOutcome::Delivered);
         assert_eq!(QUEUE.receive(key, Fast), Ok(received));
         QUEUE.delete(queue, authority_queue, Fast).unwrap();
         assert_eq!(QUEUE.advance_close(queue, Fast), Ok(CloseProgress::Retired));
         assert_eq!(key.recall(), Ok(Some(received)));
         key.forget().unwrap();
 
+        let producer = copy::ProducerId::Kernel(authority_queue.pend_id());
         if promote {
-            assert_eq!(
-                receiver
-                    .receipts()
-                    .bytes_result(target)
-                    .unwrap()
-                    .unwrap()
-                    .as_slice(),
-                &expected[..length],
-            );
+            let result = receiver.receipts().bytes_result(target).unwrap().unwrap();
+            assert_eq!(result.message, original);
+            assert_eq!(result.producer, producer);
+            assert_eq!(result.as_slice(), &expected[..length]);
             receiver.receipts().forget(target).unwrap();
         } else {
             let result = receiver.receipts().payload_result(target).unwrap().unwrap();
-            assert_eq!(result.length(), 128);
+            assert_eq!(result.message(), original);
+            assert_eq!(result.producer, producer);
+            assert_eq!(result.length(), length);
             receiver.receipts().forget(target).unwrap();
             let source = CageSource::from_owner(receiver);
             assert!(select_payload(source, result, 64, 64, Fast).is_ok());

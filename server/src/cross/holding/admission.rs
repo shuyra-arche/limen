@@ -11,6 +11,16 @@ pub(crate) struct Admission<Permit: 'static> {
 }
 
 impl<Permit: Copy> Admission<Permit> {
+    /// Capture only a weak identity for work that can outlive the caller.
+    pub(in crate::cross) fn unit(
+        &self,
+    ) -> Result<Option<crate::basis::unit::UnitLocator>, SourceError> {
+        let Some(bound) = self.source.as_ref().and_then(|source| source.unit.as_ref()) else {
+            return Ok(None);
+        };
+        Ok(Some(bound.units.locator(bound.unit)?))
+    }
+
     /// Locate the candidate resource for planning. Final admission uses
     /// `holding` to revalidate the original bound Cage under the same Turn.
     pub(in crate::cross) fn candidate(&self) -> HoldingAccess<Permit> {

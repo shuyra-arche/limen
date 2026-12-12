@@ -196,3 +196,33 @@ request can still encounter an outstanding return.
 Keep these rules at the existing owners. Changes to the order of joint
 publication belong in the coordinating Turn. The local lifecycle alone cannot
 prove that a native departure or mapping removal has completed.
+
+## Copy delivery and proxy exit
+
+The [queue](../server/src/basis/copy/queue/entries.rs) charges the FIFO
+position and bytes at Reserve. Publish takes provenance from that reservation.
+For a bound producer it records the Unit generation. For a trusted kernel
+producer it records the original grant. The message key identifies the exact
+attempt within that queue generation. Promotion changes only payload storage.
+
+| Commit | Joint effect | Recovery owner |
+| --- | --- | --- |
+| Claim | The head becomes exclusive and the Pull slot records its generation, message and parties. The destination stays reserved. | The queue can find the original Claim without a notification. |
+| Receive | The Cage installs the bytes or both handles with message and producer identity. The queue removes the head, refunds its charge and settles the Pull as Delivered. | The Cage retains the result. The Pull retains only settlement and identity evidence. |
+| Cancel before Receive | Cancel the exact reserved destination or confirm its retirement. Settle the Pull as Cancelled and restore the original head without refunding it. | An open queue permits a fresh Claim. A shutting queue owns payload retirement. |
+| Forget | End retention on the selected side only. | Outstanding handles and physical retirement keep their existing owners. |
+
+The receiving owner delegates a single opaque
+[CopyDelivery](../server/src/basis/cage/receive/copy.rs). A bound proxy
+uses its own installed PULL through
+[claim_from](../server/src/cross/message/pull.rs). Receive rechecks both
+the Unit generation and that installation. Service can recover the head
+after proxy exit even when another Unit still shares the same handle.
+Contention leaves the original obligation in place.
+
+If the claim return was lost, use the original [PullSlot](../server/src/basis/copy/pull.rs).
+While retained, a repeat with the same queue, Unit, installation and destination
+returns the original key. Changing a party conflicts. After a lost Receive
+return, replay that key or read the receiver's own receipt. A stale key cannot
+act on a replacement. A delivery receipt says nothing about subsequent business
+processing.

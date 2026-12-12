@@ -1,11 +1,19 @@
 use super::{Generation, Key, Message, PositionState, Positions, QueueId, Slot};
-use crate::basis::copy::{Bytes, Error, Payload};
+use crate::basis::copy::{Bytes, Error, Payload, ProducerId, Publication};
 use core::num::NonZeroU64;
 
 fn append<const N: usize>(positions: &mut Positions<N>, id: QueueId, byte: u8) -> Key<QueueId> {
     let (slot, generation) = positions.candidate().unwrap().unwrap();
     let message = Payload::Inline(Bytes::from_slice(&[byte]).unwrap());
-    positions.append(slot, generation, 1, Message::Published(message));
+    positions.append(
+        slot,
+        generation,
+        1,
+        Message::Published(Publication {
+            producer: ProducerId::Unit(crate::basis::unit::room_units::<1>().1[0]),
+            payload: message,
+        }),
+    );
     Key::new(id, slot, generation)
 }
 

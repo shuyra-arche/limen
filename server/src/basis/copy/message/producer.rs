@@ -1,6 +1,6 @@
 //! Original production identity and its actual admission owners.
 
-use crate::basis::copy::{Error, Permit, QueueId, Rights};
+use crate::basis::copy::{Error, Permit, ProducerId, QueueId, Rights};
 use crate::{
     basis::{pend::HoldingAccess, unit::UnitLocator},
     utils::sync::treaty::{TurnAccess, TurnPlan},
@@ -26,6 +26,13 @@ impl Producer {
         Self {
             holding,
             unit: Some(unit),
+        }
+    }
+
+    pub(in crate::basis::copy) fn identity(self) -> ProducerId {
+        match self.unit {
+            Some(unit) => ProducerId::Unit(unit.id()),
+            None => ProducerId::Kernel(self.holding.pend_id()),
         }
     }
 

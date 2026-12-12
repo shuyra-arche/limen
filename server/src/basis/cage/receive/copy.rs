@@ -2,7 +2,7 @@
 
 use crate::basis::{copy::PayloadRef, pend::PreparedPosition};
 use crate::{
-    basis::copy::{Bytes, INLINE_BYTES, QueueId},
+    basis::copy::{Bytes, INLINE_BYTES, MessageId, ProducerId, QueueId},
     utils::sync::treaty::{TurnAccess, TurnPlan},
 };
 
@@ -31,6 +31,15 @@ pub(in crate::basis::cage) struct CopyTarget {
     maximum: usize,
 }
 
+impl CopyTarget {
+    pub(super) fn delivered(message: MessageId, maximum: usize) -> Self {
+        Self {
+            queue: message.queue(),
+            maximum,
+        }
+    }
+}
+
 impl From<CopyReceive> for LocalReceive {
     fn from(receive: CopyReceive) -> Self {
         receive.receipt
@@ -43,14 +52,32 @@ pub(in crate::basis::cage) struct PayloadPositions {
     pub(super) handles: [LocalHandle; 2],
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BytesResult {
+    pub message: MessageId,
+    pub producer: ProducerId,
+    pub bytes: Bytes,
+}
+
+impl BytesResult {
+    pub fn as_slice(&self) -> &[u8] {
+        self.bytes.as_slice()
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct PayloadResult {
+    pub producer: ProducerId,
     pub select: LocalHandle,
     pub read: LocalHandle,
     pub(crate) original: PayloadRef,
 }
 
 impl PayloadResult {
+    pub fn message(self) -> MessageId {
+        self.original.message()
+    }
+
     pub fn length(self) -> usize {
         self.original.length()
     }
@@ -94,7 +121,8 @@ impl CageOwner {
         })
     }
 
-    pub(crate) fn copy_delivery(&self, receive: CopyReceive) -> Result<CopyDelivery, Error> {
+    /// Delegate this exact destination without granting access to Cage receipts.
+    pub fn copy_delivery(&self, receive: CopyReceive) -> Result<CopyDelivery, Error> {
         if self.0.id() != receive.receipt.cage {
             return Err(Error::StaleReceive);
         }
@@ -107,12 +135,12 @@ impl CageOwner {
 
 impl CageReceipts {
     /// Snapshot the original retained bytes with no borrowed Cage storage.
-    pub fn bytes_result(&self, receive: CopyReceive) -> Result<Option<Bytes>, Error> {
+    pub fn bytes_result(&self, receive: CopyReceive) -> Result<Option<BytesResult>, Error> {
         if receive.kind != Kind::Bytes {
             return Err(Error::TypeMismatch);
         }
         match self.copy_result(receive)? {
-            Some(Received::Bytes { bytes, .. }) => Ok(Some(bytes)),
+            Some(Received::Bytes { result, .. }) => Ok(Some(result)),
             None => Ok(None),
             Some(_) => unreachable!("checked Copy receive"),
         }
@@ -142,12 +170,16 @@ impl CageReceipts {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) struct CopyDelivery {
+pub struct CopyDelivery {
     cage: CageLocator,
     receive: CopyReceive,
 }
 
 impl CopyDelivery {
+    pub(in crate::basis) fn identity(self) -> LocalReceive {
+        self.receive.receipt
+    }
+
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
         self.cage.plan(plan);
     }
@@ -206,24 +238,35 @@ impl CopyDelivery {
         }
     }
 
-    pub(crate) fn publish_bytes(self, held: &mut TurnAccess<'_>, bytes: Bytes) {
+    pub(crate) fn publish_bytes(
+        self,
+        held: &mut TurnAccess<'_>,
+        message: MessageId,
+        producer: ProducerId,
+        bytes: Bytes,
+    ) {
         let state = self.cage.locked(held).expect("preflighted receiving Cage");
         *state
             .receive(self.receive.receipt)
             .expect("original Bytes receipt") = ReceiveState::Delivered(Received::Bytes {
-            target: self.receive.target,
-            bytes,
+            maximum: self.receive.target.maximum,
+            result: BytesResult {
+                message,
+                producer,
+                bytes,
+            },
         });
     }
 
     pub(crate) fn deliver_payload(
         self,
         held: &mut TurnAccess<'_>,
+        producer: ProducerId,
         payload: PayloadRef,
     ) -> Result<(), crate::basis::copy::Error> {
         let positions = self.payload_positions(held)?;
         payload.deliver(held, positions, PayloadReceiveSeal(()))?;
-        self.publish_payload(held, payload);
+        self.publish_payload(held, producer, payload);
         Ok(())
     }
 
@@ -239,7 +282,7 @@ impl CopyDelivery {
         ])
     }
 
-    fn publish_payload(self, held: &mut TurnAccess<'_>, payload: PayloadRef) {
+    fn publish_payload(self, held: &mut TurnAccess<'_>, producer: ProducerId, payload: PayloadRef) {
         let state = self.cage.locked(held).expect("preflighted receiving Cage");
         let Reservation::Payload(original) = self.original(state).expect("preflighted receive")
         else {
@@ -249,8 +292,9 @@ impl CopyDelivery {
         *state
             .receive(self.receive.receipt)
             .expect("original Payload receipt") = ReceiveState::Delivered(Received::Payload {
-            target: original.target,
+            maximum: original.target.maximum,
             result: PayloadResult {
+                producer,
                 select,
                 read,
                 original: payload,

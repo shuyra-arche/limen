@@ -117,6 +117,15 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
     let original = queue.publish(first, push, b"ABCD", Slow).unwrap();
     let key = queue.claim(id, pull, &a, target, request, Slow).unwrap();
     assert!(request.current().unwrap() == Some(key));
+    assert!(queue.claim(id, pull, &a, target, request, Slow).unwrap() == key);
+    let other_target = a.reserve_bytes(id, 4).unwrap();
+    assert!(matches!(
+        queue.claim(id, pull, &a, other_target, request, Slow),
+        Err(DeliveryError::Copy(Error::Conflict))
+    ));
+    assert_eq!(a.receipts().bytes_result(other_target), Ok(None));
+    a.receipts().cancel(other_target).unwrap();
+    a.receipts().forget(other_target).unwrap();
     assert_eq!(
         wrong.receive(key, Slow),
         Err(DeliveryError::Copy(Error::Gone))
@@ -158,7 +167,11 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
         "same Pull slot must publish a new generation"
     );
     let result = queue.receive(restored, Slow).unwrap();
-    assert!(matches!(result, PullOutcome::Delivered(receipt) if receipt.message == original));
+    assert_eq!(result, PullOutcome::Delivered);
+    assert!(queue.claim(id, pull, &b, target, request, Slow).unwrap() == restored);
+    let received = b.receipts().bytes_result(target).unwrap().unwrap();
+    assert_eq!(received.message, original);
+    assert_eq!(received.producer, super::ProducerId::Kernel(push.pend_id()));
     assert_eq!(
         queue.receive(key, Slow),
         Err(DeliveryError::Copy(Error::Gone))
@@ -437,9 +450,10 @@ fn revoked_pull_recovers_the_original_head_without_transferring_its_rights() {
     target.receipts().forget(receive).unwrap();
     let receive = target.reserve_bytes(id, 2).unwrap();
     let next_key = queue.claim(id, next, &target, receive, b, Slow).unwrap();
-    assert!(
-        matches!(queue.receive(next_key, Slow), Ok(PullOutcome::Delivered(receipt)) if receipt.message == message)
-    );
+    assert_eq!(queue.receive(next_key, Slow), Ok(PullOutcome::Delivered));
+    let result = target.receipts().bytes_result(receive).unwrap().unwrap();
+    assert_eq!(result.message, message);
+    assert_eq!(result.producer, super::ProducerId::Kernel(push.pend_id()));
     assert_eq!(
         target
             .receipts()
@@ -680,7 +694,11 @@ fn cancelled_middle_and_stale_receive_do_not_change_successor_ownership() {
 
     let key = queue.claim(id, permit, &cage, next, request, Slow).unwrap();
     let result = queue.receive(key, Slow).unwrap();
-    assert!(matches!(result, PullOutcome::Delivered(receipt) if receipt.message == first));
+    assert_eq!(result, PullOutcome::Delivered);
+    assert_eq!(
+        cage.receipts().bytes_result(next).unwrap().unwrap().message,
+        first
+    );
     assert_eq!(queue.recover(key, Slow), Ok(result));
     assert_eq!(
         cage.receipts()
@@ -691,6 +709,7 @@ fn cancelled_middle_and_stale_receive_do_not_change_successor_ownership() {
         b"AB"
     );
     cage.receipts().forget(next).unwrap();
+    assert_eq!(queue.receive(key, Slow), Ok(PullOutcome::Delivered));
     key.forget().unwrap();
 
     for (message, bytes) in [(third, b"CD"), (tail, b"EF")] {
@@ -702,10 +721,15 @@ fn cancelled_middle_and_stale_receive_do_not_change_successor_ownership() {
         let key = queue
             .claim(id, permit, &cage, receive, request, Slow)
             .unwrap();
-        assert!(matches!(
-            queue.receive(key, Slow).unwrap(),
-            PullOutcome::Delivered(receipt) if receipt.message == message
-        ));
+        assert_eq!(queue.receive(key, Slow), Ok(PullOutcome::Delivered));
+        assert_eq!(
+            cage.receipts()
+                .bytes_result(receive)
+                .unwrap()
+                .unwrap()
+                .message,
+            message
+        );
         assert_eq!(
             cage.receipts()
                 .bytes_result(receive)
@@ -1002,15 +1026,21 @@ fn two_observers_of_one_message_receive_only_their_own_results() {
         let target = first.reserve_bytes(id, 4).unwrap();
         let other = second.reserve_bytes(id, 4).unwrap();
         let lost = resident(PullSlot::new());
-        let claim = queue
-            .claim(id, winner, first, target, resident(PullSlot::new()), Slow)
-            .unwrap();
+        let slot = resident(PullSlot::new());
+        let claim = queue.claim(id, winner, first, target, slot, Slow).unwrap();
+        assert!(matches!(
+            queue.claim(id, loser, first, target, slot, Slow),
+            Err(DeliveryError::Copy(Error::Conflict))
+        ));
         assert!(matches!(
             queue.claim(id, loser, second, other, lost, Slow),
             Err(DeliveryError::Copy(Error::Busy))
         ));
         let delivered = queue.receive(claim, Slow).unwrap();
-        assert!(matches!(delivered,PullOutcome::Delivered(receipt) if receipt.message==original));
+        assert_eq!(delivered, PullOutcome::Delivered);
+        let received = first.receipts().bytes_result(target).unwrap().unwrap();
+        assert_eq!(received.message, original);
+        assert_eq!(received.producer, super::ProducerId::Kernel(push.pend_id()));
         assert!(lost.current().unwrap().is_none());
         assert_eq!(second.receipts().bytes_result(other).unwrap(), None);
         assert_eq!(queue.peek(id, loser, Slow), Ok(QueueObservation::Empty));
