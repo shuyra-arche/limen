@@ -6,7 +6,7 @@ use crate::metal::{
         table::{TableError, TableId, TableStore},
         treaty::{TableFormat, TableMaterial},
     },
-    sync::treaty::TurnMode,
+
 };
 pub use metal::memory::mmu::device::{Format, LeafAccess};
 use metal::model::PhysicalAddress;
@@ -22,7 +22,7 @@ pub unsafe fn map_leaf<M: TableMaterial, F: Format>(
     index: usize,
     physical: PhysicalAddress,
     access: impl Into<LeafAccess>,
-    mode: TurnMode,
+    mode: M::Mode,
 ) -> Result<(), TableError<M::Error>> {
     if table.level != 0 {
         return Err(TableError::Layout);

@@ -5,7 +5,7 @@ use metal::model::PhysicalAddress;
 use super::{State, TableError, TableId, TableStore, branch::Branch, path::Position};
 use crate::metal::{
     memory::mmu::treaty::{TableFormat, TableMaterial},
-    sync::treaty::TurnMode,
+
 };
 
 pub(in crate::metal::memory::mmu) type Children<M, F, const N: usize> =
@@ -74,7 +74,7 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
         &'static self,
         id: TableId,
         paths: [&[usize]; N],
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<Children<M, F, N>, TableError<M::Error>> {
         if paths.is_empty()
             || paths
@@ -95,7 +95,7 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
                 if store.level != level || !store.has_entry(index) {
                     return Err(TableError::Layout);
                 }
-                let expected = store.state.acquire(|state| {
+                let expected = M::with_lock(&store.state, |state| {
                     store.check(state, position.id)?;
                     let mut expected = [None; N];
                     let mut count = 0;

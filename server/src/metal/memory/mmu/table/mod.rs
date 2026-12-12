@@ -4,13 +4,19 @@ use core::{mem, ptr};
 use metal::model::PhysicalRange;
 
 use crate::metal::{
-    identity::treaty::Generation,
+
     memory::{
-        allocator::treaty::{AllocationId, Retired},
+
         mmu::treaty::{TableFormat, TableMaterial, TableMaterialInfo},
     },
-    sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+
 };
+
+use super::treaty::AcquireError;
+use core::num::NonZeroU32 as Generation;
+pub(super) fn next_generation(previous: Option<Generation>) -> Option<Generation> {
+    match previous { Some(n) => n.checked_add(1), None => Some(Generation::MIN) }
+}
 
 mod root;
 pub use root::Root;
@@ -43,9 +49,9 @@ impl TableId {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TableError<Material> {
-    Acquire(TurnAcquireError),
+    Acquire(AcquireError),
     Material(Material),
-    Return(crate::metal::memory::allocator::treaty::Error),
+    Return(Material),
     Layout,
     Scope,
     State,
@@ -53,8 +59,8 @@ pub enum TableError<Material> {
     Exhausted,
 }
 
-impl<Material> From<TurnAcquireError> for TableError<Material> {
-    fn from(error: TurnAcquireError) -> Self {
+impl<Material> From<AcquireError> for TableError<Material> {
+    fn from(error: AcquireError) -> Self {
         Self::Acquire(error)
     }
 }
@@ -150,12 +156,12 @@ pub(in crate::metal::memory::mmu) enum Node<M: TableMaterial, F: TableFormat> {
     Admitted(TablePage<M, F>),
     Returning {
         root: TableId,
-        allocation: AllocationId,
+        allocation: M::Allocation,
     },
 }
 
 impl<M: TableMaterial, F: TableFormat> Node<M, F> {
-    fn info(&self) -> Result<TableMaterialInfo<M::Id, M::Slot>, TableError<M::Error>> {
+    fn info(&self) -> Result<TableMaterialInfo<M::Id, M::Slot, M::Allocation>, TableError<M::Error>> {
         match self {
             Self::Vacant => Err(TableError::State),
             Self::Constructing(prepared) => Ok(M::prepared_info(prepared)),
@@ -196,12 +202,12 @@ pub(in crate::metal::memory::mmu) struct State<M: TableMaterial, F: TableFormat>
 pub struct TableStore<M: TableMaterial, F: TableFormat> {
     pub(in crate::metal::memory::mmu) format: F,
     pub(in crate::metal::memory::mmu) level: usize,
-    pub(in crate::metal::memory::mmu) state: TurnLock<State<M, F>>,
+    pub(in crate::metal::memory::mmu) state: M::Lock<State<M, F>>,
 }
 
 impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
     /// Supply one node without additional branch slots.
-    pub const fn new(format: F, level: usize) -> Self {
+    pub fn new(format: F, level: usize) -> Self {
         Self::at_level(format, level, None)
     }
 
@@ -222,7 +228,7 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
         Some(Self::at_level(format, level, Some(branches)))
     }
 
-    const fn at_level(
+    fn at_level(
         format: F,
         level: usize,
         branches: Option<&'static mut [TableBranch<M, F>]>,
@@ -230,7 +236,7 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
         Self {
             format,
             level,
-            state: TurnLock::new(State {
+            state: M::lock(State {
                 generation: None,
                 node: Node::Vacant,
                 branches,
@@ -248,19 +254,19 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
         })
     }
 
-    pub(crate) fn plan_publication<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
-        plan.insert(&self.state).expect("original TableStore");
+    pub(crate) fn plan_publication<'a>(&'a self, plan: &mut M::Plan<'a, '_>) {
+        M::include(plan, &self.state).expect("original TableStore");
     }
 
     pub(crate) fn check_publication(
         &self,
-        held: &mut TurnAccess<'_>,
+        held: &mut M::Access<'_>,
     ) -> Result<TableId, TableError<M::Error>> {
-        let state = held.access(&self.state).expect("original TableStore");
+        let state = M::access(held, &self.state).expect("original TableStore");
         if !matches!(&state.node, Node::Vacant) {
             return Err(TableError::Occupied);
         }
-        let generation = Generation::next(state.generation).ok_or(TableError::Exhausted)?;
+        let generation = next_generation(state.generation).ok_or(TableError::Exhausted)?;
         Ok(TableId {
             store: ptr::from_ref(self).addr(),
             generation,
@@ -269,15 +275,15 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
 
     pub(crate) fn publish_preparation(
         &self,
-        held: &mut TurnAccess<'_>,
+        held: &mut M::Access<'_>,
         id: TableId,
         prepared: M::Prepared,
     ) {
-        let state = held.access(&self.state).expect("original TableStore");
+        let state = M::access(held, &self.state).expect("original TableStore");
         assert!(matches!(&state.node, Node::Vacant));
         assert!(
             id.store == ptr::from_ref(self).addr()
-                && Some(id.generation) == Generation::next(state.generation)
+                && Some(id.generation) == next_generation(state.generation)
         );
         state.generation = Some(id.generation);
         state.node = Node::Constructing(prepared);
@@ -297,7 +303,7 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
     pub(in crate::metal::memory::mmu) fn with_node<R>(
         &self,
         id: TableId,
-        mode: TurnMode,
+        mode: M::Mode,
         apply: impl FnOnce(&mut Node<M, F>, &mut M::Turn<'_>) -> Result<R, TableError<M::Error>>,
     ) -> Result<R, TableError<M::Error>> {
         self.with_state(id, mode, |state, material| apply(&mut state.node, material))
@@ -306,22 +312,22 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
     fn with_state<R>(
         &self,
         id: TableId,
-        mode: TurnMode,
+        mode: M::Mode,
         apply: impl FnOnce(&mut State<M, F>, &mut M::Turn<'_>) -> Result<R, TableError<M::Error>>,
     ) -> Result<R, TableError<M::Error>> {
         let cell = self.material_slot(id)?;
-        let mut work = TurnWorkspace::<2>::new();
-        let mut plan = work.plan();
-        plan.insert(&self.state).expect("original TableStore");
+        let mut work = M::workspace::<2>();
+        let mut plan = M::start_plan(&mut work);
+        M::include(&mut plan, &self.state).expect("original TableStore");
         M::plan(cell, &mut plan);
-        plan.acquire(mode, |held| {
+        M::acquire(plan, mode, |held| {
             let (state, mut cell_locked) = M::together(cell, held, &self.state);
             self.check(state, id)?;
             apply(state, &mut cell_locked)
         })?
     }
 
-    pub fn prepare(&self, id: TableId, mode: TurnMode) -> Result<(), TableError<M::Error>> {
+    pub fn prepare(&self, id: TableId, mode: M::Mode) -> Result<(), TableError<M::Error>> {
         self.with_node(id, mode, |node, held| {
             let Node::Constructing(construction) = node else {
                 return Err(TableError::State);
@@ -332,7 +338,7 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
 
     /// Retain the original node and accept its unique private preparation
     /// and access as one commit.
-    pub fn accept(&self, id: TableId, mode: TurnMode) -> Result<(), TableError<M::Error>> {
+    pub fn accept(&self, id: TableId, mode: M::Mode) -> Result<(), TableError<M::Error>> {
         self.with_node(id, mode, |node, held| {
             match node {
                 Node::Admitted(_) => return Ok(()),
@@ -362,7 +368,7 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
 
     /// Shut the exact private preparation without ending its retained duties.
     pub fn shut(&self, id: TableId) -> Result<(), TableError<M::Error>> {
-        self.state.acquire(|state| {
+        M::with_lock(&self.state, |state| {
             self.check(state, id)?;
             let Node::Constructing(construction) = &mut state.node else {
                 return Err(TableError::State);
@@ -373,7 +379,7 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
     }
 
     pub fn material(&self, id: TableId) -> Result<(M::Id, PhysicalRange), TableError<M::Error>> {
-        self.state.acquire(|state| {
+        M::with_lock(&self.state, |state| {
             self.check(state, id)?;
             let material = state.node.info()?;
             Ok((material.identity, material.physical))
@@ -384,9 +390,9 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
     /// A later generation at the same address is a separate material.
     pub fn locate(
         &self,
-        allocation: AllocationId,
+        allocation: M::Allocation,
     ) -> Result<Option<TableId>, TableError<M::Error>> {
-        Ok(self.state.acquire(|state| {
+        Ok(M::with_lock(&self.state, |state| {
             let retained = if let Node::Returning { allocation, .. } = &state.node {
                 *allocation
             } else {
@@ -400,7 +406,7 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
     }
 
     /// Initialize an original private node to the native invalid descriptors.
-    pub fn initialize(&self, id: TableId, mode: TurnMode) -> Result<(), TableError<M::Error>> {
+    pub fn initialize(&self, id: TableId, mode: M::Mode) -> Result<(), TableError<M::Error>> {
         self.with_node(id, mode, |node, held| {
             let Node::Admitted(page) = node else {
                 return Err(TableError::State);
@@ -423,7 +429,7 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
         &self,
         id: TableId,
     ) -> Result<&'static M::Slot, TableError<M::Error>> {
-        self.state.acquire(|state| {
+        M::with_lock(&self.state, |state| {
             self.check(state, id)?;
             state.node.info().map(|material| material.slot)
         })?
@@ -437,8 +443,8 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
     pub unsafe fn retire_private(
         &self,
         id: TableId,
-        receiver: &mut Option<Retired>,
-        mode: TurnMode,
+        receiver: &mut Option<M::Retired>,
+        mode: M::Mode,
     ) -> Result<(), TableError<M::Error>> {
         if receiver.is_some() {
             return Err(TableError::Occupied);

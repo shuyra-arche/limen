@@ -82,7 +82,7 @@ pub use uefi_fixture::load_major;
 /// Local storage for the processor type selected by this image's Platform.
 #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 pub type LocalStorage<const N: usize> =
-    limen_server::metal::processor::treaty::ProcessorLocalStorage<N, ProcessorMasking>;
+    limen_server::metal::processor::treaty::ProcessorLocalStorage<limen_server::metal::sync::treaty::Supply<N>, ProcessorMasking>;
 
 pub mod bench;
 #[cfg(any(target_os = "uefi", all(target_arch = "riscv64", target_os = "none")))]

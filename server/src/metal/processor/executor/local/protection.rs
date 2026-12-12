@@ -1,38 +1,38 @@
-//! Associate the original Server synchronization supply with a machine window.
+//! Associate the original consumer supply with a machine window.
 
 use super::Executor;
-use crate::metal::sync::local::LocalSync;
+use core::any::Any;
 
-/// A protected window belonging to the current verified Server executor.
+/// A protected window belonging to the current verified executor.
 #[must_use]
-pub(in crate::metal) struct Protection {
+pub struct Protection {
     local: &'static Executor,
-    #[cfg(any(limen_target, test))]
+    #[cfg(limen_target)]
     machine: metal::processor::Protection<'static>,
 }
 
 impl Protection {
-    /// The fixed Server synchronization record associated at native admission.
-    pub(in crate::metal) fn synchronization(&self) -> Option<&'static LocalSync> {
+    /// The fixed consumer record associated at native admission.
+    pub fn participant<T: Any>(&self) -> Option<&'static T> {
         self.local
             .material
             .get()
-            .map(|material| material.synchronization)
+            .and_then(|material| material.participant.downcast_ref())
     }
 
     pub(in crate::metal::processor) fn is_outer(&self) -> bool {
-        #[cfg(any(limen_target, test))]
+        #[cfg(limen_target)]
         {
             self.machine.is_outer()
         }
-        #[cfg(not(any(limen_target, test)))]
+        #[cfg(not(limen_target))]
         {
             false
         }
     }
 }
 
-#[cfg(any(limen_target, test))]
+#[cfg(limen_target)]
 impl Executor {
     /// # Safety
     /// The caller has just verified this CPU's installed ordinary entry.

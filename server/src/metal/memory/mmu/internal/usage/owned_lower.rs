@@ -1,7 +1,7 @@
 //! Local use of a second owned Lower, beneath the same retained Upper.
 use super::{
     BorrowedBranch, Exposure, LocalTableError, Node, QualifiedRoot, SwitchError, TableError,
-    TableId, TableMaterial, TableProgress, TableStore, TurnMode, Usage,
+    TableId, TableMaterial, TableProgress, TableStore,  Usage,
 };
 use crate::metal::memory::mmu::internal::table::live_entry;
 
@@ -24,7 +24,7 @@ impl<'scope, M: TableMaterial> Usage<'_, 'scope, M> {
         &mut self,
         table: &'static TableStore<M>,
         id: TableId,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<LowerSwitch<'_, 'scope, M>, LocalTableError<M::Error>> {
         let local = self.scope.local_mut()?;
         let current = local.confirmed().ok_or(SwitchError::Current)?;
@@ -76,7 +76,7 @@ impl<M: TableMaterial> LowerSwitch<'_, '_, M> {
     }
 
     /// Reopen a never-installed or confirmed withdrawn target.
-    pub fn finish(&mut self, mode: TurnMode) -> Result<(), TableError<M::Error>> {
+    pub fn finish(&mut self, mode: M::Mode) -> Result<(), TableError<M::Error>> {
         self.0.finish(mode)
     }
 
@@ -84,7 +84,7 @@ impl<M: TableMaterial> LowerSwitch<'_, '_, M> {
     /// Exclude all target users through native withdrawal and table return.
     pub unsafe fn advance_retirement(
         &mut self,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<TableProgress, LocalTableError<M::Error>> {
         unsafe { self.0.advance_retirement(mode) }
     }

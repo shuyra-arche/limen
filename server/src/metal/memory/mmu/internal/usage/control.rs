@@ -1,6 +1,6 @@
 //! The exclusive native control retained by one processor across tree handoffs.
 use super::{
-    LocalContext, LocalTableError, Phase, QualifiedRoot, TableError, TableMaterial, TurnMode, Usage,
+    LocalContext, LocalTableError, Phase, QualifiedRoot, TableError, TableMaterial,  Usage,
 };
 use crate::metal::memory::mmu::treaty::Context;
 
@@ -120,7 +120,7 @@ impl<M: TableMaterial> Control<M> {
     #[inline(never)]
     pub(crate) unsafe fn advance(
         &mut self,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<bool, LocalTableError<M::Error>> {
         match self.position.as_mut().expect("resident processor control") {
             Position::Unbound(_, _) => return Ok(true),

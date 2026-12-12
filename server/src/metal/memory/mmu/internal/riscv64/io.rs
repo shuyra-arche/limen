@@ -5,7 +5,7 @@ use crate::metal::{
         table::{TableError, TableId},
         treaty::{LeafAccess, TableMaterial},
     },
-    sync::treaty::TurnMode,
+
 };
 use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
@@ -24,7 +24,7 @@ pub unsafe fn map_io_page<M: TableMaterial>(
     window: PhysicalRange,
     physical: PhysicalAddress,
     access: LeafAccess,
-    mode: TurnMode,
+    mode: M::Mode,
 ) -> Result<(), TableError<M::Error>> {
     let InternalFormat::Riscv64(format) = table.format else {
         return Err(TableError::Layout);

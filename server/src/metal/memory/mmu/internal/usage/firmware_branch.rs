@@ -1,7 +1,7 @@
 //! An x86 CPU borrows its own preceding firmware branch for one local use.
 use super::{
     BorrowedBranch, Exposure, LocalTableError, Node, Phase, SwitchError, TableError, TableMaterial,
-    TurnMode, Usage,
+     Usage,
 };
 use crate::metal::memory::mmu::internal::table::live_entry;
 impl<M: TableMaterial> Usage<'_, '_, M> {
@@ -10,7 +10,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         &mut self,
         original: core::ptr::NonNull<u64>,
         index: usize,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<(), LocalTableError<M::Error>> {
         let local = self.scope.local_mut()?;
         if local.phase != Phase::BorrowingPredecessor || !local.previous.is_current() {
@@ -50,7 +50,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     /// returned for transfer. This operation never runs with a live successor.
     pub(super) fn release_predecessor(
         &mut self,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<(), TableError<M::Error>> {
         let local = self.scope.local_mut().map_err(|_| TableError::State)?;
         if !local.is_transferable() || !local.previous.is_current() {

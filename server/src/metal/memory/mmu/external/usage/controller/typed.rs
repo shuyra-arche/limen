@@ -10,7 +10,7 @@ use crate::metal::{
         table::{Retirement, RootAddress, TableError, TableId, TableProgress},
         treaty::{BindingControl, TableMaterial},
     },
-    sync::treaty::TurnMode,
+
 };
 use metal::model::{ExternalAddress, PhysicalRange};
 
@@ -55,7 +55,7 @@ impl<M: TableMaterial, C: TreeBinding> Owner<M, C> {
         self.idle().is_some()
     }
 
-    pub(super) fn address(&self, mode: TurnMode) -> Result<RootAddress, TableError<M::Error>> {
+    pub(super) fn address(&self, mode: M::Mode) -> Result<RootAddress, TableError<M::Error>> {
         self.idle().ok_or(TableError::State)?.observe_address(mode)
     }
 
@@ -64,7 +64,7 @@ impl<M: TableMaterial, C: TreeBinding> Owner<M, C> {
         address: ExternalAddress,
         physical: PhysicalRange,
         access: LeafAccess,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<PreparedPage<'_, M>, TableError<M::Error>> {
         let Some(Stage::Idle(root)) = self.0.as_mut() else {
             return Err(TableError::State);
@@ -75,7 +75,7 @@ impl<M: TableMaterial, C: TreeBinding> Owner<M, C> {
     pub(super) unsafe fn unmap_idle_page(
         &mut self,
         leaf: Leaf,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<(), (Leaf, TableError<M::Error>)> {
         let Some(Stage::Idle(root)) = self.0.as_mut() else {
             return Err((leaf, TableError::State));
@@ -160,7 +160,7 @@ impl<M: TableMaterial, C: TreeBinding> Owner<M, C> {
 
     pub(super) unsafe fn retire(
         &mut self,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<TableProgress, TableError<M::Error>> {
         match self.0.as_mut().expect("original tree") {
             Stage::Bound(_) => return Ok(TableProgress::Pending),

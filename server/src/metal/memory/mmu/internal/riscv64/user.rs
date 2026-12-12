@@ -6,7 +6,7 @@ use crate::metal::{
         table::{TableError, TableId},
         treaty::{LeafAccess, TableMaterial},
     },
-    sync::treaty::TurnMode,
+
 };
 use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
@@ -24,7 +24,7 @@ pub unsafe fn map_user_page<M: TableMaterial>(
     owned: PhysicalRange,
     physical: PhysicalAddress,
     access: LeafAccess,
-    mode: TurnMode,
+    mode: M::Mode,
 ) -> Result<(), TableError<M::Error>> {
     let InternalFormat::Riscv64(format) = table.format else {
         return Err(TableError::Layout);
@@ -55,7 +55,7 @@ pub(in crate::metal::memory::mmu::internal) mod words {
             treaty::TableMaterial,
         },
         processor::{executor::riscv64::entry, treaty},
-        sync::treaty::TurnMode,
+
     };
     use core::mem::size_of;
     use metal::memory::mmu::riscv64::SUM;
@@ -79,7 +79,7 @@ pub(in crate::metal::memory::mmu::internal) mod words {
             &mut self,
             address: InternalAddress,
             owned: PhysicalRange,
-            mode: TurnMode,
+            mode: M::Mode,
         ) -> Result<[u64; N], TableError<M::Error>> {
             let address = self.user_words::<N>(address, owned, false, false, mode)?;
             Ok(unsafe { load_words(address) })
@@ -97,7 +97,7 @@ pub(in crate::metal::memory::mmu::internal) mod words {
             address: InternalAddress,
             owned: PhysicalRange,
             words: [u64; N],
-            mode: TurnMode,
+            mode: M::Mode,
         ) -> Result<(), TableError<M::Error>> {
             let address = self.user_words::<N>(address, owned, true, false, mode)?;
             unsafe { store_words(address, words) };
@@ -110,7 +110,7 @@ pub(in crate::metal::memory::mmu::internal) mod words {
             owned: PhysicalRange,
             write: bool,
             initial: bool,
-            mode: TurnMode,
+            mode: M::Mode,
         ) -> Result<usize, TableError<M::Error>> {
             let start = address.get();
             if N == 0 || N > MAX_WORDS || start == 0 || !start.is_multiple_of(8) {

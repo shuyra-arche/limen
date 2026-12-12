@@ -1,7 +1,7 @@
 //! A branch retains the exact initialized page that its descriptor reaches.
 
 use super::{Exposure, Node, State, TableError, TableId, TableStore};
-use crate::metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace};
+
 
 use crate::metal::memory::mmu::treaty::{TableFormat, TableMaterial};
 
@@ -104,8 +104,8 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
         &self,
         id: TableId,
         branch: Branch<M, F>,
-        mode: TurnMode,
-        apply: impl FnOnce(&mut TurnAccess<'_>, &M::Slot, &M::Slot) -> Result<R, TableError<M::Error>>,
+        mode: M::Mode,
+        apply: impl FnOnce(&mut M::Access<'_>, &M::Slot, &M::Slot) -> Result<R, TableError<M::Error>>,
     ) -> Result<R, TableError<M::Error>> {
         let Branch {
             child,
@@ -114,15 +114,15 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
         } = branch;
         let parent_slot = self.material_slot(id)?;
         let child_slot = child.material_slot(child_id)?;
-        let mut work = TurnWorkspace::<4>::new();
-        let mut plan = work.plan();
-        plan.insert(&self.state).expect("parent metadata");
-        plan.insert(&child.state).expect("child metadata");
+        let mut work = M::workspace::<4>();
+        let mut plan = M::start_plan(&mut work);
+        M::include(&mut plan, &self.state).expect("parent metadata");
+        M::include(&mut plan, &child.state).expect("child metadata");
         M::plan(parent_slot, &mut plan);
         M::plan(child_slot, &mut plan);
-        plan.acquire(mode, |held| {
-            self.check(held.access(&self.state).expect("parent metadata"), id)?;
-            child.check(held.access(&child.state).expect("child metadata"), child_id)?;
+        M::acquire(plan, mode, |held| {
+            self.check(M::access(held, &self.state).expect("parent metadata"), id)?;
+            child.check(M::access(held, &child.state).expect("child metadata"), child_id)?;
             apply(held, parent_slot, child_slot)
         })?
     }
@@ -134,7 +134,7 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
         index: usize,
         child: &'static TableStore<M, F>,
         child_id: TableId,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<(), TableError<M::Error>> {
         if !self.can_parent(index, child) {
             return Err(TableError::Layout);
@@ -189,9 +189,9 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
         &self,
         id: TableId,
         index: usize,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<TableId, TableError<M::Error>> {
-        let branch = self.state.acquire(|state| {
+        let branch = M::with_lock(&self.state, |state| {
             self.check(state, id)?;
             state
                 .branch(index)

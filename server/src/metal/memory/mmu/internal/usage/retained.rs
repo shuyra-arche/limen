@@ -2,7 +2,7 @@
 
 use super::{
     BorrowedBranch, Exposure, LocalTableError, Node, Scope, TableError, TableId, TableMaterial,
-    TableStore, TurnMode, Usage, descriptor, private_entry,
+    TableStore,  Usage, descriptor, private_entry,
 };
 use crate::metal::memory::mmu::internal::{InternalFormat, format::CLAIM_WORDS};
 use crate::metal::memory::mmu::{
@@ -39,7 +39,7 @@ impl<M: TableMaterial> QualifiedRoot<M> {
     pub unsafe fn prepare(
         table: &'static TableStore<M>,
         id: TableId,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<Self, LocalTableError<M::Error>> {
         Self::freeze(table, id, mode, None, |_| Ok(())).map(|(root, ())| root)
     }
@@ -47,7 +47,7 @@ impl<M: TableMaterial> QualifiedRoot<M> {
     pub(super) fn freeze<R>(
         table: &'static TableStore<M>,
         id: TableId,
-        mode: TurnMode,
+        mode: M::Mode,
         borrowed: Option<BorrowedBranch>,
         qualify: impl FnOnce(PhysicalAddress) -> Result<R, SwitchError>,
     ) -> Result<(Self, R), LocalTableError<M::Error>> {
@@ -109,7 +109,7 @@ impl<M: TableMaterial> QualifiedRoot<M> {
     pub unsafe fn bind<'control, 'scope>(
         self,
         control: &'control mut LocalContext<'scope>,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<Usage<'control, 'scope, M>, (Self, LocalTableError<M::Error>)> {
         unsafe { self.bind_control(control, mode) }.map_err(|(tree, _, error)| (tree, error))
     }
@@ -126,7 +126,7 @@ impl<M: TableMaterial> QualifiedRoot<M> {
     pub unsafe fn bind_over<'local, 'scope>(
         self,
         predecessor: &'local mut Usage<'_, 'scope, M>,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<Usage<'local, 'scope, M>, (Self, LocalTableError<M::Error>)> {
         let local = match predecessor.scope.local_mut() {
             Ok(local) if local.confirmed().is_some() => local,
@@ -145,7 +145,7 @@ impl<M: TableMaterial> QualifiedRoot<M> {
     pub(crate) unsafe fn bind_control<'control, 'scope>(
         self,
         control: &'control mut LocalContext<'scope>,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<
         Usage<'control, 'scope, M>,
         (
@@ -162,7 +162,7 @@ impl<M: TableMaterial> QualifiedRoot<M> {
     pub(super) fn bind_selected<'control, 'scope>(
         self,
         control: &'control mut LocalContext<'scope>,
-        mode: TurnMode,
+        mode: M::Mode,
         prepare: impl FnOnce(
             &LocalContext<'scope>,
             InternalFormat,
@@ -203,7 +203,7 @@ impl<M: TableMaterial> QualifiedRoot<M> {
     /// and prepaid return position to the original whole-tree retirement.
     pub fn begin_retirement(
         self,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<RootRetirement<M>, (Self, TableError<M::Error>)> {
         let Self { root, layout } = self;
         unsafe { root.retire_original(None, mode) }
@@ -217,14 +217,14 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
     /// Transfer a never-installed or fully withdrawn private tree. A live
     /// installation, pending write or borrowed predecessor stays with its
     /// original local owner. Failure returns that owner for retry/retirement.
-    pub fn detach(self, mode: TurnMode) -> Result<QualifiedRoot<M>, (Self, TableError<M::Error>)> {
+    pub fn detach(self, mode: M::Mode) -> Result<QualifiedRoot<M>, (Self, TableError<M::Error>)> {
         self.detach_control(mode).map(|(tree, _)| tree)
     }
 
     /// Recover both the withdrawn tree and its original processor control.
     pub(crate) fn detach_control(
         self,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<(QualifiedRoot<M>, &'control mut LocalContext<'scope>), (Self, TableError<M::Error>)>
     {
         if !self

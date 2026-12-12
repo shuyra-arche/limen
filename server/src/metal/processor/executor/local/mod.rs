@@ -1,25 +1,35 @@
 //! Trusted local execution and fixed Executor storage.
 
-#[cfg(any(limen_target, test))]
+#[cfg(limen_target)]
 use crate::metal::processor::treaty::local::LocalAddress;
 #[cfg(limen_target)]
 use crate::metal::processor::treaty::{ProcessorId, entry::EntryControl, local::LocalRegisters};
 use core::cell::OnceCell;
 #[cfg(limen_target)]
 use core::marker::PhantomData;
-#[cfg(any(limen_target, test))]
+#[cfg(limen_target)]
 use core::ptr;
 #[cfg(limen_target)]
 use core::{cell::Cell, ops::Range};
 
 #[cfg(limen_target)]
 use super::super::execution::runtime::RuntimeTrap;
-use crate::metal::sync::local::LocalSync;
-#[cfg(any(limen_target, test))]
-use crate::metal::sync::local::{self as synchronization, Supply};
+use core::any::Any;
+
+/// Consumer storage installed once with the trusted local machine record.
+///
+/// # Safety
+/// Storage may be shared by address for startup. Only its designated CPU
+/// may bind it or access the resulting processor-local record. Implementors
+/// must retain its actual storage and identity for the whole installation.
+pub unsafe trait LocalSupply: 'static {
+    /// # Safety
+    /// Called once by the entering CPU, before publication of the local address.
+    unsafe fn bind(&'static self) -> &'static dyn Any;
+}
 #[cfg(limen_target)]
 use metal::processor::Idle;
-#[cfg(any(limen_target, test))]
+#[cfg(limen_target)]
 use metal::processor::{LocalProtection, Masking, ProtectionSource};
 
 #[cfg(limen_handoff = "sbi")]
@@ -37,14 +47,9 @@ use super::backend::{entry as machine, local as native};
 pub(in crate::metal) fn stack_pointer() -> usize {
     native::Native::stack_pointer()
 }
-pub(in crate::metal) use protection::Protection;
+pub use protection::Protection;
 
-#[cfg(all(test, not(limen_target)))]
-#[path = "../../../../../tests/metal/processor/executor/mod.rs"]
-mod native;
-#[cfg(all(test, not(limen_target)))]
-pub(crate) use native::supply;
-#[cfg(any(limen_target, test))]
+#[cfg(limen_target)]
 type Resident = <native::Native as LocalAddress>::Storage;
 #[cfg(limen_target)]
 type Controls = <machine::Native as EntryControl>::Controls;
@@ -108,73 +113,72 @@ impl Major {
 }
 
 /// Resident storage supplied by one actual CPU's construction path.
-#[cfg(any(limen_target, test))]
-pub struct ProcessorLocalStorage<const N: usize, M: Masking> {
+#[cfg(limen_target)]
+pub struct ProcessorLocalStorage<S: LocalSupply, M: Masking> {
     resident: Resident,
-    synchronization: Supply<N>,
+    participant: S,
     protection: LocalProtection<M>,
 }
 
 // Only the entering CPU binds or accesses the local records. Queue successors
 // access individual published nodes through Sync's atomic links.
-#[cfg(any(limen_target, test))]
-unsafe impl<const N: usize, M: Masking> Sync for ProcessorLocalStorage<N, M> {}
+#[cfg(limen_target)]
+unsafe impl<S: LocalSupply, M: Masking> Sync for ProcessorLocalStorage<S, M> {}
 
-#[cfg(any(limen_target, test))]
-impl<const N: usize, M: Masking> ProcessorLocalStorage<N, M> {
-    pub const fn new(synchronization: Supply<N>) -> Self {
+#[cfg(limen_target)]
+impl<S: LocalSupply, M: Masking> ProcessorLocalStorage<S, M> {
+    pub const fn new(participant: S) -> Self {
         Self {
             resident: Resident::new(),
-            synchronization,
+            participant,
             protection: LocalProtection::new(),
         }
     }
 
     /// Bind the Image's matching hardware wait to this local protection state.
     #[cfg(limen_target)]
-    pub const fn with_idle(synchronization: Supply<N>) -> Self
+    pub const fn with_idle(participant: S) -> Self
     where
         M: Idle,
     {
         Self {
             protection: LocalProtection::with_idle(),
-            ..Self::new(synchronization)
+            ..Self::new(participant)
         }
     }
 
     pub(in crate::metal) const fn material(&'static self) -> Material {
         Material {
             resident: &self.resident,
-            synchronization: self.synchronization.material(),
+            participant: &self.participant,
             protection: self.protection.source(),
         }
     }
 }
 
-#[cfg(all(test, not(limen_target)))]
-type LocalStorage<const N: usize> = ProcessorLocalStorage<N, native::Native>;
+
 
 /// Fixed local material passed from the construction site to native startup.
-#[cfg(any(limen_target, test))]
+#[cfg(limen_target)]
 pub(in crate::metal) struct Material {
     resident: &'static Resident,
-    synchronization: synchronization::Material,
+    participant: &'static dyn LocalSupply,
     protection: ProtectionSource<'static>,
 }
 
 // The image can publish a stable material record. Only its designated entering
-// CPU binds the processor-local protection state and the synchronization supply.
-#[cfg(any(limen_target, test))]
+// CPU binds the processor-local protection state and the participant supply.
+#[cfg(limen_target)]
 unsafe impl Sync for Material {}
 
-#[cfg(any(limen_target, test))]
+#[cfg(limen_target)]
 impl Material {
     /// # Safety
-    /// Only the entering CPU may establish the fixed synchronization
+    /// Only the entering CPU may establish the fixed participant
     /// association, before installing any local register or ordinary operation.
     unsafe fn bind(&self) -> &'static Resident {
         let bound = BoundMaterial {
-            synchronization: unsafe { self.synchronization.bind() },
+            participant: unsafe { self.participant.bind() },
             protection: self.protection,
         };
         assert!(self.resident.executor.material.set(bound).is_ok());
@@ -205,8 +209,8 @@ impl Material {
 }
 
 struct BoundMaterial {
-    synchronization: &'static LocalSync,
-    #[cfg(any(limen_target, test))]
+    participant: &'static dyn Any,
+    #[cfg(limen_target)]
     protection: ProtectionSource<'static>,
 }
 
@@ -228,7 +232,7 @@ pub(in crate::metal) struct Executor {
 unsafe impl Sync for Executor {}
 
 impl Executor {
-    #[cfg(any(limen_target, test))]
+    #[cfg(limen_target)]
     pub(in crate::metal) const fn new() -> Self {
         Self {
             #[cfg(limen_target)]
@@ -243,7 +247,7 @@ impl Executor {
         }
     }
 
-    #[cfg(any(limen_target, test))]
+    #[cfg(limen_target)]
     pub(in crate::metal::processor) fn protection(&self) -> ProtectionSource<'static> {
         self.material
             .get()
@@ -284,7 +288,7 @@ impl Executor {
     }
 }
 
-#[cfg(any(limen_target, test))]
+#[cfg(limen_target)]
 fn installed() -> Option<&'static Resident> {
     // The trusted machine entry clears the local register before any ordinary
     // Rust call. Until another trusted entry takes over, it is either zero or
@@ -332,10 +336,7 @@ fn interrupt_executor() -> Option<(&'static Executor, &'static RuntimeTrap)> {
         .then_some((local, runtime))
 }
 
-#[cfg(all(test, not(limen_target)))]
-pub(in crate::metal::processor) fn ordinary_local() -> Option<&'static Executor> {
-    Some(&installed()?.executor)
-}
+
 
 #[cfg(limen_target)]
 pub(in crate::metal) fn cooperative_bound() -> bool {

@@ -3,7 +3,7 @@
 use super::{Exposure, Node, TableError, TableId, TablePage, TableStore};
 use crate::metal::{
     memory::mmu::treaty::{TableFormat, TableMaterial},
-    sync::treaty::TurnMode,
+
 };
 
 pub(in crate::metal::memory::mmu) struct Position<M: TableMaterial, F: TableFormat> {
@@ -48,7 +48,7 @@ pub(in crate::metal::memory::mmu) unsafe fn walk<M: TableMaterial, F: TableForma
     root: &'static TableStore<M, F>,
     root_id: TableId,
     indices: &[usize],
-    mode: TurnMode,
+    mode: M::Mode,
 ) -> Result<(Path<M, F>, Option<Position<M, F>>), TableError<M::Error>> {
     if root.level.checked_add(1) != Some(indices.len()) {
         return Err(TableError::Layout);
@@ -65,14 +65,14 @@ pub(in crate::metal::memory::mmu) unsafe fn walk<M: TableMaterial, F: TableForma
             return Err(TableError::Layout);
         }
         if level == 0 {
-            store.state.acquire(|state| {
+            M::with_lock(&store.state, |state| {
                 store.check(state, position.id)?;
                 position.page(&mut state.node)?;
                 Ok::<_, TableError<M::Error>>(())
             })??;
             return Ok((Path::Leaf(position), previous));
         }
-        let branch = store.state.acquire(|state| {
+        let branch = M::with_lock(&store.state, |state| {
             store.check(state, position.id)?;
             Ok::<_, TableError<M::Error>>(state.branch(index).map(|(_, branch)| branch))
         })??;

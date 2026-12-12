@@ -4,17 +4,18 @@ use core::mem::MaybeUninit;
 use core::ptr::NonNull;
 use metal::model::PhysicalRange;
 
-use crate::metal::{
-    memory::allocator::treaty::{AllocationId, Retired},
-    sync::treaty::{TurnAccess, TurnLock, TurnPlan},
-};
+
 
 use super::super::table::{TableError, TableId};
 
-pub struct TableMaterialInfo<Id, Slot: 'static> {
+/// Failure to protect the complete set of original table and material owners.
+#[derive(Clone,Copy,Debug,Eq,PartialEq)]
+pub enum AcquireError { Empty, Capacity, Context, Busy }
+
+pub struct TableMaterialInfo<Id, Slot: 'static, Allocation> {
     pub identity: Id,
     pub physical: PhysicalRange,
-    pub allocation: AllocationId,
+    pub allocation: Allocation,
     pub slot: &'static Slot,
 }
 
@@ -34,14 +35,40 @@ pub unsafe trait TableMaterial: Sized + 'static {
     type Error: Copy + core::fmt::Debug;
     type Prepared;
     type Turn<'held>;
+    type Allocation: Copy + Eq;
+    type Retired;
+    type Receipt;
+    type Mode: Copy;
+    type Lock<T>;
+    type Plan<'object, 'work> where 'object: 'work;
+    type Workspace<'object, const N: usize>;
+    type Access<'held>;
 
-    fn info(&self) -> TableMaterialInfo<Self::Id, Self::Slot>;
-    fn prepared_info(prepared: &Self::Prepared) -> TableMaterialInfo<Self::Id, Self::Slot>;
-    fn plan<'a>(slot: &'a Self::Slot, plan: &mut TurnPlan<'a, '_>);
+    // Lock storage and the protected borrow belong to the material provider.
+    // Every included member must remain locked for the whole callback.
+    fn lock<T>(value: T) -> Self::Lock<T>;
+    fn with_lock<T, R>(lock: &Self::Lock<T>, apply: impl FnOnce(&mut T) -> R) -> Result<R, AcquireError>;
+    fn workspace<'a, const N: usize>() -> Self::Workspace<'a, N>;
+    fn start_plan<'a: 'w, 'w, const N: usize>(space: &'w mut Self::Workspace<'a, N>) -> Self::Plan<'a, 'w>;
+    fn include<'a, T>(plan: &mut Self::Plan<'a, '_>, lock: &'a Self::Lock<T>) -> Option<()>;
+    fn acquire<R>(plan: Self::Plan<'_, '_>, mode: Self::Mode, apply: impl for<'held> FnOnce(&mut Self::Access<'held>) -> R) -> Result<R, AcquireError>;
+    fn access<'a,T>(held: &'a mut Self::Access<'_>, lock: &'a Self::Lock<T>) -> Option<&'a mut T>;
+    fn pair<'a,T>(held: &'a mut Self::Access<'_>, first: &'a Self::Lock<T>, second: &'a Self::Lock<T>) -> Option<(&'a mut T, &'a mut T)>;
+
+    /// # Safety
+    /// All consumers of this exact retired material have been excluded.
+    /// Rejection must return the original material and leave the receipt vacant.
+    unsafe fn begin_return(material: Self::Retired, receipt: &mut Option<Self::Receipt>) -> Result<(), (Self::Retired, Self::Error)>;
+    fn finish_return(receipt: &Self::Receipt, mode: Self::Mode) -> Result<(Self::Allocation, PhysicalRange), Self::Error>;
+    fn acknowledge(receipt: &Self::Receipt) -> Result<(), Self::Error>;
+
+    fn info(&self) -> TableMaterialInfo<Self::Id, Self::Slot, Self::Allocation>;
+    fn prepared_info(prepared: &Self::Prepared) -> TableMaterialInfo<Self::Id, Self::Slot, Self::Allocation>;
+    fn plan<'a>(slot: &'a Self::Slot, plan: &mut Self::Plan<'a, '_>);
     fn together<'held, Owner>(
         slot: &'held Self::Slot,
-        held: &'held mut TurnAccess<'_>,
-        owner: &'held TurnLock<Owner>,
+        held: &'held mut Self::Access<'_>,
+        owner: &'held Self::Lock<Owner>,
     ) -> (&'held mut Owner, Self::Turn<'held>);
 
     fn prepare(prepared: &mut Self::Prepared, held: &mut Self::Turn<'_>)
@@ -76,12 +103,12 @@ pub unsafe trait TableMaterial: Sized + 'static {
         &self,
         held: &mut Self::Turn<'_>,
         node: TableId,
-    ) -> Result<Retired, Self::Error>;
+    ) -> Result<Self::Retired, Self::Error>;
     fn abort(
         prepared: &Self::Prepared,
         held: &mut Self::Turn<'_>,
         node: TableId,
-    ) -> Result<Retired, Self::Error>;
+    ) -> Result<Self::Retired, Self::Error>;
 }
 
 #[cfg(test)]

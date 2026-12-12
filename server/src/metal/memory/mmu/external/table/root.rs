@@ -5,7 +5,7 @@ use crate::metal::{
         table::{Retirement, Root, TableError, TableId, TableStore},
         treaty::TableMaterial,
     },
-    sync::treaty::TurnMode,
+
 };
 
 impl<M: TableMaterial, F: Format> Root<M, F> {
@@ -14,7 +14,7 @@ impl<M: TableMaterial, F: Format> Root<M, F> {
     pub fn prepare(
         table: &'static TableStore<M, F>,
         id: TableId,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<Self, TableError<M::Error>> {
         Root::freeze::<_, TableError<M::Error>>(
             table,
@@ -37,7 +37,7 @@ impl<M: TableMaterial, F: Format> Root<M, F> {
     /// and settle the original source and interconnect obligations separately.
     pub unsafe fn begin_retirement(
         self,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<Retirement<M, F>, (Self, TableError<M::Error>)> {
         unsafe { self.retire_original((), mode) }
     }

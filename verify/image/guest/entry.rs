@@ -149,7 +149,7 @@ macro_rules! entry {
         limen_server::limen_device_barrier!($crate::DeviceBarrier);
         $crate::limen_riscv_major!(
             stack: $stack,
-            nodes: $nodes,
+            supply: limen_server::metal::sync::treaty::Supply<{$nodes}>,
             protection: $crate::ProcessorMasking,
             firmware: $crate::SbiTransport,
             registers: $crate::ProcessorRegisters,

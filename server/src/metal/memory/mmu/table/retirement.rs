@@ -3,10 +3,7 @@
 //! The exclusive root owner advances the original outstanding refund.
 
 use super::{Exposure, Node, State, TableError, TableId, TablePage, TableStore, branch::Branch};
-use crate::metal::{
-    memory::allocator::treaty::{AllocationId, Retired, ReturnReceipt},
-    sync::treaty::{TurnMode, TurnWorkspace},
-};
+
 use metal::model::PhysicalRange;
 
 use crate::metal::memory::mmu::treaty::{TableFormat, TableMaterial};
@@ -39,10 +36,10 @@ enum Phase {
 struct Pending<M: TableMaterial, F: TableFormat> {
     position: Position<M, F>,
     parent: Option<Parent<M, F>>,
-    allocation: AllocationId,
+    allocation: M::Allocation,
     physical: PhysicalRange,
-    material: Option<Retired>,
-    receipt: Option<ReturnReceipt>,
+    material: Option<M::Retired>,
+    receipt: Option<M::Receipt>,
     phase: Phase,
 }
 
@@ -71,7 +68,7 @@ impl<M: TableMaterial, F: TableFormat> Traversal<M, F> {
         parent_id: TableId,
         exposure: Exposure<F::RootBorrow>,
         branch: Branch<M, F>,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<(), TableError<M::Error>> {
         let position = Position {
             store: branch.child,
@@ -97,7 +94,7 @@ impl<M: TableMaterial, F: TableFormat> Traversal<M, F> {
     /// acknowledgement, regardless of whether its parent is still live.
     pub(in crate::metal::memory::mmu) fn advance_return(
         &mut self,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<TableProgress, TableError<M::Error>> {
         let root = self.root.id;
         let pending = self.pending.as_mut().ok_or(TableError::State)?;
@@ -105,7 +102,7 @@ impl<M: TableMaterial, F: TableFormat> Traversal<M, F> {
             Phase::Material => {
                 let material = pending.material.take().expect("original retired material");
                 if let Err((material, error)) =
-                    unsafe { material.begin_return(&mut pending.receipt) }
+                    unsafe { M::begin_return(material, &mut pending.receipt) }
                 {
                     pending.material = Some(material);
                     return Err(TableError::Return(error));
@@ -113,25 +110,21 @@ impl<M: TableMaterial, F: TableFormat> Traversal<M, F> {
                 pending.phase = Phase::Returning;
             }
             Phase::Returning => {
-                let returned = pending
+                let (allocation, physical) = M::finish_return(pending
                     .receipt
                     .as_ref()
                     .expect("original receipt")
-                    .finish(mode)
+                    , mode)
                     .map_err(TableError::Return)?;
-                if returned.allocation != pending.allocation
-                    || returned.physical != pending.physical
+                if allocation != pending.allocation
+                    || physical != pending.physical
                 {
                     return Err(TableError::Scope);
                 }
                 pending.phase = Phase::Refunded;
             }
             Phase::Refunded => {
-                pending
-                    .receipt
-                    .as_ref()
-                    .expect("completed receipt")
-                    .acknowledge()
+                M::acknowledge(pending.receipt.as_ref().expect("completed receipt"))
                     .map_err(TableError::Return)?;
                 pending.receipt = None;
                 pending.phase = Phase::Acknowledged;
@@ -151,7 +144,7 @@ impl<M: TableMaterial, F: TableFormat> Traversal<M, F> {
     /// users, and confirmed withdrawal of its native accesses and walks.
     pub(in crate::metal::memory::mmu) fn advance(
         &mut self,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<TableProgress, TableError<M::Error>> {
         let root = self.root.id;
         if let Some(pending) = self.pending.as_ref() {
@@ -207,7 +200,7 @@ fn retiring<M: TableMaterial, F: TableFormat>(
 
 impl<M: TableMaterial, F: TableFormat> Position<M, F> {
     fn first(self, root: TableId) -> Result<Option<Branch<M, F>>, TableError<M::Error>> {
-        self.store.state.acquire(|state| {
+        M::with_lock(&self.store.state, |state| {
             self.store.check(state, self.id)?;
             let children = retiring(&mut state.node, root)?.children;
             let first = state.first_branch();
@@ -222,7 +215,7 @@ impl<M: TableMaterial, F: TableFormat> Position<M, F> {
         self,
         root: TableId,
         branch: Branch<M, F>,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<(), TableError<M::Error>> {
         let child = branch.child;
         if !self.store.can_parent(branch.index, child) {
@@ -290,7 +283,7 @@ impl<M: TableMaterial, F: TableFormat> Position<M, F> {
         root: TableId,
         parent: Option<Parent<M, F>>,
         pending: &mut Option<Pending<M, F>>,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<(), TableError<M::Error>> {
         if pending.is_some() {
             return Err(TableError::Occupied);
@@ -336,7 +329,7 @@ impl<M: TableMaterial, F: TableFormat> Pending<M, F> {
     /// Release the original node only after the source acknowledged the
     /// exact receipt. A failed acquisition leaves this Acknowledged phase
     /// intact, so retry cannot repeat the refund or its acknowledgement.
-    fn release(&self, root: TableId, mode: TurnMode) -> Result<(), TableError<M::Error>> {
+    fn release(&self, root: TableId, mode: M::Mode) -> Result<(), TableError<M::Error>> {
         let store = self.position.store;
         let Some(Parent {
             position: parent,
@@ -347,19 +340,18 @@ impl<M: TableMaterial, F: TableFormat> Pending<M, F> {
             if self.position.id != root {
                 return Err(TableError::Scope);
             }
-            return store.state.acquire(|state| {
+            return M::with_lock(&store.state, |state| {
                 self.check(root, state)?;
                 state.node = Node::Vacant;
                 Ok(())
             })?;
         };
-        let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&parent.store.state).expect("parent retirement");
-        plan.insert(&store.state).expect("original return node");
-        plan.acquire(mode, |held| {
-            let (parent_state, child_state) = held
-                .access_pair(&parent.store.state, &store.state)
+        let mut workspace = M::workspace::<2>();
+        let mut plan = M::start_plan(&mut workspace);
+        M::include(&mut plan, &parent.store.state).expect("parent retirement");
+        M::include(&mut plan, &store.state).expect("original return node");
+        M::acquire(plan, mode, |held| {
+            let (parent_state, child_state) = M::pair(held, &parent.store.state, &store.state)
                 .expect("original parent and child");
             self.check(root, child_state)?;
             parent.store.check(parent_state, parent.id)?;
@@ -415,7 +407,7 @@ impl<M: TableMaterial, F: TableFormat> Retirement<M, F> {
         Self(Some(Traversal::new(table, id)))
     }
 
-    pub fn advance(&mut self, mode: TurnMode) -> Result<TableProgress, TableError<M::Error>> {
+    pub fn advance(&mut self, mode: M::Mode) -> Result<TableProgress, TableError<M::Error>> {
         let Some(current) = self.0.as_mut() else {
             return Ok(TableProgress::Complete);
         };

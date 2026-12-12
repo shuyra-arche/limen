@@ -10,7 +10,7 @@ use crate::metal::memory::mmu::{
     internal::InternalFormat,
     table::{branch::Branch as CommonBranch, retirement::TableProgress},
 };
-use crate::metal::sync::treaty::TurnMode;
+
 
 use crate::metal::memory::mmu::treaty::TableMaterial;
 
@@ -51,7 +51,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     pub unsafe fn begin_prune(
         &mut self,
         address: InternalAddress,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<Option<TableId>, TableError<M::Error>> {
         if self.has_live_peer() {
             return Err(TableError::State);
@@ -69,7 +69,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             return Err(TableError::Scope);
         }
         let table = parent.store;
-        let branch = table.state.acquire(|state| {
+        let branch = M::with_lock(&table.state, |state| {
             table.check(state, parent.id)?;
             let branch = state.branch(index).ok_or(TableError::State)?.1;
             if branch.detached || branch.id != child.id || !core::ptr::eq(branch.child, child.store)
@@ -133,7 +133,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     /// Keep the exclusive local context and actual table storage live.
     pub unsafe fn advance_prune(
         &mut self,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<TableProgress, LocalTableError<M::Error>> {
         let Some(pruning) = self.pruning else {
             return Ok(TableProgress::Complete);

@@ -68,7 +68,7 @@ const TABLES: usize = 32;
 const ARENA: usize = 2 * TABLES + 4 + 32;
 static WINDOW: window::Window<ARENA> = window::Window::new();
 static STACK: Stack<{ 64 * 1024 }> = Stack::new();
-static LOCAL: ProcessorLocalStorage<16, ProcessorMasking> =
+static LOCAL: ProcessorLocalStorage<limen_server::metal::sync::treaty::Supply<16>, ProcessorMasking> =
     ProcessorLocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&STACK, &LOCAL);
 static RELEASE_MINOR: AtomicBool = AtomicBool::new(false);

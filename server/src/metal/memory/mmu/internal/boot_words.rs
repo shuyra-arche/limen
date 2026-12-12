@@ -5,7 +5,7 @@ use crate::metal::{
         table::TableError,
         treaty::{Context, TableMaterial},
     },
-    sync::treaty::TurnMode,
+
 };
 use metal::model::{InternalAddress, PhysicalAddress, PhysicalRange};
 
@@ -25,7 +25,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         &mut self,
         input: (InternalAddress, PhysicalRange),
         output: (InternalAddress, PhysicalRange),
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<BootWords, TableError<M::Error>> {
         #[cfg(target_arch = "riscv64")]
         {

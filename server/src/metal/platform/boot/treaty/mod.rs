@@ -53,9 +53,9 @@ pub struct MajorMaterial {
 
 #[cfg(limen_target)]
 impl MajorMaterial {
-    pub const fn new<const BYTES: usize, const N: usize, M: Masking>(
+    pub const fn new<const BYTES: usize, S: local::LocalSupply, M: Masking>(
         stack: &'static Stack<BYTES>,
-        local: &'static ProcessorLocalStorage<N, M>,
+        local: &'static ProcessorLocalStorage<S, M>,
         #[cfg(limen_handoff = "sbi")] sbi: SbiCall,
     ) -> Self {
         Self {
@@ -100,7 +100,7 @@ pub unsafe extern "C" fn riscv_arrive(hart: usize, dtb: usize, stack: usize) -> 
 #[cfg(limen_handoff = "sbi")]
 #[macro_export]
 macro_rules! limen_riscv_major {
-    (stack: $bytes:expr, nodes: $nodes:expr, protection: $masking:ty, firmware: $firmware:ty,
+    (stack: $bytes:expr, supply: $supply:ty, protection: $masking:ty, firmware: $firmware:ty,
      registers: $registers:ty, mmu: $mmu:ty, startup: $startup:ty, terminal: $terminal:ty $(,)?) => {
         $crate::limen_processor_registers!($registers);
         $crate::limen_mmu_maintenance!($mmu);
@@ -119,10 +119,10 @@ macro_rules! limen_riscv_major {
         static LIMEN_MAJOR_STACK: $crate::metal::processor::treaty::Stack<{ $bytes }> =
             $crate::metal::processor::treaty::Stack::new();
         static LIMEN_MAJOR_LOCAL: $crate::metal::processor::treaty::ProcessorLocalStorage<
-            { $nodes },
+            $supply,
             $masking,
         > = $crate::metal::processor::treaty::ProcessorLocalStorage::with_idle(
-            $crate::metal::sync::treaty::Supply::new(),
+            <$supply>::new(),
         );
         #[unsafe(no_mangle)]
         static LIMEN_MAJOR_MATERIAL: $crate::metal::platform::boot::treaty::MajorMaterial =

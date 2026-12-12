@@ -1,25 +1,35 @@
-//! Host inputs for production processor-local synchronization.
-
-use super::{Executor, LocalStorage};
-use crate::metal::{processor::treaty::local::LocalAddress, sync::treaty::Supply};
-use core::{
-    cell::{Cell, OnceCell},
-    ptr,
-};
-use metal::processor::Masking;
+//! A thread owns the fixed CPU-local participation and native mask in Host tests.
+use super::Supply;
+use core::{any::Any,cell::{Cell,OnceCell}};
+use metal::processor::{LocalProtection, Masking, treaty::LocalSupply};
 use std::boxed::Box;
 
-pub(super) struct Storage {
-    pub(super) executor: Executor,
+struct Storage {
+    record: &'static dyn Any,
+    machine: LocalProtection<Native>,
 }
-
 impl Storage {
-    pub(super) const fn new() -> Self {
-        Self {
-            executor: Executor::new(),
-        }
+    fn protection(&'static self) -> metal::processor::ProtectionSource<'static> {
+        self.machine.source()
     }
 }
+pub(in crate::metal::sync) struct Protection {
+    storage: &'static Storage,
+    machine: metal::processor::Protection<'static>,
+}
+impl Protection {
+    pub(in crate::metal::sync) fn participant<T: Any>(&self) -> Option<&'static T> {
+        self.storage.record.downcast_ref()
+    }
+}
+fn ordinary_local() -> Option<&'static Storage> {
+    LOCAL.with(|local| Some(*local.get_or_init(material::<5>)))
+}
+pub(in crate::metal::sync) fn protect() -> Option<Protection> {
+    let storage = ordinary_local()?;
+    Some(Protection { storage, machine: unsafe { storage.machine.acquire() } })
+}
+fn can_switch() -> bool { protect().is_some_and(|p|p.machine.is_outer()) }
 
 std::thread_local! {
     static LOCAL: OnceCell<&'static Storage> = const { OnceCell::new() };
@@ -29,11 +39,10 @@ std::thread_local! {
 fn material<const N: usize>() -> &'static Storage {
     // This fixture owns the leaked local record and its original fixed
     // nodes for the entire test thread. No rebinding is allowed.
-    unsafe {
-        Box::leak(Box::new(LocalStorage::<N>::new(Supply::new())))
-            .material()
-            .bind()
-    }
+    Box::leak(Box::new(Storage {
+        record: unsafe { Box::leak(Box::new(Supply::<N>::new())).bind() },
+        machine: LocalProtection::new(),
+    }))
 }
 
 pub(crate) fn supply<const N: usize>() {
@@ -44,18 +53,6 @@ pub(crate) fn supply<const N: usize>() {
         );
         assert!(local.set(material::<N>()).is_ok());
     });
-}
-
-// This controlled input locates only the current test thread's resident storage.
-unsafe impl LocalAddress for Native {
-    type Storage = Storage;
-
-    fn address() -> usize {
-        LOCAL.with(|local| {
-            let processor = local.get_or_init(material::<5>);
-            ptr::from_ref(*processor).expose_provenance()
-        })
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -81,7 +78,7 @@ unsafe impl Masking for Native {
 #[test]
 fn cooperative_switch_requires_no_local_participation() {
     use crate::metal::{
-        processor::treaty::can_switch,
+        
         sync::treaty::{LeafLock, TurnLock},
     };
 
@@ -97,11 +94,11 @@ fn cooperative_switch_requires_no_local_participation() {
 
 #[test]
 fn machine_protection_holds_the_original_mask_without_lock_participation() {
-    use crate::metal::processor::treaty::{can_switch, protect};
+    
 
     for original in [false, true] {
         MASKED.set(original);
-        let local = super::ordinary_local().unwrap();
+        let local = ordinary_local().unwrap();
         assert_eq!(local.protection().depth(), None);
         let first = protect().unwrap();
         assert_eq!(local.protection().depth(), Some(1));

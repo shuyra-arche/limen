@@ -16,7 +16,7 @@ use crate::metal::memory::mmu::{
     table::{branch::Branch as CommonBranch, subtree},
     treaty::TableMaterial,
 };
-use crate::metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace};
+
 
 // The admitted contiguous range has at most two base-page table prefixes.
 const ROOTS: usize = 2;
@@ -68,7 +68,7 @@ struct Commit<M: TableMaterial> {
 impl<M: TableMaterial> Candidate<M> {
     fn preflight(
         self,
-        held: &mut TurnAccess<'_>,
+        held: &mut M::Access<'_>,
         prior: Option<Commit<M>>,
     ) -> Result<Commit<M>, TableError<M::Error>> {
         let parent = self.anchor.parent;
@@ -120,7 +120,7 @@ impl<M: TableMaterial> Candidate<M> {
         })
     }
 
-    fn commit(self, held: &mut TurnAccess<'_>, change: Commit<M>) {
+    fn commit(self, held: &mut M::Access<'_>, change: Commit<M>) {
         let parent = change.publication.parent;
         let child = self.branch.child;
         let (state, mut locked) = M::together(self.child_cell, held, &child.state);
@@ -153,7 +153,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     pub fn missing_table(
         &self,
         address: InternalAddress,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<Option<usize>, TableError<M::Error>> {
         match self.path(address, mode)? {
             Path::Missing { parent, .. } => Ok(Some(parent.store.level - 1)),
@@ -177,7 +177,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         &mut self,
         range: InternalRange,
         roots: &[(&'static TableStore<M>, TableId)],
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<(), TableError<M::Error>> {
         if self.has_live_peer() {
             return Err(TableError::State);
@@ -269,18 +269,18 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
 
         // Each independent root contributes two actual table and material
         // pairs. The shared-parent case deduplicates to six Turns.
-        let mut workspace = TurnWorkspace::<8>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = M::workspace::<8>();
+        let mut plan = M::start_plan(&mut workspace);
         for candidate in candidates.iter().flatten() {
-            plan.insert(&candidate.anchor.parent.store.state)
+            M::include(&mut plan, &candidate.anchor.parent.store.state)
                 .expect("bounded parent");
             M::plan(candidate.parent_cell, &mut plan);
-            plan.insert(&candidate.branch.child.state)
+            M::include(&mut plan, &candidate.branch.child.state)
                 .expect("bounded child");
             M::plan(candidate.child_cell, &mut plan);
         }
         let local = self.scope.local_mut().map_err(|_| TableError::State)?;
-        plan.acquire(mode, |held| {
+        M::acquire(plan, mode, |held| {
             let mut changes = [None; ROOTS];
             for (index, candidate) in candidates.iter().flatten().enumerate() {
                 changes[index] = Some(candidate.preflight(held, changes[0])?);
@@ -309,7 +309,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     /// under the same platform qualifications.
     pub unsafe fn advance_supply(
         &mut self,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<(), LocalTableError<M::Error>> {
         let Some(pending) = self.supply.as_ref() else {
             return Ok(());

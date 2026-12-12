@@ -4,7 +4,7 @@ pub(crate) use super::external::usage::controller as external;
 pub use super::internal::installation::Installation;
 mod material;
 pub use super::internal::installation::{Context, LocalContext, LocalInstall};
-pub use material::{TableMaterial, TableMaterialInfo};
+pub use material::{AcquireError, TableMaterial, TableMaterialInfo};
 
 #[cfg(all(limen_target, target_arch = "aarch64"))]
 #[doc(hidden)]

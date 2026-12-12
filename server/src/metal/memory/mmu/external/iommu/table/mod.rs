@@ -15,7 +15,7 @@ use crate::metal::{
         table::{TableError, TableId, TableStore},
         treaty::TableMaterial,
     },
-    sync::treaty::TurnMode,
+
 };
 #[cfg(all(limen_target, target_arch = "riscv64"))]
 use metal::memory::access::treaty::register::synchronize_device;
@@ -96,7 +96,7 @@ pub unsafe fn map_leaf<M: TableMaterial>(
     index: usize,
     physical: PhysicalAddress,
     access: Access,
-    mode: TurnMode,
+    mode: M::Mode,
 ) -> Result<(), TableError<M::Error>> {
     unsafe { table::map_leaf(table, id, index, physical, access, mode) }
 }

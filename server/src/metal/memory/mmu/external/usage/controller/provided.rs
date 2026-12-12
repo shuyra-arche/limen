@@ -3,14 +3,15 @@
 use super::source::{ProvidedControl, RequesterProvider};
 use super::{Error, Leaf, LeafAccess, PreparedPage, RequesterBinding, UsePhase, typed::Owner};
 use crate::metal::{
-    identity::treaty::Generation,
+
     memory::mmu::{
         external::table::Root,
         table::{RootAddress, TableError, TableId, TableProgress},
         treaty::TableMaterial,
     },
-    sync::treaty::TurnMode,
+
 };
+use core::num::NonZeroU32 as Generation;
 use core::{any::Any, ptr};
 use metal::model::{ExternalAddress, PhysicalRange};
 
@@ -73,18 +74,18 @@ pub(super) trait StoredRoot<M: TableMaterial> {
     fn as_any_mut(&mut self) -> &mut dyn Any;
     fn root_id(&self) -> Option<TableId>;
     fn is_idle(&self) -> bool;
-    fn address(&self, mode: TurnMode) -> Result<RootAddress, TableError<M::Error>>;
+    fn address(&self, mode: M::Mode) -> Result<RootAddress, TableError<M::Error>>;
     unsafe fn prepare_idle_page(
         &mut self,
         address: ExternalAddress,
         physical: PhysicalRange,
         access: LeafAccess,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<PreparedPage<'_, M>, TableError<M::Error>>;
     unsafe fn unmap_idle_page(
         &mut self,
         leaf: Leaf,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<(), (Leaf, TableError<M::Error>)>;
     fn binding(&self) -> Option<(RequesterBinding, bool)>;
     unsafe fn bind(
@@ -97,7 +98,7 @@ pub(super) trait StoredRoot<M: TableMaterial> {
     fn observe(&mut self, controller: &mut ProvidedControl) -> Result<UsePhase, Error>;
     unsafe fn begin_withdrawal(&mut self, controller: &mut ProvidedControl) -> Result<(), Error>;
     fn finish_withdrawal(&mut self) -> Result<(), Error>;
-    unsafe fn retire(&mut self, mode: TurnMode) -> Result<TableProgress, TableError<M::Error>>;
+    unsafe fn retire(&mut self, mode: M::Mode) -> Result<TableProgress, TableError<M::Error>>;
 }
 
 impl<M: TableMaterial, C: RequesterProvider> StoredRoot<M> for RootSlot<M, C> {
@@ -116,7 +117,7 @@ impl<M: TableMaterial, C: RequesterProvider> StoredRoot<M> for RootSlot<M, C> {
         self.owner().idle().is_some()
     }
 
-    fn address(&self, mode: TurnMode) -> Result<RootAddress, TableError<M::Error>> {
+    fn address(&self, mode: M::Mode) -> Result<RootAddress, TableError<M::Error>> {
         self.owner()
             .idle()
             .ok_or(TableError::State)?
@@ -128,7 +129,7 @@ impl<M: TableMaterial, C: RequesterProvider> StoredRoot<M> for RootSlot<M, C> {
         address: ExternalAddress,
         physical: PhysicalRange,
         access: LeafAccess,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<PreparedPage<'_, M>, TableError<M::Error>> {
         unsafe {
             self.owner_mut()
@@ -139,7 +140,7 @@ impl<M: TableMaterial, C: RequesterProvider> StoredRoot<M> for RootSlot<M, C> {
     unsafe fn unmap_idle_page(
         &mut self,
         leaf: Leaf,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<(), (Leaf, TableError<M::Error>)> {
         unsafe { self.owner_mut().unmap_idle_page(leaf, mode) }
     }
@@ -160,7 +161,7 @@ impl<M: TableMaterial, C: RequesterProvider> StoredRoot<M> for RootSlot<M, C> {
         tag: u32,
     ) -> Result<RequesterBinding, Error> {
         let controller = controller.get_mut::<C>().ok_or(Error::Scope)?;
-        let generation = Generation::next(self.generation).ok_or(Error::Exhausted)?;
+        let generation = crate::metal::memory::mmu::table::next_generation(self.generation).ok_or(Error::Exhausted)?;
         unsafe { self.owner_mut().bind(controller, address, input, tag) }
             .map_err(|error| Error::Provider(C::report(error)))?;
         self.generation = Some(generation);
@@ -184,7 +185,7 @@ impl<M: TableMaterial, C: RequesterProvider> StoredRoot<M> for RootSlot<M, C> {
         self.owner_mut().finish_withdrawal()
     }
 
-    unsafe fn retire(&mut self, mode: TurnMode) -> Result<TableProgress, TableError<M::Error>> {
+    unsafe fn retire(&mut self, mode: M::Mode) -> Result<TableProgress, TableError<M::Error>> {
         unsafe { self.owner_mut().retire(mode) }
     }
 }

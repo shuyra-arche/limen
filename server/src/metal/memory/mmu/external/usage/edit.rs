@@ -9,7 +9,7 @@ use crate::metal::{
         },
         treaty::TableMaterial,
     },
-    sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+
 };
 use metal::model::{ByteLength, ExternalAddress, ExternalRange, PhysicalAddress, PhysicalRange};
 
@@ -39,7 +39,7 @@ impl<'a, M: TableMaterial, F: Format> IdleEdit<'a, M, F> {
     fn leaf(
         &self,
         address: ExternalAddress,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<(Position<M, F>, usize), TableError<M::Error>> {
         let raw = address.get();
         if !raw.is_multiple_of(descriptor::PAGE_BYTES) || !self.0.format().accepts_iova(raw) {
@@ -71,7 +71,7 @@ impl<'a, M: TableMaterial, F: Format> IdleEdit<'a, M, F> {
         address: ExternalAddress,
         physical: PhysicalRange,
         access: impl Into<LeafAccess>,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<PreparedPage<'a, M>, TableError<M::Error>> {
         if physical.length().get() != descriptor::PAGE_BYTES {
             return Err(TableError::Layout);
@@ -112,16 +112,16 @@ impl<'a, M: TableMaterial, F: Format> IdleEdit<'a, M, F> {
         address: ExternalAddress,
         physical: PhysicalAddress,
         access: impl Into<LeafAccess>,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<Leaf, TableError<M::Error>> {
         let frame = physical
             .range(ByteLength::new(descriptor::PAGE_BYTES))
             .ok_or(TableError::Layout)?;
         let prepared = IdleEdit(&mut *self.0).prepare_page(address, frame, access, mode)?;
-        let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = M::workspace::<2>();
+        let mut plan = M::start_plan(&mut workspace);
         prepared.plan(&mut plan);
-        plan.acquire(mode, |held| {
+        M::acquire(plan, mode, |held| {
             let checked = prepared.check(held)?;
             Ok(unsafe { checked.publish(held) })
         })?
@@ -131,7 +131,7 @@ impl<'a, M: TableMaterial, F: Format> IdleEdit<'a, M, F> {
     pub fn unmap_page(
         &mut self,
         leaf: Leaf,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<(), (Leaf, TableError<M::Error>)> {
         let remove = || {
             if leaf.root != self.0.id() {
@@ -159,12 +159,12 @@ pub(crate) struct PreparedPage<'a, M: TableMaterial> {
 }
 
 trait LeafTable<M: TableMaterial> {
-    fn plan(&'static self, plan: &mut TurnPlan<'_, '_>);
+    fn plan(&'static self, plan: &mut M::Plan<'_, '_>);
 
     fn empty_entry(
         &'static self,
         prepared: &PreparedPage<'_, M>,
-        held: &mut TurnAccess<'_>,
+        held: &mut M::Access<'_>,
     ) -> Result<LiveEntry, TableError<M::Error>>;
 
     /// # Safety
@@ -173,14 +173,14 @@ trait LeafTable<M: TableMaterial> {
 }
 
 impl<M: TableMaterial, F: Format> LeafTable<M> for TableStore<M, F> {
-    fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
+    fn plan(&'static self, plan: &mut M::Plan<'_, '_>) {
         self.plan_publication(plan);
     }
 
     fn empty_entry(
         &'static self,
         prepared: &PreparedPage<'_, M>,
-        held: &mut TurnAccess<'_>,
+        held: &mut M::Access<'_>,
     ) -> Result<LiveEntry, TableError<M::Error>> {
         let position = Position {
             store: self,
@@ -215,14 +215,14 @@ impl<'a, M: TableMaterial> PreparedPage<'a, M> {
             .expect("validated leaf")
     }
 
-    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
+    pub(crate) fn plan(&self, plan: &mut M::Plan<'_, '_>) {
         self.table.plan(plan);
         M::plan(self.material, plan);
     }
 
     pub(crate) fn check<'turn>(
         self,
-        held: &mut TurnAccess<'turn>,
+        held: &mut M::Access<'turn>,
     ) -> Result<CheckedPage<'a, 'turn, M>, TableError<M::Error>> {
         let entry = self.table.empty_entry(&self, held)?;
         Ok(CheckedPage {
@@ -247,7 +247,7 @@ impl<'turn, M: TableMaterial> CheckedPage<'_, 'turn, M> {
     /// # Safety
     /// Publish in the same original protected Turn. Retain the exact data
     /// frame and authorize all sources before installation.
-    pub(crate) unsafe fn publish(self, _held: &mut TurnAccess<'turn>) -> Leaf {
+    pub(crate) unsafe fn publish(self, _held: &mut M::Access<'turn>) -> Leaf {
         unsafe { self.table.publish(self.entry, self.receipt.descriptor) };
         self.receipt
     }
@@ -257,7 +257,7 @@ fn remove_entry<M: TableMaterial, F: Format>(
     position: Position<M, F>,
     index: usize,
     expected: u64,
-    mode: TurnMode,
+    mode: M::Mode,
 ) -> Result<(), TableError<M::Error>> {
     position.store.with_node(position.id, mode, |node, held| {
         let page = position.page(node)?;

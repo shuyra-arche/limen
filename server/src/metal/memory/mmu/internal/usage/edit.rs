@@ -12,7 +12,7 @@ use crate::metal::memory::mmu::internal::{
 };
 use crate::metal::{
     memory::mmu::treaty::{LeafAccess, Privilege},
-    sync::treaty::{TurnMode, TurnWorkspace},
+
 };
 
 use crate::metal::memory::mmu::treaty::TableMaterial;
@@ -167,7 +167,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         physical: PhysicalAddress,
         length: ByteLength,
         access: LeafAccess,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<Translation<M>, TableError<M::Error>> {
         self.prepare_leaf_range(address, physical, length, access, Privilege::Kernel, mode)
     }
@@ -181,7 +181,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         physical: PhysicalAddress,
         length: ByteLength,
         access: LeafAccess,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<Translation<M>, TableError<M::Error>> {
         self.prepare_leaf_range(address, physical, length, access, Privilege::User, mode)
     }
@@ -193,7 +193,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         length: ByteLength,
         access: LeafAccess,
         privilege: Privilege,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<Translation<M>, TableError<M::Error>> {
         if !address.get().is_multiple_of(PAGE_BYTES)
             || !physical.get().is_multiple_of(PAGE_BYTES)
@@ -246,14 +246,14 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             });
         }
 
-        let mut workspace = TurnWorkspace::<4>::new();
-        let mut plan = workspace.plan();
+        let mut workspace = M::workspace::<4>();
+        let mut plan = M::start_plan(&mut workspace);
         for leaf in leaves.iter().flatten() {
-            plan.insert(&leaf.position.store.state)
+            M::include(&mut plan, &leaf.position.store.state)
                 .expect("at most two original leaf tables");
             M::plan(leaf.slot, &mut plan);
         }
-        plan.acquire(mode, |held| {
+        M::acquire(plan, mode, |held| {
             // Recheck every actual claim under the same complete protection.
             for leaf in leaves.iter().flatten() {
                 let position = leaf.position;
@@ -310,7 +310,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     pub unsafe fn install_translation(
         &mut self,
         translation: &mut Translation<M>,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<(), LocalTableError<M::Error>> {
         self.check_translation(translation)?;
         match translation.phase {
@@ -328,7 +328,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     unsafe fn install_step(
         &mut self,
         translation: &mut Translation<M>,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<bool, LocalTableError<M::Error>> {
         let offset = translation
             .leaves
@@ -404,7 +404,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     pub unsafe fn advance_protection(
         &mut self,
         translation: &mut Translation<M>,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<(), LocalTableError<M::Error>> {
         self.check_translation(translation)?;
         if translation.phase == TranslationPhase::Active && translation.protection.is_none() {
@@ -461,7 +461,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         &mut self,
         leaf: &mut Leaf<M>,
         address: InternalAddress,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<bool, LocalTableError<M::Error>> {
         let position = leaf.position;
         if matches!(
@@ -519,7 +519,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     pub unsafe fn remove_translation(
         &mut self,
         translation: &mut Translation<M>,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<(), LocalTableError<M::Error>> {
         if translation.root != self.tree.root.id() {
             return Err(TableError::Scope.into());

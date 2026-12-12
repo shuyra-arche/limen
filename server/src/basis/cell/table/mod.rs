@@ -17,6 +17,19 @@ use crate::metal::{
 };
 use core::mem::MaybeUninit;
 
+use crate::metal::{memory::{allocator::treaty as allocator, mmu::treaty::AcquireError}, sync::treaty::{TurnMode, TurnWorkspace, TurnAcquireError}};
+
+impl From<TurnAcquireError> for AcquireError {
+    fn from(error: TurnAcquireError) -> Self {
+        match error {
+            TurnAcquireError::Empty => Self::Empty,
+            TurnAcquireError::Capacity => Self::Capacity,
+            TurnAcquireError::Busy => Self::Busy,
+            TurnAcquireError::Context => Self::Context,
+        }
+    }
+}
+
 pub(super) struct TableSlot {
     pub(super) record: Option<TableRecord>,
     pub(super) access: Option<UseRecord<UsePhase>>,
@@ -42,6 +55,7 @@ pub(super) enum TableMaterial {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MaterialError {
+    Refund(allocator::Error),
     Cell(Error),
     Pend(pend::Error),
 }
@@ -95,11 +109,11 @@ pub type TableError = table::TableError<MaterialError>;
 fn owner(node: TableId) -> TableOwner {
     TableOwner {
         scope: node.scope(),
-        generation: node.generation(),
+        generation: Generation::try_from(core::num::NonZeroU64::from(node.generation())).expect("table generation fits u32"),
     }
 }
 
-fn info(cell: &Cell) -> TableMaterialInfo<CellId, CellStorage> {
+fn info(cell: &Cell) -> TableMaterialInfo<CellId, CellStorage, allocator::AllocationId> {
     TableMaterialInfo {
         slot: cell.slot(),
         identity: cell.id(),
@@ -116,12 +130,39 @@ unsafe impl MmuTableMaterial for CellPage {
     type Error = MaterialError;
     type Prepared = PreparedPage;
     type Turn<'held> = PageTurn<'held>;
+    type Allocation = allocator::AllocationId;
+    type Retired = Retired;
+    type Receipt = allocator::ReturnReceipt;
+    type Mode = TurnMode;
+    type Lock<T> = TurnLock<T>;
+    type Access<'held> = TurnAccess<'held>;
+    type Plan<'a, 'w> = TurnPlan<'a, 'w> where 'a: 'w;
+    type Workspace<'a, const N: usize> = TurnWorkspace<'a, N>;
 
-    fn info(&self) -> TableMaterialInfo<CellId, CellStorage> {
+    fn lock<T>(value: T) -> TurnLock<T> { TurnLock::new(value) }
+    fn with_lock<T, R>(lock: &TurnLock<T>, apply: impl FnOnce(&mut T) -> R) -> Result<R, AcquireError> { lock.acquire(apply).map_err(Into::into) }
+    fn workspace<'a, const N: usize>() -> TurnWorkspace<'a, N> { TurnWorkspace::new() }
+    fn start_plan<'a: 'w, 'w, const N: usize>(space: &'w mut TurnWorkspace<'a, N>) -> TurnPlan<'a, 'w> { space.plan() }
+    fn include<'a, T>(plan: &mut TurnPlan<'a, '_>, lock: &'a TurnLock<T>) -> Option<()> { plan.insert(lock).ok() }
+    fn acquire<R>(plan: TurnPlan<'_, '_>, mode: TurnMode, apply: impl for<'held> FnOnce(&mut TurnAccess<'held>) -> R) -> Result<R, AcquireError> { plan.acquire(mode, apply).map_err(Into::into) }
+    fn access<'a,T>(held: &'a mut TurnAccess<'_>, lock: &'a TurnLock<T>) -> Option<&'a mut T> { held.access(lock) }
+    fn pair<'a,T>(held: &'a mut TurnAccess<'_>, first: &'a TurnLock<T>, second: &'a TurnLock<T>) -> Option<(&'a mut T, &'a mut T)> { held.access_pair(first,second) }
+    unsafe fn begin_return(material: Retired, receipt: &mut Option<Self::Receipt>) -> Result<(), (Retired, Self::Error)> {
+        unsafe { material.begin_return(receipt) }.map_err(|(original, error)| (original, MaterialError::Refund(error)))
+    }
+    fn finish_return(receipt: &Self::Receipt, mode: TurnMode) -> Result<(Self::Allocation, metal::model::PhysicalRange), Self::Error> {
+        let returned = receipt.finish(mode).map_err(MaterialError::Refund)?;
+        Ok((returned.allocation, returned.physical))
+    }
+    fn acknowledge(receipt: &Self::Receipt) -> Result<(), Self::Error> {
+        receipt.acknowledge().map_err(MaterialError::Refund)
+    }
+
+    fn info(&self) -> TableMaterialInfo<CellId, CellStorage, allocator::AllocationId> {
         info(&self.cell)
     }
 
-    fn prepared_info(prepared: &PreparedPage) -> TableMaterialInfo<CellId, CellStorage> {
+    fn prepared_info(prepared: &PreparedPage) -> TableMaterialInfo<CellId, CellStorage, allocator::AllocationId> {
         info(&prepared.cell)
     }
 

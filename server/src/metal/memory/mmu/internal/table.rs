@@ -6,7 +6,7 @@ use crate::metal::{
         table::{TableBranch, TableError, TableId, TableStore},
         treaty::{LeafAccess, Memory, Privilege, TableMaterial},
     },
-    sync::treaty::TurnMode,
+
 };
 use metal::model::PhysicalAddress;
 
@@ -40,7 +40,7 @@ pub fn read_private<M: TableMaterial>(
     table: &OwnedTable<M>,
     id: TableId,
     index: usize,
-    mode: TurnMode,
+    mode: M::Mode,
 ) -> Result<u64, TableError<M::Error>> {
     table.with_node(id, mode, |node, held| {
         let entry = private_entry(node.private()?, held, index)?;
@@ -60,7 +60,7 @@ pub unsafe fn map_leaf<M: TableMaterial>(
     physical: PhysicalAddress,
     access: LeafAccess,
     memory: Memory,
-    mode: TurnMode,
+    mode: M::Mode,
 ) -> Result<(), TableError<M::Error>> {
     let leaf = table
         .format
@@ -80,7 +80,7 @@ pub unsafe fn map_user_leaf<M: TableMaterial>(
     index: usize,
     physical: PhysicalAddress,
     access: LeafAccess,
-    mode: TurnMode,
+    mode: M::Mode,
 ) -> Result<(), TableError<M::Error>> {
     let InternalFormat::X86_64(format) = table.format else {
         return Err(TableError::Layout);
@@ -99,7 +99,7 @@ pub(super) fn install_private<M: TableMaterial>(
     id: TableId,
     index: usize,
     leaf: u64,
-    mode: TurnMode,
+    mode: M::Mode,
 ) -> Result<(), TableError<M::Error>> {
     table.with_node(id, mode, |node, held| {
         let entry = private_entry(node.private()?, held, index)?;

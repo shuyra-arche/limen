@@ -116,7 +116,7 @@ pub fn publish<F: TableFormat>(
         Ok(id)
     });
     committed
-        .map_err(TableError::from)
+        .map_err(|error| TableError::Acquire(error.into()))
         .and_then(core::convert::identity)
         .map_err(|error| {
             (

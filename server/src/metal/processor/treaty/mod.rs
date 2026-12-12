@@ -3,13 +3,13 @@
 mod fault;
 pub use fault::{PageFaultCause, PageFaultOrigin, PageFaultReport, page_fault_supported};
 
-#[cfg(any(limen_target, test))]
+#[cfg(limen_target)]
 use super::executor::local as executor_local;
 #[cfg(limen_handoff = "sbi")]
 pub use super::executor::local::BootEntry;
 #[cfg(limen_target)]
 pub use super::executor::local::Major;
-pub(in crate::metal) use super::executor::local::Protection;
+pub use super::executor::local::{Protection, LocalSupply};
 
 #[cfg(limen_target)]
 #[doc(hidden)]
@@ -165,7 +165,7 @@ macro_rules! limen_arm_execution {
 #[cfg(limen_target)]
 pub(in crate::metal::processor) mod entry;
 pub mod extension;
-#[cfg(any(limen_target, test))]
+#[cfg(limen_target)]
 pub(in crate::metal::processor) use metal::processor::local;
 pub mod user;
 
@@ -213,14 +213,14 @@ pub(crate) fn try_current_processor() -> Option<ProcessorId> {
 }
 
 /// Protect a window of execution on the current verified CPU.
-#[cfg(any(limen_target, test))]
-pub(in crate::metal) fn protect() -> Option<Protection> {
+#[cfg(limen_target)]
+pub fn protect() -> Option<Protection> {
     let local = executor_local::ordinary_local()?;
     Some(unsafe { local.acquire_protection() })
 }
 
-#[cfg(not(any(limen_target, test)))]
-pub(in crate::metal) fn protect() -> Option<Protection> {
+#[cfg(not(limen_target))]
+pub fn protect() -> Option<Protection> {
     None
 }
 

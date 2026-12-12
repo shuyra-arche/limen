@@ -58,7 +58,7 @@ pub struct MajorObservation {
 impl MajorObservation {
     pub const fn new<const BYTES: usize, const NODES: usize, M: Masking>(
         stack: &'static MajorStack<BYTES>,
-        _local: &'static ProcessorLocalStorage<NODES, M>,
+        _local: &'static ProcessorLocalStorage<limen_server::metal::sync::treaty::Supply<NODES>, M>,
     ) -> Self {
         Self {
             guard: &stack.guard,

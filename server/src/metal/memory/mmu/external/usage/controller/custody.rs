@@ -13,7 +13,7 @@ use crate::metal::{
         table::{RootAddress, TableError, TableId, TableProgress},
         treaty::TableMaterial,
     },
-    sync::treaty::TurnMode,
+
 };
 use metal::model::{ExternalAddress, PhysicalRange};
 
@@ -127,7 +127,7 @@ impl<M: TableMaterial> Custody<M> {
         address: ExternalAddress,
         physical: PhysicalRange,
         access: LeafAccess,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<PreparedPage<'_, M>, TableError<M::Error>> {
         with_owner!(&mut self.0, |owner| unsafe {
             owner.prepare_idle_page(address, physical, access, mode)
@@ -139,7 +139,7 @@ impl<M: TableMaterial> Custody<M> {
     pub(crate) unsafe fn unmap_idle_page(
         &mut self,
         leaf: Leaf,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<(), (Leaf, TableError<M::Error>)> {
         with_owner!(&mut self.0, |owner| unsafe {
             owner.unmap_idle_page(leaf, mode)
@@ -168,7 +168,7 @@ impl<M: TableMaterial> Custody<M> {
 
     pub(crate) fn binding_address(
         &self,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<RootAddress, TableError<M::Error>> {
         with_owner!(&self.0, |owner| owner.address(mode))
     }
@@ -256,7 +256,7 @@ impl<M: TableMaterial> Custody<M> {
     /// Logical admission has closed and the caller has settled all device leaves.
     pub(crate) unsafe fn retire(
         &mut self,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<TableProgress, TableError<M::Error>> {
         with_owner!(&mut self.0, |owner| unsafe { owner.retire(mode) })
     }

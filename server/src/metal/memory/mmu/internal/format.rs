@@ -36,7 +36,7 @@ pub enum InternalFormat {
 
 impl InternalFormat {
     /// Supply empty metadata for the root level of this actual CPU format.
-    pub const fn root<M: TableMaterial>(self) -> TableStore<M, Self> {
+    pub fn root<M: TableMaterial>(self) -> TableStore<M, Self> {
         TableStore::new(self, self.levels() - 1)
     }
 

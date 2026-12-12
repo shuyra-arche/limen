@@ -27,7 +27,7 @@ use crate::{
             internal::{PAGE_BYTES, Translation, TranslationPhase, Usage},
             treaty::{LeafAccess, Privilege},
         },
-        sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
+        sync::treaty::{TurnAccess,  TurnMode, TurnPlan, TurnWorkspace},
     },
 };
 use {
@@ -703,7 +703,7 @@ impl Editor<'_, '_, '_> {
         if phase == ViewPhase::Installing {
             if let Err(error) = unsafe { self.root.install_translation(translation, mode) } {
                 let error = Error::from(error);
-                if error != Error::Table(TableError::Acquire(TurnAcquireError::Busy)) {
+                if error != Error::Table(TableError::Acquire(crate::metal::memory::mmu::treaty::AcquireError::Busy)) {
                     self.work.failed_install = true;
                 }
                 return Err(error);
@@ -735,7 +735,7 @@ impl Editor<'_, '_, '_> {
         if phase == ViewPhase::Protecting {
             if let Err(error) = unsafe { self.root.advance_protection(translation, mode) } {
                 let error = Error::from(error);
-                if error != Error::Table(TableError::Acquire(TurnAcquireError::Busy)) {
+                if error != Error::Table(TableError::Acquire(crate::metal::memory::mmu::treaty::AcquireError::Busy)) {
                     self.work.failed_install = true;
                 }
                 return Err(error);

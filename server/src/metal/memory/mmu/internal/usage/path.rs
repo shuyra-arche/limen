@@ -10,7 +10,7 @@ use crate::metal::{
         table::path,
         treaty::TableMaterial,
     },
-    sync::treaty::TurnMode,
+
 };
 use metal::model::InternalAddress;
 
@@ -25,7 +25,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     pub(super) fn path(
         &self,
         address: InternalAddress,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<Path<M>, TableError<M::Error>> {
         self.walk(address, mode).map(|(path, _)| path)
     }
@@ -34,7 +34,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     pub(super) fn walk(
         &self,
         address: InternalAddress,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<(Path<M>, Option<Position<M>>), TableError<M::Error>> {
         if self.installed().is_none() || self.has_pending_edit() {
             return Err(TableError::State);
@@ -65,7 +65,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         &self,
         address: InternalAddress,
         initial: bool,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<u64, TableError<M::Error>> {
         let Path::Leaf(position) = self.path(address, mode)? else {
             return Err(TableError::Scope);
@@ -95,7 +95,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         &self,
         first: InternalAddress,
         last: InternalAddress,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<bool, TableError<M::Error>> {
         if self.vacant_interval(first, last, mode)? {
             return Ok(true);
@@ -118,7 +118,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         &self,
         first: InternalAddress,
         last: InternalAddress,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<bool, TableError<M::Error>> {
         match self.path(first, mode) {
             Ok(Path::Missing { parent, .. }) => {

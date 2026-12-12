@@ -69,9 +69,9 @@ pub(in crate::metal) const STACK_OFFSET: usize =
     offset_of!(Minor, launch) + offset_of!(Launch, stack);
 impl Minor {
     /// Construct a launch record with the original fixed startup materials.
-    pub const fn new<const BYTES: usize, const N: usize, M: Masking>(
+    pub const fn new<const BYTES: usize, S: local::LocalSupply, M: Masking>(
         stack: &'static Stack<BYTES>,
-        local: &'static ProcessorLocalStorage<N, M>,
+        local: &'static ProcessorLocalStorage<S, M>,
     ) -> Self {
         Self {
             state: AtomicU32::new(State::Idle as u32),

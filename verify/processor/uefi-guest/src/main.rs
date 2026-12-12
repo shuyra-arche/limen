@@ -58,7 +58,7 @@ use guest_support as outcome;
 
 const NODES: usize = 5;
 static STACK: Stack<{ 64 * 1024 }> = Stack::new();
-static LOCAL: ProcessorLocalStorage<NODES, ProcessorMasking> =
+static LOCAL: ProcessorLocalStorage<limen_server::metal::sync::treaty::Supply<NODES>, ProcessorMasking> =
     ProcessorLocalStorage::with_idle(Supply::new());
 static MATERIAL: MajorMaterial = MajorMaterial::new(&STACK, &LOCAL);
 static TERMINAL: Terminal = Terminal::new(Some(write_byte), Some(|passed| outcome::finish(passed)));

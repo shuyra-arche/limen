@@ -1,7 +1,7 @@
 //! Ownership and exposure of an original root in its material Turn.
 use super::{
     Exposure, Node, Retirement, TableError, TableFormat, TableId, TableMaterial, TablePage,
-    TableStore, TurnMode,
+    TableStore, 
 };
 use metal::model::PhysicalAddress;
 
@@ -36,7 +36,7 @@ impl<M: TableMaterial, F: TableFormat> Root<M, F> {
     }
 
     /// Read the physical address under the original table and material Turns.
-    pub fn observe_address(&self, mode: TurnMode) -> Result<RootAddress, TableError<M::Error>> {
+    pub fn observe_address(&self, mode: M::Mode) -> Result<RootAddress, TableError<M::Error>> {
         self.table.with_node(self.id, mode, |node, _| {
             let Node::Admitted(page) = node else {
                 return Err(TableError::State);
@@ -57,7 +57,7 @@ impl<M: TableMaterial, F: TableFormat> Root<M, F> {
         table: &'static TableStore<M, F>,
         id: TableId,
         levels: usize,
-        mode: TurnMode,
+        mode: M::Mode,
         freeze: impl FnOnce(&mut TablePage<M, F>, &mut M::Turn<'_>) -> Result<R, E>,
     ) -> Result<(Self, R), E> {
         if table.level.checked_add(1) != Some(levels) {
@@ -74,7 +74,7 @@ impl<M: TableMaterial, F: TableFormat> Root<M, F> {
     pub(in crate::metal::memory::mmu) unsafe fn retire_original(
         self,
         no_borrow: F::RootBorrow,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<Retirement<M, F>, (Self, TableError<M::Error>)> {
         let result = self.table.with_node(self.id, mode, |node, held| {
             let Node::Admitted(page) = node else {

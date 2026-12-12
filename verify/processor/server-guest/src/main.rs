@@ -31,7 +31,7 @@ limen_server::limen_supervisor_interrupts!(metal_platform::riscv64::SupervisorRe
 metal::limen_device_barrier!(metal_platform::riscv64::DeviceBarrier);
 limen_server::limen_riscv_major!(
     stack: 64 * 1024,
-    nodes: NODES,
+    supply: limen_server::metal::sync::treaty::Supply<{NODES}>,
     protection: ProcessorMasking,
     firmware: SbiTransport,
     registers: ProcessorRegisters,
@@ -40,7 +40,7 @@ limen_server::limen_riscv_major!(
     terminal: SupervisorTerminal,
 );
 static MINOR_STACK: Stack<{ 64 * 1024 }> = Stack::new();
-static MINOR_LOCAL: ProcessorLocalStorage<NODES, ProcessorMasking> =
+static MINOR_LOCAL: ProcessorLocalStorage<limen_server::metal::sync::treaty::Supply<NODES>, ProcessorMasking> =
     ProcessorLocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 

@@ -5,7 +5,17 @@ use core::{
     sync::atomic::AtomicBool,
 };
 
-use crate::metal::processor::treaty::{Protection, protect};
+#[cfg(not(test))]
+pub(super) use metal::processor::treaty::{Protection, protect};
+#[cfg(test)]
+#[path = "../../../../tests/metal/processor/executor/mod.rs"]
+mod host;
+#[cfg(test)]
+use host::Protection;
+#[cfg(test)]
+pub(super) use host::protect;
+#[cfg(test)]
+pub(crate) use host::supply;
 
 use super::turn::node::QueueNode;
 
@@ -42,13 +52,6 @@ pub(in crate::metal) struct LocalSync {
 }
 
 /// Fixed synchronization material supplied to one entering CPU.
-#[cfg_attr(
-    not(any(limen_target, test)),
-    expect(
-        dead_code,
-        reason = "resident synchronization supply is used by CPU startup"
-    )
-)]
 pub struct Supply<const N: usize> {
     local: LocalSync,
     nodes: [QueueNode; N],
@@ -65,13 +68,7 @@ impl<const N: usize> Supply<N> {
         }
     }
 
-    #[cfg(any(limen_target, test))]
-    pub(in crate::metal) const fn material(&'static self) -> Material {
-        Material {
-            local: &self.local,
-            nodes: &self.nodes,
-        }
-    }
+
 }
 
 impl<const N: usize> Default for Supply<N> {
@@ -80,26 +77,12 @@ impl<const N: usize> Default for Supply<N> {
     }
 }
 
-/// The complete original supply, with its fixed node bound carried by the slice.
-#[cfg(any(limen_target, test))]
-pub(in crate::metal) struct Material {
-    local: &'static LocalSync,
-    nodes: &'static [QueueNode],
-}
-
-// The descriptor allows mutation only through exclusive CPU startup. Nodes
-// subsequently synchronize only through their own atomic queue links.
-#[cfg(any(limen_target, test))]
-unsafe impl Sync for Material {}
-
-#[cfg(any(limen_target, test))]
-impl Material {
-    /// # Safety
-    /// Bind once under exclusive startup, before the owning CPU can expose
-    /// the record to ordinary operations. The supply remains fixed thereafter.
-    pub(in crate::metal) unsafe fn bind(&self) -> &'static LocalSync {
-        assert!(self.local.nodes.set(self.nodes).is_ok());
-        self.local
+// The owning CPU installs its original queue nodes before ordinary access.
+// The typed lookup is local to this kernel's synchronization implementation.
+unsafe impl<const N: usize> metal::processor::treaty::LocalSupply for Supply<N> {
+    unsafe fn bind(&'static self) -> &'static dyn core::any::Any {
+        assert!(self.local.nodes.set(&self.nodes).is_ok());
+        &self.local
     }
 }
 
@@ -128,7 +111,7 @@ pub(super) fn begin_turn(count: usize) -> Result<TurnParticipation, Error> {
         return Err(Error::Capacity);
     }
     let protection = protect().ok_or(Error::Context)?;
-    let local = protection.synchronization().ok_or(Error::Context)?;
+    let local = protection.participant::<LocalSync>().ok_or(Error::Context)?;
     let nodes = local.nodes();
     if count > nodes.len() {
         return Err(Error::Capacity);
@@ -194,7 +177,7 @@ pub(super) fn begin_leaf(
     wait: bool,
 ) -> Result<LeafParticipation, Error> {
     let protection = protect().ok_or(Error::Context)?;
-    let local = protection.synchronization().ok_or(Error::Context)?;
+    let local = protection.participant::<LocalSync>().ok_or(Error::Context)?;
     let turn = match local.current.get() {
         Participation::Idle => None,
         Participation::Turn {

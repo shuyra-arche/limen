@@ -13,7 +13,7 @@ use crate::metal::{
         },
         treaty::{Context, LocalContext, SwitchError, TableMaterial},
     },
-    sync::treaty::TurnMode,
+
 };
 use metal::model::{InternalAddress, InternalRange};
 
@@ -93,7 +93,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
         table: &'static TableStore<M>,
         id: TableId,
         control: &'control mut LocalContext<'scope>,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<Self, LocalTableError<M::Error>> {
         unsafe { Self::retain(table, id, control, mode, None) }
     }
@@ -116,7 +116,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
         control: &'control mut LocalContext<'scope>,
         original: core::ptr::NonNull<u64>,
         index: usize,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<Self, LocalTableError<M::Error>> {
         let previous = control.current().ok_or(SwitchError::Unconfirmed)?;
         let root = previous.root().ok_or(TableError::Scope)?;
@@ -142,7 +142,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
         id: TableId,
         control: &'control mut LocalContext<'scope>,
         original: core::ptr::NonNull<u64>,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<Self, LocalTableError<M::Error>> {
         let previous = control.current().ok_or(SwitchError::Unconfirmed)?;
         let branch = BorrowedBranch {
@@ -157,7 +157,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
         table: &'static TableStore<M>,
         id: TableId,
         control: &'control mut LocalContext<'scope>,
-        mode: TurnMode,
+        mode: M::Mode,
         borrowed: Option<BorrowedBranch>,
     ) -> Result<Self, LocalTableError<M::Error>> {
         let previous = control.current().ok_or(SwitchError::Unconfirmed)?;
@@ -261,7 +261,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     pub(crate) fn admits_span(
         &self,
         range: InternalRange,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<bool, TableError<M::Error>> {
         if self.installed().is_none() || self.has_pending_edit() {
             return Ok(false);
@@ -297,7 +297,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     /// apart from the verified continuity needed to restore its predecessor.
     pub unsafe fn advance_retirement(
         &mut self,
-        mode: TurnMode,
+        mode: M::Mode,
     ) -> Result<TableProgress, LocalTableError<M::Error>> {
         for peer in self.peers.iter().flatten() {
             peer.close();
@@ -356,7 +356,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     }
 
     /// Reopen the original access after withdrawal, or cancel before any write.
-    pub fn finish(&mut self, mode: TurnMode) -> Result<(), TableError<M::Error>> {
+    pub fn finish(&mut self, mode: M::Mode) -> Result<(), TableError<M::Error>> {
         if !self.scope.local().is_ok_and(Installation::is_transferable) {
             return Err(TableError::State);
         }
@@ -367,7 +367,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
 
     fn release_exposure(
         &mut self,
-        mode: TurnMode,
+        mode: M::Mode,
         next: Exposure,
     ) -> Result<(), TableError<M::Error>> {
         let previous = self.scope.local().map_err(|_| TableError::State)?.previous;
