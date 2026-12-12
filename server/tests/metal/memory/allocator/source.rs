@@ -1638,6 +1638,17 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 .prepare_zero(zero(round, None, half, zero_grant), work, Fast)
                 .unwrap();
             assert_eq!(work.observe(), Ok(Some(canceled)));
+            // Both grants cover this Holding. Only the current controller
+            // reaches the check for an attached receiver.
+            assert_eq!(
+                right.open_maintained(next, round, None, ticket, reserve, Fast),
+                Err(flat::Error::Scope)
+            );
+            assert_eq!(
+                right.open_maintained(next, round, None, ticket, successor, Fast),
+                Err(flat::Error::Conflict)
+            );
+            assert_eq!(ticket.observe(), Ok(CareRequestState::Active(round)));
             // A correct UseId is not authority to settle another Holding.
             assert_eq!(
                 left.cancel_zero(held, round, canceled, work, Fast),

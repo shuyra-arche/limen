@@ -13,7 +13,7 @@ use crate::{
     sync::treaty::TurnAccess,
 };
 
-use super::{Error, Flat, FlatPermit, FlatRight, HeldAt};
+use super::{Error, Flat, FlatPermit, FlatRight, FlatTurn, HeldAt};
 
 pub(super) mod control;
 pub use control::CareControl;
@@ -71,13 +71,43 @@ pub(super) enum Settlement {
     CandidateWithdrawal(super::FlatDelete),
 }
 
+/// The original Holding's binding and its active request in one joint Turn.
+struct BoundRequest<'held> {
+    active: Active,
+    binding: CareBinding,
+    cell: CellLocator,
+    turn: FlatTurn<'held>,
+}
+
+impl<'held> BoundRequest<'held> {
+    fn prepare_exit(
+        self,
+        held: &mut TurnAccess<'held>,
+        after: Option<UseId>,
+        result: CareResult,
+    ) -> Result<PreparedExit<'held>, Error> {
+        if self.binding.receiver.is_some() {
+            return Err(Error::Conflict);
+        }
+        let receipt = self.active.receipt(after, result);
+        self.cell
+            .check_maintenance_exit(held, receipt.round, after)?;
+        Ok(PreparedExit {
+            ticket: self.binding.request,
+            control: self.active.duty.current(),
+            receipt,
+            _turn: self.turn,
+        })
+    }
+}
+
 /// The checked logical exit of an exact physical boundary. It is consumed
 /// under the same uninterrupted Turn, also for multi-input conversion.
 pub(super) struct PreparedExit<'held> {
     ticket: CareRequestId,
     control: ControlObservation,
     receipt: CareReceipt,
-    turn: core::marker::PhantomData<&'held mut ()>,
+    _turn: FlatTurn<'held>,
 }
 
 #[derive(Clone, Copy)]
@@ -183,26 +213,27 @@ impl Flat {
         Ok(round)
     }
 
-    fn active_request(
+    fn active_request<'held>(
         &self,
-        held: &mut TurnAccess<'_>,
+        held: &mut TurnAccess<'held>,
         at: HeldAt,
         cell: CellLocator,
         round: CareId,
         ticket: CareRequestId,
-    ) -> Result<Active, Error> {
-        let state = self.locked(held)?;
-        let original = state.original(at)?;
-        if original.cell.id() != cell.id()
-            || original
-                .care()
-                .is_none_or(|binding| binding.request != ticket)
-        {
+    ) -> Result<BoundRequest<'held>, Error> {
+        let original = self.locked(held)?.original(at)?;
+        let binding = original.care().ok_or(Error::Scope)?;
+        if original.cell.id() != cell.id() || binding.request != ticket {
             return Err(Error::Scope);
         }
         let active = ticket.active(held, at, cell.id(), round)?;
         cell.check_maintenance_control(held, round, active.duty.current().physical())?;
-        Ok(active)
+        Ok(BoundRequest {
+            active,
+            binding,
+            cell,
+            turn: FlatTurn::new(held),
+        })
     }
 
     pub(super) fn takeover_held(
@@ -214,7 +245,7 @@ impl Flat {
         ticket: CareRequestId,
         proposed: ControlObservation,
     ) -> Result<(), Error> {
-        let active = self.active_request(held, at, cell, round, ticket)?;
+        let active = self.active_request(held, at, cell, round, ticket)?.active;
         let Duty::Pact(Pact::Original { current, successor }) = active.duty else {
             return Err(Error::Scope);
         };
@@ -245,40 +276,11 @@ impl Flat {
                 .expect("recovery maintenance control");
             self.check_recovery_maintenance_access_locked(held, at, &holding, issue)?;
         }
-        let active = self.active_request(held, at, cell, round, ticket)?;
-        if active.duty.current() != control.reference() {
+        let request = self.active_request(held, at, cell, round, ticket)?;
+        if request.active.duty.current() != control.reference() {
             return Err(Error::Scope);
         }
-        self.prepare_exit(held, cell, active, ticket, after, result)
-    }
-
-    fn prepare_exit<'held>(
-        &self,
-        held: &mut TurnAccess<'held>,
-        cell: CellLocator,
-        active: Active,
-        ticket: CareRequestId,
-        after: Option<UseId>,
-        result: CareResult,
-    ) -> Result<PreparedExit<'held>, Error> {
-        let receipt = active.receipt(after, result);
-        if self
-            .locked(held)?
-            .original(receipt.held)?
-            .care()
-            .expect("active binding")
-            .receiver
-            .is_some()
-        {
-            return Err(Error::Conflict);
-        }
-        cell.check_maintenance_exit(held, receipt.round, after)?;
-        Ok(PreparedExit {
-            ticket,
-            control: active.duty.current(),
-            receipt,
-            turn: core::marker::PhantomData,
-        })
+        request.prepare_exit(held, after, result)
     }
 
     pub(super) fn finish_request<'held>(
@@ -346,8 +348,8 @@ impl Flat {
                 delete.check_recovery_withdrawal(held, self.id, owner)?;
             }
         }
-        let active = self.active_request(held, at, cell, round, ticket)?;
-        self.prepare_exit(held, cell, active, ticket, after, CareResult::Released)
+        self.active_request(held, at, cell, round, ticket)?
+            .prepare_exit(held, after, CareResult::Released)
     }
 
     /// Finish the preflighted physical round. The original Flat still

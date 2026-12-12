@@ -2800,6 +2800,12 @@ unsafe fn check_effects(
         ),
         Err(flat::Error::Conflict)
     );
+    assert_eq!(ticket.observe(), Ok(CareRequestState::Active(round)));
+    assert_eq!(
+        stage_ticket.observe(),
+        Ok(CareRequestState::Active(stage_round))
+    );
+    assert!(flat.maintenance_receiver(held, round, saved[0], Fast) == Ok(CareReceiver::Copy(copy)));
     let CareReceiver::Copy(recovered) = staging_flat
         .maintenance_receiver(staging_held, stage_round, saved[1], Fast)
         .unwrap()
