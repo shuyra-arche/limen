@@ -342,9 +342,8 @@ fn return_result(
     }
     match result {
         CallResult::Register(words) => words,
-        CallResult::Inspected(body) => write(current, output, 4 << 16, body.words()),
-        CallResult::RejectedBuffer(reason) => write(current, output, 3 << 16, [reason, 0]),
-        CallResult::WaitBuffer(words) => write(current, output, 4 << 16, words),
+        CallResult::Buffer16 { tag, words } => write(current, output, u64::from(tag), words),
+        CallResult::Buffer40 { tag, words } => write(current, output, u64::from(tag), words),
     }
 }
 

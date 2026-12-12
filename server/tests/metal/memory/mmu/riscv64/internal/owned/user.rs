@@ -1760,7 +1760,21 @@ pub(super) fn check_submit(
     );
     let commit = || provider.commit_call(&route, &execution.room, &execution.dispatchers);
     let recover = || provider.recover_call(&route, &execution.room, &execution.dispatchers);
+    // Another provider on the same pool cannot commit or recover this request.
+    let other = ExecutionProvider::new(&execution.units).unwrap();
+    let refused = Err(DispatchError::Route(
+        limen_server::units::request::Error::Denied,
+    ));
+    assert_eq!(
+        other.commit_call(&route, &execution.room, &execution.dispatchers),
+        refused
+    );
+    assert_eq!(recover(), Ok(false));
     assert_eq!(commit(), Ok(true));
+    assert_eq!(
+        other.recover_call(&route, &execution.room, &execution.dispatchers),
+        refused
+    );
     assert_eq!(commit(), Ok(false));
 
     // Submit is already effective while the original caller remains parked.
@@ -1786,6 +1800,12 @@ pub(super) fn check_submit(
     let second = depart(caller);
     assert_ne!(first, second);
     vacate(second);
+    // A late withdrawal for the previous return cannot detach this Park.
+    assert_eq!(
+        provider.withdraw_call(&route, &execution.room, first),
+        Err(DispatchError::Room(room::Error::Gone))
+    );
+    assert_eq!(recover(), Ok(false));
     assert_eq!(commit(), Ok(true));
     assert_eq!(commit(), Ok(false));
     assert_eq!(recover(), Ok(true));
@@ -2193,7 +2213,9 @@ pub(super) fn check_recall_wait(
     assert_eq!(recover(), Ok(true));
     // The caller forgets before the observer acquires its already reserved result.
     depart(requestor);
+    assert_eq!(commit(), Ok(false));
     assert_eq!(recover(), Ok(true));
+    assert_eq!(recover(), Ok(false));
     let second = depart(requestor);
     assert_ne!(first, second);
 

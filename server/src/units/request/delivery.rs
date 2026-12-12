@@ -56,9 +56,24 @@ impl From<TurnAcquireError> for DispatchError {
 pub(crate) fn result_for(decision: Decision, buffer: bool, body: bool) -> CallResult {
     if buffer && body {
         match decision {
-            Decision::Inspected(body) => return CallResult::Inspected(body),
-            Decision::Rejected(reason) => return CallResult::RejectedBuffer(reason as u64),
-            Decision::Wait(words) => return CallResult::WaitBuffer(words),
+            Decision::Inspected(body) => {
+                return CallResult::Buffer40 {
+                    tag: 4 << 16,
+                    words: body.words(),
+                };
+            }
+            Decision::Rejected(reason) => {
+                return CallResult::Buffer16 {
+                    tag: 3 << 16,
+                    words: [reason as u64, 0],
+                };
+            }
+            Decision::Wait(words) => {
+                return CallResult::Buffer16 {
+                    tag: 4 << 16,
+                    words,
+                };
+            }
             Decision::Done => (),
         }
     }
