@@ -16,7 +16,7 @@ use {
 
 type Records<P> = Stable<Pend<P>>;
 
-use limen_server::entry::boot::metadata::Storage;
+use group::Storage;
 static mut RECOVERY: Storage<Records<flat::RecoveryPermit>> = Storage::new();
 static mut EVIDENCE: Storage<Records<ContentEvidencePermit>> = Storage::new();
 static mut EDGES: Storage<EdgeMaterial> = Storage::new();

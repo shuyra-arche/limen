@@ -14,18 +14,17 @@ use {
 
 #[path = "group.rs"]
 mod group;
-use limen_server::entry::boot::metadata;
 type Record<P> = Stable<Pend<P>>;
 
 pub(crate) struct Storage<P: 'static> {
-    records: metadata::Storage<Record<P>>,
+    records: group::Storage<Record<P>>,
     supply: MaybeUninit<PendPool<P>>,
 }
 
 impl<P: Copy + Send + Sync> Storage<P> {
     pub(crate) const fn new() -> Self {
         Self {
-            records: metadata::Storage::new(),
+            records: group::Storage::new(),
             supply: MaybeUninit::uninit(),
         }
     }

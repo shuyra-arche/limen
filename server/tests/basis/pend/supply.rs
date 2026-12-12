@@ -9,10 +9,17 @@ use metal::{
     model::{Alignment, ByteLength, PhysicalRange},
 };
 
-pub(crate) struct Storage<P: 'static>(PendStorage<P>);
+use core::mem::MaybeUninit;
+pub(crate) struct Storage<P: 'static> {
+    supply: PendStorage<P>,
+    owner: MaybeUninit<Groups<P>>,
+}
 impl<P: Copy + Send + Sync> Storage<P> {
     pub(crate) const fn new() -> Self {
-        Self(PendStorage::new())
+        Self {
+            supply: PendStorage::new(),
+            owner: MaybeUninit::uninit(),
+        }
     }
     #[inline(never)]
     pub(crate) unsafe fn fund(
@@ -25,10 +32,11 @@ impl<P: Copy + Send + Sync> Storage<P> {
         let (records, edges) = physical
             .split(physical.start().advance(ByteLength::new(4096)).unwrap())
             .unwrap();
-        let mut groups = self
-            .0
+        let preparation = self
+            .supply
             .prepare(records, edges, Alignment::new(4096).unwrap())
             .unwrap();
+        let groups = self.owner.write(preparation);
         let (pend, edges) =
             unsafe { groups.install(allowance, mapped, &mut [LookupObservation::EMPTY; 3]) }
                 .unwrap();
@@ -41,11 +49,13 @@ impl<P: Copy + Send + Sync> Storage<P> {
 }
 pub(crate) struct Funding<P: 'static> {
     pub pend: &'static PendPool<P>,
-    groups: Groups<P>,
+    groups: &'static mut Groups<P>,
     pub(crate) edges: &'static Pool<'static, EdgeMaterial>,
 }
 impl<P> Funding<P> {
-    pub(crate) unsafe fn finish(mut self) {
+    pub(crate) unsafe fn finish(self) {
+        let capacity = self.edges.capacity().unwrap();
+        assert_eq!(capacity.free, capacity.slots);
         unsafe { self.groups.finish() }.unwrap();
     }
 }
