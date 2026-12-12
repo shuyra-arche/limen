@@ -8,7 +8,7 @@ use crate::{
         AllocationPermitSlot, Allowance, Candidate, InitialAccess, LayoutLimit, MappedStorage,
         RamPurpose,
     },
-    sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+    utils::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 use super::Error;

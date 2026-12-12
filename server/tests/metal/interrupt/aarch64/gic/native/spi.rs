@@ -3,7 +3,7 @@
 use super::{clear_transmit, route_consumer, transmit, wait_for_claim};
 use core::arch::asm;
 use {
-    limen_server::sync::treaty::LeafLock,
+    limen_server::utils::sync::treaty::LeafLock,
     metal::{
         boot::treaty as boot_diagnostic,
         interrupt::treaty::{ClaimId, Completion, HardwareClaim, RouteControl},

@@ -3,7 +3,7 @@
 use core::ptr;
 use metal::model::{Alignment, ByteLength};
 
-use crate::sync::treaty::{TurnAccess, TurnPlan};
+use crate::utils::sync::treaty::{TurnAccess, TurnPlan};
 
 use super::super::{Allocator, Allowance, AllowanceId, Candidate, Error, RamPurpose};
 

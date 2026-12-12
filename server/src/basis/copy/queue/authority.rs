@@ -15,7 +15,7 @@ use crate::{
             HoldingSlot, PendPool, RootSupply,
         },
     },
-    sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
 
 /// Only this authority owner can construct a checked child admission.

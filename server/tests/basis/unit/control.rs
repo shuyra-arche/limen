@@ -24,7 +24,7 @@ use limen_server::{
         holding::{CageSource, SourceError},
         park::{self as handoff, WaitSet, WaitSource},
     },
-    sync::treaty::{TurnLock, TurnMode::Slow},
+    utils::sync::treaty::{TurnLock, TurnMode::Slow},
 };
 
 static SET: WaitSet<1, 1> = WaitSet::new();

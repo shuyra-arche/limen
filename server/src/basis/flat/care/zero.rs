@@ -11,7 +11,7 @@ use crate::{
         cell::{CareId, CellLocator, CellPermit, Rights, UseId, UseRequest},
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
-    sync::treaty::{TurnAccess, TurnMode, TurnPlan},
+    utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan},
 };
 
 /// Prepaid position and history for one original zero operation.

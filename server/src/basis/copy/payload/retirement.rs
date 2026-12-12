@@ -6,7 +6,7 @@ use crate::{
         flat::{Phase, snapshot::Snapshot},
         pend,
     },
-    sync::treaty::{TurnMode, TurnWorkspace},
+    utils::sync::treaty::{TurnMode, TurnWorkspace},
 };
 
 use crate::basis::copy::Error;

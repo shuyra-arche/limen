@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     basis::pend::{RootRef, RootSupply},
-    sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+    utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 /// Only the actual issuer may create an independent root.

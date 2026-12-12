@@ -11,7 +11,7 @@ use {
             continuation::{UnitPool, check_dispatchers, with_unit_room},
             custody::internal::Binding,
         },
-        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
     metal::{
         memory::mmu::treaty::Context,

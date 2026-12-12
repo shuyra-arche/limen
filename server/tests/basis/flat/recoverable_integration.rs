@@ -24,7 +24,7 @@ use crate::{
         },
         pend::{self, HoldingSlot, RootSupply},
     },
-    sync::local,
+    utils::sync::local,
 };
 
 fn create_recoverable() -> (Flat, FlatDelete, [RecoveryHolding; RECOVERY_ROLE_COUNT - 1]) {
@@ -605,7 +605,7 @@ fn shared_candidate_withdrawal<const DELETE: bool>() {
     });
     assert_eq!(
         error,
-        flat::Error::Acquire(crate::sync::treaty::TurnAcquireError::Capacity)
+        flat::Error::Acquire(crate::utils::sync::treaty::TurnAcquireError::Capacity)
     );
     assert_eq!(material.id(), allocation);
     assert_eq!(material.physical(), physical);

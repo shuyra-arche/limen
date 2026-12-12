@@ -11,7 +11,7 @@ use limen_server::{
         },
     },
     entry::boot::Boot,
-    sync::treaty::{TurnLock, TurnMode},
+    utils::sync::treaty::{TurnLock, TurnMode},
 };
 use metal::model::PhysicalRange;
 

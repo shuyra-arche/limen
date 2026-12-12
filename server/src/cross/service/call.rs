@@ -22,7 +22,7 @@ use {
             continuation::{Current, Error as CurrentError, UserOutput, check_dispatchers},
             holding::{Admission, HoldingSource, SourceError},
         },
-        sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
+        utils::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
     },
     metal::processor::treaty::DispatchSet,
 };

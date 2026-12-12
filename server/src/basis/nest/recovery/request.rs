@@ -7,8 +7,10 @@ use crate::{
         nest::{DeckId, DeckPermit, Error, MemoId, Nest, NestId, SpanId, ViewId},
         pend::{self, HOLDING_TURNS, HoldingAccess, RegisteredUse, Registration, UseTarget},
     },
-    sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
-    utils::identity::treaty::{Generation, Key, Slot},
+    utils::{
+        identity::treaty::{Generation, Key, Slot},
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    },
 };
 use limen_treaty::model::NestAddress;
 
@@ -283,7 +285,7 @@ impl Nest {
     pub(crate) fn close_fault_attempt(
         &self,
         id: RecoveryRequestId,
-        held: &mut crate::sync::treaty::TurnAccess<'_>,
+        held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
     ) {
         let state = held.access(&self.state).expect("original Nest");
         if let Some(r) = state
@@ -484,7 +486,7 @@ pub(crate) struct RequestAdmission<'a> {
 impl<'nest> RequestAdmission<'nest> {
     pub(crate) fn plan(
         &self,
-        plan: &mut crate::sync::treaty::TurnPlan<'nest, '_>,
+        plan: &mut crate::utils::sync::treaty::TurnPlan<'nest, '_>,
     ) -> Result<(), Error> {
         plan.insert(&self.nest.state).expect("original Nest");
         self.source.plan(plan).map_err(Error::Flat)?;
@@ -494,7 +496,7 @@ impl<'nest> RequestAdmission<'nest> {
     }
     pub(crate) fn commit(
         &self,
-        held: &mut crate::sync::treaty::TurnAccess<'_>,
+        held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
     ) -> Result<RecoveryAttempt, Error> {
         let Self {
             nest,
@@ -566,7 +568,7 @@ pub(super) struct Retry<'a> {
 impl<'a> Retry<'a> {
     pub(super) fn plan(
         &self,
-        plan: &mut crate::sync::treaty::TurnPlan<'a, '_>,
+        plan: &mut crate::utils::sync::treaty::TurnPlan<'a, '_>,
     ) -> Result<(), Error> {
         plan.insert(&self.nest.state).expect("original Nest");
         self.source.plan(plan).map_err(Error::Flat)?;
@@ -576,7 +578,7 @@ impl<'a> Retry<'a> {
 
     pub(super) fn commit(
         &self,
-        held: &mut crate::sync::treaty::TurnAccess<'_>,
+        held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
         delivered: bool,
     ) -> Result<RecoveryAttempt, Error> {
         self.source.validate(held).map_err(Error::Flat)?;

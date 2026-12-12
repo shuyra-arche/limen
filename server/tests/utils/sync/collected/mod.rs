@@ -1,7 +1,7 @@
 mod leaf;
 #[path = "../native.rs"]
 mod native;
-use limen_server::sync::treaty::TurnLock;
+use limen_server::utils::sync::treaty::TurnLock;
 
 #[test_case]
 fn turn_releases_the_original_value() {

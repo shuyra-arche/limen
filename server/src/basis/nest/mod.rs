@@ -16,9 +16,9 @@ mod span;
 pub(crate) mod view;
 
 use crate::basis::pend::UseTarget;
-use crate::{
+use crate::utils::{
+    identity::treaty::{Generation, Key},
     sync::treaty::TurnLock,
-    utils::identity::treaty::{Generation, Key},
 };
 use limen_treaty::model::NestRange;
 

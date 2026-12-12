@@ -6,9 +6,9 @@ use crate::basis::cage::{Directory, ObjectRoots, ObjectSlot, Published, Returned
 use crate::basis::pend::{
     BranchRevoker, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HoldingAccess, RootSupply,
 };
-use crate::{
+use crate::utils::{
+    identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
-    utils::identity::treaty::Generation,
 };
 use core::ptr;
 use limen_treaty::model::NestRange;

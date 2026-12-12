@@ -7,7 +7,7 @@ use crate::{
         cage::consent::{RECEIPT_PINS, RECEIPT_TURNS},
         cell::{CareId, CareMode},
     },
-    sync::treaty::{TurnAccess, TurnMode},
+    utils::sync::treaty::{TurnAccess, TurnMode},
 };
 
 use super::super::{

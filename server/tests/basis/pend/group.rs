@@ -9,7 +9,7 @@ use {
             pool::{GroupId, GroupReceipt, GroupSlot, Pool},
         },
         basis::pend::initial::{Handle, Initial, InitialSpend, Revoker},
-        sync::treaty::TurnMode::Fast,
+        utils::sync::treaty::TurnMode::Fast,
     },
     metal::memory::access::treaty::ram::MappedRange,
 };

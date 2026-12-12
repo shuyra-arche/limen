@@ -22,7 +22,7 @@ use {
             nest::{ViewPhase, ViewProgress},
             pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
         },
-        sync::treaty::TurnMode::Fast,
+        utils::sync::treaty::TurnMode::Fast,
     },
     metal::{boot::treaty::write, memory::access::treaty::ram::MappedRange},
 };

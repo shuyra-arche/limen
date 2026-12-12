@@ -7,7 +7,7 @@ use {
             Request, Search,
         },
         basis::pend::initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
-        sync::treaty::TurnMode::Fast,
+        utils::sync::treaty::TurnMode::Fast,
     },
     metal::memory::access::treaty::ram::MappedRange,
 };

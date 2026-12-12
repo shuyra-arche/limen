@@ -7,9 +7,9 @@ use crate::basis::{
     },
     pend::HoldingAccess,
 };
-use crate::{
+use crate::utils::{
+    identity::treaty::{Generation, Key, Slot},
     sync::treaty::{TurnAccess, TurnMode},
-    utils::identity::treaty::{Generation, Key, Slot},
 };
 
 impl<const N: usize> Queue<N> {

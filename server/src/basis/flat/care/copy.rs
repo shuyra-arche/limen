@@ -11,7 +11,7 @@ use crate::{
         cell::{CareId, CellLocator, Rights, UseId, UseRequest},
         pend::{HOLDING_PINS, HOLDING_TURNS},
     },
-    sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+    utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 #[cfg(test)]

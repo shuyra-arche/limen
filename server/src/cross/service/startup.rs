@@ -8,7 +8,7 @@ use crate::{
         unit::UnitId,
     },
     cross::continuation::UnitPool,
-    sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+    utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 use super::ExecutionProvider;

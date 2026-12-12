@@ -9,7 +9,7 @@ use {
             room::{Occupancy, Room},
             unit::{KernelProfile, UnitId},
         },
-        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
     metal::processor::treaty::{DispatchSet, LocalExecution, ProcessorId, Terminal, TimerRecovery},
 };

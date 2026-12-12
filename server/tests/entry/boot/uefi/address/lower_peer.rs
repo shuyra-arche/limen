@@ -11,7 +11,7 @@ use core::{
 };
 use guest::LocalStorage;
 use {
-    limen_server::sync::treaty::{Supply, TurnMode::Fast},
+    limen_server::utils::sync::treaty::{Supply, TurnMode::Fast},
     metal::{
         boot::treaty,
         memory::mmu::{

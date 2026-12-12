@@ -21,7 +21,7 @@ use {
             },
         },
         entry::boot::{Boot, Retirement},
-        sync::treaty::TurnMode::Fast,
+        utils::sync::treaty::TurnMode::Fast,
     },
     metal::memory::mmu::internal::InternalFormat,
 };

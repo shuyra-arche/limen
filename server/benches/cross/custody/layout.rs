@@ -13,7 +13,7 @@ use {
         allocator::treaty as allocator,
         basis::{cage, cell, copy, flat, nest, pend, sign, unit},
         cross::custody::{external, fixed, internal},
-        sync::treaty::{Supply, TurnAccess, TurnPlan, TurnWorkspace},
+        utils::sync::treaty::{Supply, TurnAccess, TurnPlan, TurnWorkspace},
     },
     metal::{memory::mmu, processor::treaty::Stack},
 };

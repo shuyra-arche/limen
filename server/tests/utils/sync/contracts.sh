@@ -23,7 +23,7 @@ trap 'rm -rf "$scratch"' EXIT
 
 compile=(rustc --edition 2024 --crate-type lib --emit metadata --error-format json
     --target "$target" -D warnings -C panic=abort --extern "limen_server=$artifact" --extern "metal=$metal"
-    "${dependencies[@]}" --out-dir "$scratch" server/tests/metal/sync/contracts.rs)
+    "${dependencies[@]}" --out-dir "$scratch" server/tests/utils/sync/contracts.rs)
 "${compile[@]}"
 
 reject() {

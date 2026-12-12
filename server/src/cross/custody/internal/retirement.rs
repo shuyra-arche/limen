@@ -13,8 +13,10 @@ use {
             },
             pend::{BranchRevoker, HoldingAccess},
         },
-        sync::treaty::{TurnMode, TurnWorkspace},
-        utils::identity::treaty::Slot,
+        utils::{
+            identity::treaty::Slot,
+            sync::treaty::{TurnMode, TurnWorkspace},
+        },
     },
     metal::memory::mmu::{
         internal::{QualifiedRoot, RootRetirement},

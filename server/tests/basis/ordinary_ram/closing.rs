@@ -11,7 +11,7 @@ use limen_server::{
         },
         pend::{HoldingSlot, PendPool, RootSupply},
     },
-    sync::treaty::TurnMode::Fast,
+    utils::sync::treaty::TurnMode::Fast,
 };
 use {
     limen_treaty::model::PageOffset,

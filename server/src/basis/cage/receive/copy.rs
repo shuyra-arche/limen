@@ -3,7 +3,7 @@
 use crate::basis::{copy::PayloadRef, pend::PreparedPosition};
 use crate::{
     basis::copy::{Bytes, INLINE_BYTES, QueueId},
-    sync::treaty::{TurnAccess, TurnPlan},
+    utils::sync::treaty::{TurnAccess, TurnPlan},
 };
 
 use super::LocalHandle;

@@ -2,7 +2,7 @@
 use super::{SourceError, capture::CapturedCageSource};
 use crate::{
     basis::pend::HoldingAccess,
-    sync::treaty::{TurnAccess, TurnPlan},
+    utils::sync::treaty::{TurnAccess, TurnPlan},
 };
 
 pub(crate) struct Admission<Permit: 'static> {

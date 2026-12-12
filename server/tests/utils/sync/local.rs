@@ -16,19 +16,19 @@ impl Storage {
         self.machine.source()
     }
 }
-pub(in crate::sync) struct Protection {
+pub(in crate::utils::sync) struct Protection {
     storage: &'static Storage,
     machine: metal::processor::Protection<'static>,
 }
 impl Protection {
-    pub(in crate::sync) fn participant<T: Any>(&self) -> Option<&'static T> {
+    pub(in crate::utils::sync) fn participant<T: Any>(&self) -> Option<&'static T> {
         self.storage.record.downcast_ref()
     }
 }
 fn ordinary_local() -> Option<&'static Storage> {
     LOCAL.with(|local| Some(*local.get_or_init(material::<5>)))
 }
-pub(in crate::sync) fn protect() -> Option<Protection> {
+pub(in crate::utils::sync) fn protect() -> Option<Protection> {
     let storage = ordinary_local()?;
     Some(Protection {
         storage,
@@ -85,7 +85,7 @@ unsafe impl Masking for Native {
 
 #[test]
 fn cooperative_switch_requires_no_local_participation() {
-    use crate::sync::treaty::{LeafLock, TurnLock};
+    use crate::utils::sync::treaty::{LeafLock, TurnLock};
 
     assert!(can_switch());
     let turn = TurnLock::new(());
@@ -127,7 +127,9 @@ fn machine_protection_holds_the_original_mask_without_lock_participation() {
 
 #[test]
 fn acquisition_uses_the_nodes_supplied_to_this_processor() {
-    use crate::sync::treaty::{TurnAcquireError, TurnLock, TurnMode, TurnWorkspace, turn_capacity};
+    use crate::utils::sync::treaty::{
+        TurnAcquireError, TurnLock, TurnMode, TurnWorkspace, turn_capacity,
+    };
 
     std::thread::spawn(|| {
         supply::<1>();

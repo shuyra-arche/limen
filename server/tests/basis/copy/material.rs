@@ -10,7 +10,7 @@ use limen_server::{
         pend::{EdgeMaterial, Pend, PendPool, RecordCursor, RetirementProgress},
     },
     entry::boot::Boot,
-    sync::treaty::TurnLock,
+    utils::sync::treaty::TurnLock,
 };
 use metal::model::{ByteLength, PhysicalRange};
 

@@ -27,7 +27,7 @@ use {
             park::{self as execution, Error, WaitSet, WaitSource},
         },
         entry::boot::Boot,
-        sync::treaty::{TurnLock, TurnMode::Slow},
+        utils::sync::treaty::{TurnLock, TurnMode::Slow},
     },
     metal::processor::treaty::{Dispatchers, RuntimeEntry, Stack},
 };

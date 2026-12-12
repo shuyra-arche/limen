@@ -8,7 +8,7 @@ use core::{
 #[cfg(not(test))]
 pub(super) use metal::processor::treaty::{Protection, protect};
 #[cfg(test)]
-#[path = "../../../tests/metal/processor/executor/mod.rs"]
+#[path = "../../../../tests/utils/sync/local.rs"]
 mod host;
 #[cfg(test)]
 use host::Protection;

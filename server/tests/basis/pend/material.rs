@@ -13,7 +13,7 @@ use {
         },
         basis::pend::EdgeMaterial,
         entry::boot::Boot,
-        sync::treaty::{TurnLock, TurnMode::Slow},
+        utils::sync::treaty::{TurnLock, TurnMode::Slow},
     },
     metal::boot::treaty::write,
 };

@@ -12,7 +12,7 @@ use crate::basis::{
     pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
 use {
-    crate::sync::treaty::{TurnMode, TurnWorkspace},
+    crate::utils::sync::treaty::{TurnMode, TurnWorkspace},
     metal::memory::mmu::external::table::LeafAccess,
 };
 use {limen_treaty::model::NestAddress, metal::model::ExternalAddress};

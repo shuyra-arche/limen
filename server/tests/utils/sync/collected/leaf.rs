@@ -1,4 +1,4 @@
-use limen_server::sync::treaty::{LeafError, LeafLock};
+use limen_server::utils::sync::treaty::{LeafError, LeafLock};
 
 #[test_case]
 fn leaf_rejects_reentrant_access_and_releases() {

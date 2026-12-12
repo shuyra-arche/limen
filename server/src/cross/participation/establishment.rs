@@ -17,7 +17,7 @@ use {
     },
     metal::processor::treaty::{self, Dispatchers, Major},
 };
-use {crate::sync::treaty::turn_capacity, metal::processor::treaty::DispatchSet};
+use {crate::utils::sync::treaty::turn_capacity, metal::processor::treaty::DispatchSet};
 #[cfg(limen_target)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EstablishError {

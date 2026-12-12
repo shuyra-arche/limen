@@ -9,7 +9,7 @@ use core::{
 };
 use guest::LocalStorage;
 use {
-    limen_server::{entry::boot::Boot, sync::treaty::Supply},
+    limen_server::{entry::boot::Boot, utils::sync::treaty::Supply},
     metal::{
         firmware::treaty::psci::starts_with_psci,
         memory::mmu::{

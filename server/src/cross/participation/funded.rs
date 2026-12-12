@@ -12,7 +12,7 @@ use {
             occupancy::charge::{FundError, Reason as Error, dispatcher},
             participation::qualify_attachment,
         },
-        sync::treaty::{TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnMode, TurnWorkspace},
     },
     metal::{
         chrono::treaty::{Deadline, LocalTiming, StopBounds},
@@ -173,7 +173,7 @@ fn attach(
         (|| {
             check_dispatchers(room, dispatchers).map_err(|_| super::Error::Protection)?;
             let local = dispatchers.resident_dispatcher()?;
-            if crate::sync::treaty::turn_capacity().ok_or(super::Error::Protection)?
+            if crate::utils::sync::treaty::turn_capacity().ok_or(super::Error::Protection)?
                 < room.settlement_nodes
             {
                 return Err(super::Error::Capacity);

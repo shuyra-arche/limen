@@ -6,7 +6,7 @@
 
 use guest::platform;
 
-use limen_server::sync::treaty::turn_capacity;
+use limen_server::utils::sync::treaty::turn_capacity;
 
 #[path = "../../../../server/tests/metal/interrupt/riscv64/external/native_aplic.rs"]
 mod scenario;

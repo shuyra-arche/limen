@@ -1,6 +1,6 @@
 use core::{any::Any, marker::PhantomData, ptr};
 
-use crate::sync::turn::{
+use crate::utils::sync::turn::{
     QueueAddress, TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPin, TurnPlan,
     TurnPlanError, TurnWorkspace, acquire,
 };

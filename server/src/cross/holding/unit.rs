@@ -7,7 +7,7 @@ use crate::{
         unit::{Pool, UnitId, UnitPermit, UnitRights},
     },
     cross::holding::{Admission, CAGE_AUTHORITY_TURNS, HoldingSource, SourceError},
-    sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnWorkspace},
+    utils::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnWorkspace},
 };
 
 /// Rejection of a Unit permit delivery to its original Cage receiver.

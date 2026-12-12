@@ -7,7 +7,7 @@ use {
             room::{LeaveDestination, Occupancy, Room},
             sign::{Decision, Member, ObservationDeadline, Sign, TockId, WaitOutcome, WaitResult},
         },
-        sync::treaty::{TurnAccess, TurnMode},
+        utils::sync::treaty::{TurnAccess, TurnMode},
     },
     metal::chrono::treaty::Deadline,
 };

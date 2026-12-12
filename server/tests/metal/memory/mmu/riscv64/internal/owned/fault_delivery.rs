@@ -20,7 +20,7 @@ use {
             },
         },
         cross::fault::{self as fault_protocol, Stopped},
-        sync::treaty::TurnLock,
+        utils::sync::treaty::TurnLock,
     },
     metal::processor::treaty::{PageFaultCause, PageFaultOrigin},
 };

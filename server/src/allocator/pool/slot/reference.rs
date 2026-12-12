@@ -6,7 +6,7 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use crate::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnPin, TurnPlan};
+use crate::utils::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnPin, TurnPlan};
 
 use super::super::{Directory, Error, GroupRecord, Pool, SourceError};
 use super::{Claim, DestructionReceipt, Occupied, Publication, Slot, SlotPosition, State};

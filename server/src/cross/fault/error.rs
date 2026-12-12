@@ -2,7 +2,7 @@
 use {
     crate::{
         basis::{nest, room, sign::DeadlineFailure, unit},
-        sync::treaty::TurnAcquireError,
+        utils::sync::treaty::TurnAcquireError,
     },
     metal::processor::treaty,
 };

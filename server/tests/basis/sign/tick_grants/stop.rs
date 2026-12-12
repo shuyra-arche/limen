@@ -20,7 +20,7 @@ use limen_server::{
         unit::{End, UnitPermit, UnitRights},
     },
     cross::park::{self as execution, Error, WaitSet, WaitSource},
-    sync::treaty::{TurnLock, TurnMode::Slow},
+    utils::sync::treaty::{TurnLock, TurnMode::Slow},
 };
 
 static HOME: CageStorage = CageStorage::new();

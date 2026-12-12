@@ -19,7 +19,7 @@ use {
             room::{self, Occupancy, Room},
             unit,
         },
-        sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
     },
     metal::processor::treaty::{self, DispatchSet, Dispatcher, LocalExecution, ProcessorId},
 };

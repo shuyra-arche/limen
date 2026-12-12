@@ -1,7 +1,7 @@
 //! Exact holding observations and counted storage borrows.
 
-use crate::sync::treaty::TurnPlan;
-use crate::{sync::treaty::TurnAccess, utils::identity::treaty::Generation};
+use crate::utils::sync::treaty::TurnPlan;
+use crate::utils::{identity::treaty::Generation, sync::treaty::TurnAccess};
 
 use super::{
     Error,

@@ -5,9 +5,9 @@ pub use budget::{Budget, BudgetObservation, BudgetProgress};
 
 use metal::model::ByteLength;
 
-use crate::{
+use crate::utils::{
+    identity::treaty::{Generation, Key, Slot},
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnWorkspace},
-    utils::identity::treaty::{Generation, Key, Slot},
 };
 
 use super::{Allocator, Error, RegionId, SourceId};

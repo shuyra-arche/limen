@@ -11,7 +11,7 @@ use super::limen_server::{
         sign::{GrantError, SignPermit, SignRights, Tick, TickError, TickGrants},
     },
     cross::holding::tick::Error,
-    sync::treaty::TurnMode::Slow,
+    utils::sync::treaty::TurnMode::Slow,
 };
 use core::mem::MaybeUninit;
 

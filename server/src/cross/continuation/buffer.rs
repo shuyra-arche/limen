@@ -3,7 +3,7 @@ use super::{Current, Error};
 use {
     crate::{
         basis::nest::LinkId,
-        sync::treaty::{TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnMode, TurnWorkspace},
     },
     metal::memory::mmu::{internal::BootWords, treaty::Context},
 };

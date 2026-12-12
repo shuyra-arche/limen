@@ -18,7 +18,7 @@ use super::{Error, TurnMode, share_maintenance_to_cage};
 #[test]
 fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
     // Deriving from a child adds its own Node to the seven-Turn root path.
-    crate::sync::local::supply::<8>();
+    crate::utils::sync::local::supply::<8>();
     let mode = TurnMode::Slow;
     let holdings = Box::leak(Box::new(SlotStorage::<2>::new()));
     let slot = Box::leak(Box::new(FlatStorage::new(holdings).unwrap()));
@@ -36,7 +36,7 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
         let home = &home;
         scope
             .spawn(move || {
-                crate::sync::local::supply::<4>();
+                crate::utils::sync::local::supply::<4>();
                 assert!(matches!(
                     candidate.publish_in(
                         home.directory(),
@@ -46,7 +46,7 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
                         mode
                     ),
                     Err(crate::basis::flat::Error::Acquire(
-                        crate::sync::treaty::TurnAcquireError::Capacity
+                        crate::utils::sync::treaty::TurnAcquireError::Capacity
                     ))
                 ));
             })
@@ -104,11 +104,11 @@ fn flat_maintenance_delivery_preserves_authority_and_holding_identity() {
         let flat = &flat;
         scope
             .spawn(move || {
-                crate::sync::local::supply::<6>();
+                crate::utils::sync::local::supply::<6>();
                 assert!(matches!(
                     issuer.derive_maintenance(flat, held, supply, child, narrow, mode),
                     Err(crate::basis::flat::Error::Acquire(
-                        crate::sync::treaty::TurnAcquireError::Capacity
+                        crate::utils::sync::treaty::TurnAcquireError::Capacity
                     ))
                 ));
             })

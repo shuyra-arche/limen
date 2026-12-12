@@ -46,7 +46,7 @@ use {
             nest::{self, NestReserve, RevocationProgress, ViewId, ViewPhase, ViewProgress},
             pend::{self, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
         },
-        sync::treaty::TurnMode::Fast,
+        utils::sync::treaty::TurnMode::Fast,
     },
     metal::memory::access::treaty::ram::MappedRange,
 };

@@ -150,7 +150,7 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
     assert_eq!(
         receiver.recover(accesses[1], Fast),
         Err(flat::Error::Acquire(
-            limen_server::sync::treaty::TurnAcquireError::Busy
+            limen_server::utils::sync::treaty::TurnAcquireError::Busy
         ))
     );
     assert!((0..16).any(|_| unsafe { receiver.advance_revocation(&sweep, Fast) }.unwrap()));

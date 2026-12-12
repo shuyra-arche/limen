@@ -3,7 +3,7 @@
 use core::ptr;
 use metal::model::PhysicalRange;
 
-use crate::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
+use crate::utils::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
 
 use super::super::{
     AllocationId, Allocator, AllowanceId, Candidate, Error, Plot, RegionId,

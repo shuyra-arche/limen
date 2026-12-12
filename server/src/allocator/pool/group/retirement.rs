@@ -1,4 +1,4 @@
-use crate::sync::treaty::{TurnMode, TurnWorkspace};
+use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
 use metal::model::PhysicalRange;
 
 use super::super::super::{

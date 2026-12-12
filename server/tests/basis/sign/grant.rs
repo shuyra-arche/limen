@@ -5,7 +5,7 @@ use crate::{
         cage::{CageStorage, ObjectSlot},
         pend::RootSupply,
     },
-    sync::{local, treaty::TurnMode},
+    utils::sync::{local, treaty::TurnMode},
 };
 use std::boxed::Box;
 

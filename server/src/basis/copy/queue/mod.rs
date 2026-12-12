@@ -15,8 +15,10 @@ use core::{num::NonZeroUsize, ptr};
 
 use crate::{
     basis::pend::HoldingAccess,
-    sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode},
-    utils::identity::treaty::{Generation, Slot},
+    utils::{
+        identity::treaty::{Generation, Slot},
+        sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode},
+    },
 };
 
 use super::{Error, MessageId, Payload, Permit, PullKey, Rights, message::Message};
@@ -77,7 +79,7 @@ pub struct QueueOwner<const N: usize> {
 }
 
 impl<const N: usize> Queue<N> {
-    pub(crate) fn plan<'a>(&'a self, plan: &mut crate::sync::treaty::TurnPlan<'a, '_>) {
+    pub(crate) fn plan<'a>(&'a self, plan: &mut crate::utils::sync::treaty::TurnPlan<'a, '_>) {
         plan.insert(&self.0).expect("original Copy queue");
     }
 

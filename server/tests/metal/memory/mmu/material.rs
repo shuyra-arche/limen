@@ -22,7 +22,7 @@ use {
             Boot, Regions,
             tests::{describe, image, organization::retired, range},
         },
-        sync::treaty::{TurnMode::Fast, TurnWorkspace},
+        utils::sync::treaty::{TurnMode::Fast, TurnWorkspace},
     },
     metal::{
         boot::handoff::Descriptions,

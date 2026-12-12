@@ -8,7 +8,7 @@ use core::{
 use {
     limen_server::{
         entry::hook::Binding,
-        sync::treaty::{TurnAcquireError, TurnLock},
+        utils::sync::treaty::{TurnAcquireError, TurnLock},
     },
     metal::{
         interrupt::treaty::{StopTimer, TimerReceipt},

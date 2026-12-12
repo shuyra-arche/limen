@@ -9,7 +9,7 @@ use {
             sign::{Sign, SignId},
             unit::{End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle},
         },
-        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
     metal::{
         chrono::treaty::Clock,

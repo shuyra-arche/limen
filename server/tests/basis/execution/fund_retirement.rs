@@ -17,7 +17,7 @@ use limen_server::{
         pend::{HoldingAccess, HoldingSlot, RootSupply},
         unit::{Lifecycle, UnitPermit, UnitRights},
     },
-    sync::treaty::TurnMode::Slow,
+    utils::sync::treaty::TurnMode::Slow,
 };
 
 static CONTROL: [HoldingSlot<UnitPermit>; 3] = [const { HoldingSlot::new() }; 3];

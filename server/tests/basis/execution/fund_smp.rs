@@ -38,7 +38,7 @@ use {
             unit::{End, Stacks, UnitRecord},
         },
         entry::{boot::Boot, hook::Binding},
-        sync::treaty::Supply,
+        utils::sync::treaty::Supply,
     },
     metal::{
         boot::treaty::write,
@@ -274,7 +274,7 @@ fn quota(index: usize) -> Duration {
 }
 
 fn reject_attachment(_: &'static ()) -> ! {
-    assert_eq!(limen_server::sync::treaty::turn_capacity(), Some(2));
+    assert_eq!(limen_server::utils::sync::treaty::turn_capacity(), Some(2));
     let execution = execution();
     let prepared = prepare(2);
     let rejected = funded::attach_fund(&execution.room, &execution.dispatchers, prepared)
@@ -282,7 +282,7 @@ fn reject_attachment(_: &'static ()) -> ! {
     assert_eq!(
         rejected.reason,
         charge::FundError::Execution(FundReason::Acquire(
-            limen_server::sync::treaty::TurnAcquireError::Capacity
+            limen_server::utils::sync::treaty::TurnAcquireError::Capacity
         ))
     );
     let (timer, periods) = rejected.prepared.return_supply();
@@ -295,7 +295,7 @@ fn reject_attachment(_: &'static ()) -> ! {
     assert_eq!(
         participation::attach(&execution.room, &execution.dispatchers),
         Err(ParticipationError::Acquire(
-            limen_server::sync::treaty::TurnAcquireError::Capacity
+            limen_server::utils::sync::treaty::TurnAcquireError::Capacity
         ))
     );
     SETTLEMENT_REJECTED.store(1, Release);

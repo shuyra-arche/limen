@@ -11,7 +11,7 @@ use {
             unit::UnitPermit,
         },
         entry::boot::Boot,
-        sync::treaty::TurnLock,
+        utils::sync::treaty::TurnLock,
     },
     metal::boot::treaty::write,
 };

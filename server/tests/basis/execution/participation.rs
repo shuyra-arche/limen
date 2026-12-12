@@ -15,7 +15,7 @@ use limen_server::cross::participation;
 use limen_server::cross::participation::Error as ParticipationError;
 use metal::processor::treaty::DispatchError;
 use metal::processor::treaty::RuntimeEntry;
-use {limen_server::sync::treaty::Supply, metal::processor::treaty::Stack};
+use {limen_server::utils::sync::treaty::Supply, metal::processor::treaty::Stack};
 pub const MAJOR_BYTES: usize = 40 * 1024;
 pub const MAJOR_NODES: usize = 5;
 const MINOR_BYTES: usize = 32 * 1024;
@@ -44,12 +44,12 @@ use limen_server::{
 
 #[path = "../../metal/processor/execution/registers/riscv64/switch.rs"]
 mod registers;
-#[path = "../../metal/sync/native_snapshot.rs"]
+#[path = "../../utils/sync/native_snapshot.rs"]
 mod snapshot;
-#[path = "../../metal/sync/turn/native.rs"]
+#[path = "../../utils/sync/turn/native.rs"]
 mod turn;
 
-use limen_server::sync::treaty::TurnLock;
+use limen_server::utils::sync::treaty::TurnLock;
 static LEAVE: TurnLock<()> = TurnLock::new(());
 
 static mut STACKS: Stacks = Stacks::new();

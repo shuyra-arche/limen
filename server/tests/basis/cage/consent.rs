@@ -1,9 +1,9 @@
 use super::*;
 use crate::basis::pend::Error;
-use crate::sync::treaty::TurnLock;
+use crate::utils::sync::treaty::TurnLock;
 use crate::{
     allocator::with_pend_pool,
-    sync::{
+    utils::sync::{
         local,
         treaty::{TurnMode, TurnWorkspace},
     },

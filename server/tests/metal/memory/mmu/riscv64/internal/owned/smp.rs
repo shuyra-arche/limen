@@ -39,7 +39,7 @@ use {
         },
         cross::span::{Error as DeliveryError, ReserveDelivery, share_reserve_to_cage},
         entry::boot::Boot,
-        sync::treaty::{
+        utils::sync::treaty::{
             Supply, TurnAcquireError, TurnLock,
             TurnMode::{Fast, Slow},
             TurnWorkspace,

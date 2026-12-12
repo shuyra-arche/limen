@@ -24,7 +24,7 @@ use {
         },
         cross::usage::{CoherentWindow, Command, Outcome, Owner},
         entry::boot::Boot,
-        sync::treaty::{TurnLock, TurnMode::Fast},
+        utils::sync::treaty::{TurnLock, TurnMode::Fast},
     },
     metal::{memory::access::treaty::register::RegisterWindow, pci::EcamBusMaster},
 };

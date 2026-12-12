@@ -9,8 +9,12 @@ use metal::model::{ByteOffset, ByteRange, PhysicalRange};
 use {
     crate::{
         allocator::treaty::{AllocationId, MappedStorage, Plot},
-        sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
-        utils::identity::treaty::{Entry, Generation, GenerationTable, Key, ReserveError},
+        utils::{
+            identity::treaty::{Entry, Generation, GenerationTable, Key, ReserveError},
+            sync::treaty::{
+                TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
+            },
+        },
     },
     metal::memory::access::treaty::ram::{MappedRange, RetainedRange},
 };

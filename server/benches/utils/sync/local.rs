@@ -1,6 +1,6 @@
 use guest::bench;
 use {
-    limen_server::sync::treaty::{LeafLock, TurnLock},
+    limen_server::utils::sync::treaty::{LeafLock, TurnLock},
     metal::chrono::treaty::Clock,
 };
 

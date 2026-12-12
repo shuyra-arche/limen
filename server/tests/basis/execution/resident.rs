@@ -78,7 +78,7 @@ impl UnitHome {
                 unit,
                 home.directory(),
                 &self.object,
-                limen_server::sync::treaty::TurnMode::Slow,
+                limen_server::utils::sync::treaty::TurnMode::Slow,
             )
             .unwrap();
         (home, object)

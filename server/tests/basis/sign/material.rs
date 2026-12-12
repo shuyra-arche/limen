@@ -9,7 +9,7 @@ use limen_server::{
         sign::SignPermit,
     },
     entry::boot::Boot,
-    sync::treaty::TurnLock,
+    utils::sync::treaty::TurnLock,
 };
 use metal::model::PhysicalRange;
 

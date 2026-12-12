@@ -5,7 +5,7 @@ use crate::basis::{
     cage::{self, Directory, ObjectSlot, Published},
     pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RootSupply},
 };
-use crate::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
+use crate::utils::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
 use metal::model::InternalAddress;
 use {crate::basis::room::Occupancy, metal::processor::treaty::PageFaultCause};
 

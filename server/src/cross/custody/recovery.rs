@@ -11,7 +11,7 @@ use {
             pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, Registration},
         },
         cross::custody::internal::Custody,
-        sync::treaty::{TurnAccess, TurnMode, TurnPlan},
+        utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan},
     },
     metal::memory::mmu::treaty::Privilege,
 };

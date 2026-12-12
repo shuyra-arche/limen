@@ -8,8 +8,10 @@ use core::{
 
 use crate::{
     allocator::treaty::pool::{self, Pool, Stable, StableKey},
-    sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
-    utils::identity::treaty::Generation,
+    utils::{
+        identity::treaty::Generation,
+        sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
+    },
 };
 
 use super::{

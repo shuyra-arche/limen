@@ -3,7 +3,7 @@ use limen_server::entry::hook::Binding;
 use metal::boot::treaty as boot_diagnostic;
 use metal::processor::description::x86_64::cpu::X86Cpus;
 use {
-    limen_server::sync::treaty::{Supply, TurnAcquireError, TurnLock},
+    limen_server::utils::sync::treaty::{Supply, TurnAcquireError, TurnLock},
     metal::processor::treaty::Stack,
 };
 use {

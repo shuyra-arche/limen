@@ -1,6 +1,6 @@
 //! Permanent source identity and its fixed Region and Allowance storage.
 
-use crate::{sync::treaty::TurnLock, utils::identity::treaty::Slot};
+use crate::utils::{identity::treaty::Slot, sync::treaty::TurnLock};
 use core::{
     ptr,
     sync::atomic::{AtomicUsize, Ordering::Acquire},

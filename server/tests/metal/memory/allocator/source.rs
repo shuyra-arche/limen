@@ -19,7 +19,7 @@ use {
             Error as PendError,
             initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
         },
-        sync::treaty::{
+        utils::sync::treaty::{
             TurnAcquireError, TurnLock,
             TurnMode::{Fast, Slow},
             TurnWorkspace,
@@ -447,7 +447,7 @@ fn initial_capacity(source: &Allocator) -> u64 {
 
 #[test]
 fn only_the_original_source_can_resolve_region_and_allowance_slots() {
-    use crate::sync::treaty::TurnWorkspace;
+    use crate::utils::sync::treaty::TurnWorkspace;
 
     let mut original = None;
     let (source, allowance) = source(&mut original, 4 * PAGE);
@@ -586,7 +586,7 @@ fn metadata_candidate(source: &'static Allocator) -> crate::allocator::treaty::C
 fn initial_pend_limits_and_revalidates_the_original_spender() {
     use crate::{
         allocator::treaty::{AllocationConstruction, RamPurpose},
-        sync::treaty::TurnWorkspace,
+        utils::sync::treaty::TurnWorkspace,
     };
     use std::{sync::mpsc::sync_channel, thread};
 
@@ -935,7 +935,7 @@ fn ordinary_cell_spending_cannot_publish_a_table_page() {
                 CellStorage,
                 table::{MaterialError, TableError, publish as publish_table_cell},
             },
-            sync::treaty::TurnWorkspace,
+            utils::sync::treaty::TurnWorkspace,
         },
         metal::memory::mmu::internal::riscv64::format::Format,
     };
@@ -1046,7 +1046,7 @@ fn ordinary_cell_spending_cannot_publish_a_table_page() {
 #[test]
 fn ordinary_cell_publication_owns_cleared_material_and_an_independent_holding() {
     std::thread::spawn(|| {
-        crate::sync::local::supply::<8>();
+        crate::utils::sync::local::supply::<8>();
         check_ordinary_cell_publication(false, false);
     })
     .join()
@@ -1058,7 +1058,7 @@ fn flat_transfers_original_disposition_and_preserves_preparations() {
     std::thread::spawn(|| {
         // Flat, Cell and preparation; a full pooled Flat path and the
         // separately funded Cell root (holding, Node, Origin, Edge Pool).
-        crate::sync::local::supply::<{ 3 + HOLDING_TURNS + 4 }>();
+        crate::utils::sync::local::supply::<{ 3 + HOLDING_TURNS + 4 }>();
         check_ordinary_cell_publication(true, false);
     })
     .join()
@@ -1069,7 +1069,7 @@ fn flat_transfers_original_disposition_and_preserves_preparations() {
 fn flat_maintenance_drains_reopens_and_releases_the_original_round() {
     std::thread::spawn(|| {
         // Flat, Cell, request, and two unaliased depth-four installations.
-        crate::sync::local::supply::<{ 3 + 2 * HOLDING_TURNS }>();
+        crate::utils::sync::local::supply::<{ 3 + 2 * HOLDING_TURNS }>();
         check_ordinary_cell_publication(true, true);
     })
     .join()
@@ -2817,7 +2817,7 @@ fn negative_search_checks_both_passes_and_rejects_new_geometry() {
 
 #[test]
 fn reservation_and_cancellation_use_the_complete_plan_under_contention() {
-    use crate::{allocator::treaty::AllocationConstruction, sync::treaty::TurnWorkspace};
+    use crate::{allocator::treaty::AllocationConstruction, utils::sync::treaty::TurnWorkspace};
     use std::{sync::mpsc::sync_channel, thread};
 
     // The Host owner explicitly funds its single actual construction, with a
@@ -2889,7 +2889,7 @@ fn reservation_and_cancellation_use_the_complete_plan_under_contention() {
 
 #[test]
 fn initial_allowance_can_shut_and_reclaim_without_the_boot_result() {
-    use crate::{allocator::treaty::AllocationConstruction, sync::treaty::TurnWorkspace};
+    use crate::{allocator::treaty::AllocationConstruction, utils::sync::treaty::TurnWorkspace};
     let mut initial = None;
     let (source, allowance) = source(&mut initial, 3 * PAGE);
     let capacity = initial_capacity(source);
@@ -3125,7 +3125,7 @@ fn skip_only_advances_the_lookup_with_an_outstanding_candidate() {
 
 #[test]
 fn source_directory_scale_is_independent_of_joint_lock_capacity() {
-    use crate::sync::treaty::{TurnWorkspace, turn_capacity};
+    use crate::utils::sync::treaty::{TurnWorkspace, turn_capacity};
 
     const REGIONS: usize = 6;
     assert!(turn_capacity().is_some_and(|capacity| REGIONS > capacity));
@@ -3416,8 +3416,8 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
         limen_treaty::model::PageOffset,
         metal::model::{ByteOffset, ByteRange, PageCount, PageSize},
     };
-    crate::sync::local::supply::<N>();
-    assert_eq!(crate::sync::treaty::turn_capacity(), Some(N));
+    crate::utils::sync::local::supply::<N>();
+    assert_eq!(crate::utils::sync::treaty::turn_capacity(), Some(N));
     let mut original = None;
     let (source, allowance) = source(&mut original, 8 * PAGE);
     let balance = allowance.balance().unwrap();

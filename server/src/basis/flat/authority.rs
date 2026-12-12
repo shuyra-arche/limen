@@ -10,7 +10,7 @@ use crate::{
         BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingLocator, HoldingSlot,
         PendPool, RootSupply,
     },
-    sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+    utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 use {limen_treaty::model::PageRange, metal::model::PageCount};
 

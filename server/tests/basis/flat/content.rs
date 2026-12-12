@@ -1,6 +1,6 @@
 use crate::{
     basis::cage::consent::{self, IssueId},
-    sync::treaty::TurnAccess,
+    utils::sync::treaty::TurnAccess,
 };
 use core::{mem::MaybeUninit, num::NonZeroUsize};
 use std::boxed::Box;
@@ -34,7 +34,7 @@ use {
             Boot, Regions,
             tests::{describe, image, organization::retired, range},
         },
-        sync::treaty::{TurnMode::Fast, TurnWorkspace},
+        utils::sync::treaty::{TurnMode::Fast, TurnWorkspace},
     },
     metal::{
         boot::handoff::Descriptions, firmware::treaty::map::FirmwareMap,
@@ -349,7 +349,7 @@ fn boundaries() -> (Boundary, Boundary) {
 #[test]
 fn decisions_preserve_original_boundaries_and_history_across_reuse() {
     std::thread::spawn(|| {
-        crate::sync::local::supply::<12>();
+        crate::utils::sync::local::supply::<12>();
         let (before, after) = boundaries();
         let storage = Box::leak(Box::new(ContentStorage::<2>::new()));
         let mut index = ContentIndex::new(before.held.flat, storage).unwrap();
@@ -676,7 +676,7 @@ fn issue(
 
 fn with_turn<R>(f: impl for<'turn> FnOnce(FlatTurn<'turn>) -> R) -> R {
     let mut work = TurnWorkspace::<1>::new();
-    let lock = crate::sync::treaty::TurnLock::new(());
+    let lock = crate::utils::sync::treaty::TurnLock::new(());
     let mut plan = work.plan();
     plan.insert(&lock).unwrap();
     plan.acquire(Fast, |held| f(FlatTurn::new(held))).unwrap()

@@ -10,7 +10,7 @@ mod local;
 #[path = "../../../server/benches/metal/machine/mod.rs"]
 mod machine;
 
-#[path = "../../../server/benches/metal/sync/local.rs"]
+#[path = "../../../server/benches/utils/sync/local.rs"]
 mod sync;
 
 guest::entry! {

@@ -9,9 +9,9 @@ use super::{
     cell::{self, Cell},
     pend::{self, HoldingAccess, HoldingLocator},
 };
-use crate::{
+use crate::utils::{
+    identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
-    utils::identity::treaty::Generation,
 };
 
 mod authority;

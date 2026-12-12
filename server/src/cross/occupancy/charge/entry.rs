@@ -15,7 +15,7 @@ use {
             occupancy::entry::Start,
             park::{DeadlineProgress, deadline::service_funded_deadlines},
         },
-        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
     metal::{
         chrono::treaty::Deadline,

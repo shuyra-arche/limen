@@ -16,8 +16,6 @@ pub mod basis;
 pub mod cross;
 #[path = "../../server/src/entry/mod.rs"]
 pub mod entry;
-#[path = "../../server/src/sync/mod.rs"]
-pub mod sync;
 #[path = "../../server/src/utils/mod.rs"]
 pub mod utils;
 

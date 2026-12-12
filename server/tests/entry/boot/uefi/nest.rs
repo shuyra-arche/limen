@@ -49,7 +49,7 @@ use {
             unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
         },
         entry::boot::{Boot, Condition, Retirement},
-        sync::treaty::{TurnLock, TurnMode::Fast},
+        utils::sync::treaty::{TurnLock, TurnMode::Fast},
     },
     metal::{
         memory::mmu::{
@@ -736,7 +736,7 @@ fn construct(boot: &Boot<'_>) -> Installed {
                 static CLOSE: DeckClose = DeckClose::new();
                 DeckPublication::new(RootSupply::new(context.pend, &PAGER), &CLOSE)
             },
-            limen_server::sync::treaty::TurnMode::Fast,
+            limen_server::utils::sync::treaty::TurnMode::Fast,
         )
         .err()
         .unwrap();
@@ -752,7 +752,7 @@ fn construct(boot: &Boot<'_>) -> Installed {
                 static CLOSE: DeckClose = DeckClose::new();
                 DeckPublication::new(RootSupply::new(context.pend, &PAGER), &CLOSE)
             },
-            limen_server::sync::treaty::TurnMode::Fast,
+            limen_server::utils::sync::treaty::TurnMode::Fast,
         )
         .ok()
         .unwrap();

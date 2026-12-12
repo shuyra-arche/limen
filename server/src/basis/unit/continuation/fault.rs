@@ -9,7 +9,7 @@ use {
             room::Occupancy,
             sign::{DeadlineId, SignId},
         },
-        sync::treaty::{TurnAccess, TurnLock, TurnPlan, TurnPlanError},
+        utils::sync::treaty::{TurnAccess, TurnLock, TurnPlan, TurnPlanError},
     },
     metal::processor::treaty::{LeaveReceipt, PageFaultReport},
 };

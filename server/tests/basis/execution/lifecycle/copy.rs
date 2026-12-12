@@ -21,7 +21,7 @@ use {
             holding::CageSource,
             message::{Error as DeliveryError, read_payload, select_payload},
         },
-        sync::treaty::TurnMode::Fast,
+        utils::sync::treaty::TurnMode::Fast,
     },
     metal::boot::treaty::write,
 };

@@ -22,7 +22,7 @@ use {
                 },
             },
         },
-        sync::treaty::TurnMode::Slow,
+        utils::sync::treaty::TurnMode::Slow,
     },
     metal::{boot::treaty::write, processor::treaty::ProcessorId},
 };

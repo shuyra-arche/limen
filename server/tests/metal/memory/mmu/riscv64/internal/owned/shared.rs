@@ -129,8 +129,9 @@ fn signal(step: Step) {
 
 type Grant = pend::HoldingAccess<nest::DeckPermit>;
 type FundPeer = limen_server::cross::occupancy::charge::entry::verification::Target;
-static FUND_PEER_RETURN: limen_server::sync::treaty::TurnLock<Option<QualifiedRoot<CellPage>>> =
-    limen_server::sync::treaty::TurnLock::new(None);
+static FUND_PEER_RETURN: limen_server::utils::sync::treaty::TurnLock<
+    Option<QualifiedRoot<CellPage>>,
+> = limen_server::utils::sync::treaty::TurnLock::new(None);
 pub(super) struct Peer {
     deck: nest::DeckId,
     pub(super) binding: limen_server::cross::custody::internal::Binding,

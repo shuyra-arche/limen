@@ -21,7 +21,7 @@ fn publish<B: 'static, M: 'static, S>(
 ) -> crate::basis::unit::PublishedUnit {
     use crate::{
         basis::cage::{CageStorage, ObjectSlot},
-        sync::treaty::TurnMode,
+        utils::sync::treaty::TurnMode,
     };
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     pool.publish_in(
@@ -163,7 +163,7 @@ fn final_generation_can_be_published_and_settled_before_permanent_retirement() {
 
 #[test]
 fn the_same_pool_retains_ended_records_for_inspect_grants() {
-    crate::sync::local::supply::<8>();
+    crate::utils::sync::local::supply::<8>();
     let funding = crate::allocator::fund_pend_pool();
     use crate::{
         allocator::treaty::pool,
@@ -171,7 +171,7 @@ fn the_same_pool_retains_ended_records_for_inspect_grants() {
             pend::{self, HoldingSlot, RootSupply},
             unit::{PermitError, UnitRights},
         },
-        sync::treaty::TurnMode,
+        utils::sync::treaty::TurnMode,
     };
     let (mut units, _) = records::<2>();
     let preparation = reserve(&mut units).unwrap();
@@ -238,7 +238,7 @@ fn the_same_pool_retains_ended_records_for_inspect_grants() {
 
 #[test]
 fn accepted_completion_retains_record_after_last_external_grant() {
-    crate::sync::local::supply::<8>();
+    crate::utils::sync::local::supply::<8>();
     let funding = crate::allocator::fund_pend_pool();
     use crate::{
         basis::{
@@ -246,8 +246,10 @@ fn accepted_completion_retains_record_after_last_external_grant() {
             sign::{Member, Tocks, WaitSetId},
             unit::{Observation, ObservationLocator, UnitRights},
         },
-        sync::treaty::{TurnMode, TurnWorkspace},
-        utils::identity::treaty::Generation,
+        utils::{
+            identity::treaty::Generation,
+            sync::treaty::{TurnMode, TurnWorkspace},
+        },
     };
 
     let (mut units, _) = records::<2>();
@@ -374,7 +376,7 @@ fn fault_end_retains_its_binding_until_settlement_and_hides_kernel_addresses() {
 
 #[test]
 fn inspect_grant_observes_only_the_settled_fault_of_its_unit() {
-    crate::sync::local::supply::<8>();
+    crate::utils::sync::local::supply::<8>();
     let funding = crate::allocator::fund_pend_pool();
     use crate::{
         basis::{
@@ -386,7 +388,7 @@ fn inspect_grant_observes_only_the_settled_fault_of_its_unit() {
             inspection as execution,
             inspection::{Inspection, ObservedEnd, inspect_with_permit},
         },
-        sync::treaty::TurnMode::Slow,
+        utils::sync::treaty::TurnMode::Slow,
     };
 
     let (mut records, _) = records::<1>();
@@ -470,7 +472,7 @@ fn closing_the_outer_cage_after_preflight_preserves_unpublished_unit_material() 
     };
     use crate::{
         allocator::{treaty::pool, with_pend_pool},
-        sync::{
+        utils::sync::{
             local,
             treaty::{TurnMode, TurnWorkspace},
         },
@@ -570,7 +572,7 @@ fn pooled_founding_grant_admits_real_unit_operations_until_revoked() {
             inspection as execution,
             inspection::{Inspection, inspect_with_permit},
         },
-        sync::{
+        utils::sync::{
             local,
             treaty::{TurnMode::Slow, TurnWorkspace},
         },

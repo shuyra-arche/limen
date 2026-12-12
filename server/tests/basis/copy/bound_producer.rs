@@ -18,7 +18,7 @@ use {
             holding::CageSource,
             message::{Error, ServiceProgress},
         },
-        sync::treaty::{TurnLock, TurnMode::Fast},
+        utils::sync::treaty::{TurnLock, TurnMode::Fast},
     },
     metal::boot::treaty::write,
 };

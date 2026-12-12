@@ -18,7 +18,7 @@ use {
             pend::{EdgeMaterial, HoldingAccess, HoldingSlot, Pend, PendPool, RootSupply},
         },
         cross::custody::internal::{Effects, Source},
-        sync::treaty::TurnMode::Fast,
+        utils::sync::treaty::TurnMode::Fast,
     },
     metal::{
         boot::treaty,

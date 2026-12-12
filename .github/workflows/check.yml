@@ -159,7 +159,7 @@ jobs:
         run: cargo build --locked --workspace --target riscv64gc-unknown-none-elf --release
       - name: Test Sync compiler contracts
         if: ${{ !cancelled() && steps.riscv64.outcome == 'success' }}
-        run: bash server/tests/metal/sync/contracts.sh
+        run: bash server/tests/utils/sync/contracts.sh
       - name: Test Boot compiler contracts
         if: ${{ !cancelled() && steps.riscv64.outcome == 'success' }}
         run: bash server/tests/entry/boot/contracts.sh

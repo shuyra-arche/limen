@@ -51,7 +51,7 @@ use {
             boot::{Condition, Occupant, Retirement, seal::Runtime},
             hook,
         },
-        sync::treaty::{Supply, TurnMode::Fast},
+        utils::sync::treaty::{Supply, TurnMode::Fast},
     },
     metal::{
         boot::treaty::write,
@@ -68,8 +68,10 @@ const TABLES: usize = 32;
 const ARENA: usize = 2 * TABLES + 4 + 32;
 static WINDOW: window::Window<ARENA> = window::Window::new();
 static STACK: Stack<{ 64 * 1024 }> = Stack::new();
-static LOCAL: ProcessorLocalStorage<limen_server::sync::treaty::Supply<16>, ProcessorMasking> =
-    ProcessorLocalStorage::with_idle(Supply::new());
+static LOCAL: ProcessorLocalStorage<
+    limen_server::utils::sync::treaty::Supply<16>,
+    ProcessorMasking,
+> = ProcessorLocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&STACK, &LOCAL);
 static RELEASE_MINOR: AtomicBool = AtomicBool::new(false);
 static mut MINOR_ENTRY: Option<fn(usize, usize) -> !> = None;

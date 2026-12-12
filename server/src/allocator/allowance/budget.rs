@@ -3,7 +3,7 @@
 use core::sync::atomic::Ordering::Acquire;
 use metal::model::ByteLength;
 
-use crate::sync::treaty::{TurnAccess, TurnPlan};
+use crate::utils::sync::treaty::{TurnAccess, TurnPlan};
 
 use super::super::{Allocator, Error, RegionId, region::Revision};
 

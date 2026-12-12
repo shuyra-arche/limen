@@ -5,7 +5,7 @@ use crate::basis::{
     nest::{Error, Phase},
     pend,
 };
-use crate::sync::treaty::{TurnMode, TurnWorkspace};
+use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
 use metal::model::ByteLength;
 
 use metal::memory::access::treaty::command::{CommandControl, Direction};

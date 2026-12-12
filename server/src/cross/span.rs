@@ -8,7 +8,7 @@ use crate::{
             self, BranchRevoker, DeliveryMode, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, PendPool,
         },
     },
-    sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
+    utils::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
 use limen_treaty::model::NestRange;
 

@@ -10,7 +10,7 @@ use limen_server::{
         pend::{EdgeMaterial, Pend, PendId, PendPool, RecordCursor, RecordDiscovery},
     },
     entry::boot::Boot,
-    sync::treaty::{TurnLock, TurnMode},
+    utils::sync::treaty::{TurnLock, TurnMode},
 };
 use metal::model::PhysicalRange;
 

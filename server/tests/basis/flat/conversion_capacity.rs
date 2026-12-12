@@ -15,7 +15,7 @@ use {
             pend::{HoldingSlot, initial::InitialSpend},
         },
         entry::boot::Boot,
-        sync::treaty::{TurnMode::Fast, TurnWorkspace},
+        utils::sync::treaty::{TurnMode::Fast, TurnWorkspace},
     },
     metal::boot::treaty::console,
 };

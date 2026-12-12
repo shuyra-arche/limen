@@ -8,7 +8,7 @@ use {
             sign::{GrantError, TickError},
             unit,
         },
-        sync::treaty::TurnAcquireError,
+        utils::sync::treaty::TurnAcquireError,
     },
     metal::processor::treaty,
 };

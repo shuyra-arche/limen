@@ -20,7 +20,7 @@ pub use revocation::SweepProgress;
 #[path = "../../../../tests/basis/pend/branch.rs"]
 mod tests;
 
-use crate::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
+use crate::utils::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
 
 #[cfg(test)]
 use super::holding::DeliveryMode;

@@ -1,6 +1,6 @@
 use core::{marker::PhantomData, ptr};
 
-use crate::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
+use crate::utils::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
 use metal::model::{PhysicalAddress, PhysicalRange};
 
 use super::super::{

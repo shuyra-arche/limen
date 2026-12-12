@@ -1,4 +1,6 @@
-use limen_server::sync::treaty::{LeafError, LeafLock, TurnAcquireError, TurnLock, turn_capacity};
+use limen_server::utils::sync::treaty::{
+    LeafError, LeafLock, TurnAcquireError, TurnLock, turn_capacity,
+};
 
 #[test]
 fn ordinary_host_cannot_acquire_local_protection() {

@@ -8,7 +8,7 @@ use {
             sign::{DeadlineFailure, Sign},
             unit::{End, FundedWaitOutcome},
         },
-        sync::treaty::{TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnMode, TurnWorkspace},
     },
     metal::processor::treaty::{DispatchSet, LocalExecution, MeterExit},
 };

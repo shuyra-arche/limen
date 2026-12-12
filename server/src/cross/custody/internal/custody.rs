@@ -14,8 +14,10 @@ use {
             },
             pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
-        sync::treaty::{TurnMode, TurnWorkspace},
-        utils::identity::treaty::Slot,
+        utils::{
+            identity::treaty::Slot,
+            sync::treaty::{TurnMode, TurnWorkspace},
+        },
     },
     metal::memory::mmu::{internal::Usage, table::TableProgress},
 };
@@ -77,7 +79,7 @@ impl<'c, 's> Custody<'c, 's> {
     #[cfg(limen_target)]
     pub(crate) unsafe fn claim_successor<'local>(
         &'local mut self,
-        held: &mut crate::sync::treaty::TurnAccess<'_>,
+        held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
         home: Binding,
         target: Binding,
         peer: &'static metal::memory::mmu::internal::Peer,

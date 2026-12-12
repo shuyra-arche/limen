@@ -1,6 +1,6 @@
 //! Ordinary physical material and typed storage use.
 
-use crate::sync::treaty::TurnAcquireError;
+use crate::utils::sync::treaty::TurnAcquireError;
 use core::sync::atomic::Ordering::Acquire;
 use metal::model::PhysicalRange;
 

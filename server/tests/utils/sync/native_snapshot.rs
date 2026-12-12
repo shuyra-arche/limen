@@ -6,7 +6,7 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
-use limen_server::sync::treaty::{SnapLock, Snapshot};
+use limen_server::utils::sync::treaty::{SnapLock, Snapshot};
 
 const LAST: u64 = 4096;
 const BATCH: u64 = 128;

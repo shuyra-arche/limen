@@ -10,10 +10,10 @@ use core::{
 use super::node::QueueNode;
 
 #[cfg(test)]
-#[path = "../../../tests/metal/sync/turn/queue.rs"]
+#[path = "../../../../tests/utils/sync/turn/queue.rs"]
 mod tests;
 
-pub(in crate::sync) struct Queue {
+pub(in crate::utils::sync) struct Queue {
     tail: AtomicPtr<QueueNode>,
 }
 

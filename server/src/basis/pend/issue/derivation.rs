@@ -5,7 +5,7 @@ use super::super::{
 };
 use crate::{
     basis::qualification::{Receive, Seal},
-    sync::treaty::TurnAccess,
+    utils::sync::treaty::TurnAccess,
 };
 
 /// Preparation owns no published authority. The producer fixes its own

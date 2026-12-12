@@ -28,7 +28,7 @@ use {
             unit::End,
         },
         cross::park::{self as execution, Error, WaitProgress, WaitSet, WaitSource},
-        sync::treaty::{TurnLock, TurnMode::Fast},
+        utils::sync::treaty::{TurnLock, TurnMode::Fast},
     },
     metal::boot::treaty::write,
 };

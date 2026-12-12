@@ -21,7 +21,7 @@ use {
             room::{self, Occupancy, Room, RoomState},
             sign::{DeadlineId, Deadlines, ObservationDeadline, Sign, TockId},
         },
-        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
     metal::interrupt::treaty::{Reminder, ReminderError, ReminderProgress},
 };

@@ -10,7 +10,7 @@ use {
     limen_server::{
         basis::{cage::CageStorage, nest::DeckPermit},
         entry::boot::{Boot, Condition, Retirement},
-        sync::treaty::{Supply, TurnMode::Fast},
+        utils::sync::treaty::{Supply, TurnMode::Fast},
     },
     metal::{
         boot::treaty,

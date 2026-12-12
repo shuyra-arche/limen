@@ -11,7 +11,7 @@ pub use error::Error;
 use {
     crate::{
         basis::room::{Occupancy, Room},
-        sync::treaty::{TurnAcquireError, turn_capacity},
+        utils::sync::treaty::{TurnAcquireError, turn_capacity},
     },
     metal::processor::treaty::{DispatchSet, LocalExecution, ProcessorId},
 };
@@ -19,7 +19,7 @@ use {
 use {
     crate::{
         cross::custody::internal::Binding,
-        sync::treaty::{TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnMode, TurnWorkspace},
     },
     metal::{
         memory::mmu::treaty::Context,

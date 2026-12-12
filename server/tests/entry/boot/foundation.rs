@@ -19,7 +19,7 @@ use {
             initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
         },
         entry::boot::{Boot, Retirement as PhysicalRetirement},
-        sync::treaty::TurnMode::Fast,
+        utils::sync::treaty::TurnMode::Fast,
     },
     metal::memory::access::treaty::ram::MappedRange,
 };

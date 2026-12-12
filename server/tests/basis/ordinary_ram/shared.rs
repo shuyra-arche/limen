@@ -8,7 +8,7 @@ use {
             cell::{self, CellId, CellObject, CellReturn, CellStorage},
             pend::initial::InitialSpend,
         },
-        sync::treaty::TurnMode::Fast,
+        utils::sync::treaty::TurnMode::Fast,
     },
     metal::memory::access::treaty::ram::MappedRange,
 };

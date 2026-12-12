@@ -1,6 +1,6 @@
 //! Ordinary typed storage admission and exact supply observations.
 
-use crate::sync::treaty::{TurnAccess, TurnLock, TurnPlan, TurnPlanError};
+use crate::utils::sync::treaty::{TurnAccess, TurnLock, TurnPlan, TurnPlanError};
 
 pub use super::super::pool::{
     Capacity, DestructionReceipt, Detached, Error, Geometry, GroupId, GroupReceipt, GroupSlot,

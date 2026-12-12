@@ -9,7 +9,7 @@ use crate::basis::{
 use {
     crate::{
         allocator::treaty::{InitialAccess, MappedStorage, RamPurpose},
-        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
     metal::memory::mmu::{
         table::{self, TableId},

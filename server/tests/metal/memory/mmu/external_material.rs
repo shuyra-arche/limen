@@ -16,7 +16,7 @@ use {
             },
             pend::initial::{Handle, Initial, InitialSpend, Revoker},
         },
-        sync::treaty::TurnMode::Fast,
+        utils::sync::treaty::TurnMode::Fast,
     },
     metal::memory::mmu::{
         external::table::{Format, Root},

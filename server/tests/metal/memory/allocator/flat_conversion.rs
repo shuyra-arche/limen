@@ -25,7 +25,7 @@ use crate::{
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply},
     },
-    sync::local,
+    utils::sync::local,
 };
 use {
     limen_treaty::model::{PageOffset, PageRange},

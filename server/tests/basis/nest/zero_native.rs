@@ -13,7 +13,7 @@ use limen_server::{
         pend::{HoldingSlot, RootSupply},
     },
     entry::boot::Boot,
-    sync::treaty::TurnMode::Fast,
+    utils::sync::treaty::TurnMode::Fast,
 };
 use {
     limen_treaty::model::{NestAddress, NestRange},

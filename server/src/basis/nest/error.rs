@@ -9,7 +9,7 @@ use {
             },
             flat, pend,
         },
-        sync::treaty::TurnAcquireError,
+        utils::sync::treaty::TurnAcquireError,
     },
     metal::memory::mmu::{
         external::usage::Error as ExternalError, internal::LocalTableError, treaty::SwitchError,

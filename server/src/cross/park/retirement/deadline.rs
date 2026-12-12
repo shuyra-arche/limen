@@ -12,7 +12,7 @@ use crate::{
         occupancy::stop::{Stop, prior_stop},
         park::Error,
     },
-    sync::treaty::{TurnMode, TurnWorkspace},
+    utils::sync::treaty::{TurnMode, TurnWorkspace},
 };
 
 /// Cancel a direct pure deadline and select Stop in the same transition.

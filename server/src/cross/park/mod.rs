@@ -23,7 +23,7 @@ use crate::{
         sign::{DEADLINE_MEMBER, Sign, Tocks, WaitSetId},
         unit::Scope,
     },
-    sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPin, TurnPlan, TurnWorkspace},
+    utils::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPin, TurnPlan, TurnWorkspace},
 };
 
 use crate::cross::holding::CAGE_HOLDING_TURNS;

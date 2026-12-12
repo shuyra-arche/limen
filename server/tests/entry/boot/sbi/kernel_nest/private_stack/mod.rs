@@ -22,7 +22,7 @@ use {
             },
         },
         cross::custody::internal::Custody,
-        sync::treaty::TurnMode::Fast,
+        utils::sync::treaty::TurnMode::Fast,
     },
     metal::memory::mmu::treaty::LeafAccess,
 };

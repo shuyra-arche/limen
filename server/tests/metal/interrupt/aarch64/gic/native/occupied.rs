@@ -25,7 +25,7 @@ use {
             unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
         },
         entry::boot::Boot,
-        sync::treaty::LeafLock,
+        utils::sync::treaty::LeafLock,
     },
     metal::processor::treaty::Dispatchers,
     metal_aarch64::interrupt::gic::redistributor::Frame,

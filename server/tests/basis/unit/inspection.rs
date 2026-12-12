@@ -47,7 +47,7 @@ use {
             },
         },
         entry::boot::Boot,
-        sync::treaty::TurnMode::Slow,
+        utils::sync::treaty::TurnMode::Slow,
     },
     metal::processor::treaty::{Dispatchers, ProcessorId},
 };

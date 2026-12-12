@@ -6,7 +6,7 @@ use crate::{
         pend::{self, HoldingAccess},
         unit,
     },
-    sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
+    utils::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 use super::capture::{BoundUnit, CapturedCageSource};

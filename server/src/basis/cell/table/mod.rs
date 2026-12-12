@@ -8,8 +8,10 @@ use core::mem::MaybeUninit;
 use {
     crate::{
         allocator::treaty::Retired,
-        sync::treaty::{TurnAccess, TurnLock, TurnPlan},
-        utils::identity::treaty::Generation,
+        utils::{
+            identity::treaty::Generation,
+            sync::treaty::{TurnAccess, TurnLock, TurnPlan},
+        },
     },
     metal::memory::mmu::{
         table::{self, TableId},
@@ -20,7 +22,7 @@ use {
 use {
     crate::{
         allocator::treaty as allocator,
-        sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
     },
     metal::memory::mmu::treaty::AcquireError,
 };

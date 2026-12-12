@@ -11,7 +11,7 @@ use {
     limen_server::{
         basis::cell::table::TableError,
         entry::boot::{Boot, Retirement},
-        sync::treaty::TurnMode::Fast,
+        utils::sync::treaty::TurnMode::Fast,
     },
     metal::memory::mmu::{
         internal::x86_64::{context::Controls, installation::admit_root},

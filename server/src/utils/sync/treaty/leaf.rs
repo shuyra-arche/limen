@@ -4,7 +4,7 @@ use core::{
     sync::atomic::Ordering::{Acquire, Relaxed, Release},
 };
 
-use crate::sync::{
+use crate::utils::sync::{
     leaf::{LeafError, LeafLock},
     local,
 };

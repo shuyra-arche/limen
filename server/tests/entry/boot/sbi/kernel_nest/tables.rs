@@ -18,7 +18,7 @@ use {
             pend::initial::{Handle, Initial, InitialSpend, Revoker},
         },
         entry::boot::{Condition, Retirement},
-        sync::treaty::TurnMode::Fast,
+        utils::sync::treaty::TurnMode::Fast,
     },
     metal::memory::mmu::{
         internal::{

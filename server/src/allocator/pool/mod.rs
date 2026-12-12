@@ -4,7 +4,7 @@ mod group;
 mod growth;
 mod slot;
 
-use crate::sync::treaty::{TurnAcquireError, TurnLock};
+use crate::utils::sync::treaty::{TurnAcquireError, TurnLock};
 
 use super::{AllocationId, Error as SourceError, MappedStorage};
 use group::{Chain, Group, Links};

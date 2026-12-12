@@ -7,7 +7,7 @@ use crate::{basis::pend::RecordObservation, utils::identity::treaty::Generation}
 use crate::{
     allocator::fund_pend_pool,
     basis::pend::{HoldingSlot, RecordCursor, RetirementProgress},
-    sync::{local, treaty::TurnAcquireError},
+    utils::sync::{local, treaty::TurnAcquireError},
 };
 
 fn place() -> &'static HoldingSlot<u8> {
@@ -257,7 +257,7 @@ fn cancelled_shut_observation_preparation_returns_its_target_reference() {
         cage::{CageBind, CageStorage, ObjectSlot},
         pend::{HoldingSlot, RecordCursor, RecordDiscovery, RootSupply, ShutPermit},
     };
-    use crate::{allocator::fund_pend_pool, sync::local};
+    use crate::{allocator::fund_pend_pool, utils::sync::local};
 
     local::supply::<8>();
     let targets = fund_pend_pool::<CageBind>();
@@ -458,7 +458,7 @@ fn last_parent_holding_does_not_revoke_an_installed_child() {
 
 #[test]
 fn busy_receive_keeps_transfer_source_and_retries_exactly_once() {
-    use crate::sync::treaty::TurnAcquireError;
+    use crate::utils::sync::treaty::TurnAcquireError;
     use std::{sync::mpsc, thread};
 
     local::supply::<12>();
@@ -882,7 +882,7 @@ fn racing_derive_and_ancestor_close_has_one_protected_order() {
         let outcome = issuer.join().unwrap();
         match verdict {
             Ok(_) => (),
-            Err(Error::Acquire(crate::sync::treaty::TurnAcquireError::Busy)) => {
+            Err(Error::Acquire(crate::utils::sync::treaty::TurnAcquireError::Busy)) => {
                 // Retry after the competing plan has released its real pin.
                 revoke.revoke().unwrap();
             }
@@ -914,8 +914,8 @@ fn racing_derive_and_ancestor_close_has_one_protected_order() {
 
 #[test]
 fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
-    use crate::sync::treaty::TurnAcquireError;
     use crate::utils::identity::treaty::Slot as IdentitySlot;
+    use crate::utils::sync::treaty::TurnAcquireError;
     use std::{sync::mpsc, thread};
 
     local::supply::<12>();

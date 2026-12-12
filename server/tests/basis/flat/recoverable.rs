@@ -7,7 +7,7 @@ use std::boxed::Box;
 #[test]
 fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
     std::thread::spawn(|| {
-        crate::sync::local::supply::<{ RECOVERY_ROLE_COUNT + 8 }>();
+        crate::utils::sync::local::supply::<{ RECOVERY_ROLE_COUNT + 8 }>();
         let mode = TurnMode::Fast;
         let owner = Box::leak(Box::new(FlatRetirement::new()));
         let wrong_owner = Box::leak(Box::new(FlatRetirement::new()));
@@ -136,7 +136,7 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         let refused = std::thread::scope(|scope| {
             scope
                 .spawn(|| {
-                    crate::sync::local::supply::<{ RECOVERY_ROLE_COUNT + 7 }>();
+                    crate::utils::sync::local::supply::<{ RECOVERY_ROLE_COUNT + 7 }>();
                     pending.publish(&issuer, offer, consents, owner, mode)
                 })
                 .join()
@@ -145,7 +145,7 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         assert_eq!(
             refused,
             Err(Error::Acquire(
-                crate::sync::treaty::TurnAcquireError::Capacity
+                crate::utils::sync::treaty::TurnAcquireError::Capacity
             ))
         );
         assert_eq!(offer.receipt(), Ok(None));
@@ -334,7 +334,7 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         std::thread::scope(|scope| {
             scope
                 .spawn(|| {
-                    crate::sync::local::supply::<2>();
+                    crate::utils::sync::local::supply::<2>();
                     assert_eq!(
                         pending.publish(&issuer, offer, consents, owner, mode),
                         Ok(receipts)
@@ -364,7 +364,7 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
 #[test]
 fn a_short_original_root_preserves_the_entire_private_group() {
     std::thread::spawn(|| {
-        crate::sync::local::supply::<{ RECOVERY_ROLE_COUNT + 9 }>();
+        crate::utils::sync::local::supply::<{ RECOVERY_ROLE_COUNT + 9 }>();
         let mode = TurnMode::Fast;
         let slot = Box::leak(Box::new(
             FlatStorage::new(Box::leak(Box::new(SlotStorage::<1>::new()))).unwrap(),

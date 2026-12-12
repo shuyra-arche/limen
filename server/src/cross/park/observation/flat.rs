@@ -5,7 +5,7 @@ use crate::{
         flat::{CareRequestId, HoldingRequestId},
         sign::WaitOutcome,
     },
-    sync::treaty::{TurnAccess, TurnPlan},
+    utils::sync::treaty::{TurnAccess, TurnPlan},
 };
 
 use super::Error;

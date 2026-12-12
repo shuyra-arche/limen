@@ -17,7 +17,7 @@ use {
             pend::initial::{Handle, Initial, InitialSpend},
         },
         entry::boot::Boot,
-        sync::treaty::TurnMode::Fast,
+        utils::sync::treaty::TurnMode::Fast,
     },
     metal::memory::mmu::table::{TableBranch, TableError, TableId, TableProgress, TableStore},
     metal_riscv64::mmu::iommu::{

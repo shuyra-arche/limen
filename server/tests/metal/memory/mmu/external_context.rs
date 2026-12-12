@@ -23,7 +23,7 @@ use limen_server::{
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
     },
     entry::boot::{Boot, Condition, Retirement},
-    sync::treaty::TurnMode::Fast,
+    utils::sync::treaty::TurnMode::Fast,
 };
 use metal::memory::access::treaty::command::Direction;
 use metal::model::{

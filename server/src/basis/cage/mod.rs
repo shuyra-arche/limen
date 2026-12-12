@@ -7,8 +7,10 @@ use core::{
 
 use crate::{
     allocator::treaty::pool,
-    sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
-    utils::identity::treaty::Generation,
+    utils::{
+        identity::treaty::Generation,
+        sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+    },
 };
 
 use super::pend;

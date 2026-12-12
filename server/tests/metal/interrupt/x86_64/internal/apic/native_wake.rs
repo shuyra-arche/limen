@@ -33,7 +33,7 @@ use {
             unit::{End, Stacks, UnitRecord},
         },
         entry::{boot::Boot, hook::Binding},
-        sync::treaty::{Supply, TurnAcquireError, TurnLock},
+        utils::sync::treaty::{Supply, TurnAcquireError, TurnLock},
     },
     metal::{
         boot::treaty::write,

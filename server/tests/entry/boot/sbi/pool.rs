@@ -11,7 +11,7 @@ use limen_server::{
     },
     basis::cage::{self, CageLocator, CageStorage, Cancel, CloseProgress, Segment},
     entry::boot::Boot,
-    sync::treaty::{TurnLock, TurnMode::Fast, TurnWorkspace},
+    utils::sync::treaty::{TurnLock, TurnMode::Fast, TurnWorkspace},
 };
 use metal::model::PhysicalAddress;
 

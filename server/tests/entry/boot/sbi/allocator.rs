@@ -4,7 +4,7 @@ use limen_server::{
         Request, ReturnReceipt, Search,
     },
     entry::boot::Boot,
-    sync::treaty::TurnMode::{Fast, Slow},
+    utils::sync::treaty::TurnMode::{Fast, Slow},
 };
 use metal::boot::treaty as boot_diagnostic;
 

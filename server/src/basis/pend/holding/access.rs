@@ -6,9 +6,9 @@ use super::super::{
     reference::{HoldingLocator, PendRef, StorageBorrow},
 };
 use super::{HeldPend, HoldingSlot, PositionRef, PreparedPosition};
-use crate::{
+use crate::utils::{
+    identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
-    utils::identity::treaty::Generation,
 };
 
 /// An exact position observation. A typed projection checks the original

@@ -6,7 +6,7 @@ use core::{
     },
 };
 
-use crate::sync::snap::{Observation, PublishError, SnapLock, Snapshot, SnapshotBusy};
+use crate::utils::sync::snap::{Observation, PublishError, SnapLock, Snapshot, SnapshotBusy};
 
 impl<T: Copy, const WORDS: usize> Observation<'_, T, WORDS> {
     pub fn value(&self) -> T {

@@ -3,7 +3,7 @@ use {
     crate::{
         basis::{nest, room, unit},
         cross::continuation,
-        sync::treaty::TurnAcquireError,
+        utils::sync::treaty::TurnAcquireError,
     },
     metal::processor::treaty::DispatchError,
 };

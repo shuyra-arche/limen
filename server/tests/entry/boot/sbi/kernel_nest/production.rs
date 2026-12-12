@@ -45,7 +45,7 @@ use {
             boot::seal::{FirstUnits, Launch, Prepared, Runtime, Seal},
             hook,
         },
-        sync::treaty::{Supply, TurnMode::Fast},
+        utils::sync::treaty::{Supply, TurnMode::Fast},
     },
     metal::{
         boot::treaty::write,

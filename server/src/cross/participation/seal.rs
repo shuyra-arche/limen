@@ -14,7 +14,7 @@ use {
             holding::{HoldingSource, unit::authorize},
             service::StartupRoute,
         },
-        sync::treaty::{TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnMode, TurnWorkspace},
     },
     metal::processor::treaty::{self, DispatchSet, ProcessorId},
 };

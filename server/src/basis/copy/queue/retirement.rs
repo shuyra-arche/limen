@@ -2,7 +2,7 @@
 
 use crate::{
     basis::pend::{HOLDING_PINS, HOLDING_TURNS},
-    sync::treaty::{TurnMode, TurnWorkspace},
+    utils::sync::treaty::{TurnMode, TurnWorkspace},
 };
 
 use super::{Error, Message, MessageId, Payload, PullKey, Queue, QueueId, QueueOwner};

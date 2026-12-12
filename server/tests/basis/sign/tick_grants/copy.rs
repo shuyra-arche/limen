@@ -20,7 +20,7 @@ use {
             unit::End,
         },
         cross::park::{self as execution, WaitSet, WaitSource},
-        sync::treaty::{TurnLock, TurnMode::Slow},
+        utils::sync::treaty::{TurnLock, TurnMode::Slow},
     },
     metal::boot::treaty::write,
 };

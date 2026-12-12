@@ -5,7 +5,7 @@ use crate::{
         cell::CellPermit,
         flat::{FlatPermit, snapshot::Snapshot},
     },
-    sync::treaty::{TurnAccess, TurnPlan},
+    utils::sync::treaty::{TurnAccess, TurnPlan},
 };
 use metal::model::{ByteOffset, ByteRange};
 

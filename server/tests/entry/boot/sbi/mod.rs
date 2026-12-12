@@ -11,7 +11,7 @@ use {
     metal_riscv64::chrono::description::RiscvTimebase,
 };
 
-#[path = "../../../metal/sync/native.rs"]
+#[path = "../../../utils/sync/native.rs"]
 mod synchronization;
 
 mod allocator;

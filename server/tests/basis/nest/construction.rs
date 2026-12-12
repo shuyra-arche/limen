@@ -7,7 +7,7 @@ use crate::{
         nest::{DeckClose, DeckStorage, LinkStorage, MemoStorage, SpanStorage, ViewStorage},
         pend::{self, HoldingSlot, RecordCursor, RecordDiscovery},
     },
-    sync::local,
+    utils::sync::local,
 };
 use limen_treaty::model::NestAddress;
 use std::{boxed::Box, vec::Vec};

@@ -11,8 +11,10 @@ use {
                 ViewId, ViewProgress,
             },
         },
-        sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
-        utils::identity::treaty::Generation,
+        utils::{
+            identity::treaty::Generation,
+            sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+        },
     },
     metal::memory::mmu::{
         internal::{Peer, PeerSlots, QualifiedRoot, usage::Control as NativeControl},

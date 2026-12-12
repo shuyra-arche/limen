@@ -34,7 +34,7 @@ use {
                 initial::{Handle, Initial, InitialSpend, Revoker},
             },
         },
-        sync::treaty::TurnMode::Fast,
+        utils::sync::treaty::TurnMode::Fast,
     },
     metal::{boot::treaty::write, memory::access::treaty::ram::MappedRange},
 };

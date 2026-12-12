@@ -14,7 +14,7 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use crate::sync::treaty::{TurnAccess, TurnLock};
+use crate::utils::sync::treaty::{TurnAccess, TurnLock};
 
 use super::{Error, GroupId, GroupRecord, Pool, SourceError};
 

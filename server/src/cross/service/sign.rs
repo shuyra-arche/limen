@@ -17,7 +17,7 @@ use {
             },
         },
         cross::continuation::UnitPool,
-        sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnWorkspace},
     },
     metal::processor::treaty::DispatchSet,
 };

@@ -22,7 +22,7 @@ use {
             unit::UnitId,
         },
         cross::continuation::{ExecutionEntry, UnitPool},
-        sync::treaty::{TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnMode, TurnWorkspace},
     },
     metal::memory::mmu::internal::supports_user_buffer,
 };

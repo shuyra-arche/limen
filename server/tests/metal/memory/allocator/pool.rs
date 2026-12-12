@@ -16,7 +16,7 @@ use {
             },
         },
         entry::boot::tests::range,
-        sync::treaty::{TurnLock, TurnMode::Fast, TurnWorkspace},
+        utils::sync::treaty::{TurnLock, TurnMode::Fast, TurnWorkspace},
     },
     metal::memory::access::treaty::ram::MappedRange,
 };
@@ -1947,8 +1947,10 @@ fn a_shut_group_keeps_its_original_charge_and_receipt_through_refund() {
         panic!("expected the handed-off group from the Pool root");
     };
     let (left, right) = std::thread::scope(|scope| {
-        let left = scope.spawn(|| pool.finish_return(a, crate::sync::treaty::TurnMode::Slow));
-        let right = scope.spawn(|| pool.finish_return(a, crate::sync::treaty::TurnMode::Slow));
+        let left =
+            scope.spawn(|| pool.finish_return(a, crate::utils::sync::treaty::TurnMode::Slow));
+        let right =
+            scope.spawn(|| pool.finish_return(a, crate::utils::sync::treaty::TurnMode::Slow));
         (left.join().unwrap(), right.join().unwrap())
     });
     assert_eq!(left, Ok(done));
@@ -2100,7 +2102,7 @@ fn cage_child_and_use_edges_charge_the_same_actual_supply() {
     use crate::utils::identity::treaty::Generation;
     use std::boxed::Box;
 
-    crate::sync::local::supply::<7>();
+    crate::utils::sync::local::supply::<7>();
     let funding = fund_pend_pool::<CageBind>();
     let supply = funding.supply;
     let pool = funding.edges;
@@ -2278,7 +2280,7 @@ fn compact_pend_and_relationship_material_have_independent_real_supply() {
 
     // Cage, Root, parent holding, parent Node, child, and both pools.
     // The default five-node Host fixture cannot admit this operation.
-    crate::sync::local::supply::<7>();
+    crate::utils::sync::local::supply::<7>();
 
     // The largest currently measured authority must be admissible as a
     // complete stable record, rather than a detached permission payload.

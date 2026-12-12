@@ -6,7 +6,7 @@ use crate::{
         cage::{CageStorage, ObjectProgress},
         pend::{self, HoldingSlot, RecordCursor, RecordDiscovery},
     },
-    sync::local,
+    utils::sync::local,
 };
 use std::boxed::Box;
 

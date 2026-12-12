@@ -6,7 +6,7 @@
 
 #[path = "../../../server/benches/metal/machine/mod.rs"]
 mod machine;
-#[path = "../../../server/benches/metal/sync/shared/mod.rs"]
+#[path = "../../../server/benches/utils/sync/shared/mod.rs"]
 mod measurement;
 #[path = "../machine/sync.rs"]
 mod topology;

@@ -14,7 +14,7 @@ use uefi::Status;
 use {
     limen_server::{
         entry::boot::{Boot, Occupant},
-        sync::treaty::{Supply, turn_capacity},
+        utils::sync::treaty::{Supply, turn_capacity},
     },
     metal::{
         boot::treaty::{self as diagnostic, MajorMaterial},
@@ -54,14 +54,16 @@ metal::limen_gic_cpu_registers!(platform::GicCpuRegisters);
 #[cfg(target_arch = "aarch64")]
 metal::limen_virtual_comparator!(platform::VirtualComparator);
 
-#[path = "../../../../server/tests/metal/sync/native.rs"]
+#[path = "../../../../server/tests/utils/sync/native.rs"]
 mod local;
 use guest_support as outcome;
 
 const NODES: usize = 5;
 static STACK: Stack<{ 64 * 1024 }> = Stack::new();
-static LOCAL: ProcessorLocalStorage<limen_server::sync::treaty::Supply<NODES>, ProcessorMasking> =
-    ProcessorLocalStorage::with_idle(Supply::new());
+static LOCAL: ProcessorLocalStorage<
+    limen_server::utils::sync::treaty::Supply<NODES>,
+    ProcessorMasking,
+> = ProcessorLocalStorage::with_idle(Supply::new());
 static MATERIAL: MajorMaterial = MajorMaterial::new(&STACK, &LOCAL);
 static TERMINAL: Terminal = Terminal::new(Some(write_byte), Some(|passed| outcome::finish(passed)));
 

@@ -12,7 +12,7 @@ use metal::memory::mmu::{
 };
 #[cfg(target_arch = "x86_64")]
 use {
-    limen_server::{basis::cell::table::CellPage, sync::treaty::TurnMode::Fast},
+    limen_server::{basis::cell::table::CellPage, utils::sync::treaty::TurnMode::Fast},
     metal::memory::mmu::{
         internal::{
             OwnedTable,
@@ -38,8 +38,8 @@ type Anchor = (&'static OwnedTable<CellPage>, TableId);
 #[cfg(target_arch = "x86_64")]
 static mut OWNED_SLOT: MaybeUninit<Peer> = MaybeUninit::uninit();
 #[cfg(target_arch = "x86_64")]
-static OWNED: limen_server::sync::treaty::TurnLock<Option<Anchor>> =
-    limen_server::sync::treaty::TurnLock::new(None);
+static OWNED: limen_server::utils::sync::treaty::TurnLock<Option<Anchor>> =
+    limen_server::utils::sync::treaty::TurnLock::new(None);
 
 struct Input {
     peer: &'static Peer,

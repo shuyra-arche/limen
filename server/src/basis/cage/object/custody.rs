@@ -2,7 +2,7 @@
 use super::{CageLocator, CageOwner, Error, Published, ReturnedObject};
 use crate::{
     basis::pend::{PendPool, RecordCursor, RecordDiscovery, Root, RootRef},
-    sync::treaty::{TurnAccess, TurnLock, TurnPlan},
+    utils::sync::treaty::{TurnAccess, TurnLock, TurnPlan},
 };
 
 enum Custody<T> {

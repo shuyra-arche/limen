@@ -24,7 +24,7 @@ use {
             },
             recovery::Publish,
         },
-        sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+        utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
     metal::memory::mmu::{
         internal::{PAGE_BYTES, Translation, TranslationPhase, Usage},

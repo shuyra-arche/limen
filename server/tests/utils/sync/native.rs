@@ -1,5 +1,5 @@
 use core::arch::asm;
-use limen_server::sync::treaty::{
+use limen_server::utils::sync::treaty::{
     LeafError, LeafLock, PublishError, SnapLock, Snapshot, TurnAcquireError, TurnLock, TurnMode,
     TurnWorkspace,
 };

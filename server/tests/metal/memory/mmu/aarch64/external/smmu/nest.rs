@@ -16,7 +16,7 @@ use {
 };
 
 use crate::external_context;
-use limen_server::sync::treaty::TurnMode::Fast;
+use limen_server::utils::sync::treaty::TurnMode::Fast;
 use metal::memory::mmu::external::usage::TreeBinding;
 #[path = "provided.rs"]
 mod provided;

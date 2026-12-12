@@ -5,7 +5,7 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
-use limen_server::sync::treaty::{
+use limen_server::utils::sync::treaty::{
     TurnAcquireError, TurnLock, TurnMode, TurnPlanError, TurnWorkspace, turn_capacity,
 };
 

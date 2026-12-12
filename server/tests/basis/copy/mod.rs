@@ -9,7 +9,7 @@ use crate::{
         },
     },
     cross::message::Error as DeliveryError,
-    sync::treaty::TurnMode::Slow,
+    utils::sync::treaty::TurnMode::Slow,
 };
 use std::boxed::Box;
 
@@ -71,7 +71,7 @@ fn release<const N: usize>(
 
 #[test]
 fn original_fifo_recovers_after_target_close_and_retains_both_results() {
-    crate::sync::local::supply::<12>();
+    crate::utils::sync::local::supply::<12>();
     let funding = crate::allocator::fund_pend_pool::<Permit>();
     let queue = resident(Queue::<2>::new());
     let wrong = resident(Queue::<2>::new());
@@ -208,7 +208,7 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
 
 #[test]
 fn pooled_producer_retains_its_original_reservation_and_refunds_the_record() {
-    crate::sync::local::supply::<12>();
+    crate::utils::sync::local::supply::<12>();
     let funding = crate::allocator::fund_pend_pool::<Permit>();
     let capacity = funding.records.capacity().unwrap().free;
     assert!(capacity >= 3);
@@ -338,7 +338,7 @@ fn pooled_producer_retains_its_original_reservation_and_refunds_the_record() {
 
 #[test]
 fn revocation_retires_only_the_unpublished_original_production() {
-    crate::sync::local::supply::<12>();
+    crate::utils::sync::local::supply::<12>();
     let funding = crate::allocator::fund_pend_pool::<Permit>();
     let queue = resident(Queue::<2>::new());
     let (owner, payload, revoke) = publish(
@@ -376,7 +376,7 @@ fn revocation_retires_only_the_unpublished_original_production() {
 
 #[test]
 fn revoked_pull_recovers_the_original_head_without_transferring_its_rights() {
-    crate::sync::local::supply::<12>();
+    crate::utils::sync::local::supply::<12>();
     let funding = crate::allocator::fund_pend_pool::<Permit>();
     let queue = resident(Queue::<1>::new());
     let (owner, push, _) = publish(
@@ -455,7 +455,7 @@ fn revoked_pull_recovers_the_original_head_without_transferring_its_rights() {
 
 #[test]
 fn closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation() {
-    crate::sync::local::supply::<12>();
+    crate::utils::sync::local::supply::<12>();
     let funding = crate::allocator::fund_pend_pool::<Permit>();
     let queue = resident(Queue::<1>::new());
     let limits = Limits {
@@ -495,14 +495,14 @@ fn closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation
 
 #[test]
 fn a_closed_queue_cannot_retire_before_its_last_observation() {
-    crate::sync::local::supply::<12>();
+    crate::utils::sync::local::supply::<12>();
     let funding = crate::allocator::fund_pend_pool::<Permit>();
     use crate::{
         basis::{
             copy::CopyWaits,
             sign::{Member, Tocks, WaitOutcome, WaitSetId},
         },
-        sync::treaty::TurnWorkspace,
+        utils::sync::treaty::TurnWorkspace,
     };
 
     let queue = resident(Queue::<1>::new());
@@ -558,7 +558,7 @@ fn a_closed_queue_cannot_retire_before_its_last_observation() {
 
 #[test]
 fn original_cage_returns_queue_with_pending_producer_and_retained_holding() {
-    crate::sync::local::supply::<10>();
+    crate::utils::sync::local::supply::<10>();
     let funding = crate::allocator::fund_pend_pool::<Permit>();
     let queue = resident(Queue::<1>::new());
     let limits = Limits {
@@ -640,7 +640,7 @@ fn original_cage_returns_queue_with_pending_producer_and_retained_holding() {
 
 #[test]
 fn cancelled_middle_and_stale_receive_do_not_change_successor_ownership() {
-    crate::sync::local::supply::<12>();
+    crate::utils::sync::local::supply::<12>();
     let funding = crate::allocator::fund_pend_pool::<Permit>();
     let queue = resident(Queue::<3>::new());
     let (owner, permit, _) = publish(
@@ -732,10 +732,10 @@ fn ending_bound_producer_refunds_only_its_original_reservation() {
             pend::{HOLDING_PINS, HOLDING_TURNS},
             unit::{self, End, room_units},
         },
-        sync::treaty::TurnWorkspace,
+        utils::sync::treaty::TurnWorkspace,
     };
 
-    crate::sync::local::supply::<12>();
+    crate::utils::sync::local::supply::<12>();
     let funding = crate::allocator::fund_pend_pool::<Permit>();
     let queue = resident(Queue::<2>::new());
     let (owner, holding, _) = publish(
@@ -822,7 +822,7 @@ fn ending_bound_producer_refunds_only_its_original_reservation() {
 fn last_grant_closes_after_child_and_transferred_holding_end() {
     use crate::cross::message::ServiceProgress;
 
-    crate::sync::local::supply::<12>();
+    crate::utils::sync::local::supply::<12>();
     let funding = crate::allocator::fund_pend_pool::<Permit>();
     let queue = resident(Queue::<2>::new());
     let (owner, parent, _) = publish(
@@ -898,7 +898,7 @@ fn last_grant_closes_after_child_and_transferred_holding_end() {
 
 #[test]
 fn trusted_inline_length_and_byte_accounting_keep_original_positions() {
-    crate::sync::local::supply::<12>();
+    crate::utils::sync::local::supply::<12>();
     let funding = crate::allocator::fund_pend_pool::<Permit>();
     let queue = resident(Queue::<3>::new());
     let (owner, grant, _) = publish(

@@ -7,9 +7,9 @@ use super::{
     allocation::{AllocationRecord, AllocationScope},
     returns::{ReturnRecord, ReturnScope},
 };
-use crate::{
+use crate::utils::{
+    identity::treaty::{Entry, GenerationTable},
     sync::treaty::TurnLock,
-    utils::identity::treaty::{Entry, GenerationTable},
 };
 
 use buddy::{Buddy, Geometry, Root};

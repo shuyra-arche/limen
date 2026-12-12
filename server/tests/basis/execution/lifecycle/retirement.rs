@@ -23,7 +23,7 @@ use {
             },
         },
         entry::boot::Boot,
-        sync::treaty::TurnMode::Fast,
+        utils::sync::treaty::TurnMode::Fast,
     },
     metal::boot::treaty::write,
 };

@@ -4,9 +4,9 @@ use crate::basis::pend::{
     Error, HeldPend, HoldingOwner, HoldingPosition, PositionRef, PositionSeal, PreparedPosition,
     PreparedUse, RootReceipt, Sweep, UseTarget,
 };
-use crate::{
+use crate::utils::{
+    identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
-    utils::identity::treaty::Generation,
 };
 use core::{any::TypeId, ptr};
 

@@ -1,9 +1,9 @@
 //! The original issuing position and sender-side history.
 use super::{Consent, IssueId, MAX_RECEIVERS, PreparedIssue, ReceiveId};
 use crate::basis::pend::{Error, PendPool};
-use crate::{
+use crate::utils::{
+    identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnLock, TurnPlan},
-    utils::identity::treaty::Generation,
 };
 use core::ptr;
 

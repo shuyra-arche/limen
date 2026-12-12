@@ -10,7 +10,7 @@ use limen_server::{
         nest::{MemoRetirement, Placement, ProjectRequest, ViewId, ViewProgress},
         pend::{BranchRevoker, HoldingAccess},
     },
-    sync::treaty::TurnLock,
+    utils::sync::treaty::TurnLock,
 };
 use metal::model::{ByteOffset, ByteRange};
 use metal_riscv64::mmu::format::Descriptors;

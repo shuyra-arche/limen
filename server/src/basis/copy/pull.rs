@@ -2,9 +2,9 @@
 
 use core::ptr;
 
-use crate::{
+use crate::utils::{
+    identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnLock, TurnPlan},
-    utils::identity::treaty::Generation,
 };
 
 use super::{Error, MessageId};

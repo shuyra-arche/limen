@@ -10,7 +10,7 @@ use crate::{
         unit::{self, KernelBinding, Pool, Records, UnitId, UnitPermit, UnitRights},
     },
     cross::holding::HoldingSource,
-    sync::treaty::{TurnAcquireError, TurnMode},
+    utils::sync::treaty::{TurnAcquireError, TurnMode},
 };
 
 /// The exact admission or its original authorization did not qualify.

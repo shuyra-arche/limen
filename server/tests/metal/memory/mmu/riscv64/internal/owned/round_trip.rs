@@ -3,7 +3,7 @@
 use super::*;
 use core::ops::Range;
 use {
-    limen_server::sync::treaty::TurnLock,
+    limen_server::utils::sync::treaty::TurnLock,
     metal::{
         description::treaty::devicetree::DeviceTree,
         memory::mmu::{table::TableProgress, treaty::SwitchError},

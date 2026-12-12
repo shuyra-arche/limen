@@ -9,7 +9,7 @@ use {
             nest::{DeckLocator, Error, Placement},
             unit::UnitId,
         },
-        sync::treaty::TurnAccess,
+        utils::sync::treaty::TurnAccess,
     },
     metal::memory::mmu::treaty::Privilege,
 };

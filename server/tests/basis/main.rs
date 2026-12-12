@@ -1,7 +1,7 @@
 //! Public Basis contracts using the ordinary Host library.
 use limen_server::{
     basis::unit::{Error, fault::FaultSlot},
-    sync::treaty::TurnAcquireError,
+    utils::sync::treaty::TurnAcquireError,
 };
 
 #[test]

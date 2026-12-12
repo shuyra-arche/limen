@@ -20,7 +20,7 @@ use limen_server::{
         unit::End,
     },
     cross::park::{self as execution, DeadlineProgress, WaitSet, WaitSource},
-    sync::treaty::{TurnLock, TurnMode::Slow},
+    utils::sync::treaty::{TurnLock, TurnMode::Slow},
 };
 
 #[path = "../../sign/tick_grants/publication.rs"]

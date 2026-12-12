@@ -17,7 +17,7 @@ use crate::{
         },
         pend::{PendLocator, PendPool, initial::Handle},
     },
-    sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+    utils::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 use crate::basis::copy::{

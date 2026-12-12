@@ -4,7 +4,8 @@ use limen_server::basis::nest::{DeckClose, DeckPublication};
 use limen_server::cross::custody::external;
 use limen_server::cross::custody::internal::Custody;
 use {
-    limen_server::sync::treaty::TurnAcquireError, metal::memory::access::treaty::command::Direction,
+    limen_server::utils::sync::treaty::TurnAcquireError,
+    metal::memory::access::treaty::command::Direction,
 };
 #[path = "device_group.rs"]
 mod group;

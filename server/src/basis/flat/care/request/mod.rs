@@ -4,8 +4,10 @@ use core::{fmt, ptr};
 
 use crate::{
     basis::cell::{CareId, CareMode, CarePhase, CellId, UseCursor, UseId},
-    sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan},
-    utils::identity::treaty::Generation,
+    utils::{
+        identity::treaty::Generation,
+        sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan},
+    },
 };
 
 use crate::basis::flat::care::control::ControlObservation;

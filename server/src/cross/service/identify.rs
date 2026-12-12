@@ -13,7 +13,7 @@ use crate::{
         continuation::{Current, Error as CurrentError},
         holding::{Admission, HoldingSource, SourceError},
     },
-    sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
+    utils::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
 
 pub(super) enum Error {

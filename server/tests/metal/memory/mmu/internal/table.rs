@@ -24,7 +24,7 @@ use {
             },
         },
         entry::boot::Boot,
-        sync::treaty::TurnMode::Fast,
+        utils::sync::treaty::TurnMode::Fast,
     },
     metal::memory::{access::treaty::ram::MappedRange, mmu::internal::InternalFormat},
 };

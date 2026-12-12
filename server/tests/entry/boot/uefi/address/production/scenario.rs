@@ -31,7 +31,7 @@ use {
             service::{ExecutionProvider, RouteTarget, StartupRoute},
         },
         entry::boot::seal::{FirstUnits, Launch, Prepared, Runtime, Seal},
-        sync::treaty::TurnMode::Fast,
+        utils::sync::treaty::TurnMode::Fast,
     },
     metal::{
         boot::treaty::write,

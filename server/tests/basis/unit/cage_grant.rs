@@ -16,7 +16,7 @@ use {
             pend::{HoldingAccess, HoldingSlot, RootSupply},
             unit::{End, Origin, UnitPermit, UnitRights},
         },
-        sync::treaty::{TurnLock, TurnMode::Fast},
+        utils::sync::treaty::{TurnLock, TurnMode::Fast},
     },
     metal::processor::treaty::ProcessorId,
 };

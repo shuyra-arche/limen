@@ -25,7 +25,7 @@ use {
             occupancy::{self, entry, leave, peer, prepared},
             participation::{self, establishment::establish_in},
         },
-        sync::treaty::{Supply, TurnLock},
+        utils::sync::treaty::{Supply, TurnLock},
     },
     metal::{
         boot::treaty::write,

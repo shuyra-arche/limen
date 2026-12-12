@@ -1,6 +1,6 @@
 //! Exact retained refund receipts and recovery observations.
 
-use crate::sync::treaty::TurnMode;
+use crate::utils::sync::treaty::TurnMode;
 
 use super::super::returns::{ReceiptOwner, ReturnRecord};
 use super::{Allocator, Error, Pending, RegionId, ReturnId, Returned};

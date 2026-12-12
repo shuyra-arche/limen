@@ -40,7 +40,7 @@ use {
             unit::UnitPermit,
         },
         entry::boot::Boot,
-        sync::treaty::{TurnAcquireError, TurnMode::Fast},
+        utils::sync::treaty::{TurnAcquireError, TurnMode::Fast},
     },
     metal::memory::mmu::{
         internal::riscv64::{
@@ -2261,7 +2261,7 @@ fn check_cage_pooled_record(
                 Fast
             ),
             Err(DeliveryError::Acquire(
-                limen_server::sync::treaty::TurnAcquireError::Busy
+                limen_server::utils::sync::treaty::TurnAcquireError::Busy
             ))
         ));
         assert_eq!(observer.result(receive), Ok(None));

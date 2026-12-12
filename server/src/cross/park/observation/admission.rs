@@ -14,7 +14,7 @@ use crate::{
         unit::{UnitId, UnitPermit, UnitRights},
     },
     cross::holding::{Admission, unit::authorize},
-    sync::treaty::{TurnAccess, TurnPlan},
+    utils::sync::treaty::{TurnAccess, TurnPlan},
 };
 
 pub(in crate::cross::park) enum Pending {

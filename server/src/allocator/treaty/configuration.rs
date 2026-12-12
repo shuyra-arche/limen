@@ -1,4 +1,4 @@
-use crate::{sync::treaty::TurnLock, utils::identity::treaty::Entry};
+use crate::utils::{identity::treaty::Entry, sync::treaty::TurnLock};
 use core::alloc::Layout;
 
 use super::super::{

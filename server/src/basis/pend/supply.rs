@@ -3,7 +3,7 @@
 use crate::basis::qualification::{Issue, Private, Receive};
 use crate::{
     allocator::treaty::pool::{ManagedCursor, ManagedDiscovery, StableKey, StablePhase},
-    sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+    utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 use super::{
