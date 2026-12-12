@@ -171,7 +171,7 @@ fn occupy_fixed<R>(
     binding.plan(&mut plan)?;
     views.plan(&mut plan)?;
     plan.acquire(TurnMode::Slow, |held| {
-        views.validate(binding.logical, held, unit)?;
+        views.refresh_for_unit(binding.logical, held, unit)?;
         occupy(held)
     })?
 }

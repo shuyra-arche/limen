@@ -167,7 +167,7 @@ impl Request {
         }
         views
             .expect("original Context views")
-            .validate(memory.logical, held, id)?;
+            .refresh_for_unit(memory.logical, held, id)?;
         Ok(())
     }
 

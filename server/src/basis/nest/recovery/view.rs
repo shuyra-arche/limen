@@ -100,11 +100,12 @@ impl Nest {
                 .check_resident(held, extent.offset, target, input.held, input.publication)
                 .map_err(Error::Flat)?;
             binding.require_deck(held, id.context())?;
-            let ready = admission.with_view(binding, held, qualification, |view, _| {
-                Ok(view.projection().revision() == revision
-                    && view.projection().phase() == ViewPhase::Active
-                    && view.projection().rights().covers(r.terms.access))
-            })?;
+            let ready =
+                admission.with_refreshed_view(binding, held, qualification, |view, _| {
+                    Ok(view.projection().revision() == revision
+                        && view.projection().phase() == ViewPhase::Active
+                        && view.projection().rights().covers(r.terms.access))
+                })?;
             Ok(ready.then(|| commit(held)))
         })?;
         match result {

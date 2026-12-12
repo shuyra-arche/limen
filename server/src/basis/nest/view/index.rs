@@ -18,6 +18,24 @@ pub(super) struct ViewRecord {
     context_next: Option<ViewId>,
 }
 
+impl ViewRecord {
+    pub(super) fn grants(&self) -> [Option<Registration>; 4] {
+        let projection = &self.projection;
+        [
+            projection
+                .authorization
+                .as_ref()
+                .map(RegisteredUse::locator),
+            self.span.as_ref().map(RegisteredUse::locator),
+            Some(projection.current.access.registration()),
+            projection
+                .target()
+                .and_then(|target| target.replacement())
+                .map(|access| access.registration()),
+        ]
+    }
+}
+
 pub struct ViewStorage<const N: usize>([Entry<ViewRecord>; N]);
 impl<const N: usize> ViewStorage<N> {
     pub const fn new() -> Self {
@@ -92,22 +110,10 @@ impl ViewIndex {
 }
 
 impl State {
-    pub(crate) fn view_grants(&mut self, id: ViewId) -> Result<[Option<Registration>; 4], Error> {
-        let record = self.projection_index.original(id)?;
-        let projection = &record.projection;
-        Ok([
-            projection
-                .authorization
-                .as_ref()
-                .map(RegisteredUse::locator),
-            record.span.as_ref().map(RegisteredUse::locator),
-            Some(projection.current.access.registration()),
-            projection
-                .target()
-                .and_then(|target| target.replacement())
-                .map(|access| access.registration()),
-        ])
+    pub(crate) fn view_grants(&self, id: ViewId) -> Result<[Option<Registration>; 4], Error> {
+        Ok(self.projection_index.original(id)?.grants())
     }
+
     pub(crate) fn view_target(&self, nest: NestId, target: UseTarget) -> Option<ViewId> {
         let key = nest.use_identity::<ViewId>(target)?;
         let id = self

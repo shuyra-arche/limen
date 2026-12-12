@@ -261,7 +261,7 @@ impl Custody {
         }
         let qualification = position.retained(id)?.qualification;
         if custody.binding().is_some() {
-            let active = binding.with_view_gates(id, qualification, mode, |view, _| {
+            let active = binding.with_refreshed_view(id, qualification, mode, |view, _| {
                 if view.projection().effect_slot() != effect_slot() {
                     return Err(Error::State);
                 }
@@ -276,7 +276,7 @@ impl Custody {
         if !custody.is_idle() {
             return Err(Error::Scope);
         }
-        let phase = binding.with_view_gates(id, qualification, mode, |view, _| {
+        let phase = binding.with_refreshed_view(id, qualification, mode, |view, _| {
             if view.projection().effect_slot() != effect_slot() {
                 return Err(Error::State);
             }

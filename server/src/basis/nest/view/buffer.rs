@@ -57,19 +57,17 @@ impl ViewAdmission {
         {
             return Err(Error::Scope);
         }
-        self.join(deck.locator(), held, self.qualification, |view, _, open| {
-            let projection = view.projection;
+        self.inspect_open(deck.locator(), held, Error::Scope, |projection| {
             let position = BufferPosition {
                 id: self.id,
                 revision: projection.revision(),
             };
-            if !open
-                || projection.phase() != ViewPhase::Active
+            if projection.phase() != ViewPhase::Active
                 || !projection.rights().covers(rights)
                 || !Rights::READ_WRITE.covers(projection.rights())
                 || !projection.current.access.admits_unit(
                     deck.context(),
-                    self.qualification.id(),
+                    self.qualification().id(),
                     unit,
                 )
                 || expected.is_some_and(|original| original != position)
