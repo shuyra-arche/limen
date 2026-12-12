@@ -185,6 +185,21 @@ limen_user_unit_start:
     ecall
     li t0, 0x40000
     bne a0, t0, .Lbad_unit
+    // Neither replay nor a busy successor may yield a second time.
+    li a7, {request}
+    mv a0, zero
+    li a1, 1
+    li a2, 1
+    ecall
+    li t0, {already_published}
+    bne a0, t0, .Lbad_unit
+    li a7, {request}
+    mv a0, zero
+    li a1, 2
+    li a2, 1
+    ecall
+    li t0, {busy}
+    bne a0, t0, .Lbad_unit
     // Recall the original completed result, then Forget it.
     li a7, {recall}
     mv a0, zero
@@ -198,6 +213,21 @@ limen_user_unit_start:
     mv a0, zero
     ecall
     li t0, 0x60000
+    bne a0, t0, .Lbad_unit
+    // Forget ends observation but preserves the sequence watermark.
+    li a7, {recall}
+    mv a0, zero
+    li a1, 1
+    mv a2, zero
+    ecall
+    li t0, {expired}
+    bne a0, t0, .Lbad_unit
+    li a7, {request}
+    mv a0, zero
+    li a1, 3
+    li a2, 1
+    ecall
+    li t0, {invalid_sequence}
     bne a0, t0, .Lbad_unit
     li a3, 0x6d5
     j .Lexit_unit
@@ -559,6 +589,10 @@ limen_published_plic_wait_second_end:
     .balign 4096
     .popsection
 "#,
+    already_published = const limen_treaty::reply::Transport::AlreadyPublished as u64,
+    busy = const limen_treaty::reply::Transport::Busy as u64,
+    expired = const limen_treaty::reply::Transport::Expired as u64,
+    invalid_sequence = const limen_treaty::reply::Transport::InvalidSequence as u64,
     doorbell_word = const STACK + 8,
     plic_word = const STACK + 16,
     pageable_input = const PAGEABLE_INPUT,

@@ -662,48 +662,53 @@ impl Editor<'_, '_, '_> {
         }
         let qualification = self.qualification;
         let nest = binding.locator();
+        // Only an edit leases native material. Active is an observation.
+        enum Action {
+            Install,
+            Protect,
+            Remove,
+        }
         let step = nest.with_refreshed_view(id, qualification, mode, |mut original, _| {
             if self.work.effects.removing(id) {
                 original.remove();
             }
-            if original.projection().phase() == ViewPhase::Active {
-                let effect = self
-                    .work
-                    .effect(effect_ticket(original.projection(), id)?)?;
-                if effect.phase() != TranslationPhase::Active
-                    || crate::basis::nest::logical_range(effect.range()) != original.range
-                    || rights(effect.access()) != original.projection().rights()
-                {
-                    return Err(Error::State);
-                }
-                if self.root.installed().is_none() {
-                    return Err(Error::Scope);
-                }
-                return Ok(None);
-            }
             let ticket = effect_ticket(original.projection(), id)?;
+            let action = match original.projection().phase() {
+                ViewPhase::Installing => Action::Install,
+                ViewPhase::Protecting => Action::Protect,
+                ViewPhase::Removing => Action::Remove,
+                ViewPhase::Active => {
+                    let effect = self.work.effect(ticket)?;
+                    if effect.phase() != TranslationPhase::Active
+                        || crate::basis::nest::logical_range(effect.range()) != original.range
+                        || rights(effect.access()) != original.projection().rights()
+                    {
+                        return Err(Error::State);
+                    }
+                    return Ok(None);
+                }
+            };
             self.work.lease(ticket)?;
-            Ok(Some((ticket, original.projection().phase())))
+            Ok(Some((ticket, action)))
         })?;
-        let Some((ticket, phase)) = step else {
+        let Some((ticket, action)) = step else {
             return Ok(ViewProgress::Active);
         };
         let translation = self.work.editing_mut(ticket);
-        let result = match phase {
-            ViewPhase::Installing => {
+        let result = match action {
+            Action::Install => {
                 unsafe { self.root.install_translation(translation, mode) }.map(|_| ())
             }
-            ViewPhase::Protecting => {
+            Action::Protect => {
                 unsafe { self.root.advance_protection(translation, mode) }.map(|_| ())
             }
-            ViewPhase::Removing => {
+            Action::Remove => {
                 unsafe { self.root.remove_translation(translation, mode) }.map_err(Error::from)?;
                 if translation.phase() != TranslationPhase::Removed {
                     return Ok(ViewProgress::Pending);
                 }
                 return self.settle_projection(id, mode);
             }
-            ViewPhase::Active => unreachable!("active effects stay in their slots"),
         };
         if let Err(error) = result {
             let error = Error::from(error);
@@ -719,7 +724,7 @@ impl Editor<'_, '_, '_> {
         if translation.phase() != TranslationPhase::Active {
             return Ok(ViewProgress::Pending);
         }
-        if phase == ViewPhase::Installing {
+        if matches!(action, Action::Install) {
             return nest.with_refreshed_view(id, qualification, mode, |mut original, _| {
                 if effect_ticket(original.projection(), id)? != ticket {
                     return Err(Error::State);
