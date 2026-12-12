@@ -7,6 +7,7 @@ mod delivery;
 mod retirement;
 pub(in crate::basis) use delivery::PrivateSeal;
 
+use crate::basis::copy::Publication;
 use crate::{
     basis::{
         cell::{CellPermit, CellStorage, InitializedCell},
@@ -176,7 +177,10 @@ impl<const N: usize> Queue<N> {
                 return Err(Error::Busy);
             }
             match *state.entry(original)? {
-                Message::Published(Payload::Inline(bytes)) => Ok(bytes),
+                Message::Published(Publication {
+                    payload: Payload::Inline(bytes),
+                    ..
+                }) => Ok(bytes),
                 _ => Err(Error::Conflict),
             }
         });
@@ -201,7 +205,7 @@ impl<const N: usize> Queue<N> {
                 let state = self.locked(held, original.scope())?;
                 state.open()?;
                 if state.front(original.scope()) != Some(original)
-                    || !matches!(*state.entry(original)?, Message::Published(Payload::Inline(found)) if found == bytes)
+                    || !matches!(*state.entry(original)?, Message::Published(Publication { payload: Payload::Inline(found), .. }) if found == bytes)
                 {
                     return Err(Error::Conflict);
                 }
@@ -216,6 +220,10 @@ impl<const N: usize> Queue<N> {
 }
 
 impl PayloadRef {
+    pub(in crate::basis) fn message(self) -> MessageId {
+        self.message
+    }
+
     pub(in crate::basis) fn length(self) -> usize {
         self.length
     }

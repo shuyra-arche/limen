@@ -45,6 +45,10 @@ impl State {
     }
 
     pub(super) fn has_binding(&self, binding: BindingRef) -> bool {
+        self.has_local_binding(binding.local())
+    }
+
+    pub(super) fn has_local_binding(&self, binding: LocalBinding) -> bool {
         let slot = self
             .positions
             .resident
@@ -126,6 +130,22 @@ pub(crate) struct BindingRef {
     reference: CageLocator,
     slot: usize,
     generation: Generation,
+}
+
+/// Stored only inside the already validated Cage generation.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) struct LocalBinding {
+    slot: usize,
+    generation: Generation,
+}
+
+impl BindingRef {
+    pub(super) fn local(self) -> LocalBinding {
+        LocalBinding {
+            slot: self.slot,
+            generation: self.generation,
+        }
+    }
 }
 
 impl Binding {

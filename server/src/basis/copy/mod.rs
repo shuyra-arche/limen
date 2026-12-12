@@ -5,14 +5,15 @@ mod payload;
 mod pull;
 mod queue;
 
-pub(crate) use message::Payload;
 pub(crate) use message::claim::{Claim, PullState};
 pub(crate) use message::producer::Producer;
-pub use message::{Bytes, INLINE_BYTES, MessageId, ReservationId};
+pub use message::{Bytes, INLINE_BYTES, MessageId, ProducerId, ReservationId};
+pub(crate) use message::{Payload, Publication};
 pub(in crate::basis) use payload::PayloadRef;
 pub use payload::PayloadSlot;
 pub(super) use payload::PrivateSeal;
-pub use pull::{PullKey, PullOutcome, PullSlot, Receipt};
+pub(crate) use pull::PreparedPull;
+pub use pull::{PullKey, PullOutcome, PullSlot};
 pub(crate) use queue::CloseStep;
 pub(super) use queue::authority::{DeriveSeal, FoundingSeal, IssueSeal};
 pub use queue::authority::{Permit, PublishedQueue, Rights};

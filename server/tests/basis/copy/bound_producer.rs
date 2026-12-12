@@ -1,14 +1,14 @@
-//! Real bound producers, original Unit exit and last-grant closure.
+//! Bound production and proxy delivery across Unit exit and last-grant closure.
 
 use limen_server::basis::copy::Queue;
 use limen_server::cross::admission;
 use {
     limen_server::{
         basis::{
-            cage::{self, CageStorage, LocalHandle, ObjectSlot},
+            cage::{self, CageStorage, CopyDelivery, LocalHandle, ObjectSlot},
             copy::{
-                Error as CopyError, Limits, Permit, QueueId, QueueObservation, QueueOwner,
-                ReservationId, Rights,
+                Error as CopyError, Limits, Permit, ProducerId, PullOutcome, PullSlot, QueueId,
+                QueueObservation, QueueOwner, ReservationId, Rights,
             },
             pend::{HoldingSlot, RootSupply},
             unit::End,
@@ -29,6 +29,8 @@ static OBJECT: ObjectSlot<QueueOwner<2>> = ObjectSlot::new();
 static QUEUE: Queue<2> = Queue::new();
 static ROOT: HoldingSlot<Permit> = HoldingSlot::new();
 static INPUT: TurnLock<Option<(QueueId, LocalHandle)>> = TurnLock::new(None);
+static DESTINATION: TurnLock<Option<(CopyDelivery, bool)>> = TurnLock::new(None);
+static PULL: PullSlot = PullSlot::new();
 static ORIGINAL: TurnLock<Option<ReservationId>> = TurnLock::new(None);
 
 fn abandoned(current: &mut Current) -> u64 {
@@ -62,6 +64,40 @@ fn successor(current: &mut Current) -> u64 {
         .publish_inline_from(current, handle, reservation, b"OK", Fast)
         .unwrap();
     92
+}
+
+fn proxy(current: &mut Current) -> u64 {
+    let (id, handle) = INPUT.acquire(|input| input.unwrap()).unwrap();
+    let (destination, deliver) = DESTINATION.acquire(|slot| slot.take().unwrap()).unwrap();
+    let key = QUEUE
+        .claim_from(current, handle, id, destination, &PULL, Fast)
+        .unwrap();
+    assert!(
+        QUEUE
+            .claim_from(current, handle, id, destination, &PULL, Fast)
+            .unwrap()
+            == key
+    );
+    assert_eq!(QUEUE.advance_claim(id, Fast), Ok(false));
+    if deliver {
+        assert_eq!(QUEUE.receive(key, Fast), Ok(PullOutcome::Delivered));
+    }
+    93
+}
+
+#[inline(never)]
+fn run_proxy(space: &cage::CageOwner, destination: CopyDelivery, deliver: bool) {
+    let runtime = super::execution();
+    DESTINATION
+        .acquire(|slot| assert!(slot.replace((destination, deliver)).is_none()))
+        .unwrap();
+    let unit = unsafe {
+        limen_server::cross::founding::create_in_cage(&runtime.units, proxy, space.reference())
+    }
+    .unwrap();
+    admission::submit(&runtime.units, &runtime.room, unit).unwrap();
+    super::finish(unit, super::dispatch(unit), 93);
+    assert_eq!(runtime.units.reap(unit), Ok(End::Returned { value: 93 }));
 }
 
 fn close(owner: &cage::CageOwner) {
@@ -115,10 +151,48 @@ pub(super) fn check() {
 
     assert_eq!(QUEUE.peek(id, root, Fast), Ok(QueueObservation::Waiting));
     assert!((0..2).any(|_| QUEUE.advance_producer(id, Fast).unwrap()));
+    let ready = QUEUE.peek(id, root, Fast).unwrap();
+    let QueueObservation::Ready { message, length: 2 } = ready else {
+        panic!("missing publication");
+    };
+
+    // The original proxy exits without returning its key. The installed
+    // holding remains live and is shared with the next proxy generation.
+    let old = home.reserve_bytes(id, 2).unwrap();
+    run_proxy(&space, home.copy_delivery(old).unwrap(), false);
+    let lost = PULL.current().unwrap().unwrap();
     assert!(matches!(
-        QUEUE.peek(id, root, Fast),
-        Ok(QueueObservation::Ready { length: 2, .. })
+        QUEUE.receive(lost, Fast),
+        Err(Error::Copy(CopyError::Unit(
+            limen_server::basis::unit::Error::Gone | limen_server::basis::unit::Error::NotLive
+        )))
     ));
+    assert_eq!(QUEUE.service(id, Fast), Ok(ServiceProgress::Open));
+    assert_eq!(lost.recall(), Ok(Some(PullOutcome::Cancelled)));
+    assert_eq!(
+        home.receipts().bytes_result(old),
+        Err(cage::Error::Cancelled)
+    );
+    assert_eq!(QUEUE.peek(id, root, Fast), Ok(ready));
+    home.receipts().forget(old).unwrap();
+    lost.forget().unwrap();
+
+    // A lost successful return survives the proxy, and acknowledging it
+    // cannot consume the independent receiver result.
+    let target = home.reserve_bytes(id, 2).unwrap();
+    run_proxy(&space, home.copy_delivery(target).unwrap(), true);
+    let key = PULL.current().unwrap().unwrap();
+    assert_eq!(lost.recall(), Err(CopyError::Gone));
+    assert_eq!(QUEUE.service(id, Fast), Ok(ServiceProgress::Open));
+    assert_eq!(QUEUE.peek(id, root, Fast), Ok(QueueObservation::Empty));
+    assert_eq!(QUEUE.recover(key, Fast), Ok(PullOutcome::Delivered));
+    key.forget().unwrap();
+    let result = home.receipts().bytes_result(target).unwrap().unwrap();
+    assert_eq!(result.message, message);
+    assert_eq!(result.producer, ProducerId::Unit(next));
+    assert_eq!(result.as_slice(), b"OK");
+    home.receipts().forget(target).unwrap();
+    write("PASS copy proxy exit, exact redelivery and independent receipt\n");
 
     CageSource::from_owner(&space)
         .release(handle, Fast)

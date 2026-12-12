@@ -208,8 +208,10 @@ pub(in super::super) fn check(
         QUEUE.claim(id, b.4, &b.2, second, &CLAIMS[1], Fast),
         Err(DeliveryError::Copy(copy::Error::Busy))
     ));
-    assert!(
-        matches!(QUEUE.receive(winner,Fast),Ok(PullOutcome::Delivered(receipt)) if receipt.message==message)
+    assert_eq!(QUEUE.receive(winner, Fast), Ok(PullOutcome::Delivered));
+    assert_eq!(
+        a.2.receipts().bytes_result(first).unwrap().unwrap().message,
+        message
     );
     assert!(CLAIMS[1].current().unwrap().is_none());
     assert!(b.2.receipts().bytes_result(second).unwrap().is_none());

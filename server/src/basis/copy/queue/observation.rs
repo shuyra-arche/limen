@@ -172,7 +172,7 @@ impl<const N: usize> Queue<N> {
                 Message::Reserved(_) => QueueObservation::Waiting,
                 Message::Published(message) => QueueObservation::Ready {
                     message: MessageId(key),
-                    length: message.length(),
+                    length: message.payload.length(),
                 },
                 Message::Claimed(..) => QueueObservation::Claimed,
             })

@@ -1,5 +1,6 @@
 //! Bounded original reservation discovery and closed-queue settlement.
 
+use crate::basis::copy::Publication;
 use crate::{
     basis::pend::{HOLDING_PINS, HOLDING_TURNS},
     utils::sync::treaty::{TurnMode, TurnWorkspace},
@@ -145,9 +146,10 @@ impl<const N: usize> Queue<N> {
             };
             match *state.entry(key)? {
                 Message::Claimed(_, claim) => Ok(Work::Claim(claim.request)),
-                Message::Published(Payload::Snapshot(payload)) => {
-                    Ok(Work::Payload(MessageId(key), payload))
-                }
+                Message::Published(Publication {
+                    payload: Payload::Snapshot(payload),
+                    ..
+                }) => Ok(Work::Payload(MessageId(key), payload)),
                 _ => {
                     state.remove(key);
                     Ok(Work::Pending)
@@ -166,7 +168,7 @@ impl<const N: usize> Queue<N> {
                 plan.acquire(mode, |held| {
                     let state = self.locked(held, id)?;
                     if state.front(id) != Some(message.0)
-                        || !matches!(*state.entry(message.0)?, Message::Published(Payload::Snapshot(found)) if found == payload)
+                        || !matches!(*state.entry(message.0)?, Message::Published(Publication { payload: Payload::Snapshot(found), .. }) if found == payload)
                     {
                         return Ok(CloseStep::Pending);
                     }

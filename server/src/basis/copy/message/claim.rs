@@ -1,17 +1,46 @@
 //! Original claimed head and its exact relation to Pull history.
 use crate::basis::copy::{
-    Error, MessageId, Payload, Permit, PullKey, PullOutcome, Queue, QueueId, message::Message,
+    Error, MessageId, Payload, Permit, Publication, PullKey, PullOutcome, Queue, QueueId,
+    message::Message,
 };
 use crate::{
-    basis::{cage::CopyDelivery, pend::HoldingAccess},
-    utils::{identity::treaty::Key, sync::treaty::TurnAccess},
+    basis::{cage::CopyDelivery, pend::HoldingAccess, unit::UnitLocator},
+    utils::{
+        identity::treaty::Key,
+        sync::treaty::{TurnAccess, TurnPlan},
+    },
 };
 
 #[derive(Clone, Copy)]
 pub(crate) struct Claim {
+    pub(crate) unit: Option<UnitLocator>,
     pub(crate) request: PullKey,
     pub(crate) authority: HoldingAccess<Permit>,
     pub(crate) destination: CopyDelivery,
+}
+
+impl Claim {
+    pub(crate) fn plan_consumer(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        if let Some(unit) = self.unit {
+            unit.plan(plan);
+        }
+        Ok(self.authority.plan_authority(plan)?)
+    }
+
+    pub(crate) fn check_consumer(
+        self,
+        held: &mut TurnAccess<'_>,
+        id: QueueId,
+        planned: Result<(), Error>,
+    ) -> Result<(), Error> {
+        if let Some(unit) = self.unit {
+            unit.require_live(held)?;
+        }
+        planned?;
+        self.authority
+            .resolve(held)?
+            .check(id, crate::basis::copy::Rights::PULL)
+    }
 }
 
 pub(crate) enum PullState {
@@ -29,7 +58,7 @@ impl<const N: usize> Queue<N> {
         state.open()?;
         let key = state.front(id).ok_or(Error::Busy)?;
         match *state.entry(key)? {
-            Message::Published(payload) => Ok((MessageId(key), payload)),
+            Message::Published(publication) => Ok((MessageId(key), publication.payload)),
             _ => Err(Error::Busy),
         }
     }
@@ -43,7 +72,7 @@ impl<const N: usize> Queue<N> {
         self.locked(held, original.0.scope())
             .expect("preflighted queue")
             .claim(original.0, claim);
-        claim.request.publish(held, original);
+        claim.request.publish(held, original, claim);
     }
 
     pub(crate) fn discover_claim(&self, request: PullKey) -> Result<PullState, Error> {
@@ -57,7 +86,7 @@ impl<const N: usize> Queue<N> {
         }
         let claim = self.inspect(id, |state| Self::claim_at(state, message.0, request))?;
         match claim {
-            Ok((payload, claim)) => Ok(PullState::Claimed(message, payload, claim)),
+            Ok((publication, claim)) => Ok(PullState::Claimed(message, publication.payload, claim)),
             Err(error) => request.recall()?.map(PullState::Finished).ok_or(error),
         }
     }
@@ -79,7 +108,7 @@ impl<const N: usize> Queue<N> {
         held: &mut TurnAccess<'_>,
         message: MessageId,
         request: PullKey,
-    ) -> Result<(Payload, Claim), Error> {
+    ) -> Result<(Publication, Claim), Error> {
         let state = self.locked(held, message.queue())?;
         state.open()?;
         Self::claim_at(state, message.0, request)
@@ -92,8 +121,8 @@ impl<const N: usize> Queue<N> {
         request: PullKey,
     ) -> Result<(bool, Payload, Claim), Error> {
         let state = self.locked(held, message.queue())?;
-        let (payload, claim) = Self::claim_at(state, message.0, request)?;
-        Ok((state.closing(), payload, claim))
+        let (publication, claim) = Self::claim_at(state, message.0, request)?;
+        Ok((state.closing(), publication.payload, claim))
     }
 
     pub(crate) fn settle_claim(
@@ -105,10 +134,7 @@ impl<const N: usize> Queue<N> {
     ) {
         let state = self.locked(held, message.queue()).expect("validated queue");
         match result {
-            PullOutcome::Delivered(receipt) => {
-                assert_eq!(receipt.message, message);
-                state.deliver_claim(message.0, request, receipt.length);
-            }
+            PullOutcome::Delivered => state.deliver_claim(message.0, request),
             PullOutcome::Cancelled => {
                 state.restore_claim(message.0, request);
             }
@@ -120,16 +146,16 @@ impl<const N: usize> Queue<N> {
         state: &crate::basis::copy::queue::State<N>,
         message: Key<QueueId>,
         request: PullKey,
-    ) -> Result<(Payload, Claim), Error> {
+    ) -> Result<(Publication, Claim), Error> {
         if state.front(message.scope()) != Some(message) {
             return Err(Error::Conflict);
         }
-        let Message::Claimed(payload, claim) = *state.entry(message)? else {
+        let Message::Claimed(publication, claim) = *state.entry(message)? else {
             return Err(Error::Conflict);
         };
         if claim.request != request {
             return Err(Error::Conflict);
         }
-        Ok((payload, claim))
+        Ok((publication, claim))
     }
 }

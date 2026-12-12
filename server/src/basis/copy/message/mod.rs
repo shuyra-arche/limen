@@ -2,7 +2,11 @@
 
 use crate::utils::identity::treaty::Key;
 
-use crate::basis::copy::{Error, Producer, QueueId};
+use crate::basis::{
+    copy::{Error, Producer, QueueId},
+    pend::PendId,
+    unit::UnitId,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReservationId(pub(in crate::basis::copy) Key<QueueId>);
@@ -36,11 +40,25 @@ impl Payload {
     }
 }
 
+/// Historical provenance only. For a trusted producer the original grant
+/// identifies the source and MessageId identifies its exact reservation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProducerId {
+    Unit(UnitId),
+    Kernel(PendId),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Publication {
+    pub(crate) producer: ProducerId,
+    pub(crate) payload: Payload,
+}
+
 #[derive(Clone, Copy)]
 pub(in crate::basis::copy) enum Message {
     Reserved(Producer),
-    Published(Payload),
-    Claimed(Payload, Claim),
+    Published(Publication),
+    Claimed(Publication, Claim),
 }
 
 /// Physically prepaid storage for an inline payload or byte result.

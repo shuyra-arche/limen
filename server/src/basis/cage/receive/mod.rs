@@ -9,13 +9,11 @@ pub mod consent;
 mod copy;
 mod delivery;
 
-use crate::basis::copy::Bytes;
-pub(crate) use copy::CopyDelivery;
-pub use copy::CopyReceive;
 use copy::CopyTarget;
 use copy::PayloadPositions;
 pub(in crate::basis) use copy::PayloadReceiveSeal;
 pub use copy::PayloadResult;
+pub use copy::{BytesResult, CopyDelivery, CopyReceive};
 
 pub(in crate::basis) use delivery::ReceiveSeal;
 pub(crate) use delivery::{Delivery, InitialDelivery};
@@ -87,11 +85,11 @@ pub(super) enum Received {
     Grant(LocalHandle),
     Initial(InitialHandles),
     Bytes {
-        target: CopyTarget,
-        bytes: Bytes,
+        maximum: usize,
+        result: BytesResult,
     },
     Payload {
-        target: CopyTarget,
+        maximum: usize,
         result: PayloadResult,
     },
 }
@@ -101,8 +99,12 @@ impl Received {
         match self {
             Self::Grant(_) => Shape::Grant,
             Self::Initial(group) => Shape::Initial(group.count),
-            Self::Bytes { target, .. } => Shape::Bytes(target),
-            Self::Payload { target, .. } => Shape::Payload(target),
+            Self::Bytes { maximum, result } => {
+                Shape::Bytes(CopyTarget::delivered(result.message, maximum))
+            }
+            Self::Payload { maximum, result } => {
+                Shape::Payload(CopyTarget::delivered(result.message(), maximum))
+            }
         }
     }
 }
@@ -137,7 +139,7 @@ impl ReceiveState {
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Audience {
     Owner,
-    Binding(BindingRef),
+    Binding(super::binding::LocalBinding),
 }
 
 pub(super) struct ReceivePosition {
@@ -388,7 +390,7 @@ impl State {
             .enumerate()
             .find(|(_, receipt)| {
                 !matches!(receipt.state, ReceiveState::Vacant)
-                    && matches!(receipt.audience, Audience::Binding(binding) if !self.has_binding(binding))
+                    && matches!(receipt.audience, Audience::Binding(binding) if !self.has_local_binding(binding))
             })
             .map(|(index, receipt)| (index, receipt.state));
         let Some((index, original)) = retired else {
@@ -411,7 +413,7 @@ impl State {
         let receipt = self.receipt(receive)?;
         let audience = receipt.audience;
         let handle = receipt.state.destination()?;
-        if matches!(audience, Audience::Binding(binding) if !self.has_binding(binding)) {
+        if matches!(audience, Audience::Binding(binding) if !self.has_local_binding(binding)) {
             return Err(Error::StaleBinding);
         }
         Ok(handle)
@@ -445,7 +447,7 @@ impl CageLocator {
         binding: BindingRef,
     ) -> Result<LocalReceive, Error> {
         let state = self.source_state(held, Some(binding))?;
-        state.reserve(self.id(), Audience::Binding(binding), Shape::Grant)
+        state.reserve(self.id(), Audience::Binding(binding.local()), Shape::Grant)
     }
 
     pub(crate) fn result_bound(
@@ -458,7 +460,7 @@ impl CageLocator {
             return Err(Error::StaleReceive);
         }
         self.source_state(held, Some(binding))?
-            .result(receive, Audience::Binding(binding))
+            .result(receive, Audience::Binding(binding.local()))
     }
 
     pub(crate) fn cancel_bound(
@@ -471,7 +473,7 @@ impl CageLocator {
             return Err(Error::StaleReceive);
         }
         self.source_state(held, Some(binding))?
-            .cancel(receive, Audience::Binding(binding))
+            .cancel(receive, Audience::Binding(binding.local()))
     }
 
     pub(crate) fn forget_bound(
@@ -484,7 +486,7 @@ impl CageLocator {
             return Err(Error::StaleReceive);
         }
         self.source_state(held, Some(binding))?
-            .forget(receive, Audience::Binding(binding))
+            .forget(receive, Audience::Binding(binding.local()))
     }
 }
 

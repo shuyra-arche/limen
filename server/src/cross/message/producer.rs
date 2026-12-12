@@ -17,8 +17,7 @@ use crate::{
 fn capture(current: &Current, handle: LocalHandle) -> Result<(Admission<Permit>, Producer), Error> {
     let cage = current.cage_source()?.ok_or(SourceError::Protection)?;
     let source = HoldingSource::from((cage, handle)).discover()?;
-    let (units, unit) = current.source_unit();
-    let unit = units.locator(unit).map_err(SourceError::from)?;
+    let unit = source.unit()?.ok_or(SourceError::Protection)?;
     let producer = Producer::bound(source.candidate(), unit);
     Ok((source, producer))
 }

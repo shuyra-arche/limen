@@ -47,6 +47,10 @@ impl<B: Send + 'static, M: Send + 'static, S: Send + 'static> Pool<B, M, S> {
 }
 
 impl UnitLocator {
+    pub(crate) fn id(self) -> UnitId {
+        self.id
+    }
+
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
         self.owner.plan(plan);
     }

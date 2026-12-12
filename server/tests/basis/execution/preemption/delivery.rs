@@ -131,7 +131,7 @@ pub(super) fn receive(current: &mut Current) {
         .claim(queue.id, queue.pull, &cage, bytes, &REQUEST, Slow)
         .unwrap();
     let delivery = QUEUE.receive(request, Slow).unwrap();
-    assert!(matches!(delivery, PullOutcome::Delivered(_)));
+    assert!(matches!(delivery, PullOutcome::Delivered));
     assert_eq!(request.recall(), Ok(Some(delivery)));
     assert_eq!(
         cage.receipts()
