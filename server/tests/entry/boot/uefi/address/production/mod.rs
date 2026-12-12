@@ -62,6 +62,13 @@ const ARENA: usize = 2 * TABLES + 4 + 32 + 1;
 static WINDOW: window::Window<ARENA> = window::Window::new();
 #[path = "../../../material/runtime.rs"]
 mod runtime;
+const COUNT: usize = 2;
+fn storage(i: usize) -> &'static runtime::Storage {
+    [&PRIMARY, &SECONDARY][i]
+}
+fn minor(i: usize) -> &'static Minor {
+    [&MINOR][i]
+}
 static PRIMARY: runtime::Storage = runtime::Storage::new(primary_trap());
 static SECONDARY: runtime::Storage = runtime::Storage::new(peer_trap());
 #[cfg(target_arch = "aarch64")]
@@ -282,11 +289,10 @@ unsafe impl boot::Platform for Machine {
         ];
         let geometry = unsafe {
             runtime::geometry(
-                boot.processor(),
-                peer,
+                [boot.processor(), peer],
                 slot_base,
                 Pages::new(base, slot_base as u128).unwrap(),
-                &retained,
+                retained,
                 inherited,
                 Pages::new(direct.start().get(), direct.end().get().into()).unwrap(),
                 Pages::new(arguments as u64, (arguments + 2 * PAGE) as u128).unwrap(),
@@ -319,7 +325,7 @@ unsafe impl boot::Platform for Machine {
             protected,
         } = self;
         let peer = uefi_fixture::target();
-        runtime::check(peer, protected);
+        runtime::check(protected);
         let base = ram.start().get() as usize;
         let stable = base + TABLES * PAGE;
         let user_pages = stable + TABLES * PAGE;
@@ -434,11 +440,18 @@ unsafe impl boot::Platform for Machine {
             let (_, depth) = machine.low();
             unsafe { revoke_writers(lower, depth, arguments) };
         };
-        let wake = |id, entry, argument| {
+        let wake = |minor: &'static Minor, id, entry, argument| {
             assert_eq!(id, peer);
-            unsafe { MINOR.start(peer, entry, argument, &mut startup) }.unwrap();
+            match unsafe { minor.start(peer, entry, argument, &mut startup) } {
+                Ok(()) => {}
+                Err(metal::processor::treaty::StartError::Unconfirmed(_)) => {
+                    return boot::Delivery::Unknown;
+                }
+                Err(_) => return boot::Delivery::Refused,
+            }
             wait(ticks_per_second, || MINOR.ready());
             uefi_fixture::inspect_started(&startup, peer);
+            boot::Delivery::Accepted
         };
         unsafe { successor.installed(major, installed, buffer, close, wake) }
     }

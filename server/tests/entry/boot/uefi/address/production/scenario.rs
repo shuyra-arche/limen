@@ -24,7 +24,7 @@ pub(super) unsafe fn installed(
     grant: HoldingAccess<DeckPermit>,
     funding: Funding,
     ticks_per_second: u64,
-) -> Installed {
+) -> Installed<3, 2, 3, 2> {
     let image = user::image();
     unsafe {
         observer::observe(observer::Probe {
@@ -35,7 +35,8 @@ pub(super) unsafe fn installed(
             ticks_per_second,
             finish: guest::finish,
             primary_stack: runtime::addresses()[1],
-            peer_stack: MINOR.stack_range().start,
+            peers: 1,
+            peer_stack: Some(MINOR.stack_range().start),
             entry: image.entry,
             close: false,
         })

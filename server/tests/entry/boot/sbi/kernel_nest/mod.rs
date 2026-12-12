@@ -131,11 +131,10 @@ unsafe impl boot::Platform for Machine {
         ];
         let geometry = unsafe {
             production::runtime::geometry(
-                boot.processor(),
-                production::peer(boot),
+                production::identities(boot),
                 STABLE as u64 + 0x40000,
                 Pages::new(PAGE, 1 << 38).unwrap(),
-                &retained,
+                retained,
                 // Full inherited Sv39 root branch, including vacant leaves.
                 Pages::new(2 << 30, 3 << 30).unwrap(),
                 Pages::new(end, (end + PAGE).into()).unwrap(),
@@ -157,7 +156,7 @@ unsafe impl boot::Platform for Machine {
         cage: CageOwner,
         successor: boot::Successor<Self>,
     ) -> ! {
-        production::runtime::check(production::peer(boot), self.0);
+        production::runtime::check(self.0);
         construct(boot, major, cage, Some(successor))
     }
     unsafe fn install_minor(processor: usize) {

@@ -58,7 +58,7 @@ impl Seal {
 
     /// Establish the first Room without admitting any processor to it.
     /// The normal founding and Submit paths can already leave K Ready.
-    pub fn establish<const A: usize, const P: usize, const S: usize>(
+    pub fn establish<const A: usize, const P: usize, const S: usize, const D: usize>(
         &mut self,
         major: Major,
         binding: Binding,
@@ -66,8 +66,8 @@ impl Seal {
         records: &'static mut [UnitRecord<KernelBinding>],
         admissions: &'static mut Admissions<A>,
         participants: &'static mut Participants<P>,
-        dispatchers: &'static mut Dispatchers<Occupancy, P>,
-    ) -> Result<(UnitPool, Room, DispatchSet<Occupancy>), EstablishFailure<A, P, S>> {
+        dispatchers: &'static mut Dispatchers<Occupancy, D>,
+    ) -> Result<(UnitPool, Room, DispatchSet<Occupancy>), EstablishFailure<A, P, S, D>> {
         if self.early_stack.len() != treaty::stack::MAJOR
             || self.scope.is_some()
             || treaty::try_current_processor() != Some(self.major)

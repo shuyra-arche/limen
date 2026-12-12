@@ -30,13 +30,14 @@ pub struct EstablishFailure<
     const ADMISSIONS: usize,
     const PARTICIPANTS: usize,
     const STACKS: usize = 2,
+    const D: usize = PARTICIPANTS,
 > {
     pub major: Major,
     pub stacks: &'static mut Stacks<STACKS>,
     pub records: &'static mut [UnitRecord<KernelBinding>],
     pub admissions: &'static mut Admissions<ADMISSIONS>,
     pub participants: &'static mut Participants<PARTICIPANTS>,
-    pub dispatchers: &'static mut Dispatchers<Occupancy, PARTICIPANTS>,
+    pub dispatchers: &'static mut Dispatchers<Occupancy, D>,
     pub reason: EstablishError,
 }
 
@@ -72,6 +73,7 @@ pub fn establish_with_stacks<
     const ADMISSIONS: usize,
     const PARTICIPANTS: usize,
     const STACKS: usize,
+    const D: usize,
 >(
     major: Major,
     profile: KernelProfile,
@@ -79,10 +81,10 @@ pub fn establish_with_stacks<
     records: &'static mut [UnitRecord<KernelBinding>],
     admissions: &'static mut Admissions<ADMISSIONS>,
     participants: &'static mut Participants<PARTICIPANTS>,
-    dispatchers: &'static mut Dispatchers<Occupancy, PARTICIPANTS>,
+    dispatchers: &'static mut Dispatchers<Occupancy, D>,
 ) -> Result<
     (UnitPool, Room, DispatchSet<Occupancy>),
-    EstablishFailure<ADMISSIONS, PARTICIPANTS, STACKS>,
+    EstablishFailure<ADMISSIONS, PARTICIPANTS, STACKS, D>,
 > {
     establish_qualified(
         major,
@@ -97,17 +99,22 @@ pub fn establish_with_stacks<
 
 /// Establish the Context profile on the same Major that owns the actual
 /// installed root. A rejection returns every original, still-unused supply.
-pub fn establish_in<const ADMISSIONS: usize, const PARTICIPANTS: usize, const STACKS: usize>(
+pub fn establish_in<
+    const ADMISSIONS: usize,
+    const PARTICIPANTS: usize,
+    const STACKS: usize,
+    const D: usize,
+>(
     major: Major,
     binding: Binding,
     stacks: &'static mut Stacks<STACKS>,
     records: &'static mut [UnitRecord<KernelBinding>],
     admissions: &'static mut Admissions<ADMISSIONS>,
     participants: &'static mut Participants<PARTICIPANTS>,
-    dispatchers: &'static mut Dispatchers<Occupancy, PARTICIPANTS>,
+    dispatchers: &'static mut Dispatchers<Occupancy, D>,
 ) -> Result<
     (UnitPool, Room, DispatchSet<Occupancy>),
-    EstablishFailure<ADMISSIONS, PARTICIPANTS, STACKS>,
+    EstablishFailure<ADMISSIONS, PARTICIPANTS, STACKS, D>,
 > {
     establish_qualified(
         major,
@@ -125,17 +132,22 @@ enum Start {
     Installed(Binding),
 }
 
-fn establish_qualified<const ADMISSIONS: usize, const PARTICIPANTS: usize, const STACKS: usize>(
+fn establish_qualified<
+    const ADMISSIONS: usize,
+    const PARTICIPANTS: usize,
+    const STACKS: usize,
+    const D: usize,
+>(
     major: Major,
     admission: Start,
     stacks: &'static mut Stacks<STACKS>,
     records: &'static mut [UnitRecord<KernelBinding>],
     admissions: &'static mut Admissions<ADMISSIONS>,
     participants: &'static mut Participants<PARTICIPANTS>,
-    dispatchers: &'static mut Dispatchers<Occupancy, PARTICIPANTS>,
+    dispatchers: &'static mut Dispatchers<Occupancy, D>,
 ) -> Result<
     (UnitPool, Room, DispatchSet<Occupancy>),
-    EstablishFailure<ADMISSIONS, PARTICIPANTS, STACKS>,
+    EstablishFailure<ADMISSIONS, PARTICIPANTS, STACKS, D>,
 > {
     let profile = match &admission {
         Start::Early(profile) => *profile,
@@ -160,7 +172,9 @@ fn establish_qualified<const ADMISSIONS: usize, const PARTICIPANTS: usize, const
         Some(EstablishError::Unsupported)
     } else if !treaty::can_switch() || !turn_capacity().is_some_and(|n| n >= settlement_nodes) {
         Some(EstablishError::SettlementSupply)
-    } else if STACKS == 0
+    } else if D == 0
+        || PARTICIPANTS < D
+        || STACKS == 0
         || !stacks.allows(deck)
         || !dispatchers.complete()
         || !Units::accepts(records)

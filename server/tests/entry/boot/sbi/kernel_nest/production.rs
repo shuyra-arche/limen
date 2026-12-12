@@ -36,7 +36,7 @@ pub(super) struct Funding {
     routes: pend::Funding<Grant>,
     units: pend::Funding<UnitPermit>,
     clock: Counter<'static>,
-    pub(super) minor: (usize, HartService),
+    hsm: Option<HartService>,
 }
 
 pub(super) fn fund(boot: &guest::Boot<'_>, allowance: &Allowance) -> Funding {
@@ -68,14 +68,14 @@ pub(super) fn fund(boot: &guest::Boot<'_>, allowance: &Allowance) -> Funding {
         .find(|entry| entry.occupant == limen_server::entry::boot::Occupant::MajorStack)
         .unwrap()
         .physical;
-    let peer = peer(boot);
-    let hsm = boot
-        .sbi_services()
-        .hart_state_management()
-        .unwrap()
-        .unwrap();
+    let hsm = (COUNT > 1).then(|| {
+        boot.sbi_services()
+            .hart_state_management()
+            .unwrap()
+            .unwrap()
+    });
     Funding {
-        minor: (peer, hsm),
+        hsm,
         early_stack,
         routes,
         units,
@@ -87,12 +87,28 @@ static BOOT_HOOK: hook::Binding<()> =
     hook::Binding::new((), |_, _| unreachable!("all lines masked"));
 #[path = "../../material/runtime.rs"]
 pub(super) mod runtime;
-static PRIMARY: runtime::Storage =
-    runtime::Storage::new(RuntimeTrap::new(BOOT_HOOK.entry(), Sources::All));
-static SECONDARY: runtime::Storage =
-    runtime::Storage::new(RuntimeTrap::new(BOOT_HOOK.entry(), Sources::All));
-static MINOR_LOCAL: LocalStorage<8> = LocalStorage::with_idle(Supply::new());
-static MINOR: Minor = unsafe { Minor::mapped(runtime::PEER_MINOR, &MINOR_LOCAL) };
+const COUNT: usize = crate::PROCESSORS;
+static SLOTS: [runtime::Storage; COUNT] =
+    [const { runtime::Storage::new(RuntimeTrap::new(BOOT_HOOK.entry(), Sources::All)) }; COUNT];
+fn storage(i: usize) -> &'static runtime::Storage {
+    &SLOTS[i]
+}
+static LOCALS: [LocalStorage<8>; COUNT - 1] =
+    [const { LocalStorage::with_idle(Supply::new()) }; COUNT - 1];
+static mut MINORS: MaybeUninit<[Minor; COUNT - 1]> = MaybeUninit::uninit();
+fn minor(i: usize) -> &'static Minor {
+    unsafe { &(&*(&raw const MINORS)).assume_init_ref()[i] }
+}
+unsafe fn prepare_minors() {
+    unsafe {
+        (&mut *(&raw mut MINORS)).write(core::array::from_fn(|i| {
+            Minor::mapped(
+                runtime::PEER_MINOR + i * metal::memory::mmu::internal::layout::WIDTH as usize,
+                &LOCALS[i],
+            )
+        }));
+    }
+}
 #[repr(align(4096))]
 struct Page([u8; PAGE as usize]);
 static mut USER_STACK_PAGE: Page = Page([0; PAGE as usize]);
@@ -227,17 +243,21 @@ pub(super) fn map_user(tree: &mut tables::Trees) {
     );
 }
 
-pub(super) fn peer(boot: &guest::Boot<'_>) -> usize {
-    let peer = (0..2)
-        .find(|processor| {
-            *processor != boot.processor()
-                && boot
-                    .riscv_cpus()
-                    .cpu(*processor as u64)
-                    .is_some_and(|cpu| cpu.enabled())
-        })
-        .unwrap();
-    peer
+pub(super) fn identities(boot: &guest::Boot<'_>) -> [usize; COUNT] {
+    let cpus = boot.riscv_cpus();
+    let major = boot.processor();
+    let mut ids = cpus
+        .candidates()
+        .filter(|cpu| cpu.enabled())
+        .map(|cpu| usize::try_from(cpu.id()).unwrap())
+        .filter(|id| *id != major);
+    core::array::from_fn(|i| {
+        if i == 0 {
+            major
+        } else {
+            ids.next().expect("required enabled processor")
+        }
+    })
 }
 static mut BOOT_TABLES: Option<(
     &'static mut private_stack::ResidentCustody,
@@ -256,7 +276,8 @@ pub(super) fn enter(
     (funding, early_tables): (&Funding, tables::BootTables),
 ) -> ! {
     let binding = custody.execution_binding();
-    let (peer, hsm) = funding.minor;
+    let hsm = funding.hsm;
+    unsafe { prepare_minors() };
     let ticks_per_second = funding.clock.clock().frequency().get();
     assert!(funding.clock.clock().sample().is_some());
     let image = Image {
@@ -270,7 +291,7 @@ pub(super) fn enter(
     };
     unsafe {
         runtime::install();
-        (&raw mut HARDWARE).write(Some((original, peer, hsm, funding.early_stack)));
+        (&raw mut HARDWARE).write(Some((original, hsm, funding.early_stack)));
         observer::observe(observer::Probe {
             check_context,
             stop,
@@ -279,7 +300,8 @@ pub(super) fn enter(
             ticks_per_second,
             finish: guest::finish,
             primary_stack: runtime::addresses()[1],
-            peer_stack: MINOR.stack_range().start,
+            peers: COUNT - 1,
+            peer_stack: (COUNT > 1).then(|| minor(0).stack_range().start),
             entry: USER_TEXT,
             close: crate::CLOSE_BEFORE_ENTER,
         });
@@ -309,14 +331,18 @@ pub(super) fn enter(
             (&raw mut BOOT_TABLES).write(Some((custody, early_tables, loader)));
         }
     };
-    let wake = |id, entry, argument| {
-        assert_eq!(id, peer);
-        unsafe { MINOR.start(peer, entry, argument, &mut Startup::Sbi(hsm)) }.unwrap();
+    let wake = |minor: &'static Minor, id, entry, argument| {
+        use metal::processor::treaty::StartError;
+        match unsafe { minor.start(id, entry, argument, &mut Startup::Sbi(hsm.unwrap())) } {
+            Ok(()) => boot::Delivery::Accepted,
+            Err(StartError::Unconfirmed(_)) => boot::Delivery::Unknown,
+            Err(_) => boot::Delivery::Refused,
+        }
     };
     unsafe { successor.installed(major, installed, buffer, close, wake) }
 }
 
-type Hardware = (Context, usize, HartService, metal::model::PhysicalRange);
+type Hardware = (Context, Option<HartService>, metal::model::PhysicalRange);
 static mut HARDWARE: Option<Hardware> = None;
 fn hardware() -> Hardware {
     unsafe { (&raw const HARDWARE).read().unwrap() }
@@ -325,16 +351,21 @@ fn check_context() {
     assert_eq!(Context::current(), Some(hardware().0));
 }
 fn stop() -> ! {
-    unsafe { hardware().2.stop_current() }.unwrap()
+    unsafe { hardware().1.unwrap().stop_current() }.unwrap()
 }
 fn stopped() -> bool {
-    let (_, peer, hsm, _) = hardware();
-    hsm.is_stopped(peer).unwrap()
+    runtime::processors()
+        .iter()
+        .skip(1)
+        .all(|p| hardware().1.unwrap().is_stopped(p.id.get()).unwrap())
 }
 pub(super) fn install_minor(processor: usize) {
-    assert_eq!(processor, hardware().1);
+    let index = runtime::processors()[1..]
+        .iter()
+        .position(|p| p.id.get() == processor)
+        .unwrap();
     check_context();
-    assert_eq!(MINOR.stack_range().start, runtime::addresses()[1]);
+    assert_eq!(minor(index).stack_range().start, runtime::addresses()[1]);
     unsafe { runtime::install() };
 }
 fn time() -> u64 {
@@ -344,7 +375,7 @@ fn time() -> u64 {
 }
 
 pub(super) fn retire(runtime: boot::Departure) {
-    let mut stack_departed = limen_server::entry::boot::Retirement::new(hardware().3);
+    let mut stack_departed = limen_server::entry::boot::Retirement::new(hardware().2);
     assert!(runtime.record_stack_departure(&mut stack_departed));
     let mut other =
         limen_server::entry::boot::Retirement::new(super::extent(ROUTE_RAM, ROUTE_RAM + PAGE));

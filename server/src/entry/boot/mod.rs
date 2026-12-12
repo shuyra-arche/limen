@@ -1,8 +1,8 @@
 //! Server startup begins in [major]. The primary freezes the layout before
 //! the native root switch. [Successor::installed] founds the Room and Units,
-//! closes the Start writer, launches the peer and switches to its own Minor.
-//! Only major::arrive can Seal and hand work to K. The peer enters through
-//! minor::enter and waits on its own stack. Both attach and run the same
+//! closes the Start writer, launches admitted peers and switches to its own Minor.
+//! Only major::arrive can Seal and hand work to K. Each peer enters through
+//! minor::enter and waits on its own stack. All attach and run the same
 //! ordinary execution dispatcher.
 mod founding;
 mod major;
@@ -11,6 +11,7 @@ pub use founding::{Payload, Supply};
 #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 pub use major::major;
 pub use major::{Geometry, Installed, Platform, Successor};
+pub use minor::{Delivery, Launch};
 pub use seal::Departure;
 native_fixture! {
     #[path = "../../../tests/entry/boot/observer.rs"]

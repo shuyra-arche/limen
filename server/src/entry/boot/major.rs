@@ -11,11 +11,11 @@ use crate::{
 };
 use core::{marker::PhantomData, mem::MaybeUninit};
 use metal::{
-    memory::mmu::internal::layout::{Input, Pages, Plan},
-    processor::treaty::{Major, ProcessorId, RuntimeEntry, Terminal},
+    memory::mmu::internal::layout::{Input, Pages, Plan, Processor},
+    processor::treaty::{Major, RuntimeEntry, Terminal},
 };
 
-/// Machine operations for the two-processor startup profile.
+/// Machine operations for the admitted processor set.
 ///
 /// # Safety
 /// Preserve all resident storage across root changes. Each native start
@@ -42,7 +42,7 @@ pub unsafe trait Platform: Sized + 'static {
 
 pub struct Geometry {
     pub input: Input<'static>,
-    pub retained: [Pages; 3],
+    pub retained: &'static [Pages],
     pub protected: Pages,
     pub position: &'static mut MaybeUninit<Plan<'static>>,
 }
@@ -50,15 +50,15 @@ pub struct Geometry {
 /// The original launch, issued only after successful layout validation.
 pub struct Successor<P> {
     seal: Seal,
-    peer: ProcessorId,
+    peers: &'static [Processor<'static>],
     terminal: Terminal,
     platform: PhantomData<P>,
 }
 
-pub struct Installed {
+pub struct Installed<const S: usize, const A: usize, const P: usize, const D: usize> {
     pub binding: Binding,
     pub grant: HoldingAccess<DeckPermit>,
-    pub supply: Supply,
+    pub supply: Supply<S, A, P, D>,
     pub payload: Payload,
     pub time: fn() -> u64,
     pub ticks_per_second: u64,
@@ -71,7 +71,7 @@ pub fn major<P: Platform>(admission: metal::boot::treaty::Admission<'_>) -> ! {
     let mut boot = Boot::from_major(admission);
     let major = boot.take_major().expect("Major");
     let seed = boot.take_root_cage_seed().unwrap();
-    let processor = ProcessorId::new(boot.processor());
+    let processor = metal::processor::treaty::ProcessorId::new(boot.processor());
     let (machine, geometry) = unsafe { P::reserve(&boot) };
     let Geometry {
         input,
@@ -80,12 +80,8 @@ pub fn major<P: Platform>(admission: metal::boot::treaty::Admission<'_>) -> ! {
         position,
     } = geometry;
     assert_eq!(input.major, processor);
-    let [primary, secondary] = input.processors else {
-        panic!("processor supply")
-    };
-    assert_eq!(primary.id, processor);
-    let peer = secondary.id;
-    let plan = super::layout::prepare(input, &retained, &[protected]).expect("Runtime Layout");
+    let peers = input.processors.get(1..).expect("missing Major");
+    let plan = super::layout::prepare(input, retained, &[protected]).expect("Runtime Layout");
     position.write(plan);
 
     // No root loan or permanent record issue before the complete windows
@@ -93,7 +89,7 @@ pub fn major<P: Platform>(admission: metal::boot::treaty::Admission<'_>) -> ! {
     let cage = seed.publish(&HOME).ok().unwrap();
     let successor = Successor {
         seal: Seal::from_boot(processor, boot.stack_range(), boot.physical_stacks()[0]),
-        peer,
+        peers,
         terminal: boot.terminal(),
         platform: PhantomData,
     };
@@ -104,7 +100,7 @@ struct Transfer {
     startup: Startup,
     seal: Seal,
     dispatch: Dispatch,
-    peer: &'static minor::Peer,
+    peers: &'static [minor::Launch],
 }
 
 impl<P: Platform> Successor<P> {
@@ -112,13 +108,18 @@ impl<P: Platform> Successor<P> {
     /// The installed root must provide the admitted image and stacks.
     /// Close the only writer after encoding Start, before starting the
     /// peer. Transfer all obligations off the original Major frames.
-    pub unsafe fn installed(
+    pub unsafe fn installed<const S: usize, const A: usize, const N: usize, const D: usize>(
         self,
         major: Major,
-        installed: Installed,
+        installed: Installed<S, A, N, D>,
         arguments: &mut [u8],
         close: impl FnOnce(),
-        wake: impl FnOnce(usize, fn(usize, usize) -> !, usize),
+        mut wake: impl FnMut(
+            &'static metal::processor::treaty::Minor,
+            usize,
+            fn(usize, usize) -> !,
+            usize,
+        ) -> minor::Delivery,
     ) -> ! {
         let Installed {
             binding,
@@ -131,12 +132,21 @@ impl<P: Platform> Successor<P> {
         let Self {
             mut seal, terminal, ..
         } = self;
-        let (startup, dispatch) = founding::found(
+        assert!(D == self.peers.len() + 1 && N >= D && supply.launches.len() == self.peers.len());
+        assert!(
+            supply
+                .launches
+                .iter()
+                .zip(self.peers)
+                .all(|(launch, p)| launch.id == p.id)
+        );
+        assert!(supply.records.len() >= 3 && S >= 3 && A >= 2);
+        let (startup, dispatch, launches) = founding::found(
             &mut seal, major, binding, grant, terminal, payload, supply, arguments,
         );
         close();
         seal.check(startup).expect("initial Room");
-        let peer = minor::publish(self.peer, dispatch);
+        let peers = unsafe { minor::publish(launches, dispatch) };
         static mut ENTRY: MaybeUninit<RuntimeEntry<Transfer>> = MaybeUninit::uninit();
         // Both records have exactly one writer, the original Major.
         let entry = unsafe {
@@ -146,16 +156,22 @@ impl<P: Platform> Successor<P> {
                     startup,
                     seal,
                     dispatch,
-                    peer: peer.input(),
+                    peers,
                 },
             ))
         };
-        wake(
-            self.peer.get(),
-            minor::enter::<P>,
-            core::ptr::from_ref(peer).expose_provenance(),
-        );
-        peer.input().wait(time, ticks_per_second);
+        for peer in peers {
+            let delivery = wake(
+                peer.minor,
+                peer.id.get(),
+                minor::enter::<P>,
+                peer.argument(),
+            );
+            peer.record(delivery);
+        }
+        for peer in peers {
+            peer.wait(time, ticks_per_second);
+        }
         entry.input().seal.check(startup).expect("prepared Room");
         unsafe { participation::run_in(dispatch.set, binding, entry) }.unwrap()
     }
@@ -166,7 +182,7 @@ fn arrive<P: Platform>(transfer: &'static Transfer) -> ! {
         startup,
         seal,
         dispatch,
-        peer,
+        peers,
     } = transfer;
     let departure = seal.commit(*startup).unwrap_or_else(|error| {
         dispatch
@@ -182,7 +198,9 @@ fn arrive<P: Platform>(transfer: &'static Transfer) -> ! {
     });
     native_fixture!(@observe { super::observer::sealed(*dispatch,seal.check(*startup)); });
     P::retire(departure);
-    peer.release();
+    for peer in *peers {
+        peer.release();
+    }
     native_fixture!(@observe { super::observer::wait_peer(); });
     participation::attach_in(dispatch.room, dispatch.set, startup.binding).expect("major Attach");
     native_fixture!(@observe { super::observer::attached(); });

@@ -25,7 +25,7 @@ use crate::{
 use core::{
     mem::MaybeUninit,
     sync::atomic::{
-        AtomicBool,
+        AtomicBool, AtomicUsize,
         Ordering::{Acquire, Release},
     },
 };
@@ -44,7 +44,8 @@ pub struct Probe {
     pub ticks_per_second: u64,
     pub finish: fn() -> !,
     pub primary_stack: usize,
-    pub peer_stack: usize,
+    pub peers: usize,
+    pub peer_stack: Option<usize>,
     pub entry: usize,
     pub close: bool,
 }
@@ -56,7 +57,7 @@ pub unsafe fn observe(probe: Probe) {
     unsafe { (&mut *(&raw mut PROBE)).write(probe) };
 }
 
-static MINOR_ATTACHED: AtomicBool = AtomicBool::new(false);
+static MINOR_ATTACHED: AtomicUsize = AtomicUsize::new(0);
 static REQUEST_PARKED: AtomicBool = AtomicBool::new(false);
 static REQUEST_COMMITTED: AtomicBool = AtomicBool::new(false);
 
@@ -78,23 +79,23 @@ static mut FIRST: MaybeUninit<BootUnits> = MaybeUninit::uninit();
 static mut SPARE: Option<UnitId> = None;
 static DONE: AtomicBool = AtomicBool::new(false);
 
-type Material = (
+type Material<const S: usize, const A: usize, const P: usize, const D: usize> = (
     Major,
-    &'static mut Stacks<3>,
+    &'static mut Stacks<S>,
     &'static mut [UnitRecord<KernelBinding>],
-    &'static mut Admissions<2>,
-    &'static mut Participants<2>,
-    &'static mut Dispatchers<Occupancy, 2>,
+    &'static mut Admissions<A>,
+    &'static mut Participants<P>,
+    &'static mut Dispatchers<Occupancy, D>,
 );
 
-pub(super) fn unqualified(
+pub(super) fn unqualified<const S: usize, const A: usize, const P: usize, const D: usize>(
     major: Major,
-    stacks: &'static mut Stacks<3>,
+    stacks: &'static mut Stacks<S>,
     records: &'static mut [UnitRecord<KernelBinding>],
-    admissions: &'static mut Admissions<2>,
-    participants: &'static mut Participants<2>,
-    dispatchers: &'static mut Dispatchers<Occupancy, 2>,
-) -> Material {
+    admissions: &'static mut Admissions<A>,
+    participants: &'static mut Participants<P>,
+    dispatchers: &'static mut Dispatchers<Occupancy, D>,
+) -> Material<S, A, P, D> {
     #[cfg(target_arch = "riscv64")]
     {
         use participation::establishment::{EstablishError, establish_with_stacks};
@@ -228,7 +229,7 @@ pub(super) fn sealed(d: Dispatch, replay: Result<(), participation::Error>) {
 
 pub(super) fn wait_peer() {
     (first().platform.check_context)();
-    wait_until(|| MINOR_ATTACHED.load(Acquire));
+    wait_until(|| MINOR_ATTACHED.load(Acquire) == first().platform.peers);
 }
 pub(super) fn attached() {
     let first = first();
@@ -249,9 +250,15 @@ fn wait_until(mut ready: impl FnMut() -> bool) {
 
 pub(crate) fn idle(d: Dispatch) {
     let first = first();
-    if d.set.resident_stack_range().unwrap().start == first.platform.peer_stack {
+    let stack = d.set.resident_stack_range().unwrap().start;
+    if stack != first.platform.primary_stack {
         let participant = d.room.local_participation(d.set).unwrap();
-        MINOR_ATTACHED.store(true, Release);
+        MINOR_ATTACHED.fetch_add(1, core::sync::atomic::Ordering::AcqRel);
+        if Some(stack) != first.platform.peer_stack {
+            assert_eq!(d.room.begin_detach(participant), Ok(None));
+            d.room.detach(d.set, participant).unwrap();
+            (first.platform.stop)()
+        }
         wait_until(|| REQUEST_PARKED.load(Acquire));
         if !first.platform.close {
             assert_eq!(d.provider.commit_call(d.route, d.room, d.set), Ok(true));
@@ -262,6 +269,10 @@ pub(crate) fn idle(d: Dispatch) {
         (first.platform.stop)()
     }
     assert!(DONE.load(Acquire));
+    if first.platform.peers == 0 {
+        write("PASS one processor: Seal, User, local Provider and ordinary Work returned\n");
+        (first.platform.finish)()
+    }
     assert!((first.platform.stopped)());
     #[cfg(target_arch = "riscv64")]
     write(
@@ -328,9 +339,14 @@ pub(crate) fn after(d: Dispatch, unit: UnitId) {
             DONE.store(true, Release);
             return;
         }
-        assert!(!(first.platform.stopped)());
         REQUEST_PARKED.store(true, Release);
-        wait_until(|| REQUEST_COMMITTED.load(Acquire) && (first.platform.stopped)());
+        if first.platform.peers == 0 {
+            if !first.platform.close {
+                assert_eq!(d.provider.commit_call(d.route, room, set), Ok(true));
+            }
+        } else {
+            wait_until(|| REQUEST_COMMITTED.load(Acquire) && (first.platform.stopped)());
+        }
         if first.platform.close {
             let Ok(End::Faulted(fault)) = first.first_user.reap(units, Fast) else {
                 panic!("closed service reached User")

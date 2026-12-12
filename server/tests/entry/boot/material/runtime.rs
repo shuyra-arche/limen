@@ -1,6 +1,5 @@
-//! Slot pages for the two processors of the sealed images. Their backing is
-//! packed in the image without guard or stride padding. Both CPUs use
-//! their final virtual stack before the first ordinary dispatcher entry.
+//! Actual image backing is packed without any virtual guard or stride padding.
+use super::COUNT;
 use core::{
     alloc::Layout,
     cell::UnsafeCell,
@@ -73,25 +72,25 @@ impl Storage {
     }
 }
 
-static mut PROCESSORS: MaybeUninit<[Processor<'static>; 2]> = MaybeUninit::uninit();
+static mut PROCESSORS: MaybeUninit<[Processor<'static>; COUNT]> = MaybeUninit::uninit();
 static mut PLAN: MaybeUninit<Plan<'static>> = MaybeUninit::uninit();
 
 /// Called once during initial construction, before any root loan.
 pub(crate) unsafe fn geometry(
-    major: usize,
-    peer: usize,
+    ids: [usize; COUNT],
     base: u64,
     private: Pages,
-    retained: &[Pages],
+    retained: [Pages; 3],
     inherited: Pages,
     direct: Pages,
     protected: Pages,
 ) -> limen_server::entry::boot::Geometry {
+    static mut RETAINED: MaybeUninit<[Pages; 3]> = MaybeUninit::uninit();
+    let retained = unsafe { (&mut *(&raw mut RETAINED)).write(retained) };
     let processors = unsafe {
-        (&mut *(&raw mut PROCESSORS)).write([
-            super::PRIMARY.processor(major),
-            super::SECONDARY.processor(peer),
-        ])
+        (&mut *(&raw mut PROCESSORS)).write(core::array::from_fn(|i| {
+            super::storage(i).processor(ids[i])
+        }))
     };
     static mut RESERVED: MaybeUninit<[Pages; 1]> = MaybeUninit::uninit();
     static mut RAM: MaybeUninit<[Pages; 1]> = MaybeUninit::uninit();
@@ -99,36 +98,43 @@ pub(crate) unsafe fn geometry(
     let ram = unsafe { (&mut *(&raw mut RAM)).write([direct]) };
     let input = Input {
         private,
-        shared: Pages::new(base, (base + 3 * WIDTH).into()).unwrap(),
+        shared: Pages::new(base, (base + (COUNT as u64 + 1) * WIDTH).into()).unwrap(),
         reserved,
         fixed: &[],
         ram,
         devices: &[],
-        dynamic: 0,
+        dynamic: PAGE_BYTES,
         boundary: PAGE_BYTES,
-        major: ProcessorId::new(major),
+        major: ProcessorId::new(ids[0]),
         processors,
     };
     limen_server::entry::boot::Geometry {
         input,
-        retained: retained.try_into().unwrap(),
+        retained,
         protected,
         position: unsafe { &mut *(&raw mut PLAN) },
     }
 }
 
-pub(crate) fn check(peer: usize, protected: Pages) {
+pub(super) fn processors() -> &'static [Processor<'static>; COUNT] {
+    unsafe { (&*(&raw const PROCESSORS)).assume_init_ref() }
+}
+
+pub(crate) fn check(protected: Pages) {
     let plan = plan();
     assert!(plan.direct_address(protected.start()).is_none());
     assert!(plan.direct_address((protected.end() - 1) as u64).is_none());
-    let mut index = 0;
-    plan.positions(ProcessorId::new(peer), |p| {
-        if index == 1 {
-            assert_eq!(p.start as usize, PEER_MINOR);
-        }
-        index += 1;
-    })
-    .unwrap();
+    assert_eq!(plan.dynamic().unwrap().bytes(), PAGE as u128);
+    for (i, processor) in processors().iter().enumerate().skip(1) {
+        let mut index = 0;
+        plan.positions(processor.id, |p| {
+            if index == 1 {
+                assert_eq!(p.start as usize, PEER_MINOR + (i - 1) * WIDTH as usize);
+            }
+            index += 1;
+        })
+        .unwrap();
+    }
 }
 
 pub(crate) fn plan() -> &'static Plan<'static> {
@@ -165,7 +171,7 @@ pub(super) unsafe fn install() {
     unsafe { trap.install() }.unwrap();
 }
 
-pub(super) unsafe fn supply<T>(set: &mut Dispatchers<T, 2>) {
+pub(super) unsafe fn supply<T>(set: &mut Dispatchers<T, COUNT>) {
     // The dedicated RAM page has no allocator or device owner. Exercise
     // the real Direct mapping only after installing the permanent root.
     let direct = plan().direct().unwrap();
@@ -182,31 +188,44 @@ pub(super) unsafe fn supply<T>(set: &mut Dispatchers<T, 2>) {
     set.supply_panic(0, unsafe { &mut *ptr::with_exposed_provenance_mut(panic) })
         .ok()
         .unwrap();
-    set.supply_panic(1, unsafe {
-        &mut *ptr::with_exposed_provenance_mut(panic + WIDTH as usize)
-    })
-    .ok()
-    .unwrap();
+    for i in 1..COUNT {
+        set.supply_panic(i, unsafe {
+            &mut *ptr::with_exposed_provenance_mut(panic + i * WIDTH as usize)
+        })
+        .ok()
+        .unwrap();
+    }
 }
 
 use limen_server::{
     basis::{
         pend::PendPool,
-        room::Occupancy,
-        unit::{Stacks, UnitPermit},
+        room::{Admissions, Occupancy, Participants},
+        unit::{Stacks, UnitPermit, UnitRecord},
     },
+    cross::continuation::KernelBinding,
+    entry::boot::Launch,
     units::request::Grant,
 };
 pub(super) unsafe fn material(
     routes: &'static PendPool<Grant>,
     units: &'static PendPool<UnitPermit>,
-) -> limen_server::entry::boot::Supply {
+) -> limen_server::entry::boot::Supply<3, 2, { COUNT + 1 }, COUNT> {
+    static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY }; 4];
+    static mut ADMISSIONS: Admissions<2> = Admissions::new();
+    static mut PARTICIPANTS: Participants<{ COUNT + 1 }> = Participants::new();
+    static mut LAUNCHES: MaybeUninit<[Launch; COUNT - 1]> = MaybeUninit::uninit();
+    let launches = unsafe {
+        (&mut *(&raw mut LAUNCHES)).write(core::array::from_fn(|i| {
+            Launch::new(processors()[i + 1].id, super::minor(i), true)
+        }))
+    };
     static mut STACKS: Stacks<3> = Stacks::new();
     static mut K_STACK: Stack<{ 64 * 1024 }> = Stack::new();
     static mut U_STACK: Stack<{ 64 * 1024 }> = Stack::new();
     static mut WORK_STACK: Stack<{ 64 * 1024 }> = Stack::new();
 
-    static mut DISPATCH: Dispatchers<Occupancy, 2> = Dispatchers::new();
+    static mut DISPATCH: Dispatchers<Occupancy, COUNT> = Dispatchers::new();
     let stacks = unsafe { &mut *(&raw mut STACKS) };
     stacks
         .supply(0, unsafe { &mut *(&raw mut K_STACK) })
@@ -228,6 +247,9 @@ pub(super) unsafe fn material(
         dispatchers,
         routes,
         units,
-        minor: &super::MINOR,
+        launches,
+        records: unsafe { &mut *(&raw mut RECORDS) },
+        admissions: unsafe { &mut *(&raw mut ADMISSIONS) },
+        participants: unsafe { &mut *(&raw mut PARTICIPANTS) },
     }
 }

@@ -1,4 +1,4 @@
-//! Found the initial execution service and its three prepaid Units.
+//! Found the initial execution service using the image’s prepaid records.
 use super::{seal::Seal, startup::Startup};
 use crate::units::{
     dispatch::Dispatch,
@@ -29,12 +29,15 @@ use {
 
 const PAGE: usize = 4096;
 
-pub struct Supply {
+pub struct Supply<const S: usize, const A: usize, const P: usize, const D: usize> {
     pub routes: &'static PendPool<Grant>,
     pub units: &'static PendPool<UnitPermit>,
-    pub stacks: &'static mut Stacks<3>,
-    pub dispatchers: &'static mut Dispatchers<Occupancy, 2>,
-    pub minor: &'static metal::processor::treaty::Minor,
+    pub stacks: &'static mut Stacks<S>,
+    pub records: &'static mut [UnitRecord<KernelBinding>],
+    pub admissions: &'static mut Admissions<A>,
+    pub participants: &'static mut Participants<P>,
+    pub dispatchers: &'static mut Dispatchers<Occupancy, D>,
+    pub launches: &'static mut [super::Launch],
 }
 
 pub struct Payload {
@@ -47,25 +50,22 @@ pub struct Payload {
 /// The only caller owns the original Major and the unique installation.
 /// All records are initialized before either dispatcher is released.
 #[inline(never)]
-pub(super) fn found(
+pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usize>(
     seal: &mut Seal,
     major: Major,
     binding: Binding,
     grant: HoldingAccess<DeckPermit>,
     terminal: Terminal,
     payload: Payload,
-    funding: Supply,
+    funding: Supply<S, A, P, D>,
     arguments: &mut [u8],
-) -> (Startup, Dispatch) {
+) -> (Startup, Dispatch, &'static mut [super::Launch]) {
     let Payload {
         image,
         work: work_entry,
         clock_domain,
         manifest,
     } = payload;
-    static mut UNITS: [UnitRecord<KernelBinding>; 3] = [const { UnitRecord::EMPTY }; 3];
-    static mut ADMISSIONS: Admissions<2> = Admissions::new();
-    static mut PARTICIPANTS: Participants<2> = Participants::new();
     static mut POOL: MaybeUninit<UnitPool> = MaybeUninit::uninit();
     static mut ROOM: MaybeUninit<Room> = MaybeUninit::uninit();
     static mut SET: MaybeUninit<DispatchSet<Occupancy>> = MaybeUninit::uninit();
@@ -81,13 +81,15 @@ pub(super) fn found(
 
     let stacks = funding.stacks;
     let dispatchers = funding.dispatchers;
-    let records = unsafe { &mut *(&raw mut UNITS) };
-    let admissions = unsafe { &mut *(&raw mut ADMISSIONS) };
-    let participants = unsafe { &mut *(&raw mut PARTICIPANTS) };
+    let records = funding.records;
+    let admissions = funding.admissions;
+    let participants = funding.participants;
     let (major, stacks, records, admissions, participants, dispatchers) = native_fixture!(@inspect super::observer::unqualified,
         (major, stacks, records, admissions, participants, dispatchers)
     );
-    assert!(dispatchers.supply_minor(1, funding.minor));
+    for (index, launch) in funding.launches.iter().enumerate() {
+        assert!(dispatchers.supply_minor(index + 1, launch.minor));
+    }
     let (units, room, set) = seal
         .establish(
             major,
@@ -217,7 +219,7 @@ pub(super) fn found(
     native_fixture!(@observe {
         super::observer::inspect(startup, dispatch, grant, work, &_owners.1, &_owners.2);
     });
-    (startup, dispatch)
+    (startup, dispatch, funding.launches)
 }
 
 fn write_start(
@@ -228,8 +230,14 @@ fn write_start(
     clock_domain: u64,
     manifest: &[u8],
 ) {
+    assert!(bytes.len().is_multiple_of(PAGE));
+    assert!(bytes.len() >= PAGE && manifest.len() <= bytes.len() - PAGE);
+    assert_eq!(image.readonly.0, image.arguments);
+    assert_eq!(
+        image.arguments.checked_add(bytes.len()),
+        Some(image.readonly.1)
+    );
     bytes.fill(0);
-    assert!(manifest.len() <= PAGE && bytes.len() == 2 * PAGE);
     bytes[PAGE..PAGE + manifest.len()].copy_from_slice(manifest);
     let mut application = [0; 16];
     application[..8].copy_from_slice(&(image.arguments as u64 + PAGE as u64).to_le_bytes());
