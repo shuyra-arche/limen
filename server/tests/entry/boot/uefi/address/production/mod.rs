@@ -573,7 +573,20 @@ fn install_tree(
 
         let _ = pages;
     }
-    tree.link(path.indices()[1..].try_into().unwrap());
+    let root = metal::memory::mmu::internal::layout::link(
+        format,
+        tree.nodes
+            .iter()
+            .enumerate()
+            .map(|(level, node)| (path.base(level).unwrap(), node.store, node.id)),
+        Fast,
+    )
+    .unwrap();
+    assert_eq!(root, tree.nodes.last().unwrap().id);
+    assert_eq!(
+        tree.allowance.balance().unwrap().occupied().get(),
+        tree.nodes.len() as u64 * PAGE as u64
+    );
 }
 
 fn install_nest(

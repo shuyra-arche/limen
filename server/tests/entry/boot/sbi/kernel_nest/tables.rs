@@ -59,7 +59,6 @@ pub(super) fn range() -> PhysicalRange {
 
 #[derive(Clone, Copy)]
 struct Node {
-    level: usize,
     prefix: u64,
     table: &'static Store,
     id: TableId,
@@ -264,37 +263,34 @@ impl Trees {
     }
 
     pub(super) fn finish(self) -> Owner {
-        let top = FORMAT.levels() - 1;
-        for level in 0..top {
-            for node in self
-                .nodes
-                .iter()
-                .flatten()
-                .filter(|node| node.level == level)
-            {
-                let path = Path::new(
-                    metal_riscv64::mmu::format::internal(FORMAT),
-                    InternalAddress::new(node.prefix),
-                )
-                .unwrap();
-                let parent = self
-                    .nodes
-                    .iter()
-                    .flatten()
-                    .find(|p| p.level == level + 1 && Some(p.prefix) == path.base(p.level))
-                    .unwrap();
-                let index = path.indices()[parent.level];
-                parent
-                    .table
-                    .link_child(parent.id, index, node.table, node.id, Fast)
-                    .unwrap();
-            }
-        }
+        use metal::memory::mmu::{internal::layout::link, table::TableError};
+        let format = metal_riscv64::mmu::format::internal(FORMAT);
+        let nodes = self
+            .nodes
+            .iter()
+            .flatten()
+            .map(|node| (node.prefix, node.table, node.id));
+        // Reject a missing parent and a duplicate generation before linking
+        // any edge. The original pages must still form the complete tree.
+        let missing = nodes
+            .clone()
+            .enumerate()
+            .filter_map(|(i, node)| (i != 1).then_some(node));
+        assert!(matches!(
+            link(format, missing, Fast),
+            Err(TableError::Layout)
+        ));
+        let duplicate = nodes.clone().chain(nodes.clone().take(1));
+        assert!(matches!(
+            link(format, duplicate, Fast),
+            Err(TableError::Occupied)
+        ));
+        let root_id = link(format, nodes, Fast).unwrap();
         let root = self
             .nodes
             .iter()
             .flatten()
-            .find(|node| node.level == top)
+            .find(|node| node.id == root_id)
             .unwrap();
         let retained = unsafe { QualifiedRoot::prepare(root.table, root.id, Fast) }.unwrap();
         let charged = self.prepaid + self.used as u64 * PAGE;
@@ -346,7 +342,6 @@ fn allocate(handle: Handle, slot: usize, level: usize, prefix: u64) -> Node {
         ),
     );
     Node {
-        level,
         prefix,
         table,
         id,

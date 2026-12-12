@@ -2,7 +2,9 @@
 //! The image owns all memory and controls. This module neither grants access
 //! nor allocates pages for empty reservations.
 mod budget;
+mod link;
 pub use budget::{Budget, Path};
+pub use link::link;
 mod slot;
 use super::{InternalFormat, PAGE_BYTES};
 use crate::{
