@@ -1,0 +1,84 @@
+use core::num::NonZeroU64;
+
+use limen_treaty::{
+    model::Handle,
+    reply::{Guarantee, Phase, Tag},
+    routing::{Identify, Kind},
+    start::RouteDescription,
+};
+
+use crate::{
+    Error,
+    result::returned,
+    transport::{Frame, Transport},
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Mode {
+    Poll = 0,
+    Wait = 1,
+}
+
+pub(crate) fn identify(
+    transport: &mut impl Transport,
+    description: &RouteDescription,
+    inspect: bool,
+) -> Result<(), Error> {
+    let candidate = Identify {
+        route: Handle::from_word(description.route).ok_or(Error::WrongRoute)?,
+        receipt: Handle::from_word(description.receipt).ok_or(Error::WrongRoute)?,
+        required_mask: if inspect { 7 } else { 1 },
+        inspect,
+    };
+    if candidate.route == candidate.receipt || description.identity == [0, 0] {
+        return Err(Error::WrongRoute);
+    }
+    let (tag, identity) =
+        returned(transport.invoke(Frame::register(Kind::Recall, candidate.words())))?;
+    if tag.phase != Phase::Unobserved || tag.guarantee != Guarantee::None {
+        return Err(Error::Malformed);
+    }
+    if identity != description.identity {
+        return Err(Error::WrongRoute);
+    }
+    Ok(())
+}
+
+pub(crate) fn recall(receipt: u64, sequence: NonZeroU64, mode: Mode) -> Frame<'static> {
+    Frame::register(
+        Kind::Recall,
+        [receipt, sequence.get(), mode as u64, 0, 0, 0],
+    )
+}
+
+/// Status access never grants the ability to issue requests or forget results.
+pub struct Observer<T> {
+    transport: T,
+    receipt: u64,
+}
+
+impl<T: Transport> Observer<T> {
+    pub fn new(mut transport: T, description: RouteDescription) -> Result<Self, Error> {
+        identify(&mut transport, &description, false)?;
+        Ok(Self {
+            transport,
+            receipt: description.receipt,
+        })
+    }
+
+    pub fn recall(&mut self, sequence: NonZeroU64, mode: Mode) -> Result<Tag, Error> {
+        let raw = self.transport.invoke(recall(self.receipt, sequence, mode));
+        // A status observer may not receive even a required output length.
+        if raw[1..] != [0, 0] {
+            return Err(Error::Malformed);
+        }
+        let (tag, _) = returned(raw)?;
+        if !matches!(
+            tag.phase,
+            Phase::Received | Phase::Admitted | Phase::Rejected | Phase::Done | Phase::Failed
+        ) {
+            return Err(Error::Malformed);
+        }
+        Ok(tag)
+    }
+}

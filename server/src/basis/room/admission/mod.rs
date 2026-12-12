@@ -14,7 +14,7 @@ use super::{
     AdmissionId, Class, Error, FundId, FundedStack, Gate, Occupancy, OccupancyId, Room, RoomState,
 };
 use {
-    crate::{basis::unit::UnitId, identity::treaty::Slot},
+    crate::{basis::unit::UnitId, utils::identity::treaty::Slot},
     metal::processor::treaty::ProcessorId,
 };
 

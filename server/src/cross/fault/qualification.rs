@@ -7,7 +7,7 @@ use {
             nest::{DeckLocator, Error, Qualification, recovery::fault::FaultTarget},
         },
         cross::custody::internal::range,
-        sync::treaty::TurnMode,
+        utils::sync::treaty::TurnMode,
     },
     metal::{
         memory::mmu::{internal::Usage, treaty::Privilege},

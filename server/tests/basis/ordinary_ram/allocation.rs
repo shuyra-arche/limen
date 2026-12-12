@@ -2,12 +2,14 @@
 use metal::model::{Alignment, ByteLength, PhysicalRange};
 use {
     limen_server::{
-        allocator::treaty::{
-            AllocationConstruction, Allowance, LookupObservation, MappedStorage, RamPurpose,
-            Request, Search,
-        },
         basis::pend::initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
-        sync::treaty::TurnMode::Fast,
+        utils::{
+            allocator::treaty::{
+                AllocationConstruction, Allowance, LookupObservation, MappedStorage, RamPurpose,
+                Request, Search,
+            },
+            sync::treaty::TurnMode::Fast,
+        },
     },
     metal::memory::access::treaty::ram::MappedRange,
 };

@@ -25,7 +25,7 @@ use crate::{
         unit::{Lifecycle, UnitId, UnitPermit},
     },
     cross::holding::HoldingSource,
-    sync::treaty::{TurnAccess, TurnPlan},
+    utils::sync::treaty::{TurnAccess, TurnPlan},
 };
 
 use super::{Error, UnitPool};

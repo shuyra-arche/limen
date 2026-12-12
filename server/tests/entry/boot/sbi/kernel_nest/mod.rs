@@ -5,10 +5,6 @@ use guest::Boot;
 use metal_riscv64::mmu::boot::{DESCRIPTION, Image, STABLE, Tables};
 use {
     limen_server::{
-        allocator::treaty::{
-            Allowance, RegionDescription,
-            pool::{GroupReceipt, GroupSlot, Pool, Stable},
-        },
         basis::{
             cage::{CageOwner, CageStorage, ObjectRoots},
             nest::{
@@ -18,7 +14,13 @@ use {
             pend::{EdgeMaterial, HoldingAccess, HoldingSlot, Pend, PendPool, RootSupply},
         },
         cross::custody::internal::{Effects, Source},
-        sync::treaty::TurnMode::Fast,
+        utils::{
+            allocator::treaty::{
+                Allowance, RegionDescription,
+                pool::{GroupReceipt, GroupSlot, Pool, Stable},
+            },
+            sync::treaty::TurnMode::Fast,
+        },
     },
     metal::{
         boot::treaty,

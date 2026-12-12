@@ -648,7 +648,7 @@ pub(super) fn appoint_boot_words(owner: &mut super::Custody<'_, '_>) {
         InternalAddress::new(BOOT_OUTPUT),
         extent(output, output + PAGE),
     );
-    unsafe { owner.appoint_boot_words(input, output, &mut *(&raw mut WORDS), Fast) }
+    unsafe { owner.appoint_boot_input::<6>(input, output, &mut *(&raw mut WORDS), Fast) }
         .map_err(|(_, error)| error)
         .unwrap();
     assert!(matches!(
@@ -1273,9 +1273,8 @@ pub(super) fn check_route(
     use {
         limen_server::{
             basis::{
-                cage::{CageStorage, CloseProgress, ObjectProgress},
+                cage::{self, CageStorage, CloseProgress, ObjectProgress},
                 pend::{RecordCursor, RecordDiscovery},
-                service::{ReceiptRights, RouteSlot},
                 unit::End,
             },
             cross::{
@@ -1284,7 +1283,10 @@ pub(super) fn check_route(
                 founding::create_user_local,
                 holding::CageSource,
                 occupancy::{entry, leave},
-                service::{ExecutionProvider, RouteTarget},
+            },
+            units::{
+                execution::ExecutionProvider,
+                request::{self, ReceiptRights, RouteSlot, RouteTarget},
             },
         },
         metal::processor::treaty::user::Image,
@@ -1307,22 +1309,22 @@ pub(super) fn check_route(
         create_user_local(&execution.units, image, binding, permit, target.reference()).unwrap()
     };
     let unit = create();
-    let receive = |slot, rights| {
-        let receive = target.reserve_initial(2).unwrap();
-        let publication = provider
-            .open(
-                &issuer,
-                slot,
-                records,
-                RouteTarget {
-                    unit,
-                    cage: &target,
-                    receive,
-                    rights,
-                },
-                Fast,
-            )
-            .unwrap();
+    let open = |slot, rights, receive| {
+        provider.open(
+            &issuer,
+            slot,
+            records,
+            RouteTarget {
+                unit,
+                cage: &target,
+                receive,
+                rights,
+            },
+            Fast,
+        )
+    };
+    let install_pair = |slot, rights, receive| {
+        let publication = open(slot, rights, receive).unwrap();
         let handles = target.receipts().initial_result(receive).unwrap().unwrap();
         let words = [
             target.expose_handle(handles.as_slice()[0]).unwrap().word(),
@@ -1331,12 +1333,35 @@ pub(super) fn check_route(
         target.receipts().forget(receive).unwrap();
         (publication, handles, words)
     };
-    let (full, full_handles, [route, receipt]) = receive(&FULL, ReceiptRights::FULL);
+    let initial = target.reserve_initial(2).unwrap();
+    let (full, full_handles, [route, receipt]) = install_pair(&FULL, ReceiptRights::FULL, initial);
+
+    // With only one free position the pair cannot be reserved. A one-slot
+    // consent must not publish just the Route or consume its ordinal.
+    let partial = target.reserve_initial(1).unwrap();
+    assert_eq!(target.reserve_initial(2), Err(cage::Error::Capacity));
+    assert!(matches!(
+        open(&STATUS, ReceiptRights::STATUS, partial),
+        Err(request::Error::Cage(cage::Error::TypeMismatch))
+    ));
+    let receipts = target.receipts();
+    assert_eq!(receipts.initial_result(partial), Ok(None));
+    assert_eq!(receipts.cancel(partial), Ok(cage::Cancel::Cancelled));
+    receipts.forget(partial).unwrap();
+
+    // A valid pair reservation survives a collision at the provider's slot.
+    // Retry the exact reservation on a free slot, without skipping an ordinal.
+    let pending = target.reserve_initial(2).unwrap();
+    assert!(matches!(
+        open(&FULL, ReceiptRights::STATUS, pending),
+        Err(request::Error::Cage(cage::Error::Installed))
+    ));
+    assert_eq!(target.receipts().initial_result(pending), Ok(None));
     let (status, status_handles, [limited_route, limited_receipt]) =
-        receive(&STATUS, ReceiptRights::STATUS);
+        install_pair(&STATUS, ReceiptRights::STATUS, pending);
     let [low, high] = full.id().words();
     let [limited_low, limited_high] = status.id().words();
-    assert_ne!(full.id(), status.id());
+    assert_eq!([limited_low, limited_high], [low + 1, high]);
     let cases = |rows: &[[u64; 7]], yielding: bool| {
         // This fixed-local fixture updates its physical page only after
         // the previous occupancy actually left. User has a read-only leaf.
@@ -1377,7 +1402,6 @@ pub(super) fn check_route(
         );
     };
     let source = CageSource::from_owner(&target);
-    assert_eq!((limited_low != low, limited_high), (true, high));
     cases(
         &[
             [receipt, route, 7, 0, 0, low, high],
@@ -1392,8 +1416,13 @@ pub(super) fn check_route(
                 limited_low,
                 limited_high,
             ],
+            [limited_receipt, limited_route, 3, 0, 3, 0, 0],
+            [limited_receipt, limited_route, 5, 0, 3, 0, 0],
             [limited_receipt, limited_route, 7, 0, 3, 0, 0],
+            [limited_receipt, route, 1, 0, 3, 0, 0],
             [receipt, limited_route, 1, 0, 3, 0, 0],
+            [receipt, limited_route, 7, 1, 3, 0, 0],
+            [route, route, 1, 0, 3, 0, 0],
             [route, receipt, 1, 0, 3, 0, 0],
             [receipt, route, 7, 0, 0, low, high],
         ],
@@ -1477,7 +1506,6 @@ pub(super) fn check_submit(
                 cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
                 pend::{HoldingSlot, RecordCursor, RecordDiscovery, RootSupply},
                 room,
-                service::{ReceiptRights, RouteSlot},
                 unit::{End, Lifecycle, UnitCustody, UnitPermit, UnitRights},
             },
             cross::{
@@ -1486,7 +1514,10 @@ pub(super) fn check_submit(
                 founding::{create_user_local, create_with_context_permit},
                 holding::{CageSource, unit::transfer_permit_to_cage},
                 occupancy::{entry, leave},
-                service::{ExecutionProvider, RouteTarget, ServiceError},
+            },
+            units::{
+                execution::ExecutionProvider,
+                request::{DispatchError, ReceiptRights, RouteSlot, RouteTarget},
             },
         },
         metal::processor::treaty::user::Image,
@@ -1581,6 +1612,20 @@ pub(super) fn check_submit(
     };
     let (submit_handle, submit) = install(UnitRights::SUBMIT, &SUBMIT);
     let (inspect_handle, inspect) = install(UnitRights::INSPECT, &INSPECT);
+    // Creation has already committed. A rejected Submit cannot consume
+    // the original management grant or make the caller create a new Unit.
+    use limen_server::cross::inspection::{Inspection, inspect_with_permit};
+    let management = (CageSource::from_owner(&consumer), inspect_handle);
+    assert_eq!(
+        admission::submit_with_permit(&execution.units, &execution.room, management, Fast),
+        Err(admission::Error::Denied)
+    );
+    assert_eq!(
+        inspect_with_permit(&execution.units, management, Fast),
+        Ok(Inspection::Live)
+    );
+    assert_eq!(execution.units.lifecycle(original), Ok(Lifecycle::Living));
+    assert_eq!(RAN.load(Relaxed), 0);
     const DONE: u64 = 4 << 16;
     const FORGOTTEN: u64 = 6 << 16;
     const BUFFER_REQUEST: u64 = REQUEST | (1 << 32);
@@ -1592,6 +1637,8 @@ pub(super) fn check_submit(
         [REQUEST, route_word, 2, 4, submit, 0, 0, 9, 0, 0],
         [REQUEST, route_word, 1, 4, 0, 0, 0, 2, 0, 0],
         [REQUEST, route_word, 1, 4, submit, 0, 0, DONE, 0, 0],
+        // Replaying with the inspect-only handle cannot replace a successful Submit.
+        [REQUEST, route_word, 1, 4, inspect, 0, 0, 8, 0, 0],
         [REQUEST, route_word, 1, 0, 0, 5, 9, 8, 0, 0],
         [REQUEST, route_word, 2, 4, submit, 0, 0, 5, 0, 0],
         [RECALL, receipt, 1, 0, 0, 0, 0, DONE, 0, 0],
@@ -1600,6 +1647,8 @@ pub(super) fn check_submit(
         [RECALL, receipt, 1, 0, 0, 0, 0, 7, 0, 0],
         [REQUEST, route_word, 1, 0, 0, 5, 9, 7, 0, 0],
         [REQUEST, route_word, 2, 4, inspect, 0, 0, 3 << 16, 2, 0],
+        // Nor can the real submit authority repair an already rejected request.
+        [REQUEST, route_word, 2, 4, submit, 0, 0, 8, 0, 0],
         [RECALL, receipt, 2, 0, 0, 0, 0, 3 << 16, 2, 0],
         [FORGET, receipt, 2, 0, 0, 0, 0, FORGOTTEN, 0, 0],
         [RECALL, receipt, 0, 2, route_word, 7, 1, 0, low, high],
@@ -1713,7 +1762,7 @@ pub(super) fn check_submit(
     admission::submit(&execution.units, &execution.room, caller).unwrap();
     let first = depart(caller);
     assert_eq!(RAN.load(Relaxed), 0);
-    assert_eq!(service(), Err(ServiceError::Room(room::Error::Busy)));
+    assert_eq!(service(), Err(DispatchError::Room(room::Error::Busy)));
     vacate(first);
     assert_eq!(
         entry::enter(
@@ -1726,7 +1775,21 @@ pub(super) fn check_submit(
     );
     let commit = || provider.commit_call(&route, &execution.room, &execution.dispatchers);
     let recover = || provider.recover_call(&route, &execution.room, &execution.dispatchers);
+    // Another provider on the same pool cannot commit or recover this request.
+    let other = ExecutionProvider::new(&execution.units).unwrap();
+    let refused = Err(DispatchError::Route(
+        limen_server::units::request::Error::Denied,
+    ));
+    assert_eq!(
+        other.commit_call(&route, &execution.room, &execution.dispatchers),
+        refused
+    );
+    assert_eq!(recover(), Ok(false));
     assert_eq!(commit(), Ok(true));
+    assert_eq!(
+        other.recover_call(&route, &execution.room, &execution.dispatchers),
+        refused
+    );
     assert_eq!(commit(), Ok(false));
 
     // Submit is already effective while the original caller remains parked.
@@ -1752,7 +1815,16 @@ pub(super) fn check_submit(
     let second = depart(caller);
     assert_ne!(first, second);
     vacate(second);
-    assert_eq!(service(), Ok(true));
+    // A late withdrawal for the previous return cannot detach this Park.
+    assert_eq!(
+        provider.withdraw_call(&route, &execution.room, first),
+        Err(DispatchError::Room(room::Error::Gone))
+    );
+    assert_eq!(recover(), Ok(false));
+    assert_eq!(commit(), Ok(true));
+    assert_eq!(commit(), Ok(false));
+    assert_eq!(recover(), Ok(true));
+    assert_eq!(recover(), Ok(false));
     assert_eq!(service(), Ok(false));
 
     let third = depart(caller);
@@ -1774,7 +1846,7 @@ pub(super) fn check_submit(
     assert!((0..16).any(|_| route.advance(Fast).unwrap() == ObjectProgress::Detached));
     assert_eq!(
         route.retire(Fast),
-        Err(limen_server::basis::service::Error::Cage(
+        Err(limen_server::units::request::Error::Cage(
             limen_server::basis::cage::Error::Pending
         ))
     );
@@ -1826,7 +1898,7 @@ pub(super) fn check_submit(
     assert_eq!(returned.take().unwrap().unit(), original);
     returned.retire(Fast).unwrap();
 
-    let retire = |access: &limen_server::basis::service::RouteAccess| {
+    let retire = |access: &limen_server::units::request::RouteAccess| {
         let mut cursor = RecordCursor::default();
         let mut retired = 0;
         for _ in 0..16 {
@@ -1972,6 +2044,12 @@ fn set_case_table(address: u64, cases: &[[u64; 10]], limit: u64) {
     }
 }
 
+#[path = "user_interrupt.rs"]
+pub(super) mod interrupt_call;
+
+#[path = "user_copy.rs"]
+pub(super) mod copy_wait;
+
 #[path = "user_sign.rs"]
 pub(super) mod sign_call;
 
@@ -1989,7 +2067,6 @@ pub(super) fn check_recall_wait(
                 cage::{CageStorage, CloseProgress, ObjectProgress},
                 pend::{RecordCursor, RecordDiscovery},
                 room,
-                service::{ReceiptRights, RouteSlot},
                 unit::End,
             },
             cross::{
@@ -1998,7 +2075,10 @@ pub(super) fn check_recall_wait(
                 founding::create_user_local,
                 holding::CageSource,
                 occupancy::{entry, leave},
-                service::{ExecutionProvider, RouteTarget, ServiceError},
+            },
+            units::{
+                execution::ExecutionProvider,
+                request::{DispatchError, ReceiptRights, RouteSlot, RouteTarget},
             },
         },
         metal::processor::treaty::user::Image,
@@ -2153,7 +2233,9 @@ pub(super) fn check_recall_wait(
     assert_eq!(recover(), Ok(true));
     // The caller forgets before the observer acquires its already reserved result.
     depart(requestor);
+    assert_eq!(commit(), Ok(false));
     assert_eq!(recover(), Ok(true));
+    assert_eq!(recover(), Ok(false));
     let second = depart(requestor);
     assert_ne!(first, second);
 
@@ -2173,7 +2255,7 @@ pub(super) fn check_recall_wait(
         .unwrap();
     assert_eq!(
         provider.withdraw_call(&route, &execution.room, second),
-        Err(ServiceError::Room(room::Error::Gone))
+        Err(DispatchError::Room(room::Error::Gone))
     );
     assert_eq!(commit(), Ok(true));
     assert_eq!(recover(), Ok(false));

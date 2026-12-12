@@ -1,0 +1,59 @@
+//! Provider-owned request storage and the public relationship's local rules.
+mod delivery;
+mod inspect;
+mod provider;
+mod receipt;
+mod record;
+mod route;
+mod startup;
+
+pub use crate::basis::pend::pair::ReceiptRights;
+pub use delivery::DispatchError;
+pub(crate) use delivery::result_for;
+pub use provider::RouteTarget;
+pub(super) use provider::{Routes, reject_cage, reject_pend};
+pub(crate) use record::{
+    AdmittedWait, Decision, History, Incoming, Observed, Operation, RecallWait, Rejection,
+    WaitTarget,
+};
+pub(crate) use route::{Contract, PreparedRoute, Provision, RouteRef};
+pub use route::{Grant, RouteAccess, RouteId, RouteSlot};
+pub use startup::StartupRoute;
+
+use crate::{
+    basis::{cage, pend, unit},
+    utils::sync::treaty::TurnAcquireError,
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    Acquire(TurnAcquireError),
+    Cage(cage::Error),
+    Pend(pend::Error),
+    Unit(unit::Error),
+    Denied,
+    Protection,
+    IdentityExhausted,
+    Unsupported,
+}
+
+impl From<cage::Error> for Error {
+    fn from(error: cage::Error) -> Self {
+        Self::Cage(error)
+    }
+}
+impl From<pend::Error> for Error {
+    fn from(error: pend::Error) -> Self {
+        Self::Pend(error)
+    }
+}
+impl From<TurnAcquireError> for Error {
+    fn from(error: TurnAcquireError) -> Self {
+        Self::Acquire(error)
+    }
+}
+impl From<unit::Error> for Error {
+    fn from(error: unit::Error) -> Self {
+        Self::Unit(error)
+    }
+}

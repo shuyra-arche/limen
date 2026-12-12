@@ -3,13 +3,15 @@ use core::mem::MaybeUninit;
 use metal::model::{Alignment, ByteLength, PhysicalRange};
 use {
     limen_server::{
-        allocator::treaty::{
-            AllocationConstruction, Allowance, LookupObservation, MappedStorage, RamPurpose,
-            Request, Search,
-            pool::{GroupId, GroupReceipt, GroupSlot, Pool},
-        },
         basis::pend::initial::{Handle, Initial, InitialSpend, Revoker},
-        sync::treaty::TurnMode::Fast,
+        utils::{
+            allocator::treaty::{
+                AllocationConstruction, Allowance, LookupObservation, MappedStorage, RamPurpose,
+                Request, Search,
+                pool::{GroupId, GroupReceipt, GroupSlot, Pool},
+            },
+            sync::treaty::TurnMode::Fast,
+        },
     },
     metal::memory::access::treaty::ram::MappedRange,
 };

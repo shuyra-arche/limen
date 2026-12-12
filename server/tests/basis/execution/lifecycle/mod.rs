@@ -94,7 +94,7 @@ use limen_server::{
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
     },
     entry::boot::Boot,
-    sync::treaty::TurnMode::Fast,
+    utils::sync::treaty::TurnMode::Fast,
 };
 
 static mut STACKS: Stacks = Stacks::new();

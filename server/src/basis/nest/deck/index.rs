@@ -1,6 +1,6 @@
 //! Generational Deck slots and original index placement.
 use super::{DeckGate, DeckId, DeckRecord, Error, NestId};
-use crate::identity::treaty::{Entry, GenerationTable, Key, ReserveError, Slot};
+use crate::utils::identity::treaty::{Entry, GenerationTable, Key, ReserveError, Slot};
 
 pub struct DeckStorage<const N: usize> {
     pub(super) records: [Entry<DeckRecord>; N],

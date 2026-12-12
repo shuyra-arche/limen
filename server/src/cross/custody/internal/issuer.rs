@@ -13,7 +13,7 @@ use {
                 HoldingAccess, HoldingSlot, PendPool, RootSupply,
             },
         },
-        sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+        utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
     metal::memory::mmu::internal::Usage,
 };

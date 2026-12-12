@@ -5,7 +5,7 @@ use super::limen_server::{
         pend::{PendId, PendPool, PooledRecord, RecordCursor, RecordDiscovery},
         sign::SignPermit,
     },
-    sync::treaty::TurnMode::Slow,
+    utils::sync::treaty::TurnMode::Slow,
 };
 
 pub(super) fn detach<T: Send>(

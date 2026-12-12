@@ -9,10 +9,6 @@ use metal::memory::mmu::internal::read_private;
 use metal::model::{Alignment, ByteLength, PhysicalRange};
 use {
     limen_server::{
-        allocator::treaty::{
-            AllocationConstruction, Allowance, Error, LookupObservation, MappedStorage, Plot,
-            RamPurpose, Request, Retired, ReturnReceipt, Search,
-        },
         basis::{
             cell::{
                 CellStorage,
@@ -24,7 +20,13 @@ use {
             },
         },
         entry::boot::Boot,
-        sync::treaty::TurnMode::Fast,
+        utils::{
+            allocator::treaty::{
+                AllocationConstruction, Allowance, Error, LookupObservation, MappedStorage, Plot,
+                RamPurpose, Request, Retired, ReturnReceipt, Search,
+            },
+            sync::treaty::TurnMode::Fast,
+        },
     },
     metal::memory::{access::treaty::ram::MappedRange, mmu::internal::InternalFormat},
 };

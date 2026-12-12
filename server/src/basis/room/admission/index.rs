@@ -7,7 +7,7 @@ use crate::basis::{
     room::{AdmissionId, Class, Error, Gate, OccupancyId, RoomState},
     unit::UnitId,
 };
-use crate::{
+use crate::utils::{
     identity::treaty::Slot,
     index::{Link, Tree},
 };

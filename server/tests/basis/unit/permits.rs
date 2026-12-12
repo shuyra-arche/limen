@@ -8,7 +8,7 @@ use limen_server::{
         pend::{self, HoldingSlot, RootSupply},
         unit::{End, Error, Lifecycle, PermitError, UnitId, UnitPermit, UnitRights},
     },
-    sync::treaty::TurnMode::Slow,
+    utils::sync::treaty::TurnMode::Slow,
 };
 
 static ROOT: HoldingSlot<UnitPermit> = HoldingSlot::new();

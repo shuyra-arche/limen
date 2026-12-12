@@ -303,9 +303,9 @@ fn routed(current: &Current, word: u64, words: [u64; 6]) -> [u64; 3] {
     let selector = Selector::decode(word).expect("classified selector");
     if selector.kind() == Kind::Recall && words[2] == 2 {
         return match Identify::capture(selector, words) {
-            Ok(request) => crate::cross::service::identify::reply(current, request),
+            Ok(request) => super::call::identify(current, request),
             Err(_) => [INVALID, 0, 0],
         };
     }
-    crate::cross::service::call::reply(current, selector, words)
+    super::call::reply(current, selector, words)
 }

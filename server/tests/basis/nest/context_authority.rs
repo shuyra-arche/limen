@@ -4,7 +4,7 @@ use limen_server::{
         nest::{DeckPermit, Nest, NestId},
         pend::{self, PendId, PendPool, PooledRecord, RecordCursor, RecordDiscovery},
     },
-    sync::treaty::TurnMode::Fast,
+    utils::sync::treaty::TurnMode::Fast,
 };
 
 pub(crate) fn child(

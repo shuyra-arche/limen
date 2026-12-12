@@ -12,7 +12,7 @@ use core::{
 use guest::LocalStorage;
 use metal::processor::treaty::{Minor, Stack, Startup};
 use {
-    limen_server::{entry::boot::Boot, sync::treaty::Supply},
+    limen_server::{entry::boot::Boot, utils::sync::treaty::Supply},
     metal::{
         memory::mmu::internal::riscv64::{
             context::Context, description::RiscvMmu, format::Format, installation::admit_context,

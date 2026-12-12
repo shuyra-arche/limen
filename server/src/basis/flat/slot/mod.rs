@@ -22,7 +22,7 @@ use crate::basis::{
     pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
 
-use crate::identity::treaty::{Generation, Key};
+use crate::utils::identity::treaty::{Generation, Key};
 
 pub(super) mod index;
 pub(super) mod reference;

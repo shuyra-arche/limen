@@ -78,6 +78,15 @@ unsafe impl RouteControl for Control<'_, '_, '_, '_> {
     type Failure = Failure;
     type Retired = ();
 
+    fn destination(&self) -> Option<(metal::model::PhysicalAddress, u64, u32)> {
+        let route = self.binding.route?;
+        Some((
+            route.source.controller().registers().start(),
+            route.destination.index as u64,
+            route.source.number(),
+        ))
+    }
+
     fn state(&self) -> SharedState {
         let binding = &self.owner.controller.routes[self.binding.slot];
         match binding.0.map(|binding| binding.state) {

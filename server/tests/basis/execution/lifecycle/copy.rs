@@ -3,10 +3,6 @@ use core::mem::MaybeUninit;
 use limen_server::basis::copy::Queue;
 use {
     limen_server::{
-        allocator::treaty::{
-            MappedStorage, Plot, Retired, Returned,
-            pool::{self, Reservation, Stable},
-        },
         basis::{
             cage::{CageOwner, CageStorage, CopyReceive, Error as CageError},
             cell::{CellPermit, CellStorage, UseStorage},
@@ -21,7 +17,13 @@ use {
             holding::CageSource,
             message::{Error as DeliveryError, read_payload, select_payload},
         },
-        sync::treaty::TurnMode::Fast,
+        utils::{
+            allocator::treaty::{
+                MappedStorage, Plot, Retired, Returned,
+                pool::{self, Reservation, Stable},
+            },
+            sync::treaty::TurnMode::Fast,
+        },
     },
     metal::boot::treaty::write,
 };

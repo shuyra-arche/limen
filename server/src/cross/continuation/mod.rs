@@ -1,6 +1,8 @@
 //! The Unit's original continuation and terminal settlement.
 #[cfg(limen_target)]
 mod buffer;
+#[cfg(limen_target)]
+mod call;
 pub(in crate::cross) mod current;
 pub mod ending;
 #[cfg(limen_target)]
@@ -19,7 +21,7 @@ use {
             room::{self, Occupancy, Room},
             unit,
         },
-        sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
     },
     metal::processor::treaty::{self, DispatchSet, Dispatcher, LocalExecution, ProcessorId},
 };
@@ -119,7 +121,7 @@ pub type KernelBinding =
 /// The Unit owner for trusted cooperative entries.
 pub type UnitPool = unit::KernelPool<KernelBinding>;
 
-pub(in crate::cross) fn check_dispatchers(
+pub(crate) fn check_dispatchers(
     room: &Room,
     dispatchers: &DispatchSet<Occupancy>,
 ) -> Result<(), Error> {

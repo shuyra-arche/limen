@@ -174,10 +174,70 @@ pub(super) fn check(
         let mut mapping = registers.window();
         let mut access = unsafe { native.access(&mut mapping, Barrier::native()) }.unwrap();
         unsafe { access.prepare(destination, 1) }.unwrap();
+        // The first lease belongs to the routed User test until the RTC
+        // has been cleared and the retained receiver has drained its claim.
+        let mut original = unsafe { access.reserve(route, 3) }.unwrap();
+        use limen_server::{
+            units::communication::interrupt::Progress, utils::sync::treaty::TurnMode::Fast,
+        };
+        use metal::interrupt::treaty::{Completion, HardwareClaim};
+        use user::interrupt_call::Action;
+        let (physical, _, number) = access
+            .control(&mut original)
+            .unwrap()
+            .destination()
+            .unwrap();
+        user::interrupt_call::check(execution, input, physical, number, |irq, action| {
+            match action {
+                Action::Attach(id) => irq
+                    .attach(id, &access.control(&mut original).unwrap())
+                    .unwrap(),
+                Action::Enable(program) => {
+                    let state =
+                        unsafe { irq.drive(program, &mut access.control(&mut original).unwrap()) };
+                    assert_eq!(state, Ok(Progress::Completed));
+                    unsafe { access.open(index, &mut line) }.unwrap();
+                    // Poll this retained receiver while ordinary User execution
+                    // owns the hart. No asynchronous callback can steal it.
+                    access.pause_reception(index, &mut line).unwrap();
+                }
+                Action::Notify(id) => {
+                    with_rtc(|alarm| rtc::arm(alarm, 1_000_000));
+                    for _ in 0..1_000_000 {
+                        if let Some(claim) = access.claim(index, &line).unwrap() {
+                            irq.receive(id, &claim, false, Fast).unwrap();
+                            let ticket = claim.identity();
+                            with_rtc(rtc::clear);
+                            let mut claim = claim;
+                            assert_eq!(
+                                unsafe { claim.finish() },
+                                Ok(Completion::AwaitingAcceptance)
+                            );
+                            assert_eq!(
+                                HardwareClaim::confirm(&mut claim, confirm(ticket)),
+                                Ok(Completion::Settled)
+                            );
+                            unsafe { irq.settled(id, ticket) }.unwrap();
+                            return;
+                        }
+                    }
+                    panic!("missing notification from retained RTC route");
+                }
+                Action::Recheck => {
+                    with_rtc(|alarm| assert_eq!(unsafe { alarm.read_u32(0x18) }.unwrap() & 1, 0));
+                    assert!(access.claim(index, &line).unwrap().is_none());
+                }
+                Action::Isolate(id) => {
+                    let mut lease = access.control(&mut original).unwrap();
+                    lease.mask().unwrap();
+                    unsafe { irq.isolate(id, &mut lease) }.unwrap();
+                }
+            }
+        });
         let mut binding = unsafe { access.reserve(route, 3) }.unwrap();
         unsafe {
             access.control(&mut binding).unwrap().publish().unwrap();
-            access.open(index, &mut line).unwrap();
+            access.resume_reception(index, &mut line).unwrap();
         }
         access.pause_reception(index, &mut line).unwrap();
         binding

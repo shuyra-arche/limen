@@ -5,7 +5,7 @@ use crate::{
         cell::{CellLocator, CellPermit, CellStorage, InitializedCell},
         pend::initial::Handle,
     },
-    sync::treaty::{TurnAccess, TurnPlan},
+    utils::sync::treaty::{TurnAccess, TurnPlan},
 };
 use {
     limen_treaty::model::{PageOffset, PageRange},

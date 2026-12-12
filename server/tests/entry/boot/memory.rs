@@ -8,7 +8,7 @@ use super::{
     },
     image, range,
 };
-use crate::allocator::treaty::RegionOrigin;
+use crate::utils::allocator::treaty::RegionOrigin;
 use metal::boot::handoff::sbi::read;
 use metal::model::ByteLength;
 use std::vec::Vec;

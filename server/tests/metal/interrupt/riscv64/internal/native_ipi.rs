@@ -1,5 +1,5 @@
 use guest::LocalStorage;
-use {limen_server::sync::treaty::Supply, metal::processor::treaty::Stack};
+use {limen_server::utils::sync::treaty::Supply, metal::processor::treaty::Stack};
 
 use limen_server::entry::hook::Binding;
 use metal::boot::treaty as boot_diagnostic;
@@ -17,7 +17,7 @@ use core::{
 use {
     limen_server::{
         entry::boot::Boot,
-        sync::treaty::{TurnAcquireError, TurnLock},
+        utils::sync::treaty::{TurnAcquireError, TurnLock},
     },
     metal::interrupt::riscv64::internal::ipi::{Error, Receiver, Wake},
     metal_riscv64::{

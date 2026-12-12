@@ -41,7 +41,7 @@ use {
             },
         },
         cross::custody::internal::Binding,
-        sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+        utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
     metal::processor::treaty::ProcessorId,
 };

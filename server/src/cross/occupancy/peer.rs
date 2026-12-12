@@ -11,7 +11,7 @@ use {
             continuation::{UnitPool, with_unit_room},
             custody::internal::{Binding, Custody},
         },
-        sync::treaty::{TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnMode, TurnWorkspace},
     },
     metal::{
         memory::mmu::{

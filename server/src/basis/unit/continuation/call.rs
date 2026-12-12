@@ -1,17 +1,18 @@
 //! A fixed result in the original physical stack lease's prepaid metadata.
 use super::{Resume, State, Units};
 use crate::basis::{room::Occupancy, unit::Error};
-use limen_treaty::routing::InspectedRoute;
 
 /// Backends without native User entry do not pay for this metadata.
 pub(super) const POSITIONS: usize = metal::processor::treaty::user::supported() as usize;
 
+/// Only the transport shape survives on the continuation. The provider
+/// has already chosen the status and encoded the complete payload.
 #[derive(Clone, Copy)]
 pub(crate) enum CallResult {
     Register([u64; 3]),
-    Inspected(InspectedRoute),
-    RejectedBuffer(u64),
-    WaitBuffer([u64; 2]),
+    Buffer8 { tag: u32, words: [u64; 1] },
+    Buffer16 { tag: u32, words: [u64; 2] },
+    Buffer40 { tag: u32, words: [u64; 5] },
 }
 
 #[derive(Clone, Copy)]

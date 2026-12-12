@@ -15,7 +15,7 @@ use limen_server::{
         sign::{WaitOutcome, WaitResult},
     },
     cross::park::{self as execution, WaitSet, WaitSource},
-    sync::treaty::{TurnLock, TurnMode::Slow},
+    utils::sync::treaty::{TurnLock, TurnMode::Slow},
 };
 
 use limen_server::basis::{

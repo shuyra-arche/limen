@@ -5,8 +5,11 @@ mod holding;
 pub mod initial;
 mod issue;
 mod location;
+#[cfg(limen_target)]
+pub mod pair;
 mod record;
 mod reference;
+pub mod role;
 mod root;
 mod supply;
 pub(super) use location::PendLocator;
@@ -39,7 +42,7 @@ pub(crate) use reference::WeakGrant;
 pub use reference::{HoldingLocator, RecordObservation, StorageBorrow};
 pub use supply::{PooledRecord, RecordCursor, RecordDiscovery, RetirementProgress, RootSupply};
 
-use crate::{allocator::treaty as allocator, sync::treaty::TurnAcquireError};
+use crate::utils::{allocator::treaty as allocator, sync::treaty::TurnAcquireError};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {

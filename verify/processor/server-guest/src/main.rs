@@ -9,7 +9,7 @@ use metal_platform::riscv64::{
 use {
     limen_server::{
         entry::boot::Boot,
-        sync::treaty::{Supply, turn_capacity},
+        utils::sync::treaty::{Supply, turn_capacity},
     },
     metal::{
         boot::treaty as diagnostic,
@@ -17,9 +17,9 @@ use {
     },
 };
 
-#[path = "../../../../server/tests/metal/sync/turn/native.rs"]
+#[path = "../../../../server/tests/utils/sync/turn/native.rs"]
 mod joint;
-#[path = "../../../../server/tests/metal/sync/native.rs"]
+#[path = "../../../../server/tests/utils/sync/native.rs"]
 mod local;
 use guest_support as outcome;
 
@@ -33,7 +33,7 @@ metal::limen_supervisor_interrupts!(metal_platform::riscv64::SupervisorRegisters
 metal::limen_device_barrier!(metal_platform::riscv64::DeviceBarrier);
 metal::limen_riscv_major!(
     stack: 64 * 1024,
-    supply: limen_server::sync::treaty::Supply<{NODES}>,
+    supply: limen_server::utils::sync::treaty::Supply<{NODES}>,
     protection: ProcessorMasking,
     firmware: SbiTransport,
     registers: ProcessorRegisters,
@@ -43,7 +43,7 @@ metal::limen_riscv_major!(
 );
 static MINOR_STACK: Stack<{ 64 * 1024 }> = Stack::new();
 static MINOR_LOCAL: ProcessorLocalStorage<
-    limen_server::sync::treaty::Supply<NODES>,
+    limen_server::utils::sync::treaty::Supply<NODES>,
     ProcessorMasking,
 > = ProcessorLocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);

@@ -6,7 +6,7 @@ mod regions;
 #[cfg(limen_target)]
 pub mod seal;
 #[cfg(limen_target)]
-use crate::allocator::treaty::RegionDescription;
+use crate::utils::allocator::treaty::RegionDescription;
 #[cfg(limen_target)]
 use metal::boot::treaty::Admission;
 #[cfg(limen_target)]

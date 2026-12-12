@@ -11,7 +11,7 @@ use limen_server::{
         unit::End,
     },
     cross::holding::SourceError,
-    sync::treaty::TurnMode::Fast,
+    utils::sync::treaty::TurnMode::Fast,
 };
 
 static SPACE: CageStorage = CageStorage::new();

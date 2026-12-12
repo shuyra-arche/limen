@@ -17,7 +17,7 @@ use crate::basis::{
     cell::{AdoptedUse, UseConsumer, UseCursor, UseId},
     pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, Registration},
 };
-use crate::sync::treaty::{TurnMode, TurnWorkspace};
+use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
 pub use admission::ProjectRequest;
 pub(crate) use admission::{
     ACTIVE_VIEW_PINS, ACTIVE_VIEW_TURNS, DeckViews, PROJECTION_PINS, PROJECTION_TURNS,

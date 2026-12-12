@@ -2,7 +2,7 @@
 use core::cmp::Ordering;
 
 use super::{Error, Pool, Record, Records, State, UnitId};
-use crate::{
+use crate::utils::{
     identity::treaty::Slot,
     index::{Link, Tree},
 };

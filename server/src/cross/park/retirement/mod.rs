@@ -13,7 +13,7 @@ use {
             unit::{End, UnitId, UnitPermit, UnitRights},
         },
         cross::holding::{CAGE_HOLDING_TURNS, HoldingSource},
-        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
     metal::{interrupt::treaty::Reminder, processor::treaty::DispatchSet},
 };

@@ -7,7 +7,7 @@ use {
             cell::Rights,
             nest::{DeckLocator, Error, FaultNotice, Nest, Qualification, RecoveryAddress},
         },
-        sync::treaty::{TurnAccess, TurnPlan},
+        utils::sync::treaty::{TurnAccess, TurnPlan},
     },
     metal::memory::mmu::treaty::Privilege,
 };

@@ -9,7 +9,7 @@ use super::{
     cell::{self, Cell},
     pend::{self, HoldingAccess, HoldingLocator},
 };
-use crate::{
+use crate::utils::{
     identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
@@ -71,7 +71,7 @@ pub enum Error {
     Cage(super::cage::Error),
     Content(ContentError),
     Pend(pend::Error),
-    Source(crate::allocator::treaty::Error),
+    Source(crate::utils::allocator::treaty::Error),
     Capacity,
     Exhausted,
     Conflict,
@@ -110,8 +110,8 @@ impl From<pend::Error> for Error {
     }
 }
 
-impl From<crate::allocator::treaty::Error> for Error {
-    fn from(error: crate::allocator::treaty::Error) -> Self {
+impl From<crate::utils::allocator::treaty::Error> for Error {
+    fn from(error: crate::utils::allocator::treaty::Error) -> Self {
         Self::Source(error)
     }
 }

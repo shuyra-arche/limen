@@ -14,7 +14,7 @@ use crate::{
         flat::{BoundSource, FlatId},
         pend::{self, HOLDING_TURNS, HoldingAccess},
     },
-    sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
 pub use delivery::FaultNotice;
 use limen_treaty::model::{NestAddress, NestRange, PageOffset, PageRange};

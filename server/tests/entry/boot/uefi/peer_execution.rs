@@ -31,7 +31,7 @@ use {
             occupancy::{self, leave, peer},
             participation::{self, establishment::establish_in},
         },
-        sync::treaty::{TurnLock, TurnMode::Fast},
+        utils::sync::treaty::{TurnLock, TurnMode::Fast},
     },
     metal::{
         memory::mmu::{

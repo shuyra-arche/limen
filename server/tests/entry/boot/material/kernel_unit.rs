@@ -23,7 +23,7 @@ use {
             occupancy::{self, entry, leave, prepared},
             participation::{self, establishment::establish_in},
         },
-        sync::treaty::TurnMode::Fast,
+        utils::sync::treaty::TurnMode::Fast,
     },
     metal::{
         boot::treaty,

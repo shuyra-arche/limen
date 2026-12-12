@@ -7,10 +7,6 @@ use std::boxed::Box;
 use metal::model::{Alignment, ByteLength, PhysicalRange};
 use {
     crate::{
-        allocator::treaty::{
-            AllocationConstruction, AllocationId, Allowance, Config, Initial, LookupObservation,
-            MappedStorage, RamPurpose, Request, Search,
-        },
         basis::{
             cell::{
                 CellStorage, Error as CellError,
@@ -22,7 +18,13 @@ use {
             Boot, Regions,
             tests::{describe, image, organization::retired, range},
         },
-        sync::treaty::{TurnMode::Fast, TurnWorkspace},
+        utils::{
+            allocator::treaty::{
+                AllocationConstruction, AllocationId, Allowance, Config, Initial,
+                LookupObservation, MappedStorage, RamPurpose, Request, Search,
+            },
+            sync::treaty::{TurnMode::Fast, TurnWorkspace},
+        },
     },
     metal::{
         boot::handoff::Descriptions,

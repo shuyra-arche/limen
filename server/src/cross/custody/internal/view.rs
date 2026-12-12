@@ -24,7 +24,7 @@ use {
             },
             recovery::Publish,
         },
-        sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+        utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
     metal::memory::mmu::{
         internal::{PAGE_BYTES, Translation, TranslationPhase, Usage},
@@ -84,7 +84,7 @@ impl Work {
         self.effects.editing().map(|ticket| ticket.projection)
     }
 
-    fn free_effect(&self) -> Result<crate::identity::treaty::Slot, Error> {
+    fn free_effect(&self) -> Result<crate::utils::identity::treaty::Slot, Error> {
         if let Some(prepared) = &self.prepared {
             return Ok(prepared.reservation.slot());
         }
@@ -119,7 +119,7 @@ impl Work {
         self.effects.cancel(preparation.reservation);
     }
 
-    fn publish_effect(&mut self, slot: crate::identity::treaty::Slot, id: ViewId) {
+    fn publish_effect(&mut self, slot: crate::utils::identity::treaty::Slot, id: ViewId) {
         let preparation = self.prepared.take().expect("original leaf preparation");
         assert_eq!(preparation.reservation.slot(), slot);
         self.effects

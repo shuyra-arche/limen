@@ -1,6 +1,12 @@
 #![no_std]
 
-use limen_server::{basis::pend::{self, EdgeMaterial, HoldingSlot, Pend, PendPool, RootSupply, initial::Revoker}, allocator::treaty::{self as allocator, AllocationConstruction, pool::{Pool, Stable}}, sync::treaty::TurnMode};
+use limen_server::{
+    basis::pend::{self, EdgeMaterial, HoldingSlot, Pend, PendPool, RootSupply, initial::Revoker},
+    utils::{
+        allocator::treaty::{self as allocator, AllocationConstruction, pool::{Pool, Stable}},
+        sync::treaty::TurnMode,
+    },
+};
 
 pub fn cancel(receiver: &'static AllocationConstruction) -> Result<(), allocator::Error> {
     receiver.shut()?;
@@ -28,7 +34,7 @@ pub fn raw_mapping(mapping: &metal::memory::access::treaty::ram::MappedRange<'_>
 }
 
 #[cfg(contract = "material")]
-pub fn raw_material(material: &limen_server::allocator::treaty::MappedStorage<'_>) {
+pub fn raw_material(material: &limen_server::utils::allocator::treaty::MappedStorage<'_>) {
     let _ = &material.allocation;
 }
 
@@ -41,7 +47,7 @@ pub fn reuse_mapping(mapping: metal::memory::access::treaty::ram::MappedRange<'_
 }
 
 #[cfg(contract = "material-move")]
-pub fn reuse_material(material: limen_server::allocator::treaty::MappedStorage<'_>) {
+pub fn reuse_material(material: limen_server::utils::allocator::treaty::MappedStorage<'_>) {
     let _ = material.into_parts();
     let _ = material.id();
 }
@@ -167,7 +173,7 @@ pub fn forge_local_qualification(
 #[cfg(contract = "table-material-publication")]
 pub fn publish_unaccepted(
     table: &metal::memory::mmu::internal::OwnedTable<limen_server::basis::cell::table::CellPage>,
-    held: &mut limen_server::sync::treaty::TurnAccess<'_>,
+    held: &mut limen_server::utils::sync::treaty::TurnAccess<'_>,
     id: metal::memory::mmu::table::TableId,
     material: limen_server::basis::cell::table::PreparedPage,
 ) {
@@ -179,7 +185,7 @@ pub fn publish_unaccepted(
 #[cfg(contract = "table-preparation-move")]
 pub fn reuse_preparation(
     table: &metal::memory::mmu::internal::OwnedTable<limen_server::basis::cell::table::CellPage>,
-    held: &mut limen_server::sync::treaty::TurnAccess<'_>,
+    held: &mut limen_server::utils::sync::treaty::TurnAccess<'_>,
     id: metal::memory::mmu::table::TableId,
     material: limen_server::basis::cell::table::PreparedPage,
 ) {
@@ -190,7 +196,7 @@ pub fn reuse_preparation(
 #[cfg(contract = "table-private-material")]
 pub fn access_unchecked(
     table: &metal::memory::mmu::internal::OwnedTable<limen_server::basis::cell::table::CellPage>,
-    held: &mut limen_server::sync::treaty::TurnAccess<'_>,
+    held: &mut limen_server::utils::sync::treaty::TurnAccess<'_>,
     id: metal::memory::mmu::table::TableId,
     slot: &'static limen_server::basis::cell::CellStorage,
 ) {

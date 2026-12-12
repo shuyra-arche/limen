@@ -29,7 +29,7 @@ use core::{
 };
 use metal::model::{InternalAddress, PhysicalRange};
 use {
-    limen_server::sync::treaty::{LeafLock, Supply, TurnAcquireError, TurnLock},
+    limen_server::utils::sync::treaty::{LeafLock, Supply, TurnAcquireError, TurnLock},
     metal::{
         description::treaty::devicetree::DeviceTree,
         firmware::treaty::psci::{PsciDescription, starts_with_psci},

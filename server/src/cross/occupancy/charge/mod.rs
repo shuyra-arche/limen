@@ -9,7 +9,7 @@ use {
             unit,
         },
         cross::{continuation, park::DeadlineError},
-        sync::treaty::TurnAcquireError,
+        utils::sync::treaty::TurnAcquireError,
     },
     metal::{
         interrupt::treaty::StopFailure,

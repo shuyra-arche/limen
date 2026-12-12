@@ -2,7 +2,7 @@
 use super::{CageSource, SourceError};
 use crate::{
     basis::cage::{Cancel, LocalHandle, LocalReceive},
-    sync::treaty::{TurnMode, TurnWorkspace},
+    utils::sync::treaty::{TurnMode, TurnWorkspace},
 };
 
 impl CageSource<'_> {

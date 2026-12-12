@@ -27,7 +27,6 @@ use limen_server::cross::{
 };
 use {
     limen_server::{
-        allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
         basis::{
             cage::{
                 self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
@@ -46,7 +45,10 @@ use {
             nest::{self, NestReserve, RevocationProgress, ViewId, ViewPhase, ViewProgress},
             pend::{self, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
         },
-        sync::treaty::TurnMode::Fast,
+        utils::{
+            allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
+            sync::treaty::TurnMode::Fast,
+        },
     },
     metal::memory::access::treaty::ram::MappedRange,
 };

@@ -43,7 +43,7 @@ impl FlatStorage {
 #[test]
 fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
     std::thread::spawn(|| {
-        crate::sync::local::supply::<4>();
+        crate::utils::sync::local::supply::<4>();
         let slot = Box::leak(Box::new(
             FlatStorage::new(Box::leak(Box::new(SlotStorage::<1>::new()))).unwrap(),
         ));
@@ -153,7 +153,7 @@ impl FlatIssuer {
 #[test]
 fn final_flat_instance_retires_even_when_no_successor_can_publish() {
     std::thread::spawn(|| {
-        crate::sync::local::supply::<4>();
+        crate::utils::sync::local::supply::<4>();
         let slot = Box::leak(Box::new(
             FlatStorage::new(Box::leak(Box::new(SlotStorage::<1>::new()))).unwrap(),
         ));

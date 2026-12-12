@@ -3,7 +3,7 @@
 use core::{mem, num::NonZeroU64};
 
 use {
-    crate::{
+    crate::utils::{
         identity::treaty::Slot,
         index::{Link, Tree},
     },

@@ -3,7 +3,7 @@ use super::{Current, Error};
 use {
     crate::{
         basis::nest::LinkId,
-        sync::treaty::{TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnMode, TurnWorkspace},
     },
     metal::memory::mmu::{internal::BootWords, treaty::Context},
 };
@@ -139,6 +139,43 @@ impl Current {
             }
             Err(error) => Err(error),
         }
+    }
+
+    /// Capture each word once, preserving the original link and the first
+    /// observed projection on each page of this fixed-size request.
+    pub(in crate::cross) fn read_extended_request(&self, address: u64) -> Result<[u64; 6], Error> {
+        match self.boot_word_source() {
+            Ok((source, native, _)) if source.accepts_input(native, address) => {
+                // Only a six-word appointment permits the full initial copy.
+                unsafe { source.read_input(native) }.ok_or(Error::Protection)
+            }
+            Ok(_) | Err(Error::Protection | Error::Unsupported) => {
+                self.read_mapped_request(address)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn read_mapped_request<const N: usize>(&self, address: u64) -> Result<[u64; N], Error> {
+        let mut input = [0; N];
+        let mut link = None;
+        let mut previous = None;
+        let mut position = None;
+        for (index, word) in input.iter_mut().enumerate() {
+            let cursor = address
+                .checked_add(index as u64 * 8)
+                .ok_or(Error::Protection)?;
+            if previous != Some(page(cursor)) {
+                position = None;
+            }
+            let (original, projection, value) =
+                self.buffer_word(cursor, BufferWord::Read, link, position)?;
+            link = Some(original);
+            position = Some(projection);
+            previous = Some(page(cursor));
+            *word = value;
+        }
+        Ok(input)
     }
 
     pub(in crate::cross) fn prepare_user_output(

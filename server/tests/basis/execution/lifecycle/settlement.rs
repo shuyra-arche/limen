@@ -13,7 +13,7 @@ use {
             unit::{End, KernelProfile, Stacks, UnitRecord},
         },
         entry::boot::Boot,
-        sync::treaty::turn_capacity,
+        utils::sync::treaty::turn_capacity,
     },
     metal::processor::treaty::Dispatchers,
 };

@@ -14,8 +14,10 @@ use {
             },
             pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
-        identity::treaty::Slot,
-        sync::treaty::{TurnMode, TurnWorkspace},
+        utils::{
+            identity::treaty::Slot,
+            sync::treaty::{TurnMode, TurnWorkspace},
+        },
     },
     metal::memory::mmu::{internal::Usage, table::TableProgress},
 };
@@ -77,7 +79,7 @@ impl<'c, 's> Custody<'c, 's> {
     #[cfg(limen_target)]
     pub(crate) unsafe fn claim_successor<'local>(
         &'local mut self,
-        held: &mut crate::sync::treaty::TurnAccess<'_>,
+        held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
         home: Binding,
         target: Binding,
         peer: &'static metal::memory::mmu::internal::Peer,
@@ -115,7 +117,26 @@ impl<'c, 's> Custody<'c, 's> {
             Error,
         ),
     > {
-        let page = match unsafe { self.payload.root.boot_words(input, output, mode) } {
+        unsafe { self.appoint_boot_input::<2>(input, output, slot, mode) }
+    }
+    /// # Safety
+    /// Retain the full input and output positions under the conditions of
+    /// [Self::appoint_boot_words]. Only two or six input words are accepted.
+    #[cfg(limen_target)]
+    pub unsafe fn appoint_boot_input<const N: usize>(
+        &mut self,
+        input: (metal::model::InternalAddress, metal::model::PhysicalRange),
+        output: (metal::model::InternalAddress, metal::model::PhysicalRange),
+        slot: &'static mut core::mem::MaybeUninit<metal::memory::mmu::internal::BootWords>,
+        mode: TurnMode,
+    ) -> Result<
+        (),
+        (
+            &'static mut core::mem::MaybeUninit<metal::memory::mmu::internal::BootWords>,
+            Error,
+        ),
+    > {
+        let page = match unsafe { self.payload.root.boot_input::<N>(input, output, mode) } {
             Ok(page) => page,
             Err(error) => return Err((slot, Error::Table(error))),
         };

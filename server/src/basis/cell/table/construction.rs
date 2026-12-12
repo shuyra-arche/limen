@@ -7,7 +7,7 @@ use crate::basis::{
     pend::initial::Handle,
 };
 use {
-    crate::{
+    crate::utils::{
         allocator::treaty::{InitialAccess, MappedStorage, RamPurpose},
         sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },

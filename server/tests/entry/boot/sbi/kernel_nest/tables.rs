@@ -6,10 +6,6 @@ use metal::model::{Alignment, ByteLength, InternalAddress, PhysicalAddress, Phys
 use metal_riscv64::mmu::format::Descriptors;
 use {
     limen_server::{
-        allocator::treaty::{
-            AllocationConstruction, Allocator, Allowance, Config, LookupObservation, MappedStorage,
-            RamPurpose, RegionDescription, Request, Search,
-        },
         basis::{
             cell::{
                 CellStorage,
@@ -18,7 +14,13 @@ use {
             pend::initial::{Handle, Initial, InitialSpend, Revoker},
         },
         entry::boot::{Condition, Retirement},
-        sync::treaty::TurnMode::Fast,
+        utils::{
+            allocator::treaty::{
+                AllocationConstruction, Allocator, Allowance, Config, LookupObservation,
+                MappedStorage, RamPurpose, RegionDescription, Request, Search,
+            },
+            sync::treaty::TurnMode::Fast,
+        },
     },
     metal::memory::mmu::{
         internal::{
@@ -378,7 +380,7 @@ impl BootTables {
     /// The original major is on the permanent stack; the minor has yet to
     /// start. The early root's pages are independent of the image and DTB.
     pub(super) fn retire(self, custody: &mut super::private_stack::ResidentCustody) {
-        use limen_server::{allocator::treaty::Error, basis::nest};
+        use limen_server::{basis::nest, utils::allocator::treaty::Error};
         use metal::memory::mmu::treaty::SwitchError;
 
         let Self {

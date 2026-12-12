@@ -7,7 +7,7 @@ use {
             sign::{TockId, WaitResult},
             unit::WaitDestination,
         },
-        sync::treaty::TurnAccess,
+        utils::sync::treaty::TurnAccess,
     },
     metal::processor::treaty::{Continuation, ProcessorId},
 };

@@ -111,7 +111,11 @@ pub(in crate::memory::mmu::internal) mod words {
             mode: M::Mode,
         ) -> Result<usize, TableError<M::Error>> {
             let start = address.get();
-            if N == 0 || N > MAX_WORDS || start == 0 || !start.is_multiple_of(8) {
+            if N == 0
+                || (N > MAX_WORDS && !(initial && !write && N == 6))
+                || start == 0
+                || !start.is_multiple_of(8)
+            {
                 return Err(TableError::Layout);
             }
             let tail = (N * size_of::<u64>() - 1) as u64;

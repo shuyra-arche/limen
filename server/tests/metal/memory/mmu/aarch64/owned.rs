@@ -14,7 +14,7 @@ use {
             pend::{HoldingSlot, RootSupply},
         },
         entry::boot::{Boot, Retirement},
-        sync::treaty::TurnMode::Fast,
+        utils::sync::treaty::TurnMode::Fast,
     },
     metal::memory::mmu::{
         internal::aarch64::{context::Controls, installation::admit_inactive_upper},
@@ -320,7 +320,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
                 static CLOSE: DeckClose = DeckClose::new();
                 DeckPublication::new(RootSupply::new(context_supply, &PAGER), &CLOSE)
             },
-            limen_server::sync::treaty::TurnMode::Fast,
+            limen_server::utils::sync::treaty::TurnMode::Fast,
         )
         .ok()
         .unwrap();

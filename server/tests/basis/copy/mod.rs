@@ -9,7 +9,7 @@ use crate::{
         },
     },
     cross::message::Error as DeliveryError,
-    sync::treaty::TurnMode::Slow,
+    utils::sync::treaty::TurnMode::Slow,
 };
 use std::boxed::Box;
 
@@ -71,8 +71,8 @@ fn release<const N: usize>(
 
 #[test]
 fn original_fifo_recovers_after_target_close_and_retains_both_results() {
-    crate::sync::local::supply::<12>();
-    let funding = crate::allocator::fund_pend_pool::<Permit>();
+    crate::utils::sync::local::supply::<12>();
+    let funding = crate::utils::allocator::fund_pend_pool::<Permit>();
     let queue = resident(Queue::<2>::new());
     let wrong = resident(Queue::<2>::new());
     let limits = Limits {
@@ -208,8 +208,8 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
 
 #[test]
 fn pooled_producer_retains_its_original_reservation_and_refunds_the_record() {
-    crate::sync::local::supply::<12>();
-    let funding = crate::allocator::fund_pend_pool::<Permit>();
+    crate::utils::sync::local::supply::<12>();
+    let funding = crate::utils::allocator::fund_pend_pool::<Permit>();
     let capacity = funding.records.capacity().unwrap().free;
     assert!(capacity >= 3);
     let queue = resident(Queue::<1>::new());
@@ -242,7 +242,7 @@ fn pooled_producer_retains_its_original_reservation_and_refunds_the_record() {
     assert!(matches!(
         error,
         Error::Pend(pend::Error::Pool(
-            crate::allocator::treaty::pool::Error::Full
+            crate::utils::allocator::treaty::pool::Error::Full
         ))
     ));
     assert_eq!(private.id(), id);
@@ -338,8 +338,8 @@ fn pooled_producer_retains_its_original_reservation_and_refunds_the_record() {
 
 #[test]
 fn revocation_retires_only_the_unpublished_original_production() {
-    crate::sync::local::supply::<12>();
-    let funding = crate::allocator::fund_pend_pool::<Permit>();
+    crate::utils::sync::local::supply::<12>();
+    let funding = crate::utils::allocator::fund_pend_pool::<Permit>();
     let queue = resident(Queue::<2>::new());
     let (owner, payload, revoke) = publish(
         queue
@@ -376,8 +376,8 @@ fn revocation_retires_only_the_unpublished_original_production() {
 
 #[test]
 fn revoked_pull_recovers_the_original_head_without_transferring_its_rights() {
-    crate::sync::local::supply::<12>();
-    let funding = crate::allocator::fund_pend_pool::<Permit>();
+    crate::utils::sync::local::supply::<12>();
+    let funding = crate::utils::allocator::fund_pend_pool::<Permit>();
     let queue = resident(Queue::<1>::new());
     let (owner, push, _) = publish(
         queue
@@ -455,8 +455,8 @@ fn revoked_pull_recovers_the_original_head_without_transferring_its_rights() {
 
 #[test]
 fn closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation() {
-    crate::sync::local::supply::<12>();
-    let funding = crate::allocator::fund_pend_pool::<Permit>();
+    crate::utils::sync::local::supply::<12>();
+    let funding = crate::utils::allocator::fund_pend_pool::<Permit>();
     let queue = resident(Queue::<1>::new());
     let limits = Limits {
         message_bytes: 4,
@@ -495,14 +495,14 @@ fn closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation
 
 #[test]
 fn a_closed_queue_cannot_retire_before_its_last_observation() {
-    crate::sync::local::supply::<12>();
-    let funding = crate::allocator::fund_pend_pool::<Permit>();
+    crate::utils::sync::local::supply::<12>();
+    let funding = crate::utils::allocator::fund_pend_pool::<Permit>();
     use crate::{
         basis::{
             copy::CopyWaits,
             sign::{Member, Tocks, WaitOutcome, WaitSetId},
         },
-        sync::treaty::TurnWorkspace,
+        utils::sync::treaty::TurnWorkspace,
     };
 
     let queue = resident(Queue::<1>::new());
@@ -558,8 +558,8 @@ fn a_closed_queue_cannot_retire_before_its_last_observation() {
 
 #[test]
 fn original_cage_returns_queue_with_pending_producer_and_retained_holding() {
-    crate::sync::local::supply::<10>();
-    let funding = crate::allocator::fund_pend_pool::<Permit>();
+    crate::utils::sync::local::supply::<10>();
+    let funding = crate::utils::allocator::fund_pend_pool::<Permit>();
     let queue = resident(Queue::<1>::new());
     let limits = Limits {
         message_bytes: 4,
@@ -640,8 +640,8 @@ fn original_cage_returns_queue_with_pending_producer_and_retained_holding() {
 
 #[test]
 fn cancelled_middle_and_stale_receive_do_not_change_successor_ownership() {
-    crate::sync::local::supply::<12>();
-    let funding = crate::allocator::fund_pend_pool::<Permit>();
+    crate::utils::sync::local::supply::<12>();
+    let funding = crate::utils::allocator::fund_pend_pool::<Permit>();
     let queue = resident(Queue::<3>::new());
     let (owner, permit, _) = publish(
         queue
@@ -732,11 +732,11 @@ fn ending_bound_producer_refunds_only_its_original_reservation() {
             pend::{HOLDING_PINS, HOLDING_TURNS},
             unit::{self, End, room_units},
         },
-        sync::treaty::TurnWorkspace,
+        utils::sync::treaty::TurnWorkspace,
     };
 
-    crate::sync::local::supply::<12>();
-    let funding = crate::allocator::fund_pend_pool::<Permit>();
+    crate::utils::sync::local::supply::<12>();
+    let funding = crate::utils::allocator::fund_pend_pool::<Permit>();
     let queue = resident(Queue::<2>::new());
     let (owner, holding, _) = publish(
         queue
@@ -822,8 +822,8 @@ fn ending_bound_producer_refunds_only_its_original_reservation() {
 fn last_grant_closes_after_child_and_transferred_holding_end() {
     use crate::cross::message::ServiceProgress;
 
-    crate::sync::local::supply::<12>();
-    let funding = crate::allocator::fund_pend_pool::<Permit>();
+    crate::utils::sync::local::supply::<12>();
+    let funding = crate::utils::allocator::fund_pend_pool::<Permit>();
     let queue = resident(Queue::<2>::new());
     let (owner, parent, _) = publish(
         queue
@@ -898,8 +898,8 @@ fn last_grant_closes_after_child_and_transferred_holding_end() {
 
 #[test]
 fn trusted_inline_length_and_byte_accounting_keep_original_positions() {
-    crate::sync::local::supply::<12>();
-    let funding = crate::allocator::fund_pend_pool::<Permit>();
+    crate::utils::sync::local::supply::<12>();
+    let funding = crate::utils::allocator::fund_pend_pool::<Permit>();
     let queue = resident(Queue::<3>::new());
     let (owner, grant, _) = publish(
         queue
@@ -953,5 +953,84 @@ fn trusted_inline_length_and_byte_accounting_keep_original_positions() {
     }
     assert!(retired);
     release(&owner, funding.supply, &[grant]);
+    funding.finish();
+}
+
+#[test]
+fn two_observers_of_one_message_receive_only_their_own_results() {
+    crate::utils::sync::local::supply::<12>();
+    let funding = crate::utils::allocator::fund_pend_pool::<Permit>();
+    let queue = resident(Queue::<1>::new());
+    let (owner, push, _) = publish(
+        queue
+            .create(Limits {
+                message_bytes: 4,
+                queued_bytes: 4,
+            })
+            .unwrap(),
+        Rights::PUSH,
+        RootSupply::new(funding.supply, resident(HoldingSlot::new())),
+    );
+    let id = owner.id();
+    let issue = || {
+        owner
+            .issue(
+                push,
+                Rights::PULL.union(Rights::PEEK).union(Rights::DELETE),
+                RootSupply::new(funding.supply, resident(HoldingSlot::new())),
+                Slow,
+            )
+            .unwrap()
+            .0
+    };
+    let left = issue();
+    let right = issue();
+    let a = resident(CageStorage::new()).create().unwrap();
+    let b = resident(CageStorage::new()).create().unwrap();
+    for (winner, loser, first, second) in [(left, right, &a, &b), (right, left, &b, &a)] {
+        let reservation = queue.reserve(id, push, 4, Slow).unwrap();
+        let original = queue.publish(reservation, push, b"same", Slow).unwrap();
+        for observer in [left, right] {
+            assert_eq!(
+                queue.peek(id, observer, Slow),
+                Ok(QueueObservation::Ready {
+                    message: original,
+                    length: 4
+                })
+            );
+        }
+        let target = first.reserve_bytes(id, 4).unwrap();
+        let other = second.reserve_bytes(id, 4).unwrap();
+        let lost = resident(PullSlot::new());
+        let claim = queue
+            .claim(id, winner, first, target, resident(PullSlot::new()), Slow)
+            .unwrap();
+        assert!(matches!(
+            queue.claim(id, loser, second, other, lost, Slow),
+            Err(DeliveryError::Copy(Error::Busy))
+        ));
+        let delivered = queue.receive(claim, Slow).unwrap();
+        assert!(matches!(delivered,PullOutcome::Delivered(receipt) if receipt.message==original));
+        assert!(lost.current().unwrap().is_none());
+        assert_eq!(second.receipts().bytes_result(other).unwrap(), None);
+        assert_eq!(queue.peek(id, loser, Slow), Ok(QueueObservation::Empty));
+        second.receipts().cancel(other).unwrap();
+        second.receipts().forget(other).unwrap();
+        assert_eq!(claim.recall(), Ok(Some(delivered)));
+        claim.forget().unwrap();
+        assert_eq!(
+            first
+                .receipts()
+                .bytes_result(target)
+                .unwrap()
+                .unwrap()
+                .as_slice(),
+            b"same"
+        );
+        first.receipts().forget(target).unwrap();
+    }
+    queue.delete(id, left, Slow).unwrap();
+    assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Retired));
+    release(&owner, funding.supply, &[push, left, right]);
     funding.finish();
 }

@@ -10,8 +10,8 @@ use super::super::{
 use super::DeliveryMode;
 use super::{ErasedHoldingRef, HeldPend, HoldingAccess};
 #[cfg(test)]
-use crate::sync::treaty::{TurnMode, TurnWorkspace};
-use crate::{
+use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
+use crate::utils::{
     identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnLock, TurnPlan},
 };

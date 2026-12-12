@@ -18,7 +18,7 @@ use limen_server::{
         },
     },
     cross::park::{self as handoff, Error, WaitProgress, WaitSet, WaitSource},
-    sync::treaty::{TurnLock, TurnMode::Fast},
+    utils::sync::treaty::{TurnLock, TurnMode::Fast},
 };
 
 type Completion = WaitSet<1, 1>;

@@ -5,10 +5,6 @@ use guest::Boot;
 use metal_riscv64::mmu::format::Descriptors;
 use {
     limen_server::{
-        allocator::treaty::{
-            AllocationConstruction, Allowance, Config,
-            pool::{GroupReceipt, GroupSlot, Pool, Stable},
-        },
         basis::{
             cage::{CageOwner, ObjectSlot, Published},
             cell::{
@@ -22,7 +18,13 @@ use {
             },
         },
         cross::custody::internal::Custody,
-        sync::treaty::TurnMode::Fast,
+        utils::{
+            allocator::treaty::{
+                AllocationConstruction, Allowance, Config,
+                pool::{GroupReceipt, GroupSlot, Pool, Stable},
+            },
+            sync::treaty::TurnMode::Fast,
+        },
     },
     metal::memory::mmu::treaty::LeafAccess,
 };

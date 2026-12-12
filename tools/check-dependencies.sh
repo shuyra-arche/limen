@@ -17,6 +17,7 @@ for manifest in Cargo.toml verify/Cargo.toml; do
                 else error($name + " production dependencies " + ($actual | tostring)) end;
             require_edges("metal"; [])
             and require_edges("limen-treaty"; [])
+            and ($manifest != "Cargo.toml" or require_edges("limen-client"; ["limen-treaty"]))
             and require_edges("limen-server"; ["limen-treaty", "metal"])
             and require_edges("metal-riscv64"; ["metal"])
             and require_edges("metal-aarch64"; ["metal"])

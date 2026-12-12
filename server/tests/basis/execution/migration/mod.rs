@@ -49,7 +49,7 @@ use limen_server::{
 use metal::boot::treaty as boot_diagnostic;
 use metal::processor::treaty::RuntimeEntry;
 use {
-    limen_server::sync::treaty::Supply,
+    limen_server::utils::sync::treaty::Supply,
     metal::processor::treaty::{Minor, Stack, StartError},
 };
 
@@ -86,7 +86,7 @@ static MINOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static OBSERVED: AtomicUsize = AtomicUsize::new(usize::MAX);
 
-#[path = "../../../metal/sync/native.rs"]
+#[path = "../../../utils/sync/native.rs"]
 mod synchronization;
 
 struct Launch {

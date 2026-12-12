@@ -7,7 +7,6 @@ use core::mem::MaybeUninit;
 
 use {
     limen_server::{
-        allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
         basis::{
             cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
             cell::{
@@ -22,7 +21,10 @@ use {
             nest::{ViewPhase, ViewProgress},
             pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
         },
-        sync::treaty::TurnMode::Fast,
+        utils::{
+            allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
+            sync::treaty::TurnMode::Fast,
+        },
     },
     metal::{boot::treaty::write, memory::access::treaty::ram::MappedRange},
 };

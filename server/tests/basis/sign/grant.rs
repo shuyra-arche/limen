@@ -1,11 +1,13 @@
 use super::*;
 use crate::{
-    allocator::fund_pend_pool,
     basis::{
         cage::{CageStorage, ObjectSlot},
         pend::RootSupply,
     },
-    sync::{local, treaty::TurnMode},
+    utils::{
+        allocator::fund_pend_pool,
+        sync::{local, treaty::TurnMode},
+    },
 };
 use std::boxed::Box;
 

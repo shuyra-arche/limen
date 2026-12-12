@@ -11,7 +11,7 @@ use guest::LocalStorage;
 use {
     limen_server::{
         basis::nest::DeckPermit,
-        sync::treaty::{Supply, TurnMode::Fast},
+        utils::sync::treaty::{Supply, TurnMode::Fast},
     },
     metal::{
         boot::treaty,

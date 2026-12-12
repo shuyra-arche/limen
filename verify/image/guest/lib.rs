@@ -82,7 +82,7 @@ pub use uefi_fixture::load_major;
 /// Local storage for the processor type selected by this image's Platform.
 #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 pub type LocalStorage<const N: usize> = metal::processor::treaty::ProcessorLocalStorage<
-    limen_server::sync::treaty::Supply<N>,
+    limen_server::utils::sync::treaty::Supply<N>,
     ProcessorMasking,
 >;
 

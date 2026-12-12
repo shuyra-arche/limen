@@ -1,5 +1,5 @@
 use core::mem::MaybeUninit;
-use limen_server::allocator::region::buddy::{Buddy, Error, Geometry, Root};
+use limen_server::utils::allocator::region::buddy::{Buddy, Error, Geometry, Root};
 use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
 const ORDER: u32 = 14;

@@ -7,7 +7,6 @@ use limen_server::cross::continuation::Current;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use {
     limen_server::{
-        allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
         basis::{
             cage::{
                 self, CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published,
@@ -28,7 +27,10 @@ use {
             unit::End,
         },
         cross::park::{self as execution, Error, WaitProgress, WaitSet, WaitSource},
-        sync::treaty::{TurnLock, TurnMode::Fast},
+        utils::{
+            allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
+            sync::treaty::{TurnLock, TurnMode::Fast},
+        },
     },
     metal::boot::treaty::write,
 };

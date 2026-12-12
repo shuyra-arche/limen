@@ -25,13 +25,13 @@ for path in "${changed[@]}"; do
             riscv64=true ;;
         metal/src/*|metal/tests/*|metal/build.rs|metal/Cargo.toml)
             host=true; riscv64=true ;;
-        server/src/*)
+        client/*|server/src/*)
             host=true; riscv64=true ;;
-        server/tests/metal/sync/contracts.*|server/tests/entry/boot/contracts.*|server/tests/metal/chrono/contracts.rs|server/tests/metal/processor/capture.rs|server/tests/metal/interrupt/treaty/timer.rs)
+        server/tests/utils/sync/contracts.*|server/tests/entry/boot/contracts.*|server/tests/metal/chrono/contracts.rs|server/tests/metal/processor/capture.rs|server/tests/metal/interrupt/treaty/timer.rs)
             riscv64=true ;;
         verify/runner/*|verify/build/*|verify/Cargo.toml|verify/Cargo.lock|verify/qemu.version|server/tests/entry/boot/fault/*|verify/guest/platform.rs)
             runner=true ;;
-        server/tests/metal/sync/collected/*|verify/guest/*|verify/image/*|server/benches/*)
+        server/tests/utils/sync/collected/*|verify/guest/*|verify/image/*|server/benches/*)
             ;;
         server/tests/*)
             host=true ;;

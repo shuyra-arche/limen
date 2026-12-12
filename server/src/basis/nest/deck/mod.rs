@@ -16,8 +16,8 @@ pub use seat::MemberStorage;
 pub(crate) use seat::{PreparedSeat, Seat};
 
 use super::{DeckId, Error, Nest, NestId, NestLocator, Phase, State};
-use crate::identity::treaty::{Key, Slot};
-use crate::sync::treaty::{TurnAccess, TurnLock};
+use crate::utils::identity::treaty::{Key, Slot};
+use crate::utils::sync::treaty::{TurnAccess, TurnLock};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DeckObservation {

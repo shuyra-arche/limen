@@ -9,7 +9,7 @@ use limen_server::{
         },
         pend::HoldingAccess,
     },
-    sync::treaty::TurnMode::Fast,
+    utils::sync::treaty::TurnMode::Fast,
 };
 
 pub(super) type Control = HoldingAccess<FlatPermit>;

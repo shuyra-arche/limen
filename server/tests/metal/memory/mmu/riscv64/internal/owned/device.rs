@@ -91,7 +91,7 @@ pub(super) static HOLD_DRAIN: AtomicBool = AtomicBool::new(false);
 pub(super) static LOSE_SUBMIT_ACK: AtomicBool = AtomicBool::new(false);
 pub(super) static PEER_HOLD_DRAIN: AtomicBool = AtomicBool::new(false);
 pub(super) static NATIVE_RUNNING: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
-use limen_server::sync::treaty::TurnLock;
+use limen_server::utils::sync::treaty::TurnLock;
 pub(super) static REVOKE_IN_PREFLIGHT: TurnLock<Option<pend::BranchRevoker>> = TurnLock::new(None);
 pub(super) static REVOKE_AT_ISSUE: TurnLock<Option<pend::BranchRevoker>> = TurnLock::new(None);
 

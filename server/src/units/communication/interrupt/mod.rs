@@ -1,0 +1,180 @@
+//! One controller-owned IRQ and its software notification relationship.
+//! Hardware reception and programming remain with the controller.
+
+mod binding;
+#[cfg(limen_target)]
+mod provider;
+#[cfg(limen_target)]
+pub use provider::InterruptProvider;
+mod delivery;
+mod programming;
+mod retirement;
+pub use delivery::Batch;
+use programming::Hardware;
+pub use programming::{ProgrammingId, Progress};
+
+use core::ptr;
+use metal::model::PhysicalAddress;
+
+use crate::{
+    basis::{
+        cage::Published,
+        pend::{
+            HoldingAccess, HoldingSlot, RegisteredUse, Registration, UseTarget,
+            role::{Class, Target},
+        },
+        sign::{GrantError, SignPermit, Tick},
+    },
+    cross::holding::SourceError,
+    utils::{
+        identity::treaty::Generation,
+        sync::treaty::{TurnAcquireError, TurnLock},
+    },
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    Acquire(TurnAcquireError),
+    Source(SourceError),
+    Grant(GrantError),
+    WrongSource,
+    Pending,
+    Occupied,
+    Exhausted,
+    Stale,
+    Shutting,
+}
+
+impl From<TurnAcquireError> for Error {
+    fn from(error: TurnAcquireError) -> Self {
+        Self::Acquire(error)
+    }
+}
+
+impl From<SourceError> for Error {
+    fn from(error: SourceError) -> Self {
+        Self::Source(error)
+    }
+}
+
+impl From<GrantError> for Error {
+    fn from(error: GrantError) -> Self {
+        Self::Grant(error)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BindingId(UseTarget);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Phase {
+    Bound,
+    Shutting,
+}
+
+/// The controller supplies one stable owner per IRQ. Only this owner can
+/// consume the original role publication. A number never selects a grant.
+pub struct InterruptSource<const N: usize> {
+    controller: PhysicalAddress,
+    number: u32,
+    control: Published<Target>,
+    sender: HoldingSlot<SignPermit>,
+    state: TurnLock<State<N>>,
+    history: TurnLock<Option<programming::History>>,
+}
+
+struct Binding {
+    generation: Generation,
+    uses: [RegisteredUse; 2],
+    hardware: Hardware,
+}
+
+impl Binding {
+    fn id(&self) -> BindingId {
+        BindingId(self.uses[0].locator().target())
+    }
+
+    fn keys(&self) -> [Registration; 2] {
+        self.uses.each_ref().map(RegisteredUse::locator)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Sender<const N: usize> {
+    tick: &'static Tick<N>,
+    holding: HoldingAccess<SignPermit>,
+}
+
+enum State<const N: usize> {
+    Vacant(Option<Generation>),
+    Bound(Binding, Sender<N>),
+    Shutting(Binding),
+}
+
+impl<const N: usize> State<N> {
+    fn original(&mut self, id: BindingId) -> Result<&mut Binding, Error> {
+        match self {
+            Self::Bound(b, _) | Self::Shutting(b) if b.id() == id => Ok(b),
+            _ => Err(Error::Stale),
+        }
+    }
+
+    fn lookup(&self, id: BindingId) -> Result<(&Binding, Option<Sender<N>>), Error> {
+        match self {
+            Self::Bound(binding, sender) if binding.id() == id => Ok((binding, Some(*sender))),
+            Self::Shutting(binding) if binding.id() == id => Ok((binding, None)),
+            _ => Err(Error::Stale),
+        }
+    }
+}
+
+impl<const N: usize> InterruptSource<N> {
+    pub const fn new(controller: PhysicalAddress, number: u32, control: Published<Target>) -> Self {
+        Self {
+            controller,
+            number,
+            control,
+            sender: HoldingSlot::new(),
+            state: TurnLock::new(State::Vacant(None)),
+            history: TurnLock::new(None),
+        }
+    }
+
+    pub fn source(&self) -> (PhysicalAddress, u32) {
+        (self.controller, self.number)
+    }
+
+    pub fn class() -> Class {
+        Class::new(0x0501, 1).expect("InterruptSource role")
+    }
+
+    pub fn control(&self) -> &Published<Target> {
+        &self.control
+    }
+
+    fn target(&'static self, generation: Generation) -> UseTarget {
+        // A static record cannot move or be recycled for another controller.
+        UseTarget::new::<Self>(
+            ptr::from_ref(self).addr(),
+            Generation::FIRST,
+            self.number as usize,
+            generation,
+        )
+    }
+
+    /// Phase is an observation only. A branch can close before its sweep.
+    pub fn inspect(&self, id: BindingId) -> Result<Phase, Error> {
+        self.state.acquire(|state| {
+            let (_, sender) = state.lookup(id)?;
+            Ok(if sender.is_some() {
+                Phase::Bound
+            } else {
+                Phase::Shutting
+            })
+        })?
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/units/communication/interrupt.rs"]
+mod tests;

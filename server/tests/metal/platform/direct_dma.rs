@@ -7,7 +7,6 @@ use core::{
 use metal::memory::access::treaty::command::{CommandControl, Direction};
 use {
     limen_server::{
-        allocator::treaty::{AllocationConstruction, Config},
         basis::{
             cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
             cell::{
@@ -24,7 +23,10 @@ use {
         },
         cross::usage::{CoherentWindow, Command, Outcome, Owner},
         entry::boot::Boot,
-        sync::treaty::{TurnLock, TurnMode::Fast},
+        utils::{
+            allocator::treaty::{AllocationConstruction, Config},
+            sync::treaty::{TurnLock, TurnMode::Fast},
+        },
     },
     metal::{memory::access::treaty::register::RegisterWindow, pci::EcamBusMaster},
 };

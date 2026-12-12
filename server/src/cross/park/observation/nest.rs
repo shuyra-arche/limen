@@ -11,7 +11,7 @@ use crate::{
         pend,
         sign::WaitOutcome,
     },
-    sync::treaty::{TurnAccess, TurnPlan},
+    utils::sync::treaty::{TurnAccess, TurnPlan},
 };
 
 use super::Error;

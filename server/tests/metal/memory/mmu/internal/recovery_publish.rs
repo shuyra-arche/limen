@@ -30,7 +30,7 @@ pub(super) fn check(
         &'static PendPool<delivery::Pull>,
     ),
     #[cfg(target_arch = "riscv64")] route_records: &'static PendPool<
-        limen_server::basis::service::Grant,
+        limen_server::units::request::Grant,
     >,
 ) {
     let domain = range(address, address + 2 * PAGE);
@@ -218,7 +218,7 @@ fn check_user_retry(
         &'static PendPool<delivery::Push>,
         &'static PendPool<delivery::Pull>,
     ),
-    route_records: &'static PendPool<limen_server::basis::service::Grant>,
+    route_records: &'static PendPool<limen_server::units::request::Grant>,
 ) {
     use super::super::super::{fault_delivery, projections as remote, smp};
     static RESERVE: HoldingSlot<NestReserve> = HoldingSlot::new();

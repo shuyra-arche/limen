@@ -13,7 +13,7 @@ use crate::{
             HOLDING_TURNS, HoldingAccess, HoldingSlot, PendPool, RootSupply,
         },
     },
-    sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
+    utils::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
 
 /// Only this authority owner can construct a checked child admission.

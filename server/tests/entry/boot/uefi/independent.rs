@@ -18,7 +18,7 @@ use {
             pend::{HoldingSlot, RootSupply},
         },
         entry::boot::{Boot, Retirement},
-        sync::treaty::TurnMode::Fast,
+        utils::sync::treaty::TurnMode::Fast,
     },
     metal::memory::mmu::{
         internal::{InternalFormat, QualifiedRoot, Usage, map_leaf},

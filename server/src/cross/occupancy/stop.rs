@@ -14,7 +14,7 @@ use {
             unit::{self, End, Lifecycle, UnitPermit, UnitRights},
         },
         cross::holding::HoldingSource,
-        sync::treaty::{TurnAcquireError, TurnMode},
+        utils::sync::treaty::{TurnAcquireError, TurnMode},
     },
     metal::processor::treaty::{DispatchError, DispatchSet},
 };

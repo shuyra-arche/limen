@@ -23,7 +23,7 @@ use {
             sign::Sign,
             unit::fault::{FaultSlot, FaultStep, FaultWait},
         },
-        sync::treaty::{TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnMode, TurnWorkspace},
     },
     metal::{
         chrono::treaty::Deadline,
@@ -382,13 +382,13 @@ impl<'a> Stopped<'a> {
 pub enum RetirementError {
     State,
     Busy,
-    Acquire(crate::sync::treaty::TurnAcquireError),
+    Acquire(crate::utils::sync::treaty::TurnAcquireError),
     Unit(crate::basis::unit::Error),
     Nest(crate::basis::nest::Error),
 }
 
-impl From<crate::sync::treaty::TurnAcquireError> for RetirementError {
-    fn from(error: crate::sync::treaty::TurnAcquireError) -> Self {
+impl From<crate::utils::sync::treaty::TurnAcquireError> for RetirementError {
+    fn from(error: crate::utils::sync::treaty::TurnAcquireError) -> Self {
         Self::Acquire(error)
     }
 }

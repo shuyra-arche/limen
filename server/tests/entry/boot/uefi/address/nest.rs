@@ -18,7 +18,7 @@ use {
         },
         cross::custody::internal::{Effects, Source},
         entry::boot::{Condition, Retirement},
-        sync::treaty::TurnMode::Fast,
+        utils::sync::treaty::TurnMode::Fast,
     },
     metal::{
         boot::treaty,

@@ -22,7 +22,7 @@ pub use participation::Participants;
 
 use super::unit::Scope as UnitScope;
 use {
-    crate::sync::treaty::{TurnAcquireError, TurnLock},
+    crate::utils::sync::treaty::{TurnAcquireError, TurnLock},
     metal::processor::treaty::{DispatchError, DispatchIdentity, DispatchSet, ProcessorId},
 };
 

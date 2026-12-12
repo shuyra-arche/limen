@@ -2,13 +2,15 @@
 use metal::model::PhysicalRange;
 use {
     limen_server::{
-        allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
         basis::{
             cage::{CageOwner, ObjectSlot, Published},
             cell::{self, CellId, CellObject, CellReturn, CellStorage},
             pend::initial::InitialSpend,
         },
-        sync::treaty::TurnMode::Fast,
+        utils::{
+            allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
+            sync::treaty::TurnMode::Fast,
+        },
     },
     metal::memory::access::treaty::ram::MappedRange,
 };

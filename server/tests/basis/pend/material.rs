@@ -7,13 +7,15 @@ use core::mem::MaybeUninit;
 use metal::model::{ByteLength, PhysicalRange};
 use {
     limen_server::{
-        allocator::treaty::{
-            Allowance, Config, Initial, MappedStorage, RegionId,
-            pool::{GroupId, GroupReceipt, GroupSlot, Pool},
-        },
         basis::pend::EdgeMaterial,
         entry::boot::Boot,
-        sync::treaty::{TurnLock, TurnMode::Slow},
+        utils::{
+            allocator::treaty::{
+                Allowance, Config, Initial, MappedStorage, RegionId,
+                pool::{GroupId, GroupReceipt, GroupSlot, Pool},
+            },
+            sync::treaty::{TurnLock, TurnMode::Slow},
+        },
     },
     metal::boot::treaty::write,
 };

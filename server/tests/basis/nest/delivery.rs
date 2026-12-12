@@ -28,7 +28,7 @@ use {
             unit::{self, KernelProfile, Lifecycle, Stacks, UnitRecord, Units},
         },
         cross::custody::internal::{Binding, Custody},
-        sync::treaty::{TurnMode::Fast, TurnWorkspace},
+        utils::sync::treaty::{TurnMode::Fast, TurnWorkspace},
     },
     metal::{
         memory::mmu::treaty::Privilege,

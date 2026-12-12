@@ -20,7 +20,7 @@ use {
             occupancy::{self, leave, peer, prepared},
             participation,
         },
-        sync::treaty::TurnLock,
+        utils::sync::treaty::TurnLock,
     },
     metal::{
         description::treaty::devicetree::DeviceTree,

@@ -29,7 +29,7 @@ fn unrelated_workloads_do_not_change_local_identity() {
     let dedicated = "verify/image/benches/clock.rs";
     let test_entry = "verify/image/tests/sync.rs";
     let owner = "server/benches/metal/chrono/clock.rs";
-    let unrelated = "server/benches/metal/sync/local.rs";
+    let unrelated = "server/benches/utils/sync/local.rs";
     for name in [entry, dedicated, test_entry, owner, unrelated] {
         let path = root.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();

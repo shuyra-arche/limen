@@ -7,7 +7,7 @@ use std::boxed::Box;
 #[test]
 fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
     std::thread::spawn(|| {
-        crate::sync::local::supply::<{ RECOVERY_ROLE_COUNT + 8 }>();
+        crate::utils::sync::local::supply::<{ RECOVERY_ROLE_COUNT + 8 }>();
         let mode = TurnMode::Fast;
         let owner = Box::leak(Box::new(FlatRetirement::new()));
         let wrong_owner = Box::leak(Box::new(FlatRetirement::new()));
@@ -23,7 +23,7 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         let pending = slot
             .prepare_recoverable(home.directory(), object, pages, granule, false, content)
             .unwrap_or_else(|(error, _)| panic!("Recoverable preparation: {error:?}"));
-        let funding = crate::allocator::fund_pend_pool();
+        let funding = crate::utils::allocator::fund_pend_pool();
         let issuer = Box::leak(Box::new(RecoveryIssue::new()))
             .claim(funding.supply)
             .unwrap();
@@ -110,7 +110,7 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         assert_eq!(
             pending.publish(&issuer, offer, consents, owner, mode),
             Err(Error::Pend(crate::basis::pend::Error::Pool(
-                crate::allocator::treaty::pool::Error::Full
+                crate::utils::allocator::treaty::pool::Error::Full
             )))
         );
         assert_eq!(offer.receipt(), Ok(None));
@@ -136,7 +136,7 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         let refused = std::thread::scope(|scope| {
             scope
                 .spawn(|| {
-                    crate::sync::local::supply::<{ RECOVERY_ROLE_COUNT + 7 }>();
+                    crate::utils::sync::local::supply::<{ RECOVERY_ROLE_COUNT + 7 }>();
                     pending.publish(&issuer, offer, consents, owner, mode)
                 })
                 .join()
@@ -145,7 +145,7 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         assert_eq!(
             refused,
             Err(Error::Acquire(
-                crate::sync::treaty::TurnAcquireError::Capacity
+                crate::utils::sync::treaty::TurnAcquireError::Capacity
             ))
         );
         assert_eq!(offer.receipt(), Ok(None));
@@ -261,7 +261,7 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
                 mode,
             )
             .unwrap();
-        let ordinary_funding = crate::allocator::fund_pend_pool();
+        let ordinary_funding = crate::utils::allocator::fund_pend_pool();
         let recipient = Box::leak(Box::new(HoldingSlot::new()));
         let before = ordinary_funding.records.capacity().unwrap();
         assert!(matches!(
@@ -334,7 +334,7 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         std::thread::scope(|scope| {
             scope
                 .spawn(|| {
-                    crate::sync::local::supply::<2>();
+                    crate::utils::sync::local::supply::<2>();
                     assert_eq!(
                         pending.publish(&issuer, offer, consents, owner, mode),
                         Ok(receipts)
@@ -364,7 +364,7 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
 #[test]
 fn a_short_original_root_preserves_the_entire_private_group() {
     std::thread::spawn(|| {
-        crate::sync::local::supply::<{ RECOVERY_ROLE_COUNT + 9 }>();
+        crate::utils::sync::local::supply::<{ RECOVERY_ROLE_COUNT + 9 }>();
         let mode = TurnMode::Fast;
         let slot = Box::leak(Box::new(
             FlatStorage::new(Box::leak(Box::new(SlotStorage::<1>::new()))).unwrap(),
@@ -383,7 +383,7 @@ fn a_short_original_root_preserves_the_entire_private_group() {
             )
             .ok()
             .unwrap();
-        let funding = crate::allocator::fund_pend_pool();
+        let funding = crate::utils::allocator::fund_pend_pool();
         let issuer = Box::leak(Box::new(RecoveryIssue::new()))
             .claim(funding.supply)
             .unwrap();

@@ -9,7 +9,7 @@ use crate::{
         },
         pend::HoldingAccess,
     },
-    sync::treaty::{TurnMode, TurnWorkspace},
+    utils::sync::treaty::{TurnMode, TurnWorkspace},
 };
 use core::ptr;
 use {limen_treaty::model::NestRange, metal::model::PhysicalRange};

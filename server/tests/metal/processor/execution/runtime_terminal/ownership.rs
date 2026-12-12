@@ -10,7 +10,7 @@ use guest::LocalStorage;
 use {
     limen_server::{
         entry::{boot::Boot, hook::Binding},
-        sync::treaty::Supply,
+        utils::sync::treaty::Supply,
     },
     metal::{
         boot::treaty::write,

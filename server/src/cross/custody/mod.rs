@@ -9,7 +9,7 @@ pub(crate) mod view;
 use {
     crate::{
         basis::nest::{DeckId, DeckLocator, Error, Nest, NestLocator, Phase, State},
-        identity::treaty::Slot,
+        utils::identity::treaty::Slot,
     },
     metal::memory::mmu::table::TableId,
 };

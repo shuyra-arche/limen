@@ -21,7 +21,7 @@ fn publish<B: 'static, M: 'static, S>(
 ) -> crate::basis::unit::PublishedUnit {
     use crate::{
         basis::cage::{CageStorage, ObjectSlot},
-        sync::treaty::TurnMode,
+        utils::sync::treaty::TurnMode,
     };
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     pool.publish_in(
@@ -163,15 +163,14 @@ fn final_generation_can_be_published_and_settled_before_permanent_retirement() {
 
 #[test]
 fn the_same_pool_retains_ended_records_for_inspect_grants() {
-    crate::sync::local::supply::<8>();
-    let funding = crate::allocator::fund_pend_pool();
+    crate::utils::sync::local::supply::<8>();
+    let funding = crate::utils::allocator::fund_pend_pool();
     use crate::{
-        allocator::treaty::pool,
         basis::{
             pend::{self, HoldingSlot, RootSupply},
             unit::{PermitError, UnitRights},
         },
-        sync::treaty::TurnMode,
+        utils::{allocator::treaty::pool, sync::treaty::TurnMode},
     };
     let (mut units, _) = records::<2>();
     let preparation = reserve(&mut units).unwrap();
@@ -238,16 +237,18 @@ fn the_same_pool_retains_ended_records_for_inspect_grants() {
 
 #[test]
 fn accepted_completion_retains_record_after_last_external_grant() {
-    crate::sync::local::supply::<8>();
-    let funding = crate::allocator::fund_pend_pool();
+    crate::utils::sync::local::supply::<8>();
+    let funding = crate::utils::allocator::fund_pend_pool();
     use crate::{
         basis::{
             pend::{HOLDING_PINS, HOLDING_TURNS, HoldingSlot, RootSupply, UseTarget},
             sign::{Member, Tocks, WaitSetId},
             unit::{Observation, ObservationLocator, UnitRights},
         },
-        identity::treaty::Generation,
-        sync::treaty::{TurnMode, TurnWorkspace},
+        utils::{
+            identity::treaty::Generation,
+            sync::treaty::{TurnMode, TurnWorkspace},
+        },
     };
 
     let (mut units, _) = records::<2>();
@@ -374,8 +375,8 @@ fn fault_end_retains_its_binding_until_settlement_and_hides_kernel_addresses() {
 
 #[test]
 fn inspect_grant_observes_only_the_settled_fault_of_its_unit() {
-    crate::sync::local::supply::<8>();
-    let funding = crate::allocator::fund_pend_pool();
+    crate::utils::sync::local::supply::<8>();
+    let funding = crate::utils::allocator::fund_pend_pool();
     use crate::{
         basis::{
             pend::{self, HoldingSlot, RootSupply},
@@ -386,7 +387,7 @@ fn inspect_grant_observes_only_the_settled_fault_of_its_unit() {
             inspection as execution,
             inspection::{Inspection, ObservedEnd, inspect_with_permit},
         },
-        sync::treaty::TurnMode::Slow,
+        utils::sync::treaty::TurnMode::Slow,
     };
 
     let (mut records, _) = records::<1>();
@@ -468,7 +469,7 @@ fn closing_the_outer_cage_after_preflight_preserves_unpublished_unit_material() 
             founding::{IssueError, UnitGrant, UnitIssues, UnitReceivers},
         },
     };
-    use crate::{
+    use crate::utils::{
         allocator::{treaty::pool, with_pend_pool},
         sync::{
             local,
@@ -556,7 +557,6 @@ fn closing_the_outer_cage_after_preflight_preserves_unpublished_unit_material() 
 #[test]
 fn pooled_founding_grant_admits_real_unit_operations_until_revoked() {
     use crate::{
-        allocator::with_pend_pool,
         basis::{
             cage::{self, CageStorage, ObjectProgress, ObjectSlot},
             pend::{self, RecordCursor, RecordDiscovery},
@@ -570,9 +570,12 @@ fn pooled_founding_grant_admits_real_unit_operations_until_revoked() {
             inspection as execution,
             inspection::{Inspection, inspect_with_permit},
         },
-        sync::{
-            local,
-            treaty::{TurnMode::Slow, TurnWorkspace},
+        utils::{
+            allocator::with_pend_pool,
+            sync::{
+                local,
+                treaty::{TurnMode::Slow, TurnWorkspace},
+            },
         },
     };
 

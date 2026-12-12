@@ -5,7 +5,7 @@ use limen_server::{
         nest::{NestClose, NestOwner},
         pend::{PendId, PooledRecord, RecordCursor, RecordDiscovery},
     },
-    sync::treaty::TurnMode::Fast,
+    utils::sync::treaty::TurnMode::Fast,
 };
 
 pub(super) fn detach(

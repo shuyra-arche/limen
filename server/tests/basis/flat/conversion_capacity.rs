@@ -4,7 +4,6 @@ mod flat_home;
 use core::{fmt::Write, mem::MaybeUninit};
 use {
     limen_server::{
-        allocator::treaty::{AllocationConstruction, Allowance, Config},
         basis::{
             cell::{CellStorage, UseStorage},
             flat::{
@@ -15,7 +14,10 @@ use {
             pend::{HoldingSlot, initial::InitialSpend},
         },
         entry::boot::Boot,
-        sync::treaty::{TurnMode::Fast, TurnWorkspace},
+        utils::{
+            allocator::treaty::{AllocationConstruction, Allowance, Config},
+            sync::treaty::{TurnMode::Fast, TurnWorkspace},
+        },
     },
     metal::boot::treaty::console,
 };

@@ -10,7 +10,7 @@ use crate::{
         unit::{self, KernelBinding, Pool, Records, UnitId, UnitPermit, UnitRights},
     },
     cross::holding::HoldingSource,
-    sync::treaty::{TurnAcquireError, TurnMode},
+    utils::sync::treaty::{TurnAcquireError, TurnMode},
 };
 
 /// The exact admission or its original authorization did not qualify.
@@ -88,7 +88,7 @@ pub fn submit<Entry, Native, Material, Supply>(
     with_unit_room(units, room, |units, room| submit_held(units, room, unit))
 }
 
-pub(in crate::cross) fn submit_held<Entry, Native, Material, Supply>(
+pub(crate) fn submit_held<Entry, Native, Material, Supply>(
     units: &mut Records<KernelBinding<Entry, Native>, Material, Supply>,
     room: &mut RoomState,
     unit: UnitId,

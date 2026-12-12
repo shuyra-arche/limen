@@ -35,7 +35,6 @@ use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
 use metal_platform::uefi::ProcessorMasking;
 use {
     limen_server::{
-        allocator::treaty::RegionDescription,
         basis::{
             cage::CageStorage,
             nest::{
@@ -43,7 +42,6 @@ use {
                 MemoStorage, Nest, NestClose, NestDestination, SpanStorage, ViewStorage,
             },
             pend::{HoldingSlot, RootSupply},
-            service::Grant,
             unit::UnitPermit,
         },
         cross::custody::internal::{Effects, Source},
@@ -51,7 +49,11 @@ use {
             boot::{Condition, Occupant, Retirement, seal::Runtime},
             hook,
         },
-        sync::treaty::{Supply, TurnMode::Fast},
+        units::request::Grant,
+        utils::{
+            allocator::treaty::RegionDescription,
+            sync::treaty::{Supply, TurnMode::Fast},
+        },
     },
     metal::{
         boot::treaty::write,
@@ -68,8 +70,10 @@ const TABLES: usize = 32;
 const ARENA: usize = 2 * TABLES + 4 + 32;
 static WINDOW: window::Window<ARENA> = window::Window::new();
 static STACK: Stack<{ 64 * 1024 }> = Stack::new();
-static LOCAL: ProcessorLocalStorage<limen_server::sync::treaty::Supply<16>, ProcessorMasking> =
-    ProcessorLocalStorage::with_idle(Supply::new());
+static LOCAL: ProcessorLocalStorage<
+    limen_server::utils::sync::treaty::Supply<16>,
+    ProcessorMasking,
+> = ProcessorLocalStorage::with_idle(Supply::new());
 static MINOR: Minor = Minor::new(&STACK, &LOCAL);
 static RELEASE_MINOR: AtomicBool = AtomicBool::new(false);
 static mut MINOR_ENTRY: Option<fn(usize, usize) -> !> = None;
@@ -428,7 +432,7 @@ fn install_nest(
     previous: usize,
     root: paid::Node,
     cage: limen_server::basis::cage::CageOwner,
-    allowance: &limen_server::allocator::treaty::Allowance,
+    allowance: &limen_server::utils::allocator::treaty::Allowance,
     backing: PhysicalAddress,
 ) -> (
     limen_server::cross::custody::internal::Binding,

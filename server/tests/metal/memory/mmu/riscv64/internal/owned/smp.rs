@@ -26,7 +26,6 @@ use metal::processor::treaty::RuntimeEntry;
 use metal::model::InternalRange;
 use {
     limen_server::{
-        allocator::treaty::pool::{self, GroupSlot, Pool, Retirement},
         basis::{
             cage::{
                 self, CageLocator, CageOwner, CageStorage, CloseProgress, LocalHandle,
@@ -39,10 +38,13 @@ use {
         },
         cross::span::{Error as DeliveryError, ReserveDelivery, share_reserve_to_cage},
         entry::boot::Boot,
-        sync::treaty::{
-            Supply, TurnAcquireError, TurnLock,
-            TurnMode::{Fast, Slow},
-            TurnWorkspace,
+        utils::{
+            allocator::treaty::pool::{self, GroupSlot, Pool, Retirement},
+            sync::treaty::{
+                Supply, TurnAcquireError, TurnLock,
+                TurnMode::{Fast, Slow},
+                TurnWorkspace,
+            },
         },
     },
     metal::{
@@ -73,7 +75,11 @@ static VIEW_RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch::<true>, ());
 static PEER: AtomicUsize = AtomicUsize::new(usize::MAX);
 static DEADLINE_TICKS: AtomicU64 = AtomicU64::new(0);
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
-static mut CLIENT_STACK: Stack<{ 32 * 1024 }> = Stack::new();
+// The pageable Call path retains the original output across Leave and
+// enters View admission on this Unit stack. Keep the certified range
+// identical to its storage, including in unoptimized guest builds.
+const CLIENT_BYTES: usize = 64 * 1024;
+static mut CLIENT_STACK: Stack<CLIENT_BYTES> = Stack::new();
 static CLIENT_STACK_BASE: AtomicUsize = AtomicUsize::new(0);
 static mut PAGER_STACK: Stack<{ 64 * 1024 }> = Stack::new();
 static mut STACKS: Stacks = Stacks::new();
@@ -161,7 +167,7 @@ pub(super) fn wait_peer_unit_switch() {
 
 pub(super) fn client_stack() -> core::ops::Range<usize> {
     let base = CLIENT_STACK_BASE.load(Relaxed);
-    base..base + 32 * 1024
+    base..base + CLIENT_BYTES
 }
 
 fn use_root(root: FrozenRoot, physical: PhysicalAddress, firmware: core::ops::Range<usize>) {
@@ -730,6 +736,14 @@ fn configure_stacks() -> &'static mut Stacks {
 
 pub(super) fn start<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
     let peer = select_peer(boot);
+    // The peer nests the routed Interrupt provider under the PLIC fixture.
+    // Supply its resident execution stack independently of the startup stack.
+    static mut PEER_STACK: Stack<{ 128 * 1024 }> = Stack::new();
+    let dispatchers = unsafe { &mut *(&raw mut DISPATCHERS) };
+    dispatchers
+        .supply(0, unsafe { &mut *(&raw mut PEER_STACK) })
+        .ok()
+        .unwrap();
     let instance = Resident::new(
         boot.take_major().unwrap(),
         boot.terminal(),
@@ -738,7 +752,7 @@ pub(super) fn start<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
-        unsafe { &mut *(&raw mut DISPATCHERS) },
+        dispatchers,
     )
     .map_err(|failure| failure.reason)
     .unwrap();

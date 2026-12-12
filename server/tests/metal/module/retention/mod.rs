@@ -1,6 +1,6 @@
 use guest::LocalStorage;
 use {
-    limen_server::sync::treaty::Supply,
+    limen_server::utils::sync::treaty::Supply,
     metal::{
         boot::treaty as boot_diagnostic,
         processor::treaty::{Stack, Terminal},

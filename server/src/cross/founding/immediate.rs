@@ -20,7 +20,7 @@ use {
             unit::{KernelProfile, Origin, UnitId, fault::FaultSlot},
         },
         cross::custody::internal::{Binding, Custody, DeckSlot},
-        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+        utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
     metal::{
         chrono::treaty::{Clock, Deadline},

@@ -22,7 +22,7 @@ use {
                 },
             },
         },
-        sync::treaty::TurnMode::Slow,
+        utils::sync::treaty::TurnMode::Slow,
     },
     metal::{boot::treaty::write, processor::treaty::ProcessorId},
 };
@@ -526,11 +526,11 @@ fn reject_short_supply(
     stop: UnitReceivers,
 ) -> PreparedUnit {
     use limen_server::{
-        allocator::treaty::pool::{self, Stable},
         basis::{
             pend::{self, Pend},
             unit::UnitPermit,
         },
+        utils::allocator::treaty::pool::{self, Stable},
     };
 
     let pool = super::unit_material::records();

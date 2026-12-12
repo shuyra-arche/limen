@@ -1,13 +1,15 @@
 //! Actual pooled management admission and independent retirement.
 use super::*;
 use crate::{
-    allocator::{fund_pend_pool, treaty::pool::Error as PoolError},
     basis::{
         cage::{self, CageStorage, ObjectProgress},
         nest::{DeckClose, DeckStorage, LinkStorage, MemoStorage, SpanStorage, ViewStorage},
         pend::{self, HoldingSlot, RecordCursor, RecordDiscovery},
     },
-    sync::local,
+    utils::{
+        allocator::{fund_pend_pool, treaty::pool::Error as PoolError},
+        sync::local,
+    },
 };
 use limen_treaty::model::NestAddress;
 use std::{boxed::Box, vec::Vec};

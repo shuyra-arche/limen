@@ -1,7 +1,7 @@
 use super::{Entry, Error, Link, LinkId, LinkStorage, Links, Slot, Stage};
 use crate::{
     basis::nest::{DeckId, NestId, PierId, QualificationId},
-    identity::treaty::{Generation, Key},
+    utils::identity::treaty::{Generation, Key},
 };
 use core::num::NonZeroUsize;
 use std::boxed::Box;

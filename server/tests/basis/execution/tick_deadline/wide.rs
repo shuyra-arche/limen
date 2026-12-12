@@ -16,7 +16,7 @@ use {
         cross::park::{
             self as execution, DeadlineError, DeadlineProgress, Error, WaitSet, WaitSource,
         },
-        sync::treaty::{TurnAcquireError, turn_capacity},
+        utils::sync::treaty::{TurnAcquireError, turn_capacity},
     },
     metal::{boot::treaty::write, interrupt::treaty::Reminder},
 };

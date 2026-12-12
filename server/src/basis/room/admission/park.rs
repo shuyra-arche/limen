@@ -9,7 +9,7 @@ use crate::{
         sign::{DeadlineId, TockId},
         unit::UnitId,
     },
-    identity::treaty::Slot,
+    utils::identity::treaty::Slot,
 };
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -179,14 +179,29 @@ impl RoomState {
     }
 
     #[cfg(limen_target)]
-    pub(crate) fn call_departed(&self, call: Occupancy) -> Result<(), Error> {
+    fn call_placement(&self, call: Occupancy) -> Result<Placement, Error> {
         let entry = self
             .admissions
             .get(self.admission_slot(call.unit(), call.admission())?);
         if entry.placement.park() != Some((call, Park::Call)) {
             return Err(Error::Gone);
         }
-        if entry.gate != Gate::Opened || !matches!(entry.placement, Placement::Waiting { .. }) {
+        if entry.gate != Gate::Opened {
+            return Err(Error::Busy);
+        }
+        Ok(entry.placement)
+    }
+
+    /// A published Call can acquire an observation while its owner is
+    /// leaving. No successor is eligible until the original Vacate.
+    #[cfg(limen_target)]
+    pub(crate) fn check_call_arm(&self, call: Occupancy) -> Result<(), Error> {
+        self.call_placement(call).map(|_| ())
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn call_departed(&self, call: Occupancy) -> Result<(), Error> {
+        if !matches!(self.call_placement(call)?, Placement::Waiting { .. }) {
             return Err(Error::Busy);
         }
         Ok(())

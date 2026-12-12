@@ -2,7 +2,7 @@
 
 use metal::boot::treaty as boot_diagnostic;
 use {
-    limen_server::sync::treaty::turn_capacity,
+    limen_server::utils::sync::treaty::turn_capacity,
     metal::processor::treaty::{Minor, ProcessorLocalStorage, Stack},
 };
 
@@ -58,7 +58,7 @@ pub struct MajorObservation {
 impl MajorObservation {
     pub const fn new<const BYTES: usize, const NODES: usize, M: Masking>(
         stack: &'static MajorStack<BYTES>,
-        _local: &'static ProcessorLocalStorage<limen_server::sync::treaty::Supply<NODES>, M>,
+        _local: &'static ProcessorLocalStorage<limen_server::utils::sync::treaty::Supply<NODES>, M>,
     ) -> Self {
         Self {
             guard: &stack.guard,
@@ -100,10 +100,10 @@ macro_rules! load_major {
     ($prepare:expr, $bytes:expr, $nodes:expr) => {{
         static STACK: $crate::MajorStack<{ $bytes }> = $crate::MajorStack::new();
         static LOCAL: metal::processor::treaty::ProcessorLocalStorage<
-            limen_server::sync::treaty::Supply<{ $nodes }>,
+            limen_server::utils::sync::treaty::Supply<{ $nodes }>,
             $crate::ProcessorMasking,
         > = metal::processor::treaty::ProcessorLocalStorage::with_idle(
-            limen_server::sync::treaty::Supply::new(),
+            limen_server::utils::sync::treaty::Supply::new(),
         );
         static MATERIAL: metal::boot::treaty::MajorMaterial =
             metal::boot::treaty::MajorMaterial::new(STACK.stack(), &LOCAL);

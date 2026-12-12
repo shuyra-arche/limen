@@ -6,7 +6,7 @@ use super::{
 use crate::basis::pend;
 use core::mem::MaybeUninit;
 use {
-    crate::{
+    crate::utils::{
         allocator::treaty::Retired,
         identity::treaty::Generation,
         sync::treaty::{TurnAccess, TurnLock, TurnPlan},
@@ -18,7 +18,7 @@ use {
 };
 
 use {
-    crate::{
+    crate::utils::{
         allocator::treaty as allocator,
         sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
     },

@@ -61,7 +61,7 @@ impl<'a> Parked<'a> {
 
     fn check_wait<const N: usize>(
         &self,
-        held: &mut crate::sync::treaty::TurnAccess<'_>,
+        held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
         sign: &Sign<'_, N, Occupancy>,
     ) -> Result<FaultStep, Error> {
         let state = self.slot.observe(held, self.wait.notice.occupancy.unit())?;

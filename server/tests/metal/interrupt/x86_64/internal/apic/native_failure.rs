@@ -3,7 +3,7 @@ use guest::LocalStorage;
 use metal::boot::treaty as boot_diagnostic;
 use metal::model::PhysicalAddress;
 use metal_x86_64::interrupt::apic;
-use {limen_server::sync::treaty::Supply, metal::processor::treaty::Stack};
+use {limen_server::utils::sync::treaty::Supply, metal::processor::treaty::Stack};
 use {
     metal::processor::treaty::{Minor, StartError},
     metal_x86_64::interrupt::apic::Startup,

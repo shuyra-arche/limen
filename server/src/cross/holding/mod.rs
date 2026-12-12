@@ -4,6 +4,7 @@ mod admission;
 mod capture;
 pub mod queue;
 mod receive;
+pub mod role;
 mod source;
 pub mod tick;
 pub mod unit;
@@ -16,8 +17,8 @@ pub(crate) use admission::Admission;
 pub use source::{CageSource, SourceError};
 
 // A bound source can add the original Unit and Cage Turns.
-pub(super) const CAGE_HOLDING_TURNS: usize = HOLDING_TURNS + 2;
-pub(super) const CAGE_AUTHORITY_TURNS: usize = HOLDING_AUTHORITY_TURNS + 2;
+pub(crate) const CAGE_HOLDING_TURNS: usize = HOLDING_TURNS + 2;
+pub(crate) const CAGE_AUTHORITY_TURNS: usize = HOLDING_AUTHORITY_TURNS + 2;
 
 /// A trusted source for an operation that uses a Pend. Domain admission
 /// still validates the resulting permit under the same Turn.

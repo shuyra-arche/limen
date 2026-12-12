@@ -15,7 +15,6 @@ use limen_server::cross::occupancy::leave as occupancy_leave;
 use metal::model::{ByteOffset, ByteRange, PageCount, PageSize};
 use {
     limen_server::{
-        allocator::treaty::AllocationId,
         basis::{
             cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
             cell::{
@@ -23,6 +22,7 @@ use {
             },
             unit::End,
         },
+        utils::allocator::treaty::AllocationId,
     },
     metal::{
         description::treaty::devicetree::DeviceTree, memory::mmu::internal::Peer as HartPeer,
@@ -129,8 +129,9 @@ fn signal(step: Step) {
 
 type Grant = pend::HoldingAccess<nest::DeckPermit>;
 type FundPeer = limen_server::cross::occupancy::charge::entry::verification::Target;
-static FUND_PEER_RETURN: limen_server::sync::treaty::TurnLock<Option<QualifiedRoot<CellPage>>> =
-    limen_server::sync::treaty::TurnLock::new(None);
+static FUND_PEER_RETURN: limen_server::utils::sync::treaty::TurnLock<
+    Option<QualifiedRoot<CellPage>>,
+> = limen_server::utils::sync::treaty::TurnLock::new(None);
 pub(super) struct Peer {
     deck: nest::DeckId,
     pub(super) binding: limen_server::cross::custody::internal::Binding,
@@ -139,7 +140,7 @@ pub(super) struct Peer {
     pub(super) permit: Grant,
     satp: Context,
     charge_target: Option<FundPeer>,
-    service_supplies: ServiceSupplies,
+    pub(super) service_supplies: ServiceSupplies,
 }
 
 impl Peer {
@@ -224,6 +225,7 @@ pub(super) fn on_peer(mut input: Peer, execution: &'static Resident) {
         input.service_supplies.0,
         input.service_supplies.2,
     );
+    super::user::copy_wait::check(execution, &input);
     super::user_timer::check_and_supply(execution, &input, &shared_stop::TRAP);
     let receiver =
         unsafe { metal::interrupt::riscv64::internal::ipi::Receiver::admit(smp::peer()) }.unwrap();

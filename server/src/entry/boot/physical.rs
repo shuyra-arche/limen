@@ -4,7 +4,7 @@ use super::acpi::Acpi;
 use super::{DtbMemory, FirmwareMap, Source};
 use metal::model::PhysicalRange;
 use {
-    crate::allocator::treaty::{Allocator, Error, Grant, RegionDescription},
+    crate::utils::allocator::treaty::{Allocator, Error, Grant, RegionDescription},
     metal::firmware::treaty::map::MemoryUse,
 };
 

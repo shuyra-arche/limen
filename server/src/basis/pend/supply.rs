@@ -1,7 +1,7 @@
 //! Shared record supply and bounded recovery of actual pooled branches.
 
 use crate::basis::qualification::{Issue, Private, Receive};
-use crate::{
+use crate::utils::{
     allocator::treaty::pool::{ManagedCursor, ManagedDiscovery, StableKey, StablePhase},
     sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };

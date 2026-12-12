@@ -12,7 +12,7 @@ use limen_server::basis::{
     pend::HoldingAccess,
 };
 use limen_server::cross::custody::internal::{Custody, SharedAssociations, SharedPeers};
-use limen_server::sync::treaty::TurnLock;
+use limen_server::utils::sync::treaty::TurnLock;
 use metal::model::{ByteOffset, ByteRange};
 
 #[path = "../../../../../../basis/ordinary_ram/shared.rs"]

@@ -1,0 +1,312 @@
+//! A single native destination, bounded original programming receipts and
+//! recovery through the retained controller route. No MMIO under a Turn.
+use super::{BindingId, Error, InterruptSource, State, delivery::Delivery};
+use crate::{
+    basis::pend::{CHAIN_TURNS, HOLDING_PINS, role::RolePermit},
+    cross::holding::{CAGE_AUTHORITY_TURNS, HoldingSource, SourceError},
+    utils::sync::treaty::{TurnMode, TurnWorkspace},
+};
+use metal::interrupt::treaty::{RouteControl, RouteOperation, RouteState};
+
+const ROUNDS: usize = 8;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProgrammingId {
+    pub(super) binding: BindingId,
+    pub(super) round: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub enum Progress {
+    Recorded = 1,
+    Issuing = 2,
+    Awaiting = 3,
+    Completed = 4,
+    Cancelled = 5,
+    /// Reserved for controllers proving supersession of an uncertain write.
+    Isolated = 6,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct History {
+    pub(super) binding: BindingId,
+    pub(super) rows: [Option<Progress>; ROUNDS],
+}
+
+pub(super) struct Hardware {
+    pub(super) context: Option<u64>,
+    pub(super) rows: [Option<Progress>; ROUNDS],
+    count: usize,
+    ready: bool,
+    pub(super) delivery: Delivery,
+    retiring: bool,
+    pub(super) isolated: bool,
+}
+
+impl Hardware {
+    pub(super) const EMPTY: Self = Self {
+        context: None,
+        rows: [None; ROUNDS],
+        count: 0,
+        ready: false,
+        delivery: Delivery::EMPTY,
+        retiring: false,
+        isolated: false,
+    };
+
+    pub(super) fn completed(&self) -> bool {
+        self.count != 0 && self.rows[self.count - 1] == Some(Progress::Completed)
+    }
+
+    pub(super) fn record(
+        &mut self,
+        binding: BindingId,
+        round: u64,
+    ) -> Result<ProgrammingId, Error> {
+        if self.context.is_none() || !self.ready || self.retiring || round != self.count as u64 {
+            return Err(Error::Pending);
+        }
+        let pos = self.count;
+        let row = self.rows.get_mut(pos).ok_or(Error::Exhausted)?;
+        *row = Some(Progress::Recorded);
+        self.count += 1;
+        self.ready = false;
+        Ok(ProgrammingId {
+            binding,
+            round: pos,
+        })
+    }
+
+    pub(super) fn close(&mut self) {
+        self.ready = false;
+        if self.count > 0 && self.rows[self.count - 1] == Some(Progress::Recorded) {
+            self.rows[self.count - 1] = Some(Progress::Cancelled);
+        }
+        self.delivery.cancel();
+    }
+
+    fn row(&mut self, id: ProgrammingId) -> Result<&mut Progress, Error> {
+        self.rows
+            .get_mut(id.round)
+            .and_then(Option::as_mut)
+            .ok_or(Error::Stale)
+    }
+}
+
+impl<const N: usize> InterruptSource<N> {
+    /// The owner retains the same prepared route and exclusive receiver until isolation.
+    pub fn attach(&self, id: BindingId, route: &impl RouteControl) -> Result<(), Error> {
+        let (controller, context, source) = route.destination().ok_or(Error::WrongSource)?;
+        if (controller, source) != self.source() || route.state() != RouteState::Prepared {
+            return Err(Error::WrongSource);
+        }
+        self.state.acquire(|state| {
+            let State::Bound(b, _) = state else {
+                return Err(Error::Shutting);
+            };
+            if b.id() != id {
+                return Err(Error::Stale);
+            }
+            if b.hardware.context.is_some() {
+                return Err(Error::Occupied);
+            }
+            b.hardware.context = Some(context);
+            b.hardware.ready = true;
+            Ok(())
+        })?
+    }
+
+    pub fn rearm<'a>(
+        &'static self,
+        control: impl Into<HoldingSource<'a, RolePermit>>,
+        id: BindingId,
+        round: u64,
+        mode: TurnMode,
+    ) -> Result<ProgrammingId, Error> {
+        let control = control.into().discover()?;
+        let (keys, sender) = self.live(id)?;
+        let mut work = TurnWorkspace::<{ CAGE_AUTHORITY_TURNS + 2 * CHAIN_TURNS + 4 }>::new();
+        let mut pins = [const { None }; 3 * HOLDING_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
+        self.control.plan_role(&mut plan);
+        control.plan_authority(&mut plan)?;
+        self.plan_live(&mut plan, keys, sender)?;
+        plan.acquire(mode, |held| {
+            let holding = control.holding(held)?;
+            self.control
+                .role_held(held, holding, Self::class())
+                .map_err(SourceError::from)?;
+            self.check_live(held, id, keys)?;
+            held.access(&self.state)
+                .expect("IRQ record")
+                .original(id)?
+                .hardware
+                .record(id, round)
+        })?
+    }
+
+    pub fn inspect_programming(&self, id: ProgrammingId) -> Result<Progress, Error> {
+        let mut work = TurnWorkspace::<2>::new();
+        let mut plan = work.plan();
+        plan.insert(&self.state).expect("IRQ record");
+        plan.insert(&self.history).expect("retired generation");
+        plan.acquire(TurnMode::Fast, |held| {
+            let state = held.access(&self.state).expect("IRQ record");
+            if let Ok(b) = state.original(id.binding) {
+                return b.hardware.row(id).copied();
+            }
+            held.access(&self.history)
+                .expect("history")
+                .as_ref()
+                .filter(|h| h.binding == id.binding)
+                .and_then(|h| h.rows.get(id.round))
+                .copied()
+                .flatten()
+                .ok_or(Error::Stale)
+        })?
+    }
+
+    /// Advance a recorded operation or recover a lost return. A controller
+    /// error leaves the same operation pending, never a fresh programming ID.
+    ///
+    /// # Safety
+    /// The exclusive native owner has installed all receiving contexts and
+    /// retained their claim storage. Any previous issuer has stopped. The
+    /// route is the original exclusive lease supplied to attach.
+    pub unsafe fn drive(
+        &self,
+        id: ProgrammingId,
+        route: &mut impl RouteControl,
+    ) -> Result<Progress, Error> {
+        let (controller, context, number) = route.destination().ok_or(Error::WrongSource)?;
+        if (controller, number) != self.source() {
+            return Err(Error::WrongSource);
+        }
+        let previous = self.state.acquire(|state| {
+            let hw = &mut state.original(id.binding)?.hardware;
+            if hw.context != Some(context) || hw.retiring {
+                return Err(Error::WrongSource);
+            }
+            let row = hw.row(id)?;
+            let prior = *row;
+            if matches!(
+                prior,
+                Progress::Recorded | Progress::Awaiting | Progress::Issuing
+            ) {
+                *row = Progress::Issuing;
+            }
+            Ok::<_, Error>(prior)
+        })??;
+        if !matches!(
+            previous,
+            Progress::Recorded | Progress::Awaiting | Progress::Issuing
+        ) {
+            return Ok(previous);
+        }
+        let result = match (id.round, route.state()) {
+            (0, RouteState::Prepared | RouteState::Unconfirmed(RouteOperation::Publish)) => unsafe {
+                route.publish()
+            },
+            (1.., RouteState::Masked | RouteState::Unconfirmed(RouteOperation::Resume)) => unsafe {
+                route.resume()
+            },
+            (_, RouteState::Open) if previous != Progress::Recorded => Ok(()),
+            _ => return Err(Error::Pending),
+        };
+        let progress = if result.is_ok() && route.state() == RouteState::Open {
+            Progress::Completed
+        } else {
+            Progress::Awaiting
+        };
+        self.state.acquire(|state| {
+            let row = state.original(id.binding)?.hardware.row(id)?;
+            if *row != Progress::Issuing {
+                return Err(Error::Stale);
+            }
+            *row = progress;
+            Ok(progress)
+        })?
+    }
+
+    /// # Safety
+    /// The original owner has cleared the device cause for this service
+    /// round, masked the retained route and drained the original claim.
+    pub unsafe fn cleared(
+        &self,
+        id: ProgrammingId,
+        route: &impl RouteControl,
+    ) -> Result<(), Error> {
+        let destination = route.destination();
+        if route.state() != RouteState::Masked {
+            return Err(Error::Pending);
+        }
+        self.state.acquire(|state| {
+            let State::Bound(b, _) = state else {
+                return Err(Error::Shutting);
+            };
+            if b.id() != id.binding {
+                return Err(Error::Stale);
+            }
+            let hw = &mut b.hardware;
+            if id.round + 1 != hw.count || !hw.completed() || !hw.delivery.drained() {
+                return Err(Error::Stale);
+            }
+            if destination != hw.context.map(|c| (self.controller, c, self.number)) {
+                return Err(Error::WrongSource);
+            }
+            hw.ready = true;
+            Ok(())
+        })?
+    }
+
+    /// Seal association before physical retirement. A failed native return
+    /// keeps the original generation sealed for another observation.
+    ///
+    /// # Safety
+    /// The controller owner has excluded reception, stopped device assertion,
+    /// drained the gateway and all unassociated claims, and stopped issuers.
+    /// The route is the original retained lease, including on a retry.
+    pub unsafe fn isolate(
+        &self,
+        id: BindingId,
+        route: &mut impl RouteControl<Retired = ()>,
+    ) -> Result<(), Error> {
+        let destination = route.destination();
+        let status = route.state();
+        self.state.acquire(|state| {
+            let State::Shutting(b) = state else {
+                return Err(Error::Pending);
+            };
+            if b.id() != id {
+                return Err(Error::Stale);
+            }
+            let hw = &mut b.hardware;
+            let context = hw.context.ok_or(Error::WrongSource)?;
+            if !(hw.retiring && status == RouteState::Retired)
+                && destination != Some((self.controller, context, self.number))
+            {
+                return Err(Error::WrongSource);
+            }
+            if !hw.delivery.drained()
+                || hw.rows.contains(&Some(Progress::Issuing))
+                || hw.rows.contains(&Some(Progress::Awaiting))
+            {
+                return Err(Error::Pending);
+            }
+            hw.retiring = true;
+            Ok(())
+        })??;
+        if status != RouteState::Retired {
+            unsafe { route.retire() }.map_err(|_| Error::Pending)?;
+        }
+        if route.state() != RouteState::Retired {
+            return Err(Error::Pending);
+        }
+        self.state.acquire(|state| {
+            let hw = &mut state.original(id)?.hardware;
+            hw.isolated = true;
+            Ok(())
+        })?
+    }
+}

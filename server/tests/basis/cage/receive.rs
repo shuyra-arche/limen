@@ -1,5 +1,5 @@
 use super::{CageStorage, Cancel, CloseProgress, Error, LocalReceive};
-use crate::sync::treaty::TurnMode::Slow;
+use crate::utils::sync::treaty::TurnMode::Slow;
 use std::boxed::Box;
 
 #[test]
@@ -63,10 +63,10 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
         self, DeliveryMode, HoldingSlot, RecordCursor, RecordDiscovery, RetirementProgress,
         RootSupply,
     };
-    use crate::sync::treaty::TurnWorkspace;
+    use crate::utils::sync::treaty::TurnWorkspace;
 
-    crate::sync::local::supply::<8>();
-    let funding = crate::allocator::fund_pend_pool::<super::CageBind>();
+    crate::utils::sync::local::supply::<8>();
+    let funding = crate::utils::allocator::fund_pend_pool::<super::CageBind>();
     let supply = funding.supply;
     let owner = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let peer = Box::leak(Box::new(CageStorage::new())).create().unwrap();
@@ -181,10 +181,10 @@ fn closing_the_publisher_seals_external_descendants_and_returns_custody_before_r
     use crate::basis::pend::{
         self, DeliveryMode, HoldingSlot, RecordCursor, RecordDiscovery, RootSupply,
     };
-    use crate::sync::treaty::TurnWorkspace;
+    use crate::utils::sync::treaty::TurnWorkspace;
 
-    crate::sync::local::supply::<8>();
-    let funding = crate::allocator::fund_pend_pool::<super::CageBind>();
+    crate::utils::sync::local::supply::<8>();
+    let funding = crate::utils::allocator::fund_pend_pool::<super::CageBind>();
     let supply = funding.supply;
     let storage = Box::leak(Box::new(CageStorage::new()));
     let slot = Box::leak(Box::new(super::ObjectSlot::new()));
@@ -343,7 +343,7 @@ fn closing_the_publisher_seals_external_descendants_and_returns_custody_before_r
 
 #[test]
 fn nested_publication_requires_the_current_directory_owner_and_fresh_child_storage() {
-    crate::sync::local::supply::<5>();
+    crate::utils::sync::local::supply::<5>();
     let space = || &*Box::leak(Box::new(CageStorage::new()));
     let position = || &*Box::leak(Box::new(super::ObjectSlot::new()));
     let outer = space();
@@ -453,10 +453,10 @@ fn an_exhausted_handle_group_is_not_a_temporary_capacity_failure() {
 #[test]
 fn the_original_segment_changes_capacity_but_not_retired_generations() {
     use super::{Generation, binding::BindingPosition};
-    use crate::allocator::with_cage_segment_pool;
     use crate::basis::pend::HoldingPosition;
+    use crate::utils::allocator::with_cage_segment_pool;
 
-    crate::sync::local::supply::<8>();
+    crate::utils::sync::local::supply::<8>();
     with_cage_segment_pool(|pool| {
         let storage = Box::leak(Box::new(CageStorage::new()));
         let owner = storage.create().unwrap();
@@ -518,10 +518,10 @@ fn the_original_segment_changes_capacity_but_not_retired_generations() {
 fn wire_words_name_exact_holdings_only_in_their_original_cage() {
     use crate::basis::pend::{DeliveryMode, HoldingSlot, RootSupply};
     use crate::cross::holding::{CageSource, SourceError};
-    use crate::sync::treaty::TurnWorkspace;
+    use crate::utils::sync::treaty::TurnWorkspace;
 
-    crate::sync::local::supply::<8>();
-    let funding = crate::allocator::fund_pend_pool::<super::CageBind>();
+    crate::utils::sync::local::supply::<8>();
+    let funding = crate::utils::allocator::fund_pend_pool::<super::CageBind>();
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let published = home
         .directory()

@@ -10,7 +10,7 @@ use crate::{
         },
         pend::{self, DeliveryMode, HOLDING_PINS, HoldingLocator},
     },
-    sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
+    utils::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
 
 use super::{

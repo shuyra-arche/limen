@@ -2,7 +2,7 @@
 
 use crate::{
     basis::{cell::CellPermit, flat::FlatPermit, pend},
-    sync::treaty::{TurnAccess, TurnPlan},
+    utils::sync::treaty::{TurnAccess, TurnPlan},
 };
 
 use crate::basis::copy::{Bytes, Error};

@@ -12,9 +12,9 @@ use {
             continuation::{Current, ExecutionEntry, UnitPool, check_dispatchers},
             custody::internal::Binding,
             holding::{HoldingSource, unit::authorize},
-            service::StartupRoute,
         },
-        sync::treaty::{TurnMode, TurnWorkspace},
+        units::request::StartupRoute,
+        utils::sync::treaty::{TurnMode, TurnWorkspace},
     },
     metal::processor::treaty::{self, DispatchSet, ProcessorId},
 };

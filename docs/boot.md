@@ -179,7 +179,7 @@ slice from the supplied pointer. The owner must already hold the complete
 writable RAM range and preserve exclusive access, mapping and attributes
 for each derived use.
 
-For ordinary issued material, `memory::allocator::treaty::MappedStorage::prepare` combines
+For ordinary issued material, `utils::allocator::treaty::MappedStorage::prepare` combines
 the unique Plot and its exclusive mapping. The complete physical
 ranges must match; equal ranges or lengths alone do not prove the original
 allocation generation or the real mapping. Its unsafe boundary requires

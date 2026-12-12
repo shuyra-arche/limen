@@ -2,7 +2,7 @@
 
 use core::ptr;
 
-use crate::{
+use crate::utils::{
     identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnLock, TurnPlan},
 };

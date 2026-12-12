@@ -23,7 +23,7 @@ use {
         cross::park::{
             self as execution, DeadlineError, DeadlineProgress, Schedule, WaitSet, WaitSource,
         },
-        sync::treaty::TurnMode::Slow,
+        utils::sync::treaty::TurnMode::Slow,
     },
     metal::{
         chrono::treaty::{Clock, Deadline},

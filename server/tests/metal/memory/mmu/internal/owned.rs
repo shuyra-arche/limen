@@ -6,10 +6,6 @@ use metal::memory::mmu::table::TableId;
 use metal::model::{Alignment, ByteLength, PhysicalRange};
 use {
     limen_server::{
-        allocator::treaty::{
-            AllocationConstruction, AllocationId, Allowance, Balance, Config, LookupObservation,
-            MappedStorage, Plot, RamPurpose, RegionDescription, Request, Search,
-        },
         basis::{
             cell::{
                 CellStorage,
@@ -21,7 +17,14 @@ use {
             },
         },
         entry::boot::{Boot, Retirement},
-        sync::treaty::TurnMode::Fast,
+        utils::{
+            allocator::treaty::{
+                AllocationConstruction, AllocationId, Allowance, Balance, Config,
+                LookupObservation, MappedStorage, Plot, RamPurpose, RegionDescription, Request,
+                Search,
+            },
+            sync::treaty::TurnMode::Fast,
+        },
     },
     metal::memory::mmu::internal::InternalFormat,
 };

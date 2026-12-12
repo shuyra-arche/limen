@@ -71,7 +71,7 @@ impl PartialEq for CareObservation {
 impl Eq for CareObservation {}
 
 impl CareObservation {
-    pub(crate) fn plan(self, plan: &mut crate::sync::treaty::TurnPlan<'_, '_>) {
+    pub(crate) fn plan(self, plan: &mut crate::utils::sync::treaty::TurnPlan<'_, '_>) {
         self.slot.plan(plan);
     }
 

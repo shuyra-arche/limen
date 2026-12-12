@@ -10,8 +10,10 @@ use {
             },
             pend::{BranchRevoker, CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
-        identity::treaty::Slot,
-        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+        utils::{
+            identity::treaty::Slot,
+            sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+        },
     },
     metal::memory::mmu::treaty::{Context, LocalContext},
 };

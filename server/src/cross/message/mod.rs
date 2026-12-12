@@ -14,7 +14,7 @@ use crate::basis::copy::Queue;
 use super::holding::SourceError;
 use crate::{
     basis::{cage, copy, pend},
-    sync::treaty::TurnAcquireError,
+    utils::sync::treaty::TurnAcquireError,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

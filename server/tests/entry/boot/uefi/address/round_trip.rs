@@ -6,7 +6,7 @@ use core::{
 };
 use metal::model::{InternalAddress, PhysicalAddress, PhysicalRange};
 use {
-    limen_server::{basis::cell::table::CellPage, sync::treaty::TurnMode::Fast},
+    limen_server::{basis::cell::table::CellPage, utils::sync::treaty::TurnMode::Fast},
     metal::{
         boot::treaty,
         memory::mmu::{

@@ -11,7 +11,7 @@ use {
             pend::{
                 HoldingAccess, HoldingSlot, PendPool, RecordCursor, RecordDiscovery, RootSupply,
             },
-            service::{Grant, ReceiptRights, RouteSlot},
+            room,
             sign::{SignPermit, SignRights, Tick, TickGrants, TickOwner},
             unit::End,
         },
@@ -22,7 +22,10 @@ use {
             founding::create_user_local,
             holding::CageSource,
             occupancy::{entry, leave},
-            service::{RouteTarget, SignProvider},
+        },
+        units::{
+            communication::sign::SignProvider,
+            request::{DispatchError, Grant, ReceiptRights, RouteSlot, RouteTarget},
         },
     },
     metal::processor::treaty::user::Image,
@@ -156,18 +159,30 @@ pub(in super::super) fn check(
             [REQUEST, request, 1, 4, 0, 0, 0, 8, 0, 0],
             [RECALL, receipt, 1, 0, 0, 0, 0, DONE, 1, 0],
             [FORGET, receipt, 1, 0, 0, 0, 0, FORGOTTEN, 0, 0],
-            [REQUEST, request, 2, 4, listen_word, 0, 0, 13, 0, 0],
-            [RECALL, receipt, 2, 0, 0, 0, 0, DONE, 4, 3],
+            [REQUEST, request, 2, 4, listen_word, 0, 0, DONE, 1, 0],
+            [RECALL, receipt, 2, 0, 0, 0, 0, DONE, 1, 0],
             [FORGET, receipt, 2, 0, 0, 0, 0, FORGOTTEN, 0, 0],
-            [REQUEST, request, 3, 4, listen_word, 0, 0, DONE, 4, 1],
-            [RECALL, receipt, 3, 0, 0, 0, 0, DONE, 4, 1],
+            // Withdrawal before Arm rejects admission. After Arm it cancels the wait.
+            [REQUEST, request, 3, 4, listen_word, 0, 0, 13, 0, 0],
+            [RECALL, receipt, 3, 0, 0, 0, 0, 3 << 16, 8, 0],
             [FORGET, receipt, 3, 0, 0, 0, 0, FORGOTTEN, 0, 0],
+            [REQUEST, request, 4, 4, listen_word, 0, 0, 13, 0, 0],
+            [RECALL, receipt, 4, 0, 0, 0, 0, DONE, 4, 3],
+            [FORGET, receipt, 4, 0, 0, 0, 0, FORGOTTEN, 0, 0],
+            // Exhaust Tick registrations after allocating the private Tock.
+            [REQUEST, request, 5, 4, listen_word, 0, 0, 3 << 16, 4, 0],
+            [RECALL, receipt, 5, 0, 0, 0, 0, 3 << 16, 4, 0],
+            [FORGET, receipt, 5, 0, 0, 0, 0, FORGOTTEN, 0, 0],
+            [REQUEST, request, 6, 4, listen_word, 0, 0, DONE, 4, 1],
+            [RECALL, receipt, 6, 0, 0, 0, 0, DONE, 4, 1],
+            [FORGET, receipt, 6, 0, 0, 0, 0, FORGOTTEN, 0, 0],
         ],
         OBSERVER_CASES,
     );
     set_case_table(
         OBSERVER_CASES,
         &[
+            [RECALL, watch, 1, 1, 0, 0, 0, 13, 0, 0],
             [RECALL, watch, 1, 0, 0, 0, 0, 2 << 16, 0, 0],
             [FORGET, watch, 1, 0, 0, 0, 0, 5, 0, 0],
             [
@@ -196,12 +211,31 @@ pub(in super::super) fn check(
     let accept = || provider.admit_call(&route, room, dispatchers);
     let recover = || provider.recover_call(&route, room, dispatchers);
     admission::submit(units, room, requestor).unwrap();
-    let original = depart(requestor);
+    let original = enter().unwrap().unwrap();
+    assert_eq!(original.unit(), requestor);
+    // The Call Park already exists. Its first observation may arm now.
     assert_eq!(accept(), Ok(true));
+    assert_eq!(accept(), Ok(false));
+    assert_eq!(recover(), Ok(false));
+    assert_eq!(
+        provider.withdraw_call(&route, room, original),
+        Err(DispatchError::Room(room::Error::Busy))
+    );
+    leave::vacate(units, room, dispatchers, original).unwrap();
     assert_eq!(accept(), Ok(false));
     admission::submit(units, room, watcher).unwrap();
     let waiter = depart(watcher);
     assert_ne!(waiter, original);
+    // A withdrawn observer may park again on the same admitted request.
+    provider.withdraw_call(&route, room, waiter).unwrap();
+    assert_eq!(recover(), Ok(false));
+    admission::submit(units, room, watcher).unwrap();
+    let resumed = depart(watcher);
+    assert_ne!(resumed, waiter);
+    assert_eq!(
+        provider.withdraw_call(&route, room, waiter),
+        Err(DispatchError::Room(room::Error::Gone))
+    );
     assert_eq!(recover(), Ok(false));
     assert_eq!(enter(), Ok(None));
 
@@ -209,20 +243,47 @@ pub(in super::super) fn check(
     assert_eq!(recover(), Ok(true));
     assert_eq!(recover(), Ok(true));
     assert_eq!(recover(), Ok(false));
+    let immediate = enter().unwrap().unwrap();
+    assert_eq!(immediate.unit(), requestor);
+    assert_ne!(immediate, original);
+    // A saved decision is not permission to resume a still-occupied Unit.
+    assert_eq!(accept(), Ok(true));
     assert!(tick.lower_with_permit(source.holding, Fast).unwrap());
-    let second = depart(requestor);
+    assert_eq!(recover(), Err(DispatchError::Room(room::Error::Busy)));
+    assert_eq!(accept(), Ok(false));
+    leave::vacate(units, room, dispatchers, immediate).unwrap();
     depart(watcher);
     ending::finish_end(units, room, watcher).unwrap();
     assert_eq!(units.reap(watcher), Ok(End::Returned { value: 0x759 }));
 
+    // Lower did not erase the decision captured before departure.
+    assert_eq!(recover(), Ok(true));
+    assert_eq!(recover(), Ok(false));
+
+    let early = depart(requestor);
+    provider.withdraw_call(&route, room, early).unwrap();
+    assert_eq!(accept(), Ok(true));
+    assert_eq!(accept(), Ok(false));
+    assert_eq!(recover(), Ok(false));
+    admission::submit(units, room, requestor).unwrap();
+
+    let armed = depart(requestor);
+    assert_ne!(armed, early);
     assert_eq!(accept(), Ok(true));
     assert_eq!(recover(), Ok(false));
-    provider.withdraw_call(&route, room, second).unwrap();
+    provider.withdraw_call(&route, room, armed).unwrap();
     assert_eq!(recover(), Ok(true));
     assert_eq!(recover(), Ok(false));
     admission::submit(units, room, requestor).unwrap();
-    let third = depart(requestor);
-    assert_ne!(third, second);
+    let rejected = depart(requestor);
+    assert_ne!(rejected, armed);
+    provider.with_full_tick(|| assert_eq!(accept(), Ok(true)));
+    assert_eq!(recover(), Ok(true));
+    assert_eq!(recover(), Ok(false));
+    // The same one-slot Tock and Tick must both be reusable.
+    let last = depart(requestor);
+    assert_ne!(last, rejected);
+    assert_ne!(last, armed);
     assert_eq!(accept(), Ok(true));
     route.route_revoker.revoke().unwrap();
     revoke.revoke().unwrap();

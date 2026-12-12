@@ -2,12 +2,14 @@ use super::*;
 use core::ptr;
 use std::boxed::Box;
 
-use crate::{basis::pend::RecordObservation, identity::treaty::Generation};
+use crate::{basis::pend::RecordObservation, utils::identity::treaty::Generation};
 
 use crate::{
-    allocator::fund_pend_pool,
     basis::pend::{HoldingSlot, RecordCursor, RetirementProgress},
-    sync::{local, treaty::TurnAcquireError},
+    utils::{
+        allocator::fund_pend_pool,
+        sync::{local, treaty::TurnAcquireError},
+    },
 };
 
 fn place() -> &'static HoldingSlot<u8> {
@@ -157,7 +159,7 @@ fn physical_receivers_share_and_move_the_original_ledger() {
 
 #[test]
 fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release() {
-    use crate::allocator::treaty::pool::REFERENCE_LIMIT;
+    use crate::utils::allocator::treaty::pool::REFERENCE_LIMIT;
 
     local::supply::<12>();
     let funding = fund_pend_pool::<u8>();
@@ -257,7 +259,7 @@ fn cancelled_shut_observation_preparation_returns_its_target_reference() {
         cage::{CageBind, CageStorage, ObjectSlot},
         pend::{HoldingSlot, RecordCursor, RecordDiscovery, RootSupply, ShutPermit},
     };
-    use crate::{allocator::fund_pend_pool, sync::local};
+    use crate::utils::{allocator::fund_pend_pool, sync::local};
 
     local::supply::<8>();
     let targets = fund_pend_pool::<CageBind>();
@@ -302,7 +304,9 @@ fn cancelled_shut_observation_preparation_returns_its_target_reference() {
     }
     assert!(matches!(
         revoker.issue_shut_observer(RootSupply::new(observers.supply, observer), TurnMode::Slow,),
-        Err(Error::Pool(crate::allocator::treaty::pool::Error::Full))
+        Err(Error::Pool(
+            crate::utils::allocator::treaty::pool::Error::Full
+        ))
     ));
     for slot in reserved {
         slot.cancel().ok().unwrap();
@@ -458,7 +462,7 @@ fn last_parent_holding_does_not_revoke_an_installed_child() {
 
 #[test]
 fn busy_receive_keeps_transfer_source_and_retries_exactly_once() {
-    use crate::sync::treaty::TurnAcquireError;
+    use crate::utils::sync::treaty::TurnAcquireError;
     use std::{sync::mpsc, thread};
 
     local::supply::<12>();
@@ -502,7 +506,7 @@ fn busy_receive_keeps_transfer_source_and_retries_exactly_once() {
 
 #[test]
 fn retained_use_preparation_and_settlement_own_the_exact_reference() {
-    use crate::allocator::treaty::pool::REFERENCE_LIMIT;
+    use crate::utils::allocator::treaty::pool::REFERENCE_LIMIT;
 
     local::supply::<12>();
     let funding = fund_pend_pool::<u8>();
@@ -513,7 +517,7 @@ fn retained_use_preparation_and_settlement_own_the_exact_reference() {
     let target = UseTarget::new::<u8>(
         ptr::from_ref(original).addr(),
         Generation::FIRST,
-        crate::identity::treaty::Slot::new(0).unwrap(),
+        crate::utils::identity::treaty::Slot::new(0).unwrap(),
         Generation::FIRST,
     );
     let mut shares = std::vec::Vec::new();
@@ -575,7 +579,7 @@ fn retained_use_preparation_and_settlement_own_the_exact_reference() {
 
 #[test]
 fn same_target_uses_unregister_only_the_original_registration() {
-    use crate::identity::treaty::Slot as IdentitySlot;
+    use crate::utils::identity::treaty::Slot as IdentitySlot;
 
     local::supply::<12>();
     let funding = fund_pend_pool::<u8>();
@@ -668,7 +672,7 @@ fn same_target_uses_unregister_only_the_original_registration() {
 
 #[test]
 fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
-    use crate::identity::treaty::Slot as IdentitySlot;
+    use crate::utils::identity::treaty::Slot as IdentitySlot;
 
     local::supply::<12>();
     let funding = fund_pend_pool::<u8>();
@@ -882,7 +886,7 @@ fn racing_derive_and_ancestor_close_has_one_protected_order() {
         let outcome = issuer.join().unwrap();
         match verdict {
             Ok(_) => (),
-            Err(Error::Acquire(crate::sync::treaty::TurnAcquireError::Busy)) => {
+            Err(Error::Acquire(crate::utils::sync::treaty::TurnAcquireError::Busy)) => {
                 // Retry after the competing plan has released its real pin.
                 revoke.revoke().unwrap();
             }
@@ -914,8 +918,8 @@ fn racing_derive_and_ancestor_close_has_one_protected_order() {
 
 #[test]
 fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
-    use crate::identity::treaty::Slot as IdentitySlot;
-    use crate::sync::treaty::TurnAcquireError;
+    use crate::utils::identity::treaty::Slot as IdentitySlot;
+    use crate::utils::sync::treaty::TurnAcquireError;
     use std::{sync::mpsc, thread};
 
     local::supply::<12>();
@@ -1066,7 +1070,7 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
 #[test]
 fn use_target_preserves_the_owner_kind_and_full_generation_width() {
     use core::num::NonZeroU64;
-    let slot = crate::identity::treaty::Slot::new(0).unwrap();
+    let slot = crate::utils::identity::treaty::Slot::new(0).unwrap();
     let wide = NonZeroU64::new(1 + u64::from(u32::MAX)).unwrap();
     let first = UseTarget::new::<u8>(7, Generation::FIRST, slot, Generation::FIRST);
     let later = UseTarget::new::<u8>(7, Generation::FIRST, slot, wide);
@@ -1118,4 +1122,109 @@ fn derivation_settles_once_only_after_successful_publication() {
     parent.release().unwrap();
     reclaim(pool, parent.pend_id(), TurnMode::Slow).unwrap();
     funding.finish();
+}
+
+#[test]
+fn paired_uses_share_capacity_and_check_both_branches_before_discovery() {
+    local::supply::<16>();
+    paired_uses(0);
+    paired_uses(1);
+}
+
+fn paired_uses(first_cut: usize) {
+    use crate::utils::allocator::treaty::pool::Error as PoolError;
+
+    let first = fund_pend_pool::<u8>();
+    let second = fund_pend_pool::<u16>();
+    let edges = first.supply.scope.edge_pool();
+    // Different typed record supplies still draw from the same edge pool.
+    let peer = &*Box::leak(Box::new(PendPool::new(second.records, edges)));
+    let (left, revoke_left) = issue(first.supply, place()).unwrap();
+    let (right, revoke_right) = peer
+        .test_issue(Box::leak(Box::new(HoldingSlot::new())), 9)
+        .unwrap();
+    let target = UseTarget::new::<u8>(
+        ptr::from_ref(first.supply).addr(),
+        Generation::FIRST,
+        0usize,
+        Generation::FIRST,
+    );
+    let mut reserved = std::vec::Vec::new();
+    loop {
+        let mut slot = None;
+        match edges.reserve(&mut slot) {
+            Ok(()) => reserved.push(slot.unwrap()),
+            Err(PoolError::Full) => break,
+            Err(error) => panic!("reserve edge: {error:?}"),
+        }
+    }
+    let publish = || {
+        let mut work = TurnWorkspace::<{ 2 * (CHAIN_TURNS + 1) }>::new();
+        let mut pins = [const { None }; 2 * MAX_DEPTH];
+        let mut plan = work.plan_with_pins(&mut pins);
+        left.plan(&mut plan).unwrap();
+        right.plan(&mut plan).unwrap();
+        plan.acquire(TurnMode::Fast, |held| {
+            // Both individual preflights must succeed even on the first try.
+            let pair = [
+                left.prepare_use(held, target).unwrap(),
+                right.prepare_use(held, target).unwrap(),
+            ];
+            PreparedUse::check_group(held, pair.iter())?;
+            Ok::<_, Error>(pair.map(|entry| entry.publish(held)))
+        })
+        .unwrap()
+    };
+    reserved.pop().unwrap().cancel().ok().unwrap();
+    assert!(matches!(publish(), Err(Error::Pool(PoolError::Full))));
+    reserved.pop().unwrap().cancel().ok().unwrap();
+    let owners = publish().unwrap();
+    let keys = owners.each_ref().map(RegisteredUse::locator);
+    left.release().unwrap();
+    right.release().unwrap();
+
+    let check = |expected, retire| {
+        let mut work = TurnWorkspace::<{ 2 * CHAIN_TURNS }>::new();
+        let mut pins = [const { None }; 2 * MAX_DEPTH];
+        let mut plan = work.plan_with_pins(&mut pins);
+        for key in keys {
+            key.plan_admission(&mut plan).unwrap();
+        }
+        plan.acquire(TurnMode::Fast, |held| {
+            assert_eq!(keys.map(|key| key.check_admission(held)), expected);
+            if retire {
+                for key in keys {
+                    key.unregister(held).unwrap();
+                }
+            }
+        })
+        .unwrap();
+    };
+    check([Ok(()), Ok(())], false);
+    let revokers = [revoke_left, revoke_right];
+    let first_sweep = revokers[first_cut].revoke().unwrap();
+    let mut expected = [Ok(()); 2];
+    expected[first_cut] = Err(Error::Revoked);
+    check(expected, false);
+    let other = 1 - first_cut;
+    let other_sweep = revokers[other].revoke().unwrap();
+    check([Err(Error::Revoked); 2], false);
+    for (sweep, key) in [(first_sweep, keys[first_cut]), (other_sweep, keys[other])] {
+        assert!(matches!(
+            sweep.discover(TurnMode::Fast),
+            Ok(Discovery::Use(found)) if found == key
+        ));
+    }
+    check([Err(Error::Revoked); 2], true);
+    drop(owners);
+    for slot in reserved {
+        slot.cancel().ok().unwrap();
+    }
+    reclaim(first.supply, left.pend_id(), TurnMode::Slow).unwrap();
+    peer.test_record(right.pend_id())
+        .unwrap()
+        .reclaim(TurnMode::Slow)
+        .unwrap();
+    first.finish();
+    second.finish();
 }

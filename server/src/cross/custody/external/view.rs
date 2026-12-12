@@ -12,13 +12,13 @@ use crate::basis::{
     pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
 use {
-    crate::sync::treaty::{TurnMode, TurnWorkspace},
+    crate::utils::sync::treaty::{TurnMode, TurnWorkspace},
     metal::memory::mmu::external::table::LeafAccess,
 };
 use {limen_treaty::model::NestAddress, metal::model::ExternalAddress};
 
-fn effect_slot() -> Option<crate::identity::treaty::Slot> {
-    crate::identity::treaty::Slot::new(0)
+fn effect_slot() -> Option<crate::utils::identity::treaty::Slot> {
+    crate::utils::identity::treaty::Slot::new(0)
 }
 
 fn project_position(state: &mut State, request: ProjectRequest) -> Result<ProjectPosition, Error> {

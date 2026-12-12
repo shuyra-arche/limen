@@ -20,7 +20,7 @@ use limen_server::{
         room::Occupancy,
         unit::{End, Lifecycle, UnitPermit, UnitRights},
     },
-    sync::treaty::TurnMode::Slow,
+    utils::sync::treaty::TurnMode::Slow,
 };
 
 static CONTROL: HoldingSlot<UnitPermit> = HoldingSlot::new();

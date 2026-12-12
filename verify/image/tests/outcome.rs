@@ -14,7 +14,7 @@ use core::{
 #[cfg(target_arch = "riscv64")]
 use metal::processor::treaty::Startup;
 use {
-    limen_server::{entry::boot::Boot, sync::treaty::Supply},
+    limen_server::{entry::boot::Boot, utils::sync::treaty::Supply},
     metal::{
         boot::treaty as diagnostic,
         processor::treaty::{Minor, Stack},
@@ -170,7 +170,7 @@ guest::entry! {
 mod collection {
     #[test_case]
     fn admitted_local_state_is_available() {
-        assert_eq!(limen_server::sync::treaty::turn_capacity(), Some(5));
+        assert_eq!(limen_server::utils::sync::treaty::turn_capacity(), Some(5));
         if super::case() == "discovery-panic" {
             panic!("intentional nested collected test failure");
         }

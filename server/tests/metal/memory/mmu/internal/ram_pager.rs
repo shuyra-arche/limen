@@ -24,7 +24,7 @@ use limen_server::{
         sign::WaitOutcome,
     },
     cross::fault,
-    sync::treaty::TurnLock,
+    utils::sync::treaty::TurnLock,
 };
 use metal::model::InternalRange;
 

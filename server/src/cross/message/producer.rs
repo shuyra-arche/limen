@@ -11,7 +11,7 @@ use crate::{
         continuation::Current,
         holding::{Admission, CAGE_HOLDING_TURNS, HoldingSource, SourceError},
     },
-    sync::treaty::{TurnMode, TurnWorkspace},
+    utils::sync::treaty::{TurnMode, TurnWorkspace},
 };
 
 fn capture(current: &Current, handle: LocalHandle) -> Result<(Admission<Permit>, Producer), Error> {

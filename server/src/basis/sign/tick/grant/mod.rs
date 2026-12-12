@@ -9,7 +9,7 @@ pub(in crate::basis) struct DeriveSeal(());
 use super::{Level, Member, RegistrationId, Source, State, Tick, TickError, TickId};
 use crate::{
     basis::pend::{self, BranchRevoker, HoldingAccess, HoldingSlot, PendPool},
-    sync::treaty::{TurnAccess, TurnAcquireError, TurnLock},
+    utils::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock},
 };
 
 mod index;

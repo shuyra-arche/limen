@@ -2,14 +2,14 @@ use super::*;
 use std::boxed::Box;
 
 use crate::{
-    allocator::{
-        cell_allowance, fund_pend_pool, one_cell_page,
-        treaty::{AllocationId, Allowance},
-    },
     basis::{
         cage::{CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, Published},
         cell::direct::ByteRequest,
         pend::{HoldingAccess, HoldingSlot, PendPool, PooledRecord, RootSupply},
+    },
+    utils::allocator::{
+        cell_allowance, fund_pend_pool, one_cell_page,
+        treaty::{AllocationId, Allowance},
     },
 };
 
@@ -151,7 +151,7 @@ fn access_id(cell: CellId) -> UseId {
 #[test]
 fn prepared_access_is_not_an_accepted_access() {
     std::thread::spawn(|| {
-        crate::sync::local::supply::<8>();
+        crate::utils::sync::local::supply::<8>();
         let allowance = cell_allowance();
         let before = allowance.balance().unwrap();
         let fixture = Fixture::publish(ordinary_slot(), &allowance);
@@ -217,7 +217,7 @@ fn prepared_access_is_not_an_accepted_access() {
 #[test]
 fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
     std::thread::spawn(|| {
-        crate::sync::local::supply::<8>();
+        crate::utils::sync::local::supply::<8>();
         let allowance = cell_allowance();
         let before = allowance.balance().unwrap();
         let slot = ordinary_slot();
@@ -280,7 +280,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
 #[test]
 fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
     std::thread::spawn(|| {
-        crate::sync::local::supply::<8>();
+        crate::utils::sync::local::supply::<8>();
         let mut store = OrdinaryAccesses::new(Box::leak(Box::new(UseStorage::<2>::new()))).unwrap();
         let allowance = cell_allowance();
         let before = allowance.balance().unwrap();
@@ -423,7 +423,7 @@ fn original_disposition_return_cannot_be_replaced_by_a_vacant_receiver() {
 
 #[test]
 fn pooled_cell_derivation_rechecks_the_original_range_audience_and_ancestry() {
-    crate::sync::local::supply::<9>();
+    crate::utils::sync::local::supply::<9>();
     let allowance = cell_allowance();
     let before = allowance.balance().unwrap();
     let fixture = Fixture::publish(ordinary_slot(), &allowance);

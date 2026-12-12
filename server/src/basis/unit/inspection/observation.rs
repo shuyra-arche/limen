@@ -6,7 +6,7 @@ use crate::{
         pend::{RegisteredUse, Registration},
         sign::Member,
     },
-    identity::treaty::Slot,
+    utils::identity::treaty::Slot,
 };
 
 /// The original Unit retains this Tock member and its INSPECT use.

@@ -25,6 +25,7 @@ impl sealed::Seal<super::flat::FlatPermit> for super::flat::DeriveSeal {}
 impl sealed::Seal<super::nest::NestReserve> for super::nest::DeriveSeal {}
 impl sealed::Seal<super::nest::DeckPermit> for super::nest::DeckDeriveSeal {}
 impl sealed::Seal<super::pend::ShutPermit> for super::pend::DeriveSeal {}
+impl sealed::Seal<super::pend::role::RolePermit> for super::pend::role::DeriveSeal {}
 impl sealed::Seal<super::sign::SignPermit> for super::sign::DeriveSeal {}
 impl sealed::Seal<super::unit::UnitPermit> for super::unit::DeriveSeal {}
 
@@ -59,6 +60,11 @@ impl sealed::Publication for super::cage::PublicationSeal {}
 pub(super) trait Founding<Object, Permit>: sealed::Founding<Object, Permit> {}
 impl<Object, Permit, S: sealed::Founding<Object, Permit>> Founding<Object, Permit> for S {}
 
+impl sealed::Founding<super::pend::role::Target, super::pend::role::RolePermit>
+    for super::pend::role::FoundingSeal
+{
+}
+
 impl<const N: usize> sealed::Founding<super::copy::QueueOwner<N>, super::copy::Permit>
     for super::copy::FoundingSeal
 {
@@ -85,8 +91,9 @@ impl sealed::Founding<super::flat::RecoverableObject, super::flat::RecoveryPermi
 }
 
 #[cfg(limen_target)]
-impl sealed::Founding<super::service::Route, super::service::Grant>
-    for super::service::FoundingSeal
+impl<S: Send + 'static>
+    sealed::Founding<super::pend::pair::Relation<S>, super::pend::pair::Grant<S>>
+    for super::pend::pair::FoundingSeal
 {
 }
 

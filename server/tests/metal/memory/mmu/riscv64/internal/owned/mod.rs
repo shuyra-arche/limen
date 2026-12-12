@@ -19,11 +19,6 @@ use metal::model::{
 };
 use {
     limen_server::{
-        allocator::treaty::{
-            AllocationConstruction, AllocationId, Allocator, Allowance, Config, LookupObservation,
-            MappedStorage, RamPurpose, Request, Search,
-            pool::{self, GroupId, GroupReceipt, GroupSlot, Pool, Retirement, Stable},
-        },
         basis::{
             cage::{self, CageStorage, Cancel, CloseProgress},
             cell::{
@@ -36,11 +31,18 @@ use {
                 RetirementProgress, RootSupply,
                 initial::{Handle, Initial, InitialSpend},
             },
-            service::Grant as RouteGrant,
             unit::UnitPermit,
         },
         entry::boot::Boot,
-        sync::treaty::{TurnAcquireError, TurnMode::Fast},
+        units::request::Grant as RouteGrant,
+        utils::{
+            allocator::treaty::{
+                AllocationConstruction, AllocationId, Allocator, Allowance, Config,
+                LookupObservation, MappedStorage, RamPurpose, Request, Search,
+                pool::{self, GroupId, GroupReceipt, GroupSlot, Pool, Retirement, Stable},
+            },
+            sync::treaty::{TurnAcquireError, TurnMode::Fast},
+        },
     },
     metal::memory::mmu::{
         internal::riscv64::{
@@ -113,11 +115,17 @@ const PULL_BASE: u64 = PEND_BASE + 20 * PAGE;
 const ROUTE_BASE: u64 = PEND_BASE + 22 * PAGE;
 const SUBMISSION_BASE: u64 = PEND_BASE + 24 * PAGE;
 const SIGN_BASE: u64 = PEND_BASE + 26 * PAGE;
+const COPY_BASE: u64 = PEND_BASE + 30 * PAGE;
+type CopyPermit = limen_server::basis::copy::Permit;
+const ROLE_BASE: u64 = PEND_BASE + 28 * PAGE;
+type RolePermit = limen_server::basis::pend::role::RolePermit;
 type SignPermit = limen_server::basis::sign::SignPermit;
 type ServiceSupplies = (
     &'static PendPool<RouteGrant>,
     &'static PendPool<UnitPermit>,
     &'static PendPool<SignPermit>,
+    &'static PendPool<RolePermit>,
+    &'static PendPool<CopyPermit>,
 );
 // Five one-shot working slot ranges stay disjoint from final data.
 const PAGES: usize = 176;
@@ -436,6 +444,8 @@ fn prepare_tree(
         ROUTE_BASE,
         SUBMISSION_BASE,
         SIGN_BASE,
+        ROLE_BASE,
+        COPY_BASE,
     ] {
         tree.identity(extent(base, base + 2 * PAGE), LeafAccess::ReadWrite);
     }
@@ -1130,8 +1140,17 @@ fn check_processor_context(
                 revoked: descendant,
             });
             revoke.revoke().unwrap();
-            assert_eq!(owner.nest().deck_member_at(id, 0), Ok(Some(unit)));
-            assert_eq!(owner.nest().deck_member_at(owner.context(), 0), Ok(None));
+            // Earlier two-User cases can return the two member slots in
+            // either order. Check the complete supply and the exact Unit.
+            let mut member = None;
+            for slot in 0..SHARE_MEMBERS {
+                if let Some(actual) = owner.nest().deck_member_at(id, slot).unwrap() {
+                    assert_eq!(actual, unit);
+                    assert!(member.replace(slot).is_none());
+                }
+                assert_eq!(owner.nest().deck_member_at(owner.context(), slot), Ok(None));
+            }
+            let member = member.expect("missing original member during Ending");
             assert_eq!(nest.observe(owner.id()).unwrap().recoverable_refs, 1);
             let charged = primary.allowance.balance().unwrap();
             nest.close_deck_authorized(admin, Fast).unwrap();
@@ -1151,7 +1170,7 @@ fn check_processor_context(
             );
             smp::finish_ending_unit();
             projections::reject_closed_context(change, input);
-            assert_eq!(owner.nest().deck_member_at(id, 0), Ok(None));
+            assert_eq!(owner.nest().deck_member_at(id, member), Ok(None));
             assert_eq!(nest.observe(owner.id()).unwrap().recoverable_refs, 0);
             smp::withdraw_context(id);
             assert_eq!(peer_custody.observe_use(), Ok(Some(Use::Returned)));
@@ -1443,6 +1462,12 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
         record_supply::Storage::new();
     let submission_funding =
         unsafe { (&mut *(&raw mut SUBMISSION_RECORDS)).install(boot, SUBMISSION_BASE, edge_pool) };
+    static mut COPY_RECORDS: record_supply::Storage<CopyPermit> = record_supply::Storage::new();
+    let copy_funding =
+        unsafe { (&mut *(&raw mut COPY_RECORDS)).install(boot, COPY_BASE, edge_pool) };
+    static mut ROLE_RECORDS: record_supply::Storage<RolePermit> = record_supply::Storage::new();
+    let role_funding =
+        unsafe { (&mut *(&raw mut ROLE_RECORDS)).install(boot, ROLE_BASE, edge_pool) };
     static mut SIGN_RECORDS: record_supply::Storage<SignPermit> = record_supply::Storage::new();
     let sign_funding =
         unsafe { (&mut *(&raw mut SIGN_RECORDS)).install(boot, SIGN_BASE, edge_pool) };
@@ -1721,6 +1746,8 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
                 route_funding.pend,
                 submission_funding.pend,
                 sign_funding.pend,
+                role_funding.pend,
+                copy_funding.pend,
             ),
             delivery_supplies,
         );
@@ -1873,6 +1900,8 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
     // All real supplies remain mapped until the owning translation has
     // returned to Bare. Retire each original charge independently.
     sign_funding.refund();
+    role_funding.refund();
+    copy_funding.refund();
     submission_funding.refund();
     route_funding.refund();
     pull_funding.refund();
@@ -2261,7 +2290,7 @@ fn check_cage_pooled_record(
                 Fast
             ),
             Err(DeliveryError::Acquire(
-                limen_server::sync::treaty::TurnAcquireError::Busy
+                limen_server::utils::sync::treaty::TurnAcquireError::Busy
             ))
         ));
         assert_eq!(observer.result(receive), Ok(None));

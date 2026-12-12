@@ -5,7 +5,7 @@ use metal::processor::treaty::Startup;
 use metal::processor::treaty::{Minor, StartError};
 #[cfg(target_arch = "x86_64")]
 use metal_x86_64::interrupt::apic::Startup;
-use {limen_server::sync::treaty::Supply, metal::processor::treaty::Stack};
+use {limen_server::utils::sync::treaty::Supply, metal::processor::treaty::Stack};
 
 use limen_server::entry::boot;
 use uefi::Status;
@@ -24,7 +24,7 @@ mod independent;
 mod memory;
 mod ram;
 mod shared_root;
-#[path = "../../../metal/sync/native.rs"]
+#[path = "../../../utils/sync/native.rs"]
 mod synchronization;
 #[path = "../material/window.rs"]
 mod window;
@@ -59,7 +59,7 @@ fn check_retention(boot: &boot::Boot<'_>) {
             .unwrap()
             .is_none()
     );
-    let configuration = limen_server::allocator::treaty::Config {
+    let configuration = limen_server::utils::allocator::treaty::Config {
         granule,
         maximum: ByteLength::new(0),
         regions: 1,
@@ -128,7 +128,7 @@ fn finish(major: usize) {
 
 pub fn prepare() -> Result<(), Status> {
     // Firmware preparation still precedes kernel local-state admission.
-    use limen_server::sync::treaty::{LeafError, LeafLock};
+    use limen_server::utils::sync::treaty::{LeafError, LeafLock};
     assert_eq!(LeafLock::new(()).attempt(|()| ()), Err(LeafError::Context));
     #[cfg(target_arch = "x86_64")]
     fixture::q35::prepare_minor()?;
