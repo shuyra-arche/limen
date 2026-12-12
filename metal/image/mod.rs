@@ -14,9 +14,9 @@ pub fn configure() {
     };
     println!("cargo::rustc-cfg=limen_target");
     println!("cargo::rustc-cfg=limen_handoff=\"{}\"", profile.handoff());
-    println!("cargo::rustc-cfg=limen_image=\"{}\"", profile.image());
     // Compile the native protocol. Services still require a BASE probe.
     if matches!(profile, Profile::Riscv64Sbi) {
         println!("cargo::rustc-cfg=limen_firmware=\"sbi\"");
     }
+    println!("cargo::rustc-cfg=limen_image=\"{}\"", profile.image());
 }
