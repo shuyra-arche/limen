@@ -64,6 +64,15 @@ fn uefi_strict_nx_requires_exact_code_and_private_variables() {
         assert!(!directory.join("firmware.json").exists());
         fs::write(root.join(strict), b"strict").unwrap();
         material.attach(&mut command, &image, &directory).unwrap();
+        let args: Vec<_> = command
+            .get_args()
+            .map(|arg| arg.to_str().unwrap())
+            .collect();
+        assert_eq!(
+            args.windows(2)
+                .any(|pair| pair == ["-boot", "menu=on,splash-time=0"]),
+            firmware == Firmware::AavmfStrictNx
+        );
         let receipt: serde_json::Value =
             serde_json::from_slice(&fs::read(directory.join("firmware.json")).unwrap()).unwrap();
         let digest = evidence::digest(&root.join(strict)).unwrap();
@@ -75,5 +84,25 @@ fn uefi_strict_nx_requires_exact_code_and_private_variables() {
         fs::write(directory.join("vars.fd"), b"changed").unwrap();
         assert_eq!(fs::read(root.join(variables)).unwrap(), b"variables");
     }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn observer_input_is_bounded_and_private_to_the_selected_boot() {
+    let root = scratch("input");
+    let esp = root.join("esp");
+    fs::create_dir(&esp).unwrap();
+    let mut command = Command::new("unused");
+    for bad in ["", "../name", "a b", "a,b", "a=b", &"a".repeat(33)] {
+        assert!(super::input(&mut command, Firmware::Aavmf, &root, bad).is_err());
+    }
+    assert!(!esp.join("LIMEN.IN").exists());
+    super::input(&mut command, Firmware::OpenSbi, &root, "minor-pass").unwrap();
+    assert!(command.get_args().eq(["-append", "limen.case=minor-pass"]));
+    assert!(!esp.join("LIMEN.IN").exists());
+    let mut uefi = Command::new("unused");
+    super::input(&mut uefi, Firmware::Ovmf, &root, "minor-pass").unwrap();
+    assert_eq!(fs::read(esp.join("LIMEN.IN")).unwrap(), b"minor-pass");
+    assert_eq!(uefi.get_args().count(), 0);
     fs::remove_dir_all(root).unwrap();
 }

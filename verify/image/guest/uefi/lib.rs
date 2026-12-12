@@ -20,10 +20,8 @@ use metal::processor::Masking;
 use metal_platform::uefi as handoff;
 #[doc(hidden)]
 pub use metal_platform::uefi::ProcessorMasking;
-use uefi::{
-    Status,
-    mem::memory_map::{MemoryMap, MemoryMapRef},
-};
+pub use uefi::Status;
+use uefi::mem::memory_map::{MemoryMap, MemoryMapRef};
 
 const GUARD_WORD: u64 = 0x7bd3_0ca9_e164_58f2;
 
@@ -318,3 +316,27 @@ pub fn report_panic(info: &core::panic::PanicInfo) -> ! {
 pub use metal::processor::treaty::Startup;
 #[cfg(target_arch = "x86_64")]
 pub use metal_x86_64::interrupt::apic::Startup;
+
+/// The runner creates a fresh ESP for this image. Only absence means
+/// ordinary execution. Invalid and oversized inputs fail preparation.
+pub fn observer_input(buffer: &mut [u8; 33]) -> Result<Option<&[u8]>, Status> {
+    use uefi::{
+        boot, cstr16,
+        proto::media::file::{File, FileAttribute, FileMode},
+    };
+    let mut fs = boot::get_image_file_system(boot::image_handle()).map_err(|e| e.status())?;
+    let mut root = fs.open_volume().map_err(|e| e.status())?;
+    let handle = match root.open(cstr16!("LIMEN.IN"), FileMode::Read, FileAttribute::empty()) {
+        Ok(file) => file,
+        Err(error) if error.status() == Status::NOT_FOUND => return Ok(None),
+        Err(error) => return Err(error.status()),
+    };
+    let mut file = handle
+        .into_regular_file()
+        .ok_or(Status::INVALID_PARAMETER)?;
+    let n = file.read(buffer).map_err(|e| e.status())?;
+    if !(1..=32).contains(&n) {
+        return Err(Status::BAD_BUFFER_SIZE);
+    }
+    Ok(Some(&buffer[..n]))
+}

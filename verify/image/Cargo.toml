@@ -8,9 +8,6 @@ build = "../build/image.rs"
 
 [dependencies]
 metal.workspace = true
-metal-riscv64 = { path = "../../metal/riscv64/standard" }
-metal-x86-64 = { path = "../../metal/x86_64" }
-metal-aarch64 = { path = "../../metal/aarch64" }
 metal-platform.workspace = true
 guest.workspace = true
 limen-server.workspace = true
@@ -22,3 +19,12 @@ uefi-fixture.workspace = true
 
 [build-dependencies]
 verification-build.workspace = true
+
+[target.'cfg(target_arch = "riscv64")'.dependencies]
+metal-riscv64 = { path = "../../metal/riscv64/standard" }
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+metal-x86-64 = { path = "../../metal/x86_64" }
+
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+metal-aarch64 = { path = "../../metal/aarch64" }

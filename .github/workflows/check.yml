@@ -153,10 +153,10 @@ jobs:
         run: rustup target add riscv64gc-unknown-none-elf
       - name: Build riscv64 Debug
         if: ${{ !cancelled() && steps.riscv64.outcome == 'success' }}
-        run: cargo build --locked --workspace --target riscv64gc-unknown-none-elf
+        run: cargo build --locked -p limen-server -p limen-client -p metal-platform --target riscv64gc-unknown-none-elf
       - name: Build riscv64 Release
         if: ${{ !cancelled() && steps.riscv64.outcome == 'success' }}
-        run: cargo build --locked --workspace --target riscv64gc-unknown-none-elf --release
+        run: cargo build --locked -p limen-server -p limen-client -p metal-platform --target riscv64gc-unknown-none-elf --release
       - name: Test Sync compiler contracts
         if: ${{ !cancelled() && steps.riscv64.outcome == 'success' }}
         run: bash server/tests/utils/sync/contracts.sh

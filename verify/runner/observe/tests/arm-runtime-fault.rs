@@ -37,7 +37,6 @@ fn observe(stack: &str, slot: usize) {
     build
         .current_dir(&root)
         .env("CARGO_TARGET_DIR", root.join("verify/target/observed"))
-        .env("LIMEN_ARM_BAD_STACK", stack)
         .args([
             "-Z",
             "panic-abort-tests",
@@ -72,8 +71,14 @@ fn observe(stack: &str, slot: usize) {
     assert_eq!(image.kind, cargo::Kind::Test);
     assert_eq!(image.target, "gic");
 
-    let mut command =
-        machine::prepare(&image.image, platform::Purpose::Test, &directory, true).unwrap();
+    let mut command = machine::prepare_with_input(
+        &image.image,
+        platform::Purpose::Test,
+        &directory,
+        true,
+        Some(stack),
+    )
+    .unwrap();
     let shutdown = terminal_observation::run_fault(&mut command, &directory);
     assert!(shutdown.guest);
     assert_eq!(shutdown.reason, "guest-shutdown");

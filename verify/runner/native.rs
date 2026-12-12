@@ -53,8 +53,14 @@ fn judge(outcome: &process::Outcome, observation_complete: bool) -> Report {
     }
 }
 
-fn execute(image: &Path, purpose: Purpose, directory: &Path, observe: bool) -> Result<Report> {
-    let mut command = machine::prepare(image, purpose, directory, observe)?;
+fn execute(
+    image: &Path,
+    purpose: Purpose,
+    directory: &Path,
+    observe: bool,
+    input: Option<&str>,
+) -> Result<Report> {
+    let mut command = machine::prepare_with_input(image, purpose, directory, observe, input)?;
     let timeout = Duration::from_secs(45);
     if observe {
         let (outcome, shutdown) = crate::qmp::run_isolated(command, directory, timeout, None)?;
@@ -76,6 +82,16 @@ pub fn run(
     observe: bool,
     evidence_root: Option<&Path>,
 ) -> Result<PathBuf> {
+    run_with_input(image, purpose, observe, evidence_root, None)
+}
+
+pub fn run_with_input(
+    image: &Path,
+    purpose: Purpose,
+    observe: bool,
+    evidence_root: Option<&Path>,
+    input: Option<&str>,
+) -> Result<PathBuf> {
     let image = image.canonicalize()?;
     let evidence = match evidence_root {
         Some(root) => root.join(image.file_name().ok_or("missing executable name")?),
@@ -89,7 +105,7 @@ pub fn run(
         &path,
         &Report::new(Verdict::Inconclusive, "execution incomplete"),
     )?;
-    let report = execute(&image, purpose, &directory, observe)
+    let report = execute(&image, purpose, &directory, observe, input)
         .unwrap_or_else(|error| Report::new(Verdict::Inconclusive, error.to_string()));
     evidence::json(&path, &report)?;
     require(

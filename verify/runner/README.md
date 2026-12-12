@@ -31,6 +31,20 @@ the path, version and binary SHA-256. Tool inputs must remain unchanged during
 the run. The path is retained for diagnosis; comparison uses the binary
 identity rather than its installation location.
 
+Observers can use `verify native --input <value>` with a test image that
+accepts a case name. Values contain 1 to 32 lowercase ASCII letters, digits
+or hyphens. The runner records the value in `platform.json`. On SBI it passes
+`limen.case=<value>` in the device tree boot arguments. On UEFI it writes
+`LIMEN.IN` to the private ESP. The guest validates the name against its own
+list and retains only an index before collection or ExitBootServices.
+The linked image and its digest stay identical across cases.
+
+On the headless AArch64 machines, QEMU advertises a zero boot-menu delay
+to AAVMF. The actual firmware, private variables and EFI handoff remain
+part of every run. The Host profiles optimize the SHA-256 dependencies used
+to record firmware and image identities. They leave guest optimization
+settings unchanged.
+
 ## Responsibilities
 
 - `cargo` decodes Cargo's successful JSON build stream into native harness

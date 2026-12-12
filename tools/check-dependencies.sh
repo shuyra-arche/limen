@@ -26,3 +26,20 @@ for manifest in Cargo.toml verify/Cargo.toml; do
             and ($manifest == "Cargo.toml" or require_edges("guest-kernel"; ["limen-treaty", "metal"]))
         ' >/dev/null
 done
+
+# Test the resolved graph for each image selection, including transitive
+# dependencies of the shared UEFI fixture. Host model tests remain unrestricted.
+check_guest_backend() {
+    local arch=$1 target=$2 expected=$3 actual
+    actual=$(cargo tree --locked --manifest-path verify/Cargo.toml \
+        -p kernel-guest -p "$arch-guest" -p module-guest --target "$target" \
+        --prefix none --format '{p}' |
+        awk '$1 ~ /^metal-(riscv64|aarch64|x86-64)$/ { print $1 }' | sort -u)
+    if [[ "$actual" != "$expected" ]]; then
+        printf 'Unexpected Metal backends for %s: %s (expected %s)\n' "$target" "$actual" "$expected" >&2
+        return 1
+    fi
+}
+check_guest_backend riscv64 riscv64gc-unknown-none-elf metal-riscv64
+check_guest_backend aarch64 aarch64-unknown-uefi metal-aarch64
+check_guest_backend x86_64 x86_64-unknown-uefi metal-x86-64
