@@ -1123,3 +1123,108 @@ fn derivation_settles_once_only_after_successful_publication() {
     reclaim(pool, parent.pend_id(), TurnMode::Slow).unwrap();
     funding.finish();
 }
+
+#[test]
+fn paired_uses_share_capacity_and_check_both_branches_before_discovery() {
+    local::supply::<16>();
+    paired_uses(0);
+    paired_uses(1);
+}
+
+fn paired_uses(first_cut: usize) {
+    use crate::utils::allocator::treaty::pool::Error as PoolError;
+
+    let first = fund_pend_pool::<u8>();
+    let second = fund_pend_pool::<u16>();
+    let edges = first.supply.scope.edge_pool();
+    // Different typed record supplies still draw from the same edge pool.
+    let peer = &*Box::leak(Box::new(PendPool::new(second.records, edges)));
+    let (left, revoke_left) = issue(first.supply, place()).unwrap();
+    let (right, revoke_right) = peer
+        .test_issue(Box::leak(Box::new(HoldingSlot::new())), 9)
+        .unwrap();
+    let target = UseTarget::new::<u8>(
+        ptr::from_ref(first.supply).addr(),
+        Generation::FIRST,
+        0usize,
+        Generation::FIRST,
+    );
+    let mut reserved = std::vec::Vec::new();
+    loop {
+        let mut slot = None;
+        match edges.reserve(&mut slot) {
+            Ok(()) => reserved.push(slot.unwrap()),
+            Err(PoolError::Full) => break,
+            Err(error) => panic!("reserve edge: {error:?}"),
+        }
+    }
+    let publish = || {
+        let mut work = TurnWorkspace::<{ 2 * (CHAIN_TURNS + 1) }>::new();
+        let mut pins = [const { None }; 2 * MAX_DEPTH];
+        let mut plan = work.plan_with_pins(&mut pins);
+        left.plan(&mut plan).unwrap();
+        right.plan(&mut plan).unwrap();
+        plan.acquire(TurnMode::Fast, |held| {
+            // Both individual preflights must succeed even on the first try.
+            let pair = [
+                left.prepare_use(held, target).unwrap(),
+                right.prepare_use(held, target).unwrap(),
+            ];
+            PreparedUse::check_group(held, pair.iter())?;
+            Ok::<_, Error>(pair.map(|entry| entry.publish(held)))
+        })
+        .unwrap()
+    };
+    reserved.pop().unwrap().cancel().ok().unwrap();
+    assert!(matches!(publish(), Err(Error::Pool(PoolError::Full))));
+    reserved.pop().unwrap().cancel().ok().unwrap();
+    let owners = publish().unwrap();
+    let keys = owners.each_ref().map(RegisteredUse::locator);
+    left.release().unwrap();
+    right.release().unwrap();
+
+    let check = |expected, retire| {
+        let mut work = TurnWorkspace::<{ 2 * CHAIN_TURNS }>::new();
+        let mut pins = [const { None }; 2 * MAX_DEPTH];
+        let mut plan = work.plan_with_pins(&mut pins);
+        for key in keys {
+            key.plan_admission(&mut plan).unwrap();
+        }
+        plan.acquire(TurnMode::Fast, |held| {
+            assert_eq!(keys.map(|key| key.check_admission(held)), expected);
+            if retire {
+                for key in keys {
+                    key.unregister(held).unwrap();
+                }
+            }
+        })
+        .unwrap();
+    };
+    check([Ok(()), Ok(())], false);
+    let revokers = [revoke_left, revoke_right];
+    let first_sweep = revokers[first_cut].revoke().unwrap();
+    let mut expected = [Ok(()); 2];
+    expected[first_cut] = Err(Error::Revoked);
+    check(expected, false);
+    let other = 1 - first_cut;
+    let other_sweep = revokers[other].revoke().unwrap();
+    check([Err(Error::Revoked); 2], false);
+    for (sweep, key) in [(first_sweep, keys[first_cut]), (other_sweep, keys[other])] {
+        assert!(matches!(
+            sweep.discover(TurnMode::Fast),
+            Ok(Discovery::Use(found)) if found == key
+        ));
+    }
+    check([Err(Error::Revoked); 2], true);
+    drop(owners);
+    for slot in reserved {
+        slot.cancel().ok().unwrap();
+    }
+    reclaim(first.supply, left.pend_id(), TurnMode::Slow).unwrap();
+    peer.test_record(right.pend_id())
+        .unwrap()
+        .reclaim(TurnMode::Slow)
+        .unwrap();
+    first.finish();
+    second.finish();
+}
