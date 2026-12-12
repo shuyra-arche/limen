@@ -7,24 +7,7 @@ mod claim_consumer;
 mod consumer;
 
 use metal::model::InternalAddress;
-use {
-    limen_server::entry::boot::Boot,
-    metal::{
-        chrono::riscv64::{counter::Counter, description::RiscvTimebase},
-        interrupt::riscv64::{
-            external::{
-                Barrier,
-                aplic::{self, Domain, Mode, Source},
-            },
-            internal::{
-                aclint,
-                supervisor::{Error as ReceptionError, Reception, Supervisor},
-                timer::{self, State, Timer},
-            },
-        },
-        memory::access::treaty::register::RegisterWindow,
-    },
-};
+use {limen_server::entry::boot::Boot, metal::{chrono::riscv64::{counter::Counter, description::RiscvTimebase}, interrupt::riscv64::{external::Barrier, internal::{aclint, supervisor::{Error as ReceptionError, Reception, Supervisor}, timer::{self, State, Timer}}}, memory::access::treaty::register::RegisterWindow}, metal_riscv64::interrupt::aplic::{self, Domain, Mode, Source}};
 
 const INTERRUPT: usize = 1 << 63;
 const TIMER: usize = INTERRUPT | 5;

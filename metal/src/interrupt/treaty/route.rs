@@ -1,7 +1,5 @@
 //! Control an already prepared route through its original native owner.
 
-pub trait Sealed {}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RouteOperation {
     Publish,
@@ -25,7 +23,11 @@ pub enum RouteState {
 /// An exclusive borrow of the prepared source and its original destination.
 /// The native owner keeps the route and any uncertain write when this borrow
 /// ends. An interrupt already taken retains its original completion path.
-pub trait RouteControl: Sealed {
+///
+/// # Safety
+/// The implementation must retain the original hardware scope and outstanding
+/// effects until the controller-specific completion has been established.
+pub unsafe trait RouteControl {
     type Failure;
     /// Resources returned by the original owner when retirement is settled.
     type Retired;

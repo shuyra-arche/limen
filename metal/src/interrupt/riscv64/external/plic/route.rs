@@ -74,9 +74,7 @@ struct Control<'route, 'access, 'storage, 'tree> {
     binding: &'route mut BoundRoute<'tree>,
 }
 
-impl crate::interrupt::treaty::route::Sealed for Control<'_, '_, '_, '_> {}
-
-impl RouteControl for Control<'_, '_, '_, '_> {
+unsafe impl RouteControl for Control<'_, '_, '_, '_> {
     type Failure = Failure;
     type Retired = ();
 

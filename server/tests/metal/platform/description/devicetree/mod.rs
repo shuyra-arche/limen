@@ -185,5 +185,4 @@ mod riscv64;
 
 mod arm;
 
-mod interrupt;
 mod pci;

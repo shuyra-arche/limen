@@ -7,7 +7,6 @@ pub mod chrono;
 pub mod device;
 #[cfg(all(target_arch = "riscv64", target_os = "none"))]
 pub mod firmware;
-#[cfg(all(target_arch = "riscv64", target_os = "none"))]
 pub mod interrupt;
 pub mod mmu;
 #[cfg(all(target_arch = "riscv64", target_os = "none"))]

@@ -27,7 +27,7 @@ pub(super) fn target_hart<'a>(
 
 /// Check the complete homogeneous interrupts-extended list. Indexes follow
 /// controller wiring, not the physical Hart numbers.
-pub(super) fn target_index<'a>(
+pub fn target_index<'a>(
     tree: &DeviceTree<'a>,
     cpus: &RiscvCpus<'a>,
     bytes: &[u8],

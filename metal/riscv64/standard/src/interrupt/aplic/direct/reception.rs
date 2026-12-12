@@ -5,9 +5,7 @@ use super::{
     Context,
     encoding::{Interrupt, Target},
 };
-use crate::interrupt::treaty::{
-    ClaimConfirmation, ClaimId, Completion, HardwareClaim, Receive, claim::Sealed,
-};
+use metal::interrupt::treaty::{ClaimConfirmation, ClaimId, Completion, HardwareClaim, Receive};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Record {
@@ -241,8 +239,7 @@ impl Claim<'_, '_, '_> {
     }
 }
 
-impl Sealed for Claim<'_, '_, '_> {}
-impl HardwareClaim for Claim<'_, '_, '_> {
+unsafe impl HardwareClaim for Claim<'_, '_, '_> {
     type Error = Failure;
 
     fn identity(&self) -> ClaimId {
@@ -274,8 +271,7 @@ impl HardwareClaim for Claim<'_, '_, '_> {
     }
 }
 
-impl Sealed for Receiver<'_, '_, '_> {}
-impl<'description, 'resources> Receive for Receiver<'_, 'description, 'resources> {
+unsafe impl<'description, 'resources> Receive for Receiver<'_, 'description, 'resources> {
     type Error = Failure;
     type Claim<'receiver>
         = Claim<'receiver, 'description, 'resources>
@@ -302,5 +298,5 @@ impl<'description, 'resources> Receive for Receiver<'_, 'description, 'resources
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/interrupt/riscv64/external/aplic/direct/reception.rs"]
+#[path = "../../../../tests/interrupt/aplic/direct/reception.rs"]
 mod tests;

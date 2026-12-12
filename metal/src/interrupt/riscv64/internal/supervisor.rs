@@ -75,15 +75,15 @@ impl Reception {
         self.cause
     }
 
-    pub(crate) fn valid(&self) -> bool {
+    pub fn valid(&self) -> bool {
         (self.operations.valid)(self.hart)
     }
 
-    pub(crate) fn enabled(&self) -> bool {
+    pub fn enabled(&self) -> bool {
         (self.operations.enabled)() & self.cause.mask() != 0
     }
 
-    pub(crate) fn set(&mut self, enabled: bool) {
+    pub fn set(&mut self, enabled: bool) {
         (self.operations.set)(self.cause.mask(), enabled);
     }
 }

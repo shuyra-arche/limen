@@ -11,7 +11,7 @@ use crate::{
             description::target_hart,
             internal::supervisor::{Cause, Reception},
         },
-        treaty::{ClaimConfirmation, ClaimId, Completion, HardwareClaim, Receive, claim::Sealed},
+        treaty::{ClaimConfirmation, ClaimId, Completion, HardwareClaim, Receive},
     },
     processor::description::riscv64::cpu::RiscvCpus,
 };
@@ -166,9 +166,7 @@ impl Receiver<'_, '_, '_, '_> {
     }
 }
 
-impl Sealed for Receiver<'_, '_, '_, '_> {}
-
-impl<'access, 'storage, 'tree> Receive for Receiver<'_, 'access, 'storage, 'tree> {
+unsafe impl<'access, 'storage, 'tree> Receive for Receiver<'_, 'access, 'storage, 'tree> {
     type Error = Failure;
     type Claim<'receiver>
         = Claim<'receiver, 'access, 'storage, 'tree>
@@ -530,9 +528,7 @@ impl<'access, 'storage, 'tree> Access<'access, 'storage, 'tree> {
 #[path = "../../../../../tests/interrupt/riscv64/external/plic/context.rs"]
 mod tests;
 
-impl crate::interrupt::treaty::claim::Sealed for Claim<'_, '_, '_, '_> {}
-
-impl HardwareClaim for Claim<'_, '_, '_, '_> {
+unsafe impl HardwareClaim for Claim<'_, '_, '_, '_> {
     type Error = Failure;
 
     fn identity(&self) -> ClaimId {

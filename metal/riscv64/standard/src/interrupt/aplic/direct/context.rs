@@ -1,10 +1,10 @@
 //! The original IDC, its registers, and its local supervisor reception line.
 
-use crate::model::PhysicalRange;
+use metal::model::PhysicalRange;
 
 use super::super::{Failure, registers::Words};
 use super::reception::Reception;
-use crate::interrupt::riscv64::internal::supervisor::{Cause, Reception as LocalReception};
+use metal::interrupt::riscv64::internal::supervisor::{Cause, Reception as LocalReception};
 
 const DELIVERY: usize = 0;
 const FORCE: usize = 4;
@@ -143,5 +143,5 @@ impl<'a> Context<'a> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/interrupt/riscv64/external/aplic/direct/context.rs"]
+#[path = "../../../../tests/interrupt/aplic/direct/context.rs"]
 mod tests;

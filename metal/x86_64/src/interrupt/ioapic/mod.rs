@@ -1,6 +1,6 @@
 //! Legacy fixed-vector routing through one exclusive physical I/O APIC.
 
-use crate::{
+use metal::{
     description::acpi::{IoApic, Madt},
     memory::access::treaty::register::RegisterWindow,
 };
@@ -68,5 +68,5 @@ impl<'a> Controller<'a> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/interrupt/x86_64/external/ioapic/mod.rs"]
+#[path = "../../../tests/interrupt/ioapic/mod.rs"]
 mod tests;

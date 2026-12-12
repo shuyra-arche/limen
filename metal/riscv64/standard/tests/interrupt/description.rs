@@ -1,9 +1,15 @@
 //! Physical target indices, source scope and machine timer geometry.
-use super::Fixture;
+use std::{vec,vec::Vec,format};
+#[path = "../../../../tests/description/devicetree/fixture.rs"]
+mod fixture;
+use fixture::Fixture;
 use metal::processor::description::riscv64::cpu::RiscvCpus;
-use metal::{
-    description::treaty::devicetree::{DeviceTree, Error},
-    interrupt::riscv64::{external::aplic, internal::aclint},
+use {
+    crate::interrupt::aplic,
+    metal::{
+        description::treaty::devicetree::{DeviceTree, Error},
+        interrupt::riscv64::internal::aclint,
+    },
 };
 
 fn fixture(

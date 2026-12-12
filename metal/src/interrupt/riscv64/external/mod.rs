@@ -3,7 +3,6 @@
 #[cfg(all(limen_target, target_arch = "riscv64"))]
 use crate::memory::access::treaty::register::synchronize_device;
 
-pub mod aplic;
 pub mod plic;
 
 /// Ordering for an admitted RV64 I/O mapping. It does not independently
@@ -19,7 +18,7 @@ impl Barrier {
         Self { private: () }
     }
 
-    fn synchronize(self) {
+    pub fn synchronize(self) {
         let Self { private: () } = self;
         #[cfg(all(limen_target, target_arch = "riscv64"))]
         synchronize_device();

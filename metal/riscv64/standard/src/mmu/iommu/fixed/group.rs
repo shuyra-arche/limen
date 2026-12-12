@@ -1,16 +1,14 @@
 //! Whole-group protection of fixed coherent DMA through RISC-V DDTP Off/Bare.
 //! The platform retains all affected sources and grants before selecting Bare.
+use super::super::{DeviceOrder, Directory, Error};
 use super::selection::Selection;
-use super::super::{DeviceOrder,Directory,Error};
 use metal::model::{ExternalRange, PhysicalRange};
 use metal::{
     description::treaty::devicetree::Node,
-    memory::{
-        access::treaty::{
-            command::{CommandControl, Direction},
-            ram::{MappedRange, RetainedRange},
-            register::RegisterWindow,
-        },
+    memory::access::treaty::{
+        command::{CommandControl, Direction},
+        ram::{MappedRange, RetainedRange},
+        register::RegisterWindow,
     },
     pci::EcamBusMaster,
 };

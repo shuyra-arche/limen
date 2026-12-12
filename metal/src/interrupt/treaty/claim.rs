@@ -2,8 +2,6 @@
 
 use crate::model::PhysicalAddress;
 
-pub trait Sealed {}
-
 /// Identity of an original claim in one continuously admitted receiver.
 /// This observation does not grant access to a controller or its claim.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -15,12 +13,7 @@ pub struct ClaimId {
 }
 
 impl ClaimId {
-    pub(in crate::interrupt) fn new(
-        controller: PhysicalAddress,
-        context: u64,
-        round: u64,
-        source: u32,
-    ) -> Self {
+    pub fn new(controller: PhysicalAddress, context: u64, round: u64, source: u32) -> Self {
         Self {
             controller,
             context,
@@ -72,11 +65,11 @@ impl ClaimConfirmation {
         Self { id, accepted: true }
     }
 
-    pub(in crate::interrupt) fn id(self) -> ClaimId {
+    pub fn id(self) -> ClaimId {
         self.id
     }
 
-    pub(in crate::interrupt) fn accepted(self) -> bool {
+    pub fn accepted(self) -> bool {
         self.accepted
     }
 }
@@ -85,7 +78,11 @@ impl ClaimConfirmation {
 /// original context keeps the only open claim until completion is settled.
 /// Architectures that accept vectors at Trap use that entry to bind their
 /// claim and do not emulate a destructive register read.
-pub trait Receive: Sealed {
+///
+/// # Safety
+/// The implementation must retain the original hardware scope and outstanding
+/// effects until the controller-specific completion has been established.
+pub unsafe trait Receive {
     type Error;
     type Claim<'receiver>: HardwareClaim<Error = Self::Error>
     where
@@ -113,7 +110,11 @@ pub enum Completion {
 /// A borrowed native claim. Its owner retains the active record when the
 /// borrow ends before completion. Acceptance of a CPU vector or a controller's
 /// claim register belongs to the installed native receiver.
-pub trait HardwareClaim: Sealed {
+///
+/// # Safety
+/// The implementation must retain the original hardware scope and outstanding
+/// effects until the controller-specific completion has been established.
+pub unsafe trait HardwareClaim {
     type Error;
 
     /// Exact original controller, context, round and source.

@@ -56,7 +56,7 @@ impl VectorLease {
         self.vector
     }
 
-    pub(crate) fn matches(&self, processor: u8, vector: u8) -> bool {
+    pub fn matches(&self, processor: u8, vector: u8) -> bool {
         self.processor == processor && self.vector == vector
     }
 }
@@ -300,9 +300,7 @@ impl<'map> LocalApic<'map> {
     }
 }
 
-impl crate::interrupt::treaty::claim::Sealed for Claim<'_, '_> {}
-
-impl HardwareClaim for Claim<'_, '_> {
+unsafe impl HardwareClaim for Claim<'_, '_> {
     type Error = Failure;
 
     fn identity(&self) -> ClaimId {

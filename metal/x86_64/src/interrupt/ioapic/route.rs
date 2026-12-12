@@ -1,7 +1,7 @@
 //! Route encoding and progress for each occupied physical pin.
 
-use crate::model::PhysicalAddress;
-use crate::{
+use metal::model::PhysicalAddress;
+use metal::{
     description::treaty::acpi::{Polarity, Trigger},
     interrupt::{
         treaty::{RouteControl, RouteOperation, RouteState},
@@ -103,9 +103,7 @@ struct Control<'route, 'map> {
     pin: Pin,
 }
 
-impl crate::interrupt::treaty::route::Sealed for Control<'_, '_> {}
-
-impl RouteControl for Control<'_, '_> {
+unsafe impl RouteControl for Control<'_, '_> {
     type Failure = Failure;
     type Retired = VectorLease;
 

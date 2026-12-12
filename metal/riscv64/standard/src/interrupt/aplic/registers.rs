@@ -1,11 +1,11 @@
 //! Ordered access to the domain's shared words and the actual IDC aperture.
 
 use super::{
-    super::Barrier,
     SOURCE_LIMIT,
     encoding::{DomainConfiguration, SourceConfiguration},
 };
-use crate::memory::access::treaty::register::RegisterWindow;
+use metal::interrupt::riscv64::external::Barrier;
+use metal::memory::access::treaty::register::RegisterWindow;
 
 const DOMAIN: usize = 0;
 const PENDING: usize = 0x1c00;

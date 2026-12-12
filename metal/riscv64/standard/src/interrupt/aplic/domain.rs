@@ -1,16 +1,16 @@
 //! The one physical domain's shared configuration, sources and lifecycle.
 
-use crate::model::{Alignment, ByteLength};
+use metal::model::{Alignment, ByteLength};
 
 use super::{
-    super::Barrier,
     Description, DomainDescription, Mode, Route, Source,
     direct::{self, Context, Receiver, encoding::Target},
     encoding::{DomainConfiguration, SourceConfiguration},
     registers::{Registers, Words},
     source::Sources,
 };
-use crate::{
+use metal::interrupt::riscv64::external::Barrier;
+use metal::{
     interrupt::riscv64::internal::supervisor::Reception as LocalReception,
     memory::access::treaty::register::RegisterWindow,
 };

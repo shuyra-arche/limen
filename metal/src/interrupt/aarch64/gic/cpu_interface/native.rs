@@ -351,9 +351,7 @@ impl Claim<'_, '_> {
     }
 }
 
-impl crate::interrupt::treaty::claim::Sealed for Claim<'_, '_> {}
-
-impl HardwareClaim for Claim<'_, '_> {
+unsafe impl HardwareClaim for Claim<'_, '_> {
     type Error = Failure;
 
     fn identity(&self) -> ClaimId {
@@ -387,9 +385,7 @@ impl HardwareClaim for Claim<'_, '_> {
     }
 }
 
-impl crate::interrupt::treaty::claim::Sealed for CpuInterface<'_> {}
-
-impl<'map> crate::interrupt::treaty::Receive for CpuInterface<'map> {
+unsafe impl<'map> crate::interrupt::treaty::Receive for CpuInterface<'map> {
     type Error = Failure;
     type Claim<'receiver>
         = Claim<'receiver, 'map>

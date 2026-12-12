@@ -106,5 +106,5 @@ impl SourceConfiguration {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/interrupt/riscv64/external/aplic/encoding.rs"]
+#[path = "../../../tests/interrupt/aplic/encoding.rs"]
 mod tests;

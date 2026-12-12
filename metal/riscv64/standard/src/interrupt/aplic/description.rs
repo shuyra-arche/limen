@@ -1,7 +1,7 @@
 //! Firmware describes the physical domain, its targets and device routes.
 
-use crate::model::PhysicalRange;
-use crate::{
+use metal::model::PhysicalRange;
+use metal::{
     description::treaty::devicetree::{DeviceTree, Error, Node, NodeId, cell},
     interrupt::riscv64::description::target_index,
     processor::description::riscv64::cpu::RiscvCpus,
