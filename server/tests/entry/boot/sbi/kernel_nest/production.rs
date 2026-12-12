@@ -497,6 +497,7 @@ pub(super) fn enter(
         unsafe { (&mut *(&raw mut PROVIDER)).write(ExecutionProvider::new(units).unwrap()) };
     let consent = user_cage.reserve_initial(2).unwrap();
     let access = provider
+        .routes()
         .open(
             &route_issuer,
             &ROUTE,

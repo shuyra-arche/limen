@@ -3,9 +3,9 @@
 use super::{BindingId, Error, InterruptSource, Sender};
 use crate::{
     basis::{
-        cage::{CageOwner, Published},
+        cage::Published,
         pend::{
-            self, CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, PendPool, Registration,
+            CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, Registration,
             role::{Class, RolePermit, Target},
         },
         room::{Occupancy, Room},
@@ -14,7 +14,7 @@ use crate::{
     cross::{continuation::UnitPool, holding::SourceError},
     units::request::{
         self, Contract, Decision, DispatchError, Grant, Incoming, Operation, Rejection,
-        RouteAccess, RouteSlot, RouteTarget, Routes, reject_cage, reject_pend,
+        RouteAccess, Routes, reject_cage, reject_pend,
     },
     utils::{
         identity::treaty::Generation,
@@ -69,37 +69,8 @@ impl<const N: usize> InterruptProvider<N> {
         &self.observation
     }
 
-    pub fn open(
-        &self,
-        issuer: &CageOwner,
-        slot: &'static RouteSlot,
-        records: &'static PendPool<Grant>,
-        target: RouteTarget<'_>,
-        mode: TurnMode,
-    ) -> Result<RouteAccess, request::Error> {
-        self.routes.open(issuer, slot, records, target, mode)
-    }
-
-    pub fn open_with_observer(
-        &self,
-        issuer: &CageOwner,
-        slot: &'static RouteSlot,
-        records: &'static PendPool<Grant>,
-        target: RouteTarget<'_>,
-        observer: RouteTarget<'_>,
-        mode: TurnMode,
-    ) -> Result<(RouteAccess, pend::BranchRevoker), request::Error> {
-        self.routes
-            .open_with_observer(issuer, slot, records, target, observer, mode)
-    }
-
-    pub fn withdraw_call(
-        &self,
-        route: &RouteAccess,
-        room: &Room,
-        call: Occupancy,
-    ) -> Result<(), DispatchError> {
-        self.routes.withdraw_call(route, room, call)
+    pub fn routes(&self) -> &Routes {
+        &self.routes
     }
 
     /// Advance the original request and a pending execution return.

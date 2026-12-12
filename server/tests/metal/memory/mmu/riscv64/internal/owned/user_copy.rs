@@ -90,7 +90,13 @@ pub(in super::super) fn check(
             }
         };
         let unit = unsafe {
-            create_user_local(units, limen_server::entry::hook::user(image), input.binding, input.permit, cage.reference())
+            create_user_local(
+                units,
+                limen_server::entry::hook::user(image),
+                input.binding,
+                input.permit,
+                cage.reference(),
+            )
         }
         .unwrap();
         let (pull, _) = owner
@@ -108,6 +114,7 @@ pub(in super::super) fn check(
         cage.receipts().forget(receive).unwrap();
         let receive = cage.reserve_initial(2).unwrap();
         let route = service
+            .routes()
             .open(
                 &issuer,
                 &SLOTS[index],

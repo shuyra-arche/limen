@@ -1129,14 +1129,29 @@ pub(super) fn check_unit(
         ..image
     };
     assert_eq!(
-        unsafe { create_user_local(&execution.units, limen_server::entry::hook::user(bad), binding, permit, cage.reference()) },
+        unsafe {
+            create_user_local(
+                &execution.units,
+                limen_server::entry::hook::user(bad),
+                binding,
+                permit,
+                cage.reference(),
+            )
+        },
         Err(Error::State)
     );
     // The guest holds the original three User pages and the exact deck and
     // Cage used by this first published User Unit.
-    let unit =
-        unsafe { create_user_local(&execution.units, limen_server::entry::hook::user(image), binding, permit, cage.reference()) }
-            .unwrap();
+    let unit = unsafe {
+        create_user_local(
+            &execution.units,
+            limen_server::entry::hook::user(image),
+            binding,
+            permit,
+            cage.reference(),
+        )
+    }
+    .unwrap();
     assert!(execution.units.cage(unit) == Ok(Some(cage.reference())));
     assert_eq!(execution.units.context(unit), Ok(Some(deck)));
     admission::submit(&execution.units, &execution.room, unit).unwrap();
@@ -1193,9 +1208,16 @@ pub(super) fn check_unit(
         entry: fault_pc,
         ..image
     };
-    let bad =
-        unsafe { create_user_local(&execution.units, limen_server::entry::hook::user(image), binding, permit, cage.reference()) }
-            .unwrap();
+    let bad = unsafe {
+        create_user_local(
+            &execution.units,
+            limen_server::entry::hook::user(image),
+            binding,
+            permit,
+            cage.reference(),
+        )
+    }
+    .unwrap();
     admission::submit(&execution.units, &execution.room, bad).unwrap();
     let receipt = entry::enter(
         &execution.units,
@@ -1306,11 +1328,18 @@ pub(super) fn check_route(
         ..pager_image()
     };
     let create = || unsafe {
-        create_user_local(&execution.units, limen_server::entry::hook::user(image), binding, permit, target.reference()).unwrap()
+        create_user_local(
+            &execution.units,
+            limen_server::entry::hook::user(image),
+            binding,
+            permit,
+            target.reference(),
+        )
+        .unwrap()
     };
     let unit = create();
     let open = |slot, rights, receive| {
-        provider.open(
+        provider.routes().open(
             &issuer,
             slot,
             records,
@@ -1568,6 +1597,7 @@ pub(super) fn check_submit(
     let provider = ExecutionProvider::new(&execution.units).unwrap();
     let receive = consumer.reserve_initial(2).unwrap();
     let route = provider
+        .routes()
         .open(
             &issuer,
             &ROUTE,
@@ -1817,7 +1847,9 @@ pub(super) fn check_submit(
     vacate(second);
     // A late withdrawal for the previous return cannot detach this Park.
     assert_eq!(
-        provider.withdraw_call(&route, &execution.room, first),
+        provider
+            .routes()
+            .withdraw_call(&route, &execution.room, first),
         Err(DispatchError::Room(room::Error::Gone))
     );
     assert_eq!(recover(), Ok(false));
@@ -1933,6 +1965,7 @@ pub(super) fn check_submit(
     .unwrap();
     let status_receive = consumer.reserve_initial(2).unwrap();
     let status = provider
+        .routes()
         .open(
             &issuer,
             &STATUS_ROUTE,
@@ -2097,9 +2130,16 @@ pub(super) fn check_recall_wait(
         readonly: (ROUTE_CASES as usize, (ROUTE_CASES + PAGE) as usize),
         ..pager_image()
     };
-    let requestor =
-        unsafe { create_user_local(&execution.units, limen_server::entry::hook::user(image), binding, permit, caller.reference()) }
-            .unwrap();
+    let requestor = unsafe {
+        create_user_local(
+            &execution.units,
+            limen_server::entry::hook::user(image),
+            binding,
+            permit,
+            caller.reference(),
+        )
+    }
+    .unwrap();
     let watcher = unsafe {
         create_user_local(
             &execution.units,
@@ -2119,6 +2159,7 @@ pub(super) fn check_recall_wait(
     let receive = caller.reserve_initial(2).unwrap();
     let watch = observer.reserve_initial(1).unwrap();
     let (route, revoke) = provider
+        .routes()
         .open_with_observer(
             &issuer,
             &ROUTE,
@@ -2251,10 +2292,13 @@ pub(super) fn check_recall_wait(
         Ok(End::Returned { value: 0x759 })
     );
     provider
+        .routes()
         .withdraw_call(&route, &execution.room, second)
         .unwrap();
     assert_eq!(
-        provider.withdraw_call(&route, &execution.room, second),
+        provider
+            .routes()
+            .withdraw_call(&route, &execution.room, second),
         Err(DispatchError::Room(room::Error::Gone))
     );
     assert_eq!(commit(), Ok(true));

@@ -8,16 +8,9 @@ use crate::{
 };
 
 use crate::{
-    basis::{
-        cage::CageOwner,
-        pend::{self, PendPool},
-        room::{Occupancy, Room},
-    },
+    basis::room::{Occupancy, Room},
     cross::continuation::UnitPool,
-    units::request::{
-        self, Contract, DispatchError, Grant, RouteAccess, RouteSlot, RouteTarget, Routes,
-    },
-    utils::sync::treaty::TurnMode,
+    units::request::{self, Contract, DispatchError, RouteAccess, Routes},
 };
 use metal::processor::treaty::DispatchSet;
 
@@ -44,37 +37,8 @@ impl ExecutionProvider {
         StartupRoute::new(&self.routes, route, cage, pair)
     }
 
-    pub fn open(
-        &self,
-        issuer: &CageOwner,
-        slot: &'static RouteSlot,
-        records: &'static PendPool<Grant>,
-        target: RouteTarget<'_>,
-        mode: TurnMode,
-    ) -> Result<RouteAccess, request::Error> {
-        self.routes.open(issuer, slot, records, target, mode)
-    }
-
-    pub fn open_with_observer(
-        &self,
-        issuer: &CageOwner,
-        slot: &'static RouteSlot,
-        records: &'static PendPool<Grant>,
-        target: RouteTarget<'_>,
-        observer: RouteTarget<'_>,
-        mode: TurnMode,
-    ) -> Result<(RouteAccess, pend::BranchRevoker), request::Error> {
-        self.routes
-            .open_with_observer(issuer, slot, records, target, observer, mode)
-    }
-
-    pub fn withdraw_call(
-        &self,
-        route: &RouteAccess,
-        room: &Room,
-        call: Occupancy,
-    ) -> Result<(), DispatchError> {
-        self.routes.withdraw_call(route, room, call)
+    pub fn routes(&self) -> &Routes {
+        &self.routes
     }
 
     /// Advance the original request and a pending execution return.

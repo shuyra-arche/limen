@@ -91,6 +91,7 @@ impl PageableCall {
         let provider = ExecutionProvider::new(&exec.units).unwrap();
         let receive = caller.reserve_initial(2).unwrap();
         let route = provider
+            .routes()
             .open(
                 &issuer,
                 &ROUTE,

@@ -69,3 +69,6 @@ impl Capture {
         }
     }
 }
+
+/// Resident material of admitted operations for this service set.
+pub(super) type Obligation = super::communication::sign::AdmittedWait;

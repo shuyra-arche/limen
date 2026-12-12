@@ -75,7 +75,7 @@ pub(crate) fn result_for(decision: Decision, buffer: bool, body: bool) -> CallRe
 impl Routes {
     /// Recover a committed return from the provider's retained record,
     /// or close a revoked observation. This path cannot admit business work.
-    pub fn recover_call(
+    pub(in crate::units) fn recover_call(
         &self,
         route: &RouteAccess,
         room: &Room,

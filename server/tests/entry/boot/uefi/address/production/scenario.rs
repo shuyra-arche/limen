@@ -185,8 +185,16 @@ pub(super) fn enter(
         )
     }
     .unwrap();
-    let user =
-        unsafe { create_user_local(units, limen_server::entry::hook::user(image), binding, grant, user_cage.reference()) }.unwrap();
+    let user = unsafe {
+        create_user_local(
+            units,
+            limen_server::entry::hook::user(image),
+            binding,
+            grant,
+            user_cage.reference(),
+        )
+    }
+    .unwrap();
     let kernel_admission = admission::submit(units, room, kernel).unwrap();
     let work_object = units
         .publish_in(work, unit_issuer.directory(), &WORK, Fast)
@@ -220,6 +228,7 @@ pub(super) fn enter(
         unsafe { (&mut *(&raw mut PROVIDER)).write(ExecutionProvider::new(units).unwrap()) };
     let consent = user_cage.reserve_initial(2).unwrap();
     let access = provider
+        .routes()
         .open(
             &route_issuer,
             &ROUTE,

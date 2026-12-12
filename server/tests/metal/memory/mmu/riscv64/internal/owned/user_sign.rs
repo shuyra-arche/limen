@@ -91,8 +91,16 @@ pub(in super::super) fn check(
         ..pager_image()
     };
     let (units, room, dispatchers) = (&execution.units, &execution.room, &execution.dispatchers);
-    let requestor =
-        unsafe { create_user_local(units, limen_server::entry::hook::user(image), binding, permit, caller.reference()) }.unwrap();
+    let requestor = unsafe {
+        create_user_local(
+            units,
+            limen_server::entry::hook::user(image),
+            binding,
+            permit,
+            caller.reference(),
+        )
+    }
+    .unwrap();
     let watcher = unsafe {
         create_user_local(
             units,
@@ -113,6 +121,7 @@ pub(in super::super) fn check(
     let receive = caller.reserve_initial(2).unwrap();
     let watch = observer.reserve_initial(1).unwrap();
     let (route, _) = provider
+        .routes()
         .open_with_observer(
             &issuer,
             &ROUTE,
@@ -218,7 +227,7 @@ pub(in super::super) fn check(
     assert_eq!(accept(), Ok(false));
     assert_eq!(recover(), Ok(false));
     assert_eq!(
-        provider.withdraw_call(&route, room, original),
+        provider.routes().withdraw_call(&route, room, original),
         Err(DispatchError::Room(room::Error::Busy))
     );
     leave::vacate(units, room, dispatchers, original).unwrap();
@@ -227,13 +236,16 @@ pub(in super::super) fn check(
     let waiter = depart(watcher);
     assert_ne!(waiter, original);
     // A withdrawn observer may park again on the same admitted request.
-    provider.withdraw_call(&route, room, waiter).unwrap();
+    provider
+        .routes()
+        .withdraw_call(&route, room, waiter)
+        .unwrap();
     assert_eq!(recover(), Ok(false));
     admission::submit(units, room, watcher).unwrap();
     let resumed = depart(watcher);
     assert_ne!(resumed, waiter);
     assert_eq!(
-        provider.withdraw_call(&route, room, waiter),
+        provider.routes().withdraw_call(&route, room, waiter),
         Err(DispatchError::Room(room::Error::Gone))
     );
     assert_eq!(recover(), Ok(false));
@@ -261,7 +273,10 @@ pub(in super::super) fn check(
     assert_eq!(recover(), Ok(false));
 
     let early = depart(requestor);
-    provider.withdraw_call(&route, room, early).unwrap();
+    provider
+        .routes()
+        .withdraw_call(&route, room, early)
+        .unwrap();
     assert_eq!(accept(), Ok(true));
     assert_eq!(accept(), Ok(false));
     assert_eq!(recover(), Ok(false));
@@ -271,7 +286,10 @@ pub(in super::super) fn check(
     assert_ne!(armed, early);
     assert_eq!(accept(), Ok(true));
     assert_eq!(recover(), Ok(false));
-    provider.withdraw_call(&route, room, armed).unwrap();
+    provider
+        .routes()
+        .withdraw_call(&route, room, armed)
+        .unwrap();
     assert_eq!(recover(), Ok(true));
     assert_eq!(recover(), Ok(false));
     admission::submit(units, room, requestor).unwrap();

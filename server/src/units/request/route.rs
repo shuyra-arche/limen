@@ -63,7 +63,7 @@ pub struct Route {
     pub(super) open: bool,
     pub(crate) contract: Contract,
     pub(super) inspect: bool,
-    pub(super) requests: record::Slot,
+    pub(super) requests: record::Slot<record::Incoming, crate::units::contract::Obligation>,
 }
 
 pub struct RouteAccess {
