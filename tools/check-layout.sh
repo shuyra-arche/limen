@@ -25,7 +25,7 @@ done
 
 if git grep --cached -nE \
     'limen_(server|treaty)::|crate::(basis|cross|entry)::|^[[:space:]]*(basis|cross)([[:space:]]*[,}]|::)|^[[:space:]]*use[[:space:]].*(basis|cross)::' \
-    -- 'metal/src/*.rs'; then
+    -- 'metal/src/*.rs' 'metal/*/src/*.rs'; then
     printf '%s\n' 'Metal must not depend on Server or Treaty.' >&2
     status=1
 fi
@@ -37,9 +37,9 @@ if git grep --cached -nE \
 fi
 # Register access and ISA selection belong to Metal, including fault capture.
 if git grep --cached -nE \
-    '\btarget_arch[[:space:]]*=|\b(aarch64|riscv64|x86_64)[[:space:]]*::|::[[:space:]]*(aarch64|riscv64|x86_64)\b' \
-    -- 'server/src/basis/*.rs' 'server/src/cross/*.rs' 'server/src/entry/hook/*.rs'; then
-    printf '%s\n' 'Basis, Cross and Entry hooks must use the Metal contract for ISA-specific behavior.' >&2
+    '\b(asm|global_asm|naked_asm)[[:space:]]*!|\bmetal_(riscv64|aarch64|x86_64|platform)\b|\btarget_arch[[:space:]]*=|\b(aarch64|riscv64|x86_64)[[:space:]]*::|::[[:space:]]*(aarch64|riscv64|x86_64)\b' \
+    -- 'server/src/*.rs'; then
+    printf '%s\n' 'Server must use the Metal contract for ISA-specific behavior.' >&2
     status=1
 fi
 if git grep --cached -nE \

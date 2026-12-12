@@ -95,6 +95,7 @@ jobs:
       - name: Check execution package coverage
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: |
+          bash tools/check-dependencies.sh
           # Host contracts are native Cargo-discovered Test targets.
           cargo metadata --locked --no-deps --format-version 1 |
             jq -e '

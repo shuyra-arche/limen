@@ -185,15 +185,15 @@ an installed execution profile.
 ## Interrupt ownership
 
 AArch64's architectural Generic Timer belongs to
-`metal/interrupt/aarch64/internal/timer/`. The original GIC remains at
-`metal/interrupt/aarch64/gic/`, with one physical domain and independent
+`metal/aarch64/src/interrupt/internal/timer/`. The original GIC remains at
+`metal/aarch64/src/interrupt/gic/`, with one physical domain and independent
 Distributor, Redistributor and CPU Interface components. SPI routing,
 PPI/SGI inputs and the actual claim completion remain with their original
 owners. No duplicate GIC domain or external forwarding module is created.
 
 ## Counter sources
 
-The native counter backends in `metal/chrono/{riscv64,aarch64,x86_64}/`
+The native counter backends in `each backend’s `src/chrono/` directory`
 separate the portable description and frequency interpretation
 (`description.rs`) from actual counter admission and reading
 (`counter.rs`). They retain their real RISC-V time, Arm virtual counter
@@ -222,7 +222,7 @@ Independent construction of Deadline and decoding a target from another
 clock remain unavailable to external consumers. The contract does not prove
 cross-processor continuity or worst-case timing. Register reads and mapped
 reads are common access forms, independent of the selected ISA. The HPET device protocol lives in
-`metal/chrono/hpet/`, with its original mapping, configuration and effect
+`metal/x86_64/src/chrono/hpet/`, with its original mapping, configuration and effect
 ownership. Its admission requires a matching ACPI description and actual
 ordered, exclusive device access; compilation on another ISA does not establish
 that a platform supplies an HPET or a valid mapping. Native HPET observation
