@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "treaty",
+    "client",
     "server",
     "metal",
     "metal/riscv64/standard",
