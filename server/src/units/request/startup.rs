@@ -103,7 +103,13 @@ impl AuthorizedRoute {
         if !source.route.matches_route(route) {
             return Err(Error::Denied);
         }
-        route.identify(held, receipt, user.binding(), 7, false)?;
+        route.identify(
+            held,
+            receipt,
+            user.binding(),
+            super::ReceiptRights::FULL,
+            false,
+        )?;
         Ok(())
     }
 }

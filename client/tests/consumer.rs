@@ -273,6 +273,27 @@ fn no_slot_is_used_for_wrong_contract_failed_identify_or_status_only() {
 }
 
 #[test]
+fn independent_status_receipt_needs_no_route_and_rechecks_each_use() {
+    let mut peer = Peer(&[
+        Register(RECALL, [17, 1, 0, 0, 0, 0], [1 << 16, 0, 0]),
+        Register(RECALL, [17, 1, 1, 0, 0, 0], [Status::Denied as u64, 0, 0]),
+        Register(RECALL, [17, 1, 0, 0, 0, 0], [Status::Stale as u64, 0, 0]),
+        Register(RECALL, [17, 1, 0, 0, 0, 0], [DONE, 1, 0]),
+    ]);
+    let mut observer = Observer::from_receipt(&mut peer, subject());
+    assert_eq!(
+        observer.recall(one(), Mode::Poll).unwrap().phase,
+        Phase::Received
+    );
+    for (mode, expected) in [(Mode::Wait, Status::Denied), (Mode::Poll, Status::Stale)] {
+        assert!(matches!(observer.recall(one(), mode),
+            Err(Error::Transport { tag, required: None }) if tag.transport == expected));
+    }
+    assert_eq!(observer.recall(one(), Mode::Poll), Err(Error::Malformed));
+    assert!(peer.0.is_empty());
+}
+
+#[test]
 fn sequence_never_wraps_after_the_last_result() {
     let last = u64::MAX;
     let mut peer = Peer(&[

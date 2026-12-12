@@ -217,10 +217,7 @@ impl Routes {
             return Err(Rejection::Denied);
         }
         grant
-            .observation(
-                observer.call.unit().binding(),
-                super::ReceiptRights::STATUS.mask(),
-            )
+            .observation(observer.call.unit().binding(), super::ReceiptRights::STATUS)
             .map_err(|_| Rejection::Denied)
     }
 }
