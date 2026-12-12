@@ -1,4 +1,8 @@
 //! Native EL1 translation register operations for Arm.
+use super::internal::aarch64::{
+    context::Controls as Snapshot,
+    format::{Format, Root},
+};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -24,6 +28,8 @@ pub enum Walk {
 /// the requested control value in native order. The relocated Lower sequence
 /// must consume the admitted C ABI arguments (TCR, TTBR0, stack, vector).
 pub unsafe trait El1Registers {
+    /// Interpret only supported active root profiles.
+    fn qualify(controls: Snapshot, root: Root, features: u64) -> Option<Format>;
     /// # Safety
     /// The caller has EL1 translation register access on the intended PE.
     unsafe fn controls() -> El1Controls;
@@ -40,6 +46,7 @@ pub unsafe trait El1Registers {
 }
 
 pub struct El1Operations {
+    pub qualify: fn(Snapshot, Root, u64) -> Option<Format>,
     pub controls: unsafe fn() -> El1Controls,
     pub features: unsafe fn() -> u64,
     pub replace: unsafe fn(Walk, u64, u64),
@@ -49,6 +56,7 @@ pub struct El1Operations {
 impl El1Operations {
     pub const fn new<R: El1Registers>() -> Self {
         Self {
+            qualify: R::qualify,
             controls: R::controls,
             features: R::features,
             replace: R::replace,

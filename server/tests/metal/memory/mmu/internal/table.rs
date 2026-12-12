@@ -68,9 +68,8 @@ fn format(boot: &Boot<'_>) -> InternalFormat {
 #[cfg(target_arch = "aarch64")]
 fn format(_: &Boot<'_>) -> InternalFormat {
     use core::arch::asm;
-    use metal::memory::mmu::internal::aarch64::{
-        context::Controls, description::Aarch64Mmu, format::Root,
-    };
+    use metal::memory::mmu::internal::aarch64::{context::Controls, format::Root};
+    use metal_aarch64::mmu::description::{Aarch64Mmu, Qualify};
     let original = unsafe { Controls::current() };
     // Qualify the prospective 4 KiB upper root against this PE's actual
     // capabilities without switching the firmware's retained lower root.

@@ -18,6 +18,18 @@ pub struct Format {
 }
 
 impl Format {
+    /// Record the profile qualified by the native control interpreter.
+    ///
+    /// # Safety
+    /// The supplied width, walk and memory attributes must satisfy the
+    /// architecture's supported translation profile for these controls.
+    pub const unsafe fn qualified(root: Root, physical_bits: u8, mair: u64) -> Self {
+        Self {
+            root,
+            physical_bits,
+            mair,
+        }
+    }
     pub const fn root(self) -> Root {
         self.root
     }

@@ -1,4 +1,4 @@
-//! Server dispatch of the original IRQ capture.
+//! Metal dispatch of the original IRQ capture.
 
 use core::ops::Range;
 

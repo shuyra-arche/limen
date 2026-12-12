@@ -1,4 +1,4 @@
-//! Connect native fatal entry to Server's original emergency stack and report.
+//! Connect native fatal entry to Metal's original emergency stack and report.
 
 use crate::processor::entry::riscv64::{Entry, Observation, Terminal, TerminalSet};
 

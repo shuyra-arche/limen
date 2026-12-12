@@ -1,4 +1,4 @@
-//! Server admission for RV64 cooperative continuation transfer.
+//! Metal admission for RV64 cooperative continuation transfer.
 
 use crate::{interrupt::riscv64::internal::supervisor, processor::executor::local};
 

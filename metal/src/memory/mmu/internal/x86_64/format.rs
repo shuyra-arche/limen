@@ -11,6 +11,19 @@ pub struct Format {
 }
 
 impl Format {
+    /// Record the profile qualified by the native control interpreter.
+    ///
+    /// # Safety
+    /// The supplied width, walk and memory attributes must satisfy the
+    /// architecture's supported translation profile for these controls.
+    pub const unsafe fn qualified(physical_bits: u8, gigabyte: bool, pat: u64) -> Self {
+        Self {
+            physical_bits,
+            gigabyte,
+            pat,
+            user_branches: false,
+        }
+    }
     pub fn is_canonical(self, address: InternalAddress) -> bool {
         let raw = address.get();
         ((raw << 16) as i64 >> 16) as u64 == raw

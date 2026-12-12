@@ -1,6 +1,7 @@
+use crate::mmu::description::{Aarch64Mmu, Qualify};
 use crate::mmu::format::Descriptors;
 use metal::memory::mmu::{
-    internal::aarch64::{context::Controls, description::Aarch64Mmu, format::Root},
+    internal::aarch64::{context::Controls, format::Root},
     treaty::{
         LeafAccess::{ReadExecute, ReadOnly, ReadWrite},
         Memory::{Device, Normal},

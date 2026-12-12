@@ -1,4 +1,4 @@
-//! Server authority for bounded User entry and capture.
+//! Metal authority for bounded User entry and capture.
 
 use crate::processor::execution::x86_64::{USER_ANCHOR_BYTES, USER_CALL, UserFrame, UserSelectors};
 

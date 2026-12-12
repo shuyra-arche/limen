@@ -4,7 +4,6 @@ use crate::memory::mmu::internal::{InternalFormat, native_installation::NativeIn
 
 use super::{
     context::Controls,
-    description::Aarch64Mmu,
     format::{Format, Root},
 };
 use crate::memory::mmu::arm::{El1Controls, El1Operations, Walk};
@@ -50,7 +49,7 @@ impl Controls {
     /// Execute on the PE described by this snapshot with MMFR0 access.
     unsafe fn local_format(self, root: Root) -> Option<Format> {
         let features = unsafe { (LIMEN_ARM_TRANSLATION.features)() };
-        self.format(root, Aarch64Mmu::describe(features))
+        (LIMEN_ARM_TRANSLATION.qualify)(self, root, features)
     }
 }
 

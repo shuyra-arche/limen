@@ -1,6 +1,7 @@
+use crate::mmu::description::{Qualify, X86Mmu};
 use crate::mmu::format::Descriptors;
 use metal::memory::mmu::{
-    internal::x86_64::{context::Controls, description::X86Mmu},
+    internal::x86_64::context::Controls,
     treaty::{
         LeafAccess::{ReadExecute, ReadOnly, ReadWrite},
         Memory::{Device, Normal},

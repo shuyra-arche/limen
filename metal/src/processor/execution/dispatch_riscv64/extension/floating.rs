@@ -1,4 +1,4 @@
-//! Floating profile selection for the actual admitted Server component.
+//! Floating profile selection for the actual admitted Metal component.
 
 use crate::processor::treaty::ProcessorId;
 

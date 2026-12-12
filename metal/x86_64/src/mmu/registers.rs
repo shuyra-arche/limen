@@ -11,7 +11,12 @@ use metal::memory::mmu::{
 
 pub struct Translation;
 
+use crate::mmu::description::{Qualify, X86Mmu};
+use metal::memory::mmu::internal::x86_64::{context::Controls as Snapshot, format::Format};
 unsafe impl LongModeTranslation for Translation {
+    fn qualify(controls: Snapshot, features: PhysicalFeatures) -> Option<Format> {
+        controls.format(X86Mmu::describe(features.address_size, features.extended))
+    }
     unsafe fn controls() -> Controls {
         const EFER: u32 = 0xc000_0080;
         const PAT: u32 = 0x277;

@@ -1,4 +1,4 @@
-//! Server admission for the Win64 cooperative continuation.
+//! Metal admission for the Win64 cooperative continuation.
 
 use super::profile::Observation;
 

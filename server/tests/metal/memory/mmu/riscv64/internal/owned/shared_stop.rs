@@ -13,7 +13,21 @@ use limen_server::cross::admission;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
-use {limen_server::{basis::{room::Occupancy, unit::End}, cross::continuation::Current, entry::hook::Binding}, metal_riscv64::interrupt::ipi::{IpiIssue, SendState, Sender, Target}, metal::{interrupt::{riscv64::internal::ipi::Receiver, treaty::{Issuance, NotifyProcessor}}, processor::treaty::{Interrupt, RuntimeTrap, Sources}}};
+use {
+    limen_server::{
+        basis::{room::Occupancy, unit::End},
+        cross::continuation::Current,
+        entry::hook::Binding,
+    },
+    metal::{
+        interrupt::{
+            riscv64::internal::ipi::Receiver,
+            treaty::{Issuance, NotifyProcessor},
+        },
+        processor::treaty::{Interrupt, RuntimeTrap, Sources},
+    },
+    metal_riscv64::interrupt::ipi::{IpiIssue, SendState, Sender, Target},
+};
 
 struct Local {
     receiver: Option<Receiver>,

@@ -7,7 +7,7 @@ use crate::{
 };
 
 /// The original absolute comparison and actual native reception belong to
-/// the same local source. AbsoluteTimer's sealing restricts implementations
+/// the same local source. The unsafe AbsoluteTimer contract restricts implementations
 /// to real admitted native owners. A relative reminder is not a StopTimer.
 ///
 /// This contract does not itself certify a budget, elapsed or charged stop

@@ -5,7 +5,15 @@ use metal::memory::mmu::arm::{El1Controls, El1Registers, Walk};
 
 use super::Translation;
 
+use crate::mmu::description::{Aarch64Mmu, Qualify};
+use metal::memory::mmu::internal::aarch64::{
+    context::Controls as Snapshot,
+    format::{Format, Root},
+};
 unsafe impl El1Registers for Translation {
+    fn qualify(controls: Snapshot, root: Root, features: u64) -> Option<Format> {
+        controls.format(root, Aarch64Mmu::describe(features))
+    }
     unsafe fn controls() -> El1Controls {
         let (mair, tcr, ttbr0, ttbr1, sctlr);
         unsafe {

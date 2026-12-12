@@ -6,7 +6,6 @@ use core::{
 pub(crate) use metal::memory::mmu::internal::aarch64::format::Format;
 use metal::memory::mmu::internal::aarch64::{
     context::Controls,
-    description::Aarch64Mmu,
     format::Root,
     installation::{admit_boot_upper, admit_inactive_upper},
 };
@@ -15,6 +14,7 @@ use metal::memory::mmu::{
     treaty::{LeafAccess, LocalContext, Memory, SwitchError},
 };
 use metal::model::{PhysicalAddress, PhysicalRange};
+use metal_aarch64::mmu::description::{Aarch64Mmu, Qualify};
 use metal_aarch64::mmu::format::Descriptors;
 
 pub(super) const HIGH: usize = 0xffff_0000_0000_0000;

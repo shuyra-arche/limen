@@ -1,4 +1,4 @@
-//! Bind the original Server IDT and emergency stack to the Image's native terminal.
+//! Bind the original Metal IDT and emergency stack to the Image's native terminal.
 
 use crate::processor::entry::x86_64::{Observation, Terminal, TerminalSet};
 use crate::processor::{

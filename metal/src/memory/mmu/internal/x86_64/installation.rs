@@ -2,7 +2,7 @@
 
 use crate::memory::mmu::internal::{InternalFormat, native_installation::NativeInstallation};
 
-use super::{context::Controls, description::X86Mmu, format::Format};
+use super::{context::Controls, format::Format};
 use crate::memory::mmu::native_ops::{maintenance, root_register, x86_translation};
 use crate::memory::mmu::treaty::{Context, LocalContext, SwitchError};
 use crate::model::PhysicalAddress;
@@ -26,7 +26,7 @@ impl Controls {
     fn local_format(self) -> Option<Format> {
         self.pat?;
         let features = (x86_translation().features)()?;
-        self.format(X86Mmu::describe(features.address_size, features.extended))
+        (x86_translation().qualify)(self, features)
     }
 }
 

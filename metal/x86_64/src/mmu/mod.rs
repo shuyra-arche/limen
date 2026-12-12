@@ -1,3 +1,4 @@
+pub mod description;
 pub mod format;
 #[cfg(all(target_arch = "x86_64", target_os = "uefi"))]
 mod registers;
