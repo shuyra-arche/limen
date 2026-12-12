@@ -199,7 +199,7 @@ impl CageLocator {
     }
 
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        let _ = plan.insert(&self.storage.state);
+        plan.include(&self.storage.state);
     }
 
     fn check(self, state: &State) -> Result<(), Error> {

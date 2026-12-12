@@ -218,7 +218,7 @@ fn call_turn<R>(
     let mut plan = work.plan_with_pins(&mut pins);
     plan_route(&mut plan)?;
     grant.plan_authority(&mut plan)?;
-    let _ = plan.insert(&current.room.state);
+    plan.include(&current.room.state);
     plan.acquire(TurnMode::Slow, operation)?
 }
 

@@ -28,7 +28,7 @@ impl CapturedCageSource {
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
         self.reference.plan(plan);
         if let Some(unit) = &self.unit {
-            let _ = plan.insert(&unit.units.state);
+            plan.include(&unit.units.state);
         }
     }
 

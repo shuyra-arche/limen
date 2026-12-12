@@ -34,7 +34,7 @@ impl ExecutionProvider {
         let mut probe = TurnWorkspace::<2>::new();
         let mut plan = probe.plan();
         route.plan_call(&mut plan);
-        let _ = plan.insert(&room.state);
+        plan.include(&room.state);
         let pending = plan.acquire(TurnMode::Slow, |held| {
             let original = route.work(held, &self.routes.supply)?;
             let pending = original.pending();
@@ -59,8 +59,8 @@ impl ExecutionProvider {
         let mut plan = work.plan_with_pins(&mut pins);
         route.plan_call(&mut plan);
         request.cage.plan(&mut plan);
-        let _ = plan.insert(&self.routes.units.state);
-        let _ = plan.insert(&room.state);
+        plan.include(&self.routes.units.state);
+        plan.include(&room.state);
         let inputs = inputs.and_then(|inputs| {
             inputs
                 .route
@@ -112,7 +112,7 @@ impl ExecutionProvider {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
         request.cage.plan(&mut plan);
-        let _ = plan.insert(&self.routes.units.state);
+        plan.include(&self.routes.units.state);
         Ok(plan.acquire(TurnMode::Slow, |held| {
             let binding = self
                 .routes

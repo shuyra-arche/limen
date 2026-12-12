@@ -20,7 +20,7 @@ pub struct LocalHandle {
 
 impl HoldingOwner for CageStorage {
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
-        let _ = plan.insert(&self.state);
+        plan.include(&self.state);
     }
 
     fn accepts_permit(&self, _permit: TypeId) -> bool {

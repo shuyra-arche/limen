@@ -54,7 +54,7 @@ impl Provision {
         self.namespace.get()
     }
     pub(crate) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
-        let _ = plan.insert(&self.ordinal);
+        plan.include(&self.ordinal);
     }
 }
 

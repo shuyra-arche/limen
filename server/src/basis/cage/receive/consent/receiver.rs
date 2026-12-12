@@ -43,7 +43,7 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync> HoldingOwner
     for ConsentSlot<Source, Permit>
 {
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
-        let _ = plan.insert(&self.0);
+        plan.include(&self.0);
     }
 
     fn accepts_permit(&self, permit: TypeId) -> bool {

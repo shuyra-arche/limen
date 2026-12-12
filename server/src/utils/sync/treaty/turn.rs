@@ -90,6 +90,15 @@ impl<'object> TurnPlan<'object, '_> {
         self.insert_address(QueueAddress::borrowed(&lock.queue))
     }
 
+    /// Defer capacity rejection to acquisition when the whole set is required.
+    /// Even after a duplicate, a truncated plan can never enter the closure.
+    pub(crate) fn include<T>(&mut self, lock: &'object TurnLock<T>) {
+        match self.insert(lock) {
+            Ok(()) => {}
+            Err(TurnPlanError::Capacity) => debug_assert!(self.overflowed),
+        }
+    }
+
     fn insert_address(&mut self, address: QueueAddress<'object>) -> Result<(), TurnPlanError> {
         if self.queues[..self.length]
             .iter()

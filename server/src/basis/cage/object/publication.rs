@@ -232,7 +232,7 @@ impl Directory<'_> {
         let mut work = TurnWorkspace::<5>::new();
         let mut plan = work.plan();
         slot.plan_publication(self, &mut plan);
-        let _ = plan.insert(&storage.state);
+        plan.include(&storage.state);
         plan.acquire(mode, |held| {
             slot.publish_with(self, held, |held| {
                 let child = held.access(&storage.state).ok_or(Error::Protection)?;

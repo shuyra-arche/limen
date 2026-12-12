@@ -85,8 +85,8 @@ impl Routes {
         let mut probe = TurnWorkspace::<3>::new();
         let mut plan = probe.plan();
         route.plan_call(&mut plan);
-        let _ = plan.insert(&self.units.state);
-        let _ = plan.insert(&room.state);
+        plan.include(&self.units.state);
+        plan.include(&room.state);
         let (returned, observer) = plan.acquire(TurnMode::Slow, |held| {
             let original = route.work(held, &self.supply)?;
             if let (Some((call, form)), Some(decision)) = (original.initial(), original.decision())
@@ -106,8 +106,8 @@ impl Routes {
         let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = work.plan_with_pins(&mut pins);
         route.plan_call(&mut plan);
-        let _ = plan.insert(&self.units.state);
-        let _ = plan.insert(&room.state);
+        plan.include(&self.units.state);
+        plan.include(&room.state);
         observer.cage.plan(&mut plan);
         let authority = match observer.holding.plan_authority(&mut plan) {
             Ok(()) => true,
@@ -172,8 +172,8 @@ impl Routes {
         let mut work = TurnWorkspace::<3>::new();
         let mut plan = work.plan();
         route.plan_call(&mut plan);
-        let _ = plan.insert(&self.units.state);
-        let _ = plan.insert(&room.state);
+        plan.include(&self.units.state);
+        plan.include(&room.state);
         plan.acquire(TurnMode::Slow, |held| {
             let original = route.work(held, &self.supply)?;
             if !original

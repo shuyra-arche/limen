@@ -99,7 +99,7 @@ fn identify(current: &Current, request: Identify) -> Result<RouteId, Error> {
     route.plan_authority(&mut plan)?;
     receipt.plan_authority(&mut plan)?;
     original.plan(&mut plan);
-    let _ = plan.insert(&current.room.state);
+    plan.include(&current.room.state);
     plan.acquire(TurnMode::Slow, |held| {
         held.access(&current.room.state)
             .ok_or(Error::Denied)?

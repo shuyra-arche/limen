@@ -46,7 +46,7 @@ pub(super) trait ReturnCustody: Sync {
 
 impl<T: Send> ReturnCustody for ObjectSlot<T> {
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
-        let _ = plan.insert(&self.custody);
+        plan.include(&self.custody);
     }
     fn detach(&'static self, held: &mut TurnAccess<'_>, origin: RootRef) -> Result<(), Error> {
         let s = held.access(&self.custody).ok_or(Error::Protection)?;

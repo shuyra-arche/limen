@@ -45,7 +45,7 @@ impl StartupRoute {
         let mut probe = TurnWorkspace::<2>::new();
         let mut plan = probe.plan();
         self.cage.plan(&mut plan);
-        let _ = plan.insert(&units.state);
+        plan.include(&units.state);
         let grants = plan.acquire(TurnMode::Slow, |held| self.holdings(held, user))??;
         Ok(AuthorizedRoute {
             source: self,

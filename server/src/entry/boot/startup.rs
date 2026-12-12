@@ -118,8 +118,8 @@ impl Startup {
             .plan(&mut plan)
             .map_err(|_| admission::Error::Denied)?;
         authority.plan_authority(&mut plan)?;
-        let _ = plan.insert(&self.units.state);
-        let _ = plan.insert(&self.room.state);
+        plan.include(&self.units.state);
+        plan.include(&self.room.state);
         plan.acquire(TurnMode::Slow, |held| {
             let (user, _) = authorize(&authority, held, UnitRights::SUBMIT)?;
             if user != self.user {

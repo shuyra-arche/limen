@@ -123,7 +123,7 @@ impl Routes {
         }
         let mut workspace = TurnWorkspace::<8>::new();
         let mut plan = workspace.plan();
-        let _ = plan.insert(&self.units.state);
+        plan.include(&self.units.state);
         self.supply.plan(&mut plan);
         route.plan(&mut plan);
         plan.acquire(mode, |held| {

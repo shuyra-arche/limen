@@ -50,6 +50,8 @@ printf '%s\n' '#[cfg(any(limen_target, test))]' > server/src/basis/room/model.rs
 printf '%s\n' 'use metal::processor::x86_64;' > server/src/entry/hook/mod.rs
 mkdir -p server/src/utils/allocator
 printf '%s\n' 'use metal_riscv64::mmu;' > server/src/utils/allocator/native.rs
+printf '%s\n' 'use crate::units::request;' > server/src/cross/reverse.rs
+printf '%s\n' 'use limen_treaty::units::communication;' > server/src/entry/operation.rs
 git add server/src
 if bash "$checker" >errors 2>&1; then
     echo 'missed ISA dependency above Metal' >&2; exit 1
@@ -59,6 +61,8 @@ grep -q 'server/src/basis/room/park.rs' errors
 grep -q 'server/src/cross/custody/fault.rs' errors
 grep -q 'server/src/entry/hook/mod.rs' errors
 grep -q 'server/src/utils/allocator/native.rs' errors
+grep -q 'server/src/cross/reverse.rs' errors
+grep -q 'server/src/entry/operation.rs' errors
 git rm -qrf server/src/{basis,cross,entry,utils}
 # Nested guests, spaces and non-Rust directory children are included.
 touch verify/image/cell/space.rs 'tools/with space.rs'

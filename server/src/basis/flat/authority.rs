@@ -159,7 +159,7 @@ impl FlatIssuer {
         flat: &'a Flat,
         plan: &mut TurnPlan<'a, '_>,
     ) {
-        let _ = plan.insert(&flat.slot.state);
+        plan.include(&flat.slot.state);
     }
 
     pub(crate) fn check_maintenance_delivery(

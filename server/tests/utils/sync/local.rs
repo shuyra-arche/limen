@@ -149,3 +149,24 @@ fn acquisition_uses_the_nodes_supplied_to_this_processor() {
     .join()
     .unwrap();
 }
+
+#[test]
+fn deferred_capacity_rejection_survives_duplicates_but_not_a_fresh_plan() {
+    use crate::utils::sync::treaty::{TurnAcquireError, TurnLock, TurnMode, TurnWorkspace};
+
+    let first = TurnLock::new(());
+    let second = TurnLock::new(());
+    let mut workspace = TurnWorkspace::<1>::new();
+    let mut plan = workspace.plan();
+    plan.include(&first);
+    plan.include(&second);
+    plan.include(&first);
+    assert_eq!(
+        plan.acquire(TurnMode::Fast, |_| panic!("entered a partial plan")),
+        Err(TurnAcquireError::Capacity),
+    );
+    let mut plan = workspace.plan();
+    plan.include(&second);
+    plan.include(&second);
+    assert_eq!(plan.acquire(TurnMode::Fast, |_| ()), Ok(()));
+}

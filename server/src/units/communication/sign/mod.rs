@@ -83,7 +83,7 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
         route.plan_call(&mut plan);
-        let _ = plan.insert(&room.state);
+        plan.include(&room.state);
         let pending = plan.acquire(TurnMode::Slow, |held| {
             let original = route.work(held, &self.routes.supply)?;
             let pending = original.pending();
@@ -109,7 +109,7 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
         let mut probe = TurnWorkspace::<2>::new();
         let mut plan = probe.plan();
         request.cage.plan(&mut plan);
-        let _ = plan.insert(&units.state);
+        plan.include(&units.state);
         let inputs = plan.acquire(TurnMode::Slow, |held| {
             let proof = self
                 .routes
@@ -131,9 +131,9 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
         let mut plan = work.plan_with_pins(&mut pins);
         route.plan_call(&mut plan);
         request.cage.plan(&mut plan);
-        let _ = plan.insert(&units.state);
-        let _ = plan.insert(&room.state);
-        let _ = plan.insert(&self.tocks);
+        plan.include(&units.state);
+        plan.include(&room.state);
+        plan.include(&self.tocks);
         self.source.plan(&mut plan);
         let inputs = inputs.and_then(|(entry, observer)| {
             entry.plan_authority(&mut plan).map_err(reject_pend)?;
@@ -287,7 +287,7 @@ impl<const N: usize, const W: usize> SignProvider<N, W> {
             let mut plan = work.plan_with_pins(&mut pins);
             route.plan_call(&mut plan);
             self.source.plan(&mut plan);
-            let _ = plan.insert(&self.tocks);
+            plan.include(&self.tocks);
             grant
                 .plan_admission(&mut plan)
                 .map_err(request::Error::from)?;
