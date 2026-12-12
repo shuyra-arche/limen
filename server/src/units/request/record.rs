@@ -105,7 +105,7 @@ impl Decision {
     }
 }
 
-/// Forget closes new observations immediately. Admission prior return may still
+/// Forget closes new observations immediately. A prior return may still
 /// need the decision, and prevents reuse until its own settlement.
 #[derive(Clone, Copy)]
 enum Record<Request, Admission> {
