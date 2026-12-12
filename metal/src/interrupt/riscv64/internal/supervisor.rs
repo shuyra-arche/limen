@@ -83,7 +83,10 @@ impl Reception {
         (self.operations.enabled)() & self.cause.mask() != 0
     }
 
-    pub fn set(&mut self, enabled: bool) {
+    /// # Safety
+    /// Hold the original line on its current hart, with the matching
+    /// producer and entry ready before enabling delivery.
+    pub unsafe fn set(&mut self, enabled: bool) {
         (self.operations.set)(self.cause.mask(), enabled);
     }
 }

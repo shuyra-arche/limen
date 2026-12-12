@@ -14,14 +14,7 @@ use core::{
         Ordering::{Acquire, Relaxed, Release},
     },
 };
-use {
-    limen_server::{
-        entry::boot::Boot,
-        sync::treaty::{TurnAcquireError, TurnLock},
-    },
-    metal::interrupt::riscv64::internal::ipi::{Error, Receiver, SendState, Sender, Target, Wake},
-    metal_riscv64::chrono::{counter::Counter, description::RiscvTimebase},
-};
+use {limen_server::{entry::boot::Boot, sync::treaty::{TurnAcquireError, TurnLock}}, metal::interrupt::riscv64::internal::ipi::{Error, Receiver, Wake}, metal_riscv64::{interrupt::ipi::{SendState, Sender, Target}, chrono::{counter::Counter, description::RiscvTimebase}}};
 
 #[path = "../../ipi.rs"]
 mod ipi;

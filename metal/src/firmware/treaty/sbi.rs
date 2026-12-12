@@ -69,7 +69,7 @@ pub fn platform_services() -> Result<SbiServices, ProbeError> {
 #[cfg(limen_firmware = "sbi")]
 impl HartService {
     /// Check the live state of the exact Hart described by the caller.
-    pub(crate) fn started(self, hart: usize) -> bool {
+    pub fn started(self, hart: usize) -> bool {
         call(HART_STATE_MANAGEMENT, HART_STATUS, hart, 0, 0) == (0, STARTED)
     }
 
@@ -115,7 +115,10 @@ impl TimerService {
 
 #[cfg(limen_firmware = "sbi")]
 impl IpiService {
-    pub(crate) fn send(self, hart: usize) -> Result<(), isize> {
+    /// # Safety
+    /// Retain the admitted destination and a pending issue record until
+    /// firmware confirms delivery or the sender resolves the uncertainty.
+    pub unsafe fn send(self, hart: usize) -> Result<(), isize> {
         sbi_transport().order_ipi();
         match call(INTER_PROCESSOR_INTERRUPT, 0, 1, hart, 0).0 {
             0 => Ok(()),

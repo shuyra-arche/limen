@@ -368,7 +368,7 @@ impl<'access, 'storage, 'tree> Access<'access, 'storage, 'tree> {
         }
         self.set_context(slot, State::Opening);
         self.program(threshold(index), context.threshold)?;
-        local.set(true);
+        unsafe { local.set(true) };
         if !local.enabled() {
             return Err(Failure::Unconfirmed);
         }
@@ -398,7 +398,7 @@ impl<'access, 'storage, 'tree> Access<'access, 'storage, 'tree> {
         if context.state != State::Open {
             return Err(Failure::Busy);
         }
-        local.set(false);
+        unsafe { local.set(false) };
         (!local.enabled()).then_some(()).ok_or(Failure::Unconfirmed)
     }
 
@@ -418,7 +418,7 @@ impl<'access, 'storage, 'tree> Access<'access, 'storage, 'tree> {
         if context.state != State::Open || local.enabled() {
             return Err(Failure::Busy);
         }
-        local.set(true);
+        unsafe { local.set(true) };
         local.enabled().then_some(()).ok_or(Failure::Unconfirmed)
     }
 
@@ -493,7 +493,7 @@ impl<'access, 'storage, 'tree> Access<'access, 'storage, 'tree> {
             return Err(Failure::Busy);
         }
         self.set_context(slot, State::Shutting);
-        local.set(false);
+        unsafe { local.set(false) };
         if local.enabled() {
             return Err(Failure::Unconfirmed);
         }

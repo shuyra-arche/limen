@@ -134,7 +134,7 @@ impl<'a> Context<'a> {
     }
 
     pub(in super::super) fn set_enabled(&mut self, enabled: bool) {
-        self.local.set(enabled);
+        unsafe { self.local.set(enabled) };
     }
 
     pub(super) fn claim_word(&mut self) -> u32 {

@@ -512,7 +512,7 @@ pub(super) fn check(
         }),
         service_supplies,
     });
-    let mut notifications = metal::interrupt::riscv64::internal::ipi::SendState::FRESH;
+    let mut notifications = metal_riscv64::interrupt::ipi::SendState::FRESH;
     shared_stop::notify_plic_user(boot, &mut notifications);
     shared_stop::notify_published_user(boot, &mut notifications);
     shared_stop::notify_user(boot, &mut notifications);

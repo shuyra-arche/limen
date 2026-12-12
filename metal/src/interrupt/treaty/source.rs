@@ -60,7 +60,7 @@ impl From<ApicFailure> for StopFailure {
 }
 
 /// The original exclusive native owner in caller-supplied resident storage.
-/// Only actual sealed StopTimer implementations can construct a source.
+/// Construction requires the original owner implementing the StopTimer contract.
 /// The common consumer borrows this owner; no allocation, copied control
 /// authority, synthetic backend or global registry is required.
 #[must_use]

@@ -237,13 +237,13 @@ impl<'a> Timer<'a> {
                 State::Programming(program) => match program.step {
                     ProgramStep::Compare => Event::Compared(self.comparator.set(program.requested)),
                     ProgramStep::Enable => {
-                        self.local.set(true);
+                        unsafe { self.local.set(true) };
                         Event::Enabled(self.local.enabled())
                     }
                 },
                 State::Clearing(clear) => match clear.step {
                     ClearStep::Mask => {
-                        self.local.set(false);
+                        unsafe { self.local.set(false) };
                         Event::Masked(!self.local.enabled())
                     }
                     ClearStep::Compare => Event::Compared(self.comparator.set(u64::MAX)),
@@ -317,7 +317,7 @@ impl StopTimer for Timer<'_> {
             return Ok(None);
         }
         self.state.advance(Event::Shut)?;
-        self.local.set(false);
+        unsafe { self.local.set(false) };
         self.state.advance(Event::Masked(!self.local.enabled()))?;
         Ok(Some(unsafe { TimerReceipt::accepted(interrupt) }))
     }

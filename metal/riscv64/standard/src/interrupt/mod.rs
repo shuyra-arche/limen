@@ -10,6 +10,7 @@ pub mod aplic;
 #[cfg(test)]
 #[path = "../../tests/interrupt/description.rs"]
 mod description;
+pub mod ipi;
 pub mod plic;
 #[cfg(test)]
 #[path = "../../tests/interrupt/riscv64.rs"]
