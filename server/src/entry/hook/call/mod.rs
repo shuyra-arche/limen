@@ -3,7 +3,7 @@
 use limen_treaty::{
     model::Handle,
     reply::{Phase, Tag, Transport},
-    routing::{Buffer, Form, Identify, Kind, Request, Selector},
+    routing::{Buffer, Form, Kind, Receipt, Request, Selector},
 };
 
 use crate::{
@@ -17,24 +17,25 @@ use crate::{
         continuation::{Current, Error as CurrentError, UserOutput},
         holding::{Admission, HoldingSource, SourceError},
     },
-    units::contract::Capture,
-    units::request::{
-        self, Contract, Grant, History, Incoming, Observed, Operation, RecallWait, result_for,
-    },
+    units::contract::{Input, RegisterError},
+    units::request::{self, Contract, Grant, History, Incoming, Operation},
     utils::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 mod identify;
+mod receipt;
 use identify::discover_route;
 pub(super) fn routed(current: &Current, word: u64, words: [u64; 6]) -> [u64; 3] {
     let selector = Selector::decode(word).expect("classified selector");
-    if selector.kind() == Kind::Recall && words[2] == 2 {
-        return match Identify::capture(selector, words) {
-            Ok(request) => identify::reply(current, request),
-            Err(_) => [Transport::Invalid as u64, 0, 0],
-        };
-    }
-    reply(current, selector, words)
+    let result = match selector.kind() {
+        Kind::Request => request(current, selector, words),
+        Kind::Recall | Kind::Forget => match Receipt::capture(selector, words) {
+            Ok(Receipt::Identify(candidate)) => return identify::reply(current, candidate),
+            Ok(Receipt::Access(access)) => receipt::reply(current, access),
+            Err(_) => Err(Refusal::Invalid),
+        },
+    };
+    result.unwrap_or_else(Refusal::words)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -126,14 +127,6 @@ impl From<TurnAcquireError> for Refusal {
     }
 }
 
-fn reply(current: &Current, selector: Selector, words: [u64; 6]) -> [u64; 3] {
-    let answer = match selector.kind() {
-        Kind::Request => request(current, selector, words),
-        Kind::Recall | Kind::Forget => receipt(current, selector, words),
-    };
-    answer.unwrap_or_else(Refusal::words)
-}
-
 #[inline(never)]
 fn request(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u64; 3], Refusal> {
     let running = current.running()?;
@@ -156,7 +149,7 @@ fn request(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
         }
         // Replay of the original sequence never accesses caller body words.
         let route = original.original(held, call.unit().binding())?;
-        let _ = route.next(words[1])?;
+        route.check_next(words[1])?;
         if selector.form() == Form::Buffer && !route.supports_inspect() {
             return Err(Refusal::Unsupported);
         }
@@ -194,9 +187,7 @@ fn request(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u6
         original
             .original(held, call.unit().binding())
             .expect("original route")
-            .next(words[1])
-            .expect("preflighted request")
-            .publish(request, selector.form());
+            .publish_request(words[1], request, selector.form());
         Ok((context, output))
     })?;
 
@@ -231,9 +222,8 @@ fn capture_register(
     Ok(contract.capture(&request)?)
 }
 
-impl From<crate::units::contract::RegisterError> for Refusal {
-    fn from(error: crate::units::contract::RegisterError) -> Self {
-        use crate::units::contract::RegisterError;
+impl From<RegisterError> for Refusal {
+    fn from(error: RegisterError) -> Self {
         match error {
             RegisterError::Invalid => Refusal::Invalid,
             RegisterError::Unsupported => Refusal::Unsupported,
@@ -250,21 +240,18 @@ fn capture_buffer(
     let buffers = Request::capture(selector, words)
         .and_then(|request| request.buffers())
         .map_err(|_| Refusal::Invalid)?;
-    let input = buffers.input.range();
-    let extent = contract.extent(input.end - input.start)?;
-    let operation = match extent {
-        Capture::Header => extent.decode(
-            &current
-                .read_user_buffer::<2>(input.start)
-                .map_err(buffer_refusal)?,
-        )?,
-        Capture::Extended => extent.decode(
-            &current
-                .read_user_buffer::<6>(input.start)
-                .map_err(buffer_refusal)?,
-        )?,
-    };
+    let operation = contract.capture_buffer(buffers.input, UserInput(current))?;
     Ok((operation, Output::prepare(current, buffers.output)?))
+}
+
+struct UserInput<'a>(&'a Current);
+
+impl Input for UserInput<'_> {
+    type Error = Refusal;
+
+    fn read<const N: usize>(self, address: u64) -> Result<[u64; N], Refusal> {
+        self.0.read_user_buffer(address).map_err(buffer_refusal)
+    }
 }
 
 fn buffer_refusal(error: CurrentError) -> Refusal {
@@ -338,121 +325,5 @@ fn return_result(
             Ok(None) => unreachable!("original Call form"),
             Err(error) => [body.tag.with_transport(error.transport()).encode(), 0, 0],
         },
-    }
-}
-
-enum ReceiptReply {
-    Immediate(CallResult),
-    Wait { body: bool },
-    Parked(&'static metal::processor::treaty::Continuation),
-}
-
-#[inline(never)]
-fn receipt(current: &Current, selector: Selector, words: [u64; 6]) -> Result<[u64; 3], Refusal> {
-    let [wire, sequence, mode, x, y, z] = words;
-    let buffer = selector.form() == Form::Buffer;
-    let forget = selector.kind() == Kind::Forget;
-    if z != 0 || (!buffer && (x != 0 || y != 0)) || (if forget { mode != 0 } else { mode > 1 }) {
-        return Err(Refusal::Invalid);
-    }
-    let span = Buffer::decode(x, y).map_err(|_| Refusal::Invalid)?;
-    let running = current.running()?;
-    let call = running.occupancy;
-    let cage = current.cage_source()?.ok_or(Refusal::Denied)?;
-    let entry = cage.resolve_wire(Handle::from_word(wire).ok_or(Refusal::Invalid)?)?;
-    let source = HoldingSource::<Grant>::from((cage, entry)).discover()?;
-    let found = call_turn(
-        current,
-        &source,
-        |_| Ok(()),
-        |held| Ok(source.holding(held)?.resolve(held)?),
-    )?;
-    let check = |held: &mut TurnAccess<'_>, prepared: Option<&Result<Option<Output>, Refusal>>| {
-        held.access(&current.room.state)
-            .ok_or(Refusal::Denied)?
-            .check_continuing(call)
-            .map_err(CurrentError::from)?;
-        let holding = source.holding(held)?;
-        let checked = holding.resolve(held)?;
-        let (route, body) =
-            checked.receipt(held, call.unit().binding(), if forget { 4 } else { 1 })?;
-        if forget {
-            return Ok(ReceiptReply::Immediate(CallResult::Register(
-                route.forget(sequence)?,
-            )));
-        }
-        if !body && span.is_some() {
-            return Err(Refusal::Invalid);
-        }
-        let phase = match route.observe(sequence)? {
-            Observed::Resolved(decision) => {
-                return Ok(ReceiptReply::Immediate(result_for(decision, buffer, body)));
-            }
-            Observed::Received => Phase::Received,
-            Observed::Admitted => Phase::Admitted,
-        };
-        if mode == 0 {
-            return Ok(ReceiptReply::Immediate(CallResult::Register([
-                Tag::new(Transport::Ok, phase).encode(),
-                0,
-                0,
-            ])));
-        }
-        let Some(output) = prepared else {
-            return Ok(ReceiptReply::Wait { body });
-        };
-        if let Err(error) = output {
-            return Err(*error);
-        }
-        let _ = route.reserve_observation(sequence)?;
-        let cage = entry_grant_cage(current, held)?;
-        let context = running.park_call(current, held)?;
-        checked
-            .receipt(held, call.unit().binding(), 1)
-            .expect("authorized Receipt")
-            .0
-            .reserve_observation(sequence)
-            .expect("reserved observation")
-            .publish(RecallWait {
-                call,
-                cage,
-                entry,
-                holding,
-                buffer,
-            });
-        Ok(ReceiptReply::Parked(context))
-    };
-    let observe = |prepared| {
-        call_turn(
-            current,
-            &source,
-            |plan| Ok(found.plan_receipt(plan)?),
-            |held| check(held, prepared),
-        )
-    };
-    match observe(None)? {
-        ReceiptReply::Immediate(result) => {
-            let output = match result {
-                CallResult::Register(_) => Ok(None),
-                _ => Output::prepare(current, span).map(Some),
-            };
-            Ok(return_result(current, output, result))
-        }
-        ReceiptReply::Wait { body } => {
-            let output = if buffer && body {
-                Output::prepare(current, span).map(Some)
-            } else {
-                Ok(None)
-            };
-            running.check_leave()?;
-            let reply = observe(Some(&output))?;
-            let result = match reply {
-                ReceiptReply::Immediate(result) => result,
-                ReceiptReply::Parked(context) => unsafe { running.leave_call(current, context) }?,
-                ReceiptReply::Wait { .. } => unreachable!("original observation preparation"),
-            };
-            Ok(return_result(current, output, result))
-        }
-        ReceiptReply::Parked(_) => unreachable!("observation requires preparation"),
     }
 }

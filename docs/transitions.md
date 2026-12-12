@@ -11,6 +11,21 @@ controls only. The routed receiver uses the authorized Route to select the
 operand decoding and provider decision. Entry copies the authorized extent
 outside the Turn. The joint admission rechecks the original authority.
 
+[Treaty](../treaty/src/routing.rs) decodes Recall, Forget and Identify and
+validates the numeric span. Sequence zero still reaches the authorized
+history for Poll, Wait and Forget. The [Receipt](../server/src/units/request/receipt.rs)
+selects the right, reads or forgets the record, and decides whether a Wait
+is still pending. [Entry](../server/src/entry/hook/call/receipt.rs) prepares
+the output outside the Turn, then rechecks the current caller, authority
+and decision before publishing a Park. A decision reached during that gap
+keeps its phase even if the output address fails.
+
+The [layout check](../tools/check-layout.sh) checks staged paths and source
+references, including grouped imports. Cross can use its local occupancy
+entry. Entry can import generic request and capture types. Concrete provider
+imports and service-specific decoding belong to Units. This source check
+does not resolve macros or follow arbitrary re-exports.
+
 A successful Yield retains the exact sequence across the leave. Poll and Wait
 observe it. Forget keeps its watermark and ends observation. A replay of the
 retained sequence reports AlreadyPublished. A request for its immediate
@@ -38,6 +53,50 @@ have separate effects on authority and return custody. An output copy error
 preserves the operation phase in the [reply tag](../treaty/src/reply.rs).
 The continuation reserves five words and copies only the recorded length.
 
+## Joint admission and return
+
+The [admission code](../server/src/units/request/admission.rs) probes for
+work and checks the original placement. The probe reserves nothing. When
+the provider has planned its inputs, the committing Turn must still find the
+same provider, Route, sequence and request. If a return remains, it must
+also find the original Room placement and parked Unit continuation. Another
+worker winning the race leaves no work for this probe. A placement error
+leaves the request pending. A business refusal becomes a retained decision.
+
+| Operation | Before Vacate with a parked caller | Original return withdrawn while Received | Successful admission |
+| --- | --- | --- | --- |
+| Submit | Busy | Recheck the Route and Unit permit | Publish the target admission and decision together |
+| Interrupt | Busy | Recheck the Route, role and operands | Commit the source change or inspection with the decision |
+| InspectRoute | Busy, including on a Sign Route | Recheck the Route and inspection support | Retain the description |
+| Sign Wait | May arm | Reject with NotAdmitted, even if Shut also occurred | Capture an immediate outcome or publish the Tock, link and Admitted record together |
+
+The original Unit and Cage must still qualify for independent operations.
+Withdrawing one return grants no authority. A recorded Interrupt programming
+round can outlive the request decision. Its controller work remains separate.
+
+| Event | Received | Admitted Sign Wait | Resolved |
+| --- | --- | --- | --- |
+| Withdraw original return | Apply the operation rule above | Recover the original registration and settle cancellation | Keep the decision for Recall |
+| Withdraw observer | Release only its return | Leave the waiter armed | Preserve the original return |
+| Shut Route | Reject new admission with Closed, subject to the waiter rule above | Keep the registration | Keep existing Receipt rights |
+| Revoke Route branch | Recheck authority before the effect | The source grant still governs settlement | Keep the independent Receipt |
+| Revoke LISTEN | Recheck the grant before arming | Select cancellation on recovery | Preserve the decision |
+| Forget | Busy | Busy | End new observation and keep any owed returns |
+
+[Delivery](../server/src/units/request/delivery.rs) requires actual departure.
+Under one Turn it publishes the saved result, settles the Room placement and
+releases that return. Withdrawal closes the admission gate and returns
+Interrupted on the original continuation. Only while a request is unresolved
+does a missing original return prove withdrawal. A revoked observer can be
+denied independently. Revoking the whole publication also affects Receipt
+authority, and retirement must still wait for outstanding work.
+
+The RV64 guest checks [withdrawal after a Submit decision](../server/tests/units/routed/submit.rs),
+[withdrawal before Unbind](../server/tests/units/routed/interrupt.rs),
+[Shut before Inspect and independent Recall](../server/tests/units/routed/recall.rs)
+and [Route and LISTEN revocation after arming](../server/tests/units/routed/sign.rs).
+Repeated service must leave the same result and deliver each return at most once.
+
 ## Interrupt
 
 The [source](../server/src/units/communication/interrupt/) owns the original
@@ -56,7 +115,7 @@ in one Turn. Forgetting the retained history is a separate operation.
 
 ## Internal View
 
-[The editor](../server/src/cross/custody/internal/view.rs) checks an active
+[The editor](../server/src/cross/custody/internal/view/advance.rs) checks an active
 mapping in place. Install, protect and remove lease the exact native effect.
 Returning a pending lease preserves the edit ticket. A busy acquisition can
 retry. A non-busy install or protection error requires removal on that same
@@ -76,3 +135,41 @@ The [Host contracts](../server/tests/units/) check replay, sequence exhaustion,
 shutdown and retirement. The RV64 [routed scenarios](../server/tests/units/routed/)
 run inside `owned-root`. Run `view-withdrawal` for native projection settlement.
 See the [verification guide](../server/tests/README.md) for the guest commands.
+
+## Reviewing a transition
+
+Start with the owner of the fact that changes. Identify the original object and
+round, the request, its guard and the point where the change becomes visible.
+A refused admission leaves the previous obligations intact. Once an effect
+may have escaped, retain enough information to retry or settle that exact
+effect. Check which owner can release each resource and whether a duplicate is
+a replay, a no-op or stale. Capture those cases in tests using the same
+operations that production uses.
+
+For example, a hardware claim and a deferred notification can finish in
+either order. A second notification can arrive while a worker owns the first
+batch. Keep the claim separate from the batch, allow one coalesced successor
+and retain the batch identity through close. A live worker publishes the
+original batch or gives it back for retry. Shutdown cancels queued work and
+still waits for the active worker and hardware completion. Retiring a route
+also requires a confirmed controller return.
+
+Yield and routed submission share only the ordering of a nonzero sequence
+relative to the watermark. The Route owns closure, return reservations and
+admission. Yield owns its local retained result. In particular, after Forget,
+the successor of a Yield can run immediately while the successor of a routed
+request can still encounter an outstanding return.
+
+## Review of joint transitions
+
+| Owner and operation | Commit and protected invariant | Rejection or retry to exercise |
+| --- | --- | --- |
+| [Unit](../server/src/basis/unit/lifecycle.rs) ending | Begin retains execution and the original End. Finish transfers the material once after external settlement. | Repeating the same End succeeds. A different End is refused. A repeated finish returns no material. |
+| [Room](../server/src/basis/room/admission/park.rs) call departure | The original Occupancy may arm before Vacate. Only Waiting can settle. Under the joint Turn delivery publishes to the Unit and enqueues once. Withdrawal closes the gate and releases admission. | Before Vacate return Busy. A stale Occupancy cannot settle the successor. |
+| [Sign](../server/src/basis/sign/tock/mod.rs) resolution | One Tock retains the first decision. Source cleanup and deadline cleanup outlive the decision. | Event, timeout and cancellation compete. A late source must preserve the first decision and cannot free a linked record. |
+| [Pend](../server/src/basis/pend/holding/position.rs) holding supply | Reserve consumes a fresh generation at a vacant position. Authority and original holding material have separate lifetimes. | Reject an occupied position or exhausted generation. Release the original holding even after revoke. |
+| [Cage](../server/src/basis/cage/lifecycle.rs) close | Shut retains the generation and starts the close cursor once. A pending use can hold up retirement. | A second close preserves the cursor. A retired generation cannot be republished as the next one. |
+
+Keep these rules at the existing owners. Changes to the order of joint
+publication belong in the coordinating Turn. The local lifecycle alone cannot
+prove that a native departure or mapping removal has completed.

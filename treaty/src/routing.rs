@@ -237,11 +237,13 @@ pub struct Identify {
 }
 
 impl Identify {
+    const MODE: u64 = 2;
+
     pub const fn words(self) -> [u64; 6] {
         [
             self.receipt.word(),
             0,
-            2,
+            Self::MODE,
             self.route.word(),
             self.required_mask as u64,
             self.inspect as u64,
@@ -253,7 +255,7 @@ impl Identify {
         if selector.kind != Kind::Recall
             || selector.form != Form::Register
             || sequence != 0
-            || mode != 2
+            || mode != Self::MODE
             || !matches!(required, 1 | 3 | 5 | 7)
             || !(inspect == 0 || inspect == 1 && required == 7)
         {
@@ -265,5 +267,55 @@ impl Identify {
             required_mask: required as u8,
             inspect: inspect != 0,
         })
+    }
+}
+
+/// Receipt operations use a separate selector and never decode a service body.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Receipt {
+    Identify(Identify),
+    Access(ReceiptAccess),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReceiptOperation {
+    Poll,
+    Wait,
+    Forget,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReceiptAccess {
+    pub receipt: Handle,
+    pub sequence: u64,
+    pub operation: ReceiptOperation,
+    pub form: Form,
+    pub output: Option<Buffer>,
+}
+
+impl Receipt {
+    /// Validate only the register shape and span geometry. The authorized
+    /// history classifies the sequence, including zero, after lookup.
+    pub fn capture(selector: Selector, words: [u64; 6]) -> Result<Self, Error> {
+        let [receipt, sequence, mode, address, capacity, reserved] = words;
+        let operation = match (selector.kind, mode) {
+            (Kind::Recall, Identify::MODE) => {
+                return Identify::capture(selector, words).map(Self::Identify);
+            }
+            (Kind::Recall, 0) => ReceiptOperation::Poll,
+            (Kind::Recall, 1) => ReceiptOperation::Wait,
+            (Kind::Forget, 0) => ReceiptOperation::Forget,
+            _ => return Err(Error::Invalid),
+        };
+        if reserved != 0 || (selector.form == Form::Register && (address != 0 || capacity != 0)) {
+            return Err(Error::Invalid);
+        }
+        Ok(Self::Access(ReceiptAccess {
+            receipt: Handle::from_word(receipt).ok_or(Error::Invalid)?,
+            sequence,
+            operation,
+            form: selector.form,
+            output: Buffer::decode(address, capacity)?,
+        }))
     }
 }

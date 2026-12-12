@@ -213,7 +213,8 @@ pub(in super::super) fn check(
             ],
             [RECALL, receipt, 2, 0, 0, 0, 0, DONE, program, scope],
             forget(2),
-            [REQUEST, request, 3, 2, ctl, first, scope, DONE, 0, 0],
+            [REQUEST, request, 3, 2, ctl, first, scope, 13, 0, 0],
+            [RECALL, receipt, 3, 0, 0, 0, 0, DONE, 0, 0],
             forget(3),
         ],
         BOOT_INPUT,
@@ -224,16 +225,14 @@ pub(in super::super) fn check(
             .unwrap();
         assert_eq!(occupied.unit(), requestor);
         leave::vacate(units, room, dispatchers, occupied).unwrap();
-    };
-    let step = || {
-        depart();
-        assert_eq!(provider.commit_call(&route, room, dispatchers), Ok(true));
-        assert_eq!(provider.commit_call(&route, room, dispatchers), Ok(false));
-        assert_eq!(provider.recover_call(&route, room, dispatchers), Ok(true));
-        assert_eq!(provider.recover_call(&route, room, dispatchers), Ok(false));
+        occupied
     };
     admission::submit(units, room, requestor).unwrap();
-    step();
+    depart();
+    assert_eq!(provider.commit_call(&route, room, dispatchers), Ok(true));
+    assert_eq!(provider.commit_call(&route, room, dispatchers), Ok(false));
+    assert_eq!(provider.recover_call(&route, room, dispatchers), Ok(true));
+    assert_eq!(provider.recover_call(&route, room, dispatchers), Ok(false));
     let id = provider.binding([first, scope]).unwrap();
     native(irq, Action::Attach(id));
     depart();
@@ -359,7 +358,17 @@ pub(in super::super) fn check(
     }
     write("PASS RTC -> routed LISTEN Wait -> authorized Lower -> device recheck\n");
     assert_eq!(provider.recover_call(&route, room, dispatchers), Ok(true));
-    step();
+    // Withdraw the original Unbind return before commitment. The
+    // binding must still close once, and Recall must retain its decision.
+    let unbind = depart();
+    provider
+        .routes()
+        .withdraw_call(&route, room, unbind)
+        .unwrap();
+    assert_eq!(provider.commit_call(&route, room, dispatchers), Ok(true));
+    assert_eq!(provider.commit_call(&route, room, dispatchers), Ok(false));
+    assert_eq!(provider.recover_call(&route, room, dispatchers), Ok(false));
+    admission::submit(units, room, requestor).unwrap();
     native(irq, Action::Isolate(id));
     irq.finalize(id, Fast).unwrap();
     depart();

@@ -303,7 +303,13 @@ pub(in super::super) fn check(
     assert_ne!(last, rejected);
     assert_ne!(last, armed);
     assert_eq!(accept(), Ok(true));
+    // Neither closing admission nor revoking the Route branch ends an
+    // admitted wait. Only revoking LISTEN selects this cancellation.
+    route.shut(Fast).unwrap();
+    assert_eq!(accept(), Ok(false));
+    assert_eq!(recover(), Ok(false));
     route.route_revoker.revoke().unwrap();
+    assert_eq!(recover(), Ok(false));
     revoke.revoke().unwrap();
     assert_eq!(recover(), Ok(true));
     assert_eq!(recover(), Ok(false));

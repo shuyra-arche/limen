@@ -13,7 +13,7 @@ use crate::{
     },
     cross::{continuation::UnitPool, holding::SourceError},
     units::request::{
-        self, Contract, Decision, DispatchError, Grant, Incoming, Operation, Rejection,
+        self, Admission, Contract, Decision, DispatchError, Grant, Incoming, Operation, Rejection,
         RouteAccess, Routes, reject_cage, reject_pend,
     },
     utils::{
@@ -221,22 +221,7 @@ impl<const N: usize> InterruptProvider<N> {
         room: &Room,
         dispatchers: &DispatchSet<Occupancy>,
     ) -> Result<bool, DispatchError> {
-        self.routes.check_dispatcher(room, dispatchers)?;
-        let mut probe = TurnWorkspace::<2>::new();
-        let mut plan = probe.plan();
-        route.plan_call(&mut plan);
-        plan.insert(&room.state).expect("Room");
-        let pending = plan.acquire(TurnMode::Slow, |held| {
-            let original = route.work(held, &self.routes.supply)?;
-            let pending = original.pending();
-            if let (Some(_), Some((call, _))) = (pending, original.initial()) {
-                held.access(&room.state)
-                    .expect("Room")
-                    .call_departed(call)?;
-            }
-            Ok::<_, DispatchError>(pending)
-        })??;
-        let Some(pending @ (_, r)) = pending else {
+        let Some(pending @ (_, r)) = self.routes.pending_call(route, room, dispatchers)? else {
             return Ok(false);
         };
         let op = match r.operation {
@@ -244,6 +229,7 @@ impl<const N: usize> InterruptProvider<N> {
             Operation::Interrupt(op) => op,
             _ => return Err(request::Error::Denied.into()),
         };
+        let mut probe = TurnWorkspace::<2>::new();
         let mut plan = probe.plan();
         r.cage.plan(&mut plan);
         plan.insert(&self.routes.units.state).expect("Units");
@@ -259,35 +245,15 @@ impl<const N: usize> InterruptProvider<N> {
         plan.insert(&room.state).expect("Room");
         let ready = inputs.and_then(|i| self.plan(op, i, &mut plan).map(|p| (i, p)));
         plan.acquire(TurnMode::Slow, |held| {
-            let original = route.work(held, &self.routes.supply)?;
-            if original.pending() != Some(pending) {
-                return Ok(false);
-            }
-            let open = original.admit();
-            if let Some((call, _)) = original.initial() {
-                held.access(&room.state)
-                    .expect("Room")
-                    .call_departed(call)?;
-                let _ = held
-                    .access(&self.routes.units.state)
-                    .expect("Units")
-                    .call_recipient(call)?;
-            }
-            let decision = open
-                .and(ready)
-                .and_then(|(i, p)| {
-                    self.routes.check_route(route, held, r, i.route)?;
-                    if self.inputs(held, r, op)? != i {
-                        return Err(Rejection::Stale);
-                    }
-                    self.commit(held, i.role, p)
-                })
-                .unwrap_or_else(Decision::Rejected);
-            route
-                .work(held, &self.routes.supply)
-                .expect("qualified route")
-                .resolve(pending, decision);
-            Ok(true)
+            self.routes.decide(held, route, room, pending, |held| {
+                let (inputs, plan) = ready?;
+                self.routes.check_route(route, held, r, inputs.route)?;
+                if self.inputs(held, r, op)? != inputs {
+                    return Err(Rejection::Stale);
+                }
+                self.commit(held, inputs.role, plan)
+                    .map(Admission::Immediate)
+            })
         })?
     }
 

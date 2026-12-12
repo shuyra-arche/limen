@@ -515,3 +515,34 @@ fn withdrawal_preserves_a_saved_continuation_and_releases_a_closed_admission() {
     assert!(!state.admitted(unit));
     assert_eq!(state.nominate(processor), Ok(None));
 }
+
+#[test]
+fn a_call_can_arm_before_departure_but_only_its_own_wait_can_settle() {
+    let (_units, [unit]) = room_units::<1>();
+    let processor = ProcessorId::new(1);
+    let mut state = state(unit);
+    state.attach(processor).unwrap();
+    state
+        .submit(unit, Processors::Any, Class::Ordinary)
+        .unwrap();
+    let original = dispatch(&mut state, processor, unit);
+    state.park_call(original).unwrap();
+    assert_eq!(state.check_call_arm(original), Ok(()));
+    assert_eq!(state.call_departed(original), Err(Error::Busy));
+    assert_eq!(state.settle_call(original), Err(Error::Busy));
+    assert_eq!(state.withdraw_call(original), Err(Error::Busy));
+    state.commit_leave(original).unwrap();
+    assert_eq!(state.call_departed(original), Ok(()));
+    state.settle_call(original).unwrap();
+    assert_eq!(state.settle_call(original), Err(Error::Gone));
+
+    let next = dispatch(&mut state, processor, unit);
+    assert_ne!(next, original);
+    state.park_call(next).unwrap();
+    state.commit_leave(next).unwrap();
+    assert_eq!(state.withdraw_call(original), Err(Error::Gone));
+    assert_eq!(state.call_departed(next), Ok(()));
+    state.withdraw_call(next).unwrap();
+    assert!(!state.admitted(unit));
+    assert!(state.nominate(processor).unwrap().is_none());
+}

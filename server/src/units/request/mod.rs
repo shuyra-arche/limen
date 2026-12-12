@@ -1,4 +1,5 @@
 //! Provider-owned request storage and the public relationship's local rules.
+mod admission;
 mod delivery;
 mod inspect;
 mod provider;
@@ -10,11 +11,12 @@ mod startup;
 
 pub(crate) use super::contract::{Contract, Operation};
 pub use crate::basis::pend::pair::ReceiptRights;
+pub(super) use admission::Admission;
 pub use delivery::DispatchError;
-pub(crate) use delivery::result_for;
 pub use provider::{RouteTarget, Routes};
 pub(super) use provider::{reject_cage, reject_pend};
-pub(crate) use record::{Decision, History, Incoming, Observed, RecallWait, Rejection};
+pub(crate) use receipt::ReceiptReply;
+pub(crate) use record::{Decision, History, Incoming, RecallWait, Rejection};
 pub use route::{Grant, RouteAccess, RouteId, RouteSlot};
 pub(crate) use route::{PreparedRoute, Provision, RouteRef};
 #[cfg(limen_target)]

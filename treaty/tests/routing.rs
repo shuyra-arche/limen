@@ -126,3 +126,59 @@ fn inspect_route_has_exact_ordinary_resolved_header_and_result() {
     assert_eq!(route.words(), [0x1234, 0x5678, 15, 0x0005_0011, 2]);
     assert_eq!(InspectRoute::OUTPUT_BYTES, 40);
 }
+
+#[test]
+fn receipt_capture_keeps_sequence_classification_with_the_authorized_route() {
+    use limen_treaty::routing::{Receipt, ReceiptOperation};
+    let recall = Selector::register(Kind::Recall);
+    for (selector, mode, expected) in [
+        (recall, 0, ReceiptOperation::Poll),
+        (Selector::BUFFER_RECALL, 1, ReceiptOperation::Wait),
+        (
+            Selector::register(Kind::Forget),
+            0,
+            ReceiptOperation::Forget,
+        ),
+    ] {
+        let Receipt::Access(access) = Receipt::capture(selector, [5, 0, mode, 0, 0, 0]).unwrap()
+        else {
+            panic!("history access")
+        };
+        assert_eq!(access.receipt.word(), 5);
+        assert_eq!(access.sequence, 0);
+        assert_eq!(access.operation, expected);
+        assert_eq!(access.form, selector.form());
+        assert_eq!(access.output, None);
+    }
+    let Receipt::Access(access) =
+        Receipt::capture(Selector::BUFFER_RECALL, [5, 6, 0, 0x1000, 16, 0]).unwrap()
+    else {
+        panic!("buffer poll")
+    };
+    assert_eq!(access.output.unwrap().range(), 0x1000..0x1010);
+    let pair = [5, 0, 2, 6, 7, 1];
+    assert_eq!(
+        Receipt::capture(recall, pair),
+        Identify::capture(recall, pair).map(Receipt::Identify)
+    );
+}
+
+#[test]
+fn malformed_receipt_forms_are_rejected_before_lookup() {
+    use limen_treaty::routing::Receipt;
+    let recall = Selector::register(Kind::Recall);
+    let forget = Selector::register(Kind::Forget);
+    for (selector, words) in [
+        (Selector::register(Kind::Request), [5, 1, 0, 0, 0, 0]),
+        (recall, [0, 1, 0, 0, 0, 0]),
+        (recall, [5, 1, 3, 0, 0, 0]),
+        (recall, [5, 1, 1, 0x1000, 16, 0]),
+        (Selector::BUFFER_RECALL, [5, 0, 2, 6, 7, 1]),
+        (Selector::BUFFER_RECALL, [5, 1, 1, 0x1001, 16, 0]),
+        (Selector::BUFFER_RECALL, [5, 1, 0, 0x1000, 16, 1]),
+        (forget, [5, 1, 1, 0, 0, 0]),
+        (forget, [5, 1, 0, 0, 8, 0]),
+    ] {
+        assert_eq!(Receipt::capture(selector, words), Err(Error::Invalid));
+    }
+}

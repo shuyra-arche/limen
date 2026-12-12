@@ -159,7 +159,7 @@ pub(in super::super) fn check_submit(
         [FORGET, receipt, 1, 0, 0, 0, 0, FORGOTTEN, 0, 0],
         [RECALL, receipt, 1, 0, 0, 0, 0, 7, 0, 0],
         [REQUEST, route_word, 1, 0, 0, 5, 9, 7, 0, 0],
-        [REQUEST, route_word, 2, 4, inspect, 0, 0, 3 << 16, 2, 0],
+        [REQUEST, route_word, 2, 4, inspect, 0, 0, 13, 0, 0],
         // Nor can the real submit authority repair an already rejected request.
         [REQUEST, route_word, 2, 4, submit, 0, 0, 8, 0, 0],
         [RECALL, receipt, 2, 0, 0, 0, 0, 3 << 16, 2, 0],
@@ -338,9 +338,15 @@ pub(in super::super) fn check_submit(
     assert_eq!(recover(), Ok(false));
     assert_eq!(commit(), Ok(true));
     assert_eq!(commit(), Ok(false));
-    assert_eq!(recover(), Ok(true));
+    // Withdrawing a resolved return interrupts the caller. Replay and
+    // Recall below must still see the original permission refusal.
+    provider
+        .routes()
+        .withdraw_call(&route, &execution.room, second)
+        .unwrap();
     assert_eq!(recover(), Ok(false));
     assert_eq!(service(), Ok(false));
+    admission::submit(&execution.units, &execution.room, caller).unwrap();
 
     let third = depart(caller);
     assert_ne!(third, second);

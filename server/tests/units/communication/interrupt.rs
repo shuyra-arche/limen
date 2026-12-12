@@ -375,8 +375,17 @@ fn uncertain_enable_is_recovered_once_and_close_cancels_only_unissued_work() {
             panic!("cancelled")
         }
         unsafe fn retire(&mut self) -> Result<(), ()> {
-            self.0 = RouteState::Retired;
-            Ok(())
+            match self.0 {
+                RouteState::Masked => {
+                    self.0 = RouteState::Unconfirmed(RouteOperation::Retire);
+                    Err(())
+                }
+                RouteState::Unconfirmed(RouteOperation::Retire) => {
+                    self.0 = RouteState::Retired;
+                    Ok(())
+                }
+                _ => panic!("retirement must resume the original masked route exactly once"),
+            }
         }
     }
     local::supply::<32>();
@@ -417,7 +426,16 @@ fn uncertain_enable_is_recovered_once_and_close_cancels_only_unissued_work() {
             );
         }
         assert_eq!(irq.finalize(id, Slow), Err(Error::Pending));
+        assert_eq!(unsafe { irq.isolate(id, &mut lease) }, Err(Error::Pending));
+        assert_eq!(
+            lease.state(),
+            RouteState::Unconfirmed(RouteOperation::Retire)
+        );
+        assert_eq!(irq.finalize(id, Slow), Err(Error::Pending));
+        assert_eq!(irq.inspect_programming(first), Ok(Progress::Completed));
+        assert_eq!(f.bind(), Err(Error::Occupied));
         unsafe { irq.isolate(id, &mut lease) }.unwrap();
+        assert_eq!(lease.state(), RouteState::Retired);
         unsafe { irq.isolate(id, &mut lease) }.unwrap();
         assert_eq!(
             unsafe { irq.drive(first, &mut lease) },

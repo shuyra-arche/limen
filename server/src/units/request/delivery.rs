@@ -56,7 +56,7 @@ impl From<TurnAcquireError> for DispatchError {
     }
 }
 
-pub(crate) fn result_for(decision: Decision, buffer: bool, body: bool) -> CallResult {
+pub(super) fn result_for(decision: Decision, buffer: bool, body: bool) -> CallResult {
     if buffer && body {
         let tag = decision.tag();
         match decision {
@@ -160,8 +160,9 @@ impl Routes {
         Ok(())
     }
 
-    /// Withdraw the exact departed call's admission without cancelling its
-    /// original business request or another Unit's observation.
+    /// Close only this departed return and publish Interrupted together.
+    /// The provider still owes the decision, including cancellation for an
+    /// admitted Wait. A separate observer keeps its own return position.
     pub fn withdraw_call(
         &self,
         route: &RouteAccess,
@@ -176,13 +177,7 @@ impl Routes {
         plan.include(&room.state);
         plan.acquire(TurnMode::Slow, |held| {
             let original = route.work(held, &self.supply)?;
-            if !original
-                .initial()
-                .is_some_and(|(occupancy, _)| occupancy == call)
-                && !original
-                    .observer()
-                    .is_some_and(|observer| observer.call == call)
-            {
+            if !original.owes_return(call) {
                 return Err(room::Error::Gone.into());
             }
             let (units, room) = held
@@ -222,7 +217,10 @@ impl Routes {
             return Err(Rejection::Denied);
         }
         grant
-            .observation(observer.call.unit().binding(), 1)
+            .observation(
+                observer.call.unit().binding(),
+                super::ReceiptRights::STATUS.mask(),
+            )
             .map_err(|_| Rejection::Denied)
     }
 }

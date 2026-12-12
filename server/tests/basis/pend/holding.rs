@@ -236,3 +236,21 @@ fn vacant_preparation_cannot_consume_a_later_reservation() {
     assert_eq!(funding.records.capacity().unwrap().free, free);
     funding.finish();
 }
+
+#[test]
+fn cancelling_a_reservation_consumes_its_generation_and_protects_the_next_one() {
+    let mut position = HoldingPosition::EMPTY;
+    let first = position.next_generation().unwrap();
+    position.reserve(first);
+    assert_eq!(position.next_generation(), Err(Error::Installed));
+    assert!(matches!(position.withdraw(first), Err(Error::Exhausted)));
+    position.cancel_reservation();
+    let second = position.next_generation().unwrap();
+    assert_ne!(first, second);
+    position.reserve(second);
+    assert!(matches!(position.withdraw(first), Err(Error::Receiver)));
+    assert!(position.is_reserved());
+    assert_eq!(position.generation(), Some(second));
+    position.cancel_reservation();
+    assert!(position.is_vacant());
+}

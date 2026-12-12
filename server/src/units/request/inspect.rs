@@ -1,7 +1,7 @@
 //! InspectRoute has no business subject. It still rechecks the installed
 //! route and its original caller before recording the description.
 use super::{
-    Decision, DispatchError, Grant, Incoming, Operation, Rejection, RouteAccess, Routes,
+    Admission, Decision, DispatchError, Grant, Incoming, Operation, RouteAccess, Routes,
     reject_cage, reject_pend,
 };
 use crate::{
@@ -46,37 +46,12 @@ impl Routes {
             Ok(entry)
         });
         plan.acquire(TurnMode::Slow, |held| {
-            let original = route.work(held, &self.supply)?;
-            if original.pending() != Some(pending) {
-                return Ok(false);
-            }
-            let initial = original.initial();
-            let authority = original
-                .admit()
-                .and(
-                    original
-                        .supports_inspect()
-                        .then_some(())
-                        .ok_or(Rejection::Unsupported),
-                )
-                .and(entry)
-                .and_then(|entry| self.check_route(route, held, request, entry));
-            if let Some((call, _)) = initial {
-                let (units, room) = held
-                    .access_pair(&self.units.state, &room.state)
-                    .ok_or(DispatchError::WrongDispatcher)?;
-                room.call_departed(call)?;
-                let _ = units.call_recipient(call)?;
-            }
-            let decision = match authority {
-                Ok(_) => Decision::Inspected(self.describe_route(route.id())),
-                Err(reason) => Decision::Rejected(reason),
-            };
-            route
-                .work(held, &self.supply)
-                .expect("qualified route")
-                .resolve(pending, decision);
-            Ok(true)
+            self.decide(held, route, room, pending, |held| {
+                self.check_route(route, held, request, entry?)?;
+                Ok(Admission::Immediate(Decision::Inspected(
+                    self.describe_route(route.id()),
+                )))
+            })
         })?
     }
 }

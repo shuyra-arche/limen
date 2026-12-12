@@ -1,6 +1,7 @@
 //! First fixed-local User execution. The original Unit owns its control
 //! sequence and uses the same Room and native destruction boundary.
 
+use crate::utils::identity::treaty::Sequence;
 use core::num::NonZeroU64;
 
 use {
@@ -38,18 +39,14 @@ impl Yield {
     }
 
     fn publish(&mut self, sequence: NonZeroU64) -> Result<(), Transport> {
-        let last = self.watermark();
-        if sequence.get() <= last {
-            return Err(match *self {
-                Self::Retained(original) if original == sequence => Transport::AlreadyPublished,
-                _ => Transport::Expired,
-            });
-        }
-        if last.checked_add(1) != Some(sequence.get()) {
-            return Err(Transport::InvalidSequence);
-        }
-        if matches!(self, Self::Retained(_)) {
-            return Err(Transport::Busy);
+        match Sequence::classify(self.watermark(), sequence.get()) {
+            Sequence::Invalid => return Err(Transport::InvalidSequence),
+            Sequence::Current if matches!(self, Self::Retained(_)) => {
+                return Err(Transport::AlreadyPublished);
+            }
+            Sequence::Past | Sequence::Current => return Err(Transport::Expired),
+            Sequence::Next if matches!(self, Self::Retained(_)) => return Err(Transport::Busy),
+            Sequence::Next => {}
         }
         *self = Self::Retained(sequence);
         Ok(())

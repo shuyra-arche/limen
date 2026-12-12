@@ -1,12 +1,59 @@
 //! Pair verification and audience-limited access to retained decisions.
 use super::{
-    Error,
+    Error, History, ReceiptRights,
+    delivery::result_for,
+    record::Observed,
     route::{Grant, Route, RouteId, RouteRef},
 };
 use crate::{
-    basis::unit::ExecutionBindingId,
+    basis::unit::{CallResult, ExecutionBindingId},
     utils::sync::treaty::{TurnAccess, TurnPlan},
 };
+
+use limen_treaty::{
+    reply::{Phase, Tag, Transport},
+    routing::{Form, ReceiptAccess, ReceiptOperation},
+};
+
+pub(crate) enum ReceiptReply {
+    Immediate(CallResult),
+    Wait,
+}
+
+impl Route {
+    /// Re-evaluate on the committing Turn. A decision that arrived during
+    /// output preparation takes precedence over parking the observer.
+    pub(crate) fn access_receipt(
+        &mut self,
+        access: &ReceiptAccess,
+        body: bool,
+    ) -> Result<ReceiptReply, History> {
+        if access.operation == ReceiptOperation::Forget {
+            return Ok(ReceiptReply::Immediate(CallResult::Register(
+                self.forget(access.sequence)?,
+            )));
+        }
+        let phase = match self.observe(access.sequence)? {
+            Observed::Resolved(decision) => {
+                return Ok(ReceiptReply::Immediate(result_for(
+                    decision,
+                    access.form == Form::Buffer,
+                    body,
+                )));
+            }
+            Observed::Received => Phase::Received,
+            Observed::Admitted => Phase::Admitted,
+        };
+        if access.operation == ReceiptOperation::Wait {
+            return Ok(ReceiptReply::Wait);
+        }
+        Ok(ReceiptReply::Immediate(CallResult::Register([
+            Tag::new(Transport::Ok, phase).encode(),
+            0,
+            0,
+        ])))
+    }
+}
 
 impl RouteRef {
     pub(crate) fn original<'a>(
@@ -49,9 +96,13 @@ impl Grant {
         self,
         held: &'a mut TurnAccess<'_>,
         current: ExecutionBindingId,
-        required: u8,
+        operation: ReceiptOperation,
     ) -> Result<(&'a mut Route, bool), Error> {
-        self.observe_held(held, current, required)?
+        let required = match operation {
+            ReceiptOperation::Poll | ReceiptOperation::Wait => ReceiptRights::STATUS,
+            ReceiptOperation::Forget => ReceiptRights::FORGET,
+        };
+        self.observe_held(held, current, required.mask())?
             .ok_or(Error::Denied)
     }
 

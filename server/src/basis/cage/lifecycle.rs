@@ -14,11 +14,13 @@ pub(super) enum Lifecycle {
 }
 
 impl Lifecycle {
-    pub(super) fn next(self) -> Result<Generation, Error> {
-        match self {
-            Self::Vacant(previous) => Generation::next(previous).ok_or(Error::IdentityExhausted),
-            _ => Err(Error::Installed),
-        }
+    pub(super) fn prepare(&mut self) -> Result<Generation, Error> {
+        let Self::Vacant(previous) = *self else {
+            return Err(Error::Installed);
+        };
+        let generation = Generation::next(previous).ok_or(Error::IdentityExhausted)?;
+        *self = Self::Preparing(generation);
+        Ok(generation)
     }
 
     pub(super) fn instance(self) -> Option<Generation> {

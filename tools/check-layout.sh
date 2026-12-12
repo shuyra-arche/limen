@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Check the Git index, including nested standalone guests and staged additions.
 set -euo pipefail
+tools=$(cd "$(dirname "$0")" && pwd)
 cd "$(git rev-parse --show-toplevel)"
 declare -A sources=() directories=()
 while IFS= read -r -d '' path; do
@@ -41,8 +42,17 @@ if git grep --cached -nE \
     printf '%s\n' 'Cross must not depend on Entry or service Units.' >&2
     status=1
 fi
-if git grep --cached -nE 'limen_treaty::units::|communication::interrupt::|Contract::Interrupt' -- 'server/src/entry/*.rs'; then
+# Also check direct expressions outside use declarations.
+if git grep --cached -nE \
+    'limen_treaty::units::|\bunits::(execution|communication)::|communication::(interrupt|sign)::|\bContract::(Execution|Sign|Interrupt)\b|\bOperation::(Submit|SignWait|Interrupt|Inspect)\b' \
+    -- 'server/src/entry/*.rs'; then
     printf '%s\n' 'Entry must use the generic routed capture contract.' >&2
+    status=1
+fi
+# Read the index even when a staged import spans lines. An empty fixture
+# has no matching source lines (git grep status 1).
+if ! { git grep --cached -n -e '^' -- 'server/src/cross/*.rs' 'server/src/entry/*.rs' || [[ $? == 1 ]]; } |
+    awk -F: -f "$tools/check-imports.awk"; then
     status=1
 fi
 # The shared crate may define native contracts but cannot issue ISA

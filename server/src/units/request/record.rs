@@ -7,6 +7,7 @@ use crate::basis::{
     room::Occupancy,
 };
 use crate::units::contract::Obligation;
+use crate::utils::identity::treaty::Sequence;
 use limen_treaty::{
     reply::{Phase, Tag, Transport},
     routing::{Form, InspectRoute, InspectedRoute},
@@ -39,16 +40,16 @@ pub(crate) enum History {
     Busy,
 }
 
-pub(crate) enum Observed {
+pub(super) enum Observed {
     Received,
     Admitted,
     Resolved(Decision),
 }
 
 #[derive(Clone, Copy)]
-enum Entry<Q, A> {
-    Received(Q),
-    Admitted(A),
+enum Entry<Request, Admission> {
+    Received(Request),
+    Admitted(Admission),
     Resolved(Decision),
 }
 
@@ -107,20 +108,29 @@ impl Decision {
 /// Forget closes new observations immediately. A prior return may still
 /// need the decision, and prevents reuse until its own settlement.
 #[derive(Clone, Copy)]
-enum Record<Q, A> {
+enum Record<Request, Admission> {
     Vacant,
-    Retained(Entry<Q, A>),
+    Retained(Entry<Request, Admission>),
     Returning(Decision),
 }
 
-pub(super) struct Slot<Q, A> {
-    watermark: u64,
-    current: Record<Q, A>,
-    initial: Option<(Occupancy, Form)>,
-    observer: Option<RecallWait>,
+pub(super) type Requests = Slot<Incoming, Obligation, (Occupancy, Form), RecallWait>;
+
+enum Return {
+    Initial,
+    Observer,
 }
 
-impl<Q: Copy, A: Copy> Slot<Q, A> {
+pub(super) struct Slot<Request, Admission, Initial, Observer> {
+    watermark: u64,
+    current: Record<Request, Admission>,
+    initial: Option<Initial>,
+    observer: Option<Observer>,
+}
+
+impl<Request: Copy + Eq, Admission: Copy + Eq, Initial, Observer>
+    Slot<Request, Admission, Initial, Observer>
+{
     pub(super) const EMPTY: Self = Self {
         watermark: 0,
         current: Record::Vacant,
@@ -128,7 +138,7 @@ impl<Q: Copy, A: Copy> Slot<Q, A> {
         observer: None,
     };
 
-    fn present(&self, sequence: u64) -> Result<Entry<Q, A>, History> {
+    fn present(&self, sequence: u64) -> Result<Entry<Request, Admission>, History> {
         if sequence == 0 || sequence > self.watermark {
             return Err(History::InvalidSequence);
         }
@@ -139,14 +149,14 @@ impl<Q: Copy, A: Copy> Slot<Q, A> {
     }
 
     fn check_next(&self, sequence: u64, open: bool) -> Result<(), History> {
-        if sequence <= self.watermark {
-            return match self.present(sequence) {
-                Ok(_) => Err(History::AlreadyPublished),
-                Err(cause) => Err(cause),
-            };
-        }
-        if self.watermark.checked_add(1) != Some(sequence) {
-            return Err(History::InvalidSequence);
+        match Sequence::classify(self.watermark, sequence) {
+            Sequence::Invalid => return Err(History::InvalidSequence),
+            Sequence::Past => return Err(History::Expired),
+            Sequence::Current if matches!(self.current, Record::Retained(_)) => {
+                return Err(History::AlreadyPublished);
+            }
+            Sequence::Current => return Err(History::Expired),
+            Sequence::Next => {}
         }
         if !open {
             return Err(History::Closed);
@@ -155,6 +165,81 @@ impl<Q: Copy, A: Copy> Slot<Q, A> {
             return Err(History::Busy);
         }
         Ok(())
+    }
+
+    fn publish(
+        &mut self,
+        sequence: u64,
+        open: bool,
+        request: Request,
+        initial: Initial,
+    ) -> Result<(), History> {
+        self.check_next(sequence, open)?;
+        self.watermark = sequence;
+        self.current = Record::Retained(Entry::Received(request));
+        self.initial = Some(initial);
+        Ok(())
+    }
+
+    fn reserve_observation(&mut self, sequence: u64) -> Result<Observation<'_, Observer>, History> {
+        if matches!(self.present(sequence)?, Entry::Resolved(_)) || self.observer.is_some() {
+            return Err(History::Busy);
+        }
+        Ok(Observation(&mut self.observer))
+    }
+
+    fn pending(&self) -> Option<(u64, Request)> {
+        match self.current {
+            Record::Retained(Entry::Received(request)) => Some((self.watermark, request)),
+            _ => None,
+        }
+    }
+
+    // Before a decision the only way to lose the initial return is
+    // withdrawal. After resolution, absence can also mean delivery.
+    fn caller_withdrawn(&self) -> bool {
+        self.initial.is_none()
+            && matches!(
+                self.current,
+                Record::Retained(Entry::Received(_) | Entry::Admitted(_))
+            )
+    }
+
+    fn obligation(&self) -> Option<Admission> {
+        match self.current {
+            Record::Retained(Entry::Admitted(obligation)) => Some(obligation),
+            _ => None,
+        }
+    }
+
+    fn accept(&mut self, original: (u64, Request), obligation: Admission) {
+        assert!(self.pending() == Some(original), "original request");
+        self.current = Record::Retained(Entry::Admitted(obligation));
+    }
+
+    fn resolve(&mut self, original: (u64, Request), decision: Decision) {
+        assert!(self.pending() == Some(original), "original request");
+        self.current = Record::Retained(Entry::Resolved(decision));
+    }
+
+    fn settle(&mut self, original: Admission, decision: Decision) {
+        assert!(
+            self.obligation() == Some(original),
+            "original admitted request"
+        );
+        self.current = Record::Retained(Entry::Resolved(decision));
+    }
+
+    fn finish_return(&mut self, position: Return) {
+        match position {
+            Return::Initial => {
+                self.initial.take().expect("original request return");
+            }
+            Return::Observer => {
+                self.observer.take().expect("reserved observer return");
+            }
+        }
+        self.retire_forgotten();
     }
 
     fn forget(&mut self, sequence: u64) -> Result<(), History> {
@@ -176,20 +261,10 @@ impl<Q: Copy, A: Copy> Slot<Q, A> {
     }
 }
 
-pub(crate) struct Next<'a>(&'a mut Slot<Incoming, Obligation>, u64);
+pub(crate) struct Observation<'a, Observer>(&'a mut Option<Observer>);
 
-impl Next<'_> {
-    pub(crate) fn publish(self, request: Incoming, form: Form) {
-        self.0.watermark = self.1;
-        self.0.current = Record::Retained(Entry::Received(request));
-        self.0.initial = Some((request.call, form));
-    }
-}
-
-pub(crate) struct Observation<'a>(&'a mut Option<RecallWait>);
-
-impl Observation<'_> {
-    pub(crate) fn publish(self, wait: RecallWait) {
+impl<Observer> Observation<'_, Observer> {
+    pub(crate) fn publish(self, wait: Observer) {
         *self.0 = Some(wait);
     }
 }
@@ -199,12 +274,17 @@ impl Route {
         self.inspect
     }
 
-    pub(crate) fn next(&mut self, sequence: u64) -> Result<Next<'_>, History> {
-        self.requests.check_next(sequence, self.open)?;
-        Ok(Next(&mut self.requests, sequence))
+    pub(crate) fn check_next(&self, sequence: u64) -> Result<(), History> {
+        self.requests.check_next(sequence, self.open)
     }
 
-    pub(crate) fn observe(&self, sequence: u64) -> Result<Observed, History> {
+    pub(crate) fn publish_request(&mut self, sequence: u64, request: Incoming, form: Form) {
+        self.requests
+            .publish(sequence, self.open, request, (request.call, form))
+            .expect("request checked under the same Turn");
+    }
+
+    pub(super) fn observe(&self, sequence: u64) -> Result<Observed, History> {
         match self.requests.present(sequence)? {
             Entry::Received(_) => Ok(Observed::Received),
             Entry::Admitted(_) => Ok(Observed::Admitted),
@@ -215,24 +295,19 @@ impl Route {
     pub(crate) fn reserve_observation(
         &mut self,
         sequence: u64,
-    ) -> Result<Observation<'_>, History> {
-        if matches!(self.requests.present(sequence)?, Entry::Resolved(_))
-            || self.requests.observer.is_some()
-        {
-            return Err(History::Busy);
-        }
-        Ok(Observation(&mut self.requests.observer))
+    ) -> Result<Observation<'_, RecallWait>, History> {
+        self.requests.reserve_observation(sequence)
     }
 
-    pub(crate) fn initial(&self) -> Option<(Occupancy, Form)> {
+    pub(super) fn initial(&self) -> Option<(Occupancy, Form)> {
         self.requests.initial
     }
 
-    pub(crate) fn observer(&self) -> Option<RecallWait> {
+    pub(super) fn observer(&self) -> Option<RecallWait> {
         self.requests.observer
     }
 
-    pub(crate) fn decision(&self) -> Option<Decision> {
+    pub(super) fn decision(&self) -> Option<Decision> {
         match self.requests.current {
             Record::Retained(Entry::Resolved(decision)) | Record::Returning(decision) => {
                 Some(decision)
@@ -241,17 +316,26 @@ impl Route {
         }
     }
 
-    pub(crate) fn finish_return(&mut self, call: Occupancy) {
+    fn return_position(&self, call: Occupancy) -> Option<Return> {
         if self.initial().is_some_and(|(original, _)| original == call) {
-            self.requests.initial = None;
+            Some(Return::Initial)
+        } else if self
+            .observer()
+            .is_some_and(|observer| observer.call == call)
+        {
+            Some(Return::Observer)
         } else {
-            assert!(
-                self.observer()
-                    .is_some_and(|observer| observer.call == call)
-            );
-            self.requests.observer = None;
+            None
         }
-        self.requests.retire_forgotten();
+    }
+
+    pub(super) fn owes_return(&self, call: Occupancy) -> bool {
+        self.return_position(call).is_some()
+    }
+
+    pub(super) fn finish_return(&mut self, call: Occupancy) {
+        self.requests
+            .finish_return(self.return_position(call).expect("original return"));
     }
 
     pub(crate) fn owes_work(&self) -> bool {
@@ -261,46 +345,37 @@ impl Route {
             || self.observer().is_some()
     }
 
-    pub(crate) fn forget(&mut self, sequence: u64) -> Result<[u64; 3], History> {
+    pub(super) fn forget(&mut self, sequence: u64) -> Result<[u64; 3], History> {
         self.requests.forget(sequence)?;
         Ok([Tag::new(Transport::Ok, Phase::Forgotten).encode(), 0, 0])
     }
 
-    pub(crate) fn pending(&self) -> Option<(u64, Incoming)> {
-        match self.requests.current {
-            Record::Retained(Entry::Received(request)) => Some((self.requests.watermark, request)),
-            _ => None,
-        }
+    pub(super) fn pending(&self) -> Option<(u64, Incoming)> {
+        self.requests.pending()
+    }
+
+    pub(in crate::units) fn caller_withdrawn(&self) -> bool {
+        self.requests.caller_withdrawn()
     }
 
     pub(in crate::units) fn obligation(&self) -> Option<Obligation> {
-        match self.requests.current {
-            Record::Retained(Entry::Admitted(obligation)) => Some(obligation),
-            _ => None,
-        }
+        self.requests.obligation()
     }
 
-    pub(in crate::units) fn accept(&mut self, original: (u64, Incoming), obligation: Obligation) {
-        assert!(self.pending() == Some(original), "original request");
-        self.requests.current = Record::Retained(Entry::Admitted(obligation));
+    pub(super) fn accept(&mut self, original: (u64, Incoming), obligation: Obligation) {
+        self.requests.accept(original, obligation)
     }
 
     pub(in crate::units) fn settle(&mut self, original: Obligation, decision: Decision) {
-        assert_eq!(
-            self.obligation(),
-            Some(original),
-            "original admitted request"
-        );
-        self.requests.current = Record::Retained(Entry::Resolved(decision));
+        self.requests.settle(original, decision)
     }
 
-    pub(crate) fn admit(&self) -> Result<(), Rejection> {
+    pub(super) fn admit(&self) -> Result<(), Rejection> {
         self.open.then_some(()).ok_or(Rejection::Closed)
     }
 
-    pub(crate) fn resolve(&mut self, original: (u64, Incoming), decision: Decision) {
-        assert!(self.pending() == Some(original), "original request");
-        self.requests.current = Record::Retained(Entry::Resolved(decision));
+    pub(super) fn resolve(&mut self, original: (u64, Incoming), decision: Decision) {
+        self.requests.resolve(original, decision)
     }
 }
 

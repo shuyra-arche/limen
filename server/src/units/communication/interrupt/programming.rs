@@ -1,6 +1,6 @@
 //! A single native destination, bounded original programming receipts and
 //! recovery through the retained controller route. No MMIO under a Turn.
-use super::{BindingId, Error, InterruptSource, Link, State, delivery::Delivery};
+use super::{BindingId, Error, InterruptSource, Link, PhysicalAddress, State, delivery::Delivery};
 use crate::{
     basis::pend::{CHAIN_TURNS, HOLDING_PINS, role::RolePermit},
     cross::holding::{CAGE_AUTHORITY_TURNS, HoldingSource, SourceError},
@@ -64,6 +64,24 @@ impl Progress {
         };
         *self = Self::Issuing;
         action
+    }
+
+    fn acknowledge(&mut self, confirmed: bool) -> Result<Self, Error> {
+        if *self != Self::Issuing {
+            return Err(Error::Stale);
+        }
+        *self = if confirmed {
+            Self::Completed
+        } else {
+            Self::Awaiting
+        };
+        Ok(*self)
+    }
+
+    fn cancel_unissued(&mut self) {
+        if *self == Self::Recorded {
+            *self = Self::Cancelled;
+        }
     }
 }
 
@@ -143,10 +161,66 @@ impl Hardware {
         if let Association::Ready(context) = self.association {
             self.association = Association::Occupied(context);
         }
-        if self.count > 0 && self.rows[self.count - 1] == Some(Progress::Recorded) {
-            self.rows[self.count - 1] = Some(Progress::Cancelled);
+        if let Some(Some(latest)) = self.rows[..self.count].last_mut() {
+            latest.cancel_unissued();
         }
         self.delivery.cancel();
+    }
+
+    fn clear(
+        &mut self,
+        round: usize,
+        source: (PhysicalAddress, u32),
+        destination: Option<(PhysicalAddress, u64, u32)>,
+    ) -> Result<(), Error> {
+        if round + 1 != self.count || !self.completed() || !self.delivery.drained() {
+            return Err(Error::Stale);
+        }
+        let (Association::Occupied(context) | Association::Ready(context)) = self.association
+        else {
+            return Err(Error::WrongSource);
+        };
+        if destination != Some((source.0, context, source.1)) {
+            return Err(Error::WrongSource);
+        }
+        self.association = Association::Ready(context);
+        Ok(())
+    }
+
+    fn begin_isolation(
+        &mut self,
+        source: (PhysicalAddress, u32),
+        destination: Option<(PhysicalAddress, u64, u32)>,
+        status: RouteState,
+    ) -> Result<(), Error> {
+        let context = self.context().ok_or(Error::WrongSource)?;
+        if !(matches!(
+            self.association,
+            Association::Retiring(_) | Association::Isolated(_)
+        ) && status == RouteState::Retired)
+            && destination != Some((source.0, context, source.1))
+        {
+            return Err(Error::WrongSource);
+        }
+        if !self.delivery.drained()
+            || self.rows.contains(&Some(Progress::Issuing))
+            || self.rows.contains(&Some(Progress::Awaiting))
+        {
+            return Err(Error::Pending);
+        }
+        if !self.isolated() {
+            self.association = Association::Retiring(context);
+        }
+        Ok(())
+    }
+
+    fn finish_isolation(&mut self) -> Result<(), Error> {
+        match self.association {
+            Association::Retiring(context) => self.association = Association::Isolated(context),
+            Association::Isolated(_) => (),
+            _ => return Err(Error::Stale),
+        }
+        Ok(())
     }
 
     fn row(&mut self, id: ProgrammingId) -> Result<&mut Progress, Error> {
@@ -295,18 +369,13 @@ impl<const N: usize> InterruptSource<N> {
             (_, RouteState::Open) if matches!(action, Drive::Retry) => Ok(()),
             _ => return Err(Error::Pending),
         };
-        let progress = if result.is_ok() && route.state() == RouteState::Open {
-            Progress::Completed
-        } else {
-            Progress::Awaiting
-        };
+        let confirmed = result.is_ok() && route.state() == RouteState::Open;
         self.state.acquire(|state| {
-            let row = state.original(id.binding)?.hardware.row(id)?;
-            if *row != Progress::Issuing {
-                return Err(Error::Stale);
-            }
-            *row = progress;
-            Ok(progress)
+            state
+                .original(id.binding)?
+                .hardware
+                .row(id)?
+                .acknowledge(confirmed)
         })?
     }
 
@@ -330,18 +399,7 @@ impl<const N: usize> InterruptSource<N> {
                 return Err(Error::Stale);
             }
             let hw = &mut b.hardware;
-            if id.round + 1 != hw.count || !hw.completed() || !hw.delivery.drained() {
-                return Err(Error::Stale);
-            }
-            let (Association::Occupied(context) | Association::Ready(context)) = hw.association
-            else {
-                return Err(Error::WrongSource);
-            };
-            if destination != Some((self.controller, context, self.number)) {
-                return Err(Error::WrongSource);
-            }
-            hw.association = Association::Ready(context);
-            Ok(())
+            hw.clear(id.round, self.source(), destination)
         })?
     }
 
@@ -367,25 +425,7 @@ impl<const N: usize> InterruptSource<N> {
                 return Err(Error::Stale);
             }
             let hw = &mut b.hardware;
-            let context = hw.context().ok_or(Error::WrongSource)?;
-            if !(matches!(
-                hw.association,
-                Association::Retiring(_) | Association::Isolated(_)
-            ) && status == RouteState::Retired)
-                && destination != Some((self.controller, context, self.number))
-            {
-                return Err(Error::WrongSource);
-            }
-            if !hw.delivery.drained()
-                || hw.rows.contains(&Some(Progress::Issuing))
-                || hw.rows.contains(&Some(Progress::Awaiting))
-            {
-                return Err(Error::Pending);
-            }
-            if !hw.isolated() {
-                hw.association = Association::Retiring(context);
-            }
-            Ok(())
+            hw.begin_isolation(self.source(), destination, status)
         })??;
         if status != RouteState::Retired {
             unsafe { route.retire() }.map_err(|_| Error::Pending)?;
@@ -395,12 +435,7 @@ impl<const N: usize> InterruptSource<N> {
         }
         self.state.acquire(|state| {
             let hw = &mut state.original(id)?.hardware;
-            match hw.association {
-                Association::Retiring(context) => hw.association = Association::Isolated(context),
-                Association::Isolated(_) => (),
-                _ => return Err(Error::Stale),
-            }
-            Ok(())
+            hw.finish_isolation()
         })?
     }
 }

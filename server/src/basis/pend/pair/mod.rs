@@ -20,7 +20,13 @@ pub struct ReceiptRights(u8);
 
 impl ReceiptRights {
     pub const STATUS: Self = Self(1);
-    pub const FULL: Self = Self(7);
+    const BODY: Self = Self(2);
+    pub(crate) const FORGET: Self = Self(4);
+    pub const FULL: Self = Self(Self::STATUS.0 | Self::BODY.0 | Self::FORGET.0);
+
+    pub(crate) const fn mask(self) -> u8 {
+        self.0
+    }
 }
 
 pub(crate) struct Relation<State> {
@@ -93,7 +99,8 @@ impl<S: Send> Grant<S> {
         let Role::Receipt { rights, audience } = self.role else {
             return None;
         };
-        (audience == current && rights.0 & required == required).then_some(rights.0 & 2 != 0)
+        (audience == current && rights.0 & required == required)
+            .then_some(rights.0 & ReceiptRights::BODY.0 != 0)
     }
 
     pub(crate) fn plan_observation(self, plan: &mut TurnPlan<'_, '_>) -> Option<()> {

@@ -63,7 +63,7 @@ pub struct Route {
     pub(super) open: bool,
     pub(crate) contract: Contract,
     pub(super) inspect: bool,
-    pub(super) requests: record::Slot<record::Incoming, crate::units::contract::Obligation>,
+    pub(super) requests: record::Requests,
 }
 
 pub struct RouteAccess {
@@ -137,7 +137,7 @@ impl pair::Prepared<'_, Route> {
                 open: true,
                 contract,
                 inspect,
-                requests: record::Slot::EMPTY,
+                requests: record::Requests::EMPTY,
             };
             Ok::<_, Error>((route, id))
         })?;
