@@ -1,5 +1,5 @@
 use super::{Cr0, Cr4, StateControl, X86Isa, XsaveReport, avx_xstate, base_xcr0};
-use crate::processor::description::x86_64::isa::Cpuid;
+use metal::processor::description::x86_64::isa::Cpuid;
 
 fn control(edx: u32, ecx: u32, cr0: usize, cr4: usize) -> Option<StateControl> {
     StateControl::select(

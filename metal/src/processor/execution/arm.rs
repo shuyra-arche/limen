@@ -84,6 +84,9 @@ impl UserFrame {
 /// with the original frame borrow. If dispatch rejects it, the vector selects
 /// the original terminal entry without continuing the interrupted context.
 pub unsafe trait Execution {
+    /// # Safety
+    /// Query only on the admitted local processor with its entry controls held.
+    unsafe fn profile_ready() -> bool;
     /// Validate the original interrupted privilege, state and instruction span.
     fn valid_frame(frame: &Frame, span: &core::ops::Range<usize>) -> bool;
     /// # Safety
@@ -138,14 +141,13 @@ pub struct ExecutionSet {
     pub switch: unsafe extern "C" fn(*mut Saved, *const Saved, *const ()),
     pub start_stack: unsafe extern "C" fn(usize, Entry, *const ()) -> !,
     pub initial: fn(usize, Entry) -> Saved,
+    pub profile_ready: unsafe fn() -> bool,
     pub valid_frame: fn(&Frame, &core::ops::Range<usize>) -> bool,
     pub project_dispatcher: unsafe fn(&mut Frame, &Saved),
     pub resume: unsafe fn(&Frame, *mut Saved),
     pub install: unsafe fn(usize, Vectors),
     pub ordinary_irq_stack: unsafe fn() -> Option<usize>,
     pub maskable: unsafe fn() -> bool,
-    pub profile: unsafe fn() -> ProfileControls,
-    pub fixed_width: unsafe fn(bool) -> bool,
     pub integer_user: unsafe fn() -> bool,
     pub enter_user: unsafe extern "C" fn(*mut UserFrame),
 }
@@ -160,14 +162,13 @@ impl ExecutionSet {
             switch: E::SWITCH,
             start_stack: E::START_STACK,
             initial: E::initial,
+            profile_ready: E::profile_ready,
             valid_frame: E::valid_frame,
             project_dispatcher: E::project_dispatcher,
             resume: E::resume,
             install: E::install,
             ordinary_irq_stack: E::ordinary_irq_stack,
             maskable: E::maskable,
-            profile: E::profile,
-            fixed_width: E::fixed_width,
             integer_user: E::integer_user,
             enter_user: E::ENTER_USER,
         }

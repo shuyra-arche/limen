@@ -6,7 +6,7 @@ use crate::processor::{
     treaty::entry::{EntryControl, RuntimeInstallation},
 };
 
-use super::super::{execution, profile, terminal};
+use super::super::{execution, terminal};
 
 impl RuntimeTrap {
     pub(in crate::processor) fn stop_ready(&self) -> bool {
@@ -57,5 +57,5 @@ unsafe impl RuntimeInstallation for RuntimeTrap {
 }
 
 fn profile_ready() -> bool {
-    (unsafe { (execution().maskable)() }) && profile::ready()
+    (unsafe { (execution().maskable)() }) && unsafe { (execution().profile_ready)() }
 }

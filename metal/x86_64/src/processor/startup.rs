@@ -11,7 +11,7 @@ use metal::processor::entry::x86_64::{
 };
 
 unsafe extern "Rust" {
-    static LIMEN_X86_STARTUP: StartupSet;
+    pub(super) static LIMEN_X86_STARTUP: StartupSet;
 }
 
 pub struct LongModeStartup;

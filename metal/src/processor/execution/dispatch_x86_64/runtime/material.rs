@@ -14,26 +14,10 @@ use crate::processor::{
     treaty::Stack,
 };
 
-pub(super) const GDT_ENTRIES: usize = 512;
+use super::super::execution;
+use crate::processor::execution::x86_64::{GDT_ENTRIES, InstalledTables as Layout, RuntimeTables};
 const IRQ_BYTES: usize = 16 * 1024;
 const EMERGENCY_BYTES: usize = 4096;
-
-#[derive(Clone, Copy)]
-pub(super) struct Layout {
-    pub(super) code: u16,
-    pub(super) task: u16,
-    pub(super) user: bool,
-}
-
-impl Layout {
-    pub(super) fn active_gdt_limit(self) -> u16 {
-        self.task + ((2 + 2 * usize::from(self.user)) * size_of::<u64>() - 1) as u16
-    }
-
-    pub(super) fn user_selectors(self) -> (u16, u16) {
-        (self.task + 16 + 3, self.task + 24 + 3)
-    }
-}
 
 pub(in crate::processor::execution) struct Material {
     pub(super) irq: Stack<IRQ_BYTES>,
@@ -96,7 +80,22 @@ impl Material {
     }
 
     pub(super) fn matches(&self) -> bool {
-        self.layout().is_some_and(|layout| self.matches_gdt(layout))
+        self.layout()
+            .is_some_and(|layout| unsafe { (execution().matches_tables)(&self.tables(), layout) })
+    }
+
+    pub(super) fn tables(&self) -> RuntimeTables {
+        RuntimeTables {
+            gdt: self.gdt.get().cast(),
+            idt: self.idt.get().cast(),
+            task: self.task.get().cast(),
+            irq: self.irq.top(),
+            nmi: self.nmi.top(),
+            double_fault: self.double_fault.top(),
+            terminal: self.terminal.top(),
+            user: self.user_stack.map(|s| s.top()),
+            vector: self.vector,
+        }
     }
 
     pub(super) fn layout(&self) -> Option<Layout> {

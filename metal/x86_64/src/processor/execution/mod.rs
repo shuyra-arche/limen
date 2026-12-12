@@ -3,16 +3,17 @@
 use core::arch::{asm, x86_64::__cpuid_count};
 use metal::processor::{description::x86_64::status, execution::x86_64::FXSAVE_BYTES};
 use metal::processor::{
-    entry::x86_64::{Descriptor, Vector},
+    entry::x86_64::{Descriptor, Gate, IDT_ENTRIES, Vector},
     execution::x86_64::{
-        Entry, Execution, ExecutionSet, Frame, ProfileControls, Saved, StartStack, Switch,
-        UserFrame, UserSelectors,
+        Entry, Execution, ExecutionSet, Frame, InstalledTables, ProfileControls, RuntimeTables,
+        Saved, StartStack, Switch, UserFrame, UserSelectors,
     },
 };
 
 mod continuation;
 mod cooperative;
 mod irq;
+mod tables;
 mod user;
 
 unsafe extern "Rust" {
@@ -22,6 +23,11 @@ unsafe extern "Rust" {
 pub struct LongModeExecution;
 
 unsafe impl Execution for LongModeExecution {
+    unsafe fn profile_ready(interrupt: bool) -> bool {
+        crate::execution_profile::Observation::read().is_some_and(|p| {
+            (!interrupt || (!p.flags.nested_task() && !p.flags.virtual_8086())) && p.ready()
+        })
+    }
     fn valid_frame(frame: &Frame, span: &core::ops::Range<usize>) -> bool {
         let flags = status::Flags::from_bits(frame.flags);
         status::CodeSelector::from_bits(frame.cs as u16).ring_zero()
@@ -131,6 +137,18 @@ unsafe impl Execution for LongModeExecution {
         };
     }
 
+    unsafe fn install_tables(
+        storage: &RuntimeTables,
+        failed: fn() -> !,
+    ) -> Option<InstalledTables> {
+        unsafe { tables::install(storage, failed) }
+    }
+    unsafe fn matches_tables(storage: &RuntimeTables, layout: InstalledTables) -> bool {
+        unsafe { tables::matches(storage, layout) }
+    }
+    unsafe fn initialize_idt(slots: *mut [Gate; IDT_ENTRIES]) {
+        unsafe { tables::initialize(slots) }
+    }
     unsafe fn step_user(frame: &mut UserFrame, anchor: usize, selectors: UserSelectors) {
         unsafe { user::step(frame, anchor, selectors) };
     }

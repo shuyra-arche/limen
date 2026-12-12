@@ -31,6 +31,9 @@ pub struct El1Execution;
 
 // The IRQ stack and dispatch are installed explicitly by the Image consumer.
 unsafe impl Execution for El1Execution {
+    unsafe fn profile_ready() -> bool {
+        crate::execution_profile::ready()
+    }
     fn valid_frame(frame: &Frame, span: &core::ops::Range<usize>) -> bool {
         SavedStatus::from_bits(frame.state).el1h()
             && frame.stack.is_multiple_of(16)

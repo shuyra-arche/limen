@@ -4,8 +4,6 @@
 pub(super) mod continuation;
 #[cfg(all(limen_target, target_arch = "x86_64"))]
 pub(super) mod cooperative;
-#[cfg(any(test, all(limen_target, target_arch = "x86_64")))]
-pub(super) mod profile;
 #[cfg(all(limen_target, target_arch = "x86_64"))]
 pub(super) mod runtime;
 #[cfg(all(limen_target, target_arch = "x86_64"))]

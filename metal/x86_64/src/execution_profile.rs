@@ -1,14 +1,16 @@
 //! Admission of the base ABI and exact native asynchronous xstate shapes.
 
-#[cfg(all(limen_target, target_arch = "x86_64"))]
-use super::execution;
-#[cfg(all(limen_target, target_arch = "x86_64"))]
-use crate::processor::description::x86_64::status::Flags;
-use crate::processor::description::x86_64::{
+#[cfg(all(target_arch = "x86_64", target_os = "uefi"))]
+use crate::processor::execution::LongModeExecution;
+#[cfg(all(target_arch = "x86_64", target_os = "uefi"))]
+use metal::processor::description::x86_64::status::Flags;
+use metal::processor::description::x86_64::{
     isa::{X86Extension, X86Isa},
     status::{Cr0, Cr4, XsaveReport},
 };
-use crate::processor::execution::x86_64::{AVX_XCR0, AVX_XSAVE_BYTES};
+#[cfg(all(target_arch = "x86_64", target_os = "uefi"))]
+use metal::processor::execution::x86_64::Execution;
+use metal::processor::execution::x86_64::{AVX_XCR0, AVX_XSAVE_BYTES};
 
 /// Where to check the enabled state components after validating the base controls.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -58,25 +60,25 @@ fn avx_xstate(bits: u64, avx: bool, bytes: u32, ymm: [u32; 4]) -> bool {
 
 /// One local observation of the common native execution profile.
 /// It stays within the immediate masked admission check.
-#[cfg(all(limen_target, target_arch = "x86_64"))]
-pub(in crate::processor::execution) struct Observation {
-    pub(in crate::processor::execution) flags: Flags,
+#[cfg(all(target_arch = "x86_64", target_os = "uefi"))]
+pub(crate) struct Observation {
+    pub(crate) flags: Flags,
     control: StateControl,
     maximum_basic_leaf: u32,
     avx: bool,
 }
 
-#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[cfg(all(target_arch = "x86_64", target_os = "uefi"))]
 impl Observation {
-    pub(in crate::processor::execution) fn read() -> Option<Self> {
-        use crate::processor::description::x86_64::isa::Cpuid;
-        let cpuid = execution().cpuid;
+    pub(crate) fn read() -> Option<Self> {
+        use metal::processor::description::x86_64::isa::Cpuid;
+        let cpuid = LongModeExecution::cpuid;
         let maximum_basic_leaf = cpuid(0, 0)[0];
         if maximum_basic_leaf < 1 {
             return None;
         }
         let [_, _, ecx, edx] = cpuid(1, 0);
-        let controls = unsafe { (execution().controls)() };
+        let controls = unsafe { LongModeExecution::controls() };
         let cr0 = Cr0::from_bits(controls.cr0);
         let cr4 = Cr4::from_bits(controls.cr4);
         let flags = Flags::from_bits(controls.flags);
@@ -94,16 +96,16 @@ impl Observation {
     }
 
     /// XGETBV is permitted only after the original controls and ISA agree.
-    pub(in crate::processor::execution) fn ready(&self) -> bool {
-        use crate::processor::description::x86_64::isa::Cpuid;
+    pub(crate) fn ready(&self) -> bool {
+        use metal::processor::description::x86_64::isa::Cpuid;
         match self.control {
             StateControl::Legacy => true,
             StateControl::Xcr0 => {
                 if self.maximum_basic_leaf < 0x0d {
                     return false;
                 }
-                let bits = unsafe { (execution().xcr0)() };
-                let cpuid = execution().cpuid;
+                let bits = unsafe { LongModeExecution::xcr0() };
+                let cpuid = LongModeExecution::cpuid;
                 if !base_xcr0(bits) {
                     if !avx_xstate(bits, self.avx, cpuid(0x0d, 0)[1], cpuid(0x0d, 2)) {
                         return false;
@@ -111,12 +113,13 @@ impl Observation {
                 }
                 let xsave = X86Isa::describe(Cpuid::Xsave(cpuid(0x0d, 1)[0]));
                 // Both profiles require an empty supervisor set.
-                !xsave.has(X86Extension::SupervisorState) || unsafe { (execution().xss)() == 0 }
+                !xsave.has(X86Extension::SupervisorState)
+                    || unsafe { LongModeExecution::xss() == 0 }
             }
         }
     }
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/processor/execution/x86_64.rs"]
+#[path = "../tests/processor/execution_profile.rs"]
 mod tests;

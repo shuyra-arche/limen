@@ -15,3 +15,6 @@ pub mod processor;
 
 #[cfg(test)]
 extern crate std;
+
+#[cfg(any(test, all(target_arch = "aarch64", target_os = "uefi")))]
+mod execution_profile;

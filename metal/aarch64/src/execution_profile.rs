@@ -1,6 +1,6 @@
 //! Admission of base FP/SIMD and exact SVE and SME save shapes.
 
-use crate::processor::description::aarch64::{
+use metal::processor::description::aarch64::{
     isa::{Aarch64Extension, Aarch64Isa},
     status::Cpacr,
 };
@@ -37,10 +37,11 @@ fn sme_128_allowed(isa: Aarch64Isa, access: Cpacr, pfr1: u64) -> bool {
 
 /// Qualify the ordinary ABI and the native state it can be interrupted in.
 /// The caller has checked the actual EL1 context and its ordinary mask.
-#[cfg(all(limen_target, target_arch = "aarch64"))]
-pub(in crate::processor::execution) fn ready() -> bool {
-    let native = super::execution();
-    let controls = unsafe { (native.profile)() };
+#[cfg(all(target_arch = "aarch64", target_os = "uefi"))]
+pub(crate) fn ready() -> bool {
+    use crate::processor::execution::El1Execution;
+    use metal::processor::execution::arm::Execution;
+    let controls = unsafe { El1Execution::profile() };
     let isa = Aarch64Isa::describe(controls.features);
     let access = Cpacr::from_bits(controls.access);
     if base_simd(isa, access) {
@@ -50,9 +51,9 @@ pub(in crate::processor::execution) fn ready() -> bool {
     if !streaming && !sve_128_allowed(isa, access, controls.additional) {
         return false;
     }
-    unsafe { (native.fixed_width)(streaming) }
+    unsafe { El1Execution::fixed_width(streaming) }
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/processor/execution/aarch64.rs"]
+#[path = "../tests/processor/execution_profile.rs"]
 mod tests;

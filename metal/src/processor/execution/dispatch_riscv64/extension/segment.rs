@@ -12,7 +12,7 @@ use crate::processor::{
     },
 };
 
-use super::super::{execution, profile};
+use super::super::execution;
 use super::{Body, Component, Group};
 
 /// One exact native component and its independent, exclusive save area.
@@ -181,7 +181,7 @@ impl Segment<'_> {
         processor: ProcessorId,
     ) -> Option<usize> {
         if self.processor() != processor
-            || !profile::integer(machine::status())
+            || !(execution().integer)(machine::status())
             || self.recovery.is_some()
             || self.peer.is_some()
             || self.uses_first_fault()
@@ -253,7 +253,7 @@ unsafe impl NativeSegment for Segment<'_> {
     unsafe fn run(&mut self, suspend: &mut dyn FnMut()) -> Option<usize> {
         let processor = try_current_processor()?;
         if (processor != self.processor() && self.peer != Some(processor))
-            || !profile::integer(machine::status())
+            || !(execution().integer)(machine::status())
         {
             return None;
         }

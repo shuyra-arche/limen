@@ -18,7 +18,7 @@ use crate::processor::{
     },
 };
 
-use super::{execution, profile};
+use super::execution;
 
 pub use crate::processor::execution::riscv64::extension::{Body, Pause};
 pub use floating::Floating;
@@ -75,7 +75,7 @@ impl Component {
 }
 
 fn described<'a>(cpus: &RiscvCpus<'a>) -> Option<(ProcessorId, RiscvIsa<'a>)> {
-    if !profile::integer(machine::status()) {
+    if !(execution().integer)(machine::status()) {
         return None;
     }
     let id = try_current_processor()?;

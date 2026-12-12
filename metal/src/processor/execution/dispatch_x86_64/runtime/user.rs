@@ -54,7 +54,7 @@ impl User {
             return None;
         }
         let layout = runtime.material.layout()?;
-        let (code, data) = layout.user_selectors();
+        let (code, data) = layout.user?;
         let anchor = runtime.material.user_stack?.top() - USER_ANCHOR_BYTES;
         let selectors = UserSelectors {
             kernel_code: layout.code,

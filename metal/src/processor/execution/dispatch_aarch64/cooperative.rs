@@ -3,5 +3,5 @@
 use crate::processor::executor::aarch64::entry::masked_stack;
 
 pub(in crate::processor::execution) fn ready() -> bool {
-    masked_stack() && super::profile::ready()
+    masked_stack() && unsafe { (super::execution().profile_ready)() }
 }

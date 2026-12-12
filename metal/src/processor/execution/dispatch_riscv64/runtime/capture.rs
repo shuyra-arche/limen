@@ -14,7 +14,7 @@ use crate::{
     },
 };
 
-use super::super::{continuation::Frame, execution, extension::Segment, profile};
+use super::super::{continuation::Frame, execution, extension::Segment};
 
 const INTERRUPT: usize = 1 << (usize::BITS - 1);
 const SOFTWARE_CAUSE: usize = INTERRUPT | 1;
@@ -86,7 +86,7 @@ fn select_return(
 
 pub(super) extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
     let status = Status::from_bits(frame.status);
-    if !status.previous_supervisor() || !profile::integer(status) {
+    if !status.previous_supervisor() || !(execution().integer)(status) {
         return false;
     }
     let Some((processor, runtime)) = local::interrupt_local() else {

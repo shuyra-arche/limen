@@ -24,11 +24,11 @@ pub(crate) mod terminal;
 #[cfg(not(limen_target))]
 pub(super) mod unavailable;
 
-#[cfg(any(test, all(limen_target, target_arch = "aarch64")))]
+#[cfg(all(limen_target, target_arch = "aarch64"))]
 pub(crate) mod dispatch_aarch64;
-#[cfg(any(test, all(limen_target, target_arch = "riscv64")))]
+#[cfg(all(limen_target, target_arch = "riscv64"))]
 pub(crate) mod dispatch_riscv64;
-#[cfg(any(test, all(limen_target, target_arch = "x86_64")))]
+#[cfg(all(limen_target, target_arch = "x86_64"))]
 pub(crate) mod dispatch_x86_64;
 
 // Native execution is selected once. Host tests compile only pure profiles.

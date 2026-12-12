@@ -87,6 +87,7 @@ const _: () = {
 /// original supervisor caller. Callers retain the storage, admission and
 /// authority for any installation, resume or component transfer.
 pub unsafe trait Execution {
+    fn integer(status: crate::processor::description::riscv64::status::Status) -> bool;
     /// Validate the original interrupted privilege, state and instruction span.
     fn valid_frame(frame: &Frame, span: &core::ops::Range<usize>) -> bool;
     /// # Safety
@@ -147,6 +148,7 @@ pub struct ExecutionSet {
     pub float_single: Registers,
     pub float_double: Registers,
     pub vector_registers: Registers,
+    pub integer: fn(crate::processor::description::riscv64::status::Status) -> bool,
     pub valid_frame: fn(&Frame, &core::ops::Range<usize>) -> bool,
     pub project_dispatcher: unsafe fn(&mut Frame, &Saved),
     pub resume: unsafe fn(&Frame, *mut Saved),
@@ -173,6 +175,7 @@ impl ExecutionSet {
             float_single: E::FLOAT_SINGLE,
             float_double: E::FLOAT_DOUBLE,
             vector_registers: E::VECTOR_REGISTERS,
+            integer: E::integer,
             valid_frame: E::valid_frame,
             project_dispatcher: E::project_dispatcher,
             resume: E::resume,

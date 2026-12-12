@@ -41,6 +41,9 @@ mod vector;
 pub struct SupervisorExecution;
 
 unsafe impl Execution for SupervisorExecution {
+    fn integer(status: metal::processor::description::riscv64::status::Status) -> bool {
+        crate::execution_profile::integer(status)
+    }
     fn valid_frame(frame: &Frame, span: &core::ops::Range<usize>) -> bool {
         let status = Status::from_bits(frame.status);
         span.contains(&frame.pc)

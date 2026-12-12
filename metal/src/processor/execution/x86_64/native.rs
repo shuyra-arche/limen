@@ -2,9 +2,33 @@
 
 use core::mem::offset_of;
 
-use crate::processor::entry::x86_64::{Descriptor, Vector};
+use crate::processor::entry::x86_64::{Descriptor, Gate, IDT_ENTRIES, TaskState, Vector};
 
 use super::{AVX_XSAVE_BYTES, FXSAVE_BYTES};
+
+pub const GDT_ENTRIES: usize = 512;
+
+/// Original resident storage. Only the one-time local installer may initialize it.
+pub struct RuntimeTables {
+    pub gdt: *mut [u64; GDT_ENTRIES],
+    pub idt: *mut [Gate; IDT_ENTRIES],
+    pub task: *mut TaskState,
+    pub irq: usize,
+    pub nmi: usize,
+    pub double_fault: usize,
+    pub terminal: usize,
+    pub user: Option<usize>,
+    pub vector: u8,
+}
+
+/// Confirmed selectors and extent, without any installation authority.
+#[derive(Clone, Copy)]
+pub struct InstalledTables {
+    pub code: u16,
+    pub task: u16,
+    pub user: Option<(u16, u16)>,
+    pub limit: u16,
+}
 
 pub const USER_ANCHOR_BYTES: usize = 32;
 pub const USER_CALL: u64 = 0x100;
@@ -99,6 +123,9 @@ pub struct ProfileControls {
 /// the original frame. User entry must return to its original supervisor
 /// caller and restore its MSRs and local registers.
 pub unsafe trait Execution {
+    /// # Safety
+    /// Query only on the admitted local processor with its entry controls held.
+    unsafe fn profile_ready(interrupt: bool) -> bool;
     /// Validate the original interrupted privilege, state and instruction span.
     fn valid_frame(frame: &Frame, span: &core::ops::Range<usize>) -> bool;
     /// # Safety
@@ -143,6 +170,21 @@ pub unsafe trait Execution {
     unsafe fn install_task(gdt: Descriptor, task: u16);
 
     /// # Safety
+    /// The masked local installer exclusively owns these disjoint resident
+    /// tables and stacks. Keep the old GDT readable, stable and mapped.
+    /// Reject only before the first hardware write. After it, either confirm
+    /// the complete installation or invoke the permanent terminal path.
+    unsafe fn install_tables(tables: &RuntimeTables, failed: fn() -> !) -> Option<InstalledTables>;
+
+    /// # Safety
+    /// Inspect only the original tables with their published layout.
+    unsafe fn matches_tables(tables: &RuntimeTables, layout: InstalledTables) -> bool;
+
+    /// # Safety
+    /// Initialize the original early IDT once before any processor uses it.
+    unsafe fn initialize_idt(slots: *mut [Gate; IDT_ENTRIES]);
+
+    /// # Safety
     /// The caller owns the original User and supervisor frames, checked
     /// mappings, live IST and anchor, and the exclusive syscall controls.
     unsafe fn step_user(frame: &mut UserFrame, anchor: usize, selectors: UserSelectors);
@@ -153,20 +195,16 @@ pub struct ExecutionSet {
     dispatch: Dispatch,
     pub switch: Switch,
     pub start_stack: StartStack,
-    pub irq_vector: Vector,
     pub initial: fn(usize, Entry) -> Saved,
     pub flags: fn() -> usize,
-    pub task_selector: fn() -> u16,
-    pub user_fault_vector: fn(u8) -> usize,
-    pub cpuid: fn(u32, u32) -> [u32; 4],
-    pub controls: unsafe fn() -> ProfileControls,
-    pub xcr0: unsafe fn() -> u64,
-    pub xss: unsafe fn() -> u64,
     pub integer_user: unsafe fn() -> bool,
+    pub profile_ready: unsafe fn(bool) -> bool,
     pub valid_frame: fn(&Frame, &core::ops::Range<usize>) -> bool,
     pub project_dispatcher: unsafe fn(&mut Frame, &Saved),
     pub resume: unsafe fn(&Frame, *mut Saved),
-    pub install_task: unsafe fn(Descriptor, u16),
+    pub install_tables: unsafe fn(&RuntimeTables, fn() -> !) -> Option<InstalledTables>,
+    pub matches_tables: unsafe fn(&RuntimeTables, InstalledTables) -> bool,
+    pub initialize_idt: unsafe fn(*mut [Gate; IDT_ENTRIES]),
     pub step_user: unsafe fn(&mut UserFrame, usize, UserSelectors),
 }
 
@@ -178,20 +216,16 @@ impl ExecutionSet {
             dispatch,
             switch: E::SWITCH,
             start_stack: E::START_STACK,
-            irq_vector: E::IRQ_VECTOR,
             initial: E::initial,
             flags: E::flags,
-            task_selector: E::task_selector,
-            user_fault_vector: E::user_fault_vector,
-            cpuid: E::cpuid,
-            controls: E::controls,
-            xcr0: E::xcr0,
-            xss: E::xss,
             integer_user: E::integer_user,
+            profile_ready: E::profile_ready,
             valid_frame: E::valid_frame,
             project_dispatcher: E::project_dispatcher,
             resume: E::resume,
-            install_task: E::install_task,
+            install_tables: E::install_tables,
+            matches_tables: E::matches_tables,
+            initialize_idt: E::initialize_idt,
             step_user: E::step_user,
         }
     }

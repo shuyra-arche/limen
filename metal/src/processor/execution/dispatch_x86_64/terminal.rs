@@ -4,7 +4,6 @@ use crate::processor::entry::x86_64::{Observation, Terminal, TerminalSet};
 use crate::processor::{
     entry::x86_64::{Descriptor, Gate, IDT_ENTRIES},
     execution::terminal::trap as diagnostic,
-    executor::x86_64::entry::current_code,
 };
 
 unsafe extern "Rust" {
@@ -45,18 +44,8 @@ static mut IDT: core::mem::MaybeUninit<[Gate; IDT_ENTRIES]> = core::mem::MaybeUn
 /// No CPU may use the diagnostic IDT until its initialization completes.
 /// The current code selector and gates must remain usable by all entries.
 pub(crate) unsafe fn initialize() {
-    let selector = current_code();
-    let slots = (&raw mut IDT).cast::<Gate>();
-    for index in 0..IDT_ENTRIES {
-        let addr = vector_address(index as u8);
-        let gate = (operations().gate)(addr, selector, 0);
-        unsafe { slots.add(index).write(gate) };
-    }
+    unsafe { (super::execution().initialize_idt)((&raw mut IDT).cast()) };
     load_idt();
-}
-
-pub(in crate::processor) fn vector_address(vector: u8) -> usize {
-    operations().vector_address(vector)
 }
 
 fn report(observation: Observation) -> ! {

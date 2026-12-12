@@ -12,7 +12,7 @@ use crate::{
     },
 };
 
-use super::super::{execution, profile};
+use super::super::execution;
 
 impl RuntimeTrap {
     pub(in crate::processor) fn ordinary_context(&self) -> bool {
@@ -42,7 +42,7 @@ unsafe impl RuntimeInstallation for RuntimeTrap {
     type Controls = machine::Entry;
 
     fn qualified(&self) -> bool {
-        profile::integer(machine::status()) && supervisor::all_masked()
+        (execution().integer)(machine::status()) && supervisor::all_masked()
     }
 
     fn required(&self) -> Self::Controls {

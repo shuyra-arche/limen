@@ -21,7 +21,7 @@ use crate::{
     },
 };
 
-use super::super::{continuation::Frame, execution, profile};
+use super::super::{continuation::Frame, execution};
 
 const USER_ECALL: usize = 8;
 const TIMER_CAUSE: usize = (1 << (usize::BITS - 1)) | 5;
@@ -573,7 +573,7 @@ impl RuntimeTrap {
         let owner = local::ordinary_local().ok_or(UserError::Context)?;
         let status = machine::status();
         if !owner.runtime().is_some_and(|active| ptr::eq(self, active))
-            || !profile::integer(status)
+            || !(execution().integer)(status)
             || !supervisor::enabled_covered(source.software, source.timer, source.external)
             || status.bits() & SUPERVISOR_USER_MEMORY != 0
             || !native::trap_storage_integer()
@@ -598,7 +598,7 @@ pub(super) extern "C" fn capture(frame: &Frame, cause: usize) -> *const Frame {
     let Some((processor, runtime)) = local::interrupt_local() else {
         return ptr::null();
     };
-    if status.previous_supervisor() || !profile::integer(status) {
+    if status.previous_supervisor() || !(execution().integer)(status) {
         return ptr::null();
     }
     // Only that verified hart may read its armed caller window.

@@ -6,8 +6,6 @@ pub(super) mod continuation;
 pub(super) mod cooperative;
 #[cfg(all(limen_target, target_arch = "riscv64"))]
 pub(in crate::processor) mod extension;
-#[cfg(any(test, all(limen_target, target_arch = "riscv64")))]
-pub(super) mod profile;
 #[cfg(all(limen_target, target_arch = "riscv64"))]
 pub(super) mod runtime;
 #[cfg(all(limen_target, target_arch = "riscv64"))]

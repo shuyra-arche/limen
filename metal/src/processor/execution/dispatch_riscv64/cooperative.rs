@@ -2,14 +2,17 @@
 
 use crate::{interrupt::riscv64::internal::supervisor, processor::executor::local};
 
-use super::profile;
+use super::execution;
+use crate::{
+    memory::mmu::internal::riscv64::context::Context, processor::executor::riscv64::entry::status,
+};
 
 #[cfg(any(target_feature = "v", target_feature = "zve32x"))]
 compile_error!("cooperative RV64 requires ordinary code generation without vector instructions");
 
 /// The native integer-only switch is valid in the verified Bare environment.
 pub(in crate::processor::execution) fn ready() -> bool {
-    profile::ready()
+    (execution().integer)(status()) && Context::current() == Some(Context::BARE)
         // The switch keeps SIE masked. An individually enabled source needs
         // the verified, permanent runtime entry to receive it on either side.
         && (supervisor::all_masked()
@@ -25,7 +28,7 @@ pub(in crate::processor::execution) fn ready_in(
     context: crate::memory::mmu::treaty::Context,
 ) -> bool {
     context.is_current()
-        && profile::integer(crate::processor::executor::riscv64::entry::status())
+        && (execution().integer)(crate::processor::executor::riscv64::entry::status())
         && supervisor::all_masked()
 }
 
@@ -37,5 +40,5 @@ pub(in crate::processor::execution) fn rooted_stop_floor(
 ) -> bool {
     context.root().is_some()
         && context.is_current()
-        && profile::integer(crate::processor::executor::riscv64::entry::status())
+        && (execution().integer)(crate::processor::executor::riscv64::entry::status())
 }
