@@ -4,12 +4,12 @@ use core::cmp::Ordering;
 
 use metal::model::{ByteLength, PhysicalRange};
 
-use crate::{
+use crate::utils::{
+    identity::treaty::Slot,
     index::{Insertion as Position, Tree},
-    utils::identity::treaty::Slot,
 };
 
-pub(super) use crate::index::Link;
+pub(super) use crate::utils::index::Link;
 
 use super::{Error, Region};
 

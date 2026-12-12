@@ -3,9 +3,9 @@
 use core::cmp::Ordering;
 use limen_treaty::model::{PageOffset, PageRange};
 
-use crate::{
+use crate::utils::{
+    identity::treaty::{Entry, Generation, GenerationTable, Key, ReserveError},
     index::{Insertion, Link, Tree},
-    utils::identity::treaty::{Entry, Generation, GenerationTable, Key, ReserveError},
 };
 
 use super::super::{Error, FlatId, FlatTurn};

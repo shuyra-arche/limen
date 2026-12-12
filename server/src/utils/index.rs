@@ -369,5 +369,5 @@ impl Tree {
 }
 
 #[cfg(test)]
-#[path = "../tests/metal/index.rs"]
+#[path = "../../tests/utils/index.rs"]
 mod tests;

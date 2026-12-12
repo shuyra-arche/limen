@@ -3,9 +3,9 @@
 use core::{mem, num::NonZeroU64};
 
 use {
-    crate::{
+    crate::utils::{
+        identity::treaty::Slot,
         index::{Link, Tree},
-        utils::identity::treaty::Slot,
     },
     metal::processor::treaty::{DispatchError, DispatchSet, ProcessorId},
 };

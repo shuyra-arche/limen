@@ -1,5 +1,5 @@
 use super::*;
-use crate::index::Color;
+use crate::utils::index::Color;
 
 pub(in crate::allocator) fn verify(directory: &Directory, regions: &[Region]) {
     fn walk(
