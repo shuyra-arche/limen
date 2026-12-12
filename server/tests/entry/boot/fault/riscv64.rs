@@ -100,11 +100,12 @@ impl Layout {
         assert!((layout.text_start..layout.text_end).contains(&layout.entry));
         assert!(layout.bss_end.checked_sub(layout.bss_start).unwrap() > 8);
         assert!(layout.bss_start.is_multiple_of(8) && layout.bss_end.is_multiple_of(8));
-        assert!(
-            layout.bss_start <= major_start
-                && major_start < layout.major_top
-                && layout.major_top <= layout.bss_end
-        );
+        // The NOLOAD section also owns both guarded image stacks. Only
+        // the suffix after Early Terminal participates in the clear.
+        let bss = file.section_by_name(".bss").unwrap();
+        assert_eq!(bss.address().checked_add(bss.size()), Some(layout.bss_end));
+        assert!(layout.image_start <= bss.address() && bss.address() < major_start);
+        assert!(major_start < layout.major_top && layout.major_top < layout.bss_start);
         assert!(major_start.is_multiple_of(16) && layout.major_top.is_multiple_of(16));
         assert!(layout.image_start <= layout.text_start && layout.bss_end <= layout.image_end);
         layout
@@ -374,7 +375,7 @@ fn bss_clear_traps_on_the_original_major_stack() {
     assert!(layout.image_start <= scratch && scratch.checked_add(8).unwrap() <= layout.image_end);
     assert!(scratch + 8 <= layout.bss_start || scratch >= layout.bss_end);
     assert!(emergency.is_multiple_of(16));
-    assert!((layout.image_start..=layout.image_end).contains(&emergency));
+    assert!(layout.major_top < emergency && emergency <= layout.bss_start);
     assert_eq!(first, 0);
     assert_eq!(last, WITNESS);
 
