@@ -1,6 +1,6 @@
 //! Prepare an admitted QEMU machine and its run-specific boot material.
 use crate::platform::{self, Machine, Purpose};
-use crate::{Result, evidence};
+use crate::{Result, evidence, require};
 use std::{path::Path, process::Command};
 
 mod boot;
@@ -81,10 +81,25 @@ fn transport(command: &mut Command, machine: &Machine, directory: &Path, observe
 
 /// Construct and record the selected machine without starting it.
 pub fn prepare(image: &Path, purpose: Purpose, directory: &Path, observe: bool) -> Result<Command> {
+    prepare_with_input(image, purpose, directory, observe, None)
+}
+
+/// Supply a bounded test argument without changing the linked image.
+pub fn prepare_with_input(
+    image: &Path,
+    purpose: Purpose,
+    directory: &Path,
+    observe: bool,
+    input: Option<&str>,
+) -> Result<Command> {
+    if input.is_some() {
+        require(
+            purpose == Purpose::Test,
+            "arguments are only supported for tests",
+        )?;
+    }
     let machine = platform::read(image, purpose)?;
-    evidence::json(
-        &directory.join("platform.json"),
-        &serde_json::json!({
+    let mut record = serde_json::json!({
             "architecture": machine.architecture,
             "purpose": purpose.name(),
             "firmware": format!("{:?}", machine.platform.firmware),
@@ -96,10 +111,16 @@ pub fn prepare(image: &Path, purpose: Purpose, directory: &Path, observe: bool) 
             "serial": format!("{:?}", machine.platform.serial),
             "devices": machine.devices,
             "image_sha256": evidence::digest(image)?,
-        }),
-    )?;
+    });
+    if let Some(value) = input {
+        record["input"] = value.into();
+    }
+    evidence::json(&directory.join("platform.json"), &record)?;
     let qemu = qemu::Qemu::select(machine.architecture)?;
-    let command = command(&qemu, &machine, image, directory, observe)?;
+    let mut command = command(&qemu, &machine, image, directory, observe)?;
+    if let Some(input) = input {
+        boot::input(&mut command, machine.platform.firmware, directory, input)?;
+    }
     qemu.record(directory)?;
     Ok(command)
 }

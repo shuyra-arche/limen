@@ -19,7 +19,7 @@ fn run(case: &str, expected_prefix: &str, cause: usize) -> (String, String) {
     let runner = env::var("LIMEN_TEST_RUNNER").unwrap();
     let config = format!(
         "target.{target}.runner={}",
-        serde_json::to_string(&[runner.as_str(), "native"]).unwrap()
+        serde_json::to_string(&[runner.as_str(), "native", "--input", case]).unwrap()
     );
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../..")
@@ -39,7 +39,6 @@ fn run(case: &str, expected_prefix: &str, cause: usize) -> (String, String) {
             .args(["test", "--locked", "--manifest-path"])
             .arg(root.join("verify/Cargo.toml"))
             .args(["-p", "x86_64-guest", "--test", "ipi", "--target", &target])
-            .env("LIMEN_X86_TRAP_CASE", case)
             .env("LIMEN_TEST_EVIDENCE", &evidence);
         match profile.as_str() {
             "debug" => {}

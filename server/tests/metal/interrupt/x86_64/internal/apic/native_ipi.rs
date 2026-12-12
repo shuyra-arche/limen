@@ -72,8 +72,11 @@ static NMI_READY: AtomicUsize = AtomicUsize::new(0);
 static NMI_RESUME: AtomicUsize = AtomicUsize::new(0);
 static NMI_LIMIT: AtomicUsize = AtomicUsize::new(0);
 
+pub(crate) static CASES: guest::Cases =
+    guest::Cases::new(&["nmi", "double-fault", "kernel-user-gate"]);
+
 fn terminal_case() -> Option<&'static str> {
-    option_env!("LIMEN_X86_TRAP_CASE")
+    CASES.selected()
 }
 
 #[unsafe(naked)]

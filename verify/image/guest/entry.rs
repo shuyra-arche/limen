@@ -5,6 +5,7 @@ macro_rules! entry {
         platform: $platform:expr,
         $(prepare: $prepare:expr,)?
         $(major: ($stack:expr, $nodes:expr),)?
+        $(before: $before:expr,)?
         test: collected $(=> $after:expr)?,
     ) => {
         $crate::entry! {
@@ -12,6 +13,7 @@ macro_rules! entry {
                 platform: $platform,
                 $(prepare: $prepare,)?
                 $(major: ($stack, $nodes),)?
+                $(before: $before,)?
             ]
             collected $(=> $after)?;
         }
@@ -72,6 +74,7 @@ macro_rules! entry {
             platform: $platform:expr,
             $(prepare: $prepare:expr,)?
             $(major: ($stack:expr, $nodes:expr),)?
+            $(before: $before:expr,)?
         ]
         [$($item:item)*]
         $purpose:expr, $harness:path, $operation:expr
@@ -128,6 +131,7 @@ macro_rules! entry {
 
         #[unsafe(no_mangle)]
         extern "Rust" fn limen_platform_ready(boot: $crate::Boot<'_>) -> ! {
+            $(($before)(&boot);)?
             collected();
             let operation: fn($crate::Boot<'_>) = $operation;
             operation(boot);

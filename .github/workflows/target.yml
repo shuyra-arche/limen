@@ -83,9 +83,11 @@ jobs:
           set -euo pipefail
           cargo test --locked --manifest-path verify/Cargo.toml \
             -p machine-observer --target x86_64-unknown-linux-gnu \
-            --tests --no-fail-fast -- --test-threads=1 \
+            --tests --no-fail-fast -- --test-threads=2 \
             2>&1 | tee .integration/stages/observers.log
 
+      # The outer Host Cargo invocation has finished. Reuse the guest
+      # artifacts from its nested builds without reusing any evidence.
       - name: Run ordinary guests
         id: guests
         if: ${{ !cancelled() && steps.runner.outcome == 'success' }}
@@ -96,7 +98,7 @@ jobs:
           config="target.$LIMEN_TEST_TARGET.runner=['$LIMEN_TEST_RUNNER','native','--evidence-root','$evidence']"
           profile=()
           if [[ "$LIMEN_TEST_PROFILE" == release ]]; then profile+=(--release); fi
-          cargo -Z panic-abort-tests --config "$config" test --locked \
+          cargo -Z panic-abort-tests --config "$config" test --locked --target-dir verify/target/observed \
             --manifest-path verify/Cargo.toml -p kernel-guest -p "$LIMEN_TEST_ARCH-guest" \
             --target "$LIMEN_TEST_TARGET" --tests --no-fail-fast "${profile[@]}" \
             2>&1 | tee .integration/stages/guests.log
@@ -123,7 +125,7 @@ jobs:
           config="target.$LIMEN_TEST_TARGET.runner=['$LIMEN_TEST_RUNNER','native','--evidence-root','$evidence']"
           profile=()
           if [[ "$LIMEN_TEST_PROFILE" == release ]]; then profile+=(--release); fi
-          cargo -Z panic-abort-tests --config "$config" test --locked \
+          cargo -Z panic-abort-tests --config "$config" test --locked --target-dir verify/target/observed \
             --manifest-path verify/Cargo.toml -p module-guest \
             --target "$LIMEN_TEST_TARGET" --tests --no-fail-fast "${profile[@]}" \
             2>&1 | tee .integration/stages/module.log

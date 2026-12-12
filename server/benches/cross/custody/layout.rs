@@ -128,12 +128,13 @@ pub fn report() {
         "InternalPeer" => mmu::internal::Peer,
         "OwnedTable" => mmu::internal::OwnedTable<cell::table::CellPage>,
         "OwnedBranch" => mmu::internal::OwnedBranch<cell::table::CellPage>,
+    }
+    #[cfg(target_arch = "x86_64")]
+    rows! {
         "VtdTable" => mmu::table::TableStore<cell::table::CellPage, metal_x86_64::mmu::vtd::translation::Format>,
         "VtdBranch" => mmu::table::TableBranch<cell::table::CellPage, metal_x86_64::mmu::vtd::translation::Format>,
         "AmdViTable" => mmu::table::TableStore<cell::table::CellPage, metal_x86_64::mmu::amdvi::translation::Format>,
         "AmdViBranch" => mmu::table::TableBranch<cell::table::CellPage, metal_x86_64::mmu::amdvi::translation::Format>,
-        "SmmuTable" => mmu::table::TableStore<cell::table::CellPage, metal_aarch64::mmu::smmu::translation::Format>,
-        "SmmuBranch" => mmu::table::TableBranch<cell::table::CellPage, metal_aarch64::mmu::smmu::translation::Format>,
         "VtdDirectory" => metal_x86_64::mmu::vtd::directory::Table,
         "VtdBinding" => Option<metal_x86_64::mmu::vtd::binding::Binding>,
         "VtdSequence" => metal_x86_64::mmu::vtd::binding::Sequence,
@@ -142,10 +143,17 @@ pub fn report() {
         "AmdViCompletion" => metal_x86_64::mmu::amdvi::queue::Completion,
         "AmdViBinding" => Option<metal_x86_64::mmu::amdvi::binding::Binding>,
         "AmdViAdmissions" => metal_x86_64::mmu::amdvi::binding::Admissions,
+    }
+    #[cfg(target_arch = "aarch64")]
+    rows! {
+        "SmmuTable" => mmu::table::TableStore<cell::table::CellPage, metal_aarch64::mmu::smmu::translation::Format>,
+        "SmmuBranch" => mmu::table::TableBranch<cell::table::CellPage, metal_aarch64::mmu::smmu::translation::Format>,
         "SmmuEntry" => metal_aarch64::mmu::smmu::directory::Entry,
         "SmmuQueue" => metal_aarch64::mmu::smmu::queue::Ring,
         "SmmuBinding" => Option<metal_aarch64::mmu::smmu::Binding>,
         "SmmuSequence" => metal_aarch64::mmu::smmu::Sequence,
+    }
+    rows! {
         "CellPage" => cell::table::CellPage,
         "CellStorage" => cell::CellStorage,
         "PrivateCell" => cell::PrivateCell,

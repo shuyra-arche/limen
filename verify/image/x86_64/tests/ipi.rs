@@ -13,7 +13,7 @@ mod scenario;
 
 guest::entry! {
     platform: platform::Platform::native(2),
-    prepare: fixture::q35::prepare_minor,
+    prepare: || { scenario::CASES.prepare()?; fixture::q35::prepare_minor() },
     test: |boot| {
         scenario::check(boot);
     },
