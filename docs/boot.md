@@ -36,14 +36,16 @@ On RV64 the image links its materials with `limen_riscv_major!` and supplies
 the protection, local registers, SBI transport and MMU operations selected by
 its Platform. It selects local interrupt and Sstc registers with
 `limen_supervisor_interrupts!`.
-OpenSBI enters
-one major Hart. The entry loads the linked stack pointer and installs the
-diagnostic vector, then clears BSS using registers alone before calling Rust.
+OpenSBI enters one major Hart. The entry loads the linked stack pointer and
+installs the diagnostic vector, then clears BSS using registers alone before
+calling Rust.
 UEFI images define `limen_processor_registers!` and bind one translation
 provider with `limen_arm_translation!` or `limen_x86_translation!`. RV64
 selects its provider through `limen_riscv_translation!` at major entry.
 Each selection covers observation, root preparation, actual installation
-and local maintenance together. AArch64 also binds `limen_cache_publication!`.
+and local maintenance together. The QEMU Server images bind device
+ordering through
+`limen_device_barrier!`. AArch64 separately binds `limen_cache_publication!`.
 UEFI hands off its statically supplied `MajorMaterial`.
 AArch64 images select the native major and minor EL1 entry with
 `limen_arm_startup!(metal_platform::qemu::machine::El1Startup)`. This selection
@@ -111,11 +113,13 @@ minor can still enter. [Launch state and safety contract](../metal/src/processor
 ## Adding a backend
 
 AArch64's [native startup](../metal/aarch64/src/processor/startup.rs) uses
-the Image-selected [entry contract](../metal/src/processor/entry/arm.rs).
+the Image-selected [entry contract](../metal/src/processor/entry/arm/mod.rs).
 Its Minor entry acquires and claims the Server's original publication
 using the supplied layout, then branches on the supplied stack.
-The RV64 and x86_64 startup instructions currently live under
-`metal/src/processor/executor/<arch>/`.
+The [RV64 startup](../metal/riscv64/standard/src/processor/startup.rs)
+owns the SBI entry and HSM trampoline. The
+[x86_64 startup](../metal/x86_64/src/processor/startup.rs) owns the UEFI
+stack transfer, hardware identity check and SIPI reset entry.
 Keep each native entry's instructions and operands in its Rust naked function.
 Refer to Rust-owned entries and storage with `sym`, sizes and offsets with
 `const`, and align the function when required by the CPU. Export a fixed name
@@ -127,17 +131,16 @@ actual loader, not an additional ELF-style linker script.
 
 Platform Handoff interprets SBI and UEFI inputs and retains their original
 descriptions. Boot composes those facts with the verified machine entry.
-Processor's shared Executor `startup/major.rs` qualifies the initial stack;
-`startup/entry.rs` rechecks and installs the local environment for both
-startup paths using `<arch>/entry.rs`. Each selected Executor backend has
-separate `entry.rs`, `local.rs` and `protection.rs` for the native entry
-controls, local address/stack, and original mask restoration. The shared
-protection retains the exact native Mask across nested windows. The native
-mask and restore operations implement the Processor-scoped Masking trait in
-`processor/treaty/protection.rs`; the selected implementation supplies its
-associated mask type statically. Other domains use the admitted Protection,
-not its raw native operation contract.
-`processor/treaty/entry.rs` defines EntryControl: the native representation,
+The shared [Major](../metal/src/processor/executor/startup/major.rs)
+qualifies the initial stack. Both paths use the shared
+[entry checks](../metal/src/processor/executor/startup/entry.rs) and the
+selected ABI adapter to install the local environment. Each backend supplies
+the native register operations in `processor/local.rs` and the mask and
+restore operations in `processor/protection.rs`. The shared
+[protection contract](../metal/src/processor/protection.rs) retains the
+outer window's original mask across nested windows.
+
+[EntryControl](../metal/src/processor/treaty/entry.rs) defines the native representation,
 initial profile requirements and actual readback. Startup and ordinary
 admission retain the independent stack and installed-control checks. The
 LocalAddress contract names the original resident storage, while
@@ -149,9 +152,10 @@ Processor owns the resident minor
 launch and the local execution environment. Execution Terminal owns the
 terminating exception vectors and emergency stack. The handoff
 carries the platform's terminal output and reset operations into Execution.
-DTB and ACPI are owned by Platform Description.
-SBI, PSCI and UEFI operations are owned by Platform Firmware. The platform
-image supplies device addresses and startup resources.
+The common Metal package decodes DTB and ACPI and provides the UEFI
+loader. The RV64 and AArch64 backends supply SBI and PSCI transports,
+respectively. Platform selects the services, device addresses and startup
+resources for the image.
 [Platform contracts](platforms.md) · [Early exceptions](exceptions.md)
 
 ## Mapped storage
