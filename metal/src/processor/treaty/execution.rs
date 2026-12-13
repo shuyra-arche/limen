@@ -44,7 +44,7 @@ pub fn stop_ready_in(context: Option<crate::memory::mmu::treaty::Context>) -> bo
 pub fn current<Occupancy: 'static>(
     records: &'static [Dispatcher<Occupancy>],
 ) -> Option<(ProcessorId, LocalExecution<'static, Occupancy>)> {
-    let (id, slot) = local::cooperative_slot(records.as_ptr().addr())?;
+    let (id, slot) = local::dispatcher_slot(records.as_ptr().addr())?;
     Some((id, unsafe { records.get(slot)?.local() }))
 }
 
@@ -52,7 +52,7 @@ pub(crate) fn current_in_interrupt<Occupancy: 'static>(
     records: &'static [Dispatcher<Occupancy>],
     receipt: &TimerReceipt<'_>,
 ) -> Option<LocalExecution<'static, Occupancy>> {
-    let slot = local::interrupt_cooperative_slot(records.as_ptr().addr(), receipt.processor())?;
+    let slot = local::interrupt_dispatcher_slot(records.as_ptr().addr(), receipt.processor())?;
     Some(unsafe { records.get(slot)?.local() })
 }
 
@@ -60,7 +60,7 @@ pub(crate) fn interrupt_dispatcher<Occupancy: 'static>(
     records: &'static [Dispatcher<Occupancy>],
     interrupt: &Interrupt<'_>,
 ) -> Option<LocalExecution<'static, Occupancy>> {
-    let slot = local::interrupt_cooperative_slot(records.as_ptr().addr(), interrupt.processor())?;
+    let slot = local::interrupt_dispatcher_slot(records.as_ptr().addr(), interrupt.processor())?;
     Some(unsafe { records.get(slot)?.local() })
 }
 

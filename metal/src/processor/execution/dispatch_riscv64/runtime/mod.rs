@@ -8,7 +8,7 @@ mod installation;
 mod material;
 mod panic_stack;
 
-pub(in crate::processor) use capture::request_return;
+pub(in crate::processor::execution) use capture::request_return;
 pub(in crate::processor::execution) use capture::{Native, request_ipi_return};
 pub(in crate::processor::execution) use material::Material;
 pub use material::Sources;

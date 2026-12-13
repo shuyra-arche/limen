@@ -1,10 +1,11 @@
 //! The common live capture and fixed runtime handler relationship.
 
+use crate::processor::execution::dispatcher::Context;
 use core::marker::PhantomData;
 
 use crate::processor::{
     execution::{backend::continuation::Frame, continuation::Continuation, runtime::Return},
-    treaty::{PageFaultReport, ProcessorId, execution::NativeFrame},
+    treaty::{PageFaultReport, ProcessorId},
 };
 
 use super::super::backend::runtime::Native;
@@ -53,14 +54,16 @@ impl PageFault<'_> {
     pub(in crate::processor::execution) fn retain(
         self,
         span: core::ops::Range<usize>,
-        dispatcher: &'static Continuation,
+        dispatcher: &'static Context,
         continuation: &'static Continuation,
     ) -> bool {
-        if !self.frame.valid_for(&span) || self.returning.is_some() {
-            return false;
-        }
-        *self.returning = Some(Return::new(dispatcher, Some(continuation)));
-        true
+        Return::select(
+            self.returning,
+            self.frame,
+            &span,
+            dispatcher,
+            Some(continuation),
+        )
     }
 }
 

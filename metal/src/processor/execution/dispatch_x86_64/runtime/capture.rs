@@ -1,5 +1,6 @@
 //! Metal dispatch of the original IRQ capture.
 
+use crate::processor::execution::dispatcher::Context;
 use core::ops::Range;
 
 use crate::{
@@ -12,7 +13,6 @@ use crate::{
             terminal::Terminal,
         },
         executor::local,
-        treaty::execution::NativeFrame,
     },
 };
 
@@ -39,18 +39,21 @@ impl Interrupt<'_> {
 
 /// Request a single return after the original timer receiver accepted the
 /// live vector. Only the common execution owner can supply the continuation.
-pub(in crate::processor) fn request_return(
+pub(in crate::processor::execution) fn request_return(
     receipt: &mut TimerReceipt<'_>,
     span: &Range<usize>,
-    dispatcher: &'static Continuation,
+    dispatcher: &'static Context,
     retain: Option<&'static Continuation>,
 ) -> bool {
     let irq = receipt.interrupt_mut();
-    if !irq.is_current() || !irq._native.frame.valid_for(span) || irq._native.returning.is_some() {
-        return false;
-    }
-    *irq._native.returning = Some(Return::new(dispatcher, retain));
-    true
+    irq.is_current()
+        && Return::select(
+            irq._native.returning,
+            irq._native.frame,
+            span,
+            dispatcher,
+            retain,
+        )
 }
 
 pub(in crate::processor::execution::dispatch_x86_64) extern "sysv64" fn dispatch(

@@ -27,15 +27,15 @@ impl Suspension {
         self.processor == processor && self.frame.valid_for(span)
     }
 
-    pub(super) unsafe fn resume(&self, dispatcher: &Continuation) {
-        unsafe { self.frame.resume(dispatcher.saved.get()) };
+    pub(super) unsafe fn resume(&self, dispatcher: &super::dispatcher::Context) {
+        unsafe { dispatcher.resume(&self.frame) };
     }
 }
 
 /// One continuation in the actual linked machine's native save shape.
 /// Its consumer owns every access and keeps its stack alive until departure.
 pub struct Continuation {
-    saved: UnsafeCell<Saved>,
+    pub(super) saved: UnsafeCell<Saved>,
     suspension: UnsafeCell<Option<Held>>,
 }
 
@@ -52,17 +52,6 @@ impl Continuation {
             saved: UnsafeCell::new(<Saved as NativeSwitch>::EMPTY),
             suspension: UnsafeCell::new(None),
         }
-    }
-
-    pub(super) unsafe fn switch(&self, incoming: &Self, argument: *const ()) {
-        unsafe { Saved::switch(self.saved.get(), incoming.saved.get(), argument) };
-    }
-
-    /// # Safety
-    /// The caller owns the suspended dispatcher under the current return
-    /// relation. No native write may overlap the returned borrow.
-    pub(in crate::processor::execution) unsafe fn saved(&self) -> &Saved {
-        unsafe { &*self.saved.get() }
     }
 
     /// Retain the exact interrupted continuation once.

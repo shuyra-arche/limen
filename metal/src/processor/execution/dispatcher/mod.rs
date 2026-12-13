@@ -12,10 +12,7 @@ use crate::{
     interrupt::treaty::TimerReceipt,
     processor::{
         execution::runtime::request_return,
-        executor::local::{
-            self,
-            stack::{Stack, StackExtent},
-        },
+        executor::local::{self, stack::StackExtent},
         treaty::{
             DispatchError, Interrupt, PageFaultOrigin, ProcessorId, Terminal, can_switch,
             execution::{NativeSwitch, current, current_in_interrupt, interrupt_dispatcher},
@@ -23,6 +20,11 @@ use crate::{
         },
     },
 };
+
+mod context;
+mod supply;
+pub(in crate::processor::execution) use context::Context;
+pub use supply::Dispatchers;
 
 use super::{
     accounting::Accounting,
@@ -41,126 +43,6 @@ pub enum Preemption<'frame> {
     /// The capture did not qualify for the appointed span. The original receiver
     /// can renew its one-shot wake using this still-live capture.
     Retry(TimerReceipt<'frame>),
-}
-
-/// Resident storage for the machine records, supplied by the trusted image.
-pub struct Dispatchers<Occupancy, const CAPACITY: usize> {
-    records: [Dispatcher<Occupancy>; CAPACITY],
-}
-
-impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
-    pub const fn new() -> Self {
-        Self {
-            records: [const { Dispatcher::new() }; CAPACITY],
-        }
-    }
-
-    /// Construct a fully funded resident set from exclusive image materials.
-    pub const fn resident(stacks: &'static mut [Stack<DISPATCH_BYTES>; CAPACITY]) -> Self {
-        let mut set = Self::new();
-        let mut i = 0;
-        while i < CAPACITY {
-            set.records[i].supplied_stack = Some(stacks[i].extent());
-            i += 1;
-        }
-        set
-    }
-
-    /// Reserve the original Minor for its own non-returning dispatcher entry.
-    /// No reference to the live stack's bytes is formed here.
-    pub fn supply_minor(
-        &mut self,
-        index: usize,
-        minor: &'static crate::processor::treaty::Minor,
-    ) -> bool {
-        let Some(record) = self.records.get_mut(index) else {
-            return false;
-        };
-        if record.supplied_stack.is_some() || minor.stack_range().len() != DISPATCH_BYTES {
-            return false;
-        }
-        record.supplied_stack = Some(minor.dispatch_extent());
-        record.minor = Some(minor);
-        true
-    }
-
-    /// Dedicate an independent, single-use terminal stack to this position.
-    pub fn supply_panic(
-        &mut self,
-        index: usize,
-        stack: &'static mut Stack<{ crate::processor::treaty::stack::PANIC }>,
-    ) -> Result<(), &'static mut Stack<{ crate::processor::treaty::stack::PANIC }>> {
-        let Some(record) = self.records.get_mut(index) else {
-            return Err(stack);
-        };
-        if record.panic.is_some() {
-            return Err(stack);
-        }
-        record.panic = Some(stack.extent());
-        Ok(())
-    }
-
-    /// Slot zero is the major's own Minor. All other records belong to
-    /// exact resident launch descriptors, independent of arrival order.
-    pub fn prepare_runtime(&mut self, major: ProcessorId) -> bool {
-        if CAPACITY == 0 || !self.runtime_ready() {
-            return false;
-        }
-        self.records[0].major = Some(major);
-        true
-    }
-
-    fn runtime_ready(&self) -> bool {
-        self.complete()
-            && self.records.iter().enumerate().all(|(index, record)| {
-                record.minor.is_some() == (index != 0)
-                    && record.panic.is_some()
-                    && record.stack_range().len() == DISPATCH_BYTES
-            })
-    }
-
-    pub fn complete(&self) -> bool {
-        self.records.iter().enumerate().all(|(i, record)| {
-            let Some(stack) = &record.supplied_stack else {
-                return false;
-            };
-            let range = stack.range();
-            self.records[..i].iter().all(|prior| {
-                let other = prior.stack_range();
-                range.end <= other.start || other.end <= range.start
-            })
-        })
-    }
-
-    /// Supply a resident dispatcher stack before binding this set.
-    /// Rejection returns the original exclusive platform storage.
-    pub fn supply<const BYTES: usize>(
-        &mut self,
-        index: usize,
-        storage: &'static mut Stack<BYTES>,
-    ) -> Result<(), &'static mut Stack<BYTES>> {
-        let Some(record) = self.records.get_mut(index) else {
-            return Err(storage);
-        };
-        if BYTES < DISPATCH_BYTES || record.supplied_stack.is_some() {
-            return Err(storage);
-        }
-        record.supplied_stack = Some(storage.extent());
-        Ok(())
-    }
-
-    pub fn bind(&'static mut self) -> DispatchSet<Occupancy> {
-        assert!(self.complete(), "incomplete dispatcher supply");
-        DispatchSet {
-            records: &self.records,
-        }
-    }
-}
-
-impl<Occupancy, const CAPACITY: usize> Default for Dispatchers<Occupancy, CAPACITY> {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 use super::departure::RuntimeEntry;
@@ -350,9 +232,8 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
         fault: crate::processor::treaty::PageFault<'_>,
     ) -> Result<Occupancy, DispatchError> {
         let report = fault.report();
-        let slot =
-            local::interrupt_cooperative_slot(self.records.as_ptr().addr(), report.processor)
-                .ok_or(DispatchError::Context)?;
+        let slot = local::interrupt_dispatcher_slot(self.records.as_ptr().addr(), report.processor)
+            .ok_or(DispatchError::Context)?;
         let local = unsafe { self.records.get(slot).ok_or(DispatchError::Gone)?.local() };
         let occupancy = local.running().ok_or(DispatchError::Gone)?;
         let Stop::FaultWindow {
@@ -556,7 +437,7 @@ pub struct Dispatcher<Occupancy> {
     major: Option<ProcessorId>,
     panic: Option<StackExtent>,
     minor: Option<&'static crate::processor::treaty::Minor>,
-    dispatcher: Continuation,
+    dispatcher: Context,
     state: Cell<State<Occupancy>>,
     stop: Cell<Stop>,
     accounting: Accounting<Occupancy>,
@@ -579,7 +460,7 @@ impl<Occupancy> Dispatcher<Occupancy> {
             major: None,
             panic: None,
             minor: None,
-            dispatcher: Continuation::new(),
+            dispatcher: Context::new(),
             state: Cell::new(State::Idle),
             stop: Cell::new(Stop::Closed),
             accounting: Accounting::new(),
@@ -611,7 +492,7 @@ pub(crate) unsafe fn start_dispatcher<Occupancy: 'static>(
     entry: extern "C" fn(*const ()) -> !,
     argument: *const (),
 ) -> Result<!, DispatchError> {
-    if local::cooperative_bound() {
+    if local::dispatcher_bound() {
         return Err(DispatchError::Bound);
     }
     let processor = try_current_processor().ok_or(DispatchError::Context)?;
@@ -641,7 +522,7 @@ pub(crate) unsafe fn start_dispatcher<Occupancy: 'static>(
                 .is_ok()
         })
         .ok_or(DispatchError::Capacity)?;
-    unsafe { local::bind_cooperative(records.as_ptr().addr(), slot) };
+    unsafe { local::bind_dispatcher(records.as_ptr().addr(), slot) };
     if let Some(stack) = &records[slot].panic {
         local::ordinary_local()
             .expect("bound executor")
@@ -720,7 +601,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         assert!(self.running() == Some(occupancy) && can_switch());
         assert!(!unsafe { context.suspended() });
         self.switch(occupancy, |dispatcher| unsafe {
-            dispatcher.switch(context, argument)
+            dispatcher.enter(context, argument)
         });
     }
 
@@ -772,7 +653,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         self.switch_peer(occupancy, |dispatcher| unsafe {
             match saved {
                 Some(frame) => frame.resume(dispatcher),
-                None => dispatcher.switch(context, argument),
+                None => dispatcher.enter(context, argument),
             }
         });
     }
@@ -788,11 +669,11 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         assert!(self.running() == Some(occupancy) && can_switch());
         assert!(!unsafe { context.suspended() });
         self.switch_peer(occupancy, |dispatcher| unsafe {
-            dispatcher.switch(context, argument)
+            dispatcher.enter(context, argument)
         });
     }
 
-    fn switch_peer(&self, occupancy: Occupancy, enter: impl FnOnce(&Continuation)) {
+    fn switch_peer(&self, occupancy: Occupancy, enter: impl FnOnce(&Context)) {
         enter(&self.record.dispatcher);
         // Receipt is real, but ordinary Room settlement is still closed
         // until this processor proves the predecessor is current again.
@@ -828,7 +709,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         // cooperative dispatch may only consume its own ABI continuation.
         assert!(!unsafe { context.suspended() });
         self.transfer(occupancy, native, |dispatcher| unsafe {
-            dispatcher.switch(context, argument)
+            dispatcher.enter(context, argument)
         });
     }
 
@@ -836,7 +717,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         &self,
         occupancy: Occupancy,
         native: Option<NativeContext>,
-        enter: impl FnOnce(&Continuation),
+        enter: impl FnOnce(&Context),
     ) {
         assert!(matches!(self.record.state.get(), State::Idle));
         assert!(can_switch());
@@ -844,7 +725,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         self.switch(occupancy, enter);
     }
 
-    fn switch(&self, occupancy: Occupancy, enter: impl FnOnce(&Continuation)) {
+    fn switch(&self, occupancy: Occupancy, enter: impl FnOnce(&Context)) {
         enter(&self.record.dispatcher);
         // The dispatcher is executing on its original stack again. Only now
         // does it publish a Leave receipt for the original occupancy.
@@ -867,7 +748,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     pub unsafe fn leave(&self, occupancy: Occupancy, context: &Continuation) {
         assert!(self.running() == Some(occupancy));
         assert!(can_switch());
-        unsafe { context.switch(&self.record.dispatcher, core::ptr::null()) };
+        unsafe { self.record.dispatcher.leave(context) };
     }
 
     /// The User frame is retained by its original supervisor continuation.
@@ -1050,7 +931,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         if report.origin == PageFaultOrigin::User {
             unsafe { continuation.release_user_fault(report) };
             self.transfer(occupancy, Some(native), |dispatcher| unsafe {
-                dispatcher.switch(continuation, core::ptr::null())
+                dispatcher.enter(continuation, core::ptr::null())
             });
             return;
         }
@@ -1092,7 +973,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         self.transfer(occupancy, native, |dispatcher| unsafe {
             match suspended {
                 Some(saved) => saved.resume(dispatcher),
-                None => dispatcher.switch(context, argument),
+                None => dispatcher.enter(context, argument),
             }
         });
     }

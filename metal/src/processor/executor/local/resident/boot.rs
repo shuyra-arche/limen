@@ -42,7 +42,7 @@ impl Major {
             || !stack.end.is_multiple_of(16)
             || self.local.protection().depth().is_some()
             || self.local.runtime.get().is_some()
-            || self.local.cooperative.get().is_some()
+            || self.local.dispatcher.get().is_some()
         {
             return Err(self);
         }
@@ -81,7 +81,7 @@ impl BootEntry {
                 .is_some_and(|entry| entry.native == self.original.native)
             || local.protection().depth().is_some()
             || local.runtime.get().is_some()
-            || local.cooperative.get().is_some()
+            || local.dispatcher.get().is_some()
         {
             return Err(self);
         }

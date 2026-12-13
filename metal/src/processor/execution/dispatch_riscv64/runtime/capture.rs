@@ -1,5 +1,6 @@
 //! Original native IRQ capture and exact return.
 
+use crate::processor::execution::dispatcher::Context;
 use core::ops::Range;
 
 use crate::{
@@ -51,10 +52,10 @@ impl Interrupt<'_> {
 
 /// Consume the accepted capture to request one native return redirection.
 /// The original occupancy and stop permission are checked by Execution.
-pub(in crate::processor) fn request_return(
+pub(in crate::processor::execution) fn request_return(
     receipt: &mut TimerReceipt<'_>,
     span: &Range<usize>,
-    dispatcher: &'static Continuation,
+    dispatcher: &'static Context,
     retain: Option<&'static Continuation>,
 ) -> bool {
     let interrupt = receipt.interrupt_mut();
@@ -66,7 +67,7 @@ pub(in crate::processor) fn request_return(
 pub(in crate::processor::execution) fn request_ipi_return(
     mut interrupt: Interrupt<'_>,
     span: &Range<usize>,
-    dispatcher: &'static Continuation,
+    dispatcher: &'static Context,
 ) -> bool {
     interrupt.cause() == Cause::Software && select_return(&mut interrupt, span, dispatcher, None)
 }
@@ -74,14 +75,16 @@ pub(in crate::processor::execution) fn request_ipi_return(
 fn select_return(
     interrupt: &mut Interrupt<'_>,
     span: &Range<usize>,
-    dispatcher: &'static Continuation,
+    dispatcher: &'static Context,
     retain: Option<&'static Continuation>,
 ) -> bool {
-    if !span.contains(&interrupt._native.frame.pc) || interrupt._native.returning.is_some() {
-        return false;
-    }
-    *interrupt._native.returning = Some(Return::new(dispatcher, retain));
-    true
+    Return::select(
+        interrupt._native.returning,
+        interrupt._native.frame,
+        span,
+        dispatcher,
+        retain,
+    )
 }
 
 pub(super) extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {

@@ -1,6 +1,7 @@
 //! Dispatch and return decisions for the admitted original IRQ capture.
 
 use crate::processor::execution::arm::Frame;
+use crate::processor::execution::dispatcher::Context;
 use core::ops::Range;
 
 use crate::{
@@ -12,7 +13,6 @@ use crate::{
             runtime::{Capture, Interrupt, Return},
         },
         executor::local,
-        treaty::execution::NativeFrame,
     },
 };
 
@@ -24,18 +24,20 @@ pub(in crate::processor::execution) struct Native<'frame> {
 
 /// Request a single qualified native return, retaining the complete original
 /// frame only when the owning execution explicitly permits suspension.
-pub(in crate::processor) fn request_return(
+pub(in crate::processor::execution) fn request_return(
     receipt: &mut TimerReceipt<'_>,
     span: &Range<usize>,
-    dispatcher: &'static Continuation,
+    dispatcher: &'static Context,
     retain: Option<&'static Continuation>,
 ) -> bool {
     let interrupt = receipt.interrupt_mut();
-    if !interrupt._native.frame.valid_for(span) || interrupt._native.returning.is_some() {
-        return false;
-    }
-    *interrupt._native.returning = Some(Return::new(dispatcher, retain));
-    true
+    Return::select(
+        interrupt._native.returning,
+        interrupt._native.frame,
+        span,
+        dispatcher,
+        retain,
+    )
 }
 
 pub(in crate::processor::execution) extern "C" fn dispatch(frame: &mut Frame) -> bool {
