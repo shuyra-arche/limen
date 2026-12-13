@@ -24,7 +24,7 @@ fn busy_and_waiting_leave_the_same_position_linked_and_allow_a_peer_to_finish() 
     let mut head = Some(&mut first);
     let mut completed = [0; 2];
     let mut count = 0;
-    for pass in 0..4 {
+    for pass in 0..5 {
         assert!(core::ptr::eq(head.as_deref().unwrap(), expected));
         assert_eq!(head.as_deref().unwrap().steps, pass);
         super::visit(
@@ -35,7 +35,8 @@ fn busy_and_waiting_leave_the_same_position_linked_and_allow_a_peer_to_finish() 
                 progress(match (owner.id, owner.steps) {
                     (7, 1) => Err(Error::Nest(nest::Error::Busy)),
                     (7, 2) => Err(Error::Cage(cage::Error::Pending)),
-                    (7, 3) => Ok(None),
+                    (7, 3) => Err(Error::Ending(super::ending::Error::Busy)),
+                    (7, 4) => Ok(None),
                     _ => Ok(Some(owner.id)),
                 })
             },

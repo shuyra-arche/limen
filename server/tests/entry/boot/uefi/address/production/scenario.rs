@@ -12,6 +12,7 @@ pub(super) unsafe fn workload(
     let image = user::image();
     unsafe {
         observer::observe(observer::Probe {
+            stop_at: observer::StopAt::Never,
             loader: runtime::load,
             refund: runtime::refund,
             exercise: runtime::exercise_stack,

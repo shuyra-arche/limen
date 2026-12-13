@@ -36,7 +36,17 @@ use metal::{
 
 const USER_RETURN: u64 = 0x7872;
 const WORK_RETURN: u64 = 0x7873;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StopAt {
+    Never,
+    First,
+    Submitted,
+    Leaving,
+    Vacated,
+}
+
 pub struct Probe {
+    pub stop_at: StopAt,
     pub loader: fn(&mut Current) -> u64,
     pub refund: fn(&'static UnitPool),
     pub exercise: fn(&mut Current) -> u64,
@@ -75,6 +85,7 @@ struct BootUnits {
     work: UnitId,
     position: &'static FirstAdmission,
     submit_user: HoldingAccess<UnitPermit>,
+    stop_user: HoldingAccess<UnitPermit>,
     context_grant: HoldingAccess<DeckPermit>,
     binding: Binding,
     work_object: &'static PublishedUnit,
@@ -191,6 +202,7 @@ pub(super) fn inspect(
             user: startup.user,
             position: startup.position,
             submit_user: startup.submit,
+            stop_user: startup.stop,
             context_grant,
             work,
             work_object,
@@ -338,6 +350,15 @@ pub(crate) fn idle(d: Dispatch) {
 
 pub(crate) fn after(d: Dispatch, unit: UnitId) {
     if DONE.load(Acquire) {
+        // The dispatcher has already observed a nonterminal Leave. There
+        // will be no further occupancy for this exact generation.
+        if first().platform.stop_at == StopAt::Vacated && second(unit) {
+            assert_eq!(
+                d.units.lifecycle(unit),
+                Ok(crate::basis::unit::Lifecycle::Living)
+            );
+            stop_second(d, unit);
+        }
         return;
     }
     let first = first();
@@ -348,6 +369,23 @@ pub(crate) fn after(d: Dispatch, unit: UnitId) {
     );
     if unit == first.kernel {
         assert_eq!(units.reap(unit), Ok(End::Returned { value: 0 }));
+        if first.platform.stop_at == StopAt::First {
+            // This cancelled User will never submit the prepaid Work.
+            ending::stop_dormant(units, room, first.work).unwrap();
+            ending::finish_end(units, room, first.work).unwrap();
+            assert_eq!(first.work_object.reap(units, Fast), Ok(End::Cancelled));
+            let stack = units
+                .state
+                .acquire(|u| u.stack_range(first.user))
+                .unwrap()
+                .unwrap();
+            stop(units, room, first.stop_user);
+            // An independent finisher won. The original dispatcher must
+            // still discover Ended and withdraw its own paused root.
+            ending::finish_end(units, room, first.user).unwrap();
+            units.state.acquire(|u| u.assert_returned(stack)).unwrap();
+            return;
+        }
         if first.platform.close {
             d.route.shut(Fast).unwrap();
             return;
@@ -469,7 +507,13 @@ static mut PREDECESSOR: Option<crate::basis::nest::NestId> = None;
 static mut LOADER: Option<(UnitId, crate::basis::cage::CageOwner, usize)> = None;
 static mut SECOND: Option<(UnitId, usize)> = None;
 pub(crate) fn original(id: crate::basis::nest::NestId) {
-    unsafe { (&raw mut PREDECESSOR).write(Some(id)) };
+    if first().platform.stop_at == StopAt::First {
+        let first = first();
+        assert_eq!(first.first_user.reap(first.units, Fast), Ok(End::Cancelled));
+        assert!(!DONE.swap(true, core::sync::atomic::Ordering::AcqRel));
+        write("PASS first User STOP observed after independent Ended without Enter\n");
+    }
+    assert!(unsafe { (&mut *(&raw mut PREDECESSOR)).replace(id) }.is_none());
 }
 
 #[inline(never)]
@@ -506,13 +550,99 @@ pub(crate) fn delivered(d: Dispatch, loaded: &crate::units::loader::Loaded) {
     assert!(admission::submit_with_permit(d.units, d.room, loaded.stop(), Fast).is_err());
     unsafe { (&raw mut SECOND).write(Some((loaded.id(), free))) };
 }
+// Only the original local dispatcher reads this once the peers have
+// stopped. Keep the exact generation and stack through a denied finish.
+static mut CONTROL: Option<(UnitId, HoldingAccess<UnitPermit>, core::ops::Range<usize>)> = None;
+
+fn stop(units: &UnitPool, room: &Room, permit: HoldingAccess<UnitPermit>) {
+    use crate::cross::occupancy::stop::{Stop, stop_with_permit};
+    assert_eq!(
+        stop_with_permit(units, room, permit, Fast),
+        Ok(Stop::Selected)
+    );
+    assert_eq!(
+        stop_with_permit(units, room, permit, Fast),
+        Ok(Stop::Ending)
+    );
+}
+
+pub(crate) fn submitted(item: &crate::units::loader::Loaded, units: &UnitPool, room: &Room) {
+    let id = item.id();
+    let range = units.state.acquire(|u| u.stack_range(id)).unwrap().unwrap();
+    assert!(unsafe { (&mut *(&raw mut CONTROL)).replace((id, item.stop(), range)) }.is_none());
+    if first().platform.stop_at == StopAt::Submitted {
+        stop(units, room, item.stop());
+    }
+}
+fn second(unit: UnitId) -> bool {
+    unsafe {
+        (&*(&raw const CONTROL))
+            .as_ref()
+            .is_some_and(|p| p.0 == unit)
+    }
+}
+fn stop_second(d: Dispatch, unit: UnitId) {
+    let (id, permit, stack) = unsafe { (&*(&raw const CONTROL)).as_ref().unwrap() };
+    assert_eq!(*id, unit);
+    stop(d.units, d.room, *permit);
+    assert_eq!(
+        d.units
+            .state
+            .acquire(|u| u.stack_range(unit))
+            .unwrap()
+            .as_ref(),
+        Ok(stack)
+    );
+}
+pub(crate) fn leaving(d: Dispatch, unit: UnitId, returned: &mut Option<UnitId>) {
+    if !DONE.load(Acquire) || !second(unit) {
+        return;
+    }
+    assert_ne!(first().platform.stop_at, StopAt::Submitted);
+    if first().platform.stop_at == StopAt::Leaving {
+        stop_second(d, unit);
+        // The actual Room receipt is still outstanding. Use the same
+        // dispatcher position that will be retried after vacate.
+        assert_eq!(d.finish_return(returned), None);
+        assert_eq!(*returned, Some(unit));
+        assert_eq!(
+            d.units.lifecycle(unit),
+            Ok(crate::basis::unit::Lifecycle::Ending)
+        );
+        assert!(
+            d.units
+                .state
+                .acquire(|u| u.stack_range(unit))
+                .unwrap()
+                .is_ok()
+        );
+    }
+}
+
 pub(crate) fn retired(id: UnitId, end: End) {
     let first = first();
     let (expected, free) = unsafe { (&mut *(&raw mut SECOND)).take().unwrap() };
     assert_eq!(id, expected);
-    assert_eq!(end, End::Returned { value: 0x7874 });
-    FINISHED.store(true, Release);
+    let (original, _, stack) = unsafe { (&mut *(&raw mut CONTROL)).take().unwrap() };
+    assert_eq!(id, original);
+    match first.platform.stop_at {
+        StopAt::Never | StopAt::First => assert_eq!(end, End::Returned { value: 0x7874 }),
+        StopAt::Leaving | StopAt::Submitted | StopAt::Vacated => {
+            assert_eq!(end, End::Cancelled);
+            write("PASS stopped Loader product retired without a further Leave\n");
+        }
+    }
+    assert_eq!(
+        first.units.lifecycle(id),
+        Err(crate::basis::unit::Error::Gone)
+    );
+    assert!(!FINISHED.swap(true, core::sync::atomic::Ordering::AcqRel));
     assert_eq!(first.records.free_records().unwrap(), free);
+    first
+        .units
+        .state
+        .acquire(|u| u.assert_returned(stack))
+        .unwrap();
     (first.platform.refund)(first.units);
     let work = unsafe {
         create_with_context_permit(

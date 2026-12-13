@@ -8,7 +8,7 @@ use crate::{
         cage::CageOwner,
         pend::PendPool,
         room::{Occupancy, Room},
-        unit::{Lifecycle, UnitId},
+        unit::UnitId,
     },
     cross::{
         continuation::{UnitPool, ending},
@@ -185,7 +185,22 @@ impl Dispatch {
         use super::loader::{Error, Loaded};
         let mut pending: Option<&'static mut Loaded> = None;
         let mut closing = false;
+        // One prepaid return position on this Minor. A retry must not
+        // re-vacate the native receipt or deliver a Loader product twice.
+        let mut returned = None;
         loop {
+            let mut settling = closing;
+            if !closing && user.is_some() && returned != Some(self.first) {
+                match ending::finish_if_ending(units, room, self.first) {
+                    Ok(true) => {
+                        native_fixture!(@observe {crate::entry::boot::observer::original(user.as_ref().unwrap().custody.id());});
+                        closing = true;
+                    }
+                    Ok(false) => (),
+                    Err(ending::Error::Busy) => settling = true,
+                    Err(error) => terminal.reject(format_args!("FAIL first End {error:?}")),
+                }
+            }
             if closing && let Some(first) = user.as_deref_mut() {
                 let step = unsafe { first.retire_user() }
                     .map(|done| done.then_some(()))
@@ -205,13 +220,20 @@ impl Dispatch {
             // One bounded step per original owner and pass. The local list
             // stays linked on refusal. Dispatch and services can release
             // other obligations between any two visits.
-            let mut settling = closing;
+            settling |= closing;
             let pass = visit(
                 &mut pending,
                 |item| &mut item.next,
                 |item| {
+                    if returned == Some(item.id()) {
+                        return Progress::Retry;
+                    }
+                    let was_submitted = item.submitted();
                     let step = progress(item.advance(units, room));
-                    settling |= !item.submitted() && !matches!(step, Progress::Complete(_));
+                    settling |= !matches!(step, Progress::Complete(_))
+                        && (!was_submitted
+                            || !item.submitted()
+                            || matches!(step, Progress::Retry | Progress::Waiting));
                     step
                 },
                 |_item, _end| {
@@ -221,57 +243,55 @@ impl Dispatch {
             if let Err(error) = pass {
                 terminal.reject(format_args!("FAIL local withdrawal {error:?}\n"));
             }
-            let entered = entry::enter_local(units, room, set, terminal, |origin| {
-                let matches = |root: &crate::entry::boot::KernelRoot| {
-                    let binding = root.custody.execution_binding();
-                    binding.original.id == origin.original.id
-                        && binding.context() == origin.context()
-                };
-                if let Some(first) = user.as_deref_mut().filter(|root| !closing && matches(root)) {
-                    return Some(&mut first.custody);
-                }
-                let mut cursor = pending.as_deref_mut();
-                while let Some(item) = cursor {
-                    if item.submitted() && matches(item.root) {
-                        return Some(&mut item.root.custody);
-                    }
-                    cursor = item.next.as_deref_mut();
-                }
-                None
-            });
-            let occupancy = match entered {
-                Ok(value) => value,
-                Err(crate::cross::occupancy::Error::Busy) => {
-                    self.service();
-                    continue;
-                }
-                Err(error) => terminal.reject(format_args!("FAIL Room Enter {error:?}\n")),
-            };
-            if let Some(occupancy) = occupancy {
-                let unit = occupancy.unit();
-                leave::vacate(units, room, set, occupancy).unwrap_or_else(|error| {
-                    terminal.reject(format_args!("FAIL Room Leave {error:?}\n"))
-                });
-                let state = units.lifecycle(unit).unwrap_or_else(|error| {
-                    terminal.reject(format_args!("FAIL lifecycle {error:?}\n"))
-                });
-                let terminal = state == Lifecycle::Ending;
-                if terminal {
-                    ending::finish_end(units, room, unit).expect("Unit End");
-                }
-                native_fixture!(@observe {crate::entry::boot::observer::after(self,unit);});
-                if terminal {
-                    if unit == self.first && user.is_some() {
-                        native_fixture!(@observe {crate::entry::boot::observer::original(user.as_ref().unwrap().custody.id());});
-                        closing = true;
+            if returned.is_none() {
+                let entered = entry::enter_local(units, room, set, terminal, |origin| {
+                    let matches = |root: &crate::entry::boot::KernelRoot| {
+                        let binding = root.custody.execution_binding();
+                        binding.original.id == origin.original.id
+                            && binding.context() == origin.context()
+                    };
+                    if let Some(first) =
+                        user.as_deref_mut().filter(|root| !closing && matches(root))
+                    {
+                        return Some(&mut first.custody);
                     }
                     let mut cursor = pending.as_deref_mut();
                     while let Some(item) = cursor {
-                        if item.id() == unit {
-                            item.departing();
-                            break;
+                        if item.submitted() && matches(item.root) {
+                            return Some(&mut item.root.custody);
                         }
                         cursor = item.next.as_deref_mut();
+                    }
+                    None
+                });
+                let occupancy = match entered {
+                    Ok(value) => value,
+                    Err(crate::cross::occupancy::Error::Busy) => {
+                        self.service();
+                        continue;
+                    }
+                    Err(error) => terminal.reject(format_args!("FAIL Room Enter {error:?}\n")),
+                };
+                if let Some(occupancy) = occupancy {
+                    let unit = occupancy.unit();
+                    returned = Some(unit);
+                    native_fixture!(@observe {crate::entry::boot::observer::leaving(self,unit,&mut returned);});
+                    leave::vacate(units, room, set, occupancy).unwrap_or_else(|error| {
+                        terminal.reject(format_args!("FAIL Room Leave {error:?}\n"))
+                    });
+                } else {
+                    if !settling {
+                        native_fixture!(@observe { crate::entry::boot::observer::idle(self); });
+                    }
+                    core::hint::spin_loop();
+                }
+            }
+            if let Some((unit, ended)) = self.finish_return(&mut returned) {
+                native_fixture!(@observe {crate::entry::boot::observer::after(self,unit);});
+                if ended {
+                    if unit == self.first && user.is_some() {
+                        native_fixture!(@observe {crate::entry::boot::observer::original(user.as_ref().unwrap().custody.id());});
+                        closing = true;
                     }
                     if let Some(item) = (self.loaded)(unit) {
                         native_fixture!(@observe {crate::entry::boot::observer::delivered(self,item);});
@@ -279,15 +299,24 @@ impl Dispatch {
                         pending = Some(item);
                     }
                 }
-            } else {
-                if !settling {
-                    native_fixture!(@observe { crate::entry::boot::observer::idle(self); });
-                }
-                core::hint::spin_loop();
             }
             self.service();
         }
     }
+
+    /// One attempt on the outstanding generation. Busy leaves the only
+    /// return position intact across service and other withdrawal steps.
+    pub(crate) fn finish_return(self, returned: &mut Option<UnitId>) -> Option<(UnitId, bool)> {
+        let unit = (*returned)?;
+        match ending::finish_if_ending(self.units, self.room, unit) {
+            Ok(ended) => returned.take().map(|id| (id, ended)),
+            Err(ending::Error::Busy) => None,
+            Err(error) => self
+                .terminal
+                .reject(format_args!("FAIL Unit End {error:?}")),
+        }
+    }
+
     fn service(self) {
         let Self {
             provider,

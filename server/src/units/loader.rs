@@ -385,26 +385,32 @@ impl Loaded {
         use crate::cross::{admission, continuation::ending};
         self.admission = match self.admission {
             Admission::Pending => match admission::submit(units, room, self.id) {
-                Ok(_) => Admission::Submitted,
+                Ok(_) => {
+                    native_fixture!(@observe { crate::entry::boot::observer::submitted(self,units,room); });
+                    Admission::Submitted
+                }
                 Err(admission::Error::Busy | admission::Error::Capacity) => Admission::Pending,
                 Err(_) => Admission::Cancelling,
             },
-            Admission::Submitted => Admission::Submitted,
-            Admission::Cancelling => {
-                ending::stop_dormant(units, room, self.id).map_err(Error::Ending)?;
-                Admission::Ending
+            // STOP can win before Enter or after a nonterminal Leave.
+            // Keep the original publication linked until Ended is certain.
+            Admission::Submitted | Admission::Cancelling | Admission::Ending => {
+                if ending::finish_if_ending(units, room, self.id).map_err(Error::Ending)? {
+                    Admission::Retiring
+                } else if matches!(self.admission, Admission::Cancelling) {
+                    match ending::stop_dormant(units, room, self.id) {
+                        Ok(()) => Admission::Ending,
+                        // STOP won between observation and cancellation.
+                        Err(ending::Error::UnitNotLive) => Admission::Cancelling,
+                        Err(error) => return Err(Error::Ending(error)),
+                    }
+                } else {
+                    self.admission
+                }
             }
-            Admission::Ending => {
-                ending::finish_end(units, room, self.id).map_err(Error::Ending)?;
-                Admission::Retiring
-            }
-            // Only terminal departure or confirmed cancellation reaches here.
             Admission::Retiring => return unsafe { self.retire(units) },
         };
         Ok(None)
-    }
-    pub(crate) fn departing(&mut self) {
-        self.admission = Admission::Retiring;
     }
     pub(crate) fn submitted(&self) -> bool {
         matches!(self.admission, Admission::Submitted)

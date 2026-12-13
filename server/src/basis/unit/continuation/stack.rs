@@ -353,3 +353,8 @@ impl StackPool {
 #[cfg(test)]
 #[path = "../../../../tests/basis/unit/funded_reply.rs"]
 mod tests;
+
+native_fixture! {
+    #[path = "../../../../tests/basis/unit/stack_return.rs"]
+    mod stack_return;
+}

@@ -5,6 +5,9 @@
 #![reexport_test_harness_main = "collected"]
 
 use guest::platform;
+use limen_server::entry::boot::observer::StopAt;
+
+const STOP_AT: StopAt = StopAt::Never;
 
 const CLOSE_BEFORE_ENTER: bool = false;
 const PRIVATE_STACK_HANDOFF: bool = false;

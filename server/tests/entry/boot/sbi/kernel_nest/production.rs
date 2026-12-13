@@ -140,6 +140,18 @@ limen_seal_first_user:
     sd t0,-8(sp)
     ld t0,-8(sp)
     bne t0,t1,.Lseal_start_bad
+    .if {yield_once}
+    li a7,{request}
+    li a0,0
+    li a1,1
+    li a2,1
+    li a3,0
+    li a4,0
+    li a5,0
+    ecall
+    // The cancelled continuation must never be resumed.
+    unimp
+    .endif
     li a3,0x7874
     j .Lseal_start_exit
 .Lfirst:
@@ -242,6 +254,7 @@ limen_seal_first_user:
     unimp
     .popsection
     "#,
+    yield_once = const matches!(crate::STOP_AT, observer::StopAt::Leaving | observer::StopAt::Vacated) as usize,
     request = const limen_treaty::control::REQUEST,
     recall = const limen_treaty::control::RECALL,
     forget = const limen_treaty::control::FORGET,
@@ -378,6 +391,7 @@ pub(super) fn enter(
         runtime::install();
         (&raw mut HARDWARE).write(Some((original, hsm, funding.early_stack)));
         observer::observe(observer::Probe {
+            stop_at: crate::STOP_AT,
             loader: runtime::load,
             refund: runtime::refund,
             exercise: runtime::exercise_stack,

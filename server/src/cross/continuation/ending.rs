@@ -131,6 +131,18 @@ pub unsafe fn stop_ready_fixed(
     })?
 }
 
+/// Observe one exact generation. A Stop can release a Ready admission
+/// without a further Leave. Only Ended or the joint FinishEnd commit
+/// releases the stack and execution Seat. A missing generation is not proof.
+pub(crate) fn finish_if_ending(units: &UnitPool, room: &Room, unit: UnitId) -> Result<bool, Error> {
+    room.check_scope(units.scope)?;
+    match units.lifecycle(unit)? {
+        unit::Lifecycle::Living => Ok(false),
+        unit::Lifecycle::Ending => finish_end(units, room, unit).map(|()| true),
+        unit::Lifecycle::Ended(_) => Ok(true),
+    }
+}
+
 pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Error> {
     room.check_scope(units.scope)?;
     settle_ending(units, room, unit)?;
