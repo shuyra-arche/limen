@@ -261,7 +261,7 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
     /// Consume an actual RV64 software interrupt to leave the exact running
     /// occupancy in its admitted discardable span. The sender's notification
     /// alone cannot settle a Leave or release the retained root.
-    #[cfg(all(target_arch = "riscv64", limen_firmware = "sbi"))]
+    #[cfg(target_arch = "riscv64")]
     pub fn request_ipi_stop(
         &self,
         receiver: &mut crate::interrupt::treaty::reception::ipi::Receiver,

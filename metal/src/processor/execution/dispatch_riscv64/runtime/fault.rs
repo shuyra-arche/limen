@@ -6,15 +6,6 @@ use crate::processor::{
     treaty::{PageFaultCause, PageFaultOrigin, PageFaultReport, ProcessorId},
 };
 
-pub(super) fn from_scause(cause: usize) -> Option<PageFaultCause> {
-    match cause {
-        12 => Some(PageFaultCause::Instruction),
-        13 => Some(PageFaultCause::Load),
-        15 => Some(PageFaultCause::Store),
-        _ => None,
-    }
-}
-
 impl PageFaultReport {
     /// Re-read the original Hart's controls under its admitted installation.
     pub fn matches_context(self, native: crate::memory::mmu::treaty::Context) -> bool {

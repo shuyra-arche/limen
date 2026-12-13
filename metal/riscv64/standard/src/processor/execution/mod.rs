@@ -43,6 +43,16 @@ mod vector;
 pub struct SupervisorExecution;
 
 unsafe impl Execution for SupervisorExecution {
+    fn page_fault(cause: usize) -> Option<metal::processor::treaty::PageFaultCause> {
+        use metal::processor::treaty::PageFaultCause;
+        match cause {
+            12 => Some(PageFaultCause::Instruction),
+            13 => Some(PageFaultCause::Load),
+            15 => Some(PageFaultCause::Store),
+            _ => None,
+        }
+    }
+
     fn integer(status: metal::processor::description::riscv64::status::Status) -> bool {
         profile::integer(status)
     }

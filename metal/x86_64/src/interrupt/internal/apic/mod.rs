@@ -128,7 +128,7 @@ pub(crate) mod native;
 #[cfg(all(target_arch = "x86_64", target_os = "uefi"))]
 mod startup;
 #[cfg(test)]
-#[path = "../../../tests/interrupt/apic/mod.rs"]
+#[path = "../../../../tests/interrupt/apic/mod.rs"]
 mod tests;
 #[cfg(all(target_arch = "x86_64", target_os = "uefi"))]
 pub use startup::Startup;

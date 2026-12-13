@@ -68,5 +68,5 @@ impl<'a> Controller<'a> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/interrupt/ioapic/mod.rs"]
+#[path = "../../../../tests/interrupt/ioapic/mod.rs"]
 mod tests;

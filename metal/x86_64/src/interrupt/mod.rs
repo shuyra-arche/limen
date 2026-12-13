@@ -3,7 +3,9 @@
 #[cfg(test)]
 #[path = "../../tests/interrupt/admission.rs"]
 mod admission;
-pub mod apic;
-pub mod ioapic;
+pub mod internal;
+pub use internal::apic;
 #[cfg(all(target_arch = "x86_64", target_os = "uefi"))]
-pub mod xapic;
+pub use internal::xapic;
+pub mod external;
+pub use external::ioapic;

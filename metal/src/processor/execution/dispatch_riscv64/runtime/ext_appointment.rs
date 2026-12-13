@@ -21,7 +21,6 @@ use crate::{
     processor::{execution::runtime::RuntimeTrap, treaty::ProcessorId},
 };
 
-#[cfg(limen_firmware = "sbi")]
 use super::doorbell::UserIpiStorage;
 use super::{
     appointment::{ActiveTimer as TimerAppointment, NativeUserStep, TimerSlot},
@@ -241,7 +240,6 @@ impl RuntimeTrap {
         owner.finish(result, timer)
     }
 
-    #[cfg(limen_firmware = "sbi")]
     pub(super) unsafe fn step_external_software(
         &'static self,
         continuation: UserContinuation,

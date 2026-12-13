@@ -1,4 +1,4 @@
-//! An appointed User window on the original SBI software reception.
+//! An appointed User window on the original supervisor software reception.
 
 use crate::interrupt::treaty::reception::supervisor;
 use crate::{

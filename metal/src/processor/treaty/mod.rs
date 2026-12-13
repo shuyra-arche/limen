@@ -113,12 +113,18 @@ pub fn can_switch() -> bool {
 pub use super::execution::runtime::{Capture, Handler};
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 pub use super::execution::runtime::{Entry, InstallError, Interrupt, PageFault, RuntimeTrap};
-#[cfg(limen_handoff = "sbi")]
+#[cfg(all(
+    target_arch = "riscv64",
+    any(limen_image = "elf", limen_image = "pecoff")
+))]
 pub use super::execution::runtime::{
     PanicStack, Sources, UserCapture, UserContinuation, UserError, UserMemory, UserReport,
     UserStart, UserTimedCapture, UserTimedReturn, UserTimerCapture, UserTimerError,
 };
-#[cfg(limen_firmware = "sbi")]
+#[cfg(all(
+    target_arch = "riscv64",
+    any(limen_image = "elf", limen_image = "pecoff")
+))]
 pub use super::execution::runtime::{
     UserIpiCapture, UserIpiError, UserIpiReturn, UserSoftwareCapture,
 };
@@ -145,20 +151,32 @@ pub use super::executor::local::stack::Stack;
 #[cfg(limen_handoff = "sbi")]
 pub use super::description::riscv64::cpu::RiscvCpus;
 
-#[cfg(limen_handoff = "sbi")]
+#[cfg(all(
+    target_arch = "riscv64",
+    any(limen_image = "elf", limen_image = "pecoff")
+))]
 pub use super::execution::runtime::{
     UserExternalCapture, UserExternalError, UserExternalReturn, UserPlicCapture,
 };
 
-#[cfg(limen_handoff = "sbi")]
+#[cfg(all(
+    target_arch = "riscv64",
+    any(limen_image = "elf", limen_image = "pecoff")
+))]
 pub use super::execution::runtime::{UserTimerLease, UserTimerObservation, UserTimerStorage};
 
-#[cfg(limen_firmware = "sbi")]
+#[cfg(all(
+    target_arch = "riscv64",
+    any(limen_image = "elf", limen_image = "pecoff")
+))]
 pub use super::execution::runtime::{
     UserDoorbell, UserIpiLease, UserIpiObservation, UserIpiStorage,
 };
 
-#[cfg(limen_handoff = "sbi")]
+#[cfg(all(
+    target_arch = "riscv64",
+    any(limen_image = "elf", limen_image = "pecoff")
+))]
 pub use super::execution::runtime::{
     PlicAperture, PlicService, UserPlicLease, UserPlicObservation, UserPlicResources,
     UserPlicStorage,

@@ -130,5 +130,5 @@ impl<'tree> SendState<'tree> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/interrupt/ipi.rs"]
+#[path = "../../../../tests/interrupt/ipi.rs"]
 mod tests;

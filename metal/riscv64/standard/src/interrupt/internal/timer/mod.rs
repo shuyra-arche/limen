@@ -208,5 +208,5 @@ impl State {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/interrupt/timer/mod.rs"]
+#[path = "../../../../tests/interrupt/timer/mod.rs"]
 mod tests;

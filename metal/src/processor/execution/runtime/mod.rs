@@ -16,7 +16,7 @@ pub use super::backend::runtime::{
     PanicStack, Sources, UserCapture, UserContinuation, UserError, UserMemory, UserReport,
     UserStart, UserTimedCapture, UserTimedReturn, UserTimerCapture, UserTimerError,
 };
-#[cfg(all(target_arch = "riscv64", limen_firmware = "sbi"))]
+#[cfg(target_arch = "riscv64")]
 pub use super::backend::runtime::{
     UserIpiCapture, UserIpiError, UserIpiReturn, UserSoftwareCapture,
 };
@@ -76,7 +76,7 @@ pub(in crate::processor) use super::backend::runtime::NativeUserStep;
 #[cfg(target_arch = "riscv64")]
 pub use super::backend::runtime::{UserTimerLease, UserTimerObservation, UserTimerStorage};
 
-#[cfg(all(target_arch = "riscv64", limen_firmware = "sbi"))]
+#[cfg(target_arch = "riscv64")]
 pub use super::backend::runtime::{UserDoorbell, UserIpiLease, UserIpiObservation, UserIpiStorage};
 
 #[cfg(target_arch = "riscv64")]

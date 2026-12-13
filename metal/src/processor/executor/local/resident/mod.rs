@@ -20,14 +20,14 @@ mod boot;
 pub use boot::BootEntry;
 mod protection;
 
-use super::super::backend::{entry as machine, local as native};
+use super::super::{backend::entry as machine, registers::ResidentRegisters};
 
 pub(crate) fn stack_pointer() -> usize {
-    native::Native::stack_pointer()
+    ResidentRegisters::stack_pointer()
 }
 pub use protection::Protection;
 
-type Resident = <native::Native as LocalAddress>::Storage;
+type Resident = <ResidentRegisters as LocalAddress>::Storage;
 type Controls = <machine::Native as EntryControl>::Controls;
 
 /// Verified native entry and the independent terminal stack exclusion.
@@ -165,7 +165,7 @@ impl Material {
         assert!(local.entry.get().is_none());
         local.entry.set(Some(entry));
         local.identity.set(ProcessorId::new(identity));
-        unsafe { native::Native::install(resident) };
+        unsafe { ResidentRegisters::install(resident) };
         local
     }
 }
@@ -263,7 +263,7 @@ fn installed() -> Option<&'static Resident> {
     // Rust call. Until another trusted entry takes over, it is either zero or
     // the exact installed permanent local address. This is not a mechanism
     // for interpreting an arbitrary inherited or user-controlled register.
-    unsafe { ptr::with_exposed_provenance::<Resident>(native::Native::address()).as_ref() }
+    unsafe { ptr::with_exposed_provenance::<Resident>(ResidentRegisters::address()).as_ref() }
 }
 
 /// The native resident storage is accessible only at the verified ordinary

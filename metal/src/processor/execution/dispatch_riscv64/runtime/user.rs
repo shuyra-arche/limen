@@ -242,7 +242,7 @@ impl UserCapture {
             processor: self.continuation.processor,
             pc: InternalAddress::new(self.continuation.frame.pc as u64),
             address: InternalAddress::new(self.address as u64),
-            cause: super::fault::from_scause(self.cause)?,
+            cause: (super::super::execution().page_fault)(self.cause)?,
             satp: self.continuation.memory.root.bits(),
         })
     }
@@ -338,7 +338,6 @@ impl UserSource {
         external: true,
         ..Self::MASKED
     };
-    #[cfg(limen_firmware = "sbi")]
     pub(super) const EXTERNAL_SOFTWARE: Self = Self {
         external: true,
         ..Self::SOFTWARE

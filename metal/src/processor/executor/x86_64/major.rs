@@ -32,7 +32,7 @@ unsafe extern "sysv64" fn arrive(
     stack_top: usize,
     material: *const (),
 ) -> ! {
-    unsafe { super::local::clear_local() };
+    unsafe { super::super::registers::chosen().install(0) };
     unsafe { terminal::initialize() };
     unsafe {
         admission::start(

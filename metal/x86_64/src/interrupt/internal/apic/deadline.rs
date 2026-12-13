@@ -136,7 +136,7 @@ mod native {
 
     const DEADLINE_MODE: u32 = 2 << 17;
 
-    pub(in crate::interrupt::apic) struct Record {
+    pub(in crate::interrupt::internal::apic) struct Record {
         vector: VectorLease,
         state: State,
     }
@@ -510,5 +510,5 @@ mod native {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/interrupt/apic/deadline.rs"]
+#[path = "../../../../tests/interrupt/apic/deadline.rs"]
 mod tests;

@@ -14,9 +14,7 @@ pub(in crate::processor::execution) use material::Material;
 pub use material::Sources;
 pub use panic_stack::PanicStack;
 
-#[cfg(limen_firmware = "sbi")]
 mod software;
-#[cfg(limen_firmware = "sbi")]
 pub use software::{UserIpiCapture, UserIpiError, UserIpiReturn, UserSoftwareCapture};
 
 mod user;
@@ -32,9 +30,7 @@ mod appointment;
 pub(in crate::processor) use appointment::NativeUserStep;
 pub use appointment::{UserTimerLease, UserTimerObservation, UserTimerStorage};
 
-#[cfg(limen_firmware = "sbi")]
 mod doorbell;
-#[cfg(limen_firmware = "sbi")]
 pub use doorbell::{UserDoorbell, UserIpiLease, UserIpiObservation, UserIpiStorage};
 
 mod ext_appointment;

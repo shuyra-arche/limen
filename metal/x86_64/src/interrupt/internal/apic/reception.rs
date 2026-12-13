@@ -333,5 +333,5 @@ unsafe impl HardwareClaim for Claim<'_, '_> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/interrupt/apic/reception.rs"]
+#[path = "../../../../tests/interrupt/apic/reception.rs"]
 mod tests;

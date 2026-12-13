@@ -422,5 +422,5 @@ fn change_enable(current: u32, mask: u32, enabled: bool) -> u32 {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/interrupt/plic/route.rs"]
+#[path = "../../../../tests/interrupt/plic/route.rs"]
 mod tests;

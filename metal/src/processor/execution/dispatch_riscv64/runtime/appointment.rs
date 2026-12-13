@@ -44,7 +44,6 @@ impl<T: UserTimer<'static> + 'static> UserTimerStorage<T> {
 pub(super) struct UserAppointment {
     pub(super) timer: Option<&'static dyn TimerSlot>,
     pub(super) external: Option<&'static dyn super::ext_appointment::ExternalSlot>,
-    #[cfg(limen_firmware = "sbi")]
     pub(super) software: Option<&'static super::doorbell::UserIpiStorage>,
 }
 
@@ -52,7 +51,6 @@ impl UserAppointment {
     pub(super) const EMPTY: Self = Self {
         timer: None,
         external: None,
-        #[cfg(limen_firmware = "sbi")]
         software: None,
     };
 }
@@ -272,7 +270,6 @@ impl RuntimeTrap {
         self.check_user(&continuation, UserSource::MASKED).ok()?;
         let sources = self.user_appointment();
         if let Some(storage) = sources.external {
-            #[cfg(limen_firmware = "sbi")]
             if let Some(software) = sources.software {
                 return unsafe {
                     self.step_external_software(continuation, storage, sources.timer, software)
@@ -280,7 +277,6 @@ impl RuntimeTrap {
             }
             return unsafe { self.step_external(continuation, storage, sources.timer) };
         }
-        #[cfg(limen_firmware = "sbi")]
         if let Some(software) = sources.software {
             return match sources.timer {
                 Some(timer) => unsafe { self.step_timer_software(continuation, timer, software) },

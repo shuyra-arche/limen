@@ -106,3 +106,6 @@ pub use metal::interrupt::treaty::ReceptionFailure;
 
 mod programming;
 pub use programming::{Failure, State};
+
+#[cfg(all(target_arch = "aarch64", target_os = "uefi"))]
+pub mod registers;

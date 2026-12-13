@@ -124,7 +124,7 @@ pub(in crate::processor::executor) unsafe fn wake_minor(
 }
 
 unsafe extern "sysv64" fn finish(processor: usize, slot: *const ()) -> ! {
-    unsafe { super::local::clear_local() };
+    unsafe { super::super::registers::chosen().install(0) };
     // The major CPU has already published the complete, immutable diagnostic IDT.
     terminal::load_idt();
     assert!(super::entry::matches_identity(processor));

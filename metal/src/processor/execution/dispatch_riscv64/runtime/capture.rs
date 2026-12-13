@@ -83,7 +83,7 @@ pub(super) extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
         return false;
     };
     let mut returning = None;
-    if let Some(fault) = super::fault::from_scause(cause) {
+    if let Some(fault) = (super::super::execution().page_fault)(cause) {
         let (address, satp) = unsafe { (execution().fault)() };
         runtime.handle(
             PageFault::capture(processor, fault, pc, address, satp, frame, &mut returning).into(),

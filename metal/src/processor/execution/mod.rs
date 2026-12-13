@@ -6,6 +6,7 @@ pub mod arm;
 pub mod riscv64;
 pub mod x86_64;
 
+#[path = "dispatcher/accounting.rs"]
 pub(super) mod accounting;
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 pub(super) mod continuation;
@@ -16,6 +17,7 @@ pub(super) mod continuation;
         reason = "only a native dispatcher produces Leave receipts for settlement"
     )
 )]
+#[path = "dispatcher/departure.rs"]
 pub(super) mod departure;
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 pub(super) mod dispatcher;

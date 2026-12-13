@@ -8,10 +8,10 @@ pub struct Supervisor;
 
 unsafe impl SupervisorRegisters for Supervisor {
     fn mask(cause: Cause) -> usize {
-        super::description::mask(cause)
+        crate::interrupt::description::mask(cause)
     }
     fn decode(raw: usize) -> Option<Cause> {
-        super::description::decode(raw)
+        crate::interrupt::description::decode(raw)
     }
 
     unsafe fn enabled() -> usize {

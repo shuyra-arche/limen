@@ -352,5 +352,5 @@ impl LocalApic<'_> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/interrupt/apic/timer.rs"]
+#[path = "../../../../tests/interrupt/apic/timer.rs"]
 mod tests;

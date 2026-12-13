@@ -59,6 +59,7 @@ const _: () = {
 /// original supervisor caller. Callers retain the storage, admission and
 /// authority for any installation, resume or component transfer.
 pub unsafe trait Execution {
+    fn page_fault(cause: usize) -> Option<crate::processor::treaty::PageFaultCause>;
     fn integer(status: crate::processor::description::riscv64::status::Status) -> bool;
     /// The unique frame shape delivered by this provider’s native entry.
     type Capture: NativeFrame;
@@ -96,6 +97,7 @@ pub struct ExecutionSet {
     pub(crate) transfer: Transfer<Saved, Frame>,
 
     pub(crate) enter_user: EnterUser,
+    pub(crate) page_fault: fn(usize) -> Option<crate::processor::treaty::PageFaultCause>,
     pub(crate) integer: fn(crate::processor::description::riscv64::status::Status) -> bool,
 
     pub install: unsafe fn(EntryRegisters),
@@ -115,6 +117,7 @@ impl ExecutionSet {
             transfer: Transfer::bind::<E::Capture>(),
 
             enter_user: E::ENTER_USER,
+            page_fault: E::page_fault,
             integer: E::integer,
 
             install: E::install,

@@ -143,5 +143,5 @@ impl<'a> Context<'a> {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/interrupt/aplic/direct/context.rs"]
+#[path = "../../../../../tests/interrupt/aplic/direct/context.rs"]
 mod tests;

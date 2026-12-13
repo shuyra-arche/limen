@@ -298,5 +298,5 @@ unsafe impl<'description, 'resources> Receive for Receiver<'_, 'description, 're
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/interrupt/aplic/direct/reception.rs"]
+#[path = "../../../../../tests/interrupt/aplic/direct/reception.rs"]
 mod tests;

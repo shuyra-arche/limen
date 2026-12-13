@@ -431,5 +431,5 @@ mod native {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/interrupt/apic/reminder.rs"]
+#[path = "../../../../tests/interrupt/apic/reminder.rs"]
 mod tests;

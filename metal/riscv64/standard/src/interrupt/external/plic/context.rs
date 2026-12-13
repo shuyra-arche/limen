@@ -523,7 +523,7 @@ impl<'access, 'storage, 'tree> Access<'access, 'storage, 'tree> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/interrupt/plic/context.rs"]
+#[path = "../../../../tests/interrupt/plic/context.rs"]
 mod tests;
 
 unsafe impl HardwareClaim for Claim<'_, '_, '_, '_> {
