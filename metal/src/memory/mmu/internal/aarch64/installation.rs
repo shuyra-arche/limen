@@ -235,7 +235,7 @@ impl NativeRoot {
         table: InternalFormat,
         root: PhysicalAddress,
     ) -> Option<Controls> {
-        if !matches!(table,InternalFormat::Aarch64(f) if f.profile==self.format) {
+        if table.profile() != Some(self.format) {
             return None;
         }
         let next = self.with_root(current, root)?;
@@ -336,7 +336,7 @@ unsafe impl NativeInstallation for NativeRoot {
         if previous != original
             || root.get() == 0
             || root == self.root(original)
-            || !matches!(table,InternalFormat::Aarch64(f) if f.profile==self.format)
+            || table.profile() != Some(self.format)
         {
             return None;
         }
@@ -383,14 +383,11 @@ impl LocalContext<'_> {
             return Err(SwitchError::Scope);
         }
         let descriptor = unsafe { root.as_ptr().read_volatile() };
-        let InternalFormat::Aarch64(f) = table else {
-            return Err(SwitchError::Scope);
-        };
-        if f.profile != native.format {
+        if table.profile() != Some(native.format) {
             return Err(SwitchError::Scope);
         }
-        f.encoding
-            .inherited(f.profile, PhysicalAddress::new(previous.ttbr0), descriptor)
+        table
+            .inherited(PhysicalAddress::new(previous.ttbr0), descriptor)
             .ok_or(SwitchError::Scope)
     }
 

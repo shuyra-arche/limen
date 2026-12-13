@@ -134,14 +134,11 @@ unsafe impl NativeInstallation for NativeRoot {
         // A volatile scalar observation, not an exclusive byte reference:
         // hardware may update Accessed on the retained original root.
         let entry = unsafe { original.as_ptr().add(index).read_volatile() };
-        let InternalFormat::X86_64(f) = table else {
-            return Err(SwitchError::Scope);
-        };
-        if f.profile != self.profile() {
+        if table.profile() != Some(self.profile()) {
             return Err(SwitchError::Scope);
         }
-        f.encoding
-            .inherited(f.profile, PhysicalAddress::new(previous.cr3 as u64), entry)
+        table
+            .inherited(PhysicalAddress::new(previous.cr3 as u64), entry)
             .ok_or(SwitchError::Scope)
     }
     fn supports(&self, previous: Controls, requested: Controls) -> bool {
@@ -158,9 +155,7 @@ unsafe impl NativeInstallation for NativeRoot {
         table: InternalFormat,
         root: PhysicalAddress,
     ) -> Option<Controls> {
-        if !matches!(table,InternalFormat::X86_64(f) if f.profile==self.format)
-            || self.physical_root(previous) == Some(root)
-        {
+        if table.profile() != Some(self.format) || self.physical_root(previous) == Some(root) {
             return None;
         }
         self.prepare(previous, root)

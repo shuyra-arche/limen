@@ -121,13 +121,11 @@ unsafe impl NativeInstallation for NativeRoot<'_> {
         table: InternalFormat,
         root: PhysicalAddress,
     ) -> Option<Context> {
-        let InternalFormat::Riscv64(format) = table else {
-            return None;
-        };
-        if previous.mode() != Some(format.profile) || previous.root() == Some(root) {
+        let format = table.profile::<super::format::Format>()?;
+        if previous.mode() != Some(format) || previous.root() == Some(root) {
             return None;
         }
-        self.prepare(previous, Context::paged(format.profile, root)?)
+        self.prepare(previous, Context::paged(format, root)?)
     }
 
     fn prepare_table(
@@ -136,17 +134,15 @@ unsafe impl NativeInstallation for NativeRoot<'_> {
         table: InternalFormat,
         root: PhysicalAddress,
     ) -> Option<Context> {
-        let InternalFormat::Riscv64(format) = table else {
-            return None;
-        };
+        let format = table.profile::<super::format::Format>()?;
         if previous != Context::BARE
             && (self.boot != Some(previous)
-                || previous.mode() != Some(format.profile)
+                || previous.mode() != Some(format)
                 || previous.root() == Some(root))
         {
             return None;
         }
-        self.prepare(previous, Context::paged(format.profile, root)?)
+        self.prepare(previous, Context::paged(format, root)?)
     }
 
     unsafe fn order_table(&self) {

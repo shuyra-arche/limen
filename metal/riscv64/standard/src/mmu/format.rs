@@ -3,7 +3,9 @@ use crate::mmu::sv::{ACCESSED, DIRTY, EXECUTE, Pte, READ, USER, WRITE};
 use metal::memory::mmu::sv::{PAGE_BYTES, PageNumber};
 use metal::{
     memory::mmu::{
-        internal::{CpuFormat, DescriptorEncoding, InternalFormat, riscv64::format::Format},
+        internal::{
+            CpuFormat, DescriptorEncoding, Inheritance, InternalFormat, riscv64::format::Format,
+        },
         treaty::{LeafAccess, Memory, Privilege},
     },
     model::PhysicalAddress,
@@ -55,9 +57,38 @@ fn leaf_with_scope(
 #[derive(Debug)]
 struct Encoding;
 pub fn internal(profile: Format) -> InternalFormat {
-    InternalFormat::Riscv64(CpuFormat::new(profile, &Encoding))
+    InternalFormat::bind::<Encoding, _>(profile)
+}
+impl CpuFormat<Format> for Encoding {
+    const ENCODING: &'static Self = &Encoding;
 }
 unsafe impl DescriptorEncoding<Format> for Encoding {
+    fn index(
+        &self,
+        p: Format,
+        address: metal::model::InternalAddress,
+        level: usize,
+    ) -> Option<usize> {
+        p.index(address, level)
+    }
+    fn canonical(&self, p: Format, range: metal::model::InternalRange) -> bool {
+        p.is_canonical_range(range)
+    }
+    fn predecessor(&self, _: Format) -> Inheritance {
+        Inheritance::Independent
+    }
+    fn levels(&self, p: Format) -> usize {
+        p.levels()
+    }
+    fn editable_user(&self, p: Format) -> bool {
+        p == Format::Sv39
+    }
+    fn admits_user_range(&self, p: Format, range: metal::model::InternalRange) -> bool {
+        p == Format::Sv39
+            && range.start().get() != 0
+            && range.end().get() <= 1 << (p.virtual_bits() - 1)
+    }
+
     fn branch(&self, p: Format, address: PhysicalAddress) -> Option<u64> {
         let _ = p;
         Format::branch(address)

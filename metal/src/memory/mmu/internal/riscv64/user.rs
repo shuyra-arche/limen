@@ -1,6 +1,6 @@
 //! Explicit User leaves for a privately prepared Sv39 root.
 
-use super::super::{InternalFormat, OwnedTable, descriptor::PAGE_BYTES, table::install_private};
+use super::super::{OwnedTable, descriptor::PAGE_BYTES, table::install_private};
 use crate::memory::mmu::{
     table::{TableError, TableId},
     treaty::{LeafAccess, TableMaterial},
@@ -23,7 +23,7 @@ pub unsafe fn map_user_page<M: TableMaterial>(
     access: LeafAccess,
     mode: M::Mode,
 ) -> Result<(), TableError<M::Error>> {
-    let InternalFormat::Riscv64(_) = table.format else {
+    if table.format.profile::<super::format::Format>().is_none() {
         return Err(TableError::Layout);
     };
     let page = physical
@@ -130,13 +130,11 @@ pub(in crate::memory::mmu::internal) mod words {
                 return Err(TableError::Scope);
             }
             let value = self.read_base_leaf(address, initial, mode)?;
-            let super::InternalFormat::Riscv64(f) = self.installed_format() else {
+            let format = self.installed_format();
+            if format.profile() != Some(Format::Sv39) {
                 return Err(TableError::Scope);
-            };
-            let physical = f
-                .encoding
-                .user_data(f.profile, value, write)
-                .ok_or(TableError::Scope)?;
+            }
+            let physical = format.user_data(value, write).ok_or(TableError::Scope)?;
             let page = physical
                 .range(ByteLength::new(PAGE_BYTES))
                 .ok_or(TableError::Scope)?;

@@ -141,3 +141,18 @@ fn sv39_user_page_changes_only_the_user_permission_bit() {
         assert_eq!(Format::Sv57.user_page(page, access), None);
     }
 }
+
+#[test]
+fn bound_table_retains_its_profile_and_rejects_other_control_types() {
+    use crate::mmu::format::internal;
+    use metal::memory::mmu::treaty::TableFormat;
+    for profile in [Format::Sv39, Format::Sv48, Format::Sv57] {
+        let table = internal(profile);
+        assert_eq!(table.profile::<Format>(), Some(profile));
+        assert_eq!(table.profile::<u8>(), None);
+        assert_eq!(table, internal(profile));
+        assert!(table.layout(profile.levels() - 1).is_some());
+        assert!(table.layout(profile.levels()).is_none());
+    }
+    assert_ne!(internal(Format::Sv39), internal(Format::Sv48));
+}

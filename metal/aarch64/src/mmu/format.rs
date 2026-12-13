@@ -1,7 +1,9 @@
 //! Native CPU table descriptors and hardware mutation rules.
 use metal::{
     memory::mmu::{
-        internal::{CpuFormat, DescriptorEncoding, InternalFormat, aarch64::format::Format},
+        internal::{
+            CpuFormat, DescriptorEncoding, Inheritance, InternalFormat, aarch64::format::Format,
+        },
         treaty::{LeafAccess, Memory, Privilege},
     },
     model::PhysicalAddress,
@@ -75,9 +77,30 @@ impl Descriptors for Format {
 #[derive(Debug)]
 struct Encoding;
 pub fn internal(profile: Format) -> InternalFormat {
-    InternalFormat::Aarch64(CpuFormat::new(profile, &Encoding))
+    InternalFormat::bind::<Encoding, _>(profile)
+}
+impl CpuFormat<Format> for Encoding {
+    const ENCODING: &'static Self = &Encoding;
 }
 unsafe impl DescriptorEncoding<Format> for Encoding {
+    fn index(
+        &self,
+        p: Format,
+        address: metal::model::InternalAddress,
+        level: usize,
+    ) -> Option<usize> {
+        p.index(address, level)
+    }
+    fn canonical(&self, p: Format, range: metal::model::InternalRange) -> bool {
+        p.is_canonical_range(range)
+    }
+    fn predecessor(&self, _: Format) -> Inheritance {
+        Inheritance::PairedRoot
+    }
+    fn levels(&self, _: Format) -> usize {
+        4
+    }
+
     fn branch(&self, p: Format, address: PhysicalAddress) -> Option<u64> {
         p.branch(address)
     }
