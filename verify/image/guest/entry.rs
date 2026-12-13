@@ -127,7 +127,7 @@ macro_rules! entry {
         metal::limen_xapic_registers!($crate::XapicRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         metal::limen_cache_publication!($crate::CacheMaintenance);
-        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+        #[cfg(limen_handoff = "uefi")]
         metal::limen_device_barrier!($crate::DeviceBarrier);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         metal::limen_arm_translation!($crate::MmuRegisters);

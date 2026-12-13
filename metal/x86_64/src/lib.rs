@@ -1,6 +1,8 @@
 #![no_std]
 
 pub mod chrono;
+#[cfg(target_arch = "x86_64")]
+pub mod device;
 pub mod interrupt;
 pub mod mmu;
 pub mod processor;

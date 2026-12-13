@@ -62,7 +62,7 @@ metal::limen_x86_translation!(metal_platform::uefi::MmuRegisters);
 metal::limen_xapic_registers!(metal_platform::uefi::XapicRegisters);
 #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
 metal::limen_cache_publication!(metal_platform::uefi::CacheMaintenance);
-#[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
+#[cfg(target_os = "uefi")]
 metal::limen_device_barrier!(metal_platform::uefi::DeviceBarrier);
 #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
 metal::limen_arm_translation!(metal_platform::uefi::MmuRegisters);

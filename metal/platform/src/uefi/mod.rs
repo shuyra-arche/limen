@@ -143,3 +143,6 @@ impl FinalMap {
         })
     }
 }
+
+#[cfg(target_arch = "x86_64")]
+pub use metal_x86_64::device::Barrier as DeviceBarrier;

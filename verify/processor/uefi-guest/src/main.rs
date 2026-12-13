@@ -45,7 +45,6 @@ metal::limen_x86_translation!(platform::MmuRegisters);
 metal::limen_xapic_registers!(platform::XapicRegisters);
 #[cfg(target_arch = "aarch64")]
 metal::limen_cache_publication!(platform::CacheMaintenance);
-#[cfg(target_arch = "aarch64")]
 metal::limen_device_barrier!(platform::DeviceBarrier);
 #[cfg(target_arch = "aarch64")]
 metal::limen_arm_translation!(platform::MmuRegisters);
