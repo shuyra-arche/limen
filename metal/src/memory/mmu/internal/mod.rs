@@ -24,13 +24,8 @@ pub use usage::{Peer, PeerSlots, Prefixes, SharedInstallation};
 pub use usage::{QualifiedRoot, Usage};
 pub use usage::{RootRetirement, Translation, TranslationPhase};
 
-#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-type Native<'scope> = aarch64::installation::NativeRoot;
-#[cfg(limen_handoff = "sbi")]
-type Native<'scope> = riscv64::installation::NativeRoot<'scope>;
-#[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-type Native<'scope> = x86_64::installation::NativeRoot;
-
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
+use super::native_ops::LocalRoot as Native;
 #[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
 mod unavailable;
 #[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
@@ -57,5 +52,6 @@ impl<Material> From<SwitchError> for LocalTableError<Material> {
     }
 }
 
-#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+#[cfg(target_arch = "aarch64")]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 pub use usage::LowerSwitch;

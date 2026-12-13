@@ -30,7 +30,8 @@ impl Context {
     }
 }
 
-#[cfg(limen_handoff = "sbi")]
+#[cfg(target_arch = "riscv64")]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 impl Context {
     pub fn paged(mode: Format, root: PhysicalAddress) -> Option<Self> {
         (crate::memory::mmu::native_ops::riscv_translation().paged)(mode, root)

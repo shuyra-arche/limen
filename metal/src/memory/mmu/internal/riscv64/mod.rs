@@ -1,7 +1,8 @@
 pub mod context;
 pub mod description;
 pub mod format;
-#[cfg(limen_handoff = "sbi")]
+#[cfg(target_arch = "riscv64")]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 pub mod installation;
 mod io;
 pub use io::map_io_page;

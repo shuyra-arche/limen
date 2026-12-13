@@ -43,7 +43,8 @@ pub unsafe fn map_user_page<M: TableMaterial>(
     install_private(table, id, index, leaf, mode)
 }
 
-#[cfg(limen_handoff = "sbi")]
+#[cfg(target_arch = "riscv64")]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 pub(in crate::memory::mmu::internal) mod words {
     use super::{PAGE_BYTES, PhysicalRange, TableError};
     use crate::memory::mmu::native_ops::riscv_translation;

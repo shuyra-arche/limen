@@ -52,7 +52,8 @@ mod bound {
 
         /// The original live RV64 interrupt already verifies its processor
         /// and masked native entry; it does not grant ordinary protection.
-        #[cfg(limen_handoff = "sbi")]
+        #[cfg(target_arch = "riscv64")]
+        #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
         pub(crate) fn is_current_on_interrupt(
             self,
             interrupt: &crate::processor::treaty::Interrupt<'_>,
@@ -189,7 +190,8 @@ mod bound {
             Ok(())
         }
 
-        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+        #[cfg(target_arch = "aarch64")]
+        #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
         pub(in crate::memory::mmu::internal) fn prepare_owned_lower(
             &self,
             table: InternalFormat,
