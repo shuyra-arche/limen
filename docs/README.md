@@ -4,6 +4,7 @@
 | --- | --- |
 | [CPU boot](boot.md) | Major admission, minor launch records, readiness and retry |
 | [Platform contracts](platforms.md) | What the OpenSBI and UEFI images supply and what each backend establishes |
+| [Metal interface audit](metal-audit/README.md) | Public definitions, members, responsibility owners and bounded caller evidence |
 | [Early exceptions](exceptions.md) | Emergency stack ownership, saved CPU state and failure shutdown |
 | [Server transitions](transitions.md) | Call capture, replay, IRQ close, projection edits and their owners |
 | [Kernel Unit execution](execution.md) | Independent Unit, Room and dispatcher supply, handoff and settlement |

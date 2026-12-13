@@ -1,4 +1,4 @@
-//! Actual supervisor interrupt and Sstc CSRs.
+//! Actual supervisor interrupt reception CSRs.
 
 use core::arch::asm;
 use metal::interrupt::treaty::reception::registers::SupervisorRegisters;
@@ -38,15 +38,5 @@ unsafe impl SupervisorRegisters for Supervisor {
 
     unsafe fn clear_software() {
         unsafe { asm!("csrci sip, 2", options(nostack)) };
-    }
-
-    unsafe fn comparison() -> u64 {
-        let count;
-        unsafe { asm!("csrr {}, 0x14d", out(reg) count, options(nostack)) };
-        count
-    }
-
-    unsafe fn set_comparison(count: u64) {
-        unsafe { asm!("csrw 0x14d, {}", in(reg) count, options(nostack)) };
     }
 }

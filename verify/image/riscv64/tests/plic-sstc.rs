@@ -23,6 +23,6 @@ guest::entry! {
         assert!(boot.riscv_cpus().cpu(2).is_none());
         let mut reception = Supervisor::take().unwrap();
         plic::check(&boot, &mut reception);
-        sstc::check(&boot, &mut reception.timer);
+        sstc::check::<guest::SstcRegisters>(&boot, &mut reception.timer);
     },
 }

@@ -4,6 +4,10 @@
 mod native;
 #[cfg(all(target_os = "none", target_arch = "riscv64"))]
 pub use native::Timer;
+#[cfg(all(target_os = "none", target_arch = "riscv64"))]
+mod registers;
+#[cfg(all(target_os = "none", target_arch = "riscv64"))]
+pub use registers::Sstc;
 
 pub use metal::interrupt::treaty::reception::timer::Failure;
 

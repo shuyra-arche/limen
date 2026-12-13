@@ -1,0 +1,867 @@
+{
+  "schema": 1,
+  "reviewed_source_revision": "8576b512222f54c6ca37c1b21f3bd69a78d75430",
+  "memory": {
+    "families": {
+      "boot": {
+        "title": "Boot handoff",
+        "roles": "consumer / assembly",
+        "owner": "Original Major, Image resident material and firmware descriptions",
+        "responsibility": "Admission carries actual boot facts; MajorMaterial and limen_riscv_major supply resident material. The treaty has real cross-role uses."
+      },
+      "acpi": {
+        "title": "ACPI descriptions",
+        "roles": "consumer",
+        "owner": "Description retaining the original ACPI table bytes",
+        "responsibility": "Validated topology, PCI, interrupt and remapping descriptions do not grant MMIO, routing or device authority."
+      },
+      "dtb": {
+        "title": "Device Tree descriptions",
+        "roles": "consumer",
+        "owner": "DeviceTree / NodeId retaining the original DTB bytes",
+        "responsibility": "Nodes, properties, ranges and bindings preserve their original source; parsing is not hardware admission."
+      },
+      "description-nav": {
+        "title": "Description navigation",
+        "roles": "navigation",
+        "owner": "Original description definitions",
+        "responsibility": "Aliases do not create a second description owner."
+      },
+      "sbi": {
+        "title": "SBI services and transport",
+        "roles": "consumer / provider / assembly",
+        "owner": "Original SBI endpoint and each admitted service",
+        "responsibility": "Transport is the Backend contract, Call binds the selected transport, and Hart/Timer/IPI services retain admitted relations."
+      },
+      "psci": {
+        "title": "PSCI / SMCCC",
+        "roles": "consumer / provider",
+        "owner": "Original conduit, PSCI description and checked service",
+        "responsibility": "Backend supplies native Smccc operations; description, required version and actual availability are separately checked."
+      },
+      "uefi": {
+        "title": "UEFI Loader / map",
+        "roles": "consumer / assembly",
+        "owner": "Loader buffers, image and read access; FirmwareMap checked observation",
+        "responsibility": "Public Loader fields carry trusted input, which still requires admission checks; public visibility is not hardware evidence."
+      },
+      "firmware-map": {
+        "title": "Firmware memory use",
+        "roles": "consumer",
+        "owner": "Actual firmware map and its reader",
+        "responsibility": "MemoryUse describes a region; its actual memory owner retains allocation and reclaim responsibilities."
+      },
+      "firmware-nav": {
+        "title": "Firmware navigation",
+        "roles": "navigation",
+        "owner": "Original firmware protocol definitions",
+        "responsibility": "Module paths do not assemble a global firmware service."
+      },
+      "ram": {
+        "title": "Retained RAM access",
+        "roles": "consumer",
+        "owner": "Original mapping and its exclusive / retained borrow",
+        "responsibility": "MappedRange / RetainedRange preserve original coordinates and retention. publish_image selects the Image writer; executing processors still owe local fetch synchronization."
+      },
+      "register": {
+        "title": "Device windows and registers",
+        "roles": "consumer / provider / assembly",
+        "owner": "Original device mapping and register-effect owner",
+        "responsibility": "RegisterRange is geometry; RegisterWindow retains mapping. DeviceBarrier is a Provider contract. limen_device_barrier remains defined under the access treaty as an assembly export."
+      },
+      "publication": {
+        "title": "Executable RAM / cache publication",
+        "roles": "provider / assembly",
+        "owner": "Image-selected RAM-domain Provider and actual writer",
+        "responsibility": "Providers fulfill InstructionPublication / Publication safety contracts. PublicationSet is static call support, not completion evidence."
+      },
+      "access-assembly": {
+        "title": "Access assembly",
+        "roles": "assembly",
+        "owner": "Final Image",
+        "responsibility": "Two writer/cache macros select static Providers; old root paths remain available."
+      },
+      "command": {
+        "title": "Device commands",
+        "roles": "consumer / provider",
+        "owner": "Actual controller and original command",
+        "responsibility": "CommandControl admission, effect acknowledgement and retirement remain with the actual command owner."
+      },
+      "mmu-assembly": {
+        "title": "MMU assembly",
+        "roles": "assembly",
+        "owner": "Final Image",
+        "responsibility": "Three translation macros bind original Providers without acquiring runtime installation or material ownership."
+      },
+      "mmu-native": {
+        "title": "Native translation controls",
+        "roles": "provider / assembly",
+        "owner": "Original Processor translation controls and selected Backend",
+        "responsibility": "Architecture controls, registers, operations and Maintenance describe actual operations and readback. Tables bind the original implementation."
+      },
+      "mmu-format": {
+        "title": "Table format and material",
+        "roles": "consumer / provider",
+        "owner": "Original table node, TableFormat and actual TableMaterial Provider",
+        "responsibility": "TableFormat describes per-level geometry. TableMaterial Providers include Server CellPage; Provider is not synonymous with ISA Backend."
+      },
+      "mmu-descriptor": {
+        "title": "Fixed descriptor primitives",
+        "roles": "consumer / provider",
+        "owner": "Original 4 KiB table and protected descriptor",
+        "responsibility": "The 512-entry, 64-bit little-endian shape is this mechanism budget. LiveEntry grants neither edit nor retirement authority."
+      },
+      "mmu-device": {
+        "title": "Device table format",
+        "roles": "provider",
+        "owner": "Original I/O format and controller binding",
+        "responsibility": "device::Format permits 1-3 actual levels with at most 512 entries each. TreeBinding preserves root/requester/tag. This is separate from the CPU five-level budget."
+      },
+      "mmu-binding": {
+        "title": "I/O binding protocol",
+        "roles": "consumer / provider",
+        "owner": "Original controller command, observation and outstanding operation",
+        "responsibility": "BindingControl distinguishes rejection, committed/unknown effects and original completion. It is a runtime protocol, not Image assembly."
+      },
+      "mmu-external": {
+        "title": "External translation use",
+        "roles": "consumer / provider",
+        "owner": "Original requester, controller, tree and usage relation",
+        "responsibility": "SourceProvider / RequesterControl supply actual operations. Usage, Custody and Peer retain original relations, receipts and material."
+      },
+      "mmu-layout": {
+        "title": "CPU runtime layout",
+        "roles": "consumer",
+        "owner": "Server builder and original layout material",
+        "responsibility": "Server boot consumes Plan, Pages, Path and Processor slots. The internal name does not make them private; sharing, freeze and capacity obligations remain."
+      },
+      "mmu-internal-control": {
+        "title": "CPU translation Provider binding",
+        "roles": "provider / assembly",
+        "owner": "Executing Processor / installation domain and its Provider",
+        "responsibility": "LocalTranslation supplies admission, observation, preparation and installation. InstallationSet selects operations without transferring LocalContext ownership."
+      },
+      "mmu-internal-format": {
+        "title": "CPU format and encoding",
+        "roles": "consumer / provider",
+        "owner": "Original InternalFormat profile and DescriptorEncoding Provider",
+        "responsibility": "Server consumes InternalFormat to build trees; Backend supplies encoding. Its present 4 KiB / 512-entry / at-most-five-level budget does not constrain every TableFormat."
+      },
+      "mmu-internal-isa": {
+        "title": "CPU ABI and target formats",
+        "roles": "consumer / provider",
+        "owner": "Actual target controls, admission data and original format",
+        "responsibility": "ISA submodule values support Backend / Image / common adapters. They do not replace actual hardware state."
+      },
+      "mmu-internal-runtime": {
+        "title": "CPU translation runtime",
+        "roles": "consumer",
+        "owner": "Original LocalContext, nodes, uses and retirement operations",
+        "responsibility": "Installation, Usage, Peer, Translation and RootRetirement retain material and outstanding obligations. Errors and copied observations do not establish completion."
+      },
+      "mmu-tree": {
+        "title": "Common page-table tree",
+        "roles": "consumer / provider",
+        "owner": "Original TableStore / Root / TableBranch and material Provider",
+        "responsibility": "Structure, paths and retirement use the format contract. OwnedTable and other aliases share the underlying mechanism without creating new owners."
+      },
+      "mmu-sv": {
+        "title": "Sv page-number encoding",
+        "roles": "consumer / provider",
+        "owner": "Original checked physical address and encoded page number",
+        "responsibility": "PageNumber expresses encodability; actual pages and hardware uses remain separately retained."
+      },
+      "mmu-treaty": {
+        "title": "Translation consumer exports",
+        "roles": "consumer",
+        "owner": "Actual translation mechanism and material owners",
+        "responsibility": "Context/material/binding reexports retain original definitions. GEOMETRY is a module capability identifier, not a callable admitted instance."
+      },
+      "memory-nav": {
+        "title": "Memory navigation",
+        "roles": "navigation",
+        "owner": "Original memory mechanism definitions",
+        "responsibility": "Module visibility provides navigation; actual types and operations determine roles."
+      }
+    },
+    "manual_witnesses": [
+      {
+        "path": "metal::memory::access::treaty::ram::MappedRange::split",
+        "file": "metal/tests/memory/access/publication.rs",
+        "needle": "let (_, mut code) = mapping.split(ByteLength::new(7)).ok().unwrap();",
+        "support": [
+          "memory::{access::treaty::ram::MappedRange, cache::InstructionPublication},",
+          "let mapping = unsafe { MappedRange::new(range, &mut bytes) }.unwrap();"
+        ],
+        "reason": "mapping is the exact MappedRange::new result"
+      },
+      {
+        "path": "metal::memory::access::treaty::ram::MappedRange::publish_image",
+        "file": "metal/tests/memory/access/publication.rs",
+        "needle": "code.publish_image();",
+        "support": [
+          "memory::{access::treaty::ram::MappedRange, cache::InstructionPublication},",
+          "let mapping = unsafe { MappedRange::new(range, &mut bytes) }.unwrap();",
+          "let (_, mut code) = mapping.split(ByteLength::new(7)).ok().unwrap();"
+        ],
+        "reason": "code is the second MappedRange returned by split"
+      },
+      {
+        "path": "metal::memory::access::treaty::ram::MappedRange::bytes",
+        "file": "metal/tests/memory/access/publication.rs",
+        "needle": "assert_eq!(code.bytes().as_ptr().addr(), expected);",
+        "support": [
+          "memory::{access::treaty::ram::MappedRange, cache::InstructionPublication},",
+          "let mapping = unsafe { MappedRange::new(range, &mut bytes) }.unwrap();",
+          "let (_, mut code) = mapping.split(ByteLength::new(7)).ok().unwrap();"
+        ],
+        "reason": "the same code mapping is read before its borrow ends"
+      },
+      {
+        "path": "metal::memory::register::RegisterRange::restrict",
+        "file": "metal/tests/memory/access/device.rs",
+        "needle": "let child = parent.restrict(12, 16).unwrap();",
+        "support": [
+          "use metal::memory::register::RegisterRange;",
+          "let parent = RegisterRange::new(0x1000, 64).unwrap();"
+        ],
+        "reason": "parent is the exact RegisterRange::new result"
+      },
+      {
+        "path": "metal::memory::register::RegisterRange::supports",
+        "file": "metal/tests/memory/access/device.rs",
+        "needle": "assert!(child.supports::<u32>(12));",
+        "support": [
+          "use metal::memory::register::RegisterRange;",
+          "let parent = RegisterRange::new(0x1000, 64).unwrap();",
+          "let child = parent.restrict(12, 16).unwrap();"
+        ],
+        "reason": "child is the RegisterRange returned by restrict"
+      },
+      {
+        "path": "metal::memory::mmu::internal::layout::Path::indices",
+        "file": "server/src/entry/boot/tree.rs",
+        "needle": "for level in 0..path.indices().len() {",
+        "support": [
+          "layout::{Mapping, Pages, Path, Plan, link},",
+          "let path = Path::new(self.format, address).map_err(|_| TableError::Layout)?;\n        let mut end = self.count;"
+        ],
+        "reason": "path is the unshadowed Path::new result"
+      },
+      {
+        "path": "metal::memory::mmu::internal::layout::Path::base",
+        "file": "server/src/entry/boot/tree.rs",
+        "needle": "let base = path.base(level).ok_or(TableError::Layout)?;",
+        "support": [
+          "layout::{Mapping, Pages, Path, Plan, link},",
+          "let path = Path::new(self.format, address).map_err(|_| TableError::Layout)?;\n        let mut end = self.count;"
+        ],
+        "reason": "the same Path receiver yields the level base"
+      },
+      {
+        "path": "metal::firmware::uefi::Loader::descriptors",
+        "file": "metal/src/boot/handoff/uefi.rs",
+        "needle": "loader.descriptors,",
+        "support": [
+          "firmware::uefi::{DeviceTree, Loader, map::FirmwareMap},",
+          "loader: &Loader<'a>,"
+        ],
+        "reason": "loader has the explicit &Loader parameter type"
+      },
+      {
+        "path": "metal::firmware::uefi::Loader::stride",
+        "file": "metal/src/boot/handoff/uefi.rs",
+        "needle": "loader.stride,",
+        "support": [
+          "firmware::uefi::{DeviceTree, Loader, map::FirmwareMap},",
+          "loader: &Loader<'a>,"
+        ],
+        "reason": "loader has the explicit &Loader parameter type"
+      },
+      {
+        "path": "metal::firmware::uefi::Loader::version",
+        "file": "metal/src/boot/handoff/uefi.rs",
+        "needle": "loader.version,",
+        "support": [
+          "firmware::uefi::{DeviceTree, Loader, map::FirmwareMap},",
+          "loader: &Loader<'a>,"
+        ],
+        "reason": "loader has the explicit &Loader parameter type"
+      },
+      {
+        "path": "metal::firmware::uefi::Loader::descriptor_limit",
+        "file": "metal/src/boot/handoff/uefi.rs",
+        "needle": "loader.descriptor_limit,",
+        "support": [
+          "firmware::uefi::{DeviceTree, Loader, map::FirmwareMap},",
+          "loader: &Loader<'a>,"
+        ],
+        "reason": "loader has the explicit &Loader parameter type"
+      },
+      {
+        "path": "metal::firmware::uefi::Loader::device_tree",
+        "file": "metal/src/boot/handoff/uefi.rs",
+        "needle": "descriptions.device_tree = match loader.device_tree.as_ref() {",
+        "support": [
+          "firmware::uefi::{DeviceTree, Loader, map::FirmwareMap},",
+          "loader: &Loader<'a>,"
+        ],
+        "reason": "loader has the explicit &Loader parameter type"
+      },
+      {
+        "path": "metal::firmware::uefi::Loader::acpi",
+        "file": "metal/src/boot/handoff/uefi.rs",
+        "needle": "if let Some(input) = &loader.acpi {",
+        "support": [
+          "firmware::uefi::{DeviceTree, Loader, map::FirmwareMap},",
+          "loader: &Loader<'a>,"
+        ],
+        "reason": "loader has the explicit &Loader parameter type"
+      },
+      {
+        "path": "metal::firmware::uefi::Loader::image",
+        "file": "metal/src/boot/handoff/uefi.rs",
+        "needle": "image: loader.image,",
+        "support": [
+          "firmware::uefi::{DeviceTree, Loader, map::FirmwareMap},",
+          "loader: &Loader<'a>,"
+        ],
+        "reason": "loader has the explicit &Loader parameter type"
+      }
+    ]
+  },
+  "processor": {
+    "families": {
+      "P1": {
+        "title": "Processor native entry",
+        "roles": "Provider; Assembly ABI",
+        "responsibility": "Native entry controls, startup tables, terminal observations and exact shared entry ABI offsets. Backend implementations own register effects; the common entry owner retains original resident storage and admission.",
+        "witnesses": [
+          {
+            "file": "metal/aarch64/src/processor/terminal.rs",
+            "needle": "processor::entry::PANIC_OFFSET",
+            "reason": "Native terminal assembly consumes the exact shared panic offset."
+          },
+          {
+            "file": "metal/x86_64/src/processor/terminal.rs",
+            "needle": "processor::entry::SECONDARY",
+            "reason": "Native terminal assembly addresses the original shared emergency-stack record."
+          },
+          {
+            "file": "metal/riscv64/standard/src/processor/startup.rs",
+            "needle": "use metal::processor::entry",
+            "reason": "RV64 startup implements the shared entry shape."
+          }
+        ]
+      },
+      "P2": {
+        "title": "Processor native frame and execution ABI",
+        "roles": "Provider",
+        "responsibility": "NativeSwitch, NativeFrame, NativeUser and ISA-specific Saved/Frame/UserFrame slots define the callback and storage ABI. A provider owns native register interpretation. Fixed common storage and typed binding preserve exact origin, size and alignment.",
+        "witnesses": [
+          {
+            "file": "metal/riscv64/standard/src/processor/execution/mod.rs",
+            "needle": "unsafe impl NativeSwitch for Saved",
+            "reason": "Concrete RV64 ordinary switch provider."
+          },
+          {
+            "file": "metal/aarch64/src/processor/execution/mod.rs",
+            "needle": "unsafe impl NativeFrame for Frame",
+            "reason": "Concrete AArch64 asynchronous frame provider."
+          },
+          {
+            "file": "metal/x86_64/src/processor/execution/user.rs",
+            "needle": "NativeUser for Registers",
+            "reason": "Concrete x86 User representation provider."
+          }
+        ]
+      },
+      "P3": {
+        "title": "Processor image assembly",
+        "roles": "Assembly",
+        "responsibility": "Image selection macros and their hidden expansion helpers bind original providers. Alias exports do not create another runtime owner. Root macro paths remain compatibility paths.",
+        "witnesses": [
+          {
+            "file": "verify/processor/uefi-guest/src/main.rs",
+            "needle": "assembly::limen_processor_registers",
+            "reason": "Independent production Server Image selects the local register provider."
+          },
+          {
+            "file": "verify/processor/server-guest/src/main.rs",
+            "needle": "assembly::limen_riscv_execution",
+            "reason": "RV64 production Server Image selects execution operations."
+          },
+          {
+            "file": "verify/image/guest/entry.rs",
+            "needle": "assembly::limen_arm_execution",
+            "reason": "Shared verification Image expands the selected execution provider."
+          }
+        ]
+      },
+      "P4": {
+        "title": "Processor local storage, protection and startup materials",
+        "roles": "Consumer; Provider; Assembly",
+        "responsibility": "Original CPU-local storage, stacks, LocalSupply and protection have real cross-role consumers. Server supplies synchronization material; Image supplies residence and native masking/register providers. These are not moved wholesale into assembly.",
+        "witnesses": [
+          {
+            "file": "server/src/utils/sync/local/mod.rs",
+            "needle": "LocalSupply for Supply",
+            "reason": "Server implements its original local synchronization supply."
+          },
+          {
+            "file": "verify/image/guest/lib.rs",
+            "needle": "pub type LocalStorage",
+            "reason": "Image combines resident storage with the selected masking provider."
+          },
+          {
+            "file": "server/src/entry/boot/minor.rs",
+            "needle": "processor::treaty::{self, Minor",
+            "reason": "Server consumes the admitted minor and runtime entry."
+          }
+        ]
+      },
+      "P5": {
+        "title": "Processor dispatcher and continuation",
+        "roles": "Consumer",
+        "responsibility": "Dispatch identity, continuation, local occupancy, stop windows and Leave/TimerRecovery records retain one original dispatcher. Host unavailable counterparts preserve the API shape but do not admit native execution.",
+        "witnesses": [
+          {
+            "file": "server/src/cross/continuation/current.rs",
+            "needle": "DispatchIdentity, Dispatcher, LocalExecution",
+            "reason": "Server retains and reobserves its original native dispatcher."
+          },
+          {
+            "file": "server/src/basis/room/participation.rs",
+            "needle": "DispatchError, DispatchSet",
+            "reason": "Room participation consumes the shared dispatch set."
+          },
+          {
+            "file": "server/src/cross/occupancy/charge/settlement.rs",
+            "needle": "DispatchSet, LeaveReceipt",
+            "reason": "Fund settlement consumes exact leave and accounting evidence."
+          }
+        ]
+      },
+      "P6": {
+        "title": "Processor native capture and User adapters",
+        "roles": "Consumer; Provider adapter",
+        "responsibility": "Common runtime Capture/Handler/Entry and target-specific User, timer, IPI and controller adapters retain their original frame and borrowed native owner until resume/settlement. ISA-specific callbacks do not become a universal User contract.",
+        "witnesses": [
+          {
+            "file": "server/src/entry/hook/binding.rs",
+            "needle": "Capture, Entry, Handler, Interrupt",
+            "reason": "Server hooks consume the installed capture boundary."
+          },
+          {
+            "file": "server/tests/metal/memory/mmu/riscv64/internal/owned/user_doorbell.rs",
+            "needle": "UserDoorbell, UserIpiStorage, UserTimerStorage",
+            "reason": "RV64 User scenario retains native doorbell/timer storage."
+          },
+          {
+            "file": "server/tests/metal/memory/mmu/riscv64/internal/owned/user_plic.rs",
+            "needle": "UserPlic",
+            "reason": "RV64 User controller scenario consumes the retained adapter."
+          }
+        ]
+      },
+      "P7": {
+        "title": "Processor extension custody",
+        "roles": "Consumer; Provider",
+        "responsibility": "NativeSegment reset/run and Supply/Lease join the selected native extension owner with a Server continuation. Each admitted segment retains exact preservation material through pauses, migration and retirement.",
+        "witnesses": [
+          {
+            "file": "metal/riscv64/standard/src/processor/execution/component/segment.rs",
+            "needle": "unsafe impl NativeSegment for Segment",
+            "reason": "Backend implements the native segment preservation contract."
+          },
+          {
+            "file": "server/src/cross/continuation/segment.rs",
+            "needle": "supply.run(&mut ||",
+            "reason": "Server continuation invokes its retained native segment supply."
+          },
+          {
+            "file": "metal/tests/processor/execution/extension.rs",
+            "needle": "rejection_and_retirement",
+            "reason": "Public contract test protects suspended-owner material."
+          }
+        ]
+      },
+      "P8": {
+        "title": "Processor identity and CPU descriptions",
+        "roles": "Consumer; Provider admission",
+        "responsibility": "CPU identities and ISA/status descriptions are observations used for native admission. A parsed status or feature record is not an authorization or a live processor ownership claim.",
+        "witnesses": [
+          {
+            "file": "metal/riscv64/standard/src/interrupt/internal/timer/native.rs",
+            "needle": "RiscvExtension, RiscvIsa",
+            "reason": "Timer admission verifies the original CPU and ISA source."
+          },
+          {
+            "file": "metal/aarch64/src/mmu/installation.rs",
+            "needle": "try_current_processor().is_none_or",
+            "reason": "AArch64 translation admission checks the installed processor identity."
+          },
+          {
+            "file": "server/src/entry/boot/major.rs",
+            "needle": "ProcessorId::new",
+            "reason": "Server boot constructs the accepted processor identity."
+          }
+        ]
+      },
+      "P9": {
+        "title": "Processor fault and program image",
+        "roles": "Consumer",
+        "responsibility": "PageFaultReport/Cause/Origin and treaty::user::Image describe an observed fault or executable User entry. The type called Image is program metadata, not an Image assembly namespace.",
+        "witnesses": [
+          {
+            "file": "server/src/units/loader.rs",
+            "needle": "treaty::user::Image",
+            "reason": "Loader consumes program entry metadata."
+          },
+          {
+            "file": "server/src/cross/fault/qualification.rs",
+            "needle": "PageFaultCause, PageFaultOrigin, PageFaultReport",
+            "reason": "Fault qualification consumes the original report."
+          },
+          {
+            "file": "server/src/entry/hook/mod.rs",
+            "needle": "treaty::user::Image",
+            "reason": "Entry hook accepts the program image."
+          }
+        ]
+      },
+      "P10": {
+        "title": "Processor terminal and console",
+        "roles": "Consumer; Assembly",
+        "responsibility": "The terminal/console facade consumes original output and resident emergency-entry material. Arming the secondary stack is a real Server boot operation; raw ABI support remains at processor::entry.",
+        "witnesses": [
+          {
+            "file": "server/src/entry/boot/seal.rs",
+            "needle": "treaty::arm_secondary",
+            "reason": "Server boot seals the original emergency stack."
+          },
+          {
+            "file": "server/src/entry/boot/handoff.rs",
+            "needle": "treaty::Terminal",
+            "reason": "Boot retains the selected terminal capability."
+          },
+          {
+            "file": "verify/image/guest/uefi/virt.rs",
+            "needle": "Terminal::new",
+            "reason": "UEFI Image supplies original terminal resources."
+          }
+        ]
+      },
+      "C1": {
+        "title": "Chrono native counter contracts",
+        "roles": "Provider",
+        "responsibility": "CounterRead/CounterFrequency and Register implement native reads and qualified frequency. Each provider must refer to its real admitted timebase; frequency is independent of loader choice.",
+        "witnesses": [
+          {
+            "file": "metal/riscv64/standard/src/chrono/registers.rs",
+            "needle": "CounterRead for Time",
+            "reason": "RV64 native source implements read operations."
+          },
+          {
+            "file": "metal/aarch64/src/chrono/counter.rs",
+            "needle": "Register for Virtual",
+            "reason": "AArch64 counter qualifies its original source and rate."
+          },
+          {
+            "file": "metal/x86_64/src/chrono/counter.rs",
+            "needle": "Register for Invariant",
+            "reason": "x86 counter qualifies its original timebase."
+          }
+        ]
+      },
+      "C2": {
+        "title": "Chrono clock, sample, deadline and binding",
+        "roles": "Consumer; Provider admission",
+        "responsibility": "Clock retains original processor/domain/rate; Sample and Deadline borrow that exact clock. BindError describes rejected qualification. Consumers must not compare or rebind arbitrary domains.",
+        "witnesses": [
+          {
+            "file": "server/src/basis/sign/mod.rs",
+            "needle": "chrono::treaty::Clock",
+            "reason": "Sign retains its original clock."
+          },
+          {
+            "file": "server/src/basis/room/fund/schedule.rs",
+            "needle": "clock.count_for(opens)",
+            "reason": "Fund checks deadlines against that clock."
+          },
+          {
+            "file": "metal/aarch64/src/chrono/counter.rs",
+            "needle": "Clock::bind",
+            "reason": "Provider admission constructs the qualified Clock."
+          }
+        ]
+      },
+      "C3": {
+        "title": "Chrono timing and meter evidence",
+        "roles": "Consumer; Trusted admission",
+        "responsibility": "TimingBounds/StopBounds remain caller-supplied proofs; LocalTiming checks their original clock and interval. DurationBounds and MeterReceipt carry conservative measurement evidence into settlement.",
+        "witnesses": [
+          {
+            "file": "server/src/cross/participation/funded.rs",
+            "needle": "Deadline, LocalTiming, StopBounds",
+            "reason": "Fund receives the original timing proof."
+          },
+          {
+            "file": "server/src/basis/room/fund/settlement.rs",
+            "needle": "meter.evidence()",
+            "reason": "Settlement consumes the exact native meter evidence."
+          },
+          {
+            "file": "server/tests/basis/execution/fund_smp.rs",
+            "needle": "TimingBounds",
+            "reason": "Native scenario supplies the timing profile; it is not a worst-case proof for physical hardware."
+          }
+        ]
+      },
+      "I1": {
+        "title": "Interrupt receive and completion",
+        "roles": "Consumer; Provider",
+        "responsibility": "Receive/HardwareClaim and exact ClaimId/ClaimConfirmation/Completion are shared across controllers. Original controller/context/source/round and unfinished completion stay with the native receiver.",
+        "witnesses": [
+          {
+            "file": "metal/riscv64/standard/src/interrupt/external/plic/context.rs",
+            "needle": "unsafe impl HardwareClaim",
+            "reason": "PLIC implements original claim completion."
+          },
+          {
+            "file": "metal/aarch64/src/interrupt/gic/cpu_interface/native.rs",
+            "needle": "unsafe impl HardwareClaim",
+            "reason": "GIC implements its native claim completion."
+          },
+          {
+            "file": "metal/x86_64/src/interrupt/internal/apic/reception.rs",
+            "needle": "unsafe impl HardwareClaim",
+            "reason": "APIC binds an accepted vector without a fake destructive read."
+          },
+          {
+            "file": "server/src/units/communication/interrupt/delivery.rs",
+            "needle": "claim: &impl HardwareClaim",
+            "reason": "Server receives identity; it does not take the controller completion authority."
+          }
+        ]
+      },
+      "I2": {
+        "title": "Interrupt routing, notification and reminders",
+        "roles": "Consumer; Provider",
+        "responsibility": "RouteControl tracks original issue/confirmation/retirement. NotifyProcessor retains destination and issuance semantics. Reminder owns relative wake programming separately from absolute StopTimer coverage.",
+        "witnesses": [
+          {
+            "file": "server/src/units/communication/interrupt/programming.rs",
+            "needle": "route: &mut impl RouteControl",
+            "reason": "Server coordinates the original route without native backend dependencies."
+          },
+          {
+            "file": "metal/x86_64/src/interrupt/internal/apic/ipi.rs",
+            "needle": "unsafe impl NotifyProcessor",
+            "reason": "x86 provider owns native IPI issuance."
+          },
+          {
+            "file": "server/src/cross/park/schedule.rs",
+            "needle": "R: Reminder",
+            "reason": "Deadline scheduling uses the admitted local reminder."
+          }
+        ]
+      },
+      "I3": {
+        "title": "Interrupt absolute stop and native diagnostics",
+        "roles": "Consumer; Provider",
+        "responsibility": "AbsoluteTimer/StopTimer retain the original comparator, clock and pending effect. StopSource changes only the diagnostic boundary; StopFailure copies a bounded typed diagnostic, never pending-effect or claim ownership.",
+        "witnesses": [
+          {
+            "file": "server/src/cross/participation/funded.rs",
+            "needle": "dyn StopTimer<Failure = StopFailure>",
+            "reason": "Fund borrows the erased boundary while retaining original comparator custody."
+          },
+          {
+            "file": "metal/riscv64/standard/src/interrupt/internal/timer/native.rs",
+            "needle": "AbsoluteTimer for Timer",
+            "reason": "RV64 provider retains the actual pending effect."
+          },
+          {
+            "file": "metal/tests/interrupt/source.rs",
+            "needle": "independent_failure_preserves_pending_write",
+            "reason": "External public contract test covers a new diagnostic and recovery without reissuing writes."
+          }
+        ]
+      },
+      "I4": {
+        "title": "Supervisor register provider",
+        "roles": "Provider; Assembly bridge",
+        "responsibility": "SupervisorRegisters and SupervisorOperations describe RV64 line operations. At this pinned revision the chosen table does not drive Sstc comparison; those two unused table callbacks must not be claimed as tested comparator replacement.",
+        "witnesses": [
+          {
+            "file": "metal/riscv64/standard/src/interrupt/internal/supervisor.rs",
+            "needle": "unsafe impl SupervisorRegisters",
+            "reason": "RV64 register implementation."
+          },
+          {
+            "file": "verify/image/riscv64/tests/providers/supervisor.rs",
+            "needle": "unsafe impl SupervisorRegisters",
+            "reason": "Independent line provider replacement."
+          },
+          {
+            "file": "metal/riscv64/standard/src/interrupt/internal/timer/native.rs",
+            "needle": "Supervisor::set_comparison",
+            "reason": "Sstc still uses the concrete backend at this revision."
+          }
+        ]
+      },
+      "I5": {
+        "title": "Supervisor line leases",
+        "roles": "Consumer; Native adapter",
+        "responsibility": "Supervisor::take delivers original timer/external Reception leases once. Backend controllers borrow them; the common Processor Delivery record prevents duplicate admission. Dropping a lease does not prove hardware retirement.",
+        "witnesses": [
+          {
+            "file": "metal/src/processor/executor/riscv64/local.rs",
+            "needle": "supervisor::Delivery",
+            "reason": "Common native CPU storage owns take-once delivery state."
+          },
+          {
+            "file": "metal/riscv64/standard/src/interrupt/external/plic/context.rs",
+            "needle": "supervisor::{Cause, Reception}",
+            "reason": "PLIC borrows its original local external line."
+          },
+          {
+            "file": "server/tests/basis/execution/riscv_timer.rs",
+            "needle": "Reception, Supervisor",
+            "reason": "Native scenario receives and lends the timer line."
+          }
+        ]
+      },
+      "I6": {
+        "title": "Supervisor software reception",
+        "roles": "Consumer; Native adapter",
+        "responsibility": "Receiver/Wake and the local IPI Error preserve SSIE/SSIP and original mailbox obligations. This receiver is not the general controller Receive trait.",
+        "witnesses": [
+          {
+            "file": "metal/src/processor/execution/dispatcher/mod.rs",
+            "needle": "reception::ipi::Receiver",
+            "reason": "Common dispatcher waits with the admitted software receiver."
+          },
+          {
+            "file": "server/tests/basis/execution/migration/sbi.rs",
+            "needle": "Receiver, Wake",
+            "reason": "SBI migration scenario consumes actual wake observations."
+          },
+          {
+            "file": "metal/src/processor/execution/riscv64/adapter/runtime/doorbell.rs",
+            "needle": "receiver: Receiver,",
+            "reason": "RV64 User doorbell retains the original receiver."
+          }
+        ]
+      },
+      "I7": {
+        "title": "Supervisor User controller and timer contracts",
+        "roles": "Provider adapter; Consumer",
+        "responsibility": "UserController/UserAccess/UserReceiver and UserTimer connect native PLIC/timer owners to RV64 User appointments. Signatures retain Reception and their native failure contracts; these are not universal controller traits.",
+        "witnesses": [
+          {
+            "file": "metal/riscv64/standard/src/interrupt/external/plic/user.rs",
+            "needle": "unsafe impl UserReceiver",
+            "reason": "PLIC implements the User receiver adapter."
+          },
+          {
+            "file": "metal/riscv64/standard/src/interrupt/internal/timer/native.rs",
+            "needle": "UserTimer",
+            "reason": "Native timer supplies its User appointment contract."
+          },
+          {
+            "file": "metal/src/processor/execution/riscv64/adapter/runtime/ext_appointment.rs",
+            "needle": "UserController",
+            "reason": "User appointment retains the actual controller owner."
+          }
+        ]
+      },
+      "I8": {
+        "title": "Interrupt Image assembly",
+        "roles": "Assembly",
+        "responsibility": "limen_supervisor_interrupts binds the selected native line provider. Hidden macro expansion support is separate from resident line leases, claims and completion.",
+        "witnesses": [
+          {
+            "file": "verify/processor/server-guest/src/main.rs",
+            "needle": "assembly::limen_supervisor_interrupts",
+            "reason": "Independent production Server Image selects its line provider."
+          },
+          {
+            "file": "verify/image/guest/entry.rs",
+            "needle": "assembly::limen_supervisor_interrupts",
+            "reason": "Shared verification Image binds the requested provider."
+          }
+        ]
+      },
+      "N": {
+        "title": "Domain namespace",
+        "roles": "Navigation",
+        "responsibility": "Public domain/module exports group their actual owners; a namespace is not a runtime capability or a proof that every child is used.",
+        "witnesses": []
+      }
+    },
+    "manual_witnesses": [
+      {
+        "path": "metal::chrono::treaty::Clock::count_for",
+        "file": "server/src/basis/room/fund/schedule.rs",
+        "needle": "let first = clock.count_for(opens)?;",
+        "reason": "clock is obtained from LocalTiming::clock in this function."
+      },
+      {
+        "path": "metal::chrono::treaty::Clock::deadline",
+        "file": "server/src/cross/park/schedule.rs",
+        "needle": "let next_wait = work.next.map(|next| sign.clock.deadline(next));",
+        "reason": "Sign::clock is declared as the original borrowed Chrono Clock."
+      },
+      {
+        "path": "metal::chrono::treaty::MeterReceipt::occupancy",
+        "file": "server/src/basis/room/fund/settlement.rs",
+        "needle": "if meter.occupancy() != occupancy {",
+        "reason": "meter is the function parameter MeterReceipt<Occupancy>."
+      },
+      {
+        "path": "metal::chrono::treaty::MeterReceipt::is_unused",
+        "file": "server/src/basis/room/fund/settlement.rs",
+        "needle": "leave.unused() != meter.is_unused()",
+        "reason": "meter is the function parameter MeterReceipt<Occupancy>."
+      },
+      {
+        "path": "metal::chrono::treaty::MeterReceipt::evidence",
+        "file": "server/src/basis/room/fund/settlement.rs",
+        "needle": "let evidence = meter.evidence().ok_or(Error::Timing)?;",
+        "reason": "meter is the function parameter MeterReceipt<Occupancy>."
+      },
+      {
+        "path": "metal::interrupt::treaty::HardwareClaim::identity",
+        "file": "server/src/units/communication/interrupt/delivery.rs",
+        "needle": "Effect::Claim(claim.identity(), defer)",
+        "reason": "claim is declared &impl HardwareClaim in InterruptSource::receive."
+      },
+      {
+        "path": "metal::interrupt::treaty::RouteControl::enable_ready",
+        "file": "server/src/units/communication/interrupt/programming.rs",
+        "needle": "let ready = route.enable_ready(operation);",
+        "reason": "route is declared &mut impl RouteControl in drive."
+      },
+      {
+        "path": "metal::interrupt::treaty::StopTimer::clock",
+        "file": "server/src/cross/participation/funded.rs",
+        "needle": "ptr::eq(timer.clock(), timing.clock())",
+        "reason": "timer is declared &mut dyn StopTimer<Failure = StopFailure>."
+      },
+      {
+        "path": "metal::interrupt::treaty::AbsoluteTimer::confirmed_deadline",
+        "file": "server/src/cross/participation/funded.rs",
+        "needle": "match timer.confirmed_deadline() {",
+        "reason": "StopTimer extends AbsoluteTimer; timer is the same explicit dyn StopTimer parameter."
+      },
+      {
+        "path": "metal::processor::Protection::is_outer",
+        "file": "metal/src/processor/executor/local/resident/protection.rs",
+        "needle": "self.machine.is_outer()",
+        "reason": "machine is declared crate::processor::Protection<'static>; the treaty Protection is a separate wrapper."
+      }
+    ]
+  }
+}

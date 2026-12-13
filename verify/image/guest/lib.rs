@@ -78,6 +78,8 @@ pub use metal_platform::qemu::riscv64::ProcessorRegisters;
 #[doc(hidden)]
 pub use metal_platform::qemu::riscv64::SbiTransport;
 #[cfg(limen_handoff = "sbi")]
+pub use metal_platform::qemu::riscv64::SstcRegisters;
+#[cfg(limen_handoff = "sbi")]
 #[doc(hidden)]
 pub use metal_platform::qemu::riscv64::SupervisorRegisters;
 #[cfg(limen_handoff = "sbi")]

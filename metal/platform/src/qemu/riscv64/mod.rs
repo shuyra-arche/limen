@@ -7,6 +7,7 @@ pub use metal_riscv64::chrono::Time as CounterRegister;
 pub use metal_riscv64::device::Barrier as DeviceBarrier;
 pub use metal_riscv64::firmware::SupervisorEcall as SbiTransport;
 pub use metal_riscv64::interrupt::Supervisor as SupervisorRegisters;
+pub use metal_riscv64::interrupt::timer::Sstc as SstcRegisters;
 pub use metal_riscv64::mmu::Translation as MmuRegisters;
 pub use metal_riscv64::processor::Native as ProcessorMasking;
 pub use metal_riscv64::processor::execution::SupervisorExecution;

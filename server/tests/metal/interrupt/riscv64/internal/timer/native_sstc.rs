@@ -1,7 +1,8 @@
 //! Direct STIMECMP access granted by the QEMU/OpenSBI supervisor handoff.
 use core::time::Duration;
 use metal::boot::treaty as boot_diagnostic;
-use metal::interrupt::treaty::{AbsoluteTimer, TimerEffect};
+use metal::interrupt::treaty::reception::timer::SstcRegisters;
+use metal::interrupt::treaty::{AbsoluteTimer, StopTimer, TimerEffect};
 use {
     limen_server::entry::boot::Boot,
     metal::{
@@ -22,7 +23,7 @@ mod consumer;
 #[path = "reception.rs"]
 mod reception;
 
-pub(super) fn check(boot: &Boot<'_>, local: &mut Reception) {
+pub(super) fn check<R: SstcRegisters>(boot: &Boot<'_>, local: &mut Reception) {
     let hart = boot.processor() as u64;
     let cpus = boot.riscv_cpus();
     let cpu = cpus.cpu(hart).unwrap();
@@ -32,7 +33,7 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Reception) {
     let counter = unsafe { Counter::admit::<guest::CounterRegister>(timebase, hart) }.unwrap();
     let source = counter.clock();
     clock::observe(source);
-    let mut timer = unsafe { Timer::admit_sstc(&cpu, isa, &counter, local) }.unwrap();
+    let mut timer = unsafe { Timer::admit_sstc::<R>(&cpu, isa, &counter, local) }.unwrap();
     assert!(matches!(timer.state(), State::Inherited(Some(_))));
     let limit = source.sample().unwrap().count() + source.frequency().get();
     loop {
@@ -53,8 +54,12 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Reception) {
         let now = source.sample().unwrap().count();
         let limit = now + source.frequency().get() * 2;
         consumer::arm(source, &mut timer, Duration::from_secs(2));
+        let confirmed = source.count_for(timer.confirmed_deadline().unwrap().unwrap());
+        assert_eq!(source.count_for(timer.coverage().unwrap()), confirmed);
         assert_eq!(timer.due(), Ok(false));
         consumer::advance(source, &mut timer, Duration::from_millis(50));
+        let confirmed = source.count_for(timer.confirmed_deadline().unwrap().unwrap());
+        assert_eq!(source.count_for(timer.coverage().unwrap()), confirmed);
         reception::receive(&mut timer, limit);
         assert_eq!(timer.pending_effect(), Ok(Some(TimerEffect::Clearing)));
         assert_eq!(timer.arm_at(source.deadline(limit)), Err(Failure::Busy));

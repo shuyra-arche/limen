@@ -732,7 +732,8 @@ fn check_funded_peer(
             .write(Counter::admit::<guest::CounterRegister>(timebase, hart).unwrap())
     };
     let line = unsafe { (&mut *(&raw mut LINE)).write(lines.timer) };
-    let mut timer = unsafe { Timer::admit_sstc(&cpu, isa, counter, line) }.unwrap();
+    let mut timer =
+        unsafe { Timer::admit_sstc::<guest::SstcRegisters>(&cpu, isa, counter, line) }.unwrap();
     unsafe { timer.clear() }.unwrap();
     let timer = unsafe { (&mut *(&raw mut SOURCE)).write(StopSource::new(timer)) };
     let clock = counter.clock();

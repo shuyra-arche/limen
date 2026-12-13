@@ -1,4 +1,4 @@
-//! RISC-V supervisor interrupt and Sstc register operations.
+//! RISC-V supervisor interrupt reception register operations.
 
 use super::supervisor::Cause;
 
@@ -28,14 +28,6 @@ pub unsafe trait SupervisorRegisters {
     /// # Safety
     /// The caller owns the original local supervisor software interrupt.
     unsafe fn clear_software();
-
-    /// # Safety
-    /// The current hart grants access to its original Sstc comparator.
-    unsafe fn comparison() -> u64;
-
-    /// # Safety
-    /// The caller owns the hart's admitted Sstc comparator and wake path.
-    unsafe fn set_comparison(count: u64);
 }
 
 pub struct SupervisorOperations {
@@ -45,8 +37,6 @@ pub struct SupervisorOperations {
     pub set_enabled: unsafe fn(usize, bool),
     pub pending: unsafe fn() -> usize,
     pub clear_software: unsafe fn(),
-    pub comparison: unsafe fn() -> u64,
-    pub set_comparison: unsafe fn(u64),
 }
 
 impl SupervisorOperations {
@@ -58,8 +48,6 @@ impl SupervisorOperations {
             set_enabled: R::set_enabled,
             pending: R::pending,
             clear_software: R::clear_software,
-            comparison: R::comparison,
-            set_comparison: R::set_comparison,
         }
     }
 }

@@ -41,10 +41,4 @@ unsafe impl SupervisorRegisters for Observed {
     unsafe fn clear_software() {
         unsafe { Native::clear_software() }
     }
-    unsafe fn comparison() -> u64 {
-        unsafe { Native::comparison() }
-    }
-    unsafe fn set_comparison(count: u64) {
-        unsafe { Native::set_comparison(count) }
-    }
 }
