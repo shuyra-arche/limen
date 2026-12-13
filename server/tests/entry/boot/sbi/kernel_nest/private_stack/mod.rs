@@ -76,9 +76,6 @@ pub(super) const ARGUMENT_RAM: u64 = RAM;
 pub(super) const ARGUMENT_WRITER: u64 = STACK;
 
 use super::production::runtime;
-pub(super) fn prepare_arguments(funding: Funding) -> runtime::Arguments {
-    runtime::prepare(funding.allowance, funding.records.pend, RAM, mapped)
-}
 pub(super) fn writer(
     arguments: runtime::Arguments,
     tree: &mut tables::Owner,

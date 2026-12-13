@@ -126,14 +126,21 @@ impl<M: TableMaterial> QualifiedRoot<M> {
     /// While the target can have native effects, keep its original Usage and
     /// both trees live. Restore the predecessor before resuming ordinary work
     /// in it. An unconfirmed switch is neither withdrawal nor tree retirement.
-    #[cfg(limen_handoff = "sbi")]
     pub unsafe fn bind_over<'local, 'scope>(
         self,
         predecessor: &'local mut Usage<'_, 'scope, M>,
         mode: M::Mode,
     ) -> Result<Usage<'local, 'scope, M>, (Self, LocalTableError<M::Error>)> {
+        // This form carries no inherited branch. A retained branch needs
+        // the native loan path and cannot be silently dropped on rebinding.
+        if predecessor.tree.root.table.format != self.root.table.format
+            || predecessor.has_pending_edit()
+            || predecessor.tree.root.id() == self.root.id()
+        {
+            return Err((self, SwitchError::Scope.into()));
+        }
         let local = match predecessor.scope.local_mut() {
-            Ok(local) if local.confirmed().is_some() => local,
+            Ok(local) if local.confirmed().is_some() && local.inherited.is_none() => local,
             _ => return Err((self, SwitchError::Current.into())),
         };
         self.bind_selected(

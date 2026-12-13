@@ -54,7 +54,7 @@ impl Pages {
     pub fn bytes(self) -> u128 {
         self.end - u128::from(self.start)
     }
-    fn intersects(self, other: Self) -> bool {
+    pub fn intersects(self, other: Self) -> bool {
         u128::from(self.start) < other.end && u128::from(other.start) < self.end
     }
     pub fn contains(self, other: Self) -> bool {
@@ -88,6 +88,26 @@ pub struct Mapping {
 }
 
 impl Mapping {
+    /// Check every supervisor descriptor and both endpoints, including
+    /// supplemental machine mappings outside the frozen Shared window.
+    pub fn validate(self, format: InternalFormat) -> Result<(), Error> {
+        self.backing()?;
+        if !self.virtual_pages.canonical(format) {
+            return Err(Error::Address);
+        }
+        for offset in (0..self.virtual_pages.bytes()).step_by(PAGE_BYTES as usize) {
+            format
+                .leaf(
+                    PhysicalAddress::new(self.physical + offset as u64),
+                    0,
+                    self.access,
+                    self.memory,
+                )
+                .ok_or(Error::Descriptor)?;
+        }
+        Ok(())
+    }
+
     fn backing(self) -> Result<Pages, Error> {
         Pages::new(
             self.physical,
@@ -219,6 +239,9 @@ impl<'a> Plan<'a> {
         Ok(plan)
     }
 
+    pub fn shared(&self) -> Pages {
+        self.input.shared
+    }
     pub fn direct(&self) -> Option<Pages> {
         self.direct
     }
@@ -378,23 +401,8 @@ impl<'a> Plan<'a> {
         if !self.input.shared.canonical(format) {
             return Err(BuildError::Plan(Error::Address));
         }
-        self.walk(|m| {
-            if !m.virtual_pages.canonical(format) {
-                return Err(Error::Address);
-            }
-            for offset in (0..m.virtual_pages.bytes()).step_by(PAGE_BYTES as usize) {
-                format
-                    .leaf(
-                        PhysicalAddress::new(m.physical + offset as u64),
-                        0,
-                        m.access,
-                        m.memory,
-                    )
-                    .ok_or(Error::Descriptor)?;
-            }
-            Ok(())
-        })
-        .map_err(BuildError::Plan)?;
+        self.walk(|m| m.validate(format))
+            .map_err(BuildError::Plan)?;
         let mut failure = None;
         let result = self.walk(|m| {
             for offset in (0..m.virtual_pages.bytes()).step_by(PAGE_BYTES as usize) {

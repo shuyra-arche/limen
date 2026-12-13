@@ -32,17 +32,11 @@ mod bound {
             Self { processor, ..self }
         }
 
-        // AP startup can preserve different debug-extension and machine-check
-        // settings. Neither bit changes page-table interpretation. Compare
-        // every other control and retain these two exact target-local bits.
-        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        pub(in crate::memory::mmu::internal) fn local_cr4_flags(self) -> u8 {
-            (self.controls.cr4 & ((1 << 3) | (1 << 6))) as u8
+        pub(in crate::memory::mmu::internal) fn local_flags(self) -> u8 {
+            Native::local_flags(self.controls)
         }
-
-        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        pub(in crate::memory::mmu::internal) fn with_local_cr4_flags(mut self, flags: u8) -> Self {
-            self.controls.cr4 = (self.controls.cr4 & !((1 << 3) | (1 << 6))) | usize::from(flags);
+        pub(in crate::memory::mmu::internal) fn with_local_flags(mut self, flags: u8) -> Self {
+            self.controls = Native::with_local_flags(self.controls, flags);
             self
         }
 
@@ -209,7 +203,6 @@ mod bound {
         }
 
         // Both owned Lower directions use the original local pending receipt.
-        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         pub(in crate::memory::mmu::internal) unsafe fn issue_owned_lower(
             &mut self,
             expected: Context,
@@ -218,7 +211,6 @@ mod bound {
             unsafe { self.issue_selected(expected, requested, Native::supports_owned_lower) }
         }
 
-        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         pub(in crate::memory::mmu::internal) unsafe fn install_owned_lower(
             &mut self,
             expected: Context,
@@ -307,7 +299,16 @@ mod bound {
             Ok(())
         }
 
-        #[cfg(limen_handoff = "sbi")]
+        pub(in crate::memory::mmu::internal) unsafe fn original_branch(
+            &self,
+            table: InternalFormat,
+            page: core::ptr::NonNull<u64>,
+            index: usize,
+        ) -> Result<u64, SwitchError> {
+            let (native, previous) = self.confirmed_native()?;
+            unsafe { native.original_branch(previous, table, page, index) }
+        }
+
         pub(in crate::memory::mmu::internal) unsafe fn release_boot_predecessor(
             &mut self,
             previous: Context,
@@ -322,8 +323,8 @@ mod bound {
             // Complete all local walks and invalidate all translations for
             // the original ASID-zero tree before dropping its restore path.
             unsafe { self.synchronize_tree(current) }?;
-            self.native.forget_boot_predecessor();
-            Ok(self.describe(Controls::BARE))
+            let retired = self.native.release_boot().ok_or(SwitchError::Scope)?;
+            Ok(self.describe(retired))
         }
 
         /// Qualify the supplied owned table using the selected native scope.

@@ -2,12 +2,6 @@
 
 #[path = "../../../material/memory.rs"]
 mod memory;
-#[path = "../../../../../metal/memory/mmu/internal/owned.rs"]
-#[allow(dead_code)] // The sealed owner retains its active stock until guest completion.
-mod paid;
-#[path = "../../../../../basis/pend/supply.rs"]
-#[allow(dead_code)] // The installed grants remain resident until guest completion.
-mod pend;
 mod scenario;
 mod user;
 #[path = "../../../material/window.rs"]
@@ -22,15 +16,12 @@ use core::{mem::MaybeUninit, ptr, slice};
 use guest::Boot;
 use memory::{extent, mapped};
 
-use metal::memory::mmu::internal::{layout::Pages, map_leaf};
-use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
+use metal::memory::mmu::internal::layout::Pages;
+use metal::model::{ByteLength, PhysicalRange};
 use metal_platform::uefi::ProcessorMasking;
 use {
     limen_server::{
-        basis::{
-            cage::CageOwner,
-            nest::{DeckPermit, NestClose},
-        },
+        basis::nest::{DeckPermit, NestClose},
         entry::{
             boot::{self, Condition, Departure, Occupant, Retirement},
             hook,
@@ -98,7 +89,11 @@ struct OldTables {
     region: RegionDescription,
     root: usize,
     stack: PhysicalRange,
-    owner: paid::Tree,
+    owner: boot::Tables<4>,
+    recycle: (
+        limen_server::basis::pend::initial::Handle,
+        &'static mut boot::TableStorage<4>,
+    ),
     format: InternalFormat,
 }
 static mut RETIRING: Option<OldTables> = None;
@@ -177,8 +172,9 @@ pub struct Machine {
     ram: PhysicalRange,
     delayed: runtime::Direct,
     protected: Pages,
+    region: RegionDescription,
 }
-unsafe impl boot::Platform for Machine {
+unsafe impl boot::Platform<4> for Machine {
     unsafe fn install_minor(processor: usize) {
         uefi_fixture::check_minor(&MINOR, processor);
         check_context();
@@ -188,7 +184,7 @@ unsafe impl boot::Platform for Machine {
     fn retire(departure: Departure) {
         retire(&departure)
     }
-    unsafe fn reserve(boot: &Boot<'_>) -> (Self, boot::Geometry) {
+    unsafe fn reserve(boot: &Boot<'_>) -> (Self, boot::Geometry, boot::Memory<4>) {
         let view = uefi_fixture::check_handoff(boot, None);
         // The launch SP is virtual. Qualify the original physical backing here
         // and check the exact translated SP again on the entering processor.
@@ -245,7 +241,7 @@ unsafe impl boot::Platform for Machine {
         let base = 1u64 << 39;
         #[cfg(target_arch = "aarch64")]
         let base = 0xffff_0000_0000_0000u64;
-        let slot_base = base + 0x40000;
+        let slot_base = base + runtime::SHARED_OFFSET;
         #[cfg(target_arch = "x86_64")]
         let inherited = Pages::new(0, 1 << 39).unwrap();
         #[cfg(target_arch = "aarch64")]
@@ -287,6 +283,39 @@ unsafe impl boot::Platform for Machine {
             )
         };
         let protected = geometry.protected;
+        let original = extent(ram.start().get(), stable as u64);
+        let evidence = unused(original);
+        let mut regions = [None];
+        let region = boot
+            .regions(ByteLength::new(PAGE as u64), Some(&evidence), &mut regions)
+            .unwrap()
+            .entries()
+            .next()
+            .unwrap();
+        assert_eq!(region.physical, original);
+        static mut RECORDS: [boot::TableStorage<4>; 22] = [const { boot::TableStorage::new() }; 22];
+        static mut DELAYED: MaybeUninit<[RegionDescription; 2]> = MaybeUninit::uninit();
+        static mut REGIONS: [Option<RegionDescription>; 1] = [None];
+        static CLOSE: NestClose = NestClose::new();
+        let at = |i: u64| allocator.start().get() + i * PAGE as u64;
+        let memory = boot::Memory {
+            early: unused(allocator),
+            delayed: unsafe { (&mut *(&raw mut DELAYED)).write([region, delayed.region]) },
+            regions: unsafe { &mut *(&raw mut REGIONS) },
+            metadata: extent(at(0), at(8)),
+            tables: extent(at(8), at(30)),
+            decks: extent(at(30), at(32)),
+            cells: extent(at(32), at(34)),
+            capacity: boot::Capacity {
+                roots: 8,
+                allocations: 32,
+                edits: 64,
+                bytes: 32 * PAGE as u64,
+            },
+            slots: unsafe { &mut *(&raw mut RECORDS) },
+            mapped,
+            close: &CLOSE,
+        };
 
         (
             Self {
@@ -295,17 +324,20 @@ unsafe impl boot::Platform for Machine {
                 ram,
                 delayed,
                 protected,
+                region,
             },
             geometry,
+            memory,
         )
     }
-
-    fn install(
+}
+impl Machine {
+    pub(crate) fn enter(
         self,
         boot: &Boot<'_>,
+        mut tree: boot::Tables<4>,
+        mut successor: boot::Successor<Self, 4>,
         major: metal::processor::treaty::Major,
-        cage: CageOwner,
-        successor: boot::Successor<Self>,
     ) -> ! {
         let Self {
             mut startup,
@@ -313,6 +345,7 @@ unsafe impl boot::Platform for Machine {
             ram,
             delayed,
             protected,
+            region,
         } = self;
         let peer = uefi_fixture::target();
         runtime::check(protected);
@@ -333,15 +366,6 @@ unsafe impl boot::Platform for Machine {
             .find(|e| e.occupant == Occupant::MajorStack)
             .unwrap()
             .physical;
-        let evidence = unused(original);
-        let mut regions = [None];
-        let region = boot
-            .regions(ByteLength::new(PAGE as u64), Some(&evidence), &mut regions)
-            .unwrap()
-            .entries()
-            .next()
-            .unwrap();
-        assert_eq!(region.physical, original);
         let loaded = boot.image();
         let early = boot
             .exclusions()
@@ -387,56 +411,26 @@ unsafe impl boot::Platform for Machine {
             prepare_map(&machine, &image, base, table_range, stable_ram);
         let (lower, upper) = prepare_map(&machine, &image, stable, table_range, stable_ram);
         let format = owned_format(boot.processor(), machine.high());
-        let evidence = unused(allocator);
-        let budget = runtime::plan().budget(format).unwrap();
-        assert_eq!(budget.levels(), &[1, 1, 1, 1], "one funded upper path");
-        let mut tree = unsafe {
-            paid::Tree::prepare_with_delayed(
-                boot,
-                allocator,
-                &evidence,
-                format,
-                28,
-                &[region, delayed.region],
-            )
-        };
-        install_tree(&mut tree, format, user_pages + 2 * PAGE, allocator.start());
-        let [_, _, _, root] = tree.nodes;
-        let final_root = root.store.material(root.id).unwrap().1.start().get() as usize;
+        static mut RETURN: boot::Reclaimed<4> = boot::Reclaimed::new();
+        let recycle =
+            unsafe { (&mut *(&raw mut RETURN)).reserve(tree.allowance, original) }.unwrap();
+        let root = install_tree(&mut tree, format, user_pages + 2 * PAGE);
+        let final_root = root.0.material(root.1).unwrap().1.start().get() as usize;
 
-        static mut CELLS: pend::Storage<limen_server::basis::cell::CellPermit> =
-            pend::Storage::new();
-        let start = allocator.start().get();
-        let sources = unsafe {
-            (&mut *(&raw mut CELLS)).fund(
-                tree.allowance,
-                extent(start + 20 * PAGE as u64, start + 22 * PAGE as u64),
-                mapped,
-            )
-        };
-        let cells = runtime::prepare(tree.allowance, sources.pend, arguments as u64, mapped);
+        let cells = runtime::prepare(tree.allowance, successor.cells(), arguments as u64, mapped);
         let processor = boot.processor();
         unsafe {
             machine.install_roots(early_lower, early_upper);
             assert_eq!(live_roots(), (early_lower, early_upper));
             machine.install_roots(lower, upper);
         }
-        let (home, pool) = install_nest(
-            processor,
-            format,
-            upper,
-            root,
-            cage,
-            tree.allowance,
-            allocator.start(),
-        );
+        let usage = prepare_control(processor, format, upper, root);
+        let home = unsafe { successor.activate(usage) };
+        let pool = successor.decks();
         assert_eq!(live_roots().1, final_root);
-        let binding = home.custody.execution_binding();
-        let permit = home.permit;
         use limen_treaty::model::{NestAddress, NestRange};
         let writer = runtime::WRITER;
         let span = home
-            .custody
             .reserve_span(
                 NestRange::new(
                     NestAddress::new(writer),
@@ -445,16 +439,9 @@ unsafe impl boot::Platform for Machine {
                 .unwrap(),
             )
             .unwrap();
-        let writing = unsafe { cells.open(&mut home.custody, span, writer as usize) };
+        let writing = unsafe { cells.open(home, span, writer as usize) };
         let user = user_root(
-            &mut tree,
-            processor,
-            home,
-            pool,
-            user_pages,
-            allocator.start(),
-            arguments,
-            false,
+            &mut tree, processor, home, pool, user_pages, arguments, false,
         );
         let funding = unsafe { runtime::input(tree.allowance, delayed) };
         unsafe {
@@ -464,24 +451,24 @@ unsafe impl boot::Platform for Machine {
                 root: early_lower,
                 stack,
                 owner: tree,
+                recycle,
                 format,
             }));
         }
         unsafe { runtime::install() };
-        let installed =
-            unsafe { scenario::installed(binding, permit, user, funding, ticks_per_second) };
+        let installed = unsafe { scenario::workload(user, funding, ticks_per_second) };
         let buffer = unsafe {
             slice::from_raw_parts_mut(ptr::with_exposed_provenance_mut(writer as usize), 2 * PAGE)
         };
         let close = || {
-            let loader = unsafe { writing.close(&mut home.custody) };
+            let loader = unsafe { writing.close(home) };
             unsafe {
                 (&raw mut INPUTS).write(Some(Inputs {
                     home,
                     processor,
                     pool,
                     pages: user_pages,
-                    backing: allocator.start(),
+
                     loader,
                 }))
             };
@@ -526,80 +513,61 @@ fn owned_format(processor: usize, _: native::Format) -> InternalFormat {
     metal_x86_64::mmu::format::internal(format)
 }
 
-fn install_tree(
-    tree: &mut paid::Tree,
-    format: InternalFormat,
-    switch: usize,
-    backing: PhysicalAddress,
-) {
-    use metal::{memory::mmu::internal::layout::Path, model::InternalAddress};
-    let [leaf, _, _, _] = tree.nodes;
-    let path = Path::new(
-        format,
-        InternalAddress::new(runtime::plan().slots().start()),
-    )
-    .unwrap();
-    let index = |address| {
-        let next = Path::new(format, address).unwrap();
-        assert_eq!(next.base(0), path.base(0));
-        next.indices()[0]
-    };
-    runtime::plan()
-        .populate(format, |va, pa, access, memory| {
-            let index = index(va);
-            unsafe { map_leaf(leaf.store, leaf.id, index, pa, access, memory, Fast) }
-        })
-        .unwrap();
-    // Only prepay the missing ancestors of the private writer and the
-    // guarded Kernel stack. On Arm this private interval is already in
-    // the retained supervisor upper path. On x86 it is a separate PML4
-    // slot, never included in either User loan.
-    let private = Path::new(format, InternalAddress::new(runtime::WRITER)).unwrap();
-    let missing = (0..path.indices().len())
-        .take_while(|&level| private.base(level) != path.base(level))
-        .count();
-    let mut extra = [None; 3];
-    for (level, slot) in extra[..missing].iter_mut().enumerate() {
-        let start = backing.get() + ((22 + level) * PAGE) as u64;
-        let node = unsafe { tree.prepare_node(format, level, extent(start, start + PAGE as u64)) };
-        *slot = Some((private.base(level).unwrap(), node.store, node.id));
-    }
+fn install_tree(tree: &mut boot::Tables<4>, format: InternalFormat, switch: usize) -> boot::Node {
+    use metal::model::InternalAddress;
+    let before = tree.allowance.balance().unwrap().occupied().get();
+    let plan = runtime::plan();
+    let budget = plan.budget(format).unwrap();
+    assert!(budget.levels()[0] >= 2);
+    let mut directory = boot::Tree::<12>::new(format);
     #[cfg(target_arch = "x86_64")]
-    let _ = switch;
+    let bridge = {
+        let _ = switch;
+        []
+    };
     #[cfg(target_arch = "aarch64")]
-    for (i, access) in [(0, LeafAccess::ReadExecute), (2, LeafAccess::ReadWrite)] {
-        let pa = PhysicalAddress::new((switch + usize::from(i != 0) * PAGE) as u64);
-        unsafe { map_leaf(leaf.store, leaf.id, i, pa, access, Memory::Normal, Fast) }.unwrap();
+    let bridge = [
+        (native::HIGH, switch, LeafAccess::ReadExecute),
+        (
+            native::HIGH + 2 * PAGE,
+            switch + PAGE,
+            LeafAccess::ReadWrite,
+        ),
+    ]
+    .map(
+        |(va, pa, access)| metal::memory::mmu::internal::layout::Mapping {
+            virtual_pages: Pages::new(va as u64, (va + PAGE) as u128).unwrap(),
+            physical: pa as u64,
+            access,
+            memory: Memory::Normal,
+        },
+    );
+    unsafe {
+        tree.kernel(
+            &mut directory,
+            Some(plan),
+            &[InternalAddress::new(runtime::WRITER)],
+            &bridge,
+            10,
+        )
     }
-    let root = metal::memory::mmu::internal::layout::link(
-        format,
-        tree.nodes
-            .iter()
-            .enumerate()
-            .map(|(level, node)| (path.base(level).unwrap(), node.store, node.id))
-            .chain(extra.into_iter().flatten()),
-        Fast,
-    )
+    .ok()
     .unwrap();
-    assert_eq!(root, tree.nodes.last().unwrap().id);
+    assert!(directory.count() as u64 >= budget.nodes());
+    let root = directory.finish().unwrap();
     assert_eq!(
         tree.allowance.balance().unwrap().occupied().get(),
-        (tree.nodes.len() + missing) as u64 * PAGE as u64
+        before + directory.count() as u64 * PAGE as u64
     );
+    root
 }
 
-fn install_nest(
+fn prepare_control(
     processor: usize,
     format: InternalFormat,
     previous: usize,
-    root: paid::Node,
-    cage: limen_server::basis::cage::CageOwner,
-    allowance: &limen_server::utils::allocator::treaty::Allowance,
-    backing: PhysicalAddress,
-) -> (
-    &'static mut boot::KernelRoot,
-    &'static limen_server::basis::pend::PendPool<DeckPermit>,
-) {
+    root: boot::Node,
+) -> boot::Resident {
     static mut CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
     #[cfg(target_arch = "aarch64")]
     let (control, confirmed) = unsafe {
@@ -631,8 +599,8 @@ fn install_nest(
     #[cfg(target_arch = "x86_64")]
     let usage = unsafe {
         Usage::prepare_shared(
-            root.store,
-            root.id,
+            root.0,
+            root.1,
             control,
             ptr::NonNull::new(ptr::with_exposed_provenance_mut(previous)).unwrap(),
             0,
@@ -640,50 +608,18 @@ fn install_nest(
         )
     };
     #[cfg(target_arch = "aarch64")]
-    let usage = unsafe { Usage::prepare(root.store, root.id, control, Fast) };
-    let mut usage = usage.unwrap();
-    unsafe {
-        usage.retain_layout(runtime::plan()).unwrap();
-        usage.install().unwrap()
-    };
-
-    static CLOSE: NestClose = NestClose::new();
-    static mut RECORDS: pend::Storage<DeckPermit> = pend::Storage::new();
-    static mut STORAGE: boot::KernelStorage<2, 2, 2, 2> = boot::KernelStorage::new();
-    static mut ROOT: MaybeUninit<(boot::KernelRoot, CageOwner, pend::Funding<DeckPermit>)> =
-        MaybeUninit::uninit();
-    use limen_server::{basis::nest::Qualification, cross::custody::internal::Source};
-    static QUALIFICATION: Qualification = Qualification::new();
-    static SOURCE: Source = Source::new(&QUALIFICATION);
-    let mut candidate = unsafe { (&mut *(&raw mut STORAGE)).prepare(&CLOSE) }.unwrap();
-    // This is the as-yet-unpublished permanent owner. Its stock was
-    // established before the original construction root became active.
-    let start = backing.get();
-    let records = unsafe {
-        (&mut *(&raw mut RECORDS)).fund(
-            allowance,
-            extent(start + 10 * PAGE as u64, start + 12 * PAGE as u64),
-            mapped,
-        )
-    };
-    let mut usage = Some(usage);
-    let installed = candidate
-        .publish(&mut usage, &SOURCE, &cage, records.pend, Fast)
-        .ok()
-        .unwrap();
-    let (installed, _, groups) =
-        unsafe { (&mut *(&raw mut ROOT)).write((installed, cage, records)) };
-    (installed, groups.pend)
+    let usage = unsafe { Usage::prepare(root.0, root.1, control, Fast) };
+    usage.unwrap()
 }
 
+type Home = limen_server::cross::custody::internal::Custody<'static, 'static>;
 #[inline(never)]
 fn user_root(
-    tree: &mut paid::Tree,
+    tree: &mut boot::Tables<4>,
     processor: usize,
-    home: &boot::KernelRoot,
+    home: &Home,
     pool: &'static limen_server::basis::pend::PendPool<DeckPermit>,
     pages: usize,
-    backing: PhysicalAddress,
     arguments: usize,
     next: bool,
 ) -> &'static mut boot::KernelRoot {
@@ -720,13 +656,9 @@ fn user_root(
     let format = metal_x86_64::mmu::format::internal(profile);
     #[cfg(target_arch = "aarch64")]
     let format = native::internal(profile);
-    let (table, id) = unsafe {
-        boot::user_tree::<4>(format, leaves, |level, _| {
-            let pa = backing.get() + ((12 + 4 * usize::from(next) + level) * PAGE) as u64;
-            let node = tree.prepare_node(format, level, extent(pa, pa + PAGE as u64));
-            (node.store, node.id)
-        })
-    };
+    let (table, id) = unsafe { tree.user(&mut boot::Tree::<5>::new(format), leaves) }
+        .ok()
+        .unwrap();
     unsafe {
         let attempt = storage
             .prepare(control, |control| {
@@ -745,19 +677,15 @@ fn user_root(
                 }
                 #[cfg(target_arch = "x86_64")]
                 {
-                    let mut usage = home
-                        .custody
-                        .prepare_successor(table, id, control, Fast)
-                        .unwrap();
+                    let mut usage = home.prepare_successor(table, id, control, Fast).unwrap();
                     runtime::retain(&mut usage, next);
                     for address in [0, 1 << 39] {
-                        home.custody
-                            .lend_prefix(
-                                &mut usage,
-                                metal::model::InternalAddress::new(address),
-                                Fast,
-                            )
-                            .unwrap();
+                        home.lend_prefix(
+                            &mut usage,
+                            metal::model::InternalAddress::new(address),
+                            Fast,
+                        )
+                        .unwrap();
                     }
                     usage
                 }
@@ -768,15 +696,14 @@ fn user_root(
 }
 
 struct Inputs {
-    home: &'static mut boot::KernelRoot,
+    home: &'static mut Home,
     processor: usize,
     pool: &'static limen_server::basis::pend::PendPool<DeckPermit>,
     pages: usize,
-    backing: PhysicalAddress,
     loader: runtime::Loader,
 }
 static mut INPUTS: Option<Inputs> = None;
-static mut RETAINED: MaybeUninit<paid::Tree> = MaybeUninit::uninit();
+static mut RETAINED: MaybeUninit<boot::Tables<4>> = MaybeUninit::uninit();
 
 #[inline(never)]
 fn load() -> (
@@ -788,16 +715,15 @@ fn load() -> (
         processor,
         pool,
         pages,
-        backing,
         loader,
     } = unsafe { (&mut *(&raw mut INPUTS)).take().unwrap() };
     let tree = unsafe { (&mut *(&raw mut RETAINED)).assume_init_mut() };
-    let base = unsafe { loader.fill(&mut home.custody, tree.allowance) };
-    let root = user_root(tree, processor, home, pool, pages, backing, base, true);
+    let base = unsafe { loader.fill(home, tree.allowance) };
+    let root = user_root(tree, processor, home, pool, pages, base, true);
     let mut image = user::image();
     image.argument_count = 1;
     image.readonly.1 = image.arguments + PAGE;
-    runtime::retain_home(&mut home.custody);
+    runtime::retain_home(home);
     (root, image)
 }
 
@@ -826,7 +752,8 @@ fn retire(runtime: &Departure) {
         region,
         root,
         stack,
-        mut owner,
+        owner,
+        recycle,
         format,
     } = unsafe { (&mut *(&raw mut RETIRING)).take().unwrap() };
     let mut stack_evidence = Retirement::new(stack);
@@ -861,10 +788,13 @@ fn retire(runtime: &Departure) {
             .eq([(id, region)])
     );
     let physical = extent(root as u64, (root + PAGE) as u64);
-    let node = unsafe { owner.prepare_node(format, 3, physical) };
-    assert_eq!(node.store.material(node.id).unwrap().1, physical);
+    let (handle, slot) = recycle;
+    let node = unsafe { slot.issue(handle, format, 3, physical, mapped) }
+        .ok()
+        .unwrap();
+    assert_eq!(node.0.material(node.1).unwrap().1, physical);
     unsafe { (&mut *(&raw mut RETAINED)).write(owner) };
-    let _fresh = unsafe { QualifiedRoot::prepare(node.store, node.id, Fast) }
+    let _fresh = unsafe { QualifiedRoot::prepare(node.0, node.1, Fast) }
         .ok()
         .unwrap();
     write(

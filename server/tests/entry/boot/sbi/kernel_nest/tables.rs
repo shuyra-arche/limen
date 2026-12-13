@@ -1,74 +1,73 @@
 //! The owned successor uses original allocator allocations, never raw PPNs as material.
 use super::{PAGE, extent, mapped, retirement};
-use core::mem::MaybeUninit;
+
 use guest::Boot;
-use metal::memory::mmu::internal::layout::Path;
-use metal::model::{Alignment, ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
+use metal::memory::mmu::internal::layout::{Mapping, Path};
+use metal::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
 use metal_riscv64::mmu::format::Descriptors;
 use {
     limen_server::{
-        basis::{
-            cell::{CellStorage, table::CellPage},
-            pend::initial::{Handle, Initial, InitialSpend, Revoker},
-        },
+        basis::{cell::table::CellPage, pend::initial::Handle},
         entry::boot::{Condition, Retirement},
         utils::{
-            allocator::treaty::{
-                AllocationConstruction, Allocator, Allowance, LookupObservation, RegionDescription,
-            },
+            allocator::treaty::{Allocator, Allowance, RegionDescription},
             sync::treaty::TurnMode::Fast,
         },
     },
     metal::memory::mmu::{
-        internal::{
-            OwnedBranch, OwnedTable, QualifiedRoot, map_leaf, read_private, riscv64::format::Format,
-        },
+        internal::{OwnedTable, QualifiedRoot, riscv64::format::Format},
         table::{TableId, TableProgress},
-        treaty::{LeafAccess, Memory},
     },
 };
 
 pub(super) const FORMAT: Format = Format::Sv39;
 const BASE: u64 = 0x8460_0000;
-const NODES: usize = 19;
+pub(super) const NODES: usize = 22;
 const ROOT_PAGES: u64 = 12;
 const PAGES: u64 = ROOT_PAGES + NODES as u64 + 1;
 type Store = OwnedTable<CellPage>;
-type Branch = OwnedBranch<CellPage>;
-
-static mut SPEND: MaybeUninit<InitialSpend> = MaybeUninit::uninit();
-static mut ALLOWANCE: MaybeUninit<Allowance> = MaybeUninit::uninit();
-static CELLS: [CellStorage; NODES + 1] = [const { CellStorage::for_table() }; NODES + 1];
-static BUILD: [AllocationConstruction; NODES + 1] =
-    [const { AllocationConstruction::new() }; NODES + 1];
-static mut STORES: [MaybeUninit<Store>; NODES + 1] = [const { MaybeUninit::uninit() }; NODES + 1];
-static mut BRANCHES: [[Branch; NODES]; NODES + 1] =
-    [const { [const { Branch::EMPTY }; NODES] }; NODES + 1];
-static RECYCLE_CELL: CellStorage = CellStorage::for_table();
-static RECYCLE_BUILD: AllocationConstruction = AllocationConstruction::new();
-static mut RECYCLE_STORE: MaybeUninit<Store> = MaybeUninit::uninit();
-static mut RECYCLE_BRANCHES: [Branch; NODES] = [const { Branch::EMPTY }; NODES];
+use super::boot::{Arena, Capacity, Reclaimed, TableStorage, Tables, Tree};
+static mut ARENA: Arena = Arena::new();
+static mut SLOTS: [TableStorage<NODES>; NODES + 1] = [const { TableStorage::new() }; NODES + 1];
 
 pub(super) fn range() -> PhysicalRange {
     extent(BASE, BASE + PAGES * PAGE)
 }
 
-#[derive(Clone, Copy)]
-struct Node {
-    prefix: u64,
-    table: &'static Store,
-    id: TableId,
-    physical: PhysicalAddress,
-}
-
 pub(super) struct Trees {
     pub(super) allowance: &'static Allowance,
+    pages: Tables<NODES>,
+    directory: Tree<NODES>,
     prepaid: u64,
-    handle: Handle,
-    closing: Revoker,
-    paths: [Option<(usize, u64)>; NODES],
-    nodes: [Option<Node>; NODES],
-    used: usize,
+}
+
+pub(super) fn memory(
+    boot: &Boot<'_>,
+    scope: PhysicalRange,
+    delayed: [RegionDescription; 2],
+) -> super::boot::Memory<NODES> {
+    static mut DELAYED: core::mem::MaybeUninit<[RegionDescription; 2]> =
+        core::mem::MaybeUninit::uninit();
+    static mut REGIONS: [Option<RegionDescription>; 1] = [None];
+    let metadata = extent(BASE, BASE + ROOT_PAGES * PAGE);
+    super::boot::Memory {
+        early: retirement(boot, scope),
+        delayed: unsafe { (&mut *(&raw mut DELAYED)).write(delayed) },
+        regions: unsafe { &mut *(&raw mut REGIONS) },
+        metadata,
+        tables: extent(metadata.end().get(), range().end().get()),
+        decks: extent(super::EDGES, super::DECKS),
+        cells: extent(super::DECKS + 2 * PAGE, super::DECKS + 4 * PAGE),
+        capacity: Capacity {
+            roots: 24,
+            allocations: NODES + 10,
+            edits: 256,
+            bytes: scope.length().get() - ROOT_PAGES * PAGE,
+        },
+        slots: unsafe { &mut *(&raw mut SLOTS) },
+        mapped,
+        close: &super::CLOSE,
+    }
 }
 
 impl Trees {
@@ -84,66 +83,52 @@ impl Trees {
             .unwrap();
         assert!(regions.entries().map(|region| region.physical).eq([scope]));
         let pages = scope.length().get() / PAGE;
-        let config = regions
-            .budget(scope.start(), delayed, 24, NODES + 10, 256)
-            .unwrap();
         let backing = extent(BASE, BASE + ROOT_PAGES * PAGE);
-        assert!(config.layout().unwrap().size().div_ceil(PAGE as usize) <= ROOT_PAGES as usize);
-        let mut allowance = None;
-        unsafe {
-            regions.allocator(
-                &mut Some(mapped(backing)),
-                config,
-                (pages - ROOT_PAGES) * PAGE,
-                &mut allowance,
-                &mut [],
-            )
-        }
-        .unwrap()
-        .unwrap();
-        let allowance = unsafe { (&mut *(&raw mut ALLOWANCE)).write(allowance.unwrap()) };
-        let spend = unsafe {
-            (&mut *(&raw mut SPEND)).write(InitialSpend::for_page_tables().within(range()))
-        };
-        let mut spending = None;
-        let mut closing = None;
-        unsafe {
-            spend.publish_initial(
-                allowance,
-                ByteLength::new(PAGE),
-                Alignment::new(PAGE).unwrap(),
-                Initial {
-                    spending: &mut spending,
-                    closing: &mut closing,
+        let pages = unsafe {
+            (&mut *(&raw mut ARENA)).establish(
+                &mut regions,
+                delayed,
+                backing,
+                extent(backing.end().get(), range().end().get()),
+                Capacity {
+                    roots: 24,
+                    allocations: NODES + 10,
+                    edits: 256,
+                    bytes: (pages - ROOT_PAGES) * PAGE,
                 },
-                Fast,
+                &mut *(&raw mut SLOTS),
+                mapped,
             )
         }
         .unwrap();
+        Self::from_pages(pages)
+    }
+    pub(super) fn from_pages(pages: Tables<NODES>) -> Self {
         Self {
-            allowance,
-            handle: spending.unwrap(),
-            closing: closing.unwrap(),
+            allowance: pages.allowance,
+            pages,
             prepaid: 0,
-            paths: [None; NODES],
-            nodes: [None; NODES],
-            used: 0,
+            directory: Tree::new(metal_riscv64::mmu::format::internal(FORMAT)),
         }
     }
 
     pub(super) fn account_material(&mut self) {
-        assert_eq!(self.used, 0);
+        assert_eq!(self.pages.used(), 0);
         self.prepaid = self.allowance.balance().unwrap().occupied().get();
     }
 
     fn check_unused(&mut self) {
         let before = self.allowance.balance().unwrap();
-        let node = self.allocate(NODES, 2, 0);
+        let (store, id) = self
+            .pages
+            .issue(metal_riscv64::mmu::format::internal(FORMAT), 2)
+            .ok()
+            .unwrap();
         assert_eq!(
             self.allowance.balance().unwrap().occupied().get(),
             before.occupied().get() + PAGE
         );
-        let frozen = unsafe { QualifiedRoot::prepare(node.table, node.id, Fast) }.unwrap();
+        let frozen = unsafe { QualifiedRoot::prepare(store, id, Fast) }.unwrap();
         let mut retirement = frozen.begin_retirement(Fast).ok().unwrap();
         loop {
             if retirement.advance(Fast).unwrap() == TableProgress::Complete {
@@ -153,93 +138,36 @@ impl Trees {
         assert_eq!(self.allowance.balance(), Ok(before));
     }
 
-    fn allocate(&self, slot: usize, level: usize, prefix: u64) -> Node {
-        allocate(self.handle, slot, level, prefix)
-    }
-
-    fn plan(&mut self, va: u64) -> Option<Node> {
-        let path = Path::new(
-            metal_riscv64::mmu::format::internal(FORMAT),
-            InternalAddress::new(va),
-        )
-        .unwrap();
-        let key = (0, path.base(0).unwrap());
-        if self.nodes[0].is_some() {
-            return Some(
-                self.nodes[self
-                    .paths
-                    .iter()
-                    .position(|k| *k == Some(key))
-                    .expect("budgeted leaf")]
-                .unwrap(),
-            );
+    #[inline(never)]
+    pub(super) fn finish(mut self, bridge: &[Mapping]) -> Owner {
+        let later = if crate::DISPATCHER_HANDOFF {
+            10
+        } else if crate::PRIVATE_STACK_HANDOFF {
+            2
+        } else {
+            0
+        };
+        let shared = crate::DISPATCHER_HANDOFF.then(super::production::runtime::plan);
+        self.check_unused();
+        unsafe {
+            self.pages
+                .kernel(&mut self.directory, shared, &[], bridge, later)
         }
-        for level in 0..path.indices().len() {
-            let key = Some((level, path.base(level).unwrap()));
-            if !self.paths[..self.used].contains(&key) {
-                assert!(self.used < NODES, "table supply");
-                self.paths[self.used] = key;
-                self.used += 1;
+        .ok()
+        .unwrap();
+        for segment in bridge {
+            for offset in (0..segment.virtual_pages.bytes() as u64).step_by(PAGE as usize) {
+                let address = InternalAddress::new(segment.virtual_pages.start() + offset);
+                let physical = PhysicalAddress::new(segment.physical + offset);
+                assert_eq!(
+                    self.directory.read_private(address).unwrap(),
+                    FORMAT.leaf(physical, 0, segment.access).unwrap()
+                );
             }
         }
-        None
-    }
-
-    pub(super) fn materialize(&mut self) {
-        let later = usize::from(crate::PRIVATE_STACK_HANDOFF || crate::DISPATCHER_HANDOFF) * 2;
-        assert!(self.used + later <= NODES);
-        if crate::DISPATCHER_HANDOFF {
-            let shared = super::production::runtime::plan()
-                .budget(metal_riscv64::mmu::format::internal(FORMAT))
-                .unwrap();
-            assert!(shared.nodes() <= self.used as u64);
-        }
-        self.check_unused();
-        for i in 0..self.used {
-            let (level, base) = self.paths[i].unwrap();
-            self.nodes[i] = Some(self.allocate(i, level, base));
-        }
-    }
-
-    pub(super) fn map(&mut self, va: u64, pa: u64, access: LeafAccess) {
-        let Some(leaf) = self.plan(va) else { return };
-        let index = FORMAT.index(InternalAddress::new(va), 0).unwrap();
-        let physical = PhysicalAddress::new(pa);
-        unsafe {
-            map_leaf(
-                leaf.table,
-                leaf.id,
-                index,
-                physical,
-                access,
-                Memory::Normal,
-                Fast,
-            )
-        }
-        .unwrap();
-        assert_eq!(
-            read_private(leaf.table, leaf.id, index, Fast).unwrap(),
-            FORMAT.leaf(physical, 0, access).unwrap()
-        );
-    }
-
-    pub(super) fn identity(&mut self, region: PhysicalRange, access: LeafAccess) {
-        assert!(
-            region.start().get().is_multiple_of(PAGE) && region.end().get().is_multiple_of(PAGE)
-        );
-        for page in (region.start().get()..region.end().get()).step_by(PAGE as usize) {
-            self.map(page, page, access);
-        }
-    }
-
-    pub(super) fn finish(self) -> Owner {
         use metal::memory::mmu::{internal::layout::link, table::TableError};
         let format = metal_riscv64::mmu::format::internal(FORMAT);
-        let nodes = self
-            .nodes
-            .iter()
-            .flatten()
-            .map(|node| (node.prefix, node.table, node.id));
+        let nodes = self.directory.nodes();
         // Reject a missing parent and a duplicate generation before linking
         // any edge. The original pages must still form the complete tree.
         let missing = nodes
@@ -255,24 +183,17 @@ impl Trees {
             link(format, duplicate, Fast),
             Err(TableError::Occupied)
         ));
-        let root_id = link(format, nodes, Fast).unwrap();
-        let root = self
-            .nodes
-            .iter()
-            .flatten()
-            .find(|node| node.id == root_id)
-            .unwrap();
-        let retained = unsafe { QualifiedRoot::prepare(root.table, root.id, Fast) }.unwrap();
-        let charged = self.prepaid + self.used as u64 * PAGE;
+        let (root, id) = self.directory.finish().unwrap();
+        let physical = root.material(id).unwrap().1.start();
+        let retained = unsafe { QualifiedRoot::prepare(root, id, Fast) }.unwrap();
+        let charged = self.prepaid + self.directory.count() as u64 * PAGE;
         assert_eq!(self.allowance.balance().unwrap().occupied().get(), charged);
         Owner {
             retained: Some(retained),
-            physical: root.physical,
+            physical,
             charged,
             allowance: self.allowance,
-            handle: self.handle,
-            used: self.used,
-            _closing: self.closing,
+            pages: self.pages,
         }
     }
 }
@@ -282,71 +203,13 @@ pub(super) struct Owner {
     pub(super) physical: PhysicalAddress,
     pub(super) charged: u64,
     pub(super) allowance: &'static Allowance,
-    handle: Handle,
-    used: usize,
-    _closing: Revoker,
-}
-
-fn allocate(handle: Handle, slot: usize, level: usize, prefix: u64) -> Node {
-    let start = BASE + (ROOT_PAGES + slot as u64) * PAGE;
-    let physical = extent(start, start + PAGE);
-    let store = unsafe { &mut *(&raw mut STORES).cast::<MaybeUninit<Store>>().add(slot) };
-    let branches = unsafe { &mut *(&raw mut BRANCHES).cast::<[Branch; NODES]>().add(slot) };
-    let branches = if level == 0 {
-        &mut branches[..0]
-    } else {
-        &mut branches[..]
-    };
-    let (table, id) = construct(
-        handle,
-        physical,
-        &BUILD[slot],
-        &CELLS[slot],
-        store.write(
-            Store::for_level(
-                metal_riscv64::mmu::format::internal(FORMAT),
-                level,
-                branches,
-            )
-            .unwrap(),
-        ),
-    );
-    Node {
-        prefix,
-        table,
-        id,
-        physical: physical.start(),
-    }
-}
-
-fn construct(
-    handle: Handle,
-    physical: PhysicalRange,
-    construction: &'static AllocationConstruction,
-    cell: &'static CellStorage,
-    table: &'static Store,
-) -> (&'static Store, TableId) {
-    let (id, allocation) = unsafe {
-        limen_server::entry::boot::layout::table_page(
-            handle,
-            physical,
-            mapped,
-            construction,
-            cell,
-            table,
-            &mut [LookupObservation::EMPTY; 3],
-        )
-    }
-    .ok()
-    .expect("prepaid table page");
-    assert_eq!(table.locate(allocation), Ok(Some(id)));
-    assert_eq!(table.material(id).unwrap().1, physical);
-    (table, id)
+    pub(super) pages: Tables<NODES>,
 }
 
 pub(super) struct BootTables {
     source: &'static Allocator,
     handle: Handle,
+    slot: &'static mut TableStorage<NODES>,
     description: RegionDescription,
 }
 
@@ -360,6 +223,7 @@ impl BootTables {
         let Self {
             source,
             handle,
+            slot,
             description,
         } = self;
         let physical = description.physical;
@@ -405,56 +269,36 @@ impl BootTables {
         );
 
         let old_root = extent(physical.start().get(), physical.start().get() + PAGE);
-        let table = unsafe { &mut *(&raw mut RECYCLE_STORE) };
-        let branches = unsafe { &mut *(&raw mut RECYCLE_BRANCHES) };
-        let (table, id) = construct(
-            handle,
-            old_root,
-            &RECYCLE_BUILD,
-            &RECYCLE_CELL,
-            table.write(
-                Store::for_level(metal_riscv64::mmu::format::internal(FORMAT), 2, branches)
-                    .unwrap(),
-            ),
-        );
+        let (table, id) = unsafe {
+            slot.issue(
+                handle,
+                metal_riscv64::mmu::format::internal(FORMAT),
+                2,
+                old_root,
+                mapped,
+            )
+        }
+        .ok()
+        .unwrap();
+        assert_eq!(table.material(id).unwrap().1, old_root);
         // Prove the original physical root now belongs to a fresh owner.
         let _retained = unsafe { QualifiedRoot::prepare(table, id, Fast) }.unwrap();
     }
 }
 
 impl Owner {
-    pub(super) fn supply(&mut self, level: usize, base: u64) -> super::boot::Node {
-        assert!(self.used < NODES);
-        let node = allocate(self.handle, self.used, level, base);
-        self.used += 1;
-        (node.table, node.id)
-    }
     pub(super) fn table_pages(&self) -> usize {
-        self.used
+        self.pages.used() - 1
     }
     pub(super) fn boot_tables(&self, description: RegionDescription) -> BootTables {
-        static mut RECYCLE: MaybeUninit<InitialSpend> = MaybeUninit::uninit();
-        static mut CLOSE: Option<Revoker> = None;
-        let mut spending = None;
-        unsafe {
-            let spend = (&mut *(&raw mut RECYCLE))
-                .write(InitialSpend::for_page_tables().within(description.physical));
-            spend
-                .publish_initial(
-                    self.allowance,
-                    ByteLength::new(PAGE),
-                    Alignment::new(PAGE).unwrap(),
-                    Initial {
-                        spending: &mut spending,
-                        closing: &mut *(&raw mut CLOSE),
-                    },
-                    Fast,
-                )
+        static mut RECYCLE: Reclaimed<NODES> = Reclaimed::new();
+        let (handle, slot) =
+            unsafe { (&mut *(&raw mut RECYCLE)).reserve(self.allowance, description.physical) }
                 .unwrap();
-        }
         BootTables {
             source: self.allowance.source(),
-            handle: spending.unwrap(),
+            handle,
+            slot,
             description,
         }
     }
@@ -465,17 +309,15 @@ impl Owner {
         &mut self,
         address: InternalAddress,
     ) -> ((&'static Store, TableId), PhysicalAddress) {
-        assert!(self.used + 2 <= NODES);
-        let path = Path::new(metal_riscv64::mmu::format::internal(FORMAT), address).unwrap();
-        let prefix = path.base(1).unwrap();
-        let middle = allocate(self.handle, self.used, 1, prefix);
-        let leaf = allocate(self.handle, self.used + 1, 0, path.base(0).unwrap());
-        self.used += 2;
-        let index = FORMAT.index(address, 1).unwrap();
+        let format = metal_riscv64::mmu::format::internal(FORMAT);
+        let path = Path::new(format, address).unwrap();
+        assert!(self.pages.remaining() >= 2);
+        let middle = self.pages.issue(format, 1).ok().unwrap();
+        let leaf = self.pages.issue(format, 0).ok().unwrap();
         middle
-            .table
-            .link_child(middle.id, index, leaf.table, leaf.id, Fast)
+            .0
+            .link_child(middle.1, path.indices()[1], leaf.0, leaf.1, Fast)
             .unwrap();
-        ((middle.table, middle.id), leaf.physical)
+        (middle, leaf.0.material(leaf.1).unwrap().1.start())
     }
 }

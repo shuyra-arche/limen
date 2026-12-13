@@ -63,6 +63,25 @@ impl InternalFormat {
         }
     }
 
+    /// Check descriptor encoding before spending any private table page.
+    pub fn accepts_page(
+        self,
+        address: InternalAddress,
+        physical: PhysicalAddress,
+        privilege: Privilege,
+        access: LeafAccess,
+        memory: Memory,
+    ) -> bool {
+        address.get().is_multiple_of(PAGE_BYTES)
+            && physical.get().is_multiple_of(PAGE_BYTES)
+            && self.index(address, 0).is_some()
+            && !(privilege == Privilege::User
+                && matches!(self,Self::X86_64(f) if !f.profile.user_branches()))
+            && self
+                .encode_leaf(physical, 0, privilege, access, memory)
+                .is_some()
+    }
+
     pub(crate) fn leaf(
         self,
         address: PhysicalAddress,

@@ -3,7 +3,7 @@ use super::{Context, PAGE, private_stack, tables};
 use core::{arch::global_asm, mem::MaybeUninit, ptr, slice};
 use guest::LocalStorage;
 use limen_server::{
-    basis::{nest::DeckPermit, pend::HoldingAccess},
+    basis::nest::DeckPermit,
     entry::{
         boot::{self, observer},
         hook,
@@ -19,7 +19,7 @@ use metal::{
 use metal_riscv64::chrono::{counter::Counter, description::RiscvTimebase};
 const USER_TEXT: usize = 0x4000_0000;
 const USER_STACK: usize = USER_TEXT + 2 * PAGE as usize;
-const USER_DATA: usize = USER_TEXT + 3 * PAGE as usize;
+const USER_DATA: usize = USER_TEXT + (1 << 21);
 const USER_MANIFEST: usize = USER_DATA + PAGE as usize;
 const USER_RETURN: u64 = 0x7872;
 const CLOCK_DOMAIN: u64 = 1;
@@ -300,8 +300,12 @@ pub(super) fn user_root(
     };
     let leaves = &leaves[..if next.is_some() { 3 } else { 4 }];
     let format = metal_riscv64::mmu::format::internal(tables::FORMAT);
-    let (table, id) =
-        unsafe { boot::user_tree::<3>(format, leaves, |level, base| tree.supply(level, base)) };
+    let (table, id) = unsafe {
+        tree.pages
+            .user(&mut boot::Tree::<4>::new(format), leaves)
+            .ok()
+            .unwrap()
+    };
     let control = unsafe { super::admit_context(description) }.unwrap();
     unsafe {
         let attempt = storage
@@ -349,16 +353,14 @@ static mut BOOT_TABLES: Option<(
 
 #[inline(never)]
 pub(super) fn enter(
-    successor: boot::Successor<super::Machine>,
+    successor: boot::Successor<super::Machine, { tables::NODES }>,
     major: Major,
     custody: &'static mut private_stack::ResidentCustody,
-    grant: HoldingAccess<DeckPermit>,
     original: Context,
     user: &'static mut boot::KernelRoot,
     writer: runtime::Writing,
     (funding, early_tables): (Funding, tables::BootTables),
 ) -> ! {
-    let binding = custody.execution_binding();
     let hsm = funding.hsm;
     unsafe { prepare_minors() };
     let ticks_per_second = funding.clock.clock().frequency().get();
@@ -393,10 +395,8 @@ pub(super) fn enter(
         });
     }
     let direct = unsafe { runtime::input(funding.allowance, funding.direct) };
-    let installed = boot::Installed {
+    let installed = boot::Workload {
         user,
-        binding,
-        grant,
         direct,
         supply: unsafe { runtime::material() },
         payload: unsafe { runtime::payload(image, CLOCK_DOMAIN) },

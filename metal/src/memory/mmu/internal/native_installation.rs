@@ -27,6 +27,40 @@ pub(super) unsafe trait NativeInstallation {
 
     fn physical_root(&self, controls: Self::Controls) -> Option<PhysicalAddress>;
     fn supports(&self, previous: Self::Controls, requested: Self::Controls) -> bool;
+    /// A scope may retain a one-shot boot predecessor. Return the exact
+    /// replacement controls only after the caller drains the original tree.
+    fn boot_predecessor(&self) -> Option<Self::Controls> {
+        None
+    }
+    fn release_boot(&mut self) -> Option<Self::Controls> {
+        None
+    }
+
+    /// Processor-local flags outside the common translation geometry.
+    fn local_flags(_: Self::Controls) -> u8 {
+        0
+    }
+    fn with_local_flags(controls: Self::Controls, _: u8) -> Self::Controls {
+        controls
+    }
+
+    /// A retained original firmware branch is available only through an
+    /// admitted control and its exact predecessor page.
+    unsafe fn original_branch(
+        &self,
+        _: Self::Controls,
+        _: InternalFormat,
+        _: core::ptr::NonNull<u64>,
+        _: usize,
+    ) -> Result<u64, SwitchError> {
+        Err(SwitchError::Scope)
+    }
+
+    /// This switch is valid only under a separately retained upper tree.
+    fn supports_owned_lower(&self, _: Self::Controls, _: Self::Controls) -> bool {
+        false
+    }
+
     /// Qualify a supplied native input without changing the original machine.
     #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
     fn prepare(&self, previous: Self::Controls, input: Self::Preparation)

@@ -47,7 +47,7 @@ const STACK_PAGES: u64 = 16;
 const DTB_VA: u64 = DESCRIPTION as u64;
 const ROOT_ONLY: u64 = DTB_VA + PAGE;
 const PRIVATE: u64 = 0x0040_0000;
-const EDGES: u64 = 0x8462_0000;
+const EDGES: u64 = 0x8462_4000;
 const DECKS: u64 = EDGES + 2 * PAGE;
 const EARLY_TABLES: u64 = production::window_end();
 const EARLY_TABLES_END: u64 = EARLY_TABLES + core::mem::size_of::<Tables>() as u64;
@@ -74,20 +74,23 @@ struct Handoff {
     terminal: Terminal,
     original_image: usize,
     tree: tables::Owner,
-    cage: CageOwner,
-    funding: Funding,
+    standalone: Option<(CageOwner, Funding)>,
     stack: Option<private_stack::Funding>,
-    successor: Option<boot::Successor<Machine>>,
+    successor: Option<boot::Successor<Machine, { tables::NODES }>>,
     first: Option<(production::runtime::Arguments, production::Funding)>,
     early_tables: Option<RegionDescription>,
 }
 
 use limen_server::entry::boot;
 use metal::processor::treaty::Major;
-pub(crate) struct Machine(metal::memory::mmu::internal::layout::Pages);
+pub(crate) struct Machine(
+    metal::memory::mmu::internal::layout::Pages,
+    RegionDescription,
+    production::runtime::Direct,
+);
 
-unsafe impl boot::Platform for Machine {
-    unsafe fn reserve(boot: &Boot<'_>) -> (Self, boot::Geometry) {
+unsafe impl boot::Platform<{ tables::NODES }> for Machine {
+    unsafe fn reserve(boot: &Boot<'_>) -> (Self, boot::Geometry, boot::Memory<{ tables::NODES }>) {
         let description = boot.device_tree().unwrap();
         let low_entry = (&raw const limen_test_image_entry).addr();
         let stable = (&raw const _limen_low_edge).addr();
@@ -133,7 +136,7 @@ unsafe impl boot::Platform for Machine {
         let geometry = unsafe {
             production::runtime::geometry(
                 production::identities(boot),
-                STABLE as u64 + 0x40000,
+                STABLE as u64 + production::runtime::SHARED_OFFSET,
                 Pages::new(PAGE, 1 << 38).unwrap(),
                 retained,
                 // Full inherited Sv39 root branch, including vacant leaves.
@@ -146,23 +149,61 @@ unsafe impl boot::Platform for Machine {
         };
         let protected = geometry.protected;
 
-        (Self(protected), geometry)
-    }
-    fn install(
-        self,
-        boot: &Boot<'_>,
-        major: Major,
-        cage: CageOwner,
-        successor: boot::Successor<Self>,
-    ) -> ! {
-        production::runtime::check(self.0);
-        construct(boot, major, cage, Some(successor))
+        let early = extent(EARLY_TABLES, EARLY_TABLES_END);
+        let proof = retirement(boot, early);
+        let mut scratch = [None];
+        let region = boot
+            .regions(ByteLength::new(PAGE), Some(&proof), &mut scratch)
+            .unwrap()
+            .entries()
+            .next()
+            .unwrap();
+        assert_eq!(region.physical, early);
+        let direct = production::direct(boot, end);
+        let memory = tables::memory(
+            boot,
+            extent(window.start().get(), EARLY_TABLES),
+            [region, direct.region],
+        );
+        (Self(protected, region, direct), geometry, memory)
     }
     unsafe fn install_minor(processor: usize) {
         production::install_minor(processor)
     }
     fn retire(departure: boot::Departure) {
         production::retire(departure)
+    }
+}
+
+impl Machine {
+    #[allow(dead_code)] // Standalone images enter check instead.
+    pub(crate) fn enter(
+        self,
+        boot: &Boot<'_>,
+        pages: boot::Tables<{ tables::NODES }>,
+        successor: boot::Successor<Self, { tables::NODES }>,
+        major: Major,
+    ) -> ! {
+        production::runtime::check(self.0);
+        let tree = tables::Trees::from_pages(pages);
+        let first = (
+            production::runtime::prepare(
+                tree.allowance,
+                successor.cells(),
+                private_stack::ARGUMENT_RAM,
+                mapped,
+            ),
+            production::fund(boot, tree.allowance, self.2),
+        );
+        construct(
+            boot,
+            major,
+            tree,
+            None,
+            Some(successor),
+            Some(first),
+            Some(self.1),
+        )
     }
 }
 
@@ -175,14 +216,25 @@ pub(super) fn check(mut boot: Boot<'_>) -> ! {
         .publish(&HOME)
         .ok()
         .unwrap();
-    construct(&boot, major, cage, None)
+    let end = if crate::PRIVATE_STACK_HANDOFF {
+        private_stack::window_end()
+    } else {
+        DECKS + 2 * PAGE
+    };
+    let tree = tables::Trees::qualify(&boot, &[], extent(tables::range().start().get(), end));
+    let funding =
+        unsafe { (&mut *(&raw mut RECORDS)).fund(tree.allowance, extent(EDGES, DECKS), mapped) };
+    construct(&boot, major, tree, Some((cage, funding)), None, None, None)
 }
 
 fn construct(
     boot: &Boot<'_>,
     major: Major,
-    cage: CageOwner,
-    successor: Option<boot::Successor<Machine>>,
+    mut tree: tables::Trees,
+    standalone: Option<(CageOwner, Funding)>,
+    successor: Option<boot::Successor<Machine, { tables::NODES }>>,
+    first: Option<(production::runtime::Arguments, production::Funding)>,
+    early_tables: Option<RegionDescription>,
 ) -> ! {
     let description = boot.device_tree().expect("original DTB");
     let header = unsafe { ptr::with_exposed_provenance::<u64>(description.start).read_volatile() };
@@ -223,121 +275,113 @@ fn construct(
     );
     assert_eq!(successor.is_some(), crate::DISPATCHER_HANDOFF);
     let _scope = retirement(boot, window);
-    let early_tables = crate::DISPATCHER_HANDOFF.then(|| {
-        // Discover the provenance while the private supply is still virgin.
-        // This observation does not admit it to the successor's allocator.
-        let scope = extent(EARLY_TABLES, EARLY_TABLES_END);
-        let evidence = retirement(boot, scope);
-        let mut storage = [None];
-        let regions = boot
-            .regions(ByteLength::new(PAGE), Some(&evidence), &mut storage)
-            .unwrap();
-        let description = regions.entries().next().unwrap();
-        assert_eq!(description.physical, scope);
-        description
-    });
-    let direct = early_tables.map(|_| production::direct(boot, end));
-    let delayed = early_tables
-        .zip(direct.as_ref())
-        .map(|(early, direct)| [early, direct.region]);
-    let mut tree = tables::Trees::qualify(
-        boot,
-        delayed.as_ref().map_or(&[], |pair| &pair[..]),
-        extent(window.start().get(), end.min(EARLY_TABLES)),
-    );
-    let allowance = tree.allowance;
-    let funding =
-        unsafe { (&mut *(&raw mut RECORDS)).fund(allowance, extent(EDGES, DECKS), mapped) };
-    let stack = crate::PRIVATE_STACK_HANDOFF.then(|| private_stack::fund(allowance));
-
-    let first = crate::DISPATCHER_HANDOFF.then(|| {
-        (
-            private_stack::prepare_arguments(private_stack::fund(allowance)),
-            production::fund(boot, allowance, direct.unwrap()),
-        )
-    });
-
+    let stack = crate::PRIVATE_STACK_HANDOFF.then(|| private_stack::fund(tree.allowance));
     tree.account_material();
-    let populate = |tree: &mut tables::Trees| {
-        tree.identity(
-            extent(low_entry as u64, low_read_only as u64),
-            LeafAccess::ReadExecute,
-        );
-        tree.identity(
-            extent(low_read_only as u64, low_writable as u64),
-            LeafAccess::ReadOnly,
-        );
-        use limen_server::entry::boot::Occupant;
-        let guards = [Occupant::MajorStack, Occupant::TrapStack].map(|kind| {
-            let start = boot
-                .exclusions()
-                .entries()
-                .find(|e| e.occupant == kind)
-                .unwrap()
-                .physical
-                .start()
-                .get();
-            assert!(start.is_multiple_of(PAGE));
-            start.checked_sub(PAGE).unwrap()
-        });
-        for page in (low_writable as u64..stable as u64).step_by(PAGE as usize) {
-            if !guards.contains(&page) {
-                tree.map(page, page, LeafAccess::ReadWrite);
-            }
-        }
-        // The authority keeps only this qualified boot window (not all RAM)
-        // usable while the original allocator and table views remain borrowed.
-        if crate::DISPATCHER_HANDOFF {
-            tree.identity(
-                extent(window.start().get(), private_stack::ARGUMENT_RAM),
-                LeafAccess::ReadWrite,
-            );
-            tree.identity(extent(production::window_end(), end), LeafAccess::ReadWrite);
-        } else {
-            tree.identity(window, LeafAccess::ReadWrite);
-        }
-        if !crate::DISPATCHER_HANDOFF {
-            tree.map(STABLE as u64, stable as u64, LeafAccess::ReadExecute);
-            tree.map(
-                STABLE as u64 + PAGE,
-                stable as u64 + PAGE,
-                LeafAccess::ReadOnly,
-            );
-            for n in 0..STACK_PAGES {
-                tree.map(
-                    STABLE as u64 + (3 + n) * PAGE,
-                    stable as u64 + (2 + n) * PAGE,
-                    LeafAccess::ReadWrite,
-                );
-            }
-        }
-        assert!(
-            boot.dtb_memory()
-                .unwrap()
-                .ram()
-                .any(|ram| ram.covers(dtb_pages))
-        );
-        tree.identity(dtb_pages, LeafAccess::ReadOnly);
-        tree.map(DTB_VA, dtb_pages.start().get(), LeafAccess::ReadOnly);
-        // Same immutable bytes demonstrate a leaf available only in the new root.
-        tree.map(ROOT_ONLY, stable as u64 + PAGE, LeafAccess::ReadOnly);
-        if crate::DISPATCHER_HANDOFF {
-            production::runtime::plan()
-                .populate(
-                    metal_riscv64::mmu::format::internal(tables::FORMAT),
-                    |va, pa, access, memory| {
-                        assert_eq!(memory, metal::memory::mmu::treaty::Memory::Normal);
-                        tree.map(va.get(), pa.get(), access);
-                        Ok::<_, ()>(())
-                    },
-                )
-                .unwrap();
+    use metal::memory::mmu::{
+        internal::layout::{Mapping, Pages},
+        treaty::Memory,
+    };
+    let code = Mapping {
+        virtual_pages: Pages::new(low_entry as u64, low_read_only as u128).unwrap(),
+        physical: low_entry as u64,
+        access: LeafAccess::ReadExecute,
+        memory: Memory::Normal,
+    };
+    // Image text, rodata, up to three writable runs, the initial window,
+    // the standalone continuation, the description and two aliases.
+    let mut bridge = [code; 12];
+    let mut count = 1;
+    let mut add = |start: u64, end: u64, physical, access| {
+        if start != end {
+            bridge[count] = Mapping {
+                virtual_pages: Pages::new(start, end.into()).unwrap(),
+                physical,
+                access,
+                memory: Memory::Normal,
+            };
+            count += 1;
         }
     };
-    populate(&mut tree);
-    tree.materialize();
-    populate(&mut tree);
-    let tree = tree.finish();
+    add(
+        low_read_only as u64,
+        low_writable as u64,
+        low_read_only as u64,
+        LeafAccess::ReadOnly,
+    );
+    use limen_server::entry::boot::Occupant;
+    let mut guards = [Occupant::MajorStack, Occupant::TrapStack].map(|kind| {
+        let start = boot
+            .exclusions()
+            .entries()
+            .find(|e| e.occupant == kind)
+            .unwrap()
+            .physical
+            .start()
+            .get();
+        assert!(start.is_multiple_of(PAGE));
+        start.checked_sub(PAGE).unwrap()
+    });
+    guards.sort_unstable();
+    let mut cursor = low_writable as u64;
+    for guard in guards {
+        if guard >= cursor && guard < stable as u64 {
+            add(cursor, guard, cursor, LeafAccess::ReadWrite);
+            cursor = guard + PAGE;
+        }
+    }
+    add(cursor, stable as u64, cursor, LeafAccess::ReadWrite);
+    let base = window.start().get();
+    if crate::DISPATCHER_HANDOFF {
+        add(
+            base,
+            private_stack::ARGUMENT_RAM,
+            base,
+            LeafAccess::ReadWrite,
+        );
+        add(
+            production::window_end(),
+            end,
+            production::window_end(),
+            LeafAccess::ReadWrite,
+        );
+    } else {
+        add(base, end, base, LeafAccess::ReadWrite);
+        let high = STABLE as u64;
+        add(high, high + PAGE, stable as u64, LeafAccess::ReadExecute);
+        add(
+            high + PAGE,
+            high + 2 * PAGE,
+            stable as u64 + PAGE,
+            LeafAccess::ReadOnly,
+        );
+        add(
+            high + 3 * PAGE,
+            high + (3 + STACK_PAGES) * PAGE,
+            stable as u64 + 2 * PAGE,
+            LeafAccess::ReadWrite,
+        );
+    }
+    assert!(
+        boot.dtb_memory()
+            .unwrap()
+            .ram()
+            .any(|ram| ram.covers(dtb_pages))
+    );
+    let dtb_start = dtb_pages.start().get();
+    add(
+        dtb_start,
+        dtb_pages.end().get(),
+        dtb_start,
+        LeafAccess::ReadOnly,
+    );
+    add(DTB_VA, DTB_VA + PAGE, dtb_start, LeafAccess::ReadOnly);
+    add(
+        ROOT_ONLY,
+        ROOT_ONLY + PAGE,
+        stable as u64 + PAGE,
+        LeafAccess::ReadOnly,
+    );
+    let tree = tree.finish(&bridge[..count]);
     let image_layout = Image {
         low_entry,
         low_read_only,
@@ -376,8 +420,7 @@ fn construct(
         terminal,
         original_image: stable,
         tree,
-        cage,
-        funding,
+        standalone,
         stack,
         successor,
         first,
@@ -404,8 +447,7 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
         terminal,
         original_image,
         tree,
-        cage,
-        funding,
+        standalone,
         stack,
         successor,
         first,
@@ -421,7 +463,14 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
         .confirm()
         .ok()
         .expect("actual high entry installed");
-    let (custody, grant) = publish_root(*description, original, current, tree, cage, funding);
+    let (custody, grant) = if let Some(successor) = successor.as_mut() {
+        let custody = activate(successor, *description, original, current, tree);
+        (custody, None)
+    } else {
+        let (cage, funding) = standalone.as_ref().unwrap();
+        let (custody, grant) = publish_root(*description, original, current, tree, cage, funding);
+        (custody, Some(grant))
+    };
     let (sp, vector): (usize, usize);
     unsafe {
         asm!("mv {}, sp", "csrr {}, stvec", out(reg) sp, out(reg) vector, options(nostack, nomem))
@@ -453,12 +502,19 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
         );
     }
     if let Some(stack) = stack.take() {
-        let mapping = private_stack::check(tree, custody, stack, cage);
+        let mapping = private_stack::check(tree, custody, stack, &standalone.as_ref().unwrap().0);
         assert_eq!(Context::current(), Some(current));
-        private_stack::run(major, custody, mapping, grant, *terminal, current.bits());
+        private_stack::run(
+            major,
+            custody,
+            mapping,
+            grant.unwrap(),
+            *terminal,
+            current.bits(),
+        );
     }
     if let Some(successor) = successor.take() {
-        let pool = funding.pend;
+        let pool = successor.decks();
         let (arguments, funding) = first.take().unwrap();
         let writer = private_stack::writer(arguments, tree, custody);
         let user = production::user_root(tree, custody, *description, pool, None);
@@ -468,7 +524,6 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
             successor,
             major,
             custody,
-            grant,
             current,
             user,
             writer,
@@ -476,6 +531,28 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
         );
     }
     unsafe { witness::finish(current.bits(), header, expected, *original_image) }
+}
+
+#[inline(never)]
+fn activate(
+    successor: &mut boot::Successor<Machine, { tables::NODES }>,
+    description: RiscvMmu<'static>,
+    original: Context,
+    current: Context,
+    tree: &mut tables::Owner,
+) -> &'static mut private_stack::ResidentCustody {
+    let usage = bind_root(description, original, current, tree);
+    let root = usage.root_id().unwrap();
+    let custody = unsafe { successor.activate(usage) };
+    assert_eq!(Context::current(), Some(current));
+    let observed = custody.observe_deck(custody.context()).unwrap();
+    assert_eq!(observed.root, Some(root));
+    assert_eq!(observed.phase, nest::Phase::Living);
+    assert_eq!(
+        tree.allowance.balance().unwrap().occupied().get(),
+        tree.charged
+    );
+    custody
 }
 
 // Keep root admission's temporary ownership and Turn working sets off the
@@ -550,7 +627,7 @@ fn bind_root(
         (&mut *(&raw mut LOCAL)).write(admit_boot_successor(description, original).unwrap())
     };
 
-    let mut active = unsafe { root.bind(local, Fast) }.ok().unwrap();
+    let active = unsafe { root.bind(local, Fast) }.ok().unwrap();
     let (sp, vector): (usize, usize);
     unsafe {
         asm!("mv {}, sp", "csrr {}, stvec", out(reg) sp, out(reg) vector, options(nostack, nomem))
@@ -561,15 +638,14 @@ fn bind_root(
     );
     assert_eq!(vector, STABLE + 0x100);
     if crate::DISPATCHER_HANDOFF {
-        unsafe { active.retain_layout(production::runtime::plan()) }.unwrap();
+        return active;
     }
+    let mut active = active;
     unsafe { active.install() }.unwrap();
     assert_eq!(Context::current(), Some(current));
-    // An installed tree cannot be detached and refunded.
     let (active, _) = active
         .detach(Fast)
         .err()
         .expect("live native use keeps the original root");
-
     active
 }

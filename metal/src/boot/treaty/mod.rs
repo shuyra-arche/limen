@@ -1,12 +1,33 @@
 //! Trusted image entry and early diagnostics.
 
-#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
-pub use super::admission::Admission;
+use crate::{
+    boot::handoff::{Descriptions, Facts},
+    model::PhysicalRange,
+    processor::treaty::{ProcessorId, Terminal},
+};
+use core::ops::Range;
+
+/// Original firmware facts alongside the hardware use admitted by Metal.
+pub struct Admission<'a> {
+    pub processor: ProcessorId,
+    pub terminal: Terminal,
+    pub stack: Range<usize>,
+    pub facts: Facts<'a>,
+    pub descriptions: &'a Descriptions<'a>,
+    pub(in crate::boot) physical_stacks: [PhysicalRange; 2],
+    pub major: crate::processor::treaty::Major,
+}
+
+impl Admission<'_> {
+    pub fn physical_stacks(&self) -> [PhysicalRange; 2] {
+        self.physical_stacks
+    }
+}
 
 #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 use crate::boot::handoff::DescriptionStorage;
 #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
-use crate::processor::treaty::{Console, Terminal};
+use crate::processor::treaty::Console;
 #[cfg(limen_handoff = "uefi")]
 use crate::{firmware::uefi::Loader, processor::executor::startup::major as startup};
 #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]

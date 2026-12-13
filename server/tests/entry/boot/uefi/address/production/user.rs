@@ -9,7 +9,7 @@ use metal::{memory::mmu::treaty::LeafAccess, processor::treaty::user::Image};
 
 const TEXT: usize = 2 << 39;
 const STACK: usize = TEXT + 2 * PAGE;
-const DATA: usize = TEXT + 3 * PAGE;
+const DATA: usize = TEXT + (1 << 21);
 const MANIFEST: usize = DATA + PAGE;
 
 pub(super) const fn image() -> Image {

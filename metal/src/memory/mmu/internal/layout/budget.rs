@@ -116,3 +116,32 @@ impl Plan<'_> {
         }
     }
 }
+
+impl Plan<'_> {
+    /// Visit one representative per occupied base table of each segment.
+    /// Adjacent segments can share a table. The receiving directory merges
+    /// such prefixes with its private and inherited geometry.
+    pub fn prefixes(
+        &self,
+        format: InternalFormat,
+        mut reserve: impl FnMut(InternalAddress) -> bool,
+    ) -> Result<(), Error> {
+        self.budget(format)?;
+        self.walk(|mapping| mapping.prefixes(&mut reserve))
+    }
+}
+
+impl Mapping {
+    /// Visit one occupied address per leaf table without walking holes.
+    pub fn prefixes(self, mut reserve: impl FnMut(InternalAddress) -> bool) -> Result<(), Error> {
+        let pages = self.virtual_pages;
+        let mut address = u128::from(pages.start);
+        while address < pages.end {
+            if !reserve(InternalAddress::new(address as u64)) {
+                return Err(Error::Capacity);
+            }
+            address = (address + Q).next_multiple_of(u128::from(coverage(0)));
+        }
+        Ok(())
+    }
+}

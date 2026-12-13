@@ -34,8 +34,7 @@ pub struct Peer {
     native: Context,
     format: InternalFormat,
     predecessor: Option<crate::model::PhysicalAddress>,
-    #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-    local_cr4: AtomicU8,
+    local_flags: AtomicU8,
     inherited: Option<BorrowedBranch>,
     stage: AtomicU8,
     fence: AtomicU8,
@@ -44,15 +43,7 @@ pub struct Peer {
 
 impl Peer {
     fn target(&self) -> Context {
-        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        {
-            self.native
-                .with_local_cr4_flags(self.local_cr4.load(Acquire))
-        }
-        #[cfg(not(all(limen_handoff = "uefi", target_arch = "x86_64")))]
-        {
-            self.native
-        }
+        self.native.with_local_flags(self.local_flags.load(Acquire))
     }
 
     pub fn native_here(&self) -> Option<Context> {
@@ -176,30 +167,26 @@ impl Peer {
         {
             return Err(SwitchError::Scope);
         }
-        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        let owned_lower = inherited;
+        let owned_lower = inherited && matches!(self.format, InternalFormat::Aarch64(_));
         let candidate = prepare(
             control,
             self.format,
             self.native.root().ok_or(SwitchError::Scope)?,
         )?;
         let expected = self.native;
-        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        let expected = expected.with_local_cr4_flags(candidate.local_cr4_flags());
+        let expected = expected.with_local_flags(candidate.local_flags());
         if !previous.is_current() || candidate != expected || self.closing() {
             return Err(SwitchError::Scope);
         }
         self.stage
             .compare_exchange(OFFERED, CLAIMED, AcqRel, Acquire)
             .map_err(|_| SwitchError::Current)?;
-        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        self.local_cr4.store(candidate.local_cr4_flags(), Release);
+        self.local_flags.store(candidate.local_flags(), Release);
         Ok(SharedInstallation {
             peer: self,
             control,
             previous,
             installed: false,
-            #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
             owned_lower,
         })
     }
@@ -213,7 +200,6 @@ pub struct SharedInstallation<'peer, 'a, 'scope> {
     control: &'a mut LocalContext<'scope>,
     previous: Context,
     installed: bool,
-    #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
     owned_lower: bool,
 }
 
@@ -298,7 +284,6 @@ impl SharedInstallation<'_, '_, '_> {
                 self.control.retry()?;
             },
             Some(_) => return Err(SwitchError::Unconfirmed),
-            #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
             None if self.owned_lower => unsafe {
                 self.control.install_owned_lower(from, to)?;
             },
@@ -389,8 +374,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             native: local.on_processor(processor),
             format: self.tree.root.table.format,
             predecessor: self.scope.local()?.previous.root(),
-            #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-            local_cr4: AtomicU8::new(0),
+            local_flags: AtomicU8::new(0),
             inherited: self.scope.local()?.inherited,
             stage: AtomicU8::new(OFFERED),
             fence: AtomicU8::new(CLEAN),

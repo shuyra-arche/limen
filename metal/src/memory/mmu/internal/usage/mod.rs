@@ -16,7 +16,6 @@ use crate::model::{InternalAddress, InternalRange};
 
 mod control;
 mod edit;
-#[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
 mod firmware_branch;
 mod installation;
 mod local;
@@ -137,7 +136,6 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
     /// until the successor has been withdrawn and the borrow detached.
     /// No software edits those descriptors; native A/D updates are allowed.
     /// Other original roots and CPUs retain their own independent obligations.
-    #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
     pub unsafe fn prepare_shared(
         table: &'static TableStore<M>,
         id: TableId,
@@ -230,25 +228,17 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         &mut self,
         root: crate::model::PhysicalAddress,
     ) -> Result<(), SwitchError> {
-        #[cfg(limen_handoff = "sbi")]
-        {
-            if self.has_live_peer() || self.has_pending_edit() {
-                return Err(SwitchError::Scope);
-            }
-            let local = self.scope.local_mut()?;
-            let current = local.confirmed().ok_or(SwitchError::Current)?;
-            local.previous = unsafe {
-                local
-                    .control
-                    .release_boot_predecessor(local.previous, current, root)
-            }?;
-            Ok(())
+        if self.has_live_peer() || self.has_pending_edit() {
+            return Err(SwitchError::Scope);
         }
-        #[cfg(not(limen_handoff = "sbi"))]
-        {
-            let _ = root;
-            Err(SwitchError::Scope)
-        }
+        let local = self.scope.local_mut()?;
+        let current = local.confirmed().ok_or(SwitchError::Current)?;
+        local.previous = unsafe {
+            local
+                .control
+                .release_boot_predecessor(local.previous, current, root)
+        }?;
+        Ok(())
     }
 
     pub fn root_id(&self) -> Option<TableId> {

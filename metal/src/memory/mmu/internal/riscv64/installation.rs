@@ -70,20 +70,17 @@ pub(in crate::memory::mmu) struct NativeRoot<'a> {
     boot: Option<Context>,
 }
 
-impl NativeRoot<'_> {
-    pub(in crate::memory::mmu::internal) fn boot_predecessor(&self) -> Option<Context> {
-        self.boot
-    }
-
-    pub(in crate::memory::mmu::internal) fn forget_boot_predecessor(&mut self) {
-        self.boot = None;
-    }
-}
-
 unsafe impl NativeInstallation for NativeRoot<'_> {
     type Controls = Context;
     type Profile = MaximumMode;
     type Preparation = Context;
+
+    fn boot_predecessor(&self) -> Option<Context> {
+        self.boot
+    }
+    fn release_boot(&mut self) -> Option<Context> {
+        self.boot.take().map(|_| Context::BARE)
+    }
 
     fn check(hart: usize) -> Result<(), SwitchError> {
         if try_current_processor().is_none_or(|binding| binding.get() != hart) || !status().masked()
@@ -185,5 +182,21 @@ impl LocalContext<'_> {
     /// access continuity, table visibility and the native scope conditions.
     pub unsafe fn prepare_context(&self, next: Context) -> Result<PreparedContext, SwitchError> {
         self.prepare_native(next)
+    }
+}
+
+impl crate::memory::mmu::internal::user_buffer::UserBuffer for NativeRoot<'_> {
+    const SUPPORTED: bool = true;
+
+    fn accepts_word(address: u64) -> bool {
+        address != 0 && address < 1 << 38 && address.is_multiple_of(8)
+    }
+
+    unsafe fn copy_word(
+        context: crate::memory::mmu::treaty::Context,
+        address: u64,
+        write: Option<u64>,
+    ) -> Option<u64> {
+        unsafe { super::user::words::copy_view_word(context, address, write) }
     }
 }

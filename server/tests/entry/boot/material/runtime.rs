@@ -28,7 +28,9 @@ pub(super) const PRIVATE: u64 = 3 << 39;
 pub(super) const PRIVATE: u64 = ROOT_BASE as u64;
 #[cfg(not(target_arch = "riscv64"))]
 pub(super) const WRITER: u64 = PRIVATE + 0x10000;
-pub(super) const PEER_MINOR: usize = ROOT_BASE + 3 * WIDTH as usize + 2 * PAGE;
+// Put Direct and the processor slots on opposite sides of a leaf-table boundary.
+pub(crate) const SHARED_OFFSET: u64 = (1 << 21) - WIDTH;
+pub(super) const PEER_MINOR: usize = ROOT_BASE + (SHARED_OFFSET + 2 * WIDTH) as usize + 2 * PAGE;
 
 #[repr(C, align(4096))]
 struct Header(AtomicUsize);

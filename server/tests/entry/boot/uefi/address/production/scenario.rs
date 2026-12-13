@@ -1,21 +1,14 @@
 //! UEFI workload and native observations for the Server startup profile.
 use super::{MINOR, check_context, runtime, stop, stopped, time, user};
-use limen_server::{
-    basis::{nest::DeckPermit, pend::HoldingAccess},
-    cross::custody::internal::Binding,
-    entry::boot::{Installed, observer},
-};
-
+use limen_server::entry::boot::{Workload, observer};
 pub(super) const USER_RETURN: u64 = 0x7872;
 pub(super) const CLOCK_DOMAIN: u64 = 1;
 
-pub(super) unsafe fn installed(
-    binding: Binding,
-    grant: HoldingAccess<DeckPermit>,
+pub(super) unsafe fn workload(
     user: &'static mut limen_server::entry::boot::KernelRoot,
     funding: limen_server::entry::boot::Direct,
     ticks_per_second: u64,
-) -> Installed<3, 2, 3, 2> {
+) -> Workload<3, 2, 3, 2> {
     let image = user::image();
     unsafe {
         observer::observe(observer::Probe {
@@ -35,10 +28,8 @@ pub(super) unsafe fn installed(
             close: false,
         })
     };
-    Installed {
+    Workload {
         user,
-        binding,
-        grant,
         direct: funding,
         supply: unsafe { runtime::material() },
         payload: unsafe { runtime::payload(image, CLOCK_DOMAIN) },

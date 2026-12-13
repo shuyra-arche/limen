@@ -127,7 +127,7 @@ impl Launch {
     }
 }
 
-pub(super) fn enter<P: Platform>(processor: usize, argument: usize) -> ! {
+pub(super) fn enter<P: Platform<B>, const B: usize>(processor: usize, argument: usize) -> ! {
     let entries = unsafe { ENTRIES };
     let launch = entries
         .iter()

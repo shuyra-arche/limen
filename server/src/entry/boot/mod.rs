@@ -4,21 +4,24 @@
 //! Only major::arrive can Seal and hand work to K. Each peer enters through
 //! minor::enter and waits on its own stack. All attach and run the same
 //! ordinary execution dispatcher.
+mod arena;
+pub use arena::{Arena, Capacity, Reclaimed, TableStorage, Tables};
 mod direct;
 pub use direct::{Direct, DirectStorage, Region};
 mod founding;
 mod kernel;
+mod tree;
 mod user;
 pub use kernel::{KernelCandidate, KernelRoot, KernelStorage};
-pub use user::{Node, Resident, UserPublication, UserStorage, user_tree};
+pub use tree::Tree;
+pub use user::{Node, Resident, UserPublication, UserStorage};
 mod major;
 pub mod metadata;
 mod minor;
 pub use crate::units::dispatch::{Endpoint, Service};
 pub use founding::{Payload, Supply, Work};
-#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 pub use major::major;
-pub use major::{Geometry, Installed, Platform, Successor};
+pub use major::{Geometry, Memory, Platform, Successor, Workload};
 pub use minor::{Delivery, Launch};
 pub use seal::Departure;
 native_fixture! {
@@ -31,13 +34,10 @@ mod physical;
 mod regions;
 mod seal;
 mod startup;
-#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 use crate::utils::allocator::treaty::RegionDescription;
-#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 use metal::model::ByteLength;
 
 pub use handoff::Boot;
-#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 pub use handoff::RootCageSeed;
 use metal::description::treaty::acpi;
 use metal::{
@@ -50,7 +50,6 @@ use metal::{
 pub use physical::{Condition, Exclusion, Exclusions, Occupant, Retirement};
 pub use regions::{RegionError, Regions};
 
-#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 impl Boot<'_> {
     /// Organize the part of the firmware RAM backed by retirement evidence.
     pub fn regions<'a>(

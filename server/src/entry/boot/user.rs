@@ -12,70 +12,14 @@ use crate::{
     utils::sync::treaty::TurnMode::Fast,
 };
 use core::mem::MaybeUninit;
-use metal::{
-    memory::mmu::{
-        internal::{
-            InternalFormat, OwnedTable, Usage,
-            layout::{Path, link},
-            map_user_leaf,
-        },
-        table::TableId,
-        treaty::{LeafAccess, LocalContext},
-    },
-    model::{InternalAddress, PhysicalAddress},
+use metal::memory::mmu::{
+    internal::{OwnedTable, Usage},
+    table::TableId,
+    treaty::LocalContext,
 };
 
 pub type Node = (&'static OwnedTable<CellPage>, TableId);
 pub type Resident = Usage<'static, 'static, CellPage>;
-
-/// Build the precharged private path for a compact executable. All of its
-/// leaves must fit one base table. No unfilled prefix becomes a mapping.
-///
-/// # Safety
-/// Own every backing page with the requested permissions through withdrawal.
-/// The supplier hands off exclusive, initialized CellPage nodes at each level.
-pub unsafe fn user_tree<const N: usize>(
-    format: InternalFormat,
-    leaves: &[(usize, usize, LeafAccess)],
-    mut supply: impl FnMut(usize, u64) -> Node,
-) -> Node {
-    let path = Path::new(format, InternalAddress::new(leaves[0].0 as u64)).unwrap();
-    assert_eq!(path.indices().len(), N);
-    for &(va, pa, _) in leaves {
-        assert_eq!((va | pa) & 4095, 0);
-        assert_eq!(
-            Path::new(format, InternalAddress::new(va as u64))
-                .unwrap()
-                .base(0),
-            path.base(0)
-        );
-    }
-    let nodes: [_; N] = core::array::from_fn(|level| {
-        let base = path.base(level).unwrap();
-        let (table, id) = supply(level, base);
-        (base, table, id)
-    });
-    let (_, leaf, id) = nodes[0];
-    for &(va, pa, access) in leaves {
-        let index = Path::new(format, InternalAddress::new(va as u64))
-            .unwrap()
-            .indices()[0];
-        unsafe {
-            map_user_leaf(
-                leaf,
-                id,
-                index,
-                PhysicalAddress::new(pa as u64),
-                access,
-                Fast,
-            )
-        }
-        .unwrap();
-    }
-    let (_, table, id) = nodes[N - 1];
-    assert_eq!(link(format, nodes.into_iter(), Fast).unwrap(), id);
-    (table, id)
-}
 
 pub struct UserStorage {
     control: MaybeUninit<LocalContext<'static>>,

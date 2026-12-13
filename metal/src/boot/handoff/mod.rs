@@ -33,7 +33,6 @@ use core::{
 pub struct Facts<'a> {
     pub image: PhysicalRange,
     pub firmware_map: Option<FirmwareMap<'a>>,
-    #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
     pub map_storage: Option<PhysicalRange>,
 }
 

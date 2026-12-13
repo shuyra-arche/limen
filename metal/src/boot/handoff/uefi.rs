@@ -130,5 +130,7 @@ where
         firmware_map: Some(map),
         #[cfg(limen_handoff = "uefi")]
         map_storage: Some(map_storage),
+        #[cfg(not(limen_handoff = "uefi"))]
+        map_storage: None,
     })
 }

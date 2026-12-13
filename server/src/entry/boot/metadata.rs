@@ -317,3 +317,38 @@ impl<P> Groups<P> {
         }
     }
 }
+
+/// Resident receivers for the original Pend records and their edges.
+pub(super) struct Pair<P: 'static> {
+    storage: PendStorage<P>,
+    owner: MaybeUninit<Groups<P>>,
+}
+impl<P: Copy + Send + Sync> Pair<P> {
+    pub(super) const fn new() -> Self {
+        Self {
+            storage: PendStorage::new(),
+            owner: MaybeUninit::uninit(),
+        }
+    }
+    pub(super) unsafe fn install(
+        &'static mut self,
+        allowance: &Allowance,
+        physical: PhysicalRange,
+        mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
+    ) -> Result<&'static PendPool<P>, Error> {
+        use metal::{memory::mmu::internal::PAGE_BYTES, model::ByteLength};
+        let split = physical
+            .start()
+            .advance(ByteLength::new(PAGE_BYTES))
+            .ok_or(allocator::Error::Range)?;
+        let (records, edges) = physical.split(split).ok_or(allocator::Error::Range)?;
+        let groups = self.owner.write(self.storage.prepare(
+            records,
+            edges,
+            Alignment::new(PAGE_BYTES).unwrap(),
+        )?);
+        let (pool, _) =
+            unsafe { groups.install(allowance, mapped, &mut [LookupObservation::EMPTY; 3]) }?;
+        Ok(pool)
+    }
+}

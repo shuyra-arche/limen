@@ -5,9 +5,7 @@ use super::{Context, LocalContext, SwitchError};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Phase {
-    #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
     AwaitingPredecessor,
-    #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
     BorrowingPredecessor,
     Prepared,
     Installing,
@@ -27,7 +25,6 @@ pub(super) struct Installation<'control, 'scope> {
     // Projection of the immutable continuation loan for this local use.
     // The table exposure still owns the physical descriptor and its release.
     pub(super) inherited: Option<BorrowedBranch>,
-    #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
     pub(super) owned_lower: bool,
 }
 
@@ -43,7 +40,6 @@ impl<'control, 'scope> Installation<'control, 'scope> {
             next,
             phase: Phase::Prepared,
             inherited: None,
-            #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
             owned_lower: false,
         }
     }
@@ -62,9 +58,7 @@ impl<'control, 'scope> Installation<'control, 'scope> {
     /// Called under the original owner admission gate. No machine write yet.
     pub(super) fn claim_step(&mut self, open: bool) {
         self.phase = match self.phase {
-            #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
             Phase::AwaitingPredecessor if open => Phase::BorrowingPredecessor,
-            #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
             Phase::AwaitingPredecessor => Phase::Prepared,
             Phase::Prepared if open => Phase::Installing,
             Phase::Installed if !open => Phase::Restoring,
@@ -98,7 +92,6 @@ impl<'control, 'scope> Installation<'control, 'scope> {
         let installed = match self.control.pending() {
             Some(pair) if pair == (from, to) => unsafe { self.control.retry() }?,
             Some(_) => return Err(SwitchError::Unconfirmed),
-            #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
             None if self.owned_lower => unsafe { self.control.install_owned_lower(from, to) }?,
             None => unsafe { self.control.install(from, to) }?,
         };

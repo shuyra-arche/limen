@@ -56,6 +56,7 @@ use metal::{
 /// After publication the exact generation is needed to finish or retire it.
 #[must_use]
 pub enum PageFailure {
+    Directory(TableError),
     Spend(pend::Error),
     Issued(AllocationId, allocator::Error),
     Mapping(Plot, MappedRange<'static>, allocator::Error),

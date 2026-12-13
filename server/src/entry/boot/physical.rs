@@ -141,13 +141,6 @@ pub struct Exclusions<'a> {
 }
 
 impl<'a> Exclusions<'a> {
-    #[cfg_attr(
-        not(any(limen_handoff = "sbi", limen_handoff = "uefi", test)),
-        expect(
-            dead_code,
-            reason = "native entry supplies the original occupied ranges"
-        )
-    )]
     pub(super) fn new(
         image: PhysicalRange,
         major: PhysicalRange,
@@ -172,13 +165,6 @@ impl<'a> Exclusions<'a> {
         }
     }
 
-    #[cfg_attr(
-        not(any(limen_handoff = "sbi", limen_handoff = "uefi", test)),
-        expect(
-            dead_code,
-            reason = "native entry supplies the retained ACPI description"
-        )
-    )]
     pub(super) fn with_acpi(mut self, acpi: Option<&'a Acpi<'a>>) -> Self {
         self.acpi = acpi;
         self
