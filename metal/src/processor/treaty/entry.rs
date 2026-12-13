@@ -17,6 +17,10 @@ pub(in crate::processor) use crate::processor::entry::EntryControl;
 pub(in crate::processor) unsafe trait RuntimeInstallation {
     type Controls: Copy + Eq;
 
+    /// Qualify each access using the material that was originally installed.
+    fn ordinary_context(&self) -> bool;
+    fn interrupt_context(&self, observed: Self::Controls) -> bool;
+    fn stop_ready(&self) -> bool;
     fn qualified(&self) -> bool;
     fn required(&self) -> Self::Controls;
     unsafe fn apply(&'static self) -> Result<(), InstallError>;

@@ -19,18 +19,6 @@ use super::super::{execution, terminal};
 
 const FIRST_EXTERNAL: u8 = 32;
 impl RuntimeTrap {
-    pub(in crate::processor) fn stop_ready(&self) -> bool {
-        profile_ready() && self.ordinary_context()
-    }
-
-    pub(in crate::processor) fn ordinary_context(&self) -> bool {
-        self.material.matches() && !self.material.on_exception_stack(local::stack_pointer())
-    }
-
-    pub(in crate::processor) fn interrupt_context(&self, observed: machine::Entry) -> bool {
-        observed == self.ordinary_entry() && self.material.matches() && masked()
-    }
-
     /// Verify the original entry and exact vector in an ordinary masked window.
     pub fn idle_entry(processor: ProcessorId, vector: u8) -> Option<&'static Self> {
         let local = local::ordinary_local()?;
@@ -43,8 +31,17 @@ impl RuntimeTrap {
 // The original GDT/IDT and executable mappings stay resident. Material
 // rejects only before LGDT/LTR and retains its native terminal path after
 // a partial hardware effect.
-unsafe impl RuntimeInstallation for RuntimeTrap {
+unsafe impl RuntimeInstallation for super::Material {
     type Controls = machine::Entry;
+    fn ordinary_context(&self) -> bool {
+        self.matches() && !self.on_exception_stack(local::stack_pointer())
+    }
+    fn interrupt_context(&self, observed: machine::Entry) -> bool {
+        observed == self.required() && self.matches() && masked()
+    }
+    fn stop_ready(&self) -> bool {
+        profile_ready() && self.ordinary_context()
+    }
 
     fn qualified(&self) -> bool {
         let early = terminal::idt();
@@ -52,27 +49,25 @@ unsafe impl RuntimeInstallation for RuntimeTrap {
             base: early.base,
             limit: early.limit,
         };
-        self.material.vector >= FIRST_EXTERNAL
+        self.vector >= FIRST_EXTERNAL
             && machine::Native::observe() == Some(expected)
             && profile_ready()
     }
 
     fn required(&self) -> Self::Controls {
-        self.material.entry()
+        self.entry()
     }
 
     unsafe fn apply(&'static self) -> Result<(), InstallError> {
-        let material = &self.material;
-        if material.published.load(Ordering::Acquire) {
+        if self.published.load(Ordering::Acquire) {
             return Err(InstallError::Occupied);
         }
         let local = local::ordinary_local().ok_or(InstallError::Context)?;
-        unsafe { material.idt.panic_word.get().write(local.panic_word()) };
-        let layout =
-            unsafe { (execution().install_tables)(&material.tables(), installation_failed) }
-                .ok_or(InstallError::Context)?;
-        unsafe { material.layout.get().write(MaybeUninit::new(layout)) };
-        material.published.store(true, Ordering::Release);
+        unsafe { self.idt.panic_word.get().write(local.panic_word()) };
+        let layout = unsafe { (execution().install_tables)(&self.tables(), installation_failed) }
+            .ok_or(InstallError::Context)?;
+        unsafe { self.layout.get().write(MaybeUninit::new(layout)) };
+        self.published.store(true, Ordering::Release);
         Ok(())
     }
 

@@ -1,32 +1,27 @@
 //! Native EL1 entry admission, installation and readback.
 
 use crate::processor::{
-    execution::runtime::{InstallError, RuntimeTrap},
+    execution::runtime::InstallError,
     executor::aarch64::entry as machine,
     treaty::entry::{EntryControl, RuntimeInstallation},
 };
 
 use super::super::{execution, terminal};
 
-impl RuntimeTrap {
-    pub(in crate::processor) fn stop_ready(&self) -> bool {
-        machine::masked_stack() && profile_ready() && self.ordinary_context()
-    }
-
-    pub(in crate::processor) fn ordinary_context(&self) -> bool {
-        let observed = unsafe { (execution().ordinary_irq_stack)() };
-        observed == Some(self.material.stack.top())
-    }
-
-    pub(in crate::processor) fn interrupt_context(&self, observed: machine::Entry) -> bool {
-        unsafe { (execution().ordinary_irq_stack)() }.is_none() && observed == self.ordinary_entry()
-    }
-}
-
 // The trusted caller retains SP_EL0, VBAR_EL1, both vector tables and the
 // base FP/SIMD profile. Unaffected slots continue to use Terminal.
-unsafe impl RuntimeInstallation for RuntimeTrap {
+unsafe impl RuntimeInstallation for super::Material {
     type Controls = machine::Entry;
+    fn ordinary_context(&self) -> bool {
+        let observed = unsafe { (execution().ordinary_irq_stack)() };
+        observed == Some(self.stack.top())
+    }
+    fn interrupt_context(&self, observed: machine::Entry) -> bool {
+        unsafe { (execution().ordinary_irq_stack)() }.is_none() && observed == self.required()
+    }
+    fn stop_ready(&self) -> bool {
+        machine::masked_stack() && profile_ready() && self.ordinary_context()
+    }
 
     fn qualified(&self) -> bool {
         machine::masked_stack()
@@ -46,7 +41,7 @@ unsafe impl RuntimeInstallation for RuntimeTrap {
     unsafe fn apply(&'static self) -> Result<(), InstallError> {
         // The independent IRQ stack becomes available before selecting the vectors.
         let native = execution();
-        unsafe { (native.install)(self.material.stack.top(), native.vectors) };
+        unsafe { (native.install)(self.stack.top(), native.vectors) };
         Ok(())
     }
 
