@@ -57,15 +57,50 @@ fn permanent_arenas_must_fit_before_direct_and_slots_are_placed() {
     ));
     let alias = metal::memory::mmu::internal::layout::Mapping {
         virtual_pages: pages(2 * WIDTH + PAGE, PAGE),
-        physical: PAGE,
+        physical: 8 * PAGE,
         access: metal::memory::mmu::treaty::LeafAccess::ReadOnly,
         memory: metal::memory::mmu::treaty::Memory::Normal,
     };
     assert!(matches!(
-        tree.reserve_kernel(Some(&plan), &[], &[alias]),
+        tree.reserve_kernel(Some((&plan, immutable[0])), &[], &[alias]),
+        Err(metal::memory::mmu::table::TableError::Occupied)
+    ));
+    // Outside Shared, the same bridge must not alias protected backing.
+    let bridge = metal::memory::mmu::internal::layout::Mapping {
+        virtual_pages: pages(6 * WIDTH, PAGE),
+        physical: PAGE,
+        ..alias
+    };
+    assert!(matches!(
+        tree.reserve_kernel(Some((&plan, immutable[0])), &[], &[bridge]),
         Err(metal::memory::mmu::table::TableError::Occupied)
     ));
     assert_eq!(tree.count(), 0);
+    let allowed = metal::memory::mmu::internal::layout::Mapping {
+        physical: 8 * PAGE,
+        ..bridge
+    };
+    let guarded = Some((&plan, immutable[0]));
+    assert!(matches!(
+        tree.reserve_kernel(
+            guarded,
+            &[metal::model::InternalAddress::new(2 * WIDTH)],
+            &[]
+        ),
+        Err(metal::memory::mmu::table::TableError::Occupied)
+    ));
+    let writable = metal::memory::mmu::internal::layout::Mapping {
+        virtual_pages: pages(7 * WIDTH, PAGE),
+        access: metal::memory::mmu::treaty::LeafAccess::ReadWrite,
+        ..allowed
+    };
+    assert!(matches!(
+        tree.reserve_kernel(guarded, &[], &[allowed, writable]),
+        Err(metal::memory::mmu::table::TableError::Occupied)
+    ));
+    assert_eq!(tree.count(), 0);
+    tree.reserve_kernel(guarded, &[], &[allowed]).unwrap();
+    assert!(tree.count() > 0);
     assert_eq!(
         prepare(input, &[pages(WIDTH, WIDTH + PAGE)], &immutable).unwrap_err(),
         Error::Capacity

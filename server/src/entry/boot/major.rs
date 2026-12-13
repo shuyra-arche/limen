@@ -154,7 +154,7 @@ pub fn major<P: Platform<B>, const B: usize>(
     }
     // The original Major is the sole issuer. All receivers remain at their
     // final addresses across a possibly non-returning native transition.
-    let tables = unsafe {
+    let mut tables = unsafe {
         (&mut *(&raw mut ARENA)).establish(
             &mut regions,
             memory.delayed,
@@ -166,6 +166,7 @@ pub fn major<P: Platform<B>, const B: usize>(
         )
     }
     .expect("initial source");
+    tables.layout = Some((plan, protected));
     let decks =
         unsafe { (&mut *(&raw mut DECKS)).install(tables.allowance, memory.decks, memory.mapped) }
             .expect("Deck records");

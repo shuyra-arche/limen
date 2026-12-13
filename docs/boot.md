@@ -174,7 +174,10 @@ The image transition receives a bounded `Tables` supply. It contributes
 native bridge ranges and controls while Server retains the original Cage.
 
 `Tables::kernel` reserves the occupied Shared and bridge prefixes together
-with any explicit private paths. Bridge pages cannot enter Shared holes.
+with any explicit private paths. Major binds the frozen plan and protected
+physical range to the original table supply. Bridge pages cannot enter
+Shared holes, alias protected backing or change the rights or memory
+attributes of existing mappings.
 `Tables::user` uses the same directory for the first User and later Loader
 products. Distinct prefixes, branch fanout and the remaining page supply
 are checked before issue. `Successor::activate` retains Usage before the

@@ -147,14 +147,10 @@ impl Trees {
         } else {
             0
         };
-        let shared = crate::DISPATCHER_HANDOFF.then(super::production::runtime::plan);
         self.check_unused();
-        unsafe {
-            self.pages
-                .kernel(&mut self.directory, shared, &[], bridge, later)
-        }
-        .ok()
-        .unwrap();
+        unsafe { self.pages.kernel(&mut self.directory, &[], bridge, later) }
+            .ok()
+            .unwrap();
         for segment in bridge {
             for offset in (0..segment.virtual_pages.bytes() as u64).step_by(PAGE as usize) {
                 let address = InternalAddress::new(segment.virtual_pages.start() + offset);

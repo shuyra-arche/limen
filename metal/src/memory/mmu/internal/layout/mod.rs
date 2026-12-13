@@ -108,6 +108,10 @@ impl Mapping {
         Ok(())
     }
 
+    pub fn incompatible_alias(self, other: Self) -> Result<bool, Error> {
+        Ok((self.access != other.access || self.memory != other.memory)
+            && self.backing()?.intersects(other.backing()?))
+    }
     fn backing(self) -> Result<Pages, Error> {
         Pages::new(
             self.physical,
@@ -239,8 +243,22 @@ impl<'a> Plan<'a> {
         Ok(plan)
     }
 
-    pub fn shared(&self) -> Pages {
-        self.input.shared
+    /// A native bridge may occupy a reserved inherited prefix. It cannot
+    /// replace Fixed or Shared pages, bypass independent write protection
+    /// or give an existing physical page different rights or attributes.
+    pub fn check_bridge(&self, mapping: Mapping, protected: Pages) -> Result<(), Error> {
+        let backing = mapping.backing()?;
+        if mapping.virtual_pages.intersects(self.input.shared) || backing.intersects(protected) {
+            return Err(Error::Overlap);
+        }
+        self.walk(|other| {
+            if mapping.virtual_pages.intersects(other.virtual_pages)
+                || mapping.incompatible_alias(other)?
+            {
+                return Err(Error::Overlap);
+            }
+            Ok(())
+        })
     }
     pub fn direct(&self) -> Option<Pages> {
         self.direct

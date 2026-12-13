@@ -9,7 +9,7 @@ use metal::{
     memory::mmu::{
         internal::{
             InternalFormat, OwnedTable, PAGE_BYTES,
-            layout::{Mapping, Path, Plan, link},
+            layout::{Mapping, Pages, Path, Plan, link},
             map_leaf, map_user_leaf,
         },
         table::TableId,
@@ -150,7 +150,7 @@ impl<const N: usize> Tree<N> {
     /// bridge must never consume a guard or hole within frozen Shared.
     pub fn reserve_kernel(
         &mut self,
-        shared: Option<&Plan<'_>>,
+        shared: Option<(&Plan<'_>, Pages)>,
         private: &[InternalAddress],
         bridge: &[Mapping],
     ) -> Result<(), TableError> {
@@ -158,23 +158,48 @@ impl<const N: usize> Tree<N> {
             return Err(TableError::Occupied);
         }
         let result = (|| {
-            if let Some(plan) = shared {
+            if let Some((plan, _)) = shared {
                 self.reserve_shared(plan)?;
             }
             for &address in private {
                 if !address.get().is_multiple_of(PAGE_BYTES) {
                     return Err(TableError::Layout);
                 }
+                if let Some((plan, _)) = shared {
+                    let page = address
+                        .range(metal::model::ByteLength::new(PAGE_BYTES))
+                        .ok_or(TableError::Layout)?;
+                    if plan.conflict(page).is_some() {
+                        return Err(TableError::Occupied);
+                    }
+                }
+                if bridge.iter().any(|m| {
+                    m.virtual_pages.start() <= address.get()
+                        && u128::from(address.get()) < m.virtual_pages.end()
+                }) {
+                    return Err(TableError::Occupied);
+                }
                 self.reserve(address)?;
             }
             for (i, &mapping) in bridge.iter().enumerate() {
                 let pages = mapping.virtual_pages;
-                if shared.is_some_and(|p| p.shared().intersects(pages))
-                    || bridge[..i]
-                        .iter()
-                        .any(|m| m.virtual_pages.intersects(pages))
-                {
-                    return Err(TableError::Occupied);
+                if let Some((plan, protected)) = shared {
+                    plan.check_bridge(mapping, protected)
+                        .map_err(|error| match error {
+                            metal::memory::mmu::internal::layout::Error::Overlap => {
+                                TableError::Occupied
+                            }
+                            _ => TableError::Layout,
+                        })?;
+                }
+                for &prior in &bridge[..i] {
+                    if prior.virtual_pages.intersects(pages)
+                        || mapping
+                            .incompatible_alias(prior)
+                            .map_err(|_| TableError::Layout)?
+                    {
+                        return Err(TableError::Occupied);
+                    }
                 }
                 mapping
                     .validate(self.format)

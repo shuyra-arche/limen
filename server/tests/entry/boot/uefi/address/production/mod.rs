@@ -545,7 +545,6 @@ fn install_tree(tree: &mut boot::Tables<4>, format: InternalFormat, switch: usiz
     unsafe {
         tree.kernel(
             &mut directory,
-            Some(plan),
             &[InternalAddress::new(runtime::WRITER)],
             &bridge,
             10,

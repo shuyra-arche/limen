@@ -25,7 +25,7 @@ use metal::{
         access::treaty::ram::MappedRange,
         mmu::internal::{
             InternalFormat, OwnedBranch, OwnedTable, PAGE_BYTES,
-            layout::{Mapping as Segment, Plan},
+            layout::{Mapping as Segment, Pages, Plan},
         },
     },
     model::{Alignment, ByteLength, InternalAddress, PhysicalAddress, PhysicalRange},
@@ -129,6 +129,7 @@ impl Arena {
             mapped,
             pages,
             used: 0,
+            layout: None,
             slots: slots.iter_mut(),
         })
     }
@@ -202,6 +203,9 @@ pub struct Tables<const B: usize> {
     mapped: Mapping,
     pages: PhysicalRange,
     used: usize,
+    // Standalone native probes have no Shared layout. Major binds this
+    // before transferring the supply to the image transition.
+    pub(super) layout: Option<(&'static Plan<'static>, Pages)>,
     slots: IterMut<'static, TableStorage<B>>,
 }
 
@@ -246,12 +250,11 @@ impl<const B: usize> Tables<B> {
     pub unsafe fn kernel<const N: usize>(
         &mut self,
         tree: &mut Tree<N>,
-        shared: Option<&Plan<'_>>,
         private: &[InternalAddress],
         bridge: &[Segment],
         later: usize,
     ) -> Result<(), PageFailure> {
-        tree.reserve_kernel(shared, private, bridge)
+        tree.reserve_kernel(self.layout, private, bridge)
             .map_err(PageFailure::Directory)?;
         if tree
             .count()
@@ -261,7 +264,7 @@ impl<const B: usize> Tables<B> {
             return Err(PageFailure::Spend(Error::Capacity.into()));
         }
         self.fund(tree)?;
-        if let Some(plan) = shared {
+        if let Some((plan, _)) = self.layout {
             unsafe { tree.populate(plan) }.map_err(PageFailure::Directory)?;
         }
         for mapping in bridge {
