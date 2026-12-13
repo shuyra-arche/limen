@@ -2,9 +2,9 @@
 
 use core::num::NonZeroU64;
 
-#[cfg(any(test, all(target_os = "uefi", target_arch = "x86_64")))]
+#[cfg(any(test, target_arch = "x86_64"))]
 use metal::processor::treaty::ProcessorId;
-#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
+#[cfg(target_arch = "x86_64")]
 use metal::processor::treaty::try_current_processor;
 
 /// Interpret CPUID.15H’s crystal and ratio as exact whole Hertz.
@@ -20,7 +20,7 @@ pub fn frequency(denominator: u32, numerator: u32, crystal_hertz: u32) -> Option
 
 // KVM's explicitly advertised timing leaf has kHz units. A different
 // hypervisor's maximum leaf does not grant this protocol.
-#[cfg(any(test, all(target_os = "uefi", target_arch = "x86_64")))]
+#[cfg(any(test, target_arch = "x86_64"))]
 fn kvm_timing_leaf(hypervisor: bool, maximum: u32, signature: [u32; 3]) -> bool {
     hypervisor
         && maximum >= 0x4000_0010
@@ -33,7 +33,7 @@ fn kvm_timing_leaf(hypervisor: bool, maximum: u32, signature: [u32; 3]) -> bool 
             ]
 }
 
-#[cfg(any(test, all(target_os = "uefi", target_arch = "x86_64")))]
+#[cfg(any(test, target_arch = "x86_64"))]
 fn kvm_frequency([tsc_khz, _, reserved_ecx, reserved_edx]: [u32; 4]) -> Option<NonZeroU64> {
     if reserved_ecx != 0 || reserved_edx != 0 {
         return None;
@@ -53,7 +53,7 @@ pub enum Failure {
 
 /// Actual CPUID facts from one verified processor, not a synthetic
 /// firmware description or a grant to read the time register.
-#[cfg(any(test, all(target_os = "uefi", target_arch = "x86_64")))]
+#[cfg(any(test, target_arch = "x86_64"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TscDescription {
     pub(super) processor: ProcessorId,
@@ -63,7 +63,7 @@ pub struct TscDescription {
     kvm_timing: Option<[u32; 4]>,
 }
 
-#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
+#[cfg(target_arch = "x86_64")]
 impl TscDescription {
     pub fn describe() -> Result<Self, Failure> {
         use core::arch::x86_64::__cpuid;
@@ -112,7 +112,7 @@ impl TscDescription {
     }
 }
 
-#[cfg(any(test, all(target_os = "uefi", target_arch = "x86_64")))]
+#[cfg(any(test, target_arch = "x86_64"))]
 impl TscDescription {
     pub(super) fn frequency(self) -> Result<NonZeroU64, Failure> {
         if !self.present {

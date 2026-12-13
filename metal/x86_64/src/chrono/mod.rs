@@ -1,10 +1,10 @@
 //! x86 time sources.
 
-#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
+#[cfg(target_arch = "x86_64")]
 pub mod counter;
 pub mod description;
 pub mod hpet;
-#[cfg(all(target_arch = "x86_64", target_os = "uefi"))]
+#[cfg(target_arch = "x86_64")]
 mod registers;
-#[cfg(all(target_arch = "x86_64", target_os = "uefi"))]
+#[cfg(target_arch = "x86_64")]
 pub use registers::*;

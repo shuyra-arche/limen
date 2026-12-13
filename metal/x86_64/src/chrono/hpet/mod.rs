@@ -23,9 +23,9 @@ pub enum Failure {
     Unconfirmed,
 }
 
-#[cfg(all(target_arch = "x86_64", target_os = "uefi"))]
+#[cfg(target_arch = "x86_64")]
 mod counter;
-#[cfg(all(target_arch = "x86_64", target_os = "uefi"))]
+#[cfg(target_arch = "x86_64")]
 pub use counter::{Hpet, Prepared};
 
 #[cfg(test)]

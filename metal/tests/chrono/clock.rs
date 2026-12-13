@@ -84,3 +84,11 @@ fn samples_and_deadlines_keep_their_exact_clock_domain() {
     assert_eq!(deadline.count_for(&clock), Some(12));
     assert_eq!(deadline.count_for(&other), None);
 }
+
+#[test]
+fn portable_binding_requires_an_installed_processor_before_probing() {
+    use super::{BindError, Clock};
+    // A source error would mean the provider ran without an admitted entry.
+    let bound = unsafe { Clock::bind::<Native<2>>(ProcessorId::new(1), &None) };
+    assert!(matches!(bound, Err(BindError::Context)));
+}
