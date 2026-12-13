@@ -21,7 +21,7 @@ unsafe impl InstructionPublication for Writer {
     }
 }
 
-metal::limen_instruction_publication!(Writer);
+metal::memory::access::assembly::limen_instruction_publication!(Writer);
 
 #[test]
 fn writer_receives_exact_virtual_extent_before_the_mapping_is_released() {

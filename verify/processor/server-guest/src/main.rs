@@ -28,10 +28,14 @@ const EXCESS: usize = NODES + 1;
 const PREFIX: usize = NODES - 1;
 
 rv64_sbi_entry!();
-metal::limen_riscv_execution!(SupervisorExecution);
-metal::limen_supervisor_interrupts!(metal_platform::qemu::riscv64::SupervisorRegisters);
+metal::processor::assembly::limen_riscv_execution!(SupervisorExecution);
+metal::interrupt::assembly::limen_supervisor_interrupts!(
+    metal_platform::qemu::riscv64::SupervisorRegisters
+);
 metal::limen_device_barrier!(metal_platform::qemu::riscv64::DeviceBarrier);
-metal::limen_instruction_publication!(metal_platform::qemu::riscv64::ImagePublication);
+metal::memory::access::assembly::limen_instruction_publication!(
+    metal_platform::qemu::riscv64::ImagePublication
+);
 metal::limen_riscv_major!(
     stack: 64 * 1024,
     supply: limen_server::utils::sync::treaty::Supply<{NODES}>,

@@ -2,22 +2,6 @@
 
 use core::marker::PhantomData;
 
-#[doc(hidden)]
-pub use crate::interrupt::treaty::reception::registers::SupervisorOperations;
-
-/// Select the native supervisor interrupt registers for the linked Image.
-#[macro_export]
-macro_rules! limen_supervisor_interrupts {
-    ($registers:ty) => {
-        #[unsafe(no_mangle)]
-        static LIMEN_SUPERVISOR_INTERRUPTS:
-            $crate::interrupt::treaty::reception::supervisor::SupervisorOperations =
-            $crate::interrupt::treaty::reception::supervisor::SupervisorOperations::new::<
-                $registers,
-            >();
-    };
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Cause {
     Software,
@@ -90,7 +74,8 @@ mod native {
         safe static LIMEN_SUPERVISOR_INTERRUPTS: SupervisorOperations;
     }
 
-    use super::{Cause, Error, Operations, Reception, Supervisor, SupervisorOperations};
+    use super::{Cause, Error, Operations, Reception, Supervisor};
+    use crate::interrupt::treaty::reception::registers::SupervisorOperations;
     use crate::processor::{
         executor::backend::{current_delivery, entry::status},
         treaty::try_current_processor,

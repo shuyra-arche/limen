@@ -10,9 +10,9 @@ pub use crate::processor::executor::backend::LaunchLayout as ArmLaunchLayout;
 macro_rules! limen_arm_startup {
     ($startup:ty) => {
         #[unsafe(no_mangle)]
-        static LIMEN_ARM_STARTUP: $crate::processor::treaty::ArmStartupSet =
-            $crate::processor::treaty::ArmStartupSet::new::<
-                $crate::processor::treaty::ArmLaunchLayout,
+        static LIMEN_ARM_STARTUP: $crate::processor::assembly::ArmStartupSet =
+            $crate::processor::assembly::ArmStartupSet::new::<
+                $crate::processor::assembly::ArmLaunchLayout,
                 $startup,
             >();
     };
@@ -28,8 +28,8 @@ pub use crate::processor::entry::arm::terminal::TerminalSet as ArmTerminalSet;
 macro_rules! limen_arm_terminal {
     ($terminal:ty) => {
         #[unsafe(no_mangle)]
-        static LIMEN_ARM_TERMINAL: $crate::processor::treaty::ArmTerminalSet =
-            $crate::processor::treaty::arm_terminal::<$terminal>();
+        static LIMEN_ARM_TERMINAL: $crate::processor::assembly::ArmTerminalSet =
+            $crate::processor::assembly::arm_terminal::<$terminal>();
     };
 }
 
@@ -43,7 +43,7 @@ pub use crate::processor::execution::arm::ExecutionSet as ArmExecutionSet;
 macro_rules! limen_arm_execution {
     ($execution:ty) => {
         #[unsafe(no_mangle)]
-        static LIMEN_ARM_EXECUTION: $crate::processor::treaty::ArmExecutionSet =
-            $crate::processor::treaty::arm_execution::<$execution>();
+        static LIMEN_ARM_EXECUTION: $crate::processor::assembly::ArmExecutionSet =
+            $crate::processor::assembly::arm_execution::<$execution>();
     };
 }

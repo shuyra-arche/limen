@@ -623,13 +623,13 @@ pub(super) fn service(
             sign,
             NonZeroUsize::MIN,
         ) {
-            Ok(DeadlineProgress::Recheck)
-            | Err(charge::FundError::Timer(StopFailure::Riscv(Failure::Busy))) => {
-                assert!(clock.sample().unwrap().count() < until);
-                spin_loop();
-            }
+            Ok(DeadlineProgress::Recheck) => {}
+            Err(charge::FundError::Timer(error))
+                if error.native::<Failure>() == Some(Failure::Busy) => {}
             other => return other.unwrap(),
         }
+        assert!(clock.sample().unwrap().count() < until);
+        spin_loop();
     }
 }
 

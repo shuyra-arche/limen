@@ -27,8 +27,8 @@ compile=(rustc --edition 2024 --crate-type lib --emit metadata --error-format js
 "${compile[@]}"
 
 reject() {
-    local contract=$1 code=$2
-    if "${compile[@]}" --cfg "contract=\"$contract\"" 2>"$scratch/errors.jsonl"; then
+    local contract=$1 code=$2 emit=${3:-metadata}
+    if "${compile[@]}" --emit "$emit" --cfg "contract=\"$contract\"" 2>"$scratch/errors.jsonl"; then
         printf 'Sync contract %s unexpectedly compiled\n' "$contract" >&2
         return 1
     fi
@@ -75,6 +75,12 @@ reject timer-receipt-borrow-scope E0515
 reject timer-receipt-borrow-mut-scope E0624
 reject stop-without-receipt E0308
 reject stop-source-unqualified E0277
+# The inline diagnostic budget is checked when the generic constructor is
+# instantiated for code generation, not by metadata-only type checking.
+reject stop-failure-size E0080 obj
+reject stop-failure-alignment E0080 obj
+reject stop-failure-thread-safety E0277
+reject stop-failure-lifetime E0521
 if [[ $target == x86_64-unknown-uefi ]]; then
     reject relative-reminder-stop E0277
 fi

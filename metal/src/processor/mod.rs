@@ -1,5 +1,7 @@
 //! Processor contracts independent of the kernel and of particular backends.
 
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
+pub mod assembly;
 pub mod entry;
 pub mod execution;
 pub mod local;

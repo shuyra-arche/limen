@@ -1,6 +1,7 @@
 //! Machine translation contracts and descriptor access.
 
 pub mod arm;
+pub mod assembly;
 pub mod binding;
 pub mod descriptor;
 pub mod device;

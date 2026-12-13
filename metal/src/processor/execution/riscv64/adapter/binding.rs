@@ -15,7 +15,7 @@ pub use crate::processor::execution::riscv64::ExecutionSet as RiscvExecutionSet;
 macro_rules! limen_riscv_execution {
     ($execution:ty) => {
         #[unsafe(no_mangle)]
-        static LIMEN_RISCV_EXECUTION: $crate::processor::treaty::RiscvExecutionSet =
-            $crate::processor::treaty::riscv_execution::<$execution>();
+        static LIMEN_RISCV_EXECUTION: $crate::processor::assembly::RiscvExecutionSet =
+            $crate::processor::assembly::riscv_execution::<$execution>();
     };
 }

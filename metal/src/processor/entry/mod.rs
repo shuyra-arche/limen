@@ -1,4 +1,10 @@
-//! Observation of native machine entry controls.
+//! Native machine entry controls and the shared entry ABI.
+
+// Native terminal/IRQ entries address these exact shared storage positions.
+// They do not confer ordinary runtime access to that storage.
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
+#[doc(hidden)]
+pub use super::{execution::terminal::trap::SECONDARY, executor::local::PANIC_OFFSET};
 
 pub mod arm;
 pub mod riscv64;

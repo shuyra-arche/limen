@@ -70,8 +70,8 @@ unsafe extern "C" fn runtime(_slot: usize) -> ! {
         "6: wfe",
         "b 6b",
         exceptions=const ALL_EXCEPTIONS,
-        offset=const metal::processor::treaty::PANIC_OFFSET,
-        secondary=sym metal::processor::treaty::SECONDARY,
+        offset=const metal::processor::entry::PANIC_OFFSET,
+        secondary=sym metal::processor::entry::SECONDARY,
         early=sym accept,
         capture=sym capture,
     )
