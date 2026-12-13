@@ -86,7 +86,9 @@ unsafe impl<const LOSS: bool> TreeBinding for Provider<LOSS> {
 // retained firmware path, independently of the logical qualification.
 unsafe impl<const LOSS: bool> RequesterProvider for Provider<LOSS> {
     fn qualify(&self, route: Route<'_, '_>, function: PhysicalRange) -> Result<u32, HandoffError> {
-        let Route::DeviceTree(tree, host, rid) = route;
+        let Route::DeviceTree(tree, host, rid) = route else {
+            return Err(HandoffError::Scope);
+        };
         let host = tree.node(host).ok_or(HandoffError::Scope)?;
         let route = host
             .pci_singleton_iommu_route(rid)

@@ -1,7 +1,6 @@
 //! Firmware qualification of the original DMA source and controller.
 use super::super::TreeBinding;
 use super::{Controller as NativeController, Error};
-#[cfg(target_arch = "x86_64")]
 use crate::description::treaty::acpi::Acpi;
 use crate::model::PhysicalRange;
 use crate::{
@@ -45,7 +44,6 @@ pub fn dt_input(
 /// The firmware description supplied by the trusted boot path for one PCI input.
 pub enum Route<'a, 'fw> {
     DeviceTree(&'a DeviceTree<'fw>, NodeId<'fw>, u16),
-    #[cfg(target_arch = "x86_64")]
     Acpi(&'a Acpi<'fw>, u16, u16),
 }
 
