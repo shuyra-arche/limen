@@ -33,8 +33,14 @@ pub struct PageFaultReport {
 }
 
 /// Whether this provider can retain an original synchronous page-fault frame.
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
+pub fn page_fault_supported() -> bool {
+    crate::processor::execution::transfer::current().page_fault
+}
+
+#[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
 pub const fn page_fault_supported() -> bool {
-    cfg!(limen_handoff = "sbi")
+    false
 }
 
 #[cfg(not(limen_handoff = "sbi"))]

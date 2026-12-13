@@ -46,3 +46,7 @@ pub(in crate::processor::execution) fn rooted_stop_floor(
         && context.is_current()
         && (execution().integer)(crate::processor::executor::riscv64::entry::status())
 }
+
+use crate::memory::mmu::treaty::Context as NativeContext;
+pub(in crate::processor::execution) const ROOTED_STOP: Option<fn(NativeContext) -> bool> =
+    Some(rooted_stop_floor);

@@ -165,6 +165,7 @@ unsafe impl NativeSwitch for Saved {
 }
 unsafe impl NativeFrame for Frame {
     type Saved = Saved;
+    const PAGE_FAULT: bool = false;
     fn admitted(&self) -> bool {
         SavedStatus::from_bits(self.state).el1h()
     }

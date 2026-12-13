@@ -42,8 +42,14 @@ pub unsafe trait NativeSwitch: Sized {
 /// The implementation interprets the actual capture and return ABI. It
 /// preserves all state that can be live at the interrupted instruction;
 /// the ordinary call-preserved subset alone does not qualify a frame.
+/// Every callback must provide a fully valid Self of the exact bound type.
+/// Uninitialized lanes must use MaybeUninit. The object and its copies
+/// remain valid through the original owner’s retention and retirement.
 pub unsafe trait NativeFrame: Copy {
     type Saved: NativeSwitch;
+
+    /// Synchronous capture and retained fault recovery are both available.
+    const PAGE_FAULT: bool;
 
     /// Check the privilege and control state at the original native entry.
     fn admitted(&self) -> bool;
@@ -85,6 +91,7 @@ impl<B: Copy> Slot<B> {
     expect(dead_code, reason = "host cannot enter a resident execution")
 )]
 pub(crate) struct Transfer<S, F> {
+    pub page_fault: bool,
     pub paired_context: bool,
     pub funded_peer: bool,
     pub initial: fn(usize, Entry) -> S,
@@ -109,6 +116,7 @@ impl<S: Copy, F: Copy> Transfer<Slot<S>, Slot<F>> {
             assert!(align_of::<F>() == align_of::<N>());
         }
         Self {
+            page_fault: N::PAGE_FAULT,
             paired_context: N::Saved::PAIRED_CONTEXT,
             funded_peer: N::Saved::FUNDED_PEER,
             initial: |stack, entry| {

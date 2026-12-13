@@ -142,6 +142,7 @@ unsafe impl NativeSwitch for Saved {
 }
 unsafe impl NativeFrame for Frame {
     type Saved = Saved;
+    const PAGE_FAULT: bool = false;
     fn admitted(&self) -> bool {
         let flags = status::Flags::from_bits(self.flags);
         status::CodeSelector::from_bits(self.cs as u16).ring_zero()

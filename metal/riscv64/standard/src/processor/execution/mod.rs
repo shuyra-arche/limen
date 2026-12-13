@@ -96,6 +96,7 @@ unsafe impl NativeSwitch for Saved {
 }
 unsafe impl NativeFrame for Frame {
     type Saved = Saved;
+    const PAGE_FAULT: bool = true;
     fn admitted(&self) -> bool {
         let status = Status::from_bits(self.status);
         status.previous_supervisor() && profile::integer(status)

@@ -10,3 +10,12 @@ compile_error!("cooperative x86_64 requires the base x87/SSE execution profile")
 pub(in crate::processor::execution) fn ready() -> bool {
     unsafe { (execution().profile_ready)(false) }
 }
+
+use crate::memory::mmu::treaty::Context as NativeContext;
+
+pub(in crate::processor::execution) fn ready_in(context: NativeContext) -> bool {
+    context.is_current() && ready()
+}
+
+// An ordinary root switch does not qualify asynchronous rooted recovery.
+pub(in crate::processor::execution) const ROOTED_STOP: Option<fn(NativeContext) -> bool> = None;
