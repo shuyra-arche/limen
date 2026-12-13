@@ -18,7 +18,7 @@ use memory::{extent, mapped};
 
 use metal::memory::mmu::internal::layout::Pages;
 use metal::model::{ByteLength, PhysicalRange};
-use metal_platform::uefi::ProcessorMasking;
+use metal_platform::qemu::machine::ProcessorMasking;
 use {
     limen_server::{
         basis::nest::{DeckPermit, NestClose},

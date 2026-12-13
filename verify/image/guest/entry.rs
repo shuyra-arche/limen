@@ -38,6 +38,7 @@ macro_rules! entry {
         platform: $platform:expr,
         $(prepare: $prepare:expr,)?
         $(major: ($stack:expr, $nodes:expr),)?
+        $(riscv_providers: ($translation:ty, $lines:ty),)?
         test: $test:expr,
     ) => {
         $crate::entry! {
@@ -45,6 +46,7 @@ macro_rules! entry {
                 platform: $platform,
                 $(prepare: $prepare,)?
                 $(major: ($stack, $nodes),)?
+                $(riscv_providers: ($translation, $lines),)?
             ]
             $test;
         }
@@ -92,6 +94,7 @@ macro_rules! entry {
             $(major: ($stack:expr, $nodes:expr),)?
             $(before: $before:expr,)?
             $(server: $machine:ty,)?
+            $(riscv_providers: ($translation:ty, $lines:ty),)?
         ]
         [$($item:item)*]
         $purpose:expr, $harness:path, $operation:expr
@@ -101,7 +104,7 @@ macro_rules! entry {
         $crate::declare!($platform, $purpose);
 
         #[cfg(limen_handoff = "sbi")]
-        $crate::entry!(@major $($stack, $nodes)?);
+        $crate::entry!(@major $($stack, $nodes)? $(; $translation, $lines)?);
 
         #[cfg(limen_handoff = "uefi")]
         $crate::limen_processor_registers!($crate::ProcessorRegisters);
@@ -117,24 +120,22 @@ macro_rules! entry {
         metal::limen_x86_terminal!($crate::LongModeTerminal);
         #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
         metal::limen_x86_execution!($crate::LongModeExecution);
-        #[cfg(limen_handoff = "uefi")]
-        metal::limen_mmu_maintenance!($crate::MmuRegisters);
-        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        metal::limen_mmu_root!($crate::MmuRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
         metal::limen_x86_translation!($crate::MmuRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        metal::limen_xapic_registers!($crate::XapicRegisters);
+        metal::limen_instruction_publication!($crate::ImagePublication);
+        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
+        $crate::limen_xapic_registers!($crate::XapicRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         metal::limen_cache_publication!($crate::CacheMaintenance);
-        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+        #[cfg(limen_handoff = "uefi")]
         metal::limen_device_barrier!($crate::DeviceBarrier);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         metal::limen_arm_translation!($crate::MmuRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        metal::limen_gic_cpu_registers!($crate::GicCpuRegisters);
+        $crate::limen_gic_cpu_registers!($crate::GicCpuRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        metal::limen_virtual_comparator!($crate::VirtualComparator);
+        $crate::limen_virtual_comparator!($crate::VirtualComparator);
 
         #[cfg(limen_handoff = "uefi")]
         #[uefi::entry]
@@ -167,13 +168,17 @@ macro_rules! entry {
         operation(boot);
         $crate::finish()
     }};
-    (@major) => {
-        $crate::entry!(@major 32 * 1024, 5);
+    (@major $(; $translation:ty, $lines:ty)?) => {
+        $crate::entry!(@major 32 * 1024, 5 $(; $translation, $lines)?);
     };
     (@major $stack:expr, $nodes:expr) => {
+        $crate::entry!(@major $stack, $nodes; $crate::MmuRegisters, $crate::SupervisorRegisters);
+    };
+    (@major $stack:expr, $nodes:expr; $translation:ty, $lines:ty) => {
         $crate::rv64_sbi_entry!();
         metal::limen_riscv_execution!($crate::SupervisorExecution);
-        metal::limen_supervisor_interrupts!($crate::SupervisorRegisters);
+        metal::limen_supervisor_interrupts!($lines);
+        metal::limen_instruction_publication!($crate::ImagePublication);
         metal::limen_device_barrier!($crate::DeviceBarrier);
         $crate::limen_riscv_major!(
             stack: $stack,
@@ -181,7 +186,7 @@ macro_rules! entry {
             protection: $crate::ProcessorMasking,
             firmware: $crate::SbiTransport,
             registers: $crate::ProcessorRegisters,
-            mmu: $crate::MmuRegisters,
+            mmu: $translation,
             startup: $crate::SupervisorStartup,
             terminal: $crate::SupervisorTerminal,
             receive: receive,

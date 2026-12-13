@@ -97,10 +97,10 @@ pub(super) unsafe extern "C" fn enter(_: *mut UserFrame) {
         "isb",
         "eret",
         vectors = sym vectors,
-        stack = const offset_of!(UserFrame, stack),
-        pc = const offset_of!(UserFrame, pc),
-        state = const offset_of!(UserFrame, state),
-        thread = const offset_of!(UserFrame, thread),
+        stack = const offset_of!(Registers, stack),
+        pc = const offset_of!(Registers, pc),
+        state = const offset_of!(Registers, state),
+        thread = const offset_of!(Registers, thread),
     );
 }
 
@@ -159,4 +159,57 @@ unsafe extern "C" fn capture() -> ! {
         "add sp, sp, #160",
         "ret",
     );
+}
+
+/// Native register image for one synchronous EL0 integer step.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Registers {
+    pub registers: [u64; 31],
+    pub stack: usize,
+    pub pc: usize,
+    pub state: u64,
+    pub syndrome: u64,
+    pub thread: u64,
+}
+
+impl Registers {
+    pub fn is_svc_zero(&self) -> bool {
+        self.syndrome == (0x15 << 26 | 1 << 25)
+    }
+}
+
+unsafe impl metal::processor::execution::NativeUser for Registers {
+    fn initial(entry: usize, stack: usize, arguments: [usize; 2]) -> Self {
+        let mut registers = [0; 31];
+        registers[..2].copy_from_slice(&arguments.map(|v| v as u64));
+        Self {
+            registers,
+            stack,
+            pc: entry,
+            state: 0,
+            syndrome: 0,
+            thread: 0,
+        }
+    }
+    fn position(&self) -> (usize, usize) {
+        (self.pc, self.stack)
+    }
+    fn in_code(&self, code: core::ops::Range<usize>) -> bool {
+        self.pc.is_multiple_of(4)
+            && code.contains(&self.pc)
+            && self.pc.checked_add(4).is_some_and(|end| end <= code.end)
+    }
+    fn call(&self, _: usize, code: core::ops::Range<usize>) -> Option<(u64, [u64; 6])> {
+        // AArch64 SVC #0 saves the address of the following instruction.
+        let pc = self.pc.checked_sub(4)?;
+        if !self.is_svc_zero() || !pc.is_multiple_of(4) || !code.contains(&pc) || self.pc > code.end
+        {
+            return None;
+        }
+        Some((self.registers[8], self.registers[..6].try_into().unwrap()))
+    }
+    fn reply(&mut self, words: [u64; 3]) {
+        self.registers[..3].copy_from_slice(&words)
+    }
 }

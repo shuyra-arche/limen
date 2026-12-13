@@ -192,9 +192,9 @@ unsafe extern "sysv64" fn enter(_: *mut UserFrame, _: usize, _: u64, _: u64) {
         "iretq",
         fs_base = const FS_BASE,
         gs_base = const GS_BASE,
-        stack = const offset_of!(UserFrame, stack),
-        pc = const offset_of!(UserFrame, pc),
-        flags = const offset_of!(UserFrame, flags),
+        stack = const offset_of!(Registers, stack),
+        pc = const offset_of!(Registers, pc),
+        flags = const offset_of!(Registers, flags),
     );
 }
 
@@ -226,9 +226,53 @@ unsafe extern "sysv64" fn capture() -> ! {
         "ret",
         fs_base = const FS_BASE,
         gs_base = const GS_BASE,
-        stack = const offset_of!(UserFrame, stack),
-        pc = const offset_of!(UserFrame, pc),
-        flags = const offset_of!(UserFrame, flags),
-        vector = const offset_of!(UserFrame, vector),
+        stack = const offset_of!(Registers, stack),
+        pc = const offset_of!(Registers, pc),
+        flags = const offset_of!(Registers, flags),
+        vector = const offset_of!(Registers, vector),
     );
+}
+
+/// The integer image captured when the admitted User step returns.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Registers {
+    // Capture order: rax, rdi, rsi, rdx, r10, r8, r9, rcx, rbx, rbp,
+    // r11, r12, r13, r14, r15.
+    pub registers: [u64; 15],
+    pub stack: usize,
+    pub pc: usize,
+    pub flags: u64,
+    pub vector: u64,
+}
+
+const _: () = assert!(size_of::<Registers>() == 152);
+
+unsafe impl metal::processor::execution::NativeUser for Registers {
+    fn initial(entry: usize, stack: usize, arguments: [usize; 2]) -> Self {
+        let mut registers = [0; 15];
+        registers[1..3].copy_from_slice(&arguments.map(|v| v as u64));
+        Self {
+            registers,
+            stack,
+            pc: entry,
+            flags: 2,
+            vector: 0,
+        }
+    }
+    fn position(&self) -> (usize, usize) {
+        (self.pc, self.stack)
+    }
+    fn in_code(&self, code: core::ops::Range<usize>) -> bool {
+        code.contains(&self.pc)
+    }
+    fn call(&self, _: usize, code: core::ops::Range<usize>) -> Option<(u64, [u64; 6])> {
+        if self.vector != USER_CALL || !code.contains(&self.pc.checked_sub(2)?) {
+            return None;
+        }
+        Some((self.registers[0], self.registers[1..7].try_into().unwrap()))
+    }
+    fn reply(&mut self, words: [u64; 3]) {
+        [self.registers[0], self.registers[3], self.registers[5]] = words;
+    }
 }

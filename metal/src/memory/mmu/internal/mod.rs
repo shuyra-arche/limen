@@ -8,8 +8,8 @@ use super::descriptor;
 pub use descriptor::PAGE_BYTES;
 mod encoding;
 pub(super) mod format;
-pub use encoding::{CpuFormat, DescriptorEncoding};
-pub use format::InternalFormat;
+pub use encoding::{CpuFormat, DescriptorEncoding, Inheritance, InternalFormat};
+
 mod boot_words;
 pub(super) mod installation;
 pub mod layout;
@@ -24,17 +24,14 @@ pub use usage::{Peer, PeerSlots, Prefixes, SharedInstallation};
 pub use usage::{QualifiedRoot, Usage};
 pub use usage::{RootRetirement, Translation, TranslationPhase};
 
-#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-type Native<'scope> = aarch64::installation::NativeRoot;
-#[cfg(limen_handoff = "sbi")]
-type Native<'scope> = riscv64::installation::NativeRoot<'scope>;
-#[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-type Native<'scope> = x86_64::installation::NativeRoot;
-
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
+pub mod control;
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
+use control::Domain as Native;
 #[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
 mod unavailable;
 #[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
-type Native<'scope> = unavailable::Unavailable;
+type Native = unavailable::Unavailable;
 
 use super::{table::TableError, treaty::SwitchError};
 
@@ -57,5 +54,6 @@ impl<Material> From<SwitchError> for LocalTableError<Material> {
     }
 }
 
-#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+#[cfg(target_arch = "aarch64")]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 pub use usage::LowerSwitch;

@@ -9,6 +9,7 @@ use crate::{
 
 use super::super::backend::runtime::Material;
 use super::{Capture, Entry};
+use crate::processor::executor::backend::entry::Entry as Controls;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InstallError {
@@ -69,11 +70,11 @@ impl RuntimeTrap {
         }
         // The original ordinary controls must qualify before acquiring a
         // mask; acquiring protection must not manufacture that qualification.
-        if !self.qualified() {
+        if !self.material.qualified() {
             return Err(InstallError::Context);
         }
         let protection = unsafe { local.acquire_protection() };
-        if !protection.is_outer() || !self.qualified() {
+        if !protection.is_outer() || !self.material.qualified() {
             return Err(InstallError::Context);
         }
         if local.runtime().is_some()
@@ -85,14 +86,14 @@ impl RuntimeTrap {
             return Err(InstallError::Occupied);
         }
 
-        let expected = self.required();
-        if let Err(error) = unsafe { self.apply() } {
+        let expected = self.material.required();
+        if let Err(error) = unsafe { self.material.apply() } {
             // The scoped native contract permits an ordinary error only
             // before any hardware has taken over this material.
             self.claimed.store(false, Ordering::Release);
             return Err(error);
         }
-        if self.observe() != Some(expected) {
+        if self.material.observe() != Some(expected) {
             // An uncertain native effect is not a retryable rejection.
             // Retain both entries and their original material and stop.
             terminal_for_trap().reject(format_args!("FAIL Limen runtime entry installation\n"));
@@ -101,13 +102,30 @@ impl RuntimeTrap {
         Ok(())
     }
 
+    /// Whether an ordinary caller has a confirmed local capture path.
+    pub fn installed() -> bool {
+        Self::current().is_some()
+    }
+
     /// Observe the actual runtime on this ordinary Executor.
     pub(in crate::processor) fn current() -> Option<&'static Self> {
         local::ordinary_local()?.runtime()
     }
 
-    pub(in crate::processor) fn ordinary_entry(&self) -> <Self as RuntimeInstallation>::Controls {
-        self.required()
+    pub(in crate::processor) fn ordinary_context(&self) -> bool {
+        self.material.ordinary_context()
+    }
+
+    pub(in crate::processor) fn interrupt_context(&self, observed: Controls) -> bool {
+        self.material.interrupt_context(observed)
+    }
+
+    pub(in crate::processor) fn stop_ready(&self) -> bool {
+        self.material.stop_ready()
+    }
+
+    pub(in crate::processor) fn ordinary_entry(&self) -> Controls {
+        self.material.required()
     }
 
     pub(in crate::processor::execution) fn handle(&self, capture: Capture<'_>) {

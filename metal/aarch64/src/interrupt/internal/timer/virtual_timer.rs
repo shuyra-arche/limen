@@ -1,7 +1,7 @@
 //! Programming of the original PE's virtual comparator and timer PPI.
 
+use crate::interrupt::internal::timer::operations::{ComparatorOperations, TimerControl};
 use core::time::Duration;
-use metal::interrupt::timer::{ComparatorOperations, TimerControl};
 
 use super::{Failure, GenericTimer, ReceptionFailure, State};
 use {

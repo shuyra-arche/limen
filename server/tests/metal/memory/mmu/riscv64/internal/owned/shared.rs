@@ -228,7 +228,7 @@ pub(super) fn on_peer(mut input: Peer, execution: &'static Resident) {
     super::routed::copy::check(execution, &input);
     super::user_timer::check_and_supply(execution, &input, &shared_stop::TRAP);
     let receiver =
-        unsafe { metal::interrupt::riscv64::internal::ipi::Receiver::admit(smp::peer()) }.unwrap();
+        unsafe { metal::interrupt::treaty::reception::ipi::Receiver::admit(smp::peer()) }.unwrap();
     let mut software = Some(receiver);
     super::user_timer::with_timer_and_external(|timer, line, tree| {
         super::user_plic::check(

@@ -12,7 +12,7 @@ use limen_server::utils::sync::treaty::turn_capacity;
 mod scenario;
 
 guest::entry! {
-    platform: platform::Platform::riscv64_virt(1, metal_platform::riscv64::virt_aplic::INTERRUPTS),
+    platform: platform::Platform::riscv64_virt(1, metal_platform::qemu::riscv64::virt_aplic::INTERRUPTS),
     test: |boot| {
         assert_eq!(boot.processor(), 0);
         assert!(boot.riscv_cpus().cpu(1).is_none());

@@ -8,9 +8,9 @@ impl Platform {
     #[cfg(limen_guest_environment = "riscv64-sbi-virt")]
     pub const fn riscv64_virt(
         processors: u8,
-        wiring: metal_platform::riscv64::InterruptWiring,
+        wiring: metal_platform::qemu::riscv64::InterruptWiring,
     ) -> Self {
-        use metal_platform::riscv64::ExternalInterrupt;
+        use metal_platform::qemu::riscv64::ExternalInterrupt;
 
         let interrupt = match wiring.external {
             ExternalInterrupt::Plic => Interrupt::Plic,

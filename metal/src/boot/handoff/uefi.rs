@@ -5,7 +5,11 @@ use super::identity_extent;
 #[cfg(not(limen_handoff = "sbi"))]
 use super::{Descriptions, Facts};
 #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-use crate::interrupt::xapic::matches_madt;
+unsafe extern "Rust" {
+    // The Image supplies only the early identity check. Controller access
+    // and the actual vector ownership stay with its selected provider.
+    safe static LIMEN_MADT_PROCESSOR: fn(usize, crate::description::acpi::Madt<'_>) -> bool;
+}
 #[cfg(limen_handoff = "uefi")]
 use crate::processor::{executor::startup::entry, treaty::Terminal};
 #[cfg(not(limen_handoff = "sbi"))]
@@ -40,7 +44,7 @@ pub(crate) unsafe fn admit<'a>(
     // MADT is an independent description; the actual xAPIC must corroborate it.
     #[cfg(target_arch = "x86_64")]
     if let Some(acpi) = descriptions.acpi.as_ref()
-        && !matches_madt(processor, acpi.madt()?)
+        && !LIMEN_MADT_PROCESSOR(processor, acpi.madt()?)
     {
         return None;
     }

@@ -1,6 +1,6 @@
 use crate::boot::{admission, treaty::MajorMaterial};
 use crate::firmware::uefi::Loader;
-use crate::processor::execution::dispatch_aarch64::terminal::vectors;
+use crate::processor::execution::backend::terminal::vectors;
 use core::ptr::from_ref;
 
 /// Establish the major CPU stack and exception vectors before delivering Boot.

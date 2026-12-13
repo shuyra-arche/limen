@@ -698,8 +698,8 @@ fn check_funded_peer(
         metal::{
             chrono::treaty::{LocalTiming, StopBounds, TimingBounds},
             interrupt::{
-                riscv64::internal::supervisor::{Reception, Supervisor},
                 treaty::StopSource,
+                treaty::reception::supervisor::{Reception, Supervisor},
             },
             processor::description::riscv64::isa::RiscvIsa,
         },

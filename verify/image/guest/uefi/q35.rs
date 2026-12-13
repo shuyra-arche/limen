@@ -18,7 +18,7 @@ use {
 static OLD_IDT: AtomicUsize = AtomicUsize::new(0);
 
 pub fn processor() -> usize {
-    unsafe { metal_platform::uefi::boot_processor() }
+    unsafe { metal_platform::qemu::machine::boot_processor() }
 }
 
 use core::{ptr::NonNull, sync::atomic::AtomicPtr};

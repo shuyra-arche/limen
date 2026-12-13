@@ -1,14 +1,13 @@
 //! Native geometry and descriptor rules for owned CPU tables.
 
+use crate::model::InternalAddress;
 use crate::model::PhysicalAddress;
-use crate::model::{InternalAddress, InternalRange};
 use core::mem::MaybeUninit;
 use core::ptr::NonNull;
 
 use super::{
-    CpuFormat, aarch64,
+    InternalFormat,
     descriptor::{self, PAGE_BYTES, TABLE_ENTRIES},
-    riscv64, x86_64,
 };
 use crate::memory::mmu::{
     table::TableStore,
@@ -27,40 +26,10 @@ pub struct BorrowedBranch {
     pub(super) descriptor: u64,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum InternalFormat {
-    Riscv64(CpuFormat<riscv64::format::Format>),
-    Aarch64(CpuFormat<aarch64::format::Format>),
-    X86_64(CpuFormat<x86_64::format::Format>),
-}
-
 impl InternalFormat {
     /// Supply empty metadata for the root level of this actual CPU format.
     pub fn root<M: TableMaterial>(self) -> TableStore<M, Self> {
         TableStore::new(self, self.levels() - 1)
-    }
-
-    pub(crate) const fn levels(self) -> usize {
-        match self {
-            Self::Riscv64(format) => format.profile.levels(),
-            Self::Aarch64(_) | Self::X86_64(_) => 4,
-        }
-    }
-
-    pub(crate) fn branch(self, address: PhysicalAddress) -> Option<u64> {
-        match self {
-            Self::Riscv64(f) => f.encoding.branch(f.profile, address),
-            Self::Aarch64(f) => f.encoding.branch(f.profile, address),
-            Self::X86_64(f) => f.encoding.branch(f.profile, address),
-        }
-    }
-
-    pub(crate) fn matches_branch(self, address: PhysicalAddress, observed: u64) -> bool {
-        match self {
-            Self::Riscv64(f) => f.encoding.matches_branch(f.profile, address, observed),
-            Self::Aarch64(f) => f.encoding.matches_branch(f.profile, address, observed),
-            Self::X86_64(f) => f.encoding.matches_branch(f.profile, address, observed),
-        }
     }
 
     /// Check descriptor encoding before spending any private table page.
@@ -75,8 +44,7 @@ impl InternalFormat {
         address.get().is_multiple_of(PAGE_BYTES)
             && physical.get().is_multiple_of(PAGE_BYTES)
             && self.index(address, 0).is_some()
-            && !(privilege == Privilege::User
-                && matches!(self,Self::X86_64(f) if !f.profile.user_branches()))
+            && !(privilege == Privilege::User && !self.user_branches())
             && self
                 .encode_leaf(physical, 0, privilege, access, memory)
                 .is_some()
@@ -91,48 +59,17 @@ impl InternalFormat {
     ) -> Option<u64> {
         self.encode_leaf(address, level, Privilege::Kernel, access, memory)
     }
-    pub(super) fn encode_leaf(
-        self,
-        address: PhysicalAddress,
-        level: usize,
-        privilege: Privilege,
-        access: LeafAccess,
-        memory: Memory,
-    ) -> Option<u64> {
-        match self {
-            Self::Riscv64(f) => f
-                .encoding
-                .leaf(f.profile, address, level, privilege, access, memory),
-            Self::Aarch64(f) => f
-                .encoding
-                .leaf(f.profile, address, level, privilege, access, memory),
-            Self::X86_64(f) => f
-                .encoding
-                .leaf(f.profile, address, level, privilege, access, memory),
-        }
-    }
     pub(super) fn normal_leaf(
         self,
         address: PhysicalAddress,
         privilege: Privilege,
         access: LeafAccess,
     ) -> Option<u64> {
-        if privilege == Privilege::User && !matches!(self, Self::Riscv64(_)) {
+        if privilege == Privilege::User && !self.editable_user() {
             return None;
         }
         self.encode_leaf(address, 0, privilege, access, Memory::Normal)
     }
-    pub(super) fn admits_user_range(self, range: InternalRange) -> bool {
-        matches!(self, Self::Riscv64(f) if f.profile == riscv64::format::Format::Sv39 && range.start().get()!=0 && range.end().get()<=1<<(f.profile.virtual_bits()-1))
-    }
-    pub(crate) fn is_canonical_range(self, range: InternalRange) -> bool {
-        match self {
-            Self::Riscv64(f) => f.profile.is_canonical_range(range),
-            Self::Aarch64(f) => f.profile.is_canonical_range(range),
-            Self::X86_64(f) => f.profile.is_canonical_range(range),
-        }
-    }
-
     pub(super) fn indices(
         self,
         address: InternalAddress,
@@ -143,22 +80,6 @@ impl InternalFormat {
             *index = self.index(address, level)?;
         }
         Some(indices)
-    }
-
-    pub(crate) fn index(self, address: InternalAddress, level: usize) -> Option<usize> {
-        match self {
-            Self::Riscv64(format) => format.profile.index(address, level),
-            Self::Aarch64(format) => format.profile.index(address, level),
-            Self::X86_64(format) => format.profile.index(address, level),
-        }
-    }
-
-    pub(crate) fn matches_leaf(self, expected: u64, observed: u64) -> bool {
-        match self {
-            Self::Riscv64(f) => f.encoding.matches_leaf(f.profile, expected, observed),
-            Self::Aarch64(f) => f.encoding.matches_leaf(f.profile, expected, observed),
-            Self::X86_64(f) => f.encoding.matches_leaf(f.profile, expected, observed),
-        }
     }
 }
 
@@ -237,10 +158,11 @@ unsafe impl TableFormat for InternalFormat {
 
     fn branch(self, level: usize, address: u64) -> Option<u64> {
         self.layout(level)?;
-        self.branch(PhysicalAddress::new(address))
+        InternalFormat::branch(&self, PhysicalAddress::new(address))
     }
 
     fn matches_branch(self, level: usize, address: u64, entry: u64) -> bool {
-        self.layout(level).is_some() && self.matches_branch(PhysicalAddress::new(address), entry)
+        self.layout(level).is_some()
+            && InternalFormat::matches_branch(&self, PhysicalAddress::new(address), entry)
     }
 }

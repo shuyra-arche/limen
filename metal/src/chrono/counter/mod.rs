@@ -2,7 +2,6 @@
 
 use core::{marker::PhantomData, num::NonZeroU64};
 
-#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 use crate::memory::access::treaty::register::RegisterWindow;
 use crate::processor::treaty::ProcessorId;
 
@@ -19,7 +18,7 @@ pub(super) struct Counter {
 
 enum Read {
     Register(unsafe fn() -> u64),
-    #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
+
     Mapped {
         window: RegisterWindow<'static>,
         observe: fn(&RegisterWindow<'_>) -> Option<u64>,
@@ -46,7 +45,6 @@ impl Counter {
         })
     }
 
-    #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
     pub(super) fn mapped(
         processor: ProcessorId,
         frequency: NonZeroU64,
@@ -76,7 +74,7 @@ impl Counter {
         match &self.read {
             // The admitted source keeps the original native read valid.
             Read::Register(read) => Some(unsafe { read() }),
-            #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
+
             Read::Mapped { window, observe } => observe(window),
         }
     }

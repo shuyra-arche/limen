@@ -1,5 +1,5 @@
 //! Supervisor control pages whose physical memory attributes already select I/O.
-use super::super::{InternalFormat, OwnedTable, descriptor::PAGE_BYTES, table::install_private};
+use super::super::{OwnedTable, descriptor::PAGE_BYTES, table::install_private};
 use crate::memory::mmu::{
     table::{TableError, TableId},
     treaty::{LeafAccess, TableMaterial},
@@ -23,7 +23,7 @@ pub unsafe fn map_io_page<M: TableMaterial>(
     access: LeafAccess,
     mode: M::Mode,
 ) -> Result<(), TableError<M::Error>> {
-    let InternalFormat::Riscv64(_) = table.format else {
+    if table.format.profile::<super::format::Format>().is_none() {
         return Err(TableError::Layout);
     };
     let page = physical

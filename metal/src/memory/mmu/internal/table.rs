@@ -79,9 +79,7 @@ pub unsafe fn map_user_leaf<M: TableMaterial>(
     access: LeafAccess,
     mode: M::Mode,
 ) -> Result<(), TableError<M::Error>> {
-    if table.level != 0
-        || matches!(table.format,InternalFormat::X86_64(f) if !f.profile.user_branches())
-    {
+    if table.level != 0 || !table.format.user_branches() {
         return Err(TableError::Layout);
     }
     let leaf = table

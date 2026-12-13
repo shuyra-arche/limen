@@ -30,7 +30,7 @@ impl<'a> RiscvCpus<'a> {
 
     /// Interpret a direct CPU child in the already validated original scope.
     /// Its consumers interpret their own relationships to that identity.
-    pub(crate) fn identify(&self, node: &Node<'_, 'a>) -> Option<u64> {
+    pub fn identify(&self, node: &Node<'_, 'a>) -> Option<u64> {
         self.scope.identify(node)
     }
 }

@@ -20,14 +20,14 @@ mod boot;
 pub use boot::BootEntry;
 mod protection;
 
-use super::super::backend::{entry as machine, local as native};
+use super::super::{backend::entry as machine, registers::ResidentRegisters};
 
 pub(crate) fn stack_pointer() -> usize {
-    native::Native::stack_pointer()
+    ResidentRegisters::stack_pointer()
 }
 pub use protection::Protection;
 
-type Resident = <native::Native as LocalAddress>::Storage;
+type Resident = <ResidentRegisters as LocalAddress>::Storage;
 type Controls = <machine::Native as EntryControl>::Controls;
 
 /// Verified native entry and the independent terminal stack exclusion.
@@ -62,14 +62,14 @@ impl Entry {
 }
 
 #[derive(Clone, Copy)]
-struct CooperativeBinding {
+struct DispatcherBinding {
     scope: usize,
     slot: usize,
 }
 
 /// The permanent local state installed by the native major entry.
 ///
-/// Startup can move this hardware relation to the cooperative constructor
+/// Startup can move this hardware relation to the dispatcher constructor
 /// once. Its use must still match the actual processor and ordinary entry.
 #[must_use]
 pub struct Major {
@@ -165,7 +165,7 @@ impl Material {
         assert!(local.entry.get().is_none());
         local.entry.set(Some(entry));
         local.identity.set(ProcessorId::new(identity));
-        unsafe { native::Native::install(resident) };
+        unsafe { ResidentRegisters::install(resident) };
         local
     }
 }
@@ -184,7 +184,7 @@ pub(crate) struct Executor {
     panic_top: core::sync::atomic::AtomicUsize,
     identity: Cell<ProcessorId>,
     entry: Cell<Option<Entry>>,
-    cooperative: Cell<Option<CooperativeBinding>>,
+    dispatcher: Cell<Option<DispatcherBinding>>,
     runtime: Cell<Option<&'static RuntimeTrap>>,
     material: OnceCell<BoundMaterial>,
 }
@@ -199,7 +199,7 @@ impl Executor {
             identity: Cell::new(ProcessorId::new(0)),
             panic_top: core::sync::atomic::AtomicUsize::new(0),
             entry: Cell::new(None),
-            cooperative: Cell::new(None),
+            dispatcher: Cell::new(None),
             runtime: Cell::new(None),
             material: OnceCell::new(),
         }
@@ -263,7 +263,7 @@ fn installed() -> Option<&'static Resident> {
     // Rust call. Until another trusted entry takes over, it is either zero or
     // the exact installed permanent local address. This is not a mechanism
     // for interpreting an arbitrary inherited or user-controlled register.
-    unsafe { ptr::with_exposed_provenance::<Resident>(native::Native::address()).as_ref() }
+    unsafe { ptr::with_exposed_provenance::<Resident>(ResidentRegisters::address()).as_ref() }
 }
 
 /// The native resident storage is accessible only at the verified ordinary
@@ -300,23 +300,23 @@ fn interrupt_executor() -> Option<(&'static Executor, &'static RuntimeTrap)> {
         .then_some((local, runtime))
 }
 
-pub(crate) fn cooperative_bound() -> bool {
-    ordinary_local().is_some_and(|local| local.cooperative.get().is_some())
+pub(crate) fn dispatcher_bound() -> bool {
+    ordinary_local().is_some_and(|local| local.dispatcher.get().is_some())
 }
 
 /// Processor-local discovery of the permanently associated machine record.
-pub(crate) fn cooperative_slot(scope: usize) -> Option<(ProcessorId, usize)> {
+pub(crate) fn dispatcher_slot(scope: usize) -> Option<(ProcessorId, usize)> {
     let local = ordinary_local()?;
-    let binding = local.cooperative.get()?;
+    let binding = local.dispatcher.get()?;
     (binding.scope == scope).then_some((local.identity(), binding.slot))
 }
 
-pub(in crate::processor) fn interrupt_cooperative_slot(
+pub(in crate::processor) fn interrupt_dispatcher_slot(
     scope: usize,
     processor: ProcessorId,
 ) -> Option<usize> {
     let (local, _) = interrupt_executor()?;
-    let binding = local.cooperative.get()?;
+    let binding = local.dispatcher.get()?;
     (binding.scope == scope
         && local.identity() == processor
         && local.protection().depth().is_none())
@@ -325,10 +325,10 @@ pub(in crate::processor) fn interrupt_cooperative_slot(
 
 /// The caller has reserved a unique machine record for this Executor. The record
 /// remains stable and no ordinary entry may interleave this publication.
-pub(crate) unsafe fn bind_cooperative(scope: usize, slot: usize) {
+pub(crate) unsafe fn bind_dispatcher(scope: usize, slot: usize) {
     let local = ordinary_local().expect("verified ordinary processor");
-    assert!(local.cooperative.get().is_none());
+    assert!(local.dispatcher.get().is_none());
     local
-        .cooperative
-        .set(Some(CooperativeBinding { scope, slot }));
+        .dispatcher
+        .set(Some(DispatcherBinding { scope, slot }));
 }

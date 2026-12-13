@@ -22,7 +22,7 @@ use {
     limen_server::entry::boot::Boot,
     metal::{
         chrono::treaty::Clock,
-        interrupt::riscv64::{external::Barrier, internal::supervisor::Supervisor},
+        interrupt::treaty::reception::{Barrier, supervisor::Supervisor},
         memory::access::treaty::register::RegisterWindow,
     },
     metal_riscv64::{

@@ -1,7 +1,7 @@
 //! The original IRQ save sequence before the Image dispatch.
 
 use core::{arch::naked_asm, mem::offset_of};
-use metal::processor::execution::x86_64::{AVX_XCR0, AVX_XSAVE_BYTES, ExecutionSet, Frame};
+use metal::processor::execution::x86_64::{AVX_XCR0, AVX_XSAVE_BYTES, ExecutionSet};
 
 use super::{LIMEN_X86_EXECUTION, continuation::enter_frame};
 
@@ -97,3 +97,5 @@ pub(super) unsafe extern "sysv64" fn vector() -> ! {
         enter_frame = sym enter_frame,
     );
 }
+
+use super::layout::Frame;

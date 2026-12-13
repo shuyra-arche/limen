@@ -3,7 +3,7 @@
 use super::BorrowedBranch;
 use super::{TableMaterial, Usage};
 use crate::memory::mmu::{
-    internal::InternalFormat,
+    internal::{Inheritance, InternalFormat},
     treaty::{Context, LocalContext, SwitchError},
 };
 use core::{
@@ -115,27 +115,23 @@ impl Peer {
         }
         let local = predecessor.scope.local_mut()?;
         local.confirmed().ok_or(SwitchError::Current)?;
-        let source = match (self.format, local.inherited, self.inherited) {
-            (InternalFormat::Riscv64(_), None, None) => Predecessor::Direct,
-            (
-                InternalFormat::X86_64(_) | InternalFormat::Aarch64(_),
-                Some(branch),
-                Some(target),
-            ) if local.previous.root() == Some(branch.original)
-                && target.original == branch.original
-                && target.index == branch.index =>
+        let source = match (self.format.predecessor(), local.inherited, self.inherited) {
+            (Inheritance::Independent, None, None) => Predecessor::Direct,
+            (rule, Some(branch), Some(target))
+                if local.previous.root() == Some(branch.original)
+                    && target.original == branch.original
+                    && target.index == branch.index =>
             {
-                if matches!(self.format, InternalFormat::X86_64(_))
-                    && self.predecessor != Some(branch.original)
-                {
-                    return Err(SwitchError::Scope);
-                }
-                let mask = if matches!(self.format, InternalFormat::X86_64(_)) {
-                    !(1 << 5)
-                } else {
-                    u64::MAX
+                let mutable = match rule {
+                    Inheritance::OriginalRoot { mutable_bits }
+                        if self.predecessor == Some(branch.original) =>
+                    {
+                        mutable_bits
+                    }
+                    Inheritance::PairedRoot => 0,
+                    _ => return Err(SwitchError::Scope),
                 };
-                if target.descriptor & mask != branch.descriptor & mask {
+                if (target.descriptor ^ branch.descriptor) & !mutable != 0 {
                     return Err(SwitchError::Scope);
                 }
                 Predecessor::Inherited
@@ -161,13 +157,13 @@ impl Peer {
     ) -> Result<SharedInstallation<'_, 'a, 'scope>, SwitchError> {
         let previous = control.current().ok_or(SwitchError::Unconfirmed)?;
         let inherited = matches!(source, Predecessor::Inherited);
-        if matches!(self.format, InternalFormat::X86_64(_))
+        if matches!(self.format.predecessor(), Inheritance::OriginalRoot { .. })
             && !inherited
             && previous.root() != self.predecessor
         {
             return Err(SwitchError::Scope);
         }
-        let owned_lower = inherited && matches!(self.format, InternalFormat::Aarch64(_));
+        let owned_lower = inherited && self.format.predecessor() == Inheritance::PairedRoot;
         let candidate = prepare(
             control,
             self.format,

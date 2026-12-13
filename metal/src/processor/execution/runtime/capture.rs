@@ -1,38 +1,89 @@
 //! The common live capture and fixed runtime handler relationship.
 
+use crate::processor::execution::dispatcher::Context;
 use core::marker::PhantomData;
 
 use crate::processor::{
-    execution::{backend::continuation::Frame, continuation::Continuation, runtime::Return},
-    treaty::{PageFaultReport, ProcessorId, execution::NativeFrame},
+    execution::{backend::Frame, continuation::Continuation, runtime::Return},
+    treaty::{PageFaultReport, ProcessorId},
 };
 
-use super::super::backend::runtime::Native;
+use super::super::backend::runtime::Source;
+use super::RuntimeTrap;
+use crate::interrupt::treaty::TimerReceipt;
+use core::ops::Range;
 
-/// The actual current interrupt entry, borrowing the original native frame.
-/// Neither a processor identity nor a source number constructs this relation.
+/// The source token belongs to this exact live native capture. No copy
+/// of the return slot or frame escapes the bounded handler call.
 #[must_use]
 pub struct Interrupt<'frame> {
     processor: ProcessorId,
-    // Retains the original frame even on targets with no further native read.
-    pub(in crate::processor::execution) _native: Native<'frame>,
+    pub(in crate::processor::execution) source: Source,
+    frame: &'frame mut Frame,
+    returning: &'frame mut Option<Return>,
     local: PhantomData<*mut ()>,
 }
 
 impl<'frame> Interrupt<'frame> {
-    pub(in crate::processor::execution) fn new(
+    fn new(
         processor: ProcessorId,
-        native: Native<'frame>,
+        source: Source,
+        frame: &'frame mut Frame,
+        returning: &'frame mut Option<Return>,
     ) -> Self {
         Self {
             processor,
-            _native: native,
+            source,
+            frame,
+            returning,
             local: PhantomData,
         }
     }
 
     pub fn processor(&self) -> ProcessorId {
         self.processor
+    }
+
+    pub(in crate::processor::execution) fn select(
+        &mut self,
+        span: &Range<usize>,
+        dispatcher: &'static Context,
+        retain: Option<&'static Continuation>,
+    ) -> bool {
+        Return::select(self.returning, self.frame, span, dispatcher, retain)
+    }
+}
+
+/// Only a timer receipt for this capture can ask to redirect its return.
+pub(in crate::processor::execution) fn request_return(
+    receipt: &mut TimerReceipt<'_>,
+    span: &Range<usize>,
+    dispatcher: &'static Context,
+    retain: Option<&'static Continuation>,
+) -> bool {
+    let irq = receipt.interrupt_mut();
+    irq.timer_eligible() && irq.select(span, dispatcher, retain)
+}
+
+impl RuntimeTrap {
+    #[inline(always)]
+    pub(in crate::processor::execution) fn deliver(
+        &'static self,
+        processor: ProcessorId,
+        frame: &mut Frame,
+        source: Source,
+    ) {
+        let mut returning = None;
+        self.handle(Capture::Interrupt(Interrupt::new(
+            processor,
+            source,
+            frame,
+            &mut returning,
+        )));
+        if let Some(returning) = returning {
+            // The dispatch adapter has checked the native frame and original local entry.
+            unsafe { returning.complete(processor, frame) };
+        }
     }
 }
 
@@ -53,14 +104,16 @@ impl PageFault<'_> {
     pub(in crate::processor::execution) fn retain(
         self,
         span: core::ops::Range<usize>,
-        dispatcher: &'static Continuation,
+        dispatcher: &'static Context,
         continuation: &'static Continuation,
     ) -> bool {
-        if !self.frame.valid_for(&span) || self.returning.is_some() {
-            return false;
-        }
-        *self.returning = Some(Return::new(dispatcher, Some(continuation)));
-        true
+        Return::select(
+            self.returning,
+            self.frame,
+            &span,
+            dispatcher,
+            Some(continuation),
+        )
     }
 }
 

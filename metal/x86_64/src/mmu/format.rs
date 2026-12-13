@@ -1,7 +1,9 @@
 //! Native CPU table descriptors and hardware mutation rules.
 use metal::{
     memory::mmu::{
-        internal::{CpuFormat, DescriptorEncoding, InternalFormat, x86_64::format::Format},
+        internal::{
+            CpuFormat, DescriptorEncoding, Inheritance, InternalFormat, x86_64::format::Format,
+        },
         treaty::{LeafAccess, Memory, Privilege},
     },
     model::PhysicalAddress,
@@ -120,9 +122,35 @@ const fn privilege_bit(privilege: Privilege) -> u64 {
 #[derive(Debug)]
 struct Encoding;
 pub fn internal(profile: Format) -> InternalFormat {
-    InternalFormat::X86_64(CpuFormat::new(profile, &Encoding))
+    InternalFormat::bind::<Encoding, _>(profile)
+}
+impl CpuFormat<Format> for Encoding {
+    const ENCODING: &'static Self = &Encoding;
 }
 unsafe impl DescriptorEncoding<Format> for Encoding {
+    fn index(
+        &self,
+        p: Format,
+        address: metal::model::InternalAddress,
+        level: usize,
+    ) -> Option<usize> {
+        p.index(address, level)
+    }
+    fn canonical(&self, p: Format, range: metal::model::InternalRange) -> bool {
+        p.is_canonical_range(range)
+    }
+    fn predecessor(&self, _: Format) -> Inheritance {
+        Inheritance::OriginalRoot {
+            mutable_bits: 1 << 5,
+        }
+    }
+    fn levels(&self, _: Format) -> usize {
+        4
+    }
+    fn user_branches(&self, p: Format) -> bool {
+        p.user_branches()
+    }
+
     fn branch(&self, p: Format, address: PhysicalAddress) -> Option<u64> {
         p.owned_branch(address)
     }

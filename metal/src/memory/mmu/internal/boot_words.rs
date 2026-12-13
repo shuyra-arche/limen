@@ -1,5 +1,5 @@
 //! Exactly two fixed initial User buffer positions of one retained root.
-use super::Usage;
+use super::{Native, Usage, user_buffer::UserBuffer};
 use crate::memory::mmu::{
     table::TableError,
     treaty::{Context, TableMaterial},
@@ -40,32 +40,30 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         if !matches!(N, 2 | 6) {
             return Err(TableError::Scope);
         }
-        #[cfg(limen_handoff = "sbi")]
-        {
-            if input.1.overlaps(output.1) {
-                return Err(TableError::Scope);
-            }
-            let root = self
-                .installed()
-                .and_then(|(_, ctx)| ctx.root())
-                .ok_or(TableError::State)?;
-            let input = self.user_words::<N>(input.0, input.1, false, true, mode)?;
-            let output = self.user_words::<5>(output.0, output.1, true, true, mode)?;
-            if input < output + 40 && output < input + N * 8 {
-                return Err(TableError::Scope);
-            }
-            Ok(BootWords {
-                root,
-                input,
-                input_words: N,
-                output,
-            })
+        if !Native::SUPPORTED || input.1.overlaps(output.1) {
+            return Err(TableError::Scope);
         }
-        #[cfg(not(limen_handoff = "sbi"))]
-        {
-            let _ = (input, output, mode);
-            Err(TableError::Scope)
+        let root = self
+            .installed()
+            .and_then(|(_, ctx)| ctx.root())
+            .ok_or(TableError::State)?;
+        let input = Native::appoint::<N, M>(self, input, false, mode)?;
+        let output = Native::appoint::<5, M>(self, output, true, mode)?;
+        let input_end = input
+            .checked_add(N * size_of::<u64>())
+            .ok_or(TableError::Scope)?;
+        let output_end = output
+            .checked_add(5 * size_of::<u64>())
+            .ok_or(TableError::Scope)?;
+        if input < output_end && output < input_end {
+            return Err(TableError::Scope);
         }
+        Ok(BootWords {
+            root,
+            input,
+            input_words: N,
+            output,
+        })
     }
 }
 
@@ -90,17 +88,10 @@ impl BootWords {
         if N == 0 || N > self.input_words {
             return None;
         }
-        #[cfg(limen_handoff = "sbi")]
-        {
-            use super::riscv64::user::words::{copy_profile, load_words};
-            (Some(self.root) == context.root() && context.is_current() && copy_profile())
-                .then(|| unsafe { load_words(self.input) })
+        if Some(self.root) != context.root() || !context.is_current() {
+            return None;
         }
-        #[cfg(not(limen_handoff = "sbi"))]
-        {
-            let _ = context;
-            None
-        }
+        unsafe { Native::read_initial(self.input) }
     }
 
     /// # Safety
@@ -115,19 +106,9 @@ impl BootWords {
         if words.is_empty() || words.len() > 5 {
             return false;
         }
-        #[cfg(limen_handoff = "sbi")]
-        {
-            use super::riscv64::user::words::{copy_profile, store_words};
-            if Some(self.root) != context.root() || !context.is_current() || !copy_profile() {
-                return false;
-            }
-            unsafe { store_words(self.output, words) };
-            true
+        if Some(self.root) != context.root() || !context.is_current() {
+            return false;
         }
-        #[cfg(not(limen_handoff = "sbi"))]
-        {
-            let _ = (context, words);
-            false
-        }
+        unsafe { Native::write_initial(self.output, words) }
     }
 }

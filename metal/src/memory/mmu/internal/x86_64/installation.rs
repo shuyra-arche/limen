@@ -1,13 +1,19 @@
-//! Local root installation and native translation maintenance.
-
-use crate::memory::mmu::internal::{InternalFormat, native_installation::NativeInstallation};
-
-use super::{context::Controls, format::Format};
-use crate::memory::mmu::native_ops::{maintenance, root_register, x86_translation};
-use crate::memory::mmu::treaty::{Context, LocalContext, SwitchError};
-use crate::model::PhysicalAddress;
-use crate::processor::treaty::try_current_processor;
-
+//! Admission inputs for the local control ABI. The selected image owns all native decisions.
+use super::format::Format;
+pub use super::{context::Controls, format::Format as Profile};
+use crate::memory::mmu::{
+    internal::control::Domain,
+    treaty::{LocalContext, SwitchError},
+};
+use crate::{
+    memory::mmu::{native_ops::x86_translation, treaty::Context},
+    model::PhysicalAddress,
+};
+pub type Predecessor = core::convert::Infallible;
+pub type Preparation = PhysicalAddress;
+pub struct Admission {
+    pub user_branches: bool,
+}
 impl Controls {
     /// # Safety
     /// Execute with privileged CR and MSR access on the intended processor.
@@ -21,15 +27,7 @@ impl Controls {
             pat: original.pat,
         }
     }
-
-    /// Check the executing CPU's physical address width and optional 1 GiB pages.
-    fn local_format(self) -> Option<Format> {
-        self.pat?;
-        let features = (x86_translation().features)()?;
-        (x86_translation().qualify)(self, features)
-    }
 }
-
 /// Bind this processor's four-level, untagged CR3 installation authority.
 ///
 /// # Safety
@@ -37,7 +35,14 @@ impl Controls {
 /// physical address modifiers excluded. Keep that ownership, effective
 /// memory types and all affected table storage live through retirement.
 pub unsafe fn admit_root(processor: usize) -> Result<(LocalContext<'static>, Format), SwitchError> {
-    unsafe { admit(processor, false) }
+    unsafe {
+        Domain::admit(
+            processor,
+            Admission {
+                user_branches: false,
+            },
+        )
+    }
 }
 
 /// Admit an owned root whose private branches can lead to explicit User
@@ -49,141 +54,13 @@ pub unsafe fn admit_root(processor: usize) -> Result<(LocalContext<'static>, For
 pub unsafe fn admit_user_root(
     processor: usize,
 ) -> Result<(LocalContext<'static>, Format), SwitchError> {
-    unsafe { admit(processor, true) }
-}
-
-unsafe fn admit(
-    processor: usize,
-    user_branches: bool,
-) -> Result<(LocalContext<'static>, Format), SwitchError> {
-    NativeRoot::check(processor)?;
-    let initial = unsafe { Controls::current() };
-    let format = Format {
-        user_branches,
-        ..initial.local_format().ok_or(SwitchError::Scope)?
-    };
-    Ok((
-        LocalContext::bind(processor, NativeRoot { format }, initial),
-        format,
-    ))
-}
-
-pub(in crate::memory::mmu) struct NativeRoot {
-    format: Format,
-}
-
-impl NativeRoot {
-    fn root(&self, controls: Controls) -> PhysicalAddress {
-        (x86_translation().root)(controls)
-    }
-    fn with_root(&self, controls: Controls, root: PhysicalAddress) -> Option<Controls> {
-        (x86_translation().with_root)(self.format, controls, root)
-    }
-}
-
-unsafe impl NativeInstallation for NativeRoot {
-    type Controls = Controls;
-    type Profile = Format;
-    type Preparation = PhysicalAddress;
-
-    fn check(processor: usize) -> Result<(), SwitchError> {
-        use crate::processor::description::x86_64::status;
-        let flags = (x86_translation().flags)();
-        if !status::Flags::from_bits(flags).interrupts_masked()
-            || try_current_processor().is_none_or(|here| here.get() != processor)
-        {
-            return Err(SwitchError::Context);
-        }
-        Ok(())
-    }
-
-    fn profile(&self) -> Format {
-        self.format
-    }
-
-    unsafe fn observe() -> Result<Controls, SwitchError> {
-        Ok(unsafe { Controls::current() })
-    }
-
-    fn physical_root(&self, controls: Controls) -> Option<PhysicalAddress> {
-        Some(self.root(controls))
-    }
-
-    // CR4.DE and CR4.MCE are local to the receiving processor. Preserve
-    // all remaining controls exactly when comparing a peer's target.
-    fn local_flags(controls: Controls) -> u8 {
-        (controls.cr4 & ((1 << 3) | (1 << 6))) as u8
-    }
-    fn with_local_flags(mut controls: Controls, flags: u8) -> Controls {
-        controls.cr4 = (controls.cr4 & !((1 << 3) | (1 << 6))) | usize::from(flags);
-        controls
-    }
-
-    /// Observe one original PML4 entry through its retained identity view.
-    /// The caller holds the real original subtree and its stable structure.
-    unsafe fn original_branch(
-        &self,
-        previous: Controls,
-        table: InternalFormat,
-        original: core::ptr::NonNull<u64>,
-        index: usize,
-    ) -> Result<u64, SwitchError> {
-        if index >= 512 || original.as_ptr().addr() != previous.cr3 || previous.cr3 == 0 {
-            return Err(SwitchError::Scope);
-        }
-        // A volatile scalar observation, not an exclusive byte reference:
-        // hardware may update Accessed on the retained original root.
-        let entry = unsafe { original.as_ptr().add(index).read_volatile() };
-        let InternalFormat::X86_64(f) = table else {
-            return Err(SwitchError::Scope);
-        };
-        if f.profile != self.profile() {
-            return Err(SwitchError::Scope);
-        }
-        f.encoding
-            .inherited(f.profile, PhysicalAddress::new(previous.cr3 as u64), entry)
-            .ok_or(SwitchError::Scope)
-    }
-    fn supports(&self, previous: Controls, requested: Controls) -> bool {
-        self.with_root(previous, self.root(requested)) == Some(requested)
-    }
-
-    fn prepare(&self, previous: Controls, root: PhysicalAddress) -> Option<Controls> {
-        self.with_root(previous, root)
-    }
-
-    fn prepare_table(
-        &self,
-        previous: Controls,
-        table: InternalFormat,
-        root: PhysicalAddress,
-    ) -> Option<Controls> {
-        if !matches!(table,InternalFormat::X86_64(f) if f.profile==self.format)
-            || self.physical_root(previous) == Some(root)
-        {
-            return None;
-        }
-        self.prepare(previous, root)
-    }
-
-    unsafe fn order_table(&self) {
-        unsafe { maintenance().order_table() };
-    }
-
-    unsafe fn synchronize_tree(&self) {
-        unsafe { maintenance().synchronize_tree() };
-    }
-
-    unsafe fn synchronize_instructions(&self) {
-        unsafe { maintenance().synchronize_instructions() };
-    }
-
-    unsafe fn synchronize_leaf(&self, address: crate::model::InternalAddress) {
-        unsafe { maintenance().synchronize_leaf(address.get()) };
-    }
-
-    unsafe fn install(&self, next: Controls) {
-        unsafe { root_register().install(next.cr3 as u64) };
+    unsafe {
+        Domain::admit(
+            processor,
+            Admission {
+                user_branches: true,
+            },
+        )
     }
 }
 
@@ -198,4 +75,4 @@ impl LocalContext<'_> {
     }
 }
 
-impl crate::memory::mmu::internal::user_buffer::UserBuffer for NativeRoot {}
+impl crate::memory::mmu::internal::user_buffer::UserBuffer for Domain {}

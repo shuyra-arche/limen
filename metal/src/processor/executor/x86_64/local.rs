@@ -1,12 +1,8 @@
 //! Native local address and stack controls.
 
-use super::super::registers;
-use core::{cell::OnceCell, ptr};
+use core::cell::OnceCell;
 
-use crate::processor::{
-    executor::local::Executor,
-    treaty::local::{LocalAddress, LocalRegisters},
-};
+use crate::processor::executor::local::Executor;
 
 use super::minor::Launch;
 
@@ -30,36 +26,12 @@ impl Storage {
         }
     }
 
+    pub(in crate::processor::executor) fn prepare(&self) {
+        // Record the original GDT before publishing the trusted GS address.
+        assert!(self.launch.set(Launch::observe()).is_ok());
+    }
+
     pub(super) fn launch(&self) -> Option<Launch> {
         self.launch.get().copied()
     }
-}
-
-pub(in crate::processor::executor) struct Native;
-
-// The local register names the exact supplied resident storage.
-unsafe impl LocalAddress for Native {
-    type Storage = Storage;
-
-    fn address() -> usize {
-        unsafe { registers::chosen().address() }
-    }
-}
-
-// Startup installs this same storage and observes the actual machine stack.
-unsafe impl LocalRegisters for Native {
-    unsafe fn install(storage: &'static Self::Storage) {
-        // Capture the actual original startup relation before ordinary access.
-        assert!(storage.launch.set(Launch::observe()).is_ok());
-        unsafe { registers::chosen().install(ptr::from_ref(storage).expose_provenance()) };
-    }
-
-    fn stack_pointer() -> usize {
-        registers::chosen().stack_pointer()
-    }
-}
-
-/// Clear the inherited local register before installing the trusted entry.
-pub(crate) unsafe fn clear_local() {
-    unsafe { registers::chosen().install(0) };
 }

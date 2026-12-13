@@ -205,6 +205,27 @@ cargo -Z panic-abort-tests --config "$config" test --locked \
     --target "$target" --test aplic
 ```
 
+Compare each RV64 provider with the original on the same native consumer.
+Use the runner and target above with a fresh evidence directory.
+
+```sh
+config="target.$target.runner=['$runner','native','--evidence-root','/tmp/limen-providers']"
+cargo -Z panic-abort-tests --config "$config" test --locked \
+    --manifest-path verify/Cargo.toml -p riscv64-guest --target "$target" \
+    --test peer-unit-switch --test translation-provider \
+    --test plic-sstc --test interrupt-provider
+```
+
+The translation variant delegates to the native provider, checks SATP
+after each write and observes readback, tree and fetch maintenance. Both
+images exercise the same peer switch and return their original supplies.
+The interrupt variant substitutes supervisor registers and checks external
+line enable and disable on the original hart. Both images use the same
+PLIC receiver, complete the UART and RTC claims with the original source
+and context, and reject stale evidence. This tests Image selection on
+RV64 virt. It does not substitute the physical controller or prove the
+other targets or non-coherent RAM.
+
 Guest selection is at the image boundary (`-p`, `--test`, `--tests`). Unlike
 Host libtest, the bare-metal harness does not implement name filters for
 individual cases; selecting an image runs its entire contract. Do not pass

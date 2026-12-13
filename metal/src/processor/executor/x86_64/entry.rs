@@ -1,59 +1,11 @@
 use super::startup;
 use crate::processor::{
-    description::x86_64::{
-        cpu::{Error, ExtendedIdentity, IdentitySource, TopologyLeaf, legacy_apic_id},
-        status,
-    },
-    entry::x86_64::Descriptor,
-    execution::dispatch_x86_64::terminal::idt,
+    description::x86_64::status, entry::x86_64::Descriptor, execution::backend::terminal::idt,
     treaty::entry::EntryControl,
 };
 
-fn topology(leaf: TopologyLeaf) -> Result<Option<ExtendedIdentity>, Error> {
-    ExtendedIdentity::describe(IdentitySource::Topology {
-        leaf,
-        registers: (startup().cpuid)(leaf as u32),
-    })
-}
-
-fn extended_identity(basic: [u32; 4]) -> Result<Option<ExtendedIdentity>, Error> {
-    let [maximum, ebx, ecx, edx] = basic;
-    let vendor = [ebx, edx, ecx];
-    let amd = vendor == [0x6874_7541, 0x6974_6e65, 0x444d_4163]
-        || vendor == [0x6f67_7948, 0x6e65_476e, 0x656e_6975];
-    let cpuid = startup().cpuid;
-    let extended = if amd { cpuid(0x8000_0000)[0] } else { 0 };
-
-    if extended >= TopologyLeaf::Amd as u32
-        && let Some(identity) = topology(TopologyLeaf::Amd)?
-    {
-        return Ok(Some(identity));
-    }
-    for leaf in [TopologyLeaf::VersionTwo, TopologyLeaf::Extended] {
-        if maximum >= leaf as u32
-            && let Some(identity) = topology(leaf)?
-        {
-            return Ok(Some(identity));
-        }
-    }
-    if extended >= 0x8000_001e && cpuid(0x8000_0001)[2] & (1 << 22) != 0 {
-        return ExtendedIdentity::describe(IdentitySource::AmdExtended(cpuid(0x8000_001e)));
-    }
-    Ok(None)
-}
-
-/// The installed legacy entry cannot claim a truncated full-width identity.
 pub(in crate::processor) fn matches_identity(processor: usize) -> bool {
-    let cpuid = startup().cpuid;
-    let basic = cpuid(0);
-    if basic[0] < 1 {
-        return false;
-    }
-    let initial = cpuid(1)[1];
-    extended_identity(basic)
-        .ok()
-        .and_then(|extended| legacy_apic_id(initial, extended))
-        .is_some_and(|identity| usize::from(identity) == processor)
+    (startup().matches_identity)(processor)
 }
 
 /// Actual interrupt descriptor table control in ring zero.

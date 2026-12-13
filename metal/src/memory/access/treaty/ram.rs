@@ -258,10 +258,14 @@ impl<'a> RetainedRange<'a> {
 }
 
 impl<'a> MappedRange<'a> {
-    /// Publish initialized executable bytes with the original mapping retained.
+    /// Publish initialized executable bytes on the writer. The execution
+    /// owner must still synchronize fetch on every processor that will use them.
     pub fn publish_image(&mut self) {
-        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        crate::memory::access::aarch64::publish_image(self.bytes());
+        unsafe extern "Rust" {
+            safe static LIMEN_INSTRUCTION_PUBLICATION: unsafe fn(*const u8, usize);
+        }
+        let bytes = self.bytes();
+        unsafe { LIMEN_INSTRUCTION_PUBLICATION(bytes.as_ptr().cast(), bytes.len()) };
     }
 
     /// # Safety

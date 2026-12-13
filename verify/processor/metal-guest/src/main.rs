@@ -7,16 +7,18 @@ use core::{
     panic::PanicInfo,
     sync::atomic::{AtomicPtr, AtomicUsize, Ordering},
 };
+use metal::processor::execution::NativeSwitch;
 use metal::processor::{
     LocalProtection, Protection,
     entry::riscv64::{Entry as EntryRegisters, MajorArrival, Observation, TerminalSet},
-    execution::riscv64::{Callbacks, ExecutionSet, Frame, Saved},
+    execution::riscv64::{Callbacks, ExecutionSet, Frame, UserFrame},
 };
-use metal_platform::riscv64::{
+use metal_platform::qemu::riscv64::{
     DTB_WINDOW_END, IMAGE_LOAD, SupervisorExecution, SupervisorTerminal, rv64_sbi_entry,
 };
 use metal_riscv64::processor::{
     Native,
+    execution::{Frame as NativeFrame, Saved},
     local::{self, NativePrefix},
 };
 
@@ -89,7 +91,6 @@ static LIMEN_RISCV_EXECUTION: ExecutionSet = ExecutionSet::new::<SupervisorExecu
     dispatch: interrupt,
     capture_user: reject_user,
     panic_stack: no_panic_stack,
-    suspend: unexpected_suspend,
 });
 
 global_asm!(
@@ -146,7 +147,7 @@ extern "C" fn peer(argument: *const ()) -> ! {
     assert_eq!(local::address(), resident_address());
     unsafe {
         (&raw mut (*witness).entered).write(true);
-        (LIMEN_RISCV_EXECUTION.switch)(
+        Saved::switch(
             &raw mut (*witness).peer,
             &raw const (*witness).original,
             argument,
@@ -163,7 +164,7 @@ fn check_switch() {
         entered: false,
     };
     unsafe {
-        (LIMEN_RISCV_EXECUTION.switch)(
+        Saved::switch(
             &raw mut witness.original,
             &raw const witness.peer,
             (&raw mut witness).cast(),
@@ -176,6 +177,8 @@ fn check_switch() {
 }
 
 extern "C" fn interrupt(frame: &mut Frame, cause: usize) -> bool {
+    // This image fixed SupervisorExecution as its sole capture provider.
+    let frame = unsafe { &*core::ptr::from_ref(frame).cast::<NativeFrame>() };
     let base = (&raw const INTERRUPT_STACK).addr();
     let ordinary = (&raw const _major_stack_start).addr()..(&raw const _major_stack_end).addr();
     assert_eq!(cause, (1 << (usize::BITS - 1)) | 1);
@@ -191,16 +194,12 @@ extern "C" fn interrupt(frame: &mut Frame, cause: usize) -> bool {
     true
 }
 
-extern "C" fn reject_user(_: &Frame, _: usize) -> *const Frame {
+extern "C" fn reject_user(_: &UserFrame, _: usize) -> *const UserFrame {
     core::ptr::null()
 }
 
 extern "C" fn no_panic_stack() -> usize {
     0
-}
-
-extern "C" fn unexpected_suspend(_: *mut ()) {
-    panic!("independent image admitted no extension window");
 }
 
 unsafe extern "C" fn processor_test_main(hart: usize, dtb: usize, stack: usize) -> ! {

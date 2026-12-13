@@ -1,10 +1,10 @@
 pub(crate) use crate::processor::entry::riscv64::Entry;
 
 use crate::{
-    interrupt::riscv64::internal::supervisor,
+    interrupt::treaty::reception::supervisor,
     memory::mmu::internal::riscv64::context::Context,
     processor::{
-        description::riscv64::status::Status, execution::dispatch_riscv64::terminal,
+        description::riscv64::status::Status, execution::backend::terminal,
         treaty::entry::EntryControl,
     },
 };

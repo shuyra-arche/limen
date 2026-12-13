@@ -4,6 +4,13 @@
 use core::{fmt::Write, panic::PanicInfo};
 pub use guest_support::{Purpose, declare, platform, run, scenario};
 
+#[cfg(any(
+    limen_handoff = "sbi",
+    all(limen_handoff = "uefi", target_arch = "x86_64")
+))]
+#[doc(hidden)]
+pub use metal_platform::qemu::machine::ImagePublication;
+
 mod input;
 pub use input::Cases;
 pub use limen_server::entry::boot::Boot;
@@ -13,71 +20,71 @@ pub use metal::limen_processor_registers;
 #[cfg(limen_handoff = "sbi")]
 #[doc(hidden)]
 pub use metal::limen_riscv_major;
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+#[doc(hidden)]
+pub use metal_platform::qemu::machine::CacheMaintenance;
+#[cfg(limen_handoff = "uefi")]
+pub use metal_platform::qemu::machine::CounterRegister;
+#[cfg(limen_handoff = "uefi")]
+#[doc(hidden)]
+pub use metal_platform::qemu::machine::DeviceBarrier;
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+#[doc(hidden)]
+pub use metal_platform::qemu::machine::El1Execution;
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+#[doc(hidden)]
+pub use metal_platform::qemu::machine::El1Startup;
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+#[doc(hidden)]
+pub use metal_platform::qemu::machine::El1Terminal;
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+#[doc(hidden)]
+pub use metal_platform::qemu::machine::GicCpuRegisters;
+#[cfg(limen_handoff = "uefi")]
+#[doc(hidden)]
+pub use metal_platform::qemu::machine::MmuRegisters;
+#[cfg(limen_handoff = "uefi")]
+#[doc(hidden)]
+pub use metal_platform::qemu::machine::ProcessorMasking;
+#[cfg(limen_handoff = "uefi")]
+#[doc(hidden)]
+pub use metal_platform::qemu::machine::ProcessorRegisters;
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+pub use metal_platform::qemu::machine::PsciTransport;
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+#[doc(hidden)]
+pub use metal_platform::qemu::machine::VirtualComparator;
+#[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
+#[doc(hidden)]
+pub use metal_platform::qemu::machine::XapicRegisters;
+#[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
+#[doc(hidden)]
+pub use metal_platform::qemu::machine::{LongModeExecution, LongModeStartup, LongModeTerminal};
 #[cfg(limen_handoff = "sbi")]
-pub use metal_platform::riscv64::CounterRegister;
+pub use metal_platform::qemu::riscv64::CounterRegister;
 #[cfg(limen_handoff = "sbi")]
 #[doc(hidden)]
-pub use metal_platform::riscv64::DeviceBarrier;
+pub use metal_platform::qemu::riscv64::DeviceBarrier;
 #[cfg(limen_handoff = "sbi")]
 #[doc(hidden)]
-pub use metal_platform::riscv64::MmuRegisters;
+pub use metal_platform::qemu::riscv64::MmuRegisters;
 #[cfg(limen_handoff = "sbi")]
 #[doc(hidden)]
-pub use metal_platform::riscv64::ProcessorMasking;
+pub use metal_platform::qemu::riscv64::ProcessorMasking;
 #[cfg(limen_handoff = "sbi")]
 #[doc(hidden)]
-pub use metal_platform::riscv64::ProcessorRegisters;
+pub use metal_platform::qemu::riscv64::ProcessorRegisters;
 #[cfg(limen_handoff = "sbi")]
 #[doc(hidden)]
-pub use metal_platform::riscv64::SbiTransport;
+pub use metal_platform::qemu::riscv64::SbiTransport;
 #[cfg(limen_handoff = "sbi")]
 #[doc(hidden)]
-pub use metal_platform::riscv64::SupervisorRegisters;
+pub use metal_platform::qemu::riscv64::SupervisorRegisters;
 #[cfg(limen_handoff = "sbi")]
 #[doc(hidden)]
-pub use metal_platform::riscv64::{
+pub use metal_platform::qemu::riscv64::{
     SupervisorExecution, SupervisorStartup, SupervisorTerminal, rv64_sbi_entry,
 };
-#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub use metal_platform::uefi::CacheMaintenance;
-#[cfg(limen_handoff = "uefi")]
-pub use metal_platform::uefi::CounterRegister;
-#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub use metal_platform::uefi::DeviceBarrier;
-#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub use metal_platform::uefi::El1Execution;
-#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub use metal_platform::uefi::El1Startup;
-#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub use metal_platform::uefi::El1Terminal;
-#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub use metal_platform::uefi::GicCpuRegisters;
-#[cfg(limen_handoff = "uefi")]
-#[doc(hidden)]
-pub use metal_platform::uefi::MmuRegisters;
-#[cfg(limen_handoff = "uefi")]
-#[doc(hidden)]
-pub use metal_platform::uefi::ProcessorMasking;
-#[cfg(limen_handoff = "uefi")]
-#[doc(hidden)]
-pub use metal_platform::uefi::ProcessorRegisters;
-#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-pub use metal_platform::uefi::PsciTransport;
-#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub use metal_platform::uefi::VirtualComparator;
-#[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-#[doc(hidden)]
-pub use metal_platform::uefi::XapicRegisters;
-#[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-#[doc(hidden)]
-pub use metal_platform::uefi::{LongModeExecution, LongModeStartup, LongModeTerminal};
 #[cfg(limen_handoff = "uefi")]
 pub use uefi_fixture::load_major;
 
@@ -109,3 +116,12 @@ pub fn reject(info: &PanicInfo<'_>) -> ! {
 }
 
 mod entry;
+
+#[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
+pub use metal_platform::qemu::machine::limen_virtual_comparator;
+
+#[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
+pub use metal_platform::qemu::machine::limen_gic_cpu_registers;
+
+#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
+pub use metal_platform::qemu::machine::limen_xapic_registers;

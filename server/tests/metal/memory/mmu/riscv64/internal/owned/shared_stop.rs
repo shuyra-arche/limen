@@ -21,7 +21,7 @@ use {
     },
     metal::{
         interrupt::{
-            riscv64::internal::ipi::Receiver,
+            treaty::reception::ipi::Receiver,
             treaty::{Issuance, NotifyProcessor},
         },
         processor::treaty::{Interrupt, RuntimeTrap, Sources},
@@ -64,7 +64,7 @@ pub(super) fn funded_receiver(execution: &'static Resident) {
 }
 
 fn interrupt(slot: &Slot, interrupt: Interrupt<'_>) {
-    use metal::interrupt::riscv64::internal::supervisor::Cause;
+    use metal::interrupt::treaty::reception::supervisor::Cause;
     if interrupt.cause() == Cause::Timer {
         let exec = unsafe { (&*slot.0.get()).resident }.unwrap();
         let (root, comparison): (usize, usize);

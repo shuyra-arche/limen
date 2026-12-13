@@ -68,7 +68,7 @@ checks the captured processor, vector and original in-service receipt before
 acknowledging the interrupt. The IRQ stack excludes ordinary synchronization.
 Terminal entries use their own hardware stacks and require no ordinary local
 lookup.
-[Runtime and stack ownership](../metal/src/processor/execution/dispatch_x86_64/runtime/mod.rs)
+[Runtime and stack ownership](../metal/src/processor/execution/x86_64/adapter/runtime/mod.rs)
 
 ## Failure shutdown
 

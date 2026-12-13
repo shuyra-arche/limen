@@ -1,9 +1,8 @@
 //! Arm architected timebase.
 
-#[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
 pub mod counter;
 pub mod description;
-#[cfg(all(target_arch = "aarch64", target_os = "uefi"))]
+#[cfg(target_arch = "aarch64")]
 mod registers;
-#[cfg(all(target_arch = "aarch64", target_os = "uefi"))]
+#[cfg(target_arch = "aarch64")]
 pub use registers::*;

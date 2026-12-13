@@ -7,7 +7,7 @@ use {
     limen_server::entry::{boot::Boot, hook::Binding},
     metal::{
         boot::treaty::write,
-        interrupt::riscv64::internal::supervisor::Cause,
+        interrupt::treaty::reception::supervisor::Cause,
         processor::treaty::{Interrupt, RuntimeTrap, Sources},
     },
 };

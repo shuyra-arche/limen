@@ -1,9 +1,3 @@
 //! Machine interrupt mechanisms.
 
-pub mod gic;
-pub mod riscv;
-pub mod timer;
-pub mod xapic;
-
-pub mod riscv64;
 pub mod treaty;

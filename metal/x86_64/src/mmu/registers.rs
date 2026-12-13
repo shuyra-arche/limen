@@ -5,7 +5,7 @@ use core::{
     sync::atomic::{Ordering, compiler_fence},
 };
 use metal::memory::mmu::{
-    native::{Maintenance, RootRegister},
+    native::Maintenance,
     x86_64::{Controls, LongModeTranslation, PhysicalFeatures},
 };
 
@@ -18,20 +18,7 @@ unsafe impl LongModeTranslation for Translation {
     fn untagged(controls: Snapshot) -> bool {
         super::description::four_level_untagged(controls)
     }
-    fn root(controls: Snapshot) -> PhysicalAddress {
-        PhysicalAddress::new(controls.cr3 as u64)
-    }
-    fn with_root(format: Format, controls: Snapshot, root: PhysicalAddress) -> Option<Snapshot> {
-        (root.get().is_multiple_of(4096) && root.get() < 1 << format.physical_bits()).then_some(
-            Snapshot {
-                cr3: root.get() as usize,
-                ..controls
-            },
-        )
-    }
-    fn qualify(controls: Snapshot, features: PhysicalFeatures) -> Option<Format> {
-        controls.format(X86Mmu::describe(features.address_size, features.extended))
-    }
+
     unsafe fn controls() -> Controls {
         const EFER: u32 = 0xc000_0080;
         const PAT: u32 = 0x277;
@@ -53,12 +40,38 @@ unsafe impl LongModeTranslation for Translation {
             pat,
         }
     }
+}
 
-    fn flags() -> usize {
+impl Translation {
+    pub(in crate::mmu) fn root(controls: Snapshot) -> PhysicalAddress {
+        PhysicalAddress::new(controls.cr3 as u64)
+    }
+
+    pub(in crate::mmu) fn with_root(
+        format: Format,
+        controls: Snapshot,
+        root: PhysicalAddress,
+    ) -> Option<Snapshot> {
+        (root.get().is_multiple_of(4096) && root.get() < 1 << format.physical_bits()).then_some(
+            Snapshot {
+                cr3: root.get() as usize,
+                ..controls
+            },
+        )
+    }
+
+    pub(in crate::mmu) fn qualify(
+        controls: Snapshot,
+        features: PhysicalFeatures,
+    ) -> Option<Format> {
+        controls.format(X86Mmu::describe(features.address_size, features.extended))
+    }
+
+    pub(in crate::mmu) fn flags() -> usize {
         crate::processor::flags()
     }
 
-    fn features() -> Option<PhysicalFeatures> {
+    pub(in crate::mmu) fn features() -> Option<PhysicalFeatures> {
         (__cpuid(0x8000_0000).eax >= 0x8000_0008).then(|| PhysicalFeatures {
             address_size: __cpuid(0x8000_0008).eax,
             extended: __cpuid(0x8000_0001).edx,
@@ -89,18 +102,6 @@ unsafe impl Maintenance for Translation {
     }
     unsafe fn synchronize_leaf(address: u64) {
         unsafe { synchronize_leaf(address) };
-    }
-}
-
-unsafe impl RootRegister for Translation {
-    unsafe fn read() -> u64 {
-        let root;
-        unsafe { asm!("mov {}, cr3", out(reg) root, options(nostack, nomem, preserves_flags)) };
-        root
-    }
-
-    unsafe fn install(next: u64) {
-        unsafe { install_root(next as usize) };
     }
 }
 

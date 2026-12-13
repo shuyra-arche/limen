@@ -1,9 +1,9 @@
 //! Replace the Major's original entry observation after the native boot jump.
 use super::{Entry, Major, installed, machine, stack_pointer};
 use crate::{
-    interrupt::riscv64::internal::supervisor,
+    interrupt::treaty::reception::supervisor,
     memory::mmu::internal::riscv64::{context::Context, format::Format},
-    processor::{executor::riscv64::entry::status, treaty::entry::EntryControl},
+    processor::{executor::backend::entry::status, treaty::entry::EntryControl},
 };
 use core::{ops::Range, ptr};
 
@@ -42,7 +42,7 @@ impl Major {
             || !stack.end.is_multiple_of(16)
             || self.local.protection().depth().is_some()
             || self.local.runtime.get().is_some()
-            || self.local.cooperative.get().is_some()
+            || self.local.dispatcher.get().is_some()
         {
             return Err(self);
         }
@@ -81,7 +81,7 @@ impl BootEntry {
                 .is_some_and(|entry| entry.native == self.original.native)
             || local.protection().depth().is_some()
             || local.runtime.get().is_some()
-            || local.cooperative.get().is_some()
+            || local.dispatcher.get().is_some()
         {
             return Err(self);
         }

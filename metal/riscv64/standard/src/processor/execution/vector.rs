@@ -1,10 +1,8 @@
 //! Actual VLEN-dependent vector image and native control fields.
 
+use super::component::layout::{Preservation, Registers};
 use core::arch::{asm, global_asm};
-use metal::processor::execution::riscv64::{
-    VS_MASK,
-    extension::{Preservation, Registers},
-};
+use metal::processor::execution::riscv64::VS_MASK;
 
 pub(super) const REGISTERS: Registers = Registers {
     initialize: limen_vector_initialize,

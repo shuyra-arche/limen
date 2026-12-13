@@ -3,6 +3,7 @@
 pub(super) mod absolute;
 pub(super) mod claim;
 pub(super) mod ipi;
+pub mod reception;
 pub(super) mod reminder;
 pub(super) mod route;
 mod source;
@@ -20,5 +21,6 @@ pub use source::{
 pub use stop::StopTimer;
 pub use timer::TimerReceipt;
 
-#[cfg(limen_handoff = "sbi")]
-pub use super::riscv64::internal::supervisor::Supervisor;
+#[cfg(target_arch = "riscv64")]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
+pub use reception::supervisor::Supervisor;

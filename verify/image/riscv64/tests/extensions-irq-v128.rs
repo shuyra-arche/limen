@@ -5,7 +5,7 @@
 #![reexport_test_harness_main = "collected"]
 
 use guest::platform;
-use metal::processor::treaty::extension::Floating;
+use metal_riscv64::processor::execution::component::Floating;
 
 #[path = "../../../../server/tests/basis/execution/extension_irq.rs"]
 mod native;

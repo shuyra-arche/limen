@@ -7,14 +7,13 @@ use crate::processor::entry::x86_64::{
 use crate::processor::{
     entry::x86_64::Descriptor,
     executor::{
+        backend::entry as machine,
         local,
         startup::minor::{self as launch, Minor, StartError},
-        x86_64::entry as machine,
     },
 };
 use crate::{
-    memory::mmu::internal::x86_64::context::Controls,
-    processor::execution::dispatch_x86_64::terminal,
+    memory::mmu::internal::x86_64::context::Controls, processor::execution::backend::terminal,
 };
 use core::{ptr, sync::atomic::Ordering};
 
@@ -125,7 +124,7 @@ pub(in crate::processor::executor) unsafe fn wake_minor(
 }
 
 unsafe extern "sysv64" fn finish(processor: usize, slot: *const ()) -> ! {
-    unsafe { super::local::clear_local() };
+    unsafe { super::super::registers::chosen().install(0) };
     // The major CPU has already published the complete, immutable diagnostic IDT.
     terminal::load_idt();
     assert!(super::entry::matches_identity(processor));

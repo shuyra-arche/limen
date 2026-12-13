@@ -1,9 +1,14 @@
 //! Machine execution representations and their native operations.
 
+pub(in crate::processor) mod transfer;
+pub use transfer::{NativeFrame, NativeSwitch};
+mod user;
+pub use user::NativeUser;
 pub mod arm;
 pub mod riscv64;
 pub mod x86_64;
 
+#[path = "dispatcher/accounting.rs"]
 pub(super) mod accounting;
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 pub(super) mod continuation;
@@ -14,6 +19,7 @@ pub(super) mod continuation;
         reason = "only a native dispatcher produces Leave receipts for settlement"
     )
 )]
+#[path = "dispatcher/departure.rs"]
 pub(super) mod departure;
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 pub(super) mod dispatcher;
@@ -24,17 +30,10 @@ pub(crate) mod terminal;
 #[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
 pub(super) mod unavailable;
 
-#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-pub(crate) mod dispatch_aarch64;
-#[cfg(limen_handoff = "sbi")]
-pub(crate) mod dispatch_riscv64;
-#[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-pub(crate) mod dispatch_x86_64;
-
-// Native execution is selected once.
-#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-pub(super) use self::dispatch_aarch64 as backend;
-#[cfg(limen_handoff = "sbi")]
-pub(super) use self::dispatch_riscv64 as backend;
-#[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-pub(super) use self::dispatch_x86_64 as backend;
+// Only the callback ABI is fixed here. Each Image binds its provider
+// through the typed operations accepted by that ABI.
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
+#[cfg_attr(target_arch = "aarch64", path = "arm/adapter/mod.rs")]
+#[cfg_attr(target_arch = "riscv64", path = "riscv64/adapter/mod.rs")]
+#[cfg_attr(target_arch = "x86_64", path = "x86_64/adapter/mod.rs")]
+pub(crate) mod backend;

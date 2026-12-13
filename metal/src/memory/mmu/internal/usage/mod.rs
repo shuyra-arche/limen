@@ -19,9 +19,11 @@ mod edit;
 mod firmware_branch;
 mod installation;
 mod local;
-#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+#[cfg(target_arch = "aarch64")]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 mod owned_lower;
-#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+#[cfg(target_arch = "aarch64")]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 pub use owned_lower::LowerSwitch;
 mod path;
 mod peer;
@@ -162,7 +164,8 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
     /// The predecessor and entire original shared subtree remain stable
     /// and retained until native withdrawal and settlement. Keep the
     /// independently held Upper and the admitted high switch path live.
-    #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+    #[cfg(target_arch = "aarch64")]
+    #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
     pub unsafe fn prepare_boot_lower(
         table: &'static TableStore<M>,
         id: TableId,
@@ -174,7 +177,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
         let branch = BorrowedBranch {
             original: previous.root().ok_or(SwitchError::Scope)?,
             index: 0,
-            descriptor: unsafe { control.boot_lower_branch(table.format, original) }?,
+            descriptor: unsafe { control.original_branch(table.format, original, 0) }?,
         };
         unsafe { Self::retain(table, id, control, mode, Some(branch)) }
     }
@@ -263,7 +266,8 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         self.translations != 0
     }
 
-    #[cfg(limen_handoff = "sbi")]
+    #[cfg(target_arch = "riscv64")]
+    #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
     pub(super) fn installed_format(&self) -> InternalFormat {
         self.tree.root.table.format
     }

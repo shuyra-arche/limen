@@ -12,10 +12,10 @@ mod bound {
     use crate::model::PhysicalAddress;
     use core::marker::PhantomData;
 
-    type Controls = <Native<'static> as NativeInstallation>::Controls;
-    type Profile = <Native<'static> as NativeInstallation>::Profile;
+    type Controls = <Native as NativeInstallation>::Controls;
+    type Profile = <Native as NativeInstallation>::Profile;
     #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-    type Preparation = <Native<'static> as NativeInstallation>::Preparation;
+    type Preparation = <Native as NativeInstallation>::Preparation;
 
     /// Copyable description of the native state of one admitted local scope.
     /// Installation requires the original authority, table trees and continuity.
@@ -52,7 +52,8 @@ mod bound {
 
         /// The original live RV64 interrupt already verifies its processor
         /// and masked native entry; it does not grant ordinary protection.
-        #[cfg(limen_handoff = "sbi")]
+        #[cfg(target_arch = "riscv64")]
+        #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
         pub(crate) fn is_current_on_interrupt(
             self,
             interrupt: &crate::processor::treaty::Interrupt<'_>,
@@ -93,7 +94,7 @@ mod bound {
     /// Only its native admission may establish this local installation scope.
     #[must_use]
     pub struct LocalContext<'scope> {
-        native: Native<'scope>,
+        native: Native,
         installation: Installation<Controls>,
         local: PhantomData<(&'scope (), *mut ())>,
     }
@@ -102,7 +103,7 @@ mod bound {
         #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
         pub(in crate::memory::mmu::internal) fn bind(
             processor: usize,
-            native: Native<'scope>,
+            native: Native,
             initial: Controls,
         ) -> Self {
             Self {
@@ -167,7 +168,7 @@ mod bound {
             &mut self,
             expected: Context,
             requested: Context,
-            supports: impl FnOnce(&Native<'scope>, Controls, Controls) -> bool,
+            supports: impl FnOnce(&Native, Controls, Controls) -> bool,
         ) -> Result<(), SwitchError> {
             Native::check(self.installation.processor())?;
             let previous = self
@@ -189,7 +190,8 @@ mod bound {
             Ok(())
         }
 
-        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
+        #[cfg(target_arch = "aarch64")]
+        #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
         pub(in crate::memory::mmu::internal) fn prepare_owned_lower(
             &self,
             table: InternalFormat,
@@ -197,7 +199,7 @@ mod bound {
         ) -> Result<Context, SwitchError> {
             let (native, previous) = self.confirmed_native()?;
             native
-                .prepare_owned_lower(previous, table, root)
+                .prepare_peer(previous, table, root)
                 .map(|controls| self.describe(controls))
                 .ok_or(SwitchError::Scope)
         }
@@ -394,7 +396,7 @@ mod bound {
         /// observing nor borrowing the native scope grants another installation.
         pub(in crate::memory::mmu::internal) fn confirmed_native(
             &self,
-        ) -> Result<(&Native<'scope>, Controls), SwitchError> {
+        ) -> Result<(&Native, Controls), SwitchError> {
             Native::check(self.installation.processor())?;
             let previous = self
                 .installation

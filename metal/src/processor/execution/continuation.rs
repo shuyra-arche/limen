@@ -1,13 +1,11 @@
 //! Original cooperative and retained asynchronous continuation storage.
 
+use crate::processor::execution::transfer;
 use core::{cell::UnsafeCell, ops::Range};
 
-use crate::processor::treaty::{
-    ProcessorId,
-    execution::{NativeFrame, NativeSwitch},
-};
+use crate::processor::treaty::ProcessorId;
 
-use super::backend::continuation::{Frame, Saved};
+use super::backend::{Frame, Saved};
 
 #[cfg(target_arch = "riscv64")]
 use crate::processor::treaty::PageFaultReport;
@@ -24,18 +22,18 @@ impl Suspension {
     }
 
     fn valid_for(&self, processor: ProcessorId, span: &Range<usize>) -> bool {
-        self.processor == processor && self.frame.valid_for(span)
+        self.processor == processor && (transfer::current().valid_for)(&self.frame, span)
     }
 
-    pub(super) unsafe fn resume(&self, dispatcher: &Continuation) {
-        unsafe { self.frame.resume(dispatcher.saved.get()) };
+    pub(super) unsafe fn resume(&self, dispatcher: &super::dispatcher::Context) {
+        unsafe { dispatcher.resume(&self.frame) };
     }
 }
 
 /// One continuation in the actual linked machine's native save shape.
 /// Its consumer owns every access and keeps its stack alive until departure.
 pub struct Continuation {
-    saved: UnsafeCell<Saved>,
+    pub(super) saved: UnsafeCell<Saved>,
     suspension: UnsafeCell<Option<Held>>,
 }
 
@@ -49,20 +47,9 @@ enum Held {
 impl Continuation {
     pub const fn new() -> Self {
         Self {
-            saved: UnsafeCell::new(<Saved as NativeSwitch>::EMPTY),
+            saved: UnsafeCell::new(Saved::EMPTY),
             suspension: UnsafeCell::new(None),
         }
-    }
-
-    pub(super) unsafe fn switch(&self, incoming: &Self, argument: *const ()) {
-        unsafe { Saved::switch(self.saved.get(), incoming.saved.get(), argument) };
-    }
-
-    /// # Safety
-    /// The caller owns the suspended dispatcher under the current return
-    /// relation. No native write may overlap the returned borrow.
-    pub(in crate::processor::execution) unsafe fn saved(&self) -> &Saved {
-        unsafe { &*self.saved.get() }
     }
 
     /// Retain the exact interrupted continuation once.
@@ -133,12 +120,16 @@ impl Continuation {
     /// Requires exclusive use of an inactive context and a live stack extent.
     pub unsafe fn prepare(&self, stack: usize, entry: extern "C" fn(*const ()) -> !) {
         assert!(stack.is_multiple_of(16));
-        unsafe { self.saved.get().write(Saved::initial(stack, entry)) };
+        unsafe {
+            self.saved
+                .get()
+                .write((transfer::current().initial)(stack, entry))
+        };
     }
 
     /// Requires an inactive context with no permitted future entry.
     pub unsafe fn retire(&self) {
-        unsafe { self.saved.get().write(<Saved as NativeSwitch>::EMPTY) };
+        unsafe { self.saved.get().write(Saved::EMPTY) };
         unsafe {
             *self.suspension.get() = None;
         }

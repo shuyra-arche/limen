@@ -2,7 +2,6 @@
 
 use core::time::Duration;
 
-#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 use crate::processor::treaty::Interrupt;
 use crate::processor::treaty::{ProcessorId, try_current_processor};
 
@@ -10,7 +9,7 @@ use super::super::counter::{
     Counter,
     rate::{Rounding::Floor, duration, later_count},
 };
-#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
+
 use super::counter::BindError;
 use super::counter::Register;
 
@@ -53,7 +52,6 @@ impl Clock {
     }
 }
 
-#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 impl Clock {
     /// Bind the original native source and its checked nominal rate.
     ///

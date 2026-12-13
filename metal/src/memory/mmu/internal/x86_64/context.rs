@@ -11,7 +11,8 @@ pub struct Controls {
     pub pat: Option<u64>,
 }
 
-#[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
+#[cfg(target_arch = "x86_64")]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 impl Controls {
     pub fn four_level_untagged(self) -> bool {
         (crate::memory::mmu::native_ops::x86_translation().untagged)(self)

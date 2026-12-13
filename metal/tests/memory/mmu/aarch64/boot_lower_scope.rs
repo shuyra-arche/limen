@@ -1,5 +1,6 @@
 //! Exercise the pure native admission rules without claiming continuity of a rejected root.
-use super::{Boot, InternalFormat, LocalContext, NativeInstallation, PhysicalAddress};
+use super::{Predecessor as Boot, LocalContext, PhysicalAddress};
+use crate::memory::mmu::internal::{InternalFormat,native_installation::NativeInstallation};
 
 impl LocalContext<'_> {
     pub(crate) fn verify_boot_lower_scope(&self, target: PhysicalAddress,format:InternalFormat) {
@@ -9,7 +10,7 @@ impl LocalContext<'_> {
         };
         assert_ne!(active.ttbr0, original.ttbr0);
         assert_ne!(target.get(), original.ttbr0);
-        assert!(matches!(format,InternalFormat::Aarch64(f) if f.profile==native.profile()));
+        assert_eq!(format.profile(),Some(native.profile()));
         // The original boot controls admit the same physical page and format.
         // Only its use as a successor of the newly installed Lower is refused.
         let request = native.prepare_table(original, format, target).unwrap();

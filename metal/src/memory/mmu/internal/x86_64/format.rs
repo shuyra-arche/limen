@@ -49,6 +49,14 @@ impl Format {
     pub const fn pat(self) -> u64 {
         self.pat
     }
+    /// # Safety
+    /// The original owner must have established User leaf authority
+    /// and excluded User access in all borrowed firmware branches.
+    pub const unsafe fn with_user_branches(mut self, enabled: bool) -> Self {
+        self.user_branches = enabled;
+        self
+    }
+
     pub const fn user_branches(self) -> bool {
         self.user_branches
     }

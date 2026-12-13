@@ -9,62 +9,8 @@ use ::uefi::{
 };
 use core::ops::Range;
 
-#[cfg(target_arch = "aarch64")]
-pub use metal_aarch64::cache::Cache as CacheMaintenance;
-#[cfg(target_arch = "aarch64")]
-pub use metal_aarch64::chrono::VirtualCounter as CounterRegister;
-#[cfg(target_arch = "aarch64")]
-pub use metal_aarch64::device::Barrier as DeviceBarrier;
-#[cfg(target_arch = "aarch64")]
-pub use metal_aarch64::firmware::ArmSmccc as PsciTransport;
-#[cfg(target_arch = "aarch64")]
-pub use metal_aarch64::interrupt::gic::SystemRegisters as GicCpuRegisters;
-#[cfg(target_arch = "aarch64")]
-pub use metal_aarch64::interrupt::timer::VirtualComparator;
-#[cfg(target_arch = "aarch64")]
-pub use metal_aarch64::mmu::Translation as MmuRegisters;
-#[cfg(target_arch = "aarch64")]
-pub use metal_aarch64::processor::Native as ProcessorMasking;
-#[cfg(target_arch = "aarch64")]
-pub use metal_aarch64::processor::execution::El1Execution;
-#[cfg(target_arch = "aarch64")]
-pub use metal_aarch64::processor::local::Registers as ProcessorRegisters;
-#[cfg(target_arch = "aarch64")]
-pub use metal_aarch64::processor::startup::El1Startup;
-#[cfg(target_arch = "aarch64")]
-pub use metal_aarch64::processor::terminal::El1Terminal;
-#[cfg(target_arch = "x86_64")]
-pub use metal_x86_64::chrono::Tsc as CounterRegister;
-#[cfg(target_arch = "x86_64")]
-pub use metal_x86_64::interrupt::xapic::LocalRegisters as XapicRegisters;
-#[cfg(target_arch = "x86_64")]
-pub use metal_x86_64::mmu::Translation as MmuRegisters;
-#[cfg(target_arch = "x86_64")]
-pub use metal_x86_64::processor::Native as ProcessorMasking;
-#[cfg(target_arch = "x86_64")]
-pub use metal_x86_64::processor::execution::LongModeExecution;
-#[cfg(target_arch = "x86_64")]
-pub use metal_x86_64::processor::local::Registers as ProcessorRegisters;
-#[cfg(target_arch = "x86_64")]
-pub use metal_x86_64::processor::startup::LongModeStartup;
-#[cfg(target_arch = "x86_64")]
-pub use metal_x86_64::processor::terminal::LongModeTerminal;
-
 mod devicetree;
 pub use devicetree::copy_device_tree;
-
-/// Read the executing processor identifier used at the selected firmware entry.
-///
-/// # Safety
-/// The image is running at the AArch64 firmware EL1 or the x86_64 legacy
-/// APIC entry. The Server still qualifies the processor at its native entry.
-#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
-pub unsafe fn boot_processor() -> usize {
-    #[cfg(target_arch = "aarch64")]
-    return unsafe { metal_aarch64::processor::local::affinity() };
-    #[cfg(target_arch = "x86_64")]
-    return metal_x86_64::processor::local::initial_apic_id();
-}
 
 /// Read the image extent while the loader's identity map is still in effect.
 pub fn loaded_image() -> Result<Range<u64>, Status> {

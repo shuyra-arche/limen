@@ -91,10 +91,13 @@ mod local;
 #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
 pub use local::LocalTimer;
 #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
+#[doc(hidden)]
+pub mod operations;
+#[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
 mod virtual_timer;
 #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
 #[doc(hidden)]
-pub use metal::interrupt::timer::ComparatorOperations;
+pub use operations::ComparatorOperations;
 #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
 pub use virtual_timer::VirtualTimer;
 
@@ -103,3 +106,6 @@ pub use metal::interrupt::treaty::ReceptionFailure;
 
 mod programming;
 pub use programming::{Failure, State};
+
+#[cfg(all(target_arch = "aarch64", target_os = "uefi"))]
+pub mod registers;

@@ -16,6 +16,16 @@ pub struct Context(pub(super) u64);
 impl Context {
     pub const BARE: Self = Self(0);
 
+    /// Preserve all bits of a hardware readback, including unsupported values.
+    /// This observation cannot establish installation authority.
+    ///
+    /// # Safety
+    /// Supply the exact SATP readback from the executing hart. A value
+    /// outside the supported profiles is only valid for observation.
+    pub const unsafe fn observed(bits: u64) -> Self {
+        Self(bits)
+    }
+
     pub const fn bits(self) -> u64 {
         self.0
     }
@@ -30,7 +40,8 @@ impl Context {
     }
 }
 
-#[cfg(limen_handoff = "sbi")]
+#[cfg(target_arch = "riscv64")]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 impl Context {
     pub fn paged(mode: Format, root: PhysicalAddress) -> Option<Self> {
         (crate::memory::mmu::native_ops::riscv_translation().paged)(mode, root)

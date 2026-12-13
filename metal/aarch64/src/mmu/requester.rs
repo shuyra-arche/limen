@@ -83,7 +83,6 @@ unsafe impl RequesterProvider for smmu::Controller<'static> {
                     smmu::registers(node).ok().flatten()
                 })
             }
-            #[cfg(target_arch = "x86_64")]
             Route::Acpi(..) => Err(Error::Scope),
         }
     }

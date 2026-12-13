@@ -2,6 +2,18 @@ use core::alloc::Layout;
 
 use super::bootstrap::bump::Bump;
 
+// The Host allocator fixture supplies ordinary coherent process memory.
+// It checks writer ordering only. No guest instruction fetch occurs here.
+struct HostRam;
+
+unsafe impl metal::memory::cache::InstructionPublication for HostRam {
+    unsafe fn publish(_: *const u8, _: usize) {
+        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+metal::limen_instruction_publication!(HostRam);
+
 #[test]
 fn reserves_aligned_disjoint_ranges_inside_the_owned_interval() {
     let mut allocator = Bump::new(0x1008..0x3100).unwrap();

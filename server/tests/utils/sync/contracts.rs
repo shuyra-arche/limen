@@ -94,7 +94,7 @@ pub fn replace_frame(
     #[cfg(target_arch = "x86_64")] native: &metal::processor::execution::x86_64::ExecutionSet,
     #[cfg(target_arch = "riscv64")] native: &metal::processor::execution::riscv64::ExecutionSet,
 ) {
-    let _ = native.project_dispatcher;
+    let _ = native.transfer.project;
 }
 
 #[cfg(contract = "firmware-service-forge")]

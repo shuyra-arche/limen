@@ -1,17 +1,13 @@
 //! Native local address and stack controls.
 
-use super::super::registers;
 use crate::processor::local::ExtensionWindow;
-use core::{mem::offset_of, ptr};
+use core::mem::offset_of;
 
 use crate::{
-    interrupt::riscv64::internal::supervisor::Delivery,
+    interrupt::treaty::reception::supervisor::Delivery,
     processor::{
         executor::local::{Executor, ordinary_storage},
-        treaty::{
-            ProcessorId,
-            local::{LocalAddress, LocalRegisters},
-        },
+        treaty::ProcessorId,
     },
 };
 
@@ -49,33 +45,10 @@ pub(crate) fn current_delivery() -> Option<(ProcessorId, &'static Delivery)> {
 /// Read the installed address while the original ordinary entry still owns TP.
 /// Runtime uses it to bind the next vector to the same resident storage.
 pub(in crate::processor) fn trap_storage_address() -> usize {
-    Native::address()
+    unsafe { super::super::registers::chosen().address() }
 }
 
 /// A verified ordinary hart has no native extension window to preserve.
 pub(in crate::processor) fn trap_storage_integer() -> bool {
     ordinary_storage().is_some_and(|resident| unsafe { resident.native.integer() })
-}
-
-pub(in crate::processor::executor) struct Native;
-
-// The local register names the exact supplied resident storage.
-unsafe impl LocalAddress for Native {
-    type Storage = Storage;
-
-    fn address() -> usize {
-        unsafe { registers::chosen().address() }
-    }
-}
-
-// Startup installs this same storage and observes the actual machine stack.
-unsafe impl LocalRegisters for Native {
-    unsafe fn install(storage: &'static Self::Storage) {
-        let address = ptr::from_ref(storage).expose_provenance();
-        unsafe { registers::chosen().install(address) };
-    }
-
-    fn stack_pointer() -> usize {
-        registers::chosen().stack_pointer()
-    }
 }
