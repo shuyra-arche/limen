@@ -12,7 +12,7 @@ use metal::processor::{
     entry::riscv64::{Entry as EntryRegisters, MajorArrival, Observation, TerminalSet},
     execution::riscv64::{Callbacks, ExecutionSet, Frame, Saved},
 };
-use metal_platform::riscv64::{
+use metal_platform::qemu::riscv64::{
     DTB_WINDOW_END, IMAGE_LOAD, SupervisorExecution, SupervisorTerminal, rv64_sbi_entry,
 };
 use metal_riscv64::processor::{

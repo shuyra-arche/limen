@@ -17,9 +17,9 @@ use metal::firmware::uefi::AcpiInput;
 use metal::firmware::uefi::{DeviceTree as LoaderTree, Loader};
 use metal::model::{PhysicalAddress, PhysicalRange};
 use metal::processor::Masking;
-use metal_platform::uefi as handoff;
 #[doc(hidden)]
-pub use metal_platform::uefi::ProcessorMasking;
+pub use metal_platform::qemu::machine::ProcessorMasking;
+use metal_platform::uefi as handoff;
 pub use uefi::Status;
 use uefi::mem::memory_map::{MemoryMap, MemoryMapRef};
 

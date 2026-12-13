@@ -14,7 +14,7 @@ pub fn capture() -> Option<DeviceTree<'static>> {
 }
 
 pub fn processor() -> usize {
-    unsafe { metal_platform::uefi::boot_processor() }
+    unsafe { metal_platform::qemu::machine::boot_processor() }
 }
 
 pub fn write_byte(byte: u8) -> bool {

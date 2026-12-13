@@ -2,7 +2,7 @@
 #![no_main]
 
 use core::{fmt::Write, panic::PanicInfo};
-use metal_platform::riscv64::{
+use metal_platform::qemu::riscv64::{
     DTB_WINDOW_END, IMAGE_LOAD, MmuRegisters, ProcessorMasking, ProcessorRegisters, SbiTransport,
     SupervisorExecution, SupervisorStartup, SupervisorTerminal, rv64_sbi_entry,
 };
@@ -29,8 +29,8 @@ const PREFIX: usize = NODES - 1;
 
 rv64_sbi_entry!();
 metal::limen_riscv_execution!(SupervisorExecution);
-metal::limen_supervisor_interrupts!(metal_platform::riscv64::SupervisorRegisters);
-metal::limen_device_barrier!(metal_platform::riscv64::DeviceBarrier);
+metal::limen_supervisor_interrupts!(metal_platform::qemu::riscv64::SupervisorRegisters);
+metal::limen_device_barrier!(metal_platform::qemu::riscv64::DeviceBarrier);
 metal::limen_riscv_major!(
     stack: 64 * 1024,
     supply: limen_server::utils::sync::treaty::Supply<{NODES}>,

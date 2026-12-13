@@ -2,8 +2,7 @@
 
 //! Machine combinations available to trusted images.
 
-#[cfg(all(target_arch = "riscv64", target_os = "none"))]
-pub mod riscv64;
+pub mod qemu;
 
 #[cfg(target_os = "uefi")]
 pub mod uefi;

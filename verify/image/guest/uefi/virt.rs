@@ -26,7 +26,7 @@ use {
 };
 
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use metal_platform::uefi::PsciTransport;
+use metal_platform::qemu::machine::PsciTransport;
 
 use super::extent;
 
@@ -133,7 +133,7 @@ pub fn terminal_registers() -> metal::model::PhysicalRange {
 }
 
 pub fn processor() -> usize {
-    unsafe { metal_platform::uefi::boot_processor() }
+    unsafe { metal_platform::qemu::machine::boot_processor() }
 }
 
 pub(super) fn capture() -> Result<Option<&'static [u8]>, Status> {
@@ -249,9 +249,10 @@ fn inspect_firmware(tree: &DeviceTree<'_>, major: usize) -> Psci {
             .covers(extent(0x080a_0000, 0x080c_0000))
     );
     assert!(unsafe { cpu_interface::available() });
-    let _counter =
-        unsafe { VirtualCounter::admit::<metal_platform::uefi::CounterRegister>(counter, major) }
-            .expect("live generic timer frequency");
+    let _counter = unsafe {
+        VirtualCounter::admit::<metal_platform::qemu::machine::CounterRegister>(counter, major)
+    }
+    .expect("live generic timer frequency");
     psci
 }
 

@@ -43,14 +43,14 @@ UEFI images define `limen_processor_registers!`, `limen_mmu_maintenance!` and th
 native `limen_mmu_root!` or `limen_cache_publication!` operation selected by the
 entry profile, then pass their statically supplied `MajorMaterial` at handoff.
 AArch64 images select the native major and minor EL1 entry with
-`limen_arm_startup!(metal_platform::uefi::El1Startup)`. This selection
+`limen_arm_startup!(metal_platform::qemu::machine::El1Startup)`. This selection
 uses the original Server launch record. The Backend captures the EL1
 controls and cleans the released record before the Server requests PSCI wake.
 AArch64 images select the terminal vectors and fault-register readback with
-`limen_arm_terminal!(metal_platform::uefi::El1Terminal)`. The Server supplies
+`limen_arm_terminal!(metal_platform::qemu::machine::El1Terminal)`. The Server supplies
 the original emergency stack claim and diagnostic reporter.
 They bind the AAPCS64 continuation, EL1 IRQ frame and EL0 integer entry with
-`limen_arm_execution!(metal_platform::uefi::El1Execution)`. The Server supplies
+`limen_arm_execution!(metal_platform::qemu::machine::El1Execution)`. The Server supplies
 the original IRQ stack, dispatch and return authority.
 AArch64 images select the GIC Group 1 CPU registers with
 `limen_gic_cpu_registers!` and the original virtual timer comparator with

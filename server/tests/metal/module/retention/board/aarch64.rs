@@ -7,7 +7,7 @@ use metal::{
     },
     processor::description::aarch64::cpu::Aarch64Cpus,
 };
-use metal_platform::uefi::PsciTransport;
+use metal_platform::qemu::machine::PsciTransport;
 use uefi::Status;
 
 #[path = "../../../../../../verify/image/guest/uefi/pl011.rs"]
@@ -49,7 +49,7 @@ pub fn capture() -> Option<LoaderTree<'static>> {
 }
 
 pub fn processor() -> usize {
-    unsafe { metal_platform::uefi::boot_processor() }
+    unsafe { metal_platform::qemu::machine::boot_processor() }
 }
 
 pub fn write_byte(byte: u8) -> bool {

@@ -9,7 +9,10 @@ use metal::model::{PhysicalAddress, PhysicalRange};
 use metal::{
     description::treaty::devicetree::DeviceTree, firmware::uefi::DeviceTree as LoaderTree,
 };
-use metal_platform::uefi::{self as platform, FinalMap, ProcessorMasking};
+use metal_platform::{
+    qemu::machine::{self, ProcessorMasking},
+    uefi::{self as platform, FinalMap},
+};
 use uefi::Status;
 use {
     limen_server::{
@@ -23,35 +26,35 @@ use {
     },
 };
 
-metal::limen_processor_registers!(platform::ProcessorRegisters);
+metal::limen_processor_registers!(machine::ProcessorRegisters);
 #[cfg(target_arch = "aarch64")]
-metal::limen_arm_startup!(platform::El1Startup);
+metal::limen_arm_startup!(machine::El1Startup);
 #[cfg(target_arch = "aarch64")]
-metal::limen_arm_terminal!(platform::El1Terminal);
+metal::limen_arm_terminal!(machine::El1Terminal);
 #[cfg(target_arch = "aarch64")]
-metal::limen_arm_execution!(platform::El1Execution);
+metal::limen_arm_execution!(machine::El1Execution);
 #[cfg(target_arch = "x86_64")]
-metal::limen_x86_startup!(platform::LongModeStartup);
+metal::limen_x86_startup!(machine::LongModeStartup);
 #[cfg(target_arch = "x86_64")]
-metal::limen_x86_terminal!(platform::LongModeTerminal);
+metal::limen_x86_terminal!(machine::LongModeTerminal);
 #[cfg(target_arch = "x86_64")]
-metal::limen_x86_execution!(platform::LongModeExecution);
-metal::limen_mmu_maintenance!(platform::MmuRegisters);
+metal::limen_x86_execution!(machine::LongModeExecution);
+metal::limen_mmu_maintenance!(machine::MmuRegisters);
 #[cfg(target_arch = "x86_64")]
-metal::limen_mmu_root!(platform::MmuRegisters);
+metal::limen_mmu_root!(machine::MmuRegisters);
 #[cfg(target_arch = "x86_64")]
-metal::limen_x86_translation!(platform::MmuRegisters);
+metal::limen_x86_translation!(machine::MmuRegisters);
 #[cfg(target_arch = "x86_64")]
-metal_platform::uefi::limen_xapic_registers!(platform::XapicRegisters);
+metal_platform::qemu::machine::limen_xapic_registers!(machine::XapicRegisters);
 #[cfg(target_arch = "aarch64")]
-metal::limen_cache_publication!(platform::CacheMaintenance);
-metal::limen_device_barrier!(platform::DeviceBarrier);
+metal::limen_cache_publication!(machine::CacheMaintenance);
+metal::limen_device_barrier!(machine::DeviceBarrier);
 #[cfg(target_arch = "aarch64")]
-metal::limen_arm_translation!(platform::MmuRegisters);
+metal::limen_arm_translation!(machine::MmuRegisters);
 #[cfg(target_arch = "aarch64")]
-metal_platform::uefi::limen_gic_cpu_registers!(platform::GicCpuRegisters);
+metal_platform::qemu::machine::limen_gic_cpu_registers!(machine::GicCpuRegisters);
 #[cfg(target_arch = "aarch64")]
-metal_platform::uefi::limen_virtual_comparator!(platform::VirtualComparator);
+metal_platform::qemu::machine::limen_virtual_comparator!(machine::VirtualComparator);
 
 #[path = "../../../../server/tests/utils/sync/native.rs"]
 mod local;
@@ -112,12 +115,12 @@ fn main() -> Status {
         device_tree: tree,
         acpi,
     };
-    unsafe { diagnostic::major(platform::boot_processor(), &input, &TERMINAL, &MATERIAL) }
+    unsafe { diagnostic::major(machine::boot_processor(), &input, &TERMINAL, &MATERIAL) }
 }
 
 fn receive(admission: diagnostic::Admission<'_>) -> ! {
     let mut boot = Boot::from_major(admission);
-    assert_eq!(boot.processor(), unsafe { platform::boot_processor() });
+    assert_eq!(boot.processor(), unsafe { machine::boot_processor() });
     assert_eq!(boot.stack_range(), STACK.range());
     assert!(boot.take_major().is_some());
     assert!(boot.take_major().is_none());

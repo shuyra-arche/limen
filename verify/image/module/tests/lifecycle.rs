@@ -39,37 +39,43 @@ guest::declare!(platform::Platform {
 });
 
 #[cfg(target_os = "uefi")]
-metal::limen_processor_registers!(metal_platform::uefi::ProcessorRegisters);
+metal::limen_processor_registers!(metal_platform::qemu::machine::ProcessorRegisters);
 #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
-metal::limen_arm_startup!(metal_platform::uefi::El1Startup);
+metal::limen_arm_startup!(metal_platform::qemu::machine::El1Startup);
 #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
-metal::limen_arm_terminal!(metal_platform::uefi::El1Terminal);
+metal::limen_arm_terminal!(metal_platform::qemu::machine::El1Terminal);
 #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
-metal::limen_arm_execution!(metal_platform::uefi::El1Execution);
+metal::limen_arm_execution!(metal_platform::qemu::machine::El1Execution);
 #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
-metal::limen_x86_startup!(metal_platform::uefi::LongModeStartup);
+metal::limen_x86_startup!(metal_platform::qemu::machine::LongModeStartup);
 #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
-metal::limen_x86_terminal!(metal_platform::uefi::LongModeTerminal);
+metal::limen_x86_terminal!(metal_platform::qemu::machine::LongModeTerminal);
 #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
-metal::limen_x86_execution!(metal_platform::uefi::LongModeExecution);
+metal::limen_x86_execution!(metal_platform::qemu::machine::LongModeExecution);
 #[cfg(target_os = "uefi")]
-metal::limen_mmu_maintenance!(metal_platform::uefi::MmuRegisters);
+metal::limen_mmu_maintenance!(metal_platform::qemu::machine::MmuRegisters);
 #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
-metal::limen_mmu_root!(metal_platform::uefi::MmuRegisters);
+metal::limen_mmu_root!(metal_platform::qemu::machine::MmuRegisters);
 #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
-metal::limen_x86_translation!(metal_platform::uefi::MmuRegisters);
+metal::limen_x86_translation!(metal_platform::qemu::machine::MmuRegisters);
 #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
-metal_platform::uefi::limen_xapic_registers!(metal_platform::uefi::XapicRegisters);
+metal_platform::qemu::machine::limen_xapic_registers!(
+    metal_platform::qemu::machine::XapicRegisters
+);
 #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
-metal::limen_cache_publication!(metal_platform::uefi::CacheMaintenance);
+metal::limen_cache_publication!(metal_platform::qemu::machine::CacheMaintenance);
 #[cfg(target_os = "uefi")]
-metal::limen_device_barrier!(metal_platform::uefi::DeviceBarrier);
+metal::limen_device_barrier!(metal_platform::qemu::machine::DeviceBarrier);
 #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
-metal::limen_arm_translation!(metal_platform::uefi::MmuRegisters);
+metal::limen_arm_translation!(metal_platform::qemu::machine::MmuRegisters);
 #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
-metal_platform::uefi::limen_gic_cpu_registers!(metal_platform::uefi::GicCpuRegisters);
+metal_platform::qemu::machine::limen_gic_cpu_registers!(
+    metal_platform::qemu::machine::GicCpuRegisters
+);
 #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
-metal_platform::uefi::limen_virtual_comparator!(metal_platform::uefi::VirtualComparator);
+metal_platform::qemu::machine::limen_virtual_comparator!(
+    metal_platform::qemu::machine::VirtualComparator
+);
 
 #[cfg(target_os = "uefi")]
 #[uefi::entry]
