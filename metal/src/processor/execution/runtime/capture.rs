@@ -24,7 +24,22 @@ pub struct Interrupt<'frame> {
     local: PhantomData<*mut ()>,
 }
 
-impl Interrupt<'_> {
+impl<'frame> Interrupt<'frame> {
+    fn new(
+        processor: ProcessorId,
+        source: Source,
+        frame: &'frame mut Frame,
+        returning: &'frame mut Option<Return>,
+    ) -> Self {
+        Self {
+            processor,
+            source,
+            frame,
+            returning,
+            local: PhantomData,
+        }
+    }
+
     pub fn processor(&self) -> ProcessorId {
         self.processor
     }
@@ -59,13 +74,12 @@ impl RuntimeTrap {
         source: Source,
     ) {
         let mut returning = None;
-        self.handle(Capture::Interrupt(Interrupt {
+        self.handle(Capture::Interrupt(Interrupt::new(
             processor,
             source,
             frame,
-            returning: &mut returning,
-            local: PhantomData,
-        }));
+            &mut returning,
+        )));
         if let Some(returning) = returning {
             // The dispatch adapter has checked the native frame and original local entry.
             unsafe { returning.complete(processor, frame) };

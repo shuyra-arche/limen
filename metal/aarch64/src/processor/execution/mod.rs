@@ -28,7 +28,7 @@ const _: () = {
     assert!(size_of::<Saved>() == 256);
     assert!(size_of::<Frame>() == 1168);
     assert!(size_of::<UserFrame>() == 288);
-    assert!(core::mem::offset_of!(UserFrame, stack) == 248);
+    assert!(core::mem::offset_of!(user::Registers, stack) == 248);
 };
 
 pub struct El1Execution;
@@ -39,6 +39,7 @@ unsafe impl Execution for El1Execution {
         profile::ready()
     }
     type Capture = Frame;
+    type User = user::Registers;
 
     const VECTORS: Vectors = irq::vectors;
     const ENTER_USER: unsafe extern "C" fn(*mut UserFrame) = user::enter;

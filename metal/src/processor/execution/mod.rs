@@ -2,6 +2,8 @@
 
 pub(in crate::processor) mod transfer;
 pub use transfer::{NativeFrame, NativeSwitch};
+mod user;
+pub use user::NativeUser;
 pub mod arm;
 pub mod riscv64;
 pub mod x86_64;
@@ -31,7 +33,7 @@ pub(super) mod unavailable;
 // Only the callback ABI is fixed here. Each Image binds its provider
 // through the typed operations accepted by that ABI.
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-#[cfg_attr(target_arch = "aarch64", path = "dispatch_aarch64/mod.rs")]
-#[cfg_attr(target_arch = "riscv64", path = "dispatch_riscv64/mod.rs")]
-#[cfg_attr(target_arch = "x86_64", path = "dispatch_x86_64/mod.rs")]
+#[cfg_attr(target_arch = "aarch64", path = "arm/adapter/mod.rs")]
+#[cfg_attr(target_arch = "riscv64", path = "riscv64/adapter/mod.rs")]
+#[cfg_attr(target_arch = "x86_64", path = "x86_64/adapter/mod.rs")]
 pub(crate) mod backend;

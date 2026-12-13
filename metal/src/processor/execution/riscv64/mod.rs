@@ -21,27 +21,7 @@ pub type PanicStack = extern "C" fn() -> usize;
 use crate::processor::execution::transfer::{NativeFrame, Slot, Transfer};
 pub type Saved = Slot<[u64; 14]>;
 pub type Frame = Slot<[u64; 36]>;
-/// Integer registers indexed by hardware number, with x0 unused.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct UserFrame {
-    pub registers: [usize; 32],
-    pub status: usize,
-    pub pc: usize,
-    /// Exact still-live extension Window, or zero on an integer-only return.
-    pub extension: usize,
-    pub reserved: usize,
-}
-
-impl UserFrame {
-    pub const EMPTY: Self = Self {
-        registers: [0; 32],
-        status: 0,
-        pc: 0,
-        extension: 0,
-        reserved: 0,
-    };
-}
+pub type UserFrame = Slot<[u64; 36]>;
 
 #[cfg(target_pointer_width = "64")]
 const _: () = {
@@ -49,6 +29,21 @@ const _: () = {
     assert!(size_of::<Frame>() == 288);
     assert!(size_of::<Frame>().is_multiple_of(16));
 };
+
+/// Outcome of advancing a captured User call past its instruction.
+pub enum Advance {
+    WrongCause,
+    OutOfRange,
+    Advanced,
+}
+
+/// Operations specific to the supervisor's retained User return.
+pub trait SupervisorUser: crate::processor::execution::NativeUser {
+    fn state(&self) -> usize;
+    fn reset(&mut self, status: usize);
+    fn report(&self) -> (usize, usize, [usize; 2]);
+    fn advance(&mut self, cause: usize) -> Advance;
+}
 
 /// Machine execution through an Image's original resident and IRQ stack.
 ///
@@ -63,6 +58,7 @@ pub unsafe trait Execution {
     fn integer(status: crate::processor::description::riscv64::status::Status) -> bool;
     /// The unique frame shape delivered by this provider’s native entry.
     type Capture: NativeFrame;
+    type User: SupervisorUser;
 
     const VECTOR: Vector;
     const ENTER_USER: EnterUser;
@@ -94,8 +90,13 @@ pub struct Callbacks {
 pub struct ExecutionSet {
     callbacks: Callbacks,
     pub vector: Vector,
+    pub(crate) user: crate::processor::execution::user::UserSet<UserFrame>,
     pub(crate) transfer: Transfer<Saved, Frame>,
 
+    pub(crate) user_state: fn(&UserFrame) -> usize,
+    pub(crate) user_reset: fn(&mut UserFrame, usize),
+    pub(crate) user_report: fn(&UserFrame) -> (usize, usize, [usize; 2]),
+    pub(crate) user_advance: fn(&mut UserFrame, usize) -> Advance,
     pub(crate) enter_user: EnterUser,
     pub(crate) page_fault: fn(usize) -> Option<crate::processor::treaty::PageFaultCause>,
     pub(crate) integer: fn(crate::processor::description::riscv64::status::Status) -> bool,
@@ -114,8 +115,17 @@ impl ExecutionSet {
         Self {
             callbacks,
             vector: E::VECTOR,
+            user: crate::processor::execution::user::UserSet::bind::<E::User>(),
             transfer: Transfer::bind::<E::Capture>(),
 
+            user_state: |slot| unsafe { (&*core::ptr::from_ref(slot).cast::<E::User>()).state() },
+            user_reset: |slot, status| unsafe {
+                (&mut *core::ptr::from_mut(slot).cast::<E::User>()).reset(status)
+            },
+            user_report: |slot| unsafe { (&*core::ptr::from_ref(slot).cast::<E::User>()).report() },
+            user_advance: |slot, cause| unsafe {
+                (&mut *core::ptr::from_mut(slot).cast::<E::User>()).advance(cause)
+            },
             enter_user: E::ENTER_USER,
             page_fault: E::page_fault,
             integer: E::integer,

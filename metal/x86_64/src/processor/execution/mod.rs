@@ -33,6 +33,7 @@ unsafe impl Execution for LongModeExecution {
         })
     }
     type Capture = Frame;
+    type User = user::Registers;
 
     fn masked() -> bool {
         status::Flags::from_bits(super::flags()).interrupts_masked()

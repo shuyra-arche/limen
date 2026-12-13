@@ -44,7 +44,7 @@ unsafe impl LocalTranslation for Translation {
     unsafe fn observe() -> Result<Context, SwitchError> {
         // Preserve actual readback, including unsupported values. Even an
         // unexpected read leaves the original pending operation intact.
-        Ok(Context::observed(unsafe { super::read_context() }))
+        Ok(unsafe { Context::observed(super::read_context()) })
     }
     fn physical_root(_: &Domain, context: Context) -> Option<PhysicalAddress> {
         context.root()

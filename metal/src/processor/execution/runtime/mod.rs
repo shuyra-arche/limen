@@ -9,7 +9,7 @@ pub use capture::{Entry, Interrupt, PageFault};
 pub use installation::{InstallError, RuntimeTrap};
 
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
-pub(in crate::processor) use super::backend::runtime::user as integer_user;
+pub(in crate::processor) mod integer_user;
 #[cfg(target_arch = "riscv64")]
 pub use super::backend::runtime::{
     PanicStack, Sources, UserCapture, UserContinuation, UserError, UserMemory, UserReport,

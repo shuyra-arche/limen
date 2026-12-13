@@ -18,7 +18,11 @@ impl Context {
 
     /// Preserve all bits of a hardware readback, including unsupported values.
     /// This observation cannot establish installation authority.
-    pub const fn observed(bits: u64) -> Self {
+    ///
+    /// # Safety
+    /// Supply the exact SATP readback from the executing hart. A value
+    /// outside the supported profiles is only valid for observation.
+    pub const unsafe fn observed(bits: u64) -> Self {
         Self(bits)
     }
 

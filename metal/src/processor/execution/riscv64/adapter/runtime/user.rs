@@ -1,6 +1,5 @@
 //! Fixed-local integer User entry and native capture back to its supervisor.
 
-use crate::processor::execution::riscv64::{INTERRUPTS_PREVIOUS, SUPERVISOR_PREVIOUS};
 use core::{marker::PhantomData, ops::Range, ptr};
 
 use crate::{
@@ -22,9 +21,8 @@ use crate::{
 };
 
 use super::super::execution;
-use crate::processor::execution::riscv64::UserFrame as Frame;
+use crate::processor::execution::riscv64::{Advance, UserFrame as Frame};
 
-const USER_ECALL: usize = 8;
 const SUPERVISOR_USER_MEMORY: usize = 1 << 18;
 const USER_END: usize = 1 << 38;
 
@@ -216,14 +214,16 @@ impl UserCapture {
 
     pub fn report(&self) -> UserReport {
         let frame = &self.continuation.frame;
+        let (pc, stack) = (execution().user.position)(frame);
+        let (tp, gp, arguments) = (execution().user_report)(frame);
         UserReport {
             cause: self.cause,
             address: self.address,
-            pc: frame.pc,
-            stack: frame.registers[2],
-            tp: frame.registers[4],
-            gp: frame.registers[3],
-            arguments: [frame.registers[10], frame.registers[11]],
+            pc,
+            stack,
+            tp,
+            gp,
+            arguments,
         }
     }
 
@@ -240,7 +240,9 @@ impl UserCapture {
         Some(PageFaultReport {
             origin: PageFaultOrigin::User,
             processor: self.continuation.processor,
-            pc: InternalAddress::new(self.continuation.frame.pc as u64),
+            pc: InternalAddress::new(
+                (execution().user.position)(&self.continuation.frame).0 as u64,
+            ),
             address: InternalAddress::new(self.address as u64),
             cause: (super::super::execution().page_fault)(self.cause)?,
             satp: self.continuation.memory.root.bits(),
@@ -248,20 +250,16 @@ impl UserCapture {
     }
 
     pub(crate) fn call(&self) -> Option<(u64, [u64; 6])> {
-        (self.cause == USER_ECALL).then(|| {
-            let registers = &self.continuation.frame.registers;
-            (
-                registers[17] as u64,
-                core::array::from_fn(|index| registers[10 + index] as u64),
-            )
-        })
+        (execution().user.call)(
+            &self.continuation.frame,
+            self.cause,
+            self.continuation.memory.executable.clone(),
+        )
     }
 
     pub(crate) fn reply(self, words: [u64; 3]) -> Result<UserContinuation, UserError> {
         let mut next = self.after_call()?;
-        for (register, value) in next.frame.registers[10..13].iter_mut().zip(words) {
-            *register = value as usize;
-        }
+        (execution().user.reply)(&mut next.frame, words);
         Ok(next)
     }
 
@@ -276,15 +274,11 @@ impl UserCapture {
     /// Select the next instruction after the original ECALL. No call
     /// is interpreted here and no grant to enter is conferred by this result.
     pub fn after_call(mut self) -> Result<UserContinuation, UserError> {
-        if self.cause != USER_ECALL {
-            return Err(UserError::Cause);
+        match (execution().user_advance)(&mut self.continuation.frame, self.cause) {
+            Advance::WrongCause => return Err(UserError::Cause),
+            Advance::OutOfRange => return Err(UserError::Position),
+            Advance::Advanced => {}
         }
-        self.continuation.frame.pc = self
-            .continuation
-            .frame
-            .pc
-            .checked_add(4)
-            .ok_or(UserError::Position)?;
         self.continuation.check_position()?;
         Ok(self.continuation)
     }
@@ -292,15 +286,9 @@ impl UserCapture {
 
 impl UserContinuation {
     fn check_position(&self) -> Result<(), UserError> {
-        let sp = self.frame.registers[2];
-        let pc = self.frame.pc;
-        // A captured SP may name arbitrary data. Only a checked point in
-        // the original stack (or its exclusive top) is eligible to reenter.
-        if pc.is_multiple_of(2)
-            && self.memory.executable.contains(&pc)
-            && pc
-                .checked_add(4)
-                .is_some_and(|end| end <= self.memory.executable.end)
+        let (_, sp) = (execution().user.position)(&self.frame);
+        // Only a checked position in the retained program and stack may resume.
+        if (execution().user.in_code)(&self.frame, self.memory.executable.clone())
             && sp.is_multiple_of(16)
             && sp < USER_END
             && self.memory.stack.start < sp
@@ -409,10 +397,8 @@ impl RuntimeTrap {
             return Err(UserError::Position);
         }
         let mut frame = Frame::EMPTY;
-        frame.registers[2] = start.stack;
-        frame.registers[10..12].copy_from_slice(&start.arguments);
-        frame.pc = start.entry;
-        frame.status = user_status(status.bits());
+        (execution().user.initial)(&mut frame, start.entry, start.stack, start.arguments);
+        (execution().user_reset)(&mut frame, status.bits());
         let continuation = UserContinuation {
             origin: self,
             processor,
@@ -536,7 +522,7 @@ impl RuntimeTrap {
         if !unsafe { active.read() }.is_null() {
             return Err((continuation, UserError::Busy));
         }
-        continuation.frame.status = user_status(status.bits());
+        (execution().user_reset)(&mut continuation.frame, status.bits());
         unsafe {
             active.write(&raw mut window);
             (execution().enter_user)(&raw const continuation.frame, &raw mut window.supervisor);
@@ -587,13 +573,9 @@ impl RuntimeTrap {
     }
 }
 
-fn user_status(status: usize) -> usize {
-    status & !(SUPERVISOR_PREVIOUS | INTERRUPTS_PREVIOUS | SUPERVISOR_USER_MEMORY)
-}
-
 /// Called only after the original vector restores trusted TP and GP.
 pub(super) extern "C" fn capture(frame: &Frame, cause: usize) -> *const Frame {
-    let status = Status::from_bits(frame.status);
+    let status = Status::from_bits((execution().user_state)(frame));
     let Some((processor, runtime)) = local::interrupt_local() else {
         return ptr::null();
     };

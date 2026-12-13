@@ -42,19 +42,7 @@ pub struct AlignedFrame([u8; 1024]);
 use crate::processor::execution::transfer::{NativeFrame, Slot, Transfer};
 pub type Saved = Slot<[u128; 37]>;
 pub type Frame = Slot<AlignedFrame>;
-/// The integer image captured when the admitted User step returns.
-#[repr(C)]
-pub struct UserFrame {
-    // Capture order: rax, rdi, rsi, rdx, r10, r8, r9, rcx, rbx, rbp,
-    // r11, r12, r13, r14, r15.
-    pub registers: [u64; 15],
-    pub stack: usize,
-    pub pc: usize,
-    pub flags: u64,
-    pub vector: u64,
-}
-
-const _: () = assert!(size_of::<UserFrame>() == 152);
+pub type UserFrame = Slot<[u64; 19]>;
 
 /// Selectors of the already installed kernel and bounded User step.
 pub struct UserSelectors {
@@ -77,6 +65,7 @@ pub unsafe trait Execution {
     unsafe fn profile_ready(interrupt: bool) -> bool;
     /// The unique frame shape delivered by this provider’s native entry.
     type Capture: NativeFrame;
+    type User: crate::processor::execution::NativeUser;
 
     fn masked() -> bool;
     fn external_vector(vector: u8) -> bool;
@@ -115,6 +104,7 @@ pub unsafe trait Execution {
 #[repr(C)]
 pub struct ExecutionSet {
     dispatch: Dispatch,
+    pub(crate) user: crate::processor::execution::user::UserSet<UserFrame>,
     pub(crate) transfer: Transfer<Saved, Frame>,
 
     pub(crate) masked: fn() -> bool,
@@ -137,6 +127,7 @@ impl ExecutionSet {
     pub const fn new<E: Execution>(dispatch: Dispatch) -> Self {
         Self {
             dispatch,
+            user: crate::processor::execution::user::UserSet::bind::<E::User>(),
             transfer: Transfer::bind::<E::Capture>(),
 
             masked: E::masked,

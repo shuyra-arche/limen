@@ -15,22 +15,7 @@ pub const ZA_SLICES: usize = 16;
 use crate::processor::execution::transfer::{NativeFrame, Slot, Transfer};
 pub type Saved = Slot<[u128; 16]>;
 pub type Frame = Slot<[u128; 73]>;
-/// Native register image for one synchronous EL0 integer step.
-#[repr(C)]
-pub struct UserFrame {
-    pub registers: [u64; 31],
-    pub stack: usize,
-    pub pc: usize,
-    pub state: u64,
-    pub syndrome: u64,
-    pub thread: u64,
-}
-
-impl UserFrame {
-    pub fn is_svc_zero(&self) -> bool {
-        self.syndrome == (0x15 << 26 | 1 << 25)
-    }
-}
+pub type UserFrame = Slot<[u64; 36]>;
 
 /// The actual native Execution entry, save and return implementation.
 ///
@@ -46,6 +31,7 @@ pub unsafe trait Execution {
     unsafe fn profile_ready() -> bool;
     /// The unique frame shape delivered by this provider’s native entry.
     type Capture: NativeFrame;
+    type User: crate::processor::execution::NativeUser;
 
     const VECTORS: Vectors;
     /// Enter and capture the original admitted integer EL0 context. The
@@ -74,6 +60,7 @@ pub unsafe trait Execution {
 pub struct ExecutionSet {
     dispatch: Dispatch,
     pub(crate) vectors: Vectors,
+    pub(crate) user: crate::processor::execution::user::UserSet<UserFrame>,
     pub(crate) transfer: Transfer<Saved, Frame>,
 
     pub(crate) profile_ready: unsafe fn() -> bool,
@@ -92,6 +79,7 @@ impl ExecutionSet {
         Self {
             dispatch,
             vectors: E::VECTORS,
+            user: crate::processor::execution::user::UserSet::bind::<E::User>(),
             transfer: Transfer::bind::<E::Capture>(),
 
             profile_ready: E::profile_ready,

@@ -65,7 +65,8 @@ pub unsafe trait Startup<L: MinorLayout> {
     fn code() -> u16;
     fn gdt() -> Descriptor;
     fn idt() -> Descriptor;
-    fn cpuid(leaf: u32) -> [u32; 4];
+    /// Check the full hardware identity before accepting a legacy APIC ID.
+    fn matches_identity(processor: usize) -> bool;
 
     /// # Safety
     /// Execute on the admitted ring-zero processor.
@@ -81,7 +82,7 @@ pub struct StartupSet {
     pub code: fn() -> u16,
     pub gdt: fn() -> Descriptor,
     pub idt: fn() -> Descriptor,
-    pub cpuid: fn(u32) -> [u32; 4],
+    pub matches_identity: fn(usize) -> bool,
     pub flags_and_cr0: unsafe fn() -> (usize, usize),
 }
 
@@ -97,7 +98,7 @@ impl StartupSet {
             code: S::code,
             gdt: S::gdt,
             idt: S::idt,
-            cpuid: S::cpuid,
+            matches_identity: S::matches_identity,
             flags_and_cr0: S::flags_and_cr0,
         }
     }

@@ -57,6 +57,7 @@ unsafe impl Execution for SupervisorExecution {
         profile::integer(status)
     }
     type Capture = Frame;
+    type User = Frame;
 
     const VECTOR: Vector = irq::vector;
     const ENTER_USER: EnterUser = user::enter;
