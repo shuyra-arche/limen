@@ -4,7 +4,7 @@ use crate::processor::execution::dispatcher::Context;
 use core::marker::PhantomData;
 
 use crate::processor::{
-    execution::{backend::continuation::Frame, continuation::Continuation, runtime::Return},
+    execution::{backend::Frame, continuation::Continuation, runtime::Return},
     treaty::{PageFaultReport, ProcessorId},
 };
 

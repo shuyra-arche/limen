@@ -1,7 +1,7 @@
 //! Win64 cooperative call boundary.
 
 use core::{arch::naked_asm, mem::offset_of};
-use metal::processor::execution::x86_64::{AVX_XCR0, Saved};
+use metal::processor::execution::x86_64::AVX_XCR0;
 
 use super::continuation::launch;
 
@@ -74,3 +74,5 @@ pub(super) unsafe extern "win64" fn start_stack(
 ) -> ! {
     core::arch::naked_asm!("mov rsp, rcx", "sub rsp, 32", "mov rcx, r8", "call {launch}", "ud2", launch = sym launch);
 }
+
+use super::layout::Saved;

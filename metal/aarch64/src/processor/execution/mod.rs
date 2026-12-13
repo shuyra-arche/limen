@@ -1,13 +1,16 @@
 //! Native AAPCS64 continuation and permanent EL1 IRQ entry.
 
+mod layout;
 mod profile;
 use core::arch::asm;
+pub use layout::{Frame, Saved};
+use metal::processor::execution::{NativeFrame, NativeSwitch};
 use metal::processor::{
     description::aarch64::status::SavedStatus, execution::arm::STREAMING_ENABLED,
 };
 use metal::processor::{
     entry::arm::Vectors,
-    execution::arm::{Entry, Execution, ExecutionSet, Frame, Saved, UserFrame},
+    execution::arm::{Entry, Execution, ExecutionSet, UserFrame},
 };
 
 mod cooperative;
@@ -35,50 +38,10 @@ unsafe impl Execution for El1Execution {
     unsafe fn profile_ready() -> bool {
         profile::ready()
     }
-    fn valid_frame(frame: &Frame, span: &core::ops::Range<usize>) -> bool {
-        SavedStatus::from_bits(frame.state).el1h()
-            && frame.stack.is_multiple_of(16)
-            && frame.pc.is_multiple_of(4)
-            && span.contains(&frame.pc)
-    }
-    /// Project an ordinary dispatcher after its exact return was admitted.
-    ///
-    /// # Safety
-    /// The caller owns this frame and the original saved dispatcher. The
-    /// replaced asynchronous state is already retained or legally abandoned.
-    unsafe fn project_dispatcher(frame: &mut Frame, saved: &Saved) {
-        const MASKED: usize = 0b1111 << 6;
-        let platform = frame.registers[18];
-        frame.registers = [0; 31];
-        frame.registers[18] = platform;
-        frame.registers[19..30].copy_from_slice(&saved.preserved);
-        frame.registers[30] = saved.resume;
-        frame.simd = [0; 32];
-        frame.simd[8..16].copy_from_slice(&saved.vectors);
-        frame.stack = saved.stack;
-        frame.fpcr = saved.fpcr;
-        frame.fpsr = saved.fpsr;
-        frame.pc = saved.resume;
-        frame.state |= MASKED;
-        frame.predicates.fill(0);
-        frame.streaming &= STREAMING_ENABLED;
-    }
+    type Capture = Frame;
 
     const VECTORS: Vectors = irq::vectors;
-    const SWITCH: unsafe extern "C" fn(*mut Saved, *const Saved, *const ()) = cooperative::switch;
-    const START_STACK: unsafe extern "C" fn(usize, Entry, *const ()) -> ! =
-        cooperative::start_stack;
     const ENTER_USER: unsafe extern "C" fn(*mut UserFrame) = user::enter;
-
-    fn initial(stack: usize, entry: Entry) -> Saved {
-        cooperative::initial(stack, (entry as *const ()).addr())
-    }
-
-    unsafe fn resume(frame: &Frame, outgoing: *mut Saved) {
-        let incoming =
-            cooperative::initial(frame.stack, (restore::enter_frame as *const ()).addr());
-        unsafe { cooperative::switch(outgoing, &incoming, core::ptr::from_ref(frame).cast()) };
-    }
 
     unsafe fn install(stack: usize, vectors: Vectors) {
         unsafe {
@@ -184,5 +147,60 @@ impl El1Execution {
             );
         }
         bytes == 16 && (!streaming || unsafe { sme_ready() })
+    }
+}
+
+unsafe impl NativeSwitch for Saved {
+    const PAIRED_CONTEXT: bool = false;
+    const FUNDED_PEER: bool = false;
+    fn initial(stack: usize, entry: Entry) -> Saved {
+        cooperative::initial(stack, (entry as *const ()).addr())
+    }
+    unsafe fn switch(outgoing: *mut Self, incoming: *const Self, argument: *const ()) {
+        unsafe { cooperative::switch(outgoing, incoming, argument) }
+    }
+    unsafe fn start_stack(stack: usize, entry: Entry, argument: *const ()) -> ! {
+        unsafe { cooperative::start_stack(stack, entry, argument) }
+    }
+}
+unsafe impl NativeFrame for Frame {
+    type Saved = Saved;
+    fn admitted(&self) -> bool {
+        SavedStatus::from_bits(self.state).el1h()
+    }
+    fn instruction(&self) -> usize {
+        self.pc
+    }
+    fn valid_for(&self, span: &core::ops::Range<usize>) -> bool {
+        SavedStatus::from_bits(self.state).el1h()
+            && self.stack.is_multiple_of(16)
+            && self.pc.is_multiple_of(4)
+            && span.contains(&self.pc)
+    }
+    /// Project an ordinary dispatcher after its exact return was admitted.
+    ///
+    /// # Safety
+    /// The caller owns this frame and the original saved dispatcher. The
+    /// replaced asynchronous state is already retained or legally abandoned.
+    unsafe fn return_to(&mut self, saved: &Saved) {
+        const MASKED: usize = 0b1111 << 6;
+        let platform = self.registers[18];
+        self.registers = [0; 31];
+        self.registers[18] = platform;
+        self.registers[19..30].copy_from_slice(&saved.preserved);
+        self.registers[30] = saved.resume;
+        self.simd = [0; 32];
+        self.simd[8..16].copy_from_slice(&saved.vectors);
+        self.stack = saved.stack;
+        self.fpcr = saved.fpcr;
+        self.fpsr = saved.fpsr;
+        self.pc = saved.resume;
+        self.state |= MASKED;
+        self.predicates.fill(0);
+        self.streaming &= STREAMING_ENABLED;
+    }
+    unsafe fn resume(&self, outgoing: *mut Saved) {
+        let incoming = cooperative::initial(self.stack, (restore::enter_frame as *const ()).addr());
+        unsafe { cooperative::switch(outgoing, &incoming, core::ptr::from_ref(self).cast()) };
     }
 }

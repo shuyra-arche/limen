@@ -3,7 +3,7 @@
 use core::{arch::naked_asm, mem::offset_of};
 use metal::processor::{
     entry::arm::terminal::TerminalSet,
-    execution::arm::{ExecutionSet, Frame, HAS_ZT0, STREAMING_ENABLED},
+    execution::arm::{ExecutionSet, HAS_ZT0, STREAMING_ENABLED},
 };
 
 use super::{LIMEN_ARM_EXECUTION, restore::enter_frame, sme::save_matrix, sve::save_predicates};
@@ -162,3 +162,5 @@ unsafe extern "C" fn capture() -> ! {
         accept = const TerminalSet::ACCEPT,
     );
 }
+
+use super::layout::Frame;

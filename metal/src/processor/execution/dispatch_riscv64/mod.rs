@@ -1,6 +1,6 @@
 //! Native riscv64 execution admission and dispatch.
 
-pub(super) mod continuation;
+pub(super) use crate::processor::execution::riscv64::{Frame, Saved};
 pub(super) mod cooperative;
 
 pub(super) mod runtime;
@@ -12,7 +12,7 @@ unsafe extern "Rust" {
     static LIMEN_RISCV_EXECUTION: ExecutionSet;
 }
 
-fn execution() -> &'static ExecutionSet {
+pub(super) fn execution() -> &'static ExecutionSet {
     unsafe { &LIMEN_RISCV_EXECUTION }
 }
 

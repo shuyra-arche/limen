@@ -1,7 +1,7 @@
 //! AArch64 cooperative call boundary and base FP/SIMD state.
 
 use core::{arch::naked_asm, mem::offset_of};
-use metal::processor::execution::arm::{Entry, Saved};
+use metal::processor::execution::arm::Entry;
 
 use super::sve::clear_predicates;
 
@@ -90,3 +90,5 @@ pub(super) unsafe extern "C" fn switch(
 pub(super) unsafe extern "C" fn start_stack(stack: usize, entry: Entry, argument: *const ()) -> ! {
     core::arch::naked_asm!("mov sp, x0", "mov x0, x2", "mov x30, xzr", "br x1");
 }
+
+use super::layout::Saved;

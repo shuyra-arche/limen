@@ -1,6 +1,6 @@
 //! Native x86_64 execution admission and dispatch.
 
-pub(super) mod continuation;
+pub(super) use crate::processor::execution::x86_64::{Frame, Saved};
 pub(super) mod cooperative;
 pub(super) mod runtime;
 pub(crate) mod terminal;
@@ -11,7 +11,7 @@ unsafe extern "Rust" {
     static LIMEN_X86_EXECUTION: ExecutionSet;
 }
 
-fn execution() -> &'static ExecutionSet {
+pub(super) fn execution() -> &'static ExecutionSet {
     unsafe { &LIMEN_X86_EXECUTION }
 }
 

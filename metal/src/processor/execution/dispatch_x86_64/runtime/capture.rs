@@ -6,7 +6,6 @@ use core::ops::Range;
 use crate::{
     interrupt::treaty::TimerReceipt,
     processor::{
-        description::x86_64::status,
         execution::{
             continuation::Continuation,
             runtime::{Capture, Interrupt, Return, RuntimeTrap},
@@ -16,7 +15,7 @@ use crate::{
     },
 };
 
-use super::super::continuation::Frame;
+use super::super::Frame;
 
 /// The live original frame and installed vector relation.
 pub(in crate::processor::execution) struct Native<'frame> {
@@ -62,11 +61,7 @@ pub(in crate::processor::execution::dispatch_x86_64) extern "sysv64" fn dispatch
     let Some((processor, runtime)) = local::interrupt_local() else {
         Terminal::early().reject(format_args!("FAIL Limen IRQ on an unadmitted entry\n"));
     };
-    let flags = status::Flags::from_bits(frame.flags);
-    if !status::CodeSelector::from_bits(frame.cs as u16).ring_zero()
-        || flags.nested_task()
-        || flags.virtual_8086()
-    {
+    if (super::super::execution().transfer.instruction)(frame).is_none() {
         Terminal::early().reject(format_args!("FAIL Limen IRQ cannot return to this frame\n"));
     }
     let mut returning = None;

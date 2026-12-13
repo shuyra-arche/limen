@@ -1,5 +1,5 @@
 //! The live supervisor page-fault frame and its architectural report.
-use super::super::continuation::Frame;
+use super::super::Frame;
 use crate::model::InternalAddress;
 use crate::processor::{
     execution::runtime::{PageFault, Return},
@@ -33,6 +33,7 @@ impl<'frame> PageFault<'frame> {
     pub(super) fn capture(
         processor: ProcessorId,
         cause: PageFaultCause,
+        pc: usize,
         address: usize,
         satp: u64,
         frame: &'frame mut Frame,
@@ -43,7 +44,7 @@ impl<'frame> PageFault<'frame> {
                 origin: PageFaultOrigin::Supervisor,
                 processor,
                 cause,
-                pc: InternalAddress::new(frame.pc as u64),
+                pc: InternalAddress::new(pc as u64),
                 address: InternalAddress::new(address as u64),
                 satp,
             },

@@ -1,10 +1,7 @@
 //! Native restoration of an authorized supervisor or User frame.
 
 use core::{arch::naked_asm, mem::offset_of};
-use metal::processor::{
-    execution::riscv64::{EXTENSION_MASK, Frame},
-    local::ExtensionWindow,
-};
+use metal::processor::{execution::riscv64::EXTENSION_MASK, local::ExtensionWindow};
 
 use super::segment::install_all;
 
@@ -90,3 +87,5 @@ pub(super) extern "C" fn resume_frame(_frame: *const ()) -> ! {
         extensions = const EXTENSION_MASK,
     );
 }
+
+use super::layout::Frame;

@@ -3,6 +3,7 @@
 mod capture;
 mod installation;
 use crate::processor::execution::dispatcher::Context;
+use crate::processor::execution::transfer;
 pub use capture::{Capture, Handler};
 pub use capture::{Entry, Interrupt, PageFault};
 pub use installation::{InstallError, RuntimeTrap};
@@ -20,10 +21,10 @@ pub use super::backend::runtime::{
     UserIpiCapture, UserIpiError, UserIpiReturn, UserSoftwareCapture,
 };
 
-use crate::processor::treaty::{ProcessorId, execution::NativeFrame};
+use crate::processor::treaty::ProcessorId;
 
 use super::{
-    backend::continuation::Frame,
+    backend::Frame,
     continuation::{Continuation, Suspension},
 };
 
@@ -42,7 +43,7 @@ impl Return {
         dispatcher: &'static Context,
         retain: Option<&'static Continuation>,
     ) -> bool {
-        if slot.is_some() || !frame.valid_for(span) {
+        if slot.is_some() || !(transfer::current().valid_for)(frame, span) {
             return false;
         }
         *slot = Some(Self { dispatcher, retain });

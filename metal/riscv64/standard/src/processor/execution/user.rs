@@ -1,7 +1,9 @@
 //! Save the native supervisor continuation before restoring User registers.
 
 use core::{arch::naked_asm, mem::offset_of};
-use metal::processor::execution::riscv64::{Frame, INTERRUPTS_PREVIOUS, SUPERVISOR_PREVIOUS};
+use metal::processor::execution::riscv64::{
+    INTERRUPTS_PREVIOUS, SUPERVISOR_PREVIOUS, UserFrame as Frame,
+};
 
 use super::continuation::resume_frame;
 

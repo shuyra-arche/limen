@@ -1,7 +1,7 @@
 //! Native entry and exact IRETQ restoration of the original frame.
 
 use core::{arch::naked_asm, mem::offset_of};
-use metal::processor::execution::x86_64::{AVX_XCR0, AVX_XSAVE_BYTES, Entry, Frame, Saved};
+use metal::processor::execution::x86_64::{AVX_XCR0, AVX_XSAVE_BYTES, Entry};
 
 use super::cooperative;
 
@@ -80,3 +80,5 @@ pub(super) extern "win64" fn enter_frame(_frame: *const ()) -> ! {
         avx_xcr0 = const AVX_XCR0,
     );
 }
+
+use super::layout::{Frame, Saved};

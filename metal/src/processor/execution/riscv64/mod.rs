@@ -13,41 +13,18 @@ pub const WRITABLE_EXTENSIONS: usize = FS_MASK | VS_MASK;
 pub const EXTENSION_MASK: usize = WRITABLE_EXTENSIONS | (3 << 15);
 
 pub type Entry = extern "C" fn(*const ()) -> !;
-pub type Switch = unsafe fn(*mut Saved, *const Saved, *const ());
-pub type StartStack = unsafe extern "C" fn(usize, Entry, *const ()) -> !;
-pub type EnterUser = unsafe extern "C" fn(*const Frame, *mut Frame);
+pub type EnterUser = unsafe extern "C" fn(*const UserFrame, *mut UserFrame);
 pub type Dispatch = extern "C" fn(&mut Frame, usize) -> bool;
-pub type CaptureUser = extern "C" fn(&Frame, usize) -> *const Frame;
+pub type CaptureUser = extern "C" fn(&UserFrame, usize) -> *const UserFrame;
 pub type PanicStack = extern "C" fn() -> usize;
 
-/// The ordinary psABI save shape. GP and TP remain local to the executing hart.
-#[repr(C)]
-pub struct Saved {
-    pub resume: usize,
-    pub stack: usize,
-    pub preserved: [usize; 12],
-}
-
-impl Saved {
-    pub const EMPTY: Self = Self {
-        resume: 0,
-        stack: 0,
-        preserved: [0; 12],
-    };
-
-    pub fn from_entry(stack: usize, entry: Entry) -> Self {
-        Self {
-            resume: (entry as *const ()).addr(),
-            stack,
-            ..Self::EMPTY
-        }
-    }
-}
-
+use crate::processor::execution::transfer::{NativeFrame, Slot, Transfer};
+pub type Saved = Slot<[u64; 14]>;
+pub type Frame = Slot<[u64; 36]>;
 /// Integer registers indexed by hardware number, with x0 unused.
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct Frame {
+pub struct UserFrame {
     pub registers: [usize; 32],
     pub status: usize,
     pub pc: usize,
@@ -56,7 +33,7 @@ pub struct Frame {
     pub reserved: usize,
 }
 
-impl Frame {
+impl UserFrame {
     pub const EMPTY: Self = Self {
         registers: [0; 32],
         status: 0,
@@ -83,21 +60,11 @@ const _: () = {
 /// authority for any installation, resume or component transfer.
 pub unsafe trait Execution {
     fn integer(status: crate::processor::description::riscv64::status::Status) -> bool;
-    /// Validate the original interrupted privilege, state and instruction span.
-    fn valid_frame(frame: &Frame, span: &core::ops::Range<usize>) -> bool;
-    /// # Safety
-    /// The original frame and dispatcher are exclusive. Retain or settle the
-    /// captured state before replacing it with this exact saved continuation.
-    unsafe fn project_dispatcher(frame: &mut Frame, saved: &Saved);
+    /// The unique frame shape delivered by this provider’s native entry.
+    type Capture: NativeFrame;
 
     const VECTOR: Vector;
-    const SWITCH: Switch;
-    const START_STACK: StartStack;
     const ENTER_USER: EnterUser;
-
-    /// # Safety
-    /// Both continuations and their exact local return relations remain live.
-    unsafe fn resume(frame: &Frame, outgoing: *mut Saved);
 
     /// # Safety
     /// The caller owns the hart and has bound the original IRQ stack and its
@@ -126,13 +93,11 @@ pub struct Callbacks {
 pub struct ExecutionSet {
     callbacks: Callbacks,
     pub vector: Vector,
-    pub switch: Switch,
-    pub(crate) start_stack: StartStack,
+    pub(crate) transfer: Transfer<Saved, Frame>,
+
     pub(crate) enter_user: EnterUser,
     pub(crate) integer: fn(crate::processor::description::riscv64::status::Status) -> bool,
-    pub(crate) valid_frame: fn(&Frame, &core::ops::Range<usize>) -> bool,
-    pub(crate) project_dispatcher: unsafe fn(&mut Frame, &Saved),
-    pub(crate) resume: unsafe fn(&Frame, *mut Saved),
+
     pub install: unsafe fn(EntryRegisters),
     pub(crate) fault: unsafe fn() -> (usize, u64),
     pub(crate) trap_value: unsafe fn() -> usize,
@@ -147,13 +112,11 @@ impl ExecutionSet {
         Self {
             callbacks,
             vector: E::VECTOR,
-            switch: E::SWITCH,
-            start_stack: E::START_STACK,
+            transfer: Transfer::bind::<E::Capture>(),
+
             enter_user: E::ENTER_USER,
             integer: E::integer,
-            valid_frame: E::valid_frame,
-            project_dispatcher: E::project_dispatcher,
-            resume: E::resume,
+
             install: E::install,
             fault: E::fault,
             trap_value: E::trap_value,

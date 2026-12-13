@@ -1,7 +1,6 @@
 //! Native restoration of an original or retained IRQ frame.
 
 use core::{arch::naked_asm, mem::offset_of};
-use metal::processor::execution::arm::Frame;
 
 use super::{sme::restore_matrix, sve::restore_predicates};
 
@@ -82,3 +81,5 @@ pub(super) unsafe extern "C" fn enter_frame(_frame: *const ()) -> ! {
         matrix = const offset_of!(Frame, matrix),
     );
 }
+
+use super::layout::Frame;

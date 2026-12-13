@@ -21,7 +21,8 @@ use crate::{
     },
 };
 
-use super::super::{continuation::Frame, execution};
+use super::super::execution;
+use crate::processor::execution::riscv64::UserFrame as Frame;
 
 const USER_ECALL: usize = 8;
 const TIMER_CAUSE: usize = (1 << (usize::BITS - 1)) | 5;

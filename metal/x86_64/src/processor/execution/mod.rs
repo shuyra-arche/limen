@@ -1,13 +1,15 @@
 //! Win64 transfer, IRQ state and bounded User execution for long mode.
 
+mod layout;
 mod profile;
 use core::arch::{asm, x86_64::__cpuid_count};
+pub use layout::{Frame, Saved};
+use metal::processor::execution::{NativeFrame, NativeSwitch};
 use metal::processor::{description::x86_64::status, execution::x86_64::FXSAVE_BYTES};
 use metal::processor::{
     entry::x86_64::{Descriptor, Gate, IDT_ENTRIES},
     execution::x86_64::{
-        Entry, Execution, ExecutionSet, Frame, InstalledTables, RuntimeTables, Saved, StartStack,
-        Switch, UserFrame, UserSelectors,
+        Entry, Execution, ExecutionSet, InstalledTables, RuntimeTables, UserFrame, UserSelectors,
     },
 };
 
@@ -29,43 +31,7 @@ unsafe impl Execution for LongModeExecution {
             (!interrupt || (!p.flags.nested_task() && !p.flags.virtual_8086())) && p.ready()
         })
     }
-    fn valid_frame(frame: &Frame, span: &core::ops::Range<usize>) -> bool {
-        let flags = status::Flags::from_bits(frame.flags);
-        status::CodeSelector::from_bits(frame.cs as u16).ring_zero()
-            && !flags.nested_task()
-            && !flags.virtual_8086()
-            && !flags.trap_enabled()
-            && frame.rsp != 0
-            && span.contains(&frame.rip)
-    }
-    /// Replace a captured state with an already authorized dispatcher.
-    ///
-    /// # Safety
-    /// The caller owns the frame and original saved dispatcher. The old
-    /// asynchronous state is retained or its abandonment is authorized.
-    unsafe fn project_dispatcher(frame: &mut Frame, saved: &Saved) {
-        const DISPATCHER_FLAGS: usize = (1 << 8) | (1 << 9) | (1 << 10) | (1 << 16);
-        frame.registers = [0; 15];
-        for (slot, value) in [11, 10, 8, 9, 3, 2, 1, 0].into_iter().zip(saved.preserved) {
-            frame.registers[slot] = value;
-        }
-        frame.floating[..FXSAVE_BYTES].copy_from_slice(&saved.floating);
-        if frame.wide != 0 {
-            frame.floating[FXSAVE_BYTES..].fill(0);
-            // The ordinary dispatcher starts with base xstate and no upper lanes.
-            frame.floating[FXSAVE_BYTES] = 0b11;
-        }
-        frame.rsp = saved.stack;
-        frame.rip = saved.resume;
-        frame.flags &= !DISPATCHER_FLAGS;
-    }
-
-    const SWITCH: Switch = cooperative::switch;
-    const START_STACK: StartStack = cooperative::start_stack;
-
-    fn initial(stack: usize, entry: Entry) -> Saved {
-        continuation::initial(stack, entry)
-    }
+    type Capture = Frame;
 
     fn flags() -> usize {
         super::flags()
@@ -73,10 +39,6 @@ unsafe impl Execution for LongModeExecution {
 
     unsafe fn integer_user() -> bool {
         unsafe { user::controls_valid() }
-    }
-
-    unsafe fn resume(frame: &Frame, outgoing: *mut Saved) {
-        unsafe { continuation::resume(frame, outgoing) };
     }
 
     unsafe fn install_tables(
@@ -162,5 +124,64 @@ impl LongModeExecution {
                 table = in(reg) &gdt, task = in(reg) task, options(nostack, preserves_flags),
             )
         };
+    }
+}
+
+unsafe impl NativeSwitch for Saved {
+    const PAIRED_CONTEXT: bool = false;
+    const FUNDED_PEER: bool = false;
+    fn initial(stack: usize, entry: Entry) -> Saved {
+        continuation::initial(stack, entry)
+    }
+    unsafe fn switch(outgoing: *mut Self, incoming: *const Self, argument: *const ()) {
+        unsafe { cooperative::switch(outgoing, incoming, argument) }
+    }
+    unsafe fn start_stack(stack: usize, entry: Entry, argument: *const ()) -> ! {
+        unsafe { cooperative::start_stack(stack, entry, argument) }
+    }
+}
+unsafe impl NativeFrame for Frame {
+    type Saved = Saved;
+    fn admitted(&self) -> bool {
+        let flags = status::Flags::from_bits(self.flags);
+        status::CodeSelector::from_bits(self.cs as u16).ring_zero()
+            && !flags.nested_task()
+            && !flags.virtual_8086()
+    }
+    fn instruction(&self) -> usize {
+        self.rip
+    }
+    fn valid_for(&self, span: &core::ops::Range<usize>) -> bool {
+        let flags = status::Flags::from_bits(self.flags);
+        status::CodeSelector::from_bits(self.cs as u16).ring_zero()
+            && !flags.nested_task()
+            && !flags.virtual_8086()
+            && !flags.trap_enabled()
+            && self.rsp != 0
+            && span.contains(&self.rip)
+    }
+    /// Replace a captured state with an already authorized dispatcher.
+    ///
+    /// # Safety
+    /// The caller owns the frame and original saved dispatcher. The old
+    /// asynchronous state is retained or its abandonment is authorized.
+    unsafe fn return_to(&mut self, saved: &Saved) {
+        const DISPATCHER_FLAGS: usize = (1 << 8) | (1 << 9) | (1 << 10) | (1 << 16);
+        self.registers = [0; 15];
+        for (slot, value) in [11, 10, 8, 9, 3, 2, 1, 0].into_iter().zip(saved.preserved) {
+            self.registers[slot] = value;
+        }
+        self.floating[..FXSAVE_BYTES].copy_from_slice(&saved.floating);
+        if self.wide != 0 {
+            self.floating[FXSAVE_BYTES..].fill(0);
+            // The ordinary dispatcher starts with base xstate and no upper lanes.
+            self.floating[FXSAVE_BYTES] = 0b11;
+        }
+        self.rsp = saved.stack;
+        self.rip = saved.resume;
+        self.flags &= !DISPATCHER_FLAGS;
+    }
+    unsafe fn resume(&self, outgoing: *mut Saved) {
+        unsafe { continuation::resume(self, outgoing) };
     }
 }

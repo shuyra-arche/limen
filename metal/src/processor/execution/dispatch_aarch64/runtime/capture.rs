@@ -7,7 +7,6 @@ use core::ops::Range;
 use crate::{
     interrupt::treaty::TimerReceipt,
     processor::{
-        description::aarch64::status::SavedStatus,
         execution::{
             continuation::Continuation,
             runtime::{Capture, Interrupt, Return},
@@ -41,7 +40,7 @@ pub(in crate::processor::execution) fn request_return(
 }
 
 pub(in crate::processor::execution) extern "C" fn dispatch(frame: &mut Frame) -> bool {
-    if !SavedStatus::from_bits(frame.state).el1h() {
+    if (super::super::execution().transfer.instruction)(frame).is_none() {
         return false;
     }
     let Some((processor, runtime)) = local::interrupt_local() else {

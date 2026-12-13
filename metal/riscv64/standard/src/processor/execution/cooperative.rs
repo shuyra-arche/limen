@@ -1,7 +1,6 @@
 //! The native psABI preserves the ordinary continuation.
 
 use core::{arch::global_asm, mem::offset_of};
-use metal::processor::execution::riscv64::Saved;
 
 #[cfg(any(target_feature = "v", target_feature = "zve32x"))]
 compile_error!("cooperative RV64 requires ordinary code generation without vector instructions");
@@ -69,3 +68,5 @@ pub(super) unsafe extern "C" fn start_stack(
 ) -> ! {
     core::arch::naked_asm!("mv sp, a0", "mv a0, a2", "li ra, 0", "jr a1");
 }
+
+use super::layout::Saved;

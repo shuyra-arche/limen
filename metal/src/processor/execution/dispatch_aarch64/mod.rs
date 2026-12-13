@@ -1,6 +1,6 @@
 //! Native aarch64 execution admission and dispatch.
 
-pub(super) mod continuation;
+pub(super) use crate::processor::execution::arm::{Frame, Saved};
 pub(super) mod cooperative;
 pub(super) mod runtime;
 pub(crate) mod terminal;
@@ -11,7 +11,7 @@ unsafe extern "Rust" {
     static LIMEN_ARM_EXECUTION: ExecutionSet;
 }
 
-fn execution() -> &'static ExecutionSet {
+pub(super) fn execution() -> &'static ExecutionSet {
     // The Image selects these operations before any execution entry.
     unsafe { &LIMEN_ARM_EXECUTION }
 }

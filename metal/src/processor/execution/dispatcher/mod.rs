@@ -1,6 +1,7 @@
 //! Resident dispatcher admission, occupancy and local departure state.
 
 use crate::memory::mmu::treaty::Context as NativeContext;
+use crate::processor::execution::transfer;
 use core::{
     cell::Cell,
     marker::PhantomData,
@@ -15,7 +16,7 @@ use crate::{
         executor::local::{self, stack::StackExtent},
         treaty::{
             DispatchError, Interrupt, PageFaultOrigin, ProcessorId, Terminal, can_switch,
-            execution::{NativeSwitch, current, current_in_interrupt, interrupt_dispatcher},
+            execution::{current, current_in_interrupt, interrupt_dispatcher},
             try_current_processor,
         },
     },
@@ -28,7 +29,7 @@ pub use supply::Dispatchers;
 
 use super::{
     accounting::Accounting,
-    backend::{continuation::Saved, cooperative},
+    backend::cooperative,
     continuation::Continuation,
     departure::{Departure, DispatchSet, LeaveReceipt, TimerRecovery},
 };
@@ -528,7 +529,7 @@ pub(crate) unsafe fn start_dispatcher<Occupancy: 'static>(
             .expect("bound executor")
             .arm_panic(stack.top());
     }
-    unsafe { Saved::start_stack(records[slot].stack_range().end, entry, argument) }
+    unsafe { (transfer::current().start_stack)(records[slot].stack_range().end, entry, argument) }
 }
 
 impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {

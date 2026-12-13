@@ -6,7 +6,6 @@ use core::ops::Range;
 use crate::{
     interrupt::{riscv64::internal::supervisor::Cause, treaty::TimerReceipt},
     processor::{
-        description::riscv64::status::Status,
         execution::{
             continuation::Continuation,
             runtime::{Capture, Interrupt, PageFault, Return},
@@ -15,7 +14,7 @@ use crate::{
     },
 };
 
-use super::super::{continuation::Frame, execution};
+use super::super::{Frame, execution};
 
 const INTERRUPT: usize = 1 << (usize::BITS - 1);
 const SOFTWARE_CAUSE: usize = INTERRUPT | 1;
@@ -79,10 +78,9 @@ fn select_return(
 }
 
 pub(super) extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
-    let status = Status::from_bits(frame.status);
-    if !status.previous_supervisor() || !(execution().integer)(status) {
+    let Some(pc) = (execution().transfer.instruction)(frame) else {
         return false;
-    }
+    };
     let Some((processor, runtime)) = local::interrupt_local() else {
         return false;
     };
@@ -90,7 +88,7 @@ pub(super) extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
     if let Some(fault) = super::fault::from_scause(cause) {
         let (address, satp) = unsafe { (execution().fault)() };
         runtime.handle(
-            PageFault::capture(processor, fault, address, satp, frame, &mut returning).into(),
+            PageFault::capture(processor, fault, pc, address, satp, frame, &mut returning).into(),
         );
         let Some(returning) = returning else {
             return false;

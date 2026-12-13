@@ -4,7 +4,7 @@ use super::component::layout::Window;
 use core::{arch::naked_asm, mem::offset_of};
 use metal::processor::{
     entry::riscv64::TerminalSet,
-    execution::riscv64::{EXTENSION_MASK, ExecutionSet, Frame, SUPERVISOR_PREVIOUS},
+    execution::riscv64::{EXTENSION_MASK, ExecutionSet, SUPERVISOR_PREVIOUS},
     local::ExtensionWindow,
 };
 
@@ -235,3 +235,5 @@ pub(super) unsafe extern "C" fn vector() -> ! {
         vector = const TerminalSet::VECTOR,
     );
 }
+
+use super::layout::Frame;
