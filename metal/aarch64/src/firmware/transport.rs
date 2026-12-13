@@ -3,7 +3,7 @@
 use core::arch::asm;
 use metal::firmware::psci::{Conduit, PsciError, PsciVersion, Smccc};
 
-use crate::psci::{self, AFFINITY_INFO, CPU_OFF, CPU_ON, FEATURES, SYSTEM_OFF};
+use super::psci::{self, AFFINITY_INFO, CPU_OFF, CPU_ON, FEATURES, SYSTEM_OFF};
 pub struct ArmSmccc;
 
 // Each conduit delivers the original PSCI words to the selected firmware trap.

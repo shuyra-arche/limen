@@ -4,7 +4,7 @@
 pub mod chrono;
 #[cfg(target_arch = "riscv64")]
 pub mod device;
-#[cfg(all(target_arch = "riscv64", target_os = "none"))]
+#[cfg(any(test, target_arch = "riscv64"))]
 pub mod firmware;
 pub mod interrupt;
 pub mod mmu;
@@ -13,9 +13,6 @@ pub mod processor;
 
 #[cfg(test)]
 extern crate std;
-
-#[cfg(any(test, all(target_arch = "riscv64", target_os = "none")))]
-mod sbi;
 
 #[cfg(all(test, not(all(target_arch = "riscv64", target_os = "none"))))]
 #[path = "processor/execution/profile.rs"]

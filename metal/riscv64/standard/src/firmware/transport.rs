@@ -4,7 +4,7 @@ use core::arch::asm;
 
 pub struct SupervisorEcall;
 
-use crate::sbi::{
+use super::sbi::{
     self, DEBUG_CONSOLE, HART_STATE_MANAGEMENT, INTER_PROCESSOR_INTERRUPT, SYSTEM_RESET, TIMER,
 };
 use metal::firmware::{

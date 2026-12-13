@@ -2,7 +2,7 @@
 use metal::firmware::psci::{PsciError, PsciVersion};
 pub(crate) const SYSTEM_OFF: usize = 0x8400_0008;
 pub(crate) const VERSION: usize = 0x8400_0000;
-#[cfg(all(target_arch = "aarch64", target_os = "uefi"))]
+#[cfg(target_arch = "aarch64")]
 pub(crate) const CPU_OFF: usize = 0x8400_0002;
 pub(crate) const CPU_ON: usize = 0xc400_0003;
 pub(crate) const AFFINITY_INFO: usize = 0xc400_0004;
@@ -35,5 +35,5 @@ pub(crate) fn verify(
     Ok(version)
 }
 #[cfg(test)]
-#[path = "../tests/firmware/psci.rs"]
+#[path = "../../tests/firmware/psci.rs"]
 mod tests;

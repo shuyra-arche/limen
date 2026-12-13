@@ -51,5 +51,5 @@ fn supports(
 }
 
 #[cfg(test)]
-#[path = "../tests/firmware/sbi.rs"]
+#[path = "../../tests/firmware/sbi.rs"]
 mod tests;
