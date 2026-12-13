@@ -50,12 +50,11 @@ impl ComparatorOperations {
 }
 
 /// Select the virtual comparator paired with the Platform's counter and PPI.
-#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 #[macro_export]
 macro_rules! limen_virtual_comparator {
     ($comparator:ty) => {
         #[unsafe(no_mangle)]
-        static LIMEN_VIRTUAL_COMPARATOR: $crate::interrupt::timer::ComparatorOperations =
-            $crate::interrupt::timer::ComparatorOperations::new::<$comparator>();
+        static LIMEN_VIRTUAL_COMPARATOR: $crate::interrupt::internal::timer::ComparatorOperations =
+            $crate::interrupt::internal::timer::ComparatorOperations::new::<$comparator>();
     };
 }

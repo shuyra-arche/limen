@@ -146,3 +146,12 @@ impl FinalMap {
 
 #[cfg(target_arch = "x86_64")]
 pub use metal_x86_64::device::Barrier as DeviceBarrier;
+
+#[cfg(target_arch = "aarch64")]
+pub use metal_aarch64::limen_virtual_comparator;
+
+#[cfg(target_arch = "aarch64")]
+pub use metal_aarch64::limen_gic_cpu_registers;
+
+#[cfg(target_arch = "x86_64")]
+pub use metal_x86_64::limen_xapic_registers;

@@ -1,6 +1,6 @@
 //! Native Group 1 acknowledge and completion on the original PE.
 
-use metal::interrupt::gic::{EoiMode, Group1Operations};
+use crate::interrupt::gic::cpu_interface::operations::{EoiMode, Group1Operations};
 
 use super::super::{
     distributor::{Destination, RetirementReceipt, RetirementRequest},

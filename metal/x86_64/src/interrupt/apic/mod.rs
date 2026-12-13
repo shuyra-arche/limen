@@ -10,7 +10,10 @@ use registers::{Base, DESTINATION_SHIFT, ID, Icr, PAGE, VERSION, integrated};
 
 #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
 #[doc(hidden)]
-pub use metal::interrupt::xapic::RegisterOperations;
+pub mod operations;
+#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
+#[doc(hidden)]
+pub use operations::{MadtProcessor, RegisterOperations};
 
 pub use metal::interrupt::treaty::ApicFailure as Failure;
 

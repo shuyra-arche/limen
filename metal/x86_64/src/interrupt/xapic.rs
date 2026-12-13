@@ -1,7 +1,7 @@
 //! Native qualifiers for the original local xAPIC.
 
+use crate::interrupt::apic::operations::Registers;
 use core::arch::{asm, x86_64::__cpuid};
-use metal::interrupt::xapic::Registers;
 
 const APIC_BASE: u32 = 0x1b;
 const TSC_DEADLINE: u32 = 0x6e0;

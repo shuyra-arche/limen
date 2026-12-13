@@ -124,7 +124,7 @@ macro_rules! entry {
         #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
         metal::limen_x86_translation!($crate::MmuRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        metal::limen_xapic_registers!($crate::XapicRegisters);
+        $crate::limen_xapic_registers!($crate::XapicRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         metal::limen_cache_publication!($crate::CacheMaintenance);
         #[cfg(limen_handoff = "uefi")]
@@ -132,9 +132,9 @@ macro_rules! entry {
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         metal::limen_arm_translation!($crate::MmuRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        metal::limen_gic_cpu_registers!($crate::GicCpuRegisters);
+        $crate::limen_gic_cpu_registers!($crate::GicCpuRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        metal::limen_virtual_comparator!($crate::VirtualComparator);
+        $crate::limen_virtual_comparator!($crate::VirtualComparator);
 
         #[cfg(limen_handoff = "uefi")]
         #[uefi::entry]

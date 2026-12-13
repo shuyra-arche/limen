@@ -59,7 +59,7 @@ metal::limen_mmu_root!(metal_platform::uefi::MmuRegisters);
 #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
 metal::limen_x86_translation!(metal_platform::uefi::MmuRegisters);
 #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
-metal::limen_xapic_registers!(metal_platform::uefi::XapicRegisters);
+metal_platform::uefi::limen_xapic_registers!(metal_platform::uefi::XapicRegisters);
 #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
 metal::limen_cache_publication!(metal_platform::uefi::CacheMaintenance);
 #[cfg(target_os = "uefi")]
@@ -67,9 +67,9 @@ metal::limen_device_barrier!(metal_platform::uefi::DeviceBarrier);
 #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
 metal::limen_arm_translation!(metal_platform::uefi::MmuRegisters);
 #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
-metal::limen_gic_cpu_registers!(metal_platform::uefi::GicCpuRegisters);
+metal_platform::uefi::limen_gic_cpu_registers!(metal_platform::uefi::GicCpuRegisters);
 #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
-metal::limen_virtual_comparator!(metal_platform::uefi::VirtualComparator);
+metal_platform::uefi::limen_virtual_comparator!(metal_platform::uefi::VirtualComparator);
 
 #[cfg(target_os = "uefi")]
 #[uefi::entry]

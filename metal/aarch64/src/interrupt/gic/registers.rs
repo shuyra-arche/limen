@@ -1,7 +1,7 @@
 //! AArch64 GIC system register transport.
 
+use crate::interrupt::gic::cpu_interface::operations::{EoiMode, Group1Registers};
 use core::arch::asm;
-use metal::interrupt::gic::{EoiMode, Group1Registers};
 
 pub struct SystemRegisters;
 

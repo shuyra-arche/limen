@@ -42,16 +42,16 @@ metal::limen_mmu_root!(platform::MmuRegisters);
 #[cfg(target_arch = "x86_64")]
 metal::limen_x86_translation!(platform::MmuRegisters);
 #[cfg(target_arch = "x86_64")]
-metal::limen_xapic_registers!(platform::XapicRegisters);
+metal_platform::uefi::limen_xapic_registers!(platform::XapicRegisters);
 #[cfg(target_arch = "aarch64")]
 metal::limen_cache_publication!(platform::CacheMaintenance);
 metal::limen_device_barrier!(platform::DeviceBarrier);
 #[cfg(target_arch = "aarch64")]
 metal::limen_arm_translation!(platform::MmuRegisters);
 #[cfg(target_arch = "aarch64")]
-metal::limen_gic_cpu_registers!(platform::GicCpuRegisters);
+metal_platform::uefi::limen_gic_cpu_registers!(platform::GicCpuRegisters);
 #[cfg(target_arch = "aarch64")]
-metal::limen_virtual_comparator!(platform::VirtualComparator);
+metal_platform::uefi::limen_virtual_comparator!(platform::VirtualComparator);
 
 #[path = "../../../../server/tests/utils/sync/native.rs"]
 mod local;

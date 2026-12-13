@@ -1,7 +1,7 @@
 //! Original EL1 virtual timer comparator.
 
+use crate::interrupt::internal::timer::operations::{Comparator, TimerControl};
 use core::arch::asm;
-use metal::interrupt::timer::{Comparator, TimerControl};
 
 pub struct VirtualComparator;
 

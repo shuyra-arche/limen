@@ -109,3 +109,12 @@ pub fn reject(info: &PanicInfo<'_>) -> ! {
 }
 
 mod entry;
+
+#[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
+pub use metal_platform::uefi::limen_virtual_comparator;
+
+#[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
+pub use metal_platform::uefi::limen_gic_cpu_registers;
+
+#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
+pub use metal_platform::uefi::limen_xapic_registers;

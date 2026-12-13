@@ -1,6 +1,6 @@
 //! Actual native x86 local-control observation, without MMIO ownership.
 
-use metal::interrupt::xapic::RegisterOperations;
+use crate::interrupt::apic::operations::RegisterOperations;
 
 use metal::{
     description::acpi::Madt,
