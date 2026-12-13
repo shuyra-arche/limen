@@ -3,6 +3,7 @@
 
 use core::{mem::MaybeUninit, ops::Range};
 type Entry = extern "C" fn(*const ()) -> !;
+
 /// Ordinary ABI continuation operations for the actual linked save shape.
 ///
 /// # Safety
@@ -150,3 +151,7 @@ pub(super) use super::backend::{Frame, Saved};
 pub(crate) fn current() -> &'static Transfer<Saved, Frame> {
     &super::backend::execution().transfer
 }
+
+#[cfg(test)]
+#[path = "../../../tests/processor/execution/transfer.rs"]
+mod tests;
