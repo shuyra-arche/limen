@@ -260,8 +260,14 @@ impl<'a> RetainedRange<'a> {
 impl<'a> MappedRange<'a> {
     /// Publish initialized executable bytes with the original mapping retained.
     pub fn publish_image(&mut self) {
-        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        crate::memory::access::aarch64::publish_image(self.bytes());
+        #[cfg(target_arch = "aarch64")]
+        {
+            unsafe extern "Rust" {
+                safe static LIMEN_CACHE_PUBLICATION: crate::memory::cache::PublicationSet;
+            }
+            let bytes = self.bytes();
+            unsafe { LIMEN_CACHE_PUBLICATION.instructions(bytes.as_ptr().cast(), bytes.len()) };
+        }
     }
 
     /// # Safety

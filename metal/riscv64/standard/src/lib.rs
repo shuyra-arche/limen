@@ -2,7 +2,7 @@
 #![cfg_attr(all(target_arch = "riscv64", target_os = "none"), feature(fn_align))]
 
 pub mod chrono;
-#[cfg(all(target_arch = "riscv64", target_os = "none"))]
+#[cfg(target_arch = "riscv64")]
 pub mod device;
 #[cfg(all(target_arch = "riscv64", target_os = "none"))]
 pub mod firmware;

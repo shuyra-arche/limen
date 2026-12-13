@@ -48,12 +48,12 @@ unsafe impl TableFormat for Format {
     }
 
     unsafe fn publish(self, bytes: *const u8, length: usize) {
-        #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
+        #[cfg(target_arch = "aarch64")]
         unsafe {
-            crate::cache::clean_to_coherency(bytes, length)
+            <crate::cache::Cache as metal::memory::cache::Publication>::device(bytes, length)
         };
         // Synthetic formats on other targets have no native SMMU producer.
-        #[cfg(not(all(target_os = "uefi", target_arch = "aarch64")))]
+        #[cfg(not(target_arch = "aarch64"))]
         let _ = (bytes, length);
     }
 }
