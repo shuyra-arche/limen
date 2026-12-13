@@ -1,6 +1,8 @@
 //! Bind one actual StopTimer for resident consumers without propagating
 //! its concrete type or discarding its original native failures.
 
+use core::{any::TypeId, fmt, mem::MaybeUninit};
+
 use super::{AbsoluteTimer, ReminderProgress, StopTimer, TimerEffect, TimerReceipt};
 use crate::{
     chrono::treaty::{Clock, Deadline},
@@ -34,28 +36,108 @@ pub enum ReceptionFailure {
     Receiver(GicFailure),
     Empty,
 }
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StopFailure {
-    Riscv(Failure),
-    Arm(ReceptionFailure),
-    X86(ApicFailure),
+/// One original native diagnostic crossing the resident StopTimer boundary.
+///
+/// The value retains its concrete type and equality. It is not completion
+/// evidence: the original timer still owns every pending effect and lease.
+/// Copying a failure copies only its diagnostic, never the timer's authority.
+///
+/// The inline budget is 24 bytes with alignment at most 8. The existing
+/// architecture errors and a provider error carrying a channel and generation
+/// fit this budget. A larger diagnostic must stay with its typed owner and
+/// supply an independently meaningful bounded diagnostic for this boundary.
+#[derive(Clone, Copy)]
+pub struct StopFailure {
+    value: FailureValue,
+    operations: &'static FailureOperations,
 }
+
+#[derive(Clone, Copy)]
+// Keep the payload at offset zero with the alignment used by new's bounds.
+#[repr(C, align(8))]
+struct FailureValue([MaybeUninit<u64>; 3]);
+
+struct FailureOperations {
+    identity: fn() -> TypeId,
+    equal: fn(&FailureValue, &FailureValue) -> bool,
+    debug: fn(&FailureValue, &mut fmt::Formatter<'_>) -> fmt::Result,
+}
+
+impl FailureValue {
+    /// # Safety
+    /// F is the original Copy type stored by StopFailure::new. The storage
+    /// retained its original alignment and was not replaced independently.
+    unsafe fn read<F: Copy>(&self) -> F {
+        unsafe { self.0.as_ptr().cast::<F>().read() }
+    }
+}
+
+impl StopFailure {
+    /// Preserve a provider's original typed diagnostic without allocation.
+    /// Oversized or over-aligned values are rejected at monomorphization;
+    /// the diagnostic is never truncated or cast into another failure family.
+    pub fn new<F: Copy + Eq + fmt::Debug + Send + Sync + 'static>(failure: F) -> Self {
+        const {
+            assert!(size_of::<F>() <= size_of::<FailureValue>());
+            assert!(align_of::<F>() <= align_of::<FailureValue>());
+        }
+        let mut value = FailureValue([MaybeUninit::uninit(); 3]);
+        // Only F's initialized bytes are written. MaybeUninit preserves its
+        // padding and unused inline space when the whole container is copied.
+        unsafe { value.0.as_mut_ptr().cast::<F>().write(failure) };
+        Self {
+            value,
+            operations: &FailureOperations {
+                identity: TypeId::of::<F>,
+                equal: |left, right| unsafe { left.read::<F>() == right.read::<F>() },
+                debug: |value, formatter| {
+                    formatter
+                        .debug_tuple(core::any::type_name::<F>())
+                        .field(&unsafe { value.read::<F>() })
+                        .finish()
+                },
+            },
+        }
+    }
+
+    /// Recover the original diagnostic only when its concrete type matches.
+    /// An equally sized error from another provider does not match.
+    pub fn native<F: Copy + 'static>(&self) -> Option<F> {
+        ((self.operations.identity)() == TypeId::of::<F>())
+            .then(|| unsafe { self.value.read::<F>() })
+    }
+}
+
+impl fmt::Debug for StopFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        (self.operations.debug)(&self.value, formatter)
+    }
+}
+
+impl PartialEq for StopFailure {
+    fn eq(&self, other: &Self) -> bool {
+        (self.operations.identity)() == (other.operations.identity)()
+            && (self.operations.equal)(&self.value, &other.value)
+    }
+}
+
+impl Eq for StopFailure {}
 
 impl From<Failure> for StopFailure {
     fn from(error: Failure) -> Self {
-        Self::Riscv(error)
+        Self::new(error)
     }
 }
 
 impl From<ReceptionFailure> for StopFailure {
     fn from(error: ReceptionFailure) -> Self {
-        Self::Arm(error)
+        Self::new(error)
     }
 }
 
 impl From<ApicFailure> for StopFailure {
     fn from(error: ApicFailure) -> Self {
-        Self::X86(error)
+        Self::new(error)
     }
 }
 
@@ -71,6 +153,13 @@ pub struct StopSource<T: StopTimer> {
 impl<T: StopTimer> StopSource<T> {
     pub fn new(timer: T) -> Self {
         Self { timer }
+    }
+
+    /// Move the same native owner back to the caller, with every pending
+    /// effect and lease intact. This neither stops nor settles the timer.
+    /// Its original recovery and retirement obligations continue with T.
+    pub fn into_inner(self) -> T {
+        self.timer
     }
 }
 

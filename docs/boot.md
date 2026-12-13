@@ -50,6 +50,25 @@ with `limen_instruction_publication!(machine::ImagePublication)`.
 AArch64 binds both operations of its cache provider with
 `limen_cache_publication!(machine::CacheMaintenance)`, which includes
 the writer binding. Supply exactly one writer when publishing code.
+
+Processor selection macros live under `metal::processor::assembly`; the
+RV64 supervisor register selection lives under `metal::interrupt::assembly`.
+Their root macro paths remain available. The former hidden Processor treaty
+helpers now belong to `processor::assembly`; native entry code uses
+`processor::entry::{PANIC_OFFSET, SECONDARY}`. Runtime boot materials and
+`arm_secondary` remain in the treaty because Server consumes them directly.
+Rebuild native providers and their Images together after changing helper paths.
+
+MMU selection macros live under `metal::memory::mmu::assembly`; executable
+RAM publication macros live under `metal::memory::access::assembly`. The
+root macro paths remain available for existing Image sources. These modules
+only select a static provider. The provider contracts remain with the native
+MMU and cache owners; ordinary consumers continue using `mmu::treaty`,
+`mmu::internal` and `access::treaty`. The former hidden Treaty aliases
+`El1Operations`, `SupervisorOperations`, `LongModeOperations` and
+`PublicationSet` are removed. Direct adapter authors use their existing
+canonical paths in `mmu::{arm,riscv64,x86_64}` and `memory::cache`.
+
 UEFI hands off its statically supplied `MajorMaterial`.
 AArch64 images select the native major and minor EL1 entry with
 `limen_arm_startup!(metal_platform::qemu::machine::El1Startup)`. This selection

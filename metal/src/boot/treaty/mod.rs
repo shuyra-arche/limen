@@ -118,10 +118,10 @@ macro_rules! limen_riscv_major {
             $crate::boot::treaty::riscv_arrive;
         #[unsafe(no_mangle)]
         static LIMEN_RISCV_STARTUP: $crate::boot::treaty::StartupSet =
-            $crate::processor::treaty::riscv_startup::<$startup>();
+            $crate::processor::assembly::riscv_startup::<$startup>();
         #[unsafe(no_mangle)]
         static LIMEN_RISCV_TERMINAL: $crate::boot::treaty::TerminalSet =
-            $crate::processor::treaty::riscv_terminal::<$terminal>();
+            $crate::processor::assembly::riscv_terminal::<$terminal>();
         #[unsafe(link_section = ".bss.limen_major_stack")]
         static LIMEN_MAJOR_STACK: $crate::processor::treaty::Stack<{ $bytes }> =
             $crate::processor::treaty::Stack::new();

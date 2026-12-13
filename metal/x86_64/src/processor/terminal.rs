@@ -121,7 +121,7 @@ pub(super) unsafe extern "sysv64" fn runtime_vectors() -> ! {
         stride = const TerminalSet::VECTOR_BYTES,
         count = const IDT_ENTRIES,
         tail = const IDT_ENTRIES * size_of::<metal::processor::entry::x86_64::Gate>(),
-        secondary=sym metal::processor::treaty::SECONDARY,
+        secondary=sym metal::processor::entry::SECONDARY,
         config = sym LIMEN_X86_TERMINAL,
         top = const TerminalSet::STACK_TOP,
         capture = sym capture,

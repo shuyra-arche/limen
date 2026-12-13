@@ -109,29 +109,29 @@ macro_rules! entry {
         #[cfg(limen_handoff = "uefi")]
         $crate::limen_processor_registers!($crate::ProcessorRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        metal::limen_arm_startup!($crate::El1Startup);
+        metal::processor::assembly::limen_arm_startup!($crate::El1Startup);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        metal::limen_arm_terminal!($crate::El1Terminal);
+        metal::processor::assembly::limen_arm_terminal!($crate::El1Terminal);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        metal::limen_arm_execution!($crate::El1Execution);
+        metal::processor::assembly::limen_arm_execution!($crate::El1Execution);
         #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        metal::limen_x86_startup!($crate::LongModeStartup);
+        metal::processor::assembly::limen_x86_startup!($crate::LongModeStartup);
         #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        metal::limen_x86_terminal!($crate::LongModeTerminal);
+        metal::processor::assembly::limen_x86_terminal!($crate::LongModeTerminal);
         #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        metal::limen_x86_execution!($crate::LongModeExecution);
+        metal::processor::assembly::limen_x86_execution!($crate::LongModeExecution);
         #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        metal::limen_x86_translation!($crate::MmuRegisters);
+        metal::memory::mmu::assembly::limen_x86_translation!($crate::MmuRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        metal::limen_instruction_publication!($crate::ImagePublication);
+        metal::memory::access::assembly::limen_instruction_publication!($crate::ImagePublication);
         #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
         $crate::limen_xapic_registers!($crate::XapicRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        metal::limen_cache_publication!($crate::CacheMaintenance);
+        metal::memory::access::assembly::limen_cache_publication!($crate::CacheMaintenance);
         #[cfg(limen_handoff = "uefi")]
         metal::limen_device_barrier!($crate::DeviceBarrier);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        metal::limen_arm_translation!($crate::MmuRegisters);
+        metal::memory::mmu::assembly::limen_arm_translation!($crate::MmuRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         $crate::limen_gic_cpu_registers!($crate::GicCpuRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
@@ -176,9 +176,9 @@ macro_rules! entry {
     };
     (@major $stack:expr, $nodes:expr; $translation:ty, $lines:ty) => {
         $crate::rv64_sbi_entry!();
-        metal::limen_riscv_execution!($crate::SupervisorExecution);
-        metal::limen_supervisor_interrupts!($lines);
-        metal::limen_instruction_publication!($crate::ImagePublication);
+        metal::processor::assembly::limen_riscv_execution!($crate::SupervisorExecution);
+        metal::interrupt::assembly::limen_supervisor_interrupts!($lines);
+        metal::memory::access::assembly::limen_instruction_publication!($crate::ImagePublication);
         metal::limen_device_barrier!($crate::DeviceBarrier);
         $crate::limen_riscv_major!(
             stack: $stack,

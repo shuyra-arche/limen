@@ -83,7 +83,7 @@ pub fn raw_local<L: metal::processor::treaty::local::LocalAddress>() {}
 mod capture;
 
 #[path = "../../metal/interrupt/treaty/timer.rs"]
-mod timer_receipt;
+pub mod timer_receipt;
 
 #[path = "../../metal/chrono/contracts.rs"]
 mod chrono;

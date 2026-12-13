@@ -3,11 +3,7 @@
 mod fault;
 pub mod stack;
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-#[doc(hidden)]
-pub use super::{
-    execution::terminal::trap::{SECONDARY, arm_secondary},
-    executor::local::PANIC_OFFSET,
-};
+pub use super::execution::terminal::trap::arm_secondary;
 pub use fault::{PageFaultCause, PageFaultOrigin, PageFaultReport, page_fault_supported};
 
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
@@ -17,26 +13,6 @@ pub use super::executor::local::BootEntry;
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 pub use super::executor::local::Major;
 pub use super::executor::local::{LocalSupply, Protection};
-
-#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-#[doc(hidden)]
-pub use crate::processor::local::RegisterSet;
-
-/// Define the immutable processor register operations of one linked Image.
-#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-#[macro_export]
-macro_rules! limen_processor_registers {
-    ($registers:ty) => {
-        #[unsafe(no_mangle)]
-        static LIMEN_PROCESSOR_REGISTERS: $crate::processor::treaty::RegisterSet =
-            $crate::processor::treaty::RegisterSet::new::<$registers>();
-    };
-}
-
-// The provider type is supplied by the Image at each macro invocation.
-#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-#[doc(hidden)]
-pub use super::execution::backend::binding::*;
 
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 pub(in crate::processor) mod entry;

@@ -46,7 +46,7 @@ use {
         description::treaty::devicetree::DeviceTree,
         interrupt::{
             treaty::reception::supervisor::{Error as ReceptionError, Reception, Supervisor},
-            treaty::{AbsoluteTimer, StopFailure, StopSource, TimerEffect},
+            treaty::{AbsoluteTimer, StopSource, TimerEffect},
         },
         processor::{
             description::riscv64::{cpu::RiscvCpus, isa::RiscvIsa},
@@ -575,8 +575,12 @@ fn schedule(index: usize) {
             NonZeroUsize::MIN,
         ) {
             Ok(DeadlineProgress::Idle) => break,
-            Ok(DeadlineProgress::Recheck)
-            | Err(charge::FundError::Timer(StopFailure::Riscv(Failure::Busy))) => continue,
+            Ok(DeadlineProgress::Recheck) => continue,
+            Err(charge::FundError::Timer(error))
+                if error.native::<Failure>() == Some(Failure::Busy) =>
+            {
+                continue;
+            }
             Ok(DeadlineProgress::Armed | DeadlineProgress::AwaitInterrupt) => receive_idle(local),
             Err(error) => panic!("funded Sign: {error:?}"),
         }
@@ -713,7 +717,9 @@ fn settle(
             occupancy,
             local_for(counter.clock().processor()).sign(),
         ) {
-            Err(charge::FundError::Timer(StopFailure::Riscv(Failure::Busy))) => {
+            Err(charge::FundError::Timer(error))
+                if error.native::<Failure>() == Some(Failure::Busy) =>
+            {
                 assert!(
                     clock.sample().unwrap().count() < limit,
                     "original timer did not drain"

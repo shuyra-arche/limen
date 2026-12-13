@@ -63,6 +63,29 @@ pub fn unqualified() {
     let _ = metal::interrupt::treaty::StopSource::new(());
 }
 
+#[cfg(contract = "stop-failure-size")]
+pub fn oversized_failure() {
+    let _ = metal::interrupt::treaty::StopFailure::new([0u8; 25]);
+}
+
+#[cfg(contract = "stop-failure-alignment")]
+pub fn over_aligned_failure() {
+    #[repr(align(16))]
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    struct Aligned(u8);
+    let _ = metal::interrupt::treaty::StopFailure::new(Aligned(0));
+}
+
+#[cfg(contract = "stop-failure-thread-safety")]
+pub fn non_transferable_failure(pointer: *const u8) {
+    let _ = metal::interrupt::treaty::StopFailure::new(pointer);
+}
+
+#[cfg(contract = "stop-failure-lifetime")]
+pub fn borrowed_failure(value: &u8) -> metal::interrupt::treaty::StopFailure {
+    metal::interrupt::treaty::StopFailure::new(value)
+}
+
 #[cfg(all(target_arch = "x86_64", contract = "relative-reminder-stop"))]
 pub fn relative(timer: metal_x86_64::interrupt::apic::CountdownTimer<'_, '_>) {
     let _ = metal::interrupt::treaty::StopSource::new(timer);

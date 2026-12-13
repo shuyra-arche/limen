@@ -26,30 +26,30 @@ use {
     },
 };
 
-metal::limen_processor_registers!(machine::ProcessorRegisters);
+metal::processor::assembly::limen_processor_registers!(machine::ProcessorRegisters);
 #[cfg(target_arch = "aarch64")]
-metal::limen_arm_startup!(machine::El1Startup);
+metal::processor::assembly::limen_arm_startup!(machine::El1Startup);
 #[cfg(target_arch = "aarch64")]
-metal::limen_arm_terminal!(machine::El1Terminal);
+metal::processor::assembly::limen_arm_terminal!(machine::El1Terminal);
 #[cfg(target_arch = "aarch64")]
-metal::limen_arm_execution!(machine::El1Execution);
+metal::processor::assembly::limen_arm_execution!(machine::El1Execution);
 #[cfg(target_arch = "x86_64")]
-metal::limen_x86_startup!(machine::LongModeStartup);
+metal::processor::assembly::limen_x86_startup!(machine::LongModeStartup);
 #[cfg(target_arch = "x86_64")]
-metal::limen_x86_terminal!(machine::LongModeTerminal);
+metal::processor::assembly::limen_x86_terminal!(machine::LongModeTerminal);
 #[cfg(target_arch = "x86_64")]
-metal::limen_x86_execution!(machine::LongModeExecution);
+metal::processor::assembly::limen_x86_execution!(machine::LongModeExecution);
 #[cfg(target_arch = "x86_64")]
-metal::limen_x86_translation!(machine::MmuRegisters);
+metal::memory::mmu::assembly::limen_x86_translation!(machine::MmuRegisters);
 #[cfg(target_arch = "x86_64")]
-metal::limen_instruction_publication!(machine::ImagePublication);
+metal::memory::access::assembly::limen_instruction_publication!(machine::ImagePublication);
 #[cfg(target_arch = "x86_64")]
 machine::limen_xapic_registers!(machine::XapicRegisters);
 #[cfg(target_arch = "aarch64")]
-metal::limen_cache_publication!(machine::CacheMaintenance);
+metal::memory::access::assembly::limen_cache_publication!(machine::CacheMaintenance);
 metal::limen_device_barrier!(machine::DeviceBarrier);
 #[cfg(target_arch = "aarch64")]
-metal::limen_arm_translation!(machine::MmuRegisters);
+metal::memory::mmu::assembly::limen_arm_translation!(machine::MmuRegisters);
 #[cfg(target_arch = "aarch64")]
 machine::limen_gic_cpu_registers!(machine::GicCpuRegisters);
 #[cfg(target_arch = "aarch64")]

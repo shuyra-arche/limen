@@ -10,8 +10,8 @@ pub use crate::processor::executor::backend::configure as x86_startup;
 macro_rules! limen_x86_startup {
     ($startup:ty) => {
         #[unsafe(no_mangle)]
-        static LIMEN_X86_STARTUP: $crate::processor::treaty::X86StartupSet =
-            $crate::processor::treaty::x86_startup::<$startup>();
+        static LIMEN_X86_STARTUP: $crate::processor::assembly::X86StartupSet =
+            $crate::processor::assembly::x86_startup::<$startup>();
     };
 }
 
@@ -25,8 +25,8 @@ pub use crate::processor::entry::x86_64::TerminalSet as X86TerminalSet;
 macro_rules! limen_x86_terminal {
     ($terminal:ty) => {
         #[unsafe(no_mangle)]
-        static LIMEN_X86_TERMINAL: $crate::processor::treaty::X86TerminalSet =
-            $crate::processor::treaty::x86_terminal::<$terminal>();
+        static LIMEN_X86_TERMINAL: $crate::processor::assembly::X86TerminalSet =
+            $crate::processor::assembly::x86_terminal::<$terminal>();
     };
 }
 
@@ -40,7 +40,7 @@ pub use crate::processor::execution::x86_64::ExecutionSet as X86ExecutionSet;
 macro_rules! limen_x86_execution {
     ($execution:ty) => {
         #[unsafe(no_mangle)]
-        static LIMEN_X86_EXECUTION: $crate::processor::treaty::X86ExecutionSet =
-            $crate::processor::treaty::x86_execution::<$execution>();
+        static LIMEN_X86_EXECUTION: $crate::processor::assembly::X86ExecutionSet =
+            $crate::processor::assembly::x86_execution::<$execution>();
     };
 }

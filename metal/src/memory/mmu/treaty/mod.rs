@@ -1,68 +1,14 @@
 //! Shared CPU translation and I/O binding contracts.
+//!
+//! Image provider selection belongs to [`super::assembly`]. CPU tree and
+//! layout consumers also use [`super::internal`]; that module is not private
+//! merely because it names the internal translation domain.
 
 pub use super::external::usage::controller as external;
 pub use super::internal::installation::Installation;
 mod material;
 pub use super::internal::installation::{Context, LocalContext, LocalInstall};
 pub use material::{AcquireError, TableMaterial, TableMaterialInfo};
-
-#[cfg(target_arch = "aarch64")]
-#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-#[doc(hidden)]
-pub use crate::memory::mmu::arm::El1Operations;
-#[cfg(target_arch = "riscv64")]
-#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-#[doc(hidden)]
-pub use crate::memory::mmu::riscv64::SupervisorOperations;
-#[cfg(target_arch = "x86_64")]
-#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-#[doc(hidden)]
-pub use crate::memory::mmu::x86_64::LongModeOperations;
-
-/// Select original Arm EL1 translation registers and the sealed boot path.
-#[cfg(target_arch = "aarch64")]
-#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-#[macro_export]
-macro_rules! limen_arm_translation {
-    ($registers:ty) => {
-        #[unsafe(no_mangle)]
-        static LIMEN_LOCAL_TRANSLATION: $crate::memory::mmu::internal::control::InstallationSet =
-            $crate::memory::mmu::internal::control::InstallationSet::new::<$registers>();
-        #[unsafe(no_mangle)]
-        static LIMEN_ARM_TRANSLATION: $crate::memory::mmu::treaty::El1Operations =
-            $crate::memory::mmu::treaty::El1Operations::new::<$registers>();
-    };
-}
-
-/// Select native RV64 supervisor access and the original Bare handoff.
-#[cfg(target_arch = "riscv64")]
-#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-#[macro_export]
-macro_rules! limen_riscv_translation {
-    ($registers:ty) => {
-        #[unsafe(no_mangle)]
-        static LIMEN_LOCAL_TRANSLATION: $crate::memory::mmu::internal::control::InstallationSet =
-            $crate::memory::mmu::internal::control::InstallationSet::new::<$registers>();
-        #[unsafe(no_mangle)]
-        static LIMEN_RISCV_TRANSLATION: $crate::memory::mmu::treaty::SupervisorOperations =
-            $crate::memory::mmu::treaty::SupervisorOperations::new::<$registers>();
-    };
-}
-
-/// Select native x86_64 local translation observations.
-#[cfg(target_arch = "x86_64")]
-#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-#[macro_export]
-macro_rules! limen_x86_translation {
-    ($registers:ty) => {
-        #[unsafe(no_mangle)]
-        static LIMEN_LOCAL_TRANSLATION: $crate::memory::mmu::internal::control::InstallationSet =
-            $crate::memory::mmu::internal::control::InstallationSet::new::<$registers>();
-        #[unsafe(no_mangle)]
-        static LIMEN_X86_TRANSLATION: $crate::memory::mmu::treaty::LongModeOperations =
-            $crate::memory::mmu::treaty::LongModeOperations::new::<$registers>();
-    };
-}
 
 pub use crate::memory::mmu::binding::{
     BindingChange, BindingCommand, BindingControl, BindingEffect, BindingObservation,

@@ -14,12 +14,12 @@ pub use metal_platform::qemu::machine::ImagePublication;
 mod input;
 pub use input::Cases;
 pub use limen_server::entry::boot::Boot;
-#[cfg(limen_handoff = "uefi")]
-#[doc(hidden)]
-pub use metal::limen_processor_registers;
 #[cfg(limen_handoff = "sbi")]
 #[doc(hidden)]
 pub use metal::limen_riscv_major;
+#[cfg(limen_handoff = "uefi")]
+#[doc(hidden)]
+pub use metal::processor::assembly::limen_processor_registers;
 #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 #[doc(hidden)]
 pub use metal_platform::qemu::machine::CacheMaintenance;

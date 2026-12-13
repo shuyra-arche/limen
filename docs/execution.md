@@ -558,7 +558,7 @@ cannot by itself supply an absolute budget stop bound.
 
 ## Stop-capable absolute comparators
 
-StopTimer extends the sealed actual AbsoluteTimer with the original Clock,
+StopTimer extends the unsafe AbsoluteTimer contract with the original Clock,
 live receipt reception and idle settlement. It does not certify an
 absolute stop bound. RV64 can close an idle business request by clearing
 its comparator. An Arm LocalTimer holds the original VirtualTimer and the
@@ -572,12 +572,35 @@ received, not converted to a fictitious successful clear. Ordinary native
 execution fixtures and RV64 Fund use these same production contracts.
 A StopTimer additionally revalidates the actual native comparison and
 receive path at covered entry. The resident [StopSource](../metal/src/interrupt/treaty/source.rs)
-adapter requires a conversion into `StopFailure`, which carries the existing
-RV64, Arm and x86 failure families. [Fund](../server/src/cross/participation/funded.rs)
+adapter requires a conversion into `StopFailure`, which preserves the original
+typed native diagnostic by value. [Fund](../server/src/cross/participation/funded.rs)
 borrows a `dyn StopTimer<Failure = StopFailure>` and propagates errors
-through `FundError::Timer`. A new failure family needs a faithful conversion
-or a separate adapter design that retains native diagnostics and recovery
-with the original owner. RV64 and Arm supply real
+through `FundError::Timer`; it does not interpret architecture variants.
+An independent provider implements `From<ProviderFailure> for StopFailure`
+using `StopFailure::new`. Existing RV64, Arm and x86 conversions remain.
+`native::<ProviderFailure>()` returns a copy only for the exact original
+type. Equality also checks that type, and Debug preserves its name and value.
+
+The StopTimer boundary reserves 24 bytes aligned to 8 for a Copy, Eq, Debug,
+Send, Sync and `'static` diagnostic. The existing native errors and a new
+provider error containing a channel and generation fit this budget. The
+constructor rejects larger or over-aligned values at code generation instead
+of truncating them. On the pinned 64-bit Host toolchain, StopFailure grows
+from 16 to 32 bytes including its operation table pointer. This is a bounded
+per-value representation cost, not a hardware or timing claim. The static
+operation table and monomorphized code for each native type are additional;
+they are not included in this value size. Existing enum constructors and
+patterns must migrate to From/new and native::<F>(); Debug formatting also
+changes. This internal Rust layout is not a stable ABI. A larger diagnostic must
+remain with its typed owner and expose a meaningful bounded diagnostic for
+this boundary; no raw pointer or global error registry is introduced.
+
+The copied diagnostic never owns a comparator, pending write or native claim.
+Those remain in the original T held by StopSource. `into_inner` moves that
+same T back to its caller without clearing or settling anything, so recovery
+still observes the original effect and must not repeat an issued write.
+Fund detachment retains its existing settled-state checks and returns the
+original comparator borrow. RV64 and Arm supply real
 absolute stop sources. An x86_64 DeadlineTimer uses the original admitted
 TSC and local APIC deadline MSR. The TSC nominal frequency can come from
 the complete architectural ratio or the actual KVM timing leaf in kHz,

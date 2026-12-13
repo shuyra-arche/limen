@@ -281,6 +281,13 @@ pub(super) fn reuse(index: usize, old: FundId, fund: FundId, original: Occupancy
     // armed. The owner must settle that effect before releasing the timer.
     drain(local, fund);
     let detached = funded::detach_fund(room, dispatchers, fund, local.sign()).unwrap();
+    assert_eq!(
+        core::ptr::from_mut(detached.comparator).cast::<()>(),
+        local.timer.get().cast::<()>(),
+        "Fund must return the original resident provider",
+    );
+    assert!(detached.comparator.pending_effect().unwrap().is_none());
+    assert!(detached.comparator.confirmed_deadline().unwrap().is_none());
     assert_eq!(detached.periods[0].settlement().unwrap().spent, paid.spent);
 }
 
@@ -296,8 +303,10 @@ fn drain(local: &'static Local, fund: FundId) {
             NonZeroUsize::MIN,
         ) {
             Ok(DeadlineProgress::Idle) => break,
-            Ok(DeadlineProgress::Recheck)
-            | Err(FundError::Timer(StopFailure::Riscv(Failure::Busy))) => continue,
+            Ok(DeadlineProgress::Recheck) => continue,
+            Err(FundError::Timer(error)) if error.native::<Failure>() == Some(Failure::Busy) => {
+                continue;
+            }
             Ok(DeadlineProgress::Armed | DeadlineProgress::AwaitInterrupt) => receive_idle(local),
             Err(error) => panic!("final Sign service: {error:?}"),
         }

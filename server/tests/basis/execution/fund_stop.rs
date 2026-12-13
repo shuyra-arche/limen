@@ -37,7 +37,7 @@ use {
     metal::{
         boot::treaty::write,
         chrono::treaty::{LocalTiming, StopBounds, TimingBounds},
-        interrupt::treaty::{StopFailure, StopSource},
+        interrupt::treaty::StopSource,
         processor::treaty::{InstallError, Interrupt, RuntimeTrap, Sources, extension::Supply},
     },
     metal_riscv64::interrupt::timer::{Failure, Timer},
@@ -647,16 +647,16 @@ fn service(execution: &Resident, owner: FundId, sign: &Sign<'_, 2, Occupancy>) -
             sign,
             NonZeroUsize::MIN,
         ) {
-            Ok(DeadlineProgress::Recheck)
-            | Err(charge::FundError::Timer(StopFailure::Riscv(Failure::Busy))) => {
-                assert!(
-                    clock.sample().unwrap().count() < limit,
-                    "original comparison did not settle"
-                );
-                spin_loop();
-            }
+            Ok(DeadlineProgress::Recheck) => {}
+            Err(charge::FundError::Timer(error))
+                if error.native::<Failure>() == Some(Failure::Busy) => {}
             progress => return progress.expect("original Sign service"),
         }
+        assert!(
+            clock.sample().unwrap().count() < limit,
+            "original comparison did not settle"
+        );
+        spin_loop();
     }
 }
 
@@ -983,7 +983,9 @@ fn settle(execution: &Resident, owner: FundId, occupancy: Occupancy) -> ChargeSe
             owner,
             occupancy,
         ) {
-            Err(charge::FundError::Timer(StopFailure::Riscv(Failure::Busy))) => {
+            Err(charge::FundError::Timer(error))
+                if error.native::<Failure>() == Some(Failure::Busy) =>
+            {
                 assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(occupancy)));
                 assert!(
                     clock.sample().unwrap().count() < limit,
