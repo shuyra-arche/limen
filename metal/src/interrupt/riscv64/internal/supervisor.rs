@@ -2,17 +2,10 @@
 
 use core::marker::PhantomData;
 
-#[cfg(limen_handoff = "sbi")]
 #[doc(hidden)]
 pub use crate::interrupt::riscv::SupervisorOperations;
 
-#[cfg(limen_handoff = "sbi")]
-unsafe extern "Rust" {
-    pub(super) safe static LIMEN_SUPERVISOR_INTERRUPTS: SupervisorOperations;
-}
-
 /// Select the native supervisor interrupt registers for the linked Image.
-#[cfg(limen_handoff = "sbi")]
 #[macro_export]
 macro_rules! limen_supervisor_interrupts {
     ($registers:ty) => {
@@ -99,9 +92,14 @@ pub struct Supervisor {
     pub external: Reception,
 }
 
-#[cfg(limen_handoff = "sbi")]
+#[cfg(target_arch = "riscv64")]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 mod native {
-    use super::{Cause, Error, LIMEN_SUPERVISOR_INTERRUPTS, Operations, Reception, Supervisor};
+    unsafe extern "Rust" {
+        safe static LIMEN_SUPERVISOR_INTERRUPTS: SupervisorOperations;
+    }
+
+    use super::{Cause, Error, Operations, Reception, Supervisor, SupervisorOperations};
     use crate::processor::{
         executor::backend::{current_delivery, entry::status},
         treaty::try_current_processor,
@@ -188,34 +186,32 @@ mod native {
             Ok(Self { timer, external })
         }
     }
-}
 
-#[cfg(limen_handoff = "sbi")]
-pub(crate) use native::Delivery;
-
-/// Observe the actual full supervisor enable register; no control is granted.
-#[cfg(limen_handoff = "sbi")]
-pub(crate) fn all_masked() -> bool {
-    native::enabled() == 0
-}
-
-#[cfg(limen_handoff = "sbi")]
-pub(crate) fn observed_pending(cause: Cause) -> bool {
-    let pending = unsafe { (LIMEN_SUPERVISOR_INTERRUPTS.pending)() };
-    pending & cause.mask() != 0
-}
-
-#[cfg(limen_handoff = "sbi")]
-pub(crate) fn enabled_covered(software: bool, timer: bool, external: bool) -> bool {
-    let mut covered = 0;
-    if software {
-        covered |= Cause::Software.mask();
+    /// Observe the actual full supervisor enable register; no control is granted.
+    pub(crate) fn all_masked() -> bool {
+        enabled() == 0
     }
-    if timer {
-        covered |= Cause::Timer.mask();
+
+    pub(crate) fn observed_pending(cause: Cause) -> bool {
+        let pending = unsafe { (LIMEN_SUPERVISOR_INTERRUPTS.pending)() };
+        pending & cause.mask() != 0
     }
-    if external {
-        covered |= Cause::External.mask();
+
+    pub(crate) fn enabled_covered(software: bool, timer: bool, external: bool) -> bool {
+        let mut covered = 0;
+        if software {
+            covered |= Cause::Software.mask();
+        }
+        if timer {
+            covered |= Cause::Timer.mask();
+        }
+        if external {
+            covered |= Cause::External.mask();
+        }
+        enabled() & !covered == 0
     }
-    native::enabled() & !covered == 0
 }
+
+#[cfg(target_arch = "riscv64")]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
+pub(crate) use native::{Delivery, all_masked, enabled_covered, observed_pending};

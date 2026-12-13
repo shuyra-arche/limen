@@ -20,5 +20,6 @@ pub use source::{
 pub use stop::StopTimer;
 pub use timer::TimerReceipt;
 
-#[cfg(limen_handoff = "sbi")]
+#[cfg(target_arch = "riscv64")]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 pub use super::riscv64::internal::supervisor::Supervisor;

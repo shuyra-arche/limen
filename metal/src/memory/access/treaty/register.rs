@@ -16,6 +16,22 @@ pub fn synchronize_device() {
     LIMEN_DEVICE_BARRIER.synchronize();
 }
 
+/// Ordering already selected by the linked image. This value grants no
+/// mapping, register permission, cache maintenance, or device completion.
+#[derive(Clone, Copy)]
+pub struct Barrier(());
+
+impl Barrier {
+    #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
+    pub const fn native() -> Self {
+        Self(())
+    }
+
+    pub fn synchronize(self) {
+        synchronize_device()
+    }
+}
+
 /// Select the linked Image's device barrier.
 #[macro_export]
 macro_rules! limen_device_barrier {

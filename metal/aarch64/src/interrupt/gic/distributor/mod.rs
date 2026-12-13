@@ -4,8 +4,7 @@ use super::{GicV3, Trigger};
 
 mod retirement;
 mod route;
-#[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
-use metal::memory::access::treaty::register::synchronize_device;
+pub use metal::memory::access::treaty::register::Barrier;
 use metal::{
     interrupt::treaty::{RouteControl, RouteOperation, RouteState},
     memory::access::treaty::register::RegisterWindow,
@@ -79,26 +78,6 @@ pub struct BoundRoute<'tree> {
     route: Option<Route<'tree>>,
     slot: usize,
     generation: u64,
-}
-
-/// Ordering for an admitted GIC Distributor window.
-pub struct Barrier {
-    private: (),
-}
-
-impl Barrier {
-    #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
-    pub const fn native() -> Self {
-        Self { private: () }
-    }
-
-    fn synchronize(&self) {
-        let Self { private: () } = self;
-        #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
-        synchronize_device();
-        #[cfg(not(all(target_os = "uefi", target_arch = "aarch64")))]
-        unreachable!("GIC ordering requires an admitted AArch64 target");
-    }
 }
 
 #[must_use]
