@@ -7,13 +7,13 @@ pub use crate::processor::execution::extension::ClaimError;
 pub use crate::processor::execution::extension::Lease;
 pub use crate::processor::execution::extension::Supply;
 
-#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[cfg(limen_handoff = "sbi")]
 pub use crate::processor::execution::dispatch_riscv64::extension::{
     Body, Component, Floating, Image, Pause, Segment,
 };
 
 pub use crate::processor::execution::riscv64::extension::Preservation;
-#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[cfg(limen_handoff = "sbi")]
 pub use crate::processor::execution::riscv64::extension::{Install, Preserve};
 
 /// A bounded native segment and its independently supplied material.

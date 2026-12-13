@@ -1,6 +1,5 @@
 //! The original Executor's attachment to an existing Room.
 mod error;
-#[cfg(limen_target)]
 pub mod establishment;
 pub mod funded;
 
@@ -13,16 +12,12 @@ use {
     },
     metal::processor::treaty::{DispatchSet, LocalExecution, ProcessorId},
 };
-#[cfg(limen_target)]
 use {
     crate::{
         cross::custody::internal::Binding,
         utils::sync::treaty::{TurnMode, TurnWorkspace},
     },
-    metal::{
-        memory::mmu::treaty::Context,
-        processor::treaty::{self, RuntimeEntry},
-    },
+    metal::{memory::mmu::treaty::Context, processor::treaty},
 };
 
 /// Attach the current Executor from its permanent dispatcher stack.
@@ -34,7 +29,6 @@ pub fn attach(room: &Room, dispatchers: &DispatchSet<Occupancy>) -> Result<(), E
 
 /// Attach a fixed-local dispatcher to its original Room from the exact
 /// bound address environment. Direct/Bare attachment is unchanged.
-#[cfg(limen_target)]
 pub fn attach_in(
     room: &Room,
     dispatchers: &DispatchSet<Occupancy>,
@@ -69,11 +63,10 @@ pub fn attach_in(
 /// Same ownership, continuity and off-stack settlement rules as
 /// DispatchSet::run. The original Nest use and dispatcher mappings remain
 /// retained after the transition. No Turn guard crosses the native switch.
-#[cfg(limen_target)]
 pub unsafe fn run_in<T>(
     dispatchers: &DispatchSet<Occupancy>,
     binding: Binding,
-    entry: &'static RuntimeEntry<T>,
+    entry: &'static treaty::RuntimeEntry<T>,
 ) -> Result<!, Error> {
     let context = current(binding)?;
     match unsafe { dispatchers.run_in_context(context, entry) } {
@@ -82,7 +75,6 @@ pub unsafe fn run_in<T>(
     }
 }
 
-#[cfg(limen_target)]
 pub(super) fn current(binding: Binding) -> Result<Context, Error> {
     let mut work = TurnWorkspace::<3>::new();
     let mut plan = work.plan();
@@ -97,9 +89,6 @@ pub(in crate::cross) fn qualify_attachment(
     dispatchers: &DispatchSet<Occupancy>,
 ) -> Result<(ProcessorId, LocalExecution<'static, Occupancy>), Error> {
     check_dispatchers(room, dispatchers).map_err(|_| Error::Protection)?;
-    #[cfg(not(limen_target))]
-    let local = dispatchers.current_dispatcher()?;
-    #[cfg(limen_target)]
     let local = if dispatchers.on_mapped_minor() {
         dispatchers.resident_dispatcher()?
     } else {

@@ -1,6 +1,10 @@
 //! Checked, allocation-free construction of an immutable supervisor layout.
 //! The image owns all memory and controls. This module neither grants access
 //! nor allocates pages for empty reservations.
+mod budget;
+mod link;
+pub use budget::{Budget, Path};
+pub use link::link;
 mod slot;
 use super::{InternalFormat, PAGE_BYTES};
 use crate::{
@@ -50,7 +54,7 @@ impl Pages {
     pub fn bytes(self) -> u128 {
         self.end - u128::from(self.start)
     }
-    fn intersects(self, other: Self) -> bool {
+    pub fn intersects(self, other: Self) -> bool {
         u128::from(self.start) < other.end && u128::from(other.start) < self.end
     }
     pub fn contains(self, other: Self) -> bool {
@@ -84,6 +88,30 @@ pub struct Mapping {
 }
 
 impl Mapping {
+    /// Check every supervisor descriptor and both endpoints, including
+    /// supplemental machine mappings outside the frozen Shared window.
+    pub fn validate(self, format: InternalFormat) -> Result<(), Error> {
+        self.backing()?;
+        if !self.virtual_pages.canonical(format) {
+            return Err(Error::Address);
+        }
+        for offset in (0..self.virtual_pages.bytes()).step_by(PAGE_BYTES as usize) {
+            format
+                .leaf(
+                    PhysicalAddress::new(self.physical + offset as u64),
+                    0,
+                    self.access,
+                    self.memory,
+                )
+                .ok_or(Error::Descriptor)?;
+        }
+        Ok(())
+    }
+
+    pub fn incompatible_alias(self, other: Self) -> Result<bool, Error> {
+        Ok((self.access != other.access || self.memory != other.memory)
+            && self.backing()?.intersects(other.backing()?))
+    }
     fn backing(self) -> Result<Pages, Error> {
         Pages::new(
             self.physical,
@@ -215,6 +243,23 @@ impl<'a> Plan<'a> {
         Ok(plan)
     }
 
+    /// A native bridge may occupy a reserved inherited prefix. It cannot
+    /// replace Fixed or Shared pages, bypass independent write protection
+    /// or give an existing physical page different rights or attributes.
+    pub fn check_bridge(&self, mapping: Mapping, protected: Pages) -> Result<(), Error> {
+        let backing = mapping.backing()?;
+        if mapping.virtual_pages.intersects(self.input.shared) || backing.intersects(protected) {
+            return Err(Error::Overlap);
+        }
+        self.walk(|other| {
+            if mapping.virtual_pages.intersects(other.virtual_pages)
+                || mapping.incompatible_alias(other)?
+            {
+                return Err(Error::Overlap);
+            }
+            Ok(())
+        })
+    }
     pub fn direct(&self) -> Option<Pages> {
         self.direct
     }
@@ -242,6 +287,23 @@ impl<'a> Plan<'a> {
             visit(part);
             Ok(())
         })
+    }
+
+    /// Translate an entire physical extent. A hole between valid endpoints
+    /// must never become a usable metadata mapping.
+    pub fn direct_range(&self, physical: crate::model::PhysicalRange) -> Option<u64> {
+        let start = physical.start().get();
+        let end = u128::from(physical.end().get());
+        let mut cursor = u128::from(start);
+        while cursor < end {
+            let next = self
+                .input
+                .ram
+                .iter()
+                .find(|pages| u128::from(pages.start) <= cursor && cursor < pages.end)?;
+            cursor = next.end;
+        }
+        self.direct_address(start)
     }
 
     pub fn direct_address(&self, physical: u64) -> Option<u64> {
@@ -357,23 +419,8 @@ impl<'a> Plan<'a> {
         if !self.input.shared.canonical(format) {
             return Err(BuildError::Plan(Error::Address));
         }
-        self.walk(|m| {
-            if !m.virtual_pages.canonical(format) {
-                return Err(Error::Address);
-            }
-            for offset in (0..m.virtual_pages.bytes()).step_by(PAGE_BYTES as usize) {
-                format
-                    .leaf(
-                        PhysicalAddress::new(m.physical + offset as u64),
-                        0,
-                        m.access,
-                        m.memory,
-                    )
-                    .ok_or(Error::Descriptor)?;
-            }
-            Ok(())
-        })
-        .map_err(BuildError::Plan)?;
+        self.walk(|m| m.validate(format))
+            .map_err(BuildError::Plan)?;
         let mut failure = None;
         let result = self.walk(|m| {
             for offset in (0..m.virtual_pages.bytes()).step_by(PAGE_BYTES as usize) {

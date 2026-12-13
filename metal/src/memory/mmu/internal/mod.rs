@@ -20,20 +20,20 @@ mod user_buffer;
 pub use table::{OwnedBranch, OwnedTable, map_leaf, map_user_leaf, read_private};
 pub use user_buffer::{copy_view_word, supports_user_buffer, user_buffer_word};
 pub mod usage;
-pub use usage::{Peer, PeerSlots, SharedInstallation};
+pub use usage::{Peer, PeerSlots, Prefixes, SharedInstallation};
 pub use usage::{QualifiedRoot, Usage};
 pub use usage::{RootRetirement, Translation, TranslationPhase};
 
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 type Native<'scope> = aarch64::installation::NativeRoot;
-#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[cfg(limen_handoff = "sbi")]
 type Native<'scope> = riscv64::installation::NativeRoot<'scope>;
-#[cfg(all(limen_target, target_arch = "x86_64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
 type Native<'scope> = x86_64::installation::NativeRoot;
 
-#[cfg(not(limen_target))]
+#[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
 mod unavailable;
-#[cfg(not(limen_target))]
+#[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
 type Native<'scope> = unavailable::Unavailable;
 
 use super::{table::TableError, treaty::SwitchError};
@@ -57,5 +57,5 @@ impl<Material> From<SwitchError> for LocalTableError<Material> {
     }
 }
 
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 pub use usage::LowerSwitch;

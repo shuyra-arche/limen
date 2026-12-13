@@ -57,7 +57,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
 
     /// Read the actual base-page descriptor from this confirmed owned path,
     /// not from a raw root address or obsolete software layout.
-    #[cfg(all(limen_target, target_arch = "riscv64"))]
+    #[cfg(limen_handoff = "sbi")]
     pub(in crate::memory::mmu::internal) fn read_base_leaf(
         &self,
         address: InternalAddress,

@@ -17,7 +17,7 @@ use metal::model::{PhysicalAddress, PhysicalRange};
 use metal_aarch64::mmu::description::{Aarch64Mmu, Qualify};
 use metal_aarch64::mmu::format::Descriptors;
 
-pub(super) const HIGH: usize = 0xffff_0000_0000_0000;
+pub(crate) const HIGH: usize = 0xffff_0000_0000_0000;
 const UPPER_FIELDS: u64 = 0xffbf << 16;
 const UPPER_WALK: u64 = 0xb510 << 16;
 const LOWER_SIZE: u64 = 0x3f;
@@ -176,7 +176,7 @@ impl Machine {
     }
 }
 
-pub(super) fn internal(format: Format) -> InternalFormat {
+pub(crate) fn internal(format: Format) -> InternalFormat {
     metal_aarch64::mmu::format::internal(format)
 }
 
@@ -215,7 +215,7 @@ pub(super) unsafe fn resume(lower: usize, formal: usize, image: HandoffImage) ->
     }
 }
 
-pub(super) fn place_lower_switch(physical_code: usize) {
+pub(crate) fn place_lower_switch(physical_code: usize) {
     use metal::memory::mmu::internal::aarch64::installation::boot_lower_code;
     let section = (&raw const limen_m1_start).addr();
     let offset = (&raw const limen_m1_lower_slot).addr() - section;
@@ -232,8 +232,8 @@ pub(super) fn place_lower_switch(physical_code: usize) {
     };
 }
 
-pub(super) const LOWER_SWITCH: usize = 0x400;
-pub(super) const VECTOR: usize = HIGH + 0x800;
+pub(crate) const LOWER_SWITCH: usize = 0x400;
+pub(crate) const VECTOR: usize = HIGH + 0x800;
 
 /// Use the real retained high vector for one Lower read fault. The
 /// original stack/vector are restored before leaving this native probe.
@@ -252,7 +252,7 @@ unsafe extern "C" {
     static limen_m1_end: u8;
 }
 
-pub(super) fn code() -> &'static [u8] {
+pub(crate) fn code() -> &'static [u8] {
     let start = &raw const limen_m1_start;
     let end = core::hint::black_box((&raw const limen_m1_end).addr());
     unsafe { core::slice::from_raw_parts(start, end - start.addr()) }

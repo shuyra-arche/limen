@@ -70,20 +70,17 @@ pub(in crate::memory::mmu) struct NativeRoot<'a> {
     boot: Option<Context>,
 }
 
-impl NativeRoot<'_> {
-    pub(in crate::memory::mmu::internal) fn boot_predecessor(&self) -> Option<Context> {
-        self.boot
-    }
-
-    pub(in crate::memory::mmu::internal) fn forget_boot_predecessor(&mut self) {
-        self.boot = None;
-    }
-}
-
 unsafe impl NativeInstallation for NativeRoot<'_> {
     type Controls = Context;
     type Profile = MaximumMode;
     type Preparation = Context;
+
+    fn boot_predecessor(&self) -> Option<Context> {
+        self.boot
+    }
+    fn release_boot(&mut self) -> Option<Context> {
+        self.boot.take().map(|_| Context::BARE)
+    }
 
     fn check(hart: usize) -> Result<(), SwitchError> {
         if try_current_processor().is_none_or(|binding| binding.get() != hart) || !status().masked()
@@ -116,6 +113,21 @@ unsafe impl NativeInstallation for NativeRoot<'_> {
 
     fn prepare(&self, previous: Context, input: Context) -> Option<Context> {
         self.supports(previous, input).then_some(input)
+    }
+
+    fn prepare_successor(
+        &self,
+        previous: Context,
+        table: InternalFormat,
+        root: PhysicalAddress,
+    ) -> Option<Context> {
+        let InternalFormat::Riscv64(format) = table else {
+            return None;
+        };
+        if previous.mode() != Some(format.profile) || previous.root() == Some(root) {
+            return None;
+        }
+        self.prepare(previous, Context::paged(format.profile, root)?)
     }
 
     fn prepare_table(
@@ -163,24 +175,6 @@ fn read() -> u64 {
 }
 
 impl LocalContext<'_> {
-    // Binding from a live owned predecessor supplies a stronger qualification
-    // than the Bare / early-boot table preparation path.
-    pub(in crate::memory::mmu::internal) fn prepare_owned_successor(
-        &self,
-        table: InternalFormat,
-        root: PhysicalAddress,
-    ) -> Result<PreparedContext, SwitchError> {
-        let (_, previous) = self.confirmed_native()?;
-        let InternalFormat::Riscv64(format) = table else {
-            return Err(SwitchError::Scope);
-        };
-        if previous.mode() != Some(format.profile) || previous.root() == Some(root) {
-            return Err(SwitchError::Scope);
-        }
-        let next = Context::paged(format.profile, root).ok_or(SwitchError::Scope)?;
-        self.prepare_native(next)
-    }
-
     /// Qualify the exact retained Bare or ASID-zero paged context.
     ///
     /// # Safety
@@ -188,5 +182,21 @@ impl LocalContext<'_> {
     /// access continuity, table visibility and the native scope conditions.
     pub unsafe fn prepare_context(&self, next: Context) -> Result<PreparedContext, SwitchError> {
         self.prepare_native(next)
+    }
+}
+
+impl crate::memory::mmu::internal::user_buffer::UserBuffer for NativeRoot<'_> {
+    const SUPPORTED: bool = true;
+
+    fn accepts_word(address: u64) -> bool {
+        address != 0 && address < 1 << 38 && address.is_multiple_of(8)
+    }
+
+    unsafe fn copy_word(
+        context: crate::memory::mmu::treaty::Context,
+        address: u64,
+        write: Option<u64>,
+    ) -> Option<u64> {
+        unsafe { super::user::words::copy_view_word(context, address, write) }
     }
 }

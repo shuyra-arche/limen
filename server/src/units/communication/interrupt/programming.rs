@@ -375,8 +375,7 @@ impl<const N: usize> InterruptSource<N> {
         let ready = route.enable_ready(operation);
         // The non-migrating machine window outlives the short source Turn.
         // Never queue for a lock while it is open, including on handback.
-        #[cfg(limen_target)]
-        let _window = metal::processor::treaty::protect().ok_or(Error::Acquire(
+        let _window = crate::utils::sync::local::window().ok_or(Error::Acquire(
             crate::utils::sync::treaty::TurnAcquireError::Context,
         ))?;
         let previous = self.state.attempt(|state| {

@@ -1,6 +1,6 @@
 //! The founding kernel allocator's private spending and revocation positions.
 
-use metal::model::{Alignment, ByteLength};
+use metal::model::{Alignment, ByteLength, PhysicalRange};
 
 use crate::utils::{
     allocator::treaty::{
@@ -131,6 +131,13 @@ impl InitialSpend {
         Self::with_permit(AllocationPermitSlot::cells(InitialAccess::ReadExecute))
     }
 
+    /// Bound this unissued position to its actual physical supply. The
+    /// allocator checks containment on both reservation and final issue.
+    pub const fn within(mut self, window: PhysicalRange) -> Self {
+        self.permit_slot.window = Some(window);
+        self
+    }
+
     const fn with_permit(permit_slot: AllocationPermitSlot) -> Self {
         Self {
             permit_slot,
@@ -212,6 +219,29 @@ impl Handle {
             .resolve()
     }
 
+    /// Early rejection before private byte initialization. Publication
+    /// always resolves the current authority again under its joint Turn.
+    pub(crate) fn check_material(
+        self,
+        material: &MappedStorage<'_>,
+        access: InitialAccess,
+    ) -> Result<(), Error> {
+        if material.initial_access(self.discover()?)? != access {
+            return Err(allocator::Error::PermitLimit.into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_origin(self, allowance: &Allowance) -> Result<(), Error> {
+        let permit = self.discover()?;
+        if !core::ptr::eq(permit.source(), allowance.source())
+            || permit.allowance() != allowance.id()
+        {
+            return Err(allocator::Error::PermitOrigin.into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn plan_initial_access(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         let permit = self.discover()?;
         plan.insert(&self.position.record)
@@ -233,6 +263,38 @@ impl Handle {
         }
         permit.check_allowance(held)?;
         Ok(initial)
+    }
+
+    /// Allocate a particular extent through the original spending position.
+    /// The caller owns the construction through cancellation or delivery.
+    /// No physical address is interpreted as a CPU pointer here.
+    pub fn allocate(
+        self,
+        physical: PhysicalRange,
+        alignment: Alignment,
+        construction: &'static AllocationConstruction,
+        observations: &mut [allocator::LookupObservation],
+        mode: TurnMode,
+    ) -> Result<AllocationId, Error> {
+        let permit = self.discover()?;
+        let request = allocator::Request::new(
+            physical.length(),
+            alignment,
+            physical,
+            None,
+            permit.purpose(),
+        )?;
+        let mut lookup = permit.source().lookup(request, None, observations)?;
+        loop {
+            match lookup.step()? {
+                allocator::Search::Pending => continue,
+                allocator::Search::NoRange => return Err(allocator::Error::Range.into()),
+                allocator::Search::Candidate(candidate) => {
+                    self.reserve(candidate, construction, mode)?;
+                    return self.issue(construction, mode);
+                }
+            }
+        }
     }
 
     pub fn reserve(

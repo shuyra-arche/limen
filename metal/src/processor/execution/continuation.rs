@@ -152,3 +152,12 @@ impl Continuation {
         unsafe { (*self.suspension.get()).is_some() }
     }
 }
+
+impl Continuation {
+    /// # Safety
+    /// Same exclusive storage, live stack and entry requirements as prepare.
+    pub unsafe fn try_prepare(&self, stack: usize, entry: extern "C" fn(*const ()) -> !) -> bool {
+        unsafe { self.prepare(stack, entry) };
+        true
+    }
+}

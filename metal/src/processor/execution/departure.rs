@@ -116,3 +116,25 @@ pub enum TimerRecovery {
     Targeted(&'static Continuation),
     SchedulingTick(&'static Continuation),
 }
+
+/// The trusted runtime entry and its input in permanent storage.
+pub struct RuntimeEntry<T: 'static> {
+    entry: fn(&'static T) -> !,
+    input: T,
+}
+
+impl<T: 'static> RuntimeEntry<T> {
+    pub const fn new(entry: fn(&'static T) -> !, input: T) -> Self {
+        Self { entry, input }
+    }
+
+    pub fn input(&self) -> &T {
+        &self.input
+    }
+
+    pub(super) extern "C" fn enter(argument: *const ()) -> ! {
+        // The only caller transfers a static reference to this original entry.
+        let runtime = unsafe { &*argument.cast::<Self>() };
+        (runtime.entry)(&runtime.input)
+    }
+}

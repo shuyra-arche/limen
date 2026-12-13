@@ -55,7 +55,6 @@ enum Gate {
     Closed,
 }
 
-#[cfg(limen_target)]
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum BootGate {
     Pending(ProcessorId),
@@ -67,7 +66,6 @@ pub(crate) struct RoomState {
     admissions: AdmissionStore,
     participants: ParticipantStore,
     ready: ReadyIndex,
-    #[cfg(limen_target)]
     boot: Option<BootGate>,
 }
 
@@ -84,13 +82,11 @@ impl RoomState {
             admissions,
             participants: participants.establish(),
             ready,
-            #[cfg(limen_target)]
             boot: None,
         }
     }
 }
 
-#[cfg(limen_target)]
 impl RoomState {
     pub(crate) fn check_seal(&self, processor: ProcessorId) -> Result<(), Error> {
         match self.boot {
@@ -116,13 +112,6 @@ pub struct Room {
 }
 
 impl Room {
-    #[cfg_attr(
-        not(limen_target),
-        expect(
-            dead_code,
-            reason = "the kernel major supplies a resident dispatcher for the Room"
-        )
-    )]
     pub(crate) fn new<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
         unit_scope: UnitScope,
         dispatchers: DispatchIdentity,
@@ -138,7 +127,6 @@ impl Room {
         }
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn defer_attachment(&mut self, processor: ProcessorId) {
         self.state.get_mut().boot = Some(BootGate::Pending(processor));
     }

@@ -16,18 +16,11 @@ impl Cell {
             .ordinary_mut()
             .map_err(|_| Error::Access)?;
         let record = slot.record()?;
-        if !slot.accesses.is_empty() || !matches!(record.storage, GeneralMaterial::Retained(_)) {
+        if !slot.accesses.is_empty() || matches!(record.storage, GeneralMaterial::WithCareReceiver)
+        {
             return Err(Error::Access);
         }
-        let GeneralRecord {
-            allocation,
-            storage,
-            ..
-        } = slot.record.take().expect("validated Cell");
-        let _ended = match storage {
-            GeneralMaterial::Retained(mapping) => mapping,
-            GeneralMaterial::WithCareReceiver => unreachable!("validated retained storage"),
-        };
+        let GeneralRecord { allocation, .. } = slot.record.take().expect("validated Cell");
         Ok(unsafe { allocation.retire() })
     }
 }
@@ -275,7 +268,7 @@ mod ordinary {
         /// return owner. On failure retain the entire Cell disposition.
         ///
         /// # Safety
-        /// Preserve the original qualified working mapping through this
+        /// Preserve any retained working mapping through this
         /// transfer; the receiver must remain live until source settlement.
         pub unsafe fn retire(
             &self,
@@ -300,7 +293,7 @@ mod ordinary {
         /// additional owner protection, with the same exact Cell check.
         ///
         /// # Safety
-        /// The original working mapping remains valid through this transfer.
+        /// Any retained working mapping remains valid through this transfer.
         pub(in crate::basis) unsafe fn retire_locked(
             &self,
             held: &mut TurnAccess<'_>,

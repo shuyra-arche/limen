@@ -440,3 +440,140 @@ impl Published<CellObject> {
         })
     }
 }
+
+/// A fully initialized private Cell awaiting actual retirement of its
+/// construction access. It has no public grant or retained CPU address.
+#[must_use]
+pub struct PreparedCell(PrivateCell);
+
+impl PreparedCell {
+    pub fn id(&self) -> CellId {
+        self.0.id()
+    }
+
+    /// # Safety
+    /// The original construction mapping and all writable aliases must be
+    /// closed, including translation and visibility obligations for this
+    /// exact allocation. Retain this owner while completion is uncertain.
+    pub unsafe fn confirm_closed(self) -> PrivateCell {
+        self.0
+    }
+}
+
+impl CellStorage {
+    /// Initialize from a short, exclusive CPU borrow. On failure the original
+    /// Plot and borrow return together. On success only the private slot owns
+    /// the Plot. The mapping owner retains its independent unmap obligation.
+    pub fn prepare_private<'a>(
+        &'static self,
+        issuer: Handle,
+        material: MappedStorage<'a>,
+        image: Option<&[u8]>,
+        mode: TurnMode,
+    ) -> Result<PreparedCell, (MappedStorage<'a>, Error)> {
+        self.prepare_from(Spending::Initial(issuer), material, image, mode)
+    }
+
+    pub(crate) fn prepare_allocated<'a>(
+        &'static self,
+        budget: &'static crate::utils::allocator::treaty::CellBudget,
+        material: MappedStorage<'a>,
+        mode: TurnMode,
+    ) -> Result<PreparedCell, (MappedStorage<'a>, Error)> {
+        self.prepare_from(Spending::Ordinary(budget.permit()), material, None, mode)
+    }
+
+    fn prepare_from<'a>(
+        &'static self,
+        issuer: Spending,
+        mut material: MappedStorage<'a>,
+        image: Option<&[u8]>,
+        mode: TurnMode,
+    ) -> Result<PreparedCell, (MappedStorage<'a>, Error)> {
+        use crate::basis::cell::{GeneralMaterial, full_range};
+        use crate::utils::allocator::treaty::{InitialAccess, RamPurpose};
+        let mut workspace = TurnWorkspace::<3>::new();
+        let mut plan = workspace.plan();
+        let planned = match issuer {
+            Spending::Initial(handle) => handle.plan_initial_access(&mut plan),
+            Spending::Ordinary(permit) => permit.plan_allowance(&mut plan).map_err(Into::into),
+        };
+        if let Err(error) = planned {
+            return Err((material, error.into()));
+        }
+        self.plan(&mut plan);
+        let (access, rights) = if image.is_some() {
+            (InitialAccess::ReadExecute, Rights::READ_EXECUTE)
+        } else {
+            (InitialAccess::ReadWrite, Rights::READ_WRITE)
+        };
+        let checked = match issuer {
+            Spending::Initial(handle) => handle.check_material(&material, access),
+            Spending::Ordinary(permit) => material
+                .initial_access(permit)
+                .and_then(|actual| {
+                    if actual == access {
+                        Ok(())
+                    } else {
+                        Err(crate::utils::allocator::treaty::Error::PermitLimit)
+                    }
+                })
+                .map_err(Into::into),
+        };
+        if let Err(error) = checked {
+            return Err((material, error.into()));
+        }
+        if let Some(image) = image {
+            if material.initialize_image(image).is_err() {
+                return Err((material, Error::Scope));
+            }
+        } else {
+            material.clear();
+        }
+        let mut original = Some(material);
+        let result = plan.acquire(mode, |held| {
+            let material = original.as_ref().unwrap();
+            let actual = match issuer {
+                Spending::Initial(handle) => {
+                    handle.initial_access(held, material, RamPurpose::Cell)?
+                }
+                Spending::Ordinary(permit) => {
+                    permit
+                        .check_allowance(held)
+                        .map_err(crate::basis::pend::Error::from)?;
+                    material
+                        .initial_access(permit)
+                        .map_err(crate::basis::pend::Error::from)?
+                }
+            };
+            if actual != access {
+                return Err(Error::Scope);
+            }
+            let publication = self.preflight_ordinary(held)?;
+            let (allocation, _mapping) = original.take().unwrap().into_parts();
+            let cell = self.install_ordinary(
+                held,
+                publication,
+                allocation,
+                GeneralMaterial::Unmapped,
+                None,
+            );
+            let permit = CellPermit {
+                cell: cell.reference(),
+                range: full_range(cell.physical()),
+                rights,
+                audience: None,
+            };
+            Ok(PreparedCell(PrivateCell::new(cell, permit)))
+        });
+        result
+            .map_err(Error::from)
+            .and_then(core::convert::identity)
+            .map_err(|error| (original.expect("uncommitted preparation"), error))
+    }
+}
+
+enum Spending {
+    Initial(Handle),
+    Ordinary(crate::utils::allocator::treaty::AllocationPermit),
+}

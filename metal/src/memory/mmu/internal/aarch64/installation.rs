@@ -229,24 +229,6 @@ impl NativeRoot {
 
     // This is distinct from the two directions admitted by Boot::Lower.
     // It uses its retained high path but never selects its predecessor.
-    pub(in crate::memory::mmu::internal) fn supports_owned_lower(
-        &self,
-        from: Controls,
-        to: Controls,
-    ) -> bool {
-        let Some(Boot::Lower { original, .. }) = &self.boot else {
-            return false;
-        };
-        let boot = self.root(*original);
-        let from_root = self.root(from);
-        let to_root = self.root(to);
-        from_root != boot
-            && to_root != boot
-            && from_root != to_root
-            && self.with_root(*original, from_root) == Some(from)
-            && self.with_root(*original, to_root) == Some(to)
-    }
-
     pub(in crate::memory::mmu::internal) fn prepare_owned_lower(
         &self,
         current: Controls,
@@ -292,6 +274,20 @@ unsafe impl NativeInstallation for NativeRoot {
         }
     }
 
+    fn supports_owned_lower(&self, from: Controls, to: Controls) -> bool {
+        let Some(Boot::Lower { original, .. }) = &self.boot else {
+            return false;
+        };
+        let boot = self.root(*original);
+        let from_root = self.root(from);
+        let to_root = self.root(to);
+        from_root != boot
+            && to_root != boot
+            && from_root != to_root
+            && self.with_root(*original, from_root) == Some(from)
+            && self.with_root(*original, to_root) == Some(to)
+    }
+
     fn supports(&self, previous: Controls, requested: Controls) -> bool {
         if matches!(&self.boot, Some(Boot::InactiveUpper { original, .. }) if requested == *original)
         {
@@ -311,6 +307,15 @@ unsafe impl NativeInstallation for NativeRoot {
     fn prepare(&self, previous: Controls, root: PhysicalAddress) -> Option<Controls> {
         let next = self.with_root(previous, root)?;
         self.supports(previous, next).then_some(next)
+    }
+
+    fn prepare_peer(
+        &self,
+        previous: Controls,
+        table: InternalFormat,
+        root: PhysicalAddress,
+    ) -> Option<Controls> {
+        self.prepare_owned_lower(previous, table, root)
     }
 
     fn prepare_table(
@@ -404,3 +409,5 @@ native_fixture! {
     #[path = "../../../../../tests/memory/mmu/aarch64/boot_lower_scope.rs"]
     mod verification;
 }
+
+impl crate::memory::mmu::internal::user_buffer::UserBuffer for NativeRoot {}

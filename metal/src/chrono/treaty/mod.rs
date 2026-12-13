@@ -4,7 +4,7 @@ mod clock;
 pub use clock::{Clock, Deadline, Sample};
 
 pub(in crate::chrono) mod counter;
-#[cfg(limen_target)]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 pub use counter::BindError;
 
 mod meter;

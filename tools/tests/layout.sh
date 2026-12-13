@@ -70,9 +70,9 @@ for path in cross/{group,layers} entry/{submit,wait,group,treaty,special,variant
 done
 git rm -qf server/src/cross/{group,layers}.rs server/src/entry/{submit,wait,group,treaty,special,variant}.rs
 bash "$checker"
-printf '%s\n' '#[cfg(all(' '    target_arch = "aarch64",' '    limen_target' '))]' > server/src/basis/room/park.rs
+printf '%s\n' '#[cfg(all(' '    target_arch = "aarch64",' '    limen_image = "elf"' '))]' > server/src/basis/room/park.rs
 printf '%s\n' 'use metal::memory::{riscv64::context::Context};' > server/src/cross/custody/fault.rs
-printf '%s\n' '#[cfg(any(limen_target, test))]' > server/src/basis/room/model.rs
+printf '%s\n' '#[cfg(any(limen_image = "elf", test))]' > server/src/basis/room/model.rs
 printf '%s\n' 'use metal::processor::x86_64;' > server/src/entry/hook/mod.rs
 mkdir -p server/src/utils/allocator
 printf '%s\n' 'use metal_riscv64::mmu;' > server/src/utils/allocator/native.rs

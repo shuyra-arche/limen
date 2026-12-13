@@ -4,9 +4,7 @@ pub(in crate::cross) mod current;
 pub mod ending;
 pub use buffer::BootOutput;
 pub(crate) use buffer::UserOutput;
-#[cfg(limen_target)]
 mod segment;
-#[cfg(limen_target)]
 pub(in crate::cross) mod user;
 pub use current::{Current, UserStep};
 
@@ -80,7 +78,6 @@ where
 
 /// The original service owner joins final User authorization. A Ready
 /// withdrawal changes the admission but never replaces this relationship.
-#[cfg(limen_target)]
 pub(crate) trait FirstEnter: Sync {
     fn authorize(&self, current: &Current, step: &UserStep) -> Result<(), Error>;
 }
@@ -89,7 +86,6 @@ pub(crate) trait FirstEnter: Sync {
 /// Funded execution admits only intrinsic controls.
 #[derive(Clone, Copy)]
 pub struct UserProgram {
-    #[cfg(limen_target)]
     pub(crate) initial: Option<&'static dyn FirstEnter>,
     pub(crate) image: treaty::user::Image,
     pub(crate) route: Option<fn(&Current, u64, [u64; 6]) -> [u64; 3]>,
@@ -100,11 +96,9 @@ pub struct UserProgram {
 pub enum ExecutionEntry {
     Kernel(Entry),
     User8004(UserProgram),
-    #[cfg(limen_target)]
     FundedPeer(FundedPeerEntry),
 }
 
-#[cfg(limen_target)]
 #[derive(Clone, Copy)]
 pub struct FundedPeerEntry {
     pub(in crate::cross) home: crate::basis::nest::LinkId,
@@ -112,7 +106,6 @@ pub struct FundedPeerEntry {
     pub(in crate::cross) tail: core::time::Duration,
 }
 
-#[cfg(limen_target)]
 #[derive(Clone, Copy)]
 pub(in crate::cross) enum FundedPeerBody {
     Kernel(fn() -> u64),
@@ -122,7 +115,6 @@ pub(in crate::cross) enum FundedPeerBody {
 // A paid peer needs only its retained home's identity, not a
 // second table owner. Keep the common saved entry and Unit record bounded
 // by the already supported User image.
-#[cfg(limen_target)]
 const _: () =
     assert!(core::mem::size_of::<FundedPeerEntry>() <= core::mem::size_of::<treaty::user::Image>());
 

@@ -32,6 +32,9 @@ pub(super) enum Admission {
 
 pub(super) enum Material {
     Retained(RetainedRange<'static>),
+    /// The Cell retains only its physical disposition. All byte accesses
+    /// require an independently registered Context mapping.
+    Unmapped,
     WithCareReceiver,
 }
 
@@ -45,5 +48,5 @@ mod disposition;
 pub use disposition::CellReturn;
 mod publication;
 pub(in crate::basis) use publication::IssueSeal;
-pub use publication::{CellObject, CellPublicationId, PrivateCell};
+pub use publication::{CellObject, CellPublicationId, PreparedCell, PrivateCell};
 pub(super) mod usage;

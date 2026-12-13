@@ -232,3 +232,9 @@ impl Drop for LeafParticipation {
         }
     }
 }
+
+/// Hold the same non-migrating execution window across several short Turns.
+/// This guard grants no access to the protected records by itself.
+pub(crate) fn window() -> Option<impl Sized> {
+    protect()
+}

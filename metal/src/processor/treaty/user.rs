@@ -47,24 +47,16 @@ impl Image {
 }
 
 pub const fn supported() -> bool {
-    cfg!(all(
-        limen_target,
-        any(
-            target_arch = "riscv64",
-            target_arch = "aarch64",
-            target_arch = "x86_64"
-        )
-    ))
+    cfg!(any(limen_image = "elf", limen_image = "pecoff"))
 }
 
-#[cfg(limen_target)]
 mod live {
     use super::Image;
-    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    #[cfg(limen_image = "pecoff")]
     use crate::processor::execution::runtime::integer_user as integer;
     use crate::{memory::mmu::treaty::Context, processor::treaty::LocalExecution};
 
-    #[cfg(target_arch = "riscv64")]
+    #[cfg(limen_image = "elf")]
     use crate::{
         memory::mmu::internal::riscv64::context::Context as NativeContext,
         processor::execution::runtime::{
@@ -74,28 +66,20 @@ mod live {
 
     /// Neither this object nor a captured call is an admission grant.
     pub struct Ready {
-        #[cfg(target_arch = "riscv64")]
+        #[cfg(limen_image = "elf")]
         native: UserContinuation,
-        #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+        #[cfg(limen_image = "pecoff")]
         native: integer::User,
-        #[cfg(not(any(
-            target_arch = "riscv64",
-            target_arch = "aarch64",
-            target_arch = "x86_64"
-        )))]
+        #[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
         unavailable: core::convert::Infallible,
     }
 
     pub struct Capture {
-        #[cfg(target_arch = "riscv64")]
+        #[cfg(limen_image = "elf")]
         native: UserCapture,
-        #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+        #[cfg(limen_image = "pecoff")]
         native: integer::User,
-        #[cfg(not(any(
-            target_arch = "riscv64",
-            target_arch = "aarch64",
-            target_arch = "x86_64"
-        )))]
+        #[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
         unavailable: core::convert::Infallible,
     }
 
@@ -111,12 +95,12 @@ mod live {
     }
 
     pub fn funded_supported(context: Context) -> bool {
-        #[cfg(target_arch = "riscv64")]
+        #[cfg(limen_image = "elf")]
         {
             context_supported(context)
                 && RuntimeTrap::current().is_some_and(RuntimeTrap::supports_funded_user)
         }
-        #[cfg(not(target_arch = "riscv64"))]
+        #[cfg(not(limen_image = "elf"))]
         {
             let _ = context;
             false
@@ -124,22 +108,18 @@ mod live {
     }
 
     pub fn context_supported(context: Context) -> bool {
-        #[cfg(target_arch = "riscv64")]
+        #[cfg(limen_image = "elf")]
         {
             context.is_current()
                 && RuntimeTrap::current().is_some()
                 && NativeContext::current().and_then(NativeContext::mode)
                     == Some(crate::memory::mmu::internal::riscv64::format::Format::Sv39)
         }
-        #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+        #[cfg(limen_image = "pecoff")]
         {
             integer::supports(context)
         }
-        #[cfg(not(any(
-            target_arch = "riscv64",
-            target_arch = "aarch64",
-            target_arch = "x86_64"
-        )))]
+        #[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
         {
             let _ = context;
             false
@@ -150,7 +130,7 @@ mod live {
     /// The original continuing owner holds the validated User image and
     /// its original address ranges through every native use.
     pub unsafe fn prepare(image: Image, context: Context, funded: bool) -> Option<Ready> {
-        #[cfg(target_arch = "riscv64")]
+        #[cfg(limen_image = "elf")]
         {
             if !context.is_current() {
                 return None;
@@ -177,7 +157,7 @@ mod live {
             .ok()?;
             Some(Ready { native })
         }
-        #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+        #[cfg(limen_image = "pecoff")]
         {
             if funded {
                 return None;
@@ -186,11 +166,7 @@ mod live {
                 native: integer::User::new(image, context)?,
             })
         }
-        #[cfg(not(any(
-            target_arch = "riscv64",
-            target_arch = "aarch64",
-            target_arch = "x86_64"
-        )))]
+        #[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
         {
             let _ = (image, context, funded);
             None
@@ -205,7 +181,7 @@ mod live {
             local: &LocalExecution<'_, O>,
             occupancy: O,
         ) -> Option<FundedStep> {
-            #[cfg(target_arch = "riscv64")]
+            #[cfg(limen_image = "elf")]
             {
                 if local.accounting().observed() != Ok(Some(occupancy))
                     || local.running() != Some(occupancy)
@@ -239,16 +215,12 @@ mod live {
                     .map(|native| Ready { native });
                 Some(FundedStep::Interrupted { next, pc })
             }
-            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+            #[cfg(limen_image = "pecoff")]
             {
                 let _ = (local, occupancy);
                 None
             }
-            #[cfg(not(any(
-                target_arch = "riscv64",
-                target_arch = "aarch64",
-                target_arch = "x86_64"
-            )))]
+            #[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
             {
                 let _ = (local, occupancy);
                 match self.unavailable {}
@@ -259,7 +231,7 @@ mod live {
         /// Caller revalidated the exact running execution and actual image
         /// authorization. Its trusted storage survives the native step.
         pub unsafe fn enter(self) -> Option<Step> {
-            #[cfg(target_arch = "riscv64")]
+            #[cfg(limen_image = "elf")]
             {
                 let runtime = RuntimeTrap::current()?;
                 Some(match unsafe { runtime.step_published_user(self.native) }? {
@@ -271,53 +243,37 @@ mod live {
                     },
                 })
             }
-            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+            #[cfg(limen_image = "pecoff")]
             {
                 Some(Step::Trap(Capture {
                     native: unsafe { self.native.step() }?,
                 }))
             }
-            #[cfg(not(any(
-                target_arch = "riscv64",
-                target_arch = "aarch64",
-                target_arch = "x86_64"
-            )))]
+            #[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
             match self.unavailable {}
         }
     }
 
     impl Capture {
         pub fn call(&self) -> Option<(u64, [u64; 6])> {
-            #[cfg(any(
-                target_arch = "riscv64",
-                target_arch = "aarch64",
-                target_arch = "x86_64"
-            ))]
+            #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
             {
                 self.native.call()
             }
-            #[cfg(not(any(
-                target_arch = "riscv64",
-                target_arch = "aarch64",
-                target_arch = "x86_64"
-            )))]
+            #[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
             match self.unavailable {}
         }
 
         pub fn page_fault(&self) -> Option<crate::processor::treaty::PageFaultReport> {
-            #[cfg(target_arch = "riscv64")]
+            #[cfg(limen_image = "elf")]
             {
                 self.native.page_fault()
             }
-            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+            #[cfg(limen_image = "pecoff")]
             {
                 None
             }
-            #[cfg(not(any(
-                target_arch = "riscv64",
-                target_arch = "aarch64",
-                target_arch = "x86_64"
-            )))]
+            #[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
             match self.unavailable {}
         }
 
@@ -334,7 +290,7 @@ mod live {
             continuation: &crate::processor::treaty::Continuation,
             retained: bool,
         ) -> Option<Ready> {
-            #[cfg(target_arch = "riscv64")]
+            #[cfg(limen_image = "elf")]
             {
                 let report = self.native.page_fault()?;
                 if !unsafe {
@@ -347,16 +303,12 @@ mod live {
                     native: self.native.retry().ok()?,
                 })
             }
-            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+            #[cfg(limen_image = "pecoff")]
             {
                 let _ = (local, occupancy, continuation, retained);
                 None
             }
-            #[cfg(not(any(
-                target_arch = "riscv64",
-                target_arch = "aarch64",
-                target_arch = "x86_64"
-            )))]
+            #[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
             {
                 let _ = (local, occupancy, continuation, retained);
                 match self.unavailable {}
@@ -364,40 +316,32 @@ mod live {
         }
 
         pub fn pc(&self) -> u64 {
-            #[cfg(target_arch = "riscv64")]
+            #[cfg(limen_image = "elf")]
             {
                 self.native.report().pc as u64
             }
-            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+            #[cfg(limen_image = "pecoff")]
             {
                 self.native.pc()
             }
-            #[cfg(not(any(
-                target_arch = "riscv64",
-                target_arch = "aarch64",
-                target_arch = "x86_64"
-            )))]
+            #[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
             match self.unavailable {}
         }
 
         pub fn reply(self, words: [u64; 3]) -> Option<Ready> {
-            #[cfg(target_arch = "riscv64")]
+            #[cfg(limen_image = "elf")]
             {
                 Some(Ready {
                     native: self.native.reply(words).ok()?,
                 })
             }
-            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+            #[cfg(limen_image = "pecoff")]
             {
                 Some(Ready {
                     native: self.native.reply(words)?,
                 })
             }
-            #[cfg(not(any(
-                target_arch = "riscv64",
-                target_arch = "aarch64",
-                target_arch = "x86_64"
-            )))]
+            #[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
             {
                 let _ = words;
                 match self.unavailable {}
@@ -406,5 +350,4 @@ mod live {
     }
 }
 
-#[cfg(limen_target)]
 pub use live::{FundedStep, Step, context_supported, funded_supported, prepare};

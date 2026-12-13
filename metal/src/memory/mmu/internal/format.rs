@@ -15,7 +15,7 @@ use crate::memory::mmu::{
     treaty::{LeafAccess, Memory, Privilege, TableFormat, TableLayout, TableMaterial},
 };
 
-const MAX_LEVELS: usize = 5;
+pub(super) const MAX_LEVELS: usize = 5;
 
 pub(super) const CLAIM_WORDS: usize = TABLE_ENTRIES.div_ceil(u64::BITS as usize);
 
@@ -61,6 +61,25 @@ impl InternalFormat {
             Self::Aarch64(f) => f.encoding.matches_branch(f.profile, address, observed),
             Self::X86_64(f) => f.encoding.matches_branch(f.profile, address, observed),
         }
+    }
+
+    /// Check descriptor encoding before spending any private table page.
+    pub fn accepts_page(
+        self,
+        address: InternalAddress,
+        physical: PhysicalAddress,
+        privilege: Privilege,
+        access: LeafAccess,
+        memory: Memory,
+    ) -> bool {
+        address.get().is_multiple_of(PAGE_BYTES)
+            && physical.get().is_multiple_of(PAGE_BYTES)
+            && self.index(address, 0).is_some()
+            && !(privilege == Privilege::User
+                && matches!(self,Self::X86_64(f) if !f.profile.user_branches()))
+            && self
+                .encode_leaf(physical, 0, privilege, access, memory)
+                .is_some()
     }
 
     pub(crate) fn leaf(

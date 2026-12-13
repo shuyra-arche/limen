@@ -28,16 +28,16 @@ pub struct PageFaultReport {
     pub address: InternalAddress,
     pub cause: PageFaultCause,
     /// The original supervisor translation control on the RV64 provider.
-    #[cfg(all(limen_target, target_arch = "riscv64"))]
+    #[cfg(limen_handoff = "sbi")]
     pub satp: u64,
 }
 
 /// Whether this provider can retain an original synchronous page-fault frame.
 pub const fn page_fault_supported() -> bool {
-    cfg!(all(limen_target, target_arch = "riscv64"))
+    cfg!(limen_handoff = "sbi")
 }
 
-#[cfg(not(all(limen_target, target_arch = "riscv64")))]
+#[cfg(not(limen_handoff = "sbi"))]
 impl PageFaultReport {
     pub fn matches_context(self, _: crate::memory::mmu::treaty::Context) -> bool {
         false

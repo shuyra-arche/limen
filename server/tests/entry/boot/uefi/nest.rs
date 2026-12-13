@@ -923,7 +923,7 @@ fn check_memory(installed: Installed) -> Prepared {
             tree.allowance,
             push_material,
             memory::mapped,
-            context.edges.pool,
+            context.edges,
         )
     };
     let pull = unsafe {
@@ -931,7 +931,7 @@ fn check_memory(installed: Installed) -> Prepared {
             tree.allowance,
             pull_material,
             memory::mapped,
-            context.edges.pool,
+            context.edges,
         )
     };
     unsafe {

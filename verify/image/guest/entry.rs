@@ -157,7 +157,7 @@ macro_rules! entry {
     };
     (@receive $admission:ident, [$machine:ty], [], $unused:expr) => {{
         collected();
-        limen_server::entry::boot::major::<$machine>($admission)
+        limen_server::entry::boot::major::<$machine,_>($admission, <$machine>::enter)
     }};
     (@receive $admission:ident, [], [$($before:expr)?], $operation:expr) => {{
         let boot = $crate::Boot::from_major($admission);

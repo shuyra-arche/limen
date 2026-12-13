@@ -66,13 +66,6 @@ pub(crate) type Units<Binding> = Records<Binding, Resident, StackPool>;
 pub(crate) type UnitReservation = Reservation<Resident>;
 
 impl<Binding: 'static> Units<Binding> {
-    #[cfg_attr(
-        not(limen_target),
-        expect(
-            dead_code,
-            reason = "the kernel major establishes the resident stack and record supplies"
-        )
-    )]
     pub(crate) fn new<const N: usize>(
         stacks: &'static mut Stacks<N>,
         records: &'static mut [UnitRecord<Binding>],

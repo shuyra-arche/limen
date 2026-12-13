@@ -190,10 +190,15 @@ pub struct Description<'a> {
     pub arguments: &'a [u8],
 }
 
+/// Size a Start before issuing its handles or opening any routes.
+pub fn encoded_len(handles: usize, routes: usize, arguments: usize) -> Result<usize, Error> {
+    Ok(Layout::select(handles, routes, arguments)?.total)
+}
+
 impl Description<'_> {
     /// Size the original wire storage before allocating or publishing it.
     pub fn encoded_len(&self) -> Result<usize, Error> {
-        Ok(Layout::select(self.handles.len(), self.routes.len(), self.arguments.len())?.total)
+        encoded_len(self.handles.len(), self.routes.len(), self.arguments.len())
     }
 
     /// Write only after validating the input, capacity and uniqueness.

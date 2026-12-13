@@ -2,17 +2,17 @@
 
 use core::marker::PhantomData;
 
-#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[cfg(limen_handoff = "sbi")]
 #[doc(hidden)]
 pub use crate::interrupt::riscv::SupervisorOperations;
 
-#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[cfg(limen_handoff = "sbi")]
 unsafe extern "Rust" {
     pub(super) safe static LIMEN_SUPERVISOR_INTERRUPTS: SupervisorOperations;
 }
 
 /// Select the native supervisor interrupt registers for the linked Image.
-#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[cfg(limen_handoff = "sbi")]
 #[macro_export]
 macro_rules! limen_supervisor_interrupts {
     ($registers:ty) => {
@@ -99,7 +99,7 @@ pub struct Supervisor {
     pub external: Reception,
 }
 
-#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[cfg(limen_handoff = "sbi")]
 mod native {
     use super::{Cause, Error, LIMEN_SUPERVISOR_INTERRUPTS, Operations, Reception, Supervisor};
     use crate::processor::{
@@ -190,22 +190,22 @@ mod native {
     }
 }
 
-#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[cfg(limen_handoff = "sbi")]
 pub(crate) use native::Delivery;
 
 /// Observe the actual full supervisor enable register; no control is granted.
-#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[cfg(limen_handoff = "sbi")]
 pub(crate) fn all_masked() -> bool {
     native::enabled() == 0
 }
 
-#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[cfg(limen_handoff = "sbi")]
 pub(crate) fn observed_pending(cause: Cause) -> bool {
     let pending = unsafe { (LIMEN_SUPERVISOR_INTERRUPTS.pending)() };
     pending & cause.mask() != 0
 }
 
-#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[cfg(limen_handoff = "sbi")]
 pub(crate) fn enabled_covered(software: bool, timer: bool, external: bool) -> bool {
     let mut covered = 0;
     if software {

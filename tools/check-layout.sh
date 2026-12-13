@@ -71,7 +71,7 @@ if git grep --cached -nE \
     status=1
 fi
 if git grep --cached -nE \
-    'cfg[[:space:]]*\([[:space:]]*any[[:space:]]*\([[:space:]]*(limen_target[[:space:]]*,[[:space:]]*test|test[[:space:]]*,[[:space:]]*limen_target)\b' \
+    '\b(limen_image|limen_handoff|limen_firmware|target_os|target_env)\b' \
     -- 'server/src/basis/*.rs' 'server/src/cross/*.rs'; then
     printf '%s\n' 'Shared Basis and Cross behavior must also compile in the ordinary Host library.' >&2
     status=1

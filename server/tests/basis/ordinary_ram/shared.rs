@@ -16,7 +16,7 @@ use {
 };
 
 #[path = "allocation.rs"]
-mod allocation;
+pub(crate) mod allocation;
 
 /// Allocate the original ordinary RAM and publish its unique disposition in
 /// the supplied Cage. The fixture receives no implicit byte grant.

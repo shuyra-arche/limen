@@ -97,7 +97,6 @@ pub(crate) fn submit_held<Entry, Native, Material, Supply>(
     Ok(room.admit(input)?)
 }
 
-#[cfg(limen_target)]
 pub(crate) fn submit_first_held(
     units: &mut crate::basis::unit::Units<crate::cross::continuation::KernelBinding>,
     room: &mut RoomState,

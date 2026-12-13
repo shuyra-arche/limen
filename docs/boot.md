@@ -167,7 +167,24 @@ Allocator validates the root layout, reserved supply and initial receivers
 before Entry consumes the mapping. A delayed region is admitted through the
 original owner's `Retirement::grant` and its unique allocator `Grant`.
 
-Boot can supply a permanent `PendSpace::for_page_tables` spending position.
+The image supplies `Geometry` and `Memory` through `Platform::reserve`.
+Major freezes Shared, checks the disjoint early ranges and establishes one
+`Arena`. Its Allowance backs table pages and the Deck and Cell record pairs.
+The image transition receives a bounded `Tables` supply. It contributes
+native bridge ranges and controls while Server retains the original Cage.
+
+`Tables::kernel` reserves the occupied Shared and bridge prefixes together
+with any explicit private paths. Major binds the frozen plan and protected
+physical range to the original table supply. Bridge pages cannot enter
+Shared holes, alias protected backing or change the rights or memory
+attributes of existing mappings.
+`Tables::user` uses the same directory for the first User and later Loader
+products. Distinct prefixes, branch fanout and the remaining page supply
+are checked before issue. `Successor::activate` retains Usage before the
+native switch and publishes the installed Kernel Nest and Deck. An
+unconfirmed installation cannot enter ordinary dispatch.
+
+Boot can supply a permanent `InitialSpend::for_page_tables` spending position.
 Its trusted issuer supplies the actual Allowance, request-size bound and
 alignment bound. It accepts the PageTable purpose and records a read/write
 ceiling for first access. The issued Plot carries the original slot

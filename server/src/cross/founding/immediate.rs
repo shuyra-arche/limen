@@ -5,7 +5,6 @@ use crate::cross::continuation::{
 };
 use core::ops::Range;
 
-#[cfg(limen_target)]
 use crate::basis::room::Class;
 
 use super::{Error, UNIT_PROJECTION_PINS, UNIT_PROJECTION_TURNS, materials::Materials};
@@ -360,7 +359,6 @@ pub unsafe fn create_user_local(
 /// of [create_user_local] apply. The caller certifies the native User entry,
 /// integer trap capture, local timer drain, and intrinsic control tail
 /// against the original Fund bounds.
-#[cfg(limen_target)]
 pub unsafe fn create_funded_user_local(
     units: &UnitPool,
     room: &'static Room,
@@ -443,7 +441,6 @@ pub unsafe fn create_user_local_recoverable<const N: usize>(
 ///
 /// # Safety
 /// The prerequisites and lifetime of create_user_local apply.
-#[cfg(limen_target)]
 pub unsafe fn create_first_user_local(
     units: &UnitPool,
     program: UserProgram,
@@ -483,23 +480,16 @@ fn publish_user_local(
         return Err(Error::Unsupported);
     }
     // Only a funded entry can omit the routed-call receiver.
-    #[cfg(limen_target)]
     let intrinsic = matches!(admission, ContextAdmission::FundedUser(..));
-    #[cfg(not(limen_target))]
-    let intrinsic = false;
     if !program.image.valid() || program.route.is_none() != intrinsic {
         return Err(Error::State);
     }
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
     let mut binding = KernelBinding::new(ExecutionEntry::User8004(program), Some(processor));
-    #[cfg(limen_target)]
     if let Some(first) = first {
         binding.defer_first(first);
     }
-    #[cfg(not(limen_target))]
-    let _ = first;
     match admission {
-        #[cfg(limen_target)]
         ContextAdmission::FundedUser(_, _, fund) => binding.class = Class::Funded(fund),
         _ => binding.stoppable = true,
     }
@@ -593,7 +583,6 @@ pub(super) fn publish_funded_context(
     .map(|(unit, _)| unit)
 }
 
-#[cfg(limen_target)]
 pub(super) struct FundedPeer<'a> {
     pub(super) room: &'static Room,
     pub(super) fund: crate::basis::room::FundId,
@@ -603,7 +592,6 @@ pub(super) struct FundedPeer<'a> {
     pub(super) native: metal::memory::mmu::treaty::Context,
 }
 
-#[cfg(limen_target)]
 pub(super) fn publish_funded_peer(
     units: &UnitPool,
     binding: KernelBinding,
@@ -638,7 +626,6 @@ pub(super) fn publish_funded_peer(
 /// on both designated processors. No processor-local borrow, protection or
 /// outstanding native operation may cross a Yield. A later execution uses
 /// that processor's own newly admitted peer, not the first peer as authority.
-#[cfg(limen_target)]
 pub unsafe fn create_migratable_in_context(
     units: &UnitPool,
     entry: Entry,
@@ -741,15 +728,12 @@ enum ContextAdmission<'recovery> {
     Trusted,
     Permit(HoldingAccess<DeckPermit>),
     RecoverableUser(HoldingAccess<DeckPermit>, &'recovery UserRecovery),
-    #[cfg(limen_target)]
     FundedUser(
         HoldingAccess<DeckPermit>,
         &'static Room,
         crate::basis::room::FundId,
     ),
-    #[cfg(limen_target)]
     FundedPeer(HoldingAccess<DeckPermit>, &'recovery FundedPeer<'recovery>),
-    #[cfg(limen_target)]
     Paired(&'static metal::memory::mmu::internal::Peer),
 }
 
@@ -784,7 +768,6 @@ fn publish_context<'a, const N: usize>(
             .plan(&mut plan)
             .map_err(crate::basis::nest::Error::Pend)?;
     }
-    #[cfg(limen_target)]
     if let ContextAdmission::FundedPeer(permit, fund) = admission {
         plan.insert(&fund.room.state).expect("original Fund");
         fund.home.plan(&mut plan)?;
@@ -792,7 +775,6 @@ fn publish_context<'a, const N: usize>(
             .plan(&mut plan)
             .map_err(crate::basis::nest::Error::Pend)?;
     }
-    #[cfg(limen_target)]
     if let ContextAdmission::FundedUser(permit, room, _) = admission {
         plan.insert(&room.state).expect("original Fund");
         permit
@@ -811,18 +793,15 @@ fn publish_context<'a, const N: usize>(
         qualify_context_grant(held, memory, &admission)?;
         let unit = held.access(&units.state).expect("Unit owner").vacant()?;
         let native = memory.check_admission(held)?;
-        #[cfg(limen_target)]
         if matches!(binding.entry, ExecutionEntry::User8004(_))
             && !treaty::user::context_supported(native)
         {
             return Err(Error::Unsupported);
         }
-        #[cfg(limen_target)]
         if let ContextAdmission::Paired(peer) = admission {
             memory.check_peer(held, peer)?;
         }
         let affinity = binding.affinity.original().ok_or(Error::Unsupported)?;
-        #[cfg(limen_target)]
         if let ContextAdmission::FundedUser(_, room, fund) = admission {
             if !treaty::user::funded_supported(native) {
                 return Err(Error::Unsupported);
@@ -833,7 +812,6 @@ fn publish_context<'a, const N: usize>(
             }
             room.check_funded_admission(fund)?;
         }
-        #[cfg(limen_target)]
         if let ContextAdmission::FundedPeer(_, fund) = admission {
             memory.check_peer(held, fund.peer)?;
             fund.home.check_open(held)?;
@@ -866,9 +844,7 @@ fn qualify_context_grant(
 ) -> Result<(), Error> {
     let (grant, recovery) = match *admission {
         ContextAdmission::Permit(grant) => (grant, None),
-        #[cfg(limen_target)]
         ContextAdmission::FundedPeer(grant, _) => (grant, None),
-        #[cfg(limen_target)]
         ContextAdmission::FundedUser(grant, _, _) => (grant, None),
         ContextAdmission::RecoverableUser(grant, recovery) => (grant, Some(recovery)),
         _ => return Ok(()),

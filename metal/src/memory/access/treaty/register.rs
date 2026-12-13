@@ -4,22 +4,34 @@ use crate::memory::register::RegisterRange;
 use crate::model::{Alignment, ByteLength, InternalAddress, PhysicalRange};
 use core::marker::PhantomData;
 
-#[cfg(all(limen_target, any(target_arch = "aarch64", target_arch = "riscv64")))]
+#[cfg(any(
+    limen_handoff = "sbi",
+    all(limen_handoff = "uefi", target_arch = "aarch64")
+))]
 #[doc(hidden)]
 pub use crate::memory::register::DeviceBarrierOperation;
 
-#[cfg(all(limen_target, any(target_arch = "aarch64", target_arch = "riscv64")))]
+#[cfg(any(
+    limen_handoff = "sbi",
+    all(limen_handoff = "uefi", target_arch = "aarch64")
+))]
 unsafe extern "Rust" {
     safe static LIMEN_DEVICE_BARRIER: DeviceBarrierOperation;
 }
 
-#[cfg(all(limen_target, any(target_arch = "aarch64", target_arch = "riscv64")))]
+#[cfg(any(
+    limen_handoff = "sbi",
+    all(limen_handoff = "uefi", target_arch = "aarch64")
+))]
 pub fn synchronize_device() {
     LIMEN_DEVICE_BARRIER.synchronize();
 }
 
 /// Select the linked Image's device barrier.
-#[cfg(all(limen_target, any(target_arch = "aarch64", target_arch = "riscv64")))]
+#[cfg(any(
+    limen_handoff = "sbi",
+    all(limen_handoff = "uefi", target_arch = "aarch64")
+))]
 #[macro_export]
 macro_rules! limen_device_barrier {
     ($barrier:ty) => {

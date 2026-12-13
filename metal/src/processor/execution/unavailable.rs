@@ -20,19 +20,23 @@ impl Interrupt<'_> {
     }
 }
 
-pub enum Continuation {}
+/// Empty storage has no saved state. Preparation requires a native provider.
+pub struct Continuation(());
 
 impl Continuation {
-    pub unsafe fn prepare(&self, _: usize, _: extern "C" fn(*const ()) -> !) {
-        match *self {}
+    pub const fn new() -> Self {
+        Self(())
+    }
+    pub unsafe fn try_prepare(&self, _: usize, _: extern "C" fn(*const ()) -> !) -> bool {
+        false
     }
 
     pub unsafe fn retire(&self) {
-        match *self {}
+        unreachable!("no prepared native continuation")
     }
 
     pub unsafe fn suspended(&self) -> bool {
-        match *self {}
+        unreachable!("no prepared native continuation")
     }
 }
 
@@ -206,5 +210,98 @@ impl<Occupancy: Copy + Eq> LocalExecution<'static, Occupancy> {
 
     pub fn allow_stop_in(&self, _: Range<usize>) -> bool {
         match self.record.0 {}
+    }
+}
+
+pub const fn paired_context_supported() -> bool {
+    false
+}
+pub const fn funded_peer_supported() -> bool {
+    false
+}
+
+pub enum Major {}
+impl Major {
+    pub fn is_current(&self) -> bool {
+        match *self {}
+    }
+}
+
+pub struct Dispatchers<O, const N: usize>(Infallible, PhantomData<O>);
+impl<O: Copy + Eq + 'static, const N: usize> Dispatchers<O, N> {
+    pub fn complete(&self) -> bool {
+        match self.0 {}
+    }
+    pub fn bind(&'static mut self) -> DispatchSet<O> {
+        match self.0 {}
+    }
+}
+impl<O: Copy + Eq + 'static> DispatchSet<O> {
+    pub fn on_mapped_minor(&self) -> bool {
+        false
+    }
+}
+impl<O: Copy + Eq> LocalExecution<'_, O> {
+    pub unsafe fn leave_funded_user_stop(&self, _: O, _: &Continuation) {
+        match self.record.0 {}
+    }
+}
+
+impl<O: Copy + Eq> LocalExecution<'_, O> {
+    pub fn prepare_peer(&self, _: O) {
+        match self.record.0 {}
+    }
+    pub fn prepared_peer(&self, _: O) -> bool {
+        match self.record.0 {}
+    }
+    pub fn arm_peer(&self, _: O, _: Context) {
+        match self.record.0 {}
+    }
+    pub unsafe fn enter_peer(&self, _: O, _: &Continuation, _: *const ()) {
+        match self.record.0 {}
+    }
+    pub unsafe fn enter_funded_peer(
+        &self,
+        _: O,
+        _: Context,
+        _: &'static Continuation,
+        _: *const (),
+        _: Option<Range<usize>>,
+    ) {
+        match self.record.0 {}
+    }
+    pub fn release_peer(&self, _: O) -> bool {
+        match self.record.0 {}
+    }
+}
+
+pub enum Minor {}
+pub unsafe fn arm_secondary(_: Range<usize>) -> bool {
+    false
+}
+impl<O, const N: usize> Dispatchers<O, N> {
+    pub fn prepare_runtime(&mut self, _: ProcessorId) -> bool {
+        match self.0 {}
+    }
+    pub fn supply_minor(&mut self, _: usize, _: &'static Minor) -> bool {
+        match self.0 {}
+    }
+}
+impl<O: 'static> DispatchSet<O> {
+    pub unsafe fn run<T>(
+        &self,
+        _: &'static super::departure::RuntimeEntry<T>,
+    ) -> Result<!, DispatchError> {
+        Err(DispatchError::Unsupported)
+    }
+    pub unsafe fn run_in_context<T>(
+        &self,
+        _: Context,
+        _: &'static super::departure::RuntimeEntry<T>,
+    ) -> Result<!, DispatchError> {
+        Err(DispatchError::Unsupported)
+    }
+    pub fn resident_stack_range(&self) -> Result<Range<usize>, DispatchError> {
+        Err(DispatchError::Unsupported)
     }
 }

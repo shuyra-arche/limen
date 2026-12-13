@@ -5,9 +5,13 @@
 #![reexport_test_harness_main = "collected"]
 
 use guest::platform;
+use limen_server::entry::boot::observer::StopAt;
+
+const STOP_AT: StopAt = StopAt::Never;
 
 const CLOSE_BEFORE_ENTER: bool = true;
 const PRIVATE_STACK_HANDOFF: bool = false;
+const PROCESSORS: usize = 2;
 const DISPATCHER_HANDOFF: bool = true;
 
 #[path = "../../../../server/tests/entry/boot/sbi/kernel_nest/mod.rs"]

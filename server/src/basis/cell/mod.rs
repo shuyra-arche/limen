@@ -248,7 +248,7 @@ use general::usage::OrdinaryAccesses;
 use general::usage::UseState;
 pub(crate) use general::usage::{AdoptedUse, UseCandidate};
 pub use general::usage::{UseCursor, UseDiscovery, UseReceiver, UseStorage};
-pub use general::{CellObject, CellPublicationId, CellReturn, PrivateCell, direct};
+pub use general::{CellObject, CellPublicationId, CellReturn, PreparedCell, PrivateCell, direct};
 pub(in crate::basis) use general::{InitializedCell, IssueSeal, care, conversion};
 
 mod usage;

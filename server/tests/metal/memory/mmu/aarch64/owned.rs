@@ -367,7 +367,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             tree.allowance,
             push_material,
             memory::mapped,
-            context_funding.edges.pool,
+            context_funding.edges,
         )
     };
     let pull = unsafe {
@@ -375,7 +375,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             tree.allowance,
             pull_material,
             memory::mapped,
-            context_funding.edges.pool,
+            context_funding.edges,
         )
     };
     unsafe {

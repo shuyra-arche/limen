@@ -15,7 +15,8 @@ unsafe extern "Rust" {
 const PAGE: usize = 4096;
 const SLOTS: usize = 512;
 const SPAN: usize = PAGE * SLOTS;
-const IMAGE_LEAVES: usize = 2;
+// Debug images can cross the second 2 MiB boundary. Only link live prefixes.
+const IMAGE_LEAVES: usize = 3;
 const LOW_END: usize = 1 << 38;
 pub const STABLE: usize = 0xffff_ffc0_0000_0000;
 const STACK_SLOT: usize = 3;

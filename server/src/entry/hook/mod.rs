@@ -7,13 +7,12 @@ pub fn user(
 ) -> crate::cross::continuation::UserProgram {
     crate::cross::continuation::UserProgram {
         image,
-        #[cfg(limen_target)]
         initial: None,
         route: Some(call::routed),
     }
 }
 
-#[cfg(limen_target)]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 mod binding;
-#[cfg(limen_target)]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 pub use binding::Binding;

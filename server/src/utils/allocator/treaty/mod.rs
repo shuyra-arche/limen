@@ -15,8 +15,8 @@ mod search;
 pub use super::allocation::{
     AllocationConstruction, AllocationId, Cancellation, MappedStorage, Plot,
 };
-pub use super::allowance::permit::InitialAccess;
 pub(crate) use super::allowance::permit::{AllocationPermit, AllocationPermitSlot, LayoutLimit};
+pub use super::allowance::permit::{CellBudget, InitialAccess};
 pub use super::allowance::{
     Allowance, AllowanceCandidate, AllowanceId, Balance, Budget, BudgetObservation, BudgetProgress,
 };

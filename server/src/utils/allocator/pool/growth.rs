@@ -99,6 +99,28 @@ impl<'storage, T> Pool<'storage, T> {
         if !growth.receiver.closed_empty()? {
             return Err(Error::Busy);
         }
+        self.discard(id, growth)
+    }
+
+    /// An issued preparation cannot be cancelled as empty. Reconcile its
+    /// actual refund against the original receiver before freeing the slot.
+    pub(crate) fn discard_returned(
+        &self,
+        id: GroupId,
+        receipt: &super::super::treaty::ReturnReceipt,
+        mode: crate::utils::sync::treaty::TurnMode,
+    ) -> Result<(), Error> {
+        let growth = self.state.acquire(|state| state.growth(id))??;
+        let returned = receipt.finish(mode)?;
+        if returned.physical != growth.physical
+            || !growth.receiver.delivered(returned.allocation)?
+        {
+            return Err(Error::Material);
+        }
+        self.discard(id, growth)
+    }
+
+    fn discard(&self, id: GroupId, growth: &Growth) -> Result<(), Error> {
         let bytes = growth.bytes()?;
         self.state.acquire(|state| {
             state.growth(id)?;

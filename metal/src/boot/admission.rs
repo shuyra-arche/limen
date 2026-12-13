@@ -1,35 +1,16 @@
 //! Compose verified major entry, retained firmware facts and original boot resources.
-use crate::model::PhysicalRange;
+use super::treaty::Admission;
 use crate::{
     boot::{
-        handoff::{self, Descriptions, Facts, identity_extent},
+        handoff::{self, identity_extent},
         treaty::MajorMaterial,
     },
     processor::{
         execution::terminal::trap,
         executor::startup::{entry, major},
-        treaty::{ProcessorId, Terminal},
+        treaty::ProcessorId,
     },
 };
-use core::ops::Range;
-
-/// Original firmware facts alongside the hardware use admitted by Metal.
-pub struct Admission<'a> {
-    pub processor: ProcessorId,
-    pub terminal: Terminal,
-    pub stack: Range<usize>,
-    pub facts: Facts<'a>,
-    pub descriptions: &'a Descriptions<'a>,
-    physical_stacks: [PhysicalRange; 2],
-    pub major: crate::processor::treaty::Major,
-}
-
-impl Admission<'_> {
-    pub fn physical_stacks(&self) -> [PhysicalRange; 2] {
-        self.physical_stacks
-    }
-}
-
 /// # Safety
 /// Run once on the major CPU after establishing its stack and exception entry.
 /// The selected firmware ABI must retain its readable inputs and preserve the

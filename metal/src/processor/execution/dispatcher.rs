@@ -163,28 +163,7 @@ impl<Occupancy, const CAPACITY: usize> Default for Dispatchers<Occupancy, CAPACI
     }
 }
 
-/// The trusted runtime entry and its input in permanent storage.
-pub struct RuntimeEntry<T: 'static> {
-    entry: fn(&'static T) -> !,
-    input: T,
-}
-
-impl<T: 'static> RuntimeEntry<T> {
-    pub const fn new(entry: fn(&'static T) -> !, input: T) -> Self {
-        Self { entry, input }
-    }
-
-    pub fn input(&self) -> &T {
-        &self.input
-    }
-
-    extern "C" fn enter(argument: *const ()) -> ! {
-        // The only caller transfers a static reference to this original entry.
-        let runtime = unsafe { &*argument.cast::<Self>() };
-        (runtime.entry)(&runtime.input)
-    }
-}
-
+use super::departure::RuntimeEntry;
 impl<Occupancy: 'static> DispatchSet<Occupancy> {
     /// A translated startup CPU must still have the exact root and stack
     /// selected by its own permanent launch before Room attachment.

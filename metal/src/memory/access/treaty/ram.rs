@@ -77,14 +77,14 @@ impl RetainedBytes {
     /// This profile supports a real RV64 Bare byte through its identity-mapped
     /// original borrow. A retained physical allocation alone is insufficient.
     pub fn is_bare_range(&self, physical: PhysicalRange) -> bool {
-        #[cfg(all(limen_target, target_arch = "riscv64"))]
+        #[cfg(limen_handoff = "sbi")]
         {
             use crate::memory::mmu::internal::riscv64::context::Context;
             physical.length().as_usize() == Some(self.bytes.len())
                 && self.bytes.cast::<u8>().as_ptr().addr() as u64 == physical.start().get()
                 && Context::current() == Some(Context::BARE)
         }
-        #[cfg(not(all(limen_target, target_arch = "riscv64")))]
+        #[cfg(not(limen_handoff = "sbi"))]
         {
             let _ = physical;
             false
@@ -260,7 +260,7 @@ impl<'a> RetainedRange<'a> {
 impl<'a> MappedRange<'a> {
     /// Publish initialized executable bytes with the original mapping retained.
     pub fn publish_image(&mut self) {
-        #[cfg(all(limen_target, target_arch = "aarch64"))]
+        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         crate::memory::access::aarch64::publish_image(self.bytes());
     }
 

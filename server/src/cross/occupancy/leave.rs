@@ -24,7 +24,6 @@ impl Current {
     /// A valid intrinsic Exit produces no User return. The running stack
     /// publishes only its original intent, not the terminal decision or
     /// the evidence that its own instructions stopped.
-    #[cfg(limen_target)]
     pub(in crate::cross) fn exit_user(
         &self,
         value: u64,

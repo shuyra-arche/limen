@@ -6,8 +6,8 @@ use metal::model::PhysicalRange;
 
 use crate::basis::cell::{
     Admission, Cell, CellId, CellLocator, CellPermit, CellStorage, Error, GeneralMaterial,
-    GeneralRecord, Generation, Handle, MappedStorage, Plot, RetainedRange, Rights, SlotBody, State,
-    TurnAccess, full_range,
+    GeneralRecord, Generation, Handle, MappedStorage, Plot, Rights, SlotBody, State, TurnAccess,
+    full_range,
 };
 use crate::utils::allocator::treaty::{InitialAccess, RamPurpose};
 
@@ -84,14 +84,16 @@ impl CellStorage {
         held: &mut TurnAccess<'held>,
         publication: OrdinaryPublication<'held>,
         allocation: Plot,
-        storage: RetainedRange<'static>,
+        storage: GeneralMaterial,
         maintenance: Option<Care>,
     ) -> Cell {
         let id = publication.id;
         let state = held.access(&self.0).expect("preflighted ordinary Cell");
         assert_eq!(self.publication_id(state), Ok(id));
         let physical = allocation.physical();
-        assert_eq!(storage.physical(), physical);
+        if let GeneralMaterial::Retained(mapping) = &storage {
+            assert_eq!(mapping.physical(), physical);
+        }
         let reference = CellLocator {
             slot: self,
             id,
@@ -105,7 +107,7 @@ impl CellStorage {
         }
         ordinary.record = Some(GeneralRecord {
             allocation,
-            storage: GeneralMaterial::Retained(storage),
+            storage,
             admission: maintenance.map_or(Admission::Open, Admission::Maintaining),
             last_maintenance: maintenance.map(|_| Generation::FIRST),
         });
@@ -180,7 +182,7 @@ impl InitializedCell {
             held,
             publication,
             allocation,
-            mapping.into_retained(),
+            GeneralMaterial::Retained(mapping.into_retained()),
             maintenance,
         );
         let permit = CellPermit {

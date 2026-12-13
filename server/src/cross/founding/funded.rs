@@ -97,7 +97,6 @@ pub unsafe fn create_funded_in_context(
 /// K and a closed Meter; it is not a claim of asynchronous stopping on T.
 /// The predecessor and installed
 /// founding Peer must retain this exact machine state through publication.
-#[cfg(limen_target)]
 pub unsafe fn create_funded_peer(
     units: &UnitPool,
     room: &'static Room,
@@ -127,7 +126,6 @@ pub unsafe fn create_funded_peer(
 /// [create_funded]. The tail bounds entry into its covered span after the
 /// final sample. The Fund's stop bounds must cover capture, K restoration,
 /// and closing the original Meter, including the masked tail on normal return.
-#[cfg(limen_target)]
 pub unsafe fn create_preemptible_funded_peer(
     units: &UnitPool,
     room: &'static Room,
@@ -159,7 +157,6 @@ pub unsafe fn create_preemptible_funded_peer(
     }
 }
 
-#[cfg(limen_target)]
 unsafe fn create_peer(
     units: &UnitPool,
     room: &'static Room,
@@ -197,7 +194,6 @@ unsafe fn create_peer(
 /// argument mappings through End, including on every replacement T Peer.
 /// The admitted K Fund bounds cover installation, actual User entry, timer
 /// capture, the protected continuation and restoration of K.
-#[cfg(limen_target)]
 pub unsafe fn create_funded_user_peer(
     units: &UnitPool,
     room: &'static Room,
@@ -232,7 +228,6 @@ pub unsafe fn create_funded_user_peer(
     }
 }
 
-#[cfg(limen_target)]
 unsafe fn publish_peer(
     units: &UnitPool,
     room: &'static Room,

@@ -110,7 +110,6 @@ impl AdmissionStore {
 }
 
 impl RoomState {
-    #[cfg(limen_target)]
     pub(crate) fn boot_admissions(&self) -> usize {
         self.admissions.tree.len()
     }

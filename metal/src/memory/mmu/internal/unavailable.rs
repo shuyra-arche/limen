@@ -47,3 +47,5 @@ unsafe impl NativeInstallation for Unavailable {
         match self.0 {}
     }
 }
+
+impl crate::memory::mmu::internal::user_buffer::UserBuffer for Unavailable {}

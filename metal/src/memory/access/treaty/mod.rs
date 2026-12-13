@@ -4,12 +4,12 @@ pub use crate::memory::command;
 pub mod ram;
 pub mod register;
 
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 #[doc(hidden)]
 pub use crate::memory::cache::PublicationSet;
 
 /// Select the admitted native cache publication for the linked Image.
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 #[macro_export]
 macro_rules! limen_cache_publication {
     ($operations:ty) => {

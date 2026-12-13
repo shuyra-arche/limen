@@ -109,6 +109,41 @@ unsafe impl NativeInstallation for NativeRoot {
         Some(self.root(controls))
     }
 
+    // CR4.DE and CR4.MCE are local to the receiving processor. Preserve
+    // all remaining controls exactly when comparing a peer's target.
+    fn local_flags(controls: Controls) -> u8 {
+        (controls.cr4 & ((1 << 3) | (1 << 6))) as u8
+    }
+    fn with_local_flags(mut controls: Controls, flags: u8) -> Controls {
+        controls.cr4 = (controls.cr4 & !((1 << 3) | (1 << 6))) | usize::from(flags);
+        controls
+    }
+
+    /// Observe one original PML4 entry through its retained identity view.
+    /// The caller holds the real original subtree and its stable structure.
+    unsafe fn original_branch(
+        &self,
+        previous: Controls,
+        table: InternalFormat,
+        original: core::ptr::NonNull<u64>,
+        index: usize,
+    ) -> Result<u64, SwitchError> {
+        if index >= 512 || original.as_ptr().addr() != previous.cr3 || previous.cr3 == 0 {
+            return Err(SwitchError::Scope);
+        }
+        // A volatile scalar observation, not an exclusive byte reference:
+        // hardware may update Accessed on the retained original root.
+        let entry = unsafe { original.as_ptr().add(index).read_volatile() };
+        let InternalFormat::X86_64(f) = table else {
+            return Err(SwitchError::Scope);
+        };
+        if f.profile != self.profile() {
+            return Err(SwitchError::Scope);
+        }
+        f.encoding
+            .inherited(f.profile, PhysicalAddress::new(previous.cr3 as u64), entry)
+            .ok_or(SwitchError::Scope)
+    }
     fn supports(&self, previous: Controls, requested: Controls) -> bool {
         self.with_root(previous, self.root(requested)) == Some(requested)
     }
@@ -161,30 +196,6 @@ impl LocalContext<'_> {
     pub unsafe fn prepare_root(&self, root: PhysicalAddress) -> Result<Context, SwitchError> {
         self.prepare_native(root)
     }
-
-    /// Observe one original PML4 entry through its retained identity view.
-    /// The caller holds the real original subtree and its stable structure.
-    pub(crate) unsafe fn original_branch(
-        &self,
-        table: InternalFormat,
-        original: core::ptr::NonNull<u64>,
-        index: usize,
-    ) -> Result<u64, SwitchError> {
-        let (native, previous) = self.confirmed_native()?;
-        if index >= 512 || original.as_ptr().addr() != previous.cr3 || previous.cr3 == 0 {
-            return Err(SwitchError::Scope);
-        }
-        // A volatile scalar observation, not an exclusive byte reference:
-        // hardware may update Accessed on the retained original root.
-        let entry = unsafe { original.as_ptr().add(index).read_volatile() };
-        let InternalFormat::X86_64(f) = table else {
-            return Err(SwitchError::Scope);
-        };
-        if f.profile != native.profile() {
-            return Err(SwitchError::Scope);
-        }
-        f.encoding
-            .inherited(f.profile, PhysicalAddress::new(previous.cr3 as u64), entry)
-            .ok_or(SwitchError::Scope)
-    }
 }
+
+impl crate::memory::mmu::internal::user_buffer::UserBuffer for NativeRoot {}

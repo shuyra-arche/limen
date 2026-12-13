@@ -2,5 +2,5 @@
 
 pub mod treaty;
 
-#[cfg(all(limen_target, target_arch = "aarch64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 pub mod aarch64;

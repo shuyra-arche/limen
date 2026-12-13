@@ -1,10 +1,10 @@
 //! A verified native timer reception, retaining the exact live capture.
 
-#[cfg(limen_target)]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 use core::time::Duration;
 
 use crate::processor::treaty::Interrupt;
-#[cfg(limen_target)]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 use crate::{
     chrono::treaty::{Clock, Deadline},
     processor::treaty::ProcessorId,
@@ -18,7 +18,7 @@ use crate::{
 #[must_use]
 pub struct TimerReceipt<'frame> {
     #[cfg_attr(
-        not(limen_target),
+        not(any(limen_image = "elf", limen_image = "pecoff")),
         expect(
             dead_code,
             reason = "only an actual native timer receives an interrupt"
@@ -27,7 +27,7 @@ pub struct TimerReceipt<'frame> {
     capture: Interrupt<'frame>,
 }
 
-#[cfg(limen_target)]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 impl<'frame> TimerReceipt<'frame> {
     /// Issue the original accepted timer reception.
     ///

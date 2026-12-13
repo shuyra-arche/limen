@@ -96,7 +96,6 @@ impl State {
         let (placement, range) = (mapping.placement, mapping.range);
         let projection = &mut self.projection_index.original_mut(id)?.projection;
         Ok(ViewEdit {
-            #[cfg(limen_target)]
             stack_payload: match placement {
                 super::Placement::Standalone => false,
                 super::Placement::Reserved(id) => {

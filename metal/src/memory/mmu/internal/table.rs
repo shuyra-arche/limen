@@ -66,7 +66,7 @@ pub unsafe fn map_leaf<M: TableMaterial>(
     install_private(table, id, index, leaf, mode)
 }
 
-/// Construct an explicit normal User leaf in a privately prepared IA-32e tree.
+/// Construct an explicit normal User leaf in a privately prepared CPU tree.
 ///
 /// # Safety
 /// The caller owns the page, its exact permissions and its authorized User
@@ -79,10 +79,9 @@ pub unsafe fn map_user_leaf<M: TableMaterial>(
     access: LeafAccess,
     mode: M::Mode,
 ) -> Result<(), TableError<M::Error>> {
-    let InternalFormat::X86_64(format) = table.format else {
-        return Err(TableError::Layout);
-    };
-    if table.level != 0 || !format.profile.user_branches() {
+    if table.level != 0
+        || matches!(table.format,InternalFormat::X86_64(f) if !f.profile.user_branches())
+    {
         return Err(TableError::Layout);
     }
     let leaf = table

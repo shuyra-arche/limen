@@ -18,6 +18,7 @@ impl<const BYTES: usize> Stack<BYTES> {
         self.extent().range()
     }
 
+    #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
     pub(crate) fn top(&self) -> usize {
         self.extent().top()
     }
@@ -49,6 +50,7 @@ unsafe impl Sync for StackExtent {}
 impl StackExtent {
     /// Only the numeric extent is used. The actual mapping belongs to the
     /// qualified launch and is never dereferenced through this descriptor.
+    #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
     pub(crate) const fn mapped(address: usize, bytes: usize) -> Self {
         assert!(
             address != 0 && address.is_multiple_of(4096) && address.checked_add(bytes).is_some()
