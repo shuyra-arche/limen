@@ -52,10 +52,6 @@ metal::limen_x86_startup!(metal_platform::qemu::machine::LongModeStartup);
 metal::limen_x86_terminal!(metal_platform::qemu::machine::LongModeTerminal);
 #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
 metal::limen_x86_execution!(metal_platform::qemu::machine::LongModeExecution);
-#[cfg(target_os = "uefi")]
-metal::limen_mmu_maintenance!(metal_platform::qemu::machine::MmuRegisters);
-#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
-metal::limen_mmu_root!(metal_platform::qemu::machine::MmuRegisters);
 #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
 metal::limen_x86_translation!(metal_platform::qemu::machine::MmuRegisters);
 #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]

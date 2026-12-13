@@ -16,6 +16,12 @@ pub struct Context(pub(super) u64);
 impl Context {
     pub const BARE: Self = Self(0);
 
+    /// Preserve all bits of a hardware readback, including unsupported values.
+    /// This observation cannot establish installation authority.
+    pub const fn observed(bits: u64) -> Self {
+        Self(bits)
+    }
+
     pub const fn bits(self) -> u64 {
         self.0
     }

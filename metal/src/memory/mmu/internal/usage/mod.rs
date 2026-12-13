@@ -177,7 +177,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
         let branch = BorrowedBranch {
             original: previous.root().ok_or(SwitchError::Scope)?,
             index: 0,
-            descriptor: unsafe { control.boot_lower_branch(table.format, original) }?,
+            descriptor: unsafe { control.original_branch(table.format, original, 0) }?,
         };
         unsafe { Self::retain(table, id, control, mode, Some(branch)) }
     }

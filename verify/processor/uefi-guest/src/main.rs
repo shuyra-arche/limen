@@ -39,9 +39,6 @@ metal::limen_x86_startup!(machine::LongModeStartup);
 metal::limen_x86_terminal!(machine::LongModeTerminal);
 #[cfg(target_arch = "x86_64")]
 metal::limen_x86_execution!(machine::LongModeExecution);
-metal::limen_mmu_maintenance!(machine::MmuRegisters);
-#[cfg(target_arch = "x86_64")]
-metal::limen_mmu_root!(machine::MmuRegisters);
 #[cfg(target_arch = "x86_64")]
 metal::limen_x86_translation!(machine::MmuRegisters);
 #[cfg(target_arch = "x86_64")]

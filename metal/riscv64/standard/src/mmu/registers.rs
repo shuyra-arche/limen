@@ -2,7 +2,7 @@
 
 use core::arch::asm;
 use metal::memory::mmu::{
-    native::{Maintenance, RootRegister},
+    native::Maintenance,
     riscv64::{BootControls, BootHandoff, SUM, SupervisorTranslation},
 };
 
@@ -21,15 +21,6 @@ unsafe impl Maintenance for Translation {
     }
     unsafe fn synchronize_leaf(address: u64) {
         unsafe { synchronize_leaf(address) };
-    }
-}
-
-unsafe impl RootRegister for Translation {
-    unsafe fn read() -> u64 {
-        unsafe { read_context() }
-    }
-    unsafe fn install(next: u64) {
-        unsafe { install_context(next) };
     }
 }
 

@@ -25,11 +25,13 @@ pub use usage::{QualifiedRoot, Usage};
 pub use usage::{RootRetirement, Translation, TranslationPhase};
 
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-use super::native_ops::LocalRoot as Native;
+pub mod control;
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
+use control::Domain as Native;
 #[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
 mod unavailable;
 #[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
-type Native<'scope> = unavailable::Unavailable;
+type Native = unavailable::Unavailable;
 
 use super::{table::TableError, treaty::SwitchError};
 

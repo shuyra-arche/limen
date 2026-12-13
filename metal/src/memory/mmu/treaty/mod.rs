@@ -10,9 +10,6 @@ pub use material::{AcquireError, TableMaterial, TableMaterialInfo};
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 #[doc(hidden)]
 pub use crate::memory::mmu::arm::El1Operations;
-#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-#[doc(hidden)]
-pub use crate::memory::mmu::native::{MaintenanceSet, RootOperations};
 #[cfg(target_arch = "riscv64")]
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 #[doc(hidden)]
@@ -29,6 +26,9 @@ pub use crate::memory::mmu::x86_64::LongModeOperations;
 macro_rules! limen_arm_translation {
     ($registers:ty) => {
         #[unsafe(no_mangle)]
+        static LIMEN_LOCAL_TRANSLATION: $crate::memory::mmu::internal::control::InstallationSet =
+            $crate::memory::mmu::internal::control::InstallationSet::new::<$registers>();
+        #[unsafe(no_mangle)]
         static LIMEN_ARM_TRANSLATION: $crate::memory::mmu::treaty::El1Operations =
             $crate::memory::mmu::treaty::El1Operations::new::<$registers>();
     };
@@ -40,6 +40,9 @@ macro_rules! limen_arm_translation {
 #[macro_export]
 macro_rules! limen_riscv_translation {
     ($registers:ty) => {
+        #[unsafe(no_mangle)]
+        static LIMEN_LOCAL_TRANSLATION: $crate::memory::mmu::internal::control::InstallationSet =
+            $crate::memory::mmu::internal::control::InstallationSet::new::<$registers>();
         #[unsafe(no_mangle)]
         static LIMEN_RISCV_TRANSLATION: $crate::memory::mmu::treaty::SupervisorOperations =
             $crate::memory::mmu::treaty::SupervisorOperations::new::<$registers>();
@@ -53,30 +56,11 @@ macro_rules! limen_riscv_translation {
 macro_rules! limen_x86_translation {
     ($registers:ty) => {
         #[unsafe(no_mangle)]
+        static LIMEN_LOCAL_TRANSLATION: $crate::memory::mmu::internal::control::InstallationSet =
+            $crate::memory::mmu::internal::control::InstallationSet::new::<$registers>();
+        #[unsafe(no_mangle)]
         static LIMEN_X86_TRANSLATION: $crate::memory::mmu::treaty::LongModeOperations =
             $crate::memory::mmu::treaty::LongModeOperations::new::<$registers>();
-    };
-}
-
-/// Select original page-table publication and invalidation for the linked Image.
-#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-#[macro_export]
-macro_rules! limen_mmu_maintenance {
-    ($operations:ty) => {
-        #[unsafe(no_mangle)]
-        static LIMEN_MMU_MAINTENANCE: $crate::memory::mmu::treaty::MaintenanceSet =
-            $crate::memory::mmu::treaty::MaintenanceSet::new::<$operations>();
-    };
-}
-
-/// Select the native word-sized root register for the linked Image.
-#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-#[macro_export]
-macro_rules! limen_mmu_root {
-    ($register:ty) => {
-        #[unsafe(no_mangle)]
-        static LIMEN_MMU_ROOT: $crate::memory::mmu::treaty::RootOperations =
-            $crate::memory::mmu::treaty::RootOperations::new::<$register>();
     };
 }
 

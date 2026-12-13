@@ -44,15 +44,7 @@ unsafe impl<L: MinorLayout> Startup<L> for El1Startup {
     }
 
     fn masked_stack() -> bool {
-        if !at_el1() {
-            return false;
-        }
-        let (mask, select): (usize, usize);
-        unsafe {
-            asm!("mrs {}, DAIF", "mrs {}, SPSel", out(reg) mask, out(reg) select,
-                 options(nostack, nomem, preserves_flags));
-        }
-        mask & DAIF_MASK == DAIF_MASK && select == SP_EL1
+        masked_stack()
     }
 
     fn vector() -> Option<usize> {
@@ -179,4 +171,16 @@ unsafe extern "C" fn minor<L: MinorLayout>(_slot: *const ()) -> ! {
         vectors = const offset_of!(MinorRegisters, vectors),
         arrive = const offset_of!(MinorRegisters, arrive),
     )
+}
+
+pub(crate) fn masked_stack() -> bool {
+    if !at_el1() {
+        return false;
+    }
+    let (mask, select): (usize, usize);
+    unsafe {
+        asm!("mrs {}, DAIF", "mrs {}, SPSel", out(reg) mask, out(reg) select,
+                 options(nostack, nomem, preserves_flags));
+    }
+    mask & DAIF_MASK == DAIF_MASK && select == SP_EL1
 }

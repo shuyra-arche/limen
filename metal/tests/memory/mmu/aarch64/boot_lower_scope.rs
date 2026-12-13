@@ -1,5 +1,6 @@
 //! Exercise the pure native admission rules without claiming continuity of a rejected root.
-use super::{Boot, InternalFormat, LocalContext, NativeInstallation, PhysicalAddress};
+use super::{Predecessor as Boot, LocalContext, PhysicalAddress};
+use crate::memory::mmu::internal::{InternalFormat,native_installation::NativeInstallation};
 
 impl LocalContext<'_> {
     pub(crate) fn verify_boot_lower_scope(&self, target: PhysicalAddress,format:InternalFormat) {

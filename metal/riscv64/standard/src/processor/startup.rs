@@ -152,7 +152,7 @@ unsafe extern "C" fn minor<L: MinorLayout>(hart: usize, descriptor: usize) -> ! 
     );
 }
 
-pub(super) fn status() -> usize {
+pub(crate) fn status() -> usize {
     let bits;
     unsafe { asm!("csrr {}, sstatus", out(reg) bits, options(nomem, nostack)) };
     bits

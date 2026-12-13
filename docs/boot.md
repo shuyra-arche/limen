@@ -39,9 +39,12 @@ its Platform. It selects local interrupt and Sstc registers with
 OpenSBI enters
 one major Hart. The entry loads the linked stack pointer and installs the
 diagnostic vector, then clears BSS using registers alone before calling Rust.
-UEFI images define `limen_processor_registers!`, `limen_mmu_maintenance!` and the
-native `limen_mmu_root!` or `limen_cache_publication!` operation selected by the
-entry profile, then pass their statically supplied `MajorMaterial` at handoff.
+UEFI images define `limen_processor_registers!` and bind one translation
+provider with `limen_arm_translation!` or `limen_x86_translation!`. RV64
+selects its provider through `limen_riscv_translation!` at major entry.
+Each selection covers observation, root preparation, actual installation
+and local maintenance together. AArch64 also binds `limen_cache_publication!`.
+UEFI hands off its statically supplied `MajorMaterial`.
 AArch64 images select the native major and minor EL1 entry with
 `limen_arm_startup!(metal_platform::qemu::machine::El1Startup)`. This selection
 uses the original Server launch record. The Backend captures the EL1

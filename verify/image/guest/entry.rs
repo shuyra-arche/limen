@@ -117,10 +117,6 @@ macro_rules! entry {
         metal::limen_x86_terminal!($crate::LongModeTerminal);
         #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
         metal::limen_x86_execution!($crate::LongModeExecution);
-        #[cfg(limen_handoff = "uefi")]
-        metal::limen_mmu_maintenance!($crate::MmuRegisters);
-        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        metal::limen_mmu_root!($crate::MmuRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
         metal::limen_x86_translation!($crate::MmuRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]

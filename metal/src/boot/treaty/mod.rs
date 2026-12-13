@@ -112,8 +112,6 @@ macro_rules! limen_riscv_major {
     (stack: $bytes:expr, supply: $supply:ty, protection: $masking:ty, firmware: $firmware:ty,
      registers: $registers:ty, mmu: $mmu:ty, startup: $startup:ty, terminal: $terminal:ty, receive: $receive:path $(,)?) => {
         $crate::limen_processor_registers!($registers);
-        $crate::limen_mmu_maintenance!($mmu);
-        $crate::limen_mmu_root!($mmu);
         $crate::limen_riscv_translation!($mmu);
         #[unsafe(no_mangle)]
         static LIMEN_RISCV_MAJOR: $crate::boot::treaty::MajorArrival =

@@ -20,16 +20,46 @@ const UPPER_48BIT_WALK: u64 = 0xb510 << 16;
 
 use metal::model::PhysicalAddress;
 unsafe impl El1Registers for Translation {
-    fn untagged(controls: Snapshot) -> bool {
+    unsafe fn controls() -> El1Controls {
+        let (mair, tcr, ttbr0, ttbr1, sctlr);
+        unsafe {
+            asm!("mrs {}, mair_el1", "mrs {}, tcr_el1", "mrs {}, ttbr0_el1", "mrs {}, ttbr1_el1",
+            "mrs {}, sctlr_el1", out(reg) mair, out(reg) tcr, out(reg) ttbr0, out(reg) ttbr1,
+            out(reg) sctlr, options(nostack, nomem, preserves_flags));
+        }
+        El1Controls {
+            mair,
+            tcr,
+            ttbr0,
+            ttbr1,
+            sctlr,
+        }
+    }
+
+    fn boot_lower_code() -> &'static [u8] {
+        unsafe extern "C" {
+            static limen_boot_lower_start: u8;
+            static limen_boot_lower_end: u8;
+        }
+        let start = &raw const limen_boot_lower_start;
+        let end = (&raw const limen_boot_lower_end).addr();
+        unsafe { core::slice::from_raw_parts(start, end - start.addr()) }
+    }
+}
+
+impl Translation {
+    pub(in crate::mmu) fn untagged(controls: Snapshot) -> bool {
         controls.ttbr0 >> 48 == 0
     }
-    fn root(selected: Root, controls: Snapshot) -> PhysicalAddress {
+
+    pub(in crate::mmu) fn root(selected: Root, controls: Snapshot) -> PhysicalAddress {
         PhysicalAddress::new(match selected {
             Root::Lower => controls.ttbr0,
             Root::Upper => controls.ttbr1,
         })
     }
-    fn with_root(
+
+    pub(in crate::mmu) fn with_root(
         format: Format,
         mut controls: Snapshot,
         root: PhysicalAddress,
@@ -53,14 +83,20 @@ unsafe impl El1Registers for Translation {
         }
         Some(controls)
     }
-    unsafe fn install(selected: Root, next: Snapshot, path: Option<LowerPath>) {
+
+    pub(in crate::mmu) unsafe fn install_selected(
+        selected: Root,
+        next: Snapshot,
+        path: Option<LowerPath>,
+    ) {
         if let Some(path) = path {
             unsafe { Self::switch_lower(path, next.tcr, next.ttbr0) };
             return;
         }
         unsafe { Self::replace(selected, next.tcr, Self::root(selected, next).get()) };
     }
-    fn inactive_upper(original: Snapshot) -> Option<u64> {
+
+    pub(in crate::mmu) fn inactive_upper(original: Snapshot) -> Option<u64> {
         if original.ttbr1 != 0
             || original.tcr & UPPER_WALK_DISABLED == 0
             || original.tcr & LOWER_WALK_DISABLED != 0
@@ -71,7 +107,8 @@ unsafe impl El1Registers for Translation {
         let enabled = (original.tcr & !UPPER_WALK_FIELDS) | UPPER_48BIT_WALK;
         Some(enabled)
     }
-    fn active_upper(original: Snapshot) -> bool {
+
+    pub(in crate::mmu) fn active_upper(original: Snapshot) -> bool {
         if original.ttbr0 >> 48 != 0
             || original.ttbr1 == 0
             || original.tcr & (LOWER_WALK_DISABLED | UPPER_WALK_DISABLED) != 0
@@ -80,7 +117,12 @@ unsafe impl El1Registers for Translation {
         }
         true
     }
-    fn boot_lower(original: Snapshot, upper: Format, path: LowerPath) -> Option<u64> {
+
+    pub(in crate::mmu) fn boot_lower(
+        original: Snapshot,
+        upper: Format,
+        path: LowerPath,
+    ) -> Option<u64> {
         let LowerPath {
             entry,
             stack_top,
@@ -107,41 +149,16 @@ unsafe impl El1Registers for Translation {
         Some(enabled)
     }
 
-    fn qualify(controls: Snapshot, root: Root, features: u64) -> Option<Format> {
+    pub(in crate::mmu) fn qualify(controls: Snapshot, root: Root, features: u64) -> Option<Format> {
         controls.format(root, Aarch64Mmu::describe(features))
     }
-    unsafe fn controls() -> El1Controls {
-        let (mair, tcr, ttbr0, ttbr1, sctlr);
-        unsafe {
-            asm!("mrs {}, mair_el1", "mrs {}, tcr_el1", "mrs {}, ttbr0_el1", "mrs {}, ttbr1_el1",
-            "mrs {}, sctlr_el1", out(reg) mair, out(reg) tcr, out(reg) ttbr0, out(reg) ttbr1,
-            out(reg) sctlr, options(nostack, nomem, preserves_flags));
-        }
-        El1Controls {
-            mair,
-            tcr,
-            ttbr0,
-            ttbr1,
-            sctlr,
-        }
-    }
 
-    unsafe fn features() -> u64 {
+    pub(in crate::mmu) unsafe fn features() -> u64 {
         let features;
         unsafe {
             asm!("mrs {}, ID_AA64MMFR0_EL1", out(reg) features, options(nostack, nomem, preserves_flags));
         }
         features
-    }
-
-    fn boot_lower_code() -> &'static [u8] {
-        unsafe extern "C" {
-            static limen_boot_lower_start: u8;
-            static limen_boot_lower_end: u8;
-        }
-        let start = &raw const limen_boot_lower_start;
-        let end = (&raw const limen_boot_lower_end).addr();
-        unsafe { core::slice::from_raw_parts(start, end - start.addr()) }
     }
 }
 
