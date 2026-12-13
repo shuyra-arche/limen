@@ -184,6 +184,28 @@ impl LocalContext<'_> {
 impl crate::memory::mmu::internal::user_buffer::UserBuffer for NativeRoot<'_> {
     const SUPPORTED: bool = true;
 
+    fn appoint<const N: usize, M: crate::memory::mmu::treaty::TableMaterial>(
+        usage: &crate::memory::mmu::internal::Usage<'_, '_, M>,
+        (address, owned): (crate::model::InternalAddress, crate::model::PhysicalRange),
+        write: bool,
+        mode: M::Mode,
+    ) -> Result<usize, crate::memory::mmu::table::TableError<M::Error>> {
+        usage.user_words::<N>(address, owned, write, true, mode)
+    }
+
+    unsafe fn read_initial<const N: usize>(address: usize) -> Option<[u64; N]> {
+        super::user::words::copy_profile()
+            .then(|| unsafe { super::user::words::load_words(address) })
+    }
+
+    unsafe fn write_initial(address: usize, words: &[u64]) -> bool {
+        if !super::user::words::copy_profile() {
+            return false;
+        }
+        unsafe { super::user::words::store_words(address, words) };
+        true
+    }
+
     fn accepts_word(address: u64) -> bool {
         address != 0 && address < 1 << 38 && address.is_multiple_of(8)
     }

@@ -2,12 +2,40 @@
 
 use crate::memory::mmu::treaty::Context;
 
-use super::Native;
+use super::{Native, Usage};
+use crate::{
+    memory::mmu::{table::TableError, treaty::TableMaterial},
+    model::{InternalAddress, PhysicalRange},
+};
 
 /// Only a native owner with a real copy path may accept User words.
 /// Unavailable owners decline before any memory access.
 pub(super) trait UserBuffer {
     const SUPPORTED: bool = false;
+    /// Initial words require an immutable, owned page. A provider that
+    /// accepts a single active View need not support this appointment.
+    fn appoint<const N: usize, M: TableMaterial>(
+        _: &Usage<'_, '_, M>,
+        _: (InternalAddress, PhysicalRange),
+        _: bool,
+        _: M::Mode,
+    ) -> Result<usize, TableError<M::Error>> {
+        Err(TableError::Scope)
+    }
+
+    /// # Safety
+    /// The exact appointment and its current installation are retained.
+    /// The provider must recheck its local copy profile before touching RAM.
+    unsafe fn read_initial<const N: usize>(_: usize) -> Option<[u64; N]> {
+        None
+    }
+    /// # Safety
+    /// The caller retains the original writable output and the provider
+    /// must recheck its local copy profile before any write.
+    unsafe fn write_initial(_: usize, _: &[u64]) -> bool {
+        false
+    }
+
     fn accepts_word(_: u64) -> bool {
         false
     }
