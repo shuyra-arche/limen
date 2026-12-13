@@ -2,15 +2,16 @@
 
 use core::mem::offset_of;
 
-use crate::processor::entry::x86_64::{Gate, IDT_ENTRIES, TaskState};
+use crate::processor::entry::x86_64::Descriptor;
 
-pub const GDT_ENTRIES: usize = 512;
+/// Capacity and alignment only. All field offsets are defined and
+/// checked in the long-mode provider that installs the tables.
+#[repr(C, align(8))]
+pub struct TableStorage([u8; 8304]);
 
 /// Original resident storage. Only the one-time local installer may initialize it.
 pub struct RuntimeTables {
-    pub gdt: *mut [u64; GDT_ENTRIES],
-    pub idt: *mut [Gate; IDT_ENTRIES],
-    pub task: *mut TaskState,
+    pub storage: *mut TableStorage,
     pub irq: usize,
     pub nmi: usize,
     pub double_fault: usize,
@@ -77,7 +78,10 @@ pub unsafe trait Execution {
     /// The unique frame shape delivered by this provider’s native entry.
     type Capture: NativeFrame;
 
-    fn flags() -> usize;
+    fn masked() -> bool;
+    fn external_vector(vector: u8) -> bool;
+    fn early_idt() -> Descriptor;
+    fn runtime_idt(storage: *mut TableStorage) -> Descriptor;
 
     /// # Safety
     /// The caller holds the admitted local processor and its exclusive controls.
@@ -88,7 +92,11 @@ pub unsafe trait Execution {
     /// tables and stacks. Keep the old GDT readable, stable and mapped.
     /// Reject only before the first hardware write. After it, either confirm
     /// the complete installation or invoke the permanent terminal path.
-    unsafe fn install_tables(tables: &RuntimeTables, failed: fn() -> !) -> Option<InstalledTables>;
+    unsafe fn install_tables(
+        tables: &RuntimeTables,
+        panic_word: usize,
+        failed: fn() -> !,
+    ) -> Option<InstalledTables>;
 
     /// # Safety
     /// Inspect only the original tables with their published layout.
@@ -96,7 +104,7 @@ pub unsafe trait Execution {
 
     /// # Safety
     /// Initialize the original early IDT once before any processor uses it.
-    unsafe fn initialize_idt(slots: *mut [Gate; IDT_ENTRIES]);
+    unsafe fn initialize_idt();
 
     /// # Safety
     /// The caller owns the original User and supervisor frames, checked
@@ -109,13 +117,17 @@ pub struct ExecutionSet {
     dispatch: Dispatch,
     pub(crate) transfer: Transfer<Saved, Frame>,
 
-    pub(crate) flags: fn() -> usize,
+    pub(crate) masked: fn() -> bool,
+    pub(crate) external_vector: fn(u8) -> bool,
+    pub(crate) early_idt: fn() -> Descriptor,
+    pub(crate) runtime_idt: fn(*mut TableStorage) -> Descriptor,
     pub(crate) integer_user: unsafe fn() -> bool,
     pub(crate) profile_ready: unsafe fn(bool) -> bool,
 
-    pub(crate) install_tables: unsafe fn(&RuntimeTables, fn() -> !) -> Option<InstalledTables>,
+    pub(crate) install_tables:
+        unsafe fn(&RuntimeTables, usize, fn() -> !) -> Option<InstalledTables>,
     pub(crate) matches_tables: unsafe fn(&RuntimeTables, InstalledTables) -> bool,
-    pub(crate) initialize_idt: unsafe fn(*mut [Gate; IDT_ENTRIES]),
+    pub(crate) initialize_idt: unsafe fn(),
     pub(crate) step_user: unsafe fn(&mut UserFrame, usize, UserSelectors),
 }
 
@@ -127,7 +139,10 @@ impl ExecutionSet {
             dispatch,
             transfer: Transfer::bind::<E::Capture>(),
 
-            flags: E::flags,
+            masked: E::masked,
+            external_vector: E::external_vector,
+            early_idt: E::early_idt,
+            runtime_idt: E::runtime_idt,
             integer_user: E::integer_user,
             profile_ready: E::profile_ready,
 

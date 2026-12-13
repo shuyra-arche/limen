@@ -1,10 +1,7 @@
 //! Bind the original Metal IDT and emergency stack to the Image's native terminal.
 
 use crate::processor::entry::x86_64::{Observation, Terminal, TerminalSet};
-use crate::processor::{
-    entry::x86_64::{Descriptor, Gate, IDT_ENTRIES},
-    execution::terminal::trap as diagnostic,
-};
+use crate::processor::{entry::x86_64::Descriptor, execution::terminal::trap as diagnostic};
 
 unsafe extern "Rust" {
     static LIMEN_X86_TERMINAL: TerminalSet;
@@ -20,10 +17,7 @@ pub(super) fn operations() -> &'static TerminalSet {
 }
 
 pub(crate) fn idt() -> Descriptor {
-    Descriptor {
-        limit: (size_of::<[Gate; IDT_ENTRIES]>() - 1) as u16,
-        base: (&raw const IDT).addr(),
-    }
+    (super::execution().early_idt)()
 }
 
 pub(crate) fn load_idt() {
@@ -36,15 +30,13 @@ pub(super) unsafe fn install_idt(descriptor: Descriptor) {
     unsafe { (operations().load_idt)(descriptor) };
 }
 
-static mut IDT: core::mem::MaybeUninit<[Gate; IDT_ENTRIES]> = core::mem::MaybeUninit::uninit();
-
 /// Initialize the terminal gates once, on the major CPU before any launch.
 ///
 /// # Safety
 /// No CPU may use the diagnostic IDT until its initialization completes.
 /// The current code selector and gates must remain usable by all entries.
 pub(crate) unsafe fn initialize() {
-    unsafe { (super::execution().initialize_idt)((&raw mut IDT).cast()) };
+    unsafe { (super::execution().initialize_idt)() };
     load_idt();
 }
 

@@ -4,32 +4,20 @@ use crate::processor::execution::dispatcher::Context;
 use core::ops::Range;
 
 use crate::{
-    interrupt::{
-        treaty::TimerReceipt,
-        treaty::reception::supervisor::{self, Cause},
-    },
+    interrupt::treaty::reception::supervisor::{self, Cause},
     processor::{
-        execution::{
-            continuation::Continuation,
-            runtime::{Capture, Interrupt, PageFault, Return},
-        },
+        execution::runtime::{Interrupt, PageFault},
         executor::local,
     },
 };
 
 use super::super::{Frame, execution};
 
-/// The original live supervisor frame, cause and local return position.
-pub(in crate::processor::execution) struct Native<'frame> {
-    cause: Cause,
-    frame: &'frame mut Frame,
-    returning: &'frame mut Option<Return>,
-}
-
+pub(in crate::processor::execution) type Source = Cause;
 impl Interrupt<'_> {
     /// Observe the original supervisor cause; this grants no reception right.
     pub fn cause(&self) -> Cause {
-        self._native.cause
+        self.source
     }
 
     /// Check this capture against the actual interrupt entry before opening scratch state.
@@ -38,18 +26,11 @@ impl Interrupt<'_> {
     }
 }
 
-/// Consume the accepted capture to request one native return redirection.
-/// The original occupancy and stop permission are checked by Execution.
-pub(in crate::processor::execution) fn request_return(
-    receipt: &mut TimerReceipt<'_>,
-    span: &Range<usize>,
-    dispatcher: &'static Context,
-    retain: Option<&'static Continuation>,
-) -> bool {
-    let interrupt = receipt.interrupt_mut();
-    interrupt.cause() == Cause::Timer && select_return(interrupt, span, dispatcher, retain)
+impl Interrupt<'_> {
+    pub(in crate::processor::execution) fn timer_eligible(&self) -> bool {
+        self.cause() == Cause::Timer
+    }
 }
-
 /// Only the software-line receiver can acknowledge the original capture.
 /// The dispatcher independently verifies the exact running occupancy.
 pub(in crate::processor::execution) fn request_ipi_return(
@@ -57,22 +38,7 @@ pub(in crate::processor::execution) fn request_ipi_return(
     span: &Range<usize>,
     dispatcher: &'static Context,
 ) -> bool {
-    interrupt.cause() == Cause::Software && select_return(&mut interrupt, span, dispatcher, None)
-}
-
-fn select_return(
-    interrupt: &mut Interrupt<'_>,
-    span: &Range<usize>,
-    dispatcher: &'static Context,
-    retain: Option<&'static Continuation>,
-) -> bool {
-    Return::select(
-        interrupt._native.returning,
-        interrupt._native.frame,
-        span,
-        dispatcher,
-        retain,
-    )
+    interrupt.cause() == Cause::Software && interrupt.select(span, dispatcher, None)
 }
 
 pub(super) extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
@@ -82,8 +48,8 @@ pub(super) extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
     let Some((processor, runtime)) = local::interrupt_local() else {
         return false;
     };
-    let mut returning = None;
     if let Some(fault) = (super::super::execution().page_fault)(cause) {
+        let mut returning = None;
         let (address, satp) = unsafe { (execution().fault)() };
         runtime.handle(
             PageFault::capture(processor, fault, pc, address, satp, frame, &mut returning).into(),
@@ -100,14 +66,6 @@ pub(super) extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
         Some(Cause::External) if runtime.material.sources.external() => Cause::External,
         _ => return false,
     };
-    let native = Native {
-        cause,
-        frame,
-        returning: &mut returning,
-    };
-    runtime.handle(Capture::Interrupt(Interrupt::new(processor, native)));
-    if let Some(returning) = returning {
-        unsafe { returning.complete(processor, frame) };
-    }
+    runtime.deliver(processor, frame, cause);
     true
 }

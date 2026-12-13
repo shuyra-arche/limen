@@ -28,10 +28,7 @@ use {
         boot::treaty::write,
         description::treaty::devicetree::DeviceTree,
         interrupt::{
-            treaty::reception::{
-                Barrier,
-                ipi::Receiver, supervisor::Reception,
-            },
+            treaty::reception::{Barrier, ipi::Receiver, supervisor::Reception},
             treaty::{ClaimConfirmation, ClaimId, RouteControl},
         },
         memory::{

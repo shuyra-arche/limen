@@ -2,32 +2,21 @@
 
 use core::{
     cell::UnsafeCell,
-    mem::{MaybeUninit, size_of},
+    mem::MaybeUninit,
     ops::Range,
     sync::atomic::{AtomicBool, Ordering},
 };
 
 use crate::processor::{
-    entry::x86_64::{Gate, IDT_ENTRIES, TaskState},
     execution::runtime::{Entry, RuntimeTrap},
     executor::backend::entry as machine,
     treaty::Stack,
 };
 
 use super::super::execution;
-use crate::processor::execution::x86_64::{GDT_ENTRIES, InstalledTables as Layout, RuntimeTables};
+use crate::processor::execution::x86_64::{InstalledTables as Layout, RuntimeTables, TableStorage};
 use crate::processor::treaty::stack::TRAP as IRQ_BYTES;
 const EMERGENCY_BYTES: usize = 4096;
-
-// A hardware IST may interrupt SWAPGS. Locate the claim through the
-// installed IDTR instead of assuming GS or the interrupted SP is usable.
-#[repr(C)]
-pub(super) struct Vectors {
-    gates: UnsafeCell<MaybeUninit<[Gate; IDT_ENTRIES]>>,
-    pub(super) panic_word: UnsafeCell<usize>,
-}
-const _: () =
-    assert!(core::mem::offset_of!(Vectors, panic_word) == IDT_ENTRIES * size_of::<Gate>());
 
 #[repr(C)]
 pub(in crate::processor::execution) struct Material {
@@ -35,9 +24,7 @@ pub(in crate::processor::execution) struct Material {
     pub(super) nmi: Stack<EMERGENCY_BYTES>,
     pub(super) double_fault: Stack<EMERGENCY_BYTES>,
     pub(super) terminal: Stack<EMERGENCY_BYTES>,
-    pub(super) task: UnsafeCell<MaybeUninit<TaskState>>,
-    pub(super) gdt: UnsafeCell<MaybeUninit<[u64; GDT_ENTRIES]>>,
-    pub(super) idt: Vectors,
+    storage: UnsafeCell<MaybeUninit<TableStorage>>,
     pub(super) layout: UnsafeCell<MaybeUninit<Layout>>,
     pub(super) published: AtomicBool,
     pub(super) vector: u8,
@@ -56,12 +43,7 @@ impl Material {
             nmi: Stack::new(),
             double_fault: Stack::new(),
             terminal: Stack::new(),
-            task: UnsafeCell::new(MaybeUninit::uninit()),
-            gdt: UnsafeCell::new(MaybeUninit::uninit()),
-            idt: Vectors {
-                gates: UnsafeCell::new(MaybeUninit::uninit()),
-                panic_word: UnsafeCell::new(0),
-            },
+            storage: UnsafeCell::new(MaybeUninit::uninit()),
             layout: UnsafeCell::new(MaybeUninit::uninit()),
             published: AtomicBool::new(false),
             vector,
@@ -74,9 +56,10 @@ impl Material {
     }
 
     pub(super) fn entry(&self) -> machine::Entry {
+        let descriptor = (execution().runtime_idt)(self.storage.get().cast());
         machine::Entry {
-            base: self.idt.gates.get().addr(),
-            limit: (size_of::<[Gate; IDT_ENTRIES]>() - 1) as u16,
+            base: descriptor.base,
+            limit: descriptor.limit,
         }
     }
 
@@ -100,9 +83,7 @@ impl Material {
 
     pub(super) fn tables(&self) -> RuntimeTables {
         RuntimeTables {
-            gdt: self.gdt.get().cast(),
-            idt: self.idt.gates.get().cast(),
-            task: self.task.get().cast(),
+            storage: self.storage.get().cast(),
             irq: self.irq.top(),
             nmi: self.nmi.top(),
             double_fault: self.double_fault.top(),

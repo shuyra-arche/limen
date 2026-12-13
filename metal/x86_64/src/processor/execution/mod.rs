@@ -7,9 +7,10 @@ pub use layout::{Frame, Saved};
 use metal::processor::execution::{NativeFrame, NativeSwitch};
 use metal::processor::{description::x86_64::status, execution::x86_64::FXSAVE_BYTES};
 use metal::processor::{
-    entry::x86_64::{Descriptor, Gate, IDT_ENTRIES},
+    entry::x86_64::Descriptor,
     execution::x86_64::{
-        Entry, Execution, ExecutionSet, InstalledTables, RuntimeTables, UserFrame, UserSelectors,
+        Entry, Execution, ExecutionSet, InstalledTables, RuntimeTables, TableStorage, UserFrame,
+        UserSelectors,
     },
 };
 
@@ -33,8 +34,17 @@ unsafe impl Execution for LongModeExecution {
     }
     type Capture = Frame;
 
-    fn flags() -> usize {
-        super::flags()
+    fn masked() -> bool {
+        status::Flags::from_bits(super::flags()).interrupts_masked()
+    }
+    fn external_vector(vector: u8) -> bool {
+        tables::external(vector)
+    }
+    fn early_idt() -> Descriptor {
+        tables::early()
+    }
+    fn runtime_idt(storage: *mut TableStorage) -> Descriptor {
+        tables::entry(storage)
     }
 
     unsafe fn integer_user() -> bool {
@@ -43,15 +53,16 @@ unsafe impl Execution for LongModeExecution {
 
     unsafe fn install_tables(
         storage: &RuntimeTables,
+        panic_word: usize,
         failed: fn() -> !,
     ) -> Option<InstalledTables> {
-        unsafe { tables::install(storage, failed) }
+        unsafe { tables::install(storage, panic_word, failed) }
     }
     unsafe fn matches_tables(storage: &RuntimeTables, layout: InstalledTables) -> bool {
         unsafe { tables::matches(storage, layout) }
     }
-    unsafe fn initialize_idt(slots: *mut [Gate; IDT_ENTRIES]) {
-        unsafe { tables::initialize(slots) }
+    unsafe fn initialize_idt() {
+        unsafe { tables::initialize() }
     }
     unsafe fn step_user(frame: &mut UserFrame, anchor: usize, selectors: UserSelectors) {
         unsafe { user::step(frame, anchor, selectors) };

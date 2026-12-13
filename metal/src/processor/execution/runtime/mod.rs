@@ -8,7 +8,6 @@ pub use capture::{Capture, Handler};
 pub use capture::{Entry, Interrupt, PageFault};
 pub use installation::{InstallError, RuntimeTrap};
 
-pub(in crate::processor::execution) use super::backend::runtime::request_return;
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 pub(in crate::processor) use super::backend::runtime::user as integer_user;
 #[cfg(target_arch = "riscv64")]
@@ -20,6 +19,7 @@ pub use super::backend::runtime::{
 pub use super::backend::runtime::{
     UserIpiCapture, UserIpiError, UserIpiReturn, UserSoftwareCapture,
 };
+pub(in crate::processor::execution) use capture::request_return;
 
 use crate::processor::treaty::ProcessorId;
 

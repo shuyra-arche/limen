@@ -1,60 +1,30 @@
-//! Metal dispatch of the original IRQ capture.
-
-use crate::processor::execution::dispatcher::Context;
-use core::ops::Range;
-
-use crate::{
-    interrupt::treaty::TimerReceipt,
-    processor::{
-        execution::{
-            continuation::Continuation,
-            runtime::{Capture, Interrupt, Return, RuntimeTrap},
-            terminal::Terminal,
-        },
-        executor::local,
-    },
-};
-
+//! The installed vector and the local runtime must agree on return.
 use super::super::Frame;
-
-/// The live original frame and installed vector relation.
-pub(in crate::processor::execution) struct Native<'frame> {
-    runtime: &'static RuntimeTrap,
-    frame: &'frame mut Frame,
-    returning: &'frame mut Option<Return>,
-}
-
+use crate::processor::{
+    execution::{
+        runtime::{Interrupt, RuntimeTrap},
+        terminal::Terminal,
+    },
+    executor::local,
+};
+pub(in crate::processor::execution) type Source = &'static RuntimeTrap;
 impl Interrupt<'_> {
     pub fn vector(&self) -> u8 {
-        self._native.runtime.material.vector
+        self.source.material.vector
     }
 
     pub fn is_current(&self) -> bool {
         local::interrupt_local().is_some_and(|(processor, runtime)| {
-            processor == self.processor() && core::ptr::eq(runtime, self._native.runtime)
+            processor == self.processor() && core::ptr::eq(runtime, self.source)
         })
     }
 }
 
-/// Request a single return after the original timer receiver accepted the
-/// live vector. Only the common execution owner can supply the continuation.
-pub(in crate::processor::execution) fn request_return(
-    receipt: &mut TimerReceipt<'_>,
-    span: &Range<usize>,
-    dispatcher: &'static Context,
-    retain: Option<&'static Continuation>,
-) -> bool {
-    let irq = receipt.interrupt_mut();
-    irq.is_current()
-        && Return::select(
-            irq._native.returning,
-            irq._native.frame,
-            span,
-            dispatcher,
-            retain,
-        )
+impl Interrupt<'_> {
+    pub(in crate::processor::execution) fn timer_eligible(&self) -> bool {
+        self.is_current()
+    }
 }
-
 pub(in crate::processor::execution::backend) extern "sysv64" fn dispatch(frame: &mut Frame) {
     let Some((processor, runtime)) = local::interrupt_local() else {
         Terminal::early().reject(format_args!("FAIL Limen IRQ on an unadmitted entry\n"));
@@ -62,14 +32,5 @@ pub(in crate::processor::execution::backend) extern "sysv64" fn dispatch(frame: 
     if (super::super::execution().transfer.instruction)(frame).is_none() {
         Terminal::early().reject(format_args!("FAIL Limen IRQ cannot return to this frame\n"));
     }
-    let mut returning = None;
-    let native = Native {
-        runtime,
-        frame,
-        returning: &mut returning,
-    };
-    runtime.handle(Capture::Interrupt(Interrupt::new(processor, native)));
-    if let Some(returning) = returning {
-        unsafe { returning.complete(processor, frame) };
-    }
+    runtime.deliver(processor, frame, runtime);
 }

@@ -3,7 +3,6 @@
 use core::{mem::MaybeUninit, sync::atomic::Ordering};
 
 use crate::processor::{
-    description::x86_64::status,
     execution::{
         runtime::{InstallError, RuntimeTrap},
         terminal::Terminal,
@@ -17,7 +16,6 @@ use crate::processor::{
 
 use super::super::{execution, terminal};
 
-const FIRST_EXTERNAL: u8 = 32;
 impl RuntimeTrap {
     /// Verify the original entry and exact vector in an ordinary masked window.
     pub fn idle_entry(processor: ProcessorId, vector: u8) -> Option<&'static Self> {
@@ -52,7 +50,7 @@ unsafe impl RuntimeInstallation for super::Material {
             base: early.base,
             limit: early.limit,
         };
-        self.vector >= FIRST_EXTERNAL
+        (execution().external_vector)(self.vector)
             && machine::Native::observe() == Some(expected)
             && profile_ready()
     }
@@ -66,9 +64,10 @@ unsafe impl RuntimeInstallation for super::Material {
             return Err(InstallError::Occupied);
         }
         let local = local::ordinary_local().ok_or(InstallError::Context)?;
-        unsafe { self.idt.panic_word.get().write(local.panic_word()) };
-        let layout = unsafe { (execution().install_tables)(&self.tables(), installation_failed) }
-            .ok_or(InstallError::Context)?;
+        let layout = unsafe {
+            (execution().install_tables)(&self.tables(), local.panic_word(), installation_failed)
+        }
+        .ok_or(InstallError::Context)?;
         unsafe { self.layout.get().write(MaybeUninit::new(layout)) };
         self.published.store(true, Ordering::Release);
         Ok(())
@@ -81,8 +80,7 @@ unsafe impl RuntimeInstallation for super::Material {
 }
 
 fn masked() -> bool {
-    let flags = (execution().flags)();
-    status::Flags::from_bits(flags).interrupts_masked()
+    (execution().masked)()
 }
 
 fn profile_ready() -> bool {

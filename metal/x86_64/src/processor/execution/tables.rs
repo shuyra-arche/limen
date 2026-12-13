@@ -4,8 +4,8 @@ use crate::processor::{startup::LIMEN_X86_STARTUP, terminal::LIMEN_X86_TERMINAL}
 use core::ptr;
 use metal::processor::{
     description::x86_64::status,
-    entry::x86_64::{Descriptor, IDT_ENTRIES},
-    execution::x86_64::{GDT_ENTRIES, InstalledTables, RuntimeTables, USER_ANCHOR_BYTES},
+    entry::x86_64::{Descriptor, Gate, IDT_ENTRIES, TaskState},
+    execution::x86_64::{InstalledTables, RuntimeTables, TableStorage, USER_ANCHOR_BYTES},
 };
 
 const IRQ_IST: u8 = 1;
@@ -16,7 +16,48 @@ const USER_IST: u8 = 5;
 const NMI: u8 = 2;
 const DOUBLE_FAULT: u8 = 8;
 
-pub(super) unsafe fn initialize(slots: *mut [metal::processor::entry::x86_64::Gate; IDT_ENTRIES]) {
+const GDT_ENTRIES: usize = 512;
+type Gates = [Gate; IDT_ENTRIES];
+
+/// An IST can interrupt SWAPGS. Hardware entry locates the original
+/// panic claim immediately after the gates through the installed IDTR.
+#[repr(C)]
+struct Tables {
+    task: TaskState,
+    gdt: [u64; GDT_ENTRIES],
+    idt: Gates,
+    panic_word: usize,
+}
+
+const _: () = {
+    assert!(size_of::<Tables>() == size_of::<TableStorage>());
+    assert!(align_of::<Tables>() == align_of::<TableStorage>());
+    assert!(
+        core::mem::offset_of!(Tables, panic_word)
+            == core::mem::offset_of!(Tables, idt) + size_of::<Gates>()
+    );
+};
+
+static mut EARLY: core::mem::MaybeUninit<Gates> = core::mem::MaybeUninit::uninit();
+const LIMIT: u16 = (size_of::<Gates>() - 1) as u16;
+pub(super) fn external(vector: u8) -> bool {
+    vector >= 32
+}
+pub(super) fn early() -> Descriptor {
+    Descriptor {
+        limit: LIMIT,
+        base: (&raw const EARLY).addr(),
+    }
+}
+pub(super) fn entry(storage: *mut TableStorage) -> Descriptor {
+    Descriptor {
+        limit: LIMIT,
+        base: storage.addr() + core::mem::offset_of!(Tables, idt),
+    }
+}
+
+pub(super) unsafe fn initialize() {
+    let slots = (&raw mut EARLY).cast::<Gates>();
     let terminal = unsafe { &LIMEN_X86_TERMINAL };
     let selector = unsafe { (LIMEN_X86_STARTUP.code)() };
     for index in 0..IDT_ENTRIES {
@@ -60,16 +101,24 @@ fn prepare(user: bool) -> Option<(InstalledTables, Descriptor)> {
     ))
 }
 
-pub(super) unsafe fn install(tables: &RuntimeTables, failed: fn() -> !) -> Option<InstalledTables> {
+pub(super) unsafe fn install(
+    tables: &RuntimeTables,
+    panic_word: usize,
+    failed: fn() -> !,
+) -> Option<InstalledTables> {
     let terminal = unsafe { &LIMEN_X86_TERMINAL };
     let irq_entry = super::irq::vector as *const () as usize;
-    if tables.vector < 32 || irq_entry == 0 {
+    if !external(tables.vector) || irq_entry == 0 {
         return None;
     }
     let (layout, previous) = prepare(tables.user.is_some())?;
-    let gdt = tables.gdt.cast::<u64>();
-    let idt = tables.idt.cast::<metal::processor::entry::x86_64::Gate>();
-    let task = tables.task;
+    // Project into the original resident bytes without forming a reference
+    // to uninitialized descriptor slots or to the hardware-updated GDT.
+    let storage = tables.storage.cast::<Tables>();
+    let gdt = unsafe { (&raw mut (*storage).gdt).cast::<u64>() };
+    let idt = unsafe { (&raw mut (*storage).idt).cast::<Gate>() };
+    let task = unsafe { &raw mut (*storage).task };
+    unsafe { (&raw mut (*storage).panic_word).write(panic_word) };
     let task_slot = usize::from(layout.task) / size_of::<u64>();
     let original = ptr::with_exposed_provenance::<u8>(previous.base);
 
@@ -132,7 +181,7 @@ pub(super) unsafe fn install(tables: &RuntimeTables, failed: fn() -> !) -> Optio
     };
     let idtr = Descriptor {
         base: idt.expose_provenance(),
-        limit: (size_of::<[metal::processor::entry::x86_64::Gate; IDT_ENTRIES]>() - 1) as u16,
+        limit: LIMIT,
     };
 
     // Existing gates still use their original code selector, preserved
@@ -158,7 +207,10 @@ pub(super) unsafe fn matches(tables: &RuntimeTables, layout: InstalledTables) ->
     let terminal = unsafe { &LIMEN_X86_TERMINAL };
     let task = Native::task_selector();
     let descriptor = unsafe { (LIMEN_X86_STARTUP.gdt)() };
-    if descriptor.base != tables.gdt.addr()
+    let storage = tables.storage.cast::<Tables>();
+    let gdt = unsafe { (&raw const (*storage).gdt).cast::<u64>() };
+    let state = unsafe { &raw const (*storage).task };
+    if descriptor.base != gdt.addr()
         || descriptor.limit != layout.limit
         || task != layout.task
         || unsafe { (LIMEN_X86_STARTUP.code)() } != layout.code
@@ -166,8 +218,7 @@ pub(super) unsafe fn matches(tables: &RuntimeTables, layout: InstalledTables) ->
         return false;
     }
     let slot = usize::from(task) / size_of::<u64>();
-    let gdt = tables.gdt.cast::<u64>();
-    let [busy, high] = (terminal.task_descriptor)(tables.task.addr(), true);
+    let [busy, high] = (terminal.task_descriptor)(state.addr(), true);
     // LTR marks the loaded 64-bit available TSS descriptor busy.
 
     unsafe { gdt.add(slot).read_volatile() == busy && gdt.add(slot + 1).read_volatile() == high }
