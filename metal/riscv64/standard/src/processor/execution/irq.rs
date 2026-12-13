@@ -1,11 +1,10 @@
 //! Native supervisor IRQ capture before any ordinary-language dispatch.
 
+use super::component::layout::Window;
 use core::{arch::naked_asm, mem::offset_of};
 use metal::processor::{
     entry::riscv64::TerminalSet,
-    execution::riscv64::{
-        EXTENSION_MASK, ExecutionSet, Frame, SUPERVISOR_PREVIOUS, extension::Window,
-    },
+    execution::riscv64::{EXTENSION_MASK, ExecutionSet, Frame, SUPERVISOR_PREVIOUS},
     local::ExtensionWindow,
 };
 

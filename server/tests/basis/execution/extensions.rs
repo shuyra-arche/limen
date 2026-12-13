@@ -10,6 +10,9 @@ use limen_server::cross::admission;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::{Current, KernelBinding};
 use limen_server::cross::occupancy::Error as OccupancyError;
+use metal_riscv64::processor::execution::component::{
+    Body, Component, Floating, Image, Pause, Preservation, Segment,
+};
 
 use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
@@ -25,10 +28,7 @@ use {
         },
         entry::boot::Boot,
     },
-    metal::processor::treaty::{
-        Dispatchers,
-        extension::{Body, Component, Floating, Image, Pause, Preservation, Segment, Supply},
-    },
+    metal::processor::treaty::{Dispatchers, extension::Supply},
 };
 
 static mut STACKS: Stacks = {
@@ -98,7 +98,7 @@ impl Material {
         let body: Body = if vector.is_some() { combined } else { single };
         let segment = unsafe { Segment::new(floating, vector, body, seed) }.unwrap();
         let stored = unsafe { (&mut *(&raw mut (*material).segment)).write(segment) };
-        unsafe { (&mut *(&raw mut (*material).supply)).write(Supply::new(stored)) }
+        unsafe { (&mut *(&raw mut (*material).supply)).write(stored.supply()) }
     }
 }
 

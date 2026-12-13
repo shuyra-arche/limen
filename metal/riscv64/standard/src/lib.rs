@@ -15,7 +15,8 @@ pub mod processor;
 extern crate std;
 
 #[cfg(any(test, all(target_arch = "riscv64", target_os = "none")))]
-mod execution_profile;
-
-#[cfg(any(test, all(target_arch = "riscv64", target_os = "none")))]
 mod sbi;
+
+#[cfg(all(test, not(all(target_arch = "riscv64", target_os = "none"))))]
+#[path = "processor/execution/profile.rs"]
+mod profile;

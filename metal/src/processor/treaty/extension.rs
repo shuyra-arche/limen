@@ -7,15 +7,6 @@ pub use crate::processor::execution::extension::ClaimError;
 pub use crate::processor::execution::extension::Lease;
 pub use crate::processor::execution::extension::Supply;
 
-#[cfg(limen_handoff = "sbi")]
-pub use crate::processor::execution::dispatch_riscv64::extension::{
-    Body, Component, Floating, Image, Pause, Segment,
-};
-
-pub use crate::processor::execution::riscv64::extension::Preservation;
-#[cfg(limen_handoff = "sbi")]
-pub use crate::processor::execution::riscv64::extension::{Install, Preserve};
-
 /// A bounded native segment and its independently supplied material.
 ///
 /// # Safety
@@ -30,7 +21,7 @@ pub use crate::processor::execution::riscv64::extension::{Install, Preserve};
 /// closing the original processor's Window. The native capture must settle
 /// all resident groups before ordinary handlers. Only a separately authorized
 /// terminal return may discard the old stack after this settlement.
-pub(in crate::processor) unsafe trait NativeSegment: Send {
+pub unsafe trait NativeSegment: Send {
     fn reset(&mut self);
 
     /// # Safety

@@ -2,12 +2,12 @@
 //! The whole live extension window is assembly-only, masked, and local.
 
 use core::arch::naked_asm;
+use metal_riscv64::processor::execution::component::{
+    Component, Floating, Install, Preservation, Preserve,
+};
 use {
     limen_server::entry::boot::Boot,
-    metal::processor::{
-        description::riscv64::isa::{RiscvExtension, RiscvIsa},
-        treaty::extension::{Component, Floating, Install, Preservation, Preserve},
-    },
+    metal::processor::description::riscv64::isa::{RiscvExtension, RiscvIsa},
 };
 
 const FS: usize = 3 << 13;

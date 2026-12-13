@@ -29,9 +29,13 @@ pub enum ClaimError {
 }
 
 impl Supply {
-    // The RV64 segment is the current producer of resident image supplies.
-    #[cfg(limen_handoff = "sbi")]
-    pub(in crate::processor) const fn from_segment(
+    /// Bind an independently supplied group set before publishing a Unit.
+    ///
+    /// # Safety
+    /// The processor set and recovery interval describe exactly this
+    /// segment. Its material covers every reachable group on both CPUs and
+    /// remains exclusive and initialized throughout all future leases.
+    pub const unsafe fn from_segment(
         segment: &'static mut dyn NativeSegment,
         recovery: Option<(usize, usize)>,
         processor: ProcessorId,
@@ -66,13 +70,12 @@ impl Supply {
         self.claimed
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .map_err(|_| ClaimError::Busy)?;
-        let segment = unsafe { &mut **self.segment.get() };
         if !self.permits(processor) {
             self.claimed.store(false, Ordering::Release);
             return Err(ClaimError::Processor);
         }
         // Initialize before publication, outside Unit/Room protection.
-        segment.reset();
+        unsafe { (&mut **self.segment.get()).reset() };
         Ok(Lease { supply: self })
     }
 

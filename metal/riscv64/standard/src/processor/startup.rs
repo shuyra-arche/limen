@@ -88,9 +88,7 @@ unsafe impl<L: MinorLayout> Startup<L> for SupervisorStartup {
     const MINOR: HartEntry = minor::<L>;
 
     fn status() -> usize {
-        let bits;
-        unsafe { asm!("csrr {}, sstatus", out(reg) bits, options(nomem, nostack)) };
-        bits
+        status()
     }
 
     fn observe() -> Entry {
@@ -152,4 +150,10 @@ unsafe extern "C" fn minor<L: MinorLayout>(hart: usize, descriptor: usize) -> ! 
         startup = sym LIMEN_RISCV_STARTUP,
         arrive = const StartupSet::ARRIVE,
     );
+}
+
+pub(super) fn status() -> usize {
+    let bits;
+    unsafe { asm!("csrr {}, sstatus", out(reg) bits, options(nomem, nostack)) };
+    bits
 }

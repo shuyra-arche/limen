@@ -1,5 +1,6 @@
 //! RV64 psABI, IRQ, User and extension operations supplied by the Backend.
 
+mod profile;
 use core::arch::asm;
 use metal::processor::{
     description::riscv64::status::Status,
@@ -7,10 +8,7 @@ use metal::processor::{
 };
 use metal::processor::{
     entry::riscv64::{Entry as EntryRegisters, Vector},
-    execution::riscv64::{
-        EnterUser, Execution, ExecutionSet, Frame, RunWindow, Saved, StartStack, Switch,
-        extension::Registers,
-    },
+    execution::riscv64::{EnterUser, Execution, ExecutionSet, Frame, Saved, StartStack, Switch},
 };
 
 unsafe extern "Rust" {
@@ -30,6 +28,7 @@ macro_rules! call_selected {
     };
 }
 
+pub mod component;
 mod continuation;
 mod cooperative;
 mod floating;
@@ -42,7 +41,7 @@ pub struct SupervisorExecution;
 
 unsafe impl Execution for SupervisorExecution {
     fn integer(status: metal::processor::description::riscv64::status::Status) -> bool {
-        crate::execution_profile::integer(status)
+        profile::integer(status)
     }
     fn valid_frame(frame: &Frame, span: &core::ops::Range<usize>) -> bool {
         let status = Status::from_bits(frame.status);
@@ -75,11 +74,6 @@ unsafe impl Execution for SupervisorExecution {
     const SWITCH: Switch = cooperative::switch;
     const START_STACK: StartStack = cooperative::start_stack;
     const ENTER_USER: EnterUser = user::enter;
-    const RUN_WINDOW: RunWindow = segment::enter;
-    const FLOAT_SINGLE: Registers = floating::SINGLE;
-    const FLOAT_DOUBLE: Registers = floating::DOUBLE;
-    const VECTOR_REGISTERS: Registers = vector::REGISTERS;
-
     unsafe fn resume(frame: &Frame, outgoing: *mut Saved) {
         let incoming = Saved::from_entry(frame.registers[2], continuation::enter_frame);
         unsafe { cooperative::switch(outgoing, &incoming, core::ptr::from_ref(frame).cast()) };
@@ -112,9 +106,5 @@ unsafe impl Execution for SupervisorExecution {
         let address;
         unsafe { asm!("csrr {}, stval", out(reg) address, options(nomem, nostack)) };
         address
-    }
-
-    unsafe fn vector_length() -> usize {
-        unsafe { vector::vlenb() }
     }
 }

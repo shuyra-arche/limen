@@ -23,6 +23,7 @@ use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::park::DeadlineProgress;
 use limen_server::cross::park::deadline as funded_deadlines;
 use limen_server::cross::participation::funded;
+use metal_riscv64::processor::execution::component::{Component, Floating, Image, Pause, Segment};
 
 use {
     limen_server::{
@@ -37,10 +38,7 @@ use {
         boot::treaty::write,
         chrono::treaty::{LocalTiming, StopBounds, TimingBounds},
         interrupt::treaty::{StopFailure, StopSource},
-        processor::treaty::{
-            InstallError, Interrupt, RuntimeTrap, Sources,
-            extension::{Component, Floating, Image, Pause, Segment, Supply},
-        },
+        processor::treaty::{InstallError, Interrupt, RuntimeTrap, Sources, extension::Supply},
     },
     metal_riscv64::interrupt::timer::{Failure, Timer},
 };
@@ -104,7 +102,7 @@ pub(crate) fn check(boot: Boot<'_>, complete: fn() -> !) -> ! {
             .unwrap()
             .with_recovery(span)
             .unwrap();
-        Supply::new((&mut *(&raw mut EXTENSION_SEGMENT)).write(segment))
+        (&mut *(&raw mut EXTENSION_SEGMENT)).write(segment).supply()
     };
     unsafe { (&mut *(&raw mut EXTENSION_SUPPLY)).write(supply) };
     let (_, component) = unsafe { Component::floating(boot.riscv_cpus()) }.unwrap();
@@ -1010,7 +1008,7 @@ fn timer_interrupt(_: &(), mut capture: Interrupt<'_>) {
     // The IRQ owns independent material while the interrupted Window is
     // fully saved. Deliberately overwrite the same register as its Unit.
     let scratch = unsafe { (&mut *(&raw mut HANDLER_SEGMENT)).assume_init_mut() };
-    assert_eq!(unsafe { capture.run_segment(scratch) }, Some(0));
+    assert_eq!(unsafe { scratch.run_interrupt(&mut capture) }, Some(0));
     let execution = setup::execution();
     if execution
         .dispatchers

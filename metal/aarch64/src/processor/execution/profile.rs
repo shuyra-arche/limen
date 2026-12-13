@@ -54,5 +54,5 @@ pub(crate) fn ready() -> bool {
 }
 
 #[cfg(test)]
-#[path = "../tests/processor/execution_profile.rs"]
+#[path = "../../../tests/processor/execution/profile.rs"]
 mod tests;

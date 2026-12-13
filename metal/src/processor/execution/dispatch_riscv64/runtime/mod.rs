@@ -47,5 +47,4 @@ pub(super) const CALLBACKS: Callbacks = Callbacks {
     dispatch: capture::dispatch,
     capture_user: user::capture,
     panic_stack: panic_stack::select,
-    suspend: super::extension::suspend,
 };

@@ -1,19 +1,16 @@
 //! Fixed-local native segments and complete multi-group handoff.
 
-use crate::processor::execution::riscv64::extension::{NativeImage, Snapshot, Window};
+use super::layout::{NativeImage, Snapshot, Window};
 use core::{mem::MaybeUninit, ops::Range};
 
-use crate::processor::{
-    executor::{local, riscv64::entry as machine},
-    treaty::{
-        ProcessorId,
-        extension::{NativeSegment, Supply},
-        try_current_processor,
-    },
+use metal::processor::treaty::{
+    ProcessorId,
+    extension::{NativeSegment, Supply},
+    try_current_processor,
 };
 
-use super::super::execution;
 use super::{Body, Component, Group};
+use metal::processor::treaty::{Interrupt, RuntimeTrap};
 
 /// One exact native component and its independent, exclusive save area.
 pub struct Image<'a> {
@@ -160,13 +157,14 @@ impl<'a> Segment<'a> {
     }
 }
 
-impl Supply {
+impl Segment<'static> {
     /// Own the actual native segment and its complete resident save areas.
-    pub const fn new(segment: &'static mut Segment<'static>) -> Self {
+    pub const fn supply(&'static mut self) -> Supply {
+        let segment = self;
         let recovery = segment.recovery;
         let processor = segment.first.component.processor;
         let peer = segment.peer;
-        Self::from_segment(segment, recovery, processor, peer)
+        unsafe { Supply::from_segment(segment, recovery, processor, peer) }
     }
 }
 
@@ -176,12 +174,13 @@ impl Segment<'_> {
     }
 
     /// The interrupt owner has already preserved the interrupted Window.
-    pub(in crate::processor::execution::dispatch_riscv64) unsafe fn run_interrupt(
-        &mut self,
-        processor: ProcessorId,
-    ) -> Option<usize> {
-        if self.processor() != processor
-            || !(execution().integer)(machine::status())
+    /// # Safety
+    /// The complete eager image and all calls fit the remaining IRQ stack.
+    /// Its body keeps interrupts masked and cannot pause, fault or unwind.
+    pub unsafe fn run_interrupt(&mut self, interrupt: &mut Interrupt<'_>) -> Option<usize> {
+        if !interrupt.is_current()
+            || self.processor() != interrupt.processor()
+            || !super::integer()
             || self.recovery.is_some()
             || self.peer.is_some()
             || self.uses_first_fault()
@@ -222,7 +221,7 @@ impl Segment<'_> {
             irq_start,
             irq_end,
         };
-        if unsafe { (execution().run_window)(&mut window) } == 0 {
+        if unsafe { super::super::segment::enter(&mut window) } == 0 {
             return None;
         }
         self.first.snapshot = unsafe { images[0].assume_init_ref() }.snapshot;
@@ -233,7 +232,7 @@ impl Segment<'_> {
     }
 }
 
-pub(in crate::processor::execution::dispatch_riscv64) extern "C" fn suspend(owner: *mut ()) {
+pub(in crate::processor::execution) extern "C" fn suspend(owner: *mut ()) {
     // The complete native group set is closed. The original Rust fat
     // reference itself remains in the suspended caller's live frame.
     let callback = unsafe { &mut *owner.cast::<&mut dyn FnMut()>() };
@@ -252,12 +251,10 @@ unsafe impl NativeSegment for Segment<'_> {
 
     unsafe fn run(&mut self, suspend: &mut dyn FnMut()) -> Option<usize> {
         let processor = try_current_processor()?;
-        if (processor != self.processor() && self.peer != Some(processor))
-            || !(execution().integer)(machine::status())
-        {
+        if (processor != self.processor() && self.peer != Some(processor)) || !super::integer() {
             return None;
         }
-        if self.uses_first_fault() && local::ordinary_local()?.runtime().is_none() {
+        if self.uses_first_fault() && !RuntimeTrap::installed() {
             return None;
         }
         unsafe { self.run_window(suspend) }

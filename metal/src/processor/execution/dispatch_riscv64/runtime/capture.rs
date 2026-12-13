@@ -15,7 +15,7 @@ use crate::{
     },
 };
 
-use super::super::{continuation::Frame, execution, extension::Segment};
+use super::super::{continuation::Frame, execution};
 
 const INTERRUPT: usize = 1 << (usize::BITS - 1);
 const SOFTWARE_CAUSE: usize = INTERRUPT | 1;
@@ -35,18 +35,9 @@ impl Interrupt<'_> {
         self._native.cause
     }
 
-    /// Run an independent native scratch segment within this live handler.
-    ///
-    /// # Safety
-    /// The eager segment belongs exclusively to this handler. Its complete
-    /// scratch image and calls fit the remaining IRQ stack. The body keeps
-    /// interrupts masked and does not pause, fault, or unwind.
-    pub unsafe fn run_segment(&mut self, segment: &mut Segment<'_>) -> Option<usize> {
-        let (processor, _) = local::interrupt_local()?;
-        if processor != self.processor() {
-            return None;
-        }
-        unsafe { segment.run_interrupt(processor) }
+    /// Check this capture against the actual interrupt entry before opening scratch state.
+    pub fn is_current(&self) -> bool {
+        local::interrupt_local().is_some_and(|(processor, _)| processor == self.processor())
     }
 }
 

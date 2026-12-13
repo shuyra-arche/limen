@@ -101,6 +101,11 @@ impl RuntimeTrap {
         Ok(())
     }
 
+    /// Whether an ordinary caller has a confirmed local capture path.
+    pub fn installed() -> bool {
+        Self::current().is_some()
+    }
+
     /// Observe the actual runtime on this ordinary Executor.
     pub(in crate::processor) fn current() -> Option<&'static Self> {
         local::ordinary_local()?.runtime()

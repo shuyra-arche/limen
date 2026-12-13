@@ -1,7 +1,7 @@
 //! Full FLEN-dependent floating register file and FCSR.
 
+use super::component::layout::{Preservation, Registers};
 use core::arch::{global_asm, naked_asm};
-use metal::processor::execution::riscv64::extension::{Preservation, Registers};
 
 pub(super) const SINGLE: Registers = Registers {
     initialize: initialize_single,

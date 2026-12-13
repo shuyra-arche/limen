@@ -1,5 +1,6 @@
 //! Win64 transfer, IRQ state and bounded User execution for long mode.
 
+mod profile;
 use core::arch::{asm, x86_64::__cpuid_count};
 use metal::processor::{description::x86_64::status, execution::x86_64::FXSAVE_BYTES};
 use metal::processor::{
@@ -24,7 +25,7 @@ pub struct LongModeExecution;
 
 unsafe impl Execution for LongModeExecution {
     unsafe fn profile_ready(interrupt: bool) -> bool {
-        crate::execution_profile::Observation::read().is_some_and(|p| {
+        profile::Observation::read().is_some_and(|p| {
             (!interrupt || (!p.flags.nested_task() && !p.flags.virtual_8086())) && p.ready()
         })
     }

@@ -4,9 +4,6 @@ use core::mem::offset_of;
 
 use crate::processor::entry::riscv64::{Entry as EntryRegisters, Vector};
 
-pub mod extension;
-use extension::{Registers, Window};
-
 pub const SIE: usize = 1 << 1;
 pub const INTERRUPTS_PREVIOUS: usize = 1 << 5;
 pub const SUPERVISOR_PREVIOUS: usize = 1 << 8;
@@ -19,11 +16,9 @@ pub type Entry = extern "C" fn(*const ()) -> !;
 pub type Switch = unsafe fn(*mut Saved, *const Saved, *const ());
 pub type StartStack = unsafe extern "C" fn(usize, Entry, *const ()) -> !;
 pub type EnterUser = unsafe extern "C" fn(*const Frame, *mut Frame);
-pub type RunWindow = unsafe extern "C" fn(*mut Window) -> usize;
 pub type Dispatch = extern "C" fn(&mut Frame, usize) -> bool;
 pub type CaptureUser = extern "C" fn(&Frame, usize) -> *const Frame;
 pub type PanicStack = extern "C" fn() -> usize;
-pub type Suspend = extern "C" fn(*mut ());
 
 /// The ordinary psABI save shape. GP and TP remain local to the executing hart.
 #[repr(C)]
@@ -99,10 +94,6 @@ pub unsafe trait Execution {
     const SWITCH: Switch;
     const START_STACK: StartStack;
     const ENTER_USER: EnterUser;
-    const RUN_WINDOW: RunWindow;
-    const FLOAT_SINGLE: Registers;
-    const FLOAT_DOUBLE: Registers;
-    const VECTOR_REGISTERS: Registers;
 
     /// # Safety
     /// Both continuations and their exact local return relations remain live.
@@ -120,11 +111,6 @@ pub unsafe trait Execution {
     /// # Safety
     /// Read the original captured U-mode trap before another trap can enter.
     unsafe fn trap_value() -> usize;
-
-    /// # Safety
-    /// This hart implements V, and no vector register is owned or live.
-    /// Interrupts remain masked and the original VS state is Off.
-    unsafe fn vector_length() -> usize;
 }
 
 /// The original Image callbacks. They retain the checked switch, panic and
@@ -134,7 +120,6 @@ pub struct Callbacks {
     pub dispatch: Dispatch,
     pub capture_user: CaptureUser,
     pub panic_stack: PanicStack,
-    pub suspend: Suspend,
 }
 
 #[repr(C)]
@@ -144,10 +129,6 @@ pub struct ExecutionSet {
     pub switch: Switch,
     pub(crate) start_stack: StartStack,
     pub(crate) enter_user: EnterUser,
-    pub(crate) run_window: RunWindow,
-    pub(crate) float_single: Registers,
-    pub(crate) float_double: Registers,
-    pub(crate) vector_registers: Registers,
     pub(crate) integer: fn(crate::processor::description::riscv64::status::Status) -> bool,
     pub(crate) valid_frame: fn(&Frame, &core::ops::Range<usize>) -> bool,
     pub(crate) project_dispatcher: unsafe fn(&mut Frame, &Saved),
@@ -155,14 +136,12 @@ pub struct ExecutionSet {
     pub install: unsafe fn(EntryRegisters),
     pub(crate) fault: unsafe fn() -> (usize, u64),
     pub(crate) trap_value: unsafe fn() -> usize,
-    pub(crate) vector_length: unsafe fn() -> usize,
 }
 
 impl ExecutionSet {
     pub const DISPATCH: usize = offset_of!(Self, callbacks.dispatch);
     pub const CAPTURE_USER: usize = offset_of!(Self, callbacks.capture_user);
     pub const PANIC_STACK: usize = offset_of!(Self, callbacks.panic_stack);
-    pub const SUSPEND: usize = offset_of!(Self, callbacks.suspend);
 
     pub const fn new<E: Execution>(callbacks: Callbacks) -> Self {
         Self {
@@ -171,10 +150,6 @@ impl ExecutionSet {
             switch: E::SWITCH,
             start_stack: E::START_STACK,
             enter_user: E::ENTER_USER,
-            run_window: E::RUN_WINDOW,
-            float_single: E::FLOAT_SINGLE,
-            float_double: E::FLOAT_DOUBLE,
-            vector_registers: E::VECTOR_REGISTERS,
             integer: E::integer,
             valid_frame: E::valid_frame,
             project_dispatcher: E::project_dispatcher,
@@ -182,7 +157,6 @@ impl ExecutionSet {
             install: E::install,
             fault: E::fault,
             trap_value: E::trap_value,
-            vector_length: E::vector_length,
         }
     }
 }

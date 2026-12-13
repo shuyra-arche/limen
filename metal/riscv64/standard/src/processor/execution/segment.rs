@@ -2,14 +2,11 @@
 
 use core::{arch::naked_asm, mem::offset_of};
 use metal::processor::{
-    execution::riscv64::{
-        EXTENSION_MASK, ExecutionSet, SIE, WRITABLE_EXTENSIONS,
-        extension::{NativeImage, Preservation, Snapshot, Window},
-    },
+    execution::riscv64::{EXTENSION_MASK, SIE, WRITABLE_EXTENSIONS},
     local::ExtensionWindow,
 };
 
-use super::LIMEN_RISCV_EXECUTION;
+use super::component::layout::{NativeImage, Preservation, Snapshot, Window};
 
 const EXTENSION_WINDOW: usize = ExtensionWindow::EXTENSION_WINDOW;
 
@@ -260,7 +257,7 @@ unsafe extern "C" fn pause_native(_window: *mut ()) -> usize {
         "call {preserve}",
         "sd a0, 16(sp)",
         "ld a0, {owner}(s0)",
-        call_selected!("suspend"),
+        "call {suspend}",
         // Only a new checked occupancy may return from the callback.
         "mv a0, s0",
         "call {install}",
@@ -274,8 +271,7 @@ unsafe extern "C" fn pause_native(_window: *mut ()) -> usize {
         "4: j 4b",
         install = sym install_all,
         preserve = sym preserve_all,
-        execution = sym LIMEN_RISCV_EXECUTION,
-        suspend = const ExecutionSet::SUSPEND,
+        suspend = sym super::component::suspend,
         owner = const offset_of!(Window, owner),
     );
 }

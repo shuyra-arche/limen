@@ -18,6 +18,7 @@ use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::ending::Error as EndingError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
+use metal_riscv64::processor::execution::component::{Component, Floating, Image, Pause, Segment};
 use {
     limen_server::{
         basis::{
@@ -32,8 +33,7 @@ use {
             treaty::{Issuance, NotifyProcessor},
         },
         processor::treaty::{
-            Interrupt, Minor, RiscvCpus, RuntimeTrap, Sources, Startup,
-            extension::{Component, Floating, Image, Pause, Segment, Supply},
+            Interrupt, Minor, RiscvCpus, RuntimeTrap, Sources, Startup, extension::Supply,
         },
     },
     metal_riscv64::{
@@ -278,7 +278,7 @@ pub(super) fn extension_unit(execution: &Resident) -> UnitId {
             .unwrap()
             .with_floating_peer(peer)
             .unwrap();
-        Supply::new((&mut *(&raw mut EXTENSION_SEGMENT)).write(segment))
+        (&mut *(&raw mut EXTENSION_SEGMENT)).write(segment).supply()
     };
     let supply = unsafe { (&mut *(&raw mut EXTENSION_SUPPLY)).write(supply) };
     unsafe {

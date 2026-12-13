@@ -17,7 +17,8 @@ pub mod processor;
 extern crate std;
 
 #[cfg(any(test, all(target_arch = "aarch64", target_os = "uefi")))]
-mod execution_profile;
-
-#[cfg(any(test, all(target_arch = "aarch64", target_os = "uefi")))]
 mod psci;
+
+#[cfg(all(test, not(all(target_arch = "aarch64", target_os = "uefi"))))]
+#[path = "processor/execution/profile.rs"]
+mod profile;

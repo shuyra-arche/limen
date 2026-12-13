@@ -2,7 +2,7 @@
 
 pub(super) mod continuation;
 pub(super) mod cooperative;
-pub(in crate::processor) mod extension;
+
 pub(super) mod runtime;
 pub(crate) mod terminal;
 

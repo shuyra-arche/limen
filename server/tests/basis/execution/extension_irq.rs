@@ -11,6 +11,9 @@ use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::continuation::ending::Error as EndingError;
 use limen_server::cross::occupancy::Error as OccupancyError;
+use metal_riscv64::processor::execution::component::{
+    Body, Component, Floating, Image, Pause, Segment,
+};
 
 use limen_server::cross::founding::Error as FoundingError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
@@ -27,7 +30,7 @@ use {
     },
     metal::{
         interrupt::treaty::{AbsoluteTimer, TimerReceipt},
-        processor::treaty::extension::{Body, Component, Floating, Image, Pause, Segment, Supply},
+        processor::treaty::extension::Supply,
     },
 };
 
@@ -107,7 +110,7 @@ impl Material {
         }
         .unwrap();
         let stored = unsafe { (&mut *(&raw mut (*material).segment)).write(segment) };
-        unsafe { (&mut *(&raw mut (*material).supply)).write(Supply::new(stored)) };
+        unsafe { (&mut *(&raw mut (*material).supply)).write(stored.supply()) };
     }
 }
 

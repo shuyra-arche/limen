@@ -3,24 +3,24 @@
 mod floating;
 mod segment;
 
-use crate::processor::execution::riscv64::{FS_MASK, VS_MASK, extension::Initialize};
+use metal::processor::execution::riscv64::{FS_MASK, VS_MASK};
+pub(super) mod layout;
+use layout::Initialize;
+pub use layout::{Body, Install, Pause, Preservation, Preserve};
 
-use crate::processor::{
+use metal::processor::{
     description::riscv64::{
         cpu::RiscvCpus,
         isa::{RiscvExtension, RiscvIsa},
     },
-    executor::riscv64::entry as machine,
-    treaty::{
-        ProcessorId,
-        extension::{Install, Preserve},
-        try_current_processor,
-    },
+    treaty::{ProcessorId, try_current_processor},
 };
 
-use super::execution;
+fn integer() -> bool {
+    use metal::processor::description::riscv64::status::Status;
+    super::profile::integer(Status::from_bits(crate::processor::startup::status()))
+}
 
-pub use crate::processor::execution::riscv64::extension::{Body, Pause};
 pub use floating::Floating;
 pub(super) use segment::suspend;
 pub use segment::{Image, Segment};
@@ -75,7 +75,7 @@ impl Component {
 }
 
 fn described<'a>(cpus: &RiscvCpus<'a>) -> Option<(ProcessorId, RiscvIsa<'a>)> {
-    if !(execution().integer)(machine::status()) {
+    if !integer() {
         return None;
     }
     let id = try_current_processor()?;
@@ -122,11 +122,11 @@ impl Component {
         {
             return None;
         }
-        let bytes = unsafe { (execution().vector_length)() };
+        let bytes = unsafe { super::vector::vlenb() };
         if !(16..=8192).contains(&bytes) || !bytes.is_power_of_two() {
             return None;
         }
-        let registers = execution().vector_registers;
+        let registers = super::vector::REGISTERS;
         Some(Self {
             group: Group::Vector,
             processor,

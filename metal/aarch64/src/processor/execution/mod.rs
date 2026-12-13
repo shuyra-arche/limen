@@ -1,5 +1,6 @@
 //! Native AAPCS64 continuation and permanent EL1 IRQ entry.
 
+mod profile;
 use core::arch::asm;
 use metal::processor::{
     description::aarch64::status::SavedStatus, execution::arm::STREAMING_ENABLED,
@@ -32,7 +33,7 @@ pub struct El1Execution;
 // The IRQ stack and dispatch are installed explicitly by the Image consumer.
 unsafe impl Execution for El1Execution {
     unsafe fn profile_ready() -> bool {
-        crate::execution_profile::ready()
+        profile::ready()
     }
     fn valid_frame(frame: &Frame, span: &core::ops::Range<usize>) -> bool {
         SavedStatus::from_bits(frame.state).el1h()
