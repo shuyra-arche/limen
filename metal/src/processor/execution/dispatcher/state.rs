@@ -6,6 +6,7 @@ use super::{
 #[cfg(target_arch = "riscv64")]
 use crate::processor::treaty::PageFaultOrigin;
 use core::ops::Range;
+
 #[derive(Clone, Copy)]
 pub(super) enum State<Occupancy> {
     Idle,

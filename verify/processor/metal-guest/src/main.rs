@@ -91,7 +91,6 @@ static LIMEN_RISCV_EXECUTION: ExecutionSet = ExecutionSet::new::<SupervisorExecu
     dispatch: interrupt,
     capture_user: reject_user,
     panic_stack: no_panic_stack,
-    suspend: unexpected_suspend,
 });
 
 global_asm!(
@@ -201,10 +200,6 @@ extern "C" fn reject_user(_: &UserFrame, _: usize) -> *const UserFrame {
 
 extern "C" fn no_panic_stack() -> usize {
     0
-}
-
-extern "C" fn unexpected_suspend(_: *mut ()) {
-    panic!("independent image admitted no extension window");
 }
 
 unsafe extern "C" fn processor_test_main(hart: usize, dtb: usize, stack: usize) -> ! {
