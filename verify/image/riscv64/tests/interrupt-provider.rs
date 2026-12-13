@@ -27,6 +27,6 @@ guest::entry! {
         let mut reception = Supervisor::take().unwrap();
         plic::check(&boot, &mut reception);
         supervisor::verify();
-        sstc::check(&boot, &mut reception.timer);
+        sstc::check::<guest::SstcRegisters>(&boot, &mut reception.timer);
     },
 }

@@ -1,4 +1,24 @@
-//! Contract for a retained supervisor comparison in a native User window.
+//! Native supervisor comparison and retained User-window contracts.
+
+/// Direct access to one executing hart's optional Sstc comparator.
+/// This is independent of supervisor interrupt reception and SBI TIME.
+///
+/// # Safety
+/// Reads and writes refer to the current hart's actual stimecmp register,
+/// in the same count domain as its admitted time counter. Preserve native
+/// register ordering. Implementing this contract does not establish that
+/// Sstc exists or that supervisor access has been granted.
+pub unsafe trait SstcRegisters {
+    /// # Safety
+    /// The current hart grants access to its original Sstc comparator.
+    unsafe fn comparison() -> u64;
+
+    /// # Safety
+    /// The caller owns this hart's admitted comparator and retains its
+    /// original stop and wake obligations until readback and settlement.
+    unsafe fn set_comparison(count: u64);
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Failure {
     Scope,

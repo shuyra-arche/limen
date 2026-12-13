@@ -1,0 +1,4811 @@
+{
+  "source_revision": "8576b512222f54c6ca37c1b21f3bd69a78d75430",
+  "definition_rows": 2158,
+  "reexport_edges": 176,
+  "families": {
+    "C1": 10,
+    "C2": 39,
+    "C3": 44,
+    "I8": 2,
+    "N": 3,
+    "I3": 135,
+    "I1": 58,
+    "I2": 105,
+    "I7": 56,
+    "I6": 40,
+    "I4": 20,
+    "I5": 39,
+    "P3": 15,
+    "P8": 464,
+    "P1": 196,
+    "P6": 303,
+    "P2": 146,
+    "P5": 227,
+    "P7": 30,
+    "P10": 14,
+    "P4": 123,
+    "P9": 89
+  },
+  "kinds": {
+    "module": 41,
+    "trait": 42,
+    "function": 848,
+    "assoc_type": 27,
+    "struct": 126,
+    "impl": 528,
+    "enum": 53,
+    "variant": 174,
+    "struct_field": 186,
+    "macro": 9,
+    "constant": 26,
+    "type_alias": 35,
+    "assoc_const": 62,
+    "static": 1
+  },
+  "by_target": {
+    "aarch64-unknown-uefi": 1647,
+    "riscv64gc-unknown-none-elf": 1927,
+    "x86_64-unknown-linux-gnu": 1664,
+    "x86_64-unknown-uefi": 1760
+  },
+  "reference_statuses": {
+    "repository-reference": 707,
+    "member-unresolved;external-unassessed": 582,
+    "derived-contract;call-resolution-not-attempted": 748,
+    "common-only-reference": 54,
+    "no-resolved-reference;external-unassessed": 33,
+    "impl-relation;implicit-usage-unresolved": 34
+  },
+  "derived_rows": 748,
+  "reference_roles_definition_counts": {
+    "Backend": 473,
+    "Common Metal": 258,
+    "Metal tests": 65,
+    "Server": 152,
+    "Server tests": 326,
+    "Server benches": 28,
+    "Image": 37,
+    "Independent Guest": 46,
+    "Backend tests": 45,
+    "Image tests": 44
+  },
+  "domains": {
+    "chrono": 93,
+    "interrupt": 458,
+    "processor": 1607
+  },
+  "inputs": [
+    {
+      "file": "aarch64-unknown-uefi.json",
+      "sha256": "348ae7118c13b57ae58f258f8e4e42877e988fc8f83f88f4e10f59e2c8eaec60",
+      "target": "aarch64-unknown-uefi",
+      "format_version": 61,
+      "includes_private": false
+    },
+    {
+      "file": "riscv64gc-unknown-none-elf.json",
+      "sha256": "69eeaef4942749421ceeee268e278a947beb260583ccdc25d0dd6fe179fb5716",
+      "target": "riscv64gc-unknown-none-elf",
+      "format_version": 61,
+      "includes_private": false
+    },
+    {
+      "file": "x86_64-unknown-linux-gnu.json",
+      "sha256": "e78bb0d338c2fb24b8f0c7f2b76796793d96e6f15631ce18f7e49244ebc1802c",
+      "target": "x86_64-unknown-linux-gnu",
+      "format_version": 61,
+      "includes_private": false
+    },
+    {
+      "file": "x86_64-unknown-uefi.json",
+      "sha256": "4dee38dc4be6f2b981a53e2fbd2d0c5bb0f3f5882ec5509cb513708aa4866a96",
+      "target": "x86_64-unknown-uefi",
+      "format_version": 61,
+      "includes_private": false
+    }
+  ],
+  "manual_member_witnesses": [
+    {
+      "path": "metal::chrono::treaty::Clock::count_for",
+      "file": "server/src/basis/room/fund/schedule.rs",
+      "line": 38,
+      "snippet": "let first = clock.count_for(opens)?;",
+      "reason": "clock is obtained from LocalTiming::clock in this function.",
+      "role": "Server"
+    },
+    {
+      "path": "metal::chrono::treaty::Clock::deadline",
+      "file": "server/src/cross/park/schedule.rs",
+      "line": 67,
+      "snippet": "let next_wait = work.next.map(|next| sign.clock.deadline(next));",
+      "reason": "Sign::clock is declared as the original borrowed Chrono Clock.",
+      "role": "Server"
+    },
+    {
+      "path": "metal::chrono::treaty::MeterReceipt::occupancy",
+      "file": "server/src/basis/room/fund/settlement.rs",
+      "line": 40,
+      "snippet": "if meter.occupancy() != occupancy {",
+      "reason": "meter is the function parameter MeterReceipt<Occupancy>.",
+      "role": "Server"
+    },
+    {
+      "path": "metal::chrono::treaty::MeterReceipt::is_unused",
+      "file": "server/src/basis/room/fund/settlement.rs",
+      "line": 43,
+      "snippet": "if leave.unused() != meter.is_unused() || leave.discarded() {",
+      "reason": "meter is the function parameter MeterReceipt<Occupancy>.",
+      "role": "Server"
+    },
+    {
+      "path": "metal::chrono::treaty::MeterReceipt::evidence",
+      "file": "server/src/basis/room/fund/settlement.rs",
+      "line": 46,
+      "snippet": "let evidence = meter.evidence().ok_or(Error::Timing)?;",
+      "reason": "meter is the function parameter MeterReceipt<Occupancy>.",
+      "role": "Server"
+    },
+    {
+      "path": "metal::interrupt::treaty::HardwareClaim::identity",
+      "file": "server/src/units/communication/interrupt/delivery.rs",
+      "line": 152,
+      "snippet": "self.deliver(id, Effect::Claim(claim.identity(), defer), mode)",
+      "reason": "claim is declared &impl HardwareClaim in InterruptSource::receive.",
+      "role": "Server"
+    },
+    {
+      "path": "metal::interrupt::treaty::RouteControl::enable_ready",
+      "file": "server/src/units/communication/interrupt/programming.rs",
+      "line": 375,
+      "snippet": "let ready = route.enable_ready(operation);",
+      "reason": "route is declared &mut impl RouteControl in drive.",
+      "role": "Server"
+    },
+    {
+      "path": "metal::interrupt::treaty::StopTimer::clock",
+      "file": "server/src/cross/participation/funded.rs",
+      "line": 90,
+      "snippet": "let result = if !ptr::eq(timer.clock(), timing.clock())",
+      "reason": "timer is declared &mut dyn StopTimer<Failure = StopFailure>.",
+      "role": "Server"
+    },
+    {
+      "path": "metal::interrupt::treaty::AbsoluteTimer::confirmed_deadline",
+      "file": "server/src/cross/participation/funded.rs",
+      "line": 96,
+      "snippet": "match timer.confirmed_deadline() {",
+      "reason": "StopTimer extends AbsoluteTimer; timer is the same explicit dyn StopTimer parameter.",
+      "role": "Server"
+    },
+    {
+      "path": "metal::processor::Protection::is_outer",
+      "file": "metal/src/processor/executor/local/resident/protection.rs",
+      "line": 23,
+      "snippet": "self.machine.is_outer()",
+      "reason": "machine is declared crate::processor::Protection<'static>; the treaty Protection is a separate wrapper.",
+      "role": "Common Metal"
+    }
+  ],
+  "family_witnesses": {
+    "P1": [
+      {
+        "file": "metal/aarch64/src/processor/terminal.rs",
+        "line": 73,
+        "snippet": "offset=const metal::processor::entry::PANIC_OFFSET,",
+        "reason": "Native terminal assembly consumes the exact shared panic offset.",
+        "role": "Backend"
+      },
+      {
+        "file": "metal/x86_64/src/processor/terminal.rs",
+        "line": 124,
+        "snippet": "secondary=sym metal::processor::entry::SECONDARY,",
+        "reason": "Native terminal assembly addresses the original shared emergency-stack record.",
+        "role": "Backend"
+      },
+      {
+        "file": "metal/riscv64/standard/src/processor/startup.rs",
+        "line": 4,
+        "snippet": "use metal::processor::entry::riscv64::{",
+        "reason": "RV64 startup implements the shared entry shape.",
+        "role": "Backend"
+      }
+    ],
+    "P2": [
+      {
+        "file": "metal/riscv64/standard/src/processor/execution/mod.rs",
+        "line": 95,
+        "snippet": "unsafe impl NativeSwitch for Saved {",
+        "reason": "Concrete RV64 ordinary switch provider.",
+        "role": "Backend"
+      },
+      {
+        "file": "metal/aarch64/src/processor/execution/mod.rs",
+        "line": 167,
+        "snippet": "unsafe impl NativeFrame for Frame {",
+        "reason": "Concrete AArch64 asynchronous frame provider.",
+        "role": "Backend"
+      },
+      {
+        "file": "metal/x86_64/src/processor/execution/user.rs",
+        "line": 251,
+        "snippet": "unsafe impl metal::processor::execution::NativeUser for Registers {",
+        "reason": "Concrete x86 User representation provider.",
+        "role": "Backend"
+      }
+    ],
+    "P3": [
+      {
+        "file": "verify/processor/uefi-guest/src/main.rs",
+        "line": 29,
+        "snippet": "metal::processor::assembly::limen_processor_registers!(machine::ProcessorRegisters);",
+        "reason": "Independent production Server Image selects the local register provider.",
+        "role": "Independent Guest"
+      },
+      {
+        "file": "verify/processor/server-guest/src/main.rs",
+        "line": 31,
+        "snippet": "metal::processor::assembly::limen_riscv_execution!(SupervisorExecution);",
+        "reason": "RV64 production Server Image selects execution operations.",
+        "role": "Independent Guest"
+      },
+      {
+        "file": "verify/image/guest/entry.rs",
+        "line": 116,
+        "snippet": "metal::processor::assembly::limen_arm_execution!($crate::El1Execution);",
+        "reason": "Shared verification Image expands the selected execution provider.",
+        "role": "Image"
+      }
+    ],
+    "P4": [
+      {
+        "file": "server/src/utils/sync/local/mod.rs",
+        "line": 80,
+        "snippet": "unsafe impl<const N: usize> metal::processor::treaty::LocalSupply for Supply<N> {",
+        "reason": "Server implements its original local synchronization supply.",
+        "role": "Server"
+      },
+      {
+        "file": "verify/image/guest/lib.rs",
+        "line": 93,
+        "snippet": "pub type LocalStorage<const N: usize> = metal::processor::treaty::ProcessorLocalStorage<",
+        "reason": "Image combines resident storage with the selected masking provider.",
+        "role": "Image"
+      },
+      {
+        "file": "server/src/entry/boot/minor.rs",
+        "line": 8,
+        "snippet": "use metal::processor::treaty::{self, Minor, ProcessorId, RuntimeEntry};",
+        "reason": "Server consumes the admitted minor and runtime entry.",
+        "role": "Server"
+      }
+    ],
+    "P5": [
+      {
+        "file": "server/src/cross/continuation/current.rs",
+        "line": 10,
+        "snippet": "metal::processor::treaty::{self, DispatchIdentity, Dispatcher, LocalExecution, Terminal},",
+        "reason": "Server retains and reobserves its original native dispatcher.",
+        "role": "Server"
+      },
+      {
+        "file": "server/src/basis/room/participation.rs",
+        "line": 10,
+        "snippet": "metal::processor::treaty::{DispatchError, DispatchSet, ProcessorId},",
+        "reason": "Room participation consumes the shared dispatch set.",
+        "role": "Server"
+      },
+      {
+        "file": "server/src/cross/occupancy/charge/settlement.rs",
+        "line": 15,
+        "snippet": "processor::treaty::{DispatchSet, LeaveReceipt, LocalExecution, MeterExit},",
+        "reason": "Fund settlement consumes exact leave and accounting evidence.",
+        "role": "Server"
+      }
+    ],
+    "P6": [
+      {
+        "file": "server/src/entry/hook/binding.rs",
+        "line": 1,
+        "snippet": "use metal::processor::treaty::{Capture, Entry, Handler, Interrupt};",
+        "reason": "Server hooks consume the installed capture boundary.",
+        "role": "Server"
+      },
+      {
+        "file": "server/tests/metal/memory/mmu/riscv64/internal/owned/user_doorbell.rs",
+        "line": 29,
+        "snippet": "processor::treaty::{RuntimeTrap, UserDoorbell, UserIpiStorage, UserTimerStorage},",
+        "reason": "RV64 User scenario retains native doorbell/timer storage.",
+        "role": "Server tests"
+      },
+      {
+        "file": "server/tests/metal/memory/mmu/riscv64/internal/owned/user_plic.rs",
+        "line": 39,
+        "snippet": "PlicService, RiscvCpus, RuntimeTrap, UserDoorbell, UserIpiStorage, UserPlicResources,",
+        "reason": "RV64 User controller scenario consumes the retained adapter.",
+        "role": "Server tests"
+      }
+    ],
+    "P7": [
+      {
+        "file": "metal/riscv64/standard/src/processor/execution/component/segment.rs",
+        "line": 244,
+        "snippet": "unsafe impl NativeSegment for Segment<'_> {",
+        "reason": "Backend implements the native segment preservation contract.",
+        "role": "Backend"
+      },
+      {
+        "file": "server/src/cross/continuation/segment.rs",
+        "line": 50,
+        "snippet": "supply.run(&mut || {",
+        "reason": "Server continuation invokes its retained native segment supply.",
+        "role": "Server"
+      },
+      {
+        "file": "metal/tests/processor/execution/extension.rs",
+        "line": 32,
+        "snippet": "fn rejection_and_retirement_do_not_reset_another_suspended_owner() {",
+        "reason": "Public contract test protects suspended-owner material.",
+        "role": "Metal tests"
+      }
+    ],
+    "P8": [
+      {
+        "file": "metal/riscv64/standard/src/interrupt/internal/timer/native.rs",
+        "line": 16,
+        "snippet": "riscv64::isa::{RiscvExtension, RiscvIsa},",
+        "reason": "Timer admission verifies the original CPU and ISA source.",
+        "role": "Backend"
+      },
+      {
+        "file": "metal/aarch64/src/mmu/installation.rs",
+        "line": 210,
+        "snippet": "|| try_current_processor().is_none_or(|here| here.get() != processor)",
+        "reason": "AArch64 translation admission checks the installed processor identity.",
+        "role": "Backend"
+      },
+      {
+        "file": "server/src/entry/boot/major.rs",
+        "line": 99,
+        "snippet": "let processor = metal::processor::treaty::ProcessorId::new(boot.processor());",
+        "reason": "Server boot constructs the accepted processor identity.",
+        "role": "Server"
+      }
+    ],
+    "P9": [
+      {
+        "file": "server/src/units/loader.rs",
+        "line": 19,
+        "snippet": "use metal::processor::treaty::user::Image;",
+        "reason": "Loader consumes program entry metadata.",
+        "role": "Server"
+      },
+      {
+        "file": "server/src/cross/fault/qualification.rs",
+        "line": 14,
+        "snippet": "processor::treaty::{PageFaultCause, PageFaultOrigin, PageFaultReport},",
+        "reason": "Fault qualification consumes the original report.",
+        "role": "Server"
+      },
+      {
+        "file": "server/src/entry/hook/mod.rs",
+        "line": 6,
+        "snippet": "image: metal::processor::treaty::user::Image,",
+        "reason": "Entry hook accepts the program image.",
+        "role": "Server"
+      }
+    ],
+    "P10": [
+      {
+        "file": "server/src/entry/boot/seal.rs",
+        "line": 116,
+        "snippet": "if !unsafe { treaty::arm_secondary(self.early_stack.clone()) } {",
+        "reason": "Server boot seals the original emergency stack.",
+        "role": "Server"
+      },
+      {
+        "file": "server/src/entry/boot/handoff.rs",
+        "line": 41,
+        "snippet": "terminal: metal::processor::treaty::Terminal,",
+        "reason": "Boot retains the selected terminal capability.",
+        "role": "Server"
+      },
+      {
+        "file": "verify/image/guest/uefi/virt.rs",
+        "line": 47,
+        "snippet": "metal::processor::treaty::Terminal::new(",
+        "reason": "UEFI Image supplies original terminal resources.",
+        "role": "Image"
+      }
+    ],
+    "C1": [
+      {
+        "file": "metal/riscv64/standard/src/chrono/registers.rs",
+        "line": 6,
+        "snippet": "unsafe impl metal::chrono::CounterRead for Time {",
+        "reason": "RV64 native source implements read operations.",
+        "role": "Backend"
+      },
+      {
+        "file": "metal/aarch64/src/chrono/counter.rs",
+        "line": 60,
+        "snippet": "unsafe impl<R: CounterFrequency> Register for Virtual<R> {",
+        "reason": "AArch64 counter qualifies its original source and rate.",
+        "role": "Backend"
+      },
+      {
+        "file": "metal/x86_64/src/chrono/counter.rs",
+        "line": 43,
+        "snippet": "unsafe impl<R: CounterRead> Register for Invariant<R> {",
+        "reason": "x86 counter qualifies its original timebase.",
+        "role": "Backend"
+      }
+    ],
+    "C2": [
+      {
+        "file": "server/src/basis/sign/mod.rs",
+        "line": 22,
+        "snippet": "use {crate::utils::sync::treaty::TurnLock, metal::chrono::treaty::Clock};",
+        "reason": "Sign retains its original clock.",
+        "role": "Server"
+      },
+      {
+        "file": "server/src/basis/room/fund/schedule.rs",
+        "line": 38,
+        "snippet": "let first = clock.count_for(opens)?;",
+        "reason": "Fund checks deadlines against that clock.",
+        "role": "Server"
+      },
+      {
+        "file": "metal/aarch64/src/chrono/counter.rs",
+        "line": 36,
+        "snippet": "let bound = unsafe { Clock::bind::<Virtual<R>>(processor, &description) };",
+        "reason": "Provider admission constructs the qualified Clock.",
+        "role": "Backend"
+      }
+    ],
+    "C3": [
+      {
+        "file": "server/src/cross/participation/funded.rs",
+        "line": 18,
+        "snippet": "chrono::treaty::{Deadline, LocalTiming, StopBounds},",
+        "reason": "Fund receives the original timing proof.",
+        "role": "Server"
+      },
+      {
+        "file": "server/src/basis/room/fund/settlement.rs",
+        "line": 46,
+        "snippet": "let evidence = meter.evidence().ok_or(Error::Timing)?;",
+        "reason": "Settlement consumes the exact native meter evidence.",
+        "role": "Server"
+      },
+      {
+        "file": "server/tests/basis/execution/fund_smp.rs",
+        "line": 45,
+        "snippet": "chrono::treaty::{LocalTiming, StopBounds, TimingBounds},",
+        "reason": "Native scenario supplies the timing profile; it is not a worst-case proof for physical hardware.",
+        "role": "Server tests"
+      }
+    ],
+    "I1": [
+      {
+        "file": "metal/riscv64/standard/src/interrupt/external/plic/context.rs",
+        "line": 529,
+        "snippet": "unsafe impl HardwareClaim for Claim<'_, '_, '_, '_> {",
+        "reason": "PLIC implements original claim completion.",
+        "role": "Backend"
+      },
+      {
+        "file": "metal/aarch64/src/interrupt/gic/cpu_interface/native.rs",
+        "line": 350,
+        "snippet": "unsafe impl HardwareClaim for Claim<'_, '_> {",
+        "reason": "GIC implements its native claim completion.",
+        "role": "Backend"
+      },
+      {
+        "file": "metal/x86_64/src/interrupt/internal/apic/reception.rs",
+        "line": 303,
+        "snippet": "unsafe impl HardwareClaim for Claim<'_, '_> {",
+        "reason": "APIC binds an accepted vector without a fake destructive read.",
+        "role": "Backend"
+      },
+      {
+        "file": "server/src/units/communication/interrupt/delivery.rs",
+        "line": 148,
+        "snippet": "claim: &impl HardwareClaim,",
+        "reason": "Server receives identity; it does not take the controller completion authority.",
+        "role": "Server"
+      }
+    ],
+    "I2": [
+      {
+        "file": "server/src/units/communication/interrupt/programming.rs",
+        "line": 371,
+        "snippet": "route: &mut impl RouteControl,",
+        "reason": "Server coordinates the original route without native backend dependencies.",
+        "role": "Server"
+      },
+      {
+        "file": "metal/x86_64/src/interrupt/internal/apic/ipi.rs",
+        "line": 73,
+        "snippet": "unsafe impl NotifyProcessor for IpiRoute<'_, '_> {",
+        "reason": "x86 provider owns native IPI issuance.",
+        "role": "Backend"
+      },
+      {
+        "file": "server/src/cross/park/schedule.rs",
+        "line": 47,
+        "snippet": "pub unsafe fn schedule<'clock, R: Reminder, const C: usize, const M: usize, const D: usize>(",
+        "reason": "Deadline scheduling uses the admitted local reminder.",
+        "role": "Server"
+      }
+    ],
+    "I3": [
+      {
+        "file": "server/src/cross/participation/funded.rs",
+        "line": 36,
+        "snippet": "pub timer: &'clock mut dyn StopTimer<Failure = StopFailure>,",
+        "reason": "Fund borrows the erased boundary while retaining original comparator custody.",
+        "role": "Server"
+      },
+      {
+        "file": "metal/riscv64/standard/src/interrupt/internal/timer/native.rs",
+        "line": 331,
+        "snippet": "unsafe impl AbsoluteTimer for Timer<'_> {",
+        "reason": "RV64 provider retains the actual pending effect.",
+        "role": "Backend"
+      },
+      {
+        "file": "metal/tests/interrupt/source.rs",
+        "line": 222,
+        "snippet": "fn independent_failure_preserves_pending_write_and_returns_its_original_owner() {",
+        "reason": "External public contract test covers a new diagnostic and recovery without reissuing writes.",
+        "role": "Metal tests"
+      }
+    ],
+    "I4": [
+      {
+        "file": "metal/riscv64/standard/src/interrupt/internal/supervisor.rs",
+        "line": 9,
+        "snippet": "unsafe impl SupervisorRegisters for Supervisor {",
+        "reason": "RV64 register implementation.",
+        "role": "Backend"
+      },
+      {
+        "file": "verify/image/riscv64/tests/providers/supervisor.rs",
+        "line": 16,
+        "snippet": "unsafe impl SupervisorRegisters for Observed {",
+        "reason": "Independent line provider replacement.",
+        "role": "Image tests"
+      },
+      {
+        "file": "metal/riscv64/standard/src/interrupt/internal/timer/native.rs",
+        "line": 41,
+        "snippet": "unsafe { Supervisor::set_comparison(count) };",
+        "reason": "Sstc still uses the concrete backend at this revision.",
+        "role": "Backend"
+      }
+    ],
+    "I5": [
+      {
+        "file": "metal/src/processor/executor/riscv64/local.rs",
+        "line": 7,
+        "snippet": "interrupt::treaty::reception::supervisor::Delivery,",
+        "reason": "Common native CPU storage owns take-once delivery state.",
+        "role": "Common Metal"
+      },
+      {
+        "file": "metal/riscv64/standard/src/interrupt/external/plic/context.rs",
+        "line": 11,
+        "snippet": "treaty::reception::supervisor::{Cause, Reception},",
+        "reason": "PLIC borrows its original local external line.",
+        "role": "Backend"
+      },
+      {
+        "file": "server/tests/basis/execution/riscv_timer.rs",
+        "line": 23,
+        "snippet": "treaty::reception::supervisor::{Reception, Supervisor},",
+        "reason": "Native scenario receives and lends the timer line.",
+        "role": "Server tests"
+      }
+    ],
+    "I6": [
+      {
+        "file": "metal/src/processor/execution/dispatcher/mod.rs",
+        "line": 267,
+        "snippet": "receiver: &mut crate::interrupt::treaty::reception::ipi::Receiver,",
+        "reason": "Common dispatcher waits with the admitted software receiver.",
+        "role": "Common Metal"
+      },
+      {
+        "file": "server/tests/basis/execution/migration/sbi.rs",
+        "line": 32,
+        "snippet": "treaty::reception::ipi::{Receiver, Wake},",
+        "reason": "SBI migration scenario consumes actual wake observations.",
+        "role": "Server tests"
+      },
+      {
+        "file": "metal/src/processor/execution/riscv64/adapter/runtime/doorbell.rs",
+        "line": 58,
+        "snippet": "receiver: Receiver,",
+        "reason": "RV64 User doorbell retains the original receiver.",
+        "role": "Common Metal"
+      }
+    ],
+    "I7": [
+      {
+        "file": "metal/riscv64/standard/src/interrupt/external/plic/user.rs",
+        "line": 53,
+        "snippet": "unsafe impl UserReceiver for Receiver<'_, '_, '_, '_> {",
+        "reason": "PLIC implements the User receiver adapter.",
+        "role": "Backend"
+      },
+      {
+        "file": "metal/riscv64/standard/src/interrupt/internal/timer/native.rs",
+        "line": 430,
+        "snippet": "unsafe impl<'a> metal::interrupt::treaty::reception::timer::UserTimer<'a> for Timer<'a> {",
+        "reason": "Native timer supplies its User appointment contract.",
+        "role": "Backend"
+      },
+      {
+        "file": "metal/src/processor/execution/riscv64/adapter/runtime/ext_appointment.rs",
+        "line": 15,
+        "snippet": "controller::{Failure, UserAccess, UserController, UserReceiver},",
+        "reason": "User appointment retains the actual controller owner.",
+        "role": "Common Metal"
+      }
+    ],
+    "I8": [
+      {
+        "file": "verify/processor/server-guest/src/main.rs",
+        "line": 32,
+        "snippet": "metal::interrupt::assembly::limen_supervisor_interrupts!(",
+        "reason": "Independent production Server Image selects its line provider.",
+        "role": "Independent Guest"
+      },
+      {
+        "file": "verify/image/guest/entry.rs",
+        "line": 180,
+        "snippet": "metal::interrupt::assembly::limen_supervisor_interrupts!($lines);",
+        "reason": "Shared verification Image binds the requested provider.",
+        "role": "Image"
+      }
+    ],
+    "N": []
+  },
+  "reexports": [
+    {
+      "source": "clock::Clock",
+      "name": "Clock",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/chrono/treaty/mod.rs",
+        "begin": [
+          4,
+          17
+        ],
+        "end": [
+          4,
+          22
+        ]
+      },
+      "target_definition": "metal::chrono::treaty::clock::Clock",
+      "export_parent": "metal::chrono::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "clock::Deadline",
+      "name": "Deadline",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/chrono/treaty/mod.rs",
+        "begin": [
+          4,
+          24
+        ],
+        "end": [
+          4,
+          32
+        ]
+      },
+      "target_definition": "metal::chrono::treaty::clock::Deadline",
+      "export_parent": "metal::chrono::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "clock::Sample",
+      "name": "Sample",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/chrono/treaty/mod.rs",
+        "begin": [
+          4,
+          34
+        ],
+        "end": [
+          4,
+          40
+        ]
+      },
+      "target_definition": "metal::chrono::treaty::clock::Sample",
+      "export_parent": "metal::chrono::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "counter::BindError",
+      "name": "BindError",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/chrono/treaty/mod.rs",
+        "begin": [
+          8,
+          1
+        ],
+        "end": [
+          8,
+          28
+        ]
+      },
+      "target_definition": "metal::chrono::treaty::counter::BindError",
+      "export_parent": "metal::chrono::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "receipt::MeterReceipt",
+      "name": "MeterReceipt",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/chrono/treaty/mod.rs",
+        "begin": [
+          13,
+          1
+        ],
+        "end": [
+          13,
+          31
+        ]
+      },
+      "target_definition": "metal::chrono::treaty::receipt::MeterReceipt",
+      "export_parent": "metal::chrono::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "timing::DurationBounds",
+      "name": "DurationBounds",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/chrono/treaty/mod.rs",
+        "begin": [
+          16,
+          18
+        ],
+        "end": [
+          16,
+          32
+        ]
+      },
+      "target_definition": "metal::chrono::treaty::timing::DurationBounds",
+      "export_parent": "metal::chrono::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "timing::LocalTiming",
+      "name": "LocalTiming",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/chrono/treaty/mod.rs",
+        "begin": [
+          16,
+          34
+        ],
+        "end": [
+          16,
+          45
+        ]
+      },
+      "target_definition": "metal::chrono::treaty::timing::LocalTiming",
+      "export_parent": "metal::chrono::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "timing::StopBounds",
+      "name": "StopBounds",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/chrono/treaty/mod.rs",
+        "begin": [
+          16,
+          47
+        ],
+        "end": [
+          16,
+          57
+        ]
+      },
+      "target_definition": "metal::chrono::treaty::timing::StopBounds",
+      "export_parent": "metal::chrono::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "timing::TimingBounds",
+      "name": "TimingBounds",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/chrono/treaty/mod.rs",
+        "begin": [
+          16,
+          59
+        ],
+        "end": [
+          16,
+          71
+        ]
+      },
+      "target_definition": "metal::chrono::treaty::timing::TimingBounds",
+      "export_parent": "metal::chrono::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "crate::interrupt::treaty::reception::registers::SupervisorOperations",
+      "name": "SupervisorOperations",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/assembly.rs",
+        "begin": [
+          8,
+          1
+        ],
+        "end": [
+          8,
+          78
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::reception::registers::SupervisorOperations",
+      "export_parent": "metal::interrupt::assembly",
+      "doc_hidden": true,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "crate::limen_supervisor_interrupts",
+      "name": "limen_supervisor_interrupts",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/assembly.rs",
+        "begin": [
+          20,
+          1
+        ],
+        "end": [
+          20,
+          44
+        ]
+      },
+      "target_definition": "metal::limen_supervisor_interrupts",
+      "export_parent": "metal::interrupt::assembly",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "absolute::AbsoluteTimer",
+      "name": "AbsoluteTimer",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          13,
+          20
+        ],
+        "end": [
+          13,
+          33
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::absolute::AbsoluteTimer",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "absolute::TimerEffect",
+      "name": "TimerEffect",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          13,
+          35
+        ],
+        "end": [
+          13,
+          46
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::absolute::TimerEffect",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "claim::ClaimConfirmation",
+      "name": "ClaimConfirmation",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          14,
+          17
+        ],
+        "end": [
+          14,
+          34
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::claim::ClaimConfirmation",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "claim::ClaimId",
+      "name": "ClaimId",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          14,
+          36
+        ],
+        "end": [
+          14,
+          43
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::claim::ClaimId",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "claim::Completion",
+      "name": "Completion",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          14,
+          45
+        ],
+        "end": [
+          14,
+          55
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::claim::Completion",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "claim::HardwareClaim",
+      "name": "HardwareClaim",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          14,
+          57
+        ],
+        "end": [
+          14,
+          70
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::claim::HardwareClaim",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "claim::Receive",
+      "name": "Receive",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          14,
+          72
+        ],
+        "end": [
+          14,
+          79
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::claim::Receive",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "ipi::Issuance",
+      "name": "Issuance",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          15,
+          15
+        ],
+        "end": [
+          15,
+          23
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::ipi::Issuance",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "ipi::NotifyProcessor",
+      "name": "NotifyProcessor",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          15,
+          25
+        ],
+        "end": [
+          15,
+          40
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::ipi::NotifyProcessor",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "reminder::Reminder",
+      "name": "Reminder",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          16,
+          20
+        ],
+        "end": [
+          16,
+          28
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::reminder::Reminder",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "reminder::ReminderError",
+      "name": "ReminderError",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          16,
+          30
+        ],
+        "end": [
+          16,
+          43
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::reminder::ReminderError",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "reminder::ReminderProgress",
+      "name": "ReminderProgress",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          16,
+          45
+        ],
+        "end": [
+          16,
+          61
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::reminder::ReminderProgress",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "route::RouteControl",
+      "name": "RouteControl",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          17,
+          17
+        ],
+        "end": [
+          17,
+          29
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::route::RouteControl",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "route::RouteOperation",
+      "name": "RouteOperation",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          17,
+          31
+        ],
+        "end": [
+          17,
+          45
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::route::RouteOperation",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "route::RouteState",
+      "name": "RouteState",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          17,
+          47
+        ],
+        "end": [
+          17,
+          57
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::route::RouteState",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "source::ApicFailure",
+      "name": "ApicFailure",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          19,
+          5
+        ],
+        "end": [
+          19,
+          16
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::source::ApicFailure",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "source::ComparatorFailure",
+      "name": "ComparatorFailure",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          19,
+          18
+        ],
+        "end": [
+          19,
+          35
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::source::ComparatorFailure",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "source::GicFailure",
+      "name": "GicFailure",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          19,
+          37
+        ],
+        "end": [
+          19,
+          47
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::source::GicFailure",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "source::ReceptionFailure",
+      "name": "ReceptionFailure",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          19,
+          49
+        ],
+        "end": [
+          19,
+          65
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::source::ReceptionFailure",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "source::StopFailure",
+      "name": "StopFailure",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          19,
+          67
+        ],
+        "end": [
+          19,
+          78
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::source::StopFailure",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "source::StopSource",
+      "name": "StopSource",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          19,
+          80
+        ],
+        "end": [
+          19,
+          90
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::source::StopSource",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "stop::StopTimer",
+      "name": "StopTimer",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          21,
+          1
+        ],
+        "end": [
+          21,
+          25
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::stop::StopTimer",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "timer::TimerReceipt",
+      "name": "TimerReceipt",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          22,
+          1
+        ],
+        "end": [
+          22,
+          29
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::timer::TimerReceipt",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "reception::supervisor::Supervisor",
+      "name": "Supervisor",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/mod.rs",
+        "begin": [
+          26,
+          1
+        ],
+        "end": [
+          26,
+          43
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::reception::supervisor::Supervisor",
+      "export_parent": "metal::interrupt::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "receiver::Receiver",
+      "name": "Receiver",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/reception/ipi/mod.rs",
+        "begin": [
+          19,
+          20
+        ],
+        "end": [
+          19,
+          28
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::reception::ipi::receiver::Receiver",
+      "export_parent": "metal::interrupt::treaty::reception::ipi",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "receiver::Wake",
+      "name": "Wake",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/reception/ipi/mod.rs",
+        "begin": [
+          19,
+          30
+        ],
+        "end": [
+          19,
+          34
+        ]
+      },
+      "target_definition": "metal::interrupt::treaty::reception::ipi::receiver::Wake",
+      "export_parent": "metal::interrupt::treaty::reception::ipi",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "crate::memory::access::treaty::register::Barrier",
+      "name": "Barrier",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/interrupt/treaty/reception/mod.rs",
+        "begin": [
+          14,
+          1
+        ],
+        "end": [
+          14,
+          58
+        ]
+      },
+      "target_definition": "metal::memory::access::treaty::register::Barrier",
+      "export_parent": "metal::interrupt::treaty::reception",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::execution::backend::binding",
+      "name": "binding",
+      "glob": true,
+      "span": {
+        "filename": "metal/src/processor/assembly/mod.rs",
+        "begin": [
+          12,
+          1
+        ],
+        "end": [
+          12,
+          47
+        ]
+      },
+      "target_definition": "binding",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": true,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::local::RegisterSet",
+      "name": "RegisterSet",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/assembly/mod.rs",
+        "begin": [
+          14,
+          1
+        ],
+        "end": [
+          14,
+          35
+        ]
+      },
+      "target_definition": "metal::processor::local::RegisterSet",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": true,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "crate::limen_processor_registers",
+      "name": "limen_processor_registers",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/assembly/mod.rs",
+        "begin": [
+          26,
+          1
+        ],
+        "end": [
+          26,
+          42
+        ]
+      },
+      "target_definition": "metal::limen_processor_registers",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "crate::limen_riscv_execution",
+      "name": "limen_riscv_execution",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/assembly/mod.rs",
+        "begin": [
+          28,
+          1
+        ],
+        "end": [
+          28,
+          38
+        ]
+      },
+      "target_definition": "metal::limen_riscv_execution",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "crate::limen_arm_execution",
+      "name": "limen_arm_execution",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/assembly/mod.rs",
+        "begin": [
+          30,
+          17
+        ],
+        "end": [
+          30,
+          36
+        ]
+      },
+      "target_definition": "metal::limen_arm_execution",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "crate::limen_arm_startup",
+      "name": "limen_arm_startup",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/assembly/mod.rs",
+        "begin": [
+          30,
+          38
+        ],
+        "end": [
+          30,
+          55
+        ]
+      },
+      "target_definition": "metal::limen_arm_startup",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "crate::limen_arm_terminal",
+      "name": "limen_arm_terminal",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/assembly/mod.rs",
+        "begin": [
+          30,
+          57
+        ],
+        "end": [
+          30,
+          75
+        ]
+      },
+      "target_definition": "metal::limen_arm_terminal",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "crate::limen_x86_execution",
+      "name": "limen_x86_execution",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/assembly/mod.rs",
+        "begin": [
+          32,
+          17
+        ],
+        "end": [
+          32,
+          36
+        ]
+      },
+      "target_definition": "metal::limen_x86_execution",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": false,
+      "targets": [
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "crate::limen_x86_startup",
+      "name": "limen_x86_startup",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/assembly/mod.rs",
+        "begin": [
+          32,
+          38
+        ],
+        "end": [
+          32,
+          55
+        ]
+      },
+      "target_definition": "metal::limen_x86_startup",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": false,
+      "targets": [
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "crate::limen_x86_terminal",
+      "name": "limen_x86_terminal",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/assembly/mod.rs",
+        "begin": [
+          32,
+          57
+        ],
+        "end": [
+          32,
+          75
+        ]
+      },
+      "target_definition": "metal::limen_x86_terminal",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": false,
+      "targets": [
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::execution::terminal::trap::SECONDARY",
+      "name": "SECONDARY",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/entry/mod.rs",
+        "begin": [
+          7,
+          17
+        ],
+        "end": [
+          7,
+          53
+        ]
+      },
+      "target_definition": "metal::processor::execution::terminal::trap::SECONDARY",
+      "export_parent": "metal::processor::entry",
+      "doc_hidden": true,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::executor::local::PANIC_OFFSET",
+      "name": "PANIC_OFFSET",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/entry/mod.rs",
+        "begin": [
+          7,
+          55
+        ],
+        "end": [
+          7,
+          84
+        ]
+      },
+      "target_definition": "metal::processor::executor::local::resident::PANIC_OFFSET",
+      "export_parent": "metal::processor::entry",
+      "doc_hidden": true,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "startup",
+      "name": "startup",
+      "glob": true,
+      "span": {
+        "filename": "metal/src/processor/entry/x86_64/mod.rs",
+        "begin": [
+          24,
+          1
+        ],
+        "end": [
+          24,
+          20
+        ]
+      },
+      "target_definition": "startup",
+      "export_parent": "metal::processor::entry::x86_64",
+      "doc_hidden": false,
+      "targets": [
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "crate::processor::entry::arm::StartupSet",
+      "name": "ArmStartupSet",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/execution/arm/adapter/binding.rs",
+        "begin": [
+          4,
+          1
+        ],
+        "end": [
+          4,
+          67
+        ]
+      },
+      "target_definition": "metal::processor::entry::arm::StartupSet",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": true,
+      "targets": [
+        "aarch64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "crate::processor::executor::backend::LaunchLayout",
+      "name": "ArmLaunchLayout",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/execution/arm/adapter/binding.rs",
+        "begin": [
+          6,
+          1
+        ],
+        "end": [
+          6,
+          78
+        ]
+      },
+      "target_definition": "metal::processor::executor::backend::minor::LaunchLayout",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": true,
+      "targets": [
+        "aarch64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::terminal::configure",
+      "name": "arm_terminal",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/execution/arm/adapter/binding.rs",
+        "begin": [
+          22,
+          1
+        ],
+        "end": [
+          22,
+          52
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::terminal::configure",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": true,
+      "targets": [
+        "aarch64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "crate::processor::entry::arm::terminal::TerminalSet",
+      "name": "ArmTerminalSet",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/execution/arm/adapter/binding.rs",
+        "begin": [
+          24,
+          1
+        ],
+        "end": [
+          24,
+          79
+        ]
+      },
+      "target_definition": "metal::processor::entry::arm::terminal::TerminalSet",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": true,
+      "targets": [
+        "aarch64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::configure",
+      "name": "arm_execution",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/execution/arm/adapter/binding.rs",
+        "begin": [
+          37,
+          1
+        ],
+        "end": [
+          37,
+          43
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::configure",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": true,
+      "targets": [
+        "aarch64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "crate::processor::execution::arm::ExecutionSet",
+      "name": "ArmExecutionSet",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/execution/arm/adapter/binding.rs",
+        "begin": [
+          39,
+          1
+        ],
+        "end": [
+          39,
+          75
+        ]
+      },
+      "target_definition": "metal::processor::execution::arm::ExecutionSet",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": true,
+      "targets": [
+        "aarch64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "transfer::NativeFrame",
+      "name": "NativeFrame",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/execution/mod.rs",
+        "begin": [
+          4,
+          20
+        ],
+        "end": [
+          4,
+          31
+        ]
+      },
+      "target_definition": "metal::processor::execution::transfer::NativeFrame",
+      "export_parent": "metal::processor::execution",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "transfer::NativeSwitch",
+      "name": "NativeSwitch",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/execution/mod.rs",
+        "begin": [
+          4,
+          33
+        ],
+        "end": [
+          4,
+          45
+        ]
+      },
+      "target_definition": "metal::processor::execution::transfer::NativeSwitch",
+      "export_parent": "metal::processor::execution",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "user::NativeUser",
+      "name": "NativeUser",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/execution/mod.rs",
+        "begin": [
+          6,
+          1
+        ],
+        "end": [
+          6,
+          26
+        ]
+      },
+      "target_definition": "metal::processor::execution::user::NativeUser",
+      "export_parent": "metal::processor::execution",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::terminal::configure",
+      "name": "riscv_terminal",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/execution/riscv64/adapter/binding.rs",
+        "begin": [
+          4,
+          1
+        ],
+        "end": [
+          4,
+          54
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::terminal::configure",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": true,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "crate::processor::executor::backend::configure",
+      "name": "riscv_startup",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/execution/riscv64/adapter/binding.rs",
+        "begin": [
+          6,
+          1
+        ],
+        "end": [
+          6,
+          73
+        ]
+      },
+      "target_definition": "metal::processor::executor::backend::minor::configure",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": true,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::configure",
+      "name": "riscv_execution",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/execution/riscv64/adapter/binding.rs",
+        "begin": [
+          9,
+          1
+        ],
+        "end": [
+          9,
+          45
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::configure",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": true,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "crate::processor::execution::riscv64::ExecutionSet",
+      "name": "RiscvExecutionSet",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/execution/riscv64/adapter/binding.rs",
+        "begin": [
+          11,
+          1
+        ],
+        "end": [
+          11,
+          81
+        ]
+      },
+      "target_definition": "metal::processor::execution::riscv64::ExecutionSet",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": true,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "crate::processor::entry::x86_64::StartupSet",
+      "name": "X86StartupSet",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/execution/x86_64/adapter/binding.rs",
+        "begin": [
+          4,
+          1
+        ],
+        "end": [
+          4,
+          70
+        ]
+      },
+      "target_definition": "metal::processor::entry::x86_64::startup::StartupSet",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": true,
+      "targets": [
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "crate::processor::executor::backend::configure",
+      "name": "x86_startup",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/execution/x86_64/adapter/binding.rs",
+        "begin": [
+          6,
+          1
+        ],
+        "end": [
+          6,
+          71
+        ]
+      },
+      "target_definition": "metal::processor::executor::backend::minor::configure",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": true,
+      "targets": [
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::terminal::configure",
+      "name": "x86_terminal",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/execution/x86_64/adapter/binding.rs",
+        "begin": [
+          19,
+          1
+        ],
+        "end": [
+          19,
+          52
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::terminal::configure",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": true,
+      "targets": [
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "crate::processor::entry::x86_64::TerminalSet",
+      "name": "X86TerminalSet",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/execution/x86_64/adapter/binding.rs",
+        "begin": [
+          21,
+          1
+        ],
+        "end": [
+          21,
+          72
+        ]
+      },
+      "target_definition": "metal::processor::entry::x86_64::startup::TerminalSet",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": true,
+      "targets": [
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::configure",
+      "name": "x86_execution",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/execution/x86_64/adapter/binding.rs",
+        "begin": [
+          34,
+          1
+        ],
+        "end": [
+          34,
+          43
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::configure",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": true,
+      "targets": [
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "crate::processor::execution::x86_64::ExecutionSet",
+      "name": "X86ExecutionSet",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/execution/x86_64/adapter/binding.rs",
+        "begin": [
+          36,
+          1
+        ],
+        "end": [
+          36,
+          78
+        ]
+      },
+      "target_definition": "metal::processor::execution::x86_64::native::ExecutionSet",
+      "export_parent": "metal::processor::assembly",
+      "doc_hidden": true,
+      "targets": [
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "native",
+      "name": "native",
+      "glob": true,
+      "span": {
+        "filename": "metal/src/processor/execution/x86_64/mod.rs",
+        "begin": [
+          10,
+          1
+        ],
+        "end": [
+          10,
+          19
+        ]
+      },
+      "target_definition": "native",
+      "export_parent": "metal::processor::execution::x86_64",
+      "doc_hidden": false,
+      "targets": [
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "protection::Idle",
+      "name": "Idle",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/mod.rs",
+        "begin": [
+          10,
+          22
+        ],
+        "end": [
+          10,
+          26
+        ]
+      },
+      "target_definition": "metal::processor::protection::Idle",
+      "export_parent": "metal::processor",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "protection::LocalProtection",
+      "name": "LocalProtection",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/mod.rs",
+        "begin": [
+          10,
+          28
+        ],
+        "end": [
+          10,
+          43
+        ]
+      },
+      "target_definition": "metal::processor::protection::LocalProtection",
+      "export_parent": "metal::processor",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "protection::Masking",
+      "name": "Masking",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/mod.rs",
+        "begin": [
+          10,
+          45
+        ],
+        "end": [
+          10,
+          52
+        ]
+      },
+      "target_definition": "metal::processor::protection::Masking",
+      "export_parent": "metal::processor",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "protection::Protection",
+      "name": "Protection",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/mod.rs",
+        "begin": [
+          10,
+          54
+        ],
+        "end": [
+          10,
+          64
+        ]
+      },
+      "target_definition": "metal::processor::protection::Protection",
+      "export_parent": "metal::processor",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "protection::ProtectionSource",
+      "name": "ProtectionSource",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/mod.rs",
+        "begin": [
+          10,
+          66
+        ],
+        "end": [
+          10,
+          82
+        ]
+      },
+      "target_definition": "metal::processor::protection::ProtectionSource",
+      "export_parent": "metal::processor",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "crate::processor::execution::extension::ClaimError",
+      "name": "ClaimError",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/extension.rs",
+        "begin": [
+          6,
+          1
+        ],
+        "end": [
+          6,
+          60
+        ]
+      },
+      "target_definition": "metal::processor::execution::extension::ClaimError",
+      "export_parent": "metal::processor::treaty::extension",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "crate::processor::execution::extension::Lease",
+      "name": "Lease",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/extension.rs",
+        "begin": [
+          7,
+          1
+        ],
+        "end": [
+          7,
+          55
+        ]
+      },
+      "target_definition": "metal::processor::execution::extension::Lease",
+      "export_parent": "metal::processor::treaty::extension",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "crate::processor::execution::extension::Supply",
+      "name": "Supply",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/extension.rs",
+        "begin": [
+          8,
+          1
+        ],
+        "end": [
+          8,
+          56
+        ]
+      },
+      "target_definition": "metal::processor::execution::extension::Supply",
+      "export_parent": "metal::processor::treaty::extension",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::execution::terminal::trap::arm_secondary",
+      "name": "arm_secondary",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          6,
+          1
+        ],
+        "end": [
+          6,
+          57
+        ]
+      },
+      "target_definition": "metal::processor::execution::terminal::trap::arm_secondary",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "fault::PageFaultCause",
+      "name": "PageFaultCause",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          7,
+          17
+        ],
+        "end": [
+          7,
+          31
+        ]
+      },
+      "target_definition": "metal::processor::treaty::fault::PageFaultCause",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "fault::PageFaultOrigin",
+      "name": "PageFaultOrigin",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          7,
+          33
+        ],
+        "end": [
+          7,
+          48
+        ]
+      },
+      "target_definition": "metal::processor::treaty::fault::PageFaultOrigin",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "fault::PageFaultReport",
+      "name": "PageFaultReport",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          7,
+          50
+        ],
+        "end": [
+          7,
+          65
+        ]
+      },
+      "target_definition": "metal::processor::treaty::fault::PageFaultReport",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "fault::page_fault_supported",
+      "name": "page_fault_supported",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          7,
+          67
+        ],
+        "end": [
+          7,
+          87
+        ]
+      },
+      "target_definition": "metal::processor::treaty::fault::page_fault_supported",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::executor::local::BootEntry",
+      "name": "BootEntry",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          12,
+          1
+        ],
+        "end": [
+          12,
+          43
+        ]
+      },
+      "target_definition": "metal::processor::executor::local::resident::boot::BootEntry",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::executor::local::Major",
+      "name": "Major",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          14,
+          1
+        ],
+        "end": [
+          14,
+          39
+        ]
+      },
+      "target_definition": "metal::processor::executor::local::resident::Major",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::executor::local::LocalSupply",
+      "name": "LocalSupply",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          15,
+          34
+        ],
+        "end": [
+          15,
+          45
+        ]
+      },
+      "target_definition": "metal::processor::executor::local::LocalSupply",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::executor::local::Protection",
+      "name": "Protection",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          15,
+          47
+        ],
+        "end": [
+          15,
+          57
+        ]
+      },
+      "target_definition": "metal::processor::executor::local::resident::protection::Protection",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::executor::local::Protection",
+      "name": "Protection",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          15,
+          47
+        ],
+        "end": [
+          15,
+          57
+        ]
+      },
+      "target_definition": "metal::processor::executor::local::Protection",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "x86_64-unknown-linux-gnu"
+      ]
+    },
+    {
+      "source": "super::execution::accounting::MeterExit",
+      "name": "MeterExit",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          26,
+          1
+        ],
+        "end": [
+          26,
+          49
+        ]
+      },
+      "target_definition": "metal::processor::execution::accounting::MeterExit",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::execution::departure::DispatchSet",
+      "name": "DispatchSet",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          27,
+          1
+        ],
+        "end": [
+          27,
+          50
+        ]
+      },
+      "target_definition": "metal::processor::execution::departure::DispatchSet",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::execution::departure::RuntimeEntry",
+      "name": "RuntimeEntry",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          28,
+          1
+        ],
+        "end": [
+          28,
+          51
+        ]
+      },
+      "target_definition": "metal::processor::execution::departure::RuntimeEntry",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::execution::departure::DispatchIdentity",
+      "name": "DispatchIdentity",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          29,
+          39
+        ],
+        "end": [
+          29,
+          55
+        ]
+      },
+      "target_definition": "metal::processor::execution::departure::DispatchIdentity",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::execution::departure::LeaveReceipt",
+      "name": "LeaveReceipt",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          29,
+          57
+        ],
+        "end": [
+          29,
+          69
+        ]
+      },
+      "target_definition": "metal::processor::execution::departure::LeaveReceipt",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::execution::departure::TimerRecovery",
+      "name": "TimerRecovery",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          29,
+          71
+        ],
+        "end": [
+          29,
+          84
+        ]
+      },
+      "target_definition": "metal::processor::execution::departure::TimerRecovery",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::execution::unavailable::Interrupt",
+      "name": "Interrupt",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          31,
+          1
+        ],
+        "end": [
+          31,
+          50
+        ]
+      },
+      "target_definition": "metal::processor::execution::unavailable::Interrupt",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "x86_64-unknown-linux-gnu"
+      ]
+    },
+    {
+      "source": "super::execution::unavailable::Continuation",
+      "name": "Continuation",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          34,
+          5
+        ],
+        "end": [
+          34,
+          17
+        ]
+      },
+      "target_definition": "metal::processor::execution::unavailable::Continuation",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "x86_64-unknown-linux-gnu"
+      ]
+    },
+    {
+      "source": "super::execution::unavailable::Dispatcher",
+      "name": "Dispatcher",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          34,
+          19
+        ],
+        "end": [
+          34,
+          29
+        ]
+      },
+      "target_definition": "metal::processor::execution::unavailable::Dispatcher",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "x86_64-unknown-linux-gnu"
+      ]
+    },
+    {
+      "source": "super::execution::unavailable::Dispatchers",
+      "name": "Dispatchers",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          34,
+          31
+        ],
+        "end": [
+          34,
+          42
+        ]
+      },
+      "target_definition": "metal::processor::execution::unavailable::Dispatchers",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "x86_64-unknown-linux-gnu"
+      ]
+    },
+    {
+      "source": "super::execution::unavailable::LocalExecution",
+      "name": "LocalExecution",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          34,
+          44
+        ],
+        "end": [
+          34,
+          58
+        ]
+      },
+      "target_definition": "metal::processor::execution::unavailable::LocalExecution",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "x86_64-unknown-linux-gnu"
+      ]
+    },
+    {
+      "source": "super::execution::unavailable::Major",
+      "name": "Major",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          34,
+          60
+        ],
+        "end": [
+          34,
+          65
+        ]
+      },
+      "target_definition": "metal::processor::execution::unavailable::Major",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "x86_64-unknown-linux-gnu"
+      ]
+    },
+    {
+      "source": "super::execution::unavailable::cooperative_ready",
+      "name": "cooperative_ready",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          34,
+          67
+        ],
+        "end": [
+          34,
+          84
+        ]
+      },
+      "target_definition": "metal::processor::execution::unavailable::cooperative_ready",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "x86_64-unknown-linux-gnu"
+      ]
+    },
+    {
+      "source": "super::execution::unavailable::cooperative_ready_in",
+      "name": "cooperative_ready_in",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          35,
+          5
+        ],
+        "end": [
+          35,
+          25
+        ]
+      },
+      "target_definition": "metal::processor::execution::unavailable::cooperative_ready_in",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "x86_64-unknown-linux-gnu"
+      ]
+    },
+    {
+      "source": "super::execution::unavailable::current",
+      "name": "current",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          35,
+          27
+        ],
+        "end": [
+          35,
+          34
+        ]
+      },
+      "target_definition": "metal::processor::execution::unavailable::current",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "x86_64-unknown-linux-gnu"
+      ]
+    },
+    {
+      "source": "super::execution::unavailable::funded_peer_supported",
+      "name": "funded_peer_supported",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          35,
+          36
+        ],
+        "end": [
+          35,
+          57
+        ]
+      },
+      "target_definition": "metal::processor::execution::unavailable::funded_peer_supported",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "x86_64-unknown-linux-gnu"
+      ]
+    },
+    {
+      "source": "super::execution::unavailable::paired_context_supported",
+      "name": "paired_context_supported",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          35,
+          59
+        ],
+        "end": [
+          35,
+          83
+        ]
+      },
+      "target_definition": "metal::processor::execution::unavailable::paired_context_supported",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "x86_64-unknown-linux-gnu"
+      ]
+    },
+    {
+      "source": "super::execution::unavailable::stop_ready",
+      "name": "stop_ready",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          35,
+          85
+        ],
+        "end": [
+          35,
+          95
+        ]
+      },
+      "target_definition": "metal::processor::execution::unavailable::stop_ready",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "x86_64-unknown-linux-gnu"
+      ]
+    },
+    {
+      "source": "super::execution::unavailable::stop_ready_in",
+      "name": "stop_ready_in",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          36,
+          5
+        ],
+        "end": [
+          36,
+          18
+        ]
+      },
+      "target_definition": "metal::processor::execution::unavailable::stop_ready_in",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "x86_64-unknown-linux-gnu"
+      ]
+    },
+    {
+      "source": "super::execution::unavailable::Minor",
+      "name": "Minor",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          39,
+          41
+        ],
+        "end": [
+          39,
+          46
+        ]
+      },
+      "target_definition": "metal::processor::execution::unavailable::Minor",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "x86_64-unknown-linux-gnu"
+      ]
+    },
+    {
+      "source": "super::execution::unavailable::arm_secondary",
+      "name": "arm_secondary",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          39,
+          48
+        ],
+        "end": [
+          39,
+          61
+        ]
+      },
+      "target_definition": "metal::processor::execution::unavailable::arm_secondary",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "x86_64-unknown-linux-gnu"
+      ]
+    },
+    {
+      "source": "execution::Continuation",
+      "name": "Continuation",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          42,
+          5
+        ],
+        "end": [
+          42,
+          17
+        ]
+      },
+      "target_definition": "metal::processor::execution::continuation::Continuation",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "execution::Dispatcher",
+      "name": "Dispatcher",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          42,
+          19
+        ],
+        "end": [
+          42,
+          29
+        ]
+      },
+      "target_definition": "metal::processor::execution::dispatcher::Dispatcher",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "execution::LocalExecution",
+      "name": "LocalExecution",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          42,
+          31
+        ],
+        "end": [
+          42,
+          45
+        ]
+      },
+      "target_definition": "metal::processor::execution::dispatcher::LocalExecution",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "execution::cooperative_ready",
+      "name": "cooperative_ready",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          42,
+          47
+        ],
+        "end": [
+          42,
+          64
+        ]
+      },
+      "target_definition": "metal::processor::execution::dispatcher::cooperative_ready",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "execution::cooperative_ready_in",
+      "name": "cooperative_ready_in",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          42,
+          66
+        ],
+        "end": [
+          42,
+          86
+        ]
+      },
+      "target_definition": "metal::processor::execution::dispatcher::cooperative_ready_in",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "execution::current",
+      "name": "current",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          42,
+          88
+        ],
+        "end": [
+          42,
+          95
+        ]
+      },
+      "target_definition": "metal::processor::treaty::execution::current",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "execution::funded_peer_supported",
+      "name": "funded_peer_supported",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          43,
+          5
+        ],
+        "end": [
+          43,
+          26
+        ]
+      },
+      "target_definition": "metal::processor::treaty::execution::funded_peer_supported",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "execution::paired_context_supported",
+      "name": "paired_context_supported",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          43,
+          28
+        ],
+        "end": [
+          43,
+          52
+        ]
+      },
+      "target_definition": "metal::processor::treaty::execution::paired_context_supported",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "execution::stop_ready",
+      "name": "stop_ready",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          43,
+          54
+        ],
+        "end": [
+          43,
+          64
+        ]
+      },
+      "target_definition": "metal::processor::treaty::execution::stop_ready",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "execution::stop_ready_in",
+      "name": "stop_ready_in",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          43,
+          66
+        ],
+        "end": [
+          43,
+          79
+        ]
+      },
+      "target_definition": "metal::processor::treaty::execution::stop_ready_in",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "execution::Dispatchers",
+      "name": "Dispatchers",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          46,
+          21
+        ],
+        "end": [
+          46,
+          32
+        ]
+      },
+      "target_definition": "metal::processor::execution::dispatcher::supply::Dispatchers",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "execution::Preemption",
+      "name": "Preemption",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          46,
+          34
+        ],
+        "end": [
+          46,
+          44
+        ]
+      },
+      "target_definition": "metal::processor::execution::dispatcher::Preemption",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "crate::processor::ProcessorId",
+      "name": "ProcessorId",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          58,
+          1
+        ],
+        "end": [
+          58,
+          39
+        ]
+      },
+      "target_definition": "metal::processor::ProcessorId",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::Capture",
+      "name": "Capture",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          89,
+          37
+        ],
+        "end": [
+          89,
+          44
+        ]
+      },
+      "target_definition": "metal::processor::execution::runtime::capture::Capture",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::Handler",
+      "name": "Handler",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          89,
+          46
+        ],
+        "end": [
+          89,
+          53
+        ]
+      },
+      "target_definition": "metal::processor::execution::runtime::capture::Handler",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::Entry",
+      "name": "Entry",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          91,
+          37
+        ],
+        "end": [
+          91,
+          42
+        ]
+      },
+      "target_definition": "metal::processor::execution::runtime::capture::Entry",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::InstallError",
+      "name": "InstallError",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          91,
+          44
+        ],
+        "end": [
+          91,
+          56
+        ]
+      },
+      "target_definition": "metal::processor::execution::runtime::installation::InstallError",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::Interrupt",
+      "name": "Interrupt",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          91,
+          58
+        ],
+        "end": [
+          91,
+          67
+        ]
+      },
+      "target_definition": "metal::processor::execution::runtime::capture::Interrupt",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::PageFault",
+      "name": "PageFault",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          91,
+          69
+        ],
+        "end": [
+          91,
+          78
+        ]
+      },
+      "target_definition": "metal::processor::execution::runtime::capture::PageFault",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::RuntimeTrap",
+      "name": "RuntimeTrap",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          91,
+          80
+        ],
+        "end": [
+          91,
+          91
+        ]
+      },
+      "target_definition": "metal::processor::execution::runtime::installation::RuntimeTrap",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::PanicStack",
+      "name": "PanicStack",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          97,
+          5
+        ],
+        "end": [
+          97,
+          15
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::panic_stack::PanicStack",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::Sources",
+      "name": "Sources",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          97,
+          17
+        ],
+        "end": [
+          97,
+          24
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::material::Sources",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserCapture",
+      "name": "UserCapture",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          97,
+          26
+        ],
+        "end": [
+          97,
+          37
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::user::UserCapture",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserContinuation",
+      "name": "UserContinuation",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          97,
+          39
+        ],
+        "end": [
+          97,
+          55
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::user::UserContinuation",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserError",
+      "name": "UserError",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          97,
+          57
+        ],
+        "end": [
+          97,
+          66
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::user::UserError",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserMemory",
+      "name": "UserMemory",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          97,
+          68
+        ],
+        "end": [
+          97,
+          78
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::user::UserMemory",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserReport",
+      "name": "UserReport",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          97,
+          80
+        ],
+        "end": [
+          97,
+          90
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::user::UserReport",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserStart",
+      "name": "UserStart",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          98,
+          5
+        ],
+        "end": [
+          98,
+          14
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::user::UserStart",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserTimedCapture",
+      "name": "UserTimedCapture",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          98,
+          16
+        ],
+        "end": [
+          98,
+          32
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::user::UserTimedCapture",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserTimedReturn",
+      "name": "UserTimedReturn",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          98,
+          34
+        ],
+        "end": [
+          98,
+          49
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::user::UserTimedReturn",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserTimerCapture",
+      "name": "UserTimerCapture",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          98,
+          51
+        ],
+        "end": [
+          98,
+          67
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::user::UserTimerCapture",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserTimerError",
+      "name": "UserTimerError",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          98,
+          69
+        ],
+        "end": [
+          98,
+          83
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::user::UserTimerError",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserIpiCapture",
+      "name": "UserIpiCapture",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          105,
+          5
+        ],
+        "end": [
+          105,
+          19
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::software::UserIpiCapture",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserIpiError",
+      "name": "UserIpiError",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          105,
+          21
+        ],
+        "end": [
+          105,
+          33
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::software::UserIpiError",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserIpiReturn",
+      "name": "UserIpiReturn",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          105,
+          35
+        ],
+        "end": [
+          105,
+          48
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::software::UserIpiReturn",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserSoftwareCapture",
+      "name": "UserSoftwareCapture",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          105,
+          50
+        ],
+        "end": [
+          105,
+          69
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::software::UserSoftwareCapture",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::terminal::Console",
+      "name": "Console",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          119,
+          38
+        ],
+        "end": [
+          119,
+          45
+        ]
+      },
+      "target_definition": "metal::processor::execution::terminal::console::Console",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::execution::terminal::Terminal",
+      "name": "Terminal",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          119,
+          47
+        ],
+        "end": [
+          119,
+          55
+        ]
+      },
+      "target_definition": "metal::processor::execution::terminal::Terminal",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::executor::startup::minor::Minor",
+      "name": "Minor",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          121,
+          43
+        ],
+        "end": [
+          121,
+          48
+        ]
+      },
+      "target_definition": "metal::processor::executor::startup::minor::Minor",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::executor::startup::minor::StartError",
+      "name": "StartError",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          121,
+          50
+        ],
+        "end": [
+          121,
+          60
+        ]
+      },
+      "target_definition": "metal::processor::executor::startup::minor::StartError",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::executor::startup::minor::Startup",
+      "name": "Startup",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          121,
+          62
+        ],
+        "end": [
+          121,
+          69
+        ]
+      },
+      "target_definition": "metal::processor::executor::backend::minor::Startup",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::executor::local::ProcessorLocalStorage",
+      "name": "ProcessorLocalStorage",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          124,
+          1
+        ],
+        "end": [
+          124,
+          55
+        ]
+      },
+      "target_definition": "metal::processor::executor::local::resident::ProcessorLocalStorage",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::executor::local::stack::Stack",
+      "name": "Stack",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          125,
+          1
+        ],
+        "end": [
+          125,
+          46
+        ]
+      },
+      "target_definition": "metal::processor::executor::local::stack::Stack",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "super::description::riscv64::cpu::RiscvCpus",
+      "name": "RiscvCpus",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          128,
+          1
+        ],
+        "end": [
+          128,
+          53
+        ]
+      },
+      "target_definition": "metal::processor::description::riscv64::cpu::RiscvCpus",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserExternalCapture",
+      "name": "UserExternalCapture",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          135,
+          5
+        ],
+        "end": [
+          135,
+          24
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::external::UserExternalCapture",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserExternalError",
+      "name": "UserExternalError",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          135,
+          26
+        ],
+        "end": [
+          135,
+          43
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::external::UserExternalError",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserExternalReturn",
+      "name": "UserExternalReturn",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          135,
+          45
+        ],
+        "end": [
+          135,
+          63
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::external::UserExternalReturn",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserPlicCapture",
+      "name": "UserPlicCapture",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          135,
+          65
+        ],
+        "end": [
+          135,
+          80
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::external::UserPlicCapture",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserTimerLease",
+      "name": "UserTimerLease",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          142,
+          37
+        ],
+        "end": [
+          142,
+          51
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::appointment::UserTimerLease",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserTimerObservation",
+      "name": "UserTimerObservation",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          142,
+          53
+        ],
+        "end": [
+          142,
+          73
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::appointment::UserTimerObservation",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserTimerStorage",
+      "name": "UserTimerStorage",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          142,
+          75
+        ],
+        "end": [
+          142,
+          91
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::appointment::UserTimerStorage",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserDoorbell",
+      "name": "UserDoorbell",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          149,
+          5
+        ],
+        "end": [
+          149,
+          17
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::doorbell::UserDoorbell",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserIpiLease",
+      "name": "UserIpiLease",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          149,
+          19
+        ],
+        "end": [
+          149,
+          31
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::doorbell::UserIpiLease",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserIpiObservation",
+      "name": "UserIpiObservation",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          149,
+          33
+        ],
+        "end": [
+          149,
+          51
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::doorbell::UserIpiObservation",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserIpiStorage",
+      "name": "UserIpiStorage",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          149,
+          53
+        ],
+        "end": [
+          149,
+          67
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::doorbell::UserIpiStorage",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::PlicAperture",
+      "name": "PlicAperture",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          157,
+          5
+        ],
+        "end": [
+          157,
+          17
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::ext_appointment::PlicAperture",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::PlicService",
+      "name": "PlicService",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          157,
+          19
+        ],
+        "end": [
+          157,
+          30
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::ext_appointment::PlicService",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserPlicLease",
+      "name": "UserPlicLease",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          157,
+          32
+        ],
+        "end": [
+          157,
+          45
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::ext_appointment::UserPlicLease",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserPlicObservation",
+      "name": "UserPlicObservation",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          157,
+          47
+        ],
+        "end": [
+          157,
+          66
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::ext_appointment::UserPlicObservation",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserPlicResources",
+      "name": "UserPlicResources",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          157,
+          68
+        ],
+        "end": [
+          157,
+          85
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::ext_appointment::UserPlicResources",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "super::execution::runtime::UserPlicStorage",
+      "name": "UserPlicStorage",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/mod.rs",
+        "begin": [
+          158,
+          5
+        ],
+        "end": [
+          158,
+          20
+        ]
+      },
+      "target_definition": "metal::processor::execution::backend::runtime::ext_appointment::UserPlicStorage",
+      "export_parent": "metal::processor::treaty",
+      "doc_hidden": false,
+      "targets": [
+        "riscv64gc-unknown-none-elf"
+      ]
+    },
+    {
+      "source": "live::FundedStep",
+      "name": "FundedStep",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/user.rs",
+        "begin": [
+          353,
+          16
+        ],
+        "end": [
+          353,
+          26
+        ]
+      },
+      "target_definition": "metal::processor::treaty::user::live::FundedStep",
+      "export_parent": "metal::processor::treaty::user",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "live::Step",
+      "name": "Step",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/user.rs",
+        "begin": [
+          353,
+          28
+        ],
+        "end": [
+          353,
+          32
+        ]
+      },
+      "target_definition": "metal::processor::treaty::user::live::Step",
+      "export_parent": "metal::processor::treaty::user",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "live::context_supported",
+      "name": "context_supported",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/user.rs",
+        "begin": [
+          353,
+          34
+        ],
+        "end": [
+          353,
+          51
+        ]
+      },
+      "target_definition": "metal::processor::treaty::user::live::context_supported",
+      "export_parent": "metal::processor::treaty::user",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "live::funded_supported",
+      "name": "funded_supported",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/user.rs",
+        "begin": [
+          353,
+          53
+        ],
+        "end": [
+          353,
+          69
+        ]
+      },
+      "target_definition": "metal::processor::treaty::user::live::funded_supported",
+      "export_parent": "metal::processor::treaty::user",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    },
+    {
+      "source": "live::prepare",
+      "name": "prepare",
+      "glob": false,
+      "span": {
+        "filename": "metal/src/processor/treaty/user.rs",
+        "begin": [
+          353,
+          71
+        ],
+        "end": [
+          353,
+          78
+        ]
+      },
+      "target_definition": "metal::processor::treaty::user::live::prepare",
+      "export_parent": "metal::processor::treaty::user",
+      "doc_hidden": false,
+      "targets": [
+        "aarch64-unknown-uefi",
+        "riscv64gc-unknown-none-elf",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-uefi"
+      ]
+    }
+  ]
+}

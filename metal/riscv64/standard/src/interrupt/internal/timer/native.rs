@@ -1,8 +1,7 @@
 use super::{ClearStep, Clearing, Effect, Event, Failure, Prior, ProgramStep, State};
 use crate::chrono::counter::Counter;
-use crate::interrupt::Supervisor;
 use metal::firmware::treaty::sbi::TimerService;
-use metal::interrupt::treaty::reception::registers::SupervisorRegisters;
+use metal::interrupt::treaty::reception::timer::SstcRegisters;
 use metal::{
     chrono::treaty::{Clock, Deadline},
     description::treaty::devicetree::Node,
@@ -23,33 +22,36 @@ const OBSERVATIONS: usize = 1024;
 
 #[derive(Clone, Copy)]
 enum Comparator {
-    Sstc,
+    Sstc(&'static SstcOperations),
     Sbi(TimerService),
+}
+
+/// The exact provider selected at this timer's Sstc admission. It can neither
+/// be replaced nor used to obtain another reception line or comparator owner.
+struct SstcOperations {
+    comparison: unsafe fn() -> u64,
+    set_comparison: unsafe fn(u64),
 }
 
 impl Comparator {
     fn read_comparison(self) -> Option<u64> {
         match self {
-            Self::Sstc => Some(compare()),
+            Self::Sstc(operations) => Some(unsafe { (operations.comparison)() }),
             Self::Sbi(_) => None,
         }
     }
 
     fn set(self, count: u64) -> Result<(), Failure> {
         match self {
-            Self::Sstc => {
-                unsafe { Supervisor::set_comparison(count) };
-                (compare() == count)
+            Self::Sstc(operations) => {
+                unsafe { (operations.set_comparison)(count) };
+                (unsafe { (operations.comparison)() } == count)
                     .then_some(())
                     .ok_or(Failure::Unconfirmed)
             }
             Self::Sbi(service) => unsafe { service.set(count) }.map_err(Failure::Firmware),
         }
     }
-}
-
-fn compare() -> u64 {
-    unsafe { Supervisor::comparison() }
 }
 
 /// One actual Hart's exclusive timer programming responsibility.
@@ -68,7 +70,9 @@ impl<'a> Timer<'a> {
     /// and delegates STIP. The original comparison and wake obligations
     /// have been settled or transferred. No other programmer may access
     /// the same comparator until this owner shuts successfully.
-    pub unsafe fn admit_sstc(
+    /// R accesses that exact comparator in the counter's original time domain.
+    /// Its operations remain fixed for this owner's complete lifetime.
+    pub unsafe fn admit_sstc<R: SstcRegisters>(
         cpu: &Cpu<Node<'_, '_>>,
         isa: RiscvIsa<'_>,
         counter: &'a Counter<'a>,
@@ -82,7 +86,14 @@ impl<'a> Timer<'a> {
         {
             return Err(Failure::Scope);
         }
-        Self::admit(counter, local, Comparator::Sstc)
+        Self::admit(
+            counter,
+            local,
+            Comparator::Sstc(&SstcOperations {
+                comparison: R::comparison,
+                set_comparison: R::set_comparison,
+            }),
+        )
     }
 
     /// # Safety

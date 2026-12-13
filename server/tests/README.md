@@ -213,18 +213,27 @@ config="target.$target.runner=['$runner','native','--evidence-root','/tmp/limen-
 cargo -Z panic-abort-tests --config "$config" test --locked \
     --manifest-path verify/Cargo.toml -p riscv64-guest --target "$target" \
     --test peer-unit-switch --test translation-provider \
-    --test plic-sstc --test interrupt-provider
+    --test plic-sstc --test interrupt-provider --test sstc-provider
 ```
 
 The translation variant delegates to the native provider, checks SATP
 after each write and observes readback, tree and fetch maintenance. Both
 images exercise the same peer switch and return their original supplies.
-The interrupt variant substitutes supervisor registers and checks external
+The interrupt variant substitutes supervisor reception registers and checks external
 line enable and disable on the original hart. Both images use the same
 PLIC receiver, complete the UART and RTC claims with the original source
-and context, and reject stale evidence. This tests Image selection on
-RV64 virt. It does not substitute the physical controller or prove the
-other targets or non-coherent RAM.
+and context, and reject stale evidence. The Sstc variant selects the direct
+comparator independently at `Timer::admit_sstc::<R>`. Two providers use the
+same non-generic Timer in sequence after the original line becomes idle.
+Before either provider is used, another real CPU's description must be
+rejected without a comparator access. An independently admitted SBI TIME
+owner then clears and returns the same line without calling either Sstc provider.
+They check actual register accesses separately at admission, arm, coverage,
+advance and clear, and retain the ordinary two-IRQ consumer. Read counts
+must advance at the required observations; each admitted write occurs once.
+All observations use the real CSR values. `sign-sbi-deadline` separately runs
+the existing SBI TIME path with Sstc disabled. These cases do not substitute
+the physical controller or prove the other targets or non-coherent RAM.
 
 Guest selection is at the image boundary (`-p`, `--test`, `--tests`). Unlike
 Host libtest, the bare-metal harness does not implement name filters for

@@ -147,7 +147,7 @@ fn prepare(initial: &'static Initial) -> ! {
         assert!(!isa.has(RiscvExtension::SupervisorTimer));
         unsafe { Timer::admit_sbi(counter, service, line) }.unwrap()
     } else {
-        unsafe { Timer::admit_sstc(&cpu, isa, counter, line) }.unwrap()
+        unsafe { Timer::admit_sstc::<guest::SstcRegisters>(&cpu, isa, counter, line) }.unwrap()
     };
     let State::Inherited(comparison) = timer.state() else {
         panic!("original inherited timer state");

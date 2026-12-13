@@ -324,7 +324,8 @@ fn prepare(index: usize) -> funded::PreparedFund<'static> {
     let counter = unsafe { (&mut *local.counter.get()).write(counter) };
     let line = unsafe { (&mut *local.line.get()).assume_init_mut() };
     assert_eq!(line.hart(), hart);
-    let mut timer = unsafe { Timer::admit_sstc(&cpu, isa, counter, line) }.unwrap();
+    let mut timer =
+        unsafe { Timer::admit_sstc::<guest::SstcRegisters>(&cpu, isa, counter, line) }.unwrap();
     let clock = counter.clock();
     let now = clock.sample().unwrap().count();
     let hertz = clock.frequency().get();
