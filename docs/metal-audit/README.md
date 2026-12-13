@@ -108,18 +108,21 @@ cargo rustdoc --locked -p metal --lib --target TARGET -- \
 
 Copy each generated `metal.json` into the same input directory, naming each
 file `<target-triple>.json`. The exact Cargo output path is reported by the
-command. Then run:
+command. Keep this audited source checkout separate from the current tool
+checkout. Build the independent [Rust audit tool](../../tools/metal-audit/README.md)
+from the current checkout, then pass the audited checkout as `SOURCE_ROOT`:
 
 ```sh
-python docs/metal-audit/memory-extract.py /path/to/inputs /tmp/metal-inventory.json
-python docs/metal-audit/references.py /tmp/metal-inventory.json --output /tmp/metal-references.json
-python docs/metal-audit/memory-audit.py /tmp/metal-inventory.json /tmp/metal-references.json
-python docs/metal-audit/processor-chrono-interrupt.py /tmp/metal-inventory.json /tmp/metal-references.json
-python docs/metal-audit/core.py /tmp/metal-inventory.json /tmp/metal-references.json docs/metal-audit/core.tsv
+cargo build --locked --manifest-path tools/metal-audit/Cargo.toml --target-dir /tmp/metal-audit-target
+/tmp/metal-audit-target/debug/metal-interface-audit extract /path/to/inputs /tmp/metal-inventory.json
+/tmp/metal-audit-target/debug/metal-interface-audit references /tmp/metal-inventory.json SOURCE_ROOT /tmp/metal-references.json
+/tmp/metal-audit-target/debug/metal-interface-audit report /tmp/metal-inventory.json /tmp/metal-references.json SOURCE_ROOT /tmp/metal-report
 ```
 
-The audit scripts can be copied into the snapshot checkout; they do not alter
-production code or perform network requests. This reproduction regenerates
-the snapshot. Running them on a later source revision creates new evidence
-and requires reviewing changed declarations and caller witnesses before
-replacing the recorded report.
+The tool runs locally without altering production code or performing network
+requests. It regenerates the TSV indexes and JSON manifests; the Markdown
+reports are the accompanying human-reviewed owner analysis. The report stage
+requires the clean source revision recorded by its ownership rules. Updating
+that revision requires reviewing the changed declarations and typed witnesses
+before replacing the recorded report. Extraction and reference scanning can
+be run separately to gather evidence for that review.

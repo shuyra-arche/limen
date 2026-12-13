@@ -18,8 +18,9 @@ second copy of each member in the index.
 
 The input consists of four already generated rustdoc JSON views of the common
 `metal` crate. Their format version is 61 and `includes_private` is false;
-doc-hidden public items present in those inputs are retained. No new Cargo
-build was run for this audit. The input hashes in the manifest identify the
+doc-hidden public items present in those inputs are retained. The inventory
+reuses those compiler outputs without a new kernel build. The independent
+audit tool is built separately on Host. Input hashes in the manifest identify the
 exact compiler output used; target presence means presence in those views,
 not every possible feature or custom `cfg` combination.
 
@@ -46,7 +47,7 @@ associated constants. Of the function rows, 288 are locally derived; 550
 implementation rows are derived. Inherent impl containers are not separate
 API rows, but their public members are included.
 
-The [shared extractor](memory-extract.py) starts at public module paths,
+The [shared extractor](../../tools/metal-audit/src/extract.rs) starts at public module paths,
 follows public reexports, and includes public inherent methods, trait items,
 public fields, enum variants and their fields. It also records local explicit
 trait implementations, including default-visibility implementation members
@@ -72,7 +73,7 @@ domains' indices.
 
 ## Evidence levels and current closure
 
-The [reference scanner](references.py) reads tracked Rust sources. It expands
+The [reference scanner](../../tools/metal-audit/src/references.rs) reads tracked Rust sources. It expands
 nested `use` trees and lexical aliases, records qualified paths, and recognizes
 explicit trait implementations and their immediate associated items. It
 does not classify arbitrary `.method()` or `.field` tokens by their spelling.
@@ -234,22 +235,12 @@ completion of the original operation.
 
 ## Reproduction and remaining work
 
-Run the following from a checkout of the pinned source revision, using the
-four input files identified by the manifest. `RUSTDOC_INPUT_DIR` denotes
-their directory; compiler JSON and the full reference output belong outside
-the repository.
-
-```sh
-python docs/metal-audit/memory-extract.py "$RUSTDOC_INPUT_DIR" /tmp/metal-inventory.json
-python docs/metal-audit/references.py /tmp/metal-inventory.json --root . --output /tmp/metal-references.json
-python docs/metal-audit/memory-audit.py /tmp/metal-inventory.json /tmp/metal-references.json
-```
-
-The audit scripts live in this documentation change; use their paths from
-that checkout while selecting the pinned source checkout with `--root` when
-the documentation commit is later than the audited source. The generator
-records the source checkout's HEAD and tree. Its manually typed witnesses
-are tied to that baseline. The shared extraction can regenerate every
+Follow the [shared Rust-tool commands](README.md#reproduction), using the four
+input files identified by the manifest and the clean pinned source checkout
+as `SOURCE_ROOT`. Compiler JSON and the full reference output belong outside
+the repository. The tool records the source checkout's HEAD and tree; its
+manual ownership and typed-witness rules require that exact reviewed revision.
+The shared extraction can regenerate every
 expanded public path; the compact committed index groups those paths by
 canonical item instead of repeating them for each associated member.
 

@@ -51,13 +51,8 @@ test/bench consumers for that particular change.
 
 ## Reproduction
 
-After generating the shared extraction and reference JSON described in this
-directory, run from the repository root:
-
-```sh
-python docs/metal-audit/core.py /tmp/metal-inventory.json /tmp/metal-references.json docs/metal-audit/core.tsv
-```
-
-Use the pinned source revision and toolchain recorded with the extraction.
-The intermediate JSON files are reproducible working data, not committed
-compiler output.
+Use the [shared Rust-tool commands](README.md#reproduction). Its report stage
+regenerates this domain's TSV index and JSON manifest alongside the other
+domains. Select the pinned source revision and toolchain recorded with the
+extraction. This Markdown retains the manually reviewed owner relationships;
+the intermediate compiler and reference JSON remain reproducible working data.

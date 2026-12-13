@@ -304,14 +304,11 @@ The following witnesses include an explicit receiver type in the surrounding cod
 4. Host unavailable implementations share public aliases with native implementations. Their separate rows reflect distinct definitions, not additional native capability.
 5. The source inventory includes tests, benches, Platform and independent Guest entrypoints. It does not inspect repositories outside this fixed source tree.
 
-## Reproduce without rebuilding
+## Reproduction
 
-Use the four rustdoc JSON inputs identified in the metadata. The extractor and reference scanner are shared with the other domain reports.
-
-```sh
-python3 docs/metal-audit/memory-extract.py /path/to/api-after /tmp/metal-api.json
-python3 docs/metal-audit/references.py /tmp/metal-api.json --output /tmp/metal-references.json
-python3 docs/metal-audit/processor-chrono-interrupt.py /tmp/metal-api.json /tmp/metal-references.json
-```
-
-No Cargo build or runtime test is part of this report generation.
+Use the four rustdoc JSON inputs identified in the metadata and the
+[shared Rust-tool commands](README.md#reproduction). The extractor and source
+scanner are shared with the other domain reports. After building that
+independent tool, regenerating the TSV/JSON evidence needs no kernel build
+or runtime test. This Markdown is the accompanying owner review, not a
+compiler-generated call graph.

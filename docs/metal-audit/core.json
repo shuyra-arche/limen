@@ -1,42 +1,43 @@
 {
-  "schema": 1,
-  "source_revision": "8576b512222f54c6ca37c1b21f3bd69a78d75430",
-  "source_tree": "8bf95706297931ba49ff9becaffa6ba1a48124b0",
   "definition_rows": 375,
+  "definitions_by_target": {
+    "aarch64-unknown-uefi": 375,
+    "riscv64gc-unknown-none-elf": 375,
+    "x86_64-unknown-linux-gnu": 375,
+    "x86_64-unknown-uefi": 375
+  },
   "inputs": [
     {
       "file": "aarch64-unknown-uefi.json",
-      "sha256": "348ae7118c13b57ae58f258f8e4e42877e988fc8f83f88f4e10f59e2c8eaec60",
-      "target": "aarch64-unknown-uefi",
       "format_version": 61,
-      "includes_private": false
+      "includes_private": false,
+      "sha256": "348ae7118c13b57ae58f258f8e4e42877e988fc8f83f88f4e10f59e2c8eaec60",
+      "target": "aarch64-unknown-uefi"
     },
     {
       "file": "riscv64gc-unknown-none-elf.json",
-      "sha256": "69eeaef4942749421ceeee268e278a947beb260583ccdc25d0dd6fe179fb5716",
-      "target": "riscv64gc-unknown-none-elf",
       "format_version": 61,
-      "includes_private": false
+      "includes_private": false,
+      "sha256": "69eeaef4942749421ceeee268e278a947beb260583ccdc25d0dd6fe179fb5716",
+      "target": "riscv64gc-unknown-none-elf"
     },
     {
       "file": "x86_64-unknown-linux-gnu.json",
-      "sha256": "e78bb0d338c2fb24b8f0c7f2b76796793d96e6f15631ce18f7e49244ebc1802c",
-      "target": "x86_64-unknown-linux-gnu",
       "format_version": 61,
-      "includes_private": false
+      "includes_private": false,
+      "sha256": "e78bb0d338c2fb24b8f0c7f2b76796793d96e6f15631ce18f7e49244ebc1802c",
+      "target": "x86_64-unknown-linux-gnu"
     },
     {
       "file": "x86_64-unknown-uefi.json",
-      "sha256": "4dee38dc4be6f2b981a53e2fbd2d0c5bb0f3f5882ec5509cb513708aa4866a96",
-      "target": "x86_64-unknown-uefi",
       "format_version": 61,
-      "includes_private": false
+      "includes_private": false,
+      "sha256": "4dee38dc4be6f2b981a53e2fbd2d0c5bb0f3f5882ec5509cb513708aa4866a96",
+      "target": "x86_64-unknown-uefi"
     }
   ],
   "recorded_compiler_views": [
     {
-      "target": "aarch64-unknown-uefi",
-      "enumerated_definitions_and_members": 4167,
       "by_rustdoc_kind": {
         "assoc_const": 47,
         "assoc_type": 58,
@@ -53,16 +54,16 @@
         "type_alias": 42,
         "variant": 309
       },
-      "local_impls_observed": 1354,
+      "enumerated_definitions_and_members": 4167,
       "excluded_inherited_impls": {
-        "synthetic_impls": 2739,
-        "blanket_impls": 3069
+        "blanket_impls": 3069,
+        "synthetic_impls": 2739
       },
+      "local_impls_observed": 1354,
+      "target": "aarch64-unknown-uefi",
       "unresolved": []
     },
     {
-      "target": "riscv64gc-unknown-none-elf",
-      "enumerated_definitions_and_members": 4438,
       "by_rustdoc_kind": {
         "assoc_const": 44,
         "assoc_type": 58,
@@ -79,16 +80,16 @@
         "type_alias": 43,
         "variant": 332
       },
-      "local_impls_observed": 1466,
+      "enumerated_definitions_and_members": 4438,
       "excluded_inherited_impls": {
-        "synthetic_impls": 3042,
-        "blanket_impls": 3396
+        "blanket_impls": 3396,
+        "synthetic_impls": 3042
       },
+      "local_impls_observed": 1466,
+      "target": "riscv64gc-unknown-none-elf",
       "unresolved": []
     },
     {
-      "target": "x86_64-unknown-linux-gnu",
-      "enumerated_definitions_and_members": 4115,
       "by_rustdoc_kind": {
         "assoc_const": 57,
         "assoc_type": 60,
@@ -104,16 +105,16 @@
         "type_alias": 51,
         "variant": 291
       },
-      "local_impls_observed": 1328,
+      "enumerated_definitions_and_members": 4115,
       "excluded_inherited_impls": {
-        "synthetic_impls": 2696,
-        "blanket_impls": 3023
+        "blanket_impls": 3023,
+        "synthetic_impls": 2696
       },
+      "local_impls_observed": 1328,
+      "target": "x86_64-unknown-linux-gnu",
       "unresolved": []
     },
     {
-      "target": "x86_64-unknown-uefi",
-      "enumerated_definitions_and_members": 4252,
       "by_rustdoc_kind": {
         "assoc_const": 57,
         "assoc_type": 60,
@@ -130,34 +131,25 @@
         "type_alias": 53,
         "variant": 301
       },
-      "local_impls_observed": 1358,
+      "enumerated_definitions_and_members": 4252,
       "excluded_inherited_impls": {
-        "synthetic_impls": 2802,
-        "blanket_impls": 3133
+        "blanket_impls": 3133,
+        "synthetic_impls": 2802
       },
+      "local_impls_observed": 1358,
+      "target": "x86_64-unknown-uefi",
       "unresolved": []
     }
   ],
-  "definitions_by_target": {
-    "aarch64-unknown-uefi": 375,
-    "riscv64gc-unknown-none-elf": 375,
-    "x86_64-unknown-linux-gnu": 375,
-    "x86_64-unknown-uefi": 375
-  },
-  "reexports_by_target": {
-    "aarch64-unknown-uefi": 30,
-    "riscv64gc-unknown-none-elf": 30,
-    "x86_64-unknown-linux-gnu": 30,
-    "x86_64-unknown-uefi": 30
-  },
   "reexport_edges": 30,
   "reexports": [
     {
-      "source": "address::ByteCoordinate",
-      "name": "ByteCoordinate",
+      "doc_hidden": false,
+      "export_parent": "metal::model",
       "glob": false,
+      "name": "ByteCoordinate",
+      "source": "address::ByteCoordinate",
       "span": {
-        "filename": "metal/src/model/mod.rs",
         "begin": [
           7,
           5
@@ -165,11 +157,10 @@
         "end": [
           7,
           19
-        ]
+        ],
+        "filename": "metal/src/model/mod.rs"
       },
       "target_definition": "metal::model::address::ByteCoordinate",
-      "export_parent": "metal::model",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -178,11 +169,12 @@
       ]
     },
     {
-      "source": "address::ByteOffset",
-      "name": "ByteOffset",
+      "doc_hidden": false,
+      "export_parent": "metal::model",
       "glob": false,
+      "name": "ByteOffset",
+      "source": "address::ByteOffset",
       "span": {
-        "filename": "metal/src/model/mod.rs",
         "begin": [
           7,
           21
@@ -190,11 +182,10 @@
         "end": [
           7,
           31
-        ]
+        ],
+        "filename": "metal/src/model/mod.rs"
       },
       "target_definition": "metal::model::address::ByteOffset",
-      "export_parent": "metal::model",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -203,11 +194,12 @@
       ]
     },
     {
-      "source": "address::External",
-      "name": "External",
+      "doc_hidden": false,
+      "export_parent": "metal::model",
       "glob": false,
+      "name": "External",
+      "source": "address::External",
       "span": {
-        "filename": "metal/src/model/mod.rs",
         "begin": [
           7,
           33
@@ -215,11 +207,10 @@
         "end": [
           7,
           41
-        ]
+        ],
+        "filename": "metal/src/model/mod.rs"
       },
       "target_definition": "metal::model::address::External",
-      "export_parent": "metal::model",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -228,11 +219,12 @@
       ]
     },
     {
-      "source": "address::ExternalAddress",
-      "name": "ExternalAddress",
+      "doc_hidden": false,
+      "export_parent": "metal::model",
       "glob": false,
+      "name": "ExternalAddress",
+      "source": "address::ExternalAddress",
       "span": {
-        "filename": "metal/src/model/mod.rs",
         "begin": [
           7,
           43
@@ -240,11 +232,10 @@
         "end": [
           7,
           58
-        ]
+        ],
+        "filename": "metal/src/model/mod.rs"
       },
       "target_definition": "metal::model::address::ExternalAddress",
-      "export_parent": "metal::model",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -253,11 +244,12 @@
       ]
     },
     {
-      "source": "address::Internal",
-      "name": "Internal",
+      "doc_hidden": false,
+      "export_parent": "metal::model",
       "glob": false,
+      "name": "Internal",
+      "source": "address::Internal",
       "span": {
-        "filename": "metal/src/model/mod.rs",
         "begin": [
           7,
           60
@@ -265,11 +257,10 @@
         "end": [
           7,
           68
-        ]
+        ],
+        "filename": "metal/src/model/mod.rs"
       },
       "target_definition": "metal::model::address::Internal",
-      "export_parent": "metal::model",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -278,11 +269,12 @@
       ]
     },
     {
-      "source": "address::InternalAddress",
-      "name": "InternalAddress",
+      "doc_hidden": false,
+      "export_parent": "metal::model",
       "glob": false,
+      "name": "InternalAddress",
+      "source": "address::InternalAddress",
       "span": {
-        "filename": "metal/src/model/mod.rs",
         "begin": [
           7,
           70
@@ -290,11 +282,10 @@
         "end": [
           7,
           85
-        ]
+        ],
+        "filename": "metal/src/model/mod.rs"
       },
       "target_definition": "metal::model::address::InternalAddress",
-      "export_parent": "metal::model",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -303,11 +294,12 @@
       ]
     },
     {
-      "source": "address::Physical",
-      "name": "Physical",
+      "doc_hidden": false,
+      "export_parent": "metal::model",
       "glob": false,
+      "name": "Physical",
+      "source": "address::Physical",
       "span": {
-        "filename": "metal/src/model/mod.rs",
         "begin": [
           7,
           87
@@ -315,11 +307,10 @@
         "end": [
           7,
           95
-        ]
+        ],
+        "filename": "metal/src/model/mod.rs"
       },
       "target_definition": "metal::model::address::Physical",
-      "export_parent": "metal::model",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -328,11 +319,12 @@
       ]
     },
     {
-      "source": "address::PhysicalAddress",
-      "name": "PhysicalAddress",
+      "doc_hidden": false,
+      "export_parent": "metal::model",
       "glob": false,
+      "name": "PhysicalAddress",
+      "source": "address::PhysicalAddress",
       "span": {
-        "filename": "metal/src/model/mod.rs",
         "begin": [
           8,
           5
@@ -340,11 +332,10 @@
         "end": [
           8,
           20
-        ]
+        ],
+        "filename": "metal/src/model/mod.rs"
       },
       "target_definition": "metal::model::address::PhysicalAddress",
-      "export_parent": "metal::model",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -353,11 +344,12 @@
       ]
     },
     {
-      "source": "address::Relative",
-      "name": "Relative",
+      "doc_hidden": false,
+      "export_parent": "metal::model",
       "glob": false,
+      "name": "Relative",
+      "source": "address::Relative",
       "span": {
-        "filename": "metal/src/model/mod.rs",
         "begin": [
           8,
           22
@@ -365,11 +357,10 @@
         "end": [
           8,
           30
-        ]
+        ],
+        "filename": "metal/src/model/mod.rs"
       },
       "target_definition": "metal::model::address::Relative",
-      "export_parent": "metal::model",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -378,11 +369,12 @@
       ]
     },
     {
-      "source": "geometry::Alignment",
-      "name": "Alignment",
+      "doc_hidden": false,
+      "export_parent": "metal::model",
       "glob": false,
+      "name": "Alignment",
+      "source": "geometry::Alignment",
       "span": {
-        "filename": "metal/src/model/mod.rs",
         "begin": [
           10,
           20
@@ -390,11 +382,10 @@
         "end": [
           10,
           29
-        ]
+        ],
+        "filename": "metal/src/model/mod.rs"
       },
       "target_definition": "metal::model::geometry::Alignment",
-      "export_parent": "metal::model",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -403,11 +394,12 @@
       ]
     },
     {
-      "source": "geometry::ByteLength",
-      "name": "ByteLength",
+      "doc_hidden": false,
+      "export_parent": "metal::model",
       "glob": false,
+      "name": "ByteLength",
+      "source": "geometry::ByteLength",
       "span": {
-        "filename": "metal/src/model/mod.rs",
         "begin": [
           10,
           31
@@ -415,11 +407,10 @@
         "end": [
           10,
           41
-        ]
+        ],
+        "filename": "metal/src/model/mod.rs"
       },
       "target_definition": "metal::model::geometry::ByteLength",
-      "export_parent": "metal::model",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -428,11 +419,12 @@
       ]
     },
     {
-      "source": "geometry::PageCount",
-      "name": "PageCount",
+      "doc_hidden": false,
+      "export_parent": "metal::model",
       "glob": false,
+      "name": "PageCount",
+      "source": "geometry::PageCount",
       "span": {
-        "filename": "metal/src/model/mod.rs",
         "begin": [
           10,
           43
@@ -440,11 +432,10 @@
         "end": [
           10,
           52
-        ]
+        ],
+        "filename": "metal/src/model/mod.rs"
       },
       "target_definition": "metal::model::geometry::PageCount",
-      "export_parent": "metal::model",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -453,11 +444,12 @@
       ]
     },
     {
-      "source": "geometry::PageSize",
-      "name": "PageSize",
+      "doc_hidden": false,
+      "export_parent": "metal::model",
       "glob": false,
+      "name": "PageSize",
+      "source": "geometry::PageSize",
       "span": {
-        "filename": "metal/src/model/mod.rs",
         "begin": [
           10,
           54
@@ -465,11 +457,10 @@
         "end": [
           10,
           62
-        ]
+        ],
+        "filename": "metal/src/model/mod.rs"
       },
       "target_definition": "metal::model::geometry::PageSize",
-      "export_parent": "metal::model",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -478,11 +469,12 @@
       ]
     },
     {
-      "source": "geometry::Range",
-      "name": "Range",
+      "doc_hidden": false,
+      "export_parent": "metal::model",
       "glob": false,
+      "name": "Range",
+      "source": "geometry::Range",
       "span": {
-        "filename": "metal/src/model/mod.rs",
         "begin": [
           10,
           64
@@ -490,11 +482,10 @@
         "end": [
           10,
           69
-        ]
+        ],
+        "filename": "metal/src/model/mod.rs"
       },
       "target_definition": "metal::model::geometry::Range",
-      "export_parent": "metal::model",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -503,11 +494,12 @@
       ]
     },
     {
-      "source": "super::image::placement::Layout",
-      "name": "Layout",
+      "doc_hidden": false,
+      "export_parent": "metal::module::treaty",
       "glob": false,
+      "name": "Layout",
+      "source": "super::image::placement::Layout",
       "span": {
-        "filename": "metal/src/module/treaty/mod.rs",
         "begin": [
           9,
           35
@@ -515,11 +507,10 @@
         "end": [
           9,
           41
-        ]
+        ],
+        "filename": "metal/src/module/treaty/mod.rs"
       },
       "target_definition": "metal::module::image::placement::Layout",
-      "export_parent": "metal::module::treaty",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -528,11 +519,12 @@
       ]
     },
     {
-      "source": "super::image::placement::PlacedSegment",
-      "name": "PlacedSegment",
+      "doc_hidden": false,
+      "export_parent": "metal::module::treaty",
       "glob": false,
+      "name": "PlacedSegment",
+      "source": "super::image::placement::PlacedSegment",
       "span": {
-        "filename": "metal/src/module/treaty/mod.rs",
         "begin": [
           9,
           43
@@ -540,11 +532,10 @@
         "end": [
           9,
           56
-        ]
+        ],
+        "filename": "metal/src/module/treaty/mod.rs"
       },
       "target_definition": "metal::module::image::placement::PlacedSegment",
-      "export_parent": "metal::module::treaty",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -553,11 +544,12 @@
       ]
     },
     {
-      "source": "super::image::Description",
-      "name": "Description",
+      "doc_hidden": false,
+      "export_parent": "metal::module::treaty",
       "glob": false,
+      "name": "Description",
+      "source": "super::image::Description",
       "span": {
-        "filename": "metal/src/module/treaty/mod.rs",
         "begin": [
           11,
           5
@@ -565,11 +557,10 @@
         "end": [
           11,
           16
-        ]
+        ],
+        "filename": "metal/src/module/treaty/mod.rs"
       },
       "target_definition": "metal::module::image::description::Description",
-      "export_parent": "metal::module::treaty",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -578,11 +569,12 @@
       ]
     },
     {
-      "source": "super::image::DescriptionError",
-      "name": "DescriptionError",
+      "doc_hidden": false,
+      "export_parent": "metal::module::treaty",
       "glob": false,
+      "name": "DescriptionError",
+      "source": "super::image::DescriptionError",
       "span": {
-        "filename": "metal/src/module/treaty/mod.rs",
         "begin": [
           11,
           18
@@ -590,11 +582,10 @@
         "end": [
           11,
           34
-        ]
+        ],
+        "filename": "metal/src/module/treaty/mod.rs"
       },
       "target_definition": "metal::module::image::description::DescriptionError",
-      "export_parent": "metal::module::treaty",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -603,11 +594,12 @@
       ]
     },
     {
-      "source": "super::image::Error",
-      "name": "Error",
+      "doc_hidden": false,
+      "export_parent": "metal::module::treaty",
       "glob": false,
+      "name": "Error",
+      "source": "super::image::Error",
       "span": {
-        "filename": "metal/src/module/treaty/mod.rs",
         "begin": [
           11,
           36
@@ -615,11 +607,10 @@
         "end": [
           11,
           41
-        ]
+        ],
+        "filename": "metal/src/module/treaty/mod.rs"
       },
       "target_definition": "metal::module::image::Error",
-      "export_parent": "metal::module::treaty",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -628,11 +619,12 @@
       ]
     },
     {
-      "source": "super::image::Image",
-      "name": "Image",
+      "doc_hidden": false,
+      "export_parent": "metal::module::treaty",
       "glob": false,
+      "name": "Image",
+      "source": "super::image::Image",
       "span": {
-        "filename": "metal/src/module/treaty/mod.rs",
         "begin": [
           11,
           43
@@ -640,11 +632,10 @@
         "end": [
           11,
           48
-        ]
+        ],
+        "filename": "metal/src/module/treaty/mod.rs"
       },
       "target_definition": "metal::module::image::Image",
-      "export_parent": "metal::module::treaty",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -653,11 +644,12 @@
       ]
     },
     {
-      "source": "super::image::ImageAddress",
-      "name": "ImageAddress",
+      "doc_hidden": false,
+      "export_parent": "metal::module::treaty",
       "glob": false,
+      "name": "ImageAddress",
+      "source": "super::image::ImageAddress",
       "span": {
-        "filename": "metal/src/module/treaty/mod.rs",
         "begin": [
           11,
           50
@@ -665,11 +657,10 @@
         "end": [
           11,
           62
-        ]
+        ],
+        "filename": "metal/src/module/treaty/mod.rs"
       },
       "target_definition": "metal::module::image::ImageAddress",
-      "export_parent": "metal::module::treaty",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -678,11 +669,12 @@
       ]
     },
     {
-      "source": "super::image::Machine",
-      "name": "Machine",
+      "doc_hidden": false,
+      "export_parent": "metal::module::treaty",
       "glob": false,
+      "name": "Machine",
+      "source": "super::image::Machine",
       "span": {
-        "filename": "metal/src/module/treaty/mod.rs",
         "begin": [
           11,
           64
@@ -690,11 +682,10 @@
         "end": [
           11,
           71
-        ]
+        ],
+        "filename": "metal/src/module/treaty/mod.rs"
       },
       "target_definition": "metal::module::image::elf::Machine",
-      "export_parent": "metal::module::treaty",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -703,11 +694,12 @@
       ]
     },
     {
-      "source": "super::image::ModuleImage",
-      "name": "ModuleImage",
+      "doc_hidden": false,
+      "export_parent": "metal::module::treaty",
       "glob": false,
+      "name": "ModuleImage",
+      "source": "super::image::ModuleImage",
       "span": {
-        "filename": "metal/src/module/treaty/mod.rs",
         "begin": [
           11,
           73
@@ -715,11 +707,10 @@
         "end": [
           11,
           84
-        ]
+        ],
+        "filename": "metal/src/module/treaty/mod.rs"
       },
       "target_definition": "metal::module::image::ModuleImage",
-      "export_parent": "metal::module::treaty",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -728,11 +719,12 @@
       ]
     },
     {
-      "source": "super::image::SegmentPermissions",
-      "name": "SegmentPermissions",
+      "doc_hidden": false,
+      "export_parent": "metal::module::treaty",
       "glob": false,
+      "name": "SegmentPermissions",
+      "source": "super::image::SegmentPermissions",
       "span": {
-        "filename": "metal/src/module/treaty/mod.rs",
         "begin": [
           12,
           5
@@ -740,11 +732,10 @@
         "end": [
           12,
           23
-        ]
+        ],
+        "filename": "metal/src/module/treaty/mod.rs"
       },
       "target_definition": "metal::module::image::elf::SegmentPermissions",
-      "export_parent": "metal::module::treaty",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -753,11 +744,12 @@
       ]
     },
     {
-      "source": "super::installed::Module",
-      "name": "Module",
+      "doc_hidden": false,
+      "export_parent": "metal::module::treaty",
       "glob": false,
+      "name": "Module",
+      "source": "super::installed::Module",
       "span": {
-        "filename": "metal/src/module/treaty/mod.rs",
         "begin": [
           14,
           28
@@ -765,11 +757,10 @@
         "end": [
           14,
           34
-        ]
+        ],
+        "filename": "metal/src/module/treaty/mod.rs"
       },
       "target_definition": "metal::module::installed::Module",
-      "export_parent": "metal::module::treaty",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -778,11 +769,12 @@
       ]
     },
     {
-      "source": "super::installed::ModuleId",
-      "name": "ModuleId",
+      "doc_hidden": false,
+      "export_parent": "metal::module::treaty",
       "glob": false,
+      "name": "ModuleId",
+      "source": "super::installed::ModuleId",
       "span": {
-        "filename": "metal/src/module/treaty/mod.rs",
         "begin": [
           14,
           36
@@ -790,11 +782,10 @@
         "end": [
           14,
           44
-        ]
+        ],
+        "filename": "metal/src/module/treaty/mod.rs"
       },
       "target_definition": "metal::module::installed::ModuleId",
-      "export_parent": "metal::module::treaty",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -803,11 +794,12 @@
       ]
     },
     {
-      "source": "super::installed::ModuleSlots",
-      "name": "ModuleSlots",
+      "doc_hidden": false,
+      "export_parent": "metal::module::treaty",
       "glob": false,
+      "name": "ModuleSlots",
+      "source": "super::installed::ModuleSlots",
       "span": {
-        "filename": "metal/src/module/treaty/mod.rs",
         "begin": [
           14,
           46
@@ -815,11 +807,10 @@
         "end": [
           14,
           57
-        ]
+        ],
+        "filename": "metal/src/module/treaty/mod.rs"
       },
       "target_definition": "metal::module::installed::ModuleSlots",
-      "export_parent": "metal::module::treaty",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -828,11 +819,12 @@
       ]
     },
     {
-      "source": "super::installed::Retirement",
-      "name": "Retirement",
+      "doc_hidden": false,
+      "export_parent": "metal::module::treaty",
       "glob": false,
+      "name": "Retirement",
+      "source": "super::installed::Retirement",
       "span": {
-        "filename": "metal/src/module/treaty/mod.rs",
         "begin": [
           14,
           59
@@ -840,11 +832,10 @@
         "end": [
           14,
           69
-        ]
+        ],
+        "filename": "metal/src/module/treaty/mod.rs"
       },
       "target_definition": "metal::module::installed::Retirement",
-      "export_parent": "metal::module::treaty",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -853,11 +844,12 @@
       ]
     },
     {
-      "source": "super::interface::Interface",
-      "name": "Interface",
+      "doc_hidden": false,
+      "export_parent": "metal::module::treaty",
       "glob": false,
+      "name": "Interface",
+      "source": "super::interface::Interface",
       "span": {
-        "filename": "metal/src/module/treaty/mod.rs",
         "begin": [
           16,
           1
@@ -865,11 +857,10 @@
         "end": [
           16,
           37
-        ]
+        ],
+        "filename": "metal/src/module/treaty/mod.rs"
       },
       "target_definition": "metal::module::interface::Interface",
-      "export_parent": "metal::module::treaty",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -878,11 +869,12 @@
       ]
     },
     {
-      "source": "retention::ModuleUse",
-      "name": "ModuleUse",
+      "doc_hidden": false,
+      "export_parent": "metal::module::treaty",
       "glob": false,
+      "name": "ModuleUse",
+      "source": "retention::ModuleUse",
       "span": {
-        "filename": "metal/src/module/treaty/mod.rs",
         "begin": [
           18,
           1
@@ -890,11 +882,10 @@
         "end": [
           18,
           30
-        ]
+        ],
+        "filename": "metal/src/module/treaty/mod.rs"
       },
       "target_definition": "metal::module::treaty::retention::ModuleUse",
-      "export_parent": "metal::module::treaty",
-      "doc_hidden": false,
       "targets": [
         "aarch64-unknown-uefi",
         "riscv64gc-unknown-none-elf",
@@ -902,5 +893,14 @@
         "x86_64-unknown-uefi"
       ]
     }
-  ]
+  ],
+  "reexports_by_target": {
+    "aarch64-unknown-uefi": 30,
+    "riscv64gc-unknown-none-elf": 30,
+    "x86_64-unknown-linux-gnu": 30,
+    "x86_64-unknown-uefi": 30
+  },
+  "schema": 1,
+  "source_revision": "8576b512222f54c6ca37c1b21f3bd69a78d75430",
+  "source_tree": "8bf95706297931ba49ff9becaffa6ba1a48124b0"
 }
