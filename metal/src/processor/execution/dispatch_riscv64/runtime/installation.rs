@@ -5,8 +5,8 @@ use crate::{
     processor::{
         execution::runtime::{InstallError, RuntimeTrap},
         executor::{
+            backend::{entry as machine, local as native},
             local,
-            riscv64::{entry as machine, local as native},
         },
         treaty::entry::{EntryControl, RuntimeInstallation},
     },
@@ -28,12 +28,15 @@ impl RuntimeTrap {
 // The integer save shape and actual supervisor line masks must hold.
 unsafe impl RuntimeInstallation for super::Material {
     type Controls = machine::Entry;
+
     fn ordinary_context(&self) -> bool {
         !self.stack.range().contains(&local::stack_pointer())
     }
+
     fn interrupt_context(&self, observed: machine::Entry) -> bool {
         observed.vector == self.required().vector && observed.scratch == 0
     }
+
     fn stop_ready(&self) -> bool {
         self.sources.timer() && supervisor::enabled_covered(false, true, false)
     }

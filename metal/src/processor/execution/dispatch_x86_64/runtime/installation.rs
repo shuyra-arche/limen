@@ -8,7 +8,7 @@ use crate::processor::{
         runtime::{InstallError, RuntimeTrap},
         terminal::Terminal,
     },
-    executor::{local, x86_64::entry as machine},
+    executor::{backend::entry as machine, local},
     treaty::{
         ProcessorId,
         entry::{EntryControl, RuntimeInstallation},
@@ -33,12 +33,15 @@ impl RuntimeTrap {
 // a partial hardware effect.
 unsafe impl RuntimeInstallation for super::Material {
     type Controls = machine::Entry;
+
     fn ordinary_context(&self) -> bool {
         self.matches() && !self.on_exception_stack(local::stack_pointer())
     }
+
     fn interrupt_context(&self, observed: machine::Entry) -> bool {
         observed == self.required() && self.matches() && masked()
     }
+
     fn stop_ready(&self) -> bool {
         profile_ready() && self.ordinary_context()
     }

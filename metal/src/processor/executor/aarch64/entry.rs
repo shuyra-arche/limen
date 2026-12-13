@@ -3,7 +3,7 @@ use crate::{
     description::treaty::devicetree::{Error, Node},
     processor::{
         description::{aarch64::cpu::Aarch64Cpus, cpu::Cpu},
-        execution::dispatch_aarch64::terminal::vectors,
+        execution::backend::terminal::vectors,
         treaty::entry::EntryControl,
     },
 };

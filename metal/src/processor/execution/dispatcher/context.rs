@@ -1,9 +1,9 @@
 //! The resident dispatcher is always suspended at an ordinary ABI call.
 //! A Unit alone may own a retained asynchronous frame.
-use crate::processor::execution::transfer;
-use crate::processor::{
-    execution::backend::Frame,
-    execution::{backend::Saved, continuation::Continuation},
+use crate::processor::execution::{
+    backend::{Frame, Saved},
+    continuation::Continuation,
+    transfer,
 };
 use core::cell::UnsafeCell;
 

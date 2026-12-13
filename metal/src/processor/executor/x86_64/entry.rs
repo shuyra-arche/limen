@@ -5,7 +5,7 @@ use crate::processor::{
         status,
     },
     entry::x86_64::Descriptor,
-    execution::dispatch_x86_64::terminal::idt,
+    execution::backend::terminal::idt,
     treaty::entry::EntryControl,
 };
 

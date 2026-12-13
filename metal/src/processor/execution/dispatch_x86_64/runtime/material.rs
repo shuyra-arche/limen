@@ -10,7 +10,7 @@ use core::{
 use crate::processor::{
     entry::x86_64::{Gate, IDT_ENTRIES, TaskState},
     execution::runtime::{Entry, RuntimeTrap},
-    executor::x86_64::entry as machine,
+    executor::backend::entry as machine,
     treaty::Stack,
 };
 

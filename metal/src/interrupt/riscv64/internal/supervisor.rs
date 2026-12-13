@@ -103,7 +103,7 @@ pub struct Supervisor {
 mod native {
     use super::{Cause, Error, LIMEN_SUPERVISOR_INTERRUPTS, Operations, Reception, Supervisor};
     use crate::processor::{
-        executor::riscv64::{current_delivery, entry::status},
+        executor::backend::{current_delivery, entry::status},
         treaty::try_current_processor,
     };
     use core::{cell::Cell, marker::PhantomData};

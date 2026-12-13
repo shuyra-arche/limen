@@ -2,7 +2,7 @@
 
 use crate::boot::{admission, treaty::MajorMaterial};
 use crate::firmware::uefi::Loader;
-use crate::processor::execution::dispatch_x86_64::terminal;
+use crate::processor::execution::backend::terminal;
 
 /// Transfer to the major stack and install the early diagnostic IDT.
 ///

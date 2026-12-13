@@ -55,9 +55,7 @@ pub(in crate::processor::execution) fn request_return(
         )
 }
 
-pub(in crate::processor::execution::dispatch_x86_64) extern "sysv64" fn dispatch(
-    frame: &mut Frame,
-) {
+pub(in crate::processor::execution::backend) extern "sysv64" fn dispatch(frame: &mut Frame) {
     let Some((processor, runtime)) = local::interrupt_local() else {
         Terminal::early().reject(format_args!("FAIL Limen IRQ on an unadmitted entry\n"));
     };

@@ -249,7 +249,7 @@ unsafe impl NativeInstallation for NativeRoot {
     type Preparation = PhysicalAddress;
 
     fn check(processor: usize) -> Result<(), SwitchError> {
-        if !crate::processor::executor::aarch64::entry::masked_stack()
+        if !crate::processor::executor::backend::entry::masked_stack()
             || try_current_processor().is_none_or(|here| here.get() != processor)
         {
             return Err(SwitchError::Context);

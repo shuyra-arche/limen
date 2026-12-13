@@ -1,6 +1,7 @@
 //! Native x86_64 execution admission and dispatch.
 
 pub(super) use crate::processor::execution::x86_64::{Frame, Saved};
+pub(in crate::processor) mod binding;
 pub(super) mod cooperative;
 pub(super) mod runtime;
 pub(crate) mod terminal;

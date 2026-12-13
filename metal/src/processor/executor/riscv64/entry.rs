@@ -4,7 +4,7 @@ use crate::{
     interrupt::riscv64::internal::supervisor,
     memory::mmu::internal::riscv64::context::Context,
     processor::{
-        description::riscv64::status::Status, execution::dispatch_riscv64::terminal,
+        description::riscv64::status::Status, execution::backend::terminal,
         treaty::entry::EntryControl,
     },
 };

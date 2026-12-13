@@ -10,7 +10,7 @@ use core::{
 use crate::{
     firmware::treaty::psci::Psci,
     processor::{
-        execution::dispatch_aarch64::terminal::vectors,
+        execution::backend::terminal::vectors,
         executor::startup::minor::{self as launch, Minor, StartError},
     },
 };

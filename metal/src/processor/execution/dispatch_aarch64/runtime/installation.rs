@@ -2,7 +2,7 @@
 
 use crate::processor::{
     execution::runtime::InstallError,
-    executor::aarch64::entry as machine,
+    executor::backend::entry as machine,
     treaty::entry::{EntryControl, RuntimeInstallation},
 };
 
@@ -12,13 +12,16 @@ use super::super::{execution, terminal};
 // base FP/SIMD profile. Unaffected slots continue to use Terminal.
 unsafe impl RuntimeInstallation for super::Material {
     type Controls = machine::Entry;
+
     fn ordinary_context(&self) -> bool {
         let observed = unsafe { (execution().ordinary_irq_stack)() };
         observed == Some(self.stack.top())
     }
+
     fn interrupt_context(&self, observed: machine::Entry) -> bool {
         unsafe { (execution().ordinary_irq_stack)() }.is_none() && observed == self.required()
     }
+
     fn stop_ready(&self) -> bool {
         machine::masked_stack() && profile_ready() && self.ordinary_context()
     }

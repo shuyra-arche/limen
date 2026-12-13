@@ -1,6 +1,7 @@
 //! Native riscv64 execution admission and dispatch.
 
 pub(super) use crate::processor::execution::riscv64::{Frame, Saved};
+pub(in crate::processor) mod binding;
 pub(super) mod cooperative;
 
 pub(super) mod runtime;

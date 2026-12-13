@@ -28,7 +28,10 @@ pub struct PageFaultReport {
     pub address: InternalAddress,
     pub cause: PageFaultCause,
     /// The original supervisor translation control on the RV64 provider.
-    #[cfg(limen_handoff = "sbi")]
+    #[cfg(all(
+        target_arch = "riscv64",
+        any(limen_image = "elf", limen_image = "pecoff")
+    ))]
     pub satp: u64,
 }
 
@@ -43,7 +46,10 @@ pub const fn page_fault_supported() -> bool {
     false
 }
 
-#[cfg(not(limen_handoff = "sbi"))]
+#[cfg(not(all(
+    target_arch = "riscv64",
+    any(limen_image = "elf", limen_image = "pecoff")
+)))]
 impl PageFaultReport {
     pub fn matches_context(self, _: crate::memory::mmu::treaty::Context) -> bool {
         false

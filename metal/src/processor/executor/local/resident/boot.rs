@@ -3,7 +3,7 @@ use super::{Entry, Major, installed, machine, stack_pointer};
 use crate::{
     interrupt::riscv64::internal::supervisor,
     memory::mmu::internal::riscv64::{context::Context, format::Format},
-    processor::{executor::riscv64::entry::status, treaty::entry::EntryControl},
+    processor::{executor::backend::entry::status, treaty::entry::EntryControl},
 };
 use core::{ops::Range, ptr};
 

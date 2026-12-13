@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     memory::mmu::treaty::{Context as PreparedContext, LocalContext, SwitchError},
-    processor::{executor::riscv64::entry::status, treaty::try_current_processor},
+    processor::{executor::backend::entry::status, treaty::try_current_processor},
 };
 
 impl Context {

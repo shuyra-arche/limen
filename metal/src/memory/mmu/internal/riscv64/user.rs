@@ -57,7 +57,7 @@ pub(in crate::memory::mmu::internal) mod words {
             },
             treaty::TableMaterial,
         },
-        processor::{executor::riscv64::entry, treaty},
+        processor::{executor::backend::entry, treaty},
     };
     use core::mem::size_of;
 

@@ -4,7 +4,7 @@ use crate::{interrupt::riscv64::internal::supervisor, processor::executor::local
 
 use super::execution;
 use crate::{
-    memory::mmu::internal::riscv64::context::Context, processor::executor::riscv64::entry::status,
+    memory::mmu::internal::riscv64::context::Context, processor::executor::backend::entry::status,
 };
 
 #[cfg(any(target_feature = "v", target_feature = "zve32x"))]
@@ -32,7 +32,7 @@ pub(in crate::processor::execution) fn ready_in(
     context: crate::memory::mmu::treaty::Context,
 ) -> bool {
     context.is_current()
-        && (execution().integer)(crate::processor::executor::riscv64::entry::status())
+        && (execution().integer)(crate::processor::executor::backend::entry::status())
         && supervisor::all_masked()
 }
 
@@ -44,7 +44,7 @@ pub(in crate::processor::execution) fn rooted_stop_floor(
 ) -> bool {
     context.root().is_some()
         && context.is_current()
-        && (execution().integer)(crate::processor::executor::riscv64::entry::status())
+        && (execution().integer)(crate::processor::executor::backend::entry::status())
 }
 
 use crate::memory::mmu::treaty::Context as NativeContext;

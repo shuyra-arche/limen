@@ -7,14 +7,13 @@ use crate::processor::entry::x86_64::{
 use crate::processor::{
     entry::x86_64::Descriptor,
     executor::{
+        backend::entry as machine,
         local,
         startup::minor::{self as launch, Minor, StartError},
-        x86_64::entry as machine,
     },
 };
 use crate::{
-    memory::mmu::internal::x86_64::context::Controls,
-    processor::execution::dispatch_x86_64::terminal,
+    memory::mmu::internal::x86_64::context::Controls, processor::execution::backend::terminal,
 };
 use core::{ptr, sync::atomic::Ordering};
 

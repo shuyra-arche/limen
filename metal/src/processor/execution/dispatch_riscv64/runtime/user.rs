@@ -14,8 +14,8 @@ use crate::{
         description::riscv64::status::Status,
         execution::runtime::RuntimeTrap,
         executor::{
+            backend::{entry as machine, local as native},
             local,
-            riscv64::{entry as machine, local as native},
         },
         treaty::{self, PageFaultOrigin, PageFaultReport, ProcessorId},
     },
