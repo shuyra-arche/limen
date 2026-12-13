@@ -4,7 +4,7 @@
 use super::{AbsoluteTimer, ReminderProgress, StopTimer, TimerEffect, TimerReceipt};
 use crate::{
     chrono::treaty::{Clock, Deadline},
-    interrupt::riscv64::internal::timer::Failure,
+    interrupt::treaty::reception::timer::Failure,
     processor::treaty::Interrupt,
 };
 

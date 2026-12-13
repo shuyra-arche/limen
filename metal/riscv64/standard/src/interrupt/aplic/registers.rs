@@ -4,7 +4,7 @@ use super::{
     SOURCE_LIMIT,
     encoding::{DomainConfiguration, SourceConfiguration},
 };
-use metal::interrupt::riscv64::external::Barrier;
+use metal::interrupt::treaty::reception::Barrier;
 use metal::memory::access::treaty::register::RegisterWindow;
 
 const DOMAIN: usize = 0;

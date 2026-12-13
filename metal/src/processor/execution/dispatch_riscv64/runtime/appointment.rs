@@ -10,7 +10,7 @@ use core::{
 
 use crate::{
     boot::handoff::terminal_for_trap,
-    interrupt::riscv64::internal::timer::UserTimer,
+    interrupt::treaty::reception::timer::UserTimer,
     processor::{
         execution::runtime::RuntimeTrap,
         treaty::{ProcessorId, try_current_processor},
@@ -229,7 +229,7 @@ impl RuntimeTrap {
             || timer.source_clock().processor() != processor.get()
             || !timer.idle()
             || !timer.pending().is_ok_and(|pending| !pending)
-            || !crate::interrupt::riscv64::internal::supervisor::all_masked()
+            || !crate::interrupt::treaty::reception::supervisor::all_masked()
             || timer
                 .source_clock()
                 .sample()

@@ -1,11 +1,19 @@
 //! Actual supervisor interrupt and Sstc CSRs.
 
 use core::arch::asm;
-use metal::interrupt::riscv::SupervisorRegisters;
+use metal::interrupt::treaty::reception::registers::SupervisorRegisters;
 
+use metal::interrupt::treaty::reception::supervisor::Cause;
 pub struct Supervisor;
 
 unsafe impl SupervisorRegisters for Supervisor {
+    fn mask(cause: Cause) -> usize {
+        super::description::mask(cause)
+    }
+    fn decode(raw: usize) -> Option<Cause> {
+        super::description::decode(raw)
+    }
+
     unsafe fn enabled() -> usize {
         let enabled;
         unsafe { asm!("csrr {}, sie", out(reg) enabled, options(nostack, nomem)) };

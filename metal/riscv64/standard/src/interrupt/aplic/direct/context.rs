@@ -4,7 +4,7 @@ use metal::model::PhysicalRange;
 
 use super::super::{Failure, registers::Words};
 use super::reception::Reception;
-use metal::interrupt::riscv64::internal::supervisor::{Cause, Reception as LocalReception};
+use metal::interrupt::treaty::reception::supervisor::{Cause, Reception as LocalReception};
 
 const DELIVERY: usize = 0;
 const FORCE: usize = 4;

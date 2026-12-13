@@ -1,17 +1,15 @@
 //! A native User external capture tied to its exact original PLIC receiver.
 
+use crate::interrupt::treaty::reception::supervisor;
 use crate::{
     interrupt::{
-        riscv64::external::controller::{Failure, UserReceiver},
+        treaty::reception::controller::{Failure, UserReceiver},
         treaty::{ClaimId, HardwareClaim},
     },
     processor::execution::runtime::RuntimeTrap,
 };
 
-use super::{
-    capture::EXTERNAL_CAUSE,
-    user::{UserCapture, UserContinuation, UserError, UserReport, UserSource},
-};
+use super::user::{UserCapture, UserContinuation, UserError, UserReport, UserSource};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UserExternalError {
@@ -164,7 +162,7 @@ pub(super) fn captured<'run, R: UserReceiver>(
     receiver: &'run mut R,
     capture: UserCapture,
 ) -> UserExternalReturn<'run, R> {
-    if capture.report().cause == EXTERNAL_CAUSE {
+    if supervisor::decode(capture.report().cause) == Some(supervisor::Cause::External) {
         UserExternalReturn::External(UserPlicCapture {
             receiver,
             capture,

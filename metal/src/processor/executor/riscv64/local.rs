@@ -5,7 +5,7 @@ use crate::processor::local::ExtensionWindow;
 use core::{mem::offset_of, ptr};
 
 use crate::{
-    interrupt::riscv64::internal::supervisor::Delivery,
+    interrupt::treaty::reception::supervisor::Delivery,
     processor::{
         executor::local::{Executor, ordinary_storage},
         treaty::{

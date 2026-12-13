@@ -9,9 +9,9 @@ use super::{
     registers::{Registers, Words},
     source::Sources,
 };
-use metal::interrupt::riscv64::external::Barrier;
+use metal::interrupt::treaty::reception::Barrier;
 use metal::{
-    interrupt::riscv64::internal::supervisor::Reception as LocalReception,
+    interrupt::treaty::reception::supervisor::Reception as LocalReception,
     memory::access::treaty::register::RegisterWindow,
 };
 

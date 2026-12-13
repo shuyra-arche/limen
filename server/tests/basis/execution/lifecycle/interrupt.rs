@@ -9,7 +9,7 @@ use metal::processor::treaty::DispatchError;
 use {
     limen_server::entry::{boot::Boot, hook::Binding},
     metal::{
-        interrupt::riscv64::internal::{ipi::Receiver, supervisor::Cause},
+        interrupt::treaty::reception::{ipi::Receiver, supervisor::Cause},
         processor::treaty::{Interrupt, RuntimeTrap, Sources},
     },
     metal_riscv64::chrono::description::RiscvTimebase,

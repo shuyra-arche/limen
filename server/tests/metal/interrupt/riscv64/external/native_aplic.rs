@@ -10,9 +10,9 @@ use metal::model::InternalAddress;
 use {
     limen_server::entry::boot::Boot,
     metal::{
-        interrupt::riscv64::{
-            external::Barrier,
-            internal::supervisor::{Error as ReceptionError, Reception, Supervisor},
+        interrupt::treaty::reception::{
+            Barrier,
+            supervisor::{Error as ReceptionError, Reception, Supervisor},
         },
         memory::access::treaty::register::RegisterWindow,
     },

@@ -7,9 +7,10 @@ pub mod aclint;
 #[path = "../../tests/interrupt/admission.rs"]
 mod admission;
 pub mod aplic;
+pub mod description;
 #[cfg(test)]
 #[path = "../../tests/interrupt/description.rs"]
-mod description;
+mod description_tests;
 pub mod ipi;
 pub mod plic;
 #[cfg(test)]

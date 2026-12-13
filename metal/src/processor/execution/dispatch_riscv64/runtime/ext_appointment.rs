@@ -10,12 +10,10 @@ use core::{
 use crate::{
     boot::handoff::terminal_for_trap,
     interrupt::{
-        riscv64::{
-            external::{
-                Barrier,
-                controller::{Failure, UserAccess, UserController, UserReceiver},
-            },
-            internal::supervisor::{self, Reception},
+        treaty::reception::{
+            Barrier,
+            controller::{Failure, UserAccess, UserController, UserReceiver},
+            supervisor::{self, Reception},
         },
         treaty::{ClaimConfirmation, ClaimId, Completion, HardwareClaim, Receive},
     },

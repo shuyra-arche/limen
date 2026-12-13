@@ -45,7 +45,7 @@ use {
         chrono::treaty::{LocalTiming, StopBounds, TimingBounds},
         description::treaty::devicetree::DeviceTree,
         interrupt::{
-            riscv64::internal::supervisor::{Error as ReceptionError, Reception, Supervisor},
+            treaty::reception::supervisor::{Error as ReceptionError, Reception, Supervisor},
             treaty::{AbsoluteTimer, StopFailure, StopSource, TimerEffect},
         },
         processor::{

@@ -4,7 +4,10 @@ use crate::processor::execution::dispatcher::Context;
 use core::ops::Range;
 
 use crate::{
-    interrupt::{riscv64::internal::supervisor::Cause, treaty::TimerReceipt},
+    interrupt::{
+        treaty::TimerReceipt,
+        treaty::reception::supervisor::{self, Cause},
+    },
     processor::{
         execution::{
             continuation::Continuation,
@@ -15,11 +18,6 @@ use crate::{
 };
 
 use super::super::{Frame, execution};
-
-const INTERRUPT: usize = 1 << (usize::BITS - 1);
-const SOFTWARE_CAUSE: usize = INTERRUPT | 1;
-const TIMER_CAUSE: usize = INTERRUPT | 5;
-pub(super) const EXTERNAL_CAUSE: usize = INTERRUPT | 9;
 
 /// The original live supervisor frame, cause and local return position.
 pub(in crate::processor::execution) struct Native<'frame> {
@@ -96,10 +94,10 @@ pub(super) extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
         unsafe { returning.complete(processor, frame) };
         return true;
     }
-    let cause = match cause {
-        SOFTWARE_CAUSE if runtime.material.sources.software() => Cause::Software,
-        TIMER_CAUSE if runtime.material.sources.timer() => Cause::Timer,
-        EXTERNAL_CAUSE if runtime.material.sources.external() => Cause::External,
+    let cause = match supervisor::decode(cause) {
+        Some(Cause::Software) if runtime.material.sources.software() => Cause::Software,
+        Some(Cause::Timer) if runtime.material.sources.timer() => Cause::Timer,
+        Some(Cause::External) if runtime.material.sources.external() => Cause::External,
         _ => return false,
     };
     let native = Native {

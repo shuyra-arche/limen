@@ -3,6 +3,7 @@
 pub(super) mod absolute;
 pub(super) mod claim;
 pub(super) mod ipi;
+pub mod reception;
 pub(super) mod reminder;
 pub(super) mod route;
 mod source;
@@ -22,4 +23,4 @@ pub use timer::TimerReceipt;
 
 #[cfg(target_arch = "riscv64")]
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-pub use super::riscv64::internal::supervisor::Supervisor;
+pub use reception::supervisor::Supervisor;

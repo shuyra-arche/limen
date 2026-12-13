@@ -1,6 +1,6 @@
 //! RISC-V interrupt-controller bindings to the original physical CPUs.
 
-use crate::{
+use metal::{
     description::treaty::devicetree::{DeviceTree, Error},
     processor::description::riscv64::cpu::RiscvCpus,
 };
@@ -60,4 +60,27 @@ pub fn target_index<'a>(
         }
     }
     Ok(target)
+}
+
+use metal::interrupt::treaty::reception::supervisor::Cause;
+
+const fn code(cause: Cause) -> usize {
+    match cause {
+        Cause::Software => 1,
+        Cause::Timer => 5,
+        Cause::External => 9,
+    }
+}
+
+/// SIE and SIP use the same bit assignments as the corresponding trap codes.
+pub const fn mask(cause: Cause) -> usize {
+    1 << code(cause)
+}
+
+/// Reject synchronous exceptions and interrupts outside the supervisor set.
+pub fn decode(raw: usize) -> Option<Cause> {
+    const INTERRUPT: usize = 1 << (usize::BITS - 1);
+    [Cause::Software, Cause::Timer, Cause::External]
+        .into_iter()
+        .find(|&cause| raw == INTERRUPT | code(cause))
 }

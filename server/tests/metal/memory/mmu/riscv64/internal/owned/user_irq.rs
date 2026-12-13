@@ -8,7 +8,7 @@ use {
         boot::treaty::write,
         description::treaty::devicetree::DeviceTree,
         interrupt::{
-            riscv64::{external::Barrier, internal::supervisor::Reception},
+            treaty::reception::{Barrier, supervisor::Reception},
             treaty::{ClaimConfirmation, ClaimId, Completion, HardwareClaim, RouteControl},
         },
         memory::{

@@ -5,7 +5,7 @@ mod native;
 #[cfg(all(target_os = "none", target_arch = "riscv64"))]
 pub use native::Timer;
 
-pub use metal::interrupt::riscv64::internal::timer::Failure;
+pub use metal::interrupt::treaty::reception::timer::Failure;
 
 /// The comparison write has not been confirmed, or the comparison is
 /// confirmed but the local timer enable is still owed.

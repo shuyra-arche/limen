@@ -5,7 +5,7 @@ use metal::interrupt::treaty::{AbsoluteTimer, TimerEffect};
 use {
     limen_server::entry::boot::Boot,
     metal::{
-        interrupt::riscv64::internal::supervisor::Reception,
+        interrupt::treaty::reception::supervisor::Reception,
         processor::description::riscv64::isa::RiscvIsa,
     },
     metal_riscv64::{

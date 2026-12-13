@@ -5,7 +5,7 @@ use core::{marker::PhantomData, ops::Range, ptr};
 
 use crate::{
     chrono::treaty::Deadline,
-    interrupt::riscv64::internal::{
+    interrupt::treaty::reception::{
         supervisor,
         timer::{Failure as TimerFailure, UserTimer},
     },
@@ -25,7 +25,6 @@ use super::super::execution;
 use crate::processor::execution::riscv64::UserFrame as Frame;
 
 const USER_ECALL: usize = 8;
-const TIMER_CAUSE: usize = (1 << (usize::BITS - 1)) | 5;
 const SUPERVISOR_USER_MEMORY: usize = 1 << 18;
 const USER_END: usize = 1 << 38;
 
@@ -165,7 +164,7 @@ impl TimedFrame {
         mut self,
         timer: &mut (dyn UserTimer<'_> + '_),
     ) -> Result<UserTimedReturn, (Self, UserTimerError)> {
-        let interrupt = self.capture.cause == TIMER_CAUSE;
+        let interrupt = supervisor::decode(self.capture.cause) == Some(supervisor::Cause::Timer);
         let cleared = if interrupt {
             if !self.due {
                 let valid = (|| {
@@ -207,7 +206,7 @@ impl TimedFrame {
 
 impl UserCapture {
     pub(crate) fn timer_interrupted(&self) -> bool {
-        self.cause == TIMER_CAUSE
+        supervisor::decode(self.cause) == Some(supervisor::Cause::Timer)
     }
 
     pub(crate) fn original_timer_pending(&self) -> bool {

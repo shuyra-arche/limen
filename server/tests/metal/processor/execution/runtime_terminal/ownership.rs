@@ -14,7 +14,7 @@ use {
     },
     metal::{
         boot::treaty::write,
-        interrupt::riscv64::internal::supervisor::Cause,
+        interrupt::treaty::reception::supervisor::Cause,
         processor::treaty::{
             InstallError, Interrupt, Minor, PanicStack, RuntimeTrap, Sources, Stack, Startup,
         },

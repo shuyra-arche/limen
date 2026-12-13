@@ -16,7 +16,7 @@ struct Source<'tree> {
     hart: usize,
 }
 
-use metal::interrupt::riscv64::internal::ipi::Error;
+use metal::interrupt::treaty::reception::ipi::Error;
 /// One discovered destination in the firmware CPU scope.
 #[cfg_attr(
     not(all(target_os = "none", target_arch = "riscv64")),

@@ -21,7 +21,7 @@ use {
         boot::treaty::write,
         chrono::treaty::Clock,
         description::treaty::devicetree::DeviceTree,
-        interrupt::riscv64::internal::supervisor::{Reception, Supervisor},
+        interrupt::treaty::reception::supervisor::{Reception, Supervisor},
         processor::{
             description::riscv64::isa::RiscvIsa,
             treaty::{RiscvCpus, RuntimeTrap, UserTimerStorage},

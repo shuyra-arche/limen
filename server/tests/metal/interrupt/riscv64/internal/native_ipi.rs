@@ -19,7 +19,7 @@ use {
         entry::boot::Boot,
         utils::sync::treaty::{TurnAcquireError, TurnLock},
     },
-    metal::interrupt::riscv64::internal::ipi::{Error, Receiver, Wake},
+    metal::interrupt::treaty::reception::ipi::{Error, Receiver, Wake},
     metal_riscv64::{
         chrono::{counter::Counter, description::RiscvTimebase},
         interrupt::ipi::{SendState, Sender, Target},

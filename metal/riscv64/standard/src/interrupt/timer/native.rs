@@ -2,12 +2,12 @@ use super::{ClearStep, Clearing, Effect, Event, Failure, Prior, ProgramStep, Sta
 use crate::chrono::counter::Counter;
 use crate::interrupt::Supervisor;
 use metal::firmware::treaty::sbi::TimerService;
-use metal::interrupt::riscv::SupervisorRegisters;
+use metal::interrupt::treaty::reception::registers::SupervisorRegisters;
 use metal::{
     chrono::treaty::{Clock, Deadline},
     description::treaty::devicetree::Node,
     interrupt::{
-        riscv64::internal::supervisor::{Cause, Reception},
+        treaty::reception::supervisor::{Cause, Reception},
         treaty::{AbsoluteTimer, ReminderProgress, StopTimer, TimerEffect, TimerReceipt},
     },
     processor::{
@@ -427,7 +427,7 @@ unsafe impl AbsoluteTimer for Timer<'_> {
     }
 }
 
-unsafe impl<'a> metal::interrupt::riscv64::internal::timer::UserTimer<'a> for Timer<'a> {
+unsafe impl<'a> metal::interrupt::treaty::reception::timer::UserTimer<'a> for Timer<'a> {
     fn source_clock(&self) -> &'a Clock {
         self.source_clock()
     }

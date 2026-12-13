@@ -218,3 +218,21 @@ fn plic_supervisor_route_preserves_holes_and_rejects_ambiguous_contexts() {
         );
     }
 }
+
+#[test]
+fn supervisor_causes_use_exact_interrupt_bit_and_line() {
+    use crate::interrupt::description::{decode, mask};
+    use metal::interrupt::treaty::reception::supervisor::Cause;
+    let flag = 1usize << (usize::BITS - 1);
+    for (number, cause) in [
+        (1, Cause::Software),
+        (5, Cause::Timer),
+        (9, Cause::External),
+    ] {
+        assert_eq!(mask(cause), 1 << number);
+        assert_eq!(decode(flag | number), Some(cause));
+        assert_eq!(decode(number), None);
+    }
+    assert_eq!(decode(flag | 13), None);
+    assert_eq!(decode(flag | 0x105), None);
+}

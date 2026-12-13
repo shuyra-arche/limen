@@ -9,7 +9,7 @@ use core::{
 
 use crate::{
     boot::handoff::terminal_for_trap,
-    interrupt::riscv64::internal::{
+    interrupt::treaty::reception::{
         ipi::{Error as ReceptionError, Receiver},
         supervisor,
     },

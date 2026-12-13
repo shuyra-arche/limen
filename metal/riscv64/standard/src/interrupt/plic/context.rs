@@ -4,13 +4,11 @@ use super::{
     Access, Domain, Failure,
     registers::{claim, enable, enables, threshold},
 };
+use crate::interrupt::description::target_hart;
 use metal::{
     description::treaty::devicetree::{DeviceTree, Error},
     interrupt::{
-        riscv64::{
-            description::target_hart,
-            internal::supervisor::{Cause, Reception},
-        },
+        treaty::reception::supervisor::{Cause, Reception},
         treaty::{ClaimConfirmation, ClaimId, Completion, HardwareClaim, Receive},
     },
     processor::description::riscv64::cpu::RiscvCpus,

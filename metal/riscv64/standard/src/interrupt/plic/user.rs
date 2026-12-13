@@ -1,12 +1,10 @@
 //! Lend the admitted PLIC context to a User window without duplicating its state.
 use super::{Access, Controller, Destination, Failure, Receiver};
 use metal::{
-    interrupt::riscv64::{
-        external::{
-            Barrier,
-            controller::{UserAccess, UserController, UserReceiver},
-        },
-        internal::supervisor::Reception,
+    interrupt::treaty::reception::{
+        Barrier,
+        controller::{UserAccess, UserController, UserReceiver},
+        supervisor::Reception,
     },
     memory::access::treaty::register::RegisterWindow,
 };

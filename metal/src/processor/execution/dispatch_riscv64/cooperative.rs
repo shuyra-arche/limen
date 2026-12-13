@@ -1,6 +1,6 @@
 //! Metal admission for RV64 cooperative continuation transfer.
 
-use crate::{interrupt::riscv64::internal::supervisor, processor::executor::local};
+use crate::{interrupt::treaty::reception::supervisor, processor::executor::local};
 
 use super::execution;
 use crate::{

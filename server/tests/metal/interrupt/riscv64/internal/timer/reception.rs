@@ -9,7 +9,7 @@ use limen_server::entry::hook::Binding;
 use {
     metal::{
         interrupt::{
-            riscv64::internal::supervisor::Cause,
+            treaty::reception::supervisor::Cause,
             treaty::{StopTimer, TimerReceipt},
         },
         processor::treaty::{Interrupt, RuntimeTrap, Sources},

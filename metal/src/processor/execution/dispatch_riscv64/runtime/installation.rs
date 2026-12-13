@@ -1,7 +1,7 @@
 //! Native supervisor entry admission, installation and readback.
 
 use crate::{
-    interrupt::riscv64::internal::supervisor,
+    interrupt::treaty::reception::supervisor,
     processor::{
         execution::runtime::{InstallError, RuntimeTrap},
         executor::{

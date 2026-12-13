@@ -5,7 +5,7 @@
 #![reexport_test_harness_main = "collected"]
 
 use guest::platform;
-use metal::interrupt::riscv64::internal::supervisor::Supervisor;
+use metal::interrupt::treaty::reception::supervisor::Supervisor;
 
 #[path = "../../../../server/tests/metal/interrupt/riscv64/external/native_plic.rs"]
 mod plic;

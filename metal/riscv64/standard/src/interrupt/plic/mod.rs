@@ -3,7 +3,7 @@
 use metal::model::{Alignment, PhysicalRange};
 use metal::{
     description::devicetree::{Error, Node, NodeId, cell},
-    interrupt::riscv64::external::Barrier,
+    interrupt::treaty::reception::Barrier,
     memory::access::treaty::register::RegisterWindow,
 };
 
@@ -69,7 +69,7 @@ impl<'a> Domain<'a> {
     }
 }
 
-pub use metal::interrupt::riscv64::external::controller::Failure;
+pub use metal::interrupt::treaty::reception::controller::Failure;
 
 /// Legal programming range established for the admitted PLIC profile.
 #[derive(Clone, Copy)]

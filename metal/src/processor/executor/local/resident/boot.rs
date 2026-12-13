@@ -1,7 +1,7 @@
 //! Replace the Major's original entry observation after the native boot jump.
 use super::{Entry, Major, installed, machine, stack_pointer};
 use crate::{
-    interrupt::riscv64::internal::supervisor,
+    interrupt::treaty::reception::supervisor,
     memory::mmu::internal::riscv64::{context::Context, format::Format},
     processor::{executor::backend::entry::status, treaty::entry::EntryControl},
 };

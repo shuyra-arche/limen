@@ -1543,7 +1543,7 @@ pub(super) fn ipi_phase() -> &'static core::sync::atomic::AtomicU64 {
 pub(super) fn check_ipi(current: &Current, trap: &'static RuntimeTrap) {
     use core::sync::atomic::Ordering::{Acquire, Release};
     use metal::{
-        interrupt::riscv64::internal::ipi::Receiver,
+        interrupt::treaty::reception::ipi::Receiver,
         processor::treaty::{UserIpiError, UserIpiReturn},
     };
 

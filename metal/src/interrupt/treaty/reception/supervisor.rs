@@ -3,7 +3,7 @@
 use core::marker::PhantomData;
 
 #[doc(hidden)]
-pub use crate::interrupt::riscv::SupervisorOperations;
+pub use crate::interrupt::treaty::reception::registers::SupervisorOperations;
 
 /// Select the native supervisor interrupt registers for the linked Image.
 #[macro_export]
@@ -11,8 +11,8 @@ macro_rules! limen_supervisor_interrupts {
     ($registers:ty) => {
         #[unsafe(no_mangle)]
         static LIMEN_SUPERVISOR_INTERRUPTS:
-            $crate::interrupt::riscv64::internal::supervisor::SupervisorOperations =
-            $crate::interrupt::riscv64::internal::supervisor::SupervisorOperations::new::<
+            $crate::interrupt::treaty::reception::supervisor::SupervisorOperations =
+            $crate::interrupt::treaty::reception::supervisor::SupervisorOperations::new::<
                 $registers,
             >();
     };
@@ -25,16 +25,6 @@ pub enum Cause {
     External,
 }
 
-impl Cause {
-    fn mask(self) -> usize {
-        match self {
-            Self::Software => 1 << 1,
-            Self::Timer => 1 << 5,
-            Self::External => 1 << 9,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
     Context,
@@ -43,6 +33,7 @@ pub enum Error {
 
 /// Native operations belonging to the original supervisor reception source.
 struct Operations {
+    mask: fn(Cause) -> usize,
     valid: fn(u64) -> bool,
     enabled: fn() -> usize,
     set: fn(usize, bool),
@@ -73,14 +64,14 @@ impl Reception {
     }
 
     pub fn enabled(&self) -> bool {
-        (self.operations.enabled)() & self.cause.mask() != 0
+        (self.operations.enabled)() & (self.operations.mask)(self.cause) != 0
     }
 
     /// # Safety
     /// Hold the original line on its current hart, with the matching
     /// producer and entry ready before enabling delivery.
     pub unsafe fn set(&mut self, enabled: bool) {
-        (self.operations.set)(self.cause.mask(), enabled);
+        (self.operations.set)((self.operations.mask)(self.cause), enabled);
     }
 }
 
@@ -133,6 +124,7 @@ mod native {
     }
 
     static OPERATIONS: Operations = Operations {
+        mask: |cause| (LIMEN_SUPERVISOR_INTERRUPTS.mask)(cause),
         valid,
         enabled,
         set,
@@ -148,7 +140,6 @@ mod native {
             }
         }
 
-        #[cfg(limen_firmware = "sbi")]
         pub(crate) unsafe fn admit_software(hart: u64) -> Result<Self, Error> {
             let software = Self::new(hart, Cause::Software);
             if !software.valid() || software.enabled() || software.pending() {
@@ -157,7 +148,6 @@ mod native {
             Ok(software)
         }
 
-        #[cfg(limen_firmware = "sbi")]
         pub(crate) fn clear_software(&mut self) {
             unsafe { (LIMEN_SUPERVISOR_INTERRUPTS.clear_software)() };
         }
@@ -192,21 +182,25 @@ mod native {
         enabled() == 0
     }
 
+    pub(crate) fn decode(raw: usize) -> Option<Cause> {
+        (LIMEN_SUPERVISOR_INTERRUPTS.decode)(raw)
+    }
+
     pub(crate) fn observed_pending(cause: Cause) -> bool {
         let pending = unsafe { (LIMEN_SUPERVISOR_INTERRUPTS.pending)() };
-        pending & cause.mask() != 0
+        pending & (LIMEN_SUPERVISOR_INTERRUPTS.mask)(cause) != 0
     }
 
     pub(crate) fn enabled_covered(software: bool, timer: bool, external: bool) -> bool {
         let mut covered = 0;
         if software {
-            covered |= Cause::Software.mask();
+            covered |= (LIMEN_SUPERVISOR_INTERRUPTS.mask)(Cause::Software);
         }
         if timer {
-            covered |= Cause::Timer.mask();
+            covered |= (LIMEN_SUPERVISOR_INTERRUPTS.mask)(Cause::Timer);
         }
         if external {
-            covered |= Cause::External.mask();
+            covered |= (LIMEN_SUPERVISOR_INTERRUPTS.mask)(Cause::External);
         }
         enabled() & !covered == 0
     }
@@ -214,4 +208,4 @@ mod native {
 
 #[cfg(target_arch = "riscv64")]
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-pub(crate) use native::{Delivery, all_masked, enabled_covered, observed_pending};
+pub(crate) use native::{Delivery, all_masked, decode, enabled_covered, observed_pending};

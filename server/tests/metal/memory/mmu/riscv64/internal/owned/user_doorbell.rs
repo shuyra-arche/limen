@@ -25,7 +25,7 @@ use {
     },
     metal::{
         boot::treaty::write,
-        interrupt::riscv64::internal::ipi::Receiver,
+        interrupt::treaty::reception::ipi::Receiver,
         processor::treaty::{RuntimeTrap, UserDoorbell, UserIpiStorage, UserTimerStorage},
     },
     metal_riscv64::interrupt::timer::{State, Timer},

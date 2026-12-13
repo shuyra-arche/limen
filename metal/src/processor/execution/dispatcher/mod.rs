@@ -264,7 +264,7 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
     #[cfg(all(target_arch = "riscv64", limen_firmware = "sbi"))]
     pub fn request_ipi_stop(
         &self,
-        receiver: &mut crate::interrupt::riscv64::internal::ipi::Receiver,
+        receiver: &mut crate::interrupt::treaty::reception::ipi::Receiver,
         interrupt: Interrupt<'_>,
         occupancy: Occupancy,
     ) -> Result<(), DispatchError> {

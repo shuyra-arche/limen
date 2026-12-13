@@ -1,13 +1,12 @@
 //! An appointed User window on the original SBI software reception.
 
+use crate::interrupt::treaty::reception::supervisor;
 use crate::{
-    interrupt::riscv64::internal::ipi::{Error as ReceptionError, Receiver},
+    interrupt::treaty::reception::ipi::{Error as ReceptionError, Receiver},
     processor::execution::runtime::RuntimeTrap,
 };
 
 use super::user::{UserCapture, UserContinuation, UserError, UserReport, UserSource};
-
-const SOFTWARE_CAUSE: usize = (1 << (usize::BITS - 1)) | 1;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UserIpiError {
@@ -90,7 +89,7 @@ impl UserIpiCapture<'_> {
         if let Err(error) = self.receiver.mask() {
             return Err((self, error));
         }
-        if self.report().cause != SOFTWARE_CAUSE {
+        if supervisor::decode(self.report().cause) != Some(supervisor::Cause::Software) {
             return Ok(UserIpiReturn::Trap(self.capture));
         }
         if let Err(error) = self.receiver.acknowledge() {

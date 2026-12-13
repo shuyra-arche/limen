@@ -20,7 +20,7 @@ use {
         description::treaty::devicetree::DeviceTree,
         firmware::treaty::sbi::TimerService,
         interrupt::{
-            riscv64::internal::supervisor::{Reception, Supervisor},
+            treaty::reception::supervisor::{Reception, Supervisor},
             treaty::{AbsoluteTimer, TimerEffect},
         },
         processor::{

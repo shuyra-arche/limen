@@ -29,7 +29,7 @@ use {
         boot::treaty::write,
         firmware::treaty::sbi::TimerService,
         interrupt::{
-            riscv64::internal::ipi::Receiver,
+            treaty::reception::ipi::Receiver,
             treaty::{AbsoluteTimer, TimerEffect},
         },
     },

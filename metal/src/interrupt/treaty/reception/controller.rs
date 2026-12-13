@@ -1,5 +1,5 @@
 //! Access to a retained controller, its route and the original User claim.
-use super::{super::internal::supervisor::Reception, Barrier};
+use super::{Barrier, supervisor::Reception};
 use crate::{interrupt::treaty::Receive, memory::access::treaty::register::RegisterWindow};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Failure {

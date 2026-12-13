@@ -29,7 +29,7 @@ use {
     },
     metal::{
         interrupt::{
-            riscv64::internal::ipi::{Receiver, Wake},
+            treaty::reception::ipi::{Receiver, Wake},
             treaty::{Issuance, NotifyProcessor},
         },
         processor::treaty::{

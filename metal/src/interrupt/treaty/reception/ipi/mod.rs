@@ -7,7 +7,13 @@ pub enum Error {
     Firmware(isize),
 }
 
-#[cfg(limen_firmware = "sbi")]
+#[cfg(all(
+    target_arch = "riscv64",
+    any(limen_image = "elf", limen_image = "pecoff")
+))]
 mod receiver;
-#[cfg(limen_firmware = "sbi")]
+#[cfg(all(
+    target_arch = "riscv64",
+    any(limen_image = "elf", limen_image = "pecoff")
+))]
 pub use receiver::{Receiver, Wake};
