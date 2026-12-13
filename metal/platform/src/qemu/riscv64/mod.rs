@@ -1,6 +1,8 @@
 //! RV64 virt image placement for the SBI handoff.
 
 mod placement;
+// This QEMU machine supplies coherent Normal RAM for executable storage.
+pub use metal_riscv64::cache::CoherentRam as ImagePublication;
 pub use metal_riscv64::chrono::Time as CounterRegister;
 pub use metal_riscv64::device::Barrier as DeviceBarrier;
 pub use metal_riscv64::firmware::SupervisorEcall as SbiTransport;

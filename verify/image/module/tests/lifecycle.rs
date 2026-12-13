@@ -55,6 +55,8 @@ metal::limen_x86_execution!(metal_platform::qemu::machine::LongModeExecution);
 #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
 metal::limen_x86_translation!(metal_platform::qemu::machine::MmuRegisters);
 #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
+metal::limen_instruction_publication!(metal_platform::qemu::machine::ImagePublication);
+#[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
 metal_platform::qemu::machine::limen_xapic_registers!(
     metal_platform::qemu::machine::XapicRegisters
 );

@@ -1,6 +1,8 @@
 #![no_std]
 #![cfg_attr(all(target_arch = "riscv64", target_os = "none"), feature(fn_align))]
 
+#[cfg(target_arch = "riscv64")]
+pub mod cache;
 pub mod chrono;
 #[cfg(target_arch = "riscv64")]
 pub mod device;

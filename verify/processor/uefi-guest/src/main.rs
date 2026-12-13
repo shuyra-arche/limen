@@ -42,6 +42,8 @@ metal::limen_x86_execution!(machine::LongModeExecution);
 #[cfg(target_arch = "x86_64")]
 metal::limen_x86_translation!(machine::MmuRegisters);
 #[cfg(target_arch = "x86_64")]
+metal::limen_instruction_publication!(machine::ImagePublication);
+#[cfg(target_arch = "x86_64")]
 machine::limen_xapic_registers!(machine::XapicRegisters);
 #[cfg(target_arch = "aarch64")]
 metal::limen_cache_publication!(machine::CacheMaintenance);

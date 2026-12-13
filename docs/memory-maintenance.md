@@ -202,6 +202,33 @@ maintenance observation grows from 128 to 144 bytes to include the original
 request ID. ContentIndex remains 72 bytes. History cursor and result values
 are 24 and 208 bytes and live in caller storage.
 
+## Executable RAM publication
+
+The writer retains its exclusive mapping while initializing code.
+[`MappedRange::publish_image`](../metal/src/memory/access/treaty/ram.rs)
+passes that virtual range to the Image's
+[publication provider](../metal/src/memory/cache.rs). The provider must
+cover every admitted executable RAM mapping. Select a range-cleaning
+implementation if data visibility requires it, even on the same ISA.
+
+| QEMU profile | Writer operation | Local fetch synchronization |
+| --- | --- | --- |
+| RV64 virt | Order coherent RAM stores with `fence rw, rw` | `fence.i` |
+| x86_64 q35 | Order coherent RAM stores with `mfence` | Serialize with `CPUID` |
+| AArch64 virt | Clean the range to PoU with `dc cvau` and `dsb ish` | `dsb ish`, `ic iallu`, `dsb ish`, `isb` |
+
+Coherence is a platform and mapping prerequisite for the first two
+writer choices. A fence cannot clean a non-coherent cache. Device table
+publication has its own visibility point.
+
+The selected local translation provider synchronizes instruction fetch
+on the executing CPU after [executable leaf updates](../metal/src/memory/mmu/internal/installation.rs).
+Each [installed peer](../metal/src/memory/mmu/internal/usage/peer.rs)
+synchronizes before announcing installation. On a later edit the peer
+acquires the publication, synchronizes the tree and fetch, and acknowledges
+only if no newer edit dirtied its slot. A writer's return alone grants
+neither remote coverage nor permission to retire the old backing.
+
 ## Owned translation tables
 
 The Metal MMU tree holds stable node generations, child custody, structural
@@ -210,9 +237,17 @@ contract with the backend's structural format contract. Common walks and
 private subtree checks consume bounded entry-index paths. The backend supplies
 per-level layout, actual empty entries and exact branch matching.
 
-Internal MMU translates CPU addresses into index paths. It owns the 4 KiB
-geometry, native descriptors, leaf claims, root installation and restore,
-and hardware synchronization. Its `LocalTableError` retains the exact native
+The [TableFormat contract](../metal/src/memory/mmu/format.rs) accepts a
+layout for each level. For CPU trees, [InternalFormat](../metal/src/memory/mmu/internal/format.rs)
+and [DescriptorEncoding](../metal/src/memory/mmu/internal/encoding.rs) share a
+4 KiB table of 512 64-bit descriptors and a maximum depth of five levels.
+Widening that budget requires revisiting traversal, claim storage, path
+and node budgets and their tests. Server uses this CPU tree and its layout
+directly during boot.
+
+Internal MMU translates CPU addresses into index paths and manages leaf
+claims, root installation, restore and hardware synchronization.
+Its `LocalTableError` retains the exact native
 switch failure or the common structural, acquisition, material or return
 error. A root retains the original borrowed firmware
 branch alongside its exposure, under the same node protection. An empty

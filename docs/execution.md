@@ -571,9 +571,13 @@ retained when no business obligation remains until its actual IRQ is
 received, not converted to a fictitious successful clear. Ordinary native
 execution fixtures and RV64 Fund use these same production contracts.
 A StopTimer additionally revalidates the actual native comparison and
-receive path at covered entry. The resident StopSource preserves its
-original typed native failures while a Fund borrows the sealed operation
-without propagating a native type through Basis. RV64 and Arm supply real
+receive path at covered entry. The resident [StopSource](../metal/src/interrupt/treaty/source.rs)
+adapter requires a conversion into `StopFailure`, which carries the existing
+RV64, Arm and x86 failure families. [Fund](../server/src/cross/participation/funded.rs)
+borrows a `dyn StopTimer<Failure = StopFailure>` and propagates errors
+through `FundError::Timer`. A new failure family needs a faithful conversion
+or a separate adapter design that retains native diagnostics and recovery
+with the original owner. RV64 and Arm supply real
 absolute stop sources. An x86_64 DeadlineTimer uses the original admitted
 TSC and local APIC deadline MSR. The TSC nominal frequency can come from
 the complete architectural ratio or the actual KVM timing leaf in kHz,

@@ -4,6 +4,13 @@
 use core::{fmt::Write, panic::PanicInfo};
 pub use guest_support::{Purpose, declare, platform, run, scenario};
 
+#[cfg(any(
+    limen_handoff = "sbi",
+    all(limen_handoff = "uefi", target_arch = "x86_64")
+))]
+#[doc(hidden)]
+pub use metal_platform::qemu::machine::ImagePublication;
+
 mod input;
 pub use input::Cases;
 pub use limen_server::entry::boot::Boot;

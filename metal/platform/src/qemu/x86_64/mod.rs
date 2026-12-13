@@ -1,5 +1,7 @@
 //! Native providers for QEMU q35.
 
+// This QEMU machine supplies coherent Normal RAM for executable storage.
+pub use metal_x86_64::cache::CoherentRam as ImagePublication;
 pub use metal_x86_64::chrono::Tsc as CounterRegister;
 pub use metal_x86_64::device::Barrier as DeviceBarrier;
 pub use metal_x86_64::interrupt::xapic::LocalRegisters as XapicRegisters;

@@ -44,8 +44,12 @@ provider with `limen_arm_translation!` or `limen_x86_translation!`. RV64
 selects its provider through `limen_riscv_translation!` at major entry.
 Each selection covers observation, root preparation, actual installation
 and local maintenance together. The QEMU Server images bind device
-ordering through
-`limen_device_barrier!`. AArch64 separately binds `limen_cache_publication!`.
+ordering through `limen_device_barrier!`. RV64 and x86_64 bind their
+[executable RAM writer](memory-maintenance.md#executable-ram-publication)
+with `limen_instruction_publication!(machine::ImagePublication)`.
+AArch64 binds both operations of its cache provider with
+`limen_cache_publication!(machine::CacheMaintenance)`, which includes
+the writer binding. Supply exactly one writer when publishing code.
 UEFI hands off its statically supplied `MajorMaterial`.
 AArch64 images select the native major and minor EL1 entry with
 `limen_arm_startup!(metal_platform::qemu::machine::El1Startup)`. This selection
