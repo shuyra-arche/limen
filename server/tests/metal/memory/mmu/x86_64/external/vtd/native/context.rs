@@ -18,7 +18,7 @@ use {
 static QUALIFICATION: Qualification = Qualification::new();
 
 static mut SOURCE: MaybeUninit<RequesterSlot> = MaybeUninit::uninit();
-static mut DRIVER: MaybeUninit<Endpoint> = MaybeUninit::uninit();
+static mut DRIVER: MaybeUninit<external_context::Endpoint<Endpoint>> = MaybeUninit::uninit();
 
 pub(super) fn check(boot: &Boot<'_>, controller: Controller<'static>, primary: Endpoint) {
     let unit = controller.unit();
@@ -28,7 +28,7 @@ pub(super) fn check(boot: &Boot<'_>, controller: Controller<'static>, primary: E
     let acpi = boot.acpi().unwrap();
     let (function, endpoint) = primary.into_stopped(boot, REQUESTER);
     let ecam = function.physical();
-    let driver = unsafe { &mut *(&raw mut DRIVER) }.write(endpoint);
+    let driver = unsafe { &mut *(&raw mut DRIVER) }.write(external_context::Endpoint(endpoint));
     let original_driver = ptr::from_mut(driver).cast::<()>();
     use limen_server::cross::custody::external::{Provided, RootSlot};
     static mut NATIVE: MaybeUninit<Controller<'static>> = MaybeUninit::uninit();

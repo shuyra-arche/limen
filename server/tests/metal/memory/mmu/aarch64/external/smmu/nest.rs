@@ -35,7 +35,7 @@ static mut SEQUENCE: Sequence = Sequence::FRESH;
 static mut WINDOW: MaybeUninit<RegisterWindow<'static>> = MaybeUninit::uninit();
 static mut COMMANDS: Ring = Ring::EMPTY;
 static mut SLOT: MaybeUninit<external::RequesterSlot> = MaybeUninit::uninit();
-static mut DRIVER: MaybeUninit<pci::edu::Edu> = MaybeUninit::uninit();
+static mut DRIVER: MaybeUninit<external_context::Endpoint<pci::edu::Edu>> = MaybeUninit::uninit();
 static mut PROVIDED_CONTROLLER: MaybeUninit<Provider<true>> = MaybeUninit::uninit();
 static mut PROVIDED_ROOT: external::RootSlot<CellPage, Provider<true>> = external::RootSlot::new();
 
@@ -150,11 +150,14 @@ pub fn check<const PROVIDED: bool>(boot: Boot<'_>) {
             (&mut *(&raw mut PROVIDED_CONTROLLER)).write(Provider {
                 controller,
                 lost_acknowledgement: false,
+                withdrawals: 0,
+                lost_withdrawal: None,
             })
         };
         let original_pointer = ptr::from_ref(original).addr();
         let source = admit(&tree, host, external::Provided::new(original), edu.source);
-        let driver = unsafe { (&mut *(&raw mut DRIVER)).write(edu.device) };
+        let driver =
+            unsafe { (&mut *(&raw mut DRIVER)).write(external_context::Endpoint(edu.device)) };
         unsafe { source.attach_command(driver) }.ok().unwrap();
         let root_pointer = (&raw mut PROVIDED_ROOT).addr();
         let mut root_store = Some(unsafe { &mut *(&raw mut PROVIDED_ROOT) });
@@ -162,6 +165,11 @@ pub fn check<const PROVIDED: bool>(boot: Boot<'_>) {
             &boot,
             source,
             format,
+            Some(nest::Error::External(
+                metal::memory::mmu::external::usage::Error::Provider(
+                    smmu::Error::Unconfirmed as u32,
+                ),
+            )),
             |nest, management, root, initial, rights| {
                 let slot = root_store.take().expect("original root supply");
                 let root_id = root.id();
@@ -208,6 +216,9 @@ pub fn check<const PROVIDED: bool>(boot: Boot<'_>) {
         let controller = original.controller.into_original();
         assert_eq!(ptr::from_ref(controller).addr(), original_pointer);
         assert!(controller.lost_acknowledgement);
+        assert_eq!(controller.withdrawals, 2);
+        assert!(controller.lost_withdrawal.is_none());
+        diagnostic::write("PASS provided-smmuv3 withdrawal-recovered=1 withdrawals=2\n");
         finish(
             &mut controller.controller,
             original.function,
@@ -229,7 +240,8 @@ pub fn check<const PROVIDED: bool>(boot: Boot<'_>) {
         let controller = Provided::new(original);
         let root_slot = unsafe { &mut *(&raw mut ROOT) };
         let source = admit(&tree, host, controller, edu.source);
-        let driver = unsafe { (&mut *(&raw mut DRIVER)).write(edu.device) };
+        let driver =
+            unsafe { (&mut *(&raw mut DRIVER)).write(external_context::Endpoint(edu.device)) };
         unsafe { source.attach_command(driver) }.ok().unwrap();
         external_context::check(&boot, source, format, root_slot);
         assert!(source.detach_command().unwrap().drained());

@@ -347,3 +347,28 @@ uses rather than assuming removal is safe. Tests, benches and independent
 Guests must be checked separately from Provider and Server paths. This
 inventory records the evidence available now and preserves those open
 questions without changing an API, Server policy, algorithm or dependency.
+
+## Requester recovery and DMA ownership
+
+The [typed collector](../../tools/metal-audit/README.md#compiler-resolved-expression-witnesses)
+supplements the frozen reference pass. The entries below identify the receiver
+or field owner even when a call goes through a re-export. No public path or
+signature moves in this change.
+
+| Receiver or field | Caller and responsibility |
+| --- | --- |
+| `Root::begin_native`, `Usage::{tree_id,binding,phase,observe_native,withdraw_native,into_withdrawn_tree}` | [Typed owner](../../metal/src/memory/mmu/external/usage/controller/typed.rs) keeps the frozen root on admission, recovers its exact command and returns the tree only from Withdrawn. |
+| `BindingControl::{begin_binding,begin_retirement,observe_change}` | [Primary](../../metal/src/memory/mmu/external/usage/binding.rs) and [peer](../../metal/src/memory/mmu/external/usage/controller/peer.rs) store an admitted command before reporting its uncertainty. Confirmation must match the original effect. An idle peer has no retained binding. Missing diagnostic detail alone cannot establish idleness. |
+| `RequesterPeer::{function,driver}`, `Peer::{new,function,input,binding,pending,retained,into_control}` | [Server group](../../server/src/cross/custody/external/group.rs) checks both firmware routes and observes both claims. Metal holds the peer driver and ECAM function through stop and return. |
+| `Peer::{ready,supports,stopped,claim,cancel_unissued,issue_claimed}` | [Command admission](../../server/src/cross/custody/external/command.rs) reserves the selected drains under the original Turn. Only a peer that has not reached enable may cancel its claim after primary failure. |
+| `CommandControl::{submit,drained}`, `Peer::drain`, `EcamBusMaster::{enabled,stop}` | [Requester advancement](../../server/src/cross/custody/external/link.rs) retains the primary claim across repeated close, uncertain issue and failed stop. Both independent drain checks precede native withdrawal. [Projection removal](../../server/src/cross/custody/external/view.rs) and [tree retirement](../../server/src/cross/custody/external/retirement.rs) still require their own conditions. |
+
+The [UEFI transfer fixture](../../server/tests/metal/memory/mmu/external_context.rs)
+withholds endpoint acknowledgement after EDU completion. It checks that the
+same association, root, mapping, exclusion, driver and allowance stay held.
+It loses one write acknowledgement after issue and counts actual submissions.
+The [supplied SMMUv3 provider](../../server/tests/metal/memory/mmu/aarch64/external/smmu/provided.rs)
+also loses the first withdrawal acknowledgement and checks the next observation
+against the retained command. RV64 uses its existing two-member
+[EDU controls](../../server/tests/metal/memory/mmu/riscv64/internal/owned/device.rs).
+The fixtures exclude autonomous access, ATS and unmodelled fabric traffic.

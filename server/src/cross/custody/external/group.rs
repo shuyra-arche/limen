@@ -113,7 +113,7 @@ impl RequesterSlot {
         let binding = peer.binding();
         Ok(RequesterPairObservation {
             peer: binding,
-            pending: [current.command_pending, peer.pending()],
+            pending: [current.primary_pending(), peer.pending()],
         })
     }
 

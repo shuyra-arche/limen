@@ -45,8 +45,28 @@ pub enum RequesterProgress {
 pub(super) struct Association {
     pub(super) original: RequesterAssociation,
     pub(super) projection: Option<ViewId>,
-    pub(super) withdrawing: bool,
-    pub(super) command_pending: bool,
+    pub(super) activity: Activity,
+}
+
+/// A primary command always closes admission. The peer retains its own
+/// independent drain claim, including for a peer-only submission.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Activity {
+    Open,
+    DrainingPrimary,
+    Closing,
+}
+
+impl Association {
+    fn close(&mut self) {
+        if self.activity == Activity::Open {
+            self.activity = Activity::Closing;
+        }
+    }
+
+    pub(super) fn primary_pending(&self) -> bool {
+        self.activity == Activity::DrainingPrimary
+    }
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -100,7 +120,7 @@ impl Resident {
             self.position = Position::Vacant;
         }
         if let Some(active) = self.position.association_mut() {
-            active.withdrawing = true;
+            active.close();
         }
     }
 }
@@ -285,7 +305,7 @@ impl RequesterSlot {
             .and_then(|resident| resident.position.association_mut())
             .filter(|a| a.original == original)
             .ok_or(Error::Gone)?;
-        association.withdrawing = true;
+        association.close();
         Ok(())
     }
 
@@ -516,8 +536,7 @@ impl Custody {
             local.position = Position::Occupied(Association {
                 original,
                 projection,
-                withdrawing: false,
-                command_pending: false,
+                activity: Activity::Open,
             });
             Ok(original)
         })?
@@ -548,7 +567,7 @@ impl Custody {
             .position
             .association_mut()
             .expect("checked association");
-        let primary_drained = if primary.command_pending {
+        let primary_drained = if primary.primary_pending() {
             if local
                 .command
                 .as_mut()
@@ -556,9 +575,9 @@ impl Custody {
                 .drained()
             {
                 local.control.function.stop().map_err(|_| Error::State)?;
-                primary.command_pending = false;
+                primary.activity = Activity::Closing;
             }
-            !primary.command_pending
+            !primary.primary_pending()
         } else {
             if local.control.function.enabled().map_err(|_| Error::State)? {
                 return Err(Error::Busy);
@@ -640,13 +659,17 @@ impl Custody {
                 .position
                 .association_mut()
                 .expect("checked source association");
-            association.withdrawing |= !scope_open
+            if !scope_open
                 || !projected
                 || !open
                 || member.stage == crate::basis::nest::deck::link::Stage::Closing
                 || parent != Phase::Living
-                || !context_open;
-            if association.withdrawing {
+                || !context_open
+            {
+                association.close();
+            }
+            let closing = association.activity != Activity::Open;
+            if closing {
                 state.close_link(relation_slot, original.id())?;
             }
             let controller = &mut local.control.controller;
@@ -654,20 +677,20 @@ impl Custody {
             if phase == UsePhase::Active
                 && let Some(peer) = &mut local.peer
             {
-                match custody.advance_peer(peer, controller, association.withdrawing) {
+                match custody.advance_peer(peer, controller, closing) {
                     Ok(true) => {}
                     Ok(false) => {
                         return Ok(RequesterProgress::Pending);
                     }
                     Err(error) => {
-                        association.withdrawing = true;
+                        association.close();
                         state.close_link(relation_slot, original.id())?;
                         return Err(error.into());
                     }
                 }
             }
             match phase {
-                UsePhase::Active if association.withdrawing => {
+                UsePhase::Active if closing => {
                     // The original source is stopped. Any accepted request
                     // has passed its independent retained drain above.
                     unsafe { custody.begin_withdrawal(controller) }?;

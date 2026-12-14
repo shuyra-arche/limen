@@ -172,7 +172,8 @@ fn nest(
     endpoint: Endpoint,
 ) {
     static mut SLOT: MaybeUninit<RequesterSlot> = MaybeUninit::uninit();
-    static mut DRIVER: MaybeUninit<Endpoint> = MaybeUninit::uninit();
+    static mut DRIVER: MaybeUninit<crate::external_context::Endpoint<Endpoint>> =
+        MaybeUninit::uninit();
     let (function, driver) = endpoint.into_stopped(boot, REQUESTER);
     let acpi = boot.acpi().unwrap();
     let ecam = acpi.pci_ecam_function(0, REQUESTER).unwrap().unwrap();
@@ -200,12 +201,16 @@ fn nest(
             .map_err(|(_, error)| error)
             .unwrap();
     let slot = unsafe { (&mut *(&raw mut SLOT)).write(slot) };
-    let driver = unsafe { (&mut *(&raw mut DRIVER)).write(driver) };
+    let driver =
+        unsafe { (&mut *(&raw mut DRIVER)).write(crate::external_context::Endpoint(driver)) };
+    let original_driver = core::ptr::from_mut(driver).addr();
     unsafe { slot.attach_command(driver) }
         .map_err(|(_, error)| error)
         .unwrap();
     crate::external_context::check(boot, slot, Format::new(1).unwrap(), root_slot);
-    slot.detach_command().unwrap();
+    let driver = slot.detach_command().unwrap();
+    assert_eq!(core::ptr::from_mut(driver).addr(), original_driver);
+    assert!(driver.drained());
     let mut returned = slot.reclaim::<Provided<Controller>>().unwrap();
     let controller = returned.controller.into_original();
     assert_eq!(
