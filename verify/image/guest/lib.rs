@@ -16,7 +16,7 @@ pub use input::Cases;
 pub use limen_server::entry::boot::Boot;
 #[cfg(limen_handoff = "sbi")]
 #[doc(hidden)]
-pub use metal::limen_riscv_major;
+pub use metal::boot::assembly::limen_riscv_major;
 #[cfg(limen_handoff = "uefi")]
 #[doc(hidden)]
 pub use metal::processor::assembly::limen_processor_registers;

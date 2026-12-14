@@ -34,8 +34,9 @@ Only the machine adapter supplies hardware retirement evidence.
 
 On RV64 the image links its materials with `limen_riscv_major!` and supplies
 the protection, local registers, SBI transport and MMU operations selected by
-its Platform. It selects local interrupt and Sstc registers with
-`limen_supervisor_interrupts!`.
+its Platform. It selects local interrupt registers with
+`limen_supervisor_interrupts!`. An Sstc comparator provider is selected
+independently by `Timer::admit_sstc<R>` when that timer is admitted.
 OpenSBI enters one major Hart. The entry loads the linked stack pointer and
 installs the diagnostic vector, then clears BSS using registers alone before
 calling Rust.
@@ -53,6 +54,12 @@ uses the provider's `instructions` operation. This does not redirect native
 Backend calls: SMMU table publication and startup-record cleaning retain
 their own selection. Supply exactly one writer when publishing code; the
 full macro already defines it. See the [actual publication paths](memory-maintenance.md#publication-selection).
+
+The RV64 major construction macro lives under `metal::boot::assembly`.
+It selects the Image's providers and defines its original resident materials;
+`MajorMaterial`, `Admission` and the UEFI handoff remain in `boot::treaty`.
+The root `metal::limen_riscv_major!` path and the hidden Treaty type aliases
+remain available. The macro uses the canonical Processor entry and SBI types.
 
 Processor selection macros live under `metal::processor::assembly`; the
 RV64 supervisor register selection lives under `metal::interrupt::assembly`.

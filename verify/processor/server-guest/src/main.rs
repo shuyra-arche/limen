@@ -38,7 +38,7 @@ metal::memory::access::assembly::limen_device_barrier!(
 metal::memory::access::assembly::limen_instruction_publication!(
     metal_platform::qemu::riscv64::ImagePublication
 );
-metal::limen_riscv_major!(
+metal::boot::assembly::limen_riscv_major!(
     stack: 64 * 1024,
     supply: limen_server::utils::sync::treaty::Supply<{NODES}>,
     protection: ProcessorMasking,
