@@ -677,12 +677,17 @@ unsafe extern "C" fn single(_window: *mut (), _pause: Pause, _seed: usize) -> us
     naked_asm!(
         "fmv.x.w t0, f8",
         "bnez t0, 3f",
-        "fmv.w.x f0, a2",
-        "addi t0, a2, 8",
-        "fmv.w.x f8, t0",
-        "addi t0, a2, 31",
-        "fmv.w.x f31, t0",
-        "li t0, 0x21",
+        // Use the full native width, with a distinct value per Unit and register.
+        r#"
+        li t2, 0x3f000000
+        slli t1, a2, 5
+        add t2, t2, t1
+        .irp i,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+        addi t0, t2, \i
+        fmv.w.x f\i, t0
+        .endr
+        "#,
+        "addi t0, a2, 0x20",
         "csrw fcsr, t0",
         ".global limen_test_extension_single_begin",
         "limen_test_extension_single_begin:",
@@ -693,16 +698,18 @@ unsafe extern "C" fn single(_window: *mut (), _pause: Pause, _seed: usize) -> us
         "csrci sstatus, 2",
         ".global limen_test_extension_single_end",
         "limen_test_extension_single_end:",
-        "fmv.x.w t0, f0",
-        "bne t0, a2, 3f",
-        "fmv.x.w t0, f8",
-        "addi t1, a2, 8",
-        "bne t0, t1, 3f",
-        "fmv.x.w t0, f31",
-        "addi t1, a2, 31",
-        "bne t0, t1, 3f",
+        r#"
+        li t2, 0x3f000000
+        slli t1, a2, 5
+        add t2, t2, t1
+        .irp i,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+        fmv.x.w t0, f\i
+        addi t1, t2, \i
+        bne t0, t1, 3f
+        .endr
+        "#,
         "csrr t0, fcsr",
-        "li t1, 0x21",
+        "addi t1, a2, 0x20",
         "bne t0, t1, 3f",
         "mv a0, a2",
         "ret",
@@ -722,23 +729,36 @@ unsafe extern "C" fn combined(_window: *mut (), _pause: Pause, _seed: usize) -> 
         "vsetvli t0, zero, e8, m1, ta, ma",
         "vmv.x.s t0, v8",
         "bnez t0, 3f",
-        "fmv.d.x f0, a2",
-        "addi t0, a2, 8",
-        "fmv.d.x f8, t0",
-        "addi t0, a2, 31",
-        "fmv.d.x f31, t0",
-        "li t0, 0x21",
+        // Use the full native width, with a distinct value per Unit and register.
+        r#"
+        li t2, 0x3ff0000000000000
+        slli t1, a2, 5
+        add t2, t2, t1
+        .irp i,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+        addi t0, t2, \i
+        fmv.d.x f\i, t0
+        .endr
+        "#,
+        "addi t0, a2, 0x20",
         "csrw fcsr, t0",
-        "vsetvli t0, zero, e8, m1, ta, ma",
-        "vmv.v.x v0, a2",
-        "addi t0, a2, 8",
-        "vmv.v.x v8, t0",
-        "addi t0, a2, 31",
-        "vmv.v.x v31, t0",
-        "li t0, 5",
-        "csrw vcsr, t0",
-        "li t0, 1",
-        "csrw vstart, t0",
+        // Fill every byte before reducing VL. Tail bytes and the prefix
+        // before vstart still belong to the suspended register image.
+        r#"
+        vsetvli t0, zero, e8, m1, ta, ma
+        slli t2, a2, 5
+        .irp i,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+        addi t1, t2, \i
+        vid.v v\i
+        vadd.vx v\i, v\i, t1
+        .endr
+        sub t0, t0, a2
+        andi t1, a2, 3
+        slli t1, t1, 6
+        vsetvl zero, t0, t1
+        xori t0, a2, 4
+        csrw vcsr, t0
+        csrw vstart, a2
+        "#,
         ".global limen_test_extension_combined_begin",
         "limen_test_extension_combined_begin:",
         "csrsi sstatus, 2",
@@ -748,40 +768,55 @@ unsafe extern "C" fn combined(_window: *mut (), _pause: Pause, _seed: usize) -> 
         "csrci sstatus, 2",
         ".global limen_test_extension_combined_end",
         "limen_test_extension_combined_end:",
-        "fmv.x.d t0, f0",
-        "bne t0, a2, 3f",
-        "fmv.x.d t0, f8",
-        "addi t1, a2, 8",
-        "bne t0, t1, 3f",
-        "fmv.x.d t0, f31",
-        "addi t1, a2, 31",
-        "bne t0, t1, 3f",
+        r#"
+        li t2, 0x3ff0000000000000
+        slli t1, a2, 5
+        add t2, t2, t1
+        .irp i,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+        fmv.x.d t0, f\i
+        addi t1, t2, \i
+        bne t0, t1, 3f
+        .endr
+        "#,
         "csrr t0, fcsr",
-        "li t1, 0x21",
+        "addi t1, a2, 0x20",
         "bne t0, t1, 3f",
+        // Read all controls before any vector instruction can clear vstart.
         "csrr t0, vstart",
-        "li t1, 1",
-        "bne t0, t1, 3f",
+        "bne t0, a2, 3f",
         "csrr t0, vcsr",
-        "li t1, 5",
+        "xori t1, a2, 4",
         "bne t0, t1, 3f",
         "csrr t0, vl",
         "csrr t1, vlenb",
-        "bne t0, t1, 3f",
+        "sub t2, t1, a2",
+        "bne t0, t2, 3f",
         "csrr t0, vtype",
-        "li t1, 0xc0",
-        "bne t0, t1, 3f",
-        "csrw vstart, zero",
-        "vmv.x.s t0, v0",
-        "bne t0, a2, 3f",
-        "vmv.x.s t0, v8",
-        "addi t1, a2, 8",
-        "bne t0, t1, 3f",
-        "vmv.x.s t0, v31",
-        "addi t1, a2, 31",
-        "bne t0, t1, 3f",
+        "andi t2, a2, 3",
+        "slli t2, t2, 6",
+        "bne t0, t2, 3f",
+        // Inspect each register independently of the provider's eight-register
+        // transfers. The two fixtures need one 16- or 32-byte stack slot.
+        r#"
+        csrw vstart, zero
+        sub sp, sp, t1
+        slli t2, a2, 5
+        .irp i,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+        vs1r.v v\i, (sp)
+        addi t3, t2, \i
+        li t4, 0
+        4: add t5, sp, t4
+        lbu t0, 0(t5)
+        add t5, t3, t4
+        bne t0, t5, 5f
+        addi t4, t4, 1
+        bltu t4, t1, 4b
+        .endr
+        add sp, sp, t1
+        "#,
         "mv a0, a2",
         "ret",
+        "5: add sp, sp, t1",
         "3: li a0, 0",
         "ret",
         ".option pop",
