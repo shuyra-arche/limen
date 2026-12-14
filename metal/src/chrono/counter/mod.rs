@@ -5,7 +5,7 @@ use core::{marker::PhantomData, num::NonZeroU64};
 use crate::memory::access::treaty::register::RegisterWindow;
 use crate::processor::treaty::ProcessorId;
 
-use super::treaty::counter::Register;
+use super::Register;
 
 pub(super) mod rate;
 
@@ -65,6 +65,11 @@ impl Counter {
 
     pub(super) const fn frequency(&self) -> NonZeroU64 {
         self.frequency
+    }
+
+    // Equal rates and processor IDs do not identify the same admission.
+    pub(super) fn same_source(&self, other: &Self) -> bool {
+        core::ptr::eq(self, other)
     }
 
     pub(super) fn observe(&self, current: ProcessorId) -> Option<u64> {
