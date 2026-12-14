@@ -54,7 +54,9 @@ pub(in crate::memory::mmu::internal) mod words {
         memory::mmu::{
             internal::{
                 Usage,
+                control::Domain,
                 riscv64::{context::Context, format::Format},
+                user_buffer::UserBuffer,
             },
             treaty::TableMaterial,
         },
@@ -204,21 +206,20 @@ pub(in crate::memory::mmu::internal) mod words {
         }
     }
 
-    impl crate::memory::mmu::internal::user_buffer::UserBuffer for Domain {
+    impl UserBuffer for Domain {
         const SUPPORTED: bool = true;
 
-        fn appoint<const N: usize, M: crate::memory::mmu::treaty::TableMaterial>(
-            usage: &crate::memory::mmu::internal::Usage<'_, '_, M>,
-            (address, owned): (crate::model::InternalAddress, crate::model::PhysicalRange),
+        fn appoint<const N: usize, M: TableMaterial>(
+            usage: &Usage<'_, '_, M>,
+            (address, owned): (InternalAddress, PhysicalRange),
             write: bool,
             mode: M::Mode,
-        ) -> Result<usize, crate::memory::mmu::table::TableError<M::Error>> {
+        ) -> Result<usize, TableError<M::Error>> {
             usage.user_words::<N>(address, owned, write, true, mode)
         }
 
         unsafe fn read_initial<const N: usize>(address: usize) -> Option<[u64; N]> {
-            copy_profile()
-                .then(|| unsafe { load_words(address) })
+            copy_profile().then(|| unsafe { load_words(address) })
         }
 
         unsafe fn write_initial(address: usize, words: &[u64]) -> bool {
