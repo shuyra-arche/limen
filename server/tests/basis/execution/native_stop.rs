@@ -193,6 +193,14 @@ fn recoverable(current: &mut Current) -> u64 {
     assert_eq!(original.processor(), resumed.processor());
     assert_eq!(original.admission(), resumed.admission());
     assert_ne!(original, resumed);
+
+    // The second switch saves an ordinary call inside the resumed stack.
+    // Replaying the old IRQ frame would return here under the wrong occupancy.
+    current.yield_now().unwrap();
+    let last = current.occupancy().unwrap();
+    assert_eq!(last.processor(), original.processor());
+    assert_eq!(last.admission(), original.admission());
+    assert_ne!(last, resumed);
     RETURNED
 }
 
@@ -257,6 +265,22 @@ fn check_recovery(
     assert!(local.stopped().unwrap().cooperative());
     vacate(resumed);
     clear_inherited(counter(), timer);
+
+    // There is no new stop coverage. Only the cooperative save can enter.
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
+    let last = occupancy_entry::enter(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!((last.unit(), last.admission()), (unit, admitted));
+    assert_ne!(last, resumed);
+    assert_ne!(last, stopped);
+    assert!(local.stopped().unwrap().cooperative());
+    vacate(last);
     ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(
         execution.units.reap(unit),
