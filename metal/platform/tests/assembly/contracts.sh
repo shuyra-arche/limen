@@ -53,20 +53,34 @@ edition = "2024"
 publish = false
 
 [workspace]
+resolver = "3"
 
-[lib]
-path = "$fixtures/$fixture.rs"
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
 
 [dependencies]
 metal-platform = { path = "$root/metal/platform" }
 EOF
     if [[ "$direct_metal" == yes ]]; then
         printf 'metal = { path = "%s/metal" }\n' "$root" >>"$dir/Cargo.toml"
+    fi
+    # A writer bin must not implicitly compile the Major library without
+    # its probe cfg, especially on the two non-SBI targets.
+    if [[ "$fixture" == writer ]]; then
         cat >>"$dir/Cargo.toml" <<EOF
 
 [[bin]]
 name = "writer"
 path = "$fixtures/writer.rs"
+EOF
+    else
+        cat >>"$dir/Cargo.toml" <<EOF
+
+[lib]
+path = "$fixtures/$fixture.rs"
 EOF
     fi
     cp "$root/Cargo.lock" "$dir/Cargo.lock"
@@ -75,9 +89,13 @@ EOF
         --filter-platform "$target" >"$dir/metadata.json"
 }
 consumer platform-binding-probe bindings no
-consumer platform-material-probe major yes
+if [[ "$target" == riscv64gc-unknown-none-elf ]]; then
+    consumer platform-material-probe major yes
+fi
+consumer platform-writer-probe writer yes
 binding="$scratch/platform-binding-probe/Cargo.toml"
 material="$scratch/platform-material-probe/Cargo.toml"
+writer_manifest="$scratch/platform-writer-probe/Cargo.toml"
 cargo_args=(--locked --target "$target" --target-dir "$root/target"
     "${cargo_profile[@]}" --message-format=json)
 probe_flags=(-Dwarnings -Cpanic=abort -Ccodegen-units=1
@@ -153,7 +171,7 @@ fi
 # invocation, with only the writer selection changed. Never execute either.
 writer() {
     local probe=$1
-    cargo rustc --manifest-path "$material" "${cargo_args[@]}" --bin writer \
+    cargo rustc --manifest-path "$writer_manifest" "${cargo_args[@]}" --bin writer \
         -- "${probe_flags[@]}" --cfg "probe=\"$probe\"" "${link_flags[@]}" \
         >"$scratch/messages.jsonl" 2>"$scratch/stderr.log"
 }
