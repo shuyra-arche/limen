@@ -224,15 +224,20 @@ images exercise the same peer switch and return their original supplies.
 The interrupt variant substitutes supervisor reception registers and checks external
 line enable and disable on the original hart. Both images use the same
 PLIC receiver, complete the UART and RTC claims with the original source
-and context, and reject stale evidence. The Sstc variant selects the direct
+and context, and reject stale evidence. The second UART completion must
+reject both observation and actual platform acceptance from the prior round
+without losing the current claim. The Sstc variant selects the direct
 comparator independently at `Timer::admit_sstc::<R>`. Two providers use the
 same non-generic Timer in sequence after the original line becomes idle.
 Before either provider is used, another real CPU's description must be
 rejected without a comparator access. An independently admitted SBI TIME
 owner then clears and returns the same line without calling either Sstc provider.
-They check actual register accesses separately at admission, arm, coverage,
-advance and clear, and retain the ordinary two-IRQ consumer. Read counts
-must advance at the required observations; each admitted write occurs once.
+Each provider also rejects a deadline issued by a second Clock on the same
+hart and timebase. Arm, advance and rearm must leave the original comparison
+and access counts unchanged on rejection. The tests check register accesses
+at admission, arm, coverage, advance and clear, and retain the ordinary
+two-IRQ consumer. Read counts must advance at each required observation.
+Each admitted write occurs once.
 All observations use the real CSR values. `sign-sbi-deadline` separately runs
 the existing SBI TIME path with Sstc disabled. These cases do not substitute
 the physical controller or prove the other targets or non-coherent RAM.
