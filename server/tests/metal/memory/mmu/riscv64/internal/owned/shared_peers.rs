@@ -172,13 +172,13 @@ fn take_context(
     rendezvous: &Rendezvous,
     control: metal::memory::mmu::treaty::LocalContext<'static>,
 ) {
-    rendezvous.receive(Step::AcceptContext);
+    let transfer = rendezvous.receive_offer(Step::AcceptContext, &TRANSFER);
     let Transfer {
         nest,
         id,
         physical,
         previous,
-    } = *unsafe { TRANSFER.load(Acquire).as_ref() }.unwrap();
+    } = *unsafe { transfer.as_ref() }.unwrap();
     static mut CONTROL: MaybeUninit<metal::memory::mmu::treaty::LocalContext<'static>> =
         MaybeUninit::uninit();
     static mut SLOT: MaybeUninit<DeckSlot> = MaybeUninit::uninit();
@@ -223,6 +223,20 @@ pub(super) fn advance(index: usize, step: Step) {
 }
 
 impl Rendezvous {
+    // Withdrawal ended the first assignment. The Major runs independent
+    // scenarios before publishing the next one-shot offer to this hart.
+    // Bound the command from publication and its acknowledgement from issue.
+    fn receive_offer<T>(&self, step: Step, slot: &AtomicPtr<T>) -> *const T {
+        loop {
+            let offer = slot.load(Acquire);
+            if !offer.is_null() {
+                self.receive(step);
+                return offer;
+            }
+            core::hint::spin_loop();
+        }
+    }
+
     fn receive(&self, step: Step) {
         smp::await_condition(
             || self.command.load(Acquire) == step as usize,
@@ -284,8 +298,7 @@ fn worker(hart: usize, argument: usize) -> ! {
     rendezvous.acknowledge(Step::Withdraw);
 
     if delay_install {
-        rendezvous.receive(Step::ClaimReplacement);
-        let original = rendezvous.replacement.load(Acquire);
+        let original = rendezvous.receive_offer(Step::ClaimReplacement, &rendezvous.replacement);
         // The Major publishes a distinct, permanently prepaid Peer slot.
         let replacement = unsafe { original.as_ref() }.unwrap();
         let mut pending = unsafe { replacement.bind(&mut control) }.unwrap();
