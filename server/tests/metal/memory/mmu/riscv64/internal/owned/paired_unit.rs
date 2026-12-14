@@ -34,7 +34,7 @@ use {
             internal::{Peer, PeerSlots},
             treaty::{LocalContext, SwitchError},
         },
-        processor::treaty::{Dispatchers, Minor, RiscvCpus, RuntimeEntry, Stack, Startup},
+        processor::treaty::{Dispatchers, LaunchRecord, RiscvCpus, RuntimeEntry, Stack, Startup},
     },
     metal_riscv64::chrono::description::RiscvTimebase,
 };
@@ -51,9 +51,9 @@ static mut SHARED: [SharedStack; 2] = [const { SharedStack(Stack::new()) }; 2];
 static mut STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static BOOT_STACKS: [Stack<{ 32 * 1024 }>; 2] = [const { Stack::new() }; 2];
 static LOCALS: [LocalStorage<22>; 2] = [const { LocalStorage::with_idle(Supply::new()) }; 2];
-static MINORS: [Minor; 2] = [
-    Minor::new(&BOOT_STACKS[0], &LOCALS[0]),
-    Minor::new(&BOOT_STACKS[1], &LOCALS[1]),
+static MINORS: [LaunchRecord; 2] = [
+    LaunchRecord::new(&BOOT_STACKS[0], &LOCALS[0]),
+    LaunchRecord::new(&BOOT_STACKS[1], &LOCALS[1]),
 ];
 
 static mut PEERS: SharedPeers<2> = SharedPeers::new();

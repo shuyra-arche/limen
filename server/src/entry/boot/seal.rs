@@ -20,7 +20,7 @@ use {
             },
         },
     },
-    metal::processor::treaty::{self, DispatchSet, Dispatchers, Major, ProcessorId},
+    metal::processor::treaty::{self, DispatchSet, Dispatchers, InitialEntry, ProcessorId},
 };
 
 /// The founding authority remaining after the original inputs and first
@@ -59,7 +59,7 @@ impl Seal {
     /// The normal founding and Submit paths can already leave K Ready.
     pub fn establish<const A: usize, const P: usize, const S: usize, const D: usize>(
         &mut self,
-        major: Major,
+        initial: InitialEntry,
         binding: Binding,
         stacks: &'static mut Stacks<S>,
         records: &'static mut [UnitRecord<KernelBinding>],
@@ -73,7 +73,7 @@ impl Seal {
             || !dispatchers.prepare_runtime(self.major)
         {
             return Err(EstablishFailure {
-                major,
+                major: initial,
                 stacks,
                 records,
                 admissions,
@@ -83,7 +83,7 @@ impl Seal {
             });
         }
         let (units, mut room, set) = establish_in(
-            major,
+            initial,
             binding,
             stacks,
             records,

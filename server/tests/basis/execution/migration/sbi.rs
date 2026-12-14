@@ -33,7 +33,7 @@ use {
             treaty::{Issuance, NotifyProcessor},
         },
         processor::treaty::{
-            Interrupt, Minor, RiscvCpus, RuntimeTrap, Sources, Startup, extension::Supply,
+            Interrupt, LaunchRecord, RiscvCpus, RuntimeTrap, Sources, Startup, extension::Supply,
         },
     },
     metal_riscv64::{
@@ -230,7 +230,7 @@ pub(super) fn submit_and_notify(boot: &Boot<'_>, execution: &Resident, processor
     );
 }
 
-fn observe(minor: &Minor, _: usize) {
+fn observe(minor: &LaunchRecord, _: usize) {
     let sp: usize;
     unsafe { core::arch::asm!("mv {}, sp", out(reg) sp, options(nomem, nostack)) };
     assert!(minor.ready() && minor.stack_range().contains(&sp));

@@ -5,7 +5,7 @@ use metal::model::PhysicalAddress;
 use metal_x86_64::interrupt::apic;
 use {limen_server::utils::sync::treaty::Supply, metal::processor::treaty::Stack};
 use {
-    metal::processor::treaty::{Minor, StartError},
+    metal::processor::treaty::{LaunchRecord, StartError},
     metal_x86_64::interrupt::apic::Startup,
 };
 
@@ -14,12 +14,12 @@ use uefi_fixture::{self as fixture, q35::delay};
 
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static MINOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
+static MINOR: LaunchRecord = LaunchRecord::new(&MINOR_STACK, &MINOR_LOCAL);
 
 static FAILURE_DELAY_CALLS: AtomicUsize = AtomicUsize::new(0);
 static OTHER_MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static OTHER_MINOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
-static OTHER_MINOR: Minor = Minor::new(&OTHER_MINOR_STACK, &OTHER_MINOR_LOCAL);
+static OTHER_MINOR: LaunchRecord = LaunchRecord::new(&OTHER_MINOR_STACK, &OTHER_MINOR_LOCAL);
 
 fn reject_before_send(_: u32) -> bool {
     false

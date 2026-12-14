@@ -4,7 +4,7 @@ use core::ops::Range;
 use metal::boot::handoff::Descriptions;
 use metal::boot::treaty::Admission;
 use metal::model::PhysicalRange;
-use metal::processor::treaty::Major;
+use metal::processor::treaty::InitialEntry;
 use metal::processor::treaty::ProcessorId;
 
 /// One founding qualification from the trusted major handoff. Its recipient
@@ -31,7 +31,7 @@ pub struct Boot<'a> {
     firmware_map: Option<FirmwareMap<'a>>,
     map_storage: Option<PhysicalRange>,
     arrival: Option<Arrival>,
-    major: Option<Major>,
+    initial_entry: Option<InitialEntry>,
     root_cage: Option<RootCageSeed>,
 }
 
@@ -72,9 +72,9 @@ impl<'a> Boot<'a> {
             .physical_stacks
     }
 
-    /// Transfer the original native construction relation to its consumer.
-    pub fn take_major(&mut self) -> Option<Major> {
-        self.major.take()
+    /// Take the initial entry once, independently of the root Cage seed.
+    pub fn take_major(&mut self) -> Option<InitialEntry> {
+        self.initial_entry.take()
     }
 
     pub fn take_root_cage_seed(&mut self) -> Option<RootCageSeed> {
@@ -165,7 +165,7 @@ impl<'a> Boot<'a> {
                 stack: admission.stack,
                 physical_stacks,
             }),
-            major: Some(admission.major),
+            initial_entry: Some(admission.major),
             root_cage: Some(RootCageSeed(())),
         }
     }
@@ -184,7 +184,7 @@ impl<'a> Boot<'a> {
             descriptions,
             map_storage: None,
             arrival: None,
-            major: None,
+            initial_entry: None,
             root_cage: None,
         }
     }

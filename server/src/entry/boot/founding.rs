@@ -23,7 +23,7 @@ use {
         },
         utils::sync::treaty::TurnMode::Fast,
     },
-    metal::processor::treaty::{DispatchSet, Dispatchers, Major, Terminal, user::Image},
+    metal::processor::treaty::{DispatchSet, Dispatchers, InitialEntry, Terminal, user::Image},
 };
 
 const PAGE: usize = 4096;
@@ -107,12 +107,12 @@ pub struct Payload {
     pub manifest: &'static [u8],
 }
 
-/// The only caller owns the original Major and the unique installation.
+/// The only caller holds the initial entry and the unique installation.
 /// All records are initialized before either dispatcher is released.
 #[inline(never)]
 pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usize>(
     seal: &mut Seal,
-    major: Major,
+    initial: InitialEntry,
     binding: Binding,
     grant: HoldingAccess<DeckPermit>,
     target: &mut super::KernelRoot,
@@ -179,15 +179,15 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
     let records = funding.records;
     let admissions = funding.admissions;
     let participants = funding.participants;
-    let (major, stacks, records, admissions, participants, dispatchers) = native_fixture!(@inspect super::observer::unqualified,
-        (major, stacks, records, admissions, participants, dispatchers)
+    let (initial, stacks, records, admissions, participants, dispatchers) = native_fixture!(@inspect super::observer::unqualified,
+        (initial, stacks, records, admissions, participants, dispatchers)
     );
     for (index, launch) in funding.launches.iter().enumerate() {
-        assert!(dispatchers.supply_minor(index + 1, launch.minor));
+        assert!(dispatchers.supply_minor(index + 1, launch.record));
     }
     let (units, room, set) = seal
         .establish(
-            major,
+            initial,
             binding,
             stacks,
             records,

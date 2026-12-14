@@ -37,7 +37,7 @@ use {
             internal::{InternalFormat, QualifiedRoot, Usage},
             treaty::{LeafAccess, LocalContext, Memory, Privilege},
         },
-        processor::treaty::{Minor, ProcessorLocalStorage, RuntimeTrap},
+        processor::treaty::{LaunchRecord, ProcessorLocalStorage, RuntimeTrap},
     },
 };
 
@@ -51,7 +51,7 @@ const COUNT: usize = 2;
 fn storage(i: usize) -> &'static runtime::Storage {
     [&PRIMARY, &SECONDARY][i]
 }
-fn minor(i: usize) -> &'static Minor {
+fn minor(i: usize) -> &'static LaunchRecord {
     [&MINOR][i]
 }
 static PRIMARY: runtime::Storage = runtime::Storage::new(primary_trap());
@@ -68,7 +68,7 @@ static LOCAL: ProcessorLocalStorage<
     limen_server::utils::sync::treaty::Supply<16>,
     ProcessorMasking,
 > = ProcessorLocalStorage::with_idle(Supply::new());
-static MINOR: Minor = unsafe { Minor::mapped(runtime::PEER_DISPATCHER, &LOCAL) };
+static MINOR: LaunchRecord = unsafe { LaunchRecord::mapped(runtime::PEER_DISPATCHER, &LOCAL) };
 #[cfg(target_arch = "aarch64")]
 static mut PSCI: Option<metal::firmware::treaty::psci::Psci> = None;
 static HOOK: hook::Binding<()> =
@@ -337,7 +337,7 @@ impl Machine {
         boot: &Boot<'_>,
         mut tree: boot::Tables<4>,
         mut successor: boot::Successor<Self, 4>,
-        major: metal::processor::treaty::Major,
+        major: metal::processor::treaty::InitialEntry,
     ) -> ! {
         let Self {
             mut startup,
@@ -473,7 +473,7 @@ impl Machine {
                 }))
             };
         };
-        let wake = |minor: &'static Minor, id, entry, argument| {
+        let wake = |minor: &'static LaunchRecord, id, entry, argument| {
             assert_eq!(id, peer);
             match unsafe { minor.start(peer, entry, argument, &mut startup) } {
                 Ok(()) => {}

@@ -27,7 +27,7 @@ use {
     },
     metal::{
         boot::treaty,
-        processor::treaty::{DispatchSet, Dispatchers, Major, RuntimeEntry, Terminal},
+        processor::treaty::{DispatchSet, Dispatchers, InitialEntry, RuntimeEntry, Terminal},
     },
 };
 
@@ -53,7 +53,7 @@ struct Execution {
 
 #[inline(never)]
 pub(in super::super) fn run(
-    major: Major,
+    major: InitialEntry,
     custody: &'static mut ResidentCustody,
     mapping: Mapping,
     permit: HoldingAccess<DeckPermit>,

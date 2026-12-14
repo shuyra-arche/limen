@@ -23,6 +23,14 @@ pub(crate) fn image() -> PhysicalRange {
 }
 
 #[test]
+fn descriptions_alone_grant_neither_initial_entry_nor_root_cage_seed() {
+    let descriptions = Descriptions::new();
+    let mut boot = Boot::new(7, image(), None, &descriptions);
+    assert!(boot.take_major().is_none());
+    assert!(boot.take_root_cage_seed().is_none());
+}
+
+#[test]
 fn admits_only_the_reserved_dtb_extent_from_a_strided_final_map() {
     #[repr(align(8))]
     struct Bytes<const N: usize>([u8; N]);

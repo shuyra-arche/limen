@@ -3,7 +3,7 @@
 use metal::boot::treaty as boot_diagnostic;
 use {
     limen_server::utils::sync::treaty::turn_capacity,
-    metal::processor::treaty::{Minor, ProcessorLocalStorage, Stack},
+    metal::processor::treaty::{LaunchRecord, ProcessorLocalStorage, Stack},
 };
 
 use core::{
@@ -103,8 +103,8 @@ macro_rules! load_major {
         > = metal::processor::treaty::ProcessorLocalStorage::with_idle(
             limen_server::utils::sync::treaty::Supply::new(),
         );
-        static MATERIAL: metal::boot::treaty::MajorMaterial =
-            metal::boot::treaty::MajorMaterial::new(STACK.stack(), &LOCAL, $receive);
+        static MATERIAL: metal::boot::treaty::BootMaterial =
+            metal::boot::treaty::BootMaterial::new(STACK.stack(), &LOCAL, $receive);
         static OBSERVATION: $crate::MajorObservation =
             $crate::MajorObservation::new(&STACK, &LOCAL);
         assert_eq!(STACK.stack().range(), $crate::major_range(&OBSERVATION));
@@ -138,7 +138,7 @@ pub fn target() -> usize {
     target
 }
 
-pub fn check_minor(minor: &Minor, processor: usize) {
+pub fn check_minor(minor: &LaunchRecord, processor: usize) {
     assert_eq!(processor, target());
     assert_eq!(processor, board::processor());
     let sp: usize;
@@ -155,7 +155,7 @@ pub fn check_minor(minor: &Minor, processor: usize) {
 
 pub fn load(
     prepare: impl FnOnce() -> Result<(), Status>,
-    material: &'static boot_diagnostic::MajorMaterial,
+    material: &'static boot_diagnostic::BootMaterial,
     original: &'static MajorObservation,
 ) -> Status {
     // One actual guest boot, before the native stack becomes active.
@@ -218,7 +218,7 @@ pub fn extent(start: u64, end: u64) -> PhysicalRange {
     PhysicalRange::new(PhysicalAddress::new(start), PhysicalAddress::new(end)).unwrap()
 }
 
-pub fn check_handoff<'a>(boot: &boot::Boot<'a>, minor: Option<&Minor>) -> MemoryMapRef<'a> {
+pub fn check_handoff<'a>(boot: &boot::Boot<'a>, minor: Option<&LaunchRecord>) -> MemoryMapRef<'a> {
     assert_eq!(boot.processor(), board::processor());
     let map = boot.firmware_map().expect("final UEFI map");
     let early = boot.exclusions();

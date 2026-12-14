@@ -9,7 +9,7 @@ use crate::processor::{
     executor::{
         backend::entry as machine,
         local,
-        startup::minor::{self as launch, Minor, StartError},
+        startup::minor::{self as launch, LaunchRecord, StartError},
     },
 };
 use crate::{
@@ -84,7 +84,7 @@ pub const fn configure<S: NativeStartup<Layout>>() -> StartupSet {
 }
 
 pub(in crate::processor::executor) unsafe fn wake_minor(
-    slot: &Minor,
+    slot: &LaunchRecord,
     processor: usize,
     method: &mut impl Startup,
 ) -> Result<(), StartError> {
@@ -129,5 +129,5 @@ unsafe extern "sysv64" fn finish(processor: usize, slot: *const ()) -> ! {
     terminal::load_idt();
     assert!(super::entry::matches_identity(processor));
     // The native prefix has acquired and claimed the original descriptor.
-    launch::arrive(processor, unsafe { &*slot.cast::<Minor>() })
+    launch::arrive(processor, unsafe { &*slot.cast::<LaunchRecord>() })
 }

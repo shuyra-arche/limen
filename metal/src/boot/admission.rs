@@ -3,7 +3,7 @@ use super::treaty::Admission;
 use crate::{
     boot::{
         handoff::{self, identity_extent},
-        treaty::MajorMaterial,
+        treaty::BootMaterial,
     },
     processor::{
         execution::terminal::trap,
@@ -21,7 +21,7 @@ pub(crate) unsafe extern "C" fn start(
     processor: usize,
     input: *const (),
     stack_top: usize,
-    material: &'static MajorMaterial,
+    material: &'static BootMaterial,
 ) -> ! {
     let terminal = handoff::selected::terminal_on_entry();
     let stack = material.stack.range();
@@ -81,6 +81,6 @@ pub(crate) unsafe extern "C" fn start(
         facts,
         descriptions,
         physical_stacks,
-        major: unsafe { local.major() },
+        major: unsafe { local.initial_entry() },
     })
 }

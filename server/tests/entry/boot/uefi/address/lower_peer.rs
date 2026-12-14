@@ -18,7 +18,7 @@ use {
             internal::{Peer, PeerSlots, Usage, aarch64::context::Controls},
             table::TableProgress,
         },
-        processor::treaty::{Minor, Stack, Startup},
+        processor::treaty::{LaunchRecord, Stack, Startup},
     },
 };
 
@@ -33,7 +33,7 @@ use super::{
 
 static STACK_LOW: Stack<{ 96 * 1024 }> = Stack::new();
 static LOCAL: LocalStorage<16> = LocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&STACK_LOW, &LOCAL);
+static MINOR: LaunchRecord = LaunchRecord::new(&STACK_LOW, &LOCAL);
 static mut REGISTRY: PeerSlots<1> = PeerSlots::new();
 static mut POSITION: MaybeUninit<Peer> = MaybeUninit::uninit();
 static OFFER: AtomicPtr<Peer> = AtomicPtr::new(ptr::null_mut());

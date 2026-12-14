@@ -16,14 +16,14 @@ use {
         boot::treaty::write,
         interrupt::treaty::reception::supervisor::Cause,
         processor::treaty::{
-            InstallError, Interrupt, Minor, PanicStack, RuntimeTrap, Sources, Stack, Startup,
+            InstallError, Interrupt, LaunchRecord, PanicStack, RuntimeTrap, Sources, Stack, Startup,
         },
     },
 };
 
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static MINOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
+static MINOR: LaunchRecord = LaunchRecord::new(&MINOR_STACK, &MINOR_LOCAL);
 static FIRST: PanicStack = PanicStack::new();
 static SECOND: PanicStack = PanicStack::new();
 static READY: AtomicBool = AtomicBool::new(false);

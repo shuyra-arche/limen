@@ -1,5 +1,5 @@
 //! Replace the Major's original entry observation after the native boot jump.
-use super::{Entry, Major, installed, machine, stack_pointer};
+use super::{Entry, InitialEntry, installed, machine, stack_pointer};
 use crate::{
     interrupt::treaty::reception::supervisor,
     memory::mmu::internal::riscv64::{context::Context, format::Format},
@@ -7,17 +7,17 @@ use crate::{
 };
 use core::{ops::Range, ptr};
 
-/// The original Major during the masked, non-dispatching address transition.
+/// Retains the original initial entry across the masked address transition.
 #[must_use]
 pub struct BootEntry {
-    major: Major,
+    initial: InitialEntry,
     original: Entry,
     current: Context,
     vector: usize,
     stack: Range<usize>,
 }
 
-impl Major {
+impl InitialEntry {
     /// Arm the exact stable stack and direct vector while the original
     /// processor association is still observable. No controls change here.
     ///
@@ -48,7 +48,7 @@ impl Major {
         }
         let original = self.local.entry.get().expect("verified Major entry");
         Ok(BootEntry {
-            major: self,
+            initial: self,
             original,
             current,
             vector,
@@ -60,8 +60,8 @@ impl Major {
 impl BootEntry {
     /// Publish only the actually observed replacement of the original entry.
     /// A mismatch does not reopen the original entry or consume the plan.
-    pub fn confirm(self) -> Result<Major, Self> {
-        let local = self.major.local;
+    pub fn confirm(self) -> Result<InitialEntry, Self> {
+        let local = self.initial.local;
         let Some(resident) = installed() else {
             return Err(self);
         };
@@ -89,6 +89,6 @@ impl BootEntry {
             native: observed,
             ..self.original
         }));
-        Ok(self.major)
+        Ok(self.initial)
     }
 }

@@ -62,9 +62,9 @@ impl<Occupancy: 'static> DispatchSet<Occupancy> {
             let sp = local::stack_pointer();
             cooperative::masked_integer()
                 && self.records.iter().any(|record| {
-                    record
-                        .minor
-                        .is_some_and(|minor| minor.running_on(id.get(), sp) && minor.active_root())
+                    record.launch.is_some_and(|launch| {
+                        launch.running_on(id.get(), sp) && launch.active_root()
+                    })
                 })
         }
         #[cfg(not(target_arch = "riscv64"))]
@@ -380,9 +380,9 @@ pub(crate) fn stop_execution_profile_in(context: Option<NativeContext>) -> bool 
 pub struct Dispatcher<Occupancy> {
     reserved: AtomicBool,
     supplied_stack: Option<StackExtent>,
-    major: Option<ProcessorId>,
+    boot_processor: Option<ProcessorId>,
     panic: Option<StackExtent>,
-    minor: Option<&'static crate::processor::treaty::Minor>,
+    launch: Option<&'static crate::processor::treaty::LaunchRecord>,
     dispatcher: Context,
     state: Cell<State<Occupancy>>,
     stop: Cell<Stop>,
@@ -403,9 +403,9 @@ impl<Occupancy> Dispatcher<Occupancy> {
         Self {
             reserved: AtomicBool::new(false),
             supplied_stack: None,
-            major: None,
+            boot_processor: None,
             panic: None,
-            minor: None,
+            launch: None,
             dispatcher: Context::new(),
             state: Cell::new(State::Idle),
             stop: Cell::new(Stop::Closed),
@@ -443,13 +443,13 @@ pub(crate) unsafe fn start_dispatcher<Occupancy: 'static>(
     }
     let processor = try_current_processor().ok_or(DispatchError::Context)?;
     let sp = local::stack_pointer();
-    // A launched Minor can never take another CPU's storage, even if it
+    // A launched peer can never take another CPU's storage, even if it
     // reaches this point before the major. A borrowed startup stack is
     // eligible only for its own verified current processor and actual SP.
     let own = records.iter().position(|record| {
         record
-            .minor
-            .is_some_and(|minor| minor.running_on(processor.get(), sp))
+            .launch
+            .is_some_and(|launch| launch.running_on(processor.get(), sp))
     });
     let slot = records
         .iter()
@@ -457,7 +457,10 @@ pub(crate) unsafe fn start_dispatcher<Occupancy: 'static>(
         .position(|(index, record)| {
             if !match own {
                 Some(slot) => index == slot,
-                None => record.minor.is_none() && record.major.is_none_or(|id| id == processor),
+                None => {
+                    record.launch.is_none()
+                        && record.boot_processor.is_none_or(|id| id == processor)
+                }
             } {
                 return false;
             }
