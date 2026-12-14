@@ -309,7 +309,7 @@ fn wait_outside(gate: &AtomicU8) {
 }
 
 fn preemption_wait(gate: &AtomicU8) {
-    unsafe { wait_for_change(gate.as_ptr(), 1) };
+    assert_eq!(unsafe { wait_for_change(gate.as_ptr(), 1) }, 0);
 }
 
 fn after_receipt(receipt: TimerReceipt<'_>) {
@@ -361,15 +361,31 @@ fn work(current: &mut Current) -> u64 {
             );
         }
     } else {
-        unsafe { wait_for_change(captured.cast(), 0) };
+        assert_eq!(unsafe { wait_for_change(captured.cast(), 0) }, 0);
         assert_ne!(mode, STOP, "stopped Unit resumed in its original frame");
     }
     RETURNED
 }
 
 #[unsafe(naked)]
-unsafe extern "C" fn wait_for_change(byte: *const u8, previous: u8) {
+unsafe extern "C" fn wait_for_change(byte: *const u8, previous: u8) -> usize {
     naked_asm!(
+        // Seed both volatile and preserved registers with values specific to
+        // this gate. The IRQ may return in place or via a suspended Unit.
+        r#"
+        addi sp, sp, -144
+        sd ra, 0(sp)
+        sd gp, 8(sp)
+        sd tp, 16(sp)
+        sd a0, 24(sp)
+        sd a1, 32(sp)
+        .irp i,0,1,2,3,4,5,6,7,8,9,10,11
+        sd s\i, 40+8*\i(sp)
+        .endr
+        .irp r,6,7,8,9,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+        addi x\r, a0, \r
+        .endr
+        "#,
         ".global limen_test_discard_begin",
         "limen_test_discard_begin:",
         "csrsi sstatus, 2",
@@ -380,6 +396,41 @@ unsafe extern "C" fn wait_for_change(byte: *const u8, previous: u8) {
         "csrci sstatus, 2",
         ".global limen_test_discard_end",
         "limen_test_discard_end:",
-        "ret",
+        // t0 alone was scratch in the loop. Check the live values before
+        // restoring the caller's ABI and returning the first bad register.
+        r#"
+        ld t0, 24(sp)
+        bne a0, t0, 3f
+        li a0, 11
+        ld t0, 32(sp)
+        bne a1, t0, 4f
+        li a0, 1
+        ld t0, 0(sp)
+        bne ra, t0, 4f
+        li a0, 3
+        ld t0, 8(sp)
+        bne gp, t0, 4f
+        li a0, 4
+        ld t0, 16(sp)
+        bne tp, t0, 4f
+        .irp r,6,7,8,9,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+        li a0, \r
+        ld t0, 24(sp)
+        addi t0, t0, \r
+        bne x\r, t0, 4f
+        .endr
+        li a0, 0
+        j 4f
+        3: li a0, 10
+        4:
+        .irp i,0,1,2,3,4,5,6,7,8,9,10,11
+        ld s\i, 40+8*\i(sp)
+        .endr
+        ld tp, 16(sp)
+        ld gp, 8(sp)
+        ld ra, 0(sp)
+        addi sp, sp, 144
+        ret
+        "#,
     );
 }
