@@ -164,22 +164,29 @@ impl State {
         result
     }
 
+    // A clear owns its predecessor through masking, comparator readback
+    // and pending-bit drain. Only a previously armed timer can settle a due IRQ.
+    #[cfg(any(test, all(target_os = "none", target_arch = "riscv64")))]
+    fn clearing_prior(self) -> Option<Prior> {
+        match self {
+            Self::Clearing(clear) | Self::Uncertain(Effect::Clearing(clear)) => Some(clear.prior),
+            Self::AwaitingClear(prior) => Some(prior),
+            Self::Inherited(_)
+            | Self::Idle
+            | Self::Armed(_)
+            | Self::Programming(_)
+            | Self::Uncertain(Effect::Programming(_)) => None,
+        }
+    }
+
     /// Validate the entire next program while its expired predecessor still
     /// owns the clear. A rejected target leaves that exact IRQ retryable.
     #[cfg(any(test, all(target_os = "none", target_arch = "riscv64")))]
     fn prepare_retry(self, now: u64, target: u64) -> Result<Self, Failure> {
-        match self {
-            Self::Clearing(Clearing {
-                prior: Prior::Armed(_),
-                ..
-            })
-            | Self::AwaitingClear(Prior::Armed(_))
-            | Self::Uncertain(Effect::Clearing(Clearing {
-                prior: Prior::Armed(_),
-                ..
-            })) => Self::program(None, now, target),
-            _ => Err(Failure::Busy),
+        if !matches!(self.clearing_prior(), Some(Prior::Armed(_))) {
+            return Err(Failure::Busy);
         }
+        Self::program(None, now, target)
     }
 
     fn program(previous: Option<u64>, now: u64, target: u64) -> Result<Self, Failure> {

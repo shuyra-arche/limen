@@ -143,7 +143,14 @@ fn check<const ID: usize>(boot: &Boot<'_>, line: &mut Reception) {
     let now = clock.sample().unwrap().count();
     let later = clock.deadline(now + clock.frequency().get() * 30);
     let earlier = clock.deadline(now + clock.frequency().get() * 20);
+    // The same hart, timebase, rate and count still belong to a different
+    // admission. Refusal must precede any comparator access.
+    let other = unsafe { Counter::admit::<guest::CounterRegister>(timebase, hart) }.unwrap();
+    let foreign = other.clock().deadline(clock.count_for(earlier).unwrap());
     let before = snapshot(ID);
+    assert_eq!(timer.arm_at(foreign), Err(Failure::Scope));
+    assert_eq!(timer.state(), State::Idle);
+    assert_eq!(snapshot(ID), before);
     timer.arm_at(later).unwrap();
     observed_write(ID, before);
 
@@ -155,6 +162,10 @@ fn check<const ID: usize>(boot: &Boot<'_>, line: &mut Reception) {
     observed_read(ID, before);
 
     let before = snapshot(ID);
+    assert_eq!(timer.advance_deadline(foreign), Err(Failure::Scope));
+    assert_eq!(unsafe { timer.rearm(foreign) }, Err(Failure::Scope));
+    assert_eq!(timer.state(), State::Armed(clock.count_for(later).unwrap()));
+    assert_eq!(snapshot(ID), before);
     timer.advance_deadline(earlier).unwrap();
     observed_write(ID, before);
 

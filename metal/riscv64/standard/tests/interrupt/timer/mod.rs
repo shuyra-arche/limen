@@ -148,3 +148,54 @@ fn still_pending_enable_keeps_the_already_programmed_target() {
     state.advance(Event::Enabled(true)).unwrap();
     assert_eq!(state, State::Armed(60));
 }
+
+#[test]
+fn a_clear_can_only_retry_the_expired_armed_comparison() {
+    let replacement = Programming {
+        previous: Some(100),
+        requested: 80,
+        step: ProgramStep::Compare,
+    };
+    for prior in [
+        Prior::Inherited(Some(100)),
+        Prior::Inherited(None),
+        Prior::Idle,
+        Prior::Programming(replacement),
+        Prior::Armed(100),
+    ] {
+        let clear = Clearing {
+            prior,
+            step: ClearStep::Mask,
+        };
+        let mut state = State::Clearing(clear);
+        let check = |state: State| {
+            assert_eq!(state.clearing_prior(), Some(prior));
+            assert_eq!(state.deadline(), None);
+            if prior == Prior::Armed(100) {
+                assert_eq!(state.prepare_retry(100, 100), Err(Failure::Range));
+                assert!(state.prepare_retry(100, 110).is_ok());
+            } else {
+                assert_eq!(state.prepare_retry(100, 110), Err(Failure::Busy));
+            }
+        };
+        check(state);
+        assert_eq!(
+            state.advance(Event::Masked(false)),
+            Err(Failure::Unconfirmed)
+        );
+        check(state);
+        state.advance(Event::Masked(true)).unwrap();
+        check(state);
+        for failure in [Failure::Firmware(-2), Failure::Unconfirmed] {
+            assert_eq!(state.advance(Event::Compared(Err(failure))), Err(failure));
+            check(state);
+        }
+        state.advance(Event::Compared(Ok(()))).unwrap();
+        assert_eq!(state.advance(Event::Drained(false)), Err(Failure::Busy));
+        check(state);
+        state.advance(Event::Drained(true)).unwrap();
+        assert_eq!(state, State::Idle);
+        assert_eq!(state.clearing_prior(), None);
+        assert_eq!(state.prepare_retry(100, 110), Err(Failure::Busy));
+    }
+}
