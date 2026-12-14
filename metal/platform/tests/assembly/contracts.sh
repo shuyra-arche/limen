@@ -7,16 +7,14 @@ cd "$root"
 target=${1:?target required}
 profile=${2:?profile required}
 case "$profile" in
-    debug) cargo_profile=(); opt=0 ;;
-    release) cargo_profile=(--release); opt=3 ;;
+    debug) cargo_profile=() ;;
+    release) cargo_profile=(--release) ;;
     *) echo "unsupported profile: $profile" >&2; exit 2 ;;
 esac
 common_symbols=(LIMEN_PROCESSOR_REGISTERS LIMEN_LOCAL_TRANSLATION
     LIMEN_INSTRUCTION_PUBLICATION LIMEN_DEVICE_BARRIER)
-native_flags=()
 case "$target" in
     riscv64gc-unknown-none-elf)
-        native_flags=(-Crelocation-model=static -Cforce-frame-pointers=yes -Ccode-model=medium)
         link_flags=(-Clink-arg=--entry=_start)
         expected=("${common_symbols[@]}" LIMEN_RISCV_EXECUTION LIMEN_SUPERVISOR_INTERRUPTS
             LIMEN_RISCV_TRANSLATION LIMEN_RISCV_STARTUP LIMEN_RISCV_TERMINAL)
@@ -35,27 +33,55 @@ case "$target" in
     *) echo "unsupported target: $target" >&2; exit 2 ;;
 esac
 
-build=$(cargo build --locked -p metal-platform --target "$target" \
-    "${cargo_profile[@]}" --message-format json)
-artifact() {
-    jq -ser --arg name "$1" '
-        [.[] | select(.reason == "compiler-artifact" and .target.name == $name)
-        | .filenames[] | select(endswith(".rlib"))] | unique |
-        if length == 1 then .[0] else error("expected one rlib: " + $name) end
-    ' <<<"$build"
-}
-platform=$(artifact metal_platform)
-metal=$(artifact metal)
-mapfile -t dependencies < <(jq -r '
-    select(.reason == "compiler-artifact") | .filenames[] |
-    select(endswith(".rmeta") or endswith(".rlib")) |
-    "-Ldependency=" + sub("/[^/]+$"; "")
-' <<<"$build" | sort -u)
+# Let Cargo resolve the complete metadata and code artifacts. Newer rustc
+# separates the full .rmeta from the archive stub; a direct --extern rlib
+# invocation does not reproduce Cargo's dependency selection.
+# These are temporary consumers, never workspace members or executed Images.
+cargo build --locked -p metal-platform --target "$target" "${cargo_profile[@]}"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-compile=(rustc --edition 2024 --target "$target" -Dwarnings -Cpanic=abort
-    "-Copt-level=$opt" -Ccodegen-units=1 "${native_flags[@]}"
-    --extern "metal_platform=$platform" "${dependencies[@]}")
+
+consumer() {
+    local name=$1 fixture=$2 direct_metal=$3
+    local dir="$scratch/$name"
+    mkdir -p "$dir"
+    cat >"$dir/Cargo.toml" <<EOF
+[package]
+name = "$name"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+path = "$fixtures/$fixture.rs"
+
+[dependencies]
+metal-platform = { path = "$root/metal/platform" }
+EOF
+    if [[ "$direct_metal" == yes ]]; then
+        printf 'metal = { path = "%s/metal" }\n' "$root" >>"$dir/Cargo.toml"
+        cat >>"$dir/Cargo.toml" <<EOF
+
+[[bin]]
+name = "writer"
+path = "$fixtures/writer.rs"
+EOF
+    fi
+    cp "$root/Cargo.lock" "$dir/Cargo.lock"
+    # Adjust only the scratch lock for its independent root and closure.
+    cargo metadata --manifest-path "$dir/Cargo.toml" --format-version 1 \
+        --filter-platform "$target" >"$dir/metadata.json"
+}
+consumer platform-binding-probe bindings no
+consumer platform-material-probe major yes
+binding="$scratch/platform-binding-probe/Cargo.toml"
+material="$scratch/platform-material-probe/Cargo.toml"
+cargo_args=(--locked --target "$target" --target-dir "$root/target"
+    "${cargo_profile[@]}" --message-format=json)
+probe_flags=(-Dwarnings -Cpanic=abort -Ccodegen-units=1
+    '--check-cfg=cfg(probe,values(any()))')
 # Compare only the globals defined by this independent consumer, not externs.
 symbols() {
     sed -nE '/^@LIMEN_[A-Z0-9_]+ = (external|extern_weak) /d; s/^@(LIMEN_[A-Z0-9_]+) = .*/\1/p' "$1" |
@@ -64,24 +90,42 @@ symbols() {
 expected_symbols() {
     printf '%s\n' "$@" | LC_ALL=C sort
 }
+report_diagnostics() {
+    jq -r 'select(.reason == "compiler-message") | .message.rendered // .message.message' \
+        "$scratch/messages.jsonl" >&2 || cat "$scratch/messages.jsonl" >&2
+    cat "$scratch/stderr.log" >&2
+}
+invoke() {
+    local manifest=$1 kind=$2 probe=$3
+    shift 3
+    cargo rustc --manifest-path "$manifest" "${cargo_args[@]}" "$kind" \
+        -- "${probe_flags[@]}" --cfg "probe=\"$probe\"" "$@" \
+        >"$scratch/messages.jsonl" 2>"$scratch/stderr.log"
+}
+positive() {
+    printf 'accept %s on %s / %s\n' "$3" "$target" "$profile"
+    if ! invoke "$@"; then
+        report_diagnostics
+        exit 1
+    fi
+}
 emit_bindings() {
     local probe=$1
-    "${compile[@]}" --crate-name binding_probe --crate-type lib --emit=llvm-ir \
-        --cfg "probe=\"$probe\"" -o "$scratch/$probe.ll" "$fixtures/bindings.rs"
+    positive "$binding" --lib "$probe" "--emit=llvm-ir=$scratch/$probe.ll"
     diff -u <(expected_symbols "${expected[@]}") <(symbols "$scratch/$probe.ll")
 }
 reject() {
     local probe=$1 emit=$2 expression=$3
-    if "${compile[@]}" --crate-name binding_probe --crate-type lib --emit="$emit" \
-        --cfg "probe=\"$probe\"" --error-format=json --out-dir "$scratch" \
-        "$fixtures/bindings.rs" 2>"$scratch/errors.jsonl"; then
+    printf 'reject %s on %s / %s\n' "$probe" "$target" "$profile"
+    if invoke "$binding" --lib "$probe" "--emit=$emit"; then
         echo "unexpectedly accepted $probe on $target" >&2
         exit 1
     fi
     if ! jq -es --arg expression "$expression" \
-        'any(.[]; .level == "error" and (.message | test($expression)))' \
-        "$scratch/errors.jsonl" >/dev/null; then
-        cat "$scratch/errors.jsonl" >&2
+        'any(.[]; .reason == "compiler-message" and .message.level == "error"
+        and (.message.message | test($expression)))' \
+        "$scratch/messages.jsonl" >/dev/null; then
+        report_diagnostics
         exit 1
     fi
 }
@@ -98,27 +142,34 @@ if [[ "$target" == riscv64gc-unknown-none-elf ]]; then
     reject wrong_translation metadata 'trait bound.*\(\).*not satisfied'
     reject wrong_interrupt metadata 'trait bound.*\(\).*not satisfied'
     for probe in legacy split; do
-        "${compile[@]}" --extern "metal=$metal" --crate-name major_probe \
-            --crate-type lib --emit=llvm-ir --cfg "probe=\"$probe\"" \
-            -o "$scratch/$probe.ll" "$fixtures/major.rs"
+        positive "$material" --lib "$probe" "--emit=llvm-ir=$scratch/$probe.ll"
         diff -u <(expected_symbols "${expected[@]}" LIMEN_RISCV_MAJOR LIMEN_MAJOR_MATERIAL) \
             <(symbols "$scratch/$probe.ll")
         grep -F 'section ".bss.limen_major_stack"' "$scratch/$probe.ll" >/dev/null
     done
 fi
 
-# Positive control and negative link: use the same real consumer and remove
-# only the writer binding. A random compile or linker error is not a pass.
-link=("${compile[@]}" --extern "metal=$metal" --crate-name writer_probe
-    --crate-type bin --emit=link "${link_flags[@]}" "$fixtures/writer.rs")
-"${link[@]}" --cfg 'probe="bound"' -o "$scratch/bound"
-if "${link[@]}" --cfg 'probe="missing"' -o "$scratch/missing" >"$scratch/missing.log" 2>&1; then
+# Positive control and negative link: the same real consumer and compiler
+# invocation, with only the writer selection changed. Never execute either.
+writer() {
+    local probe=$1
+    cargo rustc --manifest-path "$material" "${cargo_args[@]}" --bin writer \
+        -- "${probe_flags[@]}" --cfg "probe=\"$probe\"" "${link_flags[@]}" \
+        >"$scratch/messages.jsonl" 2>"$scratch/stderr.log"
+}
+printf 'accept bound writer on %s / %s\n' "$target" "$profile"
+if ! writer bound; then
+    report_diagnostics
+    exit 1
+fi
+printf 'reject missing writer on %s / %s\n' "$target" "$profile"
+if writer missing; then
     echo "writer consumer linked without a provider on $target" >&2
     exit 1
 fi
 if ! grep -Ei 'undefined symbol:.*LIMEN_INSTRUCTION_PUBLICATION|unresolved external symbol.*LIMEN_INSTRUCTION_PUBLICATION' \
-    "$scratch/missing.log"; then
-    cat "$scratch/missing.log" >&2
+    "$scratch/messages.jsonl" "$scratch/stderr.log" >/dev/null; then
+    report_diagnostics
     exit 1
 fi
 printf 'Platform assembly compiler/linker contracts passed on %s / %s\n' "$target" "$profile"

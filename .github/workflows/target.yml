@@ -74,6 +74,7 @@ jobs:
           echo "LIMEN_TEST_RUNNER=$runner" >> "$GITHUB_ENV"
 
       - name: Check independent Platform assembly contracts
+        id: assembly_contracts
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.source.outcome == 'success' }}
         shell: bash
         run: |
@@ -179,6 +180,7 @@ jobs:
           TOOLCHAIN: ${{ steps.toolchain.outcome }}
           SOURCE: ${{ steps.source.outcome }}
           RUNNER: ${{ steps.runner.outcome }}
+          ASSEMBLY_CONTRACTS: ${{ steps.assembly_contracts.outcome }}
           OBSERVERS: ${{ steps.observers.outcome }}
           GUESTS: ${{ steps.guests.outcome }}
           MODULE_TARGET: ${{ steps.module.outcome }}
@@ -189,8 +191,8 @@ jobs:
           set -euo pipefail
           mkdir -p .integration/stages
           # These are Actions step outcomes, not individual guest verdicts.
-          printf '{"base_tools":"%s","tools":"%s","toolchain":"%s","source":"%s","runner":"%s","observers":"%s","guests":"%s","module_target":"%s","module_guests":"%s","processor_image":"%s","processor_metal":"%s"}\n' \
-            "$BASE_TOOLS" "$TOOLS" "$TOOLCHAIN" "$SOURCE" "$RUNNER" "$OBSERVERS" "$GUESTS" "$MODULE_TARGET" "$MODULE_GUESTS" "$PROCESSOR_IMAGE" "$PROCESSOR_METAL" \
+          printf '{"base_tools":"%s","tools":"%s","toolchain":"%s","source":"%s","runner":"%s","assembly_contracts":"%s","observers":"%s","guests":"%s","module_target":"%s","module_guests":"%s","processor_image":"%s","processor_metal":"%s"}\n' \
+            "$BASE_TOOLS" "$TOOLS" "$TOOLCHAIN" "$SOURCE" "$RUNNER" "$ASSEMBLY_CONTRACTS" "$OBSERVERS" "$GUESTS" "$MODULE_TARGET" "$MODULE_GUESTS" "$PROCESSOR_IMAGE" "$PROCESSOR_METAL" \
             > .integration/stages/outcomes.json
       - name: Preserve target evidence
         if: always()
