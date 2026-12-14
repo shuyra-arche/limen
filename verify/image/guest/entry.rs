@@ -129,7 +129,7 @@ macro_rules! entry {
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         metal::memory::access::assembly::limen_cache_publication!($crate::CacheMaintenance);
         #[cfg(limen_handoff = "uefi")]
-        metal::limen_device_barrier!($crate::DeviceBarrier);
+        metal::memory::access::assembly::limen_device_barrier!($crate::DeviceBarrier);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
         metal::memory::mmu::assembly::limen_arm_translation!($crate::MmuRegisters);
         #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
@@ -179,7 +179,7 @@ macro_rules! entry {
         metal::processor::assembly::limen_riscv_execution!($crate::SupervisorExecution);
         metal::interrupt::assembly::limen_supervisor_interrupts!($lines);
         metal::memory::access::assembly::limen_instruction_publication!($crate::ImagePublication);
-        metal::limen_device_barrier!($crate::DeviceBarrier);
+        metal::memory::access::assembly::limen_device_barrier!($crate::DeviceBarrier);
         $crate::limen_riscv_major!(
             stack: $stack,
             supply: limen_server::utils::sync::treaty::Supply<{$nodes}>,

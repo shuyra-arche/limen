@@ -69,7 +69,9 @@ metal::memory::access::assembly::limen_cache_publication!(
     metal_platform::qemu::machine::CacheMaintenance
 );
 #[cfg(target_os = "uefi")]
-metal::limen_device_barrier!(metal_platform::qemu::machine::DeviceBarrier);
+metal::memory::access::assembly::limen_device_barrier!(
+    metal_platform::qemu::machine::DeviceBarrier
+);
 #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]
 metal::memory::mmu::assembly::limen_arm_translation!(metal_platform::qemu::machine::MmuRegisters);
 #[cfg(all(target_os = "uefi", target_arch = "aarch64"))]

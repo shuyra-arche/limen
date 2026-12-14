@@ -57,6 +57,12 @@ witnesses; other such members remain explicitly unresolved. Empty evidence
 does not prove absence of repository or downstream consumers and never
 authorizes deletion.
 
+Later typed-source findings are recorded separately in the domain reports,
+including the [additional device-barrier witness](memory-domains.md#additional-device-barrier-witness).
+They do not rewrite the generated classifications, witness totals or pinned
+source revision. A retained `U` continues to describe the recorded reference
+pass and its registered witness set.
+
 This completes the recorded configuration's definition enumeration and
 family ownership review. It does not claim a compiler-resolved call graph,
 every possible feature combination or completion of every #661 acceptance
