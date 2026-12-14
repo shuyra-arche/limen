@@ -2,7 +2,7 @@
 //! A Unit alone may own a retained asynchronous frame.
 use crate::processor::execution::{
     backend::{Frame, Saved},
-    continuation::Continuation,
+    continuation::{Continuation, Suspension},
     transfer,
 };
 use core::cell::UnsafeCell;
@@ -25,9 +25,23 @@ impl Context {
         unsafe { (transfer::current().switch)(unit.saved.get(), self.0.get(), core::ptr::null()) }
     }
 
+    /// Only an ordinary entry consumes the caller's argument. A retained
+    /// return restores the entire interrupted register set instead.
+    pub(super) unsafe fn recover(
+        &self,
+        unit: &Continuation,
+        argument: *const (),
+        suspended: Option<&Suspension>,
+    ) {
+        match suspended {
+            Some(original) => unsafe { self.resume(original) },
+            None => unsafe { self.enter(unit, argument) },
+        }
+    }
+
     /// The original processor owns the admitted, inactive native frame.
-    pub(in crate::processor::execution) unsafe fn resume(&self, frame: &Frame) {
-        unsafe { (transfer::current().resume)(frame, self.0.get()) }
+    pub(super) unsafe fn resume(&self, original: &Suspension) {
+        unsafe { (transfer::current().resume)(original.frame(), self.0.get()) }
     }
 
     /// Only after the original capture has been retained or legally discarded.

@@ -31,9 +31,7 @@ pub(in crate::processor::execution) fn masked_integer() -> bool {
 pub(in crate::processor::execution) fn ready_in(
     context: crate::memory::mmu::treaty::Context,
 ) -> bool {
-    context.is_current()
-        && (execution().integer)(crate::processor::executor::backend::entry::status())
-        && supervisor::all_masked()
+    context.is_current() && masked_integer()
 }
 
 /// The caller must separately check the installed timer receiver and its
@@ -42,9 +40,7 @@ pub(in crate::processor::execution) fn ready_in(
 pub(in crate::processor::execution) fn rooted_stop_floor(
     context: crate::memory::mmu::treaty::Context,
 ) -> bool {
-    context.root().is_some()
-        && context.is_current()
-        && (execution().integer)(crate::processor::executor::backend::entry::status())
+    context.root().is_some() && context.is_current() && (execution().integer)(status())
 }
 
 use crate::memory::mmu::treaty::Context as NativeContext;

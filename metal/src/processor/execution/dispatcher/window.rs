@@ -3,7 +3,9 @@ use super::{
     Continuation, Departure, LocalExecution, NativeContext, State, TimerReceipt, TimerRecovery,
     can_switch, cooperative_ready_in, local, stop_execution_profile_in,
 };
-use crate::processor::{execution::runtime::request_return, treaty::PageFaultOrigin};
+use crate::processor::execution::runtime::request_return;
+#[cfg(target_arch = "riscv64")]
+use crate::processor::treaty::PageFaultOrigin;
 use core::ops::Range;
 
 impl TimerRecovery {
@@ -80,19 +82,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         {
             return false;
         }
-        match report.origin {
-            PageFaultOrigin::Supervisor => {
-                let pc = report.pc.get() as usize;
-                pc.checked_add(1).is_some_and(|end| unsafe {
-                    continuation.suspended()
-                        && continuation.permits_recovery(report.processor, &(pc..end))
-                })
-            }
-            #[cfg(target_arch = "riscv64")]
-            PageFaultOrigin::User => unsafe { continuation.holds_user_fault(report) },
-            #[cfg(not(target_arch = "riscv64"))]
-            PageFaultOrigin::User => false,
-        }
+        unsafe { continuation.permits_fault_resume(report) }
     }
 
     /// The Room and original recovery owners have admitted this saved frame
@@ -121,7 +111,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
             continuation,
         });
         self.transfer(occupancy, Some(native), |dispatcher| unsafe {
-            frame.resume(dispatcher)
+            dispatcher.resume(&frame)
         });
     }
 
@@ -149,10 +139,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
             retain: Some(recovery),
         });
         self.transfer(occupancy, native, |dispatcher| unsafe {
-            match suspended {
-                Some(saved) => saved.resume(dispatcher),
-                None => dispatcher.enter(context, argument),
-            }
+            dispatcher.recover(context, argument, suspended.as_ref())
         });
     }
 

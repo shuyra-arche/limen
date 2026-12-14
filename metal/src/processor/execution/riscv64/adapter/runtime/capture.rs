@@ -5,10 +5,7 @@ use core::ops::Range;
 
 use crate::{
     interrupt::treaty::reception::supervisor::{self, Cause},
-    processor::{
-        execution::runtime::{Interrupt, PageFault},
-        executor::local,
-    },
+    processor::{execution::runtime::Interrupt, executor::local, treaty::PageFaultReport},
 };
 
 use super::super::{Frame, execution};
@@ -49,16 +46,9 @@ pub(super) extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
         return false;
     };
     if let Some(fault) = (super::super::execution().page_fault)(cause) {
-        let mut returning = None;
         let (address, satp) = unsafe { (execution().fault)() };
-        runtime.handle(
-            PageFault::capture(processor, fault, pc, address, satp, frame, &mut returning).into(),
-        );
-        let Some(returning) = returning else {
-            return false;
-        };
-        unsafe { returning.complete(processor, frame) };
-        return true;
+        let report = PageFaultReport::supervisor(processor, fault, pc, address, satp);
+        return runtime.deliver_page_fault(report, frame);
     }
     let cause = match supervisor::decode(cause) {
         Some(Cause::Software) if runtime.material.sources.software() => Cause::Software,

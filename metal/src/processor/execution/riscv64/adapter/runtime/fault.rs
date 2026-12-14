@@ -1,10 +1,6 @@
 //! The live supervisor page-fault frame and its architectural report.
-use super::super::Frame;
 use crate::model::InternalAddress;
-use crate::processor::{
-    execution::runtime::{PageFault, Return},
-    treaty::{PageFaultCause, PageFaultOrigin, PageFaultReport, ProcessorId},
-};
+use crate::processor::treaty::{PageFaultCause, PageFaultOrigin, PageFaultReport, ProcessorId};
 
 impl PageFaultReport {
     /// Re-read the original Hart's controls under its admitted installation.
@@ -18,30 +14,21 @@ impl PageFaultReport {
                 current.bits() == self.satp && current.root() == native.root()
             })
     }
-}
 
-impl<'frame> PageFault<'frame> {
-    pub(super) fn capture(
+    pub(super) fn supervisor(
         processor: ProcessorId,
         cause: PageFaultCause,
         pc: usize,
         address: usize,
         satp: u64,
-        frame: &'frame mut Frame,
-        returning: &'frame mut Option<Return>,
     ) -> Self {
         Self {
-            report: PageFaultReport {
-                origin: PageFaultOrigin::Supervisor,
-                processor,
-                cause,
-                pc: InternalAddress::new(pc as u64),
-                address: InternalAddress::new(address as u64),
-                satp,
-            },
-            frame,
-            returning,
-            local: core::marker::PhantomData,
+            origin: PageFaultOrigin::Supervisor,
+            processor,
+            cause,
+            pc: InternalAddress::new(pc as u64),
+            address: InternalAddress::new(address as u64),
+            satp,
         }
     }
 }

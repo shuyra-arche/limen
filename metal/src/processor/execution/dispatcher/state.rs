@@ -144,10 +144,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
             .state
             .set(State::RunningFundedPeer { occupancy, native });
         self.switch_peer(occupancy, |dispatcher| unsafe {
-            match saved {
-                Some(frame) => frame.resume(dispatcher),
-                None => dispatcher.enter(context, argument),
-            }
+            dispatcher.recover(context, argument, saved.as_ref())
         });
     }
 
