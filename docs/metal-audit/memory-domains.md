@@ -149,6 +149,45 @@ classification. It establishes this specific source-call relationship,
 without establishing execution, hardware ordering or completion, other
 receiver targets, or closure of downstream consumers.
 
+### Additional Cache publication witnesses
+
+The following source review uses
+[`e78a1715`](https://github.com/shuyra-arche/limen/tree/e78a1715933a7b1d41e663ad6e0b30e6b67cd3c3).
+It supplements the frozen snapshot without changing its JSON, TSV,
+classifications or registered witness totals.
+
+- [MappedRange::publish_image](https://github.com/shuyra-arche/limen/blob/e78a1715933a7b1d41e663ad6e0b30e6b67cd3c3/metal/src/memory/access/treaty/ram.rs#L263)
+  declares the exact writer function-pointer type and invokes it with the
+  original virtual extent. Server's
+  [image-storage initializer](https://github.com/shuyra-arche/limen/blob/e78a1715933a7b1d41e663ad6e0b30e6b67cd3c3/server/src/utils/allocator/allocation/storage.rs#L59)
+  calls this consumer after initializing its retained mapping.
+- AArch64's [Cache provider](https://github.com/shuyra-arche/limen/blob/e78a1715933a7b1d41e663ad6e0b30e6b67cd3c3/metal/aarch64/src/cache.rs#L8)
+  implements `Publication`; the
+  [Platform alias](https://github.com/shuyra-arche/limen/blob/e78a1715933a7b1d41e663ad6e0b30e6b67cd3c3/metal/platform/src/qemu/aarch64/mod.rs#L3)
+  reaches the [full Image binding](https://github.com/shuyra-arche/limen/blob/e78a1715933a7b1d41e663ad6e0b30e6b67cd3c3/verify/image/guest/entry.rs#L130).
+  The macro chooses the blanket `InstructionPublication::publish` method,
+  canonical record `5c1caa43d7583487`, which calls that provider's
+  `instructions`. This resolves this concrete generic chain, not every
+  generic instantiation.
+- The [SMMU format](https://github.com/shuyra-arche/limen/blob/e78a1715933a7b1d41e663ad6e0b30e6b67cd3c3/metal/aarch64/src/mmu/smmu/table.rs#L50)
+  explicitly calls `<crate::cache::Cache as Publication>::device`.
+  Record `a41b241553faba08` has a registered provider-definition witness
+  (`350`); this later source call is distinct evidence. The selected
+  operation is native to that format, not read from the Image's full table.
+  [Startup::clean_launch](https://github.com/shuyra-arche/limen/blob/e78a1715933a7b1d41e663ad6e0b30e6b67cd3c3/metal/aarch64/src/processor/startup.rs#L42)
+  likewise directly calls native `clean_to_coherency`.
+
+At this reviewed source, `LIMEN_CACHE_PUBLICATION` is emitted but has no
+observed repository read declaration or production call. This is not a
+downstream absence proof. The later [full-binding contract](../../metal/tests/cache.rs)
+explicitly reads the table in its own Host executable and tests both slots;
+the [writer-only contract](../../metal/tests/memory/access/publication.rs)
+retains its separate link boundary. These are test consumers, not new
+production routes. `PublicationSet::instructions` (`4d8b7579345b0ce3`) and
+`PublicationSet::device` (`bed7a3400ceae6ae`) retain their frozen `U` rows.
+None of these source or Host findings proves actual device visibility,
+instruction fetch, remote coverage or hardware completion.
+
 ## Ownership families and actual boundaries
 
 Every enumerated row belongs to one reviewed family below. This is a

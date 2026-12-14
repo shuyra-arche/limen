@@ -47,9 +47,12 @@ and local maintenance together. The QEMU Server images bind device
 ordering through `limen_device_barrier!`. RV64 and x86_64 bind their
 [executable RAM writer](memory-maintenance.md#executable-ram-publication)
 with `limen_instruction_publication!(machine::ImagePublication)`.
-AArch64 binds both operations of its cache provider with
-`limen_cache_publication!(machine::CacheMaintenance)`, which includes
-the writer binding. Supply exactly one writer when publishing code.
+AArch64 uses `limen_cache_publication!(machine::CacheMaintenance)` to bind
+the writer and export a matching two-operation `PublicationSet`. The writer
+uses the provider's `instructions` operation. This does not redirect native
+Backend calls: SMMU table publication and startup-record cleaning retain
+their own selection. Supply exactly one writer when publishing code; the
+full macro already defines it. See the [actual publication paths](memory-maintenance.md#publication-selection).
 
 Processor selection macros live under `metal::processor::assembly`; the
 RV64 supervisor register selection lives under `metal::interrupt::assembly`.

@@ -16,7 +16,12 @@ pub unsafe trait InstructionPublication {
     unsafe fn publish(start: *const u8, bytes: usize);
 }
 
-/// Image-selected data-cache publication operations.
+/// Code and device-walker publication for an admitted RAM domain.
+///
+/// An Image may bind both operations with `limen_cache_publication!`; its
+/// executable RAM writer uses `instructions` through the blanket adapter.
+/// Native callers can select this contract directly. The Image binding does
+/// not redirect those calls or establish their RAM-domain admission.
 ///
 /// # Safety
 /// Complete real maintenance to the stated point in the advertised domain.
@@ -40,6 +45,10 @@ unsafe impl<P: Publication> InstructionPublication for P {
     }
 }
 
+/// Two publication operations selected from the same provider.
+///
+/// This immutable table retains no mapping or admission. Each caller still
+/// owes the selected operation's RAM conditions and visibility point.
 pub struct PublicationSet {
     instructions: unsafe fn(*const u8, usize),
     device: unsafe fn(*const u8, usize),

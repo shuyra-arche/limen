@@ -28,7 +28,11 @@ macro_rules! limen_instruction_publication {
     };
 }
 
-/// Select the admitted native cache publication for the linked Image.
+/// Bind an executable RAM writer and export the matching full Cache table.
+///
+/// The writer dispatches to `Publication::instructions`. An explicit consumer
+/// may use `LIMEN_CACHE_PUBLICATION` for either operation; native Backend
+/// calls keep their own selection. Do not bind a second writer in this Image.
 #[macro_export]
 macro_rules! limen_cache_publication {
     ($operations:ty) => {
