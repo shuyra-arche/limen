@@ -28,6 +28,7 @@ pub(super) unsafe extern "C" fn install_all(_window: *mut ()) -> usize {
         "ld s1, {count}(a0)",
         "li s2, 0",
         "2: ld t0, {snapshot}(s0)",
+        "ld t0, 0(t0)",
         "li t1, {absent}",
         "beq t0, t1, 1f",
         "li t1, {initial}",
@@ -94,6 +95,7 @@ pub(super) unsafe extern "C" fn preserve_all(_window: *mut ()) -> usize {
         "li s2, 0",
         "li s3, 0",
         "2: ld s4, {snapshot}(s0)",
+        "ld s4, 0(s4)",
         "li t0, {absent_state}",
         "beq s4, t0, 8f",
         "ld a0, {material}(s0)",
@@ -105,7 +107,8 @@ pub(super) unsafe extern "C" fn preserve_all(_window: *mut ()) -> usize {
         "li t0, {required}",
         "bne a0, t0, 4f",
         "li t0, {material_state}",
-        "sd t0, {snapshot}(s0)",
+        "ld t1, {snapshot}(s0)",
+        "sd t0, 0(t1)",
         "j 3f",
         "7: li t0, {initial_state}",
         "bne s4, t0, 3f",
@@ -183,6 +186,7 @@ pub(super) unsafe extern "C" fn first_use(_window: *mut (), _pc: usize) -> usize
         "bnez t2, 2b",
         "j 4f",
         "3: ld t2, {snapshot}(t1)",
+        "ld t2, 0(t2)",
         "li t3, {absent}",
         "bne t2, t3, 4f",
         "ld t2, {mask}(t1)",
@@ -197,7 +201,8 @@ pub(super) unsafe extern "C" fn first_use(_window: *mut (), _pc: usize) -> usize
         "beqz a0, 5f",
         "ld t1, 8(sp)",
         "li t0, {initial}",
-        "sd t0, {snapshot}(t1)",
+        "ld t1, {snapshot}(t1)",
+        "sd t0, 0(t1)",
         "5: ld ra, 0(sp)",
         "addi sp, sp, 16",
         "ret",
@@ -218,7 +223,7 @@ pub(super) unsafe extern "C" fn first_use(_window: *mut (), _pc: usize) -> usize
 }
 
 #[unsafe(naked)]
-pub(super) unsafe extern "C" fn enter(_window: *mut Window) -> usize {
+pub(super) unsafe extern "C" fn enter(_window: *mut Window<'_>) -> usize {
     naked_asm!(
         "addi sp, sp, -16",
         "sd ra, 0(sp)",
