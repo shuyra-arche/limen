@@ -183,9 +183,13 @@ fn work(current: &mut Current) -> u64 {
     unsafe { (&raw mut EXPECTED).write(Some(occupancy)) };
     let result = unsafe { current.run_segment() }.unwrap();
     extensions_off();
-    // The assembly reports mismatches only after the IRQ span. Decode
-    // them here once both groups have closed and Rust can run again.
+    // Decode the native checks only after both groups have closed.
     match result & 0xff {
+        8 => panic!("lazy groups not Off before first use"),
+        9 => panic!("floating first use exposed old state"),
+        10 => panic!("IRQ did not retain floating with vector still absent"),
+        11 => panic!("vector first use exposed old controls"),
+        12 => panic!("wrong group state after cooperative restore"),
         32..=63 => panic!("IRQ changed f{}", result - 32),
         64..=95 => panic!("IRQ changed v{} byte {}", (result & 0xff) - 64, result >> 8),
         _ => result as u64,
@@ -573,6 +577,9 @@ unsafe extern "C" fn lazy(_window: *mut (), _pause: Pause, _seed: usize) -> usiz
         "sd s1, 16(sp)",
         "sd s2, 24(sp)",
         "sd s3, 32(sp)",
+        "sd s4, 40(sp)",
+        // Preserve the failing stage through pauses and native returns.
+        "li s4, 8",
         "mv s0, a0",
         "mv s1, a1",
         "la t0, {vector}",
@@ -593,6 +600,7 @@ unsafe extern "C" fn lazy(_window: *mut (), _pause: Pause, _seed: usize) -> usiz
         "li t1, 0x6600",
         "and t0, t0, t1",
         "bnez t0, 7f",
+        "li s4, 9",
         ".global limen_test_first_float",
         "limen_test_first_float:",
         "csrr t0, fcsr",
@@ -602,6 +610,7 @@ unsafe extern "C" fn lazy(_window: *mut (), _pause: Pause, _seed: usize) -> usiz
         "beqz s3, 11f",
         // The second owner takes the same IRQ with Dirty floating state
         // and a still unopened vector group. Only floating may be restored.
+        "li s4, 10",
         "li t0, 0x35",
         "fmv.w.x f17, t0",
         "li t0, 0x41",
@@ -617,6 +626,7 @@ unsafe extern "C" fn lazy(_window: *mut (), _pause: Pause, _seed: usize) -> usiz
         "li t0, 0x13",
         "12: bne a0, t0, 7f",
         "11: beqz s2, 4f",
+        "li s4, 11",
         ".global limen_test_first_vector",
         "limen_test_first_vector:",
         "csrr t0, vcsr",
@@ -627,7 +637,8 @@ unsafe extern "C" fn lazy(_window: *mut (), _pause: Pause, _seed: usize) -> usiz
         "bnez t0, 7f",
         "csrr t0, vstart",
         "bnez t0, 7f",
-        "4: mv a0, s0",
+        "4: li s4, 12",
+        "mv a0, s0",
         "jalr s1",
         // Initial floating on first use, Retained after the second IRQ.
         // If present, vector is independently Initial in both cases.
@@ -664,8 +675,9 @@ unsafe extern "C" fn lazy(_window: *mut (), _pause: Pause, _seed: usize) -> usiz
         "csrw fcsr, t0",
         "li a0, 3",
         "j 9f",
-        "7: li a0, 0",
-        "9: ld s3, 32(sp)",
+        "7: mv a0, s4",
+        "9: ld s4, 40(sp)",
+        "ld s3, 32(sp)",
         "ld s2, 24(sp)",
         "ld s1, 16(sp)",
         "ld s0, 8(sp)",
