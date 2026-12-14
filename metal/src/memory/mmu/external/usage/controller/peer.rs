@@ -1,12 +1,11 @@
 //! The second original PCI source, its native command and independent DMA drain.
+use super::super::binding::{accepted, confirmed};
 use super::{Error, source::RequesterProvider};
 use crate::model::{ByteLength, ExternalAddress};
 use crate::{
     memory::{
         access::treaty::command::{CommandControl, Direction},
-        mmu::treaty::{
-            BindingChange, BindingEffect, BindingProgress, BindingRejection, BindingSubmission,
-        },
+        mmu::treaty::{BindingChange, BindingEffect},
     },
     pci::EcamBusMaster,
 };
@@ -21,10 +20,15 @@ pub struct RequesterPeer {
 pub struct Peer {
     pub(crate) control: RequesterPeer,
     pub(crate) input: u32,
-    binding: Option<Binding>,
-    retained: bool,
-    ready: bool,
-    pub(crate) pending: bool,
+    status: Status,
+    pending: bool,
+}
+
+// A provider may omit the diagnostic identity even while its command is live.
+enum Status {
+    Idle,
+    Pending(Option<Binding>),
+    Active(Option<Binding>),
 }
 
 /// Read-only identity of the original controller-issued directory entry.
@@ -68,7 +72,7 @@ impl Peer {
     }
 
     pub fn into_control(self) -> RequesterPeer {
-        assert!(!self.pending && !self.retained);
+        assert!(!self.pending && !self.retained());
         self.control
     }
 
@@ -76,24 +80,25 @@ impl Peer {
         Self {
             control,
             input,
-            binding: None,
-            retained: false,
-            ready: false,
+            status: Status::Idle,
             pending: false,
         }
     }
     /// A native effect may be retained even when its provider exposes no
     /// diagnostic binding identity.
     pub fn retained(&self) -> bool {
-        self.retained
+        !matches!(self.status, Status::Idle)
     }
 
     pub fn binding(&self) -> Option<Binding> {
-        self.binding
+        match self.status {
+            Status::Idle => None,
+            Status::Pending(detail) | Status::Active(detail) => detail,
+        }
     }
 
     pub fn ready(&self) -> bool {
-        self.ready
+        matches!(self.status, Status::Active(_))
     }
 
     pub fn stopped(&mut self) -> Result<bool, Error> {
@@ -154,12 +159,10 @@ impl<C: RequesterProvider> Native<C> {
         closing: bool,
     ) -> Result<bool, Error> {
         let result = self.advance(controller, primary, peer.input, closing);
-        peer.retained = !matches!(self, Self::Idle);
-        peer.ready = matches!(self, Self::Active(_));
-        peer.binding = match self {
-            Self::Idle => None,
-            Self::Pending(change) => C::describe(change.effect().binding()),
-            Self::Active(binding) => C::describe(*binding),
+        peer.status = match self {
+            Self::Idle => Status::Idle,
+            Self::Pending(change) => Status::Pending(C::describe(change.effect().binding())),
+            Self::Active(binding) => Status::Active(C::describe(*binding)),
         };
         match result {
             Err(error) if error == C::busy() => Ok(false),
@@ -178,35 +181,25 @@ impl<C: RequesterProvider> Native<C> {
             Native::Idle if closing => return Ok(true),
             Native::Idle => {
                 let target = C::peer_context(primary, input)?;
-                self.retain_submission(unsafe { controller.begin_binding(target) })?;
+                let (change, result) = accepted::<C>(unsafe { controller.begin_binding(target) })?;
+                assert!(matches!(change.effect(), BindingEffect::Bound(_)));
+                *self = Native::Pending(change);
+                result?;
             }
             Native::Active(_) if !closing => return Ok(true),
             Native::Active(binding) => {
-                self.retain_submission(unsafe { controller.begin_retirement(binding) })?;
+                let (change, result) =
+                    accepted::<C>(unsafe { controller.begin_retirement(binding) })?;
+                assert!(change.effect() == BindingEffect::Unbound(binding));
+                *self = Native::Pending(change);
+                result?;
             }
-            Native::Pending(change) => match controller.observe_change(change) {
-                BindingProgress::Pending => {}
-                BindingProgress::Stale => return Err(C::stale()),
-                BindingProgress::Unconfirmed(error) => return Err(error),
-                BindingProgress::Confirmed(BindingEffect::Bound(binding)) => {
-                    *self = Native::Active(binding);
-                }
-                BindingProgress::Confirmed(BindingEffect::Unbound(_)) => *self = Native::Idle,
-                BindingProgress::Confirmed(BindingEffect::Refreshed(_, _)) => {
-                    unreachable!("peer binding cannot initiate a refresh")
-                }
+            Native::Pending(change) => match confirmed(controller, change)? {
+                BindingEffect::Bound(binding) => *self = Native::Active(binding),
+                BindingEffect::Unbound(_) => *self = Native::Idle,
+                BindingEffect::Refreshed(_, _) => unreachable!("unexpected peer refresh"),
             },
         }
         Ok(false)
-    }
-
-    fn retain_submission(&mut self, submission: BindingSubmission<C>) -> Result<(), C::Error> {
-        let (change, result) = match submission {
-            Ok(change) => (change, Ok(())),
-            Err(BindingRejection::Unconfirmed { change, error }) => (change, Err(error)),
-            Err(BindingRejection::Rejected(error)) => return Err(error),
-        };
-        *self = Native::Pending(change);
-        result
     }
 }

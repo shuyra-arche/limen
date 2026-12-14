@@ -2,7 +2,10 @@
 use super::{Format, Root, TreeBinding};
 use crate::memory::mmu::{
     table::{RootAddress, TableId},
-    treaty::{BindingCommand, BindingEffect, BindingProgress, BindingRejection, TableMaterial},
+    treaty::{
+        BindingChange, BindingCommand, BindingEffect, BindingProgress, BindingRejection,
+        BindingSubmission, TableMaterial,
+    },
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,6 +32,35 @@ enum State<B, R, I> {
     Withdrawn(B),
 }
 
+/// A rejected submission leaves the owner unchanged. Both accepted outcomes
+/// carry the exact command to store before reporting any diagnostic.
+pub(super) fn accepted<C: TreeBinding>(
+    submission: BindingSubmission<C>,
+) -> Result<(BindingChange<C>, Result<(), C::Error>), C::Error> {
+    match submission {
+        Ok(change) => Ok((change, Ok(()))),
+        Err(BindingRejection::Unconfirmed { change, error }) => Ok((change, Err(error))),
+        Err(BindingRejection::Rejected(error)) => Err(error),
+    }
+}
+
+/// Neither member can settle a different effect, even through a provider
+/// which implements observation independently of BindingCommand::observe.
+pub(super) fn confirmed<C: TreeBinding>(
+    controller: &mut C,
+    change: BindingChange<C>,
+) -> Result<BindingEffect<C::Binding, C::Refresh>, C::Error> {
+    match controller.observe_change(change) {
+        BindingProgress::Pending => Err(C::busy()),
+        BindingProgress::Stale => Err(C::stale()),
+        BindingProgress::Unconfirmed(error) => Err(error),
+        BindingProgress::Confirmed(effect) => {
+            assert!(effect == change.effect(), "original requester effect");
+            Ok(effect)
+        }
+    }
+}
+
 impl<M: TableMaterial, F: Format> Root<M, F> {
     /// # Safety
     /// Keep the original requester and domain quiescent across publication.
@@ -52,9 +84,11 @@ impl<M: TableMaterial, F: Format> Root<M, F> {
             Ok(context) => context,
             Err(error) => return Err((self, error)),
         };
-        let change = match unsafe { controller.begin_binding(context) } {
-            Ok(change) | Err(BindingRejection::Unconfirmed { change, .. }) => change,
-            Err(BindingRejection::Rejected(error)) => return Err((self, error)),
+        // Publication returns the retained Usage for either admitted outcome.
+        // Only a pre-admission rejection may return the idle tree.
+        let change = match accepted::<C>(unsafe { controller.begin_binding(context) }) {
+            Ok((change, _)) => change,
+            Err(error) => return Err((self, error)),
         };
         let BindingEffect::Bound(_) = change.effect() else {
             unreachable!("native publication names its bound requester")
@@ -95,19 +129,11 @@ impl<M: TableMaterial, F: Format, B: Copy + Eq, R: Copy + Eq, I: Copy + Eq> Usag
             State::Publishing(change) | State::Withdrawing(change) => change,
             _ => return Ok(self.phase()),
         };
-        match controller.observe_change(change) {
-            BindingProgress::Pending => return Err(C::busy()),
-            BindingProgress::Stale => return Err(C::stale()),
-            BindingProgress::Unconfirmed(error) => return Err(error),
-            BindingProgress::Confirmed(effect) => {
-                assert!(effect == change.effect());
-                self.state = match effect {
-                    BindingEffect::Bound(binding) => State::Active(binding),
-                    BindingEffect::Unbound(binding) => State::Withdrawn(binding),
-                    BindingEffect::Refreshed(_, _) => unreachable!("unexpected tree refresh"),
-                };
-            }
-        }
+        self.state = match confirmed(controller, change)? {
+            BindingEffect::Bound(binding) => State::Active(binding),
+            BindingEffect::Unbound(binding) => State::Withdrawn(binding),
+            BindingEffect::Refreshed(_, _) => unreachable!("unexpected tree refresh"),
+        };
         Ok(self.phase())
     }
 
@@ -121,11 +147,7 @@ impl<M: TableMaterial, F: Format, B: Copy + Eq, R: Copy + Eq, I: Copy + Eq> Usag
         let State::Active(binding) = self.state else {
             return Err(C::busy());
         };
-        let (change, result) = match unsafe { controller.begin_retirement(binding) } {
-            Ok(change) => (change, Ok(())),
-            Err(BindingRejection::Unconfirmed { change, error }) => (change, Err(error)),
-            Err(BindingRejection::Rejected(error)) => return Err(error),
-        };
+        let (change, result) = accepted::<C>(unsafe { controller.begin_retirement(binding) })?;
         assert!(change.effect() == BindingEffect::Unbound(binding));
         self.state = State::Withdrawing(change);
         result

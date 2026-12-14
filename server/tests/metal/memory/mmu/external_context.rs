@@ -3,6 +3,7 @@
 #[path = "../../../basis/nest/retirement_owner.rs"]
 mod retirement_owner;
 use core::mem::MaybeUninit;
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use limen_server::basis::cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot};
 use limen_server::basis::nest::{DeckClose, DeckPublication};
 use limen_server::basis::nest::{DeckOperation, DeckRights, ViewStorage};
@@ -27,7 +28,7 @@ use limen_server::{
         sync::treaty::TurnMode::Fast,
     },
 };
-use metal::memory::access::treaty::command::Direction;
+use metal::memory::access::treaty::command::{CommandControl, Direction};
 use metal::model::{
     ByteLength, ByteOffset, ExternalAddress, InternalAddress, PhysicalAddress, PhysicalRange,
 };
@@ -114,6 +115,32 @@ fn prepare_ram(boot: &Boot<'_>) -> (&'static Allowance, u64) {
     (budget.as_ref().unwrap(), start)
 }
 
+// One original EDU per image. Delay acknowledgement after real completion
+// so the pending interval is observable even on a fast machine.
+pub(crate) struct Endpoint<D>(pub(crate) D);
+static HOLD_DRAIN: AtomicBool = AtomicBool::new(false);
+static DEVICE_DONE: AtomicBool = AtomicBool::new(false);
+static SUBMISSIONS: AtomicUsize = AtomicUsize::new(0);
+
+unsafe impl<D: CommandControl> CommandControl for Endpoint<D> {
+    fn supports(&self, start: u64, bytes: u64, direction: Direction) -> bool {
+        self.0.supports(start, bytes, direction)
+    }
+
+    unsafe fn submit(&mut self, start: u64, bytes: u64, direction: Direction) -> bool {
+        assert!(unsafe { self.0.submit(start, bytes, direction) });
+        SUBMISSIONS.fetch_add(1, SeqCst);
+        // Lose the write acknowledgement only after the real EDU issue.
+        direction == Direction::ReadMemory
+    }
+
+    fn drained(&mut self) -> bool {
+        let done = self.0.drained();
+        DEVICE_DONE.store(done, SeqCst);
+        done && !HOLD_DRAIN.load(SeqCst)
+    }
+}
+
 fn wait(
     owner: &mut Custody,
     original: RequesterAssociation,
@@ -135,6 +162,7 @@ struct Grants {
     management: HoldingAccess<NestManagement>,
     admin: HoldingAccess<DeckPermit>,
     context: nest::DeckId,
+    withdrawal_error: Option<nest::Error>,
 }
 
 #[inline(never)]
@@ -231,7 +259,24 @@ fn transfer(
             Err(nest::Error::Scope)
         );
     }
-    unsafe { owner.submit_command(original, source, ByteLength::new(4), direction, Fast) }.unwrap();
+    let root = owner.observe_deck(context).unwrap().root.unwrap();
+    let held = allowance.balance().unwrap();
+    let submissions = SUBMISSIONS.load(SeqCst);
+    HOLD_DRAIN.store(true, SeqCst);
+    DEVICE_DONE.store(false, SeqCst);
+    assert_eq!(
+        unsafe { owner.submit_command(original, source, ByteLength::new(4), direction, Fast) },
+        if read {
+            Ok(())
+        } else {
+            Err(nest::Error::State)
+        }
+    );
+    source.begin_unbind(original).unwrap();
+    assert_eq!(
+        unsafe { owner.submit_command(original, source, ByteLength::new(4), direction, Fast) },
+        Err(nest::Error::Shut)
+    );
     if close_parent {
         // Closing new admission must preserve the already accepted command,
         // its original native withdrawal and every original return receiver.
@@ -246,7 +291,47 @@ fn transfer(
     grants.nest.begin_unmap(view.mapping()).unwrap();
     assert_eq!(MAP.observe(view.mapping()), Ok(None));
     assert_eq!(VIEW.observe(view), Ok(None));
+    // Closing and an actual device completion still owe the independent
+    // endpoint acknowledgement. Neither the tree nor the data can return.
+    for _ in 0..5_000_000 {
+        assert_eq!(
+            owner.advance_requester(original, source, Fast),
+            Ok(RequesterProgress::Pending)
+        );
+        if DEVICE_DONE.load(SeqCst) {
+            break;
+        }
+    }
+    assert!(DEVICE_DONE.load(SeqCst));
+    let retained = |owner: &mut Custody| {
+        assert_eq!(source.association(), Ok(Some(original)));
+        assert!(matches!(source.detach_command(), Err(nest::Error::Busy)));
+        assert_eq!(owner.observe_deck(context).unwrap().root, Some(root));
+        assert_eq!(
+            owner.advance_projection(view, Fast),
+            Ok(ViewProgress::Pending)
+        );
+        assert_eq!(
+            grants.nest.settle_requester_exclusion(exclusion, source),
+            Err(nest::Error::Busy)
+        );
+        assert_eq!(MAP.observe(view.mapping()), Ok(None));
+        assert_eq!(VIEW.observe(view), Ok(None));
+        assert_eq!(allowance.balance(), Ok(held));
+    };
+    retained(owner);
+    HOLD_DRAIN.store(false, SeqCst);
+    // First step starts the original withdrawal, even if its acknowledgement
+    // is lost. Rechecking the owner here also excludes an early refund.
+    let withdrawal = owner.advance_requester(original, source, Fast);
+    if read && let Some(error) = grants.withdrawal_error {
+        assert_eq!(withdrawal, Err(error));
+    } else {
+        assert_eq!(withdrawal, Ok(RequesterProgress::Pending));
+    }
+    retained(owner);
     wait(owner, original, source, RequesterProgress::Returned);
+    assert_eq!(SUBMISSIONS.load(SeqCst), submissions + 1);
     assert_eq!(
         owner.advance_requester(original, source, Fast),
         Err(nest::Error::Gone)
@@ -312,6 +397,7 @@ pub(crate) fn check<C: external::RequesterProvider<Format = crate::ExternalForma
         boot,
         source,
         format,
+        None,
         |nest, management, root, initial, rights| {
             let slot = storage.take().expect("unoccupied root slot");
             unsafe {
@@ -342,6 +428,7 @@ pub(crate) fn check_via(
     boot: &Boot<'_>,
     source: &'static RequesterSlot,
     format: crate::ExternalFormat,
+    withdrawal_error: Option<nest::Error>,
     mut attach: impl FnMut(
         &'static Nest,
         HoldingAccess<NestManagement>,
@@ -463,6 +550,7 @@ pub(crate) fn check_via(
         management,
         admin,
         context,
+        withdrawal_error,
     };
     let slot = unsafe {
         (&mut *(&raw mut DATA)).write(CellStorage::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
@@ -531,6 +619,8 @@ pub(crate) fn check_via(
         funding.finish();
     }
     assert_eq!(allowance.balance(), Ok(baseline));
+    assert_eq!(SUBMISSIONS.load(SeqCst), 2);
+    metal::boot::treaty::write("PASS external-drain held=2 lost-write-ack=1 submissions=2\n");
     metal::boot::treaty::write(
         "PASS external-nest native=1 directions=2 denied-write=1 tag-reuse=1 original-receipts=4 exact-refunds=2\n",
     );

@@ -630,3 +630,24 @@ frequency. These are descriptive observations, not statistical significance
 or a performance gate.
 
 See [Runner](../../verify/runner/README.md) for the execution and evidence boundary.
+
+## Native x86 Linux TSC checks
+
+These opt-in Backend tests require Linux permission to read the TSC, stable
+affinity and a real invariant rate from CPUID.15H or the qualified KVM timing
+leaf. Choose an eligible CPU for the first check and a pair with synchronized
+counters for the second. Run from the repository root.
+
+```sh
+RUSTFLAGS=-Dwarnings taskset -c 0 cargo test --locked -p metal-x86-64 pinned_native_tsc_providers -- --ignored --nocapture
+RUSTFLAGS=-Dwarnings taskset -c 0,1 cargo test --locked -p metal-x86-64 paired_native_tsc_handoffs -- --ignored --nocapture
+```
+
+The first check rejects ordinary admission without a Limen entry. It then
+uses the pinned Linux thread as the verified execution scope for
+`Clock::from_register` and `sample_at`, exercising two native delegates of
+the actual Backend register. The second checks 2,048 ordered exchanges on
+two separately pinned workers. Each keeps its Clock local. Equal rates and
+nondecreasing raw counts cover only these observations. Positive ordinary
+UEFI admission, calibration and bounds on cross-processor skew still require
+independent evidence. The q35 rejection fixture remains mandatory.

@@ -1,4 +1,5 @@
 //! One preclaimed, independently recoverable DMA operation per binding.
+use super::link::Activity;
 use super::{Custody, RequesterAssociation, RequesterSlot};
 use crate::basis::cell::Rights;
 use crate::basis::{
@@ -109,7 +110,7 @@ impl Custody {
             .filter(|a| a.original == original)
             .ok_or(Error::Gone)?;
         let projection = run.projection.ok_or(Error::Scope)?;
-        if run.withdrawing || run.command_pending {
+        if run.activity != Activity::Open {
             return Err(Error::Shut);
         }
         let driver = resident.command.as_mut().ok_or(Error::Scope)?;
@@ -203,15 +204,17 @@ impl Custody {
             }
             // One association can claim exactly once. Each selected original
             // source has a prepaid drain position before the first PCI write.
-            run.withdrawing = true;
-            run.command_pending = members != RequesterMembers::Peer;
+            run.activity = match members {
+                RequesterMembers::Primary | RequesterMembers::Both => Activity::DrainingPrimary,
+                RequesterMembers::Peer => Activity::Closing,
+            };
             if members != RequesterMembers::Primary {
                 resident.peer.as_mut().expect("validated pair").claim();
             }
             Ok::<_, Error>(())
         })??;
 
-        if run.command_pending
+        if run.primary_pending()
             && (unsafe { resident.control.function.enable() }.is_err()
                 || !unsafe { driver.submit(start.get(), bytes.get(), direction) })
         {

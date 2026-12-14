@@ -17,6 +17,8 @@ use {
 pub(super) struct Provider<const LOSS: bool> {
     pub(super) controller: Controller<'static>,
     pub(super) lost_acknowledgement: bool,
+    pub(super) withdrawals: usize,
+    pub(super) lost_withdrawal: Option<BindingChange<Self>>,
 }
 
 // All physical commands are issued and observed by the original SMMUv3 unit.
@@ -48,7 +50,18 @@ unsafe impl<const LOSS: bool> BindingControl for Provider<LOSS> {
     }
 
     unsafe fn begin_retirement(&mut self, binding: Binding) -> BindingSubmission<Self> {
-        unsafe { self.controller.begin_retirement(binding) }
+        assert!(self.lost_withdrawal.is_none());
+        self.withdrawals += 1;
+        let change = unsafe { self.controller.begin_retirement(binding) }?;
+        if LOSS && self.withdrawals == 1 {
+            assert_eq!(self.controller.pending_change(binding), Some(change));
+            self.lost_withdrawal = Some(change);
+            return Err(BindingRejection::Unconfirmed {
+                change,
+                error: Error::Unconfirmed,
+            });
+        }
+        Ok(change)
     }
 
     fn unsettled_change(&self) -> Option<BindingChange<Self>> {
@@ -56,6 +69,10 @@ unsafe impl<const LOSS: bool> BindingControl for Provider<LOSS> {
     }
 
     fn observe_change(&mut self, change: BindingChange<Self>) -> BindingObservation<Self> {
+        if let Some(original) = self.lost_withdrawal.take() {
+            assert_eq!(change, original);
+            assert_eq!(self.controller.unsettled_change(), Some(original));
+        }
         self.controller.observe_change(change)
     }
 }
