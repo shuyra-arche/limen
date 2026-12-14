@@ -156,5 +156,3 @@ native_fixture! {
     #[path = "../../../../../tests/memory/mmu/aarch64/boot_lower_scope.rs"]
     mod verification;
 }
-
-impl crate::memory::mmu::internal::user_buffer::UserBuffer for Domain {}

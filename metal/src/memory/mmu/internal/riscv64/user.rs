@@ -203,4 +203,42 @@ pub(in crate::memory::mmu::internal) mod words {
             unsafe { write_word(address + index * size_of::<u64>(), word.to_le()) };
         }
     }
+
+    impl crate::memory::mmu::internal::user_buffer::UserBuffer for Domain {
+        const SUPPORTED: bool = true;
+
+        fn appoint<const N: usize, M: crate::memory::mmu::treaty::TableMaterial>(
+            usage: &crate::memory::mmu::internal::Usage<'_, '_, M>,
+            (address, owned): (crate::model::InternalAddress, crate::model::PhysicalRange),
+            write: bool,
+            mode: M::Mode,
+        ) -> Result<usize, crate::memory::mmu::table::TableError<M::Error>> {
+            usage.user_words::<N>(address, owned, write, true, mode)
+        }
+
+        unsafe fn read_initial<const N: usize>(address: usize) -> Option<[u64; N]> {
+            copy_profile()
+                .then(|| unsafe { load_words(address) })
+        }
+
+        unsafe fn write_initial(address: usize, words: &[u64]) -> bool {
+            if !copy_profile() {
+                return false;
+            }
+            unsafe { store_words(address, words) };
+            true
+        }
+
+        fn accepts_word(address: u64) -> bool {
+            address != 0 && address < 1 << 38 && address.is_multiple_of(8)
+        }
+
+        unsafe fn copy_word(
+            context: crate::memory::mmu::treaty::Context,
+            address: u64,
+            write: Option<u64>,
+        ) -> Option<u64> {
+            unsafe { copy_view_word(context, address, write) }
+        }
+    }
 }

@@ -44,6 +44,12 @@ pub(super) trait UserBuffer {
     }
 }
 
+// These native translation scopes do not provide a UserBuffer copy path.
+// The portable Unavailable implementation remains with that owner.
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
+impl UserBuffer for super::control::Domain {}
+
 pub const fn supports_user_buffer() -> bool {
     Native::SUPPORTED
 }
