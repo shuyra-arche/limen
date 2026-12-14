@@ -4,8 +4,6 @@ use super::{
     can_switch, cooperative_ready_in, local, stop_execution_profile_in,
 };
 use crate::processor::execution::runtime::request_return;
-#[cfg(target_arch = "riscv64")]
-use crate::processor::treaty::PageFaultOrigin;
 use core::ops::Range;
 
 impl TimerRecovery {
@@ -95,24 +93,18 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         native: NativeContext,
     ) {
         assert!(can_switch() && unsafe { self.permits_fault_resume(continuation, report, native) });
-        #[cfg(target_arch = "riscv64")]
-        if report.origin == PageFaultOrigin::User {
-            unsafe { continuation.release_user_fault(report) };
-            self.transfer(occupancy, Some(native), |dispatcher| unsafe {
-                dispatcher.enter(continuation, core::ptr::null())
+        unsafe {
+            continuation.with_fault(report, |entry, retry| {
+                if let Some(span) = retry {
+                    self.record.stop.set(Stop::FaultWindow {
+                        start: span.start,
+                        end: span.end,
+                        continuation,
+                    });
+                }
+                self.transfer(occupancy, Some(native), entry);
             });
-            return;
         }
-        let frame = unsafe { continuation.take_suspension() }.expect("original fault");
-        let pc = report.pc.get() as usize;
-        self.record.stop.set(Stop::FaultWindow {
-            start: pc,
-            end: pc + 1,
-            continuation,
-        });
-        self.transfer(occupancy, Some(native), |dispatcher| unsafe {
-            dispatcher.resume(&frame)
-        });
     }
 
     /// Enter this fixed-processor Unit with an admitted recoverable IRQ span.
@@ -132,15 +124,16 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     ) {
         let context = recovery.continuation();
         assert!(can_switch() && unsafe { self.permits_recovery_in(context, &span, native) });
-        let suspended = unsafe { context.take_suspension() };
-        self.record.stop.set(Stop::Allowed {
-            start: span.start,
-            end: span.end,
-            retain: Some(recovery),
-        });
-        self.transfer(occupancy, native, |dispatcher| unsafe {
-            dispatcher.recover(context, argument, suspended.as_ref())
-        });
+        unsafe {
+            context.with_recovery(argument, |entry| {
+                self.record.stop.set(Stop::Allowed {
+                    start: span.start,
+                    end: span.end,
+                    retain: Some(recovery),
+                });
+                self.transfer(occupancy, native, entry);
+            });
+        }
     }
 
     /// The actual owner qualified abandoning the entire incoming stack.

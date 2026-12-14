@@ -21,19 +21,17 @@ use crate::{
     },
 };
 
-mod context;
 mod state;
 mod window;
 use state::State;
 use window::Stop;
 mod supply;
-pub(in crate::processor::execution) use context::Context;
 pub use supply::Dispatchers;
 
 use super::{
     accounting::Accounting,
     backend::cooperative,
-    continuation::Continuation,
+    continuation::{Continuation, DispatcherContext, Incoming},
     departure::{Departure, DispatchSet, LeaveReceipt, TimerRecovery},
 };
 
@@ -385,7 +383,7 @@ pub struct Dispatcher<Occupancy> {
     major: Option<ProcessorId>,
     panic: Option<StackExtent>,
     minor: Option<&'static crate::processor::treaty::Minor>,
-    dispatcher: Context,
+    dispatcher: DispatcherContext,
     state: Cell<State<Occupancy>>,
     stop: Cell<Stop>,
     accounting: Accounting<Occupancy>,
@@ -408,7 +406,7 @@ impl<Occupancy> Dispatcher<Occupancy> {
             major: None,
             panic: None,
             minor: None,
-            dispatcher: Context::new(),
+            dispatcher: DispatcherContext::new(),
             state: Cell::new(State::Idle),
             stop: Cell::new(Stop::Closed),
             accounting: Accounting::new(),

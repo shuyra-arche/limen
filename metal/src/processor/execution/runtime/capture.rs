@@ -1,10 +1,13 @@
 //! The common live capture and fixed runtime handler relationship.
 
-use crate::processor::execution::dispatcher::Context;
 use core::marker::PhantomData;
 
 use crate::processor::{
-    execution::{backend::Frame, continuation::Continuation, transfer},
+    execution::{
+        backend::Frame,
+        continuation::{Continuation, DispatcherContext},
+        transfer,
+    },
     treaty::{PageFaultReport, ProcessorId},
 };
 
@@ -16,7 +19,7 @@ use core::ops::Range;
 /// The exact native return selection, constructed only after the owning
 /// receiver and execution permission have accepted the original live frame.
 struct Return {
-    dispatcher: &'static Context,
+    dispatcher: &'static DispatcherContext,
     retain: Option<&'static Continuation>,
 }
 
@@ -25,7 +28,7 @@ impl Return {
         slot: &mut Option<Self>,
         frame: &Frame,
         span: &Range<usize>,
-        dispatcher: &'static Context,
+        dispatcher: &'static DispatcherContext,
         retain: Option<&'static Continuation>,
     ) -> bool {
         if slot.is_some() || !(transfer::current().valid_for)(frame, span) {
@@ -81,7 +84,7 @@ impl<'frame> Interrupt<'frame> {
     pub(in crate::processor::execution) fn select(
         &mut self,
         span: &Range<usize>,
-        dispatcher: &'static Context,
+        dispatcher: &'static DispatcherContext,
         retain: Option<&'static Continuation>,
     ) -> bool {
         Return::select(self.returning, self.frame, span, dispatcher, retain)
@@ -92,7 +95,7 @@ impl<'frame> Interrupt<'frame> {
 pub(in crate::processor::execution) fn request_return(
     receipt: &mut TimerReceipt<'_>,
     span: &Range<usize>,
-    dispatcher: &'static Context,
+    dispatcher: &'static DispatcherContext,
     retain: Option<&'static Continuation>,
 ) -> bool {
     let irq = receipt.interrupt_mut();
@@ -166,7 +169,7 @@ impl PageFault<'_> {
     pub(in crate::processor::execution) fn retain(
         self,
         span: core::ops::Range<usize>,
-        dispatcher: &'static Context,
+        dispatcher: &'static DispatcherContext,
         continuation: &'static Continuation,
     ) -> bool {
         Return::select(

@@ -1,6 +1,6 @@
 //! Original native IRQ capture and exact return.
 
-use crate::processor::execution::dispatcher::Context;
+use crate::processor::execution::continuation::DispatcherContext;
 use core::ops::Range;
 
 use crate::{
@@ -33,7 +33,7 @@ impl Interrupt<'_> {
 pub(in crate::processor::execution) fn request_ipi_return(
     mut interrupt: Interrupt<'_>,
     span: &Range<usize>,
-    dispatcher: &'static Context,
+    dispatcher: &'static DispatcherContext,
 ) -> bool {
     interrupt.cause() == Cause::Software && interrupt.select(span, dispatcher, None)
 }

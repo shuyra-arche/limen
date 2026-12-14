@@ -1,4 +1,5 @@
-//! Original cooperative and retained asynchronous continuation storage.
+//! The dispatcher and Unit share an ordinary ABI. Only the Unit can retain
+//! a complete capture and select it for a subsequent switch.
 
 use core::{cell::UnsafeCell, ops::Range};
 
@@ -9,7 +10,7 @@ use super::{
 use crate::processor::treaty::{PageFaultOrigin, PageFaultReport, ProcessorId};
 
 /// Full original asynchronous frame, retained independently of the live Trap.
-pub(super) struct Suspension {
+struct Suspension {
     processor: ProcessorId,
     frame: Frame,
 }
@@ -18,16 +19,12 @@ impl Suspension {
     fn valid_for(&self, processor: ProcessorId, span: &Range<usize>) -> bool {
         self.processor == processor && (transfer::current().valid_for)(&self.frame, span)
     }
-
-    pub(super) fn frame(&self) -> &Frame {
-        &self.frame
-    }
 }
 
 /// One continuation in the actual linked machine's native save shape.
 /// Its consumer owns every access and keeps its stack alive until departure.
 pub struct Continuation {
-    pub(super) saved: UnsafeCell<Saved>,
+    saved: UnsafeCell<Saved>,
     suspension: UnsafeCell<Option<Held>>,
 }
 
@@ -82,13 +79,6 @@ impl Continuation {
         )
     }
 
-    /// Clear only this exact admitted cooperative recovery.
-    #[cfg(target_arch = "riscv64")]
-    pub(super) unsafe fn release_user_fault(&self, report: PageFaultReport) {
-        assert!(unsafe { self.holds_user_fault(report) });
-        unsafe { self.suspension.get().write(None) };
-    }
-
     /// # Safety
     /// The caller owns the inactive Unit context.
     pub(super) unsafe fn permits_recovery(
@@ -127,16 +117,63 @@ impl Continuation {
     }
 
     /// # Safety
-    /// The caller owns the inactive context and has admitted this recovery.
-    pub(super) unsafe fn take_suspension(&self) -> Option<Suspension> {
+    /// The caller owns the inactive Unit and has admitted an ordinary switch.
+    pub(super) unsafe fn cooperative(&self, argument: *const ()) -> Incoming<'_> {
+        assert!(!unsafe { self.suspended() });
+        Incoming(Target::Cooperative(&self.saved, argument))
+    }
+
+    /// # Safety
+    /// The caller owns the inactive Unit and has admitted this recovery.
+    /// Keep the original frame on the dispatcher's stack for the entire
+    /// transfer. Only an empty slot permits a fresh cooperative entry.
+    pub(super) unsafe fn with_recovery(
+        &self,
+        argument: *const (),
+        enter: impl FnOnce(Incoming<'_>),
+    ) {
+        if !unsafe { self.suspended() } {
+            enter(Incoming(Target::Cooperative(&self.saved, argument)));
+            return;
+        }
+        let frame = unsafe { self.take_native() };
+        enter(Incoming(Target::Native(&frame)));
+    }
+
+    /// # Safety
+    /// The original owner has checked the report, processor and installation.
+    /// Only the exact User report releases the supervisor's cooperative save.
+    /// A supervisor fault always retries the native instruction.
+    pub(super) unsafe fn with_fault(
+        &self,
+        report: PageFaultReport,
+        enter: impl FnOnce(Incoming<'_>, Option<Range<usize>>),
+    ) {
+        #[cfg(target_arch = "riscv64")]
+        if report.origin == PageFaultOrigin::User {
+            assert!(unsafe { self.holds_user_fault(report) });
+            unsafe { self.suspension.get().write(None) };
+            enter(
+                Incoming(Target::Cooperative(&self.saved, core::ptr::null())),
+                None,
+            );
+            return;
+        }
+        let frame = unsafe { self.take_native() };
+        let pc = report.pc.get() as usize;
+        enter(Incoming(Target::Native(&frame)), Some(pc..pc + 1));
+    }
+
+    // Never consume a retained User report on a native path. No borrow of
+    // the slot may survive re-entry: the next IRQ can fill it immediately.
+    unsafe fn take_native(&self) -> Frame {
         let stored = unsafe { &mut *self.suspension.get() };
-        if !matches!(stored, Some(Held::Native(_))) {
-            return None;
-        }
-        match stored.take() {
-            Some(Held::Native(native)) => Some(native),
-            _ => unreachable!("original native frame"),
-        }
+        let Some(Held::Native(original)) = stored.as_ref() else {
+            unreachable!("recovery requires the admitted native frame");
+        };
+        let frame = original.frame;
+        *stored = None;
+        frame
     }
 
     /// Requires exclusive use of an inactive context and a live stack extent.
@@ -168,5 +205,46 @@ impl Continuation {
     pub unsafe fn try_prepare(&self, stack: usize, entry: extern "C" fn(*const ()) -> !) -> bool {
         unsafe { self.prepare(stack, entry) };
         true
+    }
+}
+
+/// One admitted transfer. Only ordinary entry supplies an argument. A
+/// native return borrows all registers from the retained original instead.
+#[must_use]
+pub(super) struct Incoming<'a>(Target<'a>);
+
+enum Target<'a> {
+    Cooperative(&'a UnsafeCell<Saved>, *const ()),
+    Native(&'a Frame),
+}
+
+/// The resident dispatcher is always suspended at an ordinary ABI call.
+#[repr(transparent)]
+pub(super) struct DispatcherContext(UnsafeCell<Saved>);
+
+impl DispatcherContext {
+    pub(super) const fn new() -> Self {
+        Self(UnsafeCell::new(Saved::EMPTY))
+    }
+
+    /// The original dispatcher owns both stacks and the admitted entry.
+    pub(super) unsafe fn enter(&self, entry: Incoming<'_>) {
+        match entry.0 {
+            Target::Cooperative(saved, argument) => unsafe {
+                (transfer::current().switch)(self.0.get(), saved.get(), argument)
+            },
+            Target::Native(frame) => unsafe { (transfer::current().resume)(frame, self.0.get()) },
+        }
+    }
+
+    /// The running Unit leaves to its own suspended dispatcher.
+    pub(super) unsafe fn leave(&self, unit: &Continuation) {
+        unsafe { (transfer::current().switch)(unit.saved.get(), self.0.get(), core::ptr::null()) }
+    }
+
+    /// Only after the original capture has been retained or legally discarded.
+    /// The suspended ABI area cannot be written during this projection.
+    pub(super) unsafe fn project(&self, frame: &mut Frame) {
+        unsafe { (transfer::current().project)(frame, &*self.0.get()) }
     }
 }

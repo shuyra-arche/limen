@@ -1,6 +1,6 @@
 //! Ordinary admission, occupancy, native departure and receipt settlement.
 use super::{
-    Accounting, Context, Continuation, Departure, LeaveReceipt, LocalExecution, NativeContext,
+    Accounting, Continuation, Departure, Incoming, LeaveReceipt, LocalExecution, NativeContext,
     Stop, TimerRecovery, can_switch, local, stop_execution_profile_in,
 };
 #[cfg(target_arch = "riscv64")]
@@ -92,10 +92,8 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         argument: *const (),
     ) {
         assert!(self.running() == Some(occupancy) && can_switch());
-        assert!(!unsafe { context.suspended() });
-        self.switch(occupancy, |dispatcher| unsafe {
-            dispatcher.enter(context, argument)
-        });
+        let entry = unsafe { context.cooperative(argument) };
+        unsafe { self.switch(occupancy, entry) };
     }
 
     pub fn prepare_peer(&self, occupancy: Occupancy) {
@@ -129,23 +127,22 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         assert!(matches!(self.record.state.get(), State::Idle));
         assert!(matches!(self.record.stop.get(), Stop::Closed));
         assert!(self.accounting().observed() == Ok(Some(occupancy)));
-        let saved = if let Some(span) = span {
+        let enter = |entry: Incoming<'_>| {
+            self.record
+                .state
+                .set(State::RunningFundedPeer { occupancy, native });
+            unsafe { self.switch_peer(occupancy, entry) };
+        };
+        if let Some(span) = span {
             self.record.stop.set(Stop::Allowed {
                 start: span.start,
                 end: span.end,
                 retain: Some(TimerRecovery::Targeted(context)),
             });
-            unsafe { context.take_suspension() }
+            unsafe { context.with_recovery(argument, enter) };
         } else {
-            assert!(!unsafe { context.suspended() });
-            None
-        };
-        self.record
-            .state
-            .set(State::RunningFundedPeer { occupancy, native });
-        self.switch_peer(occupancy, |dispatcher| unsafe {
-            dispatcher.recover(context, argument, saved.as_ref())
-        });
+            enter(unsafe { context.cooperative(argument) });
+        }
     }
 
     /// The original caller retains the predecessor and the actual installed
@@ -157,14 +154,12 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         argument: *const (),
     ) {
         assert!(self.running() == Some(occupancy) && can_switch());
-        assert!(!unsafe { context.suspended() });
-        self.switch_peer(occupancy, |dispatcher| unsafe {
-            dispatcher.enter(context, argument)
-        });
+        let entry = unsafe { context.cooperative(argument) };
+        unsafe { self.switch_peer(occupancy, entry) };
     }
 
-    fn switch_peer(&self, occupancy: Occupancy, enter: impl FnOnce(&Context)) {
-        enter(&self.record.dispatcher);
+    unsafe fn switch_peer(&self, occupancy: Occupancy, entry: Incoming<'_>) {
+        unsafe { self.record.dispatcher.enter(entry) };
         // Receipt is real, but ordinary Room settlement is still closed
         // until this processor proves the predecessor is current again.
         self.record
@@ -197,26 +192,24 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     ) {
         // A suspended IRQ frame requires a newly covered entry. A normal
         // cooperative dispatch may only consume its own ABI continuation.
-        assert!(!unsafe { context.suspended() });
-        self.transfer(occupancy, native, |dispatcher| unsafe {
-            dispatcher.enter(context, argument)
-        });
+        let entry = unsafe { context.cooperative(argument) };
+        unsafe { self.transfer(occupancy, native, entry) };
     }
 
-    pub(super) fn transfer(
+    pub(super) unsafe fn transfer(
         &self,
         occupancy: Occupancy,
         native: Option<NativeContext>,
-        enter: impl FnOnce(&Context),
+        entry: Incoming<'_>,
     ) {
         assert!(matches!(self.record.state.get(), State::Idle));
         assert!(can_switch());
         self.record.state.set(State::Running { occupancy, native });
-        self.switch(occupancy, enter);
+        unsafe { self.switch(occupancy, entry) };
     }
 
-    fn switch(&self, occupancy: Occupancy, enter: impl FnOnce(&Context)) {
-        enter(&self.record.dispatcher);
+    unsafe fn switch(&self, occupancy: Occupancy, entry: Incoming<'_>) {
+        unsafe { self.record.dispatcher.enter(entry) };
         // The dispatcher is executing on its original stack again. Only now
         // does it publish a Leave receipt for the original occupancy.
         self.record
