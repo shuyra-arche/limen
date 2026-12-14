@@ -402,6 +402,7 @@ pub(super) fn enter(
             ticks_per_second,
             finish: runtime::finish,
             primary_stack: runtime::addresses()[1],
+            local_stack: || runtime::addresses()[1],
             peers: COUNT - 1,
             peer_stack: (COUNT > 1).then(|| minor(0).stack_range().start),
             entry: USER_TEXT,

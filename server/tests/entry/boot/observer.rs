@@ -57,6 +57,7 @@ pub struct Probe {
     pub ticks_per_second: u64,
     pub finish: fn() -> !,
     pub primary_stack: usize,
+    pub local_stack: fn() -> usize,
     pub peers: usize,
     pub peer_stack: Option<usize>,
     pub entry: usize,
@@ -252,6 +253,7 @@ pub(super) fn sealed(d: Dispatch, replay: Result<(), participation::Error>) {
     let first = first();
     (first.platform.check_context)();
     assert_eq!(replay, Err(participation::Error::Gone));
+    assert!(!d.set.on_mapped_minor());
     assert_eq!(
         d.set.resident_stack_range().unwrap().start,
         first.platform.primary_stack
@@ -289,8 +291,18 @@ fn wait_until(mut ready: impl FnMut() -> bool) {
 
 pub(crate) fn idle(d: Dispatch) {
     let first = first();
-    let stack = d.set.resident_stack_range().unwrap().start;
-    if stack != first.platform.primary_stack {
+    // Compare every processor, including the extra peers in the four-hart
+    // image, with the slot selected by the original machine layout.
+    let resident = d.set.resident_stack_range().unwrap();
+    assert_eq!(resident.len(), metal::processor::treaty::stack::DISPATCHER);
+    let stack = resident.start;
+    assert_eq!(stack, (first.platform.local_stack)());
+    let peer = stack != first.platform.primary_stack;
+    assert_eq!(
+        d.set.on_mapped_minor(),
+        cfg!(target_arch = "riscv64") && peer
+    );
+    if peer {
         let participant = d.room.local_participation(d.set).unwrap();
         MINOR_ATTACHED.fetch_add(1, core::sync::atomic::Ordering::AcqRel);
         if Some(stack) != first.platform.peer_stack {

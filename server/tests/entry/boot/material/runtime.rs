@@ -288,6 +288,18 @@ pub(super) unsafe fn material() -> limen_server::entry::boot::Supply<STACKS, 2, 
     }
     let dispatchers = unsafe { &mut *(&raw mut DISPATCH) };
     unsafe { supply(dispatchers) };
+    if COUNT > 1 {
+        // Founding still owes every peer record. A failed preparation or
+        // an attempted replacement of slot zero must leave it free to retry.
+        let peer = super::minor(0);
+        assert!(!dispatchers.prepare_runtime(processors()[0].id));
+        assert!(!dispatchers.supply_minor(0, peer));
+        let mut overlap = Dispatchers::<(), 2>::new();
+        assert!(overlap.supply_minor(0, peer));
+        assert!(!overlap.supply_minor(0, peer));
+        assert!(overlap.supply_minor(1, peer));
+        assert!(!overlap.complete());
+    }
 
     limen_server::entry::boot::Supply {
         stacks,
