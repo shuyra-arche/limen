@@ -81,6 +81,7 @@ pub fn raw_local<L: metal::processor::treaty::local::LocalAddress>() {}
 // The same external compiler boundary also checks the Processor capture.
 #[path = "../../metal/processor/capture.rs"]
 mod capture;
+pub use capture::report as fault_report;
 
 #[path = "../../metal/interrupt/treaty/timer.rs"]
 pub mod timer_receipt;
