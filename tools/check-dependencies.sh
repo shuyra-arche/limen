@@ -22,7 +22,7 @@ for manifest in Cargo.toml verify/Cargo.toml; do
             and require_edges("metal-riscv64"; ["metal"])
             and require_edges("metal-aarch64"; ["metal"])
             and require_edges("metal-x86-64"; ["metal"])
-            and require_edges("metal-platform"; ["metal-aarch64", "metal-riscv64", "metal-x86-64", "uefi"])
+            and require_edges("metal-platform"; ["metal", "metal-aarch64", "metal-riscv64", "metal-x86-64", "uefi"])
             and ($manifest == "Cargo.toml" or require_edges("guest-kernel"; ["limen-treaty", "metal"]))
         ' >/dev/null
 done

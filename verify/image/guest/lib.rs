@@ -20,6 +20,9 @@ pub use metal::boot::assembly::limen_riscv_major;
 #[cfg(limen_handoff = "uefi")]
 #[doc(hidden)]
 pub use metal::processor::assembly::limen_processor_registers;
+#[cfg(limen_handoff = "uefi")]
+#[doc(hidden)]
+pub use metal_platform::qemu::machine::bind as bind_machine;
 #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
 #[doc(hidden)]
 pub use metal_platform::qemu::machine::CacheMaintenance;

@@ -107,35 +107,7 @@ macro_rules! entry {
         $crate::entry!(@major $($stack, $nodes)? $(; $translation, $lines)?);
 
         #[cfg(limen_handoff = "uefi")]
-        $crate::limen_processor_registers!($crate::ProcessorRegisters);
-        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        metal::processor::assembly::limen_arm_startup!($crate::El1Startup);
-        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        metal::processor::assembly::limen_arm_terminal!($crate::El1Terminal);
-        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        metal::processor::assembly::limen_arm_execution!($crate::El1Execution);
-        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        metal::processor::assembly::limen_x86_startup!($crate::LongModeStartup);
-        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        metal::processor::assembly::limen_x86_terminal!($crate::LongModeTerminal);
-        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        metal::processor::assembly::limen_x86_execution!($crate::LongModeExecution);
-        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        metal::memory::mmu::assembly::limen_x86_translation!($crate::MmuRegisters);
-        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        metal::memory::access::assembly::limen_instruction_publication!($crate::ImagePublication);
-        #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
-        $crate::limen_xapic_registers!($crate::XapicRegisters);
-        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        metal::memory::access::assembly::limen_cache_publication!($crate::CacheMaintenance);
-        #[cfg(limen_handoff = "uefi")]
-        metal::memory::access::assembly::limen_device_barrier!($crate::DeviceBarrier);
-        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        metal::memory::mmu::assembly::limen_arm_translation!($crate::MmuRegisters);
-        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        $crate::limen_gic_cpu_registers!($crate::GicCpuRegisters);
-        #[cfg(all(limen_handoff = "uefi", target_arch = "aarch64"))]
-        $crate::limen_virtual_comparator!($crate::VirtualComparator);
+        $crate::bind_machine!();
 
         #[cfg(limen_handoff = "uefi")]
         #[uefi::entry]
