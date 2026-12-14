@@ -121,6 +121,7 @@ static mut DISCARD: Material = Material::new();
 static mut EXPECTED: Option<Occupancy> = None;
 static STOP: AtomicBool = AtomicBool::new(false);
 static OBSERVED: AtomicUsize = AtomicUsize::new(0);
+static REUSE: AtomicBool = AtomicBool::new(false);
 static VECTOR: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "C" {
@@ -382,118 +383,7 @@ fn schedule(
         Ok(None)
     );
 
-    let lazy = unsafe {
-        limen_server::cross::founding::create_segment(
-            &execution.units,
-            work,
-            (&*(&raw const LAZY.supply)).assume_init_ref(),
-            None,
-        )
-    }
-    .unwrap();
-    admission::submit(&execution.units, &execution.room, lazy).unwrap();
-    STOP.store(true, Ordering::Relaxed);
-    let range = lazy_span();
-    let target = setup::counter()
-        .clock()
-        .sample()
-        .unwrap()
-        .after(Duration::from_millis(20))
-        .unwrap();
-    timer.arm_at(target).unwrap();
-    // The physical IRQ preserves a resident Window with every group Off.
-    // Then the Unit cooperatively checks Absent, Initial and restoration.
-    let stopped_lazy =
-        reception::capture(&mut timer, Some(|_, receipt| after(receipt)), |_| unsafe {
-            occupancy_entry::enter_recoverable(
-                &execution.units,
-                &execution.room,
-                &execution.dispatchers,
-                execution.terminal,
-                range.clone(),
-            )
-            .unwrap()
-            .unwrap()
-        });
-    assert_eq!(stopped_lazy.unit(), lazy);
-    assert_eq!(OBSERVED.load(Ordering::Acquire), 3);
-    assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Living));
-    occupancy_leave::vacate(
-        &execution.units,
-        &execution.room,
-        &execution.dispatchers,
-        stopped_lazy,
-    )
-    .unwrap();
-    setup::clear_inherited(setup::counter(), &mut timer);
-
-    let paused = unsafe {
-        occupancy_entry::enter_recoverable(
-            &execution.units,
-            &execution.room,
-            &execution.dispatchers,
-            execution.terminal,
-            range.clone(),
-        )
-        .unwrap()
-        .unwrap()
-    };
-    assert_eq!(paused.unit(), lazy);
-    assert_ne!(paused, stopped_lazy);
-    assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Living));
-    occupancy_leave::vacate(
-        &execution.units,
-        &execution.room,
-        &execution.dispatchers,
-        paused,
-    )
-    .unwrap();
-
-    let initialized = unsafe {
-        occupancy_entry::enter_recoverable(
-            &execution.units,
-            &execution.room,
-            &execution.dispatchers,
-            execution.terminal,
-            range.clone(),
-        )
-        .unwrap()
-        .unwrap()
-    };
-    assert_eq!(initialized.unit(), lazy);
-    assert_ne!(paused, initialized);
-    assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Living));
-    occupancy_leave::vacate(
-        &execution.units,
-        &execution.room,
-        &execution.dispatchers,
-        initialized,
-    )
-    .unwrap();
-
-    let ended = unsafe {
-        occupancy_entry::enter_recoverable(
-            &execution.units,
-            &execution.room,
-            &execution.dispatchers,
-            execution.terminal,
-            range,
-        )
-        .unwrap()
-        .unwrap()
-    };
-    assert_eq!(ended.unit(), lazy);
-    assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Ending));
-    extensions_off();
-    occupancy_leave::vacate(
-        &execution.units,
-        &execution.room,
-        &execution.dispatchers,
-        ended,
-    )
-    .unwrap();
-    ending::finish_end(&execution.units, &execution.room, lazy).unwrap();
-    assert_eq!(execution.units.reap(lazy), Ok(End::Returned { value: 3 }));
+    check_lazy(&mut timer, false);
 
     let supply = unsafe { (&*(&raw const DISCARD.supply)).assume_init_ref() };
     let discard = unsafe {
@@ -576,6 +466,10 @@ fn schedule(
     assert_eq!(execution.units.reap(fresh), Ok(End::Returned { value: 4 }));
     extensions_off();
 
+    // Reclaim the same lazy material after a different Unit used the hardware.
+    check_lazy(&mut timer, true);
+    STOP.store(false, Ordering::Relaxed);
+
     // A subsequent integer-only IRQ must not recover either retired
     // segment's Window. The ordinary receiver still works on the dispatcher.
     let clock = setup::counter().clock();
@@ -594,37 +488,108 @@ fn schedule(
     complete()
 }
 
+fn check_lazy(timer: &mut metal_riscv64::interrupt::timer::Timer<'_>, reuse: bool) {
+    let execution = setup::execution();
+    let supply = unsafe { (&*(&raw const LAZY.supply)).assume_init_ref() };
+    let unit = unsafe {
+        limen_server::cross::founding::create_segment(&execution.units, work, supply, None)
+    }
+    .unwrap();
+    let admitted = admission::submit(&execution.units, &execution.room, unit).unwrap();
+    STOP.store(true, Ordering::Relaxed);
+    REUSE.store(reuse, Ordering::Relaxed);
+    let ticks = OBSERVED.load(Ordering::Acquire);
+    let enter = || unsafe {
+        occupancy_entry::enter_recoverable(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+            lazy_span(),
+        )
+        .unwrap()
+        .unwrap()
+    };
+    let target = setup::counter()
+        .clock()
+        .sample()
+        .unwrap()
+        .after(Duration::from_millis(20))
+        .unwrap();
+    timer.arm_at(target).unwrap();
+    let stopped = reception::capture(timer, Some(|_, receipt| after(receipt)), |_| enter());
+    assert_eq!(OBSERVED.load(Ordering::Acquire), ticks + 1);
+    let (_, local) = execution.dispatchers.resident_dispatcher().unwrap();
+    assert!(local.stopped().unwrap().suspended());
+
+    // The actual timer departure and both cooperative pauses keep the same
+    // claim. A competing founder must not reset either group's snapshot.
+    let mut previous = None;
+    for step in 0..4 {
+        let leave = if step == 0 { stopped } else { enter() };
+        assert_eq!((leave.unit(), leave.admission()), (unit, admitted));
+        assert_eq!(leave.processor(), stopped.processor());
+        assert_ne!(Some(leave), previous);
+        previous = Some(leave);
+        if step != 0 {
+            assert!(local.stopped().unwrap().cooperative());
+        }
+        let expected = if step == 3 {
+            Lifecycle::Ending
+        } else {
+            Lifecycle::Living
+        };
+        assert_eq!(execution.units.lifecycle(unit), Ok(expected));
+        extensions_off();
+        occupancy_leave::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            leave,
+        )
+        .unwrap();
+        if step == 0 {
+            setup::clear_inherited(setup::counter(), timer);
+        }
+        assert_eq!(
+            unsafe {
+                limen_server::cross::founding::create_segment(&execution.units, work, supply, None)
+            },
+            Err(FoundingError::Busy)
+        );
+    }
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
+    assert_eq!(execution.units.reap(unit), Ok(End::Returned { value: 3 }));
+}
+
 #[unsafe(naked)]
 unsafe extern "C" fn lazy(_window: *mut (), _pause: Pause, _seed: usize) -> usize {
     naked_asm!(
         ".option push",
         ".option arch, +v",
-        "addi sp, sp, -32",
+        "addi sp, sp, -48",
         "sd ra, 0(sp)",
         "sd s0, 8(sp)",
         "sd s1, 16(sp)",
         "sd s2, 24(sp)",
+        "sd s3, 32(sp)",
         "mv s0, a0",
         "mv s1, a1",
         "la t0, {vector}",
         "lbu s2, 0(t0)",
-        ".global limen_test_lazy_irq_begin",
-        "limen_test_lazy_irq_begin:",
-        "csrsi sstatus, 2",
-        "2: la t0, {observed}",
-        "ld t1, 0(t0)",
-        "li t2, 3",
-        "bltu t1, t2, 2b",
-        "csrci sstatus, 2",
-        ".global limen_test_lazy_irq_end",
-        "limen_test_lazy_irq_end:",
+        "la t0, {reuse}",
+        "lbu s3, 0(t0)",
+        // The first owner takes its IRQ and first pause with both groups Off.
+        "bnez s3, 10f",
+        "jal t3, 20f",
         "mv a0, s0",
         "jalr s1",
         "li t0, 1",
         "beqz s2, 3f",
         "li t0, 0x11",
         "3: bne a0, t0, 7f",
-        "csrr t0, sstatus",
+        // Reuse must start Off even though the last owner finished Dirty.
+        "10: csrr t0, sstatus",
         "li t1, 0x6600",
         "and t0, t0, t1",
         "bnez t0, 7f",
@@ -632,7 +597,26 @@ unsafe extern "C" fn lazy(_window: *mut (), _pause: Pause, _seed: usize) -> usiz
         "limen_test_first_float:",
         "csrr t0, fcsr",
         "bnez t0, 7f",
-        "beqz s2, 4f",
+        "fmv.x.w t0, f17",
+        "bnez t0, 7f",
+        "beqz s3, 11f",
+        // The second owner takes the same IRQ with Dirty floating state
+        // and a still unopened vector group. Only floating may be restored.
+        "li t0, 0x35",
+        "fmv.w.x f17, t0",
+        "li t0, 0x41",
+        "csrw fcsr, t0",
+        "jal t3, 20f",
+        "csrr t0, sstatus",
+        "andi t0, t0, 0x600",
+        "bnez t0, 7f",
+        "mv a0, s0",
+        "jalr s1",
+        "li t0, 3",
+        "beqz s2, 12f",
+        "li t0, 0x13",
+        "12: bne a0, t0, 7f",
+        "11: beqz s2, 4f",
         ".global limen_test_first_vector",
         "limen_test_first_vector:",
         "csrr t0, vcsr",
@@ -645,12 +629,20 @@ unsafe extern "C" fn lazy(_window: *mut (), _pause: Pause, _seed: usize) -> usiz
         "bnez t0, 7f",
         "4: mv a0, s0",
         "jalr s1",
-        "li t0, 2",
+        // Initial floating on first use, Retained after the second IRQ.
+        // If present, vector is independently Initial in both cases.
+        "addi t0, s3, 2",
         "beqz s2, 5f",
-        "li t0, 0x22",
+        "ori t0, t0, 0x20",
         "5: bne a0, t0, 7f",
         "csrr t0, fcsr",
-        "bnez t0, 7f",
+        "li t1, 0x41",
+        "mul t1, t1, s3",
+        "bne t0, t1, 7f",
+        "fmv.x.w t0, f17",
+        "li t1, 0x35",
+        "mul t1, t1, s3",
+        "bne t0, t1, 7f",
         "bnez s2, 6f",
         "fmv.x.w t0, f8",
         "j 8f",
@@ -662,18 +654,39 @@ unsafe extern "C" fn lazy(_window: *mut (), _pause: Pause, _seed: usize) -> usiz
         "vmv.x.s t0, v8",
         "bnez t0, 7f",
         "vmv.x.s t0, v31",
+        "vmv.v.i v8, 7",
+        "csrwi vcsr, 5",
+        // Leave nonzero material for the next lease's first-use checks.
         "8: bnez t0, 7f",
+        "li t0, 0x67",
+        "fmv.w.x f17, t0",
+        "li t0, 0x23",
+        "csrw fcsr, t0",
         "li a0, 3",
         "j 9f",
         "7: li a0, 0",
-        "9: ld s2, 24(sp)",
+        "9: ld s3, 32(sp)",
+        "ld s2, 24(sp)",
         "ld s1, 16(sp)",
         "ld s0, 8(sp)",
         "ld ra, 0(sp)",
-        "addi sp, sp, 32",
+        "addi sp, sp, 48",
         "ret",
+        // Both owners use the same narrow interruptible interval.
+        "20: la t0, {observed}",
+        "ld t2, 0(t0)",
+        ".global limen_test_lazy_irq_begin",
+        "limen_test_lazy_irq_begin:",
+        "csrsi sstatus, 2",
+        "2: ld t1, 0(t0)",
+        "beq t1, t2, 2b",
+        "csrci sstatus, 2",
+        ".global limen_test_lazy_irq_end",
+        "limen_test_lazy_irq_end:",
+        "jr t3",
         ".option pop",
         vector = sym VECTOR,
+        reuse = sym REUSE,
         observed = sym OBSERVED,
     );
 }
