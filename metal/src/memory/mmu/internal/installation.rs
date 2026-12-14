@@ -136,199 +136,6 @@ mod bound {
                 .map(|(previous, requested)| (self.describe(previous), self.describe(requested)))
         }
 
-        /// Install the prepared context and complete its local native maintenance.
-        ///
-        /// # Safety
-        /// The original owners keep both actual table trees and all code,
-        /// stacks, handlers and data used across the transition live and
-        /// coherent. Retain the native admission obligations for both contexts
-        /// through any unconfirmed effect, including other roots or tag users.
-        /// Instruction visibility and remote synchronization remain with their
-        /// respective owners.
-        pub unsafe fn install(
-            &mut self,
-            expected: Context,
-            requested: Context,
-        ) -> Result<LocalInstall, SwitchError> {
-            unsafe { self.issue_installation(expected, requested) }?;
-            self.settle(unsafe { Native::observe() }?)
-        }
-
-        // Register the exact pair before the native write. The same original
-        // operation remains pending until a separate readback settles it.
-        pub(in crate::memory::mmu::internal) unsafe fn issue_installation(
-            &mut self,
-            expected: Context,
-            requested: Context,
-        ) -> Result<(), SwitchError> {
-            unsafe { self.issue_selected(expected, requested, Native::supports) }
-        }
-
-        unsafe fn issue_selected(
-            &mut self,
-            expected: Context,
-            requested: Context,
-            supports: impl FnOnce(&Native, Controls, Controls) -> bool,
-        ) -> Result<(), SwitchError> {
-            Native::check(self.installation.processor())?;
-            let previous = self
-                .installation
-                .current()
-                .ok_or(SwitchError::Unconfirmed)?;
-            if self.describe(previous) != expected {
-                return Err(SwitchError::Current);
-            }
-            if self.describe(requested.controls) != requested
-                || !supports(&self.native, previous, requested.controls)
-            {
-                return Err(SwitchError::Scope);
-            }
-            let observed = unsafe { Native::observe() }?;
-            self.installation
-                .issue(previous, observed, requested.controls)?;
-            unsafe { self.native.install(requested.controls) };
-            Ok(())
-        }
-
-        #[cfg(target_arch = "aarch64")]
-        #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-        pub(in crate::memory::mmu::internal) fn prepare_owned_lower(
-            &self,
-            table: InternalFormat,
-            root: PhysicalAddress,
-        ) -> Result<Context, SwitchError> {
-            let (native, previous) = self.confirmed_native()?;
-            native
-                .prepare_peer(previous, table, root)
-                .map(|controls| self.describe(controls))
-                .ok_or(SwitchError::Scope)
-        }
-
-        // Both owned Lower directions use the original local pending receipt.
-        pub(in crate::memory::mmu::internal) unsafe fn issue_owned_lower(
-            &mut self,
-            expected: Context,
-            requested: Context,
-        ) -> Result<(), SwitchError> {
-            unsafe { self.issue_selected(expected, requested, Native::supports_owned_lower) }
-        }
-
-        pub(in crate::memory::mmu::internal) unsafe fn install_owned_lower(
-            &mut self,
-            expected: Context,
-            requested: Context,
-        ) -> Result<LocalInstall, SwitchError> {
-            unsafe { self.issue_owned_lower(expected, requested) }?;
-            self.settle(unsafe { Native::observe() }?)
-        }
-
-        /// Confirm the installed controls of the original pending operation.
-        /// Observation does not issue another native write or prove retirement.
-        pub fn confirm(&mut self) -> Result<LocalInstall, SwitchError> {
-            Native::check(self.installation.processor())?;
-            self.installation.pending().ok_or(SwitchError::Current)?;
-            self.settle(unsafe { Native::observe() }?)
-        }
-
-        /// Retry only the exact retained installation on its original processor.
-        /// If its target is already observed, settle the original operation.
-        ///
-        /// # Safety
-        /// Keep the original switch's ownership, mappings and ordering live.
-        /// No unrelated operation may have used its controls.
-        pub unsafe fn retry(&mut self) -> Result<LocalInstall, SwitchError> {
-            Native::check(self.installation.processor())?;
-            let observed = unsafe { Native::observe() }?;
-            if let Some(next) = self.installation.retry(observed)? {
-                unsafe { self.apply(next) }
-            } else {
-                self.settle(observed)
-            }
-        }
-
-        unsafe fn apply(&mut self, requested: Controls) -> Result<LocalInstall, SwitchError> {
-            unsafe { self.native.install(requested) };
-            self.settle(unsafe { Native::observe() }?)
-        }
-
-        /// Synchronize one actual leaf under the same confirmed local scope.
-        /// A context change is not a substitute for this completion.
-        pub(crate) unsafe fn synchronize_leaf(
-            &self,
-            expected: Context,
-            address: crate::model::InternalAddress,
-            executable: bool,
-        ) -> Result<(), SwitchError> {
-            let (_, observed) = self.confirmed_native().map_err(|error| match error {
-                SwitchError::Unconfirmed => SwitchError::Current,
-                other => other,
-            })?;
-            if self.describe(observed) != expected {
-                return Err(SwitchError::Current);
-            }
-            unsafe { self.native.synchronize_leaf(address) };
-            if executable {
-                unsafe { self.native.synchronize_instructions() };
-            }
-            if !expected.is_current() {
-                return Err(SwitchError::Unconfirmed);
-            }
-            Ok(())
-        }
-
-        pub(in crate::memory::mmu::internal) unsafe fn synchronize_instructions(&self) {
-            unsafe { self.native.synchronize_instructions() };
-        }
-
-        /// Order the initialized private child before its non-leaf Make.
-        pub(crate) unsafe fn order_table(&self) {
-            unsafe { self.native.order_table() };
-        }
-
-        /// Complete non-leaf publication over the original local tree.
-        pub(crate) unsafe fn synchronize_tree(&self, expected: Context) -> Result<(), SwitchError> {
-            let (_, observed) = self.confirmed_native().map_err(|error| match error {
-                SwitchError::Unconfirmed => SwitchError::Current,
-                other => other,
-            })?;
-            if self.describe(observed) != expected {
-                return Err(SwitchError::Current);
-            }
-            unsafe { self.native.synchronize_tree() };
-            if !expected.is_current() {
-                return Err(SwitchError::Unconfirmed);
-            }
-            Ok(())
-        }
-
-        pub(in crate::memory::mmu::internal) unsafe fn original_branch(
-            &self,
-            table: InternalFormat,
-            page: core::ptr::NonNull<u64>,
-            index: usize,
-        ) -> Result<u64, SwitchError> {
-            let (native, previous) = self.confirmed_native()?;
-            unsafe { native.original_branch(previous, table, page, index) }
-        }
-
-        pub(in crate::memory::mmu::internal) unsafe fn release_boot_predecessor(
-            &mut self,
-            previous: Context,
-            current: Context,
-            root: PhysicalAddress,
-        ) -> Result<Context, SwitchError> {
-            if previous.root != Some(root)
-                || self.native.boot_predecessor() != Some(previous.controls)
-            {
-                return Err(SwitchError::Scope);
-            }
-            // Complete all local walks and invalidate all translations for
-            // the original ASID-zero tree before dropping its restore path.
-            unsafe { self.synchronize_tree(current) }?;
-            let retired = self.native.release_boot().ok_or(SwitchError::Scope)?;
-            Ok(self.describe(retired))
-        }
-
         /// Qualify the supplied owned table using the selected native scope.
         ///
         /// # Safety
@@ -409,6 +216,118 @@ mod bound {
             Ok((&self.native, observed))
         }
 
+        /// Install the prepared context and complete its local native maintenance.
+        ///
+        /// # Safety
+        /// The original owners keep both actual table trees and all code,
+        /// stacks, handlers and data used across the transition live and
+        /// coherent. Retain the native admission obligations for both contexts
+        /// through any unconfirmed effect, including other roots or tag users.
+        /// Instruction visibility and remote synchronization remain with their
+        /// respective owners.
+        pub unsafe fn install(
+            &mut self,
+            expected: Context,
+            requested: Context,
+        ) -> Result<LocalInstall, SwitchError> {
+            unsafe { self.issue_installation(expected, requested) }?;
+            self.settle(unsafe { Native::observe() }?)
+        }
+
+        /// Continue a retained Usage or Peer switch. Only a fresh issue
+        /// selects the admission rule. An issued pair owns its original
+        /// recovery path regardless of the direction of the next request.
+        ///
+        /// # Safety
+        /// Keep the same two trees and execution scope through settlement.
+        /// An owned Lower switch also retains its independent Upper.
+        pub(in crate::memory::mmu::internal) unsafe fn install_or_retry(
+            &mut self,
+            expected: Context,
+            requested: Context,
+            owned_lower: bool,
+        ) -> Result<LocalInstall, SwitchError> {
+            match self.pending() {
+                Some(pair) if pair == (expected, requested) => unsafe { self.retry() },
+                Some(_) => Err(SwitchError::Unconfirmed),
+                None if owned_lower => {
+                    unsafe { self.issue_owned_lower(expected, requested) }?;
+                    self.settle(unsafe { Native::observe() }?)
+                }
+                None => unsafe { self.install(expected, requested) },
+            }
+        }
+
+        // Register the exact pair before the native write. The same original
+        // operation remains pending until a separate readback settles it.
+        pub(in crate::memory::mmu::internal) unsafe fn issue_installation(
+            &mut self,
+            expected: Context,
+            requested: Context,
+        ) -> Result<(), SwitchError> {
+            unsafe { self.issue_selected(expected, requested, Native::supports) }
+        }
+
+        unsafe fn issue_selected(
+            &mut self,
+            expected: Context,
+            requested: Context,
+            supports: impl FnOnce(&Native, Controls, Controls) -> bool,
+        ) -> Result<(), SwitchError> {
+            Native::check(self.installation.processor())?;
+            let previous = self
+                .installation
+                .current()
+                .ok_or(SwitchError::Unconfirmed)?;
+            if self.describe(previous) != expected {
+                return Err(SwitchError::Current);
+            }
+            if self.describe(requested.controls) != requested
+                || !supports(&self.native, previous, requested.controls)
+            {
+                return Err(SwitchError::Scope);
+            }
+            let observed = unsafe { Native::observe() }?;
+            self.installation
+                .issue(previous, observed, requested.controls)?;
+            unsafe { self.native.install(requested.controls) };
+            Ok(())
+        }
+
+        // Both owned Lower directions use the original local pending receipt.
+        pub(in crate::memory::mmu::internal) unsafe fn issue_owned_lower(
+            &mut self,
+            expected: Context,
+            requested: Context,
+        ) -> Result<(), SwitchError> {
+            unsafe { self.issue_selected(expected, requested, Native::supports_owned_lower) }
+        }
+
+        /// Confirm the installed controls of the original pending operation.
+        /// Observation does not issue another native write or prove retirement.
+        pub fn confirm(&mut self) -> Result<LocalInstall, SwitchError> {
+            Native::check(self.installation.processor())?;
+            self.installation.pending().ok_or(SwitchError::Current)?;
+            self.settle(unsafe { Native::observe() }?)
+        }
+
+        /// Retry only the exact retained installation on its original processor.
+        /// If its target is already observed, settle the original operation.
+        ///
+        /// # Safety
+        /// Keep the original switch's ownership, mappings and ordering live.
+        /// No unrelated operation may have used its controls.
+        pub unsafe fn retry(&mut self) -> Result<LocalInstall, SwitchError> {
+            Native::check(self.installation.processor())?;
+            let observed = unsafe { Native::observe() }?;
+            if let Some(next) = self.installation.retry(observed)? {
+                unsafe { self.native.install(next) };
+                self.settle(unsafe { Native::observe() }?)
+            } else {
+                self.settle(observed)
+            }
+        }
+
         fn settle(&mut self, observed: Controls) -> Result<LocalInstall, SwitchError> {
             let (previous, installed) = self.installation.complete(observed)?;
             Ok(LocalInstall {
@@ -416,6 +335,85 @@ mod bound {
                 previous: self.describe(previous),
                 installed: self.describe(installed),
             })
+        }
+
+        // Maintenance needs an already active context. An unsettled
+        // installation therefore rejects as Current before any effect.
+        fn check_maintenance(&self, expected: Context) -> Result<(), SwitchError> {
+            let (_, observed) = self.confirmed_native().map_err(|error| match error {
+                SwitchError::Unconfirmed => SwitchError::Current,
+                other => other,
+            })?;
+            if self.describe(observed) != expected {
+                return Err(SwitchError::Current);
+            }
+            Ok(())
+        }
+
+        /// Synchronize one actual leaf under the same confirmed local scope.
+        /// A context change is not a substitute for this completion.
+        pub(crate) unsafe fn synchronize_leaf(
+            &self,
+            expected: Context,
+            address: crate::model::InternalAddress,
+            executable: bool,
+        ) -> Result<(), SwitchError> {
+            self.check_maintenance(expected)?;
+            unsafe { self.native.synchronize_leaf(address) };
+            if executable {
+                unsafe { self.native.synchronize_instructions() };
+            }
+            if !expected.is_current() {
+                return Err(SwitchError::Unconfirmed);
+            }
+            Ok(())
+        }
+
+        pub(in crate::memory::mmu::internal) unsafe fn synchronize_instructions(&self) {
+            unsafe { self.native.synchronize_instructions() };
+        }
+
+        /// Order the initialized private child before its non-leaf Make.
+        pub(crate) unsafe fn order_table(&self) {
+            unsafe { self.native.order_table() };
+        }
+
+        /// Complete non-leaf publication over the original local tree.
+        pub(crate) unsafe fn synchronize_tree(&self, expected: Context) -> Result<(), SwitchError> {
+            self.check_maintenance(expected)?;
+            unsafe { self.native.synchronize_tree() };
+            if !expected.is_current() {
+                return Err(SwitchError::Unconfirmed);
+            }
+            Ok(())
+        }
+
+        pub(in crate::memory::mmu::internal) unsafe fn original_branch(
+            &self,
+            table: InternalFormat,
+            page: core::ptr::NonNull<u64>,
+            index: usize,
+        ) -> Result<u64, SwitchError> {
+            let (native, previous) = self.confirmed_native()?;
+            unsafe { native.original_branch(previous, table, page, index) }
+        }
+
+        pub(in crate::memory::mmu::internal) unsafe fn release_boot_predecessor(
+            &mut self,
+            previous: Context,
+            current: Context,
+            root: PhysicalAddress,
+        ) -> Result<Context, SwitchError> {
+            if previous.root != Some(root)
+                || self.native.boot_predecessor() != Some(previous.controls)
+            {
+                return Err(SwitchError::Scope);
+            }
+            // Complete all local walks and invalidate all translations for
+            // the original ASID-zero tree before dropping its restore path.
+            unsafe { self.synchronize_tree(current) }?;
+            let retired = self.native.release_boot().ok_or(SwitchError::Scope)?;
+            Ok(self.describe(retired))
         }
     }
 }
