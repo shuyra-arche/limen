@@ -133,7 +133,9 @@ impl<'clock> Sample<'clock> {
     }
 
     pub(super) fn count_for(self, clock: &Clock) -> Option<u64> {
-        self.counter.same_source(&clock.counter).then_some(self.count)
+        self.counter
+            .same_source(&clock.counter)
+            .then_some(self.count)
     }
 
     /// Elapsed time rounded down to a nanosecond. Stale ordering, another
