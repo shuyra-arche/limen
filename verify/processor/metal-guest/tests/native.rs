@@ -24,6 +24,8 @@ use metal_riscv64::processor::{
 
 use guest_support as outcome;
 
+guest_support::declare!(guest_support::platform::Platform::native(1));
+
 #[repr(C)]
 struct Resident {
     prefix: NativePrefix,
