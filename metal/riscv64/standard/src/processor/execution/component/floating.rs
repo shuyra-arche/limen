@@ -15,8 +15,8 @@ pub enum Floating {
 impl Floating {
     pub(super) fn component(self, processor: ProcessorId) -> Component {
         let (words, registers) = match self {
-            Self::Single => (17, floating::SINGLE),
-            Self::Double => (33, floating::DOUBLE),
+            Self::Single => (floating::SINGLE_WORDS, floating::SINGLE),
+            Self::Double => (floating::DOUBLE_WORDS, floating::DOUBLE),
         };
         Component {
             group: Group::Floating,
