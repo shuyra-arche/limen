@@ -3,8 +3,7 @@
 
 use core::{fmt::Write, panic::PanicInfo};
 use metal_platform::qemu::riscv64::{
-    DTB_WINDOW_END, IMAGE_LOAD, MmuRegisters, ProcessorMasking, ProcessorRegisters, SbiTransport,
-    SupervisorExecution, SupervisorStartup, SupervisorTerminal, rv64_sbi_entry,
+    self as machine, DTB_WINDOW_END, IMAGE_LOAD, ProcessorMasking, SbiTransport,
 };
 use {
     limen_server::{
@@ -29,26 +28,13 @@ const NODES: usize = 5;
 const EXCESS: usize = NODES + 1;
 const PREFIX: usize = NODES - 1;
 
-rv64_sbi_entry!();
-metal::processor::assembly::limen_riscv_execution!(SupervisorExecution);
-metal::interrupt::assembly::limen_supervisor_interrupts!(
-    metal_platform::qemu::riscv64::SupervisorRegisters
-);
-metal::memory::access::assembly::limen_device_barrier!(
-    metal_platform::qemu::riscv64::DeviceBarrier
-);
-metal::memory::access::assembly::limen_instruction_publication!(
-    metal_platform::qemu::riscv64::ImagePublication
-);
-metal::boot::assembly::limen_riscv_major!(
+machine::bind!();
+machine::rv64_sbi_entry!();
+metal::boot::assembly::limen_riscv_material!(
     stack: 64 * 1024,
     supply: limen_server::utils::sync::treaty::Supply<{NODES}>,
     protection: ProcessorMasking,
     firmware: SbiTransport,
-    registers: ProcessorRegisters,
-    mmu: MmuRegisters,
-    startup: SupervisorStartup,
-    terminal: SupervisorTerminal,
     receive: receive,
 );
 static MINOR_STACK: Stack<{ 64 * 1024 }> = Stack::new();

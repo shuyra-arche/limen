@@ -19,3 +19,23 @@ macro_rules! limen_riscv_execution {
             $crate::processor::assembly::riscv_execution::<$execution>();
     };
 }
+
+/// Select the native RV64 startup operations for the linked Image.
+#[macro_export]
+macro_rules! limen_riscv_startup {
+    ($startup:ty) => {
+        #[unsafe(no_mangle)]
+        static LIMEN_RISCV_STARTUP: $crate::processor::entry::riscv64::StartupSet =
+            $crate::processor::assembly::riscv_startup::<$startup>();
+    };
+}
+
+/// Select the native RV64 terminal operations for the linked Image.
+#[macro_export]
+macro_rules! limen_riscv_terminal {
+    ($terminal:ty) => {
+        #[unsafe(no_mangle)]
+        static LIMEN_RISCV_TERMINAL: $crate::processor::entry::riscv64::TerminalSet =
+            $crate::processor::assembly::riscv_terminal::<$terminal>();
+    };
+}

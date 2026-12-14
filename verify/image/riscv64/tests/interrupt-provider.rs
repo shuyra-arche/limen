@@ -19,7 +19,7 @@ mod sstc;
 guest::entry! {
     platform: platform::Platform::riscv64_virt(2, metal_platform::qemu::riscv64::virt_plic::INTERRUPTS),
     major: (192 * 1024, 32),
-    riscv_providers: (guest::MmuRegisters, supervisor::Observed),
+    riscv_providers: { interrupt: supervisor::Observed },
     test: |boot| {
         assert!(boot.riscv_cpus().cpu(0).unwrap().enabled());
         assert!(boot.riscv_cpus().cpu(1).unwrap().enabled());

@@ -25,7 +25,7 @@ macro_rules! limen_processor_registers {
 
 pub use crate::limen_processor_registers;
 #[cfg(target_arch = "riscv64")]
-pub use crate::limen_riscv_execution;
+pub use crate::{limen_riscv_execution, limen_riscv_startup, limen_riscv_terminal};
 #[cfg(target_arch = "aarch64")]
 pub use crate::{limen_arm_execution, limen_arm_startup, limen_arm_terminal};
 #[cfg(target_arch = "x86_64")]

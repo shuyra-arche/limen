@@ -38,7 +38,7 @@ macro_rules! entry {
         platform: $platform:expr,
         $(prepare: $prepare:expr,)?
         $(major: ($stack:expr, $nodes:expr),)?
-        $(riscv_providers: ($translation:ty, $lines:ty),)?
+        $(riscv_providers: $providers:tt,)?
         test: $test:expr,
     ) => {
         $crate::entry! {
@@ -46,7 +46,7 @@ macro_rules! entry {
                 platform: $platform,
                 $(prepare: $prepare,)?
                 $(major: ($stack, $nodes),)?
-                $(riscv_providers: ($translation, $lines),)?
+                $(riscv_providers: $providers,)?
             ]
             $test;
         }
@@ -94,7 +94,7 @@ macro_rules! entry {
             $(major: ($stack:expr, $nodes:expr),)?
             $(before: $before:expr,)?
             $(server: $machine:ty,)?
-            $(riscv_providers: ($translation:ty, $lines:ty),)?
+            $(riscv_providers: $providers:tt,)?
         ]
         [$($item:item)*]
         $purpose:expr, $harness:path, $operation:expr
@@ -104,7 +104,7 @@ macro_rules! entry {
         $crate::declare!($platform, $purpose);
 
         #[cfg(limen_handoff = "sbi")]
-        $crate::entry!(@major $($stack, $nodes)? $(; $translation, $lines)?);
+        $crate::entry!(@major $($stack, $nodes)? $(; $providers)?);
 
         #[cfg(limen_handoff = "uefi")]
         $crate::bind_machine!();
@@ -140,29 +140,28 @@ macro_rules! entry {
         operation(boot);
         $crate::finish()
     }};
-    (@major $(; $translation:ty, $lines:ty)?) => {
-        $crate::entry!(@major 32 * 1024, 5 $(; $translation, $lines)?);
+    (@major $(; $providers:tt)?) => {
+        $crate::entry!(@major 32 * 1024, 5 $(; $providers)?);
     };
-    (@major $stack:expr, $nodes:expr) => {
-        $crate::entry!(@major $stack, $nodes; $crate::MmuRegisters, $crate::SupervisorRegisters);
-    };
-    (@major $stack:expr, $nodes:expr; $translation:ty, $lines:ty) => {
+    (@major $stack:expr, $nodes:expr $(; $providers:tt)?) => {
+        $crate::entry!(@bind_riscv $($providers)?);
         $crate::rv64_sbi_entry!();
-        metal::processor::assembly::limen_riscv_execution!($crate::SupervisorExecution);
-        metal::interrupt::assembly::limen_supervisor_interrupts!($lines);
-        metal::memory::access::assembly::limen_instruction_publication!($crate::ImagePublication);
-        metal::memory::access::assembly::limen_device_barrier!($crate::DeviceBarrier);
-        $crate::limen_riscv_major!(
+        $crate::limen_riscv_material!(
             stack: $stack,
             supply: limen_server::utils::sync::treaty::Supply<{$nodes}>,
             protection: $crate::ProcessorMasking,
             firmware: $crate::SbiTransport,
-            registers: $crate::ProcessorRegisters,
-            mmu: $translation,
-            startup: $crate::SupervisorStartup,
-            terminal: $crate::SupervisorTerminal,
             receive: receive,
         );
+    };
+    (@bind_riscv) => {
+        $crate::bind_machine!();
+    };
+    (@bind_riscv {$($providers:tt)*}) => {
+        $crate::bind_machine!($($providers)*);
+    };
+    (@bind_riscv ($translation:ty, $lines:ty)) => {
+        $crate::bind_machine!(translation: $translation, interrupt: $lines);
     };
     (@load [] $($prepare:expr)?) => {
         $crate::entry!(@load [64 * 1024, 5] $($prepare)?)
