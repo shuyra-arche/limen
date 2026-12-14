@@ -116,11 +116,7 @@ unsafe impl NativeFrame for Frame {
         self.pc
     }
     fn valid_for(&self, span: &core::ops::Range<usize>) -> bool {
-        let status = Status::from_bits(self.status);
-        span.contains(&self.pc)
-            && status.previous_supervisor()
-            && status.masked()
-            && status.extensions_off()
+        span.contains(&self.pc) && self.admitted()
     }
     /// Project an already authorized ordinary dispatcher onto this frame.
     ///
