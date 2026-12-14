@@ -1,4 +1,4 @@
-//! Resident launch record and private stacks for one minor CPU.
+//! Resident launch record and stack for one peer processor.
 
 use core::{
     cell::UnsafeCell,
@@ -78,7 +78,7 @@ impl Minor {
     ///
     /// # Safety
     /// The supplied address is the page-aligned start of this processor's
-    /// private Minor material within Shared. Retain the complete current
+    /// dispatcher stack within Shared. Retain the complete current
     /// translation and launch dependencies through stop or unknown delivery.
     /// On x86 retain the original firmware CR3 as the SIPI bridge, including
     /// the identity-addressed reset page and original launch descriptor.
@@ -89,7 +89,7 @@ impl Minor {
         Self {
             state: AtomicU32::new(State::Idle as u32),
             launch: UnsafeCell::new(MaybeUninit::uninit()),
-            stack: StackExtent::mapped(address, crate::processor::treaty::stack::MINOR),
+            stack: StackExtent::mapped(address, crate::processor::treaty::stack::DISPATCHER),
             #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
             mapped: true,
             context: native::minor_context(),

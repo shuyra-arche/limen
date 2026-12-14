@@ -75,7 +75,7 @@ static mut STACKS: Stacks = Stacks::resident(unsafe { &mut *(&raw mut UNIT_STORA
 static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<2> = Participants::new();
 static mut DISPATCHERS: metal::processor::treaty::Dispatchers<Occupancy, 2> = {
-    static mut STORAGE: [Stack<{ stack::MINOR }>; 2] = [const { Stack::new() }; 2];
+    static mut STORAGE: [Stack<{ stack::DISPATCHER }>; 2] = [const { Stack::new() }; 2];
     metal::processor::treaty::Dispatchers::resident(unsafe { &mut *(&raw mut STORAGE) })
 };
 static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY }; 4];

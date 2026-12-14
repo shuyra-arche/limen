@@ -173,7 +173,7 @@ static mut ADMISSIONS: Admissions<4> = Admissions::new();
 static mut PARTICIPANTS: Participants<3> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 3> = {
     use metal::processor::treaty::{Stack, stack};
-    static mut STORAGE: [Stack<{ stack::MINOR }>; 3] = [const { Stack::new() }; 3];
+    static mut STORAGE: [Stack<{ stack::DISPATCHER }>; 3] = [const { Stack::new() }; 3];
     Dispatchers::resident(unsafe { &mut *(&raw mut STORAGE) })
 };
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();

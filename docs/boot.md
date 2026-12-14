@@ -3,7 +3,7 @@
 ## Major handoff
 
 The firmware or loader enters one major CPU. The trusted image provides its
-ordinary stack and local storage with a fixed Sync node supply. Metal enters
+boot stack and local storage with a fixed Sync node supply. Metal enters
 the supplied stack, masks interrupts and installs the architecture's terminal
 vectors. All three backends then enter the shared Metal admission path.
 
@@ -25,8 +25,12 @@ across the switch.
 [Founding](../server/src/entry/boot/founding.rs) establishes the Room, K,
 U, the initial work Unit and their execution service. The Server closes
 the argument writer before waking the [peer](../server/src/entry/boot/minor.rs).
-The peer waits on its original Minor. The major switches to its own Minor,
-[seals the Room](../server/src/entry/boot/seal.rs), gives K its first Submit
+Each processor has a 64 KiB resident dispatcher stack (`stack::DISPATCHER`).
+The peer enters on its dispatcher stack and retains its launch record. The
+major switches from the image's 128 KiB boot stack (`stack::BOOT`) to the
+dispatcher stack in slot zero. Once the original frames are gone, the
+[Seal handoff](../server/src/entry/boot/seal.rs) arms that same boot storage
+for secondary panic and seals the Room. The major gives K its first Submit
 work and releases the peer. Both attach to the same
 [ordinary dispatcher](../server/src/units/dispatch.rs).
 Only the machine adapter supplies hardware retirement evidence.

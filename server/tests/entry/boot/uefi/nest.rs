@@ -56,7 +56,7 @@ use {
             internal::x86_64::{context::Controls, format::Format, installation::admit_root},
             treaty::{LeafAccess, LocalContext, Memory},
         },
-        processor::treaty::{Dispatchers, Stack},
+        processor::treaty::{Dispatchers, Stack, stack},
     },
 };
 
@@ -93,7 +93,6 @@ static mut MEMBERS: nest::MemberStorage<3> = nest::MemberStorage::new();
 static ALIAS: AtomicUsize = AtomicUsize::new(0);
 static mut CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
 static mut STACKS: Stacks = {
-    use metal::processor::treaty::{Stack, stack};
     static mut STORAGE: [Stack<{ stack::UNIT }>; 2] = [const { Stack::new() }; 2];
     Stacks::resident(unsafe { &mut *(&raw mut STORAGE) })
 };
@@ -101,7 +100,7 @@ static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY 
 static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
-static mut DISPATCH_STACK: Stack<{ 64 * 1024 }> = Stack::new();
+static mut DISPATCH_STACK: Stack<{ stack::DISPATCHER }> = Stack::new();
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static PROBE_SPACE: CageStorage = CageStorage::new();
 static PEER_SPACE: CageStorage = CageStorage::new();
