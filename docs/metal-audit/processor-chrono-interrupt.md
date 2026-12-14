@@ -304,6 +304,83 @@ The following witnesses include an explicit receiver type in the surrounding cod
 4. Host unavailable implementations share public aliases with native implementations. Their separate rows reflect distinct definitions, not additional native capability.
 5. The source inventory includes tests, benches, Platform and independent Guest entrypoints. It does not inspect repositories outside this fixed source tree.
 
+## Additional Chrono and Interrupt witnesses
+
+The following source review is pinned to
+[`9b209dec`](https://github.com/shuyra-arche/limen/tree/9b209dec07eecf337698455384e22f598c228721).
+It supplements the frozen `8576b512` scan with actual generic dispatch,
+typed receivers and operation-table fields. The canonical IDs identify the
+original records; their JSON/TSV statuses, counts and owner rules remain
+unchanged. A trait implementation is distinct from a call through that trait.
+These witnesses establish the named source uses, not execution of every
+branch, downstream consumption or hardware timing.
+
+### Chrono selection and consumption
+
+The three architecture adapters retain their selected read provider:
+RV64 [Counter::admit](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/riscv64/standard/src/chrono/counter.rs#L22-L24)
+binds `Time<R>`, AArch64 [VirtualCounter::admit](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/aarch64/src/chrono/counter.rs#L31-L36)
+binds `Virtual<R>`, and x86_64 [Tsc::admit](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/x86_64/src/chrono/counter.rs#L24-L26)
+binds `Invariant<R>`. Common `Counter` stores the admitted read operation;
+it does not choose a concrete architecture provider later.
+
+| Original record | Actual use at `9b209dec` | Type evidence |
+| --- | --- | --- |
+| `dbb80fb485c07413` — `Register::frequency` | [counter/mod.rs:39](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/chrono/counter/mod.rs#L35-L43) calls `R::frequency(description)`. | The enclosing admission is explicitly generic over `R: Register`. |
+| `bcc59fca9d6888a6` — `Register::read` | [counter/mod.rs:43](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/chrono/counter/mod.rs#L35-L44) binds `R::read`; [line 76](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/chrono/counter/mod.rs#L70-L78) invokes that retained operation. | `Read::Register` stores the function selected by the same `R` that qualified the rate. Processor mismatch returns before dispatch. |
+| `04e3ef5ad31ecd2a` — `CounterRead::read` | [RV64:53](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/riscv64/standard/src/chrono/counter.rs#L44-L54), [AArch64:80](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/aarch64/src/chrono/counter.rs#L60-L81), and [x86_64:55](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/x86_64/src/chrono/counter.rs#L43-L56) forward to `R::read`. | Each adapter has an explicit `CounterRead` bound, directly or through `CounterFrequency`. |
+| `ef7e24b4cdb724aa` — `CounterFrequency::frequency` | [AArch64 counter.rs:65](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/aarch64/src/chrono/counter.rs#L60-L76) invokes `R::frequency` before accepting the rate. | `Virtual<R>` requires `R: CounterFrequency` and validates the native rate and any described frequency. |
+| `4aff7aa470c1c02f` — `Clock::sample` | [timing.rs:189](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/chrono/treaty/timing.rs#L183-L190) samples the retained clock. | [LocalTiming's clock field](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/chrono/treaty/timing.rs#L154-L159) is explicitly `&Clock`. |
+| `cc7152244b51335c` — `Clock::sample_on_interrupt` | [interrupt/treaty/timer.rs:66](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/interrupt/treaty/timer.rs#L57-L67) samples during retry-deadline construction. | The argument is explicitly `clock: &Clock`; the original receipt supplies its retained interrupt capture. |
+| `22113310372094d9` — `Clock::sample_at` | [clock.rs:96](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/chrono/treaty/clock.rs#L93-L97) uses the verified interrupt processor. | The receiver is the same `Clock` in its `sample_on_interrupt` implementation. |
+
+Image admission still establishes and retains the original source association,
+native access, processor, rate and continuity conditions; the selected provider
+supplies the actual native read. Samples and deadlines retain the exact admitted
+clock; nominal frequency alone is not a stop or elapsed-time bound. This review
+adds no replacement-counter execution result.
+
+### Original StopTimer consumers
+
+The [Comparator alias](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/processor/execution/dispatcher/accounting.rs#L14)
+is `&'static mut dyn StopTimer<Failure = StopFailure>`.
+[Accounting::timer](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/processor/execution/dispatcher/accounting.rs#L96-L98)
+returns `RefMut` over that exact comparator, resolving the receivers below.
+
+| Original record | Actual consumer at `9b209dec` | Retained responsibility |
+| --- | --- | --- |
+| `934a1ec5e19ca973` — `StopTimer::coverage` | [Server charge/entry.rs:256](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/server/src/cross/occupancy/charge/entry.rs#L243-L256) | The original timer revalidates native comparison and reception; the caller separately qualifies the timing margin and joint admission. |
+| `c5d2b5a46491c670` — `StopTimer::accept_interrupt` | [dispatcher/mod.rs:343](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/processor/execution/dispatcher/mod.rs#L339-L353) | The retained timer consumes the actual interrupt and returns its receipt; a failed stop cannot silently return the interrupted execution. |
+| `f87b93171a5fc0d2` — `StopTimer::settle_idle` | [Server deadline/funded.rs:46](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/server/src/cross/park/deadline/funded.rs#L36-L51) | Settlement follows the no-live-Charge and no-remaining-Sign checks; a source can still owe an actual native interrupt. |
+
+The borrow and copied `StopFailure` diagnostic do not transfer the native
+comparator, outstanding effect or claim. Their original owner retains the
+[StopTimer obligations](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/interrupt/treaty/stop.rs).
+
+### Surviving supervisor operation fields
+
+The [extern declaration](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/interrupt/treaty/reception/supervisor.rs#L70-L81)
+types `LIMEN_SUPERVISOR_INTERRUPTS` as `SupervisorOperations`.
+Its [constructor](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/interrupt/treaty/reception/registers.rs#L42-L51)
+binds all six surviving fields from the selected `SupervisorRegisters`.
+These are typed table uses in the RV64 native configuration.
+
+| Original record | Field | Actual invocation at `9b209dec` |
+| --- | --- | --- |
+| `41d33c419f1a03a5` | `mask` | [supervisor.rs:112](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/interrupt/treaty/reception/supervisor.rs#L111-L116) |
+| `9ea32160231bc121` | `decode` | [supervisor.rs:171](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/interrupt/treaty/reception/supervisor.rs#L170-L172) |
+| `1f374ab99ecd951e` | `enabled` | [supervisor.rs:104](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/interrupt/treaty/reception/supervisor.rs#L103-L105) |
+| `93b236f7a7e48412` | `set_enabled` | [supervisor.rs:108](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/interrupt/treaty/reception/supervisor.rs#L107-L109) |
+| `0b9657348fdef5a3` | `pending` | [supervisor.rs:175](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/interrupt/treaty/reception/supervisor.rs#L174-L177) |
+| `60a75103c2e938ef` | `clear_software` | [supervisor.rs:137](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/interrupt/treaty/reception/supervisor.rs#L136-L138) |
+
+These fields do not own line leases or controller claims. The native
+`Delivery` record still controls take-once timer/external reception, and the
+original receiver retains pending software-notification obligations. The old
+`comparison` / `set_comparison` records (`b8f4ad4146cb8602` /
+`7e7a51847154ef70`) belong only to the frozen pre-#663 snapshot. They are not
+surviving fields or comparator evidence supplied by this table.
+
 ## Reproduction
 
 Use the four rustdoc JSON inputs identified in the metadata and the

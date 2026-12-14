@@ -188,6 +188,33 @@ production routes. `PublicationSet::instructions` (`4d8b7579345b0ce3`) and
 None of these source or Host findings proves actual device visibility,
 instruction fetch, remote coverage or hardware completion.
 
+### Additional requester-command witnesses
+
+The following typed-source review uses
+[`9b209dec`](https://github.com/shuyra-arche/limen/tree/9b209dec07eecf337698455384e22f598c228721).
+It supplements the frozen snapshot without changing its JSON, TSV, owner
+rules, classifications or registered witness totals.
+
+| Canonical record | Exact source relationship |
+| --- | --- |
+| `26f7a35c3613dcdf`, `BindingControl::pending_change` | [VT-d retirement](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/x86_64/src/mmu/vtd/binding.rs#L234-L267) calls the trait's default recovery method from its explicit `BindingControl` implementation when the original retirement remains unconfirmed. |
+| `69a742a9a057ba21`, `BindingCommand::command` | [External Usage](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/memory/mmu/external/usage/binding.rs#L79-L85) projects the original command from `State::Publishing` and `State::Withdrawing`; [both variants](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/memory/mmu/external/usage/binding.rs#L24-L29) explicitly contain `BindingCommand<B, R, I>`. |
+| `a08d1bb97a2cb7a7`, `BindingCommand::effect`, and `ba59438681515108`, `BindingEffect::binding` | [The same Usage](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/memory/mmu/external/usage/binding.rs#L73-L77) derives its binding from that typed command. The [default recovery method](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/memory/mmu/binding.rs#L54-L57) uses the same projections to recover only the exact binding. |
+| `065bcfb8a418acb4`, `BindingCommand::observe` | [VT-d observation](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/x86_64/src/mmu/vtd/binding.rs#L275-L284) receives `BindingChange<Self>`, the [alias](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/memory/mmu/binding.rs#L63-L67) for the canonical command type, and calls its observation method against the controller's retained command. The [AArch64](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/aarch64/src/mmu/requester.rs#L59-L68), [RV64](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/riscv64/standard/src/mmu/requester.rs#L59-L68) and [AMD-Vi](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/x86_64/src/mmu/amdvi/binding.rs#L222-L232) adapters expose the same explicit receiver relationship. |
+
+Recovery does not publish a replacement command.
+[`BindingCommand::observe`](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/memory/mmu/binding.rs#L101-L124)
+rejects a nonmatching command before invoking native advancement.
+[External Usage](https://github.com/shuyra-arche/limen/blob/9b209dec07eecf337698455384e22f598c228721/metal/src/memory/mmu/external/usage/binding.rs#L88-L141)
+retains the original frozen root and pending change after an inconclusive
+observation or unconfirmed withdrawal; only confirmed withdrawal permits
+returning that root. Native completion, traffic drain and backing-retention
+obligations stay with their original owners.
+
+All five generated records remain `U` in the historical reference pass.
+These are supplementary source-call witnesses, not new execution results,
+a complete typed call graph or closure of downstream callers.
+
 ## Ownership families and actual boundaries
 
 Every enumerated row belongs to one reviewed family below. This is a
