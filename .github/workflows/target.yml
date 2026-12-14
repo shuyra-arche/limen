@@ -130,20 +130,36 @@ jobs:
             --target "$LIMEN_TEST_TARGET" --tests --no-fail-fast "${profile[@]}" \
             2>&1 | tee .integration/stages/module.log
 
-      # Compile the independent production Server Images for this matrix entry.
-      - name: Build independent Processor Image
+      # Each independent Image retains its own entry and completion contract.
+      - name: Run independent Processor Server Image
         id: processor_image
         if: ${{ !cancelled() && steps.runner.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
+          evidence="$PWD/.integration/processor-image"
+          config="target.$LIMEN_TEST_TARGET.runner=['$LIMEN_TEST_RUNNER','native','--evidence-root','$evidence']"
           image_package=processor-uefi-guest
           if [[ "$LIMEN_TEST_ARCH" == riscv64 ]]; then image_package=processor-server-guest; fi
           profile=()
           if [[ "$LIMEN_TEST_PROFILE" == release ]]; then profile+=(--release); fi
-          cargo build --locked --manifest-path verify/Cargo.toml \
-            -p "$image_package" --target "$LIMEN_TEST_TARGET" "${profile[@]}" \
+          cargo --config "$config" run --locked --manifest-path verify/Cargo.toml \
+            -p "$image_package" --bin "$image_package" --target "$LIMEN_TEST_TARGET" "${profile[@]}" \
             2>&1 | tee .integration/stages/processor-image.log
+
+      - name: Run independent Processor Metal Image
+        id: processor_metal
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' && matrix.arch == 'riscv64' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$PWD/.integration/processor-metal"
+          config="target.$LIMEN_TEST_TARGET.runner=['$LIMEN_TEST_RUNNER','native','--evidence-root','$evidence']"
+          profile=()
+          if [[ "$LIMEN_TEST_PROFILE" == release ]]; then profile+=(--release); fi
+          cargo --config "$config" run --locked --manifest-path verify/Cargo.toml \
+            -p processor-metal-guest --bin processor-metal-guest --target "$LIMEN_TEST_TARGET" "${profile[@]}" \
+            2>&1 | tee .integration/stages/processor-metal.log
 
       - name: Record stage outcomes
         if: ${{ !cancelled() }}
@@ -159,12 +175,13 @@ jobs:
           MODULE_TARGET: ${{ steps.module.outcome }}
           MODULE_GUESTS: ${{ steps.module_guests.outcome }}
           PROCESSOR_IMAGE: ${{ steps.processor_image.outcome }}
+          PROCESSOR_METAL: ${{ steps.processor_metal.outcome }}
         run: |
           set -euo pipefail
           mkdir -p .integration/stages
           # These are Actions step outcomes, not individual guest verdicts.
-          printf '{"base_tools":"%s","tools":"%s","toolchain":"%s","source":"%s","runner":"%s","observers":"%s","guests":"%s","module_target":"%s","module_guests":"%s","processor_image":"%s"}\n' \
-            "$BASE_TOOLS" "$TOOLS" "$TOOLCHAIN" "$SOURCE" "$RUNNER" "$OBSERVERS" "$GUESTS" "$MODULE_TARGET" "$MODULE_GUESTS" "$PROCESSOR_IMAGE" \
+          printf '{"base_tools":"%s","tools":"%s","toolchain":"%s","source":"%s","runner":"%s","observers":"%s","guests":"%s","module_target":"%s","module_guests":"%s","processor_image":"%s","processor_metal":"%s"}\n' \
+            "$BASE_TOOLS" "$TOOLS" "$TOOLCHAIN" "$SOURCE" "$RUNNER" "$OBSERVERS" "$GUESTS" "$MODULE_TARGET" "$MODULE_GUESTS" "$PROCESSOR_IMAGE" "$PROCESSOR_METAL" \
             > .integration/stages/outcomes.json
       - name: Preserve target evidence
         if: always()

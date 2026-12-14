@@ -4,6 +4,14 @@ version = "0.0.0"
 edition = "2024"
 publish = false
 build = "../link.rs"
+autobins = false
+autotests = false
+
+[[bin]]
+name = "processor-metal-guest"
+path = "tests/native.rs"
+test = false
+bench = false
 
 [dependencies]
 guest-support.workspace = true

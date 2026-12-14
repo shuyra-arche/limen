@@ -59,6 +59,8 @@ machine::limen_virtual_comparator!(machine::VirtualComparator);
 mod local;
 use guest_support as outcome;
 
+guest_support::declare!(guest_support::platform::Platform::native(1));
+
 const NODES: usize = 5;
 static STACK: Stack<{ 64 * 1024 }> = Stack::new();
 static LOCAL: ProcessorLocalStorage<

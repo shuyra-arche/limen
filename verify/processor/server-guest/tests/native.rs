@@ -23,6 +23,8 @@ mod joint;
 mod local;
 use guest_support as outcome;
 
+guest_support::declare!(guest_support::platform::Platform::native(2));
+
 const NODES: usize = 5;
 const EXCESS: usize = NODES + 1;
 const PREFIX: usize = NODES - 1;
