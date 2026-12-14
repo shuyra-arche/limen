@@ -98,8 +98,9 @@ independently built ELF images (`module-guest`). Each image Package expresses
 its real compilation boundary, not its execution purpose. Cargo discovers
 Test targets in `tests/` and Bench targets in `benches/` under the selected
 image Package. Adding either kind to an existing Package needs no manifest
-entry or CI change. The owner implementations remain in `server/tests/`
-and `server/benches/`.
+entry or CI change. Server owner implementations remain in `server/tests/`
+and `server/benches/`; independent Metal/Backend composition fixtures stay
+under the image owner's `tests/` directory.
 
 The `guest-support` library supplies the machine declaration, standard
 startup, compiler-collected harness, panic handler and completion transport.
@@ -155,8 +156,9 @@ controller admission under its own `tests/` directory. Temporary riscv64 and
 x86_64 reception windows belong to their interrupt scenarios. The Boot handoff
 test owns the pre-admission synchronization rejection check rather than
 running it in every UEFI image.
-The image packages under `verify/image/` hold only their Cargo-discovered
-entries, shared machine declarations and native image build boundaries. `verify/guest/` owns the reusable entry, machine declaration,
+The image packages under `verify/image/` hold their Cargo-discovered entries,
+independent provider composition fixtures, shared machine declarations and
+native image build boundaries. `verify/guest/` owns the reusable entry, machine declaration,
 completion and PCI fixtures; its UEFI library supplies loader and board
 services. Ordinary image Packages use the same build entry at
 `verify/build/image.rs`; the independent Module Package uses its own build
@@ -234,6 +236,41 @@ must advance at the required observations; each admitted write occurs once.
 All observations use the real CSR values. `sign-sbi-deadline` separately runs
 the existing SBI TIME path with Sstc disabled. These cases do not substitute
 the physical controller or prove the other targets or non-coherent RAM.
+
+The three `chrono-provider` images consume the public Metal/Backend counter
+contracts with two independently selected native delegates. The shared witness
+under `verify/image/tests/chrono/` records each delegate's actual returned
+count and frequency without changing either. Server supplies only the boot
+fixture for this composition.
+
+| Package / target | Native contract |
+| --- | --- |
+| `riscv64-guest` / `riscv64gc-unknown-none-elf` | Original DT timebase rate; `CounterRead` selection through `Counter::admit`; two live Clocks retain their own native reads and reject each other's Sample/Deadline domain |
+| `aarch64-guest` / `aarch64-unknown-uefi` | Original timer description; `CounterFrequency` supplies actual CNTFRQ at admission and `CounterRead` supplies actual CNTVCT to each selected Clock |
+| `x86_64-guest` / `x86_64-unknown-uefi` | Original q35/TCG CPUID lacks invariant-TSC qualification; both native TSC delegates are rejected with `VariableRate` before any provider read |
+
+RV64 and AArch64 each request admission for another enabled CPU from the
+original DT and require rejection before any provider access. Both then
+admit on the actual major, sample the first Clock before and after admitting
+the second, and interleave observations while both remain live. Every sample
+must equal the selected delegate's recorded native count; the other delegate
+and the admitted frequencies remain untouched. The other CPU is a rejected
+scope, not a second executor. These observations do not establish a timing
+bound or frequency stability. Positive invariant-TSC provider dispatch still
+requires an environment that genuinely enumerates the necessary facts.
+
+Select the Package and target from that table, using the runner prepared above
+and a fresh evidence directory for each architecture/profile:
+
+```sh
+target=riscv64gc-unknown-none-elf
+package=riscv64-guest
+evidence=$(mktemp -d)
+config="target.$target.runner=['$runner','native','--evidence-root','$evidence']"
+cargo -Z panic-abort-tests --config "$config" test --locked \
+    --manifest-path verify/Cargo.toml -p "$package" --target "$target" \
+    --test chrono-provider
+```
 
 Guest selection is at the image boundary (`-p`, `--test`, `--tests`). Unlike
 Host libtest, the bare-metal harness does not implement name filters for
