@@ -58,8 +58,10 @@ does not prove absence of repository or downstream consumers and never
 authorizes deletion.
 
 Later typed-source findings are recorded separately in the domain reports,
-including the [device-barrier witness](memory-domains.md#additional-device-barrier-witness)
-and [Cache publication witnesses](memory-domains.md#additional-cache-publication-witnesses).
+including the [device-barrier witness](memory-domains.md#additional-device-barrier-witness),
+[Cache publication witnesses](memory-domains.md#additional-cache-publication-witnesses),
+[requester-command witnesses](memory-domains.md#additional-requester-command-witnesses)
+and [Chrono and Interrupt witnesses](processor-chrono-interrupt.md#additional-chrono-and-interrupt-witnesses).
 They do not rewrite the generated classifications, witness totals or pinned
 source revision. A retained `U` continues to describe the recorded reference
 pass and its registered witness set.
