@@ -66,10 +66,19 @@ pub struct TscDescription {
 #[cfg(target_arch = "x86_64")]
 impl TscDescription {
     pub fn describe() -> Result<Self, Failure> {
+        let processor = try_current_processor().ok_or(Failure::Context)?;
+        let facts = Self::read_on(processor);
+        if try_current_processor() != Some(processor) {
+            return Err(Failure::Context);
+        }
+        Ok(facts)
+    }
+
+    // The caller verifies the processor around this entire CPUID sequence.
+    pub(super) fn read_on(processor: ProcessorId) -> Self {
         use core::arch::x86_64::__cpuid;
         use metal::processor::description::x86_64::isa::{Cpuid, X86Extension, X86Isa};
 
-        let processor = try_current_processor().ok_or(Failure::Context)?;
         let basic = __cpuid(0).eax;
         let extended = __cpuid(0x8000_0000).eax;
         let features = (basic >= 1).then(|| {
@@ -99,16 +108,13 @@ impl TscDescription {
         } else {
             None
         };
-        if try_current_processor() != Some(processor) {
-            return Err(Failure::Context);
-        }
-        Ok(Self {
+        Self {
             processor,
             present,
             invariant,
             ratio,
             kvm_timing,
-        })
+        }
     }
 }
 

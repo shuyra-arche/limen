@@ -36,8 +36,8 @@ impl Tsc {
     }
 }
 
-// The descriptor owns the CPUID observations. The native operation checks
-// their original processor and current facts before accepting the rate.
+// Clock::bind verifies the original processor on both sides of this probe.
+// The register rechecks all native facts before accepting the rate.
 struct Invariant<R>(PhantomData<R>);
 
 unsafe impl<R: CounterRead> Register for Invariant<R> {
@@ -45,7 +45,7 @@ unsafe impl<R: CounterRead> Register for Invariant<R> {
     type Failure = Failure;
 
     unsafe fn frequency(description: &Self::Description<'_>) -> Result<NonZeroU64, Self::Failure> {
-        if TscDescription::describe()? != *description {
+        if TscDescription::read_on(description.processor) != *description {
             return Err(Failure::Context);
         }
         description.frequency()
@@ -55,3 +55,7 @@ unsafe impl<R: CounterRead> Register for Invariant<R> {
         unsafe { R::read() }
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../tests/chrono/native.rs"]
+mod tests;
