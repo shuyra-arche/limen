@@ -229,6 +229,35 @@ acquires the publication, synchronizes the tree and fetch, and acknowledges
 only if no newer edit dirtied its slot. A writer's return alone grants
 neither remote coverage nor permission to retire the old backing.
 
+### Publication selection
+
+`limen_instruction_publication!` defines the unique
+`LIMEN_INSTRUCTION_PUBLICATION` function used by `MappedRange::publish_image`.
+`limen_cache_publication!` defines that writer through the full provider's
+`InstructionPublication` blanket implementation, which calls
+`Publication::instructions`. It also exports `LIMEN_CACHE_PUBLICATION` as a
+`PublicationSet` with separate `instructions` and `device` slots.
+
+The full table has no observed production reader in the source reviewed at
+[`e78a1715`](https://github.com/shuyra-arche/limen/tree/e78a1715933a7b1d41e663ad6e0b30e6b67cd3c3).
+This bounded finding does not establish absence of downstream consumers.
+The public table, canonical type and both macro paths remain available.
+
+The AArch64 [SMMU format](../metal/aarch64/src/mmu/smmu/table.rs) directly
+calls its Backend's `Cache::device`, while
+[startup](../metal/aarch64/src/processor/startup.rs) directly cleans its
+launch record to coherency. Changing the Image binding does not replace
+either operation. Their original admission, range and visibility obligations
+stay with the native callers; routing them through a different provider
+requires a separate review of those actual boundaries.
+
+The [full-binding Host contract](../metal/tests/cache.rs) is an explicit
+test consumer of both table slots and the mapped writer. Its executable is
+separate from the [writer-only contract](../metal/tests/memory/access/publication.rs)
+because each binding defines the same unique writer symbol. These tests
+check linking, exact virtual extents and dispatch, not hardware fetch,
+device-walker visibility or controller completion.
+
 ## Owned translation tables
 
 The Metal MMU tree holds stable node generations, child custody, structural
