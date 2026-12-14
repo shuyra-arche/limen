@@ -73,6 +73,15 @@ jobs:
           runner="$PWD/verify/target/$host/debug/verify"
           echo "LIMEN_TEST_RUNNER=$runner" >> "$GITHUB_ENV"
 
+      - name: Check independent Platform assembly contracts
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.source.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .integration/stages
+          bash metal/platform/tests/assembly/contracts.sh "$LIMEN_TEST_TARGET" "$LIMEN_TEST_PROFILE" \
+            2>&1 | tee .integration/stages/assembly-contracts.log
+
       # Each stage depends on the prepared runner, not the verdict of another
       # stage. A failed step still fails the job; no continue-on-error is used.
       - name: Run Host observers
