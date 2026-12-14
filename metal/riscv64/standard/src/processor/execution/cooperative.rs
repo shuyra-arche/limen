@@ -1,6 +1,8 @@
 //! The native psABI preserves the ordinary continuation.
 
+use super::layout::Saved;
 use core::{arch::global_asm, mem::offset_of};
+use metal::processor::execution::{NativeSwitch, riscv64::Entry};
 
 #[cfg(any(target_feature = "v", target_feature = "zve32x"))]
 compile_error!("cooperative RV64 requires ordinary code generation without vector instructions");
@@ -54,19 +56,30 @@ unsafe extern "C" {
     fn limen_switch_context(outgoing: *mut Saved, incoming: *const Saved, argument: *const ());
 }
 
-/// The real psABI call boundary; gp and tp remain Hart-local.
-pub(super) unsafe fn switch(outgoing: *mut Saved, incoming: *const Saved, argument: *const ()) {
-    unsafe { limen_switch_context(outgoing, incoming, argument) };
+unsafe impl NativeSwitch for Saved {
+    const PAIRED_CONTEXT: bool = true;
+    const FUNDED_PEER: bool = true;
+
+    fn initial(stack: usize, entry: Entry) -> Self {
+        Self::from_entry(stack, entry)
+    }
+
+    /// The real psABI call boundary. GP and TP remain Hart-local.
+    unsafe fn switch(outgoing: *mut Self, incoming: *const Self, argument: *const ()) {
+        unsafe { limen_switch_context(outgoing, incoming, argument) }
+    }
+
+    unsafe fn start_stack(stack: usize, entry: Entry, argument: *const ()) -> ! {
+        unsafe { start_stack(stack, entry, argument) }
+    }
 }
 
 /// Enter the resident dispatcher with this target's existing kernel ABI.
 #[unsafe(naked)]
-pub(super) unsafe extern "C" fn start_stack(
+unsafe extern "C" fn start_stack(
     stack: usize,
     entry: extern "C" fn(*const ()) -> !,
     argument: *const (),
 ) -> ! {
     core::arch::naked_asm!("mv sp, a0", "mv a0, a2", "li ra, 0", "jr a1");
 }
-
-use super::layout::Saved;
