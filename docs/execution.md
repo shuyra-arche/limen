@@ -1,7 +1,9 @@
 # Kernel Unit execution
 
-Processor Execution keeps its common continuation storage and dispatcher
-occupancy in `processor/execution/{continuation,dispatcher}.rs`. The selected
+Processor Execution keeps the machine state for each continuation in
+[`continuation.rs`](../metal/src/processor/execution/continuation.rs).
+The [dispatcher](../metal/src/processor/execution/dispatcher/mod.rs)
+tracks the local handoff for the occupancy issued by Room. The selected
 native ISA owns its ABI save shape, full asynchronous frame, switch/restore
 instructions, runtime entry and terminal prefix in one subtree. A runtime
 return shares the original retention and dispatcher projection sequence;
@@ -14,6 +16,59 @@ owns runtime material, installation and native capture in the same subtree.
 x86 uses the common descriptor encoders for terminal and runtime gates, and
 its original SIPI launch GDT/selector stays with the local Executor startup
 record instead of the replacement runtime tables.
+
+## Following a Unit across a switch
+
+The RV64 Image binds one [native pair](../metal/src/processor/execution/transfer.rs)
+through [ExecutionSet](../metal/src/processor/execution/riscv64/mod.rs).
+The slots hold 14 words for `Saved` and 36 for the provider's full
+`Execution::Capture` frame. Binding checks size and alignment. Only that
+provider may interpret the slots. The common runtime's `Capture` event
+borrows the frame for one handler call. The Unit can retain the original
+machine state after the borrow ends.
+
+* **Ordinary Yield.** Server chooses an admitted Unit and owns its Room
+  occupancy. With no retained capture the Unit supplies its ordinary
+  `Saved`. [RV64 switching](../metal/riscv64/standard/src/processor/execution/cooperative.rs)
+  saves the outgoing return address, stack pointer and s0–s11, then loads
+  the incoming set. GP and TP stay local to the executing Hart. Back on the
+  dispatcher stack, Metal issues the leave receipt. Room matches it to the
+  occupancy before requeueing the Unit. A later dispatch returns from the
+  suspended call. At end, Server retires the continuation before returning
+  the stack.
+* **Timer preemption.** The [RV64 vector](../metal/riscv64/standard/src/processor/execution/irq.rs)
+  saves integer registers, PC and status on the admitted IRQ stack.
+  With an active extension Window, the [native segment](../metal/riscv64/standard/src/processor/execution/segment.rs)
+  preserves the interrupted state in its owning Image before the handler.
+  For the current occupancy, the [handler](../metal/src/processor/execution/runtime/capture.rs)
+  can select one return with a matching timer receipt and an interrupted
+  PC inside the authorized span. A declined interrupt resumes in place.
+  On accepted preemption, completion retains the original frame before
+  projecting the dispatcher onto the live frame. After leave settlement the
+  [recovery check](../metal/src/processor/execution/dispatcher/window.rs)
+  requires the original processor, interrupt origin and valid PC. Entry
+  consumes the held frame once. [Native return](../metal/riscv64/standard/src/processor/execution/continuation.rs)
+  restores the admitted state before `sret`.
+
+A supervisor page fault requires a separate selection. Without one, the
+native fault takes the terminal path. Retry checks the original processor,
+installed context and fault PC. A User fault keeps the actual User frame
+on the supervisor stack and requires the exact retained report to release
+the supervisor continuation. Neither fault can enter by timer recovery.
+
+Previously the dispatcher reached into the Unit's save area via a separate
+context module. The continuation now supplies a single-use entry to the
+dispatcher. This also removes the forwarding call from `Suspension::resume`
+to the dispatcher context. Return selection and completion stay with the
+capture, including the order of retention and projection. Each RV64 round
+trip used to require checking two register lists. Ordinary switching now
+defines both directions together. The vector and frame return share the
+[full register map](../metal/riscv64/standard/src/processor/execution/layout.rs)
+with explicit ordering for SP and the scratch register t0.
+
+The [independent Processor images](../verify/processor/README.md) exercise
+the selected provider and its consumers. The [Server tests](../server/tests/README.md)
+cover settlement, migration and recovery in the final kernel guests.
 
 ## Provisioning
 
