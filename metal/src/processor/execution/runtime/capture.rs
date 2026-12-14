@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 use crate::processor::{
     execution::{
         backend::Frame,
-        continuation::{Continuation, DispatcherContext},
+        continuation::{Continuation, DispatcherContext, NativeOrigin},
         transfer,
     },
     treaty::{PageFaultReport, ProcessorId},
@@ -42,9 +42,9 @@ impl Return {
     /// The original accepted frame still belongs to this processor and this
     /// return relation; the dispatcher is suspended and any retained Unit
     /// continuation is exclusively writable by this capture.
-    unsafe fn complete(self, processor: ProcessorId, frame: &mut Frame) {
+    unsafe fn complete(self, origin: NativeOrigin, processor: ProcessorId, frame: &mut Frame) {
         if let Some(continuation) = self.retain {
-            unsafe { continuation.retain_native(processor, frame) };
+            unsafe { continuation.retain_native(origin, processor, frame) };
         }
         unsafe { self.dispatcher.project(frame) };
     }
@@ -113,12 +113,17 @@ impl RuntimeTrap {
         event: impl for<'f> FnOnce(&'f mut Frame, &'f mut Option<Return>) -> Capture<'f>,
     ) -> bool {
         let mut returning = None;
-        self.handle(event(frame, &mut returning));
+        let capture = event(frame, &mut returning);
+        let origin = match &capture {
+            Capture::Interrupt(_) => NativeOrigin::Interrupt,
+            Capture::PageFault(_) => NativeOrigin::SupervisorFault,
+        };
+        self.handle(capture);
         let Some(returning) = returning else {
             return false;
         };
         // The adapter admitted the native frame and original local entry.
-        unsafe { returning.complete(processor, frame) };
+        unsafe { returning.complete(origin, processor, frame) };
         true
     }
 

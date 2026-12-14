@@ -9,7 +9,15 @@ use super::{
 };
 use crate::processor::treaty::{PageFaultOrigin, PageFaultReport, ProcessorId};
 
-/// Full original asynchronous frame, retained independently of the live Trap.
+/// A matching PC and processor alone cannot distinguish a timer return
+/// from a synchronous retry. Keep the live event's origin with its frame.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum NativeOrigin {
+    Interrupt,
+    SupervisorFault,
+}
+
+/// Full original native frame, retained independently of the live Trap.
 struct Suspension {
     processor: ProcessorId,
     frame: Frame,
@@ -29,7 +37,7 @@ pub struct Continuation {
 }
 
 enum Held {
-    Native(Suspension),
+    Native(NativeOrigin, Suspension),
     // The actual captured User frame remains on the supervisor stack.
     #[cfg(target_arch = "riscv64")]
     User(PageFaultReport),
@@ -43,7 +51,7 @@ impl Continuation {
         }
     }
 
-    // Both recovery forms occupy the same Unit. Neither can replace the other.
+    // The Unit holds one original. No recovery path can replace another.
     unsafe fn hold(&self, original: Held) {
         let stored = unsafe { &mut *self.suspension.get() };
         assert!(stored.is_none());
@@ -55,12 +63,20 @@ impl Continuation {
     /// # Safety
     /// The caller owns the current running Unit's continuation and has
     /// accepted a recoverable return for this exact frame.
-    pub(super) unsafe fn retain_native(&self, processor: ProcessorId, frame: &Frame) {
+    pub(super) unsafe fn retain_native(
+        &self,
+        origin: NativeOrigin,
+        processor: ProcessorId,
+        frame: &Frame,
+    ) {
         unsafe {
-            self.hold(Held::Native(Suspension {
-                processor,
-                frame: *frame,
-            }))
+            self.hold(Held::Native(
+                origin,
+                Suspension {
+                    processor,
+                    frame: *frame,
+                },
+            ))
         };
     }
 
@@ -88,7 +104,8 @@ impl Continuation {
     ) -> bool {
         match unsafe { &*self.suspension.get() } {
             None => true,
-            Some(Held::Native(saved)) => saved.valid_for(processor, span),
+            Some(Held::Native(NativeOrigin::Interrupt, saved)) => saved.valid_for(processor, span),
+            Some(Held::Native(NativeOrigin::SupervisorFault, _)) => false,
             #[cfg(target_arch = "riscv64")]
             Some(Held::User(_)) => false,
         }
@@ -102,7 +119,9 @@ impl Continuation {
     pub(super) unsafe fn permits_fault_resume(&self, report: PageFaultReport) -> bool {
         match report.origin {
             PageFaultOrigin::Supervisor => {
-                let Some(Held::Native(saved)) = (unsafe { &*self.suspension.get() }) else {
+                let Some(Held::Native(NativeOrigin::SupervisorFault, saved)) =
+                    (unsafe { &*self.suspension.get() })
+                else {
                     return false;
                 };
                 let pc = report.pc.get() as usize;
@@ -136,7 +155,7 @@ impl Continuation {
             enter(Incoming(Target::Cooperative(&self.saved, argument)));
             return;
         }
-        let frame = unsafe { self.take_native() };
+        let frame = unsafe { self.take_native(NativeOrigin::Interrupt) };
         enter(Incoming(Target::Native(&frame)));
     }
 
@@ -159,18 +178,19 @@ impl Continuation {
             );
             return;
         }
-        let frame = unsafe { self.take_native() };
+        let frame = unsafe { self.take_native(NativeOrigin::SupervisorFault) };
         let pc = report.pc.get() as usize;
         enter(Incoming(Target::Native(&frame)), Some(pc..pc + 1));
     }
 
-    // Never consume a retained User report on a native path. No borrow of
+    // Check the origin before clearing the slot. No borrow of
     // the slot may survive re-entry: the next IRQ can fill it immediately.
-    unsafe fn take_native(&self) -> Frame {
+    unsafe fn take_native(&self, expected: NativeOrigin) -> Frame {
         let stored = unsafe { &mut *self.suspension.get() };
-        let Some(Held::Native(original)) = stored.as_ref() else {
+        let Some(Held::Native(origin, original)) = stored.as_ref() else {
             unreachable!("recovery requires the admitted native frame");
         };
+        assert!(*origin == expected);
         let frame = original.frame;
         *stored = None;
         frame
