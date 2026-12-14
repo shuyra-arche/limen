@@ -190,4 +190,12 @@ if ! grep -Ei 'undefined symbol:.*LIMEN_INSTRUCTION_PUBLICATION|unresolved exter
     report_diagnostics
     exit 1
 fi
+# Any additional unresolved symbol is a broken negative control, not a
+# successful demonstration of the missing writer contract.
+report_diagnostics 2>"$scratch/missing-rendered.log"
+if grep -Ei 'undefined symbol:|unresolved external symbol' "$scratch/missing-rendered.log" |
+    grep -vF 'LIMEN_INSTRUCTION_PUBLICATION' >/dev/null; then
+    report_diagnostics
+    exit 1
+fi
 printf 'Platform assembly compiler/linker contracts passed on %s / %s\n' "$target" "$profile"
