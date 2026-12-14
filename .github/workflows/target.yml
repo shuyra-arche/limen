@@ -129,6 +129,22 @@ jobs:
             --manifest-path verify/Cargo.toml -p module-guest \
             --target "$LIMEN_TEST_TARGET" --tests --no-fail-fast "${profile[@]}" \
             2>&1 | tee .integration/stages/module.log
+
+      # Compile the independent production Server Images for this matrix entry.
+      - name: Build independent Processor Image
+        id: processor_image
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          image_package=processor-uefi-guest
+          if [[ "$LIMEN_TEST_ARCH" == riscv64 ]]; then image_package=processor-server-guest; fi
+          profile=()
+          if [[ "$LIMEN_TEST_PROFILE" == release ]]; then profile+=(--release); fi
+          cargo build --locked --manifest-path verify/Cargo.toml \
+            -p "$image_package" --target "$LIMEN_TEST_TARGET" "${profile[@]}" \
+            2>&1 | tee .integration/stages/processor-image.log
+
       - name: Record stage outcomes
         if: ${{ !cancelled() }}
         shell: bash
@@ -142,12 +158,13 @@ jobs:
           GUESTS: ${{ steps.guests.outcome }}
           MODULE_TARGET: ${{ steps.module.outcome }}
           MODULE_GUESTS: ${{ steps.module_guests.outcome }}
+          PROCESSOR_IMAGE: ${{ steps.processor_image.outcome }}
         run: |
           set -euo pipefail
           mkdir -p .integration/stages
           # These are Actions step outcomes, not individual guest verdicts.
-          printf '{"base_tools":"%s","tools":"%s","toolchain":"%s","source":"%s","runner":"%s","observers":"%s","guests":"%s","module_target":"%s","module_guests":"%s"}\n' \
-            "$BASE_TOOLS" "$TOOLS" "$TOOLCHAIN" "$SOURCE" "$RUNNER" "$OBSERVERS" "$GUESTS" "$MODULE_TARGET" "$MODULE_GUESTS" \
+          printf '{"base_tools":"%s","tools":"%s","toolchain":"%s","source":"%s","runner":"%s","observers":"%s","guests":"%s","module_target":"%s","module_guests":"%s","processor_image":"%s"}\n' \
+            "$BASE_TOOLS" "$TOOLS" "$TOOLCHAIN" "$SOURCE" "$RUNNER" "$OBSERVERS" "$GUESTS" "$MODULE_TARGET" "$MODULE_GUESTS" "$PROCESSOR_IMAGE" \
             > .integration/stages/outcomes.json
       - name: Preserve target evidence
         if: always()
