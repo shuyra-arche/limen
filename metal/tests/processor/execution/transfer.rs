@@ -70,3 +70,69 @@ fn a_retained_copy_survives_projection_and_equal_layout_does_not_grant_entry() {
     assert_eq!((binding.instruction)(&retained), Some(41));
     assert!(!binding.page_fault && !binding.paired_context && !binding.funded_peer);
 }
+
+// Exercise the native continuation's private admission logic with the same
+// two-word binding. No host test may actually switch a stack or project a CPU.
+#[path = "../../../src/processor/execution/continuation.rs"]
+#[expect(
+    dead_code,
+    reason = "host admission tests never enter the native dispatcher"
+)]
+mod continuation;
+
+mod backend {
+    pub(super) type Saved = super::Slot<usize>;
+    pub(super) type Frame = super::Slot<[usize; 2]>;
+}
+
+mod transfer {
+    use super::{Capture, Transfer, backend};
+
+    pub(super) fn current() -> &'static Transfer<backend::Saved, backend::Frame> {
+        static BINDING: Transfer<backend::Saved, backend::Frame> = Transfer::bind::<Capture<7>>();
+        &BINDING
+    }
+}
+
+#[test]
+fn same_processor_and_pc_do_not_make_irq_and_fault_returns_interchangeable() {
+    use crate::{
+        model::InternalAddress,
+        processor::treaty::{PageFaultCause, PageFaultOrigin, PageFaultReport, ProcessorId},
+    };
+    use continuation::{Continuation, NativeOrigin};
+
+    let unit = Continuation::new();
+    let processor = ProcessorId::new(2);
+    let frame = Slot(MaybeUninit::new([7, 41]));
+    let fault = PageFaultReport {
+        processor,
+        origin: PageFaultOrigin::Supervisor,
+        pc: InternalAddress::new(41),
+        address: InternalAddress::new(4096),
+        cause: PageFaultCause::Load,
+        #[cfg(all(
+            target_arch = "riscv64",
+            any(limen_image = "elf", limen_image = "pecoff")
+        ))]
+        satp: 0,
+    };
+    let span = 41..42;
+
+    // The test owns this inactive slot throughout. Model a second capture
+    // at exactly the same instruction as soon as the first return starts.
+    unsafe {
+        unit.retain_native(NativeOrigin::Interrupt, processor, &frame);
+        assert!(!unit.permits_fault_resume(fault));
+        assert!(unit.permits_recovery(processor, &span));
+        unit.with_recovery(core::ptr::null(), |_| {
+            assert!(!unit.suspended());
+            unit.retain_native(NativeOrigin::SupervisorFault, processor, &frame);
+        });
+        assert!(!unit.permits_recovery(processor, &span));
+        assert!(unit.permits_fault_resume(fault));
+        unit.with_fault(fault, |_, retry| assert_eq!(retry, Some(span)));
+        assert!(!unit.suspended());
+        assert!(!unit.permits_fault_resume(fault));
+    }
+}
