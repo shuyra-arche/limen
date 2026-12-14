@@ -182,7 +182,13 @@ fn work(current: &mut Current) -> u64 {
     unsafe { (&raw mut EXPECTED).write(Some(occupancy)) };
     let result = unsafe { current.run_segment() }.unwrap();
     extensions_off();
-    result as u64
+    // The assembly reports mismatches only after the IRQ span. Decode
+    // them here once both groups have closed and Rust can run again.
+    match result & 0xff {
+        32..=63 => panic!("IRQ changed f{}", result - 32),
+        64..=95 => panic!("IRQ changed v{} byte {}", (result & 0xff) - 64, result >> 8),
+        _ => result as u64,
+    }
 }
 
 fn schedule(
@@ -677,13 +683,13 @@ unsafe extern "C" fn single(_window: *mut (), _pause: Pause, _seed: usize) -> us
     naked_asm!(
         "fmv.x.w t0, f8",
         "bnez t0, 3f",
-        // Use the full native width, with a distinct value per Unit and register.
+        // Vary each 16-bit part with both the Unit and the register number.
         r#"
-        li t2, 0x3f000000
-        slli t1, a2, 5
-        add t2, t2, t1
+        li t3, 0x00050007
+        slli t2, a2, 5
         .irp i,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
         addi t0, t2, \i
+        mul t0, t0, t3
         fmv.w.x f\i, t0
         .endr
         "#,
@@ -699,13 +705,14 @@ unsafe extern "C" fn single(_window: *mut (), _pause: Pause, _seed: usize) -> us
         ".global limen_test_extension_single_end",
         "limen_test_extension_single_end:",
         r#"
-        li t2, 0x3f000000
-        slli t1, a2, 5
-        add t2, t2, t1
+        li t3, 0x00050007
+        slli t2, a2, 5
         .irp i,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
         fmv.x.w t0, f\i
         addi t1, t2, \i
-        bne t0, t1, 3f
+        mul t1, t1, t3
+        li a0, 32+\i
+        bne t0, t1, 6f
         .endr
         "#,
         "csrr t0, fcsr",
@@ -714,7 +721,7 @@ unsafe extern "C" fn single(_window: *mut (), _pause: Pause, _seed: usize) -> us
         "mv a0, a2",
         "ret",
         "3: li a0, 0",
-        "ret",
+        "6: ret",
         observed = sym OBSERVED,
     );
 }
@@ -729,13 +736,13 @@ unsafe extern "C" fn combined(_window: *mut (), _pause: Pause, _seed: usize) -> 
         "vsetvli t0, zero, e8, m1, ta, ma",
         "vmv.x.s t0, v8",
         "bnez t0, 3f",
-        // Use the full native width, with a distinct value per Unit and register.
+        // Vary each 16-bit part with both the Unit and the register number.
         r#"
-        li t2, 0x3ff0000000000000
-        slli t1, a2, 5
-        add t2, t2, t1
+        li t3, 0x0001000300050007
+        slli t2, a2, 5
         .irp i,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
         addi t0, t2, \i
+        mul t0, t0, t3
         fmv.d.x f\i, t0
         .endr
         "#,
@@ -769,13 +776,14 @@ unsafe extern "C" fn combined(_window: *mut (), _pause: Pause, _seed: usize) -> 
         ".global limen_test_extension_combined_end",
         "limen_test_extension_combined_end:",
         r#"
-        li t2, 0x3ff0000000000000
-        slli t1, a2, 5
-        add t2, t2, t1
+        li t3, 0x0001000300050007
+        slli t2, a2, 5
         .irp i,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
         fmv.x.d t0, f\i
         addi t1, t2, \i
-        bne t0, t1, 3f
+        mul t1, t1, t3
+        li a0, 32+\i
+        bne t0, t1, 6f
         .endr
         "#,
         "csrr t0, fcsr",
@@ -803,6 +811,7 @@ unsafe extern "C" fn combined(_window: *mut (), _pause: Pause, _seed: usize) -> 
         slli t2, a2, 5
         .irp i,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
         vs1r.v v\i, (sp)
+        li a0, 64+\i
         addi t3, t2, \i
         li t4, 0
         4: add t5, sp, t4
@@ -817,6 +826,9 @@ unsafe extern "C" fn combined(_window: *mut (), _pause: Pause, _seed: usize) -> 
         "mv a0, a2",
         "ret",
         "5: add sp, sp, t1",
+        "slli t4, t4, 8",
+        "or a0, a0, t4",
+        "6: ret",
         "3: li a0, 0",
         "ret",
         ".option pop",
