@@ -105,15 +105,16 @@ Image-selected Provider.
 
 The TSV contains the total direct-reference and namespace-reference counts
 for each definition. It links to at most one strongest source witness per
-observed role, plus every manually checked typed witness; it is not a dump of
-all reference locations. A `-` in `witness_indices` means no resolved witness.
+observed role, plus the typed witnesses registered in the frozen manifest;
+it is not a dump of all reference locations. A `-` in `witness_indices` means
+no resolved witness.
 The manifest contains 1,088 deduplicated witness
 locations. Its evidence kinds distinguish qualified paths, imports,
 reexports, trait implementations, trait-member implementations, namespace
 prefixes and manual typed traces.
 
-Fourteen receiver/field witnesses were checked by following the actual typed
-binding, rather than matching a leaf name:
+The frozen manifest records fourteen receiver/field witnesses checked by
+following the actual typed binding, rather than matching a leaf name:
 
 | Definition / operation | Exact source relationship |
 | --- | --- |
@@ -125,6 +126,28 @@ binding, rather than matching a leaf name:
 The manifest retains the supporting source lines and explanation for each
 of these traces. They are witnesses for those exact members, not a claim that
 every method or field in the same family has a resolved caller.
+
+### Additional device-barrier witness
+
+A later source review confirms a common-Metal consumer for canonical record
+`18b4e70a60b3de5c`,
+`metal::memory::register::DeviceBarrierOperation::synchronize`.
+The generated `8576b512` row remains `U`, with zero resolved references and
+`-` as its witness index.
+
+In the [pinned caller](https://github.com/shuyra-arche/limen/blob/8576b512222f54c6ca37c1b21f3bd69a78d75430/metal/src/memory/access/treaty/register.rs#L8),
+the hidden reexport names the original
+[DeviceBarrierOperation type](https://github.com/shuyra-arche/limen/blob/8576b512222f54c6ca37c1b21f3bd69a78d75430/metal/src/memory/register.rs#L16).
+`synchronize_device` explicitly declares
+`LIMEN_DEVICE_BARRIER: DeviceBarrierOperation` and then calls
+`LIMEN_DEVICE_BARRIER.synchronize()`. The declared receiver type identifies
+the exact method; this is not a match on the word `synchronize`.
+
+This supplementary source witness is outside the fourteen typed witnesses
+stored in the frozen manifest and does not change its counts or generated
+classification. It establishes this specific source-call relationship,
+without establishing execution, hardware ordering or completion, other
+receiver targets, or closure of downstream consumers.
 
 ## Ownership families and actual boundaries
 
@@ -176,13 +199,13 @@ not completion evidence and does not satisfy a different processor's local
 fetch obligations. These duties stay with the original writer, executing
 processor and device-effect owner.
 
-One assembly export still has a treaty source location:
-[`limen_device_barrier!`](../../metal/src/memory/access/treaty/register.rs).
-It emits the final Image's selected barrier static and uses the doc-hidden
-`DeviceBarrierOperation` reexport. The inventory marks that actual assembly
-role; it does not describe the previous publication/MMU assembly slice as a
-complete removal of assembly concerns from every treaty. The existing macro
-and helper paths are compatibility obligations for any later change.
+At the recorded snapshot, one assembly export had a treaty source location:
+[`limen_device_barrier!`](https://github.com/shuyra-arche/limen/blob/8576b512222f54c6ca37c1b21f3bd69a78d75430/metal/src/memory/access/treaty/register.rs#L37).
+It emitted the final Image's selected barrier static and used the doc-hidden
+`DeviceBarrierOperation` reexport. The inventory records that source location
+and assembly role. The root macro path and helper path remain compatibility
+obligations for a later relocation; that relocation does not change these
+recorded family counts.
 
 ### Translation and table material
 

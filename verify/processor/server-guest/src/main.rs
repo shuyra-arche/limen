@@ -32,7 +32,9 @@ metal::processor::assembly::limen_riscv_execution!(SupervisorExecution);
 metal::interrupt::assembly::limen_supervisor_interrupts!(
     metal_platform::qemu::riscv64::SupervisorRegisters
 );
-metal::limen_device_barrier!(metal_platform::qemu::riscv64::DeviceBarrier);
+metal::memory::access::assembly::limen_device_barrier!(
+    metal_platform::qemu::riscv64::DeviceBarrier
+);
 metal::memory::access::assembly::limen_instruction_publication!(
     metal_platform::qemu::riscv64::ImagePublication
 );

@@ -47,7 +47,7 @@ metal::memory::access::assembly::limen_instruction_publication!(machine::ImagePu
 machine::limen_xapic_registers!(machine::XapicRegisters);
 #[cfg(target_arch = "aarch64")]
 metal::memory::access::assembly::limen_cache_publication!(machine::CacheMaintenance);
-metal::limen_device_barrier!(machine::DeviceBarrier);
+metal::memory::access::assembly::limen_device_barrier!(machine::DeviceBarrier);
 #[cfg(target_arch = "aarch64")]
 metal::memory::mmu::assembly::limen_arm_translation!(machine::MmuRegisters);
 #[cfg(target_arch = "aarch64")]

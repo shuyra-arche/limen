@@ -1,2 +1,4 @@
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+mod barrier;
 mod device;
 mod publication;

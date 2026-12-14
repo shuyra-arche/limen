@@ -4,6 +4,7 @@ use crate::memory::register::RegisterRange;
 use crate::model::{Alignment, ByteLength, InternalAddress, PhysicalRange};
 use core::marker::PhantomData;
 
+/// Compatibility path for previously expanded Image bindings.
 #[doc(hidden)]
 pub use crate::memory::register::DeviceBarrierOperation;
 
@@ -30,17 +31,6 @@ impl Barrier {
     pub fn synchronize(self) {
         synchronize_device()
     }
-}
-
-/// Select the linked Image's device barrier.
-#[macro_export]
-macro_rules! limen_device_barrier {
-    ($barrier:ty) => {
-        #[unsafe(no_mangle)]
-        static LIMEN_DEVICE_BARRIER:
-            $crate::memory::access::treaty::register::DeviceBarrierOperation =
-            $crate::memory::access::treaty::register::DeviceBarrierOperation::new::<$barrier>();
-    };
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
