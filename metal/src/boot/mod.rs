@@ -2,6 +2,7 @@
 
 #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 pub(crate) mod admission;
+pub mod assembly;
 pub mod treaty;
 
 pub mod handoff;
