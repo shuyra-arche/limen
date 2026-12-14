@@ -1,5 +1,7 @@
 use metal::boot::treaty as boot_diagnostic;
-use metal::interrupt::treaty::{AbsoluteTimer, Completion, HardwareClaim, TimerEffect};
+use metal::interrupt::treaty::{
+    AbsoluteTimer, ClaimConfirmation, Completion, HardwareClaim, TimerEffect,
+};
 
 #[path = "../../claim.rs"]
 mod claim_consumer;
@@ -273,7 +275,7 @@ fn external_test(boot: &Boot<'_>, local: &mut Reception, wrong: &mut Reception) 
             .unwrap()
             .is_none()
     );
-    let mut previous = 0;
+    let mut previous = None;
     for round in 0..2 {
         domain.enable(&mut context, route.id()).unwrap();
         assert_eq!(
@@ -305,8 +307,6 @@ fn external_test(boot: &Boot<'_>, local: &mut Reception, wrong: &mut Reception) 
                 claim_consumer::receive(&mut receiver, route.id()).expect("real UART claim");
             assert_eq!(claim.priority(), 1);
             let receipt = claim.identity();
-            assert!(receipt.round() > previous);
-            previous = receipt.round();
             receipt
         };
         assert_eq!(
@@ -319,8 +319,25 @@ fn external_test(boot: &Boot<'_>, local: &mut Reception, wrong: &mut Reception) 
             unsafe { domain.retire_source(&mut context, route.id()) },
             Err(aplic::Failure::Busy)
         );
+        assert_eq!(
+            unsafe { domain.shut(&mut context) },
+            Err(aplic::Failure::Busy)
+        );
+        assert_eq!(domain.state(), aplic::State::Open);
         let mut receiver = domain.receiver(&mut context).unwrap();
         let mut claim = claim_consumer::pending(&mut receiver, receipt);
+        if let Some(old) = previous {
+            assert_eq!(
+                claim.confirm(ClaimConfirmation::observe(old)),
+                Err(aplic::Failure::Scope)
+            );
+            assert!(receipt.round() > old.round());
+        }
+        previous = Some(receipt);
+        assert_eq!(
+            claim.confirm(ClaimConfirmation::observe(receipt)),
+            Err(aplic::Failure::Busy)
+        );
         // The device cause is clear, but retirement required the original
         // recorded claim above to settle before freeing this source.
         unsafe { consumer::finish(&mut claim, route.id(), Completion::Settled) };
@@ -355,8 +372,17 @@ fn external_test(boot: &Boot<'_>, local: &mut Reception, wrong: &mut Reception) 
     domain.mask_source(&mut context, route.id()).unwrap();
     assert_eq!(domain.source(route.id()), Ok(Source::Masked(route.mode())));
     unsafe { domain.retire_source(&mut context, route.id()) }.unwrap();
+    // Also exercise domain shutdown with a still-enabled, quiet source.
+    // The original device has stopped and no IDC claim remains.
+    unsafe { domain.configure(&mut context, route) }.unwrap();
+    domain.enable(&mut context, route.id()).unwrap();
+    assert_eq!(domain.source(route.id()), Ok(Source::Enabled(route.mode())));
     unsafe { domain.shut(&mut context) }.unwrap();
     assert_eq!(domain.state(), aplic::State::Shut);
+    assert_eq!(
+        domain.mask_source(&mut context, route.id()),
+        Err(aplic::Failure::Busy)
+    );
     assert_eq!(domain.source(route.id()).unwrap(), aplic::Source::Vacant);
     assert_eq!(
         unsafe { domain.open(&mut context) },
