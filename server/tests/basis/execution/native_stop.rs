@@ -157,6 +157,7 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
     write("PASS native-stop outside=2 stale=1 cancelled=1 vacate=4 reused=1\n");
     let span =
         (&raw const limen_test_discard_begin).addr()..(&raw const limen_test_discard_end).addr();
+    check_recovery(execution, timer, span.clone());
     preemption::check(
         execution,
         span,
@@ -177,6 +178,89 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
     );
     write(
         "PASS riscv64-kernel-preemption timer=1 missed-tick-rearmed=1 fifo=1 resumed=1 cooperative-yield=1\n",
+    );
+}
+
+// The first timer leaves a native frame inside the loop. Only the second
+// expiry releases it, after the dispatcher has rejected the shorter span.
+static RECOVERY_WAIT: AtomicU8 = AtomicU8::new(1);
+
+fn recoverable(current: &mut Current) -> u64 {
+    let original = current.occupancy().unwrap();
+    unsafe { (&raw mut EXPECTED).write(Some(original)) };
+    preemption_wait(&RECOVERY_WAIT);
+    let resumed = current.occupancy().unwrap();
+    assert_eq!(original.processor(), resumed.processor());
+    assert_eq!(original.admission(), resumed.admission());
+    assert_ne!(original, resumed);
+    RETURNED
+}
+
+fn check_recovery(
+    execution: &'static Resident,
+    timer: &mut Timer<'_>,
+    span: core::ops::Range<usize>,
+) {
+    let unit =
+        unsafe { limen_server::cross::founding::create(&execution.units, recoverable) }.unwrap();
+    let admitted = admission::submit(&execution.units, &execution.room, unit).unwrap();
+    let enter = |range| unsafe {
+        occupancy_entry::enter_recoverable(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+            range,
+        )
+    };
+    let vacate = |leave| {
+        occupancy_leave::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            leave,
+        )
+        .unwrap();
+    };
+    let arm = |timer: &mut Timer<'_>| {
+        let target = counter()
+            .clock()
+            .sample()
+            .unwrap()
+            .after(Duration::from_millis(20))
+            .unwrap();
+        timer.arm_at(target).unwrap();
+    };
+
+    MODE.store(STOP, Relaxed);
+    arm(timer);
+    let stopped = reception::capture(timer, Some(|_, receipt| after_receipt(receipt)), |_| {
+        enter(span.clone()).unwrap().unwrap()
+    });
+    assert_eq!((stopped.unit(), stopped.admission()), (unit, admitted));
+    let (_, local) = execution.dispatchers.resident_dispatcher().unwrap();
+    assert!(local.stopped().unwrap().suspended());
+    vacate(stopped);
+    clear_inherited(counter(), timer);
+
+    arm(timer);
+    let resumed = reception::capture(timer, Some(|_, _| RECOVERY_WAIT.store(0, Relaxed)), |_| {
+        // Every possible interrupted PC is at or beyond the enable instruction's end.
+        let prefix = span.start..(&raw const limen_test_discard_enabled).addr();
+        assert!(!prefix.is_empty());
+        assert_eq!(enter(prefix), Err(OccupancyError::Unsupported));
+        assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
+        enter(span).unwrap().unwrap()
+    });
+    assert_eq!((resumed.unit(), resumed.admission()), (unit, admitted));
+    assert_ne!(resumed, stopped);
+    assert!(local.stopped().unwrap().cooperative());
+    vacate(resumed);
+    clear_inherited(counter(), timer);
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
+    assert_eq!(
+        execution.units.reap(unit),
+        Ok(End::Returned { value: RETURNED })
     );
 }
 
