@@ -35,3 +35,17 @@ pub struct Frame {
     pub extension: usize,
     pub reserved: usize,
 }
+
+// The vector saves sp (x2) through t0 (x5) before this group. Return
+// needs both until the end. x0 has a zero slot and needs no restore.
+macro_rules! frame_registers {
+    ($op:literal) => {
+        concat!(
+            ".irp i,1,3,4,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31\n",
+            $op,
+            r" x\i, {registers}+{word}*\i(sp)",
+            "\n.endr"
+        )
+    };
+}
+pub(super) use frame_registers;
