@@ -46,8 +46,8 @@ pub unsafe fn map_user_page<M: TableMaterial>(
 #[cfg(target_arch = "riscv64")]
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 pub(in crate::memory::mmu::internal) mod words {
+    use super::super::LIMEN_RISCV_TRANSLATION;
     use super::{PAGE_BYTES, PhysicalRange, TableError};
-    use crate::memory::mmu::native_ops::riscv_translation;
     use crate::memory::mmu::riscv64::SUM;
     use crate::model::{ByteLength, InternalAddress};
     use crate::{
@@ -189,7 +189,7 @@ pub(in crate::memory::mmu::internal) mod words {
     pub(in crate::memory::mmu::internal) unsafe fn load_words<const N: usize>(
         address: usize,
     ) -> [u64; N] {
-        let read_word = riscv_translation().read_user_word;
+        let read_word = LIMEN_RISCV_TRANSLATION.read_user_word;
         let mut words = [0; N];
         for (index, word) in words.iter_mut().enumerate() {
             let value = unsafe { read_word(address + index * size_of::<u64>()) };
@@ -200,7 +200,7 @@ pub(in crate::memory::mmu::internal) mod words {
 
     /// Same proof as load_words, and the retained leaf must be writable.
     pub(in crate::memory::mmu::internal) unsafe fn store_words(address: usize, words: &[u64]) {
-        let write_word = riscv_translation().write_user_word;
+        let write_word = LIMEN_RISCV_TRANSLATION.write_user_word;
         for (index, word) in words.iter().enumerate() {
             unsafe { write_word(address + index * size_of::<u64>(), word.to_le()) };
         }

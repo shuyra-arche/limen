@@ -3,22 +3,14 @@ pub use super::{context::Context as Controls, description::MaximumMode as Profil
 use super::{context::Context, description::RiscvMmu};
 use crate::memory::mmu::{
     internal::control::Domain,
-    treaty::{LocalContext, SwitchError},
+    treaty::{Context as PreparedContext, LocalContext, SwitchError},
 };
-use crate::memory::mmu::{
-    internal::native_installation::NativeInstallation, treaty::Context as PreparedContext,
-};
+
 pub type Predecessor = Context;
 pub type Preparation = Context;
 pub struct Admission {
     pub maximum: Profile,
     pub original: Option<Context>,
-}
-
-impl Context {
-    pub fn current() -> Option<Self> {
-        Self::from_bits(unsafe { Domain::observe().ok()? }.bits())
-    }
 }
 
 /// Bind the original Hart's ASID-zero SATP installation authority.

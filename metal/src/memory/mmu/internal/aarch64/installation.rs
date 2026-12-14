@@ -1,17 +1,15 @@
 //! Admission inputs for the local control ABI. The selected image owns all native decisions.
 use super::format::{Format, Root};
 pub use super::{context::Controls, format::Format as Profile};
-use crate::memory::mmu::{
-    internal::control::Domain,
-    treaty::{LocalContext, SwitchError},
-};
 use crate::{
     memory::mmu::{
-        arm::{El1Controls, El1Operations, LowerPath},
-        treaty::Context,
+        arm::LowerPath,
+        internal::control::Domain,
+        treaty::{Context, LocalContext, SwitchError},
     },
     model::PhysicalAddress,
 };
+
 pub type Preparation = PhysicalAddress;
 pub enum Admission {
     Root(Root),
@@ -34,30 +32,6 @@ pub enum Predecessor {
     },
 }
 
-unsafe extern "Rust" {
-    safe static LIMEN_ARM_TRANSLATION: El1Operations;
-}
-
-impl Controls {
-    /// # Safety
-    /// Execute on the intended PE with EL1 translation system register access.
-    pub unsafe fn current() -> Self {
-        let El1Controls {
-            mair,
-            tcr,
-            ttbr0,
-            ttbr1,
-            sctlr,
-        } = unsafe { (LIMEN_ARM_TRANSLATION.controls)() };
-        Self {
-            mair,
-            tcr,
-            ttbr0,
-            ttbr1,
-            sctlr,
-        }
-    }
-}
 /// Bind this PE's selected EL1 stage-one root installation authority.
 ///
 /// # Safety
@@ -105,7 +79,7 @@ pub unsafe fn admit_boot_upper(
 /// The actual relocation-free instruction sequence for a trusted Lower
 /// transition. Place it in stable executable Upper storage before admission.
 pub fn boot_lower_code() -> &'static [u8] {
-    (LIMEN_ARM_TRANSLATION.boot_lower_code)()
+    (super::LIMEN_ARM_TRANSLATION.boot_lower_code)()
 }
 
 /// Admit the exact active boot Lower root with a separately retained Upper.

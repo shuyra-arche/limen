@@ -42,8 +42,6 @@ pub enum SwitchError {
 
 pub mod external;
 pub mod internal;
-#[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-pub(crate) mod native_ops;
 pub mod sv;
 pub mod table;
 pub mod treaty;

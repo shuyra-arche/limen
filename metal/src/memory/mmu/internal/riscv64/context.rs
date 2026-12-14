@@ -43,16 +43,26 @@ impl Context {
 #[cfg(target_arch = "riscv64")]
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 impl Context {
+    /// Observe through the Image's local provider, then qualify the raw
+    /// readback through its SATP decoder. Admission may itself call here.
+    pub fn current() -> Option<Self> {
+        use crate::memory::mmu::internal::{
+            control::Domain, native_installation::NativeInstallation,
+        };
+
+        Self::from_bits(unsafe { Domain::observe().ok()? }.bits())
+    }
+
     pub fn paged(mode: Format, root: PhysicalAddress) -> Option<Self> {
-        (crate::memory::mmu::native_ops::riscv_translation().paged)(mode, root)
+        (super::LIMEN_RISCV_TRANSLATION.paged)(mode, root)
     }
 
     pub fn from_bits(bits: u64) -> Option<Self> {
-        (crate::memory::mmu::native_ops::riscv_translation().from_bits)(bits)
+        (super::LIMEN_RISCV_TRANSLATION.from_bits)(bits)
     }
 
     fn decoded(self) -> Option<(Format, PhysicalAddress)> {
-        (crate::memory::mmu::native_ops::riscv_translation().decode)(self.0)
+        (super::LIMEN_RISCV_TRANSLATION.decode)(self.0)
     }
     pub fn mode(self) -> Option<Format> {
         self.decoded().map(|(mode, _)| mode)
