@@ -1,0 +1,59 @@
+name: Assembly linked-image review
+
+# One-time evidence for #219 / #671–#673. Do not merge this review workflow.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/assembly-review.yml'
+      - 'verify/processor/assembly/compare.sh'
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: ${{ matrix.arch }} / ${{ matrix.profile }}
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [riscv64, aarch64, x86_64]
+        profile: [debug, release]
+    env:
+      LIMEN_TEST_ARCH: ${{ matrix.arch }}
+      LIMEN_TEST_PROFILE: ${{ matrix.profile }}
+    steps:
+      - name: Install build tools
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git build-essential jq binutils
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: review
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: baseline
+          ref: 16076de00e5657720c440951d6be6f5dafc72260
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: candidate
+          ref: 950c18d15384b5ee32ebbad97b9f101a8a23cd42
+          persist-credentials: false
+      - name: Install pinned toolchain
+        shell: bash
+        working-directory: candidate
+        run: bash verify/runner/ci/toolchain.sh "$LIMEN_TEST_ARCH"
+      - name: Compare actual independent Processor Server Images
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash review/verify/processor/assembly/compare.sh baseline candidate "$LIMEN_TEST_TARGET" "$LIMEN_TEST_PROFILE" assembly-evidence
+      - name: Preserve comparison evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: assembly-link-${{ matrix.arch }}-${{ matrix.profile }}
+          path: assembly-evidence/
+          if-no-files-found: error
