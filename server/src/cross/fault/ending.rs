@@ -189,7 +189,7 @@ fn end_stopped(
             .access_pair(&units.state, &room.state)
             .expect("Room and Unit");
         room.check_unfunded(occupancy)?;
-        room.request_leave(occupancy, LeaveDestination::Release)?;
+        room.request_leave(occupancy, LeaveDestination::RELEASE)?;
         if phase == Lifecycle::Living {
             units
                 .begin_end(occupancy.unit(), end)

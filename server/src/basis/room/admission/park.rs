@@ -3,7 +3,7 @@
 use super::super::{
     AdmissionId, Class, Error, Gate, LeaveRequest, Occupancy, Placement, RoomState,
 };
-use super::ready::Ready;
+use super::{Park, ready::Ready};
 use crate::{
     basis::{
         sign::{DeadlineId, TockId},
@@ -11,28 +11,6 @@ use crate::{
     },
     utils::identity::treaty::Slot,
 };
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(in crate::basis::room) enum Park {
-    Deadline(DeadlineId),
-    Observed(TockId),
-    Call,
-}
-
-impl Placement {
-    fn park(self) -> Option<(Occupancy, Park)> {
-        match self {
-            Self::Occupied {
-                occupancy,
-                leave: Some(LeaveRequest::Wait { park, .. }),
-            }
-            | Self::Waiting {
-                occupancy, park, ..
-            } => Some((occupancy, park)),
-            _ => None,
-        }
-    }
-}
 
 impl RoomState {
     pub(crate) fn check_observation_arm(&self, occupancy: Occupancy) -> Result<(), Error> {
@@ -158,21 +136,6 @@ impl RoomState {
             self.admissions.get_mut(slot).placement = Placement::Ready(Ready::new(next));
             self.enqueue(slot);
         }
-        Ok(())
-    }
-
-    pub(crate) fn park_call(&mut self, call: Occupancy) -> Result<(), Error> {
-        self.check_unfunded(call)?;
-        self.check_continuing(call)?;
-        let slot = self.active(call)?;
-        let next = call.id.0.checked_add(1).ok_or(Error::IdentityExhausted)?;
-        let Placement::Occupied { leave, .. } = &mut self.admissions.get_mut(slot).placement else {
-            unreachable!("original occupied Call")
-        };
-        *leave = Some(LeaveRequest::Wait {
-            park: Park::Call,
-            next: super::super::OccupancyId(next),
-        });
         Ok(())
     }
 

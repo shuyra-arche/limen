@@ -1,5 +1,5 @@
 //! The delivery fixture uses a logical Unit without a KernelBinding.
-use super::{AdmissionId, Class, Error, Processors, RoomState, UnitId};
+use crate::basis::{room::{AdmissionId, Class, Error, Processors, RoomState},unit::UnitId};
 
 impl RoomState {
     pub(crate) fn submit_description(

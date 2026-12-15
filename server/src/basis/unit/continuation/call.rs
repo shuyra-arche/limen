@@ -1,6 +1,9 @@
 //! A fixed result in the original physical stack lease's prepaid metadata.
-use super::{Resume, State, Units};
-use crate::basis::{room::Occupancy, unit::Error};
+use super::{Continuation, Resume, Units};
+use crate::basis::{
+    room::{Occupancy, PreparedLeave},
+    unit::Error,
+};
 
 /// Backends without native User entry do not pay for this metadata.
 pub(super) const POSITIONS: usize = metal::processor::treaty::user::supported() as usize;
@@ -48,19 +51,6 @@ pub(super) enum Call {
     Returning(Occupancy, CallResult),
 }
 
-pub(crate) struct CallPark<'a> {
-    slot: &'a mut Option<Call>,
-    resume: &'a mut Option<Resume>,
-    original: Occupancy,
-}
-
-impl CallPark<'_> {
-    pub(crate) fn publish(self) {
-        *self.slot = Some(Call::Parked(self.original));
-        *self.resume = Some(Resume::Stack);
-    }
-}
-
 pub(crate) struct CallRecipient<'a>(&'a mut Option<Call>, Occupancy);
 
 impl CallRecipient<'_> {
@@ -70,26 +60,31 @@ impl CallRecipient<'_> {
 }
 
 impl<Binding: 'static> Units<Binding> {
-    pub(crate) fn call_park(&mut self, call: Occupancy) -> Result<CallPark<'_>, Error> {
-        let State::Living(bound) = &mut self.record(call.unit())?.state else {
-            return Err(Error::NotLive);
-        };
-        let slot = bound.material.stack.call()?;
-        if slot.is_some() || !matches!(bound.material.resume, None | Some(Resume::Stack)) {
+    pub(crate) fn prepare_call(
+        &mut self,
+        call: Occupancy,
+    ) -> Result<PreparedLeave<impl FnOnce(Occupancy) -> &'static Continuation + '_>, Error> {
+        let (_, material) = self.unit(call.unit())?.living()?;
+        let context = material.stack.context();
+        let slot = material.stack.call()?;
+        let resume = &mut material.resume;
+        if slot.is_some() || !matches!(resume, None | Some(Resume::Stack)) {
             return Err(Error::CallState);
         }
-        Ok(CallPark {
-            slot,
-            resume: &mut bound.material.resume,
-            original: call,
-        })
+        Ok(PreparedLeave::call(
+            super::LeaveSeal(()),
+            call,
+            move |call| {
+                *slot = Some(Call::Parked(call));
+                *resume = Some(Resume::Stack);
+                context
+            },
+        ))
     }
 
     pub(crate) fn call_recipient(&mut self, call: Occupancy) -> Result<CallRecipient<'_>, Error> {
-        let State::Living(bound) = &mut self.record(call.unit())?.state else {
-            return Err(Error::NotLive);
-        };
-        let slot = bound.material.stack.call()?;
+        let (_, material) = self.unit(call.unit())?.living()?;
+        let slot = material.stack.call()?;
         match slot {
             Some(Call::Parked(original)) if *original == call => Ok(CallRecipient(slot, call)),
             _ => Err(Error::CallState),
@@ -97,10 +92,8 @@ impl<Binding: 'static> Units<Binding> {
     }
 
     pub(crate) fn take_call(&mut self, call: Occupancy) -> Result<CallResult, Error> {
-        let State::Living(bound) = &mut self.record(call.unit())?.state else {
-            return Err(Error::NotLive);
-        };
-        let slot = bound.material.stack.call()?;
+        let (_, material) = self.unit(call.unit())?.living()?;
+        let slot = material.stack.call()?;
         match *slot {
             Some(Call::Returning(original, result)) if original == call => {
                 *slot = None;

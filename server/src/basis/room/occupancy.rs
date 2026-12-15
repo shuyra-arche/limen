@@ -1,12 +1,72 @@
 //! Exact bilateral occupancy, original departure and its software settlement.
 
+use crate::basis::{
+    sign::{DeadlineId, TockId},
+    unit::LeaveSeal,
+};
 use {crate::utils::identity::treaty::Slot, metal::processor::treaty::LeaveReceipt};
 
 use super::{
-    Class, DispatchCandidate, Error, Gate, LeaveDestination, LeaveRequest, Occupancy, OccupancyId,
-    Placement, RoomState,
-    admission::{park::Park, ready::Ready},
+    Class, DispatchCandidate, Error, Gate, LeaveRequest, Occupancy, OccupancyId, Placement,
+    RoomState,
+    admission::{Admission, Leave, Park, ready::Ready},
+    participation::Participant,
 };
+
+/// Public within the kernel only for ordinary requests. Call and End
+/// require a prepared Unit write and have no standalone constructor.
+#[derive(Clone, Copy)]
+pub(crate) struct LeaveDestination(Leave<()>);
+
+impl LeaveDestination {
+    pub(crate) const READY: Self = Self(Leave::Ready(()));
+    pub(crate) const RELEASE: Self = Self(Leave::Release);
+
+    pub(crate) fn wait(id: DeadlineId) -> Self {
+        Self(Leave::Wait {
+            park: Park::Deadline(id),
+            next: (),
+        })
+    }
+
+    pub(crate) fn observe(id: TockId) -> Self {
+        Self(Leave::Wait {
+            park: Park::Observed(id),
+            next: (),
+        })
+    }
+}
+
+/// Dropping a preparation before acceptance has no effect on either owner.
+/// Only Room can inspect the destination or run the captured write.
+#[must_use]
+pub(crate) struct PreparedLeave<F> {
+    original: Occupancy,
+    destination: LeaveDestination,
+    apply: F,
+}
+
+impl<F> PreparedLeave<F> {
+    pub(in crate::basis) fn call(_: LeaveSeal, original: Occupancy, apply: F) -> Self {
+        let destination = LeaveDestination(Leave::Wait {
+            park: Park::Call,
+            next: (),
+        });
+        Self {
+            original,
+            destination,
+            apply,
+        }
+    }
+
+    pub(in crate::basis) fn exit(_: LeaveSeal, original: Occupancy, apply: F) -> Self {
+        Self {
+            original,
+            destination: LeaveDestination(Leave::End),
+            apply,
+        }
+    }
+}
 
 impl RoomState {
     pub(crate) fn occupy_candidate(
@@ -125,19 +185,15 @@ impl RoomState {
 
     /// Allow another native step only on the same still-open dispatch.
     pub(crate) fn check_continuing(&self, occupancy: Occupancy) -> Result<(), Error> {
-        let entry = self.admissions.get(self.active(occupancy)?);
-        let participant = self.participants.original(occupancy.participation)?;
-        if !entry.started
-            || participant.gate != Gate::Opened
-            || entry.gate != Gate::Opened
-            || !matches!(entry.placement, Placement::Occupied { leave: None, .. })
-        {
-            return Err(Error::Busy);
-        }
-        Ok(())
+        let (slot, participant) = self.active_pair(occupancy)?;
+        self.admissions.get(slot).check_continuing(participant)
     }
 
     pub(super) fn active(&self, occupancy: Occupancy) -> Result<Slot, Error> {
+        self.active_pair(occupancy).map(|(slot, _)| slot)
+    }
+
+    fn active_pair(&self, occupancy: Occupancy) -> Result<(Slot, &Participant), Error> {
         let participant = self.participants.original(occupancy.participation)?;
         if participant.processor != occupancy.processor {
             return Err(Error::Gone);
@@ -146,56 +202,79 @@ impl RoomState {
         match self.admissions.get(slot).placement {
             Placement::Occupied {
                 occupancy: current, ..
-            } if current == occupancy => Ok(slot),
+            } if current == occupancy => Ok((slot, participant)),
             _ => Err(Error::Gone),
         }
     }
 
     pub(crate) fn request_leave(
         &mut self,
-        occupancy: Occupancy,
+        original: Occupancy,
         destination: LeaveDestination,
     ) -> Result<(), Error> {
-        let slot = self.active(occupancy)?;
-        let (class, gate, leave) = match self.admissions.get(slot).placement {
-            Placement::Occupied { leave, .. } => (
-                self.admissions.get(slot).class(),
-                self.admissions.get(slot).gate,
-                leave,
-            ),
-            _ => unreachable!("validated occupancy"),
-        };
-        if leave.is_some() {
-            return Err(Error::Busy);
-        }
-        if gate == Gate::Closed && !matches!(destination, LeaveDestination::Release) {
-            return Err(Error::Busy);
-        }
-        let next = || {
-            occupancy
-                .id
-                .0
-                .checked_add(1)
-                .map(OccupancyId)
-                .ok_or(Error::IdentityExhausted)
-        };
-        let request = match destination {
-            LeaveDestination::Ready => LeaveRequest::Ready(next()?),
-            LeaveDestination::Wait(registration) => LeaveRequest::Wait {
-                park: Park::Deadline(registration),
-                next: next()?,
-            },
-            LeaveDestination::Observe(wait) => {
-                if class != Class::Ordinary {
+        self.accept_leave(PreparedLeave {
+            original,
+            destination,
+            apply: |_| (),
+        })
+    }
+
+    /// Cross holds both owners. Resolve every possible refusal before writing
+    /// either side. A successful return consumes the Unit action here, while
+    /// the original Occupancy is still held until its actual machine return.
+    pub(crate) fn accept_leave<R>(
+        &mut self,
+        input: PreparedLeave<impl FnOnce(Occupancy) -> R>,
+    ) -> Result<R, Error> {
+        let PreparedLeave {
+            original,
+            destination: LeaveDestination(target),
+            apply,
+        } = input;
+        let (slot, participant) = self.active_pair(original)?;
+        let entry = self.admissions.get(slot);
+        match target {
+            Leave::Wait {
+                park: Park::Call, ..
+            }
+            | Leave::End => {
+                if participant.class() != Class::Ordinary {
                     return Err(Error::Unsupported);
                 }
-                LeaveRequest::Wait {
-                    park: Park::Observed(wait),
-                    next: next()?,
+                entry.check_continuing(participant)?;
+            }
+            _ => {
+                if !matches!(entry.placement, Placement::Occupied { leave: None, .. })
+                    || (entry.gate == Gate::Closed && !matches!(target, Leave::Release))
+                {
+                    return Err(Error::Busy);
+                }
+                if matches!(
+                    target,
+                    Leave::Wait {
+                        park: Park::Observed(_),
+                        ..
+                    }
+                ) && entry.class() != Class::Ordinary
+                {
+                    return Err(Error::Unsupported);
                 }
             }
-            LeaveDestination::Release => LeaveRequest::Release,
+        }
+        let request = match target {
+            Leave::Ready(()) => Leave::Ready(original.successor()?),
+            Leave::Wait { park, next: () } => Leave::Wait {
+                park,
+                next: original.successor()?,
+            },
+            Leave::End => Leave::End,
+            Leave::Release => Leave::Release,
         };
+        self.install_leave(slot, request);
+        Ok(apply(original))
+    }
+
+    fn install_leave(&mut self, slot: Slot, request: LeaveRequest) {
         let admission = self.admissions.get_mut(slot);
         let Placement::Occupied { leave, .. } = &mut admission.placement else {
             unreachable!("validated occupancy");
@@ -204,29 +283,14 @@ impl RoomState {
             admission.gate = Gate::Closed;
         }
         *leave = Some(request);
-        Ok(())
     }
 
     /// An ordinary departure may never consume an outstanding funded Charge.
     pub(crate) fn check_unfunded(&self, occupancy: Occupancy) -> Result<(), Error> {
-        self.check_occupied(occupancy)?;
-        let participant = self.participants.original(occupancy.participation)?;
+        let (_, participant) = self.active_pair(occupancy)?;
         if participant.class() != Class::Ordinary {
             return Err(Error::Unsupported);
         }
-        Ok(())
-    }
-
-    /// Pin the original occupied place to its ExitIntent. The Park uses
-    /// this occupancy's identity, needs no successor, and forbids return.
-    pub(crate) fn park_end(&mut self, occupancy: Occupancy) -> Result<(), Error> {
-        self.check_unfunded(occupancy)?;
-        self.check_continuing(occupancy)?;
-        let slot = self.active(occupancy)?;
-        let Placement::Occupied { leave, .. } = &mut self.admissions.get_mut(slot).placement else {
-            unreachable!("original occupancy");
-        };
-        *leave = Some(LeaveRequest::End);
         Ok(())
     }
 
@@ -296,5 +360,28 @@ impl RoomState {
     pub(crate) fn vacate(&mut self, receipt: LeaveReceipt<Occupancy>) -> Result<(), Error> {
         self.check_unfunded(receipt.occupancy())?;
         self.commit_leave(receipt.occupancy())
+    }
+}
+
+impl Admission {
+    fn check_continuing(&self, participant: &Participant) -> Result<(), Error> {
+        if !self.started
+            || participant.gate != Gate::Opened
+            || self.gate != Gate::Opened
+            || !matches!(self.placement, Placement::Occupied { leave: None, .. })
+        {
+            return Err(Error::Busy);
+        }
+        Ok(())
+    }
+}
+
+impl Occupancy {
+    fn successor(self) -> Result<OccupancyId, Error> {
+        self.id
+            .0
+            .checked_add(1)
+            .map(OccupancyId)
+            .ok_or(Error::IdentityExhausted)
     }
 }

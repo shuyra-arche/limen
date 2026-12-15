@@ -235,7 +235,7 @@ request can still encounter an outstanding return.
 
 | Owner and operation | Commit and protected invariant | Rejection or retry to exercise |
 | --- | --- | --- |
-| [Unit](../server/src/basis/unit/lifecycle.rs) ending | Begin retains execution and the original End. Finish transfers the material once after external settlement. | Repeating the same End succeeds. A different End is refused. A repeated finish returns no material. |
+| [Unit](../server/src/basis/unit/mod.rs) ending | Begin retains execution and the original End. Finish transfers the material once after external settlement. | Repeating the same End succeeds. A different End is refused. A repeated finish returns no material. |
 | [Room](../server/src/basis/room/admission/park.rs) call departure | The original Occupancy may arm before Vacate. Only Waiting can settle. Under the joint Turn delivery publishes to the Unit and enqueues once. Withdrawal closes the gate and releases admission. | Before Vacate return Busy. A stale Occupancy cannot settle the successor. |
 | [Sign](../server/src/basis/sign/tock/mod.rs) resolution | One Tock retains the first decision. Source cleanup and deadline cleanup outlive the decision. | Event, timeout and cancellation compete. A late source must preserve the first decision and cannot free a linked record. |
 | [Pend](../server/src/basis/pend/holding/position.rs) holding supply | Reserve consumes a fresh generation at a vacant position. Authority and original holding material have separate lifetimes. | Reject an occupied position or exhausted generation. Release the original holding even after revoke. |

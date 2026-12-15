@@ -1,34 +1,54 @@
 use super::*;
 
 #[test]
-fn terminal_decision_retains_original_material_until_finish() {
-    let mut state = State::Living(17u8);
+fn terminal_decision_keeps_binding_and_material_in_place_until_finish() {
+    let mut unit = Unit {
+        origin: Origin::default(),
+        custody: Custody::Pool,
+        execution: Execution::Held {
+            binding: 19u64,
+            material: [17u8; 64],
+            phase: Phase::Living,
+        },
+    };
     let end = End::Returned { value: 41 };
-    assert_eq!(state.lifecycle(), Ok(Lifecycle::Living));
-    assert_eq!(state.finish_end(), Err(Error::NotEnding));
-    assert_eq!(state.begin_end(end), Ok(()));
-    assert_eq!(state.begin_end(end), Ok(()));
-    assert_eq!(state.begin_end(End::Cancelled), Err(Error::NotLive));
-    assert!(matches!(state, State::Ending { end: accepted, execution: 17 } if accepted == end));
-    assert_eq!(state.lifecycle(), Ok(Lifecycle::Ending));
-    assert_eq!(state.finish_end(), Ok(Some(17)));
-    assert_eq!(state.lifecycle(), Ok(Lifecycle::Ended(end)));
-    assert_eq!(state.finish_end(), Ok(None));
-    assert_eq!(state.begin_end(end), Ok(()));
-    assert_eq!(state.begin_end(End::Cancelled), Err(Error::NotLive));
+    assert_eq!(unit.lifecycle(), Lifecycle::Living);
+    assert_eq!(unit.finish_end(), Err(Error::NotEnding));
+    let (binding, material) = unit.living().unwrap();
+    let addresses = (core::ptr::from_ref(binding), core::ptr::from_ref(material));
+    assert_eq!(unit.begin_end(end), Ok(()));
+    assert_eq!(unit.begin_end(end), Ok(()));
+    assert_eq!(unit.begin_end(End::Cancelled), Err(Error::NotLive));
+    let Execution::Held {
+        binding,
+        material,
+        phase: Phase::Ending(first),
+    } = &unit.execution
+    else {
+        panic!()
+    };
+    assert_eq!(*first, end);
+    assert_eq!(
+        addresses,
+        (core::ptr::from_ref(binding), core::ptr::from_ref(material))
+    );
+    assert_eq!(unit.lifecycle(), Lifecycle::Ending);
+    assert_eq!(unit.finish_end(), Ok(Some((19, [17; 64]))));
+    assert_eq!(unit.lifecycle(), Lifecycle::Ended(end));
+    assert_eq!(unit.finish_end(), Ok(None));
+    assert_eq!(unit.begin_end(end), Ok(()));
+    assert_eq!(unit.begin_end(End::Cancelled), Err(Error::NotLive));
 }
 
 #[test]
-fn unpublished_records_cannot_accept_or_finish_an_end() {
-    let slot = Slot::new(0).unwrap();
-    let mut vacant = State::<u8>::Vacant(Some(slot));
-    assert!(matches!(vacant, State::Vacant(Some(original)) if original == slot));
-    assert_eq!(vacant.lifecycle(), Err(Error::Gone));
-    assert_eq!(vacant.begin_end(End::Cancelled), Err(Error::NotLive));
-    assert_eq!(vacant.finish_end(), Err(Error::NotEnding));
-    for mut state in [State::<u8>::Reserved, State::Retired] {
-        assert_eq!(state.lifecycle(), Err(Error::Gone));
-        assert_eq!(state.begin_end(End::Cancelled), Err(Error::NotLive));
-        assert_eq!(state.finish_end(), Err(Error::NotEnding));
+fn unpublished_records_never_expose_a_unit() {
+    let mut record = Record::<u8, u8>::EMPTY;
+    for state in [
+        RecordState::Vacant(Slot::new(0)),
+        RecordState::Reserved,
+        RecordState::Retired,
+    ] {
+        record.state = state;
+        assert!(matches!(record.unit(), Err(Error::Gone)));
     }
 }

@@ -1,18 +1,21 @@
 //! Unit admission identity, eligibility and actual placement.
 
 mod index;
-pub(in crate::basis::room) mod park;
-mod placement;
+mod park;
+pub(super) mod ready;
+
 pub(super) use index::AdmissionStore;
 pub use index::Admissions;
-pub(in crate::basis::room) mod ready;
-
-pub(crate) use placement::LeaveDestination;
-pub(super) use placement::{LeaveRequest, Placement};
+use ready::Ready;
 
 use super::{
     AdmissionId, Class, Error, FundId, FundedStack, Gate, Occupancy, OccupancyId, Room, RoomState,
 };
+use crate::basis::{
+    sign::{DeadlineId, TockId},
+    unit::Submission,
+};
+use core::num::NonZeroU64;
 use {
     crate::{basis::unit::UnitId, utils::identity::treaty::Slot},
     metal::processor::treaty::ProcessorId,
@@ -63,6 +66,56 @@ pub(super) struct Admission {
     pub(super) started: bool,
 }
 
+/// Only Ready and Wait need a successor. Preparation carries () until the
+/// original occupancy has been checked and Room can issue its next identity.
+#[derive(Clone, Copy)]
+pub(super) enum Leave<N> {
+    Ready(N),
+    Wait { park: Park, next: N },
+    End,
+    Release,
+}
+
+pub(super) type LeaveRequest = Leave<OccupancyId>;
+
+/// Requesting a leave does not relinquish an Occupancy. Only Vacate
+/// can move a parked Occupancy to Waiting.
+#[derive(Clone, Copy)]
+pub(super) enum Placement {
+    Ready(Ready),
+    Occupied {
+        occupancy: Occupancy,
+        leave: Option<LeaveRequest>,
+    },
+    Waiting {
+        occupancy: Occupancy,
+        park: Park,
+        next: OccupancyId,
+    },
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Park {
+    Deadline(DeadlineId),
+    Observed(TockId),
+    Call,
+}
+
+impl Placement {
+    fn park(self) -> Option<(Occupancy, Park)> {
+        match self {
+            Self::Occupied {
+                occupancy,
+                leave: Some(LeaveRequest::Wait { park, .. }),
+            }
+            | Self::Waiting {
+                occupancy, park, ..
+            } => Some((occupancy, park)),
+            _ => None,
+        }
+    }
+}
+
 impl Admission {
     pub(super) fn class(&self) -> Class {
         match self.class {
@@ -90,6 +143,55 @@ impl Admission {
 }
 
 impl RoomState {
+    pub(crate) fn admit(&mut self, input: Submission<'_>) -> Result<AdmissionId, Error> {
+        let (unit, processors, class) = input.placement();
+        let admission = self.submit(unit, processors, class)?;
+        input.commit(admission);
+        Ok(admission)
+    }
+
+    pub(super) fn submit(
+        &mut self,
+        unit: UnitId,
+        processors: Processors,
+        class: Class,
+    ) -> Result<AdmissionId, Error> {
+        if unit.scope() != self.scope {
+            return Err(Error::Gone);
+        }
+        // Duplicate admission precedes Fund and supply errors. Consume the
+        // same tree position under this Turn, without a second search.
+        let position = self.admissions.prepare(unit)?;
+        if let Class::Funded(id) = class {
+            if id.room != self.scope {
+                return Err(Error::Gone);
+            }
+            self.check_funded_admission(id)?;
+        }
+
+        let (slot, admission) = self.admissions.available()?;
+
+        // The index, Fund membership and Ready link now commit together.
+        self.admissions.insert(
+            slot,
+            position,
+            Admission {
+                unit,
+                admission,
+                processors,
+                class: AdmissionClass::new(class),
+                placement: Placement::Ready(Ready::new(OccupancyId(NonZeroU64::MIN))),
+                gate: Gate::Opened,
+                started: false,
+            },
+        );
+        if let Class::Funded(id) = class {
+            self.fund_for_mut(id).expect("original Fund").admit();
+        }
+        self.enqueue(slot);
+        Ok(admission)
+    }
+
     pub(crate) fn cancel_ready(&mut self, unit: UnitId) -> Result<(), Error> {
         let slot = self.unit_slot(unit).ok_or(Error::Busy)?;
         self.ready_id(slot)?;
@@ -104,6 +206,16 @@ impl RoomState {
 
     /// Remove an already settled admission and its exact Fund membership.
     /// The caller has removed any Ready link and settled the original use.
+    pub(super) fn release_admission(&mut self, slot: Slot) {
+        let class = self.admissions.get(slot).class();
+        self.admissions.remove(slot);
+        if let Class::Funded(id) = class {
+            self.fund_for_mut(id)
+                .expect("original Fund")
+                .release_admission();
+        }
+    }
+
     pub(super) fn admission_slot(
         &self,
         unit: UnitId,

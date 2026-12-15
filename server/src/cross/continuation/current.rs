@@ -245,7 +245,7 @@ impl Current {
                 return Err(Error::Protection);
             }
             if let Some(stack) = units.stopping_stack(self.unit)? {
-                room.request_leave(occupancy, LeaveDestination::Release)?;
+                room.request_leave(occupancy, LeaveDestination::RELEASE)?;
                 return Ok(Err(stack));
             }
             units.live(self.unit)?;
@@ -278,11 +278,8 @@ impl Running<'_> {
         if call.unit() != current.id() || !self.local.on_stack(units.stack_range(call.unit())?) {
             return Err(Error::Protection);
         }
-        let (_, context) = units.live(call.unit())?;
-        let park = units.call_park(call)?;
-        room.park_call(call)?;
-        park.publish();
-        Ok(context)
+        let input = units.prepare_call(call)?;
+        Ok(room.accept_leave(input)?)
     }
 
     /// # Safety

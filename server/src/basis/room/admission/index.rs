@@ -1,15 +1,12 @@
 //! The exact admission identity index and its bounded resident slots.
-use super::{
-    Admission, AdmissionClass, Placement, Processors,
-    ready::{Ready, ReadyIndex},
-};
+use super::{Admission, ready::ReadyIndex};
 use crate::basis::{
-    room::{AdmissionId, Class, Error, Gate, OccupancyId, RoomState},
+    room::{AdmissionId, Error, RoomState},
     unit::UnitId,
 };
 use crate::utils::{
     identity::treaty::Slot,
-    index::{Link, Tree},
+    index::{Insertion, Link, Tree},
 };
 use core::{
     num::NonZeroU64,
@@ -107,90 +104,41 @@ impl AdmissionStore {
             AdmissionEntry::Free { .. } => unreachable!("indexed admission slot is free"),
         }
     }
+
+    pub(super) fn prepare(&self, unit: UnitId) -> Result<Insertion, Error> {
+        self.tree
+            .prepare(|other| unit.index_key().cmp(&self.get(other).unit.index_key()))
+            .map_err(|_| Error::Busy)
+    }
+
+    /// Observe the next free slot and ordinal without consuming either.
+    pub(super) fn available(&self) -> Result<(Slot, AdmissionId), Error> {
+        let slot = self.free.ok_or(Error::Capacity)?;
+        let id = self.next.ok_or(Error::IdentityExhausted)?;
+        Ok((slot, id))
+    }
+
+    /// Consume the position, slot and ordinal from this uninterrupted Turn.
+    pub(super) fn insert(&mut self, slot: Slot, position: Insertion, entry: Admission) {
+        let AdmissionEntry::Free { next } = self.entries[slot.index()] else {
+            unreachable!("free chain points to an active admission")
+        };
+        self.free = next;
+        self.next = entry.admission.0.checked_add(1).map(AdmissionId);
+        self.entries[slot.index()] = AdmissionEntry::Active(entry);
+        self.tree.insert(slot, position);
+    }
+
+    pub(super) fn remove(&mut self, slot: Slot) {
+        self.tree.remove(slot);
+        self.entries[slot.index()] = AdmissionEntry::Free { next: self.free };
+        self.free = Some(slot);
+    }
 }
 
 impl RoomState {
     pub(crate) fn boot_admissions(&self) -> usize {
         self.admissions.tree.len()
-    }
-
-    pub(crate) fn admit(
-        &mut self,
-        input: crate::basis::unit::Submission<'_>,
-    ) -> Result<AdmissionId, Error> {
-        let (unit, processors, class) = input.placement();
-        let admission = self.submit(unit, processors, class)?;
-        input.commit(admission);
-        Ok(admission)
-    }
-
-    pub(in crate::basis::room) fn submit(
-        &mut self,
-        unit: UnitId,
-        processors: Processors,
-        class: Class,
-    ) -> Result<AdmissionId, Error> {
-        if unit.scope() != self.scope {
-            return Err(Error::Gone);
-        }
-        // One ordered traversal rejects duplicates and prepares the insert
-        // under this same Turn, before consuming either a slot or ordinal.
-        let position = self
-            .admissions
-            .tree
-            .prepare(|other| {
-                unit.index_key()
-                    .cmp(&self.admissions.get(other).unit.index_key())
-            })
-            .map_err(|_| Error::Busy)?;
-        if let Class::Funded(id) = class {
-            if id.room != self.scope {
-                return Err(Error::Gone);
-            }
-            self.check_funded_admission(id)?;
-        }
-
-        let slot = self.admissions.free.ok_or(Error::Capacity)?;
-        let admission = self.admissions.next.ok_or(Error::IdentityExhausted)?;
-        let next = match &self.admissions.entries[slot.index()] {
-            AdmissionEntry::Free { next } => *next,
-            AdmissionEntry::Active(_) => unreachable!("free chain points to an active admission"),
-        };
-
-        // From here onward the operation is deterministic under the Room Turn.
-        self.admissions.free = next;
-        self.admissions.next = admission.0.checked_add(1).map(AdmissionId);
-        self.admissions.entries[slot.index()] = AdmissionEntry::Active(Admission {
-            unit,
-            admission,
-            processors,
-            class: AdmissionClass::new(class),
-            placement: Placement::Ready(Ready::new(OccupancyId(NonZeroU64::MIN))),
-            gate: Gate::Opened,
-            started: false,
-        });
-        self.admissions.tree.insert(slot, position);
-        if let Class::Funded(id) = class {
-            self.fund_for_mut(id).expect("original Fund").admit();
-        }
-        self.enqueue(slot);
-        Ok(admission)
-    }
-
-    /// A Ready placement exists only before first entry or after its original
-    /// dispatcher confirmed the departure. An occupied or waiting Unit keeps
-    /// its own outstanding leave or wake duty.
-    pub(in crate::basis::room) fn release_admission(&mut self, slot: Slot) {
-        let class = self.admissions.get(slot).class();
-        self.admissions.tree.remove(slot);
-        let next = self.admissions.free;
-        self.admissions.entries[slot.index()] = AdmissionEntry::Free { next };
-        self.admissions.free = Some(slot);
-        if let Class::Funded(id) = class {
-            self.fund_for_mut(id)
-                .expect("original Fund")
-                .release_admission();
-        }
     }
 
     pub(in crate::basis::room) fn unit_slot(&self, unit: UnitId) -> Option<Slot> {
@@ -203,6 +151,7 @@ impl RoomState {
         })
     }
 }
+
 #[cfg(test)]
 #[path = "../../../../tests/basis/room/admission.rs"]
 mod tests;

@@ -3,7 +3,7 @@
 use super::*;
 use crate::basis::{
     sign::{Deadlines, Tocks, WaitSetId},
-    unit::{UnitId, room_units},
+    unit::{TEST_SEAL, UnitId, room_units},
 };
 use core::num::NonZeroU64;
 use metal::processor::treaty::ProcessorId;
@@ -35,11 +35,17 @@ fn end_park_survives_stop_and_requires_its_own_settlement() {
         .unwrap();
     let original = dispatch(&mut state, processor, unit);
     assert_eq!(state.end_parked(original), Ok(false));
-    assert_eq!(state.park_end(original), Ok(()));
-    assert_eq!(state.park_end(original), Err(Error::Busy));
+    assert_eq!(
+        state.accept_leave(PreparedLeave::exit(TEST_SEAL, original, |_| ())),
+        Ok(())
+    );
+    assert_eq!(
+        state.accept_leave(PreparedLeave::exit(TEST_SEAL, original, |_| ())),
+        Err(Error::Busy)
+    );
     assert_eq!(state.check_continuing(original), Err(Error::Busy));
     assert_eq!(
-        state.request_leave(original, LeaveDestination::Release),
+        state.request_leave(original, LeaveDestination::RELEASE),
         Err(Error::Busy)
     );
     assert_eq!(state.begin_stop(unit, true), Ok(()));
@@ -89,10 +95,10 @@ fn ready_and_participant_identity_are_retained_until_exact_departure() {
     assert_eq!(state.commit_leave(occupancy), Err(Error::State));
     assert_eq!(state.begin_stop(unit, false), Err(Error::Busy));
     state
-        .request_leave(occupancy, LeaveDestination::Ready)
+        .request_leave(occupancy, LeaveDestination::READY)
         .unwrap();
     assert_eq!(
-        state.request_leave(occupancy, LeaveDestination::Release),
+        state.request_leave(occupancy, LeaveDestination::RELEASE),
         Err(Error::Busy)
     );
     assert_eq!(state.begin_detach(original), Ok(Some(occupancy)));
@@ -123,7 +129,7 @@ fn ready_and_participant_identity_are_retained_until_exact_departure() {
     assert_eq!(resumed.admission(), admission);
     assert_eq!(state.check_occupied(occupancy), Err(Error::Gone));
     state
-        .request_leave(resumed, LeaveDestination::Ready)
+        .request_leave(resumed, LeaveDestination::READY)
         .unwrap();
     state.begin_stop(unit, true).unwrap();
     state.commit_leave(resumed).unwrap();
@@ -155,7 +161,7 @@ fn ordinary_paired_admission_never_nominates_a_third_participant() {
         .unwrap();
     assert_eq!(room.candidate(other), Ok(None));
     let first = dispatch(&mut room, a, unit);
-    room.request_leave(first, LeaveDestination::Ready).unwrap();
+    room.request_leave(first, LeaveDestination::READY).unwrap();
     assert_eq!(room.candidate(b), Ok(None));
     room.commit_leave(first).unwrap();
     assert_eq!(room.candidate(other), Ok(None));
@@ -191,9 +197,9 @@ fn recoverable_dispatch_reserves_the_next_occupancy_before_running() {
         .unwrap();
     let observation = Tocks::<_, 1>::new().arm(WaitSetId(1), occupancy).unwrap();
     for destination in [
-        LeaveDestination::Ready,
-        LeaveDestination::Wait(deadline),
-        LeaveDestination::Observe(observation),
+        LeaveDestination::READY,
+        LeaveDestination::wait(deadline),
+        LeaveDestination::observe(observation),
     ] {
         assert_eq!(
             state.request_leave(occupancy, destination),
@@ -201,7 +207,7 @@ fn recoverable_dispatch_reserves_the_next_occupancy_before_running() {
         );
     }
     state
-        .request_leave(occupancy, LeaveDestination::Release)
+        .request_leave(occupancy, LeaveDestination::RELEASE)
         .unwrap();
     state.commit_leave(occupancy).unwrap();
 }
@@ -219,7 +225,7 @@ fn waits_require_their_original_occupancy_and_leave_before_settlement() {
     let mut deadlines = Deadlines::<Occupancy, 2>::new();
     let registration = deadlines.arm(first, 100).unwrap();
     state
-        .request_leave(first, LeaveDestination::Wait(registration))
+        .request_leave(first, LeaveDestination::wait(registration))
         .unwrap();
     assert_eq!(state.pure_wait(unit), Ok((first, registration)));
     assert_eq!(state.settle_timeout(first, registration), Err(Error::Busy));
@@ -232,7 +238,7 @@ fn waits_require_their_original_occupancy_and_leave_before_settlement() {
     let wait = Tocks::<_, 1>::new().arm(WaitSetId(1), second).unwrap();
     state.check_observation_arm(second).unwrap();
     state
-        .request_leave(second, LeaveDestination::Observe(wait))
+        .request_leave(second, LeaveDestination::observe(wait))
         .unwrap();
     assert_eq!(state.check_observation_arm(second), Err(Error::Busy));
     assert_eq!(state.observation_wait(unit, admission), Ok((second, wait)));
@@ -248,7 +254,7 @@ fn waits_require_their_original_occupancy_and_leave_before_settlement() {
     let third = dispatch(&mut state, processor, unit);
     let observed = Tocks::<_, 1>::new().arm(WaitSetId(2), third).unwrap();
     state
-        .request_leave(third, LeaveDestination::Observe(observed))
+        .request_leave(third, LeaveDestination::observe(observed))
         .unwrap();
     assert_eq!(state.withdraw_observation(third, wait), Err(Error::Gone));
     assert_eq!(state.settle_observation(third, wait), Err(Error::Gone));
@@ -265,7 +271,7 @@ fn waits_require_their_original_occupancy_and_leave_before_settlement() {
     let fourth = dispatch(&mut state, processor, unit);
     let registration = deadlines.arm(fourth, 200).unwrap();
     state
-        .request_leave(fourth, LeaveDestination::Wait(registration))
+        .request_leave(fourth, LeaveDestination::wait(registration))
         .unwrap();
     state.release_pure_wait(fourth, registration);
     assert_eq!(state.check_occupied(fourth), Ok(()));
@@ -297,7 +303,7 @@ fn ready_order_survives_filtered_dispatch_requeue_and_slot_reuse() {
     // Filter past the head and move only the compatible middle entry to the tail.
     let occupied = dispatch(&mut state, first, middle);
     state
-        .request_leave(occupied, LeaveDestination::Ready)
+        .request_leave(occupied, LeaveDestination::READY)
         .unwrap();
     state.commit_leave(occupied).unwrap();
     assert_eq!(state.candidate(first), Ok(Some(next)));
@@ -316,7 +322,7 @@ fn ready_order_survives_filtered_dispatch_requeue_and_slot_reuse() {
     for expected in [next, middle, tail] {
         let occupied = dispatch(&mut state, first, expected);
         state
-            .request_leave(occupied, LeaveDestination::Release)
+            .request_leave(occupied, LeaveDestination::RELEASE)
             .unwrap();
         state.commit_leave(occupied).unwrap();
     }
@@ -358,7 +364,7 @@ fn prepared_dispatch_rejects_replaced_admission_participation_and_occupied_round
     let occupied = dispatch(&mut state, peer, unit);
     assert_eq!(state.check_candidate_ready(candidate), Err(Error::Busy));
     state
-        .request_leave(occupied, LeaveDestination::Ready)
+        .request_leave(occupied, LeaveDestination::READY)
         .unwrap();
     state.commit_leave(occupied).unwrap();
     assert_eq!(state.occupy_candidate(candidate, false), Err(Error::Busy));
@@ -380,7 +386,7 @@ fn fault_rearm_requires_the_immediate_ready_successor() {
     let mut deadlines = Deadlines::<Occupancy, 1>::new();
     let pending = deadlines.reserve(first, 100).unwrap();
     state
-        .request_leave(first, LeaveDestination::Wait(pending.id()))
+        .request_leave(first, LeaveDestination::wait(pending.id()))
         .unwrap();
     let original = pending.commit();
     assert!(!state.ready_after(first));
@@ -399,7 +405,7 @@ fn fault_rearm_requires_the_immediate_ready_successor() {
     deadlines.withdraw(fresh, first).unwrap();
     let second = dispatch(&mut state, processor, unit);
     state
-        .request_leave(second, LeaveDestination::Ready)
+        .request_leave(second, LeaveDestination::READY)
         .unwrap();
     state.commit_leave(second).unwrap();
     assert!(!state.ready_after(first));
@@ -441,11 +447,11 @@ fn closing_admission_retains_occupied_until_its_original_leave() {
         Err(Error::Busy)
     );
     assert_eq!(
-        state.request_leave(original, LeaveDestination::Ready),
+        state.request_leave(original, LeaveDestination::READY),
         Err(Error::Busy)
     );
     state
-        .request_leave(original, LeaveDestination::Release)
+        .request_leave(original, LeaveDestination::RELEASE)
         .unwrap();
     state.commit_leave(original).unwrap();
     assert_eq!(state.check_occupied(original), Err(Error::Gone));
@@ -498,7 +504,7 @@ fn withdrawal_preserves_a_saved_continuation_and_releases_a_closed_admission() {
     let candidate = state.nominate(processor).unwrap().unwrap();
     let first = state.prepare_occupancy(candidate).unwrap();
     state.arm_prepared(first).unwrap();
-    state.request_leave(first, LeaveDestination::Ready).unwrap();
+    state.request_leave(first, LeaveDestination::READY).unwrap();
     state.commit_leave(first).unwrap();
 
     let candidate = state.nominate(processor).unwrap().unwrap();
@@ -526,7 +532,9 @@ fn a_call_can_arm_before_departure_but_only_its_own_wait_can_settle() {
         .submit(unit, Processors::Any, Class::Ordinary)
         .unwrap();
     let original = dispatch(&mut state, processor, unit);
-    state.park_call(original).unwrap();
+    state
+        .accept_leave(PreparedLeave::call(TEST_SEAL, original, |_| ()))
+        .unwrap();
     assert_eq!(state.check_call_arm(original), Ok(()));
     assert_eq!(state.call_departed(original), Err(Error::Busy));
     assert_eq!(state.settle_call(original), Err(Error::Busy));
@@ -538,7 +546,9 @@ fn a_call_can_arm_before_departure_but_only_its_own_wait_can_settle() {
 
     let next = dispatch(&mut state, processor, unit);
     assert_ne!(next, original);
-    state.park_call(next).unwrap();
+    state
+        .accept_leave(PreparedLeave::call(TEST_SEAL, next, |_| ()))
+        .unwrap();
     state.commit_leave(next).unwrap();
     assert_eq!(state.withdraw_call(original), Err(Error::Gone));
     assert_eq!(state.call_departed(next), Ok(()));
@@ -570,4 +580,83 @@ fn only_the_original_major_can_open_participation_once() {
     room.attach(major).unwrap();
     assert_eq!(room.candidate(peer), Ok(None));
     assert_eq!(room.candidate(major), Ok(Some(kernel)));
+}
+
+#[test]
+fn sealed_park_keeps_original_and_consumes_once() {
+    use core::cell::Cell;
+    for exit in [false, true] {
+        let (_units, [unit]) = room_units::<1>();
+        let processor = ProcessorId::new(1);
+        let mut room = state(unit);
+        room.attach(processor).unwrap();
+        room.submit(unit, Processors::Any, Class::Ordinary).unwrap();
+        let original = dispatch(&mut room, processor, unit);
+        let writes = Cell::new(0);
+        let input = || {
+            let apply = |id: Occupancy| {
+                assert_eq!(id, original);
+                writes.set(writes.get() + 1);
+                73
+            };
+            if exit {
+                PreparedLeave::exit(TEST_SEAL, original, apply)
+            } else {
+                PreparedLeave::call(TEST_SEAL, original, apply)
+            }
+        };
+        let _ = input();
+        room.check_continuing(original).unwrap();
+        assert_eq!(writes.get(), 0);
+        assert_eq!(room.accept_leave(input()), Ok(73));
+        assert_eq!(writes.get(), 1);
+        assert_eq!(room.accept_leave(input()), Err(Error::Busy));
+        assert_eq!(writes.get(), 1);
+        if exit {
+            assert_eq!(room.end_parked(original), Ok(true));
+        } else {
+            assert_eq!(room.check_call_arm(original), Ok(()));
+        }
+    }
+}
+
+#[test]
+fn call_checks_original_before_successor_and_exit_needs_no_successor() {
+    use core::cell::Cell;
+    let (_units, [unit]) = room_units::<1>();
+    let processor = ProcessorId::new(1);
+    let mut room = state(unit);
+    room.attach(processor).unwrap();
+    room.submit(unit, Processors::Any, Class::Ordinary).unwrap();
+    let slot = room.unit_slot(unit).unwrap();
+    let Placement::Ready(ready) = &mut room.admissions.get_mut(slot).placement else {
+        panic!()
+    };
+    ready.id = OccupancyId(NonZeroU64::MAX);
+    let original = dispatch(&mut room, processor, unit);
+    let writes = Cell::new(0);
+    let apply = |_: Occupancy| writes.set(writes.get() + 1);
+    let mut stale = original;
+    stale.processor = ProcessorId::new(9);
+    assert_eq!(
+        room.accept_leave(PreparedLeave::call(TEST_SEAL, stale, apply)),
+        Err(Error::Gone)
+    );
+    assert_eq!(
+        room.accept_leave(PreparedLeave::call(TEST_SEAL, original, apply)),
+        Err(Error::IdentityExhausted)
+    );
+    room.check_continuing(original).unwrap();
+    assert_eq!(writes.get(), 0);
+    assert_eq!(
+        room.accept_leave(PreparedLeave::exit(TEST_SEAL, original, apply)),
+        Ok(())
+    );
+    assert_eq!(
+        room.accept_leave(PreparedLeave::call(TEST_SEAL, original, apply)),
+        Err(Error::Busy)
+    );
+    assert_eq!(room.commit_leave(original), Err(Error::Busy));
+    assert_eq!(room.end_parked(original), Ok(true));
+    assert_eq!(writes.get(), 1);
 }

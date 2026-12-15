@@ -6,7 +6,7 @@ use crate::{
         cage,
         nest::{self, Seat},
         room::{self, Room},
-        unit::{self, End, ExecutionMemory, UnitId},
+        unit::{self, End, UnitId},
     },
     utils::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
@@ -174,9 +174,8 @@ pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Err
         }
         // The same joint commit publishes Ended, returns the native
         // continuation, and releases its one recoverable Seat.
-        let binding = unsafe { units.finish_end(unit) }?;
-        if let Some(binding) = binding {
-            if let ExecutionMemory::Context { reference, .. } = binding.memory {
+        if let Some(release) = unsafe { units.finish_end(unit) }? {
+            if let Some(reference) = release.seat {
                 let nest = memory.expect("bound Unit retains its original Nest");
                 assert_eq!(reference.context(), nest.context());
                 held.access(nest.state())
@@ -184,10 +183,11 @@ pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Err
                     .release_execution(reference, unit)
                     .expect("original retained reference");
             }
-            if let Some(binding) = binding.cage {
+            if let Some(binding) = release.cage {
                 assert!(Some(binding.reference()) == space);
                 binding.release(held);
             }
+            drop(release.extension);
         }
         Ok(())
     })?

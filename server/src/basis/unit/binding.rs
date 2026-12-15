@@ -88,7 +88,27 @@ pub struct KernelBinding<Entry, Native> {
     pub(crate) extension: Option<Lease>,
 }
 
+/// Only these obligations survive return of the native stack. Keep the
+/// extension claimed until Cross has released the original Seat and Cage.
+#[must_use]
+pub(crate) struct Release {
+    pub(crate) seat: Option<Seat>,
+    pub(crate) cage: Option<cage::Binding>,
+    pub(crate) extension: Option<Lease>,
+}
+
 impl<Entry, Native> KernelBinding<Entry, Native> {
+    pub(super) fn into_release(self) -> Release {
+        Release {
+            seat: match self.memory {
+                ExecutionMemory::Direct => None,
+                ExecutionMemory::Context { reference, .. } => Some(reference),
+            },
+            cage: self.cage,
+            extension: self.extension,
+        }
+    }
+
     /// An unpublished ordinary direct binding.
     pub(crate) fn new(entry_point: Entry, affinity: Option<ProcessorId>) -> Self {
         Self {

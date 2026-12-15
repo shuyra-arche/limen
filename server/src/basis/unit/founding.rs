@@ -412,9 +412,10 @@ impl UnitIssues {
             |held, group, _, (unit, receipt)| {
                 held.access(&pool.state)
                     .expect("Unit owner")
-                    .record(unit)
+                    .unit(unit)
                     .expect("published Unit")
-                    .hosted = true;
+                    .delegate()
+                    .expect("newly published Unit in pool custody");
                 for grant in self.grants.iter().flatten() {
                     let (holding, revoker) = grant.destination.issue_root(
                         held,

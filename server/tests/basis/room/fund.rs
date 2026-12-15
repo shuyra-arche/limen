@@ -156,7 +156,7 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
         .unwrap()
         .unwrap();
     state
-        .request_leave(next, LeaveDestination::Wait(tock))
+        .request_leave(next, LeaveDestination::wait(tock))
         .unwrap();
     let evidence = DurationBounds {
         minimum: millis(10),

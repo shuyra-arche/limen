@@ -37,10 +37,8 @@ impl Current {
             if !local.on_stack(units.stack_range(self.id())?) {
                 return Err(Error::Protection);
             }
-            let (context, intent) = units.exit_recipient(occupancy)?;
-            room.park_end(occupancy)?;
-            intent.publish(occupancy, value);
-            Ok(context)
+            let input = units.prepare_exit(occupancy, value)?;
+            Ok(room.accept_leave(input)?)
         })?;
         // No guard or borrowed authority crosses the real terminal switch.
         // The old User capture is not a normal return continuation.
@@ -60,14 +58,14 @@ impl Current {
         } = running;
         let context = with_unit_room(self.units, self.room, |units, room| {
             if let Some(context) = units.stopping_stack(self.id())? {
-                room.request_leave(occupancy, LeaveDestination::Release)?;
+                room.request_leave(occupancy, LeaveDestination::RELEASE)?;
                 return Ok::<_, Error>(context);
             }
             let (_, context) = units.live(self.id())?;
             let destination = if end.is_some() {
-                LeaveDestination::Release
+                LeaveDestination::RELEASE
             } else {
-                LeaveDestination::Ready
+                LeaveDestination::READY
             };
             room.request_leave(occupancy, destination)?;
             if let Some(end) = end {
@@ -103,7 +101,7 @@ pub fn vacate(
             // The terminal machine return has already left the discarded
             // stack. In the same Turn, close the Unit and its original
             // admission so there is no later entry to that continuation.
-            room.request_leave(occupancy, LeaveDestination::Release)?;
+            room.request_leave(occupancy, LeaveDestination::RELEASE)?;
             units
                 .begin_end(occupancy.unit(), End::Cancelled)
                 .expect("original live Unit");
@@ -125,7 +123,7 @@ pub fn vacate(
             return Err(Error::Busy);
         }
         if receipt.suspended() {
-            room.request_leave(occupancy, LeaveDestination::Ready)?;
+            room.request_leave(occupancy, LeaveDestination::READY)?;
         }
         room.vacate(receipt)?;
         local.settle(receipt);

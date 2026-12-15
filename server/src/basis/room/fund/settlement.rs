@@ -67,17 +67,17 @@ impl RoomState {
         let occupancy = settlement.occupancy;
         let (destination, stack) = match departure {
             FundedDeparture::Interrupted => (
-                Some(LeaveDestination::Ready),
+                Some(LeaveDestination::READY),
                 Some(FundedStack::Interrupted),
             ),
             FundedDeparture::Unused | FundedDeparture::PreparationDenied => {
-                (Some(LeaveDestination::Ready), None)
+                (Some(LeaveDestination::READY), None)
             }
             FundedDeparture::DeferredReady => {
-                (Some(LeaveDestination::Ready), Some(FundedStack::Deadline))
+                (Some(LeaveDestination::READY), Some(FundedStack::Deadline))
             }
             FundedDeparture::DeferredWait(registration) => (
-                Some(LeaveDestination::Wait(registration)),
+                Some(LeaveDestination::wait(registration)),
                 Some(FundedStack::Deadline),
             ),
             FundedDeparture::PublishedWait => {
@@ -92,9 +92,9 @@ impl RoomState {
                 }
                 (None, Some(FundedStack::Deadline))
             }
-            FundedDeparture::Returned => (Some(LeaveDestination::Release), None),
+            FundedDeparture::Returned => (Some(LeaveDestination::RELEASE), None),
             FundedDeparture::UserYielded => (
-                Some(LeaveDestination::Ready),
+                Some(LeaveDestination::READY),
                 Some(FundedStack::Interrupted),
             ),
         };

@@ -1,6 +1,6 @@
 //! First-admission restrictions belong to the exact living Unit. The
 //! ordinary and delayed paths borrow the same original binding under Turn.
-use super::{Error, KernelBinding, Records, State, UnitId};
+use super::{Error, KernelBinding, PoolState, UnitId};
 use crate::basis::room::{AdmissionId, Class, Processors};
 use core::{
     num::NonZeroU64,
@@ -40,17 +40,14 @@ impl Submission<'_> {
 }
 
 impl<Entry: 'static, Native: 'static, Material: 'static, Supply>
-    Records<KernelBinding<Entry, Native>, Material, Supply>
+    PoolState<KernelBinding<Entry, Native>, Material, Supply>
 {
     pub(crate) fn submission(
         &mut self,
         unit: UnitId,
         first: Option<&FirstAdmission>,
     ) -> Result<Option<(Submission<'_>, &mut Entry)>, Error> {
-        let State::Living(bound) = &mut self.record(unit)?.state else {
-            return Err(Error::NotLive);
-        };
-        let binding = &mut bound.binding;
+        let (binding, _) = self.unit(unit)?.living()?;
         match (binding.first, first) {
             (None, None) => {}
             (Some(original), Some(claim)) if core::ptr::eq(original, claim) => {}

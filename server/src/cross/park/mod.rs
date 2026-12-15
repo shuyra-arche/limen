@@ -5,7 +5,6 @@ pub mod deadline;
 mod error;
 pub use error::Error;
 mod observation;
-mod resume;
 pub mod retirement;
 mod schedule;
 
@@ -176,6 +175,26 @@ impl<const C: usize, const M: usize> WaitSet<C, M> {
 
     fn identity(&self) -> WaitSetId {
         WaitSetId(ptr::from_ref(self).addr())
+    }
+
+    /// Arm and deadline service must agree on both the Tock owner and clock.
+    fn check_deadline_index<const D: usize>(
+        &self,
+        held: &mut TurnAccess<'_>,
+        sign: &Sign<'_, D, Occupancy>,
+    ) -> Result<(), Error> {
+        let (state, deadlines) = held
+            .access_pair(&self.state, &sign.deadlines)
+            .expect("Tock and Sign");
+        if !deadlines.accepts_owner(self.identity())
+            || state
+                .tocks
+                .clock()
+                .is_some_and(|owner| owner != sign.identity())
+        {
+            return Err(Error::Busy);
+        }
+        Ok(())
     }
 
     fn plan<'a, const D: usize>(

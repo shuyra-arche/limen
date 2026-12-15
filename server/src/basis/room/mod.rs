@@ -1,4 +1,8 @@
 //! Bounded Room participation, Unit admission and exact execution occupancy.
+//!
+//! Admission places a Unit in the Room. Participation attaches a processor
+//! and may carry a Fund. Only Occupancy pairs the two, under the Room Turn.
+//! A requested departure leaves that pair intact until the actual return.
 
 mod admission;
 mod fund;
@@ -7,16 +11,17 @@ mod occupancy;
 mod participation;
 
 pub use admission::Admissions;
+pub(crate) use admission::Processors;
 pub(crate) use admission::ready::DispatchCandidate;
 pub use admission::ready::IdleObservation;
 use admission::ready::ReadyIndex;
 use admission::{AdmissionStore, LeaveRequest, Placement};
-pub(crate) use admission::{LeaveDestination, Processors};
 pub use fund::{ChargeSettlement, PeriodKey, PeriodRecord, PeriodSettlement};
 pub(crate) use fund::{FundedDeparture, FundedStack, Schedule};
 use identity::OccupancyId;
 pub(crate) use identity::ParticipationId;
 pub use identity::{AdmissionId, FundId, Occupancy, Participation};
+pub(crate) use occupancy::{LeaveDestination, PreparedLeave};
 use participation::ParticipantStore;
 pub use participation::Participants;
 
