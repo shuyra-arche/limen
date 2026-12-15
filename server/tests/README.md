@@ -320,17 +320,24 @@ against the permanent Dispatcher selected for each participating processor.
 | Contract | Evidence |
 | --- | --- |
 | Arrival and wake outcome | Host `entry/boot/arrival.rs` races two entries against an unknown wake. Exactly one enters. A required arrival waits for residency while an optional one may proceed. RV64 `execution-participation` exercises retry after refusal. x86_64 `apic-failure` distinguishes refusal before send from an unconfirmed INIT that retains the original page. |
+| Late Server entry | RV64 `kernel-four-handoff` starts the last optional hart through SBI and waits for local Ready. The fixture reports `Unknown` to Server and holds that hart outside Server until the Major seals the Room and retires the old tables. The hart then uses the original argument, mapped stack and root to join the other processors. The two required peers still enter before Seal. |
 | Boot to Armed | RV64 `kernel-single-handoff`, `kernel-dispatcher-handoff`, `kernel-four-handoff` and both UEFI `production-seal` images record the original 128 KiB Boot stack. The shared word is zero before wake and holds the original top after transfer and rejection of a repeated Seal. Each idle processor checks that top and its own 64 KiB Dispatcher slot. |
-| Terminal ownership | RV64 `machine-observer --test runtime-terminal` runs `runtime-panic-ownership` with two harts. Before arming, contention uses Emergency. In a separate run the Major switches to a resident Dispatcher and arms the original Boot stack. After two distinct nested faults, exactly one hart must enter local panic on that stack and the other must reach the linked wait instruction. |
+| Emergency before handoff | RV64 `runtime-panic-ownership` keeps the default 32 KiB initial stack and a 32 KiB peer stack. Both harts install independent Runtimes. Duplicate Panic supply must fail. The image has no resident Dispatcher stack or Secondary observation pointers. |
+| Secondary after handoff | RV64 `runtime-secondary` supplies a 128 KiB Boot stack, a 32 KiB peer stack and a separate 64 KiB Dispatcher stack. The Major checks its live SP on the Dispatcher, arms the original Boot storage once and verifies rejection of a second arm. |
 
-For the two contention runs, inspect `observation.json` under
-`.integration/runtime-panic-ownership/<profile>/` and
-`.integration/runtime-secondary/<profile>/`. The observer checks the trace
-after each hart's own fault, the diagnostic stack pointer, guest-originated
-shutdown and process settlement. These effects establish the exclusive claim
-without reading the terminal state after shutdown. The ordinary guest run
-uses the usual completion protocol. The Host race models late arrival.
-These runs do not establish physical wake timing or UEFI panic contention.
+For each two-hart image, `machine-observer --test runtime-terminal` checks
+the linked stack sizes, alignment and disjoint ranges. It runs the same ELF
+first to ordinary completion and then with `limen.<image>=race`. After each
+hart's own nested fault, exactly one hart must reach the selected capture
+and the other must reach the linked wait instruction. Only the Secondary
+case reports a diagnostic SP inside the original Boot stack. Both require
+guest-originated shutdown and settled processes.
+
+Inspect `observation.json` under `.integration/runtime-panic-ownership/<profile>/`
+and `.integration/runtime-secondary/<profile>/` for the image digest, stack
+ranges and hart outcomes. The four-hart case withholds an actual SBI success
+at the Server boundary. It does not establish physical wake timing. Panic
+contention here covers RV64 only.
 
 ## Hardware and resource contracts
 
