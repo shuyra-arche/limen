@@ -74,5 +74,3 @@ impl LocalContext<'_> {
         self.prepare_native(root)
     }
 }
-
-impl crate::memory::mmu::internal::user_buffer::UserBuffer for Domain {}
