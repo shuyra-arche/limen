@@ -293,22 +293,6 @@ mod native {
                 .ok_or(Failure::Busy)
         }
 
-        /// Progress the original receiver's outstanding EOI only.
-        /// # Safety
-        /// The caller still retains the original ordinary recheck.
-        unsafe fn settle_reception(&mut self) -> Result<(), Failure> {
-            self.context()?;
-            match self.owner.reception() {
-                Reception::Idle => Ok(()),
-                Reception::Received(_) => {
-                    let mut claim = self.owner.current().ok_or(Failure::Busy)?;
-                    unsafe { claim.complete() }
-                }
-                Reception::Unconfirmed(_) => self.owner.current().ok_or(Failure::Busy)?.confirm(),
-                Reception::Exhausted(_) => Err(Failure::Busy),
-            }
-        }
-
         fn idle(&mut self) -> Result<(), Failure> {
             self.context()?;
             self.reception_idle()?;
@@ -390,7 +374,10 @@ mod native {
                 if self.pending_effect()? != Some(TimerEffect::Clearing) {
                     return Err(Failure::Unconfirmed);
                 }
-                return unsafe { self.settle_reception() };
+                // Recheck the deadline capability before progressing the
+                // original vector. Its ordinary recheck remains outstanding.
+                self.context()?;
+                return unsafe { self.owner.settle_reception() };
             }
             match self.record().state {
                 State::Selecting(_) => self.select(),

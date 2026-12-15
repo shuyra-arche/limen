@@ -216,6 +216,14 @@ Distributor, Redistributor and CPU Interface components. SPI routing,
 PPI/SGI inputs and the actual claim completion remain with their original
 owners. No duplicate GIC domain or external forwarding module is created.
 
+On x86_64 the [local APIC reception slot](../metal/x86_64/src/interrupt/internal/apic/reception.rs)
+retains the original vector through EOI. Both the countdown and TSC-deadline
+timers check their own eligibility before resuming that slot. A received vector
+can issue EOI only while it is the highest in-service vector. After the write,
+recovery only observes the original ISR bit until it clears. A later delivery
+on the same vector has a new claim round. An earlier observation cannot settle it.
+Settling EOI alone does not establish that a timer expired.
+
 ## Counter sources
 
 Each backend's `src/chrono/` directory separates the portable description

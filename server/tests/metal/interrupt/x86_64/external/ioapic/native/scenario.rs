@@ -45,9 +45,10 @@ pub(super) fn check(madt: Madt<'_>, processor: usize, local: &mut LocalApic<'_>)
         io::write8(UART + 3, 3); // 8N1, DLAB clear
         io::write8(UART + 1, 0);
         io::write8(UART + 4, 8); // OUT2 gates the ISA interrupt
-        for second_round in [false, true] {
+        let mut previous = None;
+        for _ in 0..2 {
             let window = Window::install(VECTOR);
-            if second_round {
+            if previous.is_some() {
                 route_consumer::resume(&mut controller.control(&mut binding).unwrap());
             } else {
                 route_consumer::publish(&mut controller.configure(&mut binding).unwrap());
@@ -77,11 +78,26 @@ pub(super) fn check(madt: Madt<'_>, processor: usize, local: &mut LocalApic<'_>)
             io::write8(UART + 1, 0);
             let mut claim = local.current().unwrap();
             assert_eq!(claim.identity(), receipt);
+            if let Some(old) = previous {
+                // The same route delivered the same vector again. Its first
+                // receipt cannot confirm or consume this second claim.
+                assert_eq!(
+                    HardwareClaim::confirm(&mut claim, ClaimConfirmation::observe(old)),
+                    Err(Failure::Scope)
+                );
+                assert_eq!(claim.identity(), receipt);
+            }
+            assert_eq!(
+                HardwareClaim::confirm(&mut claim, ClaimConfirmation::observe(receipt)),
+                Err(Failure::Busy)
+            );
             consumer::finish(&mut claim, u32::from(VECTOR), Completion::Settled);
-            assert!(
-                HardwareClaim::confirm(&mut claim, ClaimConfirmation::observe(receipt)).is_err()
+            assert_eq!(
+                HardwareClaim::confirm(&mut claim, ClaimConfirmation::observe(receipt)),
+                Err(Failure::Busy)
             );
             assert!(local.current().is_none());
+            previous = Some(receipt);
         }
         let lease = route_consumer::retire(&mut controller.control(&mut binding).unwrap());
         local.release_vector(lease).unwrap();
