@@ -11,8 +11,11 @@ use super::executor::local as executor_local;
 #[cfg(limen_handoff = "sbi")]
 pub use super::executor::local::BootEntry;
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-pub use super::executor::local::Major;
+pub use super::executor::local::InitialEntry;
 pub use super::executor::local::{LocalSupply, Protection};
+
+// Keep the original role-based imports available to existing images.
+pub use self::{InitialEntry as Major, LaunchRecord as Minor};
 
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 pub(in crate::processor) mod entry;
@@ -31,12 +34,12 @@ pub use super::execution::departure::{DispatchIdentity, LeaveReceipt, TimerRecov
 pub use super::execution::unavailable::Interrupt;
 #[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
 pub use super::execution::unavailable::{
-    Continuation, Dispatcher, Dispatchers, LocalExecution, Major, cooperative_ready,
+    Continuation, Dispatcher, Dispatchers, InitialEntry, LocalExecution, cooperative_ready,
     cooperative_ready_in, current, funded_peer_supported, paired_context_supported, stop_ready,
     stop_ready_in,
 };
 #[cfg(not(any(limen_image = "elf", limen_image = "pecoff")))]
-pub use super::execution::unavailable::{Minor, arm_secondary};
+pub use super::execution::unavailable::{LaunchRecord, arm_secondary};
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 pub use execution::{
     Continuation, Dispatcher, LocalExecution, cooperative_ready, cooperative_ready_in, current,
@@ -118,7 +121,7 @@ pub unsafe fn wait_for_interrupt() -> bool {
 
 pub use super::execution::terminal::{Console, Terminal};
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
-pub use super::executor::startup::minor::{Minor, StartError, Startup};
+pub use super::executor::startup::minor::{LaunchRecord, StartError, Startup};
 
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 pub use super::executor::local::ProcessorLocalStorage;

@@ -13,7 +13,7 @@ use {
     metal::{
         description::treaty::devicetree::DeviceTree,
         memory::mmu::{internal::Peer, treaty::SwitchError},
-        processor::treaty::{Minor, RiscvCpus, Stack, Startup},
+        processor::treaty::{LaunchRecord, RiscvCpus, Stack, Startup},
     },
 };
 
@@ -23,9 +23,9 @@ use {
 const MARK: u8 = 0xa5;
 static STACKS: [Stack<{ 64 * 1024 }>; 2] = [const { Stack::new() }; 2];
 static LOCALS: [LocalStorage<5>; 2] = [const { LocalStorage::with_idle(Supply::new()) }; 2];
-static MINORS: [Minor; 2] = [
-    Minor::new(&STACKS[0], &LOCALS[0]),
-    Minor::new(&STACKS[1], &LOCALS[1]),
+static MINORS: [LaunchRecord; 2] = [
+    LaunchRecord::new(&STACKS[0], &LOCALS[0]),
+    LaunchRecord::new(&STACKS[1], &LOCALS[1]),
 ];
 static mut SLOTS: [MaybeUninit<Peer>; 2] = [const { MaybeUninit::uninit() }; 2];
 static mut REPLACEMENT: MaybeUninit<Peer> = MaybeUninit::uninit();

@@ -17,7 +17,7 @@ use {
     limen_server::{entry::boot::Boot, utils::sync::treaty::Supply},
     metal::{
         boot::treaty as diagnostic,
-        processor::treaty::{Minor, Stack},
+        processor::treaty::{LaunchRecord, Stack},
     },
 };
 
@@ -33,7 +33,7 @@ fn prepare() -> Result<(), uefi::Status> {
 
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static MINOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
+static MINOR: LaunchRecord = LaunchRecord::new(&MINOR_STACK, &MINOR_LOCAL);
 static COMPLETED: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 static CASES: guest::Cases = guest::Cases::new(&[

@@ -39,7 +39,9 @@ use {
             table::TableId,
             treaty::Context,
         },
-        processor::treaty::{DispatchSet, Dispatchers, Major, RuntimeEntry, Stack, Terminal},
+        processor::treaty::{
+            DispatchSet, Dispatchers, InitialEntry, RuntimeEntry, Stack, Terminal,
+        },
     },
 };
 
@@ -128,7 +130,7 @@ pub(super) fn exercise(
     cage: &CageOwner,
     funding: &super::pend::Funding<DeckPermit>,
     kernel: Anchor,
-    major: Major,
+    major: InitialEntry,
     terminal: Terminal,
     report: fn(),
     retained: impl Fn(),

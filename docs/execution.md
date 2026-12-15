@@ -17,8 +17,8 @@ record instead of the replacement runtime tables.
 
 ## Provisioning
 
-The trusted image transfers the admitted Major from Boot to
-`cross::execution::establish` and receives the original Unit pool, Room and
+The trusted image transfers the `InitialEntry` from `Boot::take_major()` to
+`cross::participation::establishment::establish` and receives the Unit pool, Room and
 dispatcher set as independent values. It supplies resident Unit records
 and two 16 KiB Unit stacks by default. `establish_with_stacks` accepts a
 nonempty `Stacks<N>` supply independently of record or Room capacity. Each
@@ -31,10 +31,10 @@ Unit owns each exclusive stack lease until its continuation has retired.
 RV64 uses Bare translation and integer continuations. The UEFI profiles
 validate their respective native save shapes before entry.
 
-On rejection, `EstablishFailure` returns the original Major and storage
-for retry. The image retains its Terminal for dispatch and uses
-`processor::treaty::Minor` to start secondary
-processors. Processor retains a launch with uncertain delivery.
+On rejection, `EstablishFailure::major` returns the original `InitialEntry`
+alongside the unused storage for retry. The image retains its Terminal for
+dispatch and uses a `processor::treaty::LaunchRecord` for each secondary
+processor. An uncertain wake retains the record and its original supplies.
 
 Establishment requires an ordinary major Executor with a fixed Turn node
 supply. The Direct profile allows Cage and needs three nodes. The Context

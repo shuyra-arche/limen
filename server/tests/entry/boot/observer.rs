@@ -31,7 +31,7 @@ use core::{
 };
 use metal::{
     boot::treaty::write,
-    processor::treaty::{Dispatchers, Major},
+    processor::treaty::{Dispatchers, InitialEntry},
 };
 
 const USER_RETURN: u64 = 0x7872;
@@ -98,7 +98,7 @@ static mut SPARE: Option<UnitId> = None;
 static DONE: AtomicBool = AtomicBool::new(false);
 
 type Material<const S: usize, const A: usize, const P: usize, const D: usize> = (
-    Major,
+    InitialEntry,
     &'static mut Stacks<S>,
     &'static mut [UnitRecord<KernelBinding>],
     &'static mut Admissions<A>,
@@ -107,7 +107,7 @@ type Material<const S: usize, const A: usize, const P: usize, const D: usize> = 
 );
 
 pub(super) fn unqualified<const S: usize, const A: usize, const P: usize, const D: usize>(
-    major: Major,
+    major: InitialEntry,
     stacks: &'static mut Stacks<S>,
     records: &'static mut [UnitRecord<KernelBinding>],
     admissions: &'static mut Admissions<A>,

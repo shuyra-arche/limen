@@ -19,7 +19,7 @@ use {
             internal::{Usage, aarch64::context::Controls},
             treaty::LocalContext,
         },
-        processor::treaty::{Minor, Stack},
+        processor::treaty::{LaunchRecord, Stack},
     },
 };
 
@@ -38,7 +38,7 @@ const VALUE: u64 = round_trip::TARGET;
 
 static MINOR_STACK: Stack<{ 96 * 1024 }> = Stack::new();
 static MINOR_LOCAL: LocalStorage<22> = LocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
+static MINOR: LaunchRecord = LaunchRecord::new(&MINOR_STACK, &MINOR_LOCAL);
 static mut MINOR_CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
 static UPPER: AtomicU64 = AtomicU64::new(0);
 static BOOT_LOWER: AtomicU64 = AtomicU64::new(0);

@@ -15,7 +15,8 @@ pub struct Admission<'a> {
     pub facts: Facts<'a>,
     pub descriptions: &'a Descriptions<'a>,
     pub(in crate::boot) physical_stacks: [PhysicalRange; 2],
-    pub major: crate::processor::treaty::Major,
+    /// The installed boot processor's one-time entry qualification.
+    pub major: crate::processor::treaty::InitialEntry,
 }
 
 impl Admission<'_> {
@@ -47,9 +48,10 @@ use crate::processor::executor::local::{
     stack::{Stack, StackExtent},
 };
 
-/// Resident materials supplied by the trusted image for its major CPU.
+/// Image-supplied storage, receiver and firmware inputs for initial entry.
+/// Admission delivers the processor qualification only after local installation.
 #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
-pub struct MajorMaterial {
+pub struct BootMaterial {
     pub(in crate::boot) receive: fn(Admission<'_>) -> !,
     pub(in crate::boot) stack: StackExtent,
     pub(in crate::boot) local: local::Material,
@@ -59,7 +61,10 @@ pub struct MajorMaterial {
 }
 
 #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
-impl MajorMaterial {
+pub use BootMaterial as MajorMaterial;
+
+#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
+impl BootMaterial {
     pub const fn new<const BYTES: usize, S: local::LocalSupply, M: Masking>(
         stack: &'static Stack<BYTES>,
         local: &'static ProcessorLocalStorage<S, M>,
@@ -79,7 +84,7 @@ impl MajorMaterial {
 
 #[cfg(limen_handoff = "sbi")]
 unsafe extern "Rust" {
-    pub(crate) static LIMEN_MAJOR_MATERIAL: MajorMaterial;
+    pub(crate) static LIMEN_MAJOR_MATERIAL: BootMaterial;
 }
 
 #[cfg(limen_handoff = "sbi")]
@@ -139,7 +144,7 @@ pub unsafe fn major(
     processor: usize,
     loader: &Loader<'_>,
     terminal: &'static Terminal,
-    material: &'static MajorMaterial,
+    material: &'static BootMaterial,
 ) -> ! {
     terminal.install_early();
     unsafe { startup::enter(processor, loader, material.stack.top(), material) }

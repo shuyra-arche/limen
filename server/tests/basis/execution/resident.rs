@@ -11,7 +11,7 @@ use {
             participation::establishment::{EstablishFailure, establish_with_stacks},
         },
     },
-    metal::processor::treaty::{DispatchSet, Dispatchers, Major, Terminal},
+    metal::processor::treaty::{DispatchSet, Dispatchers, InitialEntry, Terminal},
 };
 
 pub struct Resident {
@@ -23,7 +23,7 @@ pub struct Resident {
 
 impl Resident {
     pub fn new<const A: usize, const P: usize, const S: usize>(
-        major: Major,
+        major: InitialEntry,
         terminal: Terminal,
         profile: KernelProfile,
         stacks: &'static mut Stacks<S>,

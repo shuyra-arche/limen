@@ -67,17 +67,16 @@ struct DispatcherBinding {
     slot: usize,
 }
 
-/// The permanent local state installed by the native major entry.
-///
-/// Startup can move this hardware relation to the dispatcher constructor
-/// once. Its use must still match the actual processor and ordinary entry.
+/// Qualification for the installed boot processor's ordinary entry.
+/// The trusted handoff delivers it once. Its consumer must still verify
+/// the current executor before establishing the dispatcher.
 #[must_use]
-pub struct Major {
+pub struct InitialEntry {
     local: &'static Executor,
     processor_local: PhantomData<*mut ()>,
 }
 
-impl Major {
+impl InitialEntry {
     pub fn is_current(&self) -> bool {
         ordinary_local().is_some_and(|local| ptr::eq(local, self.local))
     }
@@ -249,9 +248,9 @@ impl Executor {
     /// # Safety
     /// Only the trusted native major entry may deliver this relation, once,
     /// from its own installed permanent local state and ordinary entry.
-    pub(crate) unsafe fn major(&'static self) -> Major {
+    pub(crate) unsafe fn initial_entry(&'static self) -> InitialEntry {
         assert!(ordinary_local().is_some_and(|local| ptr::eq(local, self)));
-        Major {
+        InitialEntry {
             local: self,
             processor_local: PhantomData,
         }

@@ -30,16 +30,16 @@ impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
     pub fn supply_minor(
         &mut self,
         index: usize,
-        minor: &'static crate::processor::treaty::Minor,
+        launch: &'static crate::processor::treaty::LaunchRecord,
     ) -> bool {
         let Some(record) = self.records.get_mut(index) else {
             return false;
         };
-        if record.supplied_stack.is_some() || minor.stack_range().len() != stack::DISPATCHER {
+        if record.supplied_stack.is_some() || launch.stack_range().len() != stack::DISPATCHER {
             return false;
         }
-        record.supplied_stack = Some(minor.dispatch_extent());
-        record.minor = Some(minor);
+        record.supplied_stack = Some(launch.dispatch_extent());
+        record.launch = Some(launch);
         true
     }
 
@@ -65,14 +65,14 @@ impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
         if CAPACITY == 0 || !self.runtime_ready() {
             return false;
         }
-        self.records[0].major = Some(major);
+        self.records[0].boot_processor = Some(major);
         true
     }
 
     fn runtime_ready(&self) -> bool {
         self.complete()
             && self.records.iter().enumerate().all(|(index, record)| {
-                record.minor.is_some() == (index != 0)
+                record.launch.is_some() == (index != 0)
                     && record.panic.is_some()
                     && record.stack_range().len() == stack::DISPATCHER
             })

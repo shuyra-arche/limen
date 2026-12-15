@@ -39,7 +39,7 @@ enum State {
 }
 
 #[repr(C)]
-struct Launch {
+struct LaunchInput {
     processor: usize,
     stack: usize,
     #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
@@ -48,11 +48,12 @@ struct Launch {
     argument: usize,
 }
 
-/// Resident launch descriptor and private stack supply for one minor CPU.
+/// One peer's resident startup state, native context and original supplies.
+/// An unconfirmed wake retains this record and its inputs for a late arrival.
 #[repr(C)]
-pub struct Minor {
+pub struct LaunchRecord {
     state: AtomicU32,
-    launch: UnsafeCell<MaybeUninit<Launch>>,
+    input: UnsafeCell<MaybeUninit<LaunchInput>>,
     stack: StackExtent,
     #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
     mapped: bool,
@@ -62,17 +63,19 @@ pub struct Minor {
 
 // The state word grants exactly one writer and releases the descriptor to
 // exactly one entering processor. The hardware entry is the sole stack user.
-unsafe impl Sync for Minor {}
+unsafe impl Sync for LaunchRecord {}
 
 pub(crate) const PUBLISHED: u32 = State::Published as u32;
 pub(crate) const ENTERED: u32 = State::Entered as u32;
-pub(crate) const STATE_OFFSET: usize = offset_of!(Minor, state);
+pub(crate) const STATE_OFFSET: usize = offset_of!(LaunchRecord, state);
 pub(crate) const PROCESSOR_OFFSET: usize =
-    offset_of!(Minor, launch) + offset_of!(Launch, processor);
-pub(crate) const STACK_OFFSET: usize = offset_of!(Minor, launch) + offset_of!(Launch, stack);
+    offset_of!(LaunchRecord, input) + offset_of!(LaunchInput, processor);
+pub(crate) const STACK_OFFSET: usize =
+    offset_of!(LaunchRecord, input) + offset_of!(LaunchInput, stack);
 #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
-pub(crate) const ROOT_OFFSET: usize = offset_of!(Minor, launch) + offset_of!(Launch, root);
-impl Minor {
+pub(crate) const ROOT_OFFSET: usize =
+    offset_of!(LaunchRecord, input) + offset_of!(LaunchInput, root);
+impl LaunchRecord {
     /// Final Slot address. The launch descriptor and Local remain in the
     /// permanent image, available before and after enabling translation.
     ///
@@ -88,7 +91,7 @@ impl Minor {
     ) -> Self {
         Self {
             state: AtomicU32::new(State::Idle as u32),
-            launch: UnsafeCell::new(MaybeUninit::uninit()),
+            input: UnsafeCell::new(MaybeUninit::uninit()),
             stack: StackExtent::mapped(address, crate::processor::treaty::stack::DISPATCHER),
             #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
             mapped: true,
@@ -107,7 +110,7 @@ impl Minor {
         self.ready()
             && self.mapped
             && native::root()
-                .is_some_and(|root| root == unsafe { (&*self.launch.get()).assume_init_ref() }.root)
+                .is_some_and(|root| root == unsafe { (&*self.input.get()).assume_init_ref() }.root)
     }
 
     /// Construct a launch record with the original fixed startup materials.
@@ -117,7 +120,7 @@ impl Minor {
     ) -> Self {
         Self {
             state: AtomicU32::new(State::Idle as u32),
-            launch: UnsafeCell::new(MaybeUninit::uninit()),
+            input: UnsafeCell::new(MaybeUninit::uninit()),
             stack: stack.extent(),
             #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
             mapped: false,
@@ -133,7 +136,8 @@ impl Minor {
         self.state.store(PUBLISHED, Ordering::Release);
     }
 
-    /// Returns whether the target CPU has installed and verified its startup state.
+    /// The peer installed its local startup state. Server admission and
+    /// dispatcher attachment have independent completion conditions.
     pub fn ready(&self) -> bool {
         self.state.load(Ordering::Acquire) == State::Ready as u32
     }
@@ -147,10 +151,10 @@ impl Minor {
     }
 
     pub(crate) fn running_on(&self, processor: usize, sp: usize) -> bool {
-        // Ready is terminal. Its release publishes the immutable Launch.
+        // Ready is terminal. Its release publishes the immutable launch input.
         self.ready()
             && self.stack_range().contains(&sp)
-            && unsafe { (&*self.launch.get()).assume_init_ref() }.processor == processor
+            && unsafe { (&*self.input.get()).assume_init_ref() }.processor == processor
     }
 
     /// Request startup of an exclusively owned, inactive CPU.
@@ -197,7 +201,7 @@ impl Minor {
             )
             .map_err(|_| StartError::Busy)?;
         unsafe {
-            self.launch.get().write(MaybeUninit::new(Launch {
+            self.input.get().write(MaybeUninit::new(LaunchInput {
                 processor,
                 stack: self.stack.top(),
                 #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
@@ -215,24 +219,26 @@ impl Minor {
     }
 }
 
-pub(crate) extern "C" fn arrive(processor: usize, minor: &'static Minor) -> ! {
-    let launch = unsafe { (&*minor.launch.get()).assume_init_ref() };
+pub(crate) extern "C" fn arrive(processor: usize, record: &'static LaunchRecord) -> ! {
+    let launch = unsafe { (&*record.input.get()).assume_init_ref() };
     assert_eq!(processor, launch.processor);
     // `Entered` identifies this CPU as the sole initializer of this resident
     // local record. The terminal vectors cannot observe its partial setup.
     #[cfg(target_arch = "riscv64")]
-    let installed = if minor.is_mapped() {
-        unsafe { entry::install_mapped(processor, minor.stack_range(), &minor.local, launch.root) }
+    let installed = if record.is_mapped() {
+        unsafe {
+            entry::install_mapped(processor, record.stack_range(), &record.local, launch.root)
+        }
     } else {
-        unsafe { entry::install(processor, minor.stack_range(), &minor.local) }
+        unsafe { entry::install(processor, record.stack_range(), &record.local) }
     };
     #[cfg(not(target_arch = "riscv64"))]
-    let installed = unsafe { entry::install(processor, minor.stack_range(), &minor.local) };
+    let installed = unsafe { entry::install(processor, record.stack_range(), &record.local) };
     match installed {
         Ok(_) => {}
         Err(entry::Failure::Entry) => panic!("verified minor entry"),
         Err(entry::Failure::Protection) => panic!("minor processor protection is not idle"),
     }
-    minor.state.store(State::Ready as u32, Ordering::Release);
+    record.state.store(State::Ready as u32, Ordering::Release);
     (launch.entry)(processor, launch.argument)
 }

@@ -21,14 +21,14 @@ use {
         },
         processor::{
             description::aarch64::cpu::Aarch64Cpus,
-            treaty::{Minor, Stack, Startup},
+            treaty::{LaunchRecord, Stack, Startup},
         },
     },
 };
 
 static STACK: Stack<{ 64 * 1024 }> = Stack::new();
 static LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&STACK, &LOCAL);
+static MINOR: LaunchRecord = LaunchRecord::new(&STACK, &LOCAL);
 static CPU: AtomicUsize = AtomicUsize::new(usize::MAX);
 static READY: AtomicBool = AtomicBool::new(false);
 static OFFER: AtomicPtr<Peer> = AtomicPtr::new(ptr::null_mut());

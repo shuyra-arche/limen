@@ -21,7 +21,7 @@ pub const MAJOR_NODES: usize = 5;
 const MINOR_BYTES: usize = 32 * 1024;
 const MINOR_NODES: usize = 3;
 
-use metal::processor::treaty::{Minor, StartError, Startup};
+use metal::processor::treaty::{LaunchRecord, StartError, Startup};
 use metal::{boot::treaty::write, firmware::treaty::sbi::HartService};
 
 use core::{
@@ -64,13 +64,13 @@ static mut DISPATCHERS: metal::processor::treaty::Dispatchers<Occupancy, 3> = {
 static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY }; 4];
 static MINOR_STACK: Stack<MINOR_BYTES> = Stack::new();
 static MINOR_LOCAL: LocalStorage<MINOR_NODES> = LocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
+static MINOR: LaunchRecord = LaunchRecord::new(&MINOR_STACK, &MINOR_LOCAL);
 static THIRD_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static THIRD_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
-static THIRD: Minor = Minor::new(&THIRD_STACK, &THIRD_LOCAL);
+static THIRD: LaunchRecord = LaunchRecord::new(&THIRD_STACK, &THIRD_LOCAL);
 static FOURTH_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static FOURTH_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
-static FOURTH: Minor = Minor::new(&FOURTH_STACK, &FOURTH_LOCAL);
+static FOURTH: LaunchRecord = LaunchRecord::new(&FOURTH_STACK, &FOURTH_LOCAL);
 static EXTRA: AtomicU8 = AtomicU8::new(0);
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut MAJOR_RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();

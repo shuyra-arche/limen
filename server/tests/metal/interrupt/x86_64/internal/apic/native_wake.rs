@@ -40,7 +40,9 @@ use {
         description::treaty::acpi::Madt,
         interrupt::treaty::{Completion, HardwareClaim, Issuance, NotifyProcessor},
         memory::access::treaty::register::RegisterWindow,
-        processor::treaty::{Dispatchers, Interrupt, Minor, ProcessorId, RuntimeTrap, Stack},
+        processor::treaty::{
+            Dispatchers, Interrupt, LaunchRecord, ProcessorId, RuntimeTrap, Stack,
+        },
     },
     metal_x86_64::interrupt::apic::{
         Failure, IpiRoute, IpiTarget, LocalApic, Probe, Reception, Startup, Wake, WakeReceiver,
@@ -55,7 +57,7 @@ const ROOM_ROUND: usize = 4;
 const RESULT: u64 = 42;
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static MINOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
+static MINOR: LaunchRecord = LaunchRecord::new(&MINOR_STACK, &MINOR_LOCAL);
 static TURN: TurnLock<()> = TurnLock::new(());
 static WORK: AtomicUsize = AtomicUsize::new(0);
 static WINDOW: AtomicUsize = AtomicUsize::new(0);

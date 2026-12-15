@@ -2,7 +2,7 @@ use guest::LocalStorage;
 use metal::boot::treaty as boot_diagnostic;
 #[cfg(not(target_arch = "x86_64"))]
 use metal::processor::treaty::Startup;
-use metal::processor::treaty::{Minor, StartError};
+use metal::processor::treaty::{LaunchRecord, StartError};
 #[cfg(target_arch = "x86_64")]
 use metal_x86_64::interrupt::apic::Startup;
 use {limen_server::utils::sync::treaty::Supply, metal::processor::treaty::Stack};
@@ -32,7 +32,7 @@ mod window;
 // The peer now drives full independent Context installation and retirement.
 static MINOR_STACK: Stack<{ 128 * 1024 }> = Stack::new();
 static MINOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
+static MINOR: LaunchRecord = LaunchRecord::new(&MINOR_STACK, &MINOR_LOCAL);
 static OBSERVED: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 fn observe_minor(processor: usize) {

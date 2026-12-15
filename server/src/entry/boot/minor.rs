@@ -5,7 +5,7 @@ use core::sync::atomic::{
     AtomicBool, AtomicU8,
     Ordering::{AcqRel, Acquire, Release},
 };
-use metal::processor::treaty::{self, Minor, ProcessorId, RuntimeEntry};
+use metal::processor::treaty::{self, LaunchRecord, ProcessorId, RuntimeEntry};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Delivery {
@@ -51,11 +51,11 @@ impl Arrival {
     }
 }
 
-/// Permanent per-processor material. Optional entries still retain their
-/// stack, native launch and root even if they arrive after Seal.
+/// Server directory entry for one peer. It borrows the Metal launch record
+/// and tracks arrival and release separately, including arrivals after Seal.
 pub struct Launch {
     pub(super) id: ProcessorId,
-    pub(super) minor: &'static Minor,
+    pub(super) record: &'static LaunchRecord,
     required: bool,
     entry: Option<RuntimeEntry<Peer>>,
 }
@@ -91,10 +91,10 @@ pub(super) unsafe fn publish(
 impl Launch {
     /// The image may omit a required wake only when every promised service,
     /// including stop and recovery, can run without this processor.
-    pub const fn new(id: ProcessorId, minor: &'static Minor, required: bool) -> Self {
+    pub const fn new(id: ProcessorId, record: &'static LaunchRecord, required: bool) -> Self {
         Self {
             id,
-            minor,
+            record,
             required,
             entry: None,
         }
@@ -105,7 +105,7 @@ impl Launch {
     pub(super) fn argument(&self) -> usize {
         core::ptr::from_ref(self.entry.as_ref().unwrap()).expose_provenance()
     }
-    pub(super) fn record(&self, delivery: Delivery) {
+    pub(super) fn record_delivery(&self, delivery: Delivery) {
         self.peer().arrival.record(delivery);
     }
     pub(super) fn wait(&self, time: fn() -> u64, frequency: u64) {

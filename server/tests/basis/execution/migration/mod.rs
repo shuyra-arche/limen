@@ -50,7 +50,7 @@ use metal::boot::treaty as boot_diagnostic;
 use metal::processor::treaty::{RuntimeEntry, stack};
 use {
     limen_server::utils::sync::treaty::Supply,
-    metal::processor::treaty::{Minor, Stack, StartError},
+    metal::processor::treaty::{LaunchRecord, Stack, StartError},
 };
 
 #[cfg(target_arch = "aarch64")]
@@ -87,7 +87,7 @@ static MAJOR: AtomicUsize = AtomicUsize::new(usize::MAX);
 static PEER: AtomicUsize = AtomicUsize::new(usize::MAX);
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static MINOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
+static MINOR: LaunchRecord = LaunchRecord::new(&MINOR_STACK, &MINOR_LOCAL);
 static OBSERVED: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 #[path = "../../../utils/sync/native.rs"]
@@ -95,7 +95,7 @@ mod synchronization;
 
 struct Launch {
     execution: &'static Resident,
-    observe: fn(&Minor, usize),
+    observe: fn(&LaunchRecord, usize),
 }
 static PHASE: AtomicUsize = AtomicUsize::new(0);
 static STEP: AtomicUsize = AtomicUsize::new(0);
@@ -299,7 +299,7 @@ fn run(
     mut boot: Boot<'_>,
     target: usize,
     mut startup: Startup,
-    observe: fn(&Minor, usize),
+    observe: fn(&LaunchRecord, usize),
     started: impl FnOnce(&Startup),
     complete: fn() -> !,
 ) -> ! {

@@ -50,7 +50,7 @@ use {
         },
         processor::{
             description::riscv64::{cpu::RiscvCpus, isa::RiscvIsa},
-            treaty::{Dispatchers, Interrupt, Minor, RuntimeTrap, Sources, Stack, Startup},
+            treaty::{Dispatchers, Interrupt, LaunchRecord, RuntimeTrap, Sources, Stack, Startup},
         },
     },
     metal_riscv64::{
@@ -155,10 +155,10 @@ static VECTORS: [RuntimeTrap; 3] = [
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 // Unit and Room, plus Holding, Node, Origin and shared Edge supply.
 static MINOR_LOCAL: LocalStorage<6> = LocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
+static MINOR: LaunchRecord = LaunchRecord::new(&MINOR_STACK, &MINOR_LOCAL);
 static LIMITED_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static LIMITED_LOCAL: LocalStorage<2> = LocalStorage::with_idle(Supply::new());
-static LIMITED: Minor = Minor::new(&LIMITED_STACK, &LIMITED_LOCAL);
+static LIMITED: LaunchRecord = LaunchRecord::new(&LIMITED_STACK, &LIMITED_LOCAL);
 static SETTLEMENT_REJECTED: AtomicUsize = AtomicUsize::new(0);
 
 static mut TREE: [u8; 64 * 1024] = [0; 64 * 1024];

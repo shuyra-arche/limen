@@ -14,7 +14,7 @@ use metal::{
     boot::treaty::write,
     firmware::treaty::sbi::HartService,
     memory::mmu::treaty::LeafAccess,
-    processor::treaty::{Major, Minor, RuntimeTrap, Sources, Startup, user::Image},
+    processor::treaty::{InitialEntry, LaunchRecord, RuntimeTrap, Sources, Startup, user::Image},
 };
 use metal_riscv64::chrono::{counter::Counter, description::RiscvTimebase};
 const USER_TEXT: usize = 0x4000_0000;
@@ -102,14 +102,14 @@ fn storage(i: usize) -> &'static runtime::Storage {
 }
 static LOCALS: [LocalStorage<8>; COUNT - 1] =
     [const { LocalStorage::with_idle(Supply::new()) }; COUNT - 1];
-static mut MINORS: MaybeUninit<[Minor; COUNT - 1]> = MaybeUninit::uninit();
-fn minor(i: usize) -> &'static Minor {
+static mut MINORS: MaybeUninit<[LaunchRecord; COUNT - 1]> = MaybeUninit::uninit();
+fn minor(i: usize) -> &'static LaunchRecord {
     unsafe { &(&*(&raw const MINORS)).assume_init_ref()[i] }
 }
 unsafe fn prepare_minors() {
     unsafe {
         (&mut *(&raw mut MINORS)).write(core::array::from_fn(|i| {
-            Minor::mapped(
+            LaunchRecord::mapped(
                 runtime::PEER_DISPATCHER + i * metal::memory::mmu::internal::layout::WIDTH as usize,
                 &LOCALS[i],
             )
@@ -367,7 +367,7 @@ static mut BOOT_TABLES: Option<(
 #[inline(never)]
 pub(super) fn enter(
     successor: boot::Successor<super::Machine, { tables::NODES }>,
-    major: Major,
+    major: InitialEntry,
     custody: &'static mut private_stack::ResidentCustody,
     original: Context,
     user: &'static mut boot::KernelRoot,
@@ -429,7 +429,7 @@ pub(super) fn enter(
             (&raw mut BOOT_TABLES).write(Some((custody, early_tables, loader)));
         }
     };
-    let wake = |minor: &'static Minor, id, entry, argument| {
+    let wake = |minor: &'static LaunchRecord, id, entry, argument| {
         use metal::processor::treaty::StartError;
         match unsafe { minor.start(id, entry, argument, &mut Startup::Sbi(hsm.unwrap())) } {
             Ok(()) => boot::Delivery::Accepted,
