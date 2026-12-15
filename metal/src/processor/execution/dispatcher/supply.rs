@@ -1,6 +1,6 @@
 //! Exclusive stacks and launch records supplied before binding.
-use super::{DISPATCH_BYTES, DispatchSet, Dispatcher, ProcessorId};
-use crate::processor::executor::local::stack::Stack;
+use super::{DispatchSet, Dispatcher, ProcessorId};
+use crate::processor::{executor::local::stack::Stack, treaty::stack};
 
 /// Resident storage for the machine records, supplied by the trusted image.
 pub struct Dispatchers<Occupancy, const CAPACITY: usize> {
@@ -15,7 +15,7 @@ impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
     }
 
     /// Construct a fully funded resident set from exclusive image materials.
-    pub const fn resident(stacks: &'static mut [Stack<DISPATCH_BYTES>; CAPACITY]) -> Self {
+    pub const fn resident(stacks: &'static mut [Stack<{ stack::DISPATCHER }>; CAPACITY]) -> Self {
         let mut set = Self::new();
         let mut i = 0;
         while i < CAPACITY {
@@ -25,7 +25,7 @@ impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
         set
     }
 
-    /// Reserve the original Minor for its own non-returning dispatcher entry.
+    /// Use the launch record and its existing stack for dispatcher entry.
     /// No reference to the live stack's bytes is formed here.
     pub fn supply_minor(
         &mut self,
@@ -35,7 +35,7 @@ impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
         let Some(record) = self.records.get_mut(index) else {
             return false;
         };
-        if record.supplied_stack.is_some() || minor.stack_range().len() != DISPATCH_BYTES {
+        if record.supplied_stack.is_some() || minor.stack_range().len() != stack::DISPATCHER {
             return false;
         }
         record.supplied_stack = Some(minor.dispatch_extent());
@@ -47,8 +47,8 @@ impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
     pub fn supply_panic(
         &mut self,
         index: usize,
-        stack: &'static mut Stack<{ crate::processor::treaty::stack::PANIC }>,
-    ) -> Result<(), &'static mut Stack<{ crate::processor::treaty::stack::PANIC }>> {
+        stack: &'static mut Stack<{ stack::PANIC }>,
+    ) -> Result<(), &'static mut Stack<{ stack::PANIC }>> {
         let Some(record) = self.records.get_mut(index) else {
             return Err(stack);
         };
@@ -59,8 +59,8 @@ impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
         Ok(())
     }
 
-    /// Slot zero is the major's own Minor. All other records belong to
-    /// exact resident launch descriptors, independent of arrival order.
+    /// Slot zero binds the boot processor to its own dispatcher stack without
+    /// a launch record. Each peer keeps its original record and stack.
     pub fn prepare_runtime(&mut self, major: ProcessorId) -> bool {
         if CAPACITY == 0 || !self.runtime_ready() {
             return false;
@@ -74,7 +74,7 @@ impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
             && self.records.iter().enumerate().all(|(index, record)| {
                 record.minor.is_some() == (index != 0)
                     && record.panic.is_some()
-                    && record.stack_range().len() == DISPATCH_BYTES
+                    && record.stack_range().len() == stack::DISPATCHER
             })
     }
 
@@ -101,7 +101,7 @@ impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
         let Some(record) = self.records.get_mut(index) else {
             return Err(storage);
         };
-        if BYTES < DISPATCH_BYTES || record.supplied_stack.is_some() {
+        if BYTES < stack::DISPATCHER || record.supplied_stack.is_some() {
             return Err(storage);
         }
         record.supplied_stack = Some(storage.extent());

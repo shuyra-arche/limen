@@ -377,8 +377,6 @@ pub(crate) fn stop_execution_profile_in(context: Option<NativeContext>) -> bool 
     cooperative::ROOTED_STOP.is_some_and(|qualify| qualify(context))
 }
 
-use crate::processor::treaty::stack::MINOR as DISPATCH_BYTES;
-
 pub struct Dispatcher<Occupancy> {
     reserved: AtomicBool,
     supplied_stack: Option<StackExtent>,

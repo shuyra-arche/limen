@@ -110,7 +110,7 @@ unsafe fn prepare_minors() {
     unsafe {
         (&mut *(&raw mut MINORS)).write(core::array::from_fn(|i| {
             Minor::mapped(
-                runtime::PEER_MINOR + i * metal::memory::mmu::internal::layout::WIDTH as usize,
+                runtime::PEER_DISPATCHER + i * metal::memory::mmu::internal::layout::WIDTH as usize,
                 &LOCALS[i],
             )
         }));

@@ -33,7 +33,7 @@ pub struct Seal {
     scope: Option<Scope>,
 }
 
-/// Physical evidence scoped to the original Major stack alone.
+/// Physical evidence scoped to the original boot stack alone.
 pub struct Departure(pub(super) PhysicalRange);
 impl Departure {
     pub fn record_stack_departure(&self, retirement: &mut Retirement) -> bool {
@@ -67,7 +67,7 @@ impl Seal {
         participants: &'static mut Participants<P>,
         dispatchers: &'static mut Dispatchers<Occupancy, D>,
     ) -> Result<(UnitPool, Room, DispatchSet<Occupancy>), EstablishFailure<A, P, S, D>> {
-        if self.early_stack.len() != treaty::stack::MAJOR
+        if self.early_stack.len() != treaty::stack::BOOT
             || self.scope.is_some()
             || treaty::try_current_processor() != Some(self.major)
             || !dispatchers.prepare_runtime(self.major)
@@ -111,8 +111,8 @@ impl Seal {
         {
             return Err(participation::Error::Protection);
         }
-        // The dispatcher has abandoned the original Major frames. Keep the
-        // same backing as the terminal prefix before opening the Room.
+        // The dispatcher has left the boot stack. Arm that same storage for
+        // secondary panic before opening the Room.
         if !unsafe { treaty::arm_secondary(self.early_stack.clone()) } {
             return Err(participation::Error::Protection);
         }

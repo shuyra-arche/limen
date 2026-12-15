@@ -172,8 +172,9 @@ pub(super) fn exercise(
     CLIENT_BASE.store(client.range().start, Release);
     stacks.supply(0, client).ok().unwrap();
     let dispatchers = unsafe { &mut *(&raw mut DISPATCHERS) };
-    static mut SECOND: metal::processor::treaty::Stack<{ metal::processor::treaty::stack::MINOR }> =
-        metal::processor::treaty::Stack::new();
+    static mut SECOND: metal::processor::treaty::Stack<
+        { metal::processor::treaty::stack::DISPATCHER },
+    > = metal::processor::treaty::Stack::new();
     dispatchers
         .supply(1, unsafe { &mut *(&raw mut SECOND) })
         .ok()

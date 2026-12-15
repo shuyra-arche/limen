@@ -19,6 +19,6 @@ mod handoff;
 
 guest::entry! {
     platform: platform::Platform::native(2),
-    major: (metal::processor::treaty::stack::MAJOR, 30),
+    major: (metal::processor::treaty::stack::BOOT, 30),
     server: handoff::Machine,
 }

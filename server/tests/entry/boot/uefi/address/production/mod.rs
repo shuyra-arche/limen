@@ -68,7 +68,7 @@ static LOCAL: ProcessorLocalStorage<
     limen_server::utils::sync::treaty::Supply<16>,
     ProcessorMasking,
 > = ProcessorLocalStorage::with_idle(Supply::new());
-static MINOR: Minor = unsafe { Minor::mapped(runtime::PEER_MINOR, &LOCAL) };
+static MINOR: Minor = unsafe { Minor::mapped(runtime::PEER_DISPATCHER, &LOCAL) };
 #[cfg(target_arch = "aarch64")]
 static mut PSCI: Option<metal::firmware::treaty::psci::Psci> = None;
 static HOOK: hook::Binding<()> =
@@ -188,7 +188,7 @@ unsafe impl boot::Platform<4> for Machine {
         let view = uefi_fixture::check_handoff(boot, None);
         // The launch SP is virtual. Qualify the original physical backing here
         // and check the exact translated SP again on the entering processor.
-        let backing = SECONDARY.minor.range();
+        let backing = SECONDARY.dispatcher.range();
         assert!(
             boot.image()
                 .covers(extent(backing.start as u64, backing.end as u64))

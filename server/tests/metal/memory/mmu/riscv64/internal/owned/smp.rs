@@ -740,8 +740,9 @@ pub(super) fn start<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
     // Supply its resident execution stack independently of the startup stack.
     static mut PEER_STACK: Stack<{ 128 * 1024 }> = Stack::new();
     let dispatchers = unsafe { &mut *(&raw mut DISPATCHERS) };
-    static mut SECOND: metal::processor::treaty::Stack<{ metal::processor::treaty::stack::MINOR }> =
-        metal::processor::treaty::Stack::new();
+    static mut SECOND: metal::processor::treaty::Stack<
+        { metal::processor::treaty::stack::DISPATCHER },
+    > = metal::processor::treaty::Stack::new();
     dispatchers
         .supply(1, unsafe { &mut *(&raw mut SECOND) })
         .ok()
@@ -772,8 +773,9 @@ pub(super) fn start_high<const BYTES: usize>(
 ) {
     let peer = select_peer(boot);
     let records = unsafe { &mut *(&raw mut DISPATCHERS) };
-    static mut SECOND: metal::processor::treaty::Stack<{ metal::processor::treaty::stack::MINOR }> =
-        metal::processor::treaty::Stack::new();
+    static mut SECOND: metal::processor::treaty::Stack<
+        { metal::processor::treaty::stack::DISPATCHER },
+    > = metal::processor::treaty::Stack::new();
     records
         .supply(1, unsafe { &mut *(&raw mut SECOND) })
         .ok()
