@@ -11,7 +11,9 @@ use {
             participation::establishment::{EstablishFailure, establish_with_stacks},
         },
     },
-    metal::processor::treaty::{DispatchSet, Dispatchers, InitialEntry, Terminal},
+    metal::processor::treaty::{
+        DispatchError, DispatchSet, Dispatchers, InitialEntry, LaunchRecord, Terminal,
+    },
 };
 
 pub struct Resident {
@@ -47,6 +49,30 @@ impl Resident {
             dispatchers,
             terminal,
         })
+    }
+
+    /// The peer is on its original stack but has no bound dispatcher yet.
+    pub fn check_launch(&self, launch: &LaunchRecord) {
+        assert!(launch.ready());
+        let mark = core::hint::black_box(0u8);
+        let address = core::ptr::from_ref(core::hint::black_box(&mark)).addr();
+        assert!(launch.stack_range().contains(&address));
+        assert_eq!(
+            self.dispatchers.resident_processor(),
+            Err(DispatchError::Unsupported)
+        );
+    }
+
+    /// Both resident queries check the live SP against the bound slot.
+    pub fn check_peer_dispatcher(&self, launch: &LaunchRecord, processor: usize) {
+        assert_eq!(
+            self.dispatchers.resident_processor().unwrap().get(),
+            processor
+        );
+        assert_eq!(
+            self.dispatchers.resident_stack_range().unwrap(),
+            launch.stack_range()
+        );
     }
 }
 

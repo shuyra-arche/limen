@@ -333,7 +333,16 @@ the peer after checking its processor, its original stack range and a
 software interrupt round trip. Both harts retain Bare addressing. The Server
 handoff images above cover mapped entry and Room attachment.
 
-For each two-hart image, `machine-observer --test runtime-terminal` checks
+The execution images also use `supply_minor` for each peer that enters a
+Dispatcher. This covers one peer in `execution-migration` on all three targets
+and two peers each in RV64 `execution-participation` and `fund-smp`. Before
+`run`, each peer checks that it is on its original 64 KiB stack and has no
+bound Dispatcher. The resident entry checks the expected processor and the
+same stack range with the live SP inside it. The fourth participation hart
+keeps a separate 32 KiB stack to exercise `DispatchError::Capacity`. The
+limited Fund peer reaches its Dispatcher before testing the two-node limit.
+
+For each two-hart panic image, `machine-observer --test runtime-terminal` checks
 the linked stack sizes, alignment and disjoint ranges. It runs the same ELF
 first to ordinary completion and then with `limen.<image>=race`. After each
 hart's own nested fault, exactly one hart must reach the selected capture
