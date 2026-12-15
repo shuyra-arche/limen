@@ -2,8 +2,8 @@
 use core::{
     arch::{asm, naked_asm},
     sync::atomic::{
-        AtomicBool, AtomicU64, AtomicUsize,
-        Ordering::{AcqRel, Acquire, Release},
+        AtomicBool,
+        Ordering::{Acquire, Release},
     },
 };
 use guest::LocalStorage;
@@ -22,8 +22,8 @@ pub(super) static PEER_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::
 static READY: AtomicBool = AtomicBool::new(false);
 static CONTEND: AtomicBool = AtomicBool::new(false);
 static RACING: AtomicBool = AtomicBool::new(false);
-static ENTERED: AtomicUsize = AtomicUsize::new(0);
-static FAULT_AT: AtomicU64 = AtomicU64::new(0);
+static CAPTURED: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
+static FAULT_READY: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
 static RECEIVED: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
 pub(super) static HOOK: Binding<()> = Binding::new((), receive);
 
@@ -62,11 +62,19 @@ fn receive(_: &(), interrupt: Interrupt<'_>) {
     unsafe { asm!("csrci sip, 2", options(nostack)) };
     let hart = interrupt.processor().get();
     if RACING.load(Acquire) {
+        let peer = 1 - hart;
+        CAPTURED[hart].store(true, Release);
+        wait(&CAPTURED[peer]);
+
+        // An early arrival can be descheduled before observing the peer.
+        // Acknowledge both live captures before either hart takes its fault.
         assert_eq!(controls().1, 0, "Runtime still owns the first trap frame");
-        if ENTERED.fetch_add(1, AcqRel) == 1 {
-            FAULT_AT.store(now() + 500_000, Release);
-        }
-        await_fault(if hart == 0 { hart0_fault } else { hart1_fault });
+        let fault: unsafe extern "C" fn() -> ! = if hart == 0 { hart0_fault } else { hart1_fault };
+        FAULT_READY[hart].store(true, Release);
+        wait(&FAULT_READY[peer]);
+        // With scratch busy and no returnable stack, the real Runtime
+        // vector selects the shared terminal stack.
+        unsafe { fault() }
     }
     RECEIVED[hart].store(true, Release);
 }
@@ -103,27 +111,6 @@ unsafe extern "C" fn hart1_fault() -> ! {
         ".4byte 0",
         "j limen_emergency_hart1_fault",
     );
-}
-
-fn await_fault(fault: unsafe extern "C" fn() -> !) -> ! {
-    let start = now();
-    let count = loop {
-        let count = FAULT_AT.load(Acquire);
-        if count != 0 {
-            break count;
-        }
-        assert!(
-            now().wrapping_sub(start) < 60_000_000,
-            "other Runtime did not capture"
-        );
-        core::hint::spin_loop();
-    };
-    while now() < count {
-        core::hint::spin_loop();
-    }
-    // With no returnable stack and scratch busy, the real Runtime vector
-    // selects the shared terminal stack. No test trap handler is installed.
-    unsafe { fault() }
 }
 
 fn raise_software_interrupt() {
