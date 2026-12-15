@@ -25,7 +25,7 @@ pub(crate) trait MemoSource {
         held: &mut TurnAccess<'_>,
         span: NestRange,
         target: NestRange,
-        region: cell::Slice,
+        slice: cell::Slice,
     ) -> Result<(), Error>;
 }
 
@@ -63,57 +63,55 @@ impl super::State {
         if span.phase != super::SpanPhase::Shutting {
             return Err(Error::State);
         }
-        if self.address.mappings.first_in(id, span.range).is_none() {
+        if self.address.memos.first_in(id, span.range).is_none() {
             return Ok((false, None));
         }
         let slot = self
             .address
             .spans
-            .next_memo_slot(id, self.address.mappings.entries.capacity())?;
+            .next_memo_slot(id, self.address.memos.entries.capacity())?;
         let next = self
             .address
-            .mappings
+            .memos
             .entries
             .published_at(slot)
-            .and_then(|(_, mapping)| {
-                (mapping.placement == Placement::Reserved(id)).then_some(mapping.id)
-            });
+            .and_then(|(_, memo)| (memo.placement == Placement::Reserved(id)).then_some(memo.id));
         Ok((true, next))
     }
 
     pub(crate) fn memo_at(&self, address: NestAddress) -> Option<MemoId> {
-        self.address.mappings.at(address).map(|mapping| mapping.id)
+        self.address.memos.at(address).map(|memo| memo.id)
     }
 
     pub(crate) fn memo_range(&mut self, id: MemoId) -> Result<NestRange, Error> {
-        Ok(self.address.mappings.original(id)?.range)
+        Ok(self.address.memos.original(id)?.range)
     }
 
     pub(crate) fn memo_position(
         &mut self,
-        context: super::DeckId,
+        deck: super::DeckId,
         placement: Placement,
         range: NestRange,
         recoverable: bool,
     ) -> Result<Insertion, Error> {
-        if self.record(context.nest())?.phase == Phase::Draining
-            || self.deck_phase(context)? != Phase::Living
+        if self.record(deck.nest())?.phase == Phase::Draining
+            || self.deck_phase(deck)? != Phase::Living
         {
             return Err(Error::Shut);
         }
         self.allows_new_effect(range)?;
-        placement.check(self, context.nest(), range)?;
+        placement.check(self, deck.nest(), range)?;
         if let Placement::Reserved(span) = placement
             && self.address.spans.is_recoverable(span)? != recoverable
         {
             return Err(Error::Scope);
         }
-        self.address.mappings.position(range)
+        self.address.memos.position(range)
     }
 
-    pub(crate) fn prepare_memo(&self, context: super::DeckId) -> Result<ViewId, Error> {
-        let mapping = self.address.mappings.prepare(context.nest())?;
-        self.projection_index.prepare(mapping, context)
+    pub(crate) fn prepare_memo(&self, deck: super::DeckId) -> Result<ViewId, Error> {
+        let memo = self.address.memos.prepare(deck.nest())?;
+        self.view_index.prepare(memo, deck)
     }
 
     /// Publish the address and the first independently issued View under the same Nest Turn.
@@ -124,22 +122,22 @@ impl super::State {
         placement: Placement,
         range: NestRange,
         target: cell::Slice,
-        projection: View,
+        view: View,
         span: Option<crate::basis::pend::RegisteredUse>,
     ) {
-        self.address.mappings.publish(
+        self.address.memos.publish(
             position,
             Memo {
                 id: id.mapping(),
                 target,
                 placement,
                 range,
-                projection_head: None,
+                view_head: None,
                 views: Views::first(),
                 retirement: None,
             },
         );
-        self.link_first_view(id, projection, span);
+        self.link_first_view(id, view, span);
     }
 }
 
@@ -188,7 +186,7 @@ pub struct MemoObservation {
 
 pub(crate) struct Memo {
     pub(crate) target: cell::Slice,
-    pub(in crate::basis::nest) projection_head: Option<ViewId>,
+    pub(in crate::basis::nest) view_head: Option<ViewId>,
     pub(in crate::basis::nest) views: Views,
     id: MemoId,
     pub(crate) placement: Placement,
@@ -204,7 +202,7 @@ pub(in crate::basis::nest) struct Views {
     retained: usize,
 }
 
-/// A read-only projection of closure and the two exact view counts.
+/// A read-only view of closure and the two exact view counts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::basis::nest) enum MemoPhase {
     Open,
@@ -349,30 +347,30 @@ impl MemoIndex {
         let slot = self
             .tree
             .lower_bound(|slot| {
-                let (_, mapping) = self
+                let (_, memo) = self
                     .entries
                     .published_at(slot.index())
                     .expect("indexed Memo");
-                self.retirement_after.cmp(&mapping.range.start())
+                self.retirement_after.cmp(&memo.range.start())
             })
             .or_else(|| self.tree.first())?;
-        let (_, mapping) = self
+        let (_, memo) = self
             .entries
             .published_at(slot.index())
             .expect("indexed Memo");
-        self.retirement_after = mapping.range.end();
-        Some(mapping.id)
+        self.retirement_after = memo.range.end();
+        Some(memo.id)
     }
 
     pub(crate) fn at(&self, address: NestAddress) -> Option<MemoObservation> {
         let slot = self.tree.find(|slot| {
-            let (_, mapping) = self
+            let (_, memo) = self
                 .entries
                 .published_at(slot.index())
                 .expect("indexed Memo");
-            if address < mapping.range.start() {
+            if address < memo.range.start() {
                 Ordering::Less
-            } else if address >= mapping.range.end() {
+            } else if address >= memo.range.end() {
                 Ordering::Greater
             } else {
                 Ordering::Equal
@@ -389,30 +387,29 @@ impl MemoIndex {
 
     pub(crate) fn first_in(&self, span: SpanId, range: NestRange) -> Option<MemoId> {
         let slot = self.tree.lower_bound(|slot| {
-            let mapping = self
+            let memo = self
                 .entries
                 .published_at(slot.index())
                 .expect("indexed Memo")
                 .1;
-            range.start().cmp(&mapping.range.start())
+            range.start().cmp(&memo.range.start())
         })?;
-        let mapping = self
+        let memo = self
             .entries
             .published_at(slot.index())
             .expect("indexed Memo")
             .1;
-        (mapping.placement == Placement::Reserved(span) && range.covers(mapping.range))
-            .then_some(mapping.id)
+        (memo.placement == Placement::Reserved(span) && range.covers(memo.range)).then_some(memo.id)
     }
 
     fn position(&self, range: NestRange) -> Result<Insertion, Error> {
         self.tree
             .prepare(|slot| {
-                let (_, mapping) = self
+                let (_, memo) = self
                     .entries
                     .published_at(slot.index())
                     .expect("original indexed Memo");
-                compare(range, mapping.range)
+                compare(range, memo.range)
             })
             .map_err(|_| Error::Conflict)
     }
@@ -446,13 +443,13 @@ impl MemoIndex {
         Ok(MemoId(Key::new(nest, key.slot(), key.generation())))
     }
 
-    fn publish(&mut self, position: Insertion, mapping: Memo) {
-        let id = mapping.id;
+    fn publish(&mut self, position: Insertion, memo: Memo) {
+        let id = memo.id;
         let reservation = self.entries.reserve().expect("preflighted Memo slot");
         let key = reservation.key();
         assert_eq!(id.0.slot(), key.slot());
         assert_eq!(id.0.generation(), key.generation());
-        assert!(self.entries.publish(reservation, mapping).is_ok());
+        assert!(self.entries.publish(reservation, memo).is_ok());
         self.tree.insert(key.slot(), position);
     }
 
@@ -464,17 +461,14 @@ impl MemoIndex {
         let key = self.key(id);
         self.entries
             .get_mut(key)
-            .filter(|mapping| mapping.id == id)
+            .filter(|memo| memo.id == id)
             .ok_or(Error::Gone)
     }
 
     pub(in crate::basis::nest) fn settle(&mut self, id: MemoId) {
         let original = self.original(id).expect("retained Memo");
         assert_eq!(original.views.phase(), MemoPhase::Settled);
-        assert!(
-            original.projection_head.is_none(),
-            "every original View unlinked"
-        );
+        assert!(original.view_head.is_none(), "every original View unlinked");
         let key = self.key(id);
         self.tree.remove(key.slot());
         self.entries.detach(key).expect("original indexed Memo");
@@ -489,7 +483,7 @@ impl Nest {
     pub fn observe_memo(&self, id: MemoId) -> Result<MemoObservation, Error> {
         self.state.acquire(|state| {
             state.record(id.nest())?;
-            Ok(state.address.mappings.original(id)?.relation())
+            Ok(state.address.memos.original(id)?.relation())
         })?
     }
 
@@ -502,7 +496,7 @@ impl Nest {
     ) -> Result<Option<MemoObservation>, Error> {
         self.state.acquire(|state| {
             state.record(nest)?;
-            Ok(state.address.mappings.at(address))
+            Ok(state.address.memos.at(address))
         })?
     }
 }
@@ -523,8 +517,8 @@ impl Nest {
         plan.acquire(mode, |held| {
             let state = held.access(binding.state()).expect("original Nest");
             state.record(binding.id())?;
-            let mapping = state.address.mappings.original(id)?;
-            if mapping
+            let memo = state.address.memos.original(id)?;
+            if memo
                 .retirement
                 .is_some_and(|original| !ptr::eq(original, receiver))
             {
@@ -534,7 +528,7 @@ impl Nest {
             held.access(binding.state())
                 .expect("original Nest")
                 .address
-                .mappings
+                .memos
                 .original(id)
                 .expect("validated original Memo")
                 .retirement = Some(receiver);
@@ -566,7 +560,7 @@ impl Nest {
             }
             let state = held.access(&self.state).expect("Nest");
             state.record(id.nest())?;
-            let record = state.address.mappings.original(id)?;
+            let record = state.address.memos.original(id)?;
             if record.retirement.is_some_and(|r| !ptr::eq(r, receipt)) {
                 return Err(Error::Busy);
             }
@@ -574,11 +568,11 @@ impl Nest {
             let state = held.access(&self.state).expect("Nest");
             state
                 .address
-                .mappings
+                .memos
                 .original(id)
                 .expect("original Memo")
                 .retirement = Some(receipt);
-            state.address.mappings.close(id)?;
+            state.address.memos.close(id)?;
             Ok(())
         })?
     }
@@ -588,7 +582,7 @@ impl Nest {
     pub fn begin_unmap(&self, id: MemoId) -> Result<(), Error> {
         self.state.acquire(|state| {
             state.record(id.nest())?;
-            state.address.mappings.close(id)
+            state.address.memos.close(id)
         })?
     }
 }
@@ -601,15 +595,15 @@ impl super::State {
         let pos = self
             .address
             .spans
-            .next_memo_slot(id, self.address.mappings.entries.capacity())?;
+            .next_memo_slot(id, self.address.memos.entries.capacity())?;
         let map = self
             .address
-            .mappings
+            .memos
             .entries
             .published_at(pos)
             .and_then(|(_, m)| (m.placement == Placement::Reserved(id)).then_some(m.id));
         if let Some(map) = map {
-            self.address.mappings.close(map)?;
+            self.address.memos.close(map)?;
         }
         Ok(())
     }

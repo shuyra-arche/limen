@@ -68,7 +68,7 @@ impl<const N: usize> Operation<N> {
                 return Err(Error::Conflict);
             };
             let mut spans = [const { None }; N];
-            for (span, access) in spans.iter_mut().zip(&work.accesses) {
+            for (span, access) in spans.iter_mut().zip(&work.uses) {
                 *span = Some(access.bytes().ok_or(cell::Error::Scope)?);
             }
             match self

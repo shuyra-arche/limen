@@ -28,7 +28,7 @@ impl<Native> ExecutionMemory<Native> {
     }
 
     pub(crate) fn context(&self) -> Option<DeckId> {
-        self.reference().map(Seat::context)
+        self.reference().map(Seat::deck)
     }
 }
 

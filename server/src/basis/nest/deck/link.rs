@@ -1,4 +1,4 @@
-//! Prepaid Context–source relationships, protected by the original Nest Turn.
+//! Prepaid Deck–source relationships, protected by the original Nest Turn.
 
 use super::{DeckId, Error};
 use crate::{
@@ -74,7 +74,7 @@ impl Links {
         })
     }
 
-    /// A physical directory position alone does not identify an association.
+    /// A physical directory position alone does not identify an link.
     fn close(&mut self, slot: Slot, id: LinkId) -> Result<(), Error> {
         let Some(Entry::Retained(original)) = self.records.get_mut(slot.index()) else {
             return Err(Error::Gone);
@@ -88,14 +88,14 @@ impl Links {
 
     fn original(&self, slot: Slot) -> &Link<RegisteredUse> {
         let Entry::Retained(original) = &self.records[slot.index()] else {
-            unreachable!("linked original association");
+            unreachable!("linked original link");
         };
         original
     }
 
     fn original_mut(&mut self, slot: Slot) -> &mut Link<RegisteredUse> {
         let Entry::Retained(original) = &mut self.records[slot.index()] else {
-            unreachable!("linked original association");
+            unreachable!("linked original link");
         };
         original
     }
@@ -103,43 +103,43 @@ impl Links {
 
 impl State {
     pub(crate) fn deck_link_count(&mut self, id: DeckId) -> Result<usize, Error> {
-        Ok(self.deck_record(id)?.associations)
+        Ok(self.deck_record(id)?.links)
     }
 
     pub(crate) fn deck_links(
         &mut self,
         id: DeckId,
     ) -> Result<impl Iterator<Item = (Slot, Link)>, Error> {
-        let mut cursor = self.deck_record(id)?.association_head;
-        let associations = &self.contexts.associations;
+        let mut cursor = self.deck_record(id)?.link_head;
+        let links = &self.decks.links;
         Ok(core::iter::from_fn(move || {
             let slot = cursor?;
-            let original = associations.original(slot);
+            let original = links.original(slot);
             cursor = original.next;
             Some((slot, original.locator()))
         }))
     }
 
-    pub(crate) fn association(&mut self, id: LinkId) -> Result<Link, Error> {
+    pub(crate) fn link(&mut self, id: LinkId) -> Result<Link, Error> {
         self.deck_links(id.context())?
             .find_map(|(_, original)| (original.id == id).then_some(original))
             .ok_or(Error::Gone)
     }
 
     pub(crate) fn prepare_link(&self) -> Result<Slot, Error> {
-        self.contexts.associations.vacant.ok_or(Error::Capacity)
+        self.decks.links.vacant.ok_or(Error::Capacity)
     }
 
     pub(crate) fn attach_link(&mut self, slot: Slot, id: LinkId, grant: Option<RegisteredUse>) {
-        assert_eq!(self.contexts.associations.vacant, Some(slot));
-        let context = self.deck_record(id.context()).expect("original Context");
-        let next = context.association_head.replace(slot);
-        context.associations += 1;
-        let Entry::Vacant(vacant) = self.contexts.associations.records[slot.index()] else {
-            unreachable!("preflighted association slot");
+        assert_eq!(self.decks.links.vacant, Some(slot));
+        let deck = self.deck_record(id.context()).expect("original Deck");
+        let next = deck.link_head.replace(slot);
+        deck.links += 1;
+        let Entry::Vacant(vacant) = self.decks.links.records[slot.index()] else {
+            unreachable!("preflighted link slot");
         };
-        self.contexts.associations.vacant = vacant;
-        self.contexts.associations.records[slot.index()] = Entry::Retained(Link {
+        self.decks.links.vacant = vacant;
+        self.decks.links.records[slot.index()] = Entry::Retained(Link {
             id,
             stage: Stage::Attached,
             grant,
@@ -147,18 +147,18 @@ impl State {
             next,
         });
         if let Some(next) = next {
-            self.contexts.associations.original_mut(next).previous = Some(slot);
+            self.decks.links.original_mut(next).previous = Some(slot);
         }
     }
 
     pub(crate) fn close_link(&mut self, slot: Slot, id: LinkId) -> Result<(), Error> {
-        self.contexts.associations.close(slot, id)
+        self.decks.links.close(slot, id)
     }
 
-    pub(crate) fn close_deck_links(&mut self, context: DeckId) -> Result<(), Error> {
-        let mut cursor = self.deck_record(context)?.association_head;
+    pub(crate) fn close_deck_links(&mut self, deck: DeckId) -> Result<(), Error> {
+        let mut cursor = self.deck_record(deck)?.link_head;
         while let Some(slot) = cursor {
-            let original = self.contexts.associations.original_mut(slot);
+            let original = self.decks.links.original_mut(slot);
             original.stage = Stage::Closing;
             cursor = original.next;
         }
@@ -176,22 +176,21 @@ impl State {
     /// Closing in the same Turn, without dropping a live source obligation.
     pub(crate) fn detach_link(&mut self, slot: Slot, id: LinkId) {
         self.close_link(slot, id).expect("original returned Link");
-        let original = self.contexts.associations.original(slot).locator();
-        let context = self.deck_record(id.context()).expect("original Context");
-        context.associations -= 1;
+        let original = self.decks.links.original(slot).locator();
+        let deck = self.deck_record(id.context()).expect("original Deck");
+        deck.links -= 1;
         if original.previous.is_none() {
-            assert_eq!(context.association_head, Some(slot));
-            context.association_head = original.next;
+            assert_eq!(deck.link_head, Some(slot));
+            deck.link_head = original.next;
         }
         if let Some(previous) = original.previous {
-            self.contexts.associations.original_mut(previous).next = original.next;
+            self.decks.links.original_mut(previous).next = original.next;
         }
         if let Some(next) = original.next {
-            self.contexts.associations.original_mut(next).previous = original.previous;
+            self.decks.links.original_mut(next).previous = original.previous;
         }
-        self.contexts.associations.records[slot.index()] =
-            Entry::Vacant(self.contexts.associations.vacant);
-        self.contexts.associations.vacant = Some(slot);
+        self.decks.links.records[slot.index()] = Entry::Vacant(self.decks.links.vacant);
+        self.decks.links.vacant = Some(slot);
     }
 }
 
@@ -205,12 +204,12 @@ impl State {
         let Some(key) = nest.use_identity::<LinkId>(target) else {
             return Ok(false);
         };
-        let context = DeckId::at(
+        let deck = DeckId::at(
             key.scope(),
             crate::utils::identity::treaty::Key::new((), key.slot(), key.generation()),
         );
         let (slot, id) = self
-            .deck_links(context)?
+            .deck_links(deck)?
             .find_map(|(slot, member)| (member.grant == Some(grant)).then_some((slot, member.id)))
             .ok_or(Error::Scope)?;
         self.close_link(slot, id)?;

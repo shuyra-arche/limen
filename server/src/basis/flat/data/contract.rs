@@ -108,29 +108,26 @@ impl State {
         Ok(&mut self.recovery_contract_mut()?.content)
     }
 
-    pub(in crate::basis::flat) fn content_and_holding(
+    pub(in crate::basis::flat) fn decisions_and_data(
         &self,
         expected: HeldAt,
     ) -> Result<(&ContentIndex, &Data), Error> {
-        let content = self.content_index()?;
-        let holding = self.original(expected)?.data().ok_or(Error::Scope)?;
-        Ok((content, holding))
+        let index = self.content_index()?;
+        let data = self.original(expected)?.data().ok_or(Error::Scope)?;
+        Ok((index, data))
     }
 
-    pub(super) fn content_and_holding_mut(
+    pub(super) fn decisions_and_data_mut(
         &mut self,
         expected: HeldAt,
     ) -> Result<(&mut ContentIndex, &mut Data), Error> {
-        self.check_holding_scope(expected)?;
+        self.check_slot_scope(expected)?;
         let instance = self.instance.as_mut().ok_or(Error::Gone)?;
         let Contract::Recoverable(contract) = &mut instance.contract else {
             return Err(Error::Scope);
         };
-        let holding = self.holdings.original_mut(expected)?;
-        Ok((
-            &mut contract.content,
-            holding.data_mut().ok_or(Error::Scope)?,
-        ))
+        let slot = self.slots.original_mut(expected)?;
+        Ok((&mut contract.content, slot.data_mut().ok_or(Error::Scope)?))
     }
 
     pub(in crate::basis::flat) fn recovery_return(&self) -> Result<&'static FlatRetirement, Error> {
@@ -218,9 +215,9 @@ impl Flat {
         }
         let permit = authority.resolve(held, issue, self.id)?;
         let state = self.locked(held)?;
-        let holding = state.original(expected)?;
-        let content = holding.residence().ok_or(Error::Scope)?;
-        if permit.flat != self.id || !permit.extent.covers(holding.range) {
+        let slot = state.original(expected)?;
+        let content = slot.residence().ok_or(Error::Scope)?;
+        if permit.flat != self.id || !permit.extent.covers(slot.range) {
             return Err(Error::Scope);
         }
         match (state.phase(), permit.role, content) {

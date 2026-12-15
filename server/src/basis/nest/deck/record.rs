@@ -94,18 +94,18 @@ impl DeckGate {
 pub(super) struct DeckRecord {
     pub(super) custody: Option<Slot>,
     pub(super) gate: DeckGate,
-    pub(super) associations: usize,
-    pub(super) association_head: Option<Slot>,
-    pub(super) projections: usize,
-    pub(super) projection_head: Option<crate::basis::nest::ViewId>,
+    pub(super) links: usize,
+    pub(super) link_head: Option<Slot>,
+    pub(super) views: usize,
+    pub(super) view_head: Option<crate::basis::nest::ViewId>,
 }
 
 impl DeckRecord {
     pub(super) fn check_edges_settled(&self) -> Result<(), Error> {
-        if self.projections != 0
-            || self.projection_head.is_some()
-            || self.associations != 0
-            || self.association_head.is_some()
+        if self.views != 0
+            || self.view_head.is_some()
+            || self.links != 0
+            || self.link_head.is_some()
         {
             return Err(Error::Busy);
         }

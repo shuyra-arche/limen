@@ -184,7 +184,7 @@ fn final_flat_instance_retires_even_when_no_successor_can_publish() {
                     .unwrap(),
                     ..first.id()
                 };
-                state.holdings.recycle(predecessor);
+                state.slots.recycle(predecessor);
                 state.instance.as_mut().unwrap().id = predecessor;
             })
             .unwrap();

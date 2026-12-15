@@ -202,7 +202,7 @@ fn holding_request(
 }
 
 impl Flat {
-    pub(crate) fn prepare_holding(&self, expected: HeldAt) -> Result<SlotPlan, Error> {
+    pub(crate) fn prepare_slot(&self, expected: HeldAt) -> Result<SlotPlan, Error> {
         if expected.flat != self.id {
             return Err(Error::Scope);
         }
@@ -225,7 +225,7 @@ impl Flat {
     }
 
     pub(in crate::basis::flat) fn reference(&self, expected: HeldAt) -> Result<CellLocator, Error> {
-        Ok(self.prepare_holding(expected)?.reference())
+        Ok(self.prepare_slot(expected)?.reference())
     }
 
     pub fn inspect(&self, at: PageOffset) -> Result<Option<SlotObservation>, Error> {
@@ -234,7 +234,7 @@ impl Flat {
         }
         self.slot.state.acquire(|state| {
             state.check_instance(self.id)?;
-            Ok(state.holdings.containing(at))
+            Ok(state.slots.containing(at))
         })?
     }
 
@@ -373,7 +373,7 @@ impl Flat {
             if ptr::eq(self.slot, target.slot) {
                 return Err(Error::Scope);
             }
-            let original_plan = self.prepare_holding(expected)?;
+            let original_plan = self.prepare_slot(expected)?;
             let cell = original_plan.reference();
             let range = target.range(at, cell)?;
             let mut workspace = TurnWorkspace::<{ 4 + 2 * HOLDING_TURNS }>::new();
@@ -425,7 +425,7 @@ impl Flat {
         receiver: &'static UseReceiver,
         mode: TurnMode,
     ) -> Result<UseId, Error> {
-        let original = self.prepare_holding(expected)?;
+        let original = self.prepare_slot(expected)?;
         let cell = original.reference();
         let pages = self.selected_pages(expected, range)?;
         let mut workspace = TurnWorkspace::<{ 3 + 2 * HOLDING_TURNS }>::new();
@@ -492,7 +492,7 @@ impl Flat {
             return Err(Error::Scope);
         }
         holding_request(ticket, input, || {
-            self.with_holding_plan::<{ 4 + HOLDING_TURNS }, HOLDING_PINS, _>(
+            self.with_slot_plan::<{ 4 + HOLDING_TURNS }, HOLDING_PINS, _>(
                 expected,
                 mode,
                 |plan| {
@@ -530,23 +530,23 @@ impl Flat {
 
     // Keep the original SlotRecord identity and the actual Cell protected
     // together for each bounded joint decision.
-    pub(in crate::basis::flat) fn with_holding<R>(
+    pub(in crate::basis::flat) fn with_slot<R>(
         &self,
         expected: HeldAt,
         mode: TurnMode,
         apply: impl FnOnce(&mut TurnAccess<'_>, CellLocator) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        self.with_holding_plan::<2, 0, R>(expected, mode, |_| Ok(()), apply)
+        self.with_slot_plan::<2, 0, R>(expected, mode, |_| Ok(()), apply)
     }
 
-    pub(in crate::basis::flat) fn with_holding_plan<'a, const N: usize, const PINS: usize, R>(
+    pub(in crate::basis::flat) fn with_slot_plan<'a, const N: usize, const PINS: usize, R>(
         &'a self,
         expected: HeldAt,
         mode: TurnMode,
         extend: impl FnOnce(&mut TurnPlan<'a, '_>) -> Result<(), Error>,
         apply: impl FnOnce(&mut TurnAccess<'_>, CellLocator) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        let original = self.prepare_holding(expected)?;
+        let original = self.prepare_slot(expected)?;
         let mut workspace = TurnWorkspace::<N>::new();
         let mut pins = [const { None }; PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);

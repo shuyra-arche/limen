@@ -1,4 +1,4 @@
-//! Prepaid receiver of one revocable ordinary access preparation.
+//! Prepaid receiver of one revocable general access preparation.
 use crate::basis::cell::{Audience, CellPermit, UseRequest};
 use crate::basis::cell::{
     CellLocator, CellStorage, Error, GeneralMaterial, TurnAccess, TurnLock, TurnMode, TurnPlan,
@@ -14,7 +14,7 @@ pub(in crate::basis::cell) struct Preparation {
     pub(in crate::basis::cell) access: Use,
 }
 
-/// Actual durable receiving position for one ordinary prepared access. The
+/// Actual durable receiving position for one general prepared access. The
 /// original Cell and this receiver jointly publish and cancel its linear
 /// credential. An UseId returned to an observer is not that credential.
 pub struct UseReceiver(pub(in crate::basis::cell) TurnLock<Option<Preparation>>);
@@ -35,7 +35,7 @@ impl UseReceiver {
     ) -> Result<UseId, Error> {
         if !matches!(
             request.audience,
-            Some(Audience::Direct(_) | Audience::Context(_))
+            Some(Audience::Direct(_) | Audience::Deck(_))
         ) {
             return Err(Error::Access);
         }
@@ -75,7 +75,7 @@ impl UseReceiver {
         source: HoldingAccess<CellPermit>,
     ) -> Result<UseId, Error> {
         let audience = match request.audience {
-            Some(audience @ (Audience::Direct(_) | Audience::Context(_))) => audience,
+            Some(audience @ (Audience::Direct(_) | Audience::Deck(_))) => audience,
             _ => return Err(Error::Access),
         };
         if held.access(&self.0).ok_or(Error::Scope)?.is_some() {
@@ -87,16 +87,15 @@ impl UseReceiver {
         cell.check_open(held)?;
         let access = {
             let mut locked = slot.locked(held);
-            let ordinary = cell.state(&mut locked)?.ordinary_mut()?;
+            let general = cell.state(&mut locked)?.general_mut()?;
             if !matches!(
-                (&ordinary.record()?.storage, audience),
-                (GeneralMaterial::Retained(_), _)
-                    | (GeneralMaterial::Unmapped, Audience::Context(_))
+                (&general.record()?.storage, audience),
+                (GeneralMaterial::Retained(_), _) | (GeneralMaterial::Unmapped, Audience::Deck(_))
             ) {
                 return Err(Error::Access);
             }
-            ordinary
-                .accesses
+            general
+                .uses
                 .prepare(id, range, request.rights, self, source)?
         };
         let id = access.id;
@@ -143,9 +142,9 @@ impl UseReceiver {
             {
                 return Err(Error::Scope);
             }
-            let slot = state.ordinary_mut()?;
+            let slot = state.general_mut()?;
             slot.record()?;
-            slot.accesses.cancel(&original.access, self)?;
+            slot.uses.cancel(&original.access, self)?;
             *preparation = None;
             Ok(())
         })?

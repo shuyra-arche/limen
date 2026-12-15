@@ -106,7 +106,7 @@ pub unsafe fn stop_ready_fixed(
 ) -> Result<(), Error> {
     room.check_scope(units.scope)?;
     let original = fixed.binding();
-    let context = original.context();
+    let context = original.deck();
     let mut workspace = TurnWorkspace::<3>::new();
     let mut plan = workspace.plan();
     plan.insert(&units.state).expect("Unit owner");
@@ -177,7 +177,7 @@ pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Err
         if let Some(release) = unsafe { units.finish_end(unit) }? {
             if let Some(reference) = release.seat {
                 let nest = memory.expect("bound Unit retains its original Nest");
-                assert_eq!(reference.context(), nest.context());
+                assert_eq!(reference.deck(), nest.deck());
                 held.access(nest.state())
                     .expect("original Nest protection")
                     .release_execution(reference, unit)

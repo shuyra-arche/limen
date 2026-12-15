@@ -7,5 +7,5 @@ use crate::utils::identity::treaty::Slot;
 pub(crate) struct EffectPosition {
     pub(crate) custody: CustodyPosition,
     pub(crate) local: Option<Slot>,
-    pub(crate) projection: ViewId,
+    pub(crate) view: ViewId,
 }

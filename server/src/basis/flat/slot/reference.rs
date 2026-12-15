@@ -7,37 +7,34 @@ use crate::basis::cell::CellLocator;
 /// A locator with no grant or retention of the original SlotRecord.
 #[derive(Clone, Copy)]
 pub(in crate::basis::flat) struct SlotLocator {
-    slot: &'static FlatStorage,
+    storage: &'static FlatStorage,
     pub(in crate::basis::flat) at: HeldAt,
 }
 
 impl SlotLocator {
     pub(in crate::basis::flat) fn new(flat: &Flat, at: HeldAt) -> Self {
         Self {
-            slot: flat.slot,
+            storage: flat.slot,
             at,
         }
     }
 
     pub(in crate::basis::flat) fn discover(self) -> Result<SlotPlan, Error> {
-        self.slot.state.acquire(|state| {
+        self.storage.state.acquire(|state| {
             state.check_instance(self.at.flat)?;
             Ok(self.candidate(state.original(self.at)?.cell.reference()))
         })?
     }
 
     pub(in crate::basis::flat) fn candidate(self, cell: CellLocator) -> SlotPlan {
-        SlotPlan {
-            holding: self,
-            cell,
-        }
+        SlotPlan { slot: self, cell }
     }
 
     pub(in crate::basis::flat) fn locked<'a>(
         self,
         held: &'a mut TurnAccess<'_>,
     ) -> Result<&'a mut SlotRecord, Error> {
-        let state = held.access(&self.slot.state).ok_or(Error::Scope)?;
+        let state = held.access(&self.storage.state).ok_or(Error::Scope)?;
         state.check_instance(self.at.flat)?;
         state.original_mut(self.at)
     }
@@ -46,13 +43,13 @@ impl SlotLocator {
 /// The proposed original Flat and Cell positions for a joint operation.
 #[derive(Clone, Copy)]
 pub(crate) struct SlotPlan {
-    holding: SlotLocator,
+    slot: SlotLocator,
     cell: CellLocator,
 }
 
 impl SlotPlan {
     pub(in crate::basis::flat) fn at(self) -> HeldAt {
-        self.holding.at
+        self.slot.at
     }
 
     pub(in crate::basis::flat) fn reference(self) -> CellLocator {
@@ -60,7 +57,7 @@ impl SlotPlan {
     }
 
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        plan.include(&self.holding.slot.state);
+        plan.include(&self.slot.storage.state);
         self.cell.slot().plan(plan);
     }
 
@@ -68,7 +65,7 @@ impl SlotPlan {
         self,
         held: &mut TurnAccess<'_>,
     ) -> Result<CellLocator, Error> {
-        if self.holding.locked(held)?.cell.id() != self.cell.id() {
+        if self.slot.locked(held)?.cell.id() != self.cell.id() {
             return Err(Error::Scope);
         }
         Ok(self.cell)

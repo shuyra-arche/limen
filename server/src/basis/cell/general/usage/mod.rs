@@ -1,4 +1,4 @@
-//! Ordinary Cell access from issue or direct adoption through settlement.
+//! General Cell access from issue or direct adoption through settlement.
 //! A prepared Use already counts against exclusivity. Care's separately
 //! prepaid exception is outside this count but must also drain before sync.
 use crate::basis::cell::{
@@ -25,16 +25,16 @@ enum Usage {
     Exclusive,
 }
 
-pub(in crate::basis::cell) struct OrdinaryAccesses {
+pub(in crate::basis::cell) struct GeneralUses {
     scope: usize,
     entries: GenerationTable<'static, usize, UseRecord<UseState>>,
     usage: Usage,
     // The exclusive maintenance exception is prepaid independently of
-    // ordinary access capacity, including a completely full ordinary store.
+    // general access capacity, including a completely full general store.
     pub(in crate::basis::cell) exception: care::usage::ExceptionSlot,
 }
 
-impl OrdinaryAccesses {
+impl GeneralUses {
     pub(in crate::basis::cell) fn prepare(
         &mut self,
         cell: CellId,
@@ -136,7 +136,7 @@ impl OrdinaryAccesses {
         rights: Rights,
     ) -> Result<(), Error> {
         self.original(access.id)?
-            .check_prepared_ordinary(access, receiver, source, range, rights)
+            .check_issued_general(access, receiver, source, range, rights)
     }
 
     fn accepted(&self, access: &Use, consumer: UseConsumer) -> Result<&UseRecord<UseState>, Error> {
@@ -166,7 +166,7 @@ impl OrdinaryAccesses {
             return Err(Error::Occupied);
         }
         self.original_mut(access.id)?
-            .accept_ordinary(access, receiver, source, range, rights, consumer)?;
+            .adopt_general(access, receiver, source, range, rights, consumer)?;
         if exclusive {
             self.usage = Usage::Exclusive;
         }
@@ -189,7 +189,7 @@ impl OrdinaryAccesses {
         }
     }
 
-    pub(in crate::basis::cell) fn ordinary_empty(&self) -> bool {
+    pub(in crate::basis::cell) fn general_empty(&self) -> bool {
         matches!(self.usage, Usage::NonExclusive { retained: 0 })
     }
 
@@ -197,6 +197,6 @@ impl OrdinaryAccesses {
         if self.exception.current().is_some() {
             return false;
         }
-        self.ordinary_empty()
+        self.general_empty()
     }
 }

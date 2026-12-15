@@ -40,7 +40,7 @@ impl CellLocator {
             return Err(Error::Scope);
         }
         let mut cell = self.slot().locked(held);
-        let record = self.state(&mut cell)?.ordinary()?.record()?;
+        let record = self.state(&mut cell)?.general()?.record()?;
         if record.admission != Admission::Open {
             return Err(Error::Shut);
         }

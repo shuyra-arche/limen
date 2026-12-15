@@ -1,31 +1,29 @@
-//! Transfer of the unique Cell disposition, independent of ordinary grants.
+//! Transfer of the unique Cell disposition, independent of general grants.
 
 use crate::basis::cell::{Cell, CellTurn, Error, GeneralMaterial, GeneralRecord};
 use crate::utils::allocator::treaty::Retired;
 
 impl Cell {
-    /// End the original ordinary physical use only after every registered
+    /// End the original general physical use only after every registered
     /// access has settled. The caller owns this exact disposition and
     /// retains the original Cell Turn until it publishes the return.
-    pub(in crate::basis::cell) unsafe fn retire_ordinary(
+    pub(in crate::basis::cell) unsafe fn retire_general(
         &self,
         held: &mut CellTurn<'_>,
     ) -> Result<Retired, Error> {
-        let slot = self
-            .state(held)?
-            .ordinary_mut()
-            .map_err(|_| Error::Access)?;
+        let slot = self.state(held)?.general_mut().map_err(|_| Error::Access)?;
         let record = slot.record()?;
-        if !slot.accesses.is_empty() || matches!(record.storage, GeneralMaterial::WithCareReceiver)
-        {
+        if !slot.uses.is_empty() || matches!(record.storage, GeneralMaterial::WithCareReceiver) {
             return Err(Error::Access);
         }
-        let GeneralRecord { allocation, .. } = slot.record.take().expect("validated Cell");
+        let GeneralRecord {
+            plot: allocation, ..
+        } = slot.record.take().expect("validated Cell");
         Ok(unsafe { allocation.retire() })
     }
 }
 
-mod ordinary {
+mod general {
     use super::Retired;
     use crate::basis::cell::{
         Admission, Cell, CellId, CellLocator, CellStorage, Error, TurnAccess, TurnLock, TurnMode,
@@ -38,7 +36,7 @@ mod ordinary {
             if state.generation != Some(self.id.generation) {
                 return Err(Error::Scope);
             }
-            let record = state.ordinary()?.record()?;
+            let record = state.general()?.record()?;
             if record.admission != Admission::Open {
                 return Err(Error::Shut);
             }
@@ -108,13 +106,13 @@ mod ordinary {
         ) -> Result<(), Error> {
             self.reference.check_open(held)?;
             let state = held.access(&self.slot().0).expect("original Cell");
-            state.ordinary_mut()?.record_mut()?.admission = Admission::Shut;
+            state.general_mut()?.record_mut()?.admission = Admission::Shut;
             Ok(())
         }
     }
 
-    /// Prepaid stable receiving position for a released ordinary Holding.
-    /// Its Cell remains here while the real native/ordinary accesses drain.
+    /// Prepaid stable receiving position for a released general Holding.
+    /// Its Cell remains here while the real native/general uses drain.
     /// It owns the disposition, not the source grant or an allocator policy.
     pub struct CellReturn(TurnLock<ReturnState>);
 
@@ -161,7 +159,7 @@ mod ordinary {
         }
 
         /// Check the receiver against the actual linear disposition's return
-        /// relation. An ordinary receiver cannot substitute for a prepaid one.
+        /// relation. An general receiver cannot substitute for a prepaid one.
         pub(in crate::basis) fn check_disposition(
             &self,
             held: &mut TurnAccess<'_>,
@@ -243,7 +241,7 @@ mod ordinary {
         pub(in crate::basis) fn receive(&self, held: &mut TurnAccess<'_>, cell: Cell) {
             assert!(
                 cell.returning.is_none(),
-                "ordinary return cannot consume a prepaid Cell"
+                "general return cannot consume a prepaid Cell"
             );
             let receiver = held.access(&self.0).expect("original Cell return receiver");
             assert!(matches!(receiver, ReturnState::Vacant));
@@ -309,7 +307,7 @@ mod ordinary {
                 .received()
                 .filter(|cell| cell.id() == id)
                 .ok_or(Error::Scope)?;
-            let retired = unsafe { cell.retire_ordinary(&mut locked) }?;
+            let retired = unsafe { cell.retire_general(&mut locked) }?;
             *receiver = Some(retired);
             *state = ReturnState::Vacant;
             Ok(())
@@ -323,4 +321,4 @@ mod ordinary {
     }
 }
 
-pub use ordinary::CellReturn;
+pub use general::CellReturn;

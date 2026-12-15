@@ -169,7 +169,7 @@ fn attach_original<S, const TURNS: usize, const PINS: usize>(
             let id = held
                 .access(&nest.state)
                 .expect("original Nest")
-                .prepare_context(nest_id)?;
+                .prepare_deck(nest_id)?;
             // This value is the sole payload in this owner, not a first-Context
             // privilege in the Nest directory. Exact DeckId distinguishes it.
             let local = Slot::new(0).expect("one caller-owned custody position");
@@ -181,7 +181,7 @@ fn attach_original<S, const TURNS: usize, const PINS: usize>(
             };
             held.access(&nest.state)
                 .expect("original Nest")
-                .publish_context(id, local);
+                .publish_deck(id, local);
             Ok((
                 Custody::new(NestLocator::new(nest, id.nest()), id, local, material),
                 permit,

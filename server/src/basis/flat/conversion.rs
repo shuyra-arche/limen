@@ -33,7 +33,7 @@ fn replay_attempt<T>(
     }
 }
 
-/// The original maintained Holding and its live controller for conversion.
+/// The original maintained Slot and its live controller for conversion.
 #[derive(Clone, Copy)]
 pub struct ConversionSource {
     pub held: HeldAt,
@@ -215,7 +215,7 @@ impl<const N: usize> Default for FlatConversion<N> {
 }
 
 impl Flat {
-    /// Split one complete quiescent Holding at an interior logical page.
+    /// Split one complete quiescent Slot at an interior logical page.
     /// The original bytes and accounting remain assigned to the outputs.
     pub fn split(
         &self,
@@ -229,7 +229,7 @@ impl Flat {
         self.split_many(source, &[cut], outputs, authority, receipt, mode)
     }
 
-    /// Replace one Holding with a bounded set of disjoint ordered outputs.
+    /// Replace one Slot with a bounded set of disjoint ordered outputs.
     /// All cuts, cells and source accounting are covered by one commit.
     pub fn split_many<const N: usize>(
         &self,
@@ -250,7 +250,7 @@ impl Flat {
         replay_attempt(
             || receipt.replay(operation),
             || {
-                let original_plan = self.prepare_holding(source.held)?;
+                let original_plan = self.prepare_slot(source.held)?;
                 let cell = original_plan.reference();
                 let extent = self.range(source.held.start, cell)?;
                 let mut ranges = [extent; N];
@@ -304,7 +304,7 @@ impl Flat {
                     original_plan.cell(held)?;
                     let state = self.locked(held)?;
                     state.original(source.held)?.cell.check_convertible()?;
-                    state.holdings.check_replacement([source.held], ranges)?;
+                    state.slots.check_replacement([source.held], ranges)?;
                     let exit = self.check_controlled_exit(
                         held,
                         source.held,
@@ -392,11 +392,11 @@ impl Flat {
                 let mut originals = [None; N];
                 let mut allocations = [None; N];
                 for (index, source) in sources.iter().enumerate() {
-                    let original = self.prepare_holding(source.held)?;
+                    let original = self.prepare_slot(source.held)?;
                     allocations[index] = Some(original.reference().conversion_input()?);
                     originals[index] = Some(original);
                 }
-                let originals = originals.map(|original| original.expect("original Holding"));
+                let originals = originals.map(|original| original.expect("original Slot"));
                 let cells = originals.map(|original| original.reference());
                 let allocator = ConversionInput::plan_merge_many(
                     allocations.map(|item| item.expect("original Plot")),
@@ -456,7 +456,7 @@ impl Flat {
                     }
                     let range = PageRange::new(start, end).expect("ordered inputs");
                     state
-                        .holdings
+                        .slots
                         .check_replacement(sources.map(|source| source.held), [range])?;
                     let mut exits = [const { None }; N];
                     for (index, source) in sources.iter().enumerate() {

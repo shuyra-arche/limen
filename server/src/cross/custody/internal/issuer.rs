@@ -80,7 +80,7 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
                 grant,
                 source,
                 ceiling,
-                Audience::User(self.binding.context()),
+                Audience::User(self.binding.deck()),
             )
         })?
     }

@@ -16,7 +16,7 @@ use core::{
 
 use crate::{
     basis::{
-        nest::view::{PROJECTION_TURNS, ViewAdmission},
+        nest::view::{VIEW_TURNS, ViewAdmission},
         pend::PreparedUse,
         room::{Occupancy, Room},
         sign::{DEADLINE_MEMBER, Sign, Tocks, WaitSetId},
@@ -41,7 +41,7 @@ pub use schedule::{Schedule, schedule};
 
 const SOURCES: usize = DEADLINE_MEMBER as usize;
 // Per supplied source, with room for the four fixed Arm participants in the first row.
-const ARM_TURNS_PER_SOURCE: usize = 4 + PROJECTION_TURNS + CAGE_HOLDING_TURNS;
+const ARM_TURNS_PER_SOURCE: usize = 4 + VIEW_TURNS + CAGE_HOLDING_TURNS;
 
 struct Preparation<const M: usize> {
     busy: AtomicBool,

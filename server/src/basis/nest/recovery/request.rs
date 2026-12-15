@@ -1,5 +1,5 @@
 //! Prepaid requests and exact attempts. A publication result has its own
-//! lifetime, independent of the Mapping, native leaf and source reservation.
+//! lifetime, independent of the Memo, native leaf and source reservation.
 use crate::{
     basis::{
         cell::{Rights, UseId},
@@ -131,31 +131,31 @@ impl super::super::State {
         &mut self,
         attempt: RecoveryAttempt,
         input: RecoveryInput,
-        projection: ViewId,
+        view: ViewId,
         revision: u64,
-        new_mapping: bool,
+        new_memo: bool,
     ) {
-        if new_mapping {
+        if new_memo {
             self.recovery
                 .requests
                 .iter_mut()
                 .find(|entry| entry.origin.is_none())
-                .expect("prepaid mapping origin")
-                .origin = Some((projection.mapping(), input.held, input.publication));
+                .expect("prepaid memo origin")
+                .origin = Some((view.mapping(), input.held, input.publication));
         }
         self.request(attempt).expect("original attempt").decision = RecoveryDecision::Published {
             input,
-            projection,
+            projection: view,
             revision,
         };
     }
 
-    pub(in crate::basis::nest) fn settle_memo_origin(&mut self, mapping: MemoId) {
+    pub(in crate::basis::nest) fn settle_memo_origin(&mut self, memo: MemoId) {
         if let Some(entry) = self
             .recovery
             .requests
             .iter_mut()
-            .find(|entry| entry.origin.is_some_and(|origin| origin.0 == mapping))
+            .find(|entry| entry.origin.is_some_and(|origin| origin.0 == memo))
         {
             entry.origin = None;
         }
@@ -441,16 +441,19 @@ impl Nest {
 
     /// Withdraw the exact published Memo. The retained request still owns
     /// its result until acknowledgement, even if the Memo is already gone.
-    pub fn retract_recovery(&self, attempt: RecoveryAttempt, mapping: MemoId) -> Result<(), Error> {
+    pub fn retract_recovery(&self, attempt: RecoveryAttempt, memo: MemoId) -> Result<(), Error> {
         self.state.acquire(|state| {
             let request = state.request(attempt)?;
-            let RecoveryDecision::Published { projection, .. } = request.decision else {
+            let RecoveryDecision::Published {
+                projection: view, ..
+            } = request.decision
+            else {
                 return Err(Error::Scope);
             };
-            if request.terms.context.nest() != mapping.nest() || projection.mapping() != mapping {
+            if request.terms.context.nest() != memo.nest() || view.mapping() != memo {
                 return Err(Error::Scope);
             }
-            match state.address.mappings.close(mapping) {
+            match state.address.memos.close(memo) {
                 Err(Error::Gone) => Ok(()),
                 result => result,
             }

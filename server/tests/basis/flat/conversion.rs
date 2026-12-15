@@ -19,7 +19,7 @@ pub(crate) fn interleave_split(
         || receipt.replay(operation),
         || {
             flat.split(source, cut, outputs, authority, receipt, mode)?;
-            flat.prepare_holding(source.held)?;
+            flat.prepare_slot(source.held)?;
             unreachable!("the original split input has been removed")
         },
     )
@@ -39,10 +39,10 @@ pub(crate) fn interleave_merge(
         || {
             flat.merge(sources, output, authority, receipt, mode)?;
             assert!(matches!(
-                flat.prepare_holding(sources[1].held),
+                flat.prepare_slot(sources[1].held),
                 Err(Error::Gone)
             ));
-            flat.prepare_holding(sources[0].held)?;
+            flat.prepare_slot(sources[0].held)?;
             unreachable!("the original merge inputs have been removed")
         },
     )

@@ -381,7 +381,7 @@ impl Nest {
             original.install(held, native);
             let state = held.access(&self.state).expect("Nest");
             let position = Slot::new(0).expect("local custody");
-            state.publish_context(context, position);
+            state.publish_deck(context, position);
             state.attach_link(association, original.id, None);
             Ok(AdmittedUsage {
                 context,

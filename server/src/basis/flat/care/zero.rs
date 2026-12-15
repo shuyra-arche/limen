@@ -76,7 +76,7 @@ impl Flat {
         mode: TurnMode,
         apply: impl FnOnce(&mut TurnAccess<'_>, CellLocator) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        self.with_holding_plan::<{ 3 + 2 * HOLDING_TURNS }, { 2 * HOLDING_PINS }, _>(
+        self.with_slot_plan::<{ 3 + 2 * HOLDING_TURNS }, { 2 * HOLDING_PINS }, _>(
             expected,
             mode,
             |plan| {

@@ -13,10 +13,10 @@ use crate::utils::allocator::treaty::{InitialAccess, RamPurpose};
 
 use crate::basis::cell::care::Care;
 
-/// Candidate identity in the original, still protected ordinary slot.
+/// Candidate identity in the original, still protected general slot.
 /// Preflight consumes neither an instance generation nor physical material.
 #[derive(Clone, Copy)]
-pub(in crate::basis::cell) struct OrdinaryPublication<'held> {
+pub(in crate::basis::cell) struct GeneralPublication<'held> {
     turn: PhantomData<&'held mut ()>,
     pub(in crate::basis::cell) id: CellId,
 }
@@ -35,7 +35,7 @@ impl CellStorage {
             .as_ref()
             .expect("unpublished snapshot")
             .check_spending(issuer, held)?;
-        let publication = self.preflight_ordinary(held)?;
+        let publication = self.preflight_general(held)?;
         Ok(initialized.take().expect("preflighted snapshot").install(
             self,
             held,
@@ -57,38 +57,38 @@ impl CellStorage {
         })
     }
 
-    pub(in crate::basis::cell) fn preflight_ordinary<'held>(
+    pub(in crate::basis::cell) fn preflight_general<'held>(
         &'static self,
         held: &mut TurnAccess<'held>,
-    ) -> Result<OrdinaryPublication<'held>, Error> {
+    ) -> Result<GeneralPublication<'held>, Error> {
         let state = held.access(&self.0).ok_or(Error::Scope)?;
         if state.is_live() {
             return Err(Error::Occupied);
         }
-        let SlotBody::Ordinary(slot) = &state.body else {
+        let SlotBody::General(slot) = &state.body else {
             return Err(Error::Scope);
         };
-        if !slot.accesses.is_empty() {
+        if !slot.uses.is_empty() {
             return Err(Error::Scope);
         }
-        Ok(OrdinaryPublication {
+        Ok(GeneralPublication {
             turn: PhantomData,
             id: self.publication_id(state)?,
         })
     }
 
-    /// The only ordinary instance installation, shared by initial construction
+    /// The only general instance installation, shared by initial construction
     /// and conversion. Converted material has no new first-access grant.
-    pub(in crate::basis::cell) fn install_ordinary<'held>(
+    pub(in crate::basis::cell) fn install_general<'held>(
         &'static self,
         held: &mut TurnAccess<'held>,
-        publication: OrdinaryPublication<'held>,
+        publication: GeneralPublication<'held>,
         allocation: Plot,
         storage: GeneralMaterial,
         maintenance: Option<Care>,
     ) -> Cell {
         let id = publication.id;
-        let state = held.access(&self.0).expect("preflighted ordinary Cell");
+        let state = held.access(&self.0).expect("preflighted general Cell");
         assert_eq!(self.publication_id(state), Ok(id));
         let physical = allocation.physical();
         if let GeneralMaterial::Retained(mapping) = &storage {
@@ -100,16 +100,16 @@ impl CellStorage {
             allocation: allocation.id(),
             physical,
         };
-        let ordinary = state.ordinary_mut().expect("preflighted ordinary slot");
-        assert!(ordinary.record.is_none() && ordinary.accesses.is_empty());
+        let general = state.general_mut().expect("preflighted general slot");
+        assert!(general.record.is_none() && general.uses.is_empty());
         if let Some(round) = maintenance {
             assert_eq!(round.id.cell, id);
         }
-        ordinary.record = Some(GeneralRecord {
-            allocation,
+        general.record = Some(GeneralRecord {
+            plot: allocation,
             storage,
             admission: maintenance.map_or(Admission::Open, Admission::Maintaining),
-            last_maintenance: maintenance.map(|_| Generation::FIRST),
+            last_care: maintenance.map(|_| Generation::FIRST),
         });
         state.generation = Some(id.generation);
         Cell::new(reference)
@@ -117,7 +117,7 @@ impl CellStorage {
 }
 
 /// The original allocation with all private bytes initialized. The
-/// actual bytes are initialized outside all ordinary Turns.
+/// actual bytes are initialized outside all general Turns.
 #[must_use]
 pub(in crate::basis) struct InitializedCell(MappedStorage<'static>, InitialAccess);
 
@@ -173,12 +173,12 @@ impl InitializedCell {
         self,
         slot: &'static CellStorage,
         held: &mut TurnAccess<'held>,
-        publication: OrdinaryPublication<'held>,
+        publication: GeneralPublication<'held>,
         maintenance: Option<Care>,
         rights: Rights,
     ) -> (Cell, CellPermit) {
         let (allocation, mapping) = self.into_material().into_parts();
-        let cell = slot.install_ordinary(
+        let cell = slot.install_general(
             held,
             publication,
             allocation,

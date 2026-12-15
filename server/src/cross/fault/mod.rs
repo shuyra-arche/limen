@@ -122,7 +122,7 @@ impl<'a> Stopped<'a> {
                 treaty::PageFaultOrigin::Supervisor => Error::State,
             })?;
             Ok::<_, Error>((
-                binding.memory.reference().ok_or(Error::State)?.context(),
+                binding.memory.reference().ok_or(Error::State)?.deck(),
                 binding.memory.native().ok_or(Error::State)?,
                 slot,
             ))

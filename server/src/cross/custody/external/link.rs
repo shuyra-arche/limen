@@ -209,7 +209,7 @@ impl RequesterSlot {
             }
             let generation = Generation::next(local.generation).ok_or(Error::Exhausted)?;
             let id = LinkId {
-                context,
+                deck: context,
                 source: self.id(),
                 generation,
             };
@@ -393,7 +393,7 @@ impl Custody {
         pscid: u32,
         mode: TurnMode,
     ) -> Result<RequesterAssociation, Error> {
-        if reservation.context != projection.context() || reservation.source != source.id() {
+        if reservation.deck != projection.context() || reservation.source != source.id() {
             return Err(Error::Scope);
         }
         self.bind_stopped(
@@ -439,7 +439,7 @@ impl Custody {
         let association = match reservation {
             Some(original) => original,
             None => LinkId {
-                context,
+                deck: context,
                 source: source.id(),
                 generation: Generation::next(local.generation).ok_or(Error::Exhausted)?,
             },
@@ -593,7 +593,7 @@ impl Custody {
         }
         let grant = nesting
             .state()
-            .acquire(|state| state.association(original.id()).map(|member| member.grant))??;
+            .acquire(|state| state.link(original.id()).map(|member| member.grant))??;
         let projection = local
             .position
             .association()
@@ -638,7 +638,7 @@ impl Custody {
             };
             let state = held.access(nesting.state()).expect("original Nest");
             let parent = state.record(context.nest())?.phase;
-            let member = state.association(original.id())?;
+            let member = state.link(original.id())?;
             if member.grant != grant {
                 return Err(Error::Scope);
             }

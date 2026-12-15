@@ -49,7 +49,7 @@ impl DeckLocator {
             Ok(FaultCandidate {
                 binding: self,
                 terms: RecoveryAddress {
-                    context: self.context(),
+                    context: self.deck(),
                     span: source.id,
                     address,
                     access,

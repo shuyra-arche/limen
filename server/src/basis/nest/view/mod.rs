@@ -1,4 +1,4 @@
-//! Independent Memo–Context projections, access changes and native withdrawal.
+//! Independent Memo–Deck views, access changes and native withdrawal.
 
 mod admission;
 mod authority;
@@ -21,8 +21,8 @@ use crate::basis::{
 use crate::utils::identity::treaty::Slot;
 use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
 pub(crate) use admission::{
-    ACTIVE_VIEW_PINS, ACTIVE_VIEW_TURNS, DeckViews, PROJECTION_PINS, PROJECTION_TURNS,
-    UNIT_VIEW_LIMIT, ViewAdmission,
+    ACTIVE_VIEW_PINS, ACTIVE_VIEW_TURNS, DeckViews, UNIT_VIEW_LIMIT, VIEW_PINS, VIEW_TURNS,
+    ViewAdmission,
 };
 use core::ptr;
 pub(super) use index::ViewIndex;
@@ -30,25 +30,25 @@ pub use index::ViewStorage;
 use limen_treaty::model::NestRange;
 
 pub use authority::ProtectRequest;
-pub(crate) use authority::{RequesterAudience, ViewEdit};
+pub(crate) use authority::{PierAudience, ViewEdit};
 pub(crate) use effect::EffectPosition;
 pub(crate) use record::{Installation, View};
 pub use record::{ViewId, ViewObservation, ViewPhase, ViewProgress};
 use revision::{Protection, RevisionAccess};
 
-/// The trusted address owner selects both endpoints. The receiving Context
-/// must still join the original Context branch and Cell in the publication.
+/// The trusted address owner selects both endpoints. The receiving Deck
+/// must still join the original Deck branch and Cell in the publication.
 #[derive(Clone, Copy)]
 pub struct ProjectRequest {
-    pub(crate) mapping: MemoId,
-    pub(crate) context: DeckId,
+    pub(crate) memo: MemoId,
+    pub(crate) deck: DeckId,
     pub(crate) rights: Rights,
     pub(crate) permit: HoldingAccess<DeckPermit>,
 }
 
 impl ProjectRequest {
     pub fn context(self) -> DeckId {
-        self.context
+        self.deck
     }
 }
 
@@ -59,29 +59,29 @@ impl State {
         &mut self,
         request: ProjectRequest,
     ) -> Result<ProjectPosition, Error> {
-        let context = request.context;
-        if self.record(context.nest())?.phase != Phase::Living
-            || self.deck_phase(context)? != Phase::Living
+        let deck = request.deck;
+        if self.record(deck.nest())?.phase != Phase::Living
+            || self.deck_phase(deck)? != Phase::Living
         {
             return Err(Error::Shut);
         }
-        let mapping = self.address.mappings.original(request.mapping)?;
-        let relation = mapping.relation();
-        if !mapping.admits_project() {
+        let memo = self.address.memos.original(request.memo)?;
+        let relation = memo.relation();
+        if !memo.admits_project() {
             return Err(Error::Shut);
         }
-        if self.at_endpoints(request.mapping, context)?.is_some() {
+        if self.at_endpoints(request.memo, deck)?.is_some() {
             return Err(Error::Conflict);
         }
         self.allows_new_effect(relation.range)?;
         relation
             .placement
-            .check(self, context.nest(), relation.range)?;
+            .check(self, deck.nest(), relation.range)?;
         let span = match relation.placement {
             Placement::Reserved(id) => self.address.spans.authorization(id)?,
             Placement::Standalone => None,
         };
-        let id = self.projection_index.prepare(request.mapping, context)?;
+        let id = self.view_index.prepare(request.memo, deck)?;
         Ok((relation, id, span))
     }
 }
@@ -89,17 +89,17 @@ impl State {
 impl Nest {
     pub fn prepare_project(
         &self,
-        mapping: MemoId,
-        context: DeckId,
+        memo: MemoId,
+        deck: DeckId,
         permit: HoldingAccess<DeckPermit>,
         rights: Rights,
     ) -> Result<ProjectRequest, Error> {
-        if mapping.nest() != context.nest() {
+        if memo.nest() != deck.nest() {
             return Err(Error::Scope);
         }
         let request = ProjectRequest {
-            mapping,
-            context,
+            memo,
+            deck,
             rights,
             permit,
         };
@@ -138,7 +138,7 @@ impl View {
             .map(|original| original.prepare_use(held, id.target()))
             .transpose()
             .map_err(Error::Pend)?;
-        let context = permit
+        let deck = permit
             .map(|original| original.prepare_use(held, id.target()))
             .transpose()
             .map_err(Error::Pend)?;
@@ -147,50 +147,46 @@ impl View {
                 held,
                 id.consumer(),
                 audience,
-                &[span.as_ref(), context.as_ref()],
+                &[span.as_ref(), deck.as_ref()],
             )
             .map_err(Error::Cell)?;
         let span = span.map(|prepared| prepared.publish(held));
-        let context = context.map(|prepared| prepared.publish(held));
-        let (grant, span) = match context {
-            Some(context) => (Some(context), span),
+        let deck = deck.map(|prepared| prepared.publish(held));
+        let (grant, span) = match deck {
+            Some(deck) => (Some(deck), span),
             None => (span, None),
         };
         // All fallible admission is complete. The native owner transfers its
         // original effect, not a mutable logical View.
         let installation = install(held);
-        let mut projection = Self::installing(
+        let mut view = Self::installing(
             input.rights(),
             access,
             grant,
             EffectPosition {
                 custody,
                 local: effect,
-                projection: id,
+                view: id,
             },
             qualification,
         );
         if matches!(installation, Installation::Complete) {
-            projection.activate();
+            view.activate();
         }
-        Ok((projection, span))
+        Ok((view, span))
     }
 }
 
 impl State {
     /// A cooperative Unit may enter either shared installation only while all
-    /// original views are stable. Walk the paid Context list under the same Nest
-    /// Turn as Unit publication/dispatch, without searching unrelated Mappings.
-    pub(crate) fn check_shared_dispatch(&mut self, context: DeckId) -> Result<(), Error> {
-        let mut cursor = self.deck_view(context)?;
+    /// original views are stable. Walk the paid Deck list under the same Nest
+    /// Turn as Unit publication/dispatch, without searching unrelated Memos.
+    pub(crate) fn check_shared_dispatch(&mut self, deck: DeckId) -> Result<(), Error> {
+        let mut cursor = self.deck_view(deck)?;
         while let Some(id) = cursor {
-            let view = self.projection_index.original(id)?;
-            if view.projection.phase() != ViewPhase::Active
-                || !self
-                    .address
-                    .mappings
-                    .original(id.mapping())?
-                    .admits_project()
+            let record = self.view_index.original(id)?;
+            if record.view.phase() != ViewPhase::Active
+                || !self.address.memos.original(id.mapping())?.admits_project()
             {
                 return Err(Error::Busy);
             }
@@ -204,20 +200,20 @@ impl State {
     }
 
     pub(crate) fn close_revision(&mut self, id: ViewId, revision: u64) -> Result<(), Error> {
-        let mut view = self.refresh_view(id)?;
-        if view.projection.current.revision != revision {
+        let mut edit = self.refresh_view(id)?;
+        if edit.view.current.revision != revision {
             return Err(Error::State);
         }
-        view.remove();
+        edit.remove();
         Ok(())
     }
 
-    pub(crate) fn projection_requester(&mut self, id: ViewId) -> Result<PierId, Error> {
+    pub(crate) fn view_pier(&mut self, id: ViewId) -> Result<PierId, Error> {
         self.refresh_view(id)?
-            .projection
+            .view
             .current
             .access
-            .requester(id.context())
+            .pier(id.context())
             .ok_or(Error::Gone)
     }
 
@@ -227,17 +223,17 @@ impl State {
         &mut self,
         id: ViewId,
     ) -> Result<ViewEdit<'_>, Error> {
-        let mut view = self.original_view(id)?;
-        if !view.memo_open() {
-            view.remove();
+        let mut edit = self.original_view(id)?;
+        if !edit.memo_open() {
+            edit.remove();
         }
-        Ok(view)
+        Ok(edit)
     }
 
     pub(super) fn original_view(&mut self, id: ViewId) -> Result<ViewEdit<'_>, Error> {
-        let mapping = self.address.mappings.original(id.mapping())?;
-        let (placement, range) = (mapping.placement, mapping.range);
-        let projection = &mut self.projection_index.original_mut(id)?.projection;
+        let memo = self.address.memos.original(id.mapping())?;
+        let (placement, range) = (memo.placement, memo.range);
+        let view = &mut self.view_index.original_mut(id)?.view;
         Ok(ViewEdit {
             stack_payload: match placement {
                 super::Placement::Standalone => false,
@@ -253,17 +249,17 @@ impl State {
                             == Some(range.start().get())
                 }
             },
-            mapping,
+            memo,
             placement,
             range,
-            projection,
+            view,
         })
     }
 
     pub(crate) fn view_observation(&mut self, id: ViewId) -> Result<ViewObservation, Error> {
         self.record(id.mapping().nest())?;
-        let view = self.refresh_view(id)?;
-        Ok(view.projection.observation(view.placement, view.range))
+        let edit = self.refresh_view(id)?;
+        Ok(edit.view.observation(edit.placement, edit.range))
     }
 
     pub(crate) fn revoke_view(
@@ -289,13 +285,13 @@ impl Nest {
         self.state.acquire(|state| state.view_observation(id))?
     }
 
-    /// Return K (projections yet to enter Removing) and R (all unsettled projections)
+    /// Return K (views yet to enter Removing) and R (all unsettled views)
     /// from one observation of the original address relation.
     pub fn memo_view_counts(&self, id: MemoId) -> Result<(usize, usize), Error> {
         self.state.acquire(|state| {
             state.record(id.nest())?;
-            let mapping = state.address.mappings.original(id)?;
-            Ok(mapping.views.counts())
+            let memo = state.address.memos.original(id)?;
+            Ok(memo.views.counts())
         })?
     }
 
@@ -308,18 +304,18 @@ impl Nest {
     ) -> Result<Option<ViewId>, Error> {
         self.state.acquire(|state| {
             state.record(id.nest())?;
-            let mapping = state.address.mappings.original(id)?;
+            let memo = state.address.memos.original(id)?;
             let Some(cursor) = after else {
-                return Ok(mapping.projection_head);
+                return Ok(memo.view_head);
             };
             if cursor.mapping() != id {
                 return Err(Error::Scope);
             }
-            Ok(state.projection_index.original(cursor)?.next)
+            Ok(state.view_index.original(cursor)?.next)
         })?
     }
 
-    /// Close this exact projection while its committed revision still matches.
+    /// Close this exact view while its committed revision still matches.
     /// An accepted Protect keeps both accesses until native retirement completes.
     pub fn unproject(&self, id: ViewId, revision: u64) -> Result<(), Error> {
         self.state.acquire(|state| {
@@ -328,8 +324,8 @@ impl Nest {
         })?
     }
 
-    /// Join the address owner with the additional Context's Unproject holding
-    /// to close the committed revision. Retirement survives the requester
+    /// Join the address owner with the additional Deck's Unproject holding
+    /// to close the committed revision. Retirement survives the pier
     /// and keeps both sides of an in-flight protection until native withdrawal.
     pub fn unproject_authorized(
         &'static self,
@@ -361,7 +357,7 @@ impl Nest {
 
 impl Nest {
     /// Accept one discovered use of an exactly closed Cell into the same
-    /// monotonic Memo retirement as Unmap for the sole projection. An in-flight Protect may
+    /// monotonic Memo retirement as Unmap for the sole view. An in-flight Protect may
     /// have two uses, both of which remain owned until native settlement.
     /// This is a trusted discovery handoff, not ordinary DELETE authority.
     pub fn accept_closed_access(
@@ -390,16 +386,16 @@ impl Nest {
             {
                 // A live original UseRecord with no matching Memo
                 // is an invariant failure, not a Gone completion receipt.
-                let projection = state
+                let view = state
                     .view_target(binding.id(), consumer.0)
                     .ok_or(Error::Scope)?;
-                let mut original = state.refresh_view(projection).map_err(|_| Error::State)?;
+                let mut original = state.refresh_view(view).map_err(|_| Error::State)?;
                 let owns = |original: &AdoptedUse| {
                     original.id() == access && ptr::eq(original.slot(), slot)
                 };
-                if !owns(&original.projection.current.access)
+                if !owns(&original.view.current.access)
                     && !original
-                        .projection
+                        .view
                         .target()
                         .and_then(|target| target.replacement())
                         .is_some_and(owns)
@@ -435,24 +431,24 @@ impl State {
         let original = self.refresh_view(id)?;
         let range = original.range;
         if !original
-            .projection
+            .view
             .current
             .access
-            .admits_requester(id.context(), source, reservation)
+            .admits_pier(id.context(), source, reservation)
         {
             return Err(Error::Scope);
         }
-        let mapping = self.address.mappings.original(id.mapping())?;
-        if !mapping.admits_project() {
+        let memo = self.address.memos.original(id.mapping())?;
+        if !memo.admits_project() {
             return Err(Error::Shut);
         }
-        let mut next = mapping.projection_head;
+        let mut next = memo.view_head;
         while let Some(id) = next {
-            let view = self.projection_index.original(id)?;
-            if view.projection.phase() != ViewPhase::Active {
+            let record = self.view_index.original(id)?;
+            if record.view.phase() != ViewPhase::Active {
                 return Err(Error::Busy);
             }
-            next = view.next;
+            next = record.next;
         }
         Ok(range)
     }

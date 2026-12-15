@@ -1,8 +1,8 @@
-//! Residence and pending decision of each Recoverable Holding.
+//! Residence and pending decision of each Recoverable Slot.
 //!
 //! Only the Flat transaction changes this state, under the original Flat Turn.
 //! The transaction must resolve the actual source authority, role and request,
-//! prepare any evidence delivery, and validate the original Cell/Holding and
+//! prepare any evidence delivery, and validate the original Cell/Slot and
 //! current control before committing a plan. An identity, snapshot or plan
 //! returned here confers no authority on its own.
 
@@ -68,8 +68,8 @@ pub enum ContentError {
     Pend(pend::Error),
 }
 
-/// Companion state of one exact Recoverable Holding. There is at most one
-/// prepared decision per Holding, while terminal decisions are independent.
+/// Companion state of one exact Recoverable Slot. There is at most one
+/// prepared decision per Slot, while terminal decisions are independent.
 pub(super) struct Data {
     disposition: Residence,
     prepared: Option<DecisionId>,

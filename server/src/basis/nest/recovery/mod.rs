@@ -60,13 +60,13 @@ pub(crate) enum Audience {
 impl<Grant> Recovery<Grant> {
     pub(crate) fn privilege(
         &self,
-        context: DeckId,
+        deck: DeckId,
     ) -> Result<metal::memory::mmu::treaty::Privilege, Error> {
         use metal::memory::mmu::treaty::Privilege;
 
         match self.audience {
             Audience::Supervisor => Ok(Privilege::Kernel),
-            Audience::User(original) if context == original => Ok(Privilege::User),
+            Audience::User(original) if deck == original => Ok(Privilege::User),
             Audience::User(_) => Err(Error::Scope),
         }
     }
@@ -282,7 +282,7 @@ impl DeckLocator {
 
 impl SpanLocator {
     /// Either end can progress the original binding without borrowing a
-    /// Context or native custody from the other end.
+    /// Deck or native custody from the other end.
     pub(crate) fn settle(self, expected_flat: Option<FlatId>, mode: TurnMode) -> Result<(), Error> {
         let id = self.span;
         let binding = NestLocator::new(self.nest, id.0.scope());
@@ -323,7 +323,7 @@ impl SpanLocator {
             if let Some(attempt) = state.waiting_on(id) {
                 return Ok(SourceExit::Cancel(attempt));
             }
-            if state.address.mappings.overlaps(span.range) {
+            if state.address.memos.overlaps(span.range) {
                 state.close_next_source_memo(id)?;
                 return Err(Error::Busy);
             }

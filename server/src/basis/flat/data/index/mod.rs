@@ -54,7 +54,7 @@ impl ContentIndex {
         self.retained == 0
     }
 
-    // The supplied identity comes from lookup of the exact original Holding
+    // The supplied identity comes from lookup of the exact original Slot
     // under the Flat Turn. Data need not store a second HeldAt.
     pub(super) fn check_boundary(
         &self,

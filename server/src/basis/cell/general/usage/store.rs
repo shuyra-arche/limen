@@ -1,8 +1,8 @@
-//! Prepaid positions and exact generation lookup for ordinary Cell accesses.
-use super::{OrdinaryAccesses, Usage, UseState};
+//! Prepaid positions and exact generation lookup for general Cell uses.
+use super::{GeneralUses, Usage, UseState};
 use crate::basis::cell::{Entry, Error, GenerationTable, Key, Slot, UseId, UseRecord};
 
-/// Explicitly supplied ordinary Cell access metadata, not data-page storage.
+/// Explicitly supplied general Cell access metadata, not data-page storage.
 /// It stays with the stable Cell position across instance reuse.
 pub struct UseStorage<const CAPACITY: usize> {
     entries: [Entry<UseRecord<UseState>>; CAPACITY],
@@ -22,7 +22,7 @@ impl<const CAPACITY: usize> Default for UseStorage<CAPACITY> {
     }
 }
 
-impl OrdinaryAccesses {
+impl GeneralUses {
     pub(in crate::basis::cell) fn new<const CAPACITY: usize>(
         storage: &'static mut UseStorage<CAPACITY>,
     ) -> Result<Self, Error> {

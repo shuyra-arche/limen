@@ -27,8 +27,8 @@ impl Flat {
         if state.check_ordinary().is_ok() {
             return Ok(None);
         }
-        let (content, holding) = state.content_and_holding(boundary.held)?;
-        Ok(holding.plan_cancel(content, turn, boundary.held, boundary)?)
+        let (index, data) = state.decisions_and_data(boundary.held)?;
+        Ok(data.plan_cancel(index, turn, boundary.held, boundary)?)
     }
 
     pub(in crate::basis::flat) fn publish_content_access_locked<'turn>(
@@ -39,12 +39,12 @@ impl Flat {
     ) {
         if let Some(cancellation) = cancellation {
             let turn = FlatTurn::new(held);
-            let (content, holding) = self
+            let (index, data) = self
                 .locked(held)
                 .expect("preflighted original Flat")
-                .content_and_holding_mut(boundary.held)
+                .decisions_and_data_mut(boundary.held)
                 .expect("preflighted original content");
-            holding.publish_cancel(content, turn, boundary.held, cancellation);
+            data.publish_cancel(index, turn, boundary.held, cancellation);
         }
     }
 
@@ -84,13 +84,12 @@ impl Flat {
     ) -> Result<(), Error> {
         let state = self.locked(held)?;
         state.check_open()?;
-        let holding = state.original(at)?;
-        if holding.cell.id() != cell.id()
-            || holding.residence() != Some(Residence::Resident(publication))
+        let slot = state.original(at)?;
+        if slot.cell.id() != cell.id() || slot.residence() != Some(Residence::Resident(publication))
         {
             return Err(Error::Scope);
         }
-        let extent = holding.range;
+        let extent = slot.range;
         self.check_recovery_role_locked(held, select, RecoveryRole::Select, extent)?;
         Ok(())
     }
@@ -106,7 +105,7 @@ impl Flat {
         evidence: &Evidence,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_holding_plan::<{ 3 + 2 * RECEIPT_TURNS }, { 2 * RECEIPT_PINS }, _>(
+        self.with_slot_plan::<{ 3 + 2 * RECEIPT_TURNS }, { 2 * RECEIPT_PINS }, _>(
             boundary.held,
             mode,
             |plan| {
@@ -123,9 +122,9 @@ impl Flat {
                 let binding = state.content_index()?.evidence(decision, state.phase())?;
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
-                let (content, holding) = state.content_and_holding(boundary.held)?;
-                let commit = holding.plan_commit(
-                    content,
+                let (index, data) = state.decisions_and_data(boundary.held)?;
+                let commit = data.plan_commit(
+                    index,
                     boundary.held,
                     state.phase(),
                     phase,
@@ -147,10 +146,10 @@ impl Flat {
                 Self::commit_cell_exit(held, cell, &exit)?;
                 let turn = FlatTurn::new(held);
                 let state = self.locked(held).expect("preflighted original Flat");
-                let (content, holding) = state
-                    .content_and_holding_mut(boundary.held)
+                let (index, data) = state
+                    .decisions_and_data_mut(boundary.held)
                     .expect("preflighted original content");
-                holding.publish_commit(content, turn, boundary.held, commit);
+                data.publish_commit(index, turn, boundary.held, commit);
                 self.finish_request(held, exit);
                 Ok(())
             },

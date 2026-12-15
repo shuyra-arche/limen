@@ -1,4 +1,4 @@
-//! Logical address ownership: reservations, mappings and retained exclusions.
+//! Logical address ownership: reservations, memos and retained exclusions.
 
 use super::{
     Error, Exclusion, MemoStorage, NestId, Phase, PierId, SpanId, SpanObservation, SpanStorage,
@@ -13,18 +13,18 @@ use super::span::SpanIndex;
 /// All three independent address facts share the original Nest Turn.
 pub(super) struct Address {
     pub(super) spans: SpanIndex,
-    pub(super) mappings: MemoIndex,
+    pub(super) memos: MemoIndex,
     pub(super) exclusions: &'static mut [Option<Exclusion>],
 }
 
 impl Address {
     pub(super) fn new<const S: usize, const M: usize>(
         spans: &'static mut SpanStorage<S>,
-        mappings: &'static mut MemoStorage<M>,
+        memos: &'static mut MemoStorage<M>,
     ) -> Result<Self, Error> {
         Ok(Self {
             spans: SpanIndex::new(spans)?,
-            mappings: MemoIndex::new(mappings)?,
+            memos: MemoIndex::new(memos)?,
             exclusions: &mut [],
         })
     }
@@ -42,7 +42,7 @@ impl State {
         }
         // Reservations own logical coordinates, not native effects. A retained
         // exclusion is checked when a new effect is admitted.
-        if self.address.mappings.overlaps(range) {
+        if self.address.memos.overlaps(range) {
             return Err(Error::Conflict);
         }
         Ok(())
@@ -72,7 +72,7 @@ impl State {
                 .address
                 .spans
                 .conflict(range)
-                .or_else(|| self.address.mappings.conflict(range))
+                .or_else(|| self.address.memos.conflict(range))
             else {
                 return Ok(range);
             };
@@ -117,12 +117,12 @@ impl State {
         self.address.spans.settle(id)
     }
 
-    pub(crate) fn has_view_exclusion(&self, source: PierId, projection: ViewId) -> bool {
+    pub(crate) fn has_view_exclusion(&self, source: PierId, view: ViewId) -> bool {
         self.address
             .exclusions
             .iter()
             .flatten()
-            .any(|duty| duty.source == source && duty.projection == projection)
+            .any(|duty| duty.source == source && duty.projection == view)
     }
 
     pub(crate) fn has_source_exclusions(&self, source: PierId) -> bool {

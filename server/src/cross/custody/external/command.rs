@@ -117,10 +117,7 @@ impl Custody {
         let binding = self.locator();
         let admission = binding.view_admission(projection)?;
         let grant = binding.state().acquire(|state| {
-            let grant = state
-                .association(original.id())?
-                .grant
-                .ok_or(Error::Scope)?;
+            let grant = state.link(original.id())?.grant.ok_or(Error::Scope)?;
             self.check(state)?;
             Ok::<_, Error>(grant)
         })??;
@@ -192,7 +189,7 @@ impl Custody {
                 return Err(Error::Shut);
             }
             let state = held.access(binding.state()).expect("original Nest");
-            let member = state.association(original.id())?;
+            let member = state.link(original.id())?;
             if member.grant != Some(grant)
                 || member.stage == crate::basis::nest::deck::link::Stage::Closing
             {

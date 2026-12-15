@@ -40,7 +40,7 @@ pub(in crate::basis::nest) enum Source {
 
 struct Span {
     source: Source,
-    mapping_cursor: usize,
+    memo_cursor: usize,
     id: SpanId,
     range: NestRange,
     map_start: NestAddress,
@@ -141,7 +141,7 @@ impl SpanIndex {
         assert_eq!(id.0.generation(), key.generation());
         let span = Span {
             source: Source::Plain,
-            mapping_cursor: 0,
+            memo_cursor: 0,
             id,
             range,
             map_start: range.start(),
@@ -159,7 +159,7 @@ impl SpanIndex {
     }
 
     /// The owning Turn covers both reservation and restriction. No wider
-    /// mapping authority or intermediate observation escapes.
+    /// memo authority or intermediate observation escapes.
     pub(super) fn reserve_suffix(
         &mut self,
         nest: NestId,
@@ -304,8 +304,8 @@ impl SpanIndex {
 
     pub(crate) fn next_memo_slot(&mut self, id: SpanId, capacity: usize) -> Result<usize, Error> {
         let span = self.original(id)?;
-        let slot = span.mapping_cursor;
-        span.mapping_cursor = (slot + 1) % capacity;
+        let slot = span.memo_cursor;
+        span.memo_cursor = (slot + 1) % capacity;
         Ok(slot)
     }
 

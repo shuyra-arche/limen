@@ -91,7 +91,7 @@ impl Source {
         Ok(SourceUse {
             source: self,
             id: LinkId {
-                context,
+                deck: context,
                 generation,
                 source: PierId {
                     qualification: self.qualification.id(),
@@ -161,7 +161,7 @@ impl Binding {
         Self { logical, original }
     }
     pub(crate) fn context(self) -> DeckId {
-        self.logical.context()
+        self.logical.deck()
     }
     pub(crate) fn qualification(self) -> &'static Qualification {
         self.original.source.qualification()
@@ -205,7 +205,7 @@ impl Binding {
         self.original.state(held)?;
         held.access(self.logical.state())
             .expect("Nest")
-            .association(self.original.id)?;
+            .link(self.original.id)?;
         Ok(())
     }
     pub(crate) fn boot_words(
@@ -277,7 +277,7 @@ impl Binding {
             self.logical.check_open(held)?;
         }
         let state = held.access(self.logical.state()).expect("Nest");
-        state.association(self.original.id)?;
+        state.link(self.original.id)?;
         // Only these actual native paths require every retained view to be
         // stable before dispatch. Ordinary independent admission keeps its
         // original per-view checks and their error contract.
@@ -386,7 +386,7 @@ impl Association {
     }
     pub(crate) fn observe<R>(&self, native: impl FnOnce() -> R) -> Result<(Phase, R), Error> {
         self.binding.logical.state().acquire(|state| {
-            state.association(self.binding.original.id)?;
+            state.link(self.binding.original.id)?;
             Ok((state.deck_phase(self.context())?, native()))
         })?
     }
@@ -712,7 +712,7 @@ impl super::Custody<'_, '_> {
                 .share(processor, slot)
                 .map_err(Error::Switch)?;
             let id = LinkId {
-                context: self.context(),
+                deck: self.context(),
                 source: PierId {
                     qualification: qualification.id(),
                     slot: core::num::NonZeroUsize::new(core::ptr::from_ref(peer).addr())

@@ -195,7 +195,7 @@ fn check_record(
         receiver,
     }: Check,
 ) -> Result<(), Error> {
-    let store = &state.accesses;
+    let store = &state.uses;
     let exception = store.exception.original(id, receiver)?;
     let record = &exception.record;
     if record.state != spec.authority || record.range != spec.range || record.rights != rights {
@@ -224,14 +224,14 @@ enum CareUse {
 }
 
 fn care_use(state: &Maintained<'_>) -> Result<Option<CareUse>, Error> {
-    let Some(exception) = state.accesses.exception.current() else {
+    let Some(exception) = state.uses.exception.current() else {
         return match state.material {
             GeneralMaterial::Retained(_) => Ok(None),
             GeneralMaterial::WithCareReceiver | GeneralMaterial::Unmapped => Err(Error::Access),
         };
     };
     if !matches!(state.care.progress, RoundProgress::Quiescent { .. })
-        || !state.accesses.ordinary_empty()
+        || !state.uses.general_empty()
     {
         return Err(Error::Access);
     }
@@ -259,12 +259,12 @@ impl CellLocator {
         let state = self.maintained(held, spec.round)?;
         if state.phase() != (CarePhase::Quiescent { after: spec.after })
             || care_use(&state)?.is_some()
-            || !state.accesses.ordinary_empty()
+            || !state.uses.general_empty()
         {
             return Err(Error::Access);
         }
         check_mode(&state, rights)?;
-        let store = &state.accesses;
+        let store = &state.uses;
         let generation = store.exception.next()?;
         let slot = Slot::new(store.capacity()).expect("prepaid exception position");
         Ok(Plan {
@@ -293,7 +293,7 @@ impl CellLocator {
         let state = self
             .maintained(held, spec.round)
             .expect("preflighted round");
-        let store = state.accesses;
+        let store = state.uses;
         let (record, access) = UseRecord::prepare(id, spec.range, rights, spec.authority);
         store.exception.publish(Exception { record, receiver });
         IssuedUse {
@@ -390,10 +390,7 @@ impl CellLocator {
         if let Some(storage) = storage {
             *state.material = GeneralMaterial::Retained(storage);
         }
-        state
-            .accesses
-            .exception
-            .settle(access.id(), access.receiver);
+        state.uses.exception.settle(access.id(), access.receiver);
         state.care.progress = RoundProgress::Synchronizing {
             after: Some(access.id()),
         };
@@ -413,7 +410,7 @@ impl CellLocator {
         ) {
             return Err(Error::Scope);
         }
-        state.accesses.exception.original(access, receiver)?;
+        state.uses.exception.original(access, receiver)?;
         Ok(())
     }
 }
@@ -438,12 +435,12 @@ pub(in crate::basis) fn check_distinct<const N: usize>(
 pub(in crate::basis) fn accept_all<const N: usize>(
     held: &mut TurnAccess<'_>,
     cells: [CellLocator; N],
-    accesses: [IssuedUse; N],
+    issued: [IssuedUse; N],
 ) -> Result<[AdoptedUse; N], (Error, [IssuedUse; N])> {
     let checked = (|| {
         check_distinct(&cells)?;
         let mut uses: [Option<PreparedUse>; N] = [const { None }; N];
-        for (index, (cell, access)) in cells.into_iter().zip(&accesses).enumerate() {
+        for (index, (cell, access)) in cells.into_iter().zip(&issued).enumerate() {
             cell.check_acceptance(held, access.check())?;
             uses[index] = Some(
                 access
@@ -457,13 +454,13 @@ pub(in crate::basis) fn accept_all<const N: usize>(
     })();
     let uses = match checked {
         Ok(uses) => uses,
-        Err(error) => return Err((error, accesses)),
+        Err(error) => return Err((error, issued)),
     };
     // Distinct Cell slots and nonoverlapping extents were checked above.
     // Each exact physical permit was then checked against its Cell; a branch
     // cannot authorize two Cells. Their pools can still coincide, which is
     // why aggregate supply was checked separately before publication.
-    let mut accesses = accesses.into_iter();
+    let mut issued = issued.into_iter();
     let mut uses = uses.into_iter();
     Ok(core::array::from_fn(|index| {
         let registration = uses
@@ -473,7 +470,7 @@ pub(in crate::basis) fn accept_all<const N: usize>(
             .publish(held);
         cells[index].accept_work(
             held,
-            accesses.next().expect("checked original side"),
+            issued.next().expect("checked original side"),
             registration,
         )
     }))
@@ -484,19 +481,19 @@ pub(in crate::basis) fn accept_all<const N: usize>(
 pub(in crate::basis) fn cancel_all<const N: usize>(
     held: &mut TurnAccess<'_>,
     cells: [CellLocator; N],
-    accesses: [IssuedUse; N],
+    issued: [IssuedUse; N],
 ) -> Result<(), (Error, [IssuedUse; N])> {
     let checked = (|| {
         check_distinct(&cells)?;
-        for (cell, access) in cells.into_iter().zip(&accesses) {
+        for (cell, access) in cells.into_iter().zip(&issued) {
             cell.check_cancellation(held, access.check())?;
         }
         Ok(())
     })();
     if let Err(error) = checked {
-        return Err((error, accesses));
+        return Err((error, issued));
     }
-    for (cell, access) in cells.into_iter().zip(accesses) {
+    for (cell, access) in cells.into_iter().zip(issued) {
         cell.cancel_access(held, access);
     }
     Ok(())
@@ -511,11 +508,11 @@ pub(in crate::basis) fn cancel_all<const N: usize>(
 pub(in crate::basis) unsafe fn finish_all<const N: usize>(
     held: &mut TurnAccess<'_>,
     cells: [CellLocator; N],
-    accesses: [AdoptedUse; N],
+    adopted: [AdoptedUse; N],
 ) -> Result<(), (Error, [AdoptedUse; N])> {
     let checked = (|| {
         check_distinct(&cells)?;
-        for (cell, access) in cells.into_iter().zip(&accesses) {
+        for (cell, access) in cells.into_iter().zip(&adopted) {
             cell.check_finish(held, access.check())?;
             if !access.registration().registered(held)? {
                 return Err(Error::Scope);
@@ -524,9 +521,9 @@ pub(in crate::basis) unsafe fn finish_all<const N: usize>(
         Ok(())
     })();
     if let Err(error) = checked {
-        return Err((error, accesses));
+        return Err((error, adopted));
     }
-    for (cell, access) in cells.into_iter().zip(accesses) {
+    for (cell, access) in cells.into_iter().zip(adopted) {
         // Completion covers the entire batch, whose exact registrations were
         // checked above under this uninterrupted Turn.
         unsafe { cell.finish_access(held, access) };

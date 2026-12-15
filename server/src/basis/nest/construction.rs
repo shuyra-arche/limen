@@ -133,9 +133,9 @@ impl Default for NestClose {
 impl State {
     pub(crate) fn next_nest(&self, nest: &Nest) -> Result<NestId, Error> {
         if self.record.is_some()
-            || !self.contexts.is_empty()
+            || !self.decks.is_empty()
             || !self.address.spans.is_empty()
-            || !self.address.mappings.is_empty()
+            || !self.address.memos.is_empty()
         {
             return Err(Error::Busy);
         }
@@ -213,7 +213,7 @@ impl<'a> NestDestination<'a> {
 }
 
 impl Nest {
-    /// A native owner can create another Context without the Nest management
+    /// A native owner can create another Deck without the Nest management
     /// grant. Include the same original Origin in that owner's final Turn.
     pub(crate) fn plan_origin(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         if let Some(origin) = self
@@ -279,7 +279,7 @@ impl Nest {
         })?
     }
 
-    /// Publish a logical Context with its first grant and independent close position.
+    /// Publish a logical Deck with its first grant and independent close position.
     pub fn create_empty_deck(
         &self,
         management: HoldingAccess<NestManagement>,
@@ -300,7 +300,7 @@ impl Nest {
             let id = held
                 .access(&self.state)
                 .expect("original Nest")
-                .prepare_context(nest)?;
+                .prepare_deck(nest)?;
             let (grant, revoker) = initial.publish(self, held, DeckPermit::empty_management(id))?;
             held.access(&self.state)
                 .expect("original Nest")
@@ -309,7 +309,7 @@ impl Nest {
         })?
     }
 
-    /// After the exact Context closes, any successor can return its logical slot.
+    /// After the exact Deck closes, any successor can return its logical slot.
     pub fn retire_empty_deck(&self, id: DeckId) -> Result<(), Error> {
         self.state.acquire(|state| state.settle_rootless_deck(id))?
     }

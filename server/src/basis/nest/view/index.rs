@@ -10,26 +10,22 @@ use crate::{
 
 pub(super) struct ViewRecord {
     pub(super) id: ViewId,
-    pub(super) projection: View,
+    pub(super) view: View,
     span: Option<RegisteredUse>,
     previous: Option<ViewId>,
     pub(super) next: Option<ViewId>,
-    context_previous: Option<ViewId>,
-    context_next: Option<ViewId>,
+    deck_previous: Option<ViewId>,
+    deck_next: Option<ViewId>,
 }
 
 impl ViewRecord {
     pub(super) fn grants(&self) -> [Option<Registration>; 4] {
-        let projection = &self.projection;
+        let view = &self.view;
         [
-            projection
-                .authorization
-                .as_ref()
-                .map(RegisteredUse::locator),
+            view.authorization.as_ref().map(RegisteredUse::locator),
             self.span.as_ref().map(RegisteredUse::locator),
-            Some(projection.current.access.registration()),
-            projection
-                .target()
+            Some(view.current.access.registration()),
+            view.target()
                 .and_then(|target| target.replacement())
                 .map(|access| access.registration()),
         ]
@@ -65,16 +61,16 @@ impl ViewIndex {
 
     pub(in crate::basis::nest) fn prepare(
         &self,
-        mapping: MemoId,
-        context: DeckId,
+        memo: MemoId,
+        deck: DeckId,
     ) -> Result<ViewId, Error> {
         let position = self.records.next_key().map_err(|error| match error {
             ReserveError::IdentityExhausted => Error::Exhausted,
             _ => Error::Capacity,
         })?;
         Ok(ViewId {
-            mapping,
-            context,
+            memo,
+            deck,
             position,
         })
     }
@@ -111,157 +107,146 @@ impl ViewIndex {
 
 impl State {
     pub(crate) fn view_grants(&self, id: ViewId) -> Result<[Option<Registration>; 4], Error> {
-        Ok(self.projection_index.original(id)?.grants())
+        Ok(self.view_index.original(id)?.grants())
     }
 
     pub(crate) fn view_target(&self, nest: NestId, target: UseTarget) -> Option<ViewId> {
         let key = nest.use_identity::<ViewId>(target)?;
         let id = self
-            .projection_index
+            .view_index
             .by_key(Key::new((), key.slot(), key.generation()))?
             .id;
         (id.mapping().nest() == nest).then_some(id)
     }
     pub(crate) fn at_endpoints(
         &mut self,
-        mapping: MemoId,
-        context: DeckId,
+        memo: MemoId,
+        deck: DeckId,
     ) -> Result<Option<ViewId>, Error> {
-        let mut cursor = self.address.mappings.original(mapping)?.projection_head;
+        let mut cursor = self.address.memos.original(memo)?.view_head;
         while let Some(id) = cursor {
-            if id.context() == context {
+            if id.context() == deck {
                 return Ok(Some(id));
             }
-            cursor = self.projection_index.original(id)?.next;
+            cursor = self.view_index.original(id)?.next;
         }
         Ok(None)
     }
-    pub(crate) fn link_view(&mut self, id: ViewId, projection: View, span: Option<RegisteredUse>) {
+    pub(crate) fn link_view(&mut self, id: ViewId, view: View, span: Option<RegisteredUse>) {
         self.address
-            .mappings
+            .memos
             .original(id.mapping())
             .expect("retained Memo")
             .views
             .retain()
             .expect("preflighted additional View");
-        self.link_view_record(id, projection, span);
+        self.link_view_record(id, view, span);
     }
 
     pub(in crate::basis::nest) fn link_first_view(
         &mut self,
         id: ViewId,
-        projection: View,
+        view: View,
         span: Option<RegisteredUse>,
     ) {
-        let mapping = self
-            .address
-            .mappings
-            .original(id.mapping())
-            .expect("new Memo");
-        assert_eq!(
-            mapping.views.counts(),
-            (1, 1),
-            "new Memo owns its first View"
-        );
-        assert!(
-            mapping.projection_head.is_none(),
-            "first View has no predecessor"
-        );
-        self.link_view_record(id, projection, span);
+        let memo = self.address.memos.original(id.mapping()).expect("new Memo");
+        assert_eq!(memo.views.counts(), (1, 1), "new Memo owns its first View");
+        assert!(memo.view_head.is_none(), "first View has no predecessor");
+        self.link_view_record(id, view, span);
     }
 
-    fn link_view_record(&mut self, id: ViewId, projection: View, span: Option<RegisteredUse>) {
-        let mapping = self
+    fn link_view_record(&mut self, id: ViewId, view: View, span: Option<RegisteredUse>) {
+        let memo = self
             .address
-            .mappings
+            .memos
             .original(id.mapping())
             .expect("retained address");
-        let previous = mapping.projection_head;
+        let previous = memo.view_head;
         let next = if let Some(previous) = previous {
-            self.projection_index
+            self.view_index
                 .original(previous)
                 .expect("original head")
                 .next
         } else {
-            mapping.projection_head
+            memo.view_head
         };
         if previous.is_none() {
-            mapping.projection_head = Some(id);
+            memo.view_head = Some(id);
         }
-        let context_next = self.link_deck_view(id);
-        self.projection_index.publish(ViewRecord {
+        let deck_next = self.link_deck_view(id);
+        self.view_index.publish(ViewRecord {
             id,
-            projection,
+            view,
             span,
             previous,
             next,
-            context_previous: None,
-            context_next,
+            deck_previous: None,
+            deck_next,
         });
         if let Some(previous) = previous {
-            self.projection_index
+            self.view_index
                 .original_mut(previous)
                 .expect("predecessor")
                 .next = Some(id);
         }
         if let Some(next) = next {
-            self.projection_index
+            self.view_index
                 .original_mut(next)
                 .expect("successor")
                 .previous = Some(id);
         }
-        if let Some(next) = context_next {
-            self.projection_index
+        if let Some(next) = deck_next {
+            self.view_index
                 .original_mut(next)
-                .expect("Context successor")
-                .context_previous = Some(id);
+                .expect("Deck successor")
+                .deck_previous = Some(id);
         }
     }
     pub(crate) fn unlink_view(&mut self, id: ViewId) {
-        let record = self.projection_index.original(id).expect("settled view");
-        let (previous, next, context_previous, context_next) = (
+        let record = self.view_index.original(id).expect("settled view");
+        let (previous, next, deck_previous, deck_next) = (
             record.previous,
             record.next,
-            record.context_previous,
-            record.context_next,
+            record.deck_previous,
+            record.deck_next,
         );
-        let mapping = self
+        let memo = self
             .address
-            .mappings
+            .memos
             .original(id.mapping())
             .expect("retained address");
-        mapping.views.settle();
-        if mapping.projection_head == Some(id) {
-            mapping.projection_head = next;
+        memo.views.settle();
+        if memo.view_head == Some(id) {
+            memo.view_head = next;
         }
         if let Some(previous) = previous {
-            self.projection_index
+            self.view_index
                 .original_mut(previous)
                 .expect("predecessor")
                 .next = next;
         }
         if let Some(next) = next {
-            self.projection_index
+            self.view_index
                 .original_mut(next)
                 .expect("successor")
                 .previous = previous;
         }
-        if let Some(previous) = context_previous {
-            self.projection_index
+        if let Some(previous) = deck_previous {
+            self.view_index
                 .original_mut(previous)
-                .expect("Context predecessor")
-                .context_next = context_next;
+                .expect("Deck predecessor")
+                .deck_next = deck_next;
         }
-        if let Some(next) = context_next {
-            self.projection_index
+        if let Some(next) = deck_next {
+            self.view_index
                 .original_mut(next)
-                .expect("Context successor")
-                .context_previous = context_previous;
+                .expect("Deck successor")
+                .deck_previous = deck_previous;
         }
-        self.unlink_deck_view(id, context_next);
-        self.projection_index.reclaim(id);
+        self.unlink_deck_view(id, deck_next);
+        self.view_index.reclaim(id);
     }
     pub(crate) fn next_deck_view_link(&self, id: ViewId) -> Result<Option<ViewId>, Error> {
-        Ok(self.projection_index.original(id)?.context_next)
+        Ok(self.view_index.original(id)?.deck_next)
     }
 }

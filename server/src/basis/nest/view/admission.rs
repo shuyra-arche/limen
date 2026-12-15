@@ -1,4 +1,4 @@
-//! Exact live projection admission and complete bounded Context discovery.
+//! Exact live view admission and complete bounded Deck discovery.
 use super::{View, ViewEdit, ViewId, ViewPhase};
 use crate::{
     basis::{
@@ -18,18 +18,18 @@ use core::ptr;
 // wave may retain a fourth. The recovery source owns two founding pins.
 pub(crate) const ACTIVE_VIEW_TURNS: usize = 3 + BoundSource::TURNS + 3 * CHAIN_TURNS;
 pub(crate) const ACTIVE_VIEW_PINS: usize = BoundSource::PINS + 3 * HOLDING_PINS;
-pub(crate) const PROJECTION_TURNS: usize = 3 + BoundSource::TURNS + 4 * CHAIN_TURNS;
-pub(crate) const PROJECTION_PINS: usize = BoundSource::PINS + 4 * HOLDING_PINS;
+pub(crate) const VIEW_TURNS: usize = 3 + BoundSource::TURNS + 4 * CHAIN_TURNS;
+pub(crate) const VIEW_PINS: usize = BoundSource::PINS + 4 * HOLDING_PINS;
 
 impl NestLocator {
     pub(crate) fn require_deck(
         self,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
-        context: DeckId,
+        deck: DeckId,
     ) -> Result<(), Error> {
         held.access(self.state())
             .expect("original Nest")
-            .deck_phase(context)?;
+            .deck_phase(deck)?;
         Ok(())
     }
 
@@ -42,8 +42,8 @@ impl NestLocator {
         operation: impl FnOnce(ViewEdit<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let original = self.view_admission(id)?;
-        let mut workspace = TurnWorkspace::<PROJECTION_TURNS>::new();
-        let mut pins = [const { None }; PROJECTION_PINS];
+        let mut workspace = TurnWorkspace::<VIEW_TURNS>::new();
+        let mut pins = [const { None }; VIEW_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(self.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
@@ -55,9 +55,9 @@ impl NestLocator {
 
     pub(crate) fn view_admission(self, id: ViewId) -> Result<ViewAdmission, Error> {
         self.state().acquire(|state| {
-            let placement = state.address.mappings.original(id.mapping())?.placement;
-            let record = state.projection_index.original(id)?;
-            let view = &record.projection;
+            let placement = state.address.memos.original(id.mapping())?.placement;
+            let record = state.view_index.original(id)?;
+            let view = &record.view;
             let phase = view.phase();
             let grants = if phase == ViewPhase::Removing {
                 [None; 4]
@@ -124,7 +124,7 @@ impl ViewAdmission {
 
     // A phase transition may keep the exact material. Only admission of a
     // stable Deck requires an Active snapshot and an Active current View.
-    fn matches_projection(&self, view: &View) -> bool {
+    fn matches_view(&self, view: &View) -> bool {
         ptr::eq(view.qualification, self.qualification)
             && view.revision() == self.revision
             && view.current.access.id() == self.access
@@ -140,12 +140,12 @@ impl ViewAdmission {
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
         revision: u64,
     ) -> Result<bool, Error> {
-        self.inspect_open(binding, held, Error::Shut, |projection| {
-            let current = projection.current.revision == revision;
-            let pending = projection
+        self.inspect_open(binding, held, Error::Shut, |view| {
+            let current = view.current.revision == revision;
+            let pending = view
                 .target()
                 .is_some_and(|target| target.revision == revision);
-            match projection.phase() {
+            match view.phase() {
                 ViewPhase::Active if current => Ok(true),
                 ViewPhase::Installing if current => Ok(false),
                 ViewPhase::Protecting if current || pending => Ok(false),
@@ -178,15 +178,16 @@ impl ViewAdmission {
         source: crate::basis::nest::PierId,
         reservation: Option<crate::basis::nest::LinkId>,
     ) -> Result<bool, Error> {
-        self.with_refreshed_view(binding, held, qualification, |view, _| {
-            if !view.projection.current.access.admits_requester(
-                self.id.context(),
-                source,
-                reservation,
-            ) {
+        self.with_refreshed_view(binding, held, qualification, |edit, _| {
+            if !edit
+                .view
+                .current
+                .access
+                .admits_pier(self.id.context(), source, reservation)
+            {
                 return Err(Error::Scope);
             }
-            Ok(view.projection.phase() == ViewPhase::Active)
+            Ok(edit.view.phase() == ViewPhase::Active)
         })
     }
 
@@ -199,11 +200,11 @@ impl ViewAdmission {
         qualification: &'static Qualification,
         operation: impl FnOnce(ViewEdit<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        self.join(binding, held, qualification, |mut view, cell, open| {
+        self.join(binding, held, qualification, |mut edit, cell, open| {
             if !open {
-                view.remove();
+                edit.remove();
             }
-            operation(view, cell)
+            operation(edit, cell)
         })
     }
 
@@ -216,11 +217,11 @@ impl ViewAdmission {
         closed: Error,
         observe: impl FnOnce(&View) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        self.join(binding, held, self.qualification, |view, _, open| {
+        self.join(binding, held, self.qualification, |edit, _, open| {
             if !open {
                 return Err(closed);
             }
-            observe(view.projection())
+            observe(edit.view())
         })
     }
 
@@ -258,32 +259,32 @@ impl ViewAdmission {
         let (state, mut cell) = slot.together(held, binding.state());
         let parent = state.record(binding.id())?;
         // The original v2 address owner may continue its existing Span while
-        // its Context stays Open. General domains acquire no such permission.
+        // its Deck stays Open. General domains acquire no such permission.
         let nest_open = parent.phase == Phase::Living
             || (parent.domain.is_none() && parent.phase == Phase::Closing);
-        let mapping = state.address.mappings.original(id.mapping())?;
-        let (placement, range) = (mapping.placement, mapping.range);
+        let memo = state.address.memos.original(id.mapping())?;
+        let (placement, range) = (memo.placement, memo.range);
         let placement_open = match placement.check(state, binding.id(), range) {
             Ok(()) => true,
             Err(Error::Shut) => false,
             Err(error) => return Err(error),
         };
-        let context_open = state.deck_phase(id.context())? == Phase::Living;
+        let deck_open = state.deck_phase(id.context())? == Phase::Living;
         let current_grants = state.view_grants(id)?;
         let current_custody = state.custody_position(id.context())?;
-        let mapping = state.original_view(id)?;
-        if current_custody != Some(mapping.projection.effect_position().custody)
-            || mapping.projection.effect_position().projection != id
-            || !self.matches_projection(mapping.projection)
+        let edit = state.original_view(id)?;
+        if current_custody != Some(edit.view.effect_position().custody)
+            || edit.view.effect_position().view != id
+            || !self.matches_view(edit.view)
             || (self.phase != ViewPhase::Removing && current_grants != self.grants)
         {
             return Err(Error::Busy);
         }
         let matches_scope =
             |access: &AdoptedUse| access.matches_scope(id.context(), qualification.id());
-        if !matches_scope(&mapping.projection.current.access)
-            || mapping
-                .projection
+        if !matches_scope(&edit.view.current.access)
+            || edit
+                .view
                 .target()
                 .and_then(|target| target.replacement())
                 .is_some_and(|access| !matches_scope(access))
@@ -291,28 +292,28 @@ impl ViewAdmission {
             return Err(Error::Scope);
         }
         let open = scope_open
-            && context_open
+            && deck_open
             && grant_open
             && nest_open
             && placement_open
-            && mapping.memo_open()
-            && mapping
-                .projection
+            && edit.memo_open()
+            && edit
+                .view
                 .current
                 .access
                 .admission_open(&cell)
                 .map_err(Error::Cell)?;
-        operation(mapping, &mut cell, open)
+        operation(edit, &mut cell, open)
     }
 }
 
 /// Unit publication uses the current three-view supervisor profile.
-/// Other source admissions supply their actual prepaid projection bound.
+/// Other source admissions supply their actual prepaid view bound.
 pub(crate) const UNIT_VIEW_LIMIT: usize = 3;
 
-/// Bounded discovery, not an authority or a second projection directory.
+/// Bounded discovery, not an authority or a second view directory.
 pub(crate) struct DeckViews<const N: usize> {
-    projections: [Option<ViewAdmission>; N],
+    views: [Option<ViewAdmission>; N],
     qualification: &'static Qualification,
 }
 
@@ -330,18 +331,18 @@ impl DeckLocator {
     ) -> Result<DeckViews<N>, Error> {
         let (count, mut next) = self.state().acquire(|state| {
             Ok::<_, Error>((
-                state.view_count(self.context())?,
-                state.deck_view(self.context())?,
+                state.view_count(self.deck())?,
+                state.deck_view(self.deck())?,
             ))
         })??;
         if count > N {
             return Err(Error::Capacity);
         }
         let mut views = DeckViews {
-            projections: [None; N],
+            views: [None; N],
             qualification,
         };
-        for entry in &mut views.projections {
+        for entry in &mut views.views {
             let Some(id) = next else {
                 break;
             };
@@ -353,7 +354,7 @@ impl DeckLocator {
         if next.is_some() {
             return Err(Error::Capacity);
         }
-        if views.projections.iter().flatten().count() != count {
+        if views.views.iter().flatten().count() != count {
             return Err(Error::Busy);
         }
         Ok(views)
@@ -366,7 +367,7 @@ impl<const N: usize> DeckViews<N> {
         plan: &mut crate::utils::sync::treaty::TurnPlan<'_, '_>,
     ) -> Result<(), Error> {
         self.qualification.plan(plan)?;
-        for view in self.projections.iter().flatten() {
+        for view in self.views.iter().flatten() {
             // A nonactive snapshot cannot admit a new subject. Do not
             // budget its pending protection paths as stable views, but leave
             // the rejection to the protected logical check below.
@@ -378,18 +379,18 @@ impl<const N: usize> DeckViews<N> {
     }
 
     fn check_set(&self, binding: DeckLocator, state: &mut State) -> Result<(), Error> {
-        if state.view_count(binding.context())? != self.projections.iter().flatten().count() {
+        if state.view_count(binding.deck())? != self.views.iter().flatten().count() {
             return Err(Error::Busy);
         }
-        let mut next = state.deck_view(binding.context())?;
-        for candidate in self.projections.iter().flatten() {
+        let mut next = state.deck_view(binding.deck())?;
+        for candidate in self.views.iter().flatten() {
             if next != Some(candidate.id) {
                 return Err(Error::Busy);
             }
-            let record = state.projection_index.original(candidate.id)?;
+            let record = state.view_index.original(candidate.id)?;
             if candidate.phase != ViewPhase::Active
-                || record.projection.phase() != ViewPhase::Active
-                || !candidate.matches_projection(&record.projection)
+                || record.view.phase() != ViewPhase::Active
+                || !candidate.matches_view(&record.view)
                 || record.grants() != candidate.grants
             {
                 return Err(Error::Busy);
@@ -413,23 +414,23 @@ impl<const N: usize> DeckViews<N> {
         self.qualification.check_open(held)?;
         let state = held.access(binding.state()).expect("original Nest");
         self.check_set(binding, state)?;
-        state.check_shared_dispatch(binding.context())?;
-        for candidate in self.projections.iter().flatten() {
+        state.check_shared_dispatch(binding.deck())?;
+        for candidate in self.views.iter().flatten() {
             let audiences = candidate.with_refreshed_view(
                 binding.nest,
                 held,
                 self.qualification,
-                |view, _| {
-                    if view.projection.phase() != ViewPhase::Active {
+                |edit, _| {
+                    if edit.view.phase() != ViewPhase::Active {
                         return Err(Error::Shut);
                     }
-                    Ok(view.projection.current.access.audiences())
+                    Ok(edit.view.current.access.audiences())
                 },
             )?;
             let state = held.access(binding.state()).expect("original Nest");
             for audience in audiences {
                 let required =
-                    state.source_audience(binding.context(), self.qualification, audience)?;
+                    state.source_audience(binding.deck(), self.qualification, audience)?;
                 if !audience.covers(required) {
                     return Err(Error::Scope);
                 }
@@ -439,21 +440,21 @@ impl<const N: usize> DeckViews<N> {
     }
 
     /// The current independent native root has at most one leaf position.
-    /// Bind must match the entire logical set, not just a supplied projection.
+    /// Bind must match the entire logical set, not just a supplied view.
     pub(crate) fn refresh_for_single_source(
         &self,
         binding: DeckLocator,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
         expected: Option<ViewId>,
-        association: crate::basis::nest::LinkId,
+        link: crate::basis::nest::LinkId,
     ) -> Result<(), Error> {
         self.qualification.check_open(held)?;
         let state = held.access(binding.state()).expect("original Nest");
         self.check_set(binding, state)?;
-        if state.deck_unit_count(binding.context())? != 0 {
+        if state.deck_unit_count(binding.deck())? != 0 {
             return Err(Error::Scope);
         }
-        let mut candidates = self.projections.iter().flatten();
+        let mut candidates = self.views.iter().flatten();
         match (expected, candidates.next()) {
             (None, None) => Ok(()),
             (Some(id), Some(candidate)) if id == candidate.id && candidates.next().is_none() => {
@@ -461,8 +462,8 @@ impl<const N: usize> DeckViews<N> {
                     binding.nest,
                     held,
                     self.qualification,
-                    association.source(),
-                    Some(association),
+                    link.source(),
+                    Some(link),
                 )? {
                     return Err(Error::Shut);
                 }
@@ -483,17 +484,17 @@ impl<const N: usize> DeckViews<N> {
     ) -> Result<(), Error> {
         self.qualification.check_open(held)?;
         let state = held.access(binding.state()).expect("original Nest");
-        if state.view_count(binding.context())? != self.projections.iter().flatten().count() {
+        if state.view_count(binding.deck())? != self.views.iter().flatten().count() {
             return Err(Error::Busy);
         }
-        for view in self.projections.iter().flatten() {
-            binding.nest.require_deck(held, binding.context())?;
+        for view in self.views.iter().flatten() {
+            binding.nest.require_deck(held, binding.deck())?;
             if view.phase != ViewPhase::Active {
                 // No physical path for this snapshot was planned. Under
                 // the original Nest, distinguish a stable refusal from a
                 // revision which requires rediscovery before admission.
                 let state = held.access(binding.state()).expect("original Nest");
-                let current = state.original_view(view.id)?.projection.phase();
+                let current = state.original_view(view.id)?.view.phase();
                 return Err(if current == ViewPhase::Active {
                     Error::Busy
                 } else {
@@ -501,11 +502,11 @@ impl<const N: usize> DeckViews<N> {
                 });
             }
             view.with_refreshed_view(binding.nest, held, self.qualification, |record, _| {
-                if record.projection.phase() != ViewPhase::Active {
+                if record.view.phase() != ViewPhase::Active {
                     return Err(Error::Shut);
                 }
-                if !record.projection.current.access.admits_unit(
-                    binding.context(),
+                if !record.view.current.access.admits_unit(
+                    binding.deck(),
                     self.qualification.id(),
                     unit,
                 ) {

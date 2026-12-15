@@ -99,7 +99,7 @@ impl ResidentPage<'_> {
         held: &mut TurnAccess<'_>,
         extent: ByteLength,
         target: ByteRange,
-        region: Slice,
+        slice: Slice,
     ) -> Result<(), Error> {
         let window = self.window;
         let size = window.flat.granule.get();
@@ -116,14 +116,14 @@ impl ResidentPage<'_> {
             .start()
             .advance(limen_treaty::model::PageCount::new(offset / size))
             .ok_or(Error::Scope)?;
-        self.validate_page(held, page, region)
+        self.validate_page(held, page, slice)
     }
 
     fn validate_page(
         &self,
         held: &mut TurnAccess<'_>,
         page: PageOffset,
-        region: Slice,
+        slice: Slice,
     ) -> Result<(), Error> {
         let window = self.window;
         let size = window.flat.granule.get();
@@ -132,17 +132,17 @@ impl ResidentPage<'_> {
             .ok_or(Error::Scope)?;
         if !window.pages.covers(page_range)
             || self.at.start != page
-            || region.bytes.start().get() != 0
-            || region.bytes.length().get() != size
+            || slice.bytes.start().get() != 0
+            || slice.bytes.length().get() != size
         {
             return Err(Error::Scope);
         }
         window.validate(held)?;
         let state = window.flat.locked(held)?;
-        let holding = state.original(self.at)?;
-        if holding.cell.id() != region.cell
-            || holding.range != page_range
-            || holding.residence() != Some(Residence::Resident(self.publication))
+        let slot = state.original(self.at)?;
+        if slot.cell.id() != slice.cell
+            || slot.range != page_range
+            || slot.residence() != Some(Residence::Resident(self.publication))
         {
             return Err(Error::Scope);
         }
@@ -322,7 +322,7 @@ impl BoundSource {
         &self,
         held: &mut TurnAccess<'_>,
         page: PageOffset,
-        region: Slice,
+        slice: Slice,
         at: HeldAt,
         publication: Publication,
     ) -> Result<(), Error> {
@@ -334,7 +334,7 @@ impl BoundSource {
             select: self.select,
         }
         .page(at, publication)
-        .validate_page(held, page, region)
+        .validate_page(held, page, slice)
     }
     pub(in crate::basis) fn open(&self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
         match self.validate(held) {

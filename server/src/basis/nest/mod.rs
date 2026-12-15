@@ -1,4 +1,4 @@
-//! Logical address-space ownership and exact Context identity.
+//! Logical address-space ownership and exact Deck identity.
 
 mod address;
 mod authority;
@@ -118,8 +118,8 @@ pub(crate) struct State {
     recovery: RecoveryState,
     generation: Option<Generation>,
     record: Option<Record>,
-    contexts: Decks,
-    projection_index: ViewIndex,
+    decks: Decks,
+    view_index: ViewIndex,
 }
 
 pub(crate) struct Record {
@@ -177,20 +177,20 @@ impl State {
         if record.phase != Phase::Draining || record.recoverable_refs != 0 {
             return Err(Error::Busy);
         }
-        let mapping = self.address.mappings.next_retirement();
-        if let Some(id) = mapping {
-            self.address.mappings.close(id)?;
+        let memo = self.address.memos.next_retirement();
+        if let Some(id) = memo {
+            self.address.memos.close(id)?;
         }
         let span = self
             .address
             .spans
             .next_retirement()
             .and_then(|(id, phase, range)| {
-                (phase == SpanPhase::Open || !self.address.mappings.overlaps(range))
+                (phase == SpanPhase::Open || !self.address.memos.overlaps(range))
                     .then_some((id, phase))
             });
         self.drain_rootless_deck(nest)?;
-        Ok((mapping, span))
+        Ok((memo, span))
     }
 
     pub(crate) fn check_span_release(&mut self, id: SpanId) -> Result<(), Error> {
@@ -198,7 +198,7 @@ impl State {
         if span.phase != SpanPhase::Shutting {
             return Err(Error::State);
         }
-        if self.address.mappings.overlaps(span.range) {
+        if self.address.memos.overlaps(span.range) {
             return Err(Error::Busy);
         }
         Ok(())
@@ -208,22 +208,22 @@ impl State {
 impl Nest {
     pub fn new<const S: usize, const M: usize, const P: usize, const C: usize, const A: usize>(
         spans: &'static mut SpanStorage<S>,
-        mappings: &'static mut MemoStorage<M>,
-        projections: &'static mut ViewStorage<P>,
-        contexts: &'static mut DeckStorage<C>,
-        associations: &'static mut LinkStorage<A>,
+        memos: &'static mut MemoStorage<M>,
+        views: &'static mut ViewStorage<P>,
+        decks: &'static mut DeckStorage<C>,
+        links: &'static mut LinkStorage<A>,
     ) -> Result<Self, Error> {
-        let address = Address::new(spans, mappings)?;
-        let projection_index = ViewIndex::new(projections)?;
-        let contexts = Decks::new(contexts, associations)?;
+        let address = Address::new(spans, memos)?;
+        let view_index = ViewIndex::new(views)?;
+        let decks = Decks::new(decks, links)?;
         Ok(Self {
             state: TurnLock::new(State {
                 address,
                 recovery: RecoveryState::new(),
                 generation: None,
                 record: None,
-                contexts,
-                projection_index,
+                decks,
+                view_index,
             }),
         })
     }
@@ -269,7 +269,7 @@ impl Nest {
                 return Ok(Progress::Pending);
             }
             if !state.address.spans.is_empty()
-                || !state.address.mappings.is_empty()
+                || !state.address.memos.is_empty()
                 || state.has_exclusions()
             {
                 return Ok(Progress::Pending);
@@ -281,7 +281,7 @@ impl Nest {
 }
 
 /// Both coordinates are byte offsets of equal width. Interpretation and
-/// authority still require the selected Nest and its original live context.
+/// authority still require the selected Nest and its original live deck.
 pub fn logical_range(range: metal::model::InternalRange) -> NestRange {
     use limen_treaty::model::NestAddress;
     NestRange::new(

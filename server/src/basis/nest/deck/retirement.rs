@@ -22,7 +22,7 @@ impl State {
 
     fn settle_deck(&mut self, id: DeckId, custody: Option<Slot>) -> Result<(), Error> {
         // The provider settles its own exclusions before returning custody.
-        // A requester's independent exclusion may retain this generation's
+        // A pier's independent exclusion may retain this generation's
         // range after the External tree and Deck themselves have returned.
         let record = self.deck_record(id)?;
         record.gate.check_draining()?;
@@ -30,7 +30,7 @@ impl State {
         if record.custody != custody {
             return Err(Error::Busy);
         }
-        self.contexts.index.settle(self.contexts.index.key(id));
+        self.decks.index.settle(self.decks.index.key(id));
         Ok(())
     }
 
@@ -48,7 +48,7 @@ impl State {
     }
     /// Inspect one logical position; actual owners independently finish native work.
     pub(crate) fn drain_rootless_deck(&mut self, nest: NestId) -> Result<bool, Error> {
-        let index = &mut self.contexts.index;
+        let index = &mut self.decks.index;
         if index.live == 0 {
             return Ok(false);
         }

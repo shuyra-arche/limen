@@ -47,18 +47,18 @@ impl PierId {
     }
 }
 
-/// The exact association of a qualified requester with a Context. A prepaid
+/// The exact link of a qualified pier with a Deck. A prepaid
 /// reservation names this same identity before the original binding begins.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LinkId {
-    pub(crate) context: DeckId,
+    pub(crate) deck: DeckId,
     pub(crate) source: PierId,
     pub(crate) generation: Generation,
 }
 
 impl LinkId {
     pub fn context(self) -> DeckId {
-        self.context
+        self.deck
     }
 
     pub fn source(self) -> PierId {

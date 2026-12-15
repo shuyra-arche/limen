@@ -70,7 +70,7 @@ pub unsafe fn attach<'control, 'scope>(
     plan.acquire(mode, |held| {
         let grant = management.resolve_distribution(held).map_err(Error::Pend)?;
         let state = held.access(&nest.state).expect("original Nest");
-        let id = state.prepare_context(grant.id())?;
+        let id = state.prepare_deck(grant.id())?;
         let association = state.prepare_link()?;
         let original = source.prepare(held, id)?;
         if control.current() != Some(native) || !native.is_current() {
@@ -81,7 +81,7 @@ pub unsafe fn attach<'control, 'scope>(
         original.install(held, native);
         let local = Slot::new(0).expect("one original path");
         let state = held.access(&nest.state).expect("original Nest");
-        state.publish_context(id, local);
+        state.publish_deck(id, local);
         state.attach_link(association, original.id, None);
         Ok((
             Custody::new(
@@ -118,7 +118,7 @@ impl Custody<'_, '_> {
         let native = self.retained_binding().native_held(held, false)?;
         let state = held.access(self.locator().state()).expect("original Nest");
         self.check(state)?;
-        state.association(self.payload.source.id)?;
+        state.link(self.payload.source.id)?;
         if native.root().is_some() {
             return Err(Error::Scope);
         }
@@ -383,8 +383,8 @@ impl Custody<'_, '_> {
             if !native.is_current() {
                 return Err(Error::Scope);
             }
-            admission.with_refreshed_view(binding, held, qualification, |view, _| {
-                let original = view.projection();
+            admission.with_refreshed_view(binding, held, qualification, |edit, _| {
+                let original = edit.view();
                 if original.phase() != ViewPhase::Active {
                     return Err(Error::Shut);
                 }
@@ -421,8 +421,8 @@ impl Custody<'_, '_> {
         let phase = plan.acquire(mode, |held| {
             self.check(held.access(binding.state()).expect("Nest"))?;
             self.retained_native_held(held)?;
-            admission.with_refreshed_view(binding, held, qualification, |view, _| {
-                Ok(view.projection().phase())
+            admission.with_refreshed_view(binding, held, qualification, |edit, _| {
+                Ok(edit.view().phase())
             })
         })??;
         if phase == ViewPhase::Active {
@@ -439,6 +439,6 @@ impl Custody<'_, '_> {
         let rights = binding
             .state()
             .acquire(|state| Ok::<_, Error>(state.view_observation(id)?.rights))??;
-        binding.settle_projection(id, range, None, physical, rights, mode)
+        binding.settle_view(id, range, None, physical, rights, mode)
     }
 }

@@ -173,13 +173,13 @@ impl Custody<'_, '_> {
                 let id = held
                     .access(locator.state())
                     .expect("Nest")
-                    .prepare_context(locator.id())?;
+                    .prepare_deck(locator.id())?;
                 let (grant, revoker) =
                     initial.publish(self.nest(), held, DeckPermit { id, rights })?;
                 let position = Slot::new(0).expect("one original root");
                 held.access(locator.state())
                     .expect("Nest")
-                    .publish_context(id, position);
+                    .publish_deck(id, position);
                 let custody = super::super::Custody::new(
                     locator,
                     id,

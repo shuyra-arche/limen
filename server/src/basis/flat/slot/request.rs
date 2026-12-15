@@ -1,4 +1,4 @@
-//! Resident request and result storage for Ordinary Holding operations.
+//! Resident request and result storage for Ordinary Slot operations.
 
 use core::{fmt, ptr};
 
@@ -183,7 +183,7 @@ impl HoldingRequest {
         }))
     }
 
-    /// Reserve a fresh request before any Holding or Cell effect. The owner
+    /// Reserve a fresh request before any Slot or Cell effect. The owner
     /// keeps its exact ticket when invoking the business operation.
     pub fn prepare(
         &'static self,

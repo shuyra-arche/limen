@@ -88,24 +88,24 @@ impl<Target> ViewStage<Target> {
 /// One independently identified View between the exact endpoints.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ViewId {
-    pub(super) mapping: MemoId,
-    pub(super) context: DeckId,
+    pub(super) memo: MemoId,
+    pub(super) deck: DeckId,
     pub(super) position: Key<()>,
 }
 
 impl ViewId {
     pub fn mapping(self) -> MemoId {
-        self.mapping
+        self.memo
     }
     pub fn context(self) -> DeckId {
-        self.context
+        self.deck
     }
     pub(super) fn accepts_target(nest: NestId, target: UseTarget) -> bool {
         nest.use_identity::<Self>(target).is_some()
     }
     pub(crate) fn target(self) -> UseTarget {
         NestId::use_target::<Self>(Key::new(
-            self.mapping.nest(),
+            self.memo.nest(),
             self.position.slot(),
             self.position.generation(),
         ))
@@ -142,7 +142,7 @@ pub(crate) struct View {
     pub(super) retirement: Option<&'static ViewRetirement>,
     pub(super) authorization: Option<RegisteredUse>,
     pub(super) qualification: &'static Qualification,
-    // The owning Context supplies the custody position and the View supplies the generation.
+    // The owning Deck supplies the custody position and the View supplies the generation.
     pub(super) effect: EffectPosition,
 }
 

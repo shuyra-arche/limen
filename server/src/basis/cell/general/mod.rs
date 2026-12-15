@@ -1,16 +1,16 @@
-use self::usage::OrdinaryAccesses;
+use self::usage::GeneralUses;
 use super::{Error, Generation, Plot, RetainedRange};
 
 pub(super) struct GeneralStorage {
     pub(super) record: Option<GeneralRecord>,
-    pub(super) accesses: OrdinaryAccesses,
+    pub(super) uses: GeneralUses,
 }
 
 pub(super) struct GeneralRecord {
-    pub(super) allocation: Plot,
+    pub(super) plot: Plot,
     pub(super) storage: Material,
     pub(super) admission: Admission,
-    pub(super) last_maintenance: Option<Generation>,
+    pub(super) last_care: Option<Generation>,
 }
 
 impl GeneralStorage {
@@ -32,15 +32,15 @@ pub(super) enum Admission {
 
 pub(super) enum Material {
     Retained(RetainedRange<'static>),
-    /// The Cell retains only its physical disposition. All byte accesses
-    /// require an independently registered Context mapping.
+    /// The Cell retains only its physical disposition. All byte uses
+    /// require an independently registered Deck mapping.
     Unmapped,
     WithCareReceiver,
 }
 
 mod construction;
+pub(super) use construction::GeneralPublication;
 pub(in crate::basis) use construction::InitializedCell;
-pub(super) use construction::OrdinaryPublication;
 pub(in crate::basis) mod care;
 pub(in crate::basis) mod conversion;
 pub mod direct;

@@ -1,8 +1,8 @@
-//! Prepaid address exclusion retained independently of the original projection.
+//! Prepaid address exclusion retained independently of the original view.
 use super::{DeckId, Error, Nest, NestId, Phase, PierId, State, ViewId};
 use limen_treaty::model::NestRange;
 
-/// The projection identifies its exact generation and the source its original
+/// The view identifies its exact generation and the source its original
 /// permanent control position. The source remains reserved until this duty ends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Exclusion {
@@ -73,12 +73,12 @@ impl State {
         self.address.exclusions.iter().any(Option::is_some)
     }
 
-    pub(crate) fn has_deck_exclusions(&self, context: DeckId) -> bool {
+    pub(crate) fn has_deck_exclusions(&self, deck: DeckId) -> bool {
         self.address
             .exclusions
             .iter()
             .flatten()
-            .any(|duty| duty.projection.context() == context)
+            .any(|duty| duty.projection.context() == deck)
     }
 
     pub(crate) fn vacant_exclusion(&self) -> Result<usize, Error> {
@@ -97,23 +97,23 @@ impl State {
     /// its original native owner and operation authority in this Turn.
     pub(crate) fn prepay_disjoint_exclusion(
         &mut self,
-        projection: ViewId,
+        view: ViewId,
         source: PierId,
     ) -> Result<Exclusion, Error> {
-        let context = projection.context();
-        if self.record(context.nest())?.phase != Phase::Living
-            || self.deck_phase(context)? != Phase::Living
+        let deck = view.context();
+        if self.record(deck.nest())?.phase != Phase::Living
+            || self.deck_phase(deck)? != Phase::Living
         {
             return Err(Error::Shut);
         }
         let position = self.vacant_exclusion()?;
-        if !self.view_retained(projection)? {
+        if !self.view_retained(view)? {
             return Err(Error::Gone);
         }
-        let range = self.memo_range(projection.mapping())?;
+        let range = self.memo_range(view.mapping())?;
         self.allows_new_effect(range)?;
         let duty = Exclusion {
-            projection,
+            projection: view,
             range,
             source,
         };

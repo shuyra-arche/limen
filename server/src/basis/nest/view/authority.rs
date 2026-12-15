@@ -9,9 +9,9 @@ use crate::basis::nest::{
 use crate::basis::pend::HoldingAccess;
 use limen_treaty::model::NestRange;
 
-/// Selection by the original address owner of one projection and one revision.
+/// Selection by the original address owner of one view and one revision.
 /// The receiving provider validates the operation holding
-/// together with the live projection dependencies when admitting the change.
+/// together with the live view dependencies when admitting the change.
 #[derive(Clone, Copy)]
 pub struct ProtectRequest {
     pub(crate) completion: Option<&'static ProtectCompletion>,
@@ -34,54 +34,54 @@ impl ProtectRequest {
     }
 }
 
-/// An independently checked original requester scope for native mapping providers.
+/// An independently checked original pier scope for native memo providers.
 #[derive(Clone, Copy)]
-pub(crate) struct RequesterAudience(cell::Audience);
+pub(crate) struct PierAudience(cell::Audience);
 
-impl RequesterAudience {
+impl PierAudience {
     pub(crate) fn into_audience(self) -> cell::Audience {
         self.0
     }
 
-    pub(crate) fn qualified(context: DeckId, scope: QualificationId) -> Self {
-        Self(cell::Audience::qualified_sources(context, scope))
+    pub(crate) fn qualified(deck: DeckId, scope: QualificationId) -> Self {
+        Self(cell::Audience::qualified_sources(deck, scope))
     }
 
-    pub(crate) fn slot(context: DeckId, slot: PierId) -> Self {
-        Self(cell::Audience::selected_source(context, slot))
+    pub(crate) fn slot(deck: DeckId, slot: PierId) -> Self {
+        Self(cell::Audience::selected_source(deck, slot))
     }
 
-    pub(crate) fn association(original: LinkId) -> Self {
+    pub(crate) fn link(original: LinkId) -> Self {
         Self(cell::Audience::reserved_source(original))
     }
 }
 
 pub(crate) struct ViewEdit<'a> {
     pub(crate) stack_payload: bool,
-    pub(super) mapping: &'a mut Memo,
+    pub(super) memo: &'a mut Memo,
     pub(crate) placement: Placement,
     pub(crate) range: NestRange,
-    pub(super) projection: &'a mut View,
+    pub(super) view: &'a mut View,
 }
 
 impl ViewEdit<'_> {
-    pub(crate) fn projection(&self) -> &View {
-        self.projection
+    pub(crate) fn view(&self) -> &View {
+        self.view
     }
 
     /// The native owner has confirmed this exact effect under the joined
-    /// projection gates. Only the original Installing view can activate.
+    /// view gates. Only the original Installing view can activate.
     pub(crate) fn activate(&mut self) {
-        self.projection.activate();
+        self.view.activate();
     }
 
     pub(super) fn memo_open(&self) -> bool {
-        self.mapping.admits_project()
+        self.memo.admits_project()
     }
 
     pub(crate) fn remove(&mut self) {
-        if self.projection.stage.remove() {
-            self.mapping.views.begin_removal();
+        if self.view.stage.remove() {
+            self.memo.views.begin_removal();
         }
     }
 }

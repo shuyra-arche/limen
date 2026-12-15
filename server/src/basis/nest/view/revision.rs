@@ -1,7 +1,7 @@
 //! Sole admission and completion of an original logical protection revision.
 use super::{
-    EffectPosition, PROJECTION_PINS, PROJECTION_TURNS, ProtectRequest, View, ViewEdit, ViewId,
-    ViewPhase, ViewProgress,
+    EffectPosition, ProtectRequest, VIEW_PINS, VIEW_TURNS, View, ViewEdit, ViewId, ViewPhase,
+    ViewProgress,
 };
 use crate::{
     basis::{
@@ -66,27 +66,23 @@ impl State {
         target: Rights,
         replacement: Option<&UseCandidate>,
     ) -> Result<(EffectPosition, NestRange, Rights), Error> {
-        let view = self.refresh_view(id)?;
-        if view.projection.phase() != ViewPhase::Active {
+        let edit = self.refresh_view(id)?;
+        if edit.view.phase() != ViewPhase::Active {
             return Err(Error::Busy);
         }
-        if !ptr::eq(view.projection.qualification, qualification) {
+        if !ptr::eq(edit.view.qualification, qualification) {
             return Err(Error::Scope);
         }
-        if view.projection.revision() != revision {
+        if edit.view.revision() != revision {
             return Err(Error::State);
         }
-        Change::qualify(view.projection.rights(), target, replacement)?;
-        Ok((
-            view.projection.effect_position(),
-            view.range,
-            view.projection.rights(),
-        ))
+        Change::qualify(edit.view.rights(), target, replacement)?;
+        Ok((edit.view.effect_position(), edit.range, edit.view.rights()))
     }
 }
 
 impl Nest {
-    /// Select the exact additional projection and current revision to change.
+    /// Select the exact additional view and current revision to change.
     pub fn prepare_protect(
         &self,
         id: ViewId,
@@ -131,10 +127,10 @@ impl NestLocator {
         let (slot, grants, recovery) = self.state().acquire(|state| {
             state.record(self.id())?;
             let original = state.refresh_view(id)?;
-            if original.projection.phase() != ViewPhase::Active {
+            if original.view.phase() != ViewPhase::Active {
                 return Err(Error::Busy);
             }
-            let slot = original.projection.current.access.slot();
+            let slot = original.view.current.access.slot();
             let placement = original.placement;
             Ok::<_, Error>((
                 slot,
@@ -206,7 +202,7 @@ impl NestLocator {
                 }
                 let original = state.refresh_view(id)?;
                 if !original
-                    .projection
+                    .view
                     .current
                     .access
                     .admission_open(&cell)
@@ -223,30 +219,30 @@ impl NestLocator {
                 }
                 placement.check(state, self.id(), range)?;
                 let original = state.refresh_view(id)?;
-                if original.projection.phase() != ViewPhase::Active {
+                if original.view.phase() != ViewPhase::Active {
                     return Err(Error::Busy);
                 }
-                if !ptr::eq(original.projection.qualification, qualification)
-                    || original.projection.effect_position() != effect
-                    || effect.projection != id
+                if !ptr::eq(original.view.qualification, qualification)
+                    || original.view.effect_position() != effect
+                    || effect.view != id
                     || !original
-                        .projection
+                        .view
                         .current
                         .access
                         .matches_scope(id.context(), qualification.id())
                 {
                     return Err(Error::Scope);
                 }
-                if original.projection.current.revision != revision {
+                if original.view.current.revision != revision {
                     return Err(Error::State);
                 }
-                if original.projection.current.rights != native_rights {
+                if original.view.current.rights != native_rights {
                     return Err(Error::Cell(cell::Error::Access));
                 }
-                let change = Change::qualify(original.projection.current.rights, rights, input)?;
+                let change = Change::qualify(original.view.current.rights, rights, input)?;
                 let next = revision.checked_add(1).ok_or(Error::Exhausted)?;
                 original
-                    .projection
+                    .view
                     .current
                     .access
                     .check_protection(
@@ -302,7 +298,7 @@ impl NestLocator {
                 .expect("original Nest")
                 .refresh_view(id)
                 .expect("validated View")
-                .projection
+                .view
                 .begin_protection(Protection {
                     completion,
                     revision: next,
@@ -325,10 +321,10 @@ impl NestLocator {
     ) -> Result<ViewProgress, Error> {
         let admission = self.view_admission(id)?;
         let completion = self.state().acquire(|state| {
-            Ok::<_, Error>(state.refresh_view(id)?.projection.protect_completion(id))
+            Ok::<_, Error>(state.refresh_view(id)?.view.protect_completion(id))
         })??;
-        let mut workspace = TurnWorkspace::<{ PROJECTION_TURNS + 1 }>::new();
-        let mut pins = [const { None }; PROJECTION_PINS];
+        let mut workspace = TurnWorkspace::<{ VIEW_TURNS + 1 }>::new();
+        let mut pins = [const { None }; VIEW_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(self.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
@@ -338,21 +334,19 @@ impl NestLocator {
         }
         plan.acquire(mode, |held| {
             let state = held.access(self.state()).expect("original Nest");
-            let current = state.refresh_view(id)?.projection.protect_completion(id);
+            let current = state.refresh_view(id)?.view.protect_completion(id);
             let key = |(ticket, receiver)| (ticket, ptr::from_ref(receiver));
             if current.map(key) != completion.map(key) {
                 return Err(Error::Busy);
             }
             self.require_deck(held, id.context())?;
             let (progress, retired) =
-                admission.with_refreshed_view(self, held, qualification, |view, cell| {
-                    if view.projection.phase() != ViewPhase::Protecting {
+                admission.with_refreshed_view(self, held, qualification, |edit, cell| {
+                    if edit.view.phase() != ViewPhase::Protecting {
                         return Ok((ViewProgress::Pending, None));
                     }
-                    let (physical, rights, finish_native) = check(&view)?;
-                    let retired = view
-                        .projection
-                        .apply_protection(cell, id, physical, rights)?;
+                    let (physical, rights, finish_native) = check(&edit)?;
+                    let retired = edit.view.apply_protection(cell, id, physical, rights)?;
                     finish_native();
                     Ok((ViewProgress::Active, retired))
                 })?;

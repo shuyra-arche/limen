@@ -5,7 +5,7 @@ use crate::{
         nest::{
             CustodyPosition, DeckLocator, DeckPermit, Error, MemoObservation, Placement,
             ProjectRequest, Qualification, State, ViewId,
-            view::{Installation, RequesterAudience, View},
+            view::{Installation, PierAudience, View},
         },
         pend::{HoldingAccess, Registration},
     },
@@ -18,11 +18,11 @@ fn audience(
     binding: DeckLocator,
     qualification: &'static Qualification,
     input: &UseCandidate,
-    requester: Option<RequesterAudience>,
+    pier: Option<PierAudience>,
 ) -> Result<Audience, Error> {
-    match requester {
-        Some(requester) => Ok(requester.into_audience()),
-        None => state.source_audience(binding.context(), qualification, input.audience),
+    match pier {
+        Some(pier) => Ok(pier.into_audience()),
+        None => state.source_audience(binding.deck(), qualification, input.audience),
     }
 }
 
@@ -36,7 +36,7 @@ pub(crate) fn publish_map<'turn, Native>(
     range: NestRange,
     input: &UseCandidate,
     qualification: &'static Qualification,
-    requester: Option<RequesterAudience>,
+    pier: Option<PierAudience>,
     permit: Option<HoldingAccess<DeckPermit>>,
     original_span: Option<Registration>,
     custody: CustodyPosition,
@@ -51,17 +51,17 @@ pub(crate) fn publish_map<'turn, Native>(
         && !permit
             .resolve(held)
             .map_err(Error::Pend)?
-            .admits_project(binding.context())
+            .admits_project(binding.deck())
     {
         return Err(Error::Scope);
     }
     let state = held.access(binding.state()).expect("original Nest");
-    let position = state.memo_position(binding.context(), placement, range, recoverable)?;
-    let id = state.prepare_memo(binding.context())?;
-    if custody.context() != binding.context() {
+    let position = state.memo_position(binding.deck(), placement, range, recoverable)?;
+    let id = state.prepare_memo(binding.deck())?;
+    if custody.context() != binding.deck() {
         return Err(Error::Scope);
     }
-    if state.custody_position(binding.context())? != Some(custody) {
+    if state.custody_position(binding.deck())? != Some(custody) {
         return Err(Error::Scope);
     }
     let span = match placement {
@@ -71,9 +71,9 @@ pub(crate) fn publish_map<'turn, Native>(
     if span != original_span {
         return Err(Error::Busy);
     }
-    let audience = audience(state, binding, qualification, input, requester)?;
+    let audience = audience(state, binding, qualification, input, pier)?;
     let native = check(held)?;
-    let (projection, span_registration) = View::adopt(
+    let (view, span_registration) = View::adopt(
         input,
         id,
         audience,
@@ -92,8 +92,8 @@ pub(crate) fn publish_map<'turn, Native>(
             id,
             placement,
             range,
-            input.region(),
-            projection,
+            input.slice(),
+            view,
             span_registration,
         );
     Ok(id)
@@ -108,7 +108,7 @@ pub(crate) fn publish_project<'turn, Native>(
     original: MemoObservation,
     input: &UseCandidate,
     qualification: &'static Qualification,
-    requester: Option<RequesterAudience>,
+    pier: Option<PierAudience>,
     original_span: Option<Registration>,
     custody: CustodyPosition,
     effect: Option<Slot>,
@@ -116,16 +116,16 @@ pub(crate) fn publish_project<'turn, Native>(
     check: impl FnOnce(&mut TurnAccess<'turn>) -> Result<Native, Error>,
     transfer: impl FnOnce(Native, ViewId, &mut TurnAccess<'turn>) -> Installation,
 ) -> Result<ViewId, Error> {
-    if request.context != binding.context() || custody.context() != binding.context() {
+    if request.deck != binding.deck() || custody.context() != binding.deck() {
         return Err(Error::Scope);
     }
     qualification.check_open(held)?;
     let permit = request.permit.resolve(held).map_err(Error::Pend)?;
-    if !permit.admits_project(request.context) {
+    if !permit.admits_project(request.deck) {
         return Err(Error::Scope);
     }
     let state = held.access(binding.state()).expect("original Nest");
-    if state.custody_position(binding.context())? != Some(custody) {
+    if state.custody_position(binding.deck())? != Some(custody) {
         return Err(Error::Scope);
     }
     let (current, id, span) = state.project_position(request)?;
@@ -133,26 +133,26 @@ pub(crate) fn publish_project<'turn, Native>(
         return Err(Error::Busy);
     }
     if input.rights() != request.rights
-        || input.region() != current.target
+        || input.slice() != current.target
         || input.physical().length() != metal::model::ByteLength::new(current.range.length().get())
     {
         return Err(Error::Scope);
     }
     let recovery = state.placement_source(current.placement)?;
-    let audience = audience(state, binding, qualification, input, requester)?;
+    let audience = audience(state, binding, qualification, input, pier)?;
     if let Some(recovery) = recovery {
         if !binding
             .locator()
-            .recovery_content(request.mapping, recovery.source, held)?
+            .recovery_content(request.memo, recovery.source, held)?
         {
             return Err(Error::Shut);
         }
-        if !recovery.ceiling.covers(request.rights) || !permit.admits_recovery(request.context) {
+        if !recovery.ceiling.covers(request.rights) || !permit.admits_recovery(request.deck) {
             return Err(Error::Scope);
         }
     }
     let native = check(held)?;
-    let (projection, span_registration) = View::adopt(
+    let (view, span_registration) = View::adopt(
         input,
         id,
         audience,
@@ -166,6 +166,6 @@ pub(crate) fn publish_project<'turn, Native>(
     )?;
     held.access(binding.state())
         .expect("original Nest")
-        .link_view(id, projection, span_registration);
+        .link_view(id, view, span_registration);
     Ok(id)
 }

@@ -6,7 +6,7 @@ use super::super::{
 };
 use super::super::{MemoId, Placement};
 use crate::basis::{
-    nest::view::{PROJECTION_PINS, PROJECTION_TURNS},
+    nest::view::{VIEW_PINS, VIEW_TURNS},
     pend::{CHAIN_TURNS, HOLDING_PINS},
 };
 use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
@@ -28,7 +28,7 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<bool, Error> {
         Ok(self
-            .with_recovery_ready::<{ PROJECTION_TURNS + 1 + CHAIN_TURNS }, _>(
+            .with_recovery_ready::<{ VIEW_TURNS + 1 + CHAIN_TURNS }, _>(
                 attempt,
                 mode,
                 |_| (),
@@ -37,7 +37,7 @@ impl Nest {
             .is_some())
     }
 
-    /// Commit a dependent admission while the exact projection, source and
+    /// Commit a dependent admission while the exact view, source and
     /// request grants are still protected by their original owners.
     pub(crate) fn with_recovery_ready<'object, const N: usize, R>(
         &'static self,
@@ -59,7 +59,7 @@ impl Nest {
             return Ok(None);
         };
         let binding = NestLocator::new(self, r.terms.context.nest());
-        let mapping = id.mapping();
+        let memo = id.mapping();
         let admission = match binding.view_admission(id) {
             Ok(a) => a,
             Err(Error::Gone) => return Ok(None),
@@ -67,7 +67,7 @@ impl Nest {
         };
         let qualification = admission.qualification();
         let mut space = TurnWorkspace::<N>::new();
-        let mut pins = [const { None }; PROJECTION_PINS + HOLDING_PINS];
+        let mut pins = [const { None }; VIEW_PINS + HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
@@ -87,7 +87,7 @@ impl Nest {
                 return Ok(None);
             }
             let (source, extent) = state.checked_recovery_extent(r.terms)?;
-            let m = state.address.mappings.original(mapping)?;
+            let m = state.address.memos.original(memo)?;
             if !m.admits_project()
                 || m.placement != Placement::Reserved(r.terms.span)
                 || m.range != extent.range
@@ -101,10 +101,10 @@ impl Nest {
                 .map_err(Error::Flat)?;
             binding.require_deck(held, id.context())?;
             let ready =
-                admission.with_refreshed_view(binding, held, qualification, |view, _| {
-                    Ok(view.projection().revision() == revision
-                        && view.projection().phase() == ViewPhase::Active
-                        && view.projection().rights().covers(r.terms.access))
+                admission.with_refreshed_view(binding, held, qualification, |edit, _| {
+                    Ok(edit.view().revision() == revision
+                        && edit.view().phase() == ViewPhase::Active
+                        && edit.view().rights().covers(r.terms.access))
                 })?;
             Ok(ready.then(|| commit(held)))
         })?;
@@ -128,10 +128,10 @@ impl Nest {
 
 impl super::super::State {
     /// Validate the retained address relation before publishing an exact
-    /// recovery result against its still-live projection.
+    /// recovery result against its still-live view.
     pub(crate) fn recovery_memo_target(
         &mut self,
-        mapping: MemoId,
+        memo: MemoId,
         span: super::super::SpanId,
         target: crate::basis::cell::Slice,
     ) -> Result<
@@ -141,7 +141,7 @@ impl super::super::State {
         ),
         Error,
     > {
-        let original = self.address.mappings.original(mapping)?;
+        let original = self.address.memos.original(memo)?;
         if !original.admits_project()
             || original.placement != Placement::Reserved(span)
             || original.target != target
@@ -166,11 +166,11 @@ impl super::super::State {
     }
     pub(crate) fn content_origin(
         &self,
-        mapping: MemoId,
+        memo: MemoId,
     ) -> Option<(crate::basis::flat::HeldAt, crate::basis::flat::Publication)> {
         self.recovery.requests.iter().find_map(|e| {
             e.origin
-                .filter(|v| v.0 == mapping)
+                .filter(|v| v.0 == memo)
                 .map(|(_, at, publication)| (at, publication))
         })
     }
@@ -196,7 +196,7 @@ impl NestLocator {
     ) -> Result<bool, Error> {
         let state = held.access(self.state()).expect("original Nest");
         let (at, publication) = state.content_origin(id).ok_or(Error::State)?;
-        let map = state.address.mappings.original(id)?;
+        let map = state.address.memos.original(id)?;
         let Placement::Reserved(span) = map.placement else {
             return Err(Error::State);
         };
@@ -227,11 +227,11 @@ impl super::super::State {
         range: limen_treaty::model::NestRange,
     ) -> Result<(), Error> {
         self.allows_new_effect(range)?;
-        if let Some(mapping) = self.address.mappings.at(terms.address) {
-            if mapping.placement != super::super::Placement::Reserved(terms.span)
-                || mapping.range != range
-                || !self.address.mappings.original(mapping.id)?.admits_project()
-                || self.at_endpoints(mapping.id, terms.context)?.is_some()
+        if let Some(memo) = self.address.memos.at(terms.address) {
+            if memo.placement != super::super::Placement::Reserved(terms.span)
+                || memo.range != range
+                || !self.address.memos.original(memo.id)?.admits_project()
+                || self.at_endpoints(memo.id, terms.context)?.is_some()
             {
                 return Err(Error::Shut);
             }

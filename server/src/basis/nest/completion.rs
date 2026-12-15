@@ -1,4 +1,4 @@
-//! Prepaid completion positions for original address relations and projections.
+//! Prepaid completion positions for original address relations and views.
 
 use limen_treaty::model::NestRange;
 
@@ -9,7 +9,7 @@ use crate::{
 
 use super::{Error, MemoId, Placement, ViewId};
 
-/// All projections of this original address relation have settled.
+/// All views of this original address relation have settled.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MemoRetired {
     pub mapping: MemoId,
@@ -17,7 +17,7 @@ pub struct MemoRetired {
     pub range: NestRange,
 }
 
-/// Native effects and original/target Cell accesses of this projection settled.
+/// Native effects and original/target Cell accesses of this view settled.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ViewRetired {
     pub projection: ViewId,

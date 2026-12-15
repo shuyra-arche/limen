@@ -133,7 +133,7 @@ impl super::Nest {
     }
 
     /// Hand an exact registered use to its original address owner, including
-    /// an owner with only a Fixed Context and no translated worker.
+    /// an owner with only a Fixed Deck and no translated worker.
     pub fn advance_revoke(
         &self,
         id_nest: super::NestId,

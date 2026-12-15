@@ -7,7 +7,7 @@ use crate::basis::{
     nest::{
         CustodyPosition, DeckId, DeckLocator, DeckPermit, Error, LinkId, MemoId, NestManagement,
         PierId, Placement, ProjectRequest, Qualification, State, ViewId, ViewPhase, ViewProgress,
-        view::{Installation, ProjectPosition, RequesterAudience},
+        view::{Installation, PierAudience, ProjectPosition},
     },
     pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
@@ -49,7 +49,7 @@ impl Custody {
             context,
             permit,
             qualification,
-            RequesterAudience::qualified(context, qualification.id()),
+            PierAudience::qualified(context, qualification.id()),
             receiver,
             access,
             mode,
@@ -73,7 +73,7 @@ impl Custody {
                 context,
                 permit,
                 source.qualification(),
-                RequesterAudience::slot(context, source.id()),
+                PierAudience::slot(context, source.id()),
                 receiver,
                 access,
                 mode,
@@ -102,7 +102,7 @@ impl Custody {
                 context,
                 permit,
                 source.qualification(),
-                RequesterAudience::association(reservation),
+                PierAudience::link(reservation),
                 receiver,
                 access,
                 mode,
@@ -116,7 +116,7 @@ impl Custody {
         context: DeckId,
         permit: HoldingAccess<DeckPermit>,
         qualification: &'static Qualification,
-        audience: RequesterAudience,
+        audience: PierAudience,
         receiver: &'static UseReceiver,
         access: UseId,
         mode: TurnMode,
@@ -133,8 +133,8 @@ impl Custody {
             _ => return Err(Error::Scope),
         };
         let request = ProjectRequest {
-            mapping,
-            context,
+            memo: mapping,
+            deck: context,
             rights: input.rights(),
             permit,
         };
@@ -142,7 +142,7 @@ impl Custody {
             .state()
             .acquire(|state| project_position(state, request))??;
         let physical = input.physical();
-        if input.region() != relation.target
+        if input.slice() != relation.target
             || relation.range.length()
                 != limen_treaty::model::ByteLength::new(physical.length().get())
         {
@@ -233,7 +233,7 @@ impl Custody {
         }
         self.locator().state().acquire(|state| {
             self.check(state)?;
-            state.projection_requester(id)
+            state.view_pier(id)
         })?
     }
 
@@ -261,11 +261,11 @@ impl Custody {
         }
         let qualification = position.retained(id)?.qualification;
         if custody.binding().is_some() {
-            let active = binding.with_refreshed_view(id, qualification, mode, |view, _| {
-                if view.projection().effect_slot() != effect_slot() {
+            let active = binding.with_refreshed_view(id, qualification, mode, |edit, _| {
+                if edit.view().effect_slot() != effect_slot() {
                     return Err(Error::State);
                 }
-                Ok(view.projection().phase() == ViewPhase::Active)
+                Ok(edit.view().phase() == ViewPhase::Active)
             })?;
             return Ok(if active {
                 ViewProgress::Active
@@ -276,11 +276,11 @@ impl Custody {
         if !custody.is_idle() {
             return Err(Error::Scope);
         }
-        let phase = binding.with_refreshed_view(id, qualification, mode, |view, _| {
-            if view.projection().effect_slot() != effect_slot() {
+        let phase = binding.with_refreshed_view(id, qualification, mode, |edit, _| {
+            if edit.view().effect_slot() != effect_slot() {
                 return Err(Error::State);
             }
-            Ok(view.projection().phase())
+            Ok(edit.view().phase())
         })?;
         match phase {
             ViewPhase::Active => return Ok(ViewProgress::Active),
@@ -307,7 +307,7 @@ impl Custody {
             ))
             .expect("validated device range");
         let result =
-            binding.settle_projection(id, range, effect_slot(), work.physical, work.rights, mode);
+            binding.settle_view(id, range, effect_slot(), work.physical, work.rights, mode);
         if result.is_ok() {
             storage.settle(lease);
         } else {
@@ -401,7 +401,7 @@ impl Custody {
                     range,
                     &input,
                     source.qualification(),
-                    Some(RequesterAudience::association(reservation)),
+                    Some(PierAudience::link(reservation)),
                     Some(permit),
                     None,
                     custody_position,

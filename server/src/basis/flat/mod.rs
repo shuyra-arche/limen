@@ -1,4 +1,4 @@
-//! Sparse logical holdings of unique physical dispositions.
+//! Sparse logical slots of unique physical dispositions.
 
 use {
     limen_treaty::model::{PageOffset, PageRange},
@@ -166,7 +166,7 @@ impl<'held> FlatTurn<'held> {
 
 struct State {
     instance: Option<Instance>,
-    holdings: SlotIndex,
+    slots: SlotIndex,
 }
 
 /// Prepaid resident instance and sparse SlotRecord storage. Only a fully
@@ -222,16 +222,16 @@ impl State {
     }
 
     fn original(&self, expected: HeldAt) -> Result<&SlotRecord, Error> {
-        self.check_holding_scope(expected)?;
-        self.holdings.original(expected)
+        self.check_slot_scope(expected)?;
+        self.slots.original(expected)
     }
 
     fn original_mut(&mut self, expected: HeldAt) -> Result<&mut SlotRecord, Error> {
-        self.check_holding_scope(expected)?;
-        self.holdings.original_mut(expected)
+        self.check_slot_scope(expected)?;
+        self.slots.original_mut(expected)
     }
 
-    fn check_holding_scope(&self, expected: HeldAt) -> Result<(), Error> {
+    fn check_slot_scope(&self, expected: HeldAt) -> Result<(), Error> {
         if !expected.in_scope(self.instance()?.id) {
             return Err(Error::Scope);
         }
@@ -253,7 +253,7 @@ impl State {
         range: PageRange,
     ) -> Result<SlotInsertion<'held>, Error> {
         self.check_open()?;
-        self.holdings.prepare(turn, range)
+        self.slots.prepare(turn, range)
     }
 
     fn publish<'held>(
@@ -263,8 +263,8 @@ impl State {
         cell: Cell,
     ) -> HeldAt {
         self.check_ordinary().expect("preflighted ordinary Flat");
-        let holding = SlotRecord::ordinary(&insertion, cell);
-        self.holdings.publish(turn, insertion, holding)
+        let slot = SlotRecord::ordinary(&insertion, cell);
+        self.slots.publish(turn, insertion, slot)
     }
 
     fn publish_candidate<'held>(
@@ -276,12 +276,12 @@ impl State {
     ) -> HeldAt {
         self.recovery_contract()
             .expect("preflighted Recoverable Flat");
-        let holding = SlotRecord::candidate(&insertion, cell, request);
-        self.holdings.publish(turn, insertion, holding)
+        let slot = SlotRecord::candidate(&insertion, cell, request);
+        self.slots.publish(turn, insertion, slot)
     }
 
     fn remove(&mut self, expected: HeldAt) -> Cell {
-        self.holdings.remove(expected)
+        self.slots.remove(expected)
     }
 }
 

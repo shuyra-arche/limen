@@ -107,12 +107,12 @@ impl FlatStorage {
             slot: identity,
             generation: Generation::FIRST,
         };
-        let holdings = SlotIndex::new(id, storage)?;
+        let slots = SlotIndex::new(id, storage)?;
         Ok(Self {
             identity,
             state: TurnLock::new(State {
                 instance: None,
-                holdings,
+                slots,
             }),
         })
     }
@@ -247,9 +247,9 @@ impl FlatStorage {
 
     pub(super) fn install(&self, state: &mut State, id: FlatId, contract: Contract) {
         assert_eq!(self.next_identity(state), Ok(id));
-        assert!(state.holdings.is_empty());
+        assert!(state.slots.is_empty());
         if state.instance.is_some() {
-            state.holdings.recycle(id);
+            state.slots.recycle(id);
         }
         state.instance = Some(Instance {
             id,

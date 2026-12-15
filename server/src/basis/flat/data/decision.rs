@@ -1,4 +1,4 @@
-//! One Holding decides what may change. The original decision survives
+//! One Slot decides what may change. The original decision survives
 //! independently in Flat history until exact acknowledgement.
 use super::{
     ContentError, ContentEvidenceBinding, ContentExit, Data, FlatId, HeldAt, Phase, Publication,
@@ -179,7 +179,7 @@ impl Data {
                 return Err(ContentError::Busy);
             }
             // Only the now-effectively-cancelled original preparation may
-            // be superseded. Acknowledgment detaches its exact Holding link.
+            // be superseded. Acknowledgment detaches its exact Slot link.
         }
         index.check_capacity()?;
         Ok(ContentPreparation {
@@ -255,7 +255,7 @@ impl Data {
         })
     }
 
-    /// Commit together with the Cell gate, Holding disposition or removal,
+    /// Commit together with the Cell gate, Slot disposition or removal,
     /// return position where applicable, and the original request result.
     pub(super) fn publish_commit<'turn>(
         &mut self,

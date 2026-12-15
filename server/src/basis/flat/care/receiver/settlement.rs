@@ -16,32 +16,32 @@ impl<const N: usize> Operation<N> {
     /// an effect, and replay still names the exact original operation.
     pub(in crate::basis::flat::care) fn settle<const TURNS: usize>(
         &self,
-        accesses: [UseId; N],
+        uses: [UseId; N],
         receiver: CareReceiver,
         exit: Exit,
         mode: TurnMode,
         matches: impl Fn([History; N]) -> bool,
     ) -> Result<(), Error> {
-        if self.replay(accesses, exit, &matches)? {
+        if self.replay(uses, exit, &matches)? {
             return Ok(());
         }
         let attempt = (|| {
             let original = self.position.acquire(|position| {
                 let original = position.settlement().ok_or(Error::Gone)?;
-                if original.ids() != accesses || !matches(original.history()) {
+                if original.ids() != uses || !matches(original.history()) {
                     return Err(Error::Scope);
                 }
                 Ok(original)
             })??;
             self.settle_observed::<TURNS>(&original, receiver, exit, mode)
         })();
-        if attempt.is_err() && self.replay(accesses, exit, matches)? {
+        if attempt.is_err() && self.replay(uses, exit, matches)? {
             return Ok(());
         }
         attempt
     }
 
-    // Collect only the receiver, exact original Holding/Cell pairs and
+    // Collect only the receiver, exact original Slot/Cell pairs and
     // retained physical branches. No admission chain or copied byte grant
     // enters this settlement frame.
     #[inline(never)]
@@ -54,7 +54,7 @@ impl<const N: usize> Operation<N> {
     ) -> Result<(), Error> {
         let mut candidates = [None; N];
         for (candidate, side) in candidates.iter_mut().zip(original.sides) {
-            *candidate = Some(side.holding.discover()?);
+            *candidate = Some(side.slot.discover()?);
         }
         let candidates = candidates.map(|candidate| candidate.expect("one original plan per side"));
         let mut work = TurnWorkspace::<TURNS>::new();
@@ -103,7 +103,7 @@ impl<const N: usize> Operation<N> {
             _ => return Err(Error::Conflict),
         }
         for (side, cell) in current.sides.into_iter().zip(cells) {
-            side.holding.check_receiver(held, cell, Some(receiver))?;
+            side.slot.check_receiver(held, cell, Some(receiver))?;
         }
         match exit {
             Exit::Abort => self.cancel_prepared(held, cells)?,
@@ -111,7 +111,7 @@ impl<const N: usize> Operation<N> {
             Exit::Finish => unsafe { self.finish_accepted(held, cells) }?,
         }
         for side in current.sides {
-            side.holding.detach_receiver(held, receiver);
+            side.slot.detach_receiver(held, receiver);
         }
         *self.position(held) = Position::Settled(Receipt {
             sides: current.history(),
@@ -132,10 +132,10 @@ impl<const N: usize> Operation<N> {
         let Position::Prepared(work) = mem::replace(self.position(held), Position::Empty) else {
             unreachable!("preflighted prepared receiver");
         };
-        if let Err((error, accesses)) = usage::cancel_all(held, cells, work.accesses) {
+        if let Err((error, uses)) = usage::cancel_all(held, cells, work.uses) {
             *self.position(held) = Position::Prepared(Work {
-                holdings: work.holdings,
-                accesses,
+                slots: work.slots,
+                uses,
             });
             return Err(error.into());
         }
@@ -144,7 +144,7 @@ impl<const N: usize> Operation<N> {
 
     /// # Safety
     /// The exact accepted effect published completion in the same Turn.
-    /// Every Holding remains protected until its receiver edge is detached.
+    /// Every Slot remains protected until its receiver edge is detached.
     #[inline(never)]
     unsafe fn finish_accepted(
         &self,
@@ -155,10 +155,10 @@ impl<const N: usize> Operation<N> {
             unreachable!("preflighted accepted receiver");
         };
         // Cell checks every side before returning any physical mapping.
-        if let Err((error, accesses)) = unsafe { usage::finish_all(held, cells, work.accesses) } {
+        if let Err((error, uses)) = unsafe { usage::finish_all(held, cells, work.uses) } {
             *self.position(held) = Position::Accepted(Work {
-                holdings: work.holdings,
-                accesses,
+                slots: work.slots,
+                uses,
             });
             return Err(error.into());
         }
@@ -198,7 +198,7 @@ impl<const N: usize> Operation<N> {
         };
         match self.settle_observed::<TURNS>(&original, receiver, exit, mode) {
             Ok(()) => Ok(exit.outcome()),
-            // Another recovery may have retired the original Holdings
+            // Another recovery may have retired the original Slots
             // between observation and collection of the original Cells.
             Err(error) => self.receipt(original.ids()).ok().flatten().ok_or(error),
         }

@@ -16,7 +16,7 @@ use crate::utils::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnW
 /// Only this authority owner can construct a checked child admission.
 pub(in crate::basis) struct DeriveSeal(());
 
-/// One operation on an exact Context. The grant does not prove that an
+/// One operation on an exact Deck. The grant does not prove that an
 /// installed native consumer can perform the operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
@@ -31,7 +31,7 @@ pub enum DeckOperation {
     Recover = 128,
 }
 
-/// A set of operations that a Context permit can actually carry.
+/// A set of operations that a Deck permit can actually carry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DeckRights(u8);
 
@@ -70,7 +70,7 @@ pub struct DeckPermit {
     pub(crate) rights: DeckRights,
 }
 
-/// The original shutdown duty for one Context generation. It remains usable
+/// The original shutdown duty for one Deck generation. It remains usable
 /// after the first holding is released or revoked.
 pub struct DeckClose(TurnLock<Option<DeckId>>);
 
@@ -113,8 +113,7 @@ impl DeckClose {
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
         plan.insert(&nest.state).expect("original Nest");
-        plan.insert(&self.0)
-            .expect("original Context close position");
+        plan.insert(&self.0).expect("original Deck close position");
         plan.acquire(mode, |held| {
             let (original, state) = held
                 .access_pair(&self.0, &nest.state)
@@ -147,7 +146,7 @@ impl DeckPublication {
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
         self.supply.plan(plan);
         plan.insert(&self.close.0)
-            .expect("original Context close position");
+            .expect("original Deck close position");
     }
 
     pub(crate) fn publish(
@@ -161,9 +160,7 @@ impl DeckPublication {
         let close = self.close;
         self.supply
             .issue(held, origin, permit, IssueSeal(()), |held, _| {
-                *held
-                    .access(&close.0)
-                    .expect("original Context close position") = Some(permit.id);
+                *held.access(&close.0).expect("original Deck close position") = Some(permit.id);
             })
             .map_err(Error::Pend)
     }
@@ -193,9 +190,7 @@ impl DeckPublication {
             permit,
             FoundingSeal(()),
             |held| {
-                *held
-                    .access(&close.0)
-                    .expect("original Context close position") = Some(permit.id);
+                *held.access(&close.0).expect("original Deck close position") = Some(permit.id);
             },
         )
     }
@@ -203,7 +198,7 @@ impl DeckPublication {
     fn check_close(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         if held
             .access(&self.close.0)
-            .expect("original Context close position")
+            .expect("original Deck close position")
             .is_some()
         {
             return Err(Error::Busy);
@@ -226,7 +221,7 @@ impl DeckPermit {
                     DeckOperation::Unproject,
                     DeckOperation::Recover,
                 ])
-                .expect("valid Context rights")
+                .expect("valid Deck rights")
             },
         }
     }
@@ -235,34 +230,34 @@ impl DeckPermit {
             id,
             rights: const {
                 DeckRights::new(&[DeckOperation::Inspect, DeckOperation::Shut])
-                    .expect("valid Context rights")
+                    .expect("valid Deck rights")
             },
         }
     }
 
-    pub(crate) fn admits_recovery(self, context: DeckId) -> bool {
-        self.id == context && self.rights.contains(DeckOperation::Recover)
+    pub(crate) fn admits_recovery(self, deck: DeckId) -> bool {
+        self.id == deck && self.rights.contains(DeckOperation::Recover)
     }
-    pub(crate) fn admits_project(self, context: DeckId) -> bool {
-        self.id == context && self.rights.contains(DeckOperation::Project)
-    }
-
-    pub(crate) fn admits_protect(self, context: DeckId) -> bool {
-        self.id == context && self.rights.contains(DeckOperation::Protect)
+    pub(crate) fn admits_project(self, deck: DeckId) -> bool {
+        self.id == deck && self.rights.contains(DeckOperation::Project)
     }
 
-    pub(crate) fn admits_unproject(self, context: DeckId) -> bool {
-        self.id == context && self.rights.contains(DeckOperation::Unproject)
+    pub(crate) fn admits_protect(self, deck: DeckId) -> bool {
+        self.id == deck && self.rights.contains(DeckOperation::Protect)
     }
 
-    pub(crate) fn admits_unit(self, context: DeckId) -> bool {
-        self.id == context && self.rights.contains(DeckOperation::AdmitUnit)
+    pub(crate) fn admits_unproject(self, deck: DeckId) -> bool {
+        self.id == deck && self.rights.contains(DeckOperation::Unproject)
+    }
+
+    pub(crate) fn admits_unit(self, deck: DeckId) -> bool {
+        self.id == deck && self.rights.contains(DeckOperation::AdmitUnit)
     }
 }
 
 impl Nest {
     /// Recover records from the original publishing Origin while its logical
-    /// Nest still exists. This grants no distribution or Context authority.
+    /// Nest still exists. This grants no distribution or Deck authority.
     pub fn discover_deck_root(
         &self,
         id: super::NestId,
@@ -278,7 +273,7 @@ impl Nest {
             .map_err(Error::Pend)
     }
 
-    /// Derive a restricted grant for the exact managed Context, including
+    /// Derive a restricted grant for the exact managed Deck, including
     /// a fixed path whose actual control is retained by its provider.
     pub fn derive_deck(
         &self,

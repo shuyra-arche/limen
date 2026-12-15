@@ -6,7 +6,7 @@ use core::num::NonZeroUsize;
 use {
     crate::{
         basis::{
-            nest::view::{PROJECTION_PINS, PROJECTION_TURNS},
+            nest::view::{VIEW_PINS, VIEW_TURNS},
             pend::{self, CHAIN_TURNS, HOLDING_PINS},
             room::{self, AdmissionId, Occupancy, Room},
             sign::{Member, Sign, TockId, WaitOutcome, WaitResult},
@@ -249,8 +249,8 @@ fn service_source<const C: usize, const M: usize>(
         Err(Error::Gone) if !still_linked()? => return Ok(false),
         Err(error) => return Err(error),
     };
-    let mut workspace = TurnWorkspace::<{ 1 + PROJECTION_TURNS + CHAIN_TURNS }>::new();
-    let mut pins = [const { None }; PROJECTION_PINS + HOLDING_PINS];
+    let mut workspace = TurnWorkspace::<{ 1 + VIEW_TURNS + CHAIN_TURNS }>::new();
+    let mut pins = [const { None }; VIEW_PINS + HOLDING_PINS];
     let mut plan = workspace.plan_with_pins(&mut pins);
     plan.insert(&set.state).expect("Tock owner");
     link.plan(&mut plan)?;
