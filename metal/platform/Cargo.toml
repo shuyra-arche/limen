@@ -10,6 +10,7 @@ riscv64-virt-plic = []
 riscv64-virt-aplic = []
 
 [target.'cfg(target_os = "uefi")'.dependencies]
+metal = { path = ".." }
 uefi = "=0.41.0"
 
 [target.'cfg(all(target_arch = "riscv64", target_os = "none"))'.dependencies]

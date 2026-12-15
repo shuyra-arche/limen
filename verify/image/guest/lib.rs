@@ -57,6 +57,9 @@ pub use metal_platform::qemu::machine::VirtualComparator;
 #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
 #[doc(hidden)]
 pub use metal_platform::qemu::machine::XapicRegisters;
+#[cfg(limen_handoff = "uefi")]
+#[doc(hidden)]
+pub use metal_platform::qemu::machine::bind as bind_machine;
 #[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
 #[doc(hidden)]
 pub use metal_platform::qemu::machine::{LongModeExecution, LongModeStartup, LongModeTerminal};
