@@ -21,10 +21,6 @@ Its `major` field carries the processor-local `processor::treaty::InitialEntry`.
 The trusted caller must deliver this qualification exactly once. The Server's
 `Boot::take_major()` moves it out once, independently of the root Cage seed.
 
-The original imports `boot::treaty::MajorMaterial`, `processor::treaty::Major`
-and `processor::treaty::Minor` remain available as re-exports of `BootMaterial`,
-`InitialEntry` and `LaunchRecord`, respectively.
-
 Standalone inspection images may construct a `Boot` view.
 The two-processor Server profile selects
 [`boot::major`](../server/src/entry/boot/major.rs). It freezes the complete

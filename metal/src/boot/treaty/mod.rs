@@ -61,9 +61,6 @@ pub struct BootMaterial {
 }
 
 #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
-pub use BootMaterial as MajorMaterial;
-
-#[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi"))]
 impl BootMaterial {
     pub const fn new<const BYTES: usize, S: local::LocalSupply, M: Masking>(
         stack: &'static Stack<BYTES>,
