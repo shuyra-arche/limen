@@ -13,25 +13,38 @@ pub enum ProbeError {
 /// An actual TIME call endpoint, admitted by the BASE probe. Exclusive
 /// comparator authority remains with the consumer, not this service value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TimerService(pub(in crate::firmware) ());
+pub struct TimerService(());
 
 /// An admitted HSM call endpoint, not authority over a particular target Hart.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct HartService(pub(in crate::firmware) ());
+pub struct HartService(());
 
 /// A native SBI software interrupt service admitted by the BASE probe.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct IpiService(pub(in crate::firmware) ());
+pub struct IpiService(());
 
 /// Services reported by the running SBI implementation's BASE extension.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SbiServices {
-    pub(in crate::firmware) hart_state_management: Result<Option<HartService>, ProbeError>,
-    pub(in crate::firmware) timer: Result<Option<TimerService>, ProbeError>,
-    pub(in crate::firmware) ipi: Result<Option<IpiService>, ProbeError>,
+    hart_state_management: Result<Option<HartService>, ProbeError>,
+    timer: Result<Option<TimerService>, ProbeError>,
+    ipi: Result<Option<IpiService>, ProbeError>,
 }
 
 impl SbiServices {
+    // Only the selected transport can supply live BASE observations.
+    // An extension probe error belongs to that service and cannot erase its peers.
+    #[cfg(any(test, limen_firmware = "sbi"))]
+    fn admit(found: crate::firmware::sbi::Availability) -> Self {
+        Self {
+            hart_state_management: found.hart.map(|present| present.then_some(HartService(()))),
+            timer: found
+                .timer
+                .map(|present| present.then_some(TimerService(()))),
+            ipi: found.ipi.map(|present| present.then_some(IpiService(()))),
+        }
+    }
+
     pub fn hart_state_management(self) -> Result<Option<HartService>, ProbeError> {
         self.hart_state_management
     }
@@ -50,13 +63,7 @@ impl SbiServices {
 /// The current CPU must be executing in the supported SBI supervisor environment.
 pub fn platform_services() -> Result<SbiServices, ProbeError> {
     let found = unsafe { (sbi_transport().services)() }?;
-    Ok(SbiServices {
-        hart_state_management: found.hart.map(|present| present.then_some(HartService(()))),
-        timer: found
-            .timer
-            .map(|present| present.then_some(TimerService(()))),
-        ipi: found.ipi.map(|present| present.then_some(IpiService(()))),
-    })
+    Ok(SbiServices::admit(found))
 }
 
 #[cfg(limen_firmware = "sbi")]
@@ -106,3 +113,7 @@ impl IpiService {
         unsafe { (sbi_transport().send)(hart) }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/firmware/sbi.rs"]
+mod tests;

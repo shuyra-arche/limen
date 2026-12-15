@@ -15,15 +15,8 @@ use crate::processor::{executor::startup::entry, treaty::Terminal};
 #[cfg(not(limen_handoff = "sbi"))]
 use crate::{
     description::{acpi, devicetree},
-    firmware::uefi::{DeviceTree, Loader, map::FirmwareMap},
+    firmware::uefi::{DeviceTree, Loader},
 };
-
-#[cfg(not(limen_handoff = "sbi"))]
-const LOADER_DATA: u32 = 2;
-#[cfg(not(limen_handoff = "sbi"))]
-const ACPI_RECLAIM: u32 = 9;
-#[cfg(not(limen_handoff = "sbi"))]
-const ACPI_NVS: u32 = 10;
 
 #[cfg(limen_handoff = "uefi")]
 pub(crate) unsafe fn admit<'a>(
@@ -71,13 +64,7 @@ pub unsafe fn describe<'a, 'b>(
 where
     'a: 'b,
 {
-    let map = FirmwareMap::new(
-        loader.descriptors,
-        loader.stride,
-        loader.version,
-        loader.descriptor_limit,
-    )
-    .ok()?;
+    let map = loader.memory_map().ok()?;
     descriptions.device_tree_physical = None;
     descriptions.device_tree = match loader.device_tree.as_ref() {
         Some(tree) => {
@@ -89,10 +76,7 @@ where
             }
             let pointers = bytes.as_ptr_range();
             let physical = unsafe { identity_extent(pointers.start.addr()..pointers.end.addr()) }?;
-            if !map
-                .regions()
-                .any(|region| region.kind == LOADER_DATA && region.physical.covers(physical))
-            {
+            if !map.covers_loader_data(physical) {
                 return None;
             }
             let description = devicetree::DeviceTree::new(bytes).ok()?;
@@ -113,10 +97,7 @@ where
     if let Some(input) = &loader.acpi {
         descriptions.acpi = Some(
             acpi::Acpi::new(input.rsdp, |physical| {
-                if !map.regions().any(|region| {
-                    matches!(region.kind, ACPI_RECLAIM | ACPI_NVS)
-                        && region.physical.covers(physical)
-                }) {
+                if !map.covers_acpi(physical) {
                     return None;
                 }
                 (input.read)(physical)
@@ -126,7 +107,7 @@ where
     }
     #[cfg(limen_handoff = "uefi")]
     let map_storage = {
-        let bytes = loader.descriptors.as_ptr_range();
+        let bytes = map.descriptors().as_ptr_range();
         unsafe { identity_extent(bytes.start.addr()..bytes.end.addr()) }?
     };
     Some(Facts {

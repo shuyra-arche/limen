@@ -25,6 +25,29 @@ pub struct FirmwareRegion {
     pub attributes: u64,
 }
 
+/// Firmware classification of an extent. Reclaimable storage still
+/// belongs to its original users until their obligations are settled.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MemoryUse {
+    Conventional,
+    Reclaimable,
+    Reserved,
+}
+
+impl FirmwareRegion {
+    pub fn memory_use(&self) -> MemoryUse {
+        const CONVENTIONAL: u32 = 7;
+        const RUNTIME: u64 = 1 << 63;
+        match (self.kind, self.attributes & RUNTIME) {
+            (CONVENTIONAL, 0) => MemoryUse::Conventional,
+            // Loader and Boot Services code/data. ACPI reclaim also
+            // requires ACPI enablement and is outside this handoff.
+            (1..=4, 0) => MemoryUse::Reclaimable,
+            _ => MemoryUse::Reserved,
+        }
+    }
+}
+
 /// A checked, immutable view of firmware descriptor bytes. Constructing a view
 /// neither grants custody nor establishes retirement of old CPU/device accesses.
 #[derive(Clone, Copy)]
@@ -86,9 +109,40 @@ impl<'a> FirmwareMap<'a> {
     pub fn version(&self) -> u32 {
         self.version
     }
+
+    pub fn regions(&self) -> impl ExactSizeIterator<Item = FirmwareRegion> + '_ {
+        // The bytes are immutable and every prefix was checked at construction.
+        self.descriptors
+            .chunks_exact(self.stride)
+            .map(|entry| decode(entry).expect("validated firmware descriptor"))
+    }
+
+    pub fn conventional(&self) -> impl Iterator<Item = FirmwareRegion> + '_ {
+        self.regions()
+            .filter(|region| region.memory_use() == MemoryUse::Conventional)
+    }
 }
 
-pub(in crate::firmware) fn decode(entry: &[u8]) -> Option<FirmwareRegion> {
+// Each retained input must fit one original descriptor of the right kind.
+// Reclaimability alone cannot qualify a loader copy or an ACPI read.
+#[cfg(not(limen_handoff = "sbi"))]
+impl FirmwareMap<'_> {
+    pub(crate) fn covers_loader_data(&self, range: PhysicalRange) -> bool {
+        const LOADER_DATA: u32 = 2;
+        self.regions()
+            .any(|region| region.kind == LOADER_DATA && region.physical.covers(range))
+    }
+
+    pub(crate) fn covers_acpi(&self, range: PhysicalRange) -> bool {
+        const ACPI_RECLAIM: u32 = 9;
+        const ACPI_NVS: u32 = 10;
+        self.regions().any(|region| {
+            matches!(region.kind, ACPI_RECLAIM | ACPI_NVS) && region.physical.covers(range)
+        })
+    }
+}
+
+fn decode(entry: &[u8]) -> Option<FirmwareRegion> {
     let kind = u32::from_le_bytes(entry[..4].try_into().unwrap());
     let start = u64::from_le_bytes(entry[8..16].try_into().unwrap());
     let pages = u64::from_le_bytes(entry[24..32].try_into().unwrap());
@@ -104,3 +158,7 @@ pub(in crate::firmware) fn decode(entry: &[u8]) -> Option<FirmwareRegion> {
         attributes,
     })
 }
+
+#[cfg(all(test, not(limen_handoff = "sbi")))]
+#[path = "../../../tests/firmware/uefi/map.rs"]
+mod tests;
