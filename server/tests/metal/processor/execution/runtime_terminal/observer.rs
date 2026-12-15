@@ -204,6 +204,7 @@ struct Contention {
     boot: Range<u64>,
     peer: Range<u64>,
     dispatcher: Option<Range<u64>>,
+    dispatcher_panic: Option<Range<u64>>,
 }
 
 impl Contention {
@@ -261,14 +262,19 @@ impl Contention {
             symbol.address()..symbol.address() + bytes
         };
         let disjoint = |a: &Range<u64>, b: &Range<u64>| a.end <= b.start || b.end <= a.start;
-        let peer = storage("LIMEN_TEST_PEER_STACK", 32 * 1024);
+        let peer_bytes = match stack {
+            SharedStack::Emergency => 32 * 1024,
+            SharedStack::Secondary => 64 * 1024,
+        };
+        let peer = storage("LIMEN_TEST_PEER_STACK", peer_bytes);
         assert!(boot.start.is_multiple_of(16));
         assert!(disjoint(&peer, &boot));
-        let (vector, capture, dispatcher) = match stack {
+        let (vector, capture, dispatcher, dispatcher_panic) = match stack {
             SharedStack::Emergency => {
                 assert_eq!(boot.end - boot.start, 32 * 1024);
                 for name in [
                     "LIMEN_TEST_DISPATCHER_STACK",
+                    "LIMEN_TEST_DISPATCHER_PANIC",
                     "LIMEN_TEST_RUNTIME_VECTOR",
                     "LIMEN_TEST_PANIC_CAPTURE",
                 ] {
@@ -281,16 +287,22 @@ impl Contention {
                     named("limen_rv64_terminal_vector").address(),
                     named("limen_rv64_terminal_capture").address(),
                     None,
+                    None,
                 )
             }
             SharedStack::Secondary => {
                 assert_eq!(boot.end - boot.start, 128 * 1024);
                 let resident = storage("LIMEN_TEST_DISPATCHER_STACK", 64 * 1024);
                 assert!(disjoint(&resident, &boot) && disjoint(&resident, &peer));
+                let panic = storage("LIMEN_TEST_DISPATCHER_PANIC", 2 * 16 * 1024);
+                for stack in [&boot, &resident, &peer] {
+                    assert!(disjoint(&panic, stack));
+                }
                 (
                     pointer("LIMEN_TEST_RUNTIME_VECTOR"),
                     pointer("LIMEN_TEST_PANIC_CAPTURE"),
                     Some(resident),
+                    Some(panic),
                 )
             }
         };
@@ -314,6 +326,7 @@ impl Contention {
             boot,
             peer,
             dispatcher,
+            dispatcher_panic,
         }
     }
 
@@ -381,8 +394,8 @@ fn contend(stack: SharedStack) {
         SharedStack::Emergency => (OWNERSHIP, ROUND_TRIP, RACE, "emergency", "emergency_vector"),
         SharedStack::Secondary => (
             SECONDARY,
-            "PASS runtime-secondary: original boot stack armed once on resident dispatcher",
-            "OBS runtime-terminal Secondary contention: original boot stack armed",
+            "PASS runtime-secondary: both dispatchers resident, original boot stack armed once",
+            "OBS runtime-terminal Secondary contention: both dispatchers resident, original boot stack armed",
             "secondary",
             "runtime_vector",
         ),
@@ -424,6 +437,7 @@ fn contend(stack: SharedStack) {
             (vector): expected.vector.start, "capture_hart": winner,
             "image": owner, "stack": name, "boot_stack": expected.boot,
             "peer_stack": expected.peer, "dispatcher_stack": expected.dispatcher,
+            "dispatcher_panic_storage": expected.dispatcher_panic,
             "park_hart": 1 - winner, "park_pc": expected.park, "shutdown": shutdown
         }),
     )
