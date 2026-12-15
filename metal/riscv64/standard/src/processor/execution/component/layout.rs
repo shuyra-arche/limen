@@ -31,7 +31,6 @@ pub struct Registers {
 }
 
 #[repr(usize)]
-#[derive(Clone, Copy)]
 pub enum Snapshot {
     Absent = 1,
     Initial = 2,
@@ -39,7 +38,7 @@ pub enum Snapshot {
 }
 
 #[repr(C)]
-pub struct NativeImage {
+pub struct NativeImage<'image> {
     pub material: *mut u64,
     pub words: usize,
     pub mask: usize,
@@ -47,12 +46,14 @@ pub struct NativeImage {
     pub install: Install,
     pub preserve: Preserve,
     pub first_use: usize,
-    pub snapshot: Snapshot,
+    // Only this Window can advance the owner's state through first use,
+    // preservation and reinstallation, including across a suspended IRQ.
+    pub snapshot: &'image mut Snapshot,
 }
 
 #[repr(C)]
-pub struct Window {
-    pub images: *mut NativeImage,
+pub struct Window<'image> {
+    pub images: *mut NativeImage<'image>,
     pub count: usize,
     pub body: Body,
     pub argument: usize,

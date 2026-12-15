@@ -53,6 +53,12 @@ reject interrupt-sync E0277
 reject interrupt-copy E0277
 reject interrupt-forge E0624
 reject interrupt-escape E0521
+reject fault-send E0277
+reject fault-sync E0277
+reject fault-copy E0277
+reject fault-escape E0521
+reject fault-frame-scope E0616
+reject fault-return-scope E0616
 reject register-scope E0603
 reject clock-bind-scope E0133
 reject clock-send E0277

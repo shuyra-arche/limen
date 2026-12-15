@@ -157,6 +157,7 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
     write("PASS native-stop outside=2 stale=1 cancelled=1 vacate=4 reused=1\n");
     let span =
         (&raw const limen_test_discard_begin).addr()..(&raw const limen_test_discard_end).addr();
+    check_recovery(execution, timer, span.clone());
     preemption::check(
         execution,
         span,
@@ -177,6 +178,113 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
     );
     write(
         "PASS riscv64-kernel-preemption timer=1 missed-tick-rearmed=1 fifo=1 resumed=1 cooperative-yield=1\n",
+    );
+}
+
+// The first timer leaves a native frame inside the loop. Only the second
+// expiry releases it, after the dispatcher has rejected the shorter span.
+static RECOVERY_WAIT: AtomicU8 = AtomicU8::new(1);
+
+fn recoverable(current: &mut Current) -> u64 {
+    let original = current.occupancy().unwrap();
+    unsafe { (&raw mut EXPECTED).write(Some(original)) };
+    preemption_wait(&RECOVERY_WAIT);
+    let resumed = current.occupancy().unwrap();
+    assert_eq!(original.processor(), resumed.processor());
+    assert_eq!(original.admission(), resumed.admission());
+    assert_ne!(original, resumed);
+
+    // The second switch saves an ordinary call inside the resumed stack.
+    // Replaying the old IRQ frame would return here under the wrong occupancy.
+    current.yield_now().unwrap();
+    let last = current.occupancy().unwrap();
+    assert_eq!(last.processor(), original.processor());
+    assert_eq!(last.admission(), original.admission());
+    assert_ne!(last, resumed);
+    RETURNED
+}
+
+fn check_recovery(
+    execution: &'static Resident,
+    timer: &mut Timer<'_>,
+    span: core::ops::Range<usize>,
+) {
+    let unit =
+        unsafe { limen_server::cross::founding::create(&execution.units, recoverable) }.unwrap();
+    let admitted = admission::submit(&execution.units, &execution.room, unit).unwrap();
+    let enter = |range| unsafe {
+        occupancy_entry::enter_recoverable(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+            range,
+        )
+    };
+    let vacate = |leave| {
+        occupancy_leave::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            leave,
+        )
+        .unwrap();
+    };
+    let arm = |timer: &mut Timer<'_>| {
+        let target = counter()
+            .clock()
+            .sample()
+            .unwrap()
+            .after(Duration::from_millis(20))
+            .unwrap();
+        timer.arm_at(target).unwrap();
+    };
+
+    MODE.store(STOP, Relaxed);
+    arm(timer);
+    let stopped = reception::capture(timer, Some(|_, receipt| after_receipt(receipt)), |_| {
+        enter(span.clone()).unwrap().unwrap()
+    });
+    assert_eq!((stopped.unit(), stopped.admission()), (unit, admitted));
+    let (_, local) = execution.dispatchers.resident_dispatcher().unwrap();
+    assert!(local.stopped().unwrap().suspended());
+    vacate(stopped);
+    clear_inherited(counter(), timer);
+
+    arm(timer);
+    let resumed = reception::capture(timer, Some(|_, _| RECOVERY_WAIT.store(0, Relaxed)), |_| {
+        // Every possible interrupted PC is at or beyond the enable instruction's end.
+        let prefix = span.start..(&raw const limen_test_discard_enabled).addr();
+        assert!(!prefix.is_empty());
+        assert_eq!(enter(prefix), Err(OccupancyError::Unsupported));
+        assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
+        enter(span).unwrap().unwrap()
+    });
+    assert_eq!((resumed.unit(), resumed.admission()), (unit, admitted));
+    assert_ne!(resumed, stopped);
+    assert!(local.stopped().unwrap().cooperative());
+    vacate(resumed);
+    clear_inherited(counter(), timer);
+
+    // There is no new stop coverage. Only the cooperative save can enter.
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Living));
+    let last = occupancy_entry::enter(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!((last.unit(), last.admission()), (unit, admitted));
+    assert_ne!(last, resumed);
+    assert_ne!(last, stopped);
+    assert!(local.stopped().unwrap().cooperative());
+    vacate(last);
+    ending::finish_end(&execution.units, &execution.room, unit).unwrap();
+    assert_eq!(
+        execution.units.reap(unit),
+        Ok(End::Returned { value: RETURNED })
     );
 }
 
@@ -201,7 +309,7 @@ fn wait_outside(gate: &AtomicU8) {
 }
 
 fn preemption_wait(gate: &AtomicU8) {
-    unsafe { wait_for_change(gate.as_ptr(), 1) };
+    assert_eq!(unsafe { wait_for_change(gate.as_ptr(), 1) }, 0);
 }
 
 fn after_receipt(receipt: TimerReceipt<'_>) {
@@ -253,15 +361,31 @@ fn work(current: &mut Current) -> u64 {
             );
         }
     } else {
-        unsafe { wait_for_change(captured.cast(), 0) };
+        assert_eq!(unsafe { wait_for_change(captured.cast(), 0) }, 0);
         assert_ne!(mode, STOP, "stopped Unit resumed in its original frame");
     }
     RETURNED
 }
 
 #[unsafe(naked)]
-unsafe extern "C" fn wait_for_change(byte: *const u8, previous: u8) {
+unsafe extern "C" fn wait_for_change(byte: *const u8, previous: u8) -> usize {
     naked_asm!(
+        // Seed both volatile and preserved registers with values specific to
+        // this gate. The IRQ may return in place or via a suspended Unit.
+        r#"
+        addi sp, sp, -144
+        sd ra, 0(sp)
+        sd gp, 8(sp)
+        sd tp, 16(sp)
+        sd a0, 24(sp)
+        sd a1, 32(sp)
+        .irp i,0,1,2,3,4,5,6,7,8,9,10,11
+        sd s\i, 40+8*\i(sp)
+        .endr
+        .irp r,6,7,8,9,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+        addi x\r, a0, \r
+        .endr
+        "#,
         ".global limen_test_discard_begin",
         "limen_test_discard_begin:",
         "csrsi sstatus, 2",
@@ -272,6 +396,41 @@ unsafe extern "C" fn wait_for_change(byte: *const u8, previous: u8) {
         "csrci sstatus, 2",
         ".global limen_test_discard_end",
         "limen_test_discard_end:",
-        "ret",
+        // t0 alone was scratch in the loop. Check the live values before
+        // restoring the caller's ABI and returning the first bad register.
+        r#"
+        ld t0, 24(sp)
+        bne a0, t0, 3f
+        li a0, 11
+        ld t0, 32(sp)
+        bne a1, t0, 4f
+        li a0, 1
+        ld t0, 0(sp)
+        bne ra, t0, 4f
+        li a0, 3
+        ld t0, 8(sp)
+        bne gp, t0, 4f
+        li a0, 4
+        ld t0, 16(sp)
+        bne tp, t0, 4f
+        .irp r,6,7,8,9,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+        li a0, \r
+        ld t0, 24(sp)
+        addi t0, t0, \r
+        bne x\r, t0, 4f
+        .endr
+        li a0, 0
+        j 4f
+        3: li a0, 10
+        4:
+        .irp i,0,1,2,3,4,5,6,7,8,9,10,11
+        ld s\i, 40+8*\i(sp)
+        .endr
+        ld tp, 16(sp)
+        ld gp, 8(sp)
+        ld ra, 0(sp)
+        addi sp, sp, 144
+        ret
+        "#,
     );
 }

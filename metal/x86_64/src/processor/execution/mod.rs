@@ -165,11 +165,8 @@ unsafe impl NativeFrame for Frame {
         self.rip
     }
     fn valid_for(&self, span: &core::ops::Range<usize>) -> bool {
-        let flags = status::Flags::from_bits(self.flags);
-        status::CodeSelector::from_bits(self.cs as u16).ring_zero()
-            && !flags.nested_task()
-            && !flags.virtual_8086()
-            && !flags.trap_enabled()
+        self.admitted()
+            && !status::Flags::from_bits(self.flags).trap_enabled()
             && self.rsp != 0
             && span.contains(&self.rip)
     }

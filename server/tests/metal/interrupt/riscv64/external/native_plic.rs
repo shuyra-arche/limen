@@ -162,7 +162,7 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
         assert_eq!(unsafe { serial.read_u8(3) }.unwrap() & 0x80, 0);
         assert!(domain.claim(index, &local.external).unwrap().is_none());
 
-        let mut prior: Option<ClaimId> = None;
+        let mut prior: Option<ClaimConfirmation> = None;
         for round in 0..2 {
             unsafe {
                 serial.write_u8(1, 2).unwrap();
@@ -178,7 +178,7 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
             };
             assert_eq!(receipt.context(), index as u64);
             assert_eq!(receipt.controller(), physical);
-            assert!(prior.is_none_or(|old| receipt.round() > old.round()));
+            assert!(prior.is_none_or(|old| receipt.round() > old.id().round()));
             assert_eq!(unsafe { serial.read_u8(2) }.unwrap() & 0x0f, 2);
             unsafe { serial.write_u8(1, 0) }.unwrap();
             assert_eq!(unsafe { serial.read_u8(1) }, Ok(0));
@@ -189,26 +189,34 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
             {
                 let mut original = claim_consumer::pending(&mut receiver, receipt);
                 assert!(original.expected());
+                assert_eq!(
+                    HardwareClaim::confirm(&mut original, ClaimConfirmation::observe(receipt)),
+                    Err(Failure::Busy)
+                );
                 unsafe { consumer::finish(&mut original, uart_id, Completion::AwaitingAcceptance) };
             }
             let mut original = claim_consumer::pending(&mut receiver, receipt);
             if let Some(old) = prior {
-                assert!(
-                    HardwareClaim::confirm(&mut original, ClaimConfirmation::observe(old)).is_err()
-                );
+                // Same controller, context and source. Even genuine acceptance
+                // for the previous round cannot retire this completion.
+                for stale in [ClaimConfirmation::observe(old.id()), old] {
+                    assert_eq!(
+                        HardwareClaim::confirm(&mut original, stale),
+                        Err(Failure::Scope)
+                    );
+                }
             }
             // QEMU virt accepts this enabled context's exact completion on the
             // original MMIO write. Device drain is asserted independently.
-            unsafe { confirm_accepted(&mut original, receipt) };
+            prior = Some(unsafe { confirm_accepted(&mut original, receipt) });
             assert!(receiver.pending_claim().unwrap().is_none());
-            prior = Some(receipt);
             if round == 0 {
                 unsafe { route_consumer::resume(&mut domain.control(&mut uart_binding).unwrap()) };
             }
         }
         unsafe { route_consumer::retire(&mut domain.control(&mut uart_binding).unwrap()) };
         assert_eq!(domain.route_state(rtc_id), Ok(RouteState::Enabled));
-        (prior.unwrap(), rtc_binding)
+        (prior.unwrap().id(), rtc_binding)
     };
     assert_eq!(unsafe { mapping.read_u32(threshold) }.unwrap(), 1);
     assert_eq!(unsafe { mapping.read_u32(rtc_priority) }.unwrap(), 3);
@@ -359,7 +367,7 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
 
 /// # Safety
 /// The target has established acceptance by this exact original gateway.
-unsafe fn confirm_accepted(claim: &mut impl HardwareClaim, original: ClaimId) {
+unsafe fn confirm_accepted(claim: &mut impl HardwareClaim, original: ClaimId) -> ClaimConfirmation {
     assert_eq!(claim.identity(), original);
     assert!(
         HardwareClaim::confirm(claim, ClaimConfirmation::observe(original))
@@ -370,4 +378,5 @@ unsafe fn confirm_accepted(claim: &mut impl HardwareClaim, original: ClaimId) {
         HardwareClaim::confirm(claim, evidence).is_ok_and(|state| state == Completion::Settled)
     );
     assert!(HardwareClaim::confirm(claim, evidence).is_err());
+    evidence
 }

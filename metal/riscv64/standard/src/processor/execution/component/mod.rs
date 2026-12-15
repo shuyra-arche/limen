@@ -130,8 +130,7 @@ impl Component {
         Some(Self {
             group: Group::Vector,
             processor,
-            // vl, vtype, vstart, vcsr, then all 32 registers.
-            words: 4 + 4 * bytes,
+            words: super::vector::words(bytes),
             initialize: registers.initialize,
             install: registers.install,
             preserve: registers.preserve,

@@ -229,17 +229,53 @@ impl Claim<'_, '_, '_, '_> {
         Ok(())
     }
 
-    /// # Safety
-    /// Supply the platform's evidence that this exact completion write
-    /// reached the original enabled context and was accepted by its gateway.
-    pub unsafe fn confirm(&mut self) -> Result<(), Failure> {
+    fn awaiting_acceptance(&self) -> Result<(), Failure> {
         let context = self.owner.controller.contexts[self.slot].0.unwrap();
         self.owner.check(context, self.local)?;
         if context.state != State::Awaiting(self.round, self.source) {
             return Err(Failure::Busy);
         }
+        Ok(())
+    }
+
+    /// # Safety
+    /// Supply the platform's evidence that this exact completion write
+    /// reached the original enabled context and was accepted by its gateway.
+    pub unsafe fn confirm(&mut self) -> Result<(), Failure> {
+        self.awaiting_acceptance()?;
         self.owner.set_context(self.slot, State::Open);
         Ok(())
+    }
+}
+
+unsafe impl HardwareClaim for Claim<'_, '_, '_, '_> {
+    type Error = Failure;
+
+    fn identity(&self) -> ClaimId {
+        let controller = &self.owner.controller;
+        let context = controller.contexts[self.slot].0.unwrap();
+        ClaimId::new(
+            controller.domain.registers().start(),
+            context.index as u64,
+            self.round,
+            self.source,
+        )
+    }
+
+    fn confirm(&mut self, evidence: ClaimConfirmation) -> Result<Completion, Failure> {
+        if evidence.id() != self.identity() {
+            return Err(Failure::Scope);
+        }
+        if !evidence.accepted() {
+            self.awaiting_acceptance()?;
+            return Ok(Completion::AwaitingAcceptance);
+        }
+        // The evidence belongs to this exact claim in the original context.
+        unsafe { Claim::confirm(self) }.map(|()| Completion::Settled)
+    }
+
+    unsafe fn finish(&mut self) -> Result<Completion, Failure> {
+        unsafe { self.complete() }.map(|()| Completion::AwaitingAcceptance)
     }
 }
 
@@ -525,37 +561,3 @@ impl<'access, 'storage, 'tree> Access<'access, 'storage, 'tree> {
 #[cfg(test)]
 #[path = "../../../../tests/interrupt/plic/context.rs"]
 mod tests;
-
-unsafe impl HardwareClaim for Claim<'_, '_, '_, '_> {
-    type Error = Failure;
-
-    fn identity(&self) -> ClaimId {
-        let controller = &self.owner.controller;
-        let context = controller.contexts[self.slot].0.unwrap();
-        ClaimId::new(
-            controller.domain.registers().start(),
-            context.index as u64,
-            self.round,
-            self.source,
-        )
-    }
-
-    fn confirm(&mut self, evidence: ClaimConfirmation) -> Result<Completion, Failure> {
-        if evidence.id() != self.identity() {
-            return Err(Failure::Scope);
-        }
-        let context = self.owner.controller.contexts[self.slot].0.unwrap();
-        self.owner.check(context, self.local)?;
-        if context.state != State::Awaiting(self.round, self.source) {
-            return Err(Failure::Busy);
-        }
-        if !evidence.accepted() {
-            return Ok(Completion::AwaitingAcceptance);
-        }
-        unsafe { Claim::confirm(self) }.map(|()| Completion::Settled)
-    }
-
-    unsafe fn finish(&mut self) -> Result<Completion, Failure> {
-        unsafe { self.complete() }.map(|()| Completion::AwaitingAcceptance)
-    }
-}

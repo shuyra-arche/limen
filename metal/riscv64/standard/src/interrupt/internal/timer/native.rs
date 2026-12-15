@@ -1,4 +1,4 @@
-use super::{ClearStep, Clearing, Effect, Event, Failure, Prior, ProgramStep, State};
+use super::{ClearStep, Effect, Event, Failure, Prior, ProgramStep, State};
 use crate::chrono::counter::Counter;
 use metal::firmware::treaty::sbi::TimerService;
 use metal::interrupt::treaty::reception::timer::SstcRegisters;
@@ -41,13 +41,19 @@ impl Comparator {
         }
     }
 
+    // SBI TIME has no comparison readback. Only an actual matching
+    // observation through the admitted Sstc provider can confirm an uncertain write.
+    fn confirm(self, count: u64) -> Result<(), Failure> {
+        (self.read_comparison() == Some(count))
+            .then_some(())
+            .ok_or(Failure::Unconfirmed)
+    }
+
     fn set(self, count: u64) -> Result<(), Failure> {
         match self {
             Self::Sstc(operations) => {
                 unsafe { (operations.set_comparison)(count) };
-                (unsafe { (operations.comparison)() } == count)
-                    .then_some(())
-                    .ok_or(Failure::Unconfirmed)
+                self.confirm(count)
             }
             Self::Sbi(service) => unsafe { service.set(count) }.map_err(Failure::Firmware),
         }
@@ -217,23 +223,12 @@ impl<'a> Timer<'a> {
     fn confirm_native_effect(&mut self) -> Result<(), Failure> {
         let event = match self.state {
             State::Uncertain(Effect::Programming(program)) => match program.step {
-                ProgramStep::Compare => {
-                    let observed = self.comparator.read_comparison();
-                    Event::Compared(
-                        (observed == Some(program.requested))
-                            .then_some(())
-                            .ok_or(Failure::Unconfirmed),
-                    )
-                }
+                ProgramStep::Compare => Event::Compared(self.comparator.confirm(program.requested)),
                 ProgramStep::Enable => Event::Enabled(self.local.enabled()),
             },
             State::Uncertain(Effect::Clearing(clear)) => match clear.step {
                 ClearStep::Mask => Event::Masked(!self.local.enabled()),
-                ClearStep::Compare => Event::Compared(
-                    (self.comparator.read_comparison() == Some(u64::MAX))
-                        .then_some(())
-                        .ok_or(Failure::Unconfirmed),
-                ),
+                ClearStep::Compare => Event::Compared(self.comparator.confirm(u64::MAX)),
             },
             State::Clearing(_) | State::AwaitingClear(_) => return self.drive(),
             _ => return Err(Failure::Busy),
@@ -392,10 +387,7 @@ unsafe impl AbsoluteTimer for Timer<'_> {
                     requested: program.requested,
                 })
             }
-            State::Clearing(_)
-            | State::AwaitingClear(_)
-            | State::Uncertain(Effect::Clearing(_)) => Some(TimerEffect::Clearing),
-            State::Inherited(_) | State::Idle | State::Armed(_) => None,
+            state => state.clearing_prior().map(|_| TimerEffect::Clearing),
         })
     }
 
@@ -406,8 +398,8 @@ unsafe impl AbsoluteTimer for Timer<'_> {
 
     unsafe fn clear(&mut self) -> Result<(), Failure> {
         self.context()?;
-        if self.pending_effect()? == Some(TimerEffect::Clearing) {
-            return self.confirm_effect();
+        if self.state.clearing_prior().is_some() {
+            return self.confirm_native_effect();
         }
         if self.state == State::Idle {
             return (!self.local.enabled() && !self.local.pending())
@@ -419,18 +411,10 @@ unsafe impl AbsoluteTimer for Timer<'_> {
     }
 
     unsafe fn stop_due(&mut self) -> Result<(), Failure> {
-        let deadline = match self.state {
-            State::Armed(target) => target,
-            State::Clearing(Clearing {
-                prior: Prior::Armed(_),
-                ..
-            })
-            | State::AwaitingClear(Prior::Armed(_)) => return self.confirm_effect(),
-            State::Uncertain(Effect::Clearing(clear)) if matches!(clear.prior, Prior::Armed(_)) => {
-                return self.confirm_effect();
-            }
-            _ => return Err(Failure::Busy),
-        };
+        if matches!(self.state.clearing_prior(), Some(Prior::Armed(_))) {
+            return self.confirm_effect();
+        }
+        let deadline = self.state.deadline().ok_or(Failure::Busy)?;
         if self.counter()? < deadline {
             return Err(Failure::Busy);
         }

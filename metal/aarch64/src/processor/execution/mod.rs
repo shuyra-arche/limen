@@ -174,7 +174,7 @@ unsafe impl NativeFrame for Frame {
         self.pc
     }
     fn valid_for(&self, span: &core::ops::Range<usize>) -> bool {
-        SavedStatus::from_bits(self.state).el1h()
+        self.admitted()
             && self.stack.is_multiple_of(16)
             && self.pc.is_multiple_of(4)
             && span.contains(&self.pc)

@@ -89,12 +89,7 @@ impl<'control, 'scope> Installation<'control, 'scope> {
     }
 
     pub(super) unsafe fn switch(&mut self, from: Context, to: Context) -> Result<(), SwitchError> {
-        let installed = match self.control.pending() {
-            Some(pair) if pair == (from, to) => unsafe { self.control.retry() }?,
-            Some(_) => return Err(SwitchError::Unconfirmed),
-            None if self.owned_lower => unsafe { self.control.install_owned_lower(from, to) }?,
-            None => unsafe { self.control.install(from, to) }?,
-        };
+        let installed = unsafe { self.control.install_or_retry(from, to, self.owned_lower) }?;
         if installed.previous() != from || installed.installed() != to {
             return Err(SwitchError::Unconfirmed);
         }

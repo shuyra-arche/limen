@@ -1,10 +1,13 @@
 //! The common live capture and fixed runtime handler relationship.
 
-use crate::processor::execution::dispatcher::Context;
 use core::marker::PhantomData;
 
 use crate::processor::{
-    execution::{backend::Frame, continuation::Continuation, runtime::Return},
+    execution::{
+        backend::Frame,
+        continuation::{Continuation, DispatcherContext, NativeOrigin},
+        transfer,
+    },
     treaty::{PageFaultReport, ProcessorId},
 };
 
@@ -12,6 +15,40 @@ use super::super::backend::runtime::Source;
 use super::RuntimeTrap;
 use crate::interrupt::treaty::TimerReceipt;
 use core::ops::Range;
+
+/// The exact native return selection, constructed only after the owning
+/// receiver and execution permission have accepted the original live frame.
+struct Return {
+    dispatcher: &'static DispatcherContext,
+    retain: Option<&'static Continuation>,
+}
+
+impl Return {
+    fn select(
+        slot: &mut Option<Self>,
+        frame: &Frame,
+        span: &Range<usize>,
+        dispatcher: &'static DispatcherContext,
+        retain: Option<&'static Continuation>,
+    ) -> bool {
+        if slot.is_some() || !(transfer::current().valid_for)(frame, span) {
+            return false;
+        }
+        *slot = Some(Self { dispatcher, retain });
+        true
+    }
+
+    /// # Safety
+    /// The original accepted frame still belongs to this processor and this
+    /// return relation; the dispatcher is suspended and any retained Unit
+    /// continuation is exclusively writable by this capture.
+    unsafe fn complete(self, origin: NativeOrigin, processor: ProcessorId, frame: &mut Frame) {
+        if let Some(continuation) = self.retain {
+            unsafe { continuation.retain_native(origin, processor, frame) };
+        }
+        unsafe { self.dispatcher.project(frame) };
+    }
+}
 
 /// The source token belongs to this exact live native capture. No copy
 /// of the return slot or frame escapes the bounded handler call.
@@ -47,7 +84,7 @@ impl<'frame> Interrupt<'frame> {
     pub(in crate::processor::execution) fn select(
         &mut self,
         span: &Range<usize>,
-        dispatcher: &'static Context,
+        dispatcher: &'static DispatcherContext,
         retain: Option<&'static Continuation>,
     ) -> bool {
         Return::select(self.returning, self.frame, span, dispatcher, retain)
@@ -58,7 +95,7 @@ impl<'frame> Interrupt<'frame> {
 pub(in crate::processor::execution) fn request_return(
     receipt: &mut TimerReceipt<'_>,
     span: &Range<usize>,
-    dispatcher: &'static Context,
+    dispatcher: &'static DispatcherContext,
     retain: Option<&'static Continuation>,
 ) -> bool {
     let irq = receipt.interrupt_mut();
@@ -66,6 +103,30 @@ pub(in crate::processor::execution) fn request_return(
 }
 
 impl RuntimeTrap {
+    /// The live frame and its one return slot stay together through the
+    /// handler. A declined IRQ returns in place. A fault needs a selection.
+    #[inline(always)]
+    fn capture(
+        &'static self,
+        processor: ProcessorId,
+        frame: &mut Frame,
+        event: impl for<'f> FnOnce(&'f mut Frame, &'f mut Option<Return>) -> Capture<'f>,
+    ) -> bool {
+        let mut returning = None;
+        let capture = event(frame, &mut returning);
+        let origin = match &capture {
+            Capture::Interrupt(_) => NativeOrigin::Interrupt,
+            Capture::PageFault(_) => NativeOrigin::SupervisorFault,
+        };
+        self.handle(capture);
+        let Some(returning) = returning else {
+            return false;
+        };
+        // The adapter admitted the native frame and original local entry.
+        unsafe { returning.complete(origin, processor, frame) };
+        true
+    }
+
     #[inline(always)]
     pub(in crate::processor::execution) fn deliver(
         &'static self,
@@ -73,27 +134,36 @@ impl RuntimeTrap {
         frame: &mut Frame,
         source: Source,
     ) {
-        let mut returning = None;
-        self.handle(Capture::Interrupt(Interrupt::new(
-            processor,
-            source,
-            frame,
-            &mut returning,
-        )));
-        if let Some(returning) = returning {
-            // The dispatch adapter has checked the native frame and original local entry.
-            unsafe { returning.complete(processor, frame) };
-        }
+        self.capture(processor, frame, |frame, returning| {
+            Capture::Interrupt(Interrupt::new(processor, source, frame, returning))
+        });
+    }
+
+    #[cfg(target_arch = "riscv64")]
+    #[inline(always)]
+    pub(in crate::processor::execution) fn deliver_page_fault(
+        &'static self,
+        report: PageFaultReport,
+        frame: &mut Frame,
+    ) -> bool {
+        self.capture(report.processor, frame, |frame, returning| {
+            Capture::PageFault(PageFault {
+                report,
+                frame,
+                returning,
+                local: PhantomData,
+            })
+        })
     }
 }
 
 /// A native synchronous fault borrowing its original frame and return slot.
 #[must_use]
 pub struct PageFault<'frame> {
-    pub(in crate::processor::execution) report: PageFaultReport,
-    pub(in crate::processor::execution) frame: &'frame mut Frame,
-    pub(in crate::processor::execution) returning: &'frame mut Option<Return>,
-    pub(in crate::processor::execution) local: PhantomData<*mut ()>,
+    report: PageFaultReport,
+    frame: &'frame mut Frame,
+    returning: &'frame mut Option<Return>,
+    local: PhantomData<*mut ()>,
 }
 
 impl PageFault<'_> {
@@ -104,7 +174,7 @@ impl PageFault<'_> {
     pub(in crate::processor::execution) fn retain(
         self,
         span: core::ops::Range<usize>,
-        dispatcher: &'static Context,
+        dispatcher: &'static DispatcherContext,
         continuation: &'static Continuation,
     ) -> bool {
         Return::select(
@@ -144,7 +214,7 @@ impl Entry {
         Self { handler }
     }
 
-    pub(in crate::processor::execution) fn handle(&self, capture: Capture<'_>) {
+    pub(super) fn handle(&self, capture: Capture<'_>) {
         self.handler.handle(capture);
     }
 }

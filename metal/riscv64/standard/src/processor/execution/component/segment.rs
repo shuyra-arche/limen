@@ -1,7 +1,7 @@
 //! Fixed-local native segments and complete multi-group handoff.
 
 use super::layout::{NativeImage, Snapshot, Window};
-use core::{mem::MaybeUninit, ops::Range};
+use core::{num::NonZeroUsize, ops::Range};
 
 use metal::processor::treaty::{
     ProcessorId,
@@ -16,7 +16,7 @@ use metal::processor::treaty::{Interrupt, RuntimeTrap};
 pub struct Image<'a> {
     component: Component,
     material: &'a mut [u64],
-    first_use: usize,
+    first_use: Option<NonZeroUsize>,
     snapshot: Snapshot,
 }
 
@@ -28,7 +28,7 @@ impl<'a> Image<'a> {
         (material.len() == component.words()).then_some(Self {
             component,
             material,
-            first_use: 0,
+            first_use: None,
             snapshot: Snapshot::Material,
         })
     }
@@ -41,15 +41,15 @@ impl<'a> Image<'a> {
     /// trap at this site can only be caused by this group being disabled.
     /// The site and its operands are valid independently of extension access.
     pub unsafe fn with_first_use(mut self, pc: usize) -> Option<Self> {
-        if pc == 0 || !pc.is_multiple_of(2) {
+        if !pc.is_multiple_of(2) {
             return None;
         }
-        self.first_use = pc;
+        self.first_use = Some(NonZeroUsize::new(pc)?);
         self.snapshot = Snapshot::Absent;
         Some(self)
     }
 
-    fn native(&mut self) -> NativeImage {
+    fn native(&mut self) -> NativeImage<'_> {
         NativeImage {
             material: self.material.as_mut_ptr(),
             words: self.material.len(),
@@ -57,13 +57,13 @@ impl<'a> Image<'a> {
             initialize: self.component.initialize,
             install: self.component.install(),
             preserve: self.component.preserve(),
-            first_use: self.first_use,
-            snapshot: self.snapshot,
+            first_use: self.first_use.map_or(0, NonZeroUsize::get),
+            snapshot: &mut self.snapshot,
         }
     }
 
     fn reset(&mut self) {
-        if self.first_use == 0 {
+        if self.first_use.is_none() {
             self.material.fill(0);
             self.snapshot = Snapshot::Material;
         } else {
@@ -99,7 +99,7 @@ impl<'a> Segment<'a> {
             && (first.component.group != Group::Floating
                 || next.component.group != Group::Vector
                 || first.component.processor != next.component.processor
-                || (first.first_use != 0 && first.first_use == next.first_use))
+                || (first.first_use.is_some() && first.first_use == next.first_use))
         {
             return None;
         }
@@ -192,28 +192,26 @@ impl Segment<'_> {
     }
 
     fn uses_first_fault(&self) -> bool {
-        self.first.first_use != 0
+        self.first.first_use.is_some()
             || self
                 .second
                 .as_ref()
-                .is_some_and(|second| second.first_use != 0)
+                .is_some_and(|second| second.first_use.is_some())
     }
 
     // Caller qualified either the ordinary Unit or the masked original
     // interrupt. Every return hands back an empty resident slot.
     unsafe fn run_window(&mut self, mut suspend: &mut dyn FnMut()) -> Option<usize> {
-        let mut images = [MaybeUninit::uninit(), MaybeUninit::uninit()];
-        images[0].write(self.first.native());
-        let count = if let Some(second) = &mut self.second {
-            images[1].write(second.native());
-            2
-        } else {
-            1
+        // Only the admitted images exist in this Window. Each descriptor
+        // borrows its own snapshot until the original native call returns.
+        let images: &mut [_] = match &mut self.second {
+            Some(second) => &mut [self.first.native(), second.native()],
+            None => &mut [self.first.native()],
         };
         let (irq_start, irq_end) = self.recovery.unwrap_or((0, 0));
         let mut window = Window {
-            images: images.as_mut_ptr().cast(),
-            count,
+            images: images.as_mut_ptr(),
+            count: images.len(),
             body: self.body,
             argument: self.argument,
             owner: core::ptr::from_mut(&mut suspend).cast(),
@@ -223,10 +221,6 @@ impl Segment<'_> {
         };
         if unsafe { super::super::segment::enter(&mut window) } == 0 {
             return None;
-        }
-        self.first.snapshot = unsafe { images[0].assume_init_ref() }.snapshot;
-        if let Some(second) = &mut self.second {
-            second.snapshot = unsafe { images[1].assume_init_ref() }.snapshot;
         }
         Some(window.result)
     }

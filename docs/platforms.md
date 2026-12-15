@@ -184,6 +184,31 @@ an installed execution profile.
 
 ## Interrupt ownership
 
+On RV64 the [supervisor reception lines](../metal/src/interrupt/treaty/reception/supervisor.rs)
+belong to the executing Hart. The PLIC borrows the external line and the
+timer borrows the timer line. Masking either line leaves the producer's
+outstanding work intact.
+
+* **PLIC completion.** The [original context](../metal/riscv64/standard/src/interrupt/external/plic/context.rs)
+  records a round before the destructive claim read. An unrecognized source
+  keeps the context reserved. A valid claim can be borrowed again without
+  reading the device. After servicing the source, completion checks its
+  enable bit and issues one write. Observation leaves the claim pending.
+  Platform acceptance must match the controller, context, round and source.
+  Only the matching pending write on the original line can reopen the context.
+* **Supervisor timer.** The [admitted timer](../metal/riscv64/standard/src/interrupt/internal/timer/native.rs)
+  checks a deadline against its own Clock before programming. Sstc verifies
+  the requested count through the provider selected at admission. SBI TIME
+  uses the admitted firmware service and has no comparison readback. If the
+  effect is uncertain, confirmation observes the outstanding step without
+  repeating a write or switching providers. A failed firmware call cannot
+  be confirmed by reading Sstc.
+* **Clearing and retry.** The [timer state](../metal/riscv64/standard/src/interrupt/internal/timer/mod.rs)
+  retains the predecessor while masking the line, disabling the comparison
+  and waiting for the pending indication to drain. Only a clear of a
+  previously armed comparison can continue a due interrupt. A retry checks
+  its next target before settling the original clear.
+
 AArch64's architectural Generic Timer belongs to
 `metal/aarch64/src/interrupt/internal/timer/`. The original GIC remains at
 `metal/aarch64/src/interrupt/gic/`, with one physical domain and independent
@@ -193,11 +218,10 @@ owners. No duplicate GIC domain or external forwarding module is created.
 
 ## Counter sources
 
-The native counter backends in `each backend’s `src/chrono/` directory`
-separate the portable description and frequency interpretation
-(`description.rs`) from actual counter admission and reading
-(`counter.rs`). They retain their real RISC-V time, Arm virtual counter
-and x86 TSC qualifications. Each native backend implements the Chrono-scoped
+Each backend's `src/chrono/` directory separates the portable description
+and frequency interpretation (`description.rs`) from counter admission
+and reading (`counter.rs`). The backends retain their own RISC-V time,
+Arm virtual counter and x86 TSC qualifications. Each native backend implements the Chrono-scoped
 Register treaty with its own associated Description and actual register read.
 Description does not implement the hardware operation. RISC-V/Arm retain the
 original DT scope; x86 records the real local CPUID facts in TscDescription

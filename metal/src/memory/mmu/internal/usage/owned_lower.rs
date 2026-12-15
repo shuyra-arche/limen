@@ -50,7 +50,9 @@ impl<'scope, M: TableMaterial> Usage<'_, 'scope, M> {
                     Ok(BorrowedBranch { original, ..branch })
                 })?;
         let (tree, next) = QualifiedRoot::freeze(table, id, mode, Some(borrowed), |root| {
-            local.control.prepare_owned_lower(table.format, root)
+            // The selected Arm provider prepares an owned Lower for both
+            // local and peer use. This loan stays with the local owner.
+            local.control.prepare_owned_peer(table.format, root)
         })?;
         let mut target = Usage::from_tree(tree, &mut *local.control, current, next);
         target

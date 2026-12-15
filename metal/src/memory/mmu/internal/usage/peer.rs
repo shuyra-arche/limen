@@ -221,7 +221,10 @@ impl SharedInstallation<'_, '_, '_> {
         if self.peer.stage.load(Acquire) != CLAIMED || self.peer.closing() {
             return Err(SwitchError::Current);
         }
-        unsafe { self.switch(self.previous, self.peer.target()) }?;
+        unsafe {
+            self.control
+                .install_or_retry(self.previous, self.peer.target(), self.owned_lower)
+        }?;
         unsafe { self.control.synchronize_instructions() };
         self.installed = true;
         self.peer.stage.store(INSTALLED, Release);
@@ -260,33 +263,23 @@ impl SharedInstallation<'_, '_, '_> {
         }
         self.peer.close();
         if !self.installed && self.control.pending().is_some() {
-            unsafe { self.switch(self.previous, self.peer.target()) }?;
+            unsafe {
+                self.control
+                    .install_or_retry(self.previous, self.peer.target(), self.owned_lower)
+            }?;
             self.installed = true;
         }
         if self.installed {
-            unsafe { self.switch(self.peer.target(), self.previous) }?;
+            unsafe {
+                self.control
+                    .install_or_retry(self.peer.target(), self.previous, self.owned_lower)
+            }?;
             self.installed = false;
         }
         // Drain the previous root's accesses and table walks on this hart
         // before allowing its owner to reclaim storage. Retry on uncertainty.
         unsafe { self.control.synchronize_tree(self.previous) }?;
         self.peer.stage.store(RETURNED, Release);
-        Ok(())
-    }
-
-    unsafe fn switch(&mut self, from: Context, to: Context) -> Result<(), SwitchError> {
-        match self.control.pending() {
-            Some(pair) if pair == (from, to) => unsafe {
-                self.control.retry()?;
-            },
-            Some(_) => return Err(SwitchError::Unconfirmed),
-            None if self.owned_lower => unsafe {
-                self.control.install_owned_lower(from, to)?;
-            },
-            None => unsafe {
-                self.control.install(from, to)?;
-            },
-        }
         Ok(())
     }
 }

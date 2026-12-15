@@ -48,13 +48,57 @@ pub enum Effect {
     Retire(u32),
 }
 
+// The public observation names the outstanding effect. Internally a mask
+// also needs its origin: only a live domain can restore the local line.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Phase {
+    Prepared,
+    Opening,
+    Open,
+    Uncertain(Effect),
+    Shutting(Option<Effect>),
+    Shut,
+}
+
+impl Phase {
+    fn state(self) -> State {
+        match self {
+            Self::Prepared => State::Prepared,
+            Self::Opening => State::Opening,
+            Self::Open => State::Open,
+            Self::Shutting(None) => State::Shutting,
+            Self::Shut => State::Shut,
+            Self::Uncertain(effect) | Self::Shutting(Some(effect)) => State::Uncertain(effect),
+        }
+    }
+
+    fn hold(&mut self, effect: Effect) {
+        *self = match *self {
+            // A failed gate recheck cannot replace a source already owed.
+            Self::Shutting(Some(_)) => return,
+            Self::Shutting(None) => Self::Shutting(Some(effect)),
+            _ => Self::Uncertain(effect),
+        };
+    }
+
+    // Compute the permitted successor before observing the exact source.
+    // Publish it only once the mask and any local restoration are confirmed.
+    fn after_mask(self, source: u32) -> Result<Self, Failure> {
+        match self {
+            Self::Uncertain(Effect::Mask(id)) if id == source => Ok(Self::Open),
+            Self::Shutting(Some(Effect::Mask(id))) if id == source => Ok(Self::Shutting(None)),
+            _ => Err(Failure::Busy),
+        }
+    }
+}
+
 /// Exclusive authority over the common registers and sources of one APLIC domain.
 #[must_use]
 pub struct Domain<'description, 'resources> {
     description: DomainDescription<'description>,
     registers: Registers<'resources>,
     sources: Sources<'resources>,
-    state: State,
+    phase: Phase,
 }
 
 impl<'description, 'resources> Domain<'description, 'resources> {
@@ -104,7 +148,7 @@ impl<'description, 'resources> Domain<'description, 'resources> {
             description,
             registers: Registers(Words::new(shared, barrier)),
             sources,
-            state: State::Prepared,
+            phase: Phase::Prepared,
         };
         if !domain.registers.confirms(DomainConfiguration::shut()) || !context.pristine() {
             return Err(Failure::Busy);
@@ -121,7 +165,7 @@ impl<'description, 'resources> Domain<'description, 'resources> {
     }
 
     pub fn state(&self) -> State {
-        self.state
+        self.phase.state()
     }
 
     pub fn source(&self, source: u32) -> Result<Source, Failure> {
@@ -150,9 +194,12 @@ impl<'description, 'resources> Domain<'description, 'resources> {
     }
 
     pub(super) fn unconfirmed(&mut self, context: &mut Context<'_>, effect: Effect) -> Failure {
-        self.state = State::Uncertain(effect);
-        // An attempted mask does not prove that isolation is complete.
-        context.set_enabled(false);
+        self.phase.hold(effect);
+        // Shutdown has already issued the local disable. Its retries only
+        // observe that gate and never restore reception.
+        if !matches!(self.phase, Phase::Shutting(_)) {
+            context.set_enabled(false);
+        }
         Failure::Unconfirmed
     }
 
@@ -167,7 +214,7 @@ impl<'description, 'resources> Domain<'description, 'resources> {
         route: Route<'description>,
     ) -> Result<(), Failure> {
         self.quiet(context)?;
-        if !matches!(self.state, State::Prepared | State::Open) {
+        if !matches!(self.phase, Phase::Prepared | Phase::Open) {
             return Err(Failure::Busy);
         }
         if route.domain() != self.description.source() {
@@ -198,7 +245,7 @@ impl<'description, 'resources> Domain<'description, 'resources> {
     /// Enable the prepared source without dropping pending device effects.
     pub fn enable(&mut self, context: &mut Context<'_>, source: u32) -> Result<(), Failure> {
         self.quiet(context)?;
-        if self.state != State::Open {
+        if self.phase != Phase::Open {
             return Err(Failure::Busy);
         }
         context.has_round()?;
@@ -218,10 +265,10 @@ impl<'description, 'resources> Domain<'description, 'resources> {
     /// pending input. The operator can resume the same binding to drain it.
     pub fn mask_source(&mut self, context: &mut Context<'_>, source: u32) -> Result<(), Failure> {
         self.quiet(context)?;
-        match (self.state, self.source(source)?) {
-            (State::Open, Source::Enabled(mode)) => self.mask(context, source, mode),
-            (State::Open | State::Prepared, Source::Masked(_)) => Ok(()),
-            (State::Uncertain(Effect::Mask(original)), Source::Masking(_))
+        match (self.phase, self.source(source)?) {
+            (Phase::Open, Source::Enabled(mode)) => self.mask(context, source, mode),
+            (Phase::Open | Phase::Prepared, Source::Masked(_)) => Ok(()),
+            (Phase::Uncertain(Effect::Mask(original)), Source::Masking(_))
                 if original == source =>
             {
                 self.confirm_mask(context, source)
@@ -245,19 +292,28 @@ impl<'description, 'resources> Domain<'description, 'resources> {
         source: u32,
     ) -> Result<(), Failure> {
         self.quiet(context)?;
-        if !matches!(self.state, State::Prepared | State::Open) {
+        if !matches!(self.phase, Phase::Prepared | Phase::Open) {
             return Err(Failure::Busy);
         }
         match self.source(source)? {
-            Source::Masked(mode) if self.source_quiet(source, mode) => {
-                self.sources.set(source, Source::Retiring(mode));
-                self.registers
-                    .set_source(source, SourceConfiguration::Inactive);
-            }
-            Source::Retiring(_) => {}
-            _ => return Err(Failure::Busy),
+            Source::Masked(mode) if self.source_quiet(source, mode) => self.retire(source, mode),
+            Source::Retiring(_) => self.confirm_retirement(source),
+            _ => Err(Failure::Busy),
         }
+    }
+
+    fn retire(&mut self, source: u32, mode: Mode) -> Result<(), Failure> {
+        self.sources.set(source, Source::Retiring(mode));
+        self.registers
+            .set_source(source, SourceConfiguration::Inactive);
+        self.confirm_retirement(source)
+    }
+
+    fn confirm_retirement(&mut self, source: u32) -> Result<(), Failure> {
         if !SourceConfiguration::Inactive.confirms(self.registers.source(source)) {
+            if matches!(self.phase, Phase::Shutting(_)) {
+                self.phase.hold(Effect::Retire(source));
+            }
             return Err(Failure::Unconfirmed);
         }
         self.sources.set(source, Source::Vacant);
@@ -293,9 +349,7 @@ impl<'description, 'resources> Domain<'description, 'resources> {
         source: u32,
     ) -> Result<(), Failure> {
         self.check(context)?;
-        if self.state != State::Uncertain(Effect::Mask(source)) {
-            return Err(Failure::Busy);
-        }
+        let next = self.phase.after_mask(source)?;
         let Source::Masking(mode) = self.source(source)? else {
             return Err(Failure::Busy);
         };
@@ -303,14 +357,14 @@ impl<'description, 'resources> Domain<'description, 'resources> {
             return Err(Failure::Unconfirmed);
         }
         // Undo only the local safety hold imposed while the mask was unknown.
-        if !context.enabled() {
+        if next == Phase::Open && !context.enabled() {
             context.set_enabled(true);
             if !context.enabled() {
                 return Err(Failure::Unconfirmed);
             }
         }
         self.sources.set(source, Source::Masked(mode));
-        self.state = State::Open;
+        self.phase = next;
         Ok(())
     }
 
@@ -319,10 +373,10 @@ impl<'description, 'resources> Domain<'description, 'resources> {
     /// capacity for the original exclusive claim slot.
     pub unsafe fn open(&mut self, context: &mut Context<'_>) -> Result<(), Failure> {
         self.quiet(context)?;
-        if self.state != State::Prepared {
+        if self.phase != Phase::Prepared {
             return Err(Failure::Busy);
         }
-        self.state = State::Opening;
+        self.phase = Phase::Opening;
         context.open();
         let configuration = DomainConfiguration::open();
         self.registers.configure(configuration);
@@ -336,7 +390,7 @@ impl<'description, 'resources> Domain<'description, 'resources> {
         if !context.enabled() {
             return Err(self.unconfirmed(context, Effect::Opening));
         }
-        self.state = State::Open;
+        self.phase = Phase::Open;
         Ok(())
     }
 
@@ -365,26 +419,22 @@ impl<'description, 'resources> Domain<'description, 'resources> {
     /// # Safety
     /// All original devices have stopped their old events and the caller
     /// excludes hardware effects that could still reach this domain or IDC.
+    /// Retain that exclusion, the original context and source storage on
+    /// failure. Retry shutdown on this same pair to observe a pending write.
     pub unsafe fn shut(&mut self, context: &mut Context<'_>) -> Result<(), Failure> {
         self.quiet(context)?;
-        match self.state {
-            State::Shut => return Ok(()),
-            State::Prepared | State::Open => {
-                self.state = State::Shutting;
+        match self.phase {
+            Phase::Shut => return Ok(()),
+            Phase::Prepared | Phase::Open => {
+                self.phase = Phase::Shutting(None);
                 context.set_enabled(false);
-                let configuration = DomainConfiguration::shut();
-                self.registers.configure(configuration);
+                self.registers.configure(DomainConfiguration::shut());
                 context.shut();
-                if context.enabled()
-                    || !self.registers.confirms(configuration)
-                    || !context.delivery(false)
-                {
-                    return Err(self.unconfirmed(context, Effect::ShutDelivery));
-                }
             }
-            State::Shutting => {}
+            Phase::Shutting(_) => {}
             _ => return Err(Failure::Busy),
         }
+        self.confirm_shutdown(context)?;
 
         // Mask every source before pending evidence can suspend retirement.
         for source in 1..=self.description.sources() {
@@ -393,33 +443,57 @@ impl<'description, 'resources> Domain<'description, 'resources> {
             }
         }
         for source in 1..=self.description.sources() {
-            if let Source::Masked(mode) = self.source(source)? {
-                if self.registers.enabled(source) {
-                    self.sources.set(source, Source::Masking(mode));
-                    return Err(self.unconfirmed(context, Effect::Mask(source)));
+            match self.source(source)? {
+                Source::Masked(mode) => {
+                    if self.registers.enabled(source) {
+                        self.sources.set(source, Source::Masking(mode));
+                        return Err(self.unconfirmed(context, Effect::Mask(source)));
+                    }
+                    if self.registers.pending(source)
+                        || (matches!(mode, Mode::LevelHigh | Mode::LevelLow)
+                            && self.registers.input(source))
+                    {
+                        return Err(Failure::Busy);
+                    }
                 }
-                if self.registers.pending(source)
-                    || (matches!(mode, Mode::LevelHigh | Mode::LevelLow)
-                        && self.registers.input(source))
-                {
-                    return Err(Failure::Busy);
-                }
-            } else if self.source(source)? != Source::Vacant {
-                return Err(Failure::Busy);
+                // An earlier individual retirement may still own its write.
+                Source::Retiring(_) => self.confirm_retirement(source)?,
+                Source::Vacant => {}
+                _ => return Err(Failure::Busy),
             }
         }
         for source in 1..=self.description.sources() {
             if let Source::Masked(mode) = self.source(source)? {
-                self.sources.set(source, Source::Retiring(mode));
-                let configuration = SourceConfiguration::Inactive;
-                self.registers.set_source(source, configuration);
-                if !configuration.confirms(self.registers.source(source)) {
-                    return Err(self.unconfirmed(context, Effect::Retire(source)));
-                }
-                self.sources.set(source, Source::Vacant);
+                self.retire(source, mode)?;
             }
         }
-        self.state = State::Shut;
+        self.phase = Phase::Shut;
+        Ok(())
+    }
+
+    // Delivery must stay disabled across every retry. A source operation
+    // already issued before a failed recheck still belongs to this domain.
+    fn confirm_shutdown(&mut self, context: &mut Context<'_>) -> Result<(), Failure> {
+        if context.enabled()
+            || !self.registers.confirms(DomainConfiguration::shut())
+            || !context.delivery(false)
+        {
+            self.phase.hold(Effect::ShutDelivery);
+            return Err(Failure::Unconfirmed);
+        }
+        match self.phase {
+            Phase::Shutting(None | Some(Effect::ShutDelivery)) => {}
+            Phase::Shutting(Some(Effect::Mask(source))) => {
+                return self.confirm_mask(context, source);
+            }
+            Phase::Shutting(Some(Effect::Retire(source))) => self.confirm_retirement(source)?,
+            _ => return Err(Failure::Busy),
+        }
+        self.phase = Phase::Shutting(None);
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/interrupt/aplic/domain.rs"]
+mod tests;

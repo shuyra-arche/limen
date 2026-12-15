@@ -119,12 +119,23 @@ impl Reception {
         }
     }
 
-    fn settle(&mut self, record: Record) -> Result<(), Failure> {
-        if self.current() != Some(record) {
-            return Err(Failure::Busy);
+    // A failed first observation changes the permitted operation from finish
+    // to confirm. A still-active level must not free or replace either record.
+    fn observe_settlement(
+        &mut self,
+        record: Record,
+        result: Result<(), Failure>,
+    ) -> Result<(), Failure> {
+        match self.slot {
+            Slot::Received(original) | Slot::Settling(original) if original == record => {}
+            _ => return Err(Failure::Busy),
         }
-        self.slot = Slot::Empty;
-        Ok(())
+        match result {
+            Ok(()) => self.slot = Slot::Empty,
+            Err(Failure::Unconfirmed) => self.slot = Slot::Settling(record),
+            Err(_) => {}
+        }
+        result
     }
 }
 
@@ -188,13 +199,7 @@ impl<'access, 'description, 'resources> Receiver<'access, 'description, 'resourc
         if self.domain.state() != State::Open || self.context.reception.current() != Some(record) {
             return Err(Failure::Busy);
         }
-        if let Err(error) = self.domain.settle_source(self.context, record.source) {
-            if error == Failure::Unconfirmed {
-                self.context.reception.slot = Slot::Settling(record);
-            }
-            return Err(error);
-        }
-        self.context.reception.settle(record)
+        self.observe_settlement(record)
     }
 
     fn confirm_settlement(&mut self, record: Record) -> Result<(), Failure> {
@@ -205,9 +210,12 @@ impl<'access, 'description, 'resources> Receiver<'access, 'description, 'resourc
         if self.domain.state() != State::Open {
             self.domain.confirm_mask(self.context, record.source)?;
         }
-        self.domain.settle_source(self.context, record.source)?;
-        self.context.reception.slot = Slot::Empty;
-        Ok(())
+        self.observe_settlement(record)
+    }
+
+    fn observe_settlement(&mut self, record: Record) -> Result<(), Failure> {
+        let result = self.domain.settle_source(self.context, record.source);
+        self.context.reception.observe_settlement(record, result)
     }
 }
 

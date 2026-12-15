@@ -138,7 +138,7 @@ mod native {
         }
 
         pub fn pending(&self) -> bool {
-            super::observed_pending(self.cause)
+            observed_pending(self.cause)
         }
     }
 

@@ -7,6 +7,7 @@ use limen_server::cross::admission;
 use limen_server::cross::continuation::Current;
 use limen_server::cross::continuation::ending;
 use limen_server::cross::custody::internal::DeckSlot;
+use limen_server::cross::occupancy::Error as OccupancyError;
 use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use {
@@ -224,7 +225,6 @@ pub(crate) enum Step {
     StartUser(nest::DeckId, Permit, nest::SpanId, UserAccess),
     StartPageableCall(nest::DeckId, Permit, &'static PendPool<RouteGrant>),
     FinishPageableCall,
-    CheckUserOrdinaryEntry,
     StartWriter(
         &'static Nest,
         nest::DeckId,
@@ -434,12 +434,6 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
             .unwrap()
             .unwrap()
             .finish(exec),
-        Step::CheckUserOrdinaryEntry => {
-            assert_eq!(
-                occupancy_entry::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal),
-                Err(limen_server::cross::occupancy::Error::Unsupported)
-            );
-        }
         Step::StartWriter(nest, context, permit, span, address, value, sentinel) => {
             WRITE_BEFORE_FAULT
                 .acquire(|s| assert!(s.replace((value, sentinel)).is_none()))
@@ -545,12 +539,36 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
             let parked =
                 fault_protocol::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
             assert_eq!(ORIGINAL.restoring(), Ok(None));
+            // Both a retained supervisor frame and a User fault on its
+            // original stack require the Pager path, even after Ready.
+            if expected.is_some() {
+                let attempt = ORIGINAL.request().unwrap().unwrap();
+                assert_eq!(
+                    occupancy_entry::enter(
+                        &exec.units,
+                        &exec.room,
+                        &exec.dispatchers,
+                        exec.terminal
+                    ),
+                    Err(OccupancyError::Unsupported)
+                );
+                assert_eq!(exec.dispatchers.pending_leave(), Ok(None));
+                assert_eq!(ORIGINAL.request(), Ok(Some(attempt)));
+            }
             let next = parked.resume(&exec.dispatchers, smp::fault_sign()).unwrap();
             assert_eq!(ORIGINAL.restoring(), Ok(None));
             if let Some(value) = expected {
                 let next = next.expect("original frame re-entered");
                 assert_eq!(next.unit(), original.unit());
+                assert_eq!(next.admission(), original.admission());
+                assert_eq!(next.processor(), original.processor());
                 assert_ne!(next, original);
+                // The consumed fault Leave cannot settle the resumed Unit.
+                assert_eq!(
+                    occupancy_leave::vacate(&exec.units, &exec.room, &exec.dispatchers, original),
+                    Err(OccupancyError::Gone)
+                );
+                assert_eq!(exec.dispatchers.pending_leave(), Ok(Some(next)));
                 occupancy_leave::vacate(&exec.units, &exec.room, &exec.dispatchers, next).unwrap();
                 ending::finish_end(&exec.units, &exec.room, next.unit()).unwrap();
                 assert_eq!(exec.units.reap(next.unit()), Ok(End::Returned { value }));
@@ -751,7 +769,6 @@ pub(super) fn check_user(
         smp::fault_work(Step::Resume(None));
         publish_and_resume(access, span, attempt, &mut || {
             smp::fault_work(Step::Wake(true));
-            smp::fault_work(Step::CheckUserOrdinaryEntry);
             smp::fault_work(Step::Resume(Some(expected)));
         });
         assert_eq!(ORIGINAL.request(), Ok(None));

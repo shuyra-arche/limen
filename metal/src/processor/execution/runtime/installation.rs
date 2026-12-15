@@ -128,7 +128,7 @@ impl RuntimeTrap {
         self.material.required()
     }
 
-    pub(in crate::processor::execution) fn handle(&self, capture: Capture<'_>) {
+    pub(super) fn handle(&self, capture: Capture<'_>) {
         self.entry.handle(capture);
     }
 }

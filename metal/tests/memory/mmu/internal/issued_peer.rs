@@ -18,6 +18,16 @@ impl SharedInstallation<'_, '_, '_> {
         #[cfg(not(target_arch = "aarch64"))]
         unsafe { self.control.issue_installation(self.previous, target) }?;
         assert_eq!(self.control.pending(), Some((self.previous, target)));
+        // A request to restore cannot spend the outstanding forward switch,
+        // even after the processor has already installed the target.
+        assert_eq!(
+            unsafe {
+                self.control
+                    .install_or_retry(target, self.previous, self.owned_lower)
+            },
+            Err(SwitchError::Unconfirmed)
+        );
+        assert_eq!(self.control.pending(), Some((self.previous, target)));
         assert_eq!(self.control.current(), None);
         Ok(())
     }

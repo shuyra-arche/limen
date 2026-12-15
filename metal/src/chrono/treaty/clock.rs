@@ -2,16 +2,15 @@
 
 use core::time::Duration;
 
-use crate::processor::treaty::Interrupt;
-use crate::processor::treaty::{ProcessorId, try_current_processor};
+use crate::memory::access::treaty::register::RegisterWindow;
+use crate::processor::treaty::{Interrupt, ProcessorId, try_current_processor};
 
 use super::super::counter::{
     Counter,
     rate::{Rounding::Floor, duration, later_count},
 };
 
-use super::counter::BindError;
-use super::counter::Register;
+use super::counter::{BindError, Register};
 
 /// One admitted local counter with a checked fixed conversion rate.
 #[must_use]
@@ -34,25 +33,6 @@ impl Clock {
         Ok(Self { counter })
     }
 
-    /// Observe the admitted register at a verified entry outside ordinary execution.
-    ///
-    /// # Safety
-    /// The entry has established the actual current processor and read eligibility.
-    pub unsafe fn sample_at(&self, current: ProcessorId) -> Option<Sample<'_>> {
-        Sample::reported(&self.counter, current)
-    }
-
-    /// The processor on which this counter was admitted.
-    pub fn processor(&self) -> usize {
-        self.counter.processor().get()
-    }
-
-    pub fn frequency(&self) -> core::num::NonZeroU64 {
-        self.counter.frequency()
-    }
-}
-
-impl Clock {
     /// Bind the original native source and its checked nominal rate.
     ///
     /// # Safety
@@ -79,9 +59,9 @@ impl Clock {
     pub unsafe fn bind_mapped(
         processor: ProcessorId,
         frequency: core::num::NonZeroU64,
-        window: crate::memory::access::treaty::register::RegisterWindow<'static>,
-        observe: fn(&crate::memory::access::treaty::register::RegisterWindow<'_>) -> Option<u64>,
-    ) -> Result<Self, crate::memory::access::treaty::register::RegisterWindow<'static>> {
+        window: RegisterWindow<'static>,
+        observe: fn(&RegisterWindow<'_>) -> Option<u64>,
+    ) -> Result<Self, RegisterWindow<'static>> {
         if try_current_processor() != Some(processor) {
             return Err(window);
         }
@@ -90,14 +70,29 @@ impl Clock {
         })
     }
 
+    /// Observe the admitted register at a verified entry outside ordinary execution.
+    ///
+    /// # Safety
+    /// The entry has established the actual current processor and read eligibility.
+    pub unsafe fn sample_at(&self, current: ProcessorId) -> Option<Sample<'_>> {
+        Sample::reported(&self.counter, current)
+    }
+
+    /// The processor on which this counter was admitted.
+    pub fn processor(&self) -> usize {
+        self.counter.processor().get()
+    }
+
+    pub fn frequency(&self) -> core::num::NonZeroU64 {
+        self.counter.frequency()
+    }
+
     /// Sample the original counter after the native entry has verified its
     /// current processor. This does not grant ordinary protection or a Turn.
     pub fn sample_on_interrupt(&self, interrupt: &Interrupt<'_>) -> Option<Sample<'_>> {
         unsafe { self.sample_at(interrupt.processor()) }
     }
-}
 
-impl Clock {
     /// Read a local count with the original counter and its admitted rate.
     pub fn sample(&self) -> Option<Sample<'_>> {
         Sample::reported(&self.counter, try_current_processor()?)
@@ -138,13 +133,15 @@ impl<'clock> Sample<'clock> {
     }
 
     pub(super) fn count_for(self, clock: &Clock) -> Option<u64> {
-        core::ptr::eq(self.counter, &clock.counter).then_some(self.count)
+        self.counter
+            .same_source(&clock.counter)
+            .then_some(self.count)
     }
 
     /// Elapsed time rounded down to a nanosecond. Stale ordering, another
     /// counter or a wrapped counter fails instead of implying calibration.
     pub fn elapsed_since(self, earlier: Self) -> Option<Duration> {
-        if !core::ptr::eq(self.counter, earlier.counter) {
+        if !self.counter.same_source(earlier.counter) {
             return None;
         }
         Some(duration(
@@ -176,7 +173,7 @@ impl<'clock> Deadline<'clock> {
 
     /// Recover a comparison only within its original counter.
     pub(super) fn count_for(self, counter: &Counter) -> Option<u64> {
-        core::ptr::eq(self.counter, counter).then_some(self.count)
+        self.counter.same_source(counter).then_some(self.count)
     }
 }
 
