@@ -342,6 +342,17 @@ same stack range with the live SP inside it. The fourth participation hart
 keeps a separate 32 KiB stack to exercise `DispatchError::Capacity`. The
 limited Fund peer reaches its Dispatcher before testing the two-node limit.
 
+On RV64, `root-round-trip`, `view-withdrawal`, `peer-unit-switch` and
+`translation-provider` launch the peer on its 64 KiB Dispatcher stack.
+The Major supplies slot one from the original launch record before SBI
+wake. The peer checks its unbound launch state before `run` and verifies
+its processor and original stack range before Room attachment.
+
+The full `owned-root` workload exceeds 64 KiB in Debug. Its peer keeps a
+32 KiB startup stack and takes the first independent 128 KiB Dispatcher
+stack. In `high-peer-unit-switch` and `paired-unit-migration`, the peers
+install the required root before entering their high Dispatcher stacks.
+
 For each two-hart panic image, `machine-observer --test runtime-terminal` checks
 the linked stack sizes, alignment and disjoint ranges. It runs the same ELF
 first to ordinary completion and then with `limen.<image>=race`. After each

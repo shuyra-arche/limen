@@ -49,7 +49,7 @@ use {
     },
     metal::{
         boot::treaty::write,
-        processor::treaty::{Dispatchers, LaunchRecord, Stack, Startup},
+        processor::treaty::{Dispatchers, LaunchRecord, Stack, Startup, stack},
     },
     metal_riscv64::chrono::description::RiscvTimebase,
 };
@@ -63,13 +63,16 @@ use super::{
 
 type CagePool = Pool<'static, Segment>;
 
-static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 // Shared fault Wake/Resume previously funded 17 original participants
 // and two physical grant locks. The original Recovery source now joins
 // two independent pooled Nodes and their common Edge Pool, in addition
-// to the original receiver and Origin locks. Retain the existing stack.
+// to the original receiver and Origin locks.
 static MINOR_LOCAL: LocalStorage<{ 17 + 2 + 3 }> = LocalStorage::with_idle(Supply::new());
+// Only one launch record per image uses this local supply.
+static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static MINOR: LaunchRecord = LaunchRecord::new(&MINOR_STACK, &MINOR_LOCAL);
+static VIEW_STACK: Stack<{ stack::DISPATCHER }> = Stack::new();
+static VIEW_LAUNCH: LaunchRecord = LaunchRecord::new(&VIEW_STACK, &MINOR_LOCAL);
 static RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch::<false>, ());
 static VIEW_RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch::<true>, ());
 static PEER: AtomicUsize = AtomicUsize::new(usize::MAX);
@@ -736,21 +739,24 @@ fn configure_stacks() -> &'static mut Stacks {
 
 pub(super) fn start<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
     let peer = select_peer(boot);
-    // The peer nests the routed Interrupt provider under the PLIC fixture.
-    // Supply its resident execution stack independently of the startup stack.
-    static mut PEER_STACK: Stack<{ 128 * 1024 }> = Stack::new();
     let dispatchers = unsafe { &mut *(&raw mut DISPATCHERS) };
-    static mut SECOND: metal::processor::treaty::Stack<
-        { metal::processor::treaty::stack::DISPATCHER },
-    > = metal::processor::treaty::Stack::new();
-    dispatchers
-        .supply(1, unsafe { &mut *(&raw mut SECOND) })
-        .ok()
-        .unwrap();
-    dispatchers
-        .supply(0, unsafe { &mut *(&raw mut PEER_STACK) })
-        .ok()
-        .unwrap();
+    static mut OTHER_STACK: Stack<{ stack::DISPATCHER }> = Stack::new();
+    let other = unsafe { &mut *(&raw mut OTHER_STACK) };
+    let record = if VIEW_ONLY {
+        dispatchers.supply(0, other).ok().unwrap();
+        assert!(dispatchers.supply_minor(1, &VIEW_LAUNCH));
+        &VIEW_LAUNCH
+    } else {
+        // The full owned-root peer exceeds 64 KiB in Debug with the nested
+        // PLIC fixture. It claims the first independent slot on entry.
+        static mut PEER_STACK: Stack<{ 128 * 1024 }> = Stack::new();
+        dispatchers
+            .supply(0, unsafe { &mut *(&raw mut PEER_STACK) })
+            .ok()
+            .unwrap();
+        dispatchers.supply(1, other).ok().unwrap();
+        &MINOR
+    };
     let instance = Resident::new(
         boot.take_major().unwrap(),
         boot.terminal(),
@@ -763,7 +769,7 @@ pub(super) fn start<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
     )
     .map_err(|failure| failure.reason)
     .unwrap();
-    launch(boot, peer, minor::<VIEW_ONLY>, instance);
+    launch(boot, peer, record, minor::<VIEW_ONLY>, instance);
 }
 
 pub(super) fn start_high<const BYTES: usize>(
@@ -796,6 +802,7 @@ pub(super) fn start_high<const BYTES: usize>(
     launch(
         boot,
         peer,
+        &MINOR,
         super::peer_unit::start_high,
         Resident {
             units,
@@ -806,7 +813,13 @@ pub(super) fn start_high<const BYTES: usize>(
     );
 }
 
-fn launch(boot: &Boot<'_>, peer: usize, entry: fn(usize, usize) -> !, instance: Resident) {
+fn launch(
+    boot: &Boot<'_>,
+    peer: usize,
+    record: &'static LaunchRecord,
+    entry: fn(usize, usize) -> !,
+    instance: Resident,
+) {
     unsafe { (&mut *(&raw mut EXECUTION)).write(instance) };
     let mut startup = Startup::Sbi(
         boot.sbi_services()
@@ -814,13 +827,19 @@ fn launch(boot: &Boot<'_>, peer: usize, entry: fn(usize, usize) -> !, instance: 
             .unwrap()
             .unwrap(),
     );
-    unsafe { MINOR.start(peer, entry, 0, &mut startup) }.unwrap();
+    unsafe { record.start(peer, entry, 0, &mut startup) }.unwrap();
 }
 
 fn minor<const VIEW_ONLY: bool>(processor: usize, _: usize) -> ! {
     assert_eq!(processor, PEER.load(Relaxed));
-    let entry = if VIEW_ONLY { &VIEW_RUNTIME } else { &RUNTIME };
-    unsafe { execution().dispatchers.run(entry) }.expect("original peer dispatcher")
+    let execution = execution();
+    let entry = if VIEW_ONLY {
+        execution.check_launch(&VIEW_LAUNCH);
+        &VIEW_RUNTIME
+    } else {
+        &RUNTIME
+    };
+    unsafe { execution.dispatchers.run(entry) }.expect("original peer dispatcher")
 }
 
 fn issue(work: Work) {
@@ -836,6 +855,9 @@ fn issue(work: Work) {
 
 fn dispatch<const VIEW_ONLY: bool>(_: &'static ()) -> ! {
     let execution = execution();
+    if VIEW_ONLY {
+        execution.check_peer_dispatcher(&VIEW_LAUNCH, peer());
+    }
     participation::attach(&execution.room, &execution.dispatchers).unwrap();
     loop {
         if !REQUEST.swap(false, Acquire) {
