@@ -170,6 +170,12 @@ impl<C: Copy + Ord> Range<C> {
 }
 
 impl<Kind> Range<ByteCoordinate<Kind>> {
+    /// The address calculation and both nonempty halves must be valid
+    /// before a mapping owner can divide its original borrow.
+    pub(crate) fn split_at_offset(self, offset: ByteLength) -> Option<(Self, Self)> {
+        self.split(self.start.advance(offset)?)
+    }
+
     pub const fn length(self) -> ByteLength {
         ByteLength::new(self.end.get() - self.start.get())
     }

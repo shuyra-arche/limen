@@ -6,10 +6,7 @@ use super::{
     Context, Controller, Error,
     translation::{Access, Roots, Sv39},
 };
-#[cfg(all(
-    all(target_arch = "riscv64", target_os = "none"),
-    target_arch = "riscv64"
-))]
+#[cfg(all(target_arch = "riscv64", target_os = "none"))]
 use metal::memory::access::treaty::register::synchronize_device;
 use metal::memory::mmu::{
     external::{
@@ -53,10 +50,7 @@ unsafe impl Format for Sv39 {
         self.leaf_entry(PhysicalAddress::new(frame), access).ok()
     }
     unsafe fn publish(self, _bytes: *const u8, _length: usize) {
-        #[cfg(all(
-            all(target_arch = "riscv64", target_os = "none"),
-            target_arch = "riscv64"
-        ))]
+        #[cfg(all(target_arch = "riscv64", target_os = "none"))]
         synchronize_device();
     }
 }

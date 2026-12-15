@@ -10,11 +10,24 @@ use core::{
 };
 use metal::{
     memory::{
-        access::treaty::ram::MappedRange,
+        access::treaty::{ram::MappedRange, register::synchronize_device},
         cache::{Publication, PublicationSet},
+        register::DeviceBarrier,
     },
     model::{ByteLength, PhysicalAddress},
 };
+
+struct HostOrdering;
+static BARRIERS: AtomicUsize = AtomicUsize::new(0);
+
+unsafe impl DeviceBarrier for HostOrdering {
+    fn synchronize() {
+        unsafe { core::arch::asm!("mfence", options(nostack, preserves_flags)) };
+        BARRIERS.fetch_add(1, SeqCst);
+    }
+}
+
+metal::memory::access::assembly::limen_device_barrier!(HostOrdering);
 
 struct HostCache;
 static INSTRUCTIONS: AtomicUsize = AtomicUsize::new(0);
@@ -77,5 +90,10 @@ fn full_cache_binding_routes_the_writer_and_each_table_operation() {
     assert_eq!(DEVICE.load(SeqCst), 1);
     assert_eq!(START.load(SeqCst), expected + 4);
     assert_eq!(LENGTH.load(SeqCst), 9);
+    assert_eq!(BARRIERS.load(SeqCst), 0);
+    synchronize_device();
+    assert_eq!(BARRIERS.load(SeqCst), 1);
+    assert_eq!(INSTRUCTIONS.load(SeqCst), 2);
+    assert_eq!(DEVICE.load(SeqCst), 1);
     assert_eq!(code.bytes().as_ptr().addr(), expected);
 }

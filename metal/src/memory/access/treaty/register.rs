@@ -162,13 +162,7 @@ impl<'mapping> RegisterWindow<'mapping> {
     /// Consume the parent view and grant disjoint views with the same retention.
     /// An invalid boundary returns the original view.
     pub fn split(self, offset: ByteLength) -> Result<(Self, Self), (Self, Error)> {
-        let Some((prefix, suffix)) = self
-            .extent
-            .physical
-            .start()
-            .advance(offset)
-            .and_then(|at| self.extent.physical.split(at))
-        else {
+        let Some((prefix, suffix)) = self.extent.physical.split_at_offset(offset) else {
             return Err((self, Error::Range));
         };
         let left = self.extent.restrict(prefix).expect("left part covered");

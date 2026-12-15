@@ -31,9 +31,13 @@ fn writer_receives_exact_virtual_extent_before_the_mapping_is_released() {
         .range(ByteLength::new(32))
         .unwrap();
     let mapping = unsafe { MappedRange::new(range, &mut bytes) }.unwrap();
-    let (_, mut code) = mapping.split(ByteLength::new(7)).ok().unwrap();
+    let (mapping, _) = mapping.split(ByteLength::new(u64::MAX)).err().unwrap();
+    assert_eq!(mapping.physical(), range);
+    assert_eq!(START.load(SeqCst), 0);
+    let (_, suffix) = mapping.split(ByteLength::new(7)).ok().unwrap();
+    let (mut code, _) = suffix.split(ByteLength::new(19)).ok().unwrap();
     code.publish_image();
     assert_eq!(START.load(SeqCst), expected);
-    assert_eq!(LENGTH.load(SeqCst), 25);
+    assert_eq!(LENGTH.load(SeqCst), 19);
     assert_eq!(code.bytes().as_ptr().addr(), expected);
 }

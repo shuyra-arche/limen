@@ -2,10 +2,7 @@
 
 use super::{Description, Directory, Error, Profile};
 use metal::memory::access::treaty::register::RegisterWindow;
-#[cfg(all(
-    all(target_arch = "riscv64", target_os = "none"),
-    target_arch = "riscv64"
-))]
+#[cfg(all(target_arch = "riscv64", target_os = "none"))]
 use metal::memory::access::treaty::register::synchronize_device;
 use metal::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
@@ -22,10 +19,7 @@ pub struct DeviceOrder {
 }
 
 impl DeviceOrder {
-    #[cfg(all(
-        all(target_arch = "riscv64", target_os = "none"),
-        target_arch = "riscv64"
-    ))]
+    #[cfg(all(target_arch = "riscv64", target_os = "none"))]
     pub fn native() -> Self {
         Self { _private: () }
     }
@@ -37,18 +31,9 @@ impl DeviceOrder {
     }
 
     pub(super) fn fence(&self) {
-        #[cfg(all(
-            all(target_arch = "riscv64", target_os = "none"),
-            target_arch = "riscv64"
-        ))]
+        #[cfg(all(target_arch = "riscv64", target_os = "none"))]
         synchronize_device();
-        #[cfg(not(any(
-            test,
-            all(
-                all(target_arch = "riscv64", target_os = "none"),
-                target_arch = "riscv64"
-            )
-        )))]
+        #[cfg(not(any(test, all(target_arch = "riscv64", target_os = "none"))))]
         unreachable!("RISC-V IOMMU ordering requires a native riscv64 target");
     }
 }

@@ -11,6 +11,24 @@ firmware's BASE probe still determines which services can be called. A UEFI
 loader handoff does not declare UEFI runtime-service availability. Image format,
 linker metadata and cooperative execution retain their own build selections.
 
+## Publication and ordering
+
+RAM and register windows share checked byte-offset geometry. A successful
+split retains the original RAM borrow or the device mapping respectively.
+The [RAM writer](../metal/src/memory/access/treaty/ram.rs) publishes exactly
+the selected virtual slice. Every executing processor still owes its own
+fetch synchronization.
+
+| Consumer | Selected operation | Remaining responsibility |
+| --- | --- | --- |
+| `MappedRange::publish_image` | Image writer, or `Publication::instructions` for a full Cache binding | Synchronize fetch on each executing processor |
+| Explicit `PublicationSet` user | The chosen table entry for instructions or device walkers | Retain the admitted RAM domain and writer exclusion |
+| Arm SMMU table and CPU launch | Native [Cache](../metal/aarch64/src/cache.rs) clean to coherency | Observe the original controller or processor |
+| RV64 coherent Sv39 device table and MMIO users | Image [device barrier](../metal/src/memory/access/treaty/register.rs) | Confirm the command or drain at its original controller |
+
+The Arm instruction writer cleans to unification. Replacing an Image writer
+leaves direct native cache calls and the device barrier independently selected.
+
 ## RV64 virt with OpenSBI
 
 The `riscv64-virt-plic` feature exposes the PLIC and Sstc wiring. The
