@@ -31,7 +31,7 @@ use {
     metal_riscv64::interrupt::timer::{State, Timer},
 };
 
-use super::{shared::Peer, smp, user};
+use super::{shared::Peer, smp, user, window_timer::WindowTimer};
 
 // Sstc can take the peer out of either User wait before SSIP arrives.
 // Count those hints separately from the one deliberately issued during Yield.
@@ -81,7 +81,7 @@ pub(super) fn check(
     receiver: Receiver,
 ) -> Timer<'static> {
     static SOURCE: UserIpiStorage = UserIpiStorage::EMPTY;
-    static TIMER: UserTimerStorage<Timer<'static>> = UserTimerStorage::EMPTY;
+    static TIMER: UserTimerStorage<WindowTimer> = UserTimerStorage::EMPTY;
     static CAGE: CageStorage = CageStorage::new();
     let cage = CAGE.create().unwrap();
     let image = user::published_doorbell_image();
@@ -101,6 +101,8 @@ pub(super) fn check(
     let lease = unsafe { trap.appoint_user_ipi(&SOURCE, receiver, recheck) }
         .ok()
         .unwrap();
+    let initial = user::published_timer_count().load(Acquire);
+    let timer = WindowTimer(timer, user::tick);
     let timed = unsafe { trap.appoint_user_timer(&TIMER, timer, Duration::from_millis(15)) }
         .ok()
         .unwrap();
@@ -182,8 +184,13 @@ pub(super) fn check(
     assert_eq!(receiver.pending(), Ok(false));
     unsafe { receiver.shut() }.unwrap();
     // Retiring software leaves the original timer appointment reachable.
-    assert!(timed.observe().unwrap().completed >= timer_capture.completed);
-    let timer = timed.retire().ok().unwrap();
+    let completed = timed.observe().unwrap().completed;
+    assert!(completed >= timer_capture.completed);
+    assert_eq!(
+        user::published_timer_count().load(Acquire),
+        initial + completed
+    );
+    let timer = timed.retire().ok().unwrap().0;
     assert_eq!(timer.state(), State::Idle);
     assert_eq!(timer.pending(), Ok(false));
     leave::vacate(

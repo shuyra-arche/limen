@@ -1,6 +1,6 @@
 //! A true published User8004 Unit interrupted under two real occupancies.
 
-use core::{arch::asm, cell::UnsafeCell, mem::MaybeUninit, time::Duration};
+use core::{cell::UnsafeCell, mem::MaybeUninit, sync::atomic::Ordering::Acquire, time::Duration};
 
 use guest::execution::Resident;
 use metal::interrupt::treaty::AbsoluteTimer;
@@ -33,7 +33,7 @@ use {
     },
 };
 
-use super::{shared::Peer, smp, user};
+use super::{shared::Peer, smp, user, window_timer::WindowTimer};
 
 pub(super) struct Lines {
     pub(super) description: DeviceTree<'static>,
@@ -128,7 +128,7 @@ fn run(
     trap: &'static RuntimeTrap,
     timer: Timer<'static>,
 ) -> Timer<'static> {
-    static STORAGE: UserTimerStorage<Timer<'static>> = UserTimerStorage::EMPTY;
+    static STORAGE: UserTimerStorage<WindowTimer> = UserTimerStorage::EMPTY;
     static CAGE: CageStorage = CageStorage::new();
     let cage = CAGE.create().unwrap();
     let image = user::published_timer_image();
@@ -144,21 +144,17 @@ fn run(
     .unwrap();
     admission::submit(&execution.units, &execution.room, unit).unwrap();
 
+    let timer = WindowTimer(timer, user::tick);
     let timer = unsafe { trap.appoint_user_timer(&STORAGE, timer, Duration::ZERO) }
         .err()
         .expect("zero is not a real comparison interval");
-    assert_eq!(timer.state(), State::Idle);
+    assert_eq!(timer.0.state(), State::Idle);
     let lease = unsafe { trap.appoint_user_timer(&STORAGE, timer, Duration::from_millis(15)) }
         .ok()
         .unwrap();
     assert_eq!(lease.observe().unwrap().completed, 0);
 
-    // The witness measures each loop using this real read-only counter; it
-    // cannot program the supervisor comparator. Restore the inherited bitmask.
-    let inherited: usize;
-    unsafe {
-        asm!("csrrsi {}, scounteren, 2", out(reg) inherited, options(nostack));
-    }
+    assert_eq!(user::published_timer_count().load(Acquire), 0);
     let mut prior = None;
     let mut observed = lease.observe().unwrap();
     for span in user::published_timer_waits() {
@@ -174,9 +170,14 @@ fn run(
         assert_eq!(occupied.processor(), smp::peer());
         let next = lease.observe().unwrap();
         assert!(next.completed > observed.completed);
+        assert_eq!(user::published_timer_count().load(Acquire), next.completed);
         let (comparison, report) = next.last.unwrap();
         assert_eq!(report.cause, (1 << (usize::BITS - 1)) | 5);
-        assert!(span.contains(&report.pc));
+        assert!(
+            span.contains(&report.pc),
+            "Sstc PC {:#x} outside User wait {span:#x?}",
+            report.pc
+        );
         assert_eq!(
             (report.stack, report.tp, report.gp),
             (image.stack, 0x4b, 0x5d)
@@ -204,10 +205,7 @@ fn run(
         prior = Some((occupied, comparison));
         observed = next;
     }
-    unsafe {
-        asm!("csrw scounteren, {}", in(reg) inherited, options(nostack));
-    }
-    let timer = lease.retire().ok().unwrap();
+    let timer = lease.retire().ok().unwrap().0;
     assert_eq!(timer.state(), State::Idle);
     assert_eq!(timer.pending(), Ok(false));
     assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ending));

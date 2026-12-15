@@ -96,6 +96,7 @@ mod user_irq;
 mod user_plic;
 mod user_timer;
 mod view_withdrawal;
+mod window_timer;
 
 #[path = "../../../internal/mapping.rs"]
 mod mapping;
@@ -1070,6 +1071,7 @@ fn check_processor_context(
         Err(nest::Error::Busy)
     );
     smp::start_context(nest, id, boot.device_tree().unwrap(), address);
+    shared_peers::check_bare(shared_peers::Step::ContextInstalled);
     assert_eq!(
         peer_custody.observe_use(),
         Ok(Some(Use::Installed(processor)))
@@ -1757,7 +1759,9 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
             pend_pool.capacity().unwrap().free,
             pend_storage.geometry.slots
         );
+        shared_peers::check_bare(shared_peers::Step::ContextRetired);
         check_installation_close(nest, &mut owner, &tree, boot, range, context_supply);
+        shared_peers::advance(1, shared_peers::Step::ContextReassigned);
         let other = retain_other_context(&mut owner, &tree, context_supply);
         let charged = allowance.balance().unwrap();
         let data_start = BASE + (PAGES as u64 - 2) * PAGE;

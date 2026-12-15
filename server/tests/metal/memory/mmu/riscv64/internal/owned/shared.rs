@@ -104,7 +104,9 @@ pub(super) const WORD: u64 = 0xbb42;
 #[repr(usize)]
 #[derive(Clone, Copy)]
 enum Step {
-    PeerYielded = 1,
+    PreparePeers = 1,
+    PeersReady,
+    PeerYielded,
     CheckBreak,
     BreakFenced,
     CheckMake,
@@ -250,6 +252,9 @@ pub(super) fn on_peer(mut input: Peer, execution: &'static Resident) {
             software.take().unwrap(),
         )
     });
+    // The third hart must read the original word before run_unit writes it.
+    signal(Step::PreparePeers);
+    wait(Step::PeersReady);
     let unit = unsafe {
         limen_server::cross::founding::create_with_context_permit(
             &execution.units,
@@ -496,8 +501,6 @@ pub(super) fn check(
     let root = unsafe { QualifiedRoot::prepare(node.store, node.id, Fast) }.unwrap();
 
     let charged = tree.allowance.balance().unwrap();
-    let third = shared_peers::start(owner, boot, 0);
-    let fourth = shared_peers::start(owner, boot, 1);
     smp::start_shared(Peer {
         deck: owner.context(),
         binding: owner.execution_binding(),
@@ -517,6 +520,10 @@ pub(super) fn check(
     let mut notifications = metal_riscv64::interrupt::ipi::SendState::FRESH;
     shared_stop::notify_plic_user(boot, &mut notifications);
     shared_stop::notify_published_user(boot, &mut notifications);
+    wait(Step::PreparePeers);
+    let third = shared_peers::start(owner, boot, 0);
+    let fourth = shared_peers::start(owner, boot, 1);
+    signal(Step::PeersReady);
     shared_stop::notify_user(boot, &mut notifications);
     wait(Step::PeerYielded);
     assert_eq!(unsafe { (VA as *const u64).read_volatile() }, WORD);
