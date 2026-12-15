@@ -359,6 +359,11 @@ second hart can change it. After withdrawal both harts confirm Bare at
 context installation and retirement. The fourth confirms Bare again after
 reassignment. Each rendezvous keeps its own ten-second deadline.
 
+The rooted Kernel Fund test reserves wall time for six occupancies and
+the 250 ms Tock wait. Each occupancy has a 260 ms ceiling. The 800 ms
+charged quota applies across the entire period. After Tock, the final
+entry must still satisfy the 20 ms Start and 120 ms stop margins.
+
 For each two-hart panic image, `machine-observer --test runtime-terminal` checks
 the linked stack sizes, alignment and disjoint ranges. It runs the same ELF
 first to ordinary completion and then with `limen.<image>=race`. After each
