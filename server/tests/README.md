@@ -371,9 +371,13 @@ entry must still satisfy the 20 ms Start and 120 ms stop margins.
 
 For each two-hart panic image, `machine-observer --test runtime-terminal` checks
 the linked stack sizes, alignment and disjoint ranges. It runs the same ELF
-first to ordinary completion and then with `limen.<image>=race`. After each
-hart's own nested fault, exactly one hart must reach the selected capture
-and the other must reach the linked wait instruction. Only the Secondary
+first to ordinary completion and then with `limen.<image>=race`. Inside the
+software interrupt each hart announces its capture and waits for its peer.
+Each then checks that its own scratch register is still busy and acknowledges
+the rendezvous. Both acknowledgements are required before either fault.
+The timer bounds the waits. The trace must show both linked fault PCs,
+exactly one hart reaching the selected capture after its own fault, and
+the other reaching the linked wait instruction after its fault. Only the Secondary
 case reports a diagnostic SP inside the original Boot stack. Both require
 guest-originated shutdown and settled processes.
 
