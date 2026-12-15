@@ -19,12 +19,6 @@ use super::{
 };
 use stack::{StackLease, StackPool};
 
-/// The live or ending Unit owns these two pieces as one execution.
-pub(super) struct Execution<Binding, Material> {
-    pub(super) binding: Binding,
-    pub(super) material: Material,
-}
-
 /// Actual material owned by a live native Unit, including the outstanding
 /// resume obligation after withdrawal or a completed wait.
 pub struct Resident {

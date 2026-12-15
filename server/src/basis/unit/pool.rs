@@ -1,8 +1,5 @@
 //! The actual resident Unit slots and their independent material supply.
-use super::{
-    End, Error, KernelProfile, Lifecycle, Origin, Record, Scope, State, UnitId,
-    continuation::Execution,
-};
+use super::{Error, KernelProfile, Record, Scope, State, UnitId};
 use crate::utils::{identity::treaty::Slot, sync::treaty::TurnLock};
 use core::num::NonZeroU64;
 
@@ -26,54 +23,13 @@ impl<Binding: 'static, Material: 'static, Supply> Pool<Binding, Material, Supply
     pub fn profile(&self) -> KernelProfile {
         self.profile
     }
-
-    pub fn lifecycle(&self, unit: UnitId) -> Result<Lifecycle, Error> {
-        self.state.acquire(|units| units.lifecycle(unit))?
-    }
-
-    pub fn reap(&self, unit: UnitId) -> Result<End, Error> {
-        self.reap_with_custody(unit, false)
-    }
-
-    fn reap_with_custody(&self, unit: UnitId, returned: bool) -> Result<End, Error> {
-        let reap = |units: &mut Records<Binding, Material, Supply>| {
-            let record = units.record(unit)?;
-            if !matches!(record.state, State::Ended(_)) {
-                return Err(Error::NotEnded);
-            }
-            if record.hosted != returned {
-                return Err(Error::Custody);
-            }
-            units.reap(unit)
-        };
-        match self.state.acquire(reap)? {
-            Err(Error::Inspected) => {
-                self.collect_inspect(unit)?;
-                self.state.acquire(reap)?
-            }
-            result => result,
-        }
-    }
-}
-
-/// Original custody of one hosted Unit generation. A live Unit retains its binding.
-pub struct UnitCustody(pub(super) UnitId);
-
-impl UnitCustody {
-    pub fn unit(&self) -> UnitId {
-        self.0
-    }
-
-    pub fn reap<B: 'static, M: 'static, S>(&self, pool: &Pool<B, M, S>) -> Result<End, Error> {
-        pool.reap_with_custody(self.0, true)
-    }
 }
 
 /// Private preparation owns the exact candidate and original claimed material.
 #[must_use]
 pub(crate) struct Reservation<Material> {
     pub(crate) id: UnitId,
-    material: Material,
+    pub(super) material: Material,
 }
 
 pub(crate) struct Records<Binding: 'static, Material: 'static, Supply> {
@@ -171,28 +127,6 @@ impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Sup
         self.release_slot(id);
     }
 
-    /// The caller has revalidated the origin under this same Unit Turn.
-    pub(crate) fn commit_reserved(
-        &mut self,
-        reservation: Reservation<Material>,
-        binding: Binding,
-        origin: Origin,
-    ) -> UnitId {
-        let Reservation { id, material } = reservation;
-        assert_eq!(id.scope, self.scope);
-        let record = &self.records[id.slot()];
-        assert!(matches!(record.state, State::Reserved));
-        assert_eq!(record.generation, Some(id.generation));
-        if let Some(supervisor) = origin.supervisor {
-            self.records[supervisor.slot()].members.insert(id);
-        }
-        let record = &mut self.records[id.slot()];
-        record.state = State::Living(Execution { binding, material });
-        record.hosted = false;
-        record.origin = origin;
-        id
-    }
-
     /// Observe only the exact next free candidate or an original reservation.
     /// This does not grant publication authority or resolve a live Unit.
     pub(super) fn candidate(&self, id: UnitId) -> Result<&Record<Binding, Material>, Error> {
@@ -227,87 +161,9 @@ impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Sup
         Ok(slot)
     }
 
-    pub(crate) fn lifecycle(&mut self, id: UnitId) -> Result<Lifecycle, Error> {
-        self.record(id)?.state.lifecycle()
-    }
-
-    pub(crate) fn binding(&mut self, id: UnitId) -> Result<Option<&Binding>, Error> {
-        Ok(match &mut self.record(id)?.state {
-            State::Living(bound)
-            | State::Ending {
-                execution: bound, ..
-            } => Some(&bound.binding),
-            State::Ended(_) => None,
-            State::Vacant(_) | State::Reserved | State::Retired => unreachable!(),
-        })
-    }
-
-    pub(crate) fn ending_binding(&mut self, id: UnitId) -> Result<&Binding, Error> {
-        match &mut self.record(id)?.state {
-            State::Ending { execution, .. } => Ok(&execution.binding),
-            _ => Err(Error::NotEnding),
-        }
-    }
-
-    pub(crate) fn live_binding(&mut self, id: UnitId) -> Result<&Binding, Error> {
-        match &mut self.record(id)?.state {
-            State::Living(bound) => Ok(&bound.binding),
-            _ => Err(Error::NotLive),
-        }
-    }
-
-    pub(crate) fn require_live(&mut self, id: UnitId) -> Result<(), Error> {
-        if matches!(self.record(id)?.state, State::Living(_)) {
-            Ok(())
-        } else {
-            Err(Error::NotLive)
-        }
-    }
-
-    pub(crate) fn begin_end(&mut self, id: UnitId, end: End) -> Result<(), Error> {
-        self.record(id)?.state.begin_end(end)
-    }
-
-    /// The caller owns the original settlement evidence. Return the actual
-    /// material inside the same protected commit, before End can be observed.
-    pub(super) fn finish_with(
-        &mut self,
-        id: UnitId,
-        restore: impl FnOnce(&mut Supply, Material),
-    ) -> Result<Option<Binding>, Error> {
-        let record = self.record(id)?;
-        let supervisor = record.origin.supervisor;
-        let Some(execution) = record.state.finish_end()? else {
-            return Ok(None);
-        };
-        restore(&mut self.supply, execution.material);
-        if let Some(supervisor) = supervisor {
-            let parent = self
-                .record(supervisor)
-                .expect("original supervisor retained by edge");
-            parent.members.remove(id);
-        }
-        Ok(Some(execution.binding))
-    }
-
-    pub(crate) fn reap(&mut self, id: UnitId) -> Result<End, Error> {
-        let record = self.record(id)?;
-        let State::Ended(end) = record.state else {
-            return Err(Error::NotEnded);
-        };
-        if !record.members.is_empty() {
-            return Err(Error::MembersRemaining);
-        }
-        if record.inspection.retained() {
-            return Err(Error::Inspected);
-        }
-        self.release_slot(id);
-        Ok(end)
-    }
-
     /// Return an already settled original slot. Cancel and Reap share the
     /// same generation-retirement rule; neither rolls a generation back.
-    fn release_slot(&mut self, id: UnitId) {
+    pub(super) fn release_slot(&mut self, id: UnitId) {
         let record = &mut self.records[id.slot()];
         assert_eq!(record.generation, Some(id.generation));
         if id.generation.get() == u64::MAX {
