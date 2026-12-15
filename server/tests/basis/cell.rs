@@ -292,6 +292,7 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
         let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
         let rights = Rights::READ;
         let first = store.prepare(cell, range, rights, &FIRST, source).unwrap();
+        assert_eq!(store.direct_position(cell), Err(Error::Occupied));
         let second = store.prepare(cell, range, rights, &SECOND, source).unwrap();
         assert_eq!(
             store.accept(&first, &FIRST, source, range, rights, consumer(), true),
@@ -313,6 +314,7 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
             store.prepare(cell, range, rights, &SECOND, source),
             Err(Error::Occupied)
         ));
+        assert_eq!(store.direct_position(cell), Err(Error::Occupied));
         store.settle(first.id);
         assert!(store.is_empty());
         let next = store.prepare(cell, range, rights, &SECOND, source).unwrap();
@@ -324,6 +326,14 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
         let another = store.prepare(cell, range, rights, &FIRST, source).unwrap();
         store.cancel(&another, &FIRST).unwrap();
         store.settle(next.id);
+        assert!(store.is_empty());
+
+        let direct = store.direct_position(cell).unwrap();
+        assert_ne!(direct, next.id);
+        let adopted = store.publish_direct(direct, range, rights, consumer());
+        assert_eq!(store.cancel(&adopted, &FIRST), Err(Error::Scope));
+        assert_eq!(store.direct_position(cell), Err(Error::Occupied));
+        store.settle(direct);
         assert!(store.is_empty());
         fixture.finish(&[grant]);
         funding.finish();

@@ -439,6 +439,24 @@ impl Nest {
         })?
     }
 
+    /// Withdraw the exact published Memo. The retained request still owns
+    /// its result until acknowledgement, even if the Memo is already gone.
+    pub fn retract_recovery(&self, attempt: RecoveryAttempt, mapping: MemoId) -> Result<(), Error> {
+        self.state.acquire(|state| {
+            let request = state.request(attempt)?;
+            let RecoveryDecision::Published { projection, .. } = request.decision else {
+                return Err(Error::Scope);
+            };
+            if request.terms.context.nest() != mapping.nest() || projection.mapping() != mapping {
+                return Err(Error::Scope);
+            }
+            match state.address.mappings.close(mapping) {
+                Err(Error::Gone) => Ok(()),
+                result => result,
+            }
+        })?
+    }
+
     pub fn acknowledge_recovery(
         &self,
         attempt: RecoveryAttempt,

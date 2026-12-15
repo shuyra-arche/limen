@@ -5,7 +5,7 @@ use metal::model::ByteRange;
 
 use crate::basis::flat::data::{
     Boundary, ContentExit, DecisionId, Evidence, Publication, RecoveryHolding, RecoveryRole,
-    Residence, index::ContentCancellation,
+    Residence, decision::ContentCancellation,
 };
 use crate::basis::flat::{
     CareRequestId, CareResult, Error, Flat, HeldAt, TurnAccess, TurnMode, TurnWorkspace,
@@ -28,7 +28,7 @@ impl Flat {
             return Ok(None);
         }
         let (content, holding) = state.content_and_holding(boundary.held)?;
-        Ok(content.plan_cancel(turn, boundary.held, holding, boundary)?)
+        Ok(holding.plan_cancel(content, turn, boundary.held, boundary)?)
     }
 
     pub(in crate::basis::flat) fn publish_content_access_locked<'turn>(
@@ -44,7 +44,7 @@ impl Flat {
                 .expect("preflighted original Flat")
                 .content_and_holding_mut(boundary.held)
                 .expect("preflighted original content");
-            content.publish_cancel(turn, boundary.held, holding, cancellation);
+            holding.publish_cancel(content, turn, boundary.held, cancellation);
         }
     }
 
@@ -124,9 +124,9 @@ impl Flat {
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
                 let (content, holding) = state.content_and_holding(boundary.held)?;
-                let commit = content.plan_commit(
+                let commit = holding.plan_commit(
+                    content,
                     boundary.held,
-                    holding,
                     state.phase(),
                     phase,
                     boundary,
@@ -150,7 +150,7 @@ impl Flat {
                 let (content, holding) = state
                     .content_and_holding_mut(boundary.held)
                     .expect("preflighted original content");
-                content.publish_commit(turn, boundary.held, holding, commit);
+                holding.publish_commit(content, turn, boundary.held, commit);
                 self.finish_request(held, exit);
                 Ok(())
             },

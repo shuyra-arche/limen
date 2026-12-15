@@ -11,14 +11,13 @@ pub(crate) mod identity;
 mod memo;
 mod qualification;
 pub(crate) mod recovery;
-mod retirement;
 mod span;
 pub(crate) mod view;
 
-use crate::basis::pend::UseTarget;
+use crate::basis::pend::{HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HoldingAccess, UseTarget};
 use crate::utils::{
     identity::treaty::{Generation, Key},
-    sync::treaty::TurnLock,
+    sync::treaty::{TurnLock, TurnMode, TurnWorkspace},
 };
 use limen_treaty::model::NestRange;
 
@@ -145,6 +144,65 @@ impl State {
             .filter(|record| record.id == id)
             .ok_or(Error::Gone)
     }
+
+    pub(crate) fn shut_nest(&mut self, id: NestId) -> Result<(), Error> {
+        let record = self.record_mut(id)?;
+        if record.phase == Phase::Living {
+            record.phase = Phase::Closing;
+        }
+        Ok(())
+    }
+
+    /// Enter the original draining phase only after the last retained
+    /// execution has settled. Native retirement remains independently owned.
+    pub(crate) fn begin_drain(&mut self, id: NestId) -> Result<(), Error> {
+        let record = self.record_mut(id)?;
+        if record.phase == Phase::Living {
+            return Err(Error::State);
+        }
+        if record.recoverable_refs != 0 {
+            return Err(Error::Busy);
+        }
+        record.phase = Phase::Draining;
+        Ok(())
+    }
+
+    /// One bounded logical cleanup step. Each real native owner advances its
+    /// own effects independently after this shared address closure.
+    pub(crate) fn retirement_work(
+        &mut self,
+        nest: NestId,
+    ) -> Result<(Option<MemoId>, Option<(SpanId, SpanPhase)>), Error> {
+        let record = self.record(nest)?;
+        if record.phase != Phase::Draining || record.recoverable_refs != 0 {
+            return Err(Error::Busy);
+        }
+        let mapping = self.address.mappings.next_retirement();
+        if let Some(id) = mapping {
+            self.address.mappings.close(id)?;
+        }
+        let span = self
+            .address
+            .spans
+            .next_retirement()
+            .and_then(|(id, phase, range)| {
+                (phase == SpanPhase::Open || !self.address.mappings.overlaps(range))
+                    .then_some((id, phase))
+            });
+        self.drain_rootless_deck(nest)?;
+        Ok((mapping, span))
+    }
+
+    pub(crate) fn check_span_release(&mut self, id: SpanId) -> Result<(), Error> {
+        let span = self.address.spans.observe(id)?;
+        if span.phase != SpanPhase::Shutting {
+            return Err(Error::State);
+        }
+        if self.address.mappings.overlaps(span.range) {
+            return Err(Error::Busy);
+        }
+        Ok(())
+    }
 }
 
 impl Nest {
@@ -178,6 +236,46 @@ impl Nest {
                 phase: record.phase,
                 recoverable_refs: record.recoverable_refs,
             })
+        })?
+    }
+
+    pub fn shut_empty(
+        &self,
+        management: HoldingAccess<NestManagement>,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        let mut space = TurnWorkspace::<{ 1 + HOLDING_AUTHORITY_TURNS }>::new();
+        let mut pins = [const { None }; HOLDING_PINS];
+        let mut plan = space.plan_with_pins(&mut pins);
+        plan.insert(&self.state).expect("original Nest");
+        management.plan_authority(&mut plan).map_err(Error::Pend)?;
+        plan.acquire(mode, |held| {
+            let id = management.resolve(held).map_err(Error::Pend)?.id();
+            held.access(&self.state)
+                .expect("original Nest")
+                .shut_nest(id)
+        })?
+    }
+
+    /// Inspect a bounded set of logical obligations. Native owners advance separately.
+    pub fn advance_retirement(&self, id: NestId) -> Result<Progress, Error> {
+        self.state.acquire(|state| {
+            match state.begin_drain(id) {
+                Ok(()) => (),
+                Err(Error::Busy) => return Ok(Progress::Pending),
+                Err(error) => return Err(error),
+            }
+            if state.drain_rootless_deck(id)? {
+                return Ok(Progress::Pending);
+            }
+            if !state.address.spans.is_empty()
+                || !state.address.mappings.is_empty()
+                || state.has_exclusions()
+            {
+                return Ok(Progress::Pending);
+            }
+            state.record = None;
+            Ok(Progress::Retired)
         })?
     }
 }

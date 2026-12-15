@@ -1,7 +1,6 @@
 //! Fixed recovery sources. Ordinary address reservations need no source slot.
 pub mod delivery;
 pub(crate) mod fault;
-pub(super) mod publication;
 pub(crate) mod request;
 mod view;
 use super::span::Source;

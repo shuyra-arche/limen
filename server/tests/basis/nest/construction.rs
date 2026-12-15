@@ -3,7 +3,9 @@ use super::*;
 use crate::{
     basis::{
         cage::{self, CageStorage, ObjectProgress},
-        nest::{DeckClose, DeckStorage, LinkStorage, MemoStorage, SpanStorage, ViewStorage},
+        nest::{
+            DeckClose, DeckStorage, LinkStorage, MemoStorage, Progress, SpanStorage, ViewStorage,
+        },
         pend::{self, HoldingSlot, RecordCursor, RecordDiscovery},
     },
     utils::{
@@ -71,13 +73,17 @@ fn management_shortage_preserves_publication_and_returned_origin_recovers_root()
         .unwrap();
     assert_eq!(nest.observe(id).unwrap().domain, Some(domain));
     assert_eq!(funding.records.capacity().unwrap().free + 1, available);
+    assert_eq!(nest.advance_retirement(id), Err(Error::State));
+    assert_eq!(nest.observe(id).unwrap().phase, Phase::Living);
     nest.shut_empty(management, TurnMode::Slow).unwrap();
+    assert_eq!(nest.observe(id).unwrap().phase, Phase::Closing);
     object.revoke(TurnMode::Slow).unwrap();
     assert!((0..16).any(|_| object.advance(TurnMode::Slow).unwrap() == ObjectProgress::Detached));
     let returned = close.returned().unwrap().unwrap();
     let owner = returned.take().unwrap();
     owner.shut(TurnMode::Slow).unwrap();
     assert_eq!(nest.advance_retirement(id), Ok(Progress::Retired));
+    assert_eq!(nest.advance_retirement(id), Err(Error::Gone));
     owner.acknowledge(TurnMode::Slow).unwrap();
     assert_eq!(nest.observe(id), Err(Error::Gone));
     assert!(matches!(

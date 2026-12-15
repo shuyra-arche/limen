@@ -1,11 +1,14 @@
 //! Sole admission and completion of an original logical protection revision.
-use super::{EffectPosition, ProtectRequest, View, ViewId, ViewPhase};
+use super::{
+    EffectPosition, PROJECTION_PINS, PROJECTION_TURNS, ProtectRequest, View, ViewEdit, ViewId,
+    ViewPhase, ViewProgress,
+};
 use crate::{
     basis::{
         cell::{self, AdoptedUse, Rights, UseCandidate},
         nest::{
             DeckPermit, Error, Nest, NestLocator, Phase, ProtectCompletion, ProtectId,
-            Qualification, State,
+            ProtectOutcome, Qualification, State,
         },
         pend::HoldingAccess,
     },
@@ -307,6 +310,65 @@ impl NestLocator {
                     access,
                 });
             Ok(next)
+        })?
+    }
+
+    // Order each native step claim and each positive completion against the
+    // original Cell and the whole continuous grant. A step claimed before a
+    // close stays covered by the retained access until native withdrawal.
+    pub(crate) fn finish_protect<F: FnOnce()>(
+        self,
+        id: ViewId,
+        qualification: &'static Qualification,
+        mode: TurnMode,
+        check: impl FnOnce(&ViewEdit<'_>) -> Result<(PhysicalRange, Rights, F), Error>,
+    ) -> Result<ViewProgress, Error> {
+        let admission = self.view_admission(id)?;
+        let completion = self.state().acquire(|state| {
+            Ok::<_, Error>(state.refresh_view(id)?.projection.protect_completion(id))
+        })??;
+        let mut workspace = TurnWorkspace::<{ PROJECTION_TURNS + 1 }>::new();
+        let mut pins = [const { None }; PROJECTION_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
+        plan.insert(self.state()).expect("original Nest");
+        qualification.plan(&mut plan)?;
+        admission.plan(&mut plan)?;
+        if let Some((_, receiver)) = completion {
+            receiver.plan(&mut plan);
+        }
+        plan.acquire(mode, |held| {
+            let state = held.access(self.state()).expect("original Nest");
+            let current = state.refresh_view(id)?.projection.protect_completion(id);
+            let key = |(ticket, receiver)| (ticket, ptr::from_ref(receiver));
+            if current.map(key) != completion.map(key) {
+                return Err(Error::Busy);
+            }
+            self.require_deck(held, id.context())?;
+            let (progress, retired) =
+                admission.with_refreshed_view(self, held, qualification, |view, cell| {
+                    if view.projection.phase() != ViewPhase::Protecting {
+                        return Ok((ViewProgress::Pending, None));
+                    }
+                    let (physical, rights, finish_native) = check(&view)?;
+                    let retired = view
+                        .projection
+                        .apply_protection(cell, id, physical, rights)?;
+                    finish_native();
+                    Ok((ViewProgress::Active, retired))
+                })?;
+            if let Some(original) = retired {
+                assert_eq!(progress, ViewProgress::Active);
+                original
+                    .registration()
+                    .unregister(held)
+                    .expect("original replaced physical registration");
+            }
+            if progress == ViewProgress::Active
+                && let Some((ticket, receiver)) = completion
+            {
+                receiver.complete(held, ticket, ProtectOutcome::Applied(ticket));
+            }
+            Ok(progress)
         })?
     }
 }

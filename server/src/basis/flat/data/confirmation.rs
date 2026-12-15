@@ -164,7 +164,7 @@ impl Flat {
             }
             let (content, holding) = state.content_and_holding(boundary.held)?;
             let preparation =
-                content.plan_prepare(turn, boundary.held, holding, state.phase(), stable, spec)?;
+                holding.plan_prepare(content, turn, boundary.held, state.phase(), stable, spec)?;
             let origin = self.locked(held)?.recovery_contract()?.origin;
             let issue_plan = issuer.preflight(held, offer, source, terms, [accepted])?;
             let (_, result) = issue_plan.publish(origin, IssueSeal(()), |held, issue, _| {
@@ -173,7 +173,7 @@ impl Flat {
                     .content_and_holding_mut(boundary.held)
                     .expect("preflighted content and Holding");
                 let decision =
-                    content.publish_prepared(turn, boundary.held, holding, preparation, issue);
+                    holding.publish_prepared(content, turn, boundary.held, preparation, issue);
                 let result = ContentConfirmationReceipt {
                     issue,
                     spec,

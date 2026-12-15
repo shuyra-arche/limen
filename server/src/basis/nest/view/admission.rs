@@ -1,98 +1,17 @@
 //! Exact live projection admission and complete bounded Context discovery.
-use super::{EffectPosition, Installation, View};
-use super::{ViewEdit, ViewId, ViewPhase, ViewProgress};
-use crate::{
-    basis::{cell::UseCandidate, nest::CustodyPosition, pend::RegisteredUse},
-    utils::identity::treaty::Slot,
-};
+use super::{View, ViewEdit, ViewId, ViewPhase};
 use crate::{
     basis::{
         cell::{self, AdoptedUse, Rights, UseId},
         flat::BoundSource,
         nest::{
-            DeckId, DeckLocator, DeckPermit, Error, MemoId, MemoObservation, Nest, NestLocator,
-            Phase, Placement, ProtectOutcome, Qualification, State,
+            DeckId, DeckLocator, Error, Nest, NestLocator, Phase, Placement, Qualification, State,
         },
-        pend::{CHAIN_TURNS, HOLDING_PINS, HoldingAccess, Registration},
+        pend::{CHAIN_TURNS, HOLDING_PINS, Registration},
     },
     utils::sync::treaty::{TurnMode, TurnWorkspace},
 };
 use core::ptr;
-use metal::model::PhysicalRange;
-
-/// The trusted address owner selects both endpoints. The receiving Context
-/// must still join the original Context branch and Cell in the publication.
-#[derive(Clone, Copy)]
-pub struct ProjectRequest {
-    pub(crate) mapping: MemoId,
-    pub(crate) context: DeckId,
-    pub(crate) rights: Rights,
-    pub(crate) permit: HoldingAccess<DeckPermit>,
-}
-
-impl ProjectRequest {
-    pub fn context(self) -> DeckId {
-        self.context
-    }
-}
-
-pub(crate) type ProjectPosition = (MemoObservation, ViewId, Option<Registration>);
-
-impl State {
-    pub(crate) fn project_position(
-        &mut self,
-        request: ProjectRequest,
-    ) -> Result<ProjectPosition, Error> {
-        let context = request.context;
-        if self.record(context.nest())?.phase != Phase::Living
-            || self.deck_phase(context)? != Phase::Living
-        {
-            return Err(Error::Shut);
-        }
-        let mapping = self.address.mappings.original(request.mapping)?;
-        let relation = mapping.relation();
-        if !mapping.admits_project() {
-            return Err(Error::Shut);
-        }
-        if self.at_endpoints(request.mapping, context)?.is_some() {
-            return Err(Error::Conflict);
-        }
-        self.allows_new_effect(relation.range)?;
-        relation
-            .placement
-            .check(self, context.nest(), relation.range)?;
-        let span = match relation.placement {
-            Placement::Reserved(id) => self.address.spans.authorization(id)?,
-            Placement::Standalone => None,
-        };
-        let id = self.projection_index.prepare(request.mapping, context)?;
-        Ok((relation, id, span))
-    }
-}
-
-impl Nest {
-    pub fn prepare_project(
-        &self,
-        mapping: MemoId,
-        context: DeckId,
-        permit: HoldingAccess<DeckPermit>,
-        rights: Rights,
-    ) -> Result<ProjectRequest, Error> {
-        if mapping.nest() != context.nest() {
-            return Err(Error::Scope);
-        }
-        let request = ProjectRequest {
-            mapping,
-            context,
-            rights,
-            permit,
-        };
-        self.state.acquire(|state| {
-            state.project_position(request)?;
-            Ok(request)
-        })?
-    }
-}
 
 // A view joins its Nest, qualification, physical Cell, and any original
 // recovery source. Stable views retain three grant chains; a protection
@@ -112,65 +31,6 @@ impl NestLocator {
             .expect("original Nest")
             .deck_phase(context)?;
         Ok(())
-    }
-
-    // Order each native step claim and each positive completion against the
-    // original Cell and the whole continuous grant. A step claimed before a
-    // close stays covered by the retained access until native withdrawal.
-    pub(crate) fn finish_protect<F: FnOnce()>(
-        self,
-        id: ViewId,
-        qualification: &'static Qualification,
-        mode: TurnMode,
-        check: impl FnOnce(&ViewEdit<'_>) -> Result<(PhysicalRange, Rights, F), Error>,
-    ) -> Result<ViewProgress, Error> {
-        let admission = self.view_admission(id)?;
-        let completion = self.state().acquire(|state| {
-            Ok::<_, Error>(state.refresh_view(id)?.projection.protect_completion(id))
-        })??;
-        let mut workspace = TurnWorkspace::<{ PROJECTION_TURNS + 1 }>::new();
-        let mut pins = [const { None }; PROJECTION_PINS];
-        let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(self.state()).expect("original Nest");
-        qualification.plan(&mut plan)?;
-        admission.plan(&mut plan)?;
-        if let Some((_, receiver)) = completion {
-            receiver.plan(&mut plan);
-        }
-        plan.acquire(mode, |held| {
-            let state = held.access(self.state()).expect("original Nest");
-            let current = state.refresh_view(id)?.projection.protect_completion(id);
-            let key = |(ticket, receiver)| (ticket, ptr::from_ref(receiver));
-            if current.map(key) != completion.map(key) {
-                return Err(Error::Busy);
-            }
-            self.require_deck(held, id.context())?;
-            let (progress, retired) =
-                admission.with_refreshed_view(self, held, qualification, |view, cell| {
-                    if view.projection.phase() != ViewPhase::Protecting {
-                        return Ok((ViewProgress::Pending, None));
-                    }
-                    let (physical, rights, finish_native) = check(&view)?;
-                    let retired = view
-                        .projection
-                        .apply_protection(cell, id, physical, rights)?;
-                    finish_native();
-                    Ok((ViewProgress::Active, retired))
-                })?;
-            if let Some(original) = retired {
-                assert_eq!(progress, ViewProgress::Active);
-                original
-                    .registration()
-                    .unregister(held)
-                    .expect("original replaced physical registration");
-            }
-            if progress == ViewProgress::Active
-                && let Some((ticket, receiver)) = completion
-            {
-                receiver.complete(held, ticket, ProtectOutcome::Applied(ticket));
-            }
-            Ok(progress)
-        })?
     }
 
     /// Acquire the original gates and propagate closure before the native step.
@@ -655,72 +515,5 @@ impl<const N: usize> DeckViews<N> {
             })?;
         }
         Ok(())
-    }
-}
-
-impl View {
-    pub(crate) fn adopt<'turn>(
-        input: &UseCandidate,
-        id: ViewId,
-        audience: cell::Audience,
-        qualification: &'static Qualification,
-        permit: Option<HoldingAccess<DeckPermit>>,
-        span: Option<Registration>,
-        custody: CustodyPosition,
-        effect: Option<Slot>,
-        held: &mut crate::utils::sync::treaty::TurnAccess<'turn>,
-        install: impl FnOnce(&mut crate::utils::sync::treaty::TurnAccess<'turn>) -> Installation,
-    ) -> Result<(Self, Option<RegisteredUse>), Error> {
-        if custody.context() != id.context() {
-            return Err(Error::Scope);
-        }
-        qualification.check_open(held)?;
-        if !audience.matches_scope(id.context(), qualification.id()) {
-            return Err(Error::Scope);
-        }
-        let allowed = input.check_prepared(held, audience).map_err(Error::Cell)?;
-        if !allowed.matches_scope(id.context(), qualification.id()) {
-            return Err(Error::Scope);
-        }
-        let span = span
-            .map(|original| original.prepare_use(held, id.target()))
-            .transpose()
-            .map_err(Error::Pend)?;
-        let context = permit
-            .map(|original| original.prepare_use(held, id.target()))
-            .transpose()
-            .map_err(Error::Pend)?;
-        let access = input
-            .accept_after(
-                held,
-                id.consumer(),
-                audience,
-                &[span.as_ref(), context.as_ref()],
-            )
-            .map_err(Error::Cell)?;
-        let span = span.map(|prepared| prepared.publish(held));
-        let context = context.map(|prepared| prepared.publish(held));
-        let (grant, span) = match context {
-            Some(context) => (Some(context), span),
-            None => (span, None),
-        };
-        // All fallible admission is complete. The native owner transfers its
-        // original effect, not a mutable logical View.
-        let installation = install(held);
-        let mut projection = Self::installing(
-            input.rights(),
-            access,
-            grant,
-            EffectPosition {
-                custody,
-                local: effect,
-                projection: id,
-            },
-            qualification,
-        );
-        if matches!(installation, Installation::Complete) {
-            projection.activate();
-        }
-        Ok((projection, span))
     }
 }

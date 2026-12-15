@@ -4,7 +4,7 @@ use crate::basis::flat::FlatTurn;
 
 use crate::basis::flat::data::{
     Boundary, ContentExit, DecisionId, Evidence, RecoveryHolding, RecoveryRole, Residence,
-    index::{ContentCancellation, ContentCommit},
+    decision::{ContentCancellation, ContentCommit},
 };
 use crate::basis::flat::{
     CareRequestId, CareResult, Error, Flat, FlatDelete, FlatRetirement, HeldAt, Phase, State,
@@ -26,7 +26,7 @@ impl State {
         let (index, holding) = self
             .content_and_holding_mut(at)
             .expect("preflighted content release");
-        index.publish_commit(turn, at, holding, commit);
+        holding.publish_commit(index, turn, at, commit);
         self.detach_content(at);
     }
 
@@ -41,7 +41,7 @@ impl State {
             .expect("preflighted Candidate withdrawal");
         assert_eq!(holding.disposition(), Residence::Candidate);
         if let Some(cancellation) = cancellation {
-            index.publish_cancel(turn, at, holding, cancellation);
+            holding.publish_cancel(index, turn, at, cancellation);
         }
         self.detach_content(at);
     }
@@ -102,9 +102,9 @@ impl Flat {
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
                 let (content, holding) = state.content_and_holding(boundary.held)?;
-                let commit = content.plan_commit(
+                let commit = holding.plan_commit(
+                    content,
                     boundary.held,
-                    holding,
                     state.phase(),
                     phase,
                     boundary,
@@ -173,9 +173,9 @@ impl Flat {
                 if !matches!(holding.disposition(), Residence::Resident(_)) {
                     return Err(Error::Scope);
                 }
-                let commit = content.plan_commit(
+                let commit = holding.plan_commit(
+                    content,
                     boundary.held,
-                    holding,
                     state.phase(),
                     phase,
                     boundary,
@@ -234,7 +234,7 @@ impl Flat {
                 if holding.disposition() != Residence::Candidate {
                     return Err(Error::Scope);
                 }
-                let cancellation = content.plan_cancel(turn, boundary.held, holding, boundary)?;
+                let cancellation = holding.plan_cancel(content, turn, boundary.held, boundary)?;
                 let exit = self.check_settlement(
                     held,
                     boundary.held,

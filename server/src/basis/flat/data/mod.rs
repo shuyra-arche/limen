@@ -1,6 +1,6 @@
-//! Content vocabulary and evidence for Recoverable Flat decisions.
+//! Residence and pending decision of each Recoverable Holding.
 //!
-//! Only the Flat transaction uses this index, under the original Flat Turn.
+//! Only the Flat transaction changes this state, under the original Flat Turn.
 //! The transaction must resolve the actual source authority, role and request,
 //! prepare any evidence delivery, and validate the original Cell/Holding and
 //! current control before committing a plan. An identity, snapshot or plan
@@ -17,7 +17,6 @@ mod decision;
 mod disposition;
 mod evidence;
 mod index;
-mod residence;
 mod source;
 
 pub(crate) use source::BoundSource;
@@ -40,7 +39,17 @@ pub use evidence::{
     ContentEvidenceConsent, ContentEvidenceIssue, ContentEvidenceIssuer, ContentEvidenceOffer,
     ContentEvidencePermit, ContentEvidenceReceiver, ContentEvidenceRole, Evidence,
 };
-pub use residence::{Publication, Residence};
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Publication {
+    pub decision: DecisionId,
+    pub version: Version,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Residence {
+    Candidate,
+    Resident(Publication),
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ContentExit {
@@ -103,25 +112,23 @@ impl Data {
     }
 }
 
-fn admit_action(
-    phase: Phase,
-    disposition: Residence,
-    action: Action,
-) -> Result<ContentExit, ContentError> {
-    match (phase, disposition, action) {
-        (Phase::Living, Residence::Candidate, Action::Restore(_)) => Ok(ContentExit::Open),
-        (Phase::Living, Residence::Resident(publication), Action::Resume(version))
-            if publication.version == version =>
-        {
-            Ok(ContentExit::Open)
+impl Residence {
+    fn admit(self, phase: Phase, action: Action) -> Result<ContentExit, ContentError> {
+        match (phase, self, action) {
+            (Phase::Living, Residence::Candidate, Action::Restore(_)) => Ok(ContentExit::Open),
+            (Phase::Living, Residence::Resident(publication), Action::Resume(version))
+                if publication.version == version =>
+            {
+                Ok(ContentExit::Open)
+            }
+            (
+                Phase::Living | Phase::Retiring,
+                Residence::Resident(publication),
+                Action::Preserve(version),
+            ) if publication.version == version => Ok(ContentExit::Release),
+            (Phase::Retiring, Residence::Resident(_), Action::Discard) => Ok(ContentExit::Release),
+            _ => Err(ContentError::Action),
         }
-        (
-            Phase::Living | Phase::Retiring,
-            Residence::Resident(publication),
-            Action::Preserve(version),
-        ) if publication.version == version => Ok(ContentExit::Release),
-        (Phase::Retiring, Residence::Resident(_), Action::Discard) => Ok(ContentExit::Release),
-        _ => Err(ContentError::Action),
     }
 }
 

@@ -10,16 +10,19 @@ mod record;
 mod retirement;
 mod revision;
 
-use super::{DeckId, DeckPermit, Error, LinkId, MemoId, Nest, NestId, NestLocator, PierId, State};
-use crate::basis::{
-    cell::{AdoptedUse, UseConsumer, UseCursor, UseId},
-    pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, Registration},
+use super::{
+    CustodyPosition, DeckId, DeckPermit, Error, LinkId, MemoId, MemoObservation, Nest, NestId,
+    NestLocator, Phase, PierId, Placement, Qualification, State,
 };
+use crate::basis::{
+    cell::{self, AdoptedUse, Rights, UseCandidate, UseConsumer, UseCursor, UseId},
+    pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RegisteredUse, Registration},
+};
+use crate::utils::identity::treaty::Slot;
 use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
-pub use admission::ProjectRequest;
 pub(crate) use admission::{
     ACTIVE_VIEW_PINS, ACTIVE_VIEW_TURNS, DeckViews, PROJECTION_PINS, PROJECTION_TURNS,
-    ProjectPosition, UNIT_VIEW_LIMIT, ViewAdmission,
+    UNIT_VIEW_LIMIT, ViewAdmission,
 };
 use core::ptr;
 pub(super) use index::ViewIndex;
@@ -33,11 +36,151 @@ pub(crate) use record::{Installation, View};
 pub use record::{ViewId, ViewObservation, ViewPhase, ViewProgress};
 use revision::{Protection, RevisionAccess};
 
+/// The trusted address owner selects both endpoints. The receiving Context
+/// must still join the original Context branch and Cell in the publication.
+#[derive(Clone, Copy)]
+pub struct ProjectRequest {
+    pub(crate) mapping: MemoId,
+    pub(crate) context: DeckId,
+    pub(crate) rights: Rights,
+    pub(crate) permit: HoldingAccess<DeckPermit>,
+}
+
+impl ProjectRequest {
+    pub fn context(self) -> DeckId {
+        self.context
+    }
+}
+
+pub(crate) type ProjectPosition = (MemoObservation, ViewId, Option<Registration>);
+
+impl State {
+    pub(crate) fn project_position(
+        &mut self,
+        request: ProjectRequest,
+    ) -> Result<ProjectPosition, Error> {
+        let context = request.context;
+        if self.record(context.nest())?.phase != Phase::Living
+            || self.deck_phase(context)? != Phase::Living
+        {
+            return Err(Error::Shut);
+        }
+        let mapping = self.address.mappings.original(request.mapping)?;
+        let relation = mapping.relation();
+        if !mapping.admits_project() {
+            return Err(Error::Shut);
+        }
+        if self.at_endpoints(request.mapping, context)?.is_some() {
+            return Err(Error::Conflict);
+        }
+        self.allows_new_effect(relation.range)?;
+        relation
+            .placement
+            .check(self, context.nest(), relation.range)?;
+        let span = match relation.placement {
+            Placement::Reserved(id) => self.address.spans.authorization(id)?,
+            Placement::Standalone => None,
+        };
+        let id = self.projection_index.prepare(request.mapping, context)?;
+        Ok((relation, id, span))
+    }
+}
+
+impl Nest {
+    pub fn prepare_project(
+        &self,
+        mapping: MemoId,
+        context: DeckId,
+        permit: HoldingAccess<DeckPermit>,
+        rights: Rights,
+    ) -> Result<ProjectRequest, Error> {
+        if mapping.nest() != context.nest() {
+            return Err(Error::Scope);
+        }
+        let request = ProjectRequest {
+            mapping,
+            context,
+            rights,
+            permit,
+        };
+        self.state.acquire(|state| {
+            state.project_position(request)?;
+            Ok(request)
+        })?
+    }
+}
+
+impl View {
+    pub(crate) fn adopt<'turn>(
+        input: &UseCandidate,
+        id: ViewId,
+        audience: cell::Audience,
+        qualification: &'static Qualification,
+        permit: Option<HoldingAccess<DeckPermit>>,
+        span: Option<Registration>,
+        custody: CustodyPosition,
+        effect: Option<Slot>,
+        held: &mut crate::utils::sync::treaty::TurnAccess<'turn>,
+        install: impl FnOnce(&mut crate::utils::sync::treaty::TurnAccess<'turn>) -> Installation,
+    ) -> Result<(Self, Option<RegisteredUse>), Error> {
+        if custody.context() != id.context() {
+            return Err(Error::Scope);
+        }
+        qualification.check_open(held)?;
+        if !audience.matches_scope(id.context(), qualification.id()) {
+            return Err(Error::Scope);
+        }
+        let allowed = input.check_prepared(held, audience).map_err(Error::Cell)?;
+        if !allowed.matches_scope(id.context(), qualification.id()) {
+            return Err(Error::Scope);
+        }
+        let span = span
+            .map(|original| original.prepare_use(held, id.target()))
+            .transpose()
+            .map_err(Error::Pend)?;
+        let context = permit
+            .map(|original| original.prepare_use(held, id.target()))
+            .transpose()
+            .map_err(Error::Pend)?;
+        let access = input
+            .accept_after(
+                held,
+                id.consumer(),
+                audience,
+                &[span.as_ref(), context.as_ref()],
+            )
+            .map_err(Error::Cell)?;
+        let span = span.map(|prepared| prepared.publish(held));
+        let context = context.map(|prepared| prepared.publish(held));
+        let (grant, span) = match context {
+            Some(context) => (Some(context), span),
+            None => (span, None),
+        };
+        // All fallible admission is complete. The native owner transfers its
+        // original effect, not a mutable logical View.
+        let installation = install(held);
+        let mut projection = Self::installing(
+            input.rights(),
+            access,
+            grant,
+            EffectPosition {
+                custody,
+                local: effect,
+                projection: id,
+            },
+            qualification,
+        );
+        if matches!(installation, Installation::Complete) {
+            projection.activate();
+        }
+        Ok((projection, span))
+    }
+}
+
 impl State {
     /// A cooperative Unit may enter either shared installation only while all
     /// original views are stable. Walk the paid Context list under the same Nest
     /// Turn as Unit publication/dispatch, without searching unrelated Mappings.
-
     pub(crate) fn check_shared_dispatch(&mut self, context: DeckId) -> Result<(), Error> {
         let mut cursor = self.deck_view(context)?;
         while let Some(id) = cursor {

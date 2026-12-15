@@ -212,44 +212,27 @@ impl CellLocator {
         mode: CareMode,
         current: ControlRef,
     ) -> Result<CareId, Error> {
-        let id = self.preflight_round(held)?;
-        self.install_round(
-            held,
-            Care {
-                id,
-                mode,
-                progress: RoundProgress::Draining { next: 0 },
-                current,
-            },
-        );
-        Ok(id)
-    }
-
-    fn preflight_round(self, held: &mut TurnAccess<'_>) -> Result<CareId, Error> {
         self.check_open(held)?;
         let state = held.access(&self.slot.0).expect("original Cell");
-        let slot = state.ordinary()?;
-        let accesses = &slot.accesses;
-        accesses.exception.next()?;
-        let record = slot.record()?;
+        let slot = state.ordinary_mut()?;
+        slot.accesses.exception.next()?;
+        let record = slot.record_mut()?;
         if !matches!(record.storage, GeneralMaterial::Retained(_)) {
             return Err(Error::Access);
         }
         let round = Generation::next(record.last_maintenance).ok_or(Error::Exhausted)?;
-        Ok(CareId {
+        let id = CareId {
             cell: self.id,
             round,
-        })
-    }
-
-    fn install_round(self, held: &mut TurnAccess<'_>, maintenance: Care) {
-        let state = held.access(&self.slot.0).expect("original Cell");
-        let record = state
-            .ordinary_mut()
-            .and_then(|slot| slot.record_mut())
-            .expect("preflighted ordinary Cell");
-        record.last_maintenance = Some(maintenance.id.round);
-        record.admission = Admission::Maintaining(maintenance);
+        };
+        record.last_maintenance = Some(round);
+        record.admission = Admission::Maintaining(Care {
+            id,
+            mode,
+            progress: RoundProgress::Draining { next: 0 },
+            current,
+        });
+        Ok(id)
     }
 
     pub(in crate::basis) fn check_maintenance_control(

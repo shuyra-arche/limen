@@ -316,7 +316,7 @@ impl Flat {
                 if content.disposition() != Residence::Candidate {
                     return Err(Error::Conflict);
                 }
-                Some((boundary, index.plan_cancel(turn, at, content, boundary)?))
+                Some((boundary, content.plan_cancel(index, turn, at, boundary)?))
             } else {
                 state.check_ordinary()?;
                 None

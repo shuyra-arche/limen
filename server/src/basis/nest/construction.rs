@@ -1,7 +1,5 @@
 //! Publication of an Internal address domain before native installation.
-use super::{
-    DeckId, DeckPermit, DeckPublication, Error, Nest, NestId, Phase, Progress, Record, State,
-};
+use super::{DeckId, DeckPermit, DeckPublication, Error, Nest, NestId, Phase, Record, State};
 use crate::basis::cage::{Directory, ObjectRoots, ObjectSlot, Published, ReturnedObject};
 use crate::basis::pend::{
     BranchRevoker, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HoldingAccess, RootSupply,
@@ -133,14 +131,6 @@ impl Default for NestClose {
 }
 
 impl State {
-    pub(crate) fn shut_nest(&mut self, id: NestId) -> Result<(), Error> {
-        let record = self.record_mut(id)?;
-        if record.phase == Phase::Living {
-            record.phase = Phase::Closing;
-        }
-        Ok(())
-    }
-
     pub(crate) fn next_nest(&self, nest: &Nest) -> Result<NestId, Error> {
         if self.record.is_some()
             || !self.contexts.is_empty()
@@ -322,46 +312,6 @@ impl Nest {
     /// After the exact Context closes, any successor can return its logical slot.
     pub fn retire_empty_deck(&self, id: DeckId) -> Result<(), Error> {
         self.state.acquire(|state| state.settle_rootless_deck(id))?
-    }
-
-    pub fn shut_empty(
-        &self,
-        management: HoldingAccess<NestManagement>,
-        mode: TurnMode,
-    ) -> Result<(), Error> {
-        let mut space = TurnWorkspace::<{ 1 + HOLDING_AUTHORITY_TURNS }>::new();
-        let mut pins = [const { None }; HOLDING_PINS];
-        let mut plan = space.plan_with_pins(&mut pins);
-        plan.insert(&self.state).expect("original Nest");
-        management.plan_authority(&mut plan).map_err(Error::Pend)?;
-        plan.acquire(mode, |held| {
-            let id = management.resolve(held).map_err(Error::Pend)?.0;
-            held.access(&self.state)
-                .expect("original Nest")
-                .shut_nest(id)
-        })?
-    }
-
-    /// Inspect a bounded set of logical obligations. Native owners advance separately.
-    pub fn advance_retirement(&self, id: NestId) -> Result<Progress, Error> {
-        self.state.acquire(|state| {
-            match state.begin_drain(id) {
-                Ok(()) => (),
-                Err(Error::Busy) => return Ok(Progress::Pending),
-                Err(error) => return Err(error),
-            }
-            if state.drain_rootless_deck(id)? {
-                return Ok(Progress::Pending);
-            }
-            if !state.address.spans.is_empty()
-                || !state.address.mappings.is_empty()
-                || state.has_exclusions()
-            {
-                return Ok(Progress::Pending);
-            }
-            state.record = None;
-            Ok(Progress::Retired)
-        })?
     }
 }
 
