@@ -4,16 +4,18 @@ use {
     crate::{
         basis::{
             pend::UseTarget,
-            room::{LeaveDestination, Occupancy, Room},
+            room::{Class, LeaveDestination, Occupancy, Room},
             sign::{Decision, Member, ObservationDeadline, Sign, TockId, WaitOutcome, WaitResult},
         },
         utils::sync::treaty::{TurnAccess, TurnMode},
     },
-    metal::chrono::treaty::Deadline,
+    metal::{
+        chrono::treaty::Deadline,
+        processor::treaty::{Continuation, ProcessorId},
+    },
 };
 
-use super::resume::check_arm;
-use super::{Candidate, Error, SOURCES, Scratch, WaitSet, WaitSource, retirement::check_index};
+use super::{Candidate, Error, SOURCES, Scratch, WaitSet, WaitSource};
 use crate::cross::continuation::Current;
 
 impl Current {
@@ -142,7 +144,7 @@ fn wait<'a, const C: usize, const M: usize, const D: usize>(
             if sign.clock.sample().ok_or(Error::Timing)?.count() >= count {
                 return Ok(Err(Decision::TimedOut.result()));
             }
-            check_index(held, set, sign)?;
+            set.check_deadline_index(held, sign)?;
             held.access(&sign.deadlines)
                 .expect("Sign")
                 .check_capacity()?;
@@ -167,6 +169,31 @@ fn wait<'a, const C: usize, const M: usize, const D: usize>(
             Ok(current.resume_with(|units| units.take_wait_result(current.id(), wait))?)
         }
     }
+}
+
+fn check_arm(
+    held: &mut TurnAccess<'_>,
+    current: &Current,
+    original: Occupancy,
+    timed: bool,
+) -> Result<&'static Continuation, Error> {
+    let units = held.access(&current.units.state).expect("Unit");
+    units.check_wait_result_slot(current.id())?;
+    let (binding, continuation) = units.live(current.id())?;
+    if current.fund_entry().is_some()
+        || binding.class != Class::Ordinary
+        || binding.affinity.paired()
+        || (timed
+            && !binding
+                .affinity
+                .fixed(ProcessorId::new(original.processor())))
+    {
+        return Err(Error::Unsupported);
+    }
+    held.access(&current.room.state)
+        .expect("Room")
+        .check_observation_arm(original)?;
+    Ok(continuation)
 }
 
 fn arm_wait<const C: usize, const M: usize, const D: usize>(

@@ -8,9 +8,9 @@ use {
         basis::{
             nest::view::{PROJECTION_PINS, PROJECTION_TURNS},
             pend::{self, CHAIN_TURNS, HOLDING_PINS},
-            room::{AdmissionId, Occupancy, Room},
-            sign::{Member, Sign, TockId, WaitOutcome},
-            unit::{End, UnitId, UnitPermit, UnitRights},
+            room::{self, AdmissionId, Occupancy, Room},
+            sign::{Member, Sign, TockId, WaitOutcome, WaitResult},
+            unit::{End, UnitId, UnitPermit, UnitRights, WaitDestination},
         },
         cross::holding::{CAGE_HOLDING_TURNS, HoldingSource},
         utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
@@ -22,7 +22,6 @@ use super::{DeadlineError, DeadlineProgress};
 use super::{
     Error, LinkLocator, UnitPool, WaitSet,
     deadline::{program_deadlines, settle_observed_deadlines},
-    resume::deliver_result,
 };
 use crate::cross::continuation::check_dispatchers;
 use crate::cross::occupancy::stop::{Stop, prior_stop};
@@ -115,7 +114,7 @@ pub(in crate::cross::park) fn settle_wait_deadlines<
         return Err(Error::Timing);
     }
     set.with_turn(units, room, Some(sign), |held| {
-        check_index(held, set, sign)?;
+        set.check_deadline_index(held, sign)?;
         settle_observed_deadlines(
             held,
             room,
@@ -133,7 +132,7 @@ pub(in crate::cross::park) fn settle_wait_deadlines<
     })?;
     let progress = progress(units, room, set, Some(sign), budget.get())?;
     let (next, due) = set.with_turn(units, room, Some(sign), |held| {
-        check_index(held, set, sign)?;
+        set.check_deadline_index(held, sign)?;
         let deadlines = held.access(&sign.deadlines).expect("Sign");
         Ok((deadlines.earliest(), deadlines.due().is_some()))
     })?;
@@ -376,6 +375,33 @@ fn settle<const C: usize, const M: usize, const D: usize>(
     })
 }
 
+/// A decision can precede Vacate. Busy retains the Tock for another pass.
+/// Only a living recipient receives the result, in the same Turn as Room
+/// settlement. SettleOnly still discharges the original Park.
+fn deliver_result(
+    held: &mut TurnAccess<'_>,
+    units: &UnitPool,
+    room: &Room,
+    wait: TockId,
+    original: Occupancy,
+    outcome: WaitResult,
+) -> Result<bool, Error> {
+    let (units, room) = held
+        .access_pair(&units.state, &room.state)
+        .expect("Unit and Room");
+    let destination = units.wait_destination(original.unit())?;
+    match room.settle_observation(original, wait) {
+        Ok(()) => {
+            if let WaitDestination::Receive(recipient) = destination {
+                recipient.publish(wait, outcome);
+            }
+            Ok(true)
+        }
+        Err(room::Error::Busy) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Withdraw the exact parked admission. The original wait result survives
 /// for a later submission of the same Unit.
 pub fn withdraw_wait<const C: usize, const M: usize>(
@@ -481,25 +507,6 @@ fn cancel_held<const C: usize, const M: usize>(
         .expect("Room")
         .withdraw_observation(original, wait)
         .expect("original admission");
-    Ok(())
-}
-
-pub(super) fn check_index<const C: usize, const M: usize, const D: usize>(
-    held: &mut TurnAccess<'_>,
-    set: &WaitSet<C, M>,
-    sign: &Sign<'_, D, Occupancy>,
-) -> Result<(), Error> {
-    let (state, deadlines) = held
-        .access_pair(&set.state, &sign.deadlines)
-        .expect("Tock and Sign");
-    if !deadlines.accepts_owner(set.identity())
-        || state
-            .tocks
-            .clock()
-            .is_some_and(|owner| owner != sign.identity())
-    {
-        return Err(Error::Busy);
-    }
     Ok(())
 }
 
