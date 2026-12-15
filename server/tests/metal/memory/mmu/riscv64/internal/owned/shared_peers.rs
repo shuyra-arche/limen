@@ -13,7 +13,7 @@ use {
     metal::{
         description::treaty::devicetree::DeviceTree,
         memory::mmu::{internal::Peer, treaty::SwitchError},
-        processor::treaty::{Minor, RiscvCpus, Stack, Startup},
+        processor::treaty::{LaunchRecord, RiscvCpus, Stack, Startup},
     },
 };
 
@@ -23,9 +23,9 @@ use {
 const MARK: u8 = 0xa5;
 static STACKS: [Stack<{ 64 * 1024 }>; 2] = [const { Stack::new() }; 2];
 static LOCALS: [LocalStorage<5>; 2] = [const { LocalStorage::with_idle(Supply::new()) }; 2];
-static MINORS: [Minor; 2] = [
-    Minor::new(&STACKS[0], &LOCALS[0]),
-    Minor::new(&STACKS[1], &LOCALS[1]),
+static MINORS: [LaunchRecord; 2] = [
+    LaunchRecord::new(&STACKS[0], &LOCALS[0]),
+    LaunchRecord::new(&STACKS[1], &LOCALS[1]),
 ];
 static mut SLOTS: [MaybeUninit<Peer>; 2] = [const { MaybeUninit::uninit() }; 2];
 static mut REPLACEMENT: MaybeUninit<Peer> = MaybeUninit::uninit();
@@ -47,6 +47,9 @@ pub(super) enum Step {
     Make,
     Unmap,
     Withdraw,
+    ContextInstalled,
+    ContextRetired,
+    ContextReassigned,
     ClaimReplacement,
     RejectClosed,
     ReturnClosed,
@@ -172,13 +175,13 @@ fn take_context(
     rendezvous: &Rendezvous,
     control: metal::memory::mmu::treaty::LocalContext<'static>,
 ) {
-    let transfer = rendezvous.receive_offer(Step::AcceptContext, &TRANSFER);
+    rendezvous.receive(Step::AcceptContext);
     let Transfer {
         nest,
         id,
         physical,
         previous,
-    } = *unsafe { transfer.as_ref() }.unwrap();
+    } = *unsafe { TRANSFER.load(Acquire).as_ref() }.unwrap();
     static mut CONTROL: MaybeUninit<metal::memory::mmu::treaty::LocalContext<'static>> =
         MaybeUninit::uninit();
     static mut SLOT: MaybeUninit<DeckSlot> = MaybeUninit::uninit();
@@ -210,33 +213,36 @@ fn take_context(
     rendezvous.acknowledge(Step::ReturnContext);
 }
 
+#[track_caller]
 fn wait(rendezvous: &Rendezvous, step: Step) {
     smp::await_condition(
         || rendezvous.done.load(Acquire) == step as usize,
         "shared secondary hart",
     );
 }
+#[track_caller]
 pub(super) fn advance(index: usize, step: Step) {
     let rendezvous = &SIGNALS[index];
     rendezvous.command.store(step as usize, Release);
     wait(rendezvous, step);
 }
 
+// Both harts have withdrawn. Check they remain in Bare across the
+// independent context tests, with a fresh bounded wait for each phase.
+pub(super) fn check_bare(step: Step) {
+    advance(0, step);
+    advance(1, step);
+}
+
 impl Rendezvous {
-    // Withdrawal ended the first assignment. The Major runs independent
-    // scenarios before publishing the next one-shot offer to this hart.
-    // Bound the command from publication and its acknowledgement from issue.
-    fn receive_offer<T>(&self, step: Step, slot: &AtomicPtr<T>) -> *const T {
-        loop {
-            let offer = slot.load(Acquire);
-            if !offer.is_null() {
-                self.receive(step);
-                return offer;
-            }
-            core::hint::spin_loop();
-        }
+    #[track_caller]
+    fn confirm_bare(&self, step: Step) {
+        self.receive(step);
+        assert_eq!(Context::current(), Some(Context::BARE));
+        self.acknowledge(step);
     }
 
+    #[track_caller]
     fn receive(&self, step: Step) {
         smp::await_condition(
             || self.command.load(Acquire) == step as usize,
@@ -297,8 +303,12 @@ fn worker(hart: usize, argument: usize) -> ! {
     assert_eq!(Context::current(), Some(Context::BARE));
     rendezvous.acknowledge(Step::Withdraw);
 
+    rendezvous.confirm_bare(Step::ContextInstalled);
+    rendezvous.confirm_bare(Step::ContextRetired);
     if delay_install {
-        let original = rendezvous.receive_offer(Step::ClaimReplacement, &rendezvous.replacement);
+        rendezvous.confirm_bare(Step::ContextReassigned);
+        rendezvous.receive(Step::ClaimReplacement);
+        let original = rendezvous.replacement.load(Acquire);
         // The Major publishes a distinct, permanently prepaid Peer slot.
         let replacement = unsafe { original.as_ref() }.unwrap();
         let mut pending = unsafe { replacement.bind(&mut control) }.unwrap();

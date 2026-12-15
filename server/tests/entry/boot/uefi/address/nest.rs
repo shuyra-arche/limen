@@ -105,7 +105,7 @@ pub(super) fn inspect(boot: &Boot<'_>) -> PhysicalRange {
 #[cfg(target_arch = "aarch64")]
 pub(super) struct UnitStartup {
     pub(super) startup: uefi_fixture::Startup,
-    pub(super) major: metal::processor::treaty::Major,
+    pub(super) major: metal::processor::treaty::InitialEntry,
     pub(super) terminal: metal::processor::treaty::Terminal,
 }
 
@@ -120,7 +120,7 @@ pub(super) struct Plan {
     #[cfg(target_arch = "aarch64")]
     pub(super) startup: Option<PeerStartup>,
     runtime: Option<(
-        metal::processor::treaty::Major,
+        metal::processor::treaty::InitialEntry,
         metal::processor::treaty::Terminal,
     )>,
     window: PhysicalRange,

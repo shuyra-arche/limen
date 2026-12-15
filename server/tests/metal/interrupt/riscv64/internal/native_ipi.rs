@@ -3,7 +3,9 @@ use {limen_server::utils::sync::treaty::Supply, metal::processor::treaty::Stack}
 
 use limen_server::entry::hook::Binding;
 use metal::boot::treaty as boot_diagnostic;
-use metal::processor::treaty::{InstallError, Interrupt, Minor, RuntimeTrap, Sources, Startup};
+use metal::processor::treaty::{
+    InstallError, Interrupt, LaunchRecord, RuntimeTrap, Sources, Startup,
+};
 
 use core::{
     arch::asm,
@@ -31,7 +33,7 @@ mod ipi;
 
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static MINOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
+static MINOR: LaunchRecord = LaunchRecord::new(&MINOR_STACK, &MINOR_LOCAL);
 static READY: AtomicUsize = AtomicUsize::new(0);
 static MAILBOX: ipi::Mailbox = ipi::Mailbox::new();
 static FINAL_CHECK: AtomicUsize = AtomicUsize::new(0);

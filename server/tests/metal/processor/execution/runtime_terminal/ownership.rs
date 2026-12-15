@@ -1,4 +1,4 @@
-//! Two real harts prove exclusive supply and contend for Emergency.
+//! Two harts contend for Emergency before handoff or the armed boot stack after it.
 use core::{
     arch::{asm, naked_asm},
     sync::atomic::{
@@ -13,31 +13,19 @@ use {
         utils::sync::treaty::Supply,
     },
     metal::{
-        boot::treaty::write,
         interrupt::treaty::reception::supervisor::Cause,
-        processor::treaty::{
-            InstallError, Interrupt, Minor, PanicStack, RuntimeTrap, Sources, Stack, Startup,
-        },
+        processor::treaty::{InstallError, Interrupt, LaunchRecord, RuntimeTrap, Startup},
     },
 };
 
-static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
-static MINOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
-static FIRST: PanicStack = PanicStack::new();
-static SECOND: PanicStack = PanicStack::new();
+pub(super) static PEER_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
 static READY: AtomicBool = AtomicBool::new(false);
 static CONTEND: AtomicBool = AtomicBool::new(false);
 static RACING: AtomicBool = AtomicBool::new(false);
 static ENTERED: AtomicUsize = AtomicUsize::new(0);
 static FAULT_AT: AtomicU64 = AtomicU64::new(0);
 static RECEIVED: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
-static HOOK: Binding<()> = Binding::new((), receive);
-static MAJOR_RUNTIME: RuntimeTrap =
-    RuntimeTrap::with_panic(HOOK.entry(), Sources::Software, &FIRST);
-static DUPLICATE: RuntimeTrap = RuntimeTrap::with_panic(HOOK.entry(), Sources::Software, &FIRST);
-static MINOR_RUNTIME: RuntimeTrap =
-    RuntimeTrap::with_panic(HOOK.entry(), Sources::Software, &SECOND);
+pub(super) static HOOK: Binding<()> = Binding::new((), receive);
 
 fn controls() -> (usize, usize, usize) {
     let (vector, scratch, root);
@@ -83,14 +71,14 @@ fn receive(_: &(), interrupt: Interrupt<'_>) {
     RECEIVED[hart].store(true, Release);
 }
 
-fn race_requested(boot: &Boot<'_>) -> bool {
+fn requested(boot: &Boot<'_>, request: &[u8]) -> bool {
     let tree = boot.device_tree_description().expect("test DTB");
     let mut nodes = tree.nodes();
     let root = nodes.next().expect("test DTB root").id();
     nodes
         .find(|node| node.parent_id() == Some(root) && node.name() == b"chosen")
         .and_then(|chosen| chosen.property(b"bootargs").unwrap())
-        == Some(b"limen.runtime-panic-ownership=race\0")
+        == Some(request)
 }
 
 #[unsafe(naked)]
@@ -134,7 +122,7 @@ fn await_fault(fault: unsafe extern "C" fn() -> !) -> ! {
         core::hint::spin_loop();
     }
     // With no returnable stack and scratch busy, the real Runtime vector
-    // must contend for the Emergency stack. No test trap handler is installed.
+    // selects the shared terminal stack. No test trap handler is installed.
     unsafe { fault() }
 }
 
@@ -162,18 +150,27 @@ fn round(hart: usize) {
     assert_eq!(controls(), prior);
 }
 
-fn minor(hart: usize, expected: usize) -> ! {
-    assert_eq!(hart, expected);
+pub(super) fn install_peer(
+    launch: &LaunchRecord,
+    runtime: &'static RuntimeTrap,
+    duplicate: Option<&'static RuntimeTrap>,
+) {
+    assert!(launch.ready());
+    assert!(launch.stack_range().contains(&sp()));
     let before = controls();
     assert_eq!(before.2, 0);
-    assert_eq!(unsafe { DUPLICATE.install() }, Err(InstallError::Context));
-    assert_eq!(controls(), before);
-
-    assert_eq!(unsafe { MINOR_RUNTIME.install() }, Ok(()));
+    if let Some(duplicate) = duplicate {
+        assert_eq!(unsafe { duplicate.install() }, Err(InstallError::Context));
+        assert_eq!(controls(), before);
+    }
+    assert_eq!(unsafe { runtime.install() }, Ok(()));
     let after = controls();
     assert_ne!(after.0, before.0);
     assert_ne!(after.1, 0);
     assert_eq!(after.2, before.2);
+}
+
+pub(super) fn peer_round(hart: usize) -> ! {
     round(hart);
     READY.store(true, Release);
     if CONTEND.load(Acquire) {
@@ -185,36 +182,49 @@ fn minor(hart: usize, expected: usize) -> ! {
     }
 }
 
-pub(super) fn check(boot: Boot<'_>) {
-    let contend = race_requested(&boot);
+pub(super) fn sp() -> usize {
+    let sp;
+    unsafe { asm!("mv {}, sp", out(reg) sp, options(nomem, nostack)) };
+    sp
+}
+
+pub(super) fn peer_id(boot: &Boot<'_>) -> usize {
+    (0..2).find(|hart| *hart != boot.processor()).unwrap()
+}
+
+pub(super) fn start(
+    boot: &Boot<'_>,
+    request: &[u8],
+    runtime: &'static RuntimeTrap,
+    launch: &'static LaunchRecord,
+    entry: fn(usize, usize) -> !,
+    argument: usize,
+) -> bool {
+    assert!(boot.stack_range().contains(&sp()));
+    let contend = requested(boot, request);
     CONTEND.store(contend, Release);
     let major = boot.processor();
-    let peer = (0..2).find(|hart| *hart != major).unwrap();
+    let peer = peer_id(boot);
     assert!(boot.riscv_cpus().cpu(peer as u64).unwrap().enabled());
-    let first = FIRST.range();
-    let second = SECOND.range();
-    assert!(first.end <= second.start || second.end <= first.start);
-
+    assert!(!launch.ready());
     assert_eq!(controls().2, 0);
-    assert_eq!(unsafe { MAJOR_RUNTIME.install() }, Ok(()));
+    assert_eq!(unsafe { runtime.install() }, Ok(()));
     let after = controls();
     let harts = boot
         .sbi_services()
         .hart_state_management()
         .unwrap()
         .unwrap();
-    unsafe { MINOR.start(peer, minor, peer, &mut Startup::Sbi(harts)) }.unwrap();
+    unsafe { launch.start(peer, entry, argument, &mut Startup::Sbi(harts)) }.unwrap();
     wait(&READY);
-    assert!(MINOR.ready());
+    assert!(launch.ready());
     assert!(RECEIVED[peer].load(Acquire));
     assert_eq!(controls(), after);
     round(major);
-    if contend {
-        write("OBS runtime-terminal Emergency contention: both Runtime vectors installed\n");
-        RACING.store(true, Release);
-        race();
-    }
-    write(
-        "PASS runtime-panic-ownership: real duplicate refused; both independent runtimes returned\n",
-    );
+    contend
+}
+
+pub(super) fn contend() -> ! {
+    RACING.store(true, Release);
+    race()
 }

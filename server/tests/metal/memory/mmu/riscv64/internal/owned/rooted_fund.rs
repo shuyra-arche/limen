@@ -62,6 +62,7 @@ pub(super) fn retain_timer(current: &Current, timer: Timer<'static>, clock: &'st
 static RELEASE: AtomicUsize = AtomicUsize::new(0);
 static STARTED: AtomicUsize = AtomicUsize::new(0);
 static NATIVE_ROOT: AtomicUsize = AtomicUsize::new(0);
+const TOCK_DELAY: Duration = Duration::from_millis(250);
 static WAIT_COUNT: AtomicUsize = AtomicUsize::new(0);
 static WAIT_RETURNED: AtomicUsize = AtomicUsize::new(0);
 type OriginalSign = (&'static Clock, Sign<'static, 1, Occupancy>);
@@ -105,8 +106,8 @@ fn work(current: &mut Current) -> u64 {
     // ordinary cooperative wait; unlike the earlier stop, this exits with
     // a deferred deadline registration and no timer frame on the Unit.
     let (clock, sign) = unsafe { (&*(&raw const SIGN)).assume_init_ref() };
-    let count = clock.sample().unwrap().count() + clock.frequency().get() / 4;
-    let target = clock.deadline(count);
+    let target = clock.sample().unwrap().after(TOCK_DELAY).unwrap();
+    let count = clock.count_for(target).unwrap();
     let wrong = Sign::<1, Occupancy>::new(clock);
     assert_eq!(
         unsafe { current.wait_until(&wrong, target) },
@@ -151,7 +152,11 @@ pub(super) fn check(
         unsafe { (&mut *(&raw mut SIGN)).write((clock, Sign::new(clock))) };
     let sign = &original.1;
     let start = clock.sample().unwrap();
-    let width = Duration::from_millis(1_200);
+    let ceiling = Duration::from_millis(260);
+    // Reserve wall time for the unused occupancy, two denied preparations,
+    // three kernel entries and the Tock wait. The last entry still needs
+    // its full Start and stop margins. The charged quota stays independent.
+    let width = 6 * ceiling + TOCK_DELAY;
     let limit = start.after(width).unwrap();
     let hertz = clock.frequency();
     // Same virtual counter proof style as the existing native Fund fixture.
@@ -176,7 +181,7 @@ pub(super) fn check(
                 opens: clock.deadline(start.count()),
                 shuts: limit,
                 quota: Duration::from_millis(800),
-                ceiling: Duration::from_millis(260),
+                ceiling,
                 stop: StopBounds {
                     elapsed: Duration::from_millis(120),
                     charged: Duration::from_millis(120),
@@ -309,12 +314,16 @@ pub(super) fn check(
         "PASS rooted-fund-target-expiry original-stip-on-t=1 restore-before-leave=1 irq-on-k=1 no-unit-entry=1\n",
     );
 
-    let enter = || {
+    let enter = |stage: &str| {
+        let before = clock.sample().unwrap().elapsed_since(start).unwrap();
         enter_funded(units, room, set, execution.terminal, fund, sign)
-            .unwrap()
+            .unwrap_or_else(|error| {
+                let after = clock.sample().unwrap().elapsed_since(start).unwrap();
+                panic!("Fund {stage} at {before:?}..{after:?} of {width:?}: {error:?}");
+            })
             .unwrap()
     };
-    let first = enter();
+    let first = enter("initial entry");
     assert_eq!(first.unit(), unit);
     assert_eq!(first.admission(), unused.occupancy.admission());
     assert_ne!(first, unused.occupancy);
@@ -345,7 +354,7 @@ pub(super) fn check(
     assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Living));
 
     RELEASE.store(1, Release);
-    let second = enter();
+    let second = enter("resume after stop");
     assert_eq!(second.unit(), unit);
     assert_ne!(second, first);
     assert_eq!(set.pending_leave().unwrap(), Some(second));
@@ -414,7 +423,7 @@ pub(super) fn check(
         DeadlineProgress::Idle
     );
     assert_eq!(WAIT_RETURNED.load(Acquire), 0);
-    let third = enter();
+    let third = enter("resume after Tock");
     assert_eq!(third.unit(), unit);
     assert_eq!(third.admission(), second.admission());
     assert_ne!(third, second);

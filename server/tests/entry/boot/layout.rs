@@ -5,7 +5,7 @@ use metal::{
         PAGE_BYTES as PAGE,
         layout::{Error, Input, Material, Pages, Processor, Stack, WIDTH},
     },
-    processor::treaty::ProcessorId,
+    processor::treaty::{ProcessorId, stack},
 };
 
 fn pages(start: u64, bytes: u64) -> Pages {
@@ -176,6 +176,20 @@ fn sparse_hardware_ids_use_compact_slots_and_reject_duplicates() {
     let plan = prepare(input, &[], &[]).unwrap();
     for (i, cpu) in cpus.iter().enumerate() {
         assert_eq!(plan.slot(cpu.id), Some((i as u64 + 1) * WIDTH));
+        // Slot zero and launched peers have the same resident stack budget.
+        let mut dispatcher = None;
+        plan.positions(cpu.id, |part| {
+            if part.physical == cpu.minor.physical {
+                dispatcher = Some(part);
+            }
+        })
+        .unwrap();
+        let dispatcher = dispatcher.unwrap();
+        assert_eq!(
+            dispatcher.end - u128::from(dispatcher.start),
+            stack::DISPATCHER as u128
+        );
+        assert_eq!(dispatcher.guard.unwrap().bytes(), u128::from(PAGE));
     }
     let mut bad = cpus;
     bad[3].id = cpus[0].id;

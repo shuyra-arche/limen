@@ -11,7 +11,7 @@ use crate::{
     firmware::treaty::psci::Psci,
     processor::{
         execution::backend::terminal::vectors,
-        executor::startup::minor::{self as launch, Minor, StartError},
+        executor::startup::minor::{self as launch, LaunchRecord, StartError},
     },
 };
 
@@ -30,19 +30,19 @@ pub(in crate::processor::executor) const fn minor_context() -> MinorContext {
 #[doc(hidden)]
 pub struct LaunchLayout;
 
-// Each offset names its original Server field. The Server owns and releases
-// the same state word that the starting PE acquires and exclusively claims.
+// The entering processor claims the state word published by LaunchRecord.
+// These offsets describe that record and its embedded launch input.
 unsafe impl MinorLayout for LaunchLayout {
     const STATE: usize = launch::STATE_OFFSET;
     const PROCESSOR: usize = launch::PROCESSOR_OFFSET;
     const STACK: usize = launch::STACK_OFFSET;
-    const REGISTERS: usize = offset_of!(Minor, context);
+    const REGISTERS: usize = offset_of!(LaunchRecord, context);
     const PUBLISHED: u32 = launch::PUBLISHED;
     const ENTERED: u32 = launch::ENTERED;
 }
 
 pub(in crate::processor::executor) unsafe fn wake_minor(
-    slot: &Minor,
+    slot: &LaunchRecord,
     processor: usize,
     Startup::Psci(service): &mut Startup,
 ) -> Result<(), StartError> {
@@ -52,7 +52,7 @@ pub(in crate::processor::executor) unsafe fn wake_minor(
     slot.publish();
     let ptr = from_ref(slot);
     // The target begins with translation off and reads this same publication.
-    unsafe { (startup.clean_launch)(ptr.cast(), size_of::<Minor>()) };
+    unsafe { (startup.clean_launch)(ptr.cast(), size_of::<LaunchRecord>()) };
     unsafe {
         service.cpu_on(
             processor,
@@ -65,5 +65,5 @@ pub(in crate::processor::executor) unsafe fn wake_minor(
 
 unsafe extern "C" fn arrive(processor: usize, slot: *const ()) -> ! {
     assert!(super::entry::matches_identity(processor));
-    launch::arrive(processor, unsafe { &*slot.cast::<Minor>() })
+    launch::arrive(processor, unsafe { &*slot.cast::<LaunchRecord>() })
 }

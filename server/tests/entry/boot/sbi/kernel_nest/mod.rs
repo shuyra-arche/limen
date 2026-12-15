@@ -82,7 +82,7 @@ struct Handoff {
 }
 
 use limen_server::entry::boot;
-use metal::processor::treaty::Major;
+use metal::processor::treaty::InitialEntry;
 pub(crate) struct Machine(
     metal::memory::mmu::internal::layout::Pages,
     RegionDescription,
@@ -182,7 +182,7 @@ impl Machine {
         boot: &Boot<'_>,
         pages: boot::Tables<{ tables::NODES }>,
         successor: boot::Successor<Self, { tables::NODES }>,
-        major: Major,
+        major: InitialEntry,
     ) -> ! {
         production::runtime::check(self.0);
         let tree = tables::Trees::from_pages(pages);
@@ -229,7 +229,7 @@ pub(super) fn check(mut boot: Boot<'_>) -> ! {
 
 fn construct(
     boot: &Boot<'_>,
-    major: Major,
+    major: InitialEntry,
     mut tree: tables::Trees,
     standalone: Option<(CageOwner, Funding)>,
     successor: Option<boot::Successor<Machine, { tables::NODES }>>,

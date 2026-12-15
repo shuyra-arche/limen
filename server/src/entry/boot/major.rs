@@ -16,7 +16,7 @@ use crate::{
 use core::{marker::PhantomData, mem::MaybeUninit};
 use metal::{
     memory::mmu::internal::layout::{Input, Pages, Plan, Processor},
-    processor::treaty::{Major, RuntimeEntry, Terminal},
+    processor::treaty::{InitialEntry, RuntimeEntry, Terminal},
 };
 use metal::{
     memory::{access::treaty::ram::MappedRange, mmu::internal::PAGE_BYTES},
@@ -34,7 +34,7 @@ pub unsafe trait Platform<const B: usize>: Sized + 'static {
     /// Called once, before loans from the permanent arenas.
     unsafe fn reserve(boot: &Boot<'_>) -> (Self, Geometry, Memory<B>);
     /// # Safety
-    /// Called only on the selected peer in its original mapped Minor.
+    /// Called only on the selected peer on its mapped dispatcher stack.
     unsafe fn install_minor(processor: usize);
     fn retire(departure: Departure);
 }
@@ -89,12 +89,12 @@ pub struct Workload<const S: usize, const A: usize, const P: usize, const D: usi
 
 pub fn major<P: Platform<B>, const B: usize>(
     admission: metal::boot::treaty::Admission<'_>,
-    enter: fn(P, &Boot<'_>, super::Tables<B>, Successor<P, B>, Major) -> !,
+    enter: fn(P, &Boot<'_>, super::Tables<B>, Successor<P, B>, InitialEntry) -> !,
 ) -> ! {
     use crate::basis::cage::CageStorage;
     static HOME: CageStorage = CageStorage::new();
     let mut boot = Boot::from_major(admission);
-    let major = boot.take_major();
+    let initial = boot.take_major();
     let seed = boot.take_root_cage_seed().unwrap();
     let processor = metal::processor::treaty::ProcessorId::new(boot.processor());
     let (machine, geometry, memory) = unsafe { P::reserve(&boot) };
@@ -195,7 +195,13 @@ pub fn major<P: Platform<B>, const B: usize>(
         terminal: boot.terminal(),
         platform: PhantomData,
     };
-    enter(machine, &boot, tables, successor, major.expect("Major"))
+    enter(
+        machine,
+        &boot,
+        tables,
+        successor,
+        initial.expect("initial entry"),
+    )
 }
 
 struct Transfer {
@@ -261,12 +267,12 @@ impl<P: Platform<B>, const B: usize> Successor<P, B> {
     /// Transfer all obligations off the original Major frames.
     pub unsafe fn installed<const S: usize, const A: usize, const N: usize, const D: usize>(
         self,
-        major: Major,
+        initial: InitialEntry,
         workload: Workload<S, A, N, D>,
         arguments: &mut [u8],
         close: impl FnOnce(),
         mut wake: impl FnMut(
-            &'static metal::processor::treaty::Minor,
+            &'static metal::processor::treaty::LaunchRecord,
             usize,
             fn(usize, usize) -> !,
             usize,
@@ -295,7 +301,7 @@ impl<P: Platform<B>, const B: usize> Successor<P, B> {
 
         let pools = unsafe { direct.install(self.plan) }.expect("Direct metadata");
         let (startup, dispatch, launches) = founding::found(
-            &mut seal, major, binding, grant, user, terminal, payload, supply, pools, arguments,
+            &mut seal, initial, binding, grant, user, terminal, payload, supply, pools, arguments,
         );
         close();
         seal.check(startup).expect("initial Room");
@@ -316,12 +322,12 @@ impl<P: Platform<B>, const B: usize> Successor<P, B> {
         };
         for peer in peers {
             let delivery = wake(
-                peer.minor,
+                peer.record,
                 peer.id.get(),
                 minor::enter::<P, B>,
                 peer.argument(),
             );
-            peer.record(delivery);
+            peer.record_delivery(delivery);
         }
         for peer in peers {
             peer.wait(time, ticks_per_second);

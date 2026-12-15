@@ -23,8 +23,8 @@ macro_rules! limen_riscv_material {
             $masking,
         > = $crate::processor::treaty::ProcessorLocalStorage::with_idle(<$supply>::new());
         #[unsafe(no_mangle)]
-        static LIMEN_MAJOR_MATERIAL: $crate::boot::treaty::MajorMaterial =
-            $crate::boot::treaty::MajorMaterial::new(
+        static LIMEN_MAJOR_MATERIAL: $crate::boot::treaty::BootMaterial =
+            $crate::boot::treaty::BootMaterial::new(
                 &LIMEN_MAJOR_STACK,
                 &LIMEN_MAJOR_LOCAL,
                 $receive,

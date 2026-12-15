@@ -79,7 +79,7 @@ fn observe(stack: &str, slot: usize) {
         Some(stack),
     )
     .unwrap();
-    let shutdown = terminal_observation::run_fault(&mut command, &directory);
+    let shutdown = terminal_observation::run_fault(&mut command, &directory, false);
     assert!(shutdown.guest);
     assert_eq!(shutdown.reason, "guest-shutdown");
 

@@ -2,12 +2,7 @@
 
 use crate::memory::mmu::treaty::Context as NativeContext;
 use crate::processor::execution::transfer;
-use core::{
-    cell::Cell,
-    marker::PhantomData,
-    ops::Range,
-    sync::atomic::{AtomicBool, Ordering::Relaxed},
-};
+use core::{cell::Cell, marker::PhantomData, ops::Range, sync::atomic::AtomicBool};
 
 use crate::{
     interrupt::treaty::TimerReceipt,
@@ -24,6 +19,7 @@ use crate::{
 mod state;
 mod window;
 use state::State;
+use supply::Entry;
 use window::Stop;
 mod supply;
 pub use supply::Dispatchers;
@@ -59,11 +55,9 @@ impl<Occupancy: 'static> DispatchSet<Occupancy> {
             };
             let sp = local::stack_pointer();
             cooperative::masked_integer()
-                && self.records.iter().any(|record| {
-                    record
-                        .minor
-                        .is_some_and(|minor| minor.running_on(id.get(), sp) && minor.active_root())
-                })
+                && self
+                    .running_peer(id, sp)
+                    .is_some_and(|(_, launch)| launch.active_root())
         }
         #[cfg(not(target_arch = "riscv64"))]
         {
@@ -119,11 +113,35 @@ impl<Occupancy: 'static> DispatchSet<Occupancy> {
             return Err(DispatchError::Context);
         }
         unsafe {
-            start_dispatcher(
-                self.records,
-                RuntimeEntry::<T>::enter,
-                core::ptr::from_ref(entry).cast(),
-            )
+            self.start_dispatcher(RuntimeEntry::<T>::enter, core::ptr::from_ref(entry).cast())
+        }
+    }
+
+    /// Bind one permanent machine record and transfer to its own stack.
+    ///
+    /// The caller has verified ordinary entry and excluded local interruption.
+    /// The entry and argument must remain resident across the stack switch.
+    unsafe fn start_dispatcher(
+        &self,
+        entry: extern "C" fn(*const ()) -> !,
+        argument: *const (),
+    ) -> Result<!, DispatchError> {
+        if local::dispatcher_bound() {
+            return Err(DispatchError::Bound);
+        }
+        let processor = try_current_processor().ok_or(DispatchError::Context)?;
+        let slot = self
+            .reserve(processor, local::stack_pointer())
+            .ok_or(DispatchError::Capacity)?;
+        let records = self.records;
+        unsafe { local::bind_dispatcher(records.as_ptr().addr(), slot) };
+        if let Some(stack) = &records[slot].panic {
+            local::ordinary_local()
+                .expect("bound executor")
+                .arm_panic(stack.top());
+        }
+        unsafe {
+            (transfer::current().start_stack)(records[slot].stack_range().end, entry, argument)
         }
     }
 }
@@ -375,14 +393,11 @@ pub(crate) fn stop_execution_profile_in(context: Option<NativeContext>) -> bool 
     cooperative::ROOTED_STOP.is_some_and(|qualify| qualify(context))
 }
 
-use crate::processor::treaty::stack::MINOR as DISPATCH_BYTES;
-
 pub struct Dispatcher<Occupancy> {
     reserved: AtomicBool,
     supplied_stack: Option<StackExtent>,
-    major: Option<ProcessorId>,
+    entry: Entry,
     panic: Option<StackExtent>,
-    minor: Option<&'static crate::processor::treaty::Minor>,
     dispatcher: DispatcherContext,
     state: Cell<State<Occupancy>>,
     stop: Cell<Stop>,
@@ -403,9 +418,8 @@ impl<Occupancy> Dispatcher<Occupancy> {
         Self {
             reserved: AtomicBool::new(false),
             supplied_stack: None,
-            major: None,
+            entry: Entry::Independent,
             panic: None,
-            minor: None,
             dispatcher: DispatcherContext::new(),
             state: Cell::new(State::Idle),
             stop: Cell::new(Stop::Closed),
@@ -427,52 +441,4 @@ impl<Occupancy> Dispatcher<Occupancy> {
             local: PhantomData,
         }
     }
-}
-
-/// Bind one permanent machine record and transfer to its own stack.
-///
-/// The caller has verified ordinary entry and excluded local interruption.
-/// The entry and argument must remain resident across the stack switch.
-pub(crate) unsafe fn start_dispatcher<Occupancy: 'static>(
-    records: &'static [Dispatcher<Occupancy>],
-    entry: extern "C" fn(*const ()) -> !,
-    argument: *const (),
-) -> Result<!, DispatchError> {
-    if local::dispatcher_bound() {
-        return Err(DispatchError::Bound);
-    }
-    let processor = try_current_processor().ok_or(DispatchError::Context)?;
-    let sp = local::stack_pointer();
-    // A launched Minor can never take another CPU's storage, even if it
-    // reaches this point before the major. A borrowed startup stack is
-    // eligible only for its own verified current processor and actual SP.
-    let own = records.iter().position(|record| {
-        record
-            .minor
-            .is_some_and(|minor| minor.running_on(processor.get(), sp))
-    });
-    let slot = records
-        .iter()
-        .enumerate()
-        .position(|(index, record)| {
-            if !match own {
-                Some(slot) => index == slot,
-                None => record.minor.is_none() && record.major.is_none_or(|id| id == processor),
-            } {
-                return false;
-            }
-
-            record
-                .reserved
-                .compare_exchange(false, true, Relaxed, Relaxed)
-                .is_ok()
-        })
-        .ok_or(DispatchError::Capacity)?;
-    unsafe { local::bind_dispatcher(records.as_ptr().addr(), slot) };
-    if let Some(stack) = &records[slot].panic {
-        local::ordinary_local()
-            .expect("bound executor")
-            .arm_panic(stack.top());
-    }
-    unsafe { (transfer::current().start_stack)(records[slot].stack_range().end, entry, argument) }
 }

@@ -24,6 +24,7 @@ pub struct Stack {
 pub struct Processor<'a> {
     pub id: ProcessorId,
     pub header: Material,
+    /// Dispatcher stack for this slot, including the boot processor.
     pub minor: Stack,
     pub trap: Stack,
     pub panic: Stack,
@@ -97,7 +98,7 @@ impl Cursor {
 }
 
 impl Processor<'_> {
-    /// Visit the header, Minor, Trap, Panic and then the native materials.
+    /// Visit the header, dispatcher, trap and panic stacks, then native materials.
     /// The callback only receives mapped page coverage, never a guard.
     pub(super) fn pack(
         &self,
@@ -106,7 +107,7 @@ impl Processor<'_> {
     ) -> Result<(), Error> {
         let mut cursor = Cursor(base.into());
         visit(cursor.material(self.header)?)?;
-        visit(cursor.stack(self.minor, stack::MINOR)?)?;
+        visit(cursor.stack(self.minor, stack::DISPATCHER)?)?;
         visit(cursor.stack(self.trap, stack::TRAP)?)?;
         visit(cursor.stack(self.panic, stack::PANIC)?)?;
         for &m in self.native {

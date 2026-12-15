@@ -27,7 +27,7 @@ use {
     },
     metal::{
         boot::treaty,
-        processor::treaty::{DispatchSet, Dispatchers, Major, RuntimeEntry, Terminal},
+        processor::treaty::{DispatchSet, Dispatchers, InitialEntry, RuntimeEntry, Terminal},
     },
 };
 
@@ -53,7 +53,7 @@ struct Execution {
 
 #[inline(never)]
 pub(in super::super) fn run(
-    major: Major,
+    major: InitialEntry,
     custody: &'static mut ResidentCustody,
     mapping: Mapping,
     permit: HoldingAccess<DeckPermit>,
@@ -78,8 +78,8 @@ pub(in super::super) fn run(
         .unwrap();
     let dispatch = unsafe { &mut *(&raw mut DISPATCH) };
     let dispatch_range = {
-        use metal::processor::treaty::Stack;
-        static mut DISPATCH_STACK: Stack<{ 64 * 1024 }> = Stack::new();
+        use metal::processor::treaty::{Stack, stack};
+        static mut DISPATCH_STACK: Stack<{ stack::DISPATCHER }> = Stack::new();
         let stack = unsafe { &mut *(&raw mut DISPATCH_STACK) };
         let range = stack.range();
         dispatch.supply(0, stack).ok().unwrap();

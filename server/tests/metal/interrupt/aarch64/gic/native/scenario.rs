@@ -6,7 +6,9 @@ use guest::platform::Vector;
 use limen_server::{basis::room::IdleObservation, entry::hook::Binding};
 use metal::boot::treaty as boot_diagnostic;
 use metal::interrupt::treaty::{AbsoluteTimer, ClaimId, Completion, HardwareClaim};
-use metal::processor::treaty::{InstallError, Interrupt, Minor, RuntimeTrap, Stack, Startup};
+use metal::processor::treaty::{
+    InstallError, Interrupt, LaunchRecord, RuntimeTrap, Stack, Startup,
+};
 
 #[path = "spi.rs"]
 mod spi;
@@ -109,7 +111,7 @@ fn wait_for_claim(receiver: &mut CpuInterface<'_>, expected: usize) -> ClaimId {
 
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static MINOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
+static MINOR: LaunchRecord = LaunchRecord::new(&MINOR_STACK, &MINOR_LOCAL);
 static MINOR_FRAME: LeafLock<Option<FrameHandoff<'static>>> = LeafLock::new(None);
 static MINOR_SIGNAL: LeafLock<Option<Sgi<'static>>> = LeafLock::new(None);
 static SIGNAL_READY: AtomicUsize = AtomicUsize::new(0);

@@ -28,7 +28,7 @@ use limen_server::cross::participation;
 use limen_server::cross::participation::Error as ParticipationError;
 use limen_server::cross::participation::funded;
 use limen_server::cross::{park::DeadlineProgress, park::Error};
-use metal::processor::treaty::RuntimeEntry;
+use metal::processor::treaty::{RuntimeEntry, stack};
 
 use {
     limen_server::{
@@ -50,7 +50,7 @@ use {
         },
         processor::{
             description::riscv64::{cpu::RiscvCpus, isa::RiscvIsa},
-            treaty::{Dispatchers, Interrupt, Minor, RuntimeTrap, Sources, Stack, Startup},
+            treaty::{Dispatchers, Interrupt, LaunchRecord, RuntimeTrap, Sources, Stack, Startup},
         },
     },
     metal_riscv64::{
@@ -152,13 +152,13 @@ static VECTORS: [RuntimeTrap; 3] = [
     RuntimeTrap::new(HOOKS[1].entry(), Sources::Timer),
     RuntimeTrap::new(HOOKS[2].entry(), Sources::Timer),
 ];
-static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
+static MINOR_STACK: Stack<{ stack::DISPATCHER }> = Stack::new();
 // Unit and Room, plus Holding, Node, Origin and shared Edge supply.
 static MINOR_LOCAL: LocalStorage<6> = LocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
-static LIMITED_STACK: Stack<{ 32 * 1024 }> = Stack::new();
+static MINOR: LaunchRecord = LaunchRecord::new(&MINOR_STACK, &MINOR_LOCAL);
+static LIMITED_STACK: Stack<{ stack::DISPATCHER }> = Stack::new();
 static LIMITED_LOCAL: LocalStorage<2> = LocalStorage::with_idle(Supply::new());
-static LIMITED: Minor = Minor::new(&LIMITED_STACK, &LIMITED_LOCAL);
+static LIMITED: LaunchRecord = LaunchRecord::new(&LIMITED_STACK, &LIMITED_LOCAL);
 static SETTLEMENT_REJECTED: AtomicUsize = AtomicUsize::new(0);
 
 static mut TREE: [u8; 64 * 1024] = [0; 64 * 1024];
@@ -171,11 +171,8 @@ static mut STACKS: Stacks<4> = {
 static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY }; 4];
 static mut ADMISSIONS: Admissions<4> = Admissions::new();
 static mut PARTICIPANTS: Participants<3> = Participants::new();
-static mut DISPATCHERS: Dispatchers<Occupancy, 3> = {
-    use metal::processor::treaty::{Stack, stack};
-    static mut STORAGE: [Stack<{ stack::MINOR }>; 3] = [const { Stack::new() }; 3];
-    Dispatchers::resident(unsafe { &mut *(&raw mut STORAGE) })
-};
+static mut DISPATCHERS: Dispatchers<Occupancy, 3> = Dispatchers::new();
+static mut MAJOR_DISPATCHER: Stack<{ stack::DISPATCHER }> = Stack::new();
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut MAJOR_RUNTIME: MaybeUninit<RuntimeEntry<fn() -> !>> = MaybeUninit::uninit();
 static MINOR_RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(schedule_minor, ());
@@ -213,6 +210,13 @@ pub(crate) fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     assert_eq!(line.hart(), major as u64);
     assert!(matches!(Supervisor::take(), Err(ReceptionError::Busy)));
     unsafe { (&mut *LOCALS[0].line.get()).write(line) };
+    let dispatchers = unsafe { &mut *(&raw mut DISPATCHERS) };
+    dispatchers
+        .supply(0, unsafe { &mut *(&raw mut MAJOR_DISPATCHER) })
+        .ok()
+        .unwrap();
+    assert!(dispatchers.supply_minor(1, &MINOR));
+    assert!(dispatchers.supply_minor(2, &LIMITED));
     let execution = Resident::new(
         boot.take_major().unwrap(),
         boot.terminal(),
@@ -221,7 +225,7 @@ pub(crate) fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
-        unsafe { &mut *(&raw mut DISPATCHERS) },
+        dispatchers,
     )
     .map_err(|failure| failure.reason)
     .unwrap();
@@ -251,12 +255,14 @@ fn minor(processor: usize, index: usize) -> ! {
     assert_eq!(line.hart(), processor as u64);
     assert!(matches!(Supervisor::take(), Err(ReceptionError::Busy)));
     unsafe { (&mut *LOCALS[index].line.get()).write(line) };
-    let runtime = if index == 1 {
-        &MINOR_RUNTIME
+    let (launch, runtime) = if index == 1 {
+        (&MINOR, &MINOR_RUNTIME)
     } else {
-        &LIMITED_RUNTIME
+        (&LIMITED, &LIMITED_RUNTIME)
     };
-    unsafe { execution().dispatchers.run(runtime) }.expect("minor dispatcher")
+    let execution = execution();
+    execution.check_launch(launch);
+    unsafe { execution.dispatchers.run(runtime) }.expect("minor dispatcher")
 }
 
 fn schedule_major(complete: &'static fn() -> !) -> ! {
@@ -271,6 +277,7 @@ fn schedule_major(complete: &'static fn() -> !) -> ! {
 }
 
 fn schedule_minor(_: &'static ()) -> ! {
+    execution().check_peer_dispatcher(&MINOR, LOCALS[1].processor.load(Relaxed));
     schedule(1);
     loop {
         spin_loop();
@@ -284,6 +291,7 @@ fn quota(index: usize) -> Duration {
 fn reject_attachment(_: &'static ()) -> ! {
     assert_eq!(limen_server::utils::sync::treaty::turn_capacity(), Some(2));
     let execution = execution();
+    execution.check_peer_dispatcher(&LIMITED, LOCALS[2].processor.load(Relaxed));
     let prepared = prepare(2);
     let rejected = funded::attach_fund(&execution.room, &execution.dispatchers, prepared)
         .expect_err("two nodes cannot settle Direct with Cage");

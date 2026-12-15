@@ -47,10 +47,10 @@ use limen_server::{
     entry::boot::Boot,
 };
 use metal::boot::treaty as boot_diagnostic;
-use metal::processor::treaty::{RuntimeEntry, stack};
+use metal::processor::treaty::{Dispatchers, RuntimeEntry, stack};
 use {
     limen_server::utils::sync::treaty::Supply,
-    metal::processor::treaty::{Minor, Stack, StartError},
+    metal::processor::treaty::{LaunchRecord, Stack, StartError},
 };
 
 #[cfg(target_arch = "aarch64")]
@@ -74,10 +74,8 @@ static mut UNIT_STORAGE: UnitStorage = [const { Stack::new() }; 2];
 static mut STACKS: Stacks = Stacks::resident(unsafe { &mut *(&raw mut UNIT_STORAGE) });
 static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<2> = Participants::new();
-static mut DISPATCHERS: metal::processor::treaty::Dispatchers<Occupancy, 2> = {
-    static mut STORAGE: [Stack<{ stack::MINOR }>; 2] = [const { Stack::new() }; 2];
-    metal::processor::treaty::Dispatchers::resident(unsafe { &mut *(&raw mut STORAGE) })
-};
+static mut DISPATCHERS: Dispatchers<Occupancy, 2> = Dispatchers::new();
+static mut MAJOR_DISPATCHER: Stack<{ stack::DISPATCHER }> = Stack::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY }; 4];
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut MAJOR_RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();
@@ -85,9 +83,9 @@ static mut LAUNCH: MaybeUninit<Launch> = MaybeUninit::uninit();
 static MINOR_RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(schedule_minor, ());
 static MAJOR: AtomicUsize = AtomicUsize::new(usize::MAX);
 static PEER: AtomicUsize = AtomicUsize::new(usize::MAX);
-static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
+static MINOR_STACK: Stack<{ stack::DISPATCHER }> = Stack::new();
 static MINOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
+static MINOR: LaunchRecord = LaunchRecord::new(&MINOR_STACK, &MINOR_LOCAL);
 static OBSERVED: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 #[path = "../../../utils/sync/native.rs"]
@@ -95,7 +93,7 @@ mod synchronization;
 
 struct Launch {
     execution: &'static Resident,
-    observe: fn(&Minor, usize),
+    observe: fn(&LaunchRecord, usize),
 }
 static PHASE: AtomicUsize = AtomicUsize::new(0);
 static STEP: AtomicUsize = AtomicUsize::new(0);
@@ -202,14 +200,13 @@ fn minor(processor: usize, argument: usize) -> ! {
     synchronization::check();
     #[cfg(target_arch = "riscv64")]
     synchronization::check_enabled();
+    execution.check_launch(&MINOR);
     unsafe { execution.dispatchers.run(&MINOR_RUNTIME) }.expect("resident dispatcher")
 }
 
 fn schedule_minor(_: &'static ()) -> ! {
     let execution = execution();
-    let mark = black_box(0u8);
-    let address = ptr::from_ref(black_box(&mark)).addr();
-    assert!(!MINOR.stack_range().contains(&address));
+    execution.check_peer_dispatcher(&MINOR, PEER.load(Relaxed));
     assert_eq!(
         occupancy_entry::enter(
             &execution.units,
@@ -299,7 +296,7 @@ fn run(
     mut boot: Boot<'_>,
     target: usize,
     mut startup: Startup,
-    observe: fn(&Minor, usize),
+    observe: fn(&LaunchRecord, usize),
     started: impl FnOnce(&Startup),
     complete: fn() -> !,
 ) -> ! {
@@ -308,6 +305,12 @@ fn run(
     MAJOR.store(major, Relaxed);
     PEER.store(target, Relaxed);
     let major_stack = boot.stack_range();
+    let dispatchers = unsafe { &mut *(&raw mut DISPATCHERS) };
+    dispatchers
+        .supply(0, unsafe { &mut *(&raw mut MAJOR_DISPATCHER) })
+        .ok()
+        .unwrap();
+    assert!(dispatchers.supply_minor(1, &MINOR));
     let runtime = Resident::new(
         boot.take_major().expect("original native major relation"),
         boot.terminal(),
@@ -316,7 +319,7 @@ fn run(
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
-        unsafe { &mut *(&raw mut DISPATCHERS) },
+        dispatchers,
     )
     .map_err(|failure| failure.reason)
     .expect("native cooperative profile");

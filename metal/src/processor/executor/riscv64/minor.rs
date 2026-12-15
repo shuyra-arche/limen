@@ -1,7 +1,7 @@
 use crate::processor::entry::riscv64::{MinorLayout, Startup as NativeStartup, StartupSet};
 
 use crate::firmware::treaty::sbi::HartService;
-use crate::processor::executor::startup::minor::{self as launch, Minor, StartError};
+use crate::processor::executor::startup::minor::{self as launch, LaunchRecord, StartError};
 
 unsafe extern "Rust" {
     static LIMEN_RISCV_STARTUP: StartupSet;
@@ -30,7 +30,7 @@ pub const fn configure<S: NativeStartup<Layout>>() -> StartupSet {
 
 unsafe extern "C" fn arrive(hart: usize, slot: *const ()) -> ! {
     // The selected native entry has acquired and claimed this descriptor.
-    launch::arrive(hart, unsafe { &*slot.cast::<Minor>() })
+    launch::arrive(hart, unsafe { &*slot.cast::<LaunchRecord>() })
 }
 
 pub(in crate::processor::executor) fn root() -> Option<usize> {
@@ -50,7 +50,7 @@ pub(in crate::processor::executor) const fn minor_context() -> MinorContext {
 }
 
 pub(in crate::processor::executor) unsafe fn wake_minor(
-    slot: &Minor,
+    slot: &LaunchRecord,
     hart: usize,
     Startup::Sbi(service): &mut Startup,
 ) -> Result<(), StartError> {

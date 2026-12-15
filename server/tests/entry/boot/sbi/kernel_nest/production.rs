@@ -1,6 +1,14 @@
 //! RV64 material, processor startup and retirement evidence.
 use super::{Context, PAGE, private_stack, tables};
-use core::{arch::global_asm, mem::MaybeUninit, ptr, slice};
+use core::{
+    arch::global_asm,
+    mem::MaybeUninit,
+    ptr, slice,
+    sync::atomic::{
+        AtomicBool,
+        Ordering::{Acquire, Release},
+    },
+};
 use guest::LocalStorage;
 use limen_server::{
     basis::nest::DeckPermit,
@@ -14,7 +22,7 @@ use metal::{
     boot::treaty::write,
     firmware::treaty::sbi::HartService,
     memory::mmu::treaty::LeafAccess,
-    processor::treaty::{Major, Minor, RuntimeTrap, Sources, Startup, user::Image},
+    processor::treaty::{InitialEntry, LaunchRecord, RuntimeTrap, Sources, Startup, user::Image},
 };
 use metal_riscv64::chrono::{counter::Counter, description::RiscvTimebase};
 const USER_TEXT: usize = 0x4000_0000;
@@ -69,6 +77,7 @@ pub(super) fn fund(
         unsafe { Counter::admit::<guest::CounterRegister>(timebase, boot.processor() as u64) }
             .unwrap();
     assert!(clock.clock().sample().is_some());
+    observer::record_boot_stack(boot.stack_range());
     let early_stack = boot
         .exclusions()
         .entries()
@@ -102,15 +111,15 @@ fn storage(i: usize) -> &'static runtime::Storage {
 }
 static LOCALS: [LocalStorage<8>; COUNT - 1] =
     [const { LocalStorage::with_idle(Supply::new()) }; COUNT - 1];
-static mut MINORS: MaybeUninit<[Minor; COUNT - 1]> = MaybeUninit::uninit();
-fn minor(i: usize) -> &'static Minor {
+static mut MINORS: MaybeUninit<[LaunchRecord; COUNT - 1]> = MaybeUninit::uninit();
+fn minor(i: usize) -> &'static LaunchRecord {
     unsafe { &(&*(&raw const MINORS)).assume_init_ref()[i] }
 }
 unsafe fn prepare_minors() {
     unsafe {
         (&mut *(&raw mut MINORS)).write(core::array::from_fn(|i| {
-            Minor::mapped(
-                runtime::PEER_MINOR + i * metal::memory::mmu::internal::layout::WIDTH as usize,
+            LaunchRecord::mapped(
+                runtime::PEER_DISPATCHER + i * metal::memory::mmu::internal::layout::WIDTH as usize,
                 &LOCALS[i],
             )
         }));
@@ -367,7 +376,7 @@ static mut BOOT_TABLES: Option<(
 #[inline(never)]
 pub(super) fn enter(
     successor: boot::Successor<super::Machine, { tables::NODES }>,
-    major: Major,
+    major: InitialEntry,
     custody: &'static mut private_stack::ResidentCustody,
     original: Context,
     user: &'static mut boot::KernelRoot,
@@ -402,6 +411,7 @@ pub(super) fn enter(
             ticks_per_second,
             finish: runtime::finish,
             primary_stack: runtime::addresses()[1],
+            local_stack: || runtime::addresses()[1],
             peers: COUNT - 1,
             peer_stack: (COUNT > 1).then(|| minor(0).stack_range().start),
             entry: USER_TEXT,
@@ -409,10 +419,13 @@ pub(super) fn enter(
         });
     }
     let direct = unsafe { runtime::input(funding.allowance, funding.direct) };
+    // Keep the Provider and one other peer required in the four-hart image.
+    // Only the last slot may reach Server after the original Seal.
+    let optional = (COUNT == 4).then(|| runtime::processors().last().unwrap().id);
     let installed = boot::Workload {
         user,
         direct,
-        supply: unsafe { runtime::material() },
+        supply: unsafe { runtime::material(optional) },
         payload: unsafe { runtime::payload(image, CLOCK_DOMAIN) },
         time,
         ticks_per_second,
@@ -429,8 +442,25 @@ pub(super) fn enter(
             (&raw mut BOOT_TABLES).write(Some((custody, early_tables, loader)));
         }
     };
-    let wake = |minor: &'static Minor, id, entry, argument| {
+    let wake = |minor: &'static LaunchRecord, id, entry: fn(usize, usize) -> !, argument| {
         use metal::processor::treaty::StartError;
+        if optional.is_some_and(|peer| peer.get() == id) {
+            // Preserve the original entry and argument. Withhold the successful
+            // SBI acknowledgement only at the Server delivery boundary.
+            unsafe {
+                (&raw mut LATE_ENTRY).write(Some(entry));
+                minor
+                    .start(id, late, argument, &mut Startup::Sbi(hsm.unwrap()))
+                    .unwrap();
+            }
+            // Local Ready must not imply Server arrival or attachment.
+            let start = time();
+            while !minor.ready() {
+                assert!(time().wrapping_sub(start) < ticks_per_second.saturating_mul(10));
+                core::hint::spin_loop();
+            }
+            return boot::Delivery::Unknown;
+        }
         match unsafe { minor.start(id, entry, argument, &mut Startup::Sbi(hsm.unwrap())) } {
             Ok(()) => boot::Delivery::Accepted,
             Err(StartError::Unconfirmed(_)) => boot::Delivery::Unknown,
@@ -438,6 +468,22 @@ pub(super) fn enter(
         }
     };
     unsafe { successor.installed(major, installed, buffer, close, wake) }
+}
+
+static mut LATE_ENTRY: Option<fn(usize, usize) -> !> = None;
+static SEALED: AtomicBool = AtomicBool::new(false);
+
+fn late(processor: usize, argument: usize) -> ! {
+    // The Major publishes the saved entry exactly once before releasing
+    // this hart from retire(). The original mapped launch stays live.
+    while !SEALED.load(Acquire) {
+        core::hint::spin_loop();
+    }
+    let entry = unsafe { (&raw const LATE_ENTRY).read().unwrap() };
+    let last = runtime::processors().last().unwrap();
+    assert_eq!(last.id.get(), processor);
+    check_context();
+    entry(processor, argument)
 }
 
 type Hardware = (Context, Option<HartService>, metal::model::PhysicalRange);
@@ -463,6 +509,7 @@ pub(super) fn install_minor(processor: usize) {
         .position(|p| p.id.get() == processor)
         .unwrap();
     check_context();
+    assert!(minor(index).ready());
     assert_eq!(minor(index).stack_range().start, runtime::addresses()[1]);
     unsafe { runtime::install() };
 }
@@ -484,6 +531,14 @@ pub(super) fn retire(runtime: boot::Departure) {
     tables.retire(custody);
     unsafe { (&raw mut RETAINED).write(Some((custody, loader))) };
     assert_eq!(Context::current(), Some(hardware().0));
+    if COUNT == 4 {
+        // The optional peer is locally Ready but has not called Server yet.
+        assert!(unsafe { (&raw const LATE_ENTRY).read().is_some() });
+        write(
+            "PASS optional peer: Ready before Seal, unknown delivery, Server entry released after retirement\n",
+        );
+        SEALED.store(true, Release);
+    }
     write(
         "PASS Retirement: original Sv39 tables admitted once and old root reissued on the permanent stack\n",
     );

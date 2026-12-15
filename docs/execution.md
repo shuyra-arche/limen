@@ -72,8 +72,8 @@ cover settlement, migration and recovery in the final kernel guests.
 
 ## Provisioning
 
-The trusted image transfers the admitted Major from Boot to
-`cross::execution::establish` and receives the original Unit pool, Room and
+The trusted image transfers the `InitialEntry` from `Boot::take_major()` to
+`cross::participation::establishment::establish` and receives the Unit pool, Room and
 dispatcher set as independent values. It supplies resident Unit records
 and two 16 KiB Unit stacks by default. `establish_with_stacks` accepts a
 nonempty `Stacks<N>` supply independently of record or Room capacity. Each
@@ -86,10 +86,10 @@ Unit owns each exclusive stack lease until its continuation has retired.
 RV64 uses Bare translation and integer continuations. The UEFI profiles
 validate their respective native save shapes before entry.
 
-On rejection, `EstablishFailure` returns the original Major and storage
-for retry. The image retains its Terminal for dispatch and uses
-`processor::treaty::Minor` to start secondary
-processors. Processor retains a launch with uncertain delivery.
+On rejection, `EstablishFailure::major` returns the original `InitialEntry`
+alongside the unused storage for retry. The image retains its Terminal for
+dispatch and uses a `processor::treaty::LaunchRecord` for each secondary
+processor. An uncertain wake retains the record and its original supplies.
 
 Establishment requires an ordinary major Executor with a fixed Turn node
 supply. The Direct profile allows Cage and needs three nodes. The Context
@@ -106,26 +106,60 @@ stack and any bindings in one operation. No new stack or record is needed for
 recovery. Closing a Room participation leaves the Executor and its settlement
 supply resident.
 
-With `nightly-2026-11-25`, the RV64 compiler layout includes a 640-byte Unit
-record, a 112-byte Room, a 168-byte participant slot, a 176-byte prepaid Period
-record and a 66,368-byte dispatcher including its 64 KiB stack and 256-byte
-accounting record. A 216-byte `PreparedFund` owns the original supplies until
-attachment commits. Each stack position pays separately for the 16 KiB
-stack, its machine continuation and the free-list entry. These are compiler
-layout observations from `cargo rustc --locked -p limen-server --target
-riscv64gc-unknown-none-elf -- -Zprint-type-sizes`, not ABI guarantees or peak
-stack-use measurements.
+With `nightly-2026-11-25`, the RV64 compiler reports 880 bytes for
+`UnitRecord<KernelBinding>`, 208 bytes for `Room`, 216 bytes for a participant
+entry before its index link and 176 bytes for a prepaid `PeriodRecord`.
+A 216-byte `PreparedFund` owns the original supplies until attachment
+commits. Each stack position pays separately for the 16 KiB stack, its
+machine continuation and the free-list entry. These sizes describe the
+compiler layout of this build. Actual stack use requires separate measurement.
+
+## Dispatcher entry and attachment
+
+[Dispatcher supply](../metal/src/processor/execution/dispatcher/supply.rs)
+selects which processor can claim a stack. The Server supplies slot zero
+independently and calls `supply_minor` for each peer before any wake.
+`prepare_runtime` checks that the stacks are complete and disjoint, every
+slot has a panic stack and only the peers have launch records. It pins slot
+zero to the actual boot processor. Independent sets created outside this
+handoff can also offer unpinned stacks.
+
+| Entry | Condition for claiming the slot |
+| --- | --- |
+| Independent | An available independent stack when no peer launch matches |
+| Boot | The processor bound to slot zero during preparation |
+| Peer | The original launch is Ready, the processor matches and the current stack pointer is within its stack |
+
+A matching peer can claim only its own slot. If that reservation fails,
+entry reports `Capacity`. The live stack pointer can match at most one
+launch because `Dispatchers::bind` requires disjoint extents.
+
+On RV64, `DispatchSet::on_mapped_minor` also requires the masked integer
+profile and the original mapped root to match the current native controls.
+The direct entry path can use this qualification before binding. The Server
+checks it again when selecting the attachment path. The local binding stores
+only the set identity and slot, so it cannot prove which root was published.
+The original `LaunchRecord` stays resident. The
+[Server launch directory](../server/src/entry/boot/minor.rs) continues to
+track arrival and release through uncertain delivery.
 
 After trusted entry the image calls `DispatchSet::run` with its resident
 `RuntimeEntry`. Processor binds one machine record to the current Executor
-and transfers to that record's resident dispatcher stack (64 KiB on RV64,
-32 KiB on the UEFI targets). The entry's input stays in its own permanent
-storage. The image settles or transfers
-obligations of the abandoned frames before switching. Any firmware borrows
-or outstanding machine effects retain their own retirement conditions.
-The callback calls `cross::execution::attach` with the matching Room and
-dispatcher set from the dispatcher stack to publish
-Room participation. Only then can Room give this Executor an occupancy.
+and transfers to that record's dispatcher stack. The entry's input stays in
+its own permanent storage. The image settles or transfers obligations of the
+abandoned frames before switching. Any firmware borrows or outstanding
+machine effects retain their own retirement conditions.
+
+All three Server profiles supply a separate 64 KiB dispatcher stack per
+processor. On RV64 with `nightly-2026-11-25`, the compiler reports 688 bytes
+for `Dispatcher<Occupancy>`, including 352 bytes of accounting state. These
+sizes exclude the stack and describe this build only.
+
+The callback calls `cross::participation::attach` with the matching Room and
+dispatcher set from the dispatcher stack to publish Room participation.
+Ordinary execution locates the record by its processor-local binding and
+checks the supplied stack extent. Startup roles do not select Units.
+Only an attached Executor can receive an occupancy.
 Room retains the original Unit and dispatcher scope identities established
 at provisioning. Operations using either scope verify that identity.
 Duplicate and exhausted stack requests fail before publishing a binding.

@@ -26,12 +26,12 @@ use core::{
     mem::MaybeUninit,
     sync::atomic::{
         AtomicBool, AtomicUsize,
-        Ordering::{Acquire, Release},
+        Ordering::{AcqRel, Acquire, Release},
     },
 };
 use metal::{
     boot::treaty::write,
-    processor::treaty::{Dispatchers, Major},
+    processor::treaty::{Dispatchers, InitialEntry},
 };
 
 const USER_RETURN: u64 = 0x7872;
@@ -57,6 +57,7 @@ pub struct Probe {
     pub ticks_per_second: u64,
     pub finish: fn() -> !,
     pub primary_stack: usize,
+    pub local_stack: fn() -> usize,
     pub peers: usize,
     pub peer_stack: Option<usize>,
     pub entry: usize,
@@ -68,6 +69,21 @@ static mut PROBE: MaybeUninit<Probe> = MaybeUninit::uninit();
 /// Publish once before founding. The native start publishes both records.
 pub unsafe fn observe(probe: Probe) {
     unsafe { (&mut *(&raw mut PROBE)).write(probe) };
+}
+
+static BOOT_TOP: AtomicUsize = AtomicUsize::new(0);
+
+fn secondary() -> usize {
+    // The native entry ABI exposes a transparent atomic word. Observe the
+    // actual claim without changing it or borrowing the stack it describes.
+    let word = core::ptr::from_ref(&metal::processor::entry::SECONDARY);
+    unsafe { &*word.cast::<AtomicUsize>() }.load(Acquire)
+}
+
+pub fn record_boot_stack(stack: core::ops::Range<usize>) {
+    assert_eq!(stack.len(), metal::processor::treaty::stack::BOOT);
+    assert_eq!(secondary(), 0);
+    assert_eq!(BOOT_TOP.swap(stack.end, AcqRel), 0);
 }
 
 static MINOR_ATTACHED: AtomicUsize = AtomicUsize::new(0);
@@ -98,7 +114,7 @@ static mut SPARE: Option<UnitId> = None;
 static DONE: AtomicBool = AtomicBool::new(false);
 
 type Material<const S: usize, const A: usize, const P: usize, const D: usize> = (
-    Major,
+    InitialEntry,
     &'static mut Stacks<S>,
     &'static mut [UnitRecord<KernelBinding>],
     &'static mut Admissions<A>,
@@ -107,7 +123,7 @@ type Material<const S: usize, const A: usize, const P: usize, const D: usize> = 
 );
 
 pub(super) fn unqualified<const S: usize, const A: usize, const P: usize, const D: usize>(
-    major: Major,
+    major: InitialEntry,
     stacks: &'static mut Stacks<S>,
     records: &'static mut [UnitRecord<KernelBinding>],
     admissions: &'static mut Admissions<A>,
@@ -165,6 +181,7 @@ pub(super) fn inspect(
     routes: &'static crate::basis::pend::PendPool<crate::units::request::Grant>,
     cage: &'static crate::basis::cage::CageOwner,
 ) {
+    assert_eq!(secondary(), 0);
     let [sample, second] = unsafe { WORK };
     let (work, work_object) = sample.unwrap();
     static mut REVERSED: MaybeUninit<StartupRoute> = MaybeUninit::uninit();
@@ -252,6 +269,10 @@ pub(super) fn sealed(d: Dispatch, replay: Result<(), participation::Error>) {
     let first = first();
     (first.platform.check_context)();
     assert_eq!(replay, Err(participation::Error::Gone));
+    assert!(!d.set.on_mapped_minor());
+    let top = BOOT_TOP.load(Acquire);
+    assert_ne!(top, 0);
+    assert_eq!(secondary(), top);
     assert_eq!(
         d.set.resident_stack_range().unwrap().start,
         first.platform.primary_stack
@@ -289,8 +310,19 @@ fn wait_until(mut ready: impl FnMut() -> bool) {
 
 pub(crate) fn idle(d: Dispatch) {
     let first = first();
-    let stack = d.set.resident_stack_range().unwrap().start;
-    if stack != first.platform.primary_stack {
+    // Compare every processor, including the extra peers in the four-hart
+    // image, with the slot selected by the original machine layout.
+    let resident = d.set.resident_stack_range().unwrap();
+    assert_eq!(resident.len(), metal::processor::treaty::stack::DISPATCHER);
+    let stack = resident.start;
+    assert_eq!(stack, (first.platform.local_stack)());
+    assert_eq!(secondary(), BOOT_TOP.load(Acquire));
+    let peer = stack != first.platform.primary_stack;
+    assert_eq!(
+        d.set.on_mapped_minor(),
+        cfg!(target_arch = "riscv64") && peer
+    );
+    if peer {
         let participant = d.room.local_participation(d.set).unwrap();
         MINOR_ATTACHED.fetch_add(1, core::sync::atomic::Ordering::AcqRel);
         if Some(stack) != first.platform.peer_stack {

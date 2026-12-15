@@ -4,7 +4,7 @@
 #![test_runner(harness)]
 #![reexport_test_harness_main = "collected"]
 
-#[path = "../../../../server/tests/metal/processor/execution/runtime_terminal/ownership.rs"]
+#[path = "../../../../server/tests/metal/processor/execution/runtime_terminal/emergency.rs"]
 mod scenario;
 
 guest::entry! {

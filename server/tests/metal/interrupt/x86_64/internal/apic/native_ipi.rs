@@ -7,7 +7,7 @@ use {
     metal::processor::treaty::Stack,
 };
 use {
-    metal::processor::treaty::{InstallError, Interrupt, Minor, RuntimeTrap},
+    metal::processor::treaty::{InstallError, Interrupt, LaunchRecord, RuntimeTrap},
     metal_x86_64::interrupt::apic::Startup,
 };
 
@@ -39,7 +39,7 @@ mod hardware;
 const VECTOR: u8 = 0xf3;
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static MINOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
+static MINOR: LaunchRecord = LaunchRecord::new(&MINOR_STACK, &MINOR_LOCAL);
 static ICR_PROBE: AtomicUsize = AtomicUsize::new(0);
 static READY: AtomicUsize = AtomicUsize::new(0);
 static CLOSED: AtomicUsize = AtomicUsize::new(0);

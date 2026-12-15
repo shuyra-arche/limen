@@ -449,13 +449,12 @@ limen_published_timed:
     li tp, 0x4b
     li gp, 0x5d
     li s7, 0x512
-    rdtime t0
-    li t1, 1000000
-    add t1, t1, t0
+    li t2, {timer_word}
+    ld t1, 0(t2)
     .globl limen_published_wait_first
 limen_published_wait_first:
-    rdtime t0
-    bltu t0, t1, limen_published_wait_first
+    ld t0, 0(t2)
+    beq t0, t1, limen_published_wait_first
     .globl limen_published_wait_first_end
 limen_published_wait_first_end:
     li a7, {request}
@@ -468,13 +467,12 @@ limen_published_wait_first_end:
     ecall
     li t0, 0x40000
     bne a0, t0, .Lbad_unit
-    rdtime t0
-    li t1, 1000000
-    add t1, t1, t0
+    li t2, {timer_word}
+    ld t1, 0(t2)
     .globl limen_published_wait_second
 limen_published_wait_second:
-    rdtime t0
-    bltu t0, t1, limen_published_wait_second
+    ld t0, 0(t2)
+    beq t0, t1, limen_published_wait_second
     .globl limen_published_wait_second_end
 limen_published_wait_second_end:
     li t0, 0x512
@@ -553,6 +551,9 @@ limen_published_plic:
     li gp, 0x72
     li s7, 0x67e5
     li s0, {plic_word}
+    li t2, {plic_ready}
+    li t0, 1
+    amoswap.d.rl zero, t0, (t2)
     .globl limen_published_plic_wait_first
 limen_published_plic_wait_first:
     ld t0, 0(s0)
@@ -570,6 +571,9 @@ limen_published_plic_wait_first_end:
     ecall
     li t0, 0x40000
     bne a0, t0, .Lbad_unit
+    li t2, {plic_ready}
+    li t0, 2
+    amoswap.d.rl zero, t0, (t2)
     .globl limen_published_plic_wait_second
 limen_published_plic_wait_second:
     ld t0, 0(s0)
@@ -595,6 +599,8 @@ limen_published_plic_wait_second_end:
     invalid_sequence = const limen_treaty::reply::Transport::InvalidSequence as u64,
     doorbell_word = const STACK + 8,
     plic_word = const STACK + 16,
+    timer_word = const STACK + 24,
+    plic_ready = const STACK + 32,
     pageable_input = const PAGEABLE_INPUT,
     pageable_output = const PAGEABLE_OUTPUT,
     inspect_operation = const limen_treaty::routing::InspectRoute::OPERATION,
@@ -1385,6 +1391,20 @@ pub(super) fn published_plic_waits() -> [core::ops::Range<usize>; 2] {
         user_address(&raw const limen_published_plic_wait_second)
             ..user_address(&raw const limen_published_plic_wait_second_end),
     ]
+}
+
+// Separate aligned words below BOOT_OUTPUT. User only reads the native
+// stop count and announces each PLIC wait independently of device service.
+pub(super) fn published_timer_count() -> &'static core::sync::atomic::AtomicU64 {
+    unsafe { core::sync::atomic::AtomicU64::from_ptr(USER_STACK.0.get().cast::<u64>().add(3)) }
+}
+
+pub(super) fn tick() {
+    published_timer_count().fetch_add(1, core::sync::atomic::Ordering::Release);
+}
+
+pub(super) fn published_plic_ready() -> &'static core::sync::atomic::AtomicU64 {
+    unsafe { core::sync::atomic::AtomicU64::from_ptr(USER_STACK.0.get().cast::<u64>().add(4)) }
 }
 
 pub(super) fn published_plic_phase() -> &'static core::sync::atomic::AtomicU64 {

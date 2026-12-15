@@ -30,14 +30,15 @@ pub(super) const PRIVATE: u64 = ROOT_BASE as u64;
 pub(super) const WRITER: u64 = PRIVATE + 0x10000;
 // Put Direct and the processor slots on opposite sides of a leaf-table boundary.
 pub(crate) const SHARED_OFFSET: u64 = (1 << 21) - WIDTH;
-pub(super) const PEER_MINOR: usize = ROOT_BASE + (SHARED_OFFSET + 2 * WIDTH) as usize + 2 * PAGE;
+pub(super) const PEER_DISPATCHER: usize =
+    ROOT_BASE + (SHARED_OFFSET + 2 * WIDTH) as usize + 2 * PAGE;
 
 #[repr(C, align(4096))]
 struct Header(AtomicUsize);
 #[repr(C, align(4096))]
 pub(super) struct Storage {
     header: Header,
-    pub(super) minor: Stack<{ stack::MINOR }>,
+    pub(super) dispatcher: Stack<{ stack::DISPATCHER }>,
     panic: UnsafeCell<Stack<{ stack::PANIC }>>,
     trap: RuntimeTrap,
 }
@@ -49,7 +50,7 @@ impl Storage {
     pub(super) const fn new(trap: RuntimeTrap) -> Self {
         Self {
             header: Header(AtomicUsize::new(0)),
-            minor: Stack::new(),
+            dispatcher: Stack::new(),
             panic: UnsafeCell::new(Stack::new()),
             trap,
         }
@@ -69,7 +70,7 @@ impl Storage {
                 layout: Layout::new::<Header>(),
                 guard: false,
             },
-            minor: stack(ptr::from_ref(&self.minor).expose_provenance(), 0),
+            minor: stack(ptr::from_ref(&self.dispatcher).expose_provenance(), 0),
             trap: stack(
                 ptr::from_ref(&self.trap).expose_provenance(),
                 size_of::<RuntimeTrap>() - stack::TRAP,
@@ -139,7 +140,7 @@ pub(crate) fn check(protected: Pages) {
         let mut index = 0;
         plan.positions(processor.id, |p| {
             if index == 1 {
-                assert_eq!(p.start as usize, PEER_MINOR + (i - 1) * WIDTH as usize);
+                assert_eq!(p.start as usize, PEER_DISPATCHER + (i - 1) * WIDTH as usize);
             }
             index += 1;
         })
@@ -182,10 +183,12 @@ pub(super) unsafe fn install() {
 }
 
 pub(super) unsafe fn supply<T>(set: &mut Dispatchers<T, COUNT>) {
-    let [_, minor, _, panic] = addresses();
-    set.supply::<{ stack::MINOR }>(0, unsafe { &mut *ptr::with_exposed_provenance_mut(minor) })
-        .ok()
-        .unwrap();
+    let [_, dispatcher, _, panic] = addresses();
+    set.supply::<{ stack::DISPATCHER }>(0, unsafe {
+        &mut *ptr::with_exposed_provenance_mut(dispatcher)
+    })
+    .ok()
+    .unwrap();
     set.supply_panic(0, unsafe { &mut *ptr::with_exposed_provenance_mut(panic) })
         .ok()
         .unwrap();
@@ -254,8 +257,9 @@ pub(super) fn finish() -> ! {
     guest::finish()
 }
 
-pub(super) unsafe fn material() -> limen_server::entry::boot::Supply<STACKS, 2, { COUNT + 1 }, COUNT>
-{
+pub(super) unsafe fn material(
+    optional: Option<ProcessorId>,
+) -> limen_server::entry::boot::Supply<STACKS, 2, { COUNT + 1 }, COUNT> {
     static mut RECORDS: [UnitRecord<KernelBinding>; STACKS + 1] =
         [const { UnitRecord::EMPTY }; STACKS + 1];
     static mut ADMISSIONS: Admissions<2> = Admissions::new();
@@ -263,7 +267,8 @@ pub(super) unsafe fn material() -> limen_server::entry::boot::Supply<STACKS, 2, 
     static mut LAUNCHES: MaybeUninit<[Launch; COUNT - 1]> = MaybeUninit::uninit();
     let launches = unsafe {
         (&mut *(&raw mut LAUNCHES)).write(core::array::from_fn(|i| {
-            Launch::new(processors()[i + 1].id, super::minor(i), true)
+            let id = processors()[i + 1].id;
+            Launch::new(id, super::minor(i), Some(id) != optional)
         }))
     };
 
@@ -285,6 +290,18 @@ pub(super) unsafe fn material() -> limen_server::entry::boot::Supply<STACKS, 2, 
     }
     let dispatchers = unsafe { &mut *(&raw mut DISPATCH) };
     unsafe { supply(dispatchers) };
+    if COUNT > 1 {
+        // Founding still owes every peer record. A failed preparation or
+        // an attempted replacement of slot zero must leave it free to retry.
+        let peer = super::minor(0);
+        assert!(!dispatchers.prepare_runtime(processors()[0].id));
+        assert!(!dispatchers.supply_minor(0, peer));
+        let mut overlap = Dispatchers::<(), 2>::new();
+        assert!(overlap.supply_minor(0, peer));
+        assert!(!overlap.supply_minor(0, peer));
+        assert!(overlap.supply_minor(1, peer));
+        assert!(!overlap.complete());
+    }
 
     limen_server::entry::boot::Supply {
         stacks,

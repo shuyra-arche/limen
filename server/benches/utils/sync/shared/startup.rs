@@ -17,7 +17,7 @@ use {
     limen_server::utils::sync::treaty::Supply,
     metal::{
         boot::treaty::console,
-        processor::treaty::{Minor, Stack},
+        processor::treaty::{LaunchRecord, Stack},
     },
 };
 
@@ -25,10 +25,10 @@ use super::{BATCH, PEERS, PROCESSORS};
 
 static STACKS: [Stack<{ 32 * 1024 }>; PEERS] = [const { Stack::new() }; PEERS];
 static LOCALS: [LocalStorage<5>; PEERS] = [const { LocalStorage::with_idle(Supply::new()) }; PEERS];
-static MINORS: [Minor; PEERS] = [
-    Minor::new(&STACKS[0], &LOCALS[0]),
-    Minor::new(&STACKS[1], &LOCALS[1]),
-    Minor::new(&STACKS[2], &LOCALS[2]),
+static MINORS: [LaunchRecord; PEERS] = [
+    LaunchRecord::new(&STACKS[0], &LOCALS[0]),
+    LaunchRecord::new(&STACKS[1], &LOCALS[1]),
+    LaunchRecord::new(&STACKS[2], &LOCALS[2]),
 ];
 static JOINED: [AtomicUsize; PEERS] = [const { AtomicUsize::new(usize::MAX) }; PEERS];
 

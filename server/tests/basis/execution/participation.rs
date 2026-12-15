@@ -14,14 +14,13 @@ use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::cross::participation;
 use limen_server::cross::participation::Error as ParticipationError;
 use metal::processor::treaty::DispatchError;
-use metal::processor::treaty::{RuntimeEntry, stack};
+use metal::processor::treaty::{Dispatchers, RuntimeEntry, stack};
 use {limen_server::utils::sync::treaty::Supply, metal::processor::treaty::Stack};
 pub const MAJOR_BYTES: usize = 40 * 1024;
 pub const MAJOR_NODES: usize = 5;
-const MINOR_BYTES: usize = 32 * 1024;
 const MINOR_NODES: usize = 3;
 
-use metal::processor::treaty::{Minor, StartError, Startup};
+use metal::processor::treaty::{LaunchRecord, StartError, Startup};
 use metal::{boot::treaty::write, firmware::treaty::sbi::HartService};
 
 use core::{
@@ -57,20 +56,19 @@ static mut UNIT_STORAGE: UnitStorage = [const { Stack::new() }; 2];
 static mut STACKS: Stacks = Stacks::resident(unsafe { &mut *(&raw mut UNIT_STORAGE) });
 static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<3> = Participants::new();
-static mut DISPATCHERS: metal::processor::treaty::Dispatchers<Occupancy, 3> = {
-    static mut STORAGE: [Stack<{ stack::MINOR }>; 3] = [const { Stack::new() }; 3];
-    metal::processor::treaty::Dispatchers::resident(unsafe { &mut *(&raw mut STORAGE) })
-};
+static mut DISPATCHERS: Dispatchers<Occupancy, 3> = Dispatchers::new();
+static mut MAJOR_DISPATCHER: Stack<{ stack::DISPATCHER }> = Stack::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY }; 4];
-static MINOR_STACK: Stack<MINOR_BYTES> = Stack::new();
+static MINOR_STACK: Stack<{ stack::DISPATCHER }> = Stack::new();
 static MINOR_LOCAL: LocalStorage<MINOR_NODES> = LocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
-static THIRD_STACK: Stack<{ 32 * 1024 }> = Stack::new();
+static MINOR: LaunchRecord = LaunchRecord::new(&MINOR_STACK, &MINOR_LOCAL);
+static THIRD_STACK: Stack<{ stack::DISPATCHER }> = Stack::new();
 static THIRD_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
-static THIRD: Minor = Minor::new(&THIRD_STACK, &THIRD_LOCAL);
+static THIRD: LaunchRecord = LaunchRecord::new(&THIRD_STACK, &THIRD_LOCAL);
+// The fourth hart must reach the capacity rejection without a dispatcher slot.
 static FOURTH_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static FOURTH_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
-static FOURTH: Minor = Minor::new(&FOURTH_STACK, &FOURTH_LOCAL);
+static FOURTH: LaunchRecord = LaunchRecord::new(&FOURTH_STACK, &FOURTH_LOCAL);
 static EXTRA: AtomicU8 = AtomicU8::new(0);
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut MAJOR_RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();
@@ -232,14 +230,13 @@ fn run_minor(_: usize, argument: usize) -> ! {
         ),
         Err(OccupancyError::Unsupported)
     );
+    execution.check_launch(&MINOR);
     unsafe { execution.dispatchers.run(&MINOR_RUNTIME) }.expect("resident dispatcher")
 }
 
 fn schedule_minor(_: &'static ()) -> ! {
     let execution = execution();
-    let mark = black_box(0u8);
-    let address = core::ptr::from_ref(black_box(&mark)).addr();
-    assert!(!MINOR.stack_range().contains(&address));
+    execution.check_peer_dispatcher(&MINOR, scenario().minor);
     assert_eq!(
         occupancy_entry::enter(
             &execution.units,
@@ -352,14 +349,13 @@ fn run_third(processor: usize, argument: usize) -> ! {
     let entry = unsafe {
         (&mut *(&raw mut THIRD_RUNTIME)).write(RuntimeEntry::new(schedule_third, processor))
     };
+    execution.check_launch(&THIRD);
     unsafe { execution.dispatchers.run(entry) }.expect("resident dispatcher")
 }
 
 fn schedule_third(&processor: &'static usize) -> ! {
     let execution = execution();
-    let mark = black_box(0u8);
-    let address = core::ptr::from_ref(black_box(&mark)).addr();
-    assert!(!THIRD.stack_range().contains(&address));
+    execution.check_peer_dispatcher(&THIRD, processor);
     assert_eq!(
         occupancy_entry::enter(
             &execution.units,
@@ -401,6 +397,7 @@ fn unreachable_runtime(_: &'static ()) -> ! {
 
 fn run_fourth(_: usize, argument: usize) -> ! {
     let execution = launched(argument);
+    execution.check_launch(&FOURTH);
     assert_eq!(
         unsafe { execution.dispatchers.run(&FOURTH_RUNTIME) },
         Err(DispatchError::Capacity)
@@ -451,6 +448,13 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         .unwrap()
         .expect("SBI HSM");
     let major_stack = boot.stack_range();
+    let dispatchers = unsafe { &mut *(&raw mut DISPATCHERS) };
+    dispatchers
+        .supply(0, unsafe { &mut *(&raw mut MAJOR_DISPATCHER) })
+        .ok()
+        .unwrap();
+    assert!(dispatchers.supply_minor(1, &MINOR));
+    assert!(dispatchers.supply_minor(2, &THIRD));
     let runtime = Resident::new(
         boot.take_major().expect("original native major relation"),
         boot.terminal(),
@@ -459,7 +463,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
-        unsafe { &mut *(&raw mut DISPATCHERS) },
+        dispatchers,
     )
     .map_err(|failure| failure.reason)
     .expect("Bare scalar execution");

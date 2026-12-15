@@ -20,7 +20,7 @@ use {
             },
         },
     },
-    metal::processor::treaty::{self, DispatchSet, Dispatchers, Major, ProcessorId},
+    metal::processor::treaty::{self, DispatchSet, Dispatchers, InitialEntry, ProcessorId},
 };
 
 /// The founding authority remaining after the original inputs and first
@@ -33,7 +33,7 @@ pub struct Seal {
     scope: Option<Scope>,
 }
 
-/// Physical evidence scoped to the original Major stack alone.
+/// Physical evidence scoped to the original boot stack alone.
 pub struct Departure(pub(super) PhysicalRange);
 impl Departure {
     pub fn record_stack_departure(&self, retirement: &mut Retirement) -> bool {
@@ -59,7 +59,7 @@ impl Seal {
     /// The normal founding and Submit paths can already leave K Ready.
     pub fn establish<const A: usize, const P: usize, const S: usize, const D: usize>(
         &mut self,
-        major: Major,
+        initial: InitialEntry,
         binding: Binding,
         stacks: &'static mut Stacks<S>,
         records: &'static mut [UnitRecord<KernelBinding>],
@@ -67,13 +67,13 @@ impl Seal {
         participants: &'static mut Participants<P>,
         dispatchers: &'static mut Dispatchers<Occupancy, D>,
     ) -> Result<(UnitPool, Room, DispatchSet<Occupancy>), EstablishFailure<A, P, S, D>> {
-        if self.early_stack.len() != treaty::stack::MAJOR
+        if self.early_stack.len() != treaty::stack::BOOT
             || self.scope.is_some()
             || treaty::try_current_processor() != Some(self.major)
             || !dispatchers.prepare_runtime(self.major)
         {
             return Err(EstablishFailure {
-                major,
+                major: initial,
                 stacks,
                 records,
                 admissions,
@@ -83,7 +83,7 @@ impl Seal {
             });
         }
         let (units, mut room, set) = establish_in(
-            major,
+            initial,
             binding,
             stacks,
             records,
@@ -111,8 +111,8 @@ impl Seal {
         {
             return Err(participation::Error::Protection);
         }
-        // The dispatcher has abandoned the original Major frames. Keep the
-        // same backing as the terminal prefix before opening the Room.
+        // The dispatcher has left the boot stack. Arm that same storage for
+        // secondary panic before opening the Room.
         if !unsafe { treaty::arm_secondary(self.early_stack.clone()) } {
             return Err(participation::Error::Protection);
         }

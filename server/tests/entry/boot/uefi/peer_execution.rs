@@ -39,7 +39,9 @@ use {
             table::TableId,
             treaty::Context,
         },
-        processor::treaty::{DispatchSet, Dispatchers, Major, RuntimeEntry, Stack, Terminal},
+        processor::treaty::{
+            DispatchSet, Dispatchers, InitialEntry, RuntimeEntry, Stack, Terminal,
+        },
     },
 };
 
@@ -128,7 +130,7 @@ pub(super) fn exercise(
     cage: &CageOwner,
     funding: &super::pend::Funding<DeckPermit>,
     kernel: Anchor,
-    major: Major,
+    major: InitialEntry,
     terminal: Terminal,
     report: fn(),
     retained: impl Fn(),
@@ -172,8 +174,9 @@ pub(super) fn exercise(
     CLIENT_BASE.store(client.range().start, Release);
     stacks.supply(0, client).ok().unwrap();
     let dispatchers = unsafe { &mut *(&raw mut DISPATCHERS) };
-    static mut SECOND: metal::processor::treaty::Stack<{ metal::processor::treaty::stack::MINOR }> =
-        metal::processor::treaty::Stack::new();
+    static mut SECOND: metal::processor::treaty::Stack<
+        { metal::processor::treaty::stack::DISPATCHER },
+    > = metal::processor::treaty::Stack::new();
     dispatchers
         .supply(1, unsafe { &mut *(&raw mut SECOND) })
         .ok()

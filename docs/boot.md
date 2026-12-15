@@ -3,7 +3,7 @@
 ## Major handoff
 
 The firmware or loader enters one major CPU. The trusted image provides its
-ordinary stack and local storage with a fixed Sync node supply. Metal enters
+boot stack and local storage with a fixed Sync node supply. Metal enters
 the supplied stack, masks interrupts and installs the architecture's terminal
 vectors. All three backends then enter the shared Metal admission path.
 
@@ -14,9 +14,15 @@ validates both stack ranges against the image under the original trusted
 identity mapping. A rejected handoff uses early diagnostics and requests
 failure shutdown.
 
-The image sets a typed receiver in `MajorMaterial`. Metal delivers the owned
-`Admission` directly to that receiver once. Standalone inspection images may
-construct a `Boot` view. The two-processor Server profile selects
+The image supplies its receiver, stack, local storage and retained description
+storage through `boot::treaty::BootMaterial`. Once the local executor is
+installed, the trusted initial entry delivers one `Admission` to the receiver.
+Its `major` field carries the processor-local `processor::treaty::InitialEntry`.
+The trusted caller must deliver this qualification exactly once. The Server's
+`Boot::take_major()` moves it out once, independently of the root Cage seed.
+
+Standalone inspection images may construct a `Boot` view.
+The two-processor Server profile selects
 [`boot::major`](../server/src/entry/boot/major.rs). It freezes the complete
 retained windows before publishing the root Cage and installing the native
 root. The machine borrows the admitted facts and carries a single successor
@@ -25,8 +31,12 @@ across the switch.
 [Founding](../server/src/entry/boot/founding.rs) establishes the Room, K,
 U, the initial work Unit and their execution service. The Server closes
 the argument writer before waking the [peer](../server/src/entry/boot/minor.rs).
-The peer waits on its original Minor. The major switches to its own Minor,
-[seals the Room](../server/src/entry/boot/seal.rs), gives K its first Submit
+Each processor has a 64 KiB resident dispatcher stack (`stack::DISPATCHER`).
+The peer enters on its dispatcher stack and retains its launch record. The
+major switches from the image's 128 KiB boot stack (`stack::BOOT`) to the
+dispatcher stack in slot zero. Once the original frames are gone, the
+[Seal handoff](../server/src/entry/boot/seal.rs) arms that same boot storage
+for secondary panic and seals the Room. The major gives K its first Submit
 work and releases the peer. Both attach to the same
 [ordinary dispatcher](../server/src/units/dispatch.rs).
 Only the machine adapter supplies hardware retirement evidence.
@@ -57,7 +67,7 @@ full macro already defines it. See the [actual publication paths](memory-mainten
 
 The RV64 major construction macro lives under `metal::boot::assembly`.
 It selects the Image's providers and defines its original resident materials;
-`MajorMaterial`, `Admission` and the UEFI handoff remain in `boot::treaty`.
+`BootMaterial`, `Admission` and the UEFI handoff remain in `boot::treaty`.
 The root `metal::limen_riscv_major!` path and the hidden Treaty type aliases
 remain available. The macro uses the canonical Processor entry and SBI types.
 
@@ -79,7 +89,7 @@ MMU and cache owners; ordinary consumers continue using `mmu::treaty`,
 `PublicationSet` are removed. Direct adapter authors use their existing
 canonical paths in `mmu::{arm,riscv64,x86_64}` and `memory::cache`.
 
-UEFI hands off its statically supplied `MajorMaterial`.
+UEFI hands off its statically supplied `BootMaterial`.
 AArch64 images select the native major and minor EL1 entry with
 `limen_arm_startup!(metal_platform::qemu::machine::El1Startup)`. This selection
 uses the original Server launch record. The Backend captures the EL1
@@ -102,7 +112,7 @@ The stack resides in the
 reserved image range. Any later return of early physical memory requires a
 runtime stack handoff, departure of its old users and translation retirement.
 
-Major material reserves one image-resident slot for the parsed DTB, CPU and
+`BootMaterial` reserves one image-resident slot for the parsed DTB, CPU and
 ACPI descriptions. The firmware adapter prepares it once. The full slot
 must lie inside the retained image and outside both startup stacks.
 Independent borrows keep the lifetime of the original descriptor bytes.
@@ -129,15 +139,19 @@ of the original controller, comparator or pending effects.
 ## Minor launch
 
 Through the Processor Treaty, the launch owner selects a known inactive CPU
-and constructs a resident `Minor` with exclusive stack and local materials.
-The major writes the target ID, stack, entry and argument, publishes the record,
-and asks the backend to wake the target. The image, supplied materials, launch
-record and required mappings must stay resident.
+and constructs a resident `processor::treaty::LaunchRecord` with exclusive
+stack and local materials. Its private `LaunchInput` holds the target ID,
+stack pointer, applicable root, entry and argument for this attempt. The
+backend publishes the prepared record before issuing the wake. The image,
+supplied materials, launch record and required mappings must stay resident.
 
 The target observes publication and checks its identity before claiming the
 record. On its own stack it verifies the CPU ID, stack pointer and exception
 entry. Only then does it publish `Ready` and invoke the supplied entry.
-`Minor::ready()` observes that transition.
+`LaunchRecord::ready()` observes this local transition. The Server's
+[`Launch` directory entry](../server/src/entry/boot/minor.rs) borrows that
+same record and tracks arrival and release separately. The peer can be
+ready before it becomes resident or attaches to the Room.
 
 A definitive rejection releases the record for retry. An unconfirmed xAPIC
 delivery keeps the record, trampoline, GDT and mappings reserved because the

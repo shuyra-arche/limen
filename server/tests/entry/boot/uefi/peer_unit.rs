@@ -21,7 +21,7 @@ use {
             },
             treaty::{LeafAccess, LocalContext, Memory},
         },
-        processor::treaty::{Minor, Stack},
+        processor::treaty::{LaunchRecord, Stack},
     },
 };
 
@@ -53,7 +53,7 @@ static WITNESS: Word = Word([VALUE; 512]);
 static mut STACK: DispatcherStack = DispatcherStack(Stack::new());
 static MINOR_STACK: Stack<{ 96 * 1024 }> = Stack::new();
 static MINOR_LOCAL: LocalStorage<22> = LocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
+static MINOR: LaunchRecord = LaunchRecord::new(&MINOR_STACK, &MINOR_LOCAL);
 static WINDOW: window::Window<{ tables::PAGES }> = window::Window::new();
 
 static HOME: CageStorage = CageStorage::new();

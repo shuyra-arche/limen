@@ -13,7 +13,7 @@ use {
         room::{Admissions, Participants},
         unit::{self, KernelProfile, Stacks, UnitRecord, Units},
     },
-    metal::processor::treaty::{self, Dispatchers, Major},
+    metal::processor::treaty::{self, Dispatchers, InitialEntry},
 };
 use {crate::utils::sync::treaty::turn_capacity, metal::processor::treaty::DispatchSet};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -32,7 +32,8 @@ pub struct EstablishFailure<
     const STACKS: usize = 2,
     const D: usize = PARTICIPANTS,
 > {
-    pub major: Major,
+    /// The original entry qualification is returned on rejection.
+    pub major: InitialEntry,
     pub stacks: &'static mut Stacks<STACKS>,
     pub records: &'static mut [UnitRecord<KernelBinding>],
     pub admissions: &'static mut Admissions<ADMISSIONS>,
@@ -49,7 +50,7 @@ pub struct EstablishFailure<
 /// There is no processor removal in this profile. Every attached worker
 /// must independently be able to perform the largest terminal commit.
 pub fn establish<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
-    major: Major,
+    initial: InitialEntry,
     profile: KernelProfile,
     stacks: &'static mut Stacks,
     records: &'static mut [UnitRecord<KernelBinding>],
@@ -58,7 +59,7 @@ pub fn establish<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
     dispatchers: &'static mut Dispatchers<Occupancy, PARTICIPANTS>,
 ) -> Result<(UnitPool, Room, DispatchSet<Occupancy>), EstablishFailure<ADMISSIONS, PARTICIPANTS>> {
     establish_with_stacks(
-        major,
+        initial,
         profile,
         stacks,
         records,
@@ -75,7 +76,7 @@ pub fn establish_with_stacks<
     const STACKS: usize,
     const D: usize,
 >(
-    major: Major,
+    initial: InitialEntry,
     profile: KernelProfile,
     stacks: &'static mut Stacks<STACKS>,
     records: &'static mut [UnitRecord<KernelBinding>],
@@ -87,7 +88,7 @@ pub fn establish_with_stacks<
     EstablishFailure<ADMISSIONS, PARTICIPANTS, STACKS, D>,
 > {
     establish_qualified(
-        major,
+        initial,
         Start::Early(profile),
         stacks,
         records,
@@ -105,7 +106,7 @@ pub fn establish_in<
     const STACKS: usize,
     const D: usize,
 >(
-    major: Major,
+    initial: InitialEntry,
     binding: Binding,
     stacks: &'static mut Stacks<STACKS>,
     records: &'static mut [UnitRecord<KernelBinding>],
@@ -117,7 +118,7 @@ pub fn establish_in<
     EstablishFailure<ADMISSIONS, PARTICIPANTS, STACKS, D>,
 > {
     establish_qualified(
-        major,
+        initial,
         Start::Installed(binding),
         stacks,
         records,
@@ -138,7 +139,7 @@ fn establish_qualified<
     const STACKS: usize,
     const D: usize,
 >(
-    major: Major,
+    initial: InitialEntry,
     admission: Start,
     stacks: &'static mut Stacks<STACKS>,
     records: &'static mut [UnitRecord<KernelBinding>],
@@ -166,7 +167,7 @@ fn establish_qualified<
     // Both profiles allow an original Cage. Reserve the largest possible
     // joint terminal plan independently of the smaller publication plan.
     let settlement_nodes = settlement_nodes(profile == KernelProfile::Context, true);
-    let reason = if !major.is_current() {
+    let reason = if !initial.is_current() {
         Some(EstablishError::WrongProcessor)
     } else if !ready() {
         Some(EstablishError::Unsupported)
@@ -187,7 +188,7 @@ fn establish_qualified<
     };
     if let Some(reason) = reason {
         return Err(EstablishFailure {
-            major,
+            major: initial,
             stacks,
             records,
             admissions,

@@ -1037,9 +1037,32 @@ fn check_funded_stop(
     assert!(next.returned());
     assert_ne!(completed, interrupted);
     assert_eq!(completed.unit(), unit);
+    assert_eq!(completed.admission(), interrupted.admission());
+    assert_eq!(completed.processor(), interrupted.processor());
+    assert_eq!(completed.participation(), interrupted.participation());
     assert_eq!(STOP_STARTED.load(Acquire), 1);
     assert_eq!(STOP_RETURNED.load(Acquire), 1);
+
+    // Retry the first settlement while the same Unit's next Leave and
+    // Meter receipts are pending. Neither receipt may be consumed.
+    let (_, local) = set.resident_dispatcher().unwrap();
+    assert_eq!(set.pending_leave(), Ok(Some(completed)));
+    let measured = {
+        let closed = local.accounting().closed(completed).unwrap();
+        closed.receipt.evidence().unwrap()
+    };
+    assert_eq!(
+        vacate_funded(units, room, set, fund, interrupted),
+        Err(charge::FundError::Execution(charge::Reason::Gone))
+    );
+    let leave = local.stopped().unwrap();
+    assert_eq!(leave.occupancy(), completed);
+    assert!(leave.cooperative());
+
     let settled = vacate_funded(units, room, set, fund, completed).unwrap();
+    assert_eq!(settled.evidence, measured);
+    assert_eq!(set.pending_leave(), Ok(None));
+    assert!(local.accounting().idle());
     assert_eq!((settled.period, settled.occupancy), (period, completed));
     assert_eq!(settled.excess, Duration::ZERO);
     assert_eq!(settled.spent, charged.spent + settled.evidence.maximum);

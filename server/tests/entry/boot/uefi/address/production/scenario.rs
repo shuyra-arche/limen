@@ -23,6 +23,7 @@ pub(super) unsafe fn workload(
             ticks_per_second,
             finish: runtime::finish,
             primary_stack: runtime::addresses()[1],
+            local_stack: || runtime::addresses()[1],
             peers: 1,
             peer_stack: Some(MINOR.stack_range().start),
             entry: image.entry,
@@ -32,7 +33,7 @@ pub(super) unsafe fn workload(
     Workload {
         user,
         direct: funding,
-        supply: unsafe { runtime::material() },
+        supply: unsafe { runtime::material(None) },
         payload: unsafe { runtime::payload(image, CLOCK_DOMAIN) },
         time,
         ticks_per_second,

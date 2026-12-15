@@ -12,7 +12,7 @@ use {
     },
     metal::{
         boot::treaty as diagnostic,
-        processor::treaty::{Minor, ProcessorLocalStorage, Stack, Startup},
+        processor::treaty::{LaunchRecord, ProcessorLocalStorage, Stack, Startup},
     },
 };
 
@@ -42,7 +42,7 @@ static MINOR_LOCAL: ProcessorLocalStorage<
     limen_server::utils::sync::treaty::Supply<NODES>,
     ProcessorMasking,
 > = ProcessorLocalStorage::with_idle(Supply::new());
-static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
+static MINOR: LaunchRecord = LaunchRecord::new(&MINOR_STACK, &MINOR_LOCAL);
 
 fn receive(admission: diagnostic::Admission<'_>) -> ! {
     let mut boot = Boot::from_major(admission);
@@ -52,8 +52,11 @@ fn receive(admission: diagnostic::Admission<'_>) -> ! {
     let dtb = boot.device_tree().expect("admitted Platform DTB");
     assert!((IMAGE_LOAD..DTB_WINDOW_END).contains(&dtb.start));
     assert!(dtb.end <= DTB_WINDOW_END);
-    let _original_major = boot.take_major().expect("production Major");
+    let initial = boot.take_major().expect("initial entry");
+    assert!(initial.is_current());
     assert!(boot.take_major().is_none());
+    assert!(boot.take_root_cage_seed().is_some());
+    assert!(boot.take_root_cage_seed().is_none());
     assert_eq!(turn_capacity(), Some(NODES));
 
     local::check();
@@ -76,6 +79,7 @@ fn receive(admission: diagnostic::Admission<'_>) -> ! {
     let mut startup = Startup::Sbi(service);
     // The original image, stacks and descriptors remain under the Boot
     // firmware mapping for both harts until the emulator ends this guest.
+    assert!(!MINOR.ready());
     unsafe { MINOR.start(target, minor, major, &mut startup) }
         .expect("start minor via production Server");
     joint::major::<NODES, EXCESS>();

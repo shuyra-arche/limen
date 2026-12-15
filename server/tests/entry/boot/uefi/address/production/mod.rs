@@ -37,7 +37,7 @@ use {
             internal::{InternalFormat, QualifiedRoot, Usage},
             treaty::{LeafAccess, LocalContext, Memory, Privilege},
         },
-        processor::treaty::{Minor, ProcessorLocalStorage, RuntimeTrap},
+        processor::treaty::{LaunchRecord, ProcessorLocalStorage, RuntimeTrap},
     },
 };
 
@@ -51,7 +51,7 @@ const COUNT: usize = 2;
 fn storage(i: usize) -> &'static runtime::Storage {
     [&PRIMARY, &SECONDARY][i]
 }
-fn minor(i: usize) -> &'static Minor {
+fn minor(i: usize) -> &'static LaunchRecord {
     [&MINOR][i]
 }
 static PRIMARY: runtime::Storage = runtime::Storage::new(primary_trap());
@@ -68,7 +68,7 @@ static LOCAL: ProcessorLocalStorage<
     limen_server::utils::sync::treaty::Supply<16>,
     ProcessorMasking,
 > = ProcessorLocalStorage::with_idle(Supply::new());
-static MINOR: Minor = unsafe { Minor::mapped(runtime::PEER_MINOR, &LOCAL) };
+static MINOR: LaunchRecord = unsafe { LaunchRecord::mapped(runtime::PEER_DISPATCHER, &LOCAL) };
 #[cfg(target_arch = "aarch64")]
 static mut PSCI: Option<metal::firmware::treaty::psci::Psci> = None;
 static HOOK: hook::Binding<()> =
@@ -188,12 +188,13 @@ unsafe impl boot::Platform<4> for Machine {
         let view = uefi_fixture::check_handoff(boot, None);
         // The launch SP is virtual. Qualify the original physical backing here
         // and check the exact translated SP again on the entering processor.
-        let backing = SECONDARY.minor.range();
+        let backing = SECONDARY.dispatcher.range();
         assert!(
             boot.image()
                 .covers(extent(backing.start as u64, backing.end as u64))
         );
         let major_stack = boot.stack_range();
+        boot::observer::record_boot_stack(major_stack.clone());
         assert!(major_stack.end <= backing.start || backing.end <= major_stack.start);
         assert!(backing.start.is_multiple_of(PAGE) && backing.end.is_multiple_of(PAGE));
         let startup = uefi_fixture::inspect(boot, &view);
@@ -337,7 +338,7 @@ impl Machine {
         boot: &Boot<'_>,
         mut tree: boot::Tables<4>,
         mut successor: boot::Successor<Self, 4>,
-        major: metal::processor::treaty::Major,
+        major: metal::processor::treaty::InitialEntry,
     ) -> ! {
         let Self {
             mut startup,
@@ -473,7 +474,7 @@ impl Machine {
                 }))
             };
         };
-        let wake = |minor: &'static Minor, id, entry, argument| {
+        let wake = |minor: &'static LaunchRecord, id, entry, argument| {
             assert_eq!(id, peer);
             match unsafe { minor.start(peer, entry, argument, &mut startup) } {
                 Ok(()) => {}

@@ -20,7 +20,7 @@ use {
         utils::sync::treaty::{Supply, turn_capacity},
     },
     metal::{
-        boot::treaty::{self as diagnostic, MajorMaterial},
+        boot::treaty::{self as diagnostic, BootMaterial},
         firmware::uefi::Loader,
         processor::treaty::{ProcessorLocalStorage, Stack, Terminal},
     },
@@ -40,7 +40,7 @@ static LOCAL: ProcessorLocalStorage<
     limen_server::utils::sync::treaty::Supply<NODES>,
     ProcessorMasking,
 > = ProcessorLocalStorage::with_idle(Supply::new());
-static MATERIAL: MajorMaterial = MajorMaterial::new(&STACK, &LOCAL, receive);
+static MATERIAL: BootMaterial = BootMaterial::new(&STACK, &LOCAL, receive);
 static TERMINAL: Terminal = Terminal::new(Some(write_byte), Some(|passed| outcome::finish(passed)));
 
 #[uefi::entry]
@@ -96,7 +96,10 @@ fn receive(admission: diagnostic::Admission<'_>) -> ! {
     let mut boot = Boot::from_major(admission);
     assert_eq!(boot.processor(), unsafe { machine::boot_processor() });
     assert_eq!(boot.stack_range(), STACK.range());
-    assert!(boot.take_major().is_some());
+    assert!(boot.take_root_cage_seed().is_some());
+    assert!(boot.take_root_cage_seed().is_none());
+    let initial = boot.take_major().expect("initial entry");
+    assert!(initial.is_current());
     assert!(boot.take_major().is_none());
     assert_eq!(turn_capacity(), Some(NODES));
     assert!(

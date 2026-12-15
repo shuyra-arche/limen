@@ -10,7 +10,7 @@ use core::{
     },
 };
 use guest::LocalStorage;
-use metal::processor::treaty::{Minor, Stack, Startup};
+use metal::processor::treaty::{LaunchRecord, Stack, Startup};
 use {
     limen_server::{entry::boot::Boot, utils::sync::treaty::Supply},
     metal::{
@@ -44,10 +44,10 @@ enum Phase {
 
 static STACKS: [Stack<{ 32 * 1024 }>; 3] = [const { Stack::new() }; 3];
 static LOCALS: [LocalStorage<5>; 3] = [const { LocalStorage::with_idle(Supply::new()) }; 3];
-static MINORS: [Minor; 3] = [
-    Minor::new(&STACKS[0], &LOCALS[0]),
-    Minor::new(&STACKS[1], &LOCALS[1]),
-    Minor::new(&STACKS[2], &LOCALS[2]),
+static MINORS: [LaunchRecord; 3] = [
+    LaunchRecord::new(&STACKS[0], &LOCALS[0]),
+    LaunchRecord::new(&STACKS[1], &LOCALS[1]),
+    LaunchRecord::new(&STACKS[2], &LOCALS[2]),
 ];
 static PHASE: AtomicU8 = AtomicU8::new(Phase::Idle as u8);
 static ROOTS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];

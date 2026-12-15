@@ -1,6 +1,6 @@
 //! The original Server arrival after the Image's native stack switch.
 
-use crate::boot::{admission, treaty::MajorMaterial};
+use crate::boot::{admission, treaty::BootMaterial};
 use crate::firmware::uefi::Loader;
 use crate::processor::execution::backend::terminal;
 
@@ -13,7 +13,7 @@ pub unsafe fn major(
     processor: usize,
     input: &Loader<'_>,
     stack_top: usize,
-    material: &'static MajorMaterial,
+    material: &'static BootMaterial,
 ) -> ! {
     unsafe {
         (super::startup().major)(
@@ -39,7 +39,7 @@ unsafe extern "sysv64" fn arrive(
             processor,
             input,
             stack_top,
-            &*material.cast::<MajorMaterial>(),
+            &*material.cast::<BootMaterial>(),
         )
     }
 }

@@ -220,8 +220,8 @@ pub const fn funded_peer_supported() -> bool {
     false
 }
 
-pub enum Major {}
-impl Major {
+pub enum InitialEntry {}
+impl InitialEntry {
     pub fn is_current(&self) -> bool {
         match *self {}
     }
@@ -275,7 +275,7 @@ impl<O: Copy + Eq> LocalExecution<'_, O> {
     }
 }
 
-pub enum Minor {}
+pub enum LaunchRecord {}
 pub unsafe fn arm_secondary(_: Range<usize>) -> bool {
     false
 }
@@ -283,7 +283,7 @@ impl<O, const N: usize> Dispatchers<O, N> {
     pub fn prepare_runtime(&mut self, _: ProcessorId) -> bool {
         match self.0 {}
     }
-    pub fn supply_minor(&mut self, _: usize, _: &'static Minor) -> bool {
+    pub fn supply_minor(&mut self, _: usize, _: &'static LaunchRecord) -> bool {
         match self.0 {}
     }
 }

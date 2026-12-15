@@ -8,18 +8,25 @@ use std::{
     time::Duration,
 };
 
-pub(super) fn run_fault(command: &mut Command, directory: &Path) -> qmp::Shutdown {
+pub(super) fn run_fault(
+    command: &mut Command,
+    directory: &Path,
+    trace_instructions: bool,
+) -> qmp::Shutdown {
     // Keep the full stdout transcript. On this QEMU/OpenSBI combination
     // firmware semihosting may share stdout with QMP despite its own chardev.
     let requests = directory.join("qmp.commands");
-    fs::write(
-        &requests,
-        concat!(
-            "{\"execute\":\"qmp_capabilities\",\"id\":\"capabilities\"}\n",
-            "{\"execute\":\"cont\",\"id\":\"start\"}\n"
-        ),
-    )
-    .unwrap();
+    let mut setup = String::from("{\"execute\":\"qmp_capabilities\",\"id\":\"capabilities\"}\n");
+    if trace_instructions {
+        // Record exact vector, capture and park PCs on both harts, even
+        // when an instruction falls inside a translation block.
+        setup.push_str(concat!(
+            r#"{"execute":"human-monitor-command","arguments":{"command-line":"one-insn-per-tb on"},"id":"trace"}"#,
+            "\n"
+        ));
+    }
+    setup.push_str("{\"execute\":\"cont\",\"id\":\"start\"}\n");
+    fs::write(&requests, setup).unwrap();
     let transcript = directory.join("qemu.stdout");
     let result = process::run_with_stdio(
         command.args(["-S", "-qmp", "stdio"]),
@@ -64,6 +71,11 @@ pub(super) fn run_fault(command: &mut Command, directory: &Path) -> qmp::Shutdow
     };
     let (capability, accepted) = unique("id", "capabilities");
     let (started, running) = unique("id", "start");
+    if trace_instructions {
+        let (traced, reply) = unique("id", "trace");
+        assert!(capability < traced && traced < started);
+        assert_eq!(reply["return"], "");
+    }
     assert!(accepted["return"].is_object());
     assert!(running["return"].is_object());
     let (ended, event) = unique("event", "SHUTDOWN");

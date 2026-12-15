@@ -315,6 +315,74 @@ images explicitly choose the corresponding firmware variant. No fallback is
 allowed if that firmware is absent. Only run trusted test images: native
 semihosting is enabled to report completion.
 
+## Processor startup acceptance
+
+Run the Host contracts above and the following images in Debug and Release.
+The [independent Processor images](../../verify/processor/README.md) exercise
+their own entries. Only the full Server handoff images check the Boot stack
+against the permanent Dispatcher selected for each participating processor.
+
+| Contract | Evidence |
+| --- | --- |
+| Arrival and wake outcome | Host `entry/boot/arrival.rs` races two entries against an unknown wake. Exactly one enters. A required arrival waits for residency while an optional one may proceed. RV64 `execution-participation` exercises retry after refusal. x86_64 `apic-failure` distinguishes refusal before send from an unconfirmed INIT that retains the original page. |
+| Late Server entry | RV64 `kernel-four-handoff` starts the last optional hart through SBI and waits for local Ready. The fixture reports `Unknown` to Server and holds that hart outside Server until the Major seals the Room and retires the old tables. The hart then uses the original argument, mapped stack and root to join the other processors. The two required peers still enter before Seal. |
+| Boot to Armed | RV64 `kernel-single-handoff`, `kernel-dispatcher-handoff`, `kernel-four-handoff` and both UEFI `production-seal` images record the original 128 KiB Boot stack. The shared word is zero before wake and holds the original top after transfer and rejection of a repeated Seal. Each idle processor checks that top and its own 64 KiB Dispatcher slot. |
+| Emergency before handoff | RV64 `runtime-panic-ownership` keeps the default 32 KiB initial stack and a 32 KiB peer stack. Both harts install independent Runtimes. Duplicate Panic supply must fail. The image has no resident Dispatcher stack or Secondary observation pointers. |
+| Secondary after handoff | RV64 `runtime-secondary` supplies a 128 KiB Boot stack, one 64 KiB Dispatcher stack per hart and one independent 16 KiB Panic stack per slot. The peer launches directly on its Dispatcher stack. The Major arms Boot once after switching to slot zero and verifies rejection of a second arm. |
+
+In `runtime-secondary` the Major supplies slot one from the original
+`LaunchRecord` with `supply_minor`, prepares both slots and binds the set
+before SBI wake. The peer checks its live SP, installs its Runtime and enters
+the same set through `DispatchSet::run`. Only the resident entry acknowledges
+the peer after checking its processor, its original stack range and a
+software interrupt round trip. Both harts retain Bare addressing. The Server
+handoff images above cover mapped entry and Room attachment.
+
+The execution images also use `supply_minor` for each peer that enters a
+Dispatcher. This covers one peer in `execution-migration` on all three targets
+and two peers each in RV64 `execution-participation` and `fund-smp`. Before
+`run`, each peer checks that it is on its original 64 KiB stack and has no
+bound Dispatcher. The resident entry checks the expected processor and the
+same stack range with the live SP inside it. The fourth participation hart
+keeps a separate 32 KiB stack to exercise `DispatchError::Capacity`. The
+limited Fund peer reaches its Dispatcher before testing the two-node limit.
+
+On RV64, `root-round-trip`, `view-withdrawal`, `peer-unit-switch` and
+`translation-provider` launch the peer on its 64 KiB Dispatcher stack.
+The Major supplies slot one from the original launch record before SBI
+wake. The peer checks its unbound launch state before `run` and verifies
+its processor and original stack range before Room attachment.
+
+The full `owned-root` workload exceeds 64 KiB in Debug. Its peer keeps a
+32 KiB startup stack and takes the first independent 128 KiB Dispatcher
+stack. In `high-peer-unit-switch` and `paired-unit-migration`, the peers
+install the required root before entering their high Dispatcher stacks.
+
+In `owned-root`, the third and fourth harts start after the published User
+interrupt checks. The third reads the original shared word before the
+second hart can change it. After withdrawal both harts confirm Bare at
+context installation and retirement. The fourth confirms Bare again after
+reassignment. Each rendezvous keeps its own ten-second deadline.
+
+The rooted Kernel Fund test reserves wall time for six occupancies and
+the 250 ms Tock wait. Each occupancy has a 260 ms ceiling. The 800 ms
+charged quota applies across the entire period. After Tock, the final
+entry must still satisfy the 20 ms Start and 120 ms stop margins.
+
+For each two-hart panic image, `machine-observer --test runtime-terminal` checks
+the linked stack sizes, alignment and disjoint ranges. It runs the same ELF
+first to ordinary completion and then with `limen.<image>=race`. After each
+hart's own nested fault, exactly one hart must reach the selected capture
+and the other must reach the linked wait instruction. Only the Secondary
+case reports a diagnostic SP inside the original Boot stack. Both require
+guest-originated shutdown and settled processes.
+
+Inspect `observation.json` under `.integration/runtime-panic-ownership/<profile>/`
+and `.integration/runtime-secondary/<profile>/` for the image digest, stack
+ranges and hart outcomes. The four-hart case withholds an actual SBI success
+at the Server boundary. It does not establish physical wake timing. Panic
+contention here covers RV64 only.
+
 ## Hardware and resource contracts
 
 | Owner | Native test entry / contract |
@@ -322,7 +390,7 @@ semihosting is enabled to report completion.
 | Boot | `kernel-guest:boot-handoff`: original SBI/UEFI handoff, major/minor stacks, firmware reservation, memory admission and Foundation |
 | Major address handoff | `riscv64-guest:address-handoff`, `x86_64-guest:address-handoff`, `aarch64-guest:address-handoff`: actual high PC, stack and exception entry, and one admitted firmware value through a new read-only address |
 | Owned Kernel Nest handoff | `riscv64-guest:kernel-nest-handoff`, `x86_64-guest:address-handoff`, `aarch64-guest:address-handoff`: checked boot RAM → Allocator / Allowance → dedicated CellPage → owned native table → confirmed Major replacement → published Nest and Deck; the original boot material is retained |
-| Dispatcher after owned root | `riscv64-guest:kernel-dispatcher-handoff`: transfer to the original resident dispatcher stack and attach its Room while the confirmed Nest root remains installed; does not start a Unit |
+| Dispatcher after owned root | RV64 `kernel-single-handoff`, `kernel-dispatcher-handoff` and `kernel-four-handoff` transfer to resident Dispatcher stacks and exercise Seal, ordinary K and first User dispatch. See [Processor startup acceptance](#processor-startup-acceptance) for the corresponding UEFI checks. |
 | Arm owned Lower handoff | `aarch64-guest:kernel-lower-handoff`: adopts an independently owned TTBR0 with the formal TTBR1 still live, rejecting a different predecessor or high switch path and confirming the exact prior pair on withdrawal. A second allocator-owned Lower cannot reuse that boot qualification; the installed pair stays unchanged and the never-installed target refunds its original page |
 | AArch64 owned-Lower round trip | `aarch64-guest:kernel-lower-handoff` continues on the same high stack with two allocator-owned Lower trees, retaining the fixed Upper and the exact inherited low branch. Actual TTBR0 and different data at one VA distinguish K → T → K, with the original stack frame and restored vector checked on both roots. A live target cannot finish; only after K readback do the four original target pages return. The existing boot adoption and restoration remain separate. No cross-root Unit dispatch is claimed. |
 | AArch64 owned-Lower peer | `aarch64-guest:kernel-lower-peer`: a real minor starts on the retained boot pair before either owned Lower is installed. With the same fixed Upper, it rejects the Boot claim over K, claims the original T peer, and verifies both native Lower switches, the guarded high stack and the restored frame. The peer returns only after K readback; the minor then restores its boot Lower and the publisher returns the original T pages. This does not run a Unit. |
@@ -344,8 +412,9 @@ semihosting is enabled to report completion.
 | RV64 routed Sign Wait | The same guest checks admission before and after Room accepts departure, withdrawal and replacement of an independent Recall observer, an already raised Tick, withdrawal on each side of Arm and revocation. Wait can arm after Park publication. A result cannot return before departure. The one-slot fixture exhausts Tick registration and then reuses the same Tock. SR5 will revisit that timing. |
 | UEFI production Seal | `aarch64-guest:production-seal` and `x86_64-guest:production-seal` run the permanent dispatcher, ordinary K and first User8004 with read-only Start and Manifest. AArch64 enters EL0 and uses `SVC #0`. x86_64 enters CPL3 and uses `SYSCALL`. The admitted Provider stops after commit and a survivor delivers the original result at admission saturation. The guest also admits the independent construction tables once and reissues the original root page. |
 | RV64 User fault without Pager | `riscv64-guest:owned-root` separately publishes a User Unit that faults on an unmapped page. The actual User PC and Page classification appear in its ordinary End receipt; the original Room occupancy, Unit and Cage settle. No fault retry, supervisor fallback or Pager acceptance is claimed. |
-| RV64 User Sstc and SBI | `riscv64-guest:owned-root` appoints both original sources in the same resident Runtime. The published User8004 Unit receives actual Sstc and SBI captures within one Room occupancy. Both lines are masked before mailbox recheck, an older SBI hint is serviced before reentry, and a late hint remains with the original receiver. Retiring the receiver leaves the timer appointment intact; the timer is returned idle. |
-| RV64 User Sstc, SBI and PLIC | `riscv64-guest:owned-root` receives actual Sstc, SBI and RTC/PLIC captures under one Room occupancy. The original mailbox arms the RTC after the native software capture, with all reception lines masked. The next occupancy receives Sstc and RTC/PLIC after software retires. The original Claim and late device delivery settle through their own route, and the timer returns idle after PLIC retirement. |
+| RV64 User Sstc | In `riscv64-guest:owned-root`, each of two User waits ends after a confirmed Sstc stop. The test counts successful native `stop_due` calls separately from ordinary clears and checks that count against the Runtime lease. Each occupancy requires a fresh completion, the expected User PC range and the original stack and registers. |
+| RV64 User Sstc and SBI | `riscv64-guest:owned-root` appoints both original sources in the same resident Runtime. The Major waits for User to publish its first wait and for a subsequent Sstc stop before sending SBI. Both captures belong to one Room occupancy. Both lines are masked before mailbox recheck, an older SBI hint is serviced before reentry, and a late hint remains with the original receiver. Retiring the receiver leaves the timer appointment intact until it returns idle. |
+| RV64 User Sstc, SBI and PLIC | `riscv64-guest:owned-root` receives actual Sstc, SBI and RTC/PLIC captures under one Room occupancy. The original mailbox arms the RTC after the native software capture, with all reception lines masked. After software retires, the first Sstc stop in the second User wait arms the RTC once. Both RTC deliveries must interrupt their respective User wait loops. The original Claim and late device delivery settle through their own route, and the timer returns idle after PLIC retirement. |
 | RV64 shared-root capacity | `riscv64-guest:owned-root`: the Major and three prepaid secondary harts share a real root; the last fence holds Break, Make, and Unmap pending. A hart that claims in Bare joins the edit only after installation and fencing. The owning Custody closes the shared root with another claim still in Bare. The claimant refuses installation; the original tables and pending Protect receipt remain retained until that hart withdraws, after which the Major restores its predecessor and the original pages are refunded. |
 | RV64 funded User8004 | `riscv64-guest:owned-root`: one fixed-local User spins on two protected flags until the original Fund Sstc interrupts U mode. Its exact saved frame resumes under fresh Occupancies, preserving native registers across both stops and an intrinsic Yield. Each Leave bills the original Period once, stale settlement fails, and Exit releases the original Unit and Cage. |
 | AArch64 shared-root claim during Break | `kernel-guest:boot-handoff` on AArch64: three actual PEs participate in an original Upper root edit. One minor installs and acknowledges Break; a different minor has claimed but not installed the same root. Break and the original table allocations stay pending until this last claimant is closed, refuses installation, and withdraws using its unchanged native boot controls. The installed minor must still acknowledge Make and restore its own predecessor. No Unit or old boot-root retirement is inferred. |
@@ -357,7 +426,7 @@ semihosting is enabled to report completion.
 | x86-64 owned peer and Unit | `x86_64-guest:peer-unit-switch`: a secondary on owned K admits a preexisting Room's Unit using an original T peer and a retained high Dispatcher stack. It rejects Enter before T is installed, including after a real CR3 write whose receipt is still pending. The publisher closes that exact unconfirmed peer with both original trees retained; the minor must read back K before returning the never-entered occupancy without Leave. A fresh occupancy uses the original admission. After actual Enter/Yield, ordinary Leave stays hidden until real K readback. A fresh peer and Occupancy resume the same Unit frame on T; the second return settles the original End on K. Both roots and the old Boot material remain retained. |
 | RV64 owned peer and Unit | `riscv64-guest:peer-unit-switch`: an already founded Kernel Unit is occupied by the existing Room on K, installed and actually executed on a separately owned T using its exact paid Peer, and has its original real Leave withheld from ordinary settlement until K is read back. Closing an installed Peer before Enter rejects execution and restores K before returning the same admission with a fresh occupancy and no Leave. A normal Yield settles on K, rejects the old Peer and restores the original stack frame on T with a fresh Peer and Occupancy. Both roots and their original pages are returned. |
 | RV64 high shared Dispatcher stack | `riscv64-guest:high-peer-unit-switch`: actual distinct K and T roots map one exclusive resident Dispatcher stack at the same high address, with no low alias. It tests the unmapped bottom Guard and instruction page fault on the RW/NX stack in both native roots, observes the real high SP and preserved stack data, and exercises the same Unit's cross-root Yield and resume. The fixture leaves both roots and the active high stack resident at termination; this is not a production Seal or old-root reclamation test. |
-| RV64 funded peer timer stop | `riscv64-guest:high-peer-unit-switch`: a trusted Kernel Unit waits on T for K to release it. The original Sstc event captures its exact frame on T. Leave opens after K readback, and the original Charge settles once. A fresh peer and Occupancy resume the same frame on T and charge only the second execution to the same Period. |
+| RV64 funded peer timer stop | In `riscv64-guest:high-peer-unit-switch`, Sstc interrupts a Kernel Unit on T. Leave opens after K readback, and the original Charge settles once. A fresh Peer and Occupancy resume the same frame on T. After the Dispatcher restores K again, retrying settlement with the old Occupancy returns `Gone`. The new Leave and measured interval remain intact for settlement in the same Period. |
 | RV64 two-hart bound migration | `riscv64-guest:paired-unit-migration`: a publisher and two designated executor harts use three real Sv39 roots. The original Unit/Deck/admission and private stack survive A → B. B cannot nominate before A settles Leave, even after A restores its K. A foreign root's offer and a returned B offer are rejected. After the publisher closes B’s exact peer with T written but not confirmed, B restores K before returning the unused occupancy, then retries the original admission. B resumes the exact frame, Yields using its own native qualification, and ends on a fresh occupancy; A's old receipt cannot settle B. The delegated fixed-local Unit that follows is refused on B and runs on A. This does not retire any Boot material. |
 | RV64 quiescent Deck reassignment | `riscv64-guest:owned-root`: the original hart withdraws without closing its Deck. Its grant and pages survive zero residency, a different hart installs the same physical root using a fresh association, and the stale binding cannot authorize that use. The fixture also refuses withdrawal of live Units and unconfirmed installations. Active Views are outside the admitted scope. |
 | RV64 active View withdrawal rejection | `riscv64-guest:view-withdrawal` uses two real harts and no Pager. Withdrawal returns Busy with the original Deck link, SATP and View intact. Both prepaid Room slots execute Units that read the original native mapping; a later Unit reuses a slot. After unmap the same Deck can withdraw and all original pages are refunded. |

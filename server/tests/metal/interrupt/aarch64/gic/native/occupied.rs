@@ -41,7 +41,7 @@ static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY 
 static mut ADMISSIONS: Admissions<1> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 1> = {
-    static mut STORAGE: [Stack<{ stack::MINOR }>; 1] = [const { Stack::new() }; 1];
+    static mut STORAGE: [Stack<{ stack::DISPATCHER }>; 1] = [const { Stack::new() }; 1];
     Dispatchers::resident(unsafe { &mut *(&raw mut STORAGE) })
 };
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();

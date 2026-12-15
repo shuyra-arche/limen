@@ -38,12 +38,12 @@ pub struct Secondary(core::sync::atomic::AtomicUsize);
 pub static SECONDARY: Secondary = Secondary(core::sync::atomic::AtomicUsize::new(0));
 
 /// # Safety
-/// The original Major's stack and claim must remain mapped with identical
+/// The original boot stack and claim must remain mapped with identical
 /// backing on every participating CPU. No prior frame, reference, or return
 /// path may still use it. Only the original major handoff can call this.
 pub unsafe fn arm_secondary(stack: core::ops::Range<usize>) -> bool {
     use core::sync::atomic::Ordering;
-    stack.len() == crate::processor::treaty::stack::MAJOR
+    stack.len() == crate::processor::treaty::stack::BOOT
         && stack.end.is_multiple_of(16)
         && !stack.contains(&crate::processor::executor::local::stack_pointer())
         && SECONDARY
