@@ -1,27 +1,20 @@
-//! Resident major materials and static provider selection for one linked Image.
+//! Resident major materials for one linked Image.
 //!
-//! The Image owns these selections and storage. Runtime admission retains the
-//! original materials and delivers [`super::treaty::Admission`] to its receiver.
-//! The major construction macro remains available at the crate root.
+//! Runtime admission retains the original materials and delivers
+//! [`super::treaty::Admission`] to its receiver. Static processor and
+//! translation selections can be made separately.
 
-/// Define the major materials required by the RV64 image entry ABI.
-/// Pair these selections with the Platform's native SBI major entry.
+/// Define the original resident Major material and its SBI arrival.
+/// The Image supplies the protection, firmware transport, storage and receiver.
+/// Bind the required machine providers and native SBI entry separately.
 #[cfg(limen_handoff = "sbi")]
 #[macro_export]
-macro_rules! limen_riscv_major {
+macro_rules! limen_riscv_material {
     (stack: $bytes:expr, supply: $supply:ty, protection: $masking:ty, firmware: $firmware:ty,
-     registers: $registers:ty, mmu: $mmu:ty, startup: $startup:ty, terminal: $terminal:ty, receive: $receive:path $(,)?) => {
-        $crate::limen_processor_registers!($registers);
-        $crate::limen_riscv_translation!($mmu);
+     receive: $receive:path $(,)?) => {
         #[unsafe(no_mangle)]
         static LIMEN_RISCV_MAJOR: $crate::processor::entry::riscv64::MajorArrival =
             $crate::boot::treaty::riscv_arrive;
-        #[unsafe(no_mangle)]
-        static LIMEN_RISCV_STARTUP: $crate::processor::entry::riscv64::StartupSet =
-            $crate::processor::assembly::riscv_startup::<$startup>();
-        #[unsafe(no_mangle)]
-        static LIMEN_RISCV_TERMINAL: $crate::processor::entry::riscv64::TerminalSet =
-            $crate::processor::assembly::riscv_terminal::<$terminal>();
         #[unsafe(link_section = ".bss.limen_major_stack")]
         static LIMEN_MAJOR_STACK: $crate::processor::treaty::Stack<{ $bytes }> =
             $crate::processor::treaty::Stack::new();
@@ -40,5 +33,26 @@ macro_rules! limen_riscv_major {
     };
 }
 
+/// Define Major materials and the associated static providers together.
+/// Existing Images may continue to select them through this entry.
 #[cfg(limen_handoff = "sbi")]
-pub use crate::limen_riscv_major;
+#[macro_export]
+macro_rules! limen_riscv_major {
+    (stack: $bytes:expr, supply: $supply:ty, protection: $masking:ty, firmware: $firmware:ty,
+     registers: $registers:ty, mmu: $mmu:ty, startup: $startup:ty, terminal: $terminal:ty, receive: $receive:path $(,)?) => {
+        $crate::limen_processor_registers!($registers);
+        $crate::limen_riscv_translation!($mmu);
+        $crate::limen_riscv_startup!($startup);
+        $crate::limen_riscv_terminal!($terminal);
+        $crate::limen_riscv_material!(
+            stack: $bytes,
+            supply: $supply,
+            protection: $masking,
+            firmware: $firmware,
+            receive: $receive,
+        );
+    };
+}
+
+#[cfg(limen_handoff = "sbi")]
+pub use crate::{limen_riscv_major, limen_riscv_material};

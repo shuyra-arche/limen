@@ -20,7 +20,7 @@ mod native;
 guest::entry! {
     platform: platform::Platform::native(2),
     major: (192 * 1024, 21),
-    riscv_providers: (translation::Observed, guest::SupervisorRegisters),
+    riscv_providers: { translation: translation::Observed },
     test: |mut boot| {
         native::check::<true, false>(&mut boot);
         translation::verify();
