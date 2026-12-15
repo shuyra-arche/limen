@@ -310,6 +310,28 @@ images explicitly choose the corresponding firmware variant. No fallback is
 allowed if that firmware is absent. Only run trusted test images: native
 semihosting is enabled to report completion.
 
+## Processor startup acceptance
+
+Run the Host contracts above and the following images in Debug and Release.
+The [independent Processor images](../../verify/processor/README.md) exercise
+their own entries. Only the full Server handoff images check the Boot stack
+against the permanent Dispatcher selected for each participating processor.
+
+| Contract | Evidence |
+| --- | --- |
+| Arrival and wake outcome | Host `entry/boot/arrival.rs` races two entries against an unknown wake. Exactly one enters. A required arrival waits for residency while an optional one may proceed. RV64 `execution-participation` exercises retry after refusal. x86_64 `apic-failure` distinguishes refusal before send from an unconfirmed INIT that retains the original page. |
+| Boot to Armed | RV64 `kernel-single-handoff`, `kernel-dispatcher-handoff`, `kernel-four-handoff` and both UEFI `production-seal` images record the original 128 KiB Boot stack. The shared word is zero before wake and holds the original top after transfer and rejection of a repeated Seal. Each idle processor checks that top and its own 64 KiB Dispatcher slot. |
+| Terminal ownership | RV64 `machine-observer --test runtime-terminal` runs `runtime-panic-ownership` with two harts. Before arming, contention uses Emergency. In a separate run the Major switches to a resident Dispatcher and arms the original Boot stack. After two distinct nested faults, exactly one hart must enter local panic on that stack and the other must reach the linked wait instruction. |
+
+For the two contention runs, inspect `observation.json` under
+`.integration/runtime-panic-ownership/<profile>/` and
+`.integration/runtime-secondary/<profile>/`. The observer checks the trace
+after each hart's own fault, the diagnostic stack pointer, guest-originated
+shutdown and process settlement. These effects establish the exclusive claim
+without reading the terminal state after shutdown. The ordinary guest run
+uses the usual completion protocol. The Host race models late arrival.
+These runs do not establish physical wake timing or UEFI panic contention.
+
 ## Hardware and resource contracts
 
 | Owner | Native test entry / contract |
@@ -317,7 +339,7 @@ semihosting is enabled to report completion.
 | Boot | `kernel-guest:boot-handoff`: original SBI/UEFI handoff, major/minor stacks, firmware reservation, memory admission and Foundation |
 | Major address handoff | `riscv64-guest:address-handoff`, `x86_64-guest:address-handoff`, `aarch64-guest:address-handoff`: actual high PC, stack and exception entry, and one admitted firmware value through a new read-only address |
 | Owned Kernel Nest handoff | `riscv64-guest:kernel-nest-handoff`, `x86_64-guest:address-handoff`, `aarch64-guest:address-handoff`: checked boot RAM → Allocator / Allowance → dedicated CellPage → owned native table → confirmed Major replacement → published Nest and Deck; the original boot material is retained |
-| Dispatcher after owned root | `riscv64-guest:kernel-dispatcher-handoff`: transfer to the original resident dispatcher stack and attach its Room while the confirmed Nest root remains installed; does not start a Unit |
+| Dispatcher after owned root | RV64 `kernel-single-handoff`, `kernel-dispatcher-handoff` and `kernel-four-handoff` transfer to resident Dispatcher stacks and exercise Seal, ordinary K and first User dispatch. See [Processor startup acceptance](#processor-startup-acceptance) for the corresponding UEFI checks. |
 | Arm owned Lower handoff | `aarch64-guest:kernel-lower-handoff`: adopts an independently owned TTBR0 with the formal TTBR1 still live, rejecting a different predecessor or high switch path and confirming the exact prior pair on withdrawal. A second allocator-owned Lower cannot reuse that boot qualification; the installed pair stays unchanged and the never-installed target refunds its original page |
 | AArch64 owned-Lower round trip | `aarch64-guest:kernel-lower-handoff` continues on the same high stack with two allocator-owned Lower trees, retaining the fixed Upper and the exact inherited low branch. Actual TTBR0 and different data at one VA distinguish K → T → K, with the original stack frame and restored vector checked on both roots. A live target cannot finish; only after K readback do the four original target pages return. The existing boot adoption and restoration remain separate. No cross-root Unit dispatch is claimed. |
 | AArch64 owned-Lower peer | `aarch64-guest:kernel-lower-peer`: a real minor starts on the retained boot pair before either owned Lower is installed. With the same fixed Upper, it rejects the Boot claim over K, claims the original T peer, and verifies both native Lower switches, the guarded high stack and the restored frame. The peer returns only after K readback; the minor then restores its boot Lower and the publisher returns the original T pages. This does not run a Unit. |

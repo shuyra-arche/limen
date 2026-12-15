@@ -170,35 +170,82 @@ fn owned_sv39_selects_panic_only_on_installation_root() {
     );
 }
 
-struct Emergency {
+#[derive(Clone, Copy)]
+enum SharedStack {
+    Emergency,
+    Secondary,
+}
+
+struct Contention {
     sites: [u64; 2],
     vector: Range<u64>,
     capture: Range<u64>,
     park: u64,
+    boot: Range<u64>,
 }
 
-impl Emergency {
-    fn linked(image: &Path) -> Self {
+impl Contention {
+    fn linked(image: &Path, stack: SharedStack) -> Self {
         let data = fs::read(image).unwrap();
         let file = object::File::parse(data.as_slice()).unwrap();
         assert_eq!(file.architecture(), object::Architecture::Riscv64);
-        let symbol = |matches: &dyn Fn(&str) -> bool| {
+        let named = |name: &str| {
             let mut matching = file
                 .symbols()
-                .filter(|symbol| !symbol.is_undefined() && symbol.name().is_ok_and(matches));
-            let found = matching.next().expect("missing linked Emergency symbol");
-            assert!(matching.next().is_none());
+                .filter(|symbol| !symbol.is_undefined() && symbol.name() == Ok(name));
+            let found = matching.next().unwrap_or_else(|| panic!("missing {name}"));
+            assert!(matching.next().is_none(), "ambiguous {name}");
+            found
+        };
+        let text = |address| {
+            let mut symbols = file.symbols().filter(|s| {
+                s.address() == address && s.kind() == object::SymbolKind::Text && s.size() > 0
+            });
+            let function = symbols.next().expect("missing linked function");
+            assert!(symbols.next().is_none(), "ambiguous linked function");
             let section = file
-                .section_by_index(found.section_index().unwrap())
+                .section_by_index(function.section_index().unwrap())
                 .unwrap();
             assert_eq!(section.kind(), object::SectionKind::Text);
-            (found, section)
+            (function, section)
         };
-        let sites = ["limen_emergency_hart0_fault", "limen_emergency_hart1_fault"]
-            .map(|name| symbol(&|candidate| candidate == name).0.address());
+        let pointer = |name| {
+            let symbol = named(name);
+            let section = file
+                .section_by_index(symbol.section_index().unwrap())
+                .unwrap();
+            let bytes = section
+                .data_range(symbol.address(), symbol.size())
+                .unwrap()
+                .unwrap();
+            u64::from_le_bytes(bytes.try_into().unwrap())
+        };
+        let sites = ["limen_emergency_hart0_fault", "limen_emergency_hart1_fault"].map(|name| {
+            let site = named(name);
+            assert_eq!(
+                file.section_by_index(site.section_index().unwrap())
+                    .unwrap()
+                    .kind(),
+                object::SectionKind::Text
+            );
+            site.address()
+        });
         assert_ne!(sites[0], sites[1]);
-        let (vector, section) = symbol(&|name| name == "limen_rv64_terminal_vector");
-        let (capture, _) = symbol(&|name| name == "limen_rv64_terminal_capture");
+        let boot = named("_major_stack_start").address()..named("_major_stack_end").address();
+        assert_eq!(boot.end - boot.start, 128 * 1024);
+        assert!(boot.start.is_multiple_of(16));
+        let (vector, capture) = match stack {
+            SharedStack::Emergency => (
+                named("limen_rv64_terminal_vector").address(),
+                named("limen_rv64_terminal_capture").address(),
+            ),
+            SharedStack::Secondary => (
+                pointer("LIMEN_TEST_RUNTIME_VECTOR"),
+                pointer("LIMEN_TEST_PANIC_CAPTURE"),
+            ),
+        };
+        let (vector, section) = text(vector);
+        let (capture, _) = text(capture);
         let instructions = section
             .data_range(vector.address(), vector.size())
             .unwrap()
@@ -207,76 +254,93 @@ impl Emergency {
             .windows(4)
             .enumerate()
             .filter(|(offset, bytes)| offset % 2 == 0 && *bytes == 0x1050_0073u32.to_le_bytes());
-        let park = vector.address() + wait.next().expect("Emergency WFI").0 as u64;
-        assert!(wait.next().is_none(), "ambiguous Emergency WFI");
+        let park = vector.address() + wait.next().expect("terminal WFI").0 as u64;
+        assert!(wait.next().is_none(), "ambiguous terminal WFI");
         Self {
             sites,
             vector: vector.address()..vector.address() + vector.size(),
             capture: capture.address()..capture.address() + capture.size(),
             park,
+            boot,
         }
     }
 
     fn observe(&self, path: &Path) -> usize {
         let trace = fs::read_to_string(path).unwrap();
-        let blocks: Vec<_> = trace
-            .lines()
-            .filter_map(|line| line.strip_prefix("Trace "))
-            .map(|record| {
-                let (hart, block) = record.split_once(": ").unwrap();
-                let (_, block) = block.split_once('[').unwrap();
-                let pc = block.split('/').nth(1).unwrap();
-                (
-                    hart.parse::<usize>().unwrap(),
-                    u64::from_str_radix(pc, 16).unwrap(),
-                )
-            })
-            .collect();
+        let mut winner = None;
+        let mut parked = [false; 2];
         for (hart, site) in self.sites.into_iter().enumerate() {
-            let leader = format!(
-                "riscv_cpu_do_interrupt: hart:{hart}, async:0, cause:0000000000000002, epc:0x"
+            // Ordinary interrupts already visited the runtime vector. Only
+            // count this hart's execution after its own linked nested fault.
+            let fault = format!(
+                "riscv_cpu_do_interrupt: hart:{hart}, async:0, cause:0000000000000002, epc:0x{site:x}, tval:0x0000000000000000, desc=illegal_instruction"
             );
-            let faults = trace
-                .lines()
-                .filter_map(|line| line.strip_prefix(&leader))
-                .filter_map(|line| {
-                    line.strip_suffix(", tval:0x0000000000000000, desc=illegal_instruction")
-                })
-                .filter(|pc| u64::from_str_radix(pc, 16) == Ok(site));
-            assert_eq!(
-                faults.count(),
-                1,
-                "missing distinct nested fault for hart {hart}"
+            let mut lines = trace.lines();
+            assert!(
+                lines.any(|line| line == fault),
+                "missing nested fault for hart {hart}"
             );
-            assert!(blocks.contains(&(hart, self.vector.start)));
+            let prefix = format!("Trace {hart}: ");
+            let mut entered = false;
+            for line in lines {
+                assert_ne!(line, fault, "repeated nested fault on hart {hart}");
+                let Some(record) = line.strip_prefix(&prefix) else {
+                    continue;
+                };
+                let (_, block) = record.split_once('[').unwrap();
+                let pc = u64::from_str_radix(block.split('/').nth(1).unwrap(), 16).unwrap();
+                if pc == self.vector.start {
+                    entered = true;
+                } else if pc == self.capture.start {
+                    assert!(entered);
+                    assert!(winner.replace(hart).is_none(), "duplicate terminal capture");
+                } else if pc == self.park {
+                    assert!(entered);
+                    parked[hart] = true;
+                }
+            }
+            assert!(entered, "missing terminal vector for hart {hart}");
         }
-        let [winner] = blocks
-            .iter()
-            .filter_map(|&(hart, pc)| (pc == self.capture.start).then_some(hart))
-            .collect::<Vec<_>>()[..]
-        else {
-            panic!("expected exactly one Emergency capture, observed {blocks:?}")
-        };
+        let winner = winner.expect("missing terminal capture");
         let loser = 1 - winner;
-        assert!(blocks.contains(&(loser, self.park)));
-        assert!(!blocks.contains(&(winner, self.park)));
+        assert!(parked[loser]);
+        assert!(!parked[winner]);
         winner
     }
 }
 
 #[test]
 fn two_native_faults_take_one_emergency_stack_and_park_the_other_hart() {
+    contend(SharedStack::Emergency);
+}
+
+#[test]
+fn only_one_hart_can_claim_the_original_boot_stack_after_handoff() {
+    contend(SharedStack::Secondary);
+}
+
+fn contend(stack: SharedStack) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../..")
         .canonicalize()
         .unwrap();
     let profile = env::var("LIMEN_TEST_PROFILE").unwrap();
-    let directory = root.join(".integration").join(OWNERSHIP).join(profile);
+    let (owner, mode, marker, name, vector) = match stack {
+        SharedStack::Emergency => (OWNERSHIP, "race", RACE, "emergency", "emergency_vector"),
+        SharedStack::Secondary => (
+            "runtime-secondary",
+            "secondary",
+            "OBS runtime-terminal Secondary contention: original boot stack armed",
+            "secondary",
+            "runtime_vector",
+        ),
+    };
+    let directory = root.join(".integration").join(owner).join(profile);
     evidence::fresh(&directory).unwrap();
     let image = linked_guest(&root, &directory, OWNERSHIP);
-    let expected = Emergency::linked(&image);
+    let expected = Contention::linked(&image, stack);
     let hash = evidence::digest(&image).unwrap();
-    let trace = directory.join("emergency.trace");
+    let trace = directory.join(format!("{name}.trace"));
     let filter = format!(
         "{:#x}..{:#x},{:#x}..{:#x}",
         expected.vector.start,
@@ -286,20 +350,27 @@ fn two_native_faults_take_one_emergency_stack_and_park_the_other_hart() {
     );
     let mut command = machine::prepare(&image, platform::Purpose::Test, &directory, true).unwrap();
     command
-        .args(["-append", "limen.runtime-panic-ownership=race"])
+        .args(["-append", &format!("limen.runtime-panic-ownership={mode}")])
         .args(["-d", "int,exec,nochain", "-dfilter", &filter, "-D"])
         .arg(&trace);
-    let shutdown = run_fault(&mut command, &directory);
+    let shutdown = run_fault(&mut command, &directory, true);
     assert!(shutdown.guest);
     assert_eq!(shutdown.reason, "guest-shutdown");
     let winner = expected.observe(&trace);
-    verify_fault(&directory, RACE, expected.sites[winner], None, ROUND_TRIP);
+    verify_fault(
+        &directory,
+        marker,
+        expected.sites[winner],
+        matches!(stack, SharedStack::Secondary).then_some(&expected.boot),
+        ROUND_TRIP,
+    );
     assert_eq!(evidence::digest(&image).unwrap(), hash);
     evidence::json(
         &directory.join("observation.json"),
         &serde_json::json!({
             "image_sha256": hash, "fault_pcs": expected.sites, "interrupted_sp": 0,
-            "emergency_vector": expected.vector.start, "capture_hart": winner,
+            (vector): expected.vector.start, "capture_hart": winner,
+            "stack": name, "boot_stack": expected.boot,
             "park_hart": 1 - winner, "park_pc": expected.park, "shutdown": shutdown
         }),
     )
@@ -334,7 +405,7 @@ fn observe(test: &str, normal_marker: &str, cases: &[(&str, &str, bool)]) {
         evidence::fresh(&fault).unwrap();
         let mut command = machine::prepare(&image, platform::Purpose::Test, &fault, true).unwrap();
         command.args(["-append", &format!("limen.{test}={name}")]);
-        let shutdown = run_fault(&mut command, &fault);
+        let shutdown = run_fault(&mut command, &fault, false);
         assert!(shutdown.guest);
         assert_eq!(shutdown.reason, "guest-shutdown");
         verify_fault(&fault, marker, pc, local.then_some(&panic), normal_marker);

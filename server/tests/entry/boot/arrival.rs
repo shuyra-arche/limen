@@ -30,3 +30,31 @@ fn refusal_cannot_satisfy_a_required_processor_or_reopen_it() {
     missing.record(Delivery::Accepted);
     assert_eq!(missing.ready(true), None);
 }
+
+#[test]
+fn concurrent_arrivals_share_one_entry_across_an_uncertain_wake() {
+    use std::{sync::Barrier, thread};
+
+    let arrival = Arrival::new();
+    let start = Barrier::new(3);
+    thread::scope(|scope| {
+        let enter = || {
+            start.wait();
+            arrival.enter()
+        };
+        let first = scope.spawn(enter);
+        let second = scope.spawn(enter);
+        start.wait();
+        arrival.record(Delivery::Unknown);
+        assert_ne!(first.join().unwrap(), second.join().unwrap());
+    });
+
+    // Entry alone still leaves the required peer outstanding. Optional
+    // progress and a later delivery observation cannot grant another entry.
+    assert_eq!(arrival.ready(true), None);
+    assert_eq!(arrival.ready(false), Some(true));
+    assert!(!arrival.enter());
+    arrival.resident();
+    assert_eq!(arrival.ready(true), Some(true));
+    assert!(!arrival.enter());
+}
