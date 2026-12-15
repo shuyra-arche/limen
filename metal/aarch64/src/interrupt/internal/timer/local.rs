@@ -2,7 +2,7 @@
 
 use core::time::Duration;
 
-use super::{Failure, ReceptionFailure, State, VirtualTimer};
+use super::{Failure, ReceptionFailure, VirtualTimer, recovery::Pending};
 use {
     crate::interrupt::gic::{
         cpu_interface::CpuInterface,
@@ -62,6 +62,14 @@ impl<'scope, 'tree, 'map> LocalTimer<'scope, 'tree, 'map> {
             .retry_interrupt(self.receiver, receipt, delay, next_wait)
     }
 
+    fn pending_work(&self) -> Result<Option<Pending>, ReceptionFailure> {
+        let state = self
+            .timer
+            .checked_state()
+            .map_err(ReceptionFailure::Comparator)?;
+        Pending::resolve(state, self.receiver.state()).map_err(ReceptionFailure::Receiver)
+    }
+
     fn received(&self) -> Result<(), ReceptionFailure> {
         self.receiver
             .destination()
@@ -103,34 +111,21 @@ unsafe impl AbsoluteTimer for LocalTimer<'_, '_, '_> {
     }
 
     fn pending_effect(&self) -> Result<Option<TimerEffect>, Self::Failure> {
-        let effect = self
-            .timer
-            .pending_effect()
-            .map_err(ReceptionFailure::Comparator)?;
-        if self.receiver.state() != Reception::Empty {
-            if matches!(self.timer.state(), State::Idle | State::Masking(_)) {
-                return Ok(Some(TimerEffect::Clearing));
-            }
-            return Err(ReceptionFailure::Receiver(GicFailure::Busy));
-        }
-        Ok(effect)
+        Ok(self.pending_work()?.map(Pending::effect))
     }
 
     fn confirm_effect(&mut self) -> Result<(), Self::Failure> {
-        let effect = self
-            .pending_effect()?
+        let pending = self
+            .pending_work()?
             .ok_or(ReceptionFailure::Comparator(Failure::Busy))?;
-        if self
-            .timer
-            .pending_effect()
-            .map_err(ReceptionFailure::Comparator)?
-            .is_some()
-        {
+        // The exclusive pair cannot change between selection and confirmation.
+        // Native confirmation still checks the original PE and reads the hardware.
+        if let Pending::Comparator(_) = pending {
             self.timer
                 .confirm_effect()
                 .map_err(ReceptionFailure::Comparator)?;
         }
-        if effect == TimerEffect::Clearing
+        if pending.effect() == TimerEffect::Clearing
             && let Some(stopped) = self.timer.stopped_ppi()
         {
             let mut claim = self
