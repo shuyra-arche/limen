@@ -194,6 +194,7 @@ unsafe impl boot::Platform<4> for Machine {
                 .covers(extent(backing.start as u64, backing.end as u64))
         );
         let major_stack = boot.stack_range();
+        boot::observer::record_boot_stack(major_stack.clone());
         assert!(major_stack.end <= backing.start || backing.end <= major_stack.start);
         assert!(backing.start.is_multiple_of(PAGE) && backing.end.is_multiple_of(PAGE));
         let startup = uefi_fixture::inspect(boot, &view);

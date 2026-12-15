@@ -69,6 +69,7 @@ pub(super) fn fund(
         unsafe { Counter::admit::<guest::CounterRegister>(timebase, boot.processor() as u64) }
             .unwrap();
     assert!(clock.clock().sample().is_some());
+    observer::record_boot_stack(boot.stack_range());
     let early_stack = boot
         .exclusions()
         .entries()

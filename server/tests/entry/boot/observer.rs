@@ -26,7 +26,7 @@ use core::{
     mem::MaybeUninit,
     sync::atomic::{
         AtomicBool, AtomicUsize,
-        Ordering::{Acquire, Release},
+        Ordering::{AcqRel, Acquire, Release},
     },
 };
 use metal::{
@@ -69,6 +69,21 @@ static mut PROBE: MaybeUninit<Probe> = MaybeUninit::uninit();
 /// Publish once before founding. The native start publishes both records.
 pub unsafe fn observe(probe: Probe) {
     unsafe { (&mut *(&raw mut PROBE)).write(probe) };
+}
+
+static BOOT_TOP: AtomicUsize = AtomicUsize::new(0);
+
+fn secondary() -> usize {
+    // The native entry ABI exposes a transparent atomic word. Observe the
+    // actual claim without changing it or borrowing the stack it describes.
+    let word = core::ptr::from_ref(&metal::processor::entry::SECONDARY);
+    unsafe { &*word.cast::<AtomicUsize>() }.load(Acquire)
+}
+
+pub fn record_boot_stack(stack: core::ops::Range<usize>) {
+    assert_eq!(stack.len(), metal::processor::treaty::stack::BOOT);
+    assert_eq!(secondary(), 0);
+    assert_eq!(BOOT_TOP.swap(stack.end, AcqRel), 0);
 }
 
 static MINOR_ATTACHED: AtomicUsize = AtomicUsize::new(0);
@@ -166,6 +181,7 @@ pub(super) fn inspect(
     routes: &'static crate::basis::pend::PendPool<crate::units::request::Grant>,
     cage: &'static crate::basis::cage::CageOwner,
 ) {
+    assert_eq!(secondary(), 0);
     let [sample, second] = unsafe { WORK };
     let (work, work_object) = sample.unwrap();
     static mut REVERSED: MaybeUninit<StartupRoute> = MaybeUninit::uninit();
@@ -254,6 +270,9 @@ pub(super) fn sealed(d: Dispatch, replay: Result<(), participation::Error>) {
     (first.platform.check_context)();
     assert_eq!(replay, Err(participation::Error::Gone));
     assert!(!d.set.on_mapped_minor());
+    let top = BOOT_TOP.load(Acquire);
+    assert_ne!(top, 0);
+    assert_eq!(secondary(), top);
     assert_eq!(
         d.set.resident_stack_range().unwrap().start,
         first.platform.primary_stack
@@ -297,6 +316,7 @@ pub(crate) fn idle(d: Dispatch) {
     assert_eq!(resident.len(), metal::processor::treaty::stack::DISPATCHER);
     let stack = resident.start;
     assert_eq!(stack, (first.platform.local_stack)());
+    assert_eq!(secondary(), BOOT_TOP.load(Acquire));
     let peer = stack != first.platform.primary_stack;
     assert_eq!(
         d.set.on_mapped_minor(),

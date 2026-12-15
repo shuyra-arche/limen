@@ -1,6 +1,8 @@
-//! Two real harts prove exclusive supply and contend for Emergency.
+//! Two harts contend for Emergency before handoff or the armed boot stack after it.
 use core::{
     arch::{asm, naked_asm},
+    mem::MaybeUninit,
+    ops::Range,
     sync::atomic::{
         AtomicBool, AtomicU64, AtomicUsize,
         Ordering::{AcqRel, Acquire, Release},
@@ -16,10 +18,26 @@ use {
         boot::treaty::write,
         interrupt::treaty::reception::supervisor::Cause,
         processor::treaty::{
-            InstallError, Interrupt, LaunchRecord, PanicStack, RuntimeTrap, Sources, Stack, Startup,
+            Dispatchers, InstallError, Interrupt, LaunchRecord, PanicStack, RuntimeEntry,
+            RuntimeTrap, Sources, Stack, Startup, arm_secondary, stack,
         },
     },
 };
+
+// Let the external observer locate the actual provider functions in this
+// linked ELF without depending on Rust symbol mangling.
+use metal::processor::{
+    entry::riscv64::{LocalPanic, Terminal, Vector},
+    execution::riscv64::Execution,
+};
+use metal_platform::qemu::riscv64::{SupervisorExecution, SupervisorTerminal};
+
+#[used(linker)]
+#[unsafe(no_mangle)]
+static LIMEN_TEST_RUNTIME_VECTOR: Vector = SupervisorExecution::VECTOR;
+#[used(linker)]
+#[unsafe(no_mangle)]
+static LIMEN_TEST_PANIC_CAPTURE: LocalPanic = SupervisorTerminal::LOCAL_PANIC;
 
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static MINOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
@@ -83,14 +101,24 @@ fn receive(_: &(), interrupt: Interrupt<'_>) {
     RECEIVED[hart].store(true, Release);
 }
 
-fn race_requested(boot: &Boot<'_>) -> bool {
+enum Scenario {
+    Ordinary,
+    Emergency,
+    Secondary,
+}
+
+fn scenario(boot: &Boot<'_>) -> Scenario {
     let tree = boot.device_tree_description().expect("test DTB");
     let mut nodes = tree.nodes();
     let root = nodes.next().expect("test DTB root").id();
-    nodes
+    match nodes
         .find(|node| node.parent_id() == Some(root) && node.name() == b"chosen")
         .and_then(|chosen| chosen.property(b"bootargs").unwrap())
-        == Some(b"limen.runtime-panic-ownership=race\0")
+    {
+        Some(b"limen.runtime-panic-ownership=race\0") => Scenario::Emergency,
+        Some(b"limen.runtime-panic-ownership=secondary\0") => Scenario::Secondary,
+        _ => Scenario::Ordinary,
+    }
 }
 
 #[unsafe(naked)]
@@ -134,7 +162,7 @@ fn await_fault(fault: unsafe extern "C" fn() -> !) -> ! {
         core::hint::spin_loop();
     }
     // With no returnable stack and scratch busy, the real Runtime vector
-    // must contend for the Emergency stack. No test trap handler is installed.
+    // selects the shared terminal stack. No test trap handler is installed.
     unsafe { fault() }
 }
 
@@ -186,8 +214,8 @@ fn minor(hart: usize, expected: usize) -> ! {
 }
 
 pub(super) fn check(boot: Boot<'_>) {
-    let contend = race_requested(&boot);
-    CONTEND.store(contend, Release);
+    let mode = scenario(&boot);
+    CONTEND.store(!matches!(mode, Scenario::Ordinary), Release);
     let major = boot.processor();
     let peer = (0..2).find(|hart| *hart != major).unwrap();
     assert!(boot.riscv_cpus().cpu(peer as u64).unwrap().enabled());
@@ -209,12 +237,40 @@ pub(super) fn check(boot: Boot<'_>) {
     assert!(RECEIVED[peer].load(Acquire));
     assert_eq!(controls(), after);
     round(major);
-    if contend {
-        write("OBS runtime-terminal Emergency contention: both Runtime vectors installed\n");
-        RACING.store(true, Release);
-        race();
+    match mode {
+        Scenario::Ordinary => {}
+        Scenario::Emergency => {
+            write("OBS runtime-terminal Emergency contention: both Runtime vectors installed\n");
+            RACING.store(true, Release);
+            race();
+        }
+        Scenario::Secondary => handoff(boot.stack_range()),
     }
     write(
         "PASS runtime-panic-ownership: real duplicate refused; both independent runtimes returned\n",
     );
+}
+
+fn handoff(boot: Range<usize>) -> ! {
+    static mut STACK: Stack<{ stack::DISPATCHER }> = Stack::new();
+    static mut SET: Dispatchers<(), 1> = Dispatchers::new();
+    static mut ENTRY: MaybeUninit<RuntimeEntry<Range<usize>>> = MaybeUninit::uninit();
+
+    // Only the original hart prepares this independent stack. The peer
+    // waits on its own stack. No boot frame or borrow survives the switch.
+    unsafe {
+        let set = &mut *(&raw mut SET);
+        set.supply(0, &mut *(&raw mut STACK)).ok().unwrap();
+        let entry = (&mut *(&raw mut ENTRY)).write(RuntimeEntry::new(arm_and_race, boot));
+        set.bind().run(entry).unwrap()
+    }
+}
+
+fn arm_and_race(boot: &'static Range<usize>) -> ! {
+    // Both harts retain the same Bare image. The boot processor has left
+    // the original stack permanently and no terminal claim has run yet.
+    assert!(unsafe { arm_secondary(boot.clone()) });
+    write("OBS runtime-terminal Secondary contention: original boot stack armed\n");
+    RACING.store(true, Release);
+    race()
 }
