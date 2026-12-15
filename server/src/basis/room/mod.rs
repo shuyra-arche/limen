@@ -11,16 +11,17 @@ mod occupancy;
 mod participation;
 
 pub use admission::Admissions;
+pub(crate) use admission::Processors;
 pub(crate) use admission::ready::DispatchCandidate;
 pub use admission::ready::IdleObservation;
 use admission::ready::ReadyIndex;
 use admission::{AdmissionStore, LeaveRequest, Placement};
-pub(crate) use admission::{LeaveDestination, Processors};
 pub use fund::{ChargeSettlement, PeriodKey, PeriodRecord, PeriodSettlement};
 pub(crate) use fund::{FundedDeparture, FundedStack, Schedule};
 use identity::OccupancyId;
 pub(crate) use identity::ParticipationId;
 pub use identity::{AdmissionId, FundId, Occupancy, Participation};
+pub(crate) use occupancy::{LeaveDestination, PreparedLeave};
 use participation::ParticipantStore;
 pub use participation::Participants;
 

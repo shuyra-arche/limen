@@ -7,13 +7,13 @@ use std::boxed::Box;
 mod unit_roots;
 
 type Material = Box<u64>;
-type TestRecords = Records<u8, Material, Option<Material>>;
+type TestRecords = PoolState<u8, Material, Option<Material>>;
 
 fn records<const N: usize>() -> (TestRecords, *const u64) {
     let material = Box::new(73);
     let address = core::ptr::from_ref(&*material);
     let storage = Box::leak(Box::new([const { Record::EMPTY }; N]));
-    (Records::initialize(Some(material), storage), address)
+    (PoolState::initialize(Some(material), storage), address)
 }
 
 fn publish<B: 'static, M: 'static, S>(
@@ -127,7 +127,7 @@ fn cancelling_final_generation_returns_material_and_permanently_retires_slot() {
         assert_eq!(core::ptr::from_ref(&*material), address);
         assert!(supply.replace(material).is_none());
     });
-    assert!(matches!(units.records[0].state, State::Retired));
+    assert!(matches!(units.records[0].state, RecordState::Retired));
     assert_eq!(units.retired, 1);
     assert_eq!(units.vacant(), Err(Error::IdentityExhausted));
     assert_eq!(reserve(&mut units).err(), Some(Error::IdentityExhausted));
@@ -342,7 +342,7 @@ fn accepted_completion_retains_record_after_last_external_grant() {
 /// Actual logical identities for Room tests; no native execution material or receipt.
 pub(crate) fn room_units<const N: usize>() -> (Pool<(), (), ()>, [UnitId; N]) {
     let storage = Box::leak(Box::new([const { Record::EMPTY }; N]));
-    let mut units = Records::initialize((), storage);
+    let mut units = PoolState::initialize((), storage);
     let ids = core::array::from_fn(|_| {
         let preparation = units.reserve_with(|_| Ok(())).unwrap();
         units.commit_reserved(preparation, (), Origin::default())
@@ -694,7 +694,7 @@ fn first_admission_keeps_its_exact_position_through_capacity_rejection() {
     };
     use metal::processor::treaty::{DispatchIdentity, ProcessorId};
     let storage = Box::leak(Box::new([const { Record::EMPTY }; 2]));
-    let mut units = Records::<KernelBinding<(), ()>, (), ()>::initialize((), storage);
+    let mut units = PoolState::<KernelBinding<(), ()>, (), ()>::initialize((), storage);
     let major = ProcessorId::new(13);
     let peer = ProcessorId::new(1301);
     let first = Box::leak(Box::new(FirstAdmission::new()));

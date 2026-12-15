@@ -7,7 +7,7 @@ use crate::cross::holding::{
 use crate::{
     basis::{
         room::{self, AdmissionId, Class, Room, RoomState},
-        unit::{self, KernelBinding, Pool, Records, UnitId, UnitPermit, UnitRights},
+        unit::{self, KernelBinding, Pool, PoolState, UnitId, UnitPermit, UnitRights},
     },
     cross::holding::HoldingSource,
     utils::sync::treaty::{TurnAcquireError, TurnMode},
@@ -89,7 +89,7 @@ pub fn submit<Entry, Native, Material, Supply>(
 }
 
 pub(crate) fn submit_held<Entry, Native, Material, Supply>(
-    units: &mut Records<KernelBinding<Entry, Native>, Material, Supply>,
+    units: &mut PoolState<KernelBinding<Entry, Native>, Material, Supply>,
     room: &mut RoomState,
     unit: UnitId,
 ) -> Result<AdmissionId, Error> {

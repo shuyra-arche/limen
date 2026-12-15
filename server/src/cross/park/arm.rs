@@ -214,7 +214,7 @@ fn arm_wait<const C: usize, const M: usize, const D: usize>(
     let prepare = reserve_members(held, wait, candidates, tock_use).and_then(|()| {
         held.access(&room.state)
             .expect("Room")
-            .request_leave(original, LeaveDestination::Observe(wait))?;
+            .request_leave(original, LeaveDestination::observe(wait))?;
         Ok(())
     });
 

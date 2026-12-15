@@ -6,7 +6,7 @@ pub use observation::ObserverStorage;
 use observation::Observers;
 pub(crate) use observation::{Observation, ObservationLocator};
 
-use super::{Error, Pool, Record, Records, State, UnitId, UnitPermit};
+use super::{Error, Pool, PoolState, Record, RecordState, UnitId, UnitPermit};
 use crate::{
     basis::pend::{HoldingAccess, WeakGrant},
     utils::identity::treaty::Slot,
@@ -145,7 +145,7 @@ impl<B, M> Record<B, M> {
         if N == 0
             || Slot::new(N - 1).is_none()
             || self.generation.is_some()
-            || !matches!(self.state, State::Vacant(None))
+            || !matches!(self.state, RecordState::Vacant(None))
             || !matches!(&self.inspection.grants, Grants::Inline(grants) if grants.iter().all(Option::is_none))
         {
             return Err(storage);
@@ -164,7 +164,7 @@ impl<B, M> Record<B, M> {
     }
 }
 
-impl<B: 'static, M: 'static, S> Records<B, M, S> {
+impl<B: 'static, M: 'static, S> PoolState<B, M, S> {
     /// A private candidate is not a live Unit. The record owner checks
     /// either the next free identity or the already consumed reservation.
     pub(crate) fn check_initial_inspect(

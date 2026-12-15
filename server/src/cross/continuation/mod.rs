@@ -56,7 +56,7 @@ pub(in crate::cross) const fn settlement_nodes(has_nest: bool, has_cage: bool) -
 pub(in crate::cross) fn with_unit_room<B, M, S, R, E>(
     units: &unit::Pool<B, M, S>,
     room: &room::Room,
-    operation: impl FnOnce(&mut unit::Records<B, M, S>, &mut room::RoomState) -> Result<R, E>,
+    operation: impl FnOnce(&mut unit::PoolState<B, M, S>, &mut room::RoomState) -> Result<R, E>,
 ) -> Result<R, E>
 where
     E: From<TurnAcquireError> + From<room::Error>,

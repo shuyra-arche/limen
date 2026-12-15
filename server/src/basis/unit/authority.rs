@@ -3,7 +3,7 @@
 /// Only the actual issuer may create an independent root.
 pub(in crate::basis) struct IssueSeal(());
 
-use super::{End, Error, Pool, Records, UnitCustody, UnitId};
+use super::{End, Error, Pool, PoolState, UnitCustody, UnitId};
 use crate::basis::pend::Derivation;
 use crate::{
     basis::{
@@ -95,7 +95,7 @@ impl From<TurnAcquireError> for PermitError {
     }
 }
 
-impl<B: 'static, M: 'static, S> Records<B, M, S> {
+impl<B: 'static, M: 'static, S> PoolState<B, M, S> {
     pub(super) fn check_grant_capacity(
         &mut self,
         unit: UnitId,
@@ -220,12 +220,7 @@ impl<B: 'static, M: 'static, S> Pool<B, M, S> {
         plan.acquire(mode, |held| {
             let object = object.publish_with(home, held, |held| {
                 let units = held.access(&self.state).expect("Unit owner");
-                units.require_live(unit)?;
-                let record = units.record(unit)?;
-                if record.hosted {
-                    return Err(Error::Custody.into());
-                }
-                record.hosted = true;
+                units.unit(unit)?.delegate()?;
                 Ok::<_, PermitError>(UnitCustody(unit))
             })?;
             Ok(PublishedUnit { object })

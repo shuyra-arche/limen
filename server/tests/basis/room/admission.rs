@@ -91,7 +91,7 @@ fn unit_index_and_free_chain_preserve_exact_identity_and_fifo() {
         assert_eq!(candidate.unit(), expected);
         let occupied = state.occupy_candidate(candidate, false).unwrap();
         state
-            .request_leave(occupied, LeaveDestination::Release)
+            .request_leave(occupied, LeaveDestination::RELEASE)
             .unwrap();
         state.commit_leave(occupied).unwrap();
     }
@@ -137,7 +137,7 @@ fn final_admission_ordinal_does_not_block_original_settlement() {
     let candidate = state.nominate(processor).unwrap().unwrap();
     let original = state.occupy_candidate(candidate, false).unwrap();
     state
-        .request_leave(original, LeaveDestination::Release)
+        .request_leave(original, LeaveDestination::RELEASE)
         .unwrap();
     state.commit_leave(original).unwrap();
     assert!(state.admissions.tree.is_empty());

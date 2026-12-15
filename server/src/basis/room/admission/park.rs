@@ -139,21 +139,6 @@ impl RoomState {
         Ok(())
     }
 
-    pub(crate) fn park_call(&mut self, call: Occupancy) -> Result<(), Error> {
-        self.check_unfunded(call)?;
-        self.check_continuing(call)?;
-        let slot = self.active(call)?;
-        let next = call.id.0.checked_add(1).ok_or(Error::IdentityExhausted)?;
-        let Placement::Occupied { leave, .. } = &mut self.admissions.get_mut(slot).placement else {
-            unreachable!("original occupied Call")
-        };
-        *leave = Some(LeaveRequest::Wait {
-            park: Park::Call,
-            next: super::super::OccupancyId(next),
-        });
-        Ok(())
-    }
-
     fn call_placement(&self, call: Occupancy) -> Result<Placement, Error> {
         let entry = self
             .admissions

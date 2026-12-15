@@ -274,7 +274,7 @@ impl<'a> Stopped<'a> {
             let pending = deadlines
                 .reserve(self.occupancy, state.deadline)
                 .map_err(|_| Error::Capacity)?;
-            room.request_leave(self.occupancy, LeaveDestination::Wait(pending.id()))?;
+            room.request_leave(self.occupancy, LeaveDestination::wait(pending.id()))?;
             let registration = pending.commit();
             room.vacate(receipt).expect("original fault receipt");
             self.slot.arm(

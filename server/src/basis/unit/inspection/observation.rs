@@ -1,6 +1,6 @@
 //! Source-local registration and retention for completion observations.
 
-use super::super::{Error, Record, Records, UnitId};
+use super::super::{Error, PoolState, Record, UnitId};
 use crate::{
     basis::{
         pend::{RegisteredUse, Registration},
@@ -101,7 +101,7 @@ impl Observers {
     }
 }
 
-impl<B: 'static, M: 'static, S> Records<B, M, S> {
+impl<B: 'static, M: 'static, S> PoolState<B, M, S> {
     pub(crate) fn prepare_observation(&mut self, unit: UnitId) -> Result<Slot, Error> {
         match &self.record(unit)?.inspection.observers {
             Observers::Inline(None) => Ok(Slot::new(0).expect("inline position")),

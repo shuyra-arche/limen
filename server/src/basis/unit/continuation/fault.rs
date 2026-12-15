@@ -1,5 +1,5 @@
 //! Prepaid continuation metadata for one Unit, across actual departures.
-use super::super::{Error, Pool, State, UnitId};
+use super::super::{Error, Pool, UnitId};
 use crate::basis::unit::KernelBinding;
 use {
     crate::{
@@ -329,14 +329,12 @@ impl<Entry: 'static, Native: 'static, Material: 'static, Supply>
         let (units, state) = held
             .access_pair(&self.state, &slot.0)
             .expect("Unit and original fault protection");
-        let State::Living(bound) = &mut units.record(unit)?.state else {
-            return Err(Error::NotLive);
-        };
-        assert!(bound.binding.fault.is_none(), "validated unbound Unit");
+        let (binding, _) = units.unit(unit)?.living()?;
+        assert!(binding.fault.is_none(), "validated unbound Unit");
         if state.is_some() {
             return Err(Error::Capacity);
         }
-        bound.binding.fault = Some(slot);
+        binding.fault = Some(slot);
         *state = Some(FaultContinuation {
             unit,
             span,
@@ -358,17 +356,15 @@ impl<Entry: 'static, Native: 'static, Material: 'static, Supply>
         let (units, state) = held
             .access_pair(&self.state, &slot.0)
             .expect("Unit and original fault protection");
-        let State::Ending { execution, .. } = &mut units.record(unit)?.state else {
-            return Err(Error::NotEnding);
-        };
-        let Some(original) = execution.binding.fault else {
+        let binding = units.unit(unit)?.ending_binding()?;
+        let Some(original) = binding.fault else {
             return Ok(());
         };
         if !core::ptr::eq(original, slot) {
             return Err(Error::Gone);
         }
         assert!(state.is_some_and(|record| record.unit == unit));
-        execution.binding.fault = None;
+        binding.fault = None;
         *state = None;
         Ok(())
     }

@@ -1,7 +1,7 @@
 //! Direct supervision edges, prepaid independently at each supervisor record.
 use core::cmp::Ordering;
 
-use super::{Error, Pool, Record, Records, State, UnitId};
+use super::{Error, Lifecycle, Pool, PoolState, Record, UnitId};
 use crate::utils::{
     identity::treaty::Slot,
     index::{Link, Tree},
@@ -208,7 +208,7 @@ impl Members {
 
 impl<Binding: 'static, Material: 'static, Supply> Pool<Binding, Material, Supply> {
     pub fn origin(&self, unit: UnitId) -> Result<Origin, Error> {
-        self.state.acquire(|units| Ok(units.record(unit)?.origin))?
+        self.state.acquire(|units| Ok(units.unit(unit)?.origin))?
     }
 
     /// Sample the first outstanding direct member.
@@ -233,21 +233,19 @@ impl<Binding: 'static, Material: 'static, Supply> Pool<Binding, Material, Supply
     pub fn drained(&self, supervisor: UnitId) -> Result<bool, Error> {
         self.state.acquire(|units| {
             let record = units.record(supervisor)?;
-            Ok(!matches!(record.state, State::Living(_)) && record.members.is_empty())
+            Ok(record.unit()?.lifecycle() != Lifecycle::Living && record.members.is_empty())
         })?
     }
 }
 
-impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Supply> {
+impl<Binding: 'static, Material: 'static, Supply> PoolState<Binding, Material, Supply> {
     pub(crate) fn check_origin(&mut self, origin: Origin) -> Result<(), Error> {
         if let Some(creator) = origin.creator {
             self.require_live(creator)?;
         }
         if let Some(supervisor) = origin.supervisor {
             let parent = self.record(supervisor)?;
-            if !matches!(parent.state, State::Living(_)) {
-                return Err(Error::NotLive);
-            }
+            parent.unit()?.living()?;
             if !parent.members.has_capacity() {
                 return Err(Error::Capacity);
             }

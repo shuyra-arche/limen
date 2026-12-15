@@ -66,21 +66,17 @@ pub(super) struct Admission {
     pub(super) started: bool,
 }
 
+/// Only Ready and Wait need a successor. Preparation carries () until the
+/// original occupancy has been checked and Room can issue its next identity.
 #[derive(Clone, Copy)]
-pub(crate) enum LeaveDestination {
-    Ready,
-    Wait(DeadlineId),
-    Observe(TockId),
-    Release,
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum LeaveRequest {
-    Ready(OccupancyId),
-    Wait { park: Park, next: OccupancyId },
+pub(super) enum Leave<N> {
+    Ready(N),
+    Wait { park: Park, next: N },
     End,
     Release,
 }
+
+pub(super) type LeaveRequest = Leave<OccupancyId>;
 
 /// Requesting a leave does not relinquish an Occupancy. Only Vacate
 /// can move a parked Occupancy to Waiting.

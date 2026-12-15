@@ -317,7 +317,7 @@ pub(in crate::cross::park) fn wait_until<const N: usize>(
             return Ok(None);
         }
         let pending = deadlines.reserve(occupancy, count)?;
-        room.request_leave(occupancy, LeaveDestination::Wait(pending.id()))?;
+        room.request_leave(occupancy, LeaveDestination::wait(pending.id()))?;
         pending.commit();
         Ok(Some(context))
     })??;

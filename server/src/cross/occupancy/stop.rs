@@ -191,7 +191,7 @@ pub unsafe fn stop_preempted_with_permit<'a>(
                 if !leave.suspended() {
                     return Err(Error::Busy);
                 }
-                room.request_leave(original, LeaveDestination::Release)?;
+                room.request_leave(original, LeaveDestination::RELEASE)?;
                 room.vacate(leave).expect("validated native departure");
                 local.settle(leave);
             } else {

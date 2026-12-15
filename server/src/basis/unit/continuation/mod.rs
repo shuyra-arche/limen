@@ -15,7 +15,8 @@ pub use stack::Stacks;
 pub(crate) use stack::{FundedWaitOutcome, FundedWaitReply};
 
 use super::{
-    End, Error, KernelBinding, Origin, Pool, Record, Records, State, UnitId, pool::Reservation,
+    End, Error, Execution, KernelBinding, Origin, Phase, Pool, PoolState, Record, UnitId,
+    pool::Reservation,
 };
 use stack::{StackLease, StackPool};
 
@@ -56,7 +57,7 @@ impl<'a> WaitRecipient<'a> {
 /// Concrete native storage: its record owns a real continuation lease.
 pub type UnitRecord<Binding> = Record<Binding, Resident>;
 pub type KernelPool<Binding> = Pool<Binding, Resident, StackPool>;
-pub(crate) type Units<Binding> = Records<Binding, Resident, StackPool>;
+pub(crate) type Units<Binding> = PoolState<Binding, Resident, StackPool>;
 pub(crate) type UnitReservation = Reservation<Resident>;
 
 impl<Binding: 'static> Units<Binding> {
@@ -113,10 +114,8 @@ impl<Binding: 'static> Units<Binding> {
         &mut self,
         id: UnitId,
     ) -> Result<&'static FundedWaitReply, Error> {
-        match &self.record(id)?.state {
-            State::Living(bound) => Ok(bound.material.stack.funded_wait_reply()),
-            _ => Err(Error::NotLive),
-        }
+        let (_, material) = self.unit(id)?.living()?;
+        Ok(material.stack.funded_wait_reply())
     }
 
     /// Complete only the checked live Unit's original funded departure.
@@ -128,27 +127,20 @@ impl<Binding: 'static> Units<Binding> {
     }
 
     pub(crate) fn stack_range(&mut self, id: UnitId) -> Result<core::ops::Range<usize>, Error> {
-        match &self.record(id)?.state {
-            State::Living(bound)
-            | State::Ending {
-                execution: bound, ..
-            } => Ok(bound.material.stack.range()),
-            _ => Err(Error::NotLive),
+        match &self.unit(id)?.execution {
+            Execution::Held { material, .. } => Ok(material.stack.range()),
+            Execution::Released(_) => Err(Error::NotLive),
         }
     }
 
     pub(crate) fn live(&mut self, id: UnitId) -> Result<(&Binding, &'static Continuation), Error> {
-        match &mut self.record(id)?.state {
-            State::Living(bound) => Ok((&bound.binding, bound.material.stack.context())),
-            _ => Err(Error::NotLive),
-        }
+        let (binding, material) = self.unit(id)?.living()?;
+        Ok((binding, material.stack.context()))
     }
 
     fn resume(&mut self, id: UnitId) -> Result<&mut Option<Resume>, Error> {
-        match &mut self.record(id)?.state {
-            State::Living(bound) => Ok(&mut bound.material.resume),
-            _ => Err(Error::NotLive),
-        }
+        let (_, material) = self.unit(id)?.living()?;
+        Ok(&mut material.resume)
     }
 
     pub(crate) fn retain_stack(&mut self, id: UnitId) -> Result<(), Error> {
@@ -160,7 +152,7 @@ impl<Binding: 'static> Units<Binding> {
     /// across withdrawal and any subsequent admission.
     pub(crate) fn has_continuation(&mut self, id: UnitId) -> Result<bool, Error> {
         Ok(
-            matches!(&self.record(id)?.state, State::Living(bound) if bound.material.resume.is_some()),
+            matches!(&self.unit(id)?.execution, Execution::Held { material, phase: Phase::Living, .. } if material.resume.is_some()),
         )
     }
 
@@ -169,12 +161,17 @@ impl<Binding: 'static> Units<Binding> {
     }
 
     pub(crate) fn wait_destination(&mut self, id: UnitId) -> Result<WaitDestination<'_>, Error> {
-        match &mut self.record(id)?.state {
-            State::Living(bound) => {
-                WaitRecipient::check(&mut bound.material.resume).map(WaitDestination::Receive)
-            }
-            State::Ending { .. } => Ok(WaitDestination::SettleOnly),
-            _ => Err(Error::Gone),
+        match &mut self.unit(id)?.execution {
+            Execution::Held {
+                phase: Phase::Living,
+                material,
+                ..
+            } => WaitRecipient::check(&mut material.resume).map(WaitDestination::Receive),
+            Execution::Held {
+                phase: Phase::Ending(_),
+                ..
+            } => Ok(WaitDestination::SettleOnly),
+            Execution::Released(_) => Err(Error::Gone),
         }
     }
 
@@ -192,12 +189,17 @@ impl<Binding: 'static> Units<Binding> {
             _ => Err(Error::WaitResult),
         }
     }
+}
 
+impl<Entry: 'static, Native: 'static> Units<KernelBinding<Entry, Native>> {
     /// # Safety
     ///
     /// The caller holds the protection proving Room released the admission
     /// and Metal no longer holds any use of this exact continuation.
-    pub(crate) unsafe fn finish_end(&mut self, id: UnitId) -> Result<Option<Binding>, Error> {
+    pub(crate) unsafe fn finish_end(
+        &mut self,
+        id: UnitId,
+    ) -> Result<Option<super::binding::Release>, Error> {
         self.finish_with(id, |supply, material| unsafe {
             assert!(
                 material.exit.iter().all(Option::is_none),
@@ -205,22 +207,27 @@ impl<Binding: 'static> Units<Binding> {
             );
             supply.release(material.stack);
         })
+        .map(|binding| binding.map(KernelBinding::into_release))
     }
-}
 
-impl<Entry: 'static, Native: 'static> Units<KernelBinding<Entry, Native>> {
     /// A cancellation selected while this trusted cooperative entry still
     /// owns its stack. Only its contracted cutpoint can make the real leave.
     pub(crate) fn stopping_stack(
         &mut self,
         unit: UnitId,
     ) -> Result<Option<&'static Continuation>, Error> {
-        match &self.record(unit)?.state {
-            State::Ending {
-                end: End::Cancelled,
-                execution,
-            } if execution.binding.stoppable => Ok(Some(execution.material.stack.context())),
+        match &self.unit(unit)?.execution {
+            Execution::Held {
+                phase: Phase::Ending(End::Cancelled),
+                binding,
+                material,
+            } if binding.stoppable => Ok(Some(material.stack.context())),
             _ => Ok(None),
         }
     }
 }
+
+/// Only this continuation can couple Call or Exit to a Unit write.
+pub(in crate::basis) struct LeaveSeal(());
+#[cfg(test)]
+pub(in crate::basis) const TEST_SEAL: LeaveSeal = LeaveSeal(());
