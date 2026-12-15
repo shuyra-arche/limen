@@ -14,30 +14,18 @@ use {
     },
     metal::{
         interrupt::treaty::reception::supervisor::Cause,
-        processor::treaty::{
-            InstallError, Interrupt, LaunchRecord, PanicStack, RuntimeTrap, Sources, Stack, Startup,
-        },
+        processor::treaty::{InstallError, Interrupt, LaunchRecord, RuntimeTrap, Startup},
     },
 };
 
-#[unsafe(export_name = "LIMEN_TEST_PEER_STACK")]
-static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
-static MINOR_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
-static MINOR: LaunchRecord = LaunchRecord::new(&MINOR_STACK, &MINOR_LOCAL);
-static FIRST: PanicStack = PanicStack::new();
-static SECOND: PanicStack = PanicStack::new();
+pub(super) static PEER_LOCAL: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
 static READY: AtomicBool = AtomicBool::new(false);
 static CONTEND: AtomicBool = AtomicBool::new(false);
 static RACING: AtomicBool = AtomicBool::new(false);
 static ENTERED: AtomicUsize = AtomicUsize::new(0);
 static FAULT_AT: AtomicU64 = AtomicU64::new(0);
 static RECEIVED: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
-static HOOK: Binding<()> = Binding::new((), receive);
-static MAJOR_RUNTIME: RuntimeTrap =
-    RuntimeTrap::with_panic(HOOK.entry(), Sources::Software, &FIRST);
-static DUPLICATE: RuntimeTrap = RuntimeTrap::with_panic(HOOK.entry(), Sources::Software, &FIRST);
-static MINOR_RUNTIME: RuntimeTrap =
-    RuntimeTrap::with_panic(HOOK.entry(), Sources::Software, &SECOND);
+pub(super) static HOOK: Binding<()> = Binding::new((), receive);
 
 fn controls() -> (usize, usize, usize) {
     let (vector, scratch, root);
@@ -162,21 +150,27 @@ fn round(hart: usize) {
     assert_eq!(controls(), prior);
 }
 
-fn minor(hart: usize, expected: usize) -> ! {
-    assert_eq!(hart, expected);
-    assert!(MINOR.ready());
-    assert_eq!(MINOR.stack_range(), MINOR_STACK.range());
-    assert!(MINOR_STACK.range().contains(&sp()));
+pub(super) fn install_peer(
+    launch: &LaunchRecord,
+    runtime: &'static RuntimeTrap,
+    duplicate: Option<&'static RuntimeTrap>,
+) {
+    assert!(launch.ready());
+    assert!(launch.stack_range().contains(&sp()));
     let before = controls();
     assert_eq!(before.2, 0);
-    assert_eq!(unsafe { DUPLICATE.install() }, Err(InstallError::Context));
-    assert_eq!(controls(), before);
-
-    assert_eq!(unsafe { MINOR_RUNTIME.install() }, Ok(()));
+    if let Some(duplicate) = duplicate {
+        assert_eq!(unsafe { duplicate.install() }, Err(InstallError::Context));
+        assert_eq!(controls(), before);
+    }
+    assert_eq!(unsafe { runtime.install() }, Ok(()));
     let after = controls();
     assert_ne!(after.0, before.0);
     assert_ne!(after.1, 0);
     assert_eq!(after.2, before.2);
+}
+
+pub(super) fn peer_round(hart: usize) -> ! {
     round(hart);
     READY.store(true, Release);
     if CONTEND.load(Acquire) {
@@ -194,28 +188,36 @@ pub(super) fn sp() -> usize {
     sp
 }
 
-pub(super) fn install(boot: &Boot<'_>, request: &[u8]) -> bool {
+pub(super) fn peer_id(boot: &Boot<'_>) -> usize {
+    (0..2).find(|hart| *hart != boot.processor()).unwrap()
+}
+
+pub(super) fn start(
+    boot: &Boot<'_>,
+    request: &[u8],
+    runtime: &'static RuntimeTrap,
+    launch: &'static LaunchRecord,
+    entry: fn(usize, usize) -> !,
+    argument: usize,
+) -> bool {
     assert!(boot.stack_range().contains(&sp()));
     let contend = requested(boot, request);
     CONTEND.store(contend, Release);
     let major = boot.processor();
-    let peer = (0..2).find(|hart| *hart != major).unwrap();
+    let peer = peer_id(boot);
     assert!(boot.riscv_cpus().cpu(peer as u64).unwrap().enabled());
-    let first = FIRST.range();
-    let second = SECOND.range();
-    assert!(first.end <= second.start || second.end <= first.start);
-
+    assert!(!launch.ready());
     assert_eq!(controls().2, 0);
-    assert_eq!(unsafe { MAJOR_RUNTIME.install() }, Ok(()));
+    assert_eq!(unsafe { runtime.install() }, Ok(()));
     let after = controls();
     let harts = boot
         .sbi_services()
         .hart_state_management()
         .unwrap()
         .unwrap();
-    unsafe { MINOR.start(peer, minor, peer, &mut Startup::Sbi(harts)) }.unwrap();
+    unsafe { launch.start(peer, entry, argument, &mut Startup::Sbi(harts)) }.unwrap();
     wait(&READY);
-    assert!(MINOR.ready());
+    assert!(launch.ready());
     assert!(RECEIVED[peer].load(Acquire));
     assert_eq!(controls(), after);
     round(major);

@@ -323,7 +323,15 @@ against the permanent Dispatcher selected for each participating processor.
 | Late Server entry | RV64 `kernel-four-handoff` starts the last optional hart through SBI and waits for local Ready. The fixture reports `Unknown` to Server and holds that hart outside Server until the Major seals the Room and retires the old tables. The hart then uses the original argument, mapped stack and root to join the other processors. The two required peers still enter before Seal. |
 | Boot to Armed | RV64 `kernel-single-handoff`, `kernel-dispatcher-handoff`, `kernel-four-handoff` and both UEFI `production-seal` images record the original 128 KiB Boot stack. The shared word is zero before wake and holds the original top after transfer and rejection of a repeated Seal. Each idle processor checks that top and its own 64 KiB Dispatcher slot. |
 | Emergency before handoff | RV64 `runtime-panic-ownership` keeps the default 32 KiB initial stack and a 32 KiB peer stack. Both harts install independent Runtimes. Duplicate Panic supply must fail. The image has no resident Dispatcher stack or Secondary observation pointers. |
-| Secondary after handoff | RV64 `runtime-secondary` supplies a 128 KiB Boot stack, a 32 KiB peer stack and a separate 64 KiB Dispatcher stack. The Major checks its live SP on the Dispatcher, arms the original Boot storage once and verifies rejection of a second arm. |
+| Secondary after handoff | RV64 `runtime-secondary` supplies a 128 KiB Boot stack, one 64 KiB Dispatcher stack per hart and one independent 16 KiB Panic stack per slot. The peer launches directly on its Dispatcher stack. The Major arms Boot once after switching to slot zero and verifies rejection of a second arm. |
+
+In `runtime-secondary` the Major supplies slot one from the original
+`LaunchRecord` with `supply_minor`, prepares both slots and binds the set
+before SBI wake. The peer checks its live SP, installs its Runtime and enters
+the same set through `DispatchSet::run`. Only the resident entry acknowledges
+the peer after checking its processor, its original stack range and a
+software interrupt round trip. Both harts retain Bare addressing. The Server
+handoff images above cover mapped entry and Room attachment.
 
 For each two-hart image, `machine-observer --test runtime-terminal` checks
 the linked stack sizes, alignment and disjoint ranges. It runs the same ELF
