@@ -10,7 +10,3 @@ pub const TRAP: usize = 16 * 1024;
 pub const PANIC: usize = 16 * 1024;
 pub const EARLY_TERMINAL: usize = 16 * 1024;
 pub const UNIT: usize = 16 * 1024;
-
-// Keep existing image sources compatible with the original role-based names.
-pub use BOOT as MAJOR;
-pub use DISPATCHER as MINOR;

@@ -14,9 +14,6 @@ pub use super::executor::local::BootEntry;
 pub use super::executor::local::InitialEntry;
 pub use super::executor::local::{LocalSupply, Protection};
 
-// Keep the original role-based imports available to existing images.
-pub use self::{InitialEntry as Major, LaunchRecord as Minor};
-
 #[cfg(any(limen_image = "elf", limen_image = "pecoff"))]
 pub(in crate::processor) mod entry;
 pub mod extension;
