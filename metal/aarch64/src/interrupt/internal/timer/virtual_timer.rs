@@ -93,12 +93,13 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
 
     /// Verify the actual confirmed native comparison, not just its record.
     pub(super) fn coverage(&self) -> Result<Deadline<'_>, Failure> {
-        let target = self.confirmed_deadline()?.ok_or(Failure::Busy)?;
-        let count = self.clock.count_for(target).ok_or(Failure::Scope)?;
+        let State::Armed(count) = self.checked_state()? else {
+            return Err(Failure::Busy);
+        };
         if compare() != count || !enabled() {
             return Err(Failure::Unconfirmed);
         }
-        Ok(target)
+        Ok(self.clock.deadline(count))
     }
 
     pub fn state(&self) -> State {
@@ -262,6 +263,11 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
         Ok(())
     }
 
+    pub(super) fn checked_state(&self) -> Result<State, Failure> {
+        self.now()?;
+        Ok(self.state)
+    }
+
     fn now(&self) -> Result<u64, Failure> {
         if !self.ppi.local_to(self.clock.processor()) {
             return Err(Failure::Scope);
@@ -288,8 +294,7 @@ unsafe impl AbsoluteTimer for VirtualTimer<'_, '_, '_> {
     }
 
     fn confirmed_deadline(&self) -> Result<Option<Deadline<'_>>, Failure> {
-        self.now()?;
-        match self.state {
+        match self.checked_state()? {
             State::Idle => Ok(None),
             State::Armed(target) => Ok(Some(self.clock.deadline(target))),
             _ => Err(Failure::Busy),
@@ -305,18 +310,7 @@ unsafe impl AbsoluteTimer for VirtualTimer<'_, '_, '_> {
     }
 
     fn pending_effect(&self) -> Result<Option<TimerEffect>, Failure> {
-        self.now()?;
-        Ok(match self.state {
-            State::Programming {
-                previous,
-                requested,
-            } => Some(TimerEffect::Programming {
-                previous,
-                requested,
-            }),
-            State::Masking(_) => Some(TimerEffect::Clearing),
-            State::Idle | State::Armed(_) => None,
-        })
+        Ok(self.checked_state()?.effect())
     }
 
     fn confirm_effect(&mut self) -> Result<(), Failure> {

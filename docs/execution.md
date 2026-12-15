@@ -609,6 +609,21 @@ Room settles the original admission and the Unit's cancellation in one
 Turn after receiving that receipt. The Unit's stack becomes reusable
 through the ordinary end and reap path.
 
+## Arm timer recovery
+
+[LocalTimer](../metal/aarch64/src/interrupt/internal/timer/local.rs) holds the
+original comparator and CPU Interface exclusively. A single
+[decision](../metal/aarch64/src/interrupt/internal/timer/recovery.rs) identifies
+which one can progress. While masking is unconfirmed, the comparator reads
+back its original control. Once it stops, an outstanding GIC claim alone
+still reports `Clearing`. The stopped PPI must match that claim before
+completion. In split mode, a completed priority drop leaves only deactivation
+to issue. Recovery neither reads IAR again nor creates a new timer receipt.
+
+A live comparison or pending replacement cannot clear a retained claim.
+The original clock qualifies each request, even if another admitted counter
+reports the same frequency on the same processor.
+
 ## Native terminal stop
 
 The original accepted timer receipt retains the actual IRQ capture. All

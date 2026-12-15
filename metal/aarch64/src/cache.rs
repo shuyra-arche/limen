@@ -16,7 +16,9 @@ unsafe impl metal::memory::cache::Publication for Cache {
 }
 
 #[inline]
-unsafe fn data_lines(start: usize, end: usize) -> impl Iterator<Item = usize> {
+unsafe fn data_lines(start: *const u8, bytes: usize) -> impl Iterator<Item = usize> {
+    let start = start.addr();
+    let end = start.checked_add(bytes).expect("mapped cache range");
     let ctr: usize;
     unsafe { asm!("mrs {}, ctr_el0", out(reg) ctr, options(nomem, nostack)) };
     let stride = 4 << ((ctr >> 16) & 15);
@@ -30,9 +32,7 @@ unsafe fn data_lines(start: usize, end: usize) -> impl Iterator<Item = usize> {
 /// mapped as Normal RAM and protected against concurrent writers.
 #[inline]
 pub unsafe fn clean_to_unification(start: *const u8, bytes: usize) {
-    let start = start.addr();
-    let end = start.checked_add(bytes).expect("mapped cache range");
-    for address in unsafe { data_lines(start, end) } {
+    for address in unsafe { data_lines(start, bytes) } {
         unsafe { asm!("dc cvau, {}", in(reg) address, options(nostack)) };
     }
     unsafe { asm!("dsb ish", options(nostack)) };
@@ -45,9 +45,7 @@ pub unsafe fn clean_to_unification(start: *const u8, bytes: usize) {
 /// mapped as Normal RAM and protected against concurrent writers.
 #[inline]
 pub unsafe fn clean_to_coherency(start: *const u8, bytes: usize) {
-    let start = start.addr();
-    let end = start.checked_add(bytes).expect("mapped cache range");
-    for address in unsafe { data_lines(start, end) } {
+    for address in unsafe { data_lines(start, bytes) } {
         unsafe { asm!("dc cvac, {}", in(reg) address, options(nostack)) };
     }
     unsafe { asm!("dsb sy", options(nostack)) };

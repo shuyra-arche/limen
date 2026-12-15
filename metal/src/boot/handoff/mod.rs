@@ -20,7 +20,7 @@ use crate::{
         acpi::Acpi,
         devicetree::{self, memory::DtbMemory},
     },
-    firmware::uefi::map::FirmwareMap,
+    firmware::treaty::map::FirmwareMap,
 };
 
 #[cfg(any(limen_handoff = "sbi", limen_handoff = "uefi", test))]

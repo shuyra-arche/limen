@@ -11,6 +11,24 @@ firmware's BASE probe still determines which services can be called. A UEFI
 loader handoff does not declare UEFI runtime-service availability. Image format,
 linker metadata and cooperative execution retain their own build selections.
 
+## Publication and ordering
+
+RAM and register windows share checked byte-offset geometry. A successful
+split retains the original RAM borrow or the device mapping respectively.
+The [RAM writer](../metal/src/memory/access/treaty/ram.rs) publishes exactly
+the selected virtual slice. Every executing processor still owes its own
+fetch synchronization.
+
+| Consumer | Selected operation | Remaining responsibility |
+| --- | --- | --- |
+| `MappedRange::publish_image` | Image writer, or `Publication::instructions` for a full Cache binding | Synchronize fetch on each executing processor |
+| Explicit `PublicationSet` user | The chosen table entry for instructions or device walkers | Retain the admitted RAM domain and writer exclusion |
+| Arm SMMU table and CPU launch | Native [Cache](../metal/aarch64/src/cache.rs) clean to coherency | Observe the original controller or processor |
+| RV64 coherent Sv39 device table and MMIO users | Image [device barrier](../metal/src/memory/access/treaty/register.rs) | Confirm the command or drain at its original controller |
+
+The Arm instruction writer cleans to unification. Replacing an Image writer
+leaves direct native cache calls and the device barrier independently selected.
+
 ## RV64 virt with OpenSBI
 
 The `riscv64-virt-plic` feature exposes the PLIC and Sstc wiring. The
@@ -51,7 +69,9 @@ Boot checks the firmware Hart against the enabled description and queries
 its actual SBI HSM status when firmware provides that extension. An enabled
 CPU node can supply source-scoped MMU mode and ISA extension facts. The
 `/cpus` node can supply a timebase frequency. Boot exposes the independently
-probed SBI HSM, TIME and IPI extensions. A minor starts through SBI HSM
+probed SBI HSM, TIME and IPI extensions. [Service admission](../metal/src/firmware/treaty/sbi.rs)
+keeps a failed extension probe separate from an absent extension. A failed
+BASE version check prevents admission of the set. A minor starts through SBI HSM
 with its resident record in `a1`.
 [RV64 entry](../metal/riscv64/standard/src/processor/startup.rs) · [SBI](../metal/riscv64/standard/src/firmware/sbi.rs)
 
@@ -66,8 +86,12 @@ shutdown callbacks. The loader supplies the actual descriptor bytes, stride,
 version and a configured descriptor-count limit. After entry, the common
 UEFI adapter checks every physical range, rejects zero page counts, arithmetic
 overflow and overlapping descriptors, and exposes an immutable FirmwareMap.
-The original kind and attributes are retained; a conventional-memory
-descriptor is not an Plot or proof of safe access. The check uses
+The [map](../metal/src/firmware/uefi/map.rs) retains the original kind,
+attributes and descriptor stride. A retained DTB must fit a single Loader
+Data descriptor. Each ACPI read must fit a single ACPI Reclaim or ACPI NVS
+descriptor. Adjacent descriptors cannot jointly qualify one such read.
+Only conventional memory without a runtime obligation enters the
+conventional iterator. The allocation owner still checks access and custody. The check uses
 bounded pairwise comparisons without ordinary allocation. The selected test
 profiles use a limit of 512 descriptors; other images set their own validated
 configuration bound.
@@ -124,6 +148,9 @@ The test profile uses Cortex-A57, non-secure EL1, GICv3 and a firmware DTB.
 The loader finds the DTB in the UEFI configuration table, validates its extent
 and copies it into loader-owned pages before exit. It discovers the target CPU,
 PL011 address and PSCI conduit from the tree.
+[PSCI admission](../metal/src/firmware/psci/mod.rs) verifies the declared
+conduit and required version with the selected transport. The admitted
+endpoint retains that provider and conduit through subsequent calls.
 
 Metal masks DAIF, selects `SP_EL1`, switches stacks and installs the aligned
 EL1 vector table. Admission verifies that the DTB matches its declared extent

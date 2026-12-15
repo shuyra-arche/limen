@@ -294,7 +294,7 @@ impl Claim<'_, '_> {
         if !stopped.matches(&self.owner.frame, self.id) {
             return Err(Failure::Scope);
         }
-        unsafe { metal::interrupt::treaty::HardwareClaim::finish(self)? };
+        unsafe { self.finish()? };
         stopped.complete();
         Ok(())
     }
@@ -309,16 +309,13 @@ impl Claim<'_, '_> {
         {
             return Err(Failure::Scope);
         }
-        if self.owner.state == State::Claimed(self.id) {
-            // A sent SGI is an internally controlled edge with no separate
-            // source-level mask or level deassertion obligation.
-            unsafe { self.drop_priority()? };
-        }
-        if self.owner.state == State::DroppedPriority(self.id) {
-            unsafe { self.deactivate()? };
-        }
+        // A sent SGI is a controlled edge with no separate level to mask.
+        // A caller may already have dropped priority or finished the claim.
         if self.owner.state != State::Empty {
-            return Err(Failure::Busy);
+            if self.owner.state.claim() != Some(self.id) {
+                return Err(Failure::Busy);
+            }
+            unsafe { self.finish()? };
         }
         signal.phase = Phase::Settled;
         Ok(())

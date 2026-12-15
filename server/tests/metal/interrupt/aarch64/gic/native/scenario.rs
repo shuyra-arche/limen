@@ -530,6 +530,19 @@ fn check_virtual_timer(
         if delay == Duration::from_millis(10) {
             let mut bound = LocalTimer::bind(timer, &mut receiver)
                 .unwrap_or_else(|(_, _, reason)| panic!("original timer route: {reason:?}"));
+            let foreign = distinct_counter
+                .clock()
+                .sample()
+                .unwrap()
+                .after(delay)
+                .unwrap();
+            assert_eq!(
+                bound.arm_at(foreign),
+                Err(metal::interrupt::treaty::ReceptionFailure::Comparator(
+                    TimerFailure::Scope
+                ))
+            );
+            assert_eq!(bound.pending_effect(), Ok(None));
             timer_consumer::arm(clock, &mut bound, delay);
             let until = time_count() + clock.frequency().get() * 3;
             match scalable {
@@ -541,6 +554,14 @@ fn check_virtual_timer(
             }
             assert!(bound.confirmed_deadline().unwrap().is_none());
             assert!(bound.pending_effect().unwrap().is_none());
+            // A second confirmation must not issue another mask, IAR or EOI.
+            assert_eq!(
+                bound.confirm_effect(),
+                Err(metal::interrupt::treaty::ReceptionFailure::Comparator(
+                    TimerFailure::Busy
+                ))
+            );
+            assert_eq!(bound.pending_effect(), Ok(None));
             drop(bound);
             assert_eq!(receiver.state(), State::Empty);
             captured = true;

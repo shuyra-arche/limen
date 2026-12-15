@@ -31,6 +31,9 @@ fn device_subranges_inherit_the_virtual_displacement_and_are_disjoint() {
             .err(),
         Some(Error::Range)
     );
+    let (window, error) = window.split(ByteLength::new(u64::MAX)).err().unwrap();
+    assert_eq!(error, Error::Range);
+    assert_eq!(window.physical(), physical);
     let (window, error) = window.split(ByteLength::new(0x20)).err().unwrap();
     assert_eq!(error, Error::Range);
     let (left, right) = window.split(ByteLength::new(16)).ok().unwrap();

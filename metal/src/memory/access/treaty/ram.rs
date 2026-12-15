@@ -350,12 +350,7 @@ impl<'a> MappedRange<'a> {
     /// does not divide the source Plot or create independent refund
     /// rights. Invalid offsets return the unchanged original borrow.
     pub fn split(self, offset: ByteLength) -> Result<(Self, Self), (Self, Error)> {
-        let Some((left, right)) = self
-            .physical
-            .start()
-            .advance(offset)
-            .and_then(|mid| self.physical.split(mid))
-        else {
+        let Some((left, right)) = self.physical.split_at_offset(offset) else {
             return Err((self, Error::Split));
         };
         let offset = offset.as_usize().expect("offset within the original slice");

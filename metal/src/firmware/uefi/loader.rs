@@ -28,3 +28,16 @@ pub struct Loader<'a> {
     pub device_tree: Option<DeviceTree<'a>>,
     pub acpi: Option<AcpiInput<'a>>,
 }
+
+#[cfg(not(limen_handoff = "sbi"))]
+impl<'a> Loader<'a> {
+    /// Validate the original immutable map using this loader's format and bound.
+    pub(crate) fn memory_map(&self) -> Result<super::map::FirmwareMap<'a>, super::map::MapError> {
+        super::map::FirmwareMap::new(
+            self.descriptors,
+            self.stride,
+            self.version,
+            self.descriptor_limit,
+        )
+    }
+}

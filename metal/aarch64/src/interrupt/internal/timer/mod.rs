@@ -105,6 +105,8 @@ pub use virtual_timer::VirtualTimer;
 pub use metal::interrupt::treaty::ReceptionFailure;
 
 mod programming;
+#[cfg(any(test, all(target_os = "uefi", target_arch = "aarch64")))]
+mod recovery;
 pub use programming::{Failure, State};
 
 #[cfg(all(target_arch = "aarch64", target_os = "uefi"))]
