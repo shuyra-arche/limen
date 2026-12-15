@@ -691,6 +691,7 @@ fn await_flag(flag: &AtomicBool, label: &str) {
     await_condition(|| flag.load(Acquire), label);
 }
 
+#[track_caller]
 pub(super) fn await_condition(mut complete: impl FnMut() -> bool, label: &str) {
     let start = time();
     while !complete() {

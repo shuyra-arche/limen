@@ -49,7 +49,7 @@ use {
     },
 };
 
-use super::{shared::Peer, smp, user};
+use super::{shared::Peer, smp, user, window_timer::WindowTimer};
 
 #[path = "../../../../../interrupt/riscv64/external/rtc.rs"]
 mod rtc;
@@ -57,14 +57,24 @@ mod rtc;
 type Mapping = RegisterMapping<&'static HartPeer>;
 static mut RTC: MaybeUninit<Mapping> = MaybeUninit::uninit();
 static SOURCE: AtomicU32 = AtomicU32::new(0);
-// Space native events apart on QEMU virt even when the host deschedules a hart.
-// The RTC alarm lands between two ordinary Sstc windows.
+// Arm only after the preceding native capture, leaving half a fresh
+// Sstc period on either side of the intended RTC delivery.
 const TIMER_PERIOD: Duration = Duration::from_millis(96);
-const RTC_DELAY_NS: u64 = 150_000_000;
-pub(super) const FIRST_TIMER_TICKS: u64 = 1_280_000;
-pub(super) static USER_READY: AtomicBool = AtomicBool::new(false);
+const RTC_DELAY_NS: u64 = (TIMER_PERIOD.as_nanos() / 2) as u64;
 pub(super) static IPI_CAPTURED: AtomicBool = AtomicBool::new(false);
 pub(super) static OLDER_HINT: AtomicBool = AtomicBool::new(false);
+
+fn tick() {
+    user::tick();
+    // In the second occupancy software is retired. Only the first native
+    // timer stop after User publishes its second wait may arm the RTC.
+    if user::published_plic_ready()
+        .compare_exchange(2, 3, AcqRel, Acquire)
+        .is_ok()
+    {
+        arm();
+    }
+}
 
 fn mailbox(event: UserDoorbell) {
     let enabled: usize;
@@ -123,7 +133,7 @@ pub(super) fn check(
     software: &mut Option<Receiver>,
 ) -> (Timer<'static>, Reception) {
     static STORAGE: UserPlicStorage<Controller<'static, 'static>> = UserPlicStorage::EMPTY;
-    static TIMER: UserTimerStorage<Timer<'static>> = UserTimerStorage::EMPTY;
+    static TIMER: UserTimerStorage<WindowTimer> = UserTimerStorage::EMPTY;
     static SOFTWARE: UserIpiStorage = UserIpiStorage::EMPTY;
     static CAGE: CageStorage = CageStorage::new();
     static mut PLIC: MaybeUninit<Mapping> = MaybeUninit::uninit();
@@ -252,9 +262,12 @@ pub(super) fn check(
     let lease = unsafe { trap.appoint_user_plic(&STORAGE, resources) }
         .ok()
         .unwrap();
+    let initial = user::published_timer_count().load(Acquire);
+    let timer = WindowTimer(timer, tick);
     let timed = unsafe { trap.appoint_user_timer(&TIMER, timer, TIMER_PERIOD) }
         .ok()
         .unwrap();
+    assert_eq!(user::published_plic_ready().load(Acquire), 0);
     let phase = user::published_plic_phase();
     assert_eq!(phase.load(Acquire), 0);
     let cage = CAGE.create().unwrap();
@@ -279,11 +292,6 @@ pub(super) fn check(
     let mut past = None;
     let mut timer_count = 0;
     for (ordinal, wait) in user::published_plic_waits().into_iter().enumerate() {
-        if ordinal == 0 {
-            USER_READY.store(true, Release);
-        } else {
-            arm();
-        }
         let occupied = entry::enter(
             &execution.units,
             &execution.room,
@@ -294,6 +302,10 @@ pub(super) fn check(
         .unwrap();
         assert_eq!(occupied.unit(), unit);
         assert_eq!(occupied.processor(), smp::peer());
+        assert_eq!(
+            user::published_plic_ready().load(Acquire),
+            if ordinal == 0 { 1 } else { 3 }
+        );
         let seen = lease.observe().unwrap();
         assert_eq!(
             (seen.before_entry, seen.interruptions),
@@ -318,6 +330,10 @@ pub(super) fn check(
             (image.stack, 0x54, 0x72)
         );
         timer_count = timer_observation.completed;
+        assert_eq!(
+            user::published_timer_count().load(Acquire),
+            initial + timer_count
+        );
         if let Some(first) = ipi.take() {
             let observed = first.observe().unwrap();
             assert_eq!(observed.interruptions, 1);
@@ -375,7 +391,7 @@ pub(super) fn check(
 
     let mut returned = lease.retire().ok().unwrap();
     assert_eq!(timed.observe().unwrap().completed, timer_count);
-    let timer = timed.retire().ok().unwrap();
+    let timer = timed.retire().ok().unwrap().0;
     assert_eq!(timer.state(), TimerState::Idle);
     assert_eq!(timer.pending(), Ok(false));
     let mut mapping = returned.mapping.window();

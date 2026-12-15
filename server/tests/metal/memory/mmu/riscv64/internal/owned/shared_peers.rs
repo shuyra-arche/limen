@@ -47,6 +47,9 @@ pub(super) enum Step {
     Make,
     Unmap,
     Withdraw,
+    ContextInstalled,
+    ContextRetired,
+    ContextReassigned,
     ClaimReplacement,
     RejectClosed,
     ReturnClosed,
@@ -210,19 +213,36 @@ fn take_context(
     rendezvous.acknowledge(Step::ReturnContext);
 }
 
+#[track_caller]
 fn wait(rendezvous: &Rendezvous, step: Step) {
     smp::await_condition(
         || rendezvous.done.load(Acquire) == step as usize,
         "shared secondary hart",
     );
 }
+#[track_caller]
 pub(super) fn advance(index: usize, step: Step) {
     let rendezvous = &SIGNALS[index];
     rendezvous.command.store(step as usize, Release);
     wait(rendezvous, step);
 }
 
+// Both harts have withdrawn. Check they remain in Bare across the
+// independent context tests, with a fresh bounded wait for each phase.
+pub(super) fn check_bare(step: Step) {
+    advance(0, step);
+    advance(1, step);
+}
+
 impl Rendezvous {
+    #[track_caller]
+    fn confirm_bare(&self, step: Step) {
+        self.receive(step);
+        assert_eq!(Context::current(), Some(Context::BARE));
+        self.acknowledge(step);
+    }
+
+    #[track_caller]
     fn receive(&self, step: Step) {
         smp::await_condition(
             || self.command.load(Acquire) == step as usize,
@@ -283,7 +303,10 @@ fn worker(hart: usize, argument: usize) -> ! {
     assert_eq!(Context::current(), Some(Context::BARE));
     rendezvous.acknowledge(Step::Withdraw);
 
+    rendezvous.confirm_bare(Step::ContextInstalled);
+    rendezvous.confirm_bare(Step::ContextRetired);
     if delay_install {
+        rendezvous.confirm_bare(Step::ContextReassigned);
         rendezvous.receive(Step::ClaimReplacement);
         let original = rendezvous.replacement.load(Acquire);
         // The Major publishes a distinct, permanently prepaid Peer slot.

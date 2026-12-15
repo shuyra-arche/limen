@@ -160,19 +160,24 @@ pub(super) fn dispatch(exec: &'static Resident, input: &shared::Peer) {
     assert_eq!(exec.units.reap(unit), Ok(End::Cancelled));
 }
 
-pub(super) fn notify_plic_user<'tree>(boot: &Boot<'tree>, state: &mut SendState<'tree>) {
-    use super::user_plic::{FIRST_TIMER_TICKS, IPI_CAPTURED, OLDER_HINT, USER_READY};
-    smp::await_condition(|| USER_READY.load(Acquire), "mixed User receive window");
-    let start: u64;
-    unsafe { asm!("rdtime {}", out(reg) start, options(nostack, nomem)) };
+// The User wait is live. Require a subsequent real timer stop before
+// issuing SBI. The Fund witness reuses the same doorbell code with its own timer.
+fn await_user_timer() {
+    let count = super::user::published_timer_count();
+    let before = count.load(Acquire);
     smp::await_condition(
-        || {
-            let current: u64;
-            unsafe { asm!("rdtime {}", out(reg) current, options(nostack, nomem)) };
-            current.wrapping_sub(start) >= FIRST_TIMER_TICKS
-        },
-        "first Sstc window before SBI delivery",
+        || count.load(Acquire) > before,
+        "Sstc stop in the User wait",
     );
+}
+
+pub(super) fn notify_plic_user<'tree>(boot: &Boot<'tree>, state: &mut SendState<'tree>) {
+    use super::user_plic::{IPI_CAPTURED, OLDER_HINT};
+    smp::await_condition(
+        || super::user::published_plic_ready().load(Acquire) == 1,
+        "first mixed User receive window",
+    );
+    await_user_timer();
     for _ in 0..4 {
         send(boot, state);
         smp::await_condition(
@@ -222,18 +227,7 @@ pub(super) fn notify_published_user<'tree>(boot: &Boot<'tree>, state: &mut SendS
         || phase.load(Acquire) == 1,
         "first published User receive window",
     );
-    // The same Unit keeps running on the peer for several of its 15 ms
-    // native timer windows before the original SBI sender interrupts it.
-    let start: u64;
-    unsafe { asm!("rdtime {}", out(reg) start, options(nostack, nomem)) };
-    smp::await_condition(
-        || {
-            let now: u64;
-            unsafe { asm!("rdtime {}", out(reg) now, options(nostack, nomem)) };
-            now.wrapping_sub(start) >= 530_000
-        },
-        "Sstc observation interval before the first SBI send",
-    );
+    await_user_timer();
     let first = interrupt_published(boot, state, 3);
     let earlier = send(boot, state);
     assert_ne!(first, earlier);
