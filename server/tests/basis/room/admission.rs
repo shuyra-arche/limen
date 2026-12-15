@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::basis::{
-    room::{LeaveDestination, Participants},
+    room::{Class, LeaveDestination, Participants, Processors},
     unit::room_units,
 };
 use metal::processor::treaty::ProcessorId;
@@ -147,4 +147,45 @@ fn final_admission_ordinal_does_not_block_original_settlement() {
         Err(Error::IdentityExhausted)
     );
     assert_eq!(state.candidate(processor), Ok(None));
+}
+
+#[test]
+fn duplicate_then_fund_then_supply_errors_leave_the_original_ready() {
+    let (_units, [unit, other]) = room_units::<2>();
+    let processor = ProcessorId::new(1);
+    let mut state = RoomState::new(
+        unit.scope(),
+        Box::leak(Box::new(Admissions::<1>::new())),
+        Box::leak(Box::new(Participants::<1>::new())),
+    );
+    let absent = crate::basis::room::FundId {
+        room: unit.scope(),
+        participant: state.attachment_position(processor).unwrap(),
+    };
+    state.attach(processor).unwrap();
+    state.admissions.next = Some(AdmissionId(NonZeroU64::MAX));
+    let original = state
+        .submit(unit, Processors::Any, Class::Ordinary)
+        .unwrap();
+
+    // The ordinary participant has no Fund. Both slot and ordinal are exhausted.
+    assert_eq!(
+        state.submit(unit, Processors::Any, Class::Funded(absent)),
+        Err(Error::Busy)
+    );
+    assert_eq!(
+        state.submit(other, Processors::Any, Class::Funded(absent)),
+        Err(Error::Gone)
+    );
+    assert_eq!(
+        state.submit(other, Processors::Any, Class::Ordinary),
+        Err(Error::Capacity)
+    );
+    assert_eq!(state.nominate(processor).unwrap().unwrap().unit(), unit);
+    state.withdraw_unstarted(unit, original).unwrap();
+    assert_eq!(
+        state.submit(other, Processors::Any, Class::Ordinary),
+        Err(Error::IdentityExhausted)
+    );
+    assert!(state.admissions.tree.is_empty());
 }

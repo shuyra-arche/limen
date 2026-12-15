@@ -5,7 +5,7 @@ use {crate::utils::identity::treaty::Slot, metal::processor::treaty::LeaveReceip
 use super::{
     Class, DispatchCandidate, Error, Gate, LeaveDestination, LeaveRequest, Occupancy, OccupancyId,
     Placement, RoomState,
-    admission::{park::Park, ready::Ready},
+    admission::{Park, ready::Ready},
 };
 
 impl RoomState {

@@ -1,4 +1,8 @@
 //! Bounded Room participation, Unit admission and exact execution occupancy.
+//!
+//! Admission places a Unit in the Room. Participation attaches a processor
+//! and may carry a Fund. Only Occupancy pairs the two, under the Room Turn.
+//! A requested departure leaves that pair intact until the actual return.
 
 mod admission;
 mod fund;
