@@ -257,8 +257,9 @@ pub(super) fn finish() -> ! {
     guest::finish()
 }
 
-pub(super) unsafe fn material() -> limen_server::entry::boot::Supply<STACKS, 2, { COUNT + 1 }, COUNT>
-{
+pub(super) unsafe fn material(
+    optional: Option<ProcessorId>,
+) -> limen_server::entry::boot::Supply<STACKS, 2, { COUNT + 1 }, COUNT> {
     static mut RECORDS: [UnitRecord<KernelBinding>; STACKS + 1] =
         [const { UnitRecord::EMPTY }; STACKS + 1];
     static mut ADMISSIONS: Admissions<2> = Admissions::new();
@@ -266,7 +267,8 @@ pub(super) unsafe fn material() -> limen_server::entry::boot::Supply<STACKS, 2, 
     static mut LAUNCHES: MaybeUninit<[Launch; COUNT - 1]> = MaybeUninit::uninit();
     let launches = unsafe {
         (&mut *(&raw mut LAUNCHES)).write(core::array::from_fn(|i| {
-            Launch::new(processors()[i + 1].id, super::minor(i), true)
+            let id = processors()[i + 1].id;
+            Launch::new(id, super::minor(i), Some(id) != optional)
         }))
     };
 

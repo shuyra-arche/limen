@@ -19,6 +19,7 @@ const DIRECT: &str =
 const NESTED: &str = "OBS runtime-terminal nested: original software capture, scratch busy";
 const LOCAL: &str = "OBS runtime-terminal local: installed supervisor Panic material";
 const OWNERSHIP: &str = "runtime-panic-ownership";
+const SECONDARY: &str = "runtime-secondary";
 const RACE: &str = "OBS runtime-terminal Emergency contention: both Runtime vectors installed";
 const ROUND_TRIP: &str =
     "PASS runtime-panic-ownership: real duplicate refused; both independent runtimes returned";
@@ -82,6 +83,25 @@ fn linked_positions(image: &Path) -> (u64, std::ops::Range<u64>) {
     assert!(panic.address().is_multiple_of(16));
     assert!(panic.size() >= 16 * 1024);
     (pc.address(), panic.address()..panic.address() + 16 * 1024)
+}
+
+// Require ordinary completion on the exact ELF used for the fault runs.
+fn ordinary(image: &Path, directory: &Path, normal_marker: &str) -> String {
+    let hash = evidence::digest(image).unwrap();
+    let ordinary = native::run(
+        image,
+        platform::Purpose::Test,
+        false,
+        Some(&directory.join("ordinary")),
+    )
+    .unwrap();
+    assert!(
+        fs::read_to_string(ordinary.join("serial.log"))
+            .unwrap()
+            .contains(normal_marker)
+    );
+    assert_eq!(evidence::digest(image).unwrap(), hash);
+    hash
 }
 
 fn verify_fault(
@@ -182,6 +202,8 @@ struct Contention {
     capture: Range<u64>,
     park: u64,
     boot: Range<u64>,
+    peer: Range<u64>,
+    dispatcher: Option<Range<u64>>,
 }
 
 impl Contention {
@@ -232,17 +254,45 @@ impl Contention {
         });
         assert_ne!(sites[0], sites[1]);
         let boot = named("_major_stack_start").address()..named("_major_stack_end").address();
-        assert_eq!(boot.end - boot.start, 128 * 1024);
+        let storage = |name, bytes| {
+            let symbol = named(name);
+            assert_eq!(symbol.size(), bytes, "{name}");
+            assert!(symbol.address().is_multiple_of(16));
+            symbol.address()..symbol.address() + bytes
+        };
+        let disjoint = |a: &Range<u64>, b: &Range<u64>| a.end <= b.start || b.end <= a.start;
+        let peer = storage("LIMEN_TEST_PEER_STACK", 32 * 1024);
         assert!(boot.start.is_multiple_of(16));
-        let (vector, capture) = match stack {
-            SharedStack::Emergency => (
-                named("limen_rv64_terminal_vector").address(),
-                named("limen_rv64_terminal_capture").address(),
-            ),
-            SharedStack::Secondary => (
-                pointer("LIMEN_TEST_RUNTIME_VECTOR"),
-                pointer("LIMEN_TEST_PANIC_CAPTURE"),
-            ),
+        assert!(disjoint(&peer, &boot));
+        let (vector, capture, dispatcher) = match stack {
+            SharedStack::Emergency => {
+                assert_eq!(boot.end - boot.start, 32 * 1024);
+                for name in [
+                    "LIMEN_TEST_DISPATCHER_STACK",
+                    "LIMEN_TEST_RUNTIME_VECTOR",
+                    "LIMEN_TEST_PANIC_CAPTURE",
+                ] {
+                    assert!(
+                        !file.symbols().any(|s| s.name() == Ok(name)),
+                        "unexpected {name}"
+                    );
+                }
+                (
+                    named("limen_rv64_terminal_vector").address(),
+                    named("limen_rv64_terminal_capture").address(),
+                    None,
+                )
+            }
+            SharedStack::Secondary => {
+                assert_eq!(boot.end - boot.start, 128 * 1024);
+                let resident = storage("LIMEN_TEST_DISPATCHER_STACK", 64 * 1024);
+                assert!(disjoint(&resident, &boot) && disjoint(&resident, &peer));
+                (
+                    pointer("LIMEN_TEST_RUNTIME_VECTOR"),
+                    pointer("LIMEN_TEST_PANIC_CAPTURE"),
+                    Some(resident),
+                )
+            }
         };
         let (vector, section) = text(vector);
         let (capture, _) = text(capture);
@@ -262,6 +312,8 @@ impl Contention {
             capture: capture.address()..capture.address() + capture.size(),
             park,
             boot,
+            peer,
+            dispatcher,
         }
     }
 
@@ -325,11 +377,11 @@ fn contend(stack: SharedStack) {
         .canonicalize()
         .unwrap();
     let profile = env::var("LIMEN_TEST_PROFILE").unwrap();
-    let (owner, mode, marker, name, vector) = match stack {
-        SharedStack::Emergency => (OWNERSHIP, "race", RACE, "emergency", "emergency_vector"),
+    let (owner, normal_marker, marker, name, vector) = match stack {
+        SharedStack::Emergency => (OWNERSHIP, ROUND_TRIP, RACE, "emergency", "emergency_vector"),
         SharedStack::Secondary => (
-            "runtime-secondary",
-            "secondary",
+            SECONDARY,
+            "PASS runtime-secondary: original boot stack armed once on resident dispatcher",
             "OBS runtime-terminal Secondary contention: original boot stack armed",
             "secondary",
             "runtime_vector",
@@ -337,9 +389,9 @@ fn contend(stack: SharedStack) {
     };
     let directory = root.join(".integration").join(owner).join(profile);
     evidence::fresh(&directory).unwrap();
-    let image = linked_guest(&root, &directory, OWNERSHIP);
+    let image = linked_guest(&root, &directory, owner);
     let expected = Contention::linked(&image, stack);
-    let hash = evidence::digest(&image).unwrap();
+    let hash = ordinary(&image, &directory, normal_marker);
     let trace = directory.join(format!("{name}.trace"));
     let filter = format!(
         "{:#x}..{:#x},{:#x}..{:#x}",
@@ -350,7 +402,7 @@ fn contend(stack: SharedStack) {
     );
     let mut command = machine::prepare(&image, platform::Purpose::Test, &directory, true).unwrap();
     command
-        .args(["-append", &format!("limen.runtime-panic-ownership={mode}")])
+        .args(["-append", &format!("limen.{owner}=race")])
         .args(["-d", "int,exec,nochain", "-dfilter", &filter, "-D"])
         .arg(&trace);
     let shutdown = run_fault(&mut command, &directory, true);
@@ -362,7 +414,7 @@ fn contend(stack: SharedStack) {
         marker,
         expected.sites[winner],
         matches!(stack, SharedStack::Secondary).then_some(&expected.boot),
-        ROUND_TRIP,
+        normal_marker,
     );
     assert_eq!(evidence::digest(&image).unwrap(), hash);
     evidence::json(
@@ -370,7 +422,8 @@ fn contend(stack: SharedStack) {
         &serde_json::json!({
             "image_sha256": hash, "fault_pcs": expected.sites, "interrupted_sp": 0,
             (vector): expected.vector.start, "capture_hart": winner,
-            "stack": name, "boot_stack": expected.boot,
+            "image": owner, "stack": name, "boot_stack": expected.boot,
+            "peer_stack": expected.peer, "dispatcher_stack": expected.dispatcher,
             "park_hart": 1 - winner, "park_pc": expected.park, "shutdown": shutdown
         }),
     )
@@ -386,20 +439,8 @@ fn observe(test: &str, normal_marker: &str, cases: &[(&str, &str, bool)]) {
     let evidence = root.join(".integration").join(test).join(profile);
     evidence::fresh(&evidence).unwrap();
     let image = linked_guest(&root, &evidence, test);
-    let hash = evidence::digest(&image).unwrap();
     let (pc, panic) = linked_positions(&image);
-    let normal = native::run(
-        &image,
-        platform::Purpose::Test,
-        false,
-        Some(&evidence.join("ordinary")),
-    )
-    .unwrap();
-    assert!(
-        fs::read_to_string(normal.join("serial.log"))
-            .unwrap()
-            .contains(normal_marker)
-    );
+    let hash = ordinary(&image, &evidence, normal_marker);
     for &(name, marker, local) in cases {
         let fault = evidence.join(name);
         evidence::fresh(&fault).unwrap();

@@ -33,7 +33,7 @@ pub(super) unsafe fn workload(
     Workload {
         user,
         direct: funding,
-        supply: unsafe { runtime::material() },
+        supply: unsafe { runtime::material(None) },
         payload: unsafe { runtime::payload(image, CLOCK_DOMAIN) },
         time,
         ticks_per_second,
