@@ -1,6 +1,56 @@
 //! Exclusive stacks and launch records supplied before binding.
 use super::{DispatchSet, Dispatcher, ProcessorId};
-use crate::processor::{executor::local::stack::Stack, treaty::stack};
+use crate::processor::{
+    executor::local::stack::Stack,
+    treaty::{LaunchRecord, stack},
+};
+use core::sync::atomic::Ordering::Relaxed;
+
+/// Eligibility for the first stack handoff. Ordinary execution uses the
+/// bound local slot and its stack extent independently of this selection.
+pub(super) enum Entry {
+    Independent,
+    Boot(ProcessorId),
+    Peer(&'static LaunchRecord),
+}
+
+impl<Occupancy: 'static> DispatchSet<Occupancy> {
+    /// Complete sets have disjoint stack ranges, so at most one original
+    /// launch can qualify this processor and stack pointer.
+    pub(super) fn running_peer(
+        &self,
+        processor: ProcessorId,
+        sp: usize,
+    ) -> Option<(usize, &'static LaunchRecord)> {
+        self.records.iter().enumerate().find_map(|(slot, record)| {
+            let Entry::Peer(launch) = record.entry else {
+                return None;
+            };
+            launch
+                .running_on(processor.get(), sp)
+                .then_some((slot, launch))
+        })
+    }
+
+    pub(super) fn reserve(&self, processor: ProcessorId, sp: usize) -> Option<usize> {
+        let claim = |record: &Dispatcher<Occupancy>| {
+            record
+                .reserved
+                .compare_exchange(false, true, Relaxed, Relaxed)
+                .is_ok()
+        };
+        // A peer already on its launch stack must claim that exact slot.
+        // Contention cannot redirect it to independent storage.
+        if let Some((slot, _)) = self.running_peer(processor, sp) {
+            return claim(&self.records[slot]).then_some(slot);
+        }
+        self.records.iter().position(|record| match record.entry {
+            Entry::Independent => claim(record),
+            Entry::Boot(id) if id == processor => claim(record),
+            _ => false,
+        })
+    }
+}
 
 /// Resident storage for the machine records, supplied by the trusted image.
 pub struct Dispatchers<Occupancy, const CAPACITY: usize> {
@@ -27,11 +77,7 @@ impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
 
     /// Use the launch record and its existing stack for dispatcher entry.
     /// No reference to the live stack's bytes is formed here.
-    pub fn supply_minor(
-        &mut self,
-        index: usize,
-        launch: &'static crate::processor::treaty::LaunchRecord,
-    ) -> bool {
+    pub fn supply_minor(&mut self, index: usize, launch: &'static LaunchRecord) -> bool {
         let Some(record) = self.records.get_mut(index) else {
             return false;
         };
@@ -39,7 +85,7 @@ impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
             return false;
         }
         record.supplied_stack = Some(launch.dispatch_extent());
-        record.launch = Some(launch);
+        record.entry = Entry::Peer(launch);
         true
     }
 
@@ -65,14 +111,14 @@ impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
         if CAPACITY == 0 || !self.runtime_ready() {
             return false;
         }
-        self.records[0].boot_processor = Some(major);
+        self.records[0].entry = Entry::Boot(major);
         true
     }
 
     fn runtime_ready(&self) -> bool {
         self.complete()
             && self.records.iter().enumerate().all(|(index, record)| {
-                record.launch.is_some() == (index != 0)
+                matches!(record.entry, Entry::Peer(_)) == (index != 0)
                     && record.panic.is_some()
                     && record.stack_range().len() == stack::DISPATCHER
             })
