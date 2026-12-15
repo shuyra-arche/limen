@@ -156,6 +156,22 @@ impl<'map> LocalApic<'map> {
         self.reception
     }
 
+    /// Resume the original claim in ordinary masked context. Once the EOI
+    /// has escaped, only its ISR observation may advance the claim.
+    ///
+    /// # Safety
+    /// The caller retains the original delivery and any timer recheck,
+    /// and satisfies the conditions of `Claim::complete` for a received vector.
+    #[cfg(all(target_os = "uefi", target_arch = "x86_64"))]
+    pub(super) unsafe fn settle_reception(&mut self) -> Result<(), Failure> {
+        match self.reception {
+            Reception::Idle => Ok(()),
+            Reception::Received(_) => unsafe { self.current().ok_or(Failure::Busy)?.complete() },
+            Reception::Unconfirmed(_) => self.current().ok_or(Failure::Busy)?.confirm(),
+            Reception::Exhausted(_) => Err(Failure::Busy),
+        }
+    }
+
     pub(super) fn reception_context(&self) -> Result<(), Failure> {
         if self.probe.base_for(self.processor) != Some(self.base) {
             return Err(Failure::Scope);

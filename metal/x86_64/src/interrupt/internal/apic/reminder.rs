@@ -280,22 +280,11 @@ mod native {
             result
         }
 
-        fn settle_reception(&mut self) -> Result<(), Failure> {
-            match self.owner.reception() {
-                Reception::Idle => Ok(()),
-                // Only accept_interrupt records this original obligation.
-                Reception::Received(_) => {
-                    let mut claim = self.owner.current().ok_or(Failure::Busy)?;
-                    unsafe { claim.complete() }
-                }
-                Reception::Unconfirmed(_) => self.owner.current().ok_or(Failure::Busy)?.confirm(),
-                Reception::Exhausted(_) => Err(Failure::Busy),
-            }
-        }
-
         fn progress(&mut self) -> Result<Progress, Failure> {
             self.context()?;
-            self.settle_reception()?;
+            // Only accept_interrupt can leave a claim here. It retains
+            // the ordinary recheck even when the initial EOI fails.
+            unsafe { self.owner.settle_reception() }?;
             if matches!(
                 self.owner.timer_state(),
                 Some(TimerState::Arming(_) | TimerState::Stopping(_))
