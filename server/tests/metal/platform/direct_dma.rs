@@ -16,8 +16,8 @@ use {
             },
             flat::{
                 Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HeldAt,
-                HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult,
-                RetirementProgress, SlotStorage,
+                RetirementProgress, SlotOperation, SlotRequest, SlotRequestId, SlotResult,
+                SlotStorage,
             },
             pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
         },
@@ -74,14 +74,14 @@ static CPU_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
 static DMA_PHYSICAL: HoldingSlot<CellPermit> = HoldingSlot::new();
 static FLAT_OBJECT: FlatObjectSlot = FlatObjectSlot::new();
 static RELEASE: HoldingSlot<FlatPermit> = HoldingSlot::new();
-static CLOSE_REQUEST: HoldingRequest = HoldingRequest::new();
+static CLOSE_REQUEST: SlotRequest = SlotRequest::new();
 
 struct CloseBeforeEnable {
     flat: &'static Flat,
     held: HeldAt,
     cell: CellId,
     release: HoldingAccess<FlatPermit>,
-    ticket: HoldingRequestId,
+    ticket: SlotRequestId,
 }
 
 static CLOSE_BEFORE_ENABLE: TurnLock<Option<CloseBeforeEnable>> = TurnLock::new(None);
@@ -106,7 +106,7 @@ fn order_request() {
         let receipt = closing.ticket.receipt().unwrap().unwrap();
         assert_eq!(
             receipt.result,
-            HoldingResult::Released {
+            SlotResult::Released {
                 held: closing.held,
                 cell: closing.cell,
             }
@@ -133,13 +133,12 @@ fn prepare_closing_flat(
 ) -> ClosingFlat {
     static HOME: CageStorage = CageStorage::new();
     static HOLD: HoldingSlot<FlatPermit> = HoldingSlot::new();
-    static HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
-    static mut HOLDINGS: SlotStorage<1> = SlotStorage::new();
+    static HOLD_REQUEST: SlotRequest = SlotRequest::new();
+    static mut SLOTS: SlotStorage<1> = SlotStorage::new();
     static mut SLOT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
     static mut FLAT: MaybeUninit<Flat> = MaybeUninit::uninit();
-    let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(FlatStorage::new(&mut *(&raw mut HOLDINGS)).unwrap())
-    };
+    let slot =
+        unsafe { (&mut *(&raw mut SLOT)).write(FlatStorage::new(&mut *(&raw mut SLOTS)).unwrap()) };
     let home = HOME.create().unwrap();
     let at = PageOffset::new(0);
     let pages = PageCount::new(1);
@@ -176,7 +175,7 @@ fn prepare_closing_flat(
         .unwrap();
     let ticket = HOLD_REQUEST
         .prepare(
-            HoldingOperation::HoldShared {
+            SlotOperation::HoldShared {
                 target: flat.id(),
                 at,
                 hold: hold.reference(),
@@ -190,7 +189,7 @@ fn prepare_closing_flat(
         .hold_shared(at, object, cell, hold, ticket, Fast)
         .unwrap();
     let receipt = ticket.receipt().unwrap().unwrap();
-    assert_eq!(receipt.result, HoldingResult::Held(held));
+    assert_eq!(receipt.result, SlotResult::Held(held));
     ticket.acknowledge(receipt).unwrap();
     hold.release().unwrap();
     flat_authority::root(supply, &publication, hold.pend_id())
@@ -210,7 +209,7 @@ impl ClosingFlat {
     fn arm(&self, cell: CellId) {
         let ticket = CLOSE_REQUEST
             .prepare(
-                HoldingOperation::Release {
+                SlotOperation::Release {
                     source: self.held,
                     release: self.release.reference(),
                     receiver: &CELL_RETURN,
@@ -474,7 +473,7 @@ pub(super) fn check(boot: &Boot<'_>) {
     };
     let controls = control_funding.pend;
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellStorage::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellStorage::for_general(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let home = CELL_HOME.create().unwrap();
     let (object, cell, allocation) = unsafe {

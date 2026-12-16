@@ -109,7 +109,7 @@ impl Startup {
             if !user.awaits(self.position)
                 || !matches!(user.entry, ExecutionEntry::User8004(_))
                 || !Self::matches_local(self.user_binding, user, major)
-                || self.user_binding.context().nest() == self.binding.context().nest()
+                || self.user_binding.deck().nest() == self.binding.deck().nest()
             {
                 return Err(Error::Protection);
             }

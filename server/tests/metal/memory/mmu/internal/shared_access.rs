@@ -44,16 +44,13 @@ pub(super) unsafe fn check(
         .unwrap();
 
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
-    let request = UseRequest::for_admitted(
-        owner.context(),
-        owner.qualification().id(),
-        Rights::READ_WRITE,
-    );
+    let request =
+        UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ_WRITE);
     let (grant, _) = object
         .issue_access(RootSupply::new(supply, &GRANT), bytes, request, Fast)
         .unwrap();
     let access = ACCESS.prepare(grant, bytes, request, Fast).unwrap();
-    let projection = unsafe {
+    let projected_view = unsafe {
         owner.map(
             nest::Placement::Standalone,
             InternalAddress::new(address),
@@ -65,7 +62,7 @@ pub(super) unsafe fn check(
     .unwrap();
     assert_eq!(ACCESS.observe(), Ok(None));
     assert!((0..8).any(
-        |_| unsafe { owner.advance_projection(projection, Fast) }.unwrap() == ViewProgress::Active
+        |_| unsafe { owner.advance_view(projected_view, Fast) }.unwrap() == ViewProgress::Active
     ));
     assert_eq!(load(address), 0);
     store(address, 0x7a);
@@ -79,10 +76,10 @@ pub(super) unsafe fn check(
             .is_err()
     );
     owner
-        .begin_protect(projection, 1, Rights::READ, None, Fast)
+        .begin_protect(projected_view, 1, Rights::READ, None, Fast)
         .unwrap();
     assert!((0..8).any(
-        |_| unsafe { owner.advance_projection(projection, Fast) }.unwrap() == ViewProgress::Active
+        |_| unsafe { owner.advance_view(projected_view, Fast) }.unwrap() == ViewProgress::Active
     ));
     assert_eq!(load(address), 0x7a);
 
@@ -94,7 +91,7 @@ pub(super) unsafe fn check(
     let next = ACCESS.prepare(replacement, bytes, request, Fast).unwrap();
     assert_eq!(
         owner.begin_protect(
-            projection,
+            projected_view,
             2,
             Rights::READ_WRITE,
             Some((&ACCESS, next)),
@@ -102,7 +99,7 @@ pub(super) unsafe fn check(
         ),
         Ok(3)
     );
-    let protecting = owner.nest().observe_view(projection).unwrap();
+    let protecting = owner.nest().observe_view(projected_view).unwrap();
     assert_eq!(protecting.access, access);
     assert_eq!(protecting.target_access, Some(next));
     assert!(
@@ -111,9 +108,9 @@ pub(super) unsafe fn check(
             .is_err()
     );
     assert!((0..8).any(
-        |_| unsafe { owner.advance_projection(projection, Fast) }.unwrap() == ViewProgress::Active
+        |_| unsafe { owner.advance_view(projected_view, Fast) }.unwrap() == ViewProgress::Active
     ));
-    let current = owner.nest().observe_view(projection).unwrap();
+    let current = owner.nest().observe_view(projected_view).unwrap();
     assert_eq!(current.revision, 3);
     assert_eq!(current.access, next);
     assert_eq!(current.target_access, None);
@@ -126,16 +123,16 @@ pub(super) unsafe fn check(
     // A second widening uses the SAME Pend as its retained read revision.
     // Revoking before completion must withdraw both exact registrations.
     assert_eq!(
-        owner.begin_protect(projection, 3, Rights::READ, None, Fast),
+        owner.begin_protect(projected_view, 3, Rights::READ, None, Fast),
         Ok(4)
     );
     assert!((0..8).any(
-        |_| unsafe { owner.advance_projection(projection, Fast) }.unwrap() == ViewProgress::Active
+        |_| unsafe { owner.advance_view(projected_view, Fast) }.unwrap() == ViewProgress::Active
     ));
     let target = ACCESS.prepare(replacement, bytes, request, Fast).unwrap();
     assert_eq!(
         owner.begin_protect(
-            projection,
+            projected_view,
             4,
             Rights::READ_WRITE,
             Some((&ACCESS, target)),
@@ -143,7 +140,7 @@ pub(super) unsafe fn check(
         ),
         Ok(5)
     );
-    let wave = owner.nest().observe_view(projection).unwrap();
+    let wave = owner.nest().observe_view(projected_view).unwrap();
     assert_eq!(wave.access, next);
     assert_eq!(wave.target_access, Some(target));
     replacement.release().unwrap();
@@ -162,13 +159,14 @@ pub(super) unsafe fn check(
             ObjectProgress::AwaitUse(sweep) => {
                 owner
                     .nest()
-                    .advance_revoke(owner.id(), &sweep, Fast)
+                    .locate(owner.id())
+                    .advance_revoke(&sweep, Fast)
                     .unwrap();
             }
             ObjectProgress::Pending => {}
             ObjectProgress::Detached => panic!("physical use detached before withdrawal"),
         }
-        if owner.nest().observe_view(projection).unwrap().phase == ViewPhase::Removing {
+        if owner.nest().observe_view(projected_view).unwrap().phase == ViewPhase::Removing {
             removing = true;
             break;
         }
@@ -176,7 +174,7 @@ pub(super) unsafe fn check(
     assert!(removing);
     assert!(OBJECT.returned().unwrap().is_none());
     assert!((0..8).any(
-        |_| unsafe { owner.advance_projection(projection, Fast) }.unwrap() == ViewProgress::Removed
+        |_| unsafe { owner.advance_view(projected_view, Fast) }.unwrap() == ViewProgress::Removed
     ));
     let mut detached = false;
     for _ in 0..32 {
@@ -184,7 +182,8 @@ pub(super) unsafe fn check(
             ObjectProgress::AwaitUse(sweep) => {
                 owner
                     .nest()
-                    .advance_revoke(owner.id(), &sweep, Fast)
+                    .locate(owner.id())
+                    .advance_revoke(&sweep, Fast)
                     .unwrap();
             }
             ObjectProgress::Pending => {}

@@ -1,4 +1,4 @@
-//! Resident request and result storage for Ordinary Holding operations.
+//! Resident request and result storage for Ordinary Slot operations.
 
 use core::{fmt, ptr};
 
@@ -21,7 +21,7 @@ use super::super::{Error, FlatId, FlatPermit, HeldAt};
 /// A preparation only reserves the receiver. The operation still has to
 /// verify live authority and exact inputs with all affected owners protected.
 #[derive(Clone, Copy)]
-pub enum HoldingOperation {
+pub enum SlotOperation {
     HoldPrivate {
         target: FlatId,
         at: PageOffset,
@@ -49,7 +49,7 @@ pub enum HoldingOperation {
     },
 }
 
-impl PartialEq for HoldingOperation {
+impl PartialEq for SlotOperation {
     fn eq(&self, other: &Self) -> bool {
         match (*self, *other) {
             (
@@ -133,26 +133,26 @@ impl PartialEq for HoldingOperation {
     }
 }
 
-impl Eq for HoldingOperation {}
+impl Eq for SlotOperation {}
 
 /// A release result confirms disposition handoff to the original CellReturn.
 /// The downstream source refund is a separate operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum HoldingResult {
+pub enum SlotResult {
     Held(HeldAt),
     Transferred(HeldAt),
     Released { held: HeldAt, cell: CellId },
 }
 
-impl HoldingOperation {
-    fn matches(self, result: HoldingResult) -> bool {
+impl SlotOperation {
+    fn matches(self, result: SlotResult) -> bool {
         match (self, result) {
-            (Self::HoldPrivate { target, at, .. }, HoldingResult::Held(held))
-            | (Self::HoldShared { target, at, .. }, HoldingResult::Held(held))
-            | (Self::Transfer { target, at, .. }, HoldingResult::Transferred(held)) => {
+            (Self::HoldPrivate { target, at, .. }, SlotResult::Held(held))
+            | (Self::HoldShared { target, at, .. }, SlotResult::Held(held))
+            | (Self::Transfer { target, at, .. }, SlotResult::Transferred(held)) => {
                 held.flat == target && held.start == at
             }
-            (Self::Release { source, .. }, HoldingResult::Released { held, .. }) => source == held,
+            (Self::Release { source, .. }, SlotResult::Released { held, .. }) => source == held,
             _ => false,
         }
     }
@@ -167,14 +167,14 @@ struct Slot {
 #[derive(Clone, Copy)]
 enum State {
     Empty,
-    Pending(HoldingOperation),
-    Done(HoldingOperation, HoldingResult),
+    Pending(SlotOperation),
+    Done(SlotOperation, SlotResult),
 }
 
 /// Prepaid resident position for one request or its unacknowledged result.
-pub struct HoldingRequest(TurnLock<Slot>);
+pub struct SlotRequest(TurnLock<Slot>);
 
-impl HoldingRequest {
+impl SlotRequest {
     pub const fn new() -> Self {
         Self(TurnLock::new(Slot {
             generation: None,
@@ -183,25 +183,25 @@ impl HoldingRequest {
         }))
     }
 
-    /// Reserve a fresh request before any Holding or Cell effect. The owner
+    /// Reserve a fresh request before any Slot or Cell effect. The owner
     /// keeps its exact ticket when invoking the business operation.
     pub fn prepare(
         &'static self,
-        input: HoldingOperation,
+        input: SlotOperation,
         mode: TurnMode,
-    ) -> Result<HoldingRequestId, Error> {
+    ) -> Result<SlotRequestId, Error> {
         let mut workspace = TurnWorkspace::<1>::new();
         let mut plan = workspace.plan();
-        plan.insert(&self.0).expect("holding request position");
+        plan.insert(&self.0).expect("slot request position");
         plan.acquire(mode, |held| {
-            let slot = held.access(&self.0).expect("holding request position");
+            let slot = held.access(&self.0).expect("slot request position");
             if !matches!(slot.state, State::Empty) || slot.observers != 0 {
                 return Err(Error::Conflict);
             }
             let generation = Generation::next(slot.generation).ok_or(Error::Exhausted)?;
             slot.generation = Some(generation);
             slot.state = State::Pending(input);
-            Ok(HoldingRequestId {
+            Ok(SlotRequestId {
                 request: self,
                 generation,
             })
@@ -209,7 +209,7 @@ impl HoldingRequest {
     }
 }
 
-impl Default for HoldingRequest {
+impl Default for SlotRequest {
     fn default() -> Self {
         Self::new()
     }
@@ -217,23 +217,23 @@ impl Default for HoldingRequest {
 
 /// Exact stable request position and non-reusing generation.
 #[derive(Clone, Copy)]
-pub struct HoldingRequestId {
-    request: &'static HoldingRequest,
+pub struct SlotRequestId {
+    request: &'static SlotRequest,
     generation: Generation,
 }
 
-impl PartialEq for HoldingRequestId {
+impl PartialEq for SlotRequestId {
     fn eq(&self, other: &Self) -> bool {
         ptr::eq(self.request, other.request) && self.generation == other.generation
     }
 }
 
-impl Eq for HoldingRequestId {}
+impl Eq for SlotRequestId {}
 
-impl fmt::Debug for HoldingRequestId {
+impl fmt::Debug for SlotRequestId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
-            .debug_struct("HoldingRequestId")
+            .debug_struct("SlotRequestId")
             .field("request", &ptr::from_ref(self.request))
             .field("generation", &self.generation)
             .finish()
@@ -241,15 +241,14 @@ impl fmt::Debug for HoldingRequestId {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct HoldingReceipt {
-    request: HoldingRequestId,
-    pub result: HoldingResult,
+pub struct SlotReceipt {
+    request: SlotRequestId,
+    pub result: SlotResult,
 }
 
-impl HoldingRequestId {
+impl SlotRequestId {
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        plan.insert(&self.request.0)
-            .expect("original holding request");
+        plan.insert(&self.request.0).expect("original slot request");
     }
 
     fn original(self, slot: &mut Slot) -> Result<&mut State, Error> {
@@ -262,8 +261,8 @@ impl HoldingRequestId {
     fn check_input(
         self,
         slot: &mut Slot,
-        input: HoldingOperation,
-    ) -> Result<Option<HoldingResult>, Error> {
+        input: SlotOperation,
+    ) -> Result<Option<SlotResult>, Error> {
         match *self.original(slot)? {
             State::Pending(original) if original == input => Ok(None),
             State::Done(original, result) if original == input => Ok(Some(result)),
@@ -272,7 +271,7 @@ impl HoldingRequestId {
     }
 
     /// A replay may be read before looking up either former Flat or Cell.
-    pub(super) fn replay(self, input: HoldingOperation) -> Result<Option<HoldingResult>, Error> {
+    pub(super) fn replay(self, input: SlotOperation) -> Result<Option<SlotResult>, Error> {
         self.request
             .0
             .acquire(|slot| self.check_input(slot, input))?
@@ -283,8 +282,8 @@ impl HoldingRequestId {
     pub(super) fn check(
         self,
         held: &mut TurnAccess<'_>,
-        input: HoldingOperation,
-    ) -> Result<Option<HoldingResult>, Error> {
+        input: SlotOperation,
+    ) -> Result<Option<SlotResult>, Error> {
         self.check_input(held.access(&self.request.0).ok_or(Error::Scope)?, input)
     }
 
@@ -293,15 +292,13 @@ impl HoldingRequestId {
     pub(super) fn finish(
         self,
         held: &mut TurnAccess<'_>,
-        input: HoldingOperation,
-        result: HoldingResult,
+        input: SlotOperation,
+        result: SlotResult,
     ) {
-        let slot = held
-            .access(&self.request.0)
-            .expect("original holding request");
+        let slot = held.access(&self.request.0).expect("original slot request");
         let state = self
             .original(slot)
-            .expect("validated holding request generation");
+            .expect("validated slot request generation");
         assert!(matches!(*state, State::Pending(original) if original == input));
         assert!(input.matches(result));
         *state = State::Done(input, result);
@@ -309,13 +306,13 @@ impl HoldingRequestId {
 
     /// Reacquire the exact result independently of any original Flat, Cell,
     /// authority, dispatcher, or return response. None means still pending.
-    pub fn receipt(self) -> Result<Option<HoldingReceipt>, Error> {
+    pub fn receipt(self) -> Result<Option<SlotReceipt>, Error> {
         self.request.0.acquire(|slot| self.receipt_at(slot))?
     }
 
-    fn receipt_at(self, slot: &mut Slot) -> Result<Option<HoldingReceipt>, Error> {
+    fn receipt_at(self, slot: &mut Slot) -> Result<Option<SlotReceipt>, Error> {
         Ok(match *self.original(slot)? {
-            State::Done(_, result) => Some(HoldingReceipt {
+            State::Done(_, result) => Some(SlotReceipt {
                 request: self,
                 result,
             }),
@@ -324,25 +321,19 @@ impl HoldingRequestId {
     }
 
     pub(crate) fn observed(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
-        let slot = held
-            .access(&self.request.0)
-            .expect("original holding request");
+        let slot = held.access(&self.request.0).expect("original slot request");
         self.receipt_at(slot).map(|receipt| receipt.is_some())
     }
 
     pub(crate) fn retain_observation(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        let slot = held
-            .access(&self.request.0)
-            .expect("original holding request");
+        let slot = held.access(&self.request.0).expect("original slot request");
         self.original(slot)?;
         slot.observers = slot.observers.checked_add(1).ok_or(Error::Capacity)?;
         Ok(())
     }
 
     pub(crate) fn release_observation(self, held: &mut TurnAccess<'_>) {
-        let slot = held
-            .access(&self.request.0)
-            .expect("original holding request");
+        let slot = held.access(&self.request.0).expect("original slot request");
         assert_eq!(slot.generation, Some(self.generation));
         slot.observers = slot.observers.checked_sub(1).expect("original observation");
     }
@@ -360,7 +351,7 @@ impl HoldingRequestId {
     }
 
     /// Acknowledging the exact terminal receipt permits receiver reuse.
-    pub fn acknowledge(self, receipt: HoldingReceipt) -> Result<(), Error> {
+    pub fn acknowledge(self, receipt: SlotReceipt) -> Result<(), Error> {
         self.request.0.acquire(|slot| {
             let observed = slot.observers != 0;
             let state = self.original(slot)?;

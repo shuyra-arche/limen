@@ -15,7 +15,7 @@ fn close_rechecks_the_exact_link_before_touching_a_reused_position() {
         generation: Generation::FIRST,
     };
     let original = LinkId {
-        context: DeckId::at(nest, Key::new((), slot, Generation::FIRST)),
+        deck: DeckId::at(nest, Key::new((), slot, Generation::FIRST)),
         source: PierId {
             qualification: QualificationId(NonZeroUsize::new(10).unwrap()),
             slot: NonZeroUsize::new(11).unwrap(),

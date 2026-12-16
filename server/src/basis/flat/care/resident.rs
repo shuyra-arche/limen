@@ -27,11 +27,11 @@ impl Flat {
         if open {
             state.check_open()?;
         }
-        let holding = state.original(expected)?;
-        if !matches!(holding.residence(), Some(Residence::Resident(_))) {
+        let slot = state.original(expected)?;
+        if !matches!(slot.residence(), Some(Residence::Resident(_))) {
             return Err(Error::Scope);
         }
-        Ok(holding.range)
+        Ok(slot.range)
     }
 
     /// Offer a read-only round for the exact resident contents. Observing
@@ -44,7 +44,7 @@ impl Flat {
         request: &'static CareRequest,
         mode: TurnMode,
     ) -> Result<CareRequestId, Error> {
-        self.with_holding_plan::<{ 3 + 2 * RECEIPT_TURNS }, { 2 * RECEIPT_PINS }, _>(
+        self.with_slot_plan::<{ 3 + 2 * RECEIPT_TURNS }, { 2 * RECEIPT_PINS }, _>(
             expected,
             mode,
             |plan| {
@@ -86,7 +86,7 @@ impl Flat {
         successor: &RecoveryHolding,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_holding_plan::<{ 3 + RECEIPT_TURNS }, RECEIPT_PINS, _>(
+        self.with_slot_plan::<{ 3 + RECEIPT_TURNS }, RECEIPT_PINS, _>(
             expected,
             mode,
             |plan| {
@@ -123,7 +123,7 @@ impl Flat {
         let control::ControlObservation::Recovery(successor, original_issue) = original else {
             return Err(Error::Scope);
         };
-        self.with_holding_plan::<{ 3 + 2 * RECEIPT_TURNS }, { 2 * RECEIPT_PINS }, _>(
+        self.with_slot_plan::<{ 3 + 2 * RECEIPT_TURNS }, { 2 * RECEIPT_PINS }, _>(
             expected,
             mode,
             |plan| {
@@ -171,7 +171,7 @@ impl Flat {
         successor: &RecoveryHolding,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_holding_plan::<{ 3 + RECEIPT_TURNS }, RECEIPT_PINS, _>(
+        self.with_slot_plan::<{ 3 + RECEIPT_TURNS }, RECEIPT_PINS, _>(
             expected,
             mode,
             |plan| {
@@ -210,7 +210,7 @@ impl Flat {
         request: &'static CareRequest,
         mode: TurnMode,
     ) -> Result<(CareRequestId, CareId), Error> {
-        self.with_holding_plan::<{ 4 + RECEIPT_TURNS }, RECEIPT_PINS, _>(
+        self.with_slot_plan::<{ 4 + RECEIPT_TURNS }, RECEIPT_PINS, _>(
             expected,
             mode,
             |plan| {

@@ -1,4 +1,4 @@
-//! Transfer the sole disposition of an ordinary RAM Cell into its original Cage.
+//! Transfer the sole disposition of an general RAM Cell into its original Cage.
 /// Only the actual issuer may create an independent root.
 pub(in crate::basis) struct IssueSeal(());
 
@@ -12,7 +12,7 @@ use crate::basis::{
     pend::{BranchRevoker, HoldingAccess, RootRef, RootSupply},
 };
 
-/// An unpublished ordinary Cell or the exact Cell returned by its original Cage.
+/// An unpublished general Cell or the exact Cell returned by its original Cage.
 /// The allocation stays in the original physical slot throughout the transfer.
 #[must_use]
 pub struct PrivateCell {
@@ -66,7 +66,7 @@ impl CellStorage {
                 .as_ref()
                 .expect("unpublished allocation")
                 .check_spending(issuer, held)?;
-            let publication = self.preflight_ordinary(held)?;
+            let publication = self.preflight_general(held)?;
             let input = material.take().expect("preflighted allocation");
             let rights = input.rights();
             let (cell, permit) = input.install(self, held, publication, None, rights);
@@ -103,7 +103,7 @@ impl CellStorage {
                 .as_ref()
                 .expect("unpublished candidate bytes")
                 .check_spending(issuer, held)?;
-            let publication = self.preflight_ordinary(held)?;
+            let publication = self.preflight_general(held)?;
             returning.check_empty(held)?;
             let maintenance = Care::initial(publication.id, control);
             let round = maintenance.id;
@@ -139,7 +139,7 @@ impl PrivateCell {
         self.cell.reference()
     }
 
-    /// Move the unique physical disposition into a private Holding.
+    /// Move the unique physical disposition into a private Slot.
     /// The uninstalled first-access ceiling is not a shared grant.
     pub(in crate::basis) fn into_disposition(self) -> Cell {
         assert!(self.cell.prepaid_return().is_none());
@@ -148,7 +148,7 @@ impl PrivateCell {
 
     /// End this exact private or returned Cell's disposition, without
     /// installing a new physical access grant. The prepaid return receiver
-    /// retains the original Cell until all accesses and the refund settle.
+    /// retains the original Cell until all uses and the refund settle.
     /// A rejected handoff preserves the complete original private object.
     pub fn release(
         self,
@@ -356,7 +356,7 @@ impl Published<CellObject> {
         self.origin().plan(plan);
     }
 
-    /// The target has already preflighted its exact Holding and result.
+    /// The target has already preflighted its exact Slot and result.
     /// This commit leaves the original exit in the Cage object, with the
     /// unique disposition and its obligation moving to the target Flat.
     pub(in crate::basis) fn place(
@@ -549,9 +549,9 @@ impl CellStorage {
             if actual != access {
                 return Err(Error::Scope);
             }
-            let publication = self.preflight_ordinary(held)?;
+            let publication = self.preflight_general(held)?;
             let (allocation, _mapping) = original.take().unwrap().into_parts();
-            let cell = self.install_ordinary(
+            let cell = self.install_general(
                 held,
                 publication,
                 allocation,

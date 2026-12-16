@@ -44,7 +44,7 @@ impl SlotLocator {
 
     fn attach_receiver(self, held: &mut TurnAccess<'_>, receiver: CareReceiver) {
         self.locked(held)
-            .expect("preflighted Holding")
+            .expect("preflighted Slot")
             .care_mut()
             .expect("preflighted maintenance")
             .attach(receiver);
@@ -52,7 +52,7 @@ impl SlotLocator {
 
     fn detach_receiver(self, held: &mut TurnAccess<'_>, receiver: CareReceiver) {
         self.locked(held)
-            .expect("preflighted Holding")
+            .expect("preflighted Slot")
             .care_mut()
             .expect("preflighted maintenance")
             .detach(receiver);
@@ -61,21 +61,21 @@ impl SlotLocator {
 
 #[derive(Clone, Copy)]
 pub(super) struct Side {
-    holding: SlotLocator,
+    slot: SlotLocator,
     physical: AccessSpec,
 }
 
 impl Side {
     pub(super) fn new(flat: &Flat, slice: ObservedSlice) -> Self {
         Self {
-            holding: SlotLocator::new(flat, slice.held),
+            slot: SlotLocator::new(flat, slice.held),
             physical: slice.physical(),
         }
     }
 
     fn slice(self) -> ObservedSlice {
         ObservedSlice {
-            held: self.holding.at,
+            held: self.slot.at,
             round: self.physical.round,
             after: self.physical.after,
             control: self.physical.control,
@@ -115,7 +115,7 @@ pub enum CareReceiver {
 
 impl CareReceiver {
     // Cell compares this stable nonzero receiver address with its original round
-    // and UseId. Recovery takes the actual reference from the checked Holding.
+    // and UseId. Recovery takes the actual reference from the checked Slot.
     pub(in crate::basis::flat) fn id(self) -> ReceiverId {
         match self {
             Self::Zero(receiver) => ReceiverId::of(receiver),
@@ -197,8 +197,8 @@ impl PartialEq for CareReceiver {
 impl Eq for CareReceiver {}
 
 struct Work<T, const N: usize> {
-    holdings: [SlotLocator; N],
-    accesses: [T; N],
+    slots: [SlotLocator; N],
+    uses: [T; N],
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -219,7 +219,7 @@ struct Receipt<const N: usize> {
 // of them. The final Turn still revalidates every original side.
 #[derive(Clone, Copy)]
 struct SettlementSide {
-    holding: SlotLocator,
+    slot: SlotLocator,
     round: CareId,
     access: UseId,
 }
@@ -227,7 +227,7 @@ struct SettlementSide {
 impl SettlementSide {
     fn history(self) -> History {
         History {
-            held: self.holding.at,
+            held: self.slot.at,
             round: self.round,
             access: self.access,
         }
@@ -259,8 +259,8 @@ enum Position<const N: usize> {
 impl<const N: usize> Position<N> {
     fn ids(&self) -> Option<[UseId; N]> {
         match self {
-            Self::Prepared(work) => Some(work.accesses.each_ref().map(IssuedUse::id)),
-            Self::Accepted(work) => Some(work.accesses.each_ref().map(AdoptedUse::id)),
+            Self::Prepared(work) => Some(work.uses.each_ref().map(IssuedUse::id)),
+            Self::Accepted(work) => Some(work.uses.each_ref().map(AdoptedUse::id)),
             _ => None,
         }
     }
@@ -269,15 +269,15 @@ impl<const N: usize> Position<N> {
         match self {
             Self::Prepared(work) => Some(array::from_fn(|index| {
                 Side {
-                    holding: work.holdings[index],
-                    physical: work.accesses[index].spec(),
+                    slot: work.slots[index],
+                    physical: work.uses[index].spec(),
                 }
                 .slice()
             })),
             Self::Accepted(work) => Some(array::from_fn(|index| {
                 Side {
-                    holding: work.holdings[index],
-                    physical: work.accesses[index].spec(),
+                    slot: work.slots[index],
+                    physical: work.uses[index].spec(),
                 }
                 .slice()
             })),
@@ -289,27 +289,27 @@ impl<const N: usize> Position<N> {
         match self {
             Self::Prepared(work) => Some(Settlement {
                 sides: array::from_fn(|index| SettlementSide {
-                    holding: work.holdings[index],
-                    round: work.accesses[index].round(),
-                    access: work.accesses[index].id(),
+                    slot: work.slots[index],
+                    round: work.uses[index].round(),
+                    access: work.uses[index].id(),
                 }),
                 registrations: None,
             }),
             Self::Accepted(work) => Some(Settlement {
                 sides: array::from_fn(|index| SettlementSide {
-                    holding: work.holdings[index],
-                    round: work.accesses[index].round(),
-                    access: work.accesses[index].id(),
+                    slot: work.slots[index],
+                    round: work.uses[index].round(),
+                    access: work.uses[index].id(),
                 }),
-                registrations: Some(work.accesses.each_ref().map(AdoptedUse::registration)),
+                registrations: Some(work.uses.each_ref().map(AdoptedUse::registration)),
             }),
             _ => None,
         }
     }
 
-    fn receipt(&self, accesses: [UseId; N]) -> Option<Receipt<N>> {
+    fn receipt(&self, uses: [UseId; N]) -> Option<Receipt<N>> {
         match self {
-            Self::Settled(receipt) if receipt.sides.map(|side| side.access) == accesses => {
+            Self::Settled(receipt) if receipt.sides.map(|side| side.access) == uses => {
                 Some(*receipt)
             }
             _ => None,
@@ -355,22 +355,22 @@ impl<const N: usize> Operation<N> {
         usage::check_distinct(&cells)?;
         let mut plans = [const { None }; N];
         for (index, (side, cell)) in sides.into_iter().zip(cells).enumerate() {
-            side.holding.check_receiver(held, cell, None)?;
+            side.slot.check_receiver(held, cell, None)?;
             plans[index] =
                 Some(cell.plan_access(held, side.physical, rights[index], receiver.id())?);
         }
         let mut plans = plans.into_iter();
-        let accesses = array::from_fn::<_, N, _>(|index| {
+        let uses = array::from_fn::<_, N, _>(|index| {
             let access = cells[index]
                 .publish_access(held, plans.next().flatten().expect("preflighted Cell"));
-            sides[index].holding.attach_receiver(held, receiver);
+            sides[index].slot.attach_receiver(held, receiver);
             access
         });
-        let ids = accesses.each_ref().map(IssuedUse::id);
+        let ids = uses.each_ref().map(IssuedUse::id);
         self.effect.store(READY, Relaxed);
         *self.position(held) = Position::Prepared(Work {
-            holdings: sides.map(|side| side.holding),
-            accesses,
+            slots: sides.map(|side| side.slot),
+            uses,
         });
         Ok(ids)
     }
@@ -389,9 +389,9 @@ impl<const N: usize> Operation<N> {
         })?
     }
 
-    pub(super) fn slices(&self, accesses: [UseId; N]) -> Result<[ObservedSlice; N], Error> {
+    pub(super) fn slices(&self, uses: [UseId; N]) -> Result<[ObservedSlice; N], Error> {
         self.position.acquire(|position| {
-            if position.ids().ok_or(Error::Gone)? != accesses {
+            if position.ids().ok_or(Error::Gone)? != uses {
                 return Err(Error::Scope);
             }
             position.slices().ok_or(Error::Gone)
@@ -401,7 +401,7 @@ impl<const N: usize> Operation<N> {
     fn access_for_registration(&self, original: Registration) -> Result<Option<UseId>, Error> {
         Ok(self.position.acquire(|position| match position {
             Position::Accepted(work) => work
-                .accesses
+                .uses
                 .iter()
                 .find(|access| access.registration() == original)
                 .map(AdoptedUse::id),
@@ -409,15 +409,15 @@ impl<const N: usize> Operation<N> {
         })?)
     }
 
-    pub(super) fn receipt(&self, accesses: [UseId; N]) -> Result<Option<CareOutcome>, Error> {
+    pub(super) fn receipt(&self, uses: [UseId; N]) -> Result<Option<CareOutcome>, Error> {
         Ok(self
             .position
-            .acquire(|position| position.receipt(accesses).map(|receipt| receipt.outcome))?)
+            .acquire(|position| position.receipt(uses).map(|receipt| receipt.outcome))?)
     }
 
-    pub(super) fn acknowledge(&self, accesses: [UseId; N]) -> Result<(), Error> {
+    pub(super) fn acknowledge(&self, uses: [UseId; N]) -> Result<(), Error> {
         self.position.acquire(|position| {
-            position.receipt(accesses).ok_or(Error::Scope)?;
+            position.receipt(uses).ok_or(Error::Scope)?;
             *position = Position::Empty;
             Ok(())
         })?
@@ -425,12 +425,12 @@ impl<const N: usize> Operation<N> {
 
     fn replay(
         &self,
-        accesses: [UseId; N],
+        uses: [UseId; N],
         exit: Exit,
         matches: impl FnOnce([History; N]) -> bool,
     ) -> Result<bool, Error> {
         self.position.acquire(|position| {
-            let Some(receipt) = position.receipt(accesses) else {
+            let Some(receipt) = position.receipt(uses) else {
                 return Ok(false);
             };
             if !matches(receipt.sides) {
@@ -447,45 +447,45 @@ impl<const N: usize> Operation<N> {
         &self,
         held: &mut TurnAccess<'_>,
         cells: [CellLocator; N],
-        accesses: [UseId; N],
+        uses: [UseId; N],
         receiver: CareReceiver,
     ) -> Result<(), Error> {
         let position = self.position(held);
-        if position.ids().ok_or(Error::Gone)? != accesses {
+        if position.ids().ok_or(Error::Gone)? != uses {
             return Err(Error::Scope);
         }
         let Position::Prepared(work) = position else {
             return Err(Error::Conflict);
         };
-        let holdings = work.holdings;
-        for (holding, cell) in holdings.into_iter().zip(cells) {
-            holding.check_receiver(held, cell, Some(receiver))?;
+        let slots = work.slots;
+        for (slot, cell) in slots.into_iter().zip(cells) {
+            slot.check_receiver(held, cell, Some(receiver))?;
         }
         let Position::Prepared(work) = mem::replace(self.position(held), Position::Empty) else {
             unreachable!("preflighted receiver");
         };
-        let accesses = match usage::accept_all(held, cells, work.accesses) {
-            Ok(accesses) => accesses,
-            Err((error, accesses)) => {
+        let uses = match usage::accept_all(held, cells, work.uses) {
+            Ok(uses) => uses,
+            Err((error, uses)) => {
                 // Custody only moved into this protected local operation.
                 // Restore the original receiver before releasing its Turn.
                 *self.position(held) = Position::Prepared(Work {
-                    holdings: work.holdings,
-                    accesses,
+                    slots: work.slots,
+                    uses,
                 });
                 return Err(error.into());
             }
         };
         *self.position(held) = Position::Accepted(Work {
-            holdings: work.holdings,
-            accesses,
+            slots: work.slots,
+            uses,
         });
         Ok(())
     }
 }
 
 impl Flat {
-    /// Recover the original in-flight receiver through the Holding and check
+    /// Recover the original in-flight receiver through the Slot and check
     /// its registration with the Cell. An independent worker can settle it
     /// after either controller or the initiating caller disappears.
     pub fn maintenance_receiver(
@@ -495,7 +495,7 @@ impl Flat {
         access: UseId,
         mode: TurnMode,
     ) -> Result<CareReceiver, Error> {
-        self.with_holding(expected, mode, |held, cell| {
+        self.with_slot(expected, mode, |held, cell| {
             let receiver = self
                 .locked(held)?
                 .original(expected)?

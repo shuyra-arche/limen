@@ -45,11 +45,8 @@ pub(super) fn check(
         .ok()
         .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(PAGE), ByteOffset::new(2 * PAGE)).unwrap();
-    let request = UseRequest::for_admitted(
-        owner.context(),
-        owner.qualification().id(),
-        Rights::READ_WRITE,
-    );
+    let request =
+        UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ_WRITE);
     let (cpu, _) = object
         .issue_access(RootSupply::new(supply, &CPU), bytes, request, Fast)
         .unwrap();
@@ -65,21 +62,21 @@ pub(super) fn check(
     }
     .unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(inline, Fast) },
+        unsafe { owner.advance_view(inline, Fast) },
         Ok(ViewProgress::Active)
     );
-    let context = native.context();
-    let request = UseRequest::for_requester(context, source.id(), Rights::READ);
+    let deck = native.deck();
+    let request = UseRequest::for_pier(deck, source.id(), Rights::READ);
     let (physical, revoke) = object
         .issue_access(RootSupply::new(supply, &DEVICE), bytes, request, Fast)
         .unwrap();
     let access = DEVICE_ACCESS
         .prepare(physical, bytes, request, Fast)
         .unwrap();
-    let projection = native
+    let projected_view = native
         .project(
-            inline.mapping(),
-            context,
+            inline.memo(),
+            deck,
             admin,
             source,
             &DEVICE_ACCESS,
@@ -88,9 +85,9 @@ pub(super) fn check(
         )
         .unwrap();
     let duty = native
-        .prepay_requester_exclusion(projection, source)
+        .prepay_requester_exclusion(projected_view, source)
         .unwrap();
-    let binding = arm(native, projection, admin, source);
+    let binding = arm(native, projected_view, admin, source);
     unsafe { (ADDRESS as *mut u32).write_volatile(0x19ba_4f20) };
     physical.release().unwrap();
     assert!(
@@ -118,14 +115,15 @@ pub(super) fn check(
     for _ in 0..16 {
         owner
             .nest()
-            .advance_revoke(owner.id(), &sweep, Fast)
+            .locate(owner.id())
+            .advance_revoke(&sweep, Fast)
             .unwrap();
-        if owner.nest().observe_view(projection).unwrap().phase == nest::ViewPhase::Removing {
+        if owner.nest().observe_view(projected_view).unwrap().phase == nest::ViewPhase::Removing {
             break;
         }
     }
     assert_eq!(
-        owner.nest().observe_view(projection).unwrap().phase,
+        owner.nest().observe_view(projected_view).unwrap().phase,
         nest::ViewPhase::Removing
     );
     // A revoked physical use still owns the descriptor and the accepted
@@ -135,12 +133,12 @@ pub(super) fn check(
         Ok(external::RequesterProgress::Pending)
     );
     assert_eq!(
-        native.advance_projection(projection, Fast),
+        native.advance_view(projected_view, Fast),
         Ok(ViewProgress::Pending)
     );
     assert_ne!(unsafe { pte.read_volatile() }, 0);
     assert_ne!(
-        owner.nest().advance_revoke(owner.id(), &sweep, Fast),
+        owner.nest().locate(owner.id()).advance_revoke(&sweep, Fast),
         Ok(nest::RevocationProgress::Settled)
     );
     assert!(
@@ -151,14 +149,15 @@ pub(super) fn check(
     device::HOLD_DRAIN.store(false, Ordering::Release);
     returned(native, binding, source);
     assert_eq!(
-        native.advance_projection(projection, Fast),
+        native.advance_view(projected_view, Fast),
         Ok(ViewProgress::Removed)
     );
     assert_eq!(unsafe { pte.read_volatile() }, 0);
     assert!((0..16).any(|_| {
         owner
             .nest()
-            .advance_revoke(owner.id(), &sweep, Fast)
+            .locate(owner.id())
+            .advance_revoke(&sweep, Fast)
             .unwrap()
             == nest::RevocationProgress::Settled
     }));
@@ -179,7 +178,7 @@ pub(super) fn check(
         .unwrap();
     owner.nest().unproject(inline, 1).unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(inline, Fast) },
+        unsafe { owner.advance_view(inline, Fast) },
         Ok(ViewProgress::Removed)
     );
     cpu.release().unwrap();

@@ -74,7 +74,7 @@ pub fn report() {
         ($($name:literal => $ty:ty),* $(,)?) => { $(row::<$ty>(&mut output, $name);)* };
     }
     rows! {
-        "Nest" => nest::Nest,
+        "NestStorage" => nest::NestStorage,
         "DeckStorage<0>" => nest::DeckStorage<0>,
         "DeckStorage<1>" => nest::DeckStorage<1>,
         "DeckStorage<3>" => nest::DeckStorage<3>,
@@ -184,7 +184,7 @@ pub fn report() {
         "HeldAt" => flat::HeldAt,
         "SlotStorage<8>" => flat::SlotStorage<8>,
         "ContentStorage<1>" => flat::ContentStorage<1>,
-        "HoldingRequest" => flat::HoldingRequest,
+        "SlotRequest" => flat::SlotRequest,
         "CareRequest" => flat::CareRequest,
         "CareSlice" => flat::CareSlice,
         "CareCopy" => flat::CareCopy,

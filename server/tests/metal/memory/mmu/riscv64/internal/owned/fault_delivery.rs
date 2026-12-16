@@ -65,7 +65,7 @@ impl PageableCall {
     fn start(
         exec: &'static Resident,
         slot: &DeckSlot,
-        context: nest::DeckId,
+        deck: nest::DeckId,
         permit: Permit,
         records: &'static PendPool<RouteGrant>,
     ) -> Self {
@@ -83,7 +83,7 @@ impl PageableCall {
             limen_server::cross::founding::create_user_local(
                 &exec.units,
                 limen_server::entry::hook::user(super::user::pageable_call_entry()),
-                slot.execution_binding(context).unwrap(),
+                slot.execution_binding(deck).unwrap(),
                 permit,
                 caller.reference(),
             )
@@ -215,7 +215,13 @@ impl UserAccess {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Step {
-    Start(&'static Nest, nest::DeckId, Permit, nest::SpanId, u64),
+    Start(
+        &'static NestStorage,
+        nest::DeckId,
+        Permit,
+        nest::SpanId,
+        u64,
+    ),
     ReserveUser(
         nest::DeckId,
         limen_treaty::model::NestRange,
@@ -226,7 +232,7 @@ pub(crate) enum Step {
     StartPageableCall(nest::DeckId, Permit, &'static PendPool<RouteGrant>),
     FinishPageableCall,
     StartWriter(
-        &'static Nest,
+        &'static NestStorage,
         nest::DeckId,
         Permit,
         nest::SpanId,
@@ -312,21 +318,21 @@ fn run(current: &mut Current) -> u64 {
 fn start(
     exec: &'static Resident,
     slot: &DeckSlot,
-    nest: &'static Nest,
-    context: nest::DeckId,
+    nest: &'static NestStorage,
+    deck: nest::DeckId,
     permit: Permit,
     span: nest::SpanId,
     address: u64,
 ) {
-    assert!(nest.observe_deck(context).unwrap().custody.is_some());
+    assert!(nest.observe_deck(deck).unwrap().custody.is_some());
     INPUT
         .acquire(|s| assert!(s.replace((permit, span, address)).is_none()))
         .unwrap();
     let unit = unsafe {
-        limen_server::cross::founding::create_with_context_permit(
+        limen_server::cross::founding::create_with_deck_permit(
             &exec.units,
             run,
-            slot.execution_binding(context).unwrap(),
+            slot.execution_binding(deck).unwrap(),
             permit,
             None,
         )
@@ -360,7 +366,7 @@ fn finish(exec: &Resident, unit: UnitId, end: End) {
 
 pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
     match step {
-        Step::ReserveUser(context, range, grant, borrowed) => {
+        Step::ReserveUser(deck, range, grant, borrowed) => {
             // The issuing hart keeps this borrowed window alive until the
             // synchronous fault_work hands back the owned Span.
             let window = unsafe {
@@ -370,7 +376,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
             };
             let span = unsafe {
                 slot.reserve_user_recoverable_span(
-                    context,
+                    deck,
                     range,
                     grant,
                     window,
@@ -383,7 +389,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
                 .acquire(|original| assert!(original.replace(span).is_none()))
                 .unwrap();
         }
-        Step::StartUser(context, permit, span, access) => {
+        Step::StartUser(deck, permit, span, access) => {
             let clock = smp::fault_clock();
             let count = clock.sample().unwrap().count() + 6 * clock.frequency().get();
             let cage = USER_CAGE.create().unwrap();
@@ -391,7 +397,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
                 limen_server::cross::founding::create_user_local_recoverable(
                     &exec.units,
                     limen_server::entry::hook::user(access.image()),
-                    slot.execution_binding(context).unwrap(),
+                    slot.execution_binding(deck).unwrap(),
                     permit,
                     cage.reference(),
                     limen_server::cross::founding::UserFaultSource {
@@ -423,8 +429,8 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
                 .acquire(|original| assert!(original.replace(leave).is_none()))
                 .unwrap();
         }
-        Step::StartPageableCall(context, permit, records) => {
-            let call = PageableCall::start(exec, slot, context, permit, records);
+        Step::StartPageableCall(deck, permit, records) => {
+            let call = PageableCall::start(exec, slot, deck, permit, records);
             PAGEABLE_CALL
                 .acquire(|state| assert!(state.replace(call).is_none()))
                 .unwrap();
@@ -434,14 +440,14 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
             .unwrap()
             .unwrap()
             .finish(exec),
-        Step::StartWriter(nest, context, permit, span, address, value, sentinel) => {
+        Step::StartWriter(nest, deck, permit, span, address, value, sentinel) => {
             WRITE_BEFORE_FAULT
                 .acquire(|s| assert!(s.replace((value, sentinel)).is_none()))
                 .unwrap();
             EXPECTED_TAIL
                 .acquire(|s| assert!(s.replace(sentinel).is_none()))
                 .unwrap();
-            start(exec, slot, nest, context, permit, span, address);
+            start(exec, slot, nest, deck, permit, span, address);
             let original = LEAVE.acquire(|s| s.unwrap()).unwrap();
             occupancy_leave::vacate(&exec.units, &exec.room, &exec.dispatchers, original).unwrap();
         }
@@ -458,8 +464,8 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
                 .acquire(|s| assert!(s.replace(next).is_none()))
                 .unwrap();
         }
-        Step::Start(nest, context, permit, span, address) => {
-            start(exec, slot, nest, context, permit, span, address)
+        Step::Start(nest, deck, permit, span, address) => {
+            start(exec, slot, nest, deck, permit, span, address)
         }
         Step::Deliver => {
             let leave = LEAVE.acquire(|s| s.unwrap()).unwrap();
@@ -687,7 +693,7 @@ pub(crate) fn deliver() -> Result<nest::RecoveryAttempt, fault_protocol::Error> 
 }
 
 pub(super) fn check_user(
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     peer: (nest::DeckId, Permit),
     range: limen_treaty::model::NestRange,
     reserve: pend::HoldingAccess<NestReserve>,
@@ -754,7 +760,7 @@ pub(super) fn check_user(
         assert_eq!(queue.receive(claim), Ok(notice));
         assert_eq!(notice.attempt, attempt);
         assert_eq!(notice.target.span, span);
-        assert_eq!(notice.target.context, peer.0);
+        assert_eq!(notice.target.deck, peer.0);
         let (_, pc, address) = access.fault();
         assert_eq!(
             (
@@ -776,7 +782,9 @@ pub(super) fn check_user(
     }
     let sweep = revoke.revoke().unwrap();
     for _ in 0..8 {
-        nest.advance_revoke(peer.0.nest(), &sweep, Fast).unwrap();
+        nest.locate(peer.0.nest())
+            .advance_revoke(&sweep, Fast)
+            .unwrap();
         match nest.settle_fault_route(span, Fast) {
             Ok(()) => break,
             Err(nest::Error::Busy) => continue,
@@ -798,7 +806,7 @@ pub(super) fn check_user(
 }
 
 pub(super) fn check(
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     span: nest::SpanId,
     previous: nest::SpanId,
     source: pend::HoldingAccess<NestReserve>,
@@ -868,7 +876,7 @@ pub(super) fn check(
     smp::fault_work(start);
     let (claim, old) = queue.claim(pull, Fast).unwrap().unwrap();
     assert_eq!(old.attempt, first);
-    assert_eq!(old.target.context, peer.0);
+    assert_eq!(old.target.deck, peer.0);
     assert_eq!(old.pc.get(), (&raw const n14_delivery_load).addr() as u64);
     assert_eq!(old.target.address.get(), page + 8);
     assert_eq!(old.deadline, first_deadline);
@@ -980,7 +988,9 @@ pub(super) fn check(
     assert_eq!(ORIGINAL.request(), Ok(None));
     smp::fault_work(Step::RejectDelivery(FaultReason::DeliveryUnavailable));
     for _ in 0..8 {
-        nest.advance_revoke(peer.0.nest(), &sweep, Fast).unwrap();
+        nest.locate(peer.0.nest())
+            .advance_revoke(&sweep, Fast)
+            .unwrap();
         match nest.settle_fault_route(span, Fast) {
             Ok(()) => break,
             Err(nest::Error::Busy) => continue,

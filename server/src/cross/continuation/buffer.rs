@@ -191,10 +191,10 @@ impl Current {
             if previous != Some(page(cursor)) {
                 position = None;
             }
-            let (original, projection, value) =
+            let (original, view_position, value) =
                 self.buffer_word(cursor, BufferWord::Read, link, position)?;
             link = Some(original);
-            position = Some(projection);
+            position = Some(view_position);
             previous = Some(page(cursor));
             *word = value;
         }
@@ -289,7 +289,7 @@ impl Current {
         use {
             crate::basis::{
                 cell::Rights,
-                nest::view::{PROJECTION_PINS, PROJECTION_TURNS},
+                nest::view::{VIEW_PINS, VIEW_TURNS},
             },
             metal::memory::mmu::internal::{copy_view_word, user_buffer_word},
         };
@@ -308,8 +308,8 @@ impl Current {
             .logical
             .buffer_view(address)
             .map_err(|_| Error::Protection)?;
-        let mut work = TurnWorkspace::<{ PROJECTION_TURNS + 4 }>::new();
-        let mut pins = [const { None }; PROJECTION_PINS];
+        let mut work = TurnWorkspace::<{ VIEW_TURNS + 4 }>::new();
+        let mut pins = [const { None }; VIEW_PINS];
         let mut plan = work.plan_with_pins(&mut pins);
         access.plan(&mut plan)?;
         view.plan(&mut plan).map_err(|_| Error::Protection)?;

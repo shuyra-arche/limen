@@ -15,7 +15,7 @@ use super::{
 };
 
 /// The original confirmation and evidence-delivery result. Its retention is
-/// independent of the decision history and the delivered evidence holding.
+/// independent of the decision history and the delivered evidence data.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ContentConfirmationReceipt {
     pub issue: IssueId,
@@ -40,7 +40,7 @@ impl ContentConfirmation {
     }
 
     /// Return only this receipt position. This neither cancels the decision
-    /// nor releases the delivered evidence's real holding.
+    /// nor releases the delivered evidence's real data.
     pub fn acknowledge(&self, receipt: ContentConfirmationReceipt) -> Result<(), Error> {
         self.0.acquire(|result| {
             if *result != Some(receipt) {
@@ -162,18 +162,18 @@ impl Flat {
             if state.original(boundary.held)?.cell.id() != cell.id() {
                 return Err(Error::Scope);
             }
-            let (content, holding) = state.content_and_holding(boundary.held)?;
+            let (index, data) = state.decisions_and_data(boundary.held)?;
             let preparation =
-                content.plan_prepare(turn, boundary.held, holding, state.phase(), stable, spec)?;
+                data.plan_prepare(index, turn, boundary.held, state.phase(), stable, spec)?;
             let origin = self.locked(held)?.recovery_contract()?.origin;
             let issue_plan = issuer.preflight(held, offer, source, terms, [accepted])?;
             let (_, result) = issue_plan.publish(origin, IssueSeal(()), |held, issue, _| {
                 let state = self.locked(held).expect("preflighted content owner");
-                let (content, holding) = state
-                    .content_and_holding_mut(boundary.held)
-                    .expect("preflighted content and Holding");
+                let (index, data) = state
+                    .decisions_and_data_mut(boundary.held)
+                    .expect("preflighted content and Slot");
                 let decision =
-                    content.publish_prepared(turn, boundary.held, holding, preparation, issue);
+                    data.publish_prepared(index, turn, boundary.held, preparation, issue);
                 let result = ContentConfirmationReceipt {
                     issue,
                     spec,
@@ -188,7 +188,7 @@ impl Flat {
     }
 
     /// Read independently authorized original decision history after its
-    /// active Holding and the original confirmation receipt have settled.
+    /// active Slot and the original confirmation receipt have settled.
     pub fn inspect_content(
         &self,
         authority: &RecoveryHolding,
@@ -268,7 +268,7 @@ impl Flat {
             let phase = state.phase();
             state.content_index_mut()?.acknowledge(expected, phase)?;
             // A cancelled opening decision may still name an original live
-            // Holding. Detach only its exact link, not a newer decision or
+            // Slot. Detach only its exact link, not a newer decision or
             // the independently retained current publication.
             if let Ok(original) = state.original_mut(expected.spec.boundary.held)
                 && let Some(data) = original.data_mut()

@@ -18,7 +18,8 @@ pub(crate) fn root(
     for _ in 0..64 {
         match owner
             .nest()
-            .discover_reserve_root(owner.id(), supply, &mut cursor, 64)
+            .locate(owner.id())
+            .discover_reserve_root(supply, &mut cursor, 64)
             .unwrap()
         {
             RecordDiscovery::Found(record) if record.pend_id() == original => return record,

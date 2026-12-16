@@ -62,7 +62,7 @@ fn denied(current: &mut Current) -> u64 {
 pub(super) fn check(
     exec: &'static Resident,
     slot: &limen_server::cross::custody::internal::DeckSlot,
-    context: nest::DeckId,
+    deck: nest::DeckId,
     permit: pend::HoldingAccess<nest::DeckPermit>,
 ) {
     for (entry, cause, address, pc) in [
@@ -80,10 +80,10 @@ pub(super) fn check(
         ),
     ] {
         let unit = unsafe {
-            limen_server::cross::founding::create_with_context_permit(
+            limen_server::cross::founding::create_with_deck_permit(
                 &exec.units,
                 entry,
-                slot.execution_binding(context).unwrap(),
+                slot.execution_binding(deck).unwrap(),
                 permit,
                 None,
             )
@@ -101,7 +101,7 @@ pub(super) fn check(
         assert_eq!(failure.address.get(), address);
         assert_eq!(failure.satp, Context::current().unwrap().bits());
         assert_eq!(failure.processor.get(), leave.processor());
-        assert_eq!(exec.units.context(unit), Ok(Some(context)));
+        assert_eq!(exec.units.deck(unit), Ok(Some(deck)));
         assert!(
             occupancy_leave::vacate(&exec.units, &exec.room, &exec.dispatchers, leave).is_err()
         );

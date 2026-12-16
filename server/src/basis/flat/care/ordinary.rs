@@ -1,4 +1,4 @@
-//! Ordinary Holding maintenance admission, control and release.
+//! Ordinary Slot maintenance admission, control and release.
 use super::{
     CareId, CareMode, CareRequest, CareRequestId, CareResult, ControlObservation, Error, Flat,
     FlatPermit, FlatRight, HeldAt, PAIR_MAINTENANCE_TURNS, control,
@@ -74,7 +74,7 @@ impl Flat {
         request: &'static CareRequest,
         mode: TurnMode,
     ) -> Result<CareRequestId, Error> {
-        let original = self.prepare_holding(expected)?;
+        let original = self.prepare_slot(expected)?;
         let mut work = TurnWorkspace::<PAIR_MAINTENANCE_TURNS>::new();
         let mut pins = [const { None }; 2 * HOLDING_PINS];
         let mut plan = work.plan_with_pins(&mut pins);
@@ -94,7 +94,7 @@ impl Flat {
         successor: HoldingAccess<FlatPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_holding_plan::<{ 3 + HOLDING_TURNS }, HOLDING_PINS, _>(
+        self.with_slot_plan::<{ 3 + HOLDING_TURNS }, HOLDING_PINS, _>(
             expected,
             mode,
             |plan| {
@@ -117,7 +117,7 @@ impl Flat {
         )
     }
 
-    /// Freeze one complete Holding only with its original accepted request
+    /// Freeze one complete Slot only with its original accepted request
     /// and both still-live roots. The Cell retains the drain independently.
     pub fn begin_maintenance(
         &self,
@@ -127,7 +127,7 @@ impl Flat {
         mode: TurnMode,
     ) -> Result<CareId, Error> {
         let successor = control::maintenance_successor(ticket)?;
-        let original = self.prepare_holding(expected)?;
+        let original = self.prepare_slot(expected)?;
         let mut work = TurnWorkspace::<PAIR_MAINTENANCE_TURNS>::new();
         let mut pins = [const { None }; 2 * HOLDING_PINS];
         let mut plan = work.plan_with_pins(&mut pins);
@@ -150,7 +150,7 @@ impl Flat {
         successor: HoldingAccess<FlatPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_holding_plan::<{ 3 + HOLDING_TURNS }, HOLDING_PINS, _>(
+        self.with_slot_plan::<{ 3 + HOLDING_TURNS }, HOLDING_PINS, _>(
             expected,
             mode,
             |plan| {
@@ -175,7 +175,7 @@ impl Flat {
     }
 
     /// Reopen only the original synchronized round on the exact live
-    /// Holding in an Open Flat. Existing grants are not reissued.
+    /// Slot in an Open Flat. Existing grants are not reissued.
     pub fn open_maintained(
         &self,
         expected: HeldAt,
@@ -185,7 +185,7 @@ impl Flat {
         current: HoldingAccess<FlatPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_holding_plan::<{ 3 + HOLDING_TURNS }, HOLDING_PINS, _>(
+        self.with_slot_plan::<{ 3 + HOLDING_TURNS }, HOLDING_PINS, _>(
             expected,
             mode,
             |plan| {
@@ -225,7 +225,7 @@ impl Flat {
         receiver: &'static CellReturn,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_holding_plan::<{ 4 + 2 * HOLDING_TURNS }, { 2 * HOLDING_PINS }, _>(
+        self.with_slot_plan::<{ 4 + 2 * HOLDING_TURNS }, { 2 * HOLDING_PINS }, _>(
             expected,
             mode,
             |plan| {

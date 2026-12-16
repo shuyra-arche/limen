@@ -7,7 +7,7 @@ use core::ops::Range;
 
 use crate::basis::room::Class;
 
-use super::{Error, UNIT_PROJECTION_PINS, UNIT_PROJECTION_TURNS, materials::Materials};
+use super::{Error, UNIT_VIEW_PINS, UNIT_VIEW_TURNS, materials::Materials};
 use {
     crate::{
         basis::{
@@ -116,7 +116,7 @@ impl Current {
     ///
     /// # Safety
     /// Appoint the target namespace, any native Context and the entry under
-    /// the trusted platform contract of `create_local`. A Context child is
+    /// the trusted platform contract of `create_local`. A Deck child is
     /// fixed to its creating processor and the exact admitted native binding.
     pub unsafe fn create_bound_child(
         &self,
@@ -240,7 +240,7 @@ fn publish_bound(
     creator: Option<(&Room, Occupancy)>,
 ) -> Result<(UnitId, Option<CageOwner>), Error> {
     if let Some(memory) = memory {
-        return publish_bound_context(units, entry, processor, cage, memory, origin, creator);
+        return publish_bound_deck(units, entry, processor, cage, memory, origin, creator);
     }
     publish_direct(
         units,
@@ -281,9 +281,9 @@ fn publish_direct(
     })?
 }
 
-// Keep the Context projection working set off the Direct continuation's stack.
+// Keep the Deck view working set off the Direct continuation's stack.
 #[inline(never)]
-fn publish_bound_context(
+fn publish_bound_deck(
     units: &UnitPool,
     entry: Entry,
     processor: ProcessorId,
@@ -292,15 +292,15 @@ fn publish_bound_context(
     origin: Origin,
     creator: Option<(&Room, Occupancy)>,
 ) -> Result<(UnitId, Option<CageOwner>), Error> {
-    publish_context(
+    publish_deck(
         units,
         ordinary_binding(entry, Some(processor)),
         Some(cage),
         memory,
-        ContextAdmission::Trusted,
+        DeckAdmission::Trusted,
         origin,
         creator,
-        &mut TurnWorkspace::<{ 5 + UNIT_PROJECTION_TURNS }>::new(),
+        &mut TurnWorkspace::<{ 5 + UNIT_VIEW_TURNS }>::new(),
     )
 }
 
@@ -326,7 +326,7 @@ pub unsafe fn create_local(
     )
 }
 
-/// Appoint a fixed-local User(0x8004) Unit in an original owned context.
+/// Appoint a fixed-local User(0x8004) Unit in an original owned deck.
 /// The Cage, Seat and immutable first instruction publish together.
 /// The intrinsic control relations use the Unit's independent continuation.
 ///
@@ -348,7 +348,7 @@ pub unsafe fn create_user_local(
         native,
         cage,
         None,
-        ContextAdmission::Permit(permit),
+        DeckAdmission::Permit(permit),
     )
 }
 
@@ -379,7 +379,7 @@ pub unsafe fn create_funded_user_local(
         native,
         cage,
         None,
-        ContextAdmission::FundedUser(permit, room, fund),
+        DeckAdmission::FundedUser(permit, room, fund),
     )
 }
 
@@ -432,7 +432,7 @@ pub unsafe fn create_user_local_recoverable<const N: usize>(
         native,
         cage,
         None,
-        ContextAdmission::RecoverableUser(permit, &recovery),
+        DeckAdmission::RecoverableUser(permit, &recovery),
     )
 }
 
@@ -460,7 +460,7 @@ pub unsafe fn create_first_user_local(
         native,
         cage,
         Some(position),
-        ContextAdmission::Permit(permit),
+        DeckAdmission::Permit(permit),
     ) {
         Ok(id) => Ok((id, position)),
         // An unpublished binding cannot have escaped with the reference.
@@ -474,13 +474,13 @@ fn publish_user_local(
     native: Binding,
     cage: CageLocator,
     first: Option<&'static crate::basis::unit::FirstAdmission>,
-    admission: ContextAdmission<'_>,
+    admission: DeckAdmission<'_>,
 ) -> Result<UnitId, Error> {
     if !treaty::user::supported() {
         return Err(Error::Unsupported);
     }
     // Only a funded entry can omit the routed-call receiver.
-    let intrinsic = matches!(admission, ContextAdmission::FundedUser(..));
+    let intrinsic = matches!(admission, DeckAdmission::FundedUser(..));
     if !program.image.valid() || program.route.is_none() != intrinsic {
         return Err(Error::State);
     }
@@ -490,11 +490,11 @@ fn publish_user_local(
         binding.defer_first(first);
     }
     match admission {
-        ContextAdmission::FundedUser(_, _, fund) => binding.class = Class::Funded(fund),
+        DeckAdmission::FundedUser(_, _, fund) => binding.class = Class::Funded(fund),
         _ => binding.stoppable = true,
     }
-    let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS + UNIT_PROJECTION_TURNS }>::new();
-    publish_context(
+    let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS + UNIT_VIEW_TURNS }>::new();
+    publish_deck(
         units,
         binding,
         Some(CageTarget::Existing(cage)),
@@ -515,11 +515,11 @@ fn publish_user_local(
 /// The trusted entry and all stack, code, suspension and Cage obligations
 /// are identical to create_local. Keep the complete working environment
 /// available to this Unit through its original Ended commit.
-pub unsafe fn create_in_cpu_context(
+pub unsafe fn create_in_cpu_deck(
     units: &UnitPool,
     entry: Entry,
     slot: &DeckSlot,
-    context: DeckId,
+    deck: DeckId,
     cage: Option<CageLocator>,
 ) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
@@ -528,19 +528,19 @@ pub unsafe fn create_in_cpu_context(
         entry,
         Some(processor),
         cage,
-        Some(slot.execution_binding(context)?),
+        Some(slot.execution_binding(deck)?),
     )
 }
 
-/// Use an exact, revocable Context grant for the initial Unit association.
+/// Use an exact, revocable Deck grant for the initial Unit association.
 /// The accepted execution reference belongs to the Unit through its Ended
 /// commit. Revocation orders subsequent publications against the original
 /// complete branch. No processor slot or trusted Nest editor is lent out.
 ///
 /// # Safety
 /// The supervisor entry, native stack, continuity, optional Cage and
-/// fixed-local restrictions are the same as for create_in_cpu_context.
-pub unsafe fn create_with_context_permit(
+/// fixed-local restrictions are the same as for create_in_cpu_deck.
+pub unsafe fn create_with_deck_permit(
     units: &UnitPool,
     entry: Entry,
     native: Binding,
@@ -549,13 +549,13 @@ pub unsafe fn create_with_context_permit(
 ) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
     let binding = ordinary_binding(entry, Some(processor));
-    let mut workspace = TurnWorkspace::<{ 4 + HOLDING_TURNS + UNIT_PROJECTION_TURNS }>::new();
-    publish_context(
+    let mut workspace = TurnWorkspace::<{ 4 + HOLDING_TURNS + UNIT_VIEW_TURNS }>::new();
+    publish_deck(
         units,
         binding,
         cage.map(CageTarget::Existing),
         native,
-        ContextAdmission::Permit(permit),
+        DeckAdmission::Permit(permit),
         Origin::default(),
         None,
         &mut workspace,
@@ -563,19 +563,19 @@ pub unsafe fn create_with_context_permit(
     .map(|(unit, _)| unit)
 }
 
-pub(super) fn publish_funded_context(
+pub(super) fn publish_funded_deck(
     units: &UnitPool,
     binding: KernelBinding,
     native: Binding,
     permit: HoldingAccess<DeckPermit>,
 ) -> Result<UnitId, Error> {
-    let mut workspace = TurnWorkspace::<{ 4 + HOLDING_TURNS + UNIT_PROJECTION_TURNS }>::new();
-    publish_context(
+    let mut workspace = TurnWorkspace::<{ 4 + HOLDING_TURNS + UNIT_VIEW_TURNS }>::new();
+    publish_deck(
         units,
         binding,
         None,
         native,
-        ContextAdmission::Permit(permit),
+        DeckAdmission::Permit(permit),
         Origin::default(),
         None,
         &mut workspace,
@@ -600,13 +600,13 @@ pub(super) fn publish_funded_peer(
     permit: HoldingAccess<DeckPermit>,
     fund: FundedPeer<'_>,
 ) -> Result<UnitId, Error> {
-    let mut workspace = TurnWorkspace::<{ 9 + HOLDING_TURNS + UNIT_PROJECTION_TURNS }>::new();
-    publish_context(
+    let mut workspace = TurnWorkspace::<{ 9 + HOLDING_TURNS + UNIT_VIEW_TURNS }>::new();
+    publish_deck(
         units,
         binding,
         space.map(CageTarget::Existing),
         target,
-        ContextAdmission::FundedPeer(permit, &fund),
+        DeckAdmission::FundedPeer(permit, &fund),
         Origin::default(),
         None,
         &mut workspace,
@@ -626,7 +626,7 @@ pub(super) fn publish_funded_peer(
 /// on both designated processors. No processor-local borrow, protection or
 /// outstanding native operation may cross a Yield. A later execution uses
 /// that processor's own newly admitted peer, not the first peer as authority.
-pub unsafe fn create_migratable_in_context(
+pub unsafe fn create_migratable_in_deck(
     units: &UnitPool,
     entry: Entry,
     memory: Binding,
@@ -645,15 +645,15 @@ pub unsafe fn create_migratable_in_context(
         original,
         peer: target,
     };
-    publish_context(
+    publish_deck(
         units,
         binding,
         None,
         memory,
-        ContextAdmission::Paired(peer),
+        DeckAdmission::Paired(peer),
         Origin::default(),
         None,
-        &mut TurnWorkspace::<{ 4 + UNIT_PROJECTION_TURNS }>::new(),
+        &mut TurnWorkspace::<{ 4 + UNIT_VIEW_TURNS }>::new(),
     )
     .map(|(unit, _)| unit)
 }
@@ -683,7 +683,7 @@ pub(super) fn publish_unit_with_space(
     memory: Option<Binding>,
 ) -> Result<UnitId, Error> {
     match memory {
-        Some(memory) => publish_unit_in_context(units, binding, space, memory),
+        Some(memory) => publish_unit_in_deck(units, binding, space, memory),
         None => publish_direct(
             units,
             binding,
@@ -696,19 +696,19 @@ pub(super) fn publish_unit_with_space(
 }
 
 #[inline(never)]
-fn publish_unit_in_context(
+fn publish_unit_in_deck(
     units: &UnitPool,
     binding: KernelBinding,
     space: Option<CageLocator>,
     memory: Binding,
 ) -> Result<UnitId, Error> {
-    let mut workspace = TurnWorkspace::<{ 4 + UNIT_PROJECTION_TURNS }>::new();
-    publish_context(
+    let mut workspace = TurnWorkspace::<{ 4 + UNIT_VIEW_TURNS }>::new();
+    publish_deck(
         units,
         binding,
         space.map(CageTarget::Existing),
         memory,
-        ContextAdmission::Trusted,
+        DeckAdmission::Trusted,
         Origin::default(),
         None,
         &mut workspace,
@@ -724,7 +724,7 @@ struct UserRecovery {
     deadline: u64,
 }
 
-enum ContextAdmission<'recovery> {
+enum DeckAdmission<'recovery> {
     Trusted,
     Permit(HoldingAccess<DeckPermit>),
     RecoverableUser(HoldingAccess<DeckPermit>, &'recovery UserRecovery),
@@ -737,21 +737,21 @@ enum ContextAdmission<'recovery> {
     Paired(&'static metal::memory::mmu::internal::Peer),
 }
 
-fn publish_context<'a, const N: usize>(
+fn publish_deck<'a, const N: usize>(
     units: &'a UnitPool,
     binding: KernelBinding,
     space: Option<CageTarget>,
     memory: Binding,
-    admission: ContextAdmission<'_>,
+    admission: DeckAdmission<'_>,
     origin: Origin,
     creator: Option<(&'a Room, Occupancy)>,
     workspace: &mut TurnWorkspace<'a, N>,
 ) -> Result<(UnitId, Option<CageOwner>), Error> {
-    if units.profile != KernelProfile::Context {
+    if units.profile != KernelProfile::Deck {
         return Err(Error::Unsupported);
     }
     let views = memory.logical.unit_views(memory.qualification())?;
-    let mut pins = [const { None }; UNIT_PROJECTION_PINS + HOLDING_PINS];
+    let mut pins = [const { None }; UNIT_VIEW_PINS + HOLDING_PINS];
     let mut plan = workspace.plan_with_pins(&mut pins);
     views.plan(&mut plan)?;
     plan.insert(&units.state).expect("Unit owner");
@@ -762,26 +762,25 @@ fn publish_context<'a, const N: usize>(
     if let Some(space) = space {
         space.plan(&mut plan);
     }
-    if let ContextAdmission::Permit(grant) | ContextAdmission::RecoverableUser(grant, _) = admission
-    {
+    if let DeckAdmission::Permit(grant) | DeckAdmission::RecoverableUser(grant, _) = admission {
         grant
             .plan(&mut plan)
             .map_err(crate::basis::nest::Error::Pend)?;
     }
-    if let ContextAdmission::FundedPeer(permit, fund) = admission {
+    if let DeckAdmission::FundedPeer(permit, fund) = admission {
         plan.insert(&fund.room.state).expect("original Fund");
         fund.home.plan(&mut plan)?;
         permit
             .plan(&mut plan)
             .map_err(crate::basis::nest::Error::Pend)?;
     }
-    if let ContextAdmission::FundedUser(permit, room, _) = admission {
+    if let DeckAdmission::FundedUser(permit, room, _) = admission {
         plan.insert(&room.state).expect("original Fund");
         permit
             .plan(&mut plan)
             .map_err(crate::basis::nest::Error::Pend)?;
     }
-    if let ContextAdmission::RecoverableUser(_, recovery) = admission {
+    if let DeckAdmission::RecoverableUser(_, recovery) = admission {
         recovery.slot.plan(&mut plan).expect("original user fault");
     }
     plan.acquire(TurnMode::Slow, |held| {
@@ -790,7 +789,7 @@ fn publish_context<'a, const N: usize>(
                 .expect("creating Room")
                 .check_occupied(occupancy)?;
         }
-        qualify_context_grant(held, memory, &admission)?;
+        qualify_deck_grant(held, memory, &admission)?;
         let unit = held.access(&units.state).expect("Unit owner").vacant()?;
         let native = memory.check_admission(held)?;
         if matches!(binding.entry, ExecutionEntry::User8004(_))
@@ -798,11 +797,11 @@ fn publish_context<'a, const N: usize>(
         {
             return Err(Error::Unsupported);
         }
-        if let ContextAdmission::Paired(peer) = admission {
+        if let DeckAdmission::Paired(peer) = admission {
             memory.check_peer(held, peer)?;
         }
         let affinity = binding.affinity.original().ok_or(Error::Unsupported)?;
-        if let ContextAdmission::FundedUser(_, room, fund) = admission {
+        if let DeckAdmission::FundedUser(_, room, fund) = admission {
             if !treaty::user::funded_supported(native) {
                 return Err(Error::Unsupported);
             }
@@ -812,7 +811,7 @@ fn publish_context<'a, const N: usize>(
             }
             room.check_funded_admission(fund)?;
         }
-        if let ContextAdmission::FundedPeer(_, fund) = admission {
+        if let DeckAdmission::FundedPeer(_, fund) = admission {
             memory.check_peer(held, fund.peer)?;
             fund.home.check_open(held)?;
             if native != fund.native || fund.home.native_held(held, false)? != fund.previous {
@@ -834,29 +833,29 @@ fn publish_context<'a, const N: usize>(
     })?
 }
 
-// Recovery-specific projections do not enlarge the ordinary construction
+// Recovery-specific Views do not enlarge the ordinary construction
 // frame. The caller still holds the same original joint Turn throughout.
 #[inline(never)]
-fn qualify_context_grant(
+fn qualify_deck_grant(
     held: &mut TurnAccess<'_>,
     memory: Binding,
-    admission: &ContextAdmission<'_>,
+    admission: &DeckAdmission<'_>,
 ) -> Result<(), Error> {
     let (grant, recovery) = match *admission {
-        ContextAdmission::Permit(grant) => (grant, None),
-        ContextAdmission::FundedPeer(grant, _) => (grant, None),
-        ContextAdmission::FundedUser(grant, _, _) => (grant, None),
-        ContextAdmission::RecoverableUser(grant, recovery) => (grant, Some(recovery)),
+        DeckAdmission::Permit(grant) => (grant, None),
+        DeckAdmission::FundedPeer(grant, _) => (grant, None),
+        DeckAdmission::FundedUser(grant, _, _) => (grant, None),
+        DeckAdmission::RecoverableUser(grant, recovery) => (grant, Some(recovery)),
         _ => return Ok(()),
     };
     let authority = grant
         .resolve(held)
         .map_err(crate::basis::nest::Error::Pend)?;
-    if !authority.admits_unit(memory.context()) {
+    if !authority.admits_unit(memory.deck()) {
         return Err(crate::basis::nest::Error::Scope.into());
     }
     if let Some(recovery) = recovery {
-        if !authority.admits_recovery(memory.context()) {
+        if !authority.admits_recovery(memory.deck()) {
             return Err(crate::basis::nest::Error::Scope.into());
         }
         recovery.slot.check_vacant(held)?;
@@ -867,8 +866,8 @@ fn qualify_context_grant(
         let source = state
             .placement_source(Placement::Reserved(recovery.span))?
             .ok_or(crate::basis::nest::Error::Scope)?;
-        if state.span_observation(recovery.span)?.phase != SpanPhase::Open
-            || source.privilege(memory.context())? != Privilege::User
+        if state.address().span_observation(recovery.span)?.phase != SpanPhase::Open
+            || source.privilege(memory.deck())? != Privilege::User
         {
             return Err(crate::basis::nest::Error::Scope.into());
         }
@@ -881,9 +880,9 @@ fn bind_user_recovery(
     held: &mut TurnAccess<'_>,
     units: &UnitPool,
     unit: UnitId,
-    admission: &ContextAdmission<'_>,
+    admission: &DeckAdmission<'_>,
 ) {
-    if let ContextAdmission::RecoverableUser(permit, recovery) = *admission {
+    if let DeckAdmission::RecoverableUser(permit, recovery) = *admission {
         units
             .bind_fault(
                 held,
@@ -913,7 +912,7 @@ fn commit_binding(
     let pool = held.access(&units.state).expect("Unit owner");
     let reservation = match pool
         .check_origin(origin)
-        .and_then(|()| pool.reserve_in(memory.map(Binding::context)))
+        .and_then(|()| pool.reserve_in(memory.map(Binding::deck)))
     {
         Ok(reservation) => reservation,
         Err(error) => {
@@ -928,7 +927,7 @@ fn commit_binding(
     binding.cage = match materials.bind_cage(held) {
         Ok(cage) => cage,
         Err(error) => {
-            materials.cancel(held, units, memory.map(|native| native.logical));
+            materials.cancel(held, units);
             return Err(error);
         }
     };

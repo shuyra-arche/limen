@@ -1,4 +1,4 @@
-//! Two separately granted, actual ordinary views of one address and Cell.
+//! Two independently authorized internal Views of one Memo at the same address.
 use super::*;
 use limen_server::cross::custody::internal::Custody;
 use limen_server::cross::custody::internal::DeckSlot;
@@ -131,7 +131,7 @@ fn issue(command: Command) {
     COMMAND
         .acquire(|s| assert!(s.replace(command).is_none()))
         .unwrap();
-    smp::run_projection();
+    smp::run_view();
 }
 
 fn project(request: ProjectRequest, access: UseId) -> Result<ViewId, nest::Error> {
@@ -147,13 +147,13 @@ pub(super) fn project_from(
 }
 
 pub(super) fn publish(
-    context: nest::DeckId,
+    deck: nest::DeckId,
     attempt: nest::RecoveryAttempt,
     input: nest::RecoveryInput,
     receiver: &'static UseReceiver,
     permit: HoldingAccess<nest::DeckPermit>,
 ) -> Result<nest::ViewId, nest::Error> {
-    issue(Command::Publish(context, attempt, input, receiver, permit));
+    issue(Command::Publish(deck, attempt, input, receiver, permit));
     RESULT.acquire(|s| s.take().unwrap()).unwrap()
 }
 pub(super) fn advance(id: ViewId, progress: ViewProgress) {
@@ -174,9 +174,9 @@ pub(super) fn on_peer(slot: &DeckSlot) {
                 .acquire(|s| assert!(s.replace(result).is_none()))
                 .unwrap();
         }
-        Command::Publish(context, attempt, input, receiver, permit) => {
+        Command::Publish(deck, attempt, input, receiver, permit) => {
             let result =
-                unsafe { slot.publish_recovery(context, attempt, input, receiver, permit, Fast) };
+                unsafe { slot.publish_recovery(deck, attempt, input, receiver, permit, Fast) };
             RESULT
                 .acquire(|s| assert!(s.replace(result.map(|m| m)).is_none()))
                 .unwrap();
@@ -185,7 +185,7 @@ pub(super) fn on_peer(slot: &DeckSlot) {
             assert_eq!(unsafe { (address as *const u64).read_volatile() }, expected);
         }
         Command::Advance(id, expected) => {
-            assert_eq!(unsafe { slot.advance_projection(id, Fast) }, Ok(expected));
+            assert_eq!(unsafe { slot.advance_view(id, Fast) }, Ok(expected));
         }
         Command::Protect(request, input, expected) => {
             assert_eq!(
@@ -193,7 +193,7 @@ pub(super) fn on_peer(slot: &DeckSlot) {
                 expected
             );
         }
-        Command::DenyUnit(context, expected) => smp::deny_new_unit(context, expected),
+        Command::DenyUnit(deck, expected) => smp::deny_new_unit(deck, expected),
         Command::Write(value) => unsafe { (ADDRESS as *mut u64).write_volatile(value) },
         Command::Read(expected) => {
             unsafe { mapping::image::expect_store_fault(ADDRESS) };
@@ -208,7 +208,7 @@ pub(super) fn on_peer(slot: &DeckSlot) {
 fn check_shared_project(
     owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
-    context: nest::DeckId,
+    deck: nest::DeckId,
     project_grant: HoldingAccess<nest::DeckPermit>,
     slot: &'static CellStorage,
     start: u64,
@@ -239,8 +239,8 @@ fn check_shared_project(
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let qualification = owner.qualification().id();
     let primary_request =
-        cell::UseRequest::for_admitted(owner.context(), qualification, Rights::READ_WRITE);
-    let peer_request = cell::UseRequest::for_admitted(context, qualification, Rights::READ);
+        cell::UseRequest::for_admitted(owner.deck(), qualification, Rights::READ_WRITE);
+    let peer_request = cell::UseRequest::for_admitted(deck, qualification, Rights::READ);
     let (primary, _) = object
         .issue_access(
             RootSupply::new(supply, &FIRST),
@@ -266,12 +266,12 @@ fn check_shared_project(
     }
     .unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(inline, Fast) },
+        unsafe { owner.advance_view(inline, Fast) },
         Ok(ViewProgress::Active)
     );
     let request = owner
         .nest()
-        .prepare_project(inline.mapping(), context, project_grant, Rights::READ)
+        .prepare_project(inline.memo(), deck, project_grant, Rights::READ)
         .unwrap();
     let input = PEER.prepare(peer, bytes, peer_request, Fast).unwrap();
     let additional = project(request, input).unwrap();
@@ -295,7 +295,8 @@ fn check_shared_project(
     for _ in 0..16 {
         owner
             .nest()
-            .advance_revoke(owner.id(), &sweep, Fast)
+            .locate(owner.id())
+            .advance_revoke(&sweep, Fast)
             .unwrap();
         if owner.nest().observe_view(additional).unwrap().phase == nest::ViewPhase::Removing {
             break;
@@ -311,11 +312,12 @@ fn check_shared_project(
         nest::ViewPhase::Active
     );
     assert_eq!(unsafe { (ADDRESS as *const u64).read_volatile() }, 0x91);
-    assert_eq!(owner.nest().memo_view_counts(inline.mapping()), Ok((1, 1)));
+    assert_eq!(owner.nest().memo_view_counts(inline.memo()), Ok((1, 1)));
     for _ in 0..16 {
         if owner
             .nest()
-            .advance_revoke(owner.id(), &sweep, Fast)
+            .locate(owner.id())
+            .advance_revoke(&sweep, Fast)
             .unwrap()
             == nest::RevocationProgress::Settled
         {
@@ -332,7 +334,7 @@ fn check_shared_project(
     );
     owner.nest().unproject(inline, 1).unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(inline, Fast) },
+        unsafe { owner.advance_view(inline, Fast) },
         Ok(ViewProgress::Removed)
     );
     cell_access::root(supply, &object, primary.pend_id())
@@ -365,7 +367,7 @@ pub(super) fn check(
     owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
     other: &Tree<'_>,
-    context: nest::DeckId,
+    deck: nest::DeckId,
     grant: HoldingAccess<nest::DeckPermit>,
     inspect: HoldingAccess<nest::DeckPermit>,
     admin: HoldingAccess<nest::DeckPermit>,
@@ -373,22 +375,21 @@ pub(super) fn check(
     bootstrap: HoldingAccess<nest::DeckPermit>,
     supply: &'static PendPool<CellPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
-    context_supply: &'static PendPool<nest::DeckPermit>,
+    deck_supply: &'static PendPool<nest::DeckPermit>,
     close_deck: impl FnOnce(&mut Custody<'_, '_>, ViewId, nest::ProtectRequest, UseId),
 ) {
     let start = BASE + (PAGES as u64 - 2) * PAGE;
     assert!(start >= BASE + (BACKING + TABLE_SLOTS) as u64 * PAGE);
     let before = tree.allowance.balance().unwrap();
     let cell_slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellStorage::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellStorage::for_general(&mut *(&raw mut ACCESSES)).unwrap())
     };
-    check_shared_project(owner, tree, context, grant, cell_slot, start, supply);
+    check_shared_project(owner, tree, deck, grant, cell_slot, start, supply);
     let (home, object, cell, allocation) = publish_cell(tree, cell_slot, start);
     let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
     let qualification = owner.qualification().id();
-    let primary =
-        cell::UseRequest::for_admitted(owner.context(), qualification, Rights::READ_WRITE);
-    let peer = cell::UseRequest::for_admitted(context, qualification, Rights::READ_WRITE);
+    let primary = cell::UseRequest::for_admitted(owner.deck(), qualification, Rights::READ_WRITE);
+    let peer = cell::UseRequest::for_admitted(deck, qualification, Rights::READ_WRITE);
     let (primary, _) = object
         .issue_access(
             RootSupply::new(supply, &PRIMARY_PHYSICAL),
@@ -410,49 +411,51 @@ pub(super) fn check(
     check_reserved(
         owner,
         physical,
-        context,
+        deck,
         grant,
         admin,
         peer_table,
         reserve_supply,
-        context_supply,
+        deck_supply,
     );
-    context_authority::settle(owner.nest(), owner.id(), context_supply);
+    deck_authority::settle(owner.nest(), owner.id(), deck_supply);
     for primary_first in [true, false] {
         let access = PRIMARY
             .prepare(
                 physical.primary,
                 bytes,
                 cell::UseRequest::for_admitted(
-                    owner.context(),
+                    owner.deck(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
                 ),
                 Fast,
             )
             .unwrap();
-        let mapping =
+        let mapped_view =
             unsafe { owner.map(Placement::Standalone, address, &PRIMARY, access, Fast) }.unwrap();
-        let inline = mapping;
+        let inline = mapped_view;
         assert_eq!(
-            unsafe { owner.advance_projection(inline, Fast) },
+            unsafe { owner.advance_view(inline, Fast) },
             Ok(ViewProgress::Active)
         );
         assert_eq!(
-            owner.nest().next_memo_view(mapping.mapping(), None),
+            owner.nest().next_memo_view(mapped_view.memo(), None),
             Ok(Some(inline))
         );
         assert_eq!(
-            owner.nest().next_memo_view(mapping.mapping(), Some(inline)),
+            owner
+                .nest()
+                .next_memo_view(mapped_view.memo(), Some(inline)),
             Ok(None)
         );
         let request = owner
             .nest()
-            .prepare_project(mapping.mapping(), context, grant, Rights::READ)
+            .prepare_project(mapped_view.memo(), deck, grant, Rights::READ)
             .unwrap();
         let wrong_scope = owner
             .nest()
-            .prepare_project(mapping.mapping(), context, inspect, Rights::READ)
+            .prepare_project(mapped_view.memo(), deck, inspect, Rights::READ)
             .unwrap();
         let qualification = owner.qualification().id();
         let prepare = |bytes| {
@@ -460,9 +463,9 @@ pub(super) fn check(
                 physical.peer,
                 bytes,
                 if primary_first {
-                    cell::UseRequest::for_units(context, qualification, &[], Rights::READ).unwrap()
+                    cell::UseRequest::for_units(deck, qualification, &[], Rights::READ).unwrap()
                 } else {
-                    cell::UseRequest::for_admitted(context, qualification, Rights::READ)
+                    cell::UseRequest::for_admitted(deck, qualification, Rights::READ)
                 },
                 Fast,
             )
@@ -493,28 +496,30 @@ pub(super) fn check(
             PEER.cancel(duplicate, Fast).unwrap();
         }
         assert_eq!(
-            owner.nest().next_memo_view(mapping.mapping(), None),
+            owner.nest().next_memo_view(mapped_view.memo(), None),
             Ok(Some(inline))
         );
         assert_eq!(
-            owner.nest().next_memo_view(mapping.mapping(), Some(inline)),
+            owner
+                .nest()
+                .next_memo_view(mapped_view.memo(), Some(inline)),
             Ok(Some(additional))
         );
         assert_eq!(
             owner
                 .nest()
-                .next_memo_view(mapping.mapping(), Some(additional)),
+                .next_memo_view(mapped_view.memo(), Some(additional)),
             Ok(None)
         );
         assert_ne!(inline, additional);
-        assert_eq!(additional.context(), context);
-        assert_eq!(additional.mapping(), mapping.mapping());
+        assert_eq!(additional.deck(), deck);
+        assert_eq!(additional.memo(), mapped_view.memo());
         if !primary_first {
-            issue(Command::DenyUnit(context, nest::Error::Shut));
+            issue(Command::DenyUnit(deck, nest::Error::Shut));
         }
         issue(Command::Advance(additional, ViewProgress::Active));
         if primary_first {
-            issue(Command::DenyUnit(context, nest::Error::Scope));
+            issue(Command::DenyUnit(deck, nest::Error::Scope));
         }
         let pte = FORMAT
             .leaf(PhysicalAddress::new(start), 0, LeafAccess::ReadOnly)
@@ -526,7 +531,7 @@ pub(super) fn check(
         issue(Command::Read(value));
         owner
             .nest()
-            .observe_retirement(mapping.mapping(), &RECEIPT, Fast)
+            .observe_retirement(mapped_view.memo(), &RECEIPT, Fast)
             .unwrap();
         let first = if primary_first { inline } else { additional };
         assert_eq!(
@@ -543,7 +548,7 @@ pub(super) fn check(
         if primary_first {
             owner.nest().unproject(inline, 1).unwrap();
             assert_eq!(
-                unsafe { owner.advance_projection(inline, Fast) },
+                unsafe { owner.advance_view(inline, Fast) },
                 Ok(ViewProgress::Removed)
             );
             assert_eq!(owner.nest().observe_view(inline), Err(nest::Error::Gone));
@@ -551,22 +556,20 @@ pub(super) fn check(
             assert!(
                 owner
                     .nest()
-                    .memo_at(
-                        owner.id(),
-                        limen_server::basis::nest::logical_address(address)
-                    )
+                    .locate(owner.id())
+                    .memo_at(limen_server::basis::nest::logical_address(address))
                     .unwrap()
                     .is_some()
             );
             let removal = FIRST_REMOVAL.observe(first).unwrap().unwrap();
-            assert_eq!(removal.projection, first);
-            assert!(RECEIPT.observe(mapping.mapping()).unwrap().is_none());
+            assert_eq!(removal.view, first);
+            assert!(RECEIPT.observe(mapped_view.memo()).unwrap().is_none());
             issue(Command::Read(value));
             let restore = owner
                 .nest()
                 .prepare_project(
-                    mapping.mapping(),
-                    owner.context(),
+                    mapped_view.memo(),
+                    owner.deck(),
                     bootstrap,
                     Rights::READ_WRITE,
                 )
@@ -576,7 +579,7 @@ pub(super) fn check(
                     physical.primary,
                     bytes,
                     cell::UseRequest::for_admitted(
-                        owner.context(),
+                        owner.deck(),
                         owner.qualification().id(),
                         Rights::READ_WRITE,
                     ),
@@ -586,7 +589,7 @@ pub(super) fn check(
             let rebuilt = unsafe { owner.project(restore, &PRIMARY, input, Fast) }.unwrap();
             assert_ne!(rebuilt, inline);
             assert_eq!(
-                unsafe { owner.advance_projection(rebuilt, Fast) },
+                unsafe { owner.advance_view(rebuilt, Fast) },
                 Ok(ViewProgress::Active)
             );
             assert_eq!(unsafe { (ADDRESS as *const u64).read_volatile() }, value);
@@ -596,46 +599,47 @@ pub(super) fn check(
                 .unproject_authorized(rebuilt, 1, bootstrap, Fast)
                 .unwrap();
             assert_eq!(
-                unsafe { owner.advance_projection(rebuilt, Fast) },
+                unsafe { owner.advance_view(rebuilt, Fast) },
                 Ok(ViewProgress::Removed)
             );
             let widen = owner
                 .nest()
                 .prepare_protect(additional, 1, Rights::READ_WRITE, admin)
                 .unwrap();
-            let input = writable(physical.peer, bytes, context, owner.qualification().id());
+            let input = writable(physical.peer, bytes, deck, owner.qualification().id());
             issue(Command::Protect(widen, Some(input), Ok(2)));
             issue(Command::Advance(additional, ViewProgress::Pending));
             issue(Command::Advance(additional, ViewProgress::Active));
             issue(Command::Write(value + 2));
             assert_eq!(unsafe { (start as *const u64).read_volatile() }, value + 2);
             assert_eq!(
-                owner.nest().next_memo_view(mapping.mapping(), None),
+                owner.nest().next_memo_view(mapped_view.memo(), None),
                 Ok(Some(additional))
             );
             assert_eq!(
                 owner
                     .nest()
-                    .next_memo_view(mapping.mapping(), Some(additional)),
+                    .next_memo_view(mapped_view.memo(), Some(additional)),
                 Ok(None)
             );
-            check_unproject(owner, additional, grant, admin, context_supply);
-            assert_eq!(owner.nest().memo_view_counts(mapping.mapping()), Ok((0, 1)));
+            check_unproject(owner, additional, grant, admin, deck_supply);
+            assert_eq!(
+                owner.nest().memo_view_counts(mapped_view.memo()),
+                Ok((0, 1))
+            );
             assert_eq!(
                 owner
                     .nest()
-                    .memo_at(
-                        owner.id(),
-                        limen_server::basis::nest::logical_address(address)
-                    )
+                    .locate(owner.id())
+                    .memo_at(limen_server::basis::nest::logical_address(address))
                     .map(|observed| observed.map(|relation| relation.id)),
-                Ok(Some(mapping.mapping()))
+                Ok(Some(mapped_view.memo()))
             );
-            assert_eq!(RECEIPT.observe(mapping.mapping()), Ok(None));
+            assert_eq!(RECEIPT.observe(mapped_view.memo()), Ok(None));
             assert!(matches!(
                 owner
                     .nest()
-                    .prepare_project(mapping.mapping(), context, grant, Rights::READ),
+                    .prepare_project(mapped_view.memo(), deck, grant, Rights::READ),
                 Err(nest::Error::Shut)
             ));
             let closed = prepare(bytes);
@@ -650,7 +654,7 @@ pub(super) fn check(
                 .nest()
                 .prepare_protect(additional, 1, Rights::READ_WRITE, admin)
                 .unwrap();
-            let input = writable(physical.peer, bytes, context, owner.qualification().id());
+            let input = writable(physical.peer, bytes, deck, owner.qualification().id());
             let sweep = revoker.revoke().unwrap();
             issue(Command::Protect(
                 widen,
@@ -661,7 +665,8 @@ pub(super) fn check(
             for _ in 0..12 {
                 owner
                     .nest()
-                    .advance_revoke(owner.id(), &sweep, Fast)
+                    .locate(owner.id())
+                    .advance_revoke(&sweep, Fast)
                     .unwrap();
                 if owner.nest().observe_view(additional).unwrap().phase == nest::ViewPhase::Removing
                 {
@@ -679,8 +684,8 @@ pub(super) fn check(
             );
             assert_eq!(descriptor(peer_table), 0);
             let removal = FIRST_REMOVAL.observe(first).unwrap().unwrap();
-            assert_eq!(removal.projection, first);
-            assert!(RECEIPT.observe(mapping.mapping()).unwrap().is_none());
+            assert_eq!(removal.view, first);
+            assert!(RECEIPT.observe(mapped_view.memo()).unwrap().is_none());
             unsafe { (ADDRESS as *mut u64).write_volatile(value + 1) };
             assert_eq!(
                 unsafe { (ADDRESS as *const u64).read_volatile() },
@@ -689,41 +694,50 @@ pub(super) fn check(
             let read = prepare(bytes);
             assert!(matches!(project(request, read), Err(nest::Error::Pend(_))));
             PEER.cancel(read, Fast).unwrap();
-            owner.nest().begin_unmap(mapping.mapping()).unwrap();
-            owner.nest().begin_unmap(mapping.mapping()).unwrap();
-            assert_eq!(owner.nest().memo_view_counts(mapping.mapping()), Ok((1, 1)));
+            owner.nest().begin_unmap(mapped_view.memo()).unwrap();
+            owner.nest().begin_unmap(mapped_view.memo()).unwrap();
+            assert_eq!(
+                owner.nest().memo_view_counts(mapped_view.memo()),
+                Ok((1, 1))
+            );
             assert_eq!(
                 owner.nest().observe_view(inline).unwrap().phase,
                 nest::ViewPhase::Removing
             );
-            assert_eq!(owner.nest().memo_view_counts(mapping.mapping()), Ok((0, 1)));
+            assert_eq!(
+                owner.nest().memo_view_counts(mapped_view.memo()),
+                Ok((0, 1))
+            );
             // Re-observing an explicitly closed view cannot decrement K
             // again or discard the retained native retirement obligation.
             assert_eq!(
                 owner.nest().observe_view(inline).unwrap().phase,
                 nest::ViewPhase::Removing
             );
-            assert_eq!(owner.nest().memo_view_counts(mapping.mapping()), Ok((0, 1)));
             assert_eq!(
-                unsafe { owner.advance_projection(inline, Fast) },
+                owner.nest().memo_view_counts(mapped_view.memo()),
+                Ok((0, 1))
+            );
+            assert_eq!(
+                unsafe { owner.advance_view(inline, Fast) },
                 Ok(ViewProgress::Removed)
             );
         }
         assert_eq!(descriptor(primary_table), 0);
         assert_eq!(descriptor(peer_table), 0);
         assert_eq!(
-            owner.nest().memo_at(
-                owner.id(),
-                limen_server::basis::nest::logical_address(address)
-            ),
+            owner
+                .nest()
+                .locate(owner.id())
+                .memo_at(limen_server::basis::nest::logical_address(address)),
             Ok(None)
         );
         assert!(matches!(
-            owner.nest().next_memo_view(mapping.mapping(), None),
+            owner.nest().next_memo_view(mapped_view.memo(), None),
             Err(nest::Error::Gone)
         ));
-        let receipt = RECEIPT.observe(mapping.mapping()).unwrap().unwrap();
-        assert_eq!(receipt.mapping, mapping.mapping());
+        let receipt = RECEIPT.observe(mapped_view.memo()).unwrap().unwrap();
+        assert_eq!(receipt.memo, mapped_view.memo());
         RECEIPT.acknowledge(receipt).unwrap();
         FIRST_REMOVAL
             .acknowledge(FIRST_REMOVAL.observe(first).unwrap().unwrap())
@@ -742,29 +756,29 @@ pub(super) fn check(
             physical.primary,
             bytes,
             cell::UseRequest::for_admitted(
-                owner.context(),
+                owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
             ),
             Fast,
         )
         .unwrap();
-    let mapping =
+    let mapped_view =
         unsafe { owner.map(Placement::Standalone, address, &PRIMARY, access, Fast) }.unwrap();
-    let inline = mapping;
+    let inline = mapped_view;
     assert_eq!(
-        unsafe { owner.advance_projection(inline, Fast) },
+        unsafe { owner.advance_view(inline, Fast) },
         Ok(ViewProgress::Active)
     );
     let request = owner
         .nest()
-        .prepare_project(mapping.mapping(), context, admin, Rights::READ)
+        .prepare_project(mapped_view.memo(), deck, admin, Rights::READ)
         .unwrap();
     let wrong = PEER
         .prepare(
             physical.peer,
             bytes,
-            cell::UseRequest::for_admitted(context, owner.qualification().id(), Rights::READ_WRITE),
+            cell::UseRequest::for_admitted(deck, owner.qualification().id(), Rights::READ_WRITE),
             Fast,
         )
         .unwrap();
@@ -774,7 +788,7 @@ pub(super) fn check(
         .prepare(
             physical.peer,
             bytes,
-            cell::UseRequest::for_admitted(context, owner.qualification().id(), Rights::READ),
+            cell::UseRequest::for_admitted(deck, owner.qualification().id(), Rights::READ),
             Fast,
         )
         .unwrap();
@@ -784,7 +798,7 @@ pub(super) fn check(
         .nest()
         .prepare_protect(additional, 1, Rights::READ_WRITE, admin)
         .unwrap();
-    let input = writable(physical.peer, bytes, context, owner.qualification().id());
+    let input = writable(physical.peer, bytes, deck, owner.qualification().id());
     close_deck(owner, additional, change, input);
     assert_eq!(
         owner.nest().observe_view(additional),
@@ -793,20 +807,18 @@ pub(super) fn check(
     assert_eq!(
         owner
             .nest()
-            .memo_at(
-                owner.id(),
-                limen_server::basis::nest::logical_address(address)
-            )
+            .locate(owner.id())
+            .memo_at(limen_server::basis::nest::logical_address(address))
             .unwrap()
             .unwrap()
             .id,
-        mapping.mapping()
+        mapped_view.memo()
     );
     unsafe { (ADDRESS as *mut u64).write_volatile(0xca11) };
     assert_eq!(unsafe { (ADDRESS as *const u64).read_volatile() }, 0xca11);
-    owner.nest().begin_unmap(mapping.mapping()).unwrap();
+    owner.nest().begin_unmap(mapped_view.memo()).unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(inline, Fast) },
+        unsafe { owner.advance_view(inline, Fast) },
         Ok(ViewProgress::Removed)
     );
     bootstrap.release().unwrap();
@@ -823,16 +835,16 @@ pub(super) fn check(
 fn check_reserved(
     owner: &mut Custody<'_, '_>,
     physical: PhysicalGrants,
-    context: nest::DeckId,
+    deck: nest::DeckId,
     project_grant: HoldingAccess<nest::DeckPermit>,
     admin: HoldingAccess<nest::DeckPermit>,
     peer_table: Node,
     supply: &'static PendPool<NestReserve>,
-    context_supply: &'static PendPool<nest::DeckPermit>,
+    deck_supply: &'static PendPool<nest::DeckPermit>,
 ) {
     static ROOT: HoldingSlot<NestReserve> = HoldingSlot::new();
     static LEAF: HoldingSlot<NestReserve> = HoldingSlot::new();
-    static CONTEXT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
+    static DECK: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     let address = InternalAddress::new(ADDRESS);
     let range = address.range(ByteLength::new(PAGE)).unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
@@ -862,27 +874,27 @@ fn check_reserved(
             physical.primary,
             bytes,
             cell::UseRequest::for_admitted(
-                owner.context(),
+                owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
             ),
             Fast,
         )
         .unwrap();
-    let mapping =
+    let mapped_view =
         unsafe { owner.map(Placement::Reserved(span), address, &PRIMARY, primary, Fast) }.unwrap();
-    let inline = mapping;
+    let inline = mapped_view;
     assert_eq!(
-        unsafe { owner.advance_projection(inline, Fast) },
+        unsafe { owner.advance_view(inline, Fast) },
         Ok(ViewProgress::Active)
     );
     let (grant, revoker) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             project_grant,
-            context_supply,
-            &CONTEXT,
+            deck_supply,
+            &DECK,
             nest::DeckRights::only(nest::DeckOperation::Project),
             Fast,
         )
@@ -892,14 +904,14 @@ fn check_reserved(
         PEER.prepare(
             physical.peer,
             bytes,
-            cell::UseRequest::for_admitted(context, qualification, Rights::READ),
+            cell::UseRequest::for_admitted(deck, qualification, Rights::READ),
             Fast,
         )
         .unwrap()
     };
     let first = owner
         .nest()
-        .prepare_project(mapping.mapping(), context, grant, Rights::READ)
+        .prepare_project(mapped_view.memo(), deck, grant, Rights::READ)
         .unwrap();
     let extra = project(first, access()).unwrap();
     issue(Command::Advance(extra, ViewProgress::Active));
@@ -912,10 +924,10 @@ fn check_reserved(
         project_grant,
         admin,
         peer_table,
-        context_supply,
+        deck_supply,
     );
-    context_authority::settle(owner.nest(), owner.id(), context_supply);
-    let _context_sweep = revoker.revoke().unwrap();
+    deck_authority::settle(owner.nest(), owner.id(), deck_supply);
+    let _deck_sweep = revoker.revoke().unwrap();
     issue(Command::Advance(extra, ViewProgress::Removed));
     assert_eq!(
         owner.nest().observe_span(span).unwrap().phase,
@@ -925,7 +937,7 @@ fn check_reserved(
     assert_eq!(unsafe { (ADDRESS as *const u64).read_volatile() }, 72);
     let next = owner
         .nest()
-        .prepare_project(mapping.mapping(), context, admin, Rights::READ)
+        .prepare_project(mapped_view.memo(), deck, admin, Rights::READ)
         .unwrap();
     let extra = project(next, access()).unwrap();
     issue(Command::Advance(extra, ViewProgress::Active));
@@ -936,7 +948,7 @@ fn check_reserved(
         .nest()
         .prepare_protect(extra, 1, Rights::READ_WRITE, admin)
         .unwrap();
-    let replacement = writable(physical.peer, bytes, context, owner.qualification().id());
+    let replacement = writable(physical.peer, bytes, deck, owner.qualification().id());
     issue(Command::Protect(widening, Some(replacement), Ok(2)));
     issue(Command::Advance(extra, ViewProgress::Pending));
     assert_eq!(
@@ -947,7 +959,8 @@ fn check_reserved(
     for _ in 0..32 {
         owner
             .nest()
-            .advance_revoke(owner.id(), &sweep, Fast)
+            .locate(owner.id())
+            .advance_revoke(&sweep, Fast)
             .unwrap();
         if owner.nest().observe_span(span).unwrap().phase == nest::SpanPhase::Shutting
             && owner.nest().observe_view(extra).unwrap().phase == nest::ViewPhase::Removing
@@ -975,10 +988,8 @@ fn check_reserved(
     assert!(
         owner
             .nest()
-            .memo_at(
-                owner.id(),
-                limen_server::basis::nest::logical_address(address)
-            )
+            .locate(owner.id())
+            .memo_at(limen_server::basis::nest::logical_address(address))
             .unwrap()
             .is_some()
     );
@@ -988,10 +999,10 @@ fn check_reserved(
         Ok(Progress::Retired)
     );
     assert_eq!(
-        owner.nest().memo_at(
-            owner.id(),
-            limen_server::basis::nest::logical_address(address)
-        ),
+        owner
+            .nest()
+            .locate(owner.id())
+            .memo_at(limen_server::basis::nest::logical_address(address)),
         Ok(None)
     );
     assert_eq!(
@@ -1018,13 +1029,13 @@ fn check_reserved(
 fn writable(
     physical: HoldingAccess<CellPermit>,
     bytes: ByteRange,
-    context: nest::DeckId,
+    deck: nest::DeckId,
     qualification: nest::QualificationId,
 ) -> UseId {
     PEER.prepare(
         physical,
         bytes,
-        cell::UseRequest::for_admitted(context, qualification, Rights::READ_WRITE),
+        cell::UseRequest::for_admitted(deck, qualification, Rights::READ_WRITE),
         Fast,
     )
     .unwrap()
@@ -1038,16 +1049,16 @@ fn check_protect(
     project: HoldingAccess<nest::DeckPermit>,
     admin: HoldingAccess<nest::DeckPermit>,
     table: Node,
-    context_supply: &'static PendPool<nest::DeckPermit>,
+    deck_supply: &'static PendPool<nest::DeckPermit>,
 ) {
     static PARENT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     static CHILD: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     let (parent, revoke) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             admin,
-            context_supply,
+            deck_supply,
             &PARENT,
             nest::DeckRights::only(nest::DeckOperation::Protect),
             Fast,
@@ -1055,10 +1066,10 @@ fn check_protect(
         .unwrap();
     let (protect, _) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             parent,
-            context_supply,
+            deck_supply,
             &CHILD,
             nest::DeckRights::only(nest::DeckOperation::Protect),
             Fast,
@@ -1077,7 +1088,7 @@ fn check_protect(
     let wrong = writable(
         physical.peer,
         other,
-        extra.context(),
+        extra.deck(),
         owner.qualification().id(),
     );
     issue(Command::Protect(
@@ -1089,7 +1100,7 @@ fn check_protect(
     let wrong = writable(
         physical.primary,
         bytes,
-        owner.context(),
+        owner.deck(),
         owner.qualification().id(),
     );
     issue(Command::Protect(
@@ -1101,7 +1112,7 @@ fn check_protect(
     let input = writable(
         physical.peer,
         bytes,
-        extra.context(),
+        extra.deck(),
         owner.qualification().id(),
     );
     issue(Command::Protect(
@@ -1173,7 +1184,7 @@ fn check_protect(
     parent.release().unwrap();
 }
 
-pub(super) fn reject_closed_context(request: nest::ProtectRequest, input: UseId) {
+pub(super) fn reject_closed_deck(request: nest::ProtectRequest, input: UseId) {
     issue(Command::Protect(
         request,
         Some(input),
@@ -1193,17 +1204,17 @@ fn check_unproject(
     id: ViewId,
     project: HoldingAccess<nest::DeckPermit>,
     admin: HoldingAccess<nest::DeckPermit>,
-    context_supply: &'static PendPool<nest::DeckPermit>,
+    deck_supply: &'static PendPool<nest::DeckPermit>,
 ) {
     static PARENT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     static CHILD: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     static DUTY: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     let (parent, revoke) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             admin,
-            context_supply,
+            deck_supply,
             &PARENT,
             nest::DeckRights::only(nest::DeckOperation::Unproject),
             Fast,
@@ -1211,10 +1222,10 @@ fn check_unproject(
         .unwrap();
     let (child, _) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             parent,
-            context_supply,
+            deck_supply,
             &CHILD,
             nest::DeckRights::only(nest::DeckOperation::Unproject),
             Fast,
@@ -1222,10 +1233,10 @@ fn check_unproject(
         .unwrap();
     let (delegate, release) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             admin,
-            context_supply,
+            deck_supply,
             &DUTY,
             nest::DeckRights::only(nest::DeckOperation::Unproject),
             Fast,
@@ -1263,7 +1274,7 @@ fn check_unproject(
     parent.release().unwrap();
     let original = owner
         .nest()
-        .next_memo_view(id.mapping(), None)
+        .next_memo_view(id.memo(), None)
         .unwrap()
         .unwrap();
     assert_eq!(original, id);

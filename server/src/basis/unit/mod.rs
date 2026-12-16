@@ -47,8 +47,8 @@ use supervision::Members;
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum KernelProfile {
     Direct,
-    /// Retain the original Context and its actual source throughout execution.
-    Context,
+    /// Retain the original Deck and its actual source throughout execution.
+    Deck,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

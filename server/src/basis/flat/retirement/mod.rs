@@ -18,7 +18,7 @@ pub use returning::FlatReturn;
 struct Candidate {
     range: PageRange,
     next: PageOffset,
-    holding: SlotPlan,
+    slot: SlotPlan,
     recoverable: bool,
     returning: Option<&'static CellReturn>,
 }
@@ -62,7 +62,7 @@ impl State {
         if self.retirement_cursor().is_none() {
             return Err(Error::Scope);
         }
-        assert!(self.holdings.is_empty());
+        assert!(self.slots.is_empty());
         if let super::Contract::Recoverable(contract) = &self.instance()?.contract
             && (!contract.content.is_empty() || contract.span.is_some())
         {
@@ -72,7 +72,7 @@ impl State {
         Ok(())
     }
 
-    pub(in crate::basis::flat) fn settle_retirement_holding(
+    pub(in crate::basis::flat) fn settle_retirement_slot(
         &mut self,
         expected: HeldAt,
         range: PageRange,
@@ -88,19 +88,19 @@ impl State {
         cell
     }
 
-    fn retirement_holding(&self) -> Option<(HeldAt, &SlotRecord)> {
-        self.holdings.lower_bound(self.retirement_cursor()?)
+    fn retirement_slot(&self) -> Option<(HeldAt, &SlotRecord)> {
+        self.slots.lower_bound(self.retirement_cursor()?)
     }
 
     pub(super) fn check_retirement_cursor(&self, expected: HeldAt) -> Result<PageRange, Error> {
         if self.retirement_cursor().is_none() {
             return Err(Error::Scope);
         }
-        let (at, holding) = self.retirement_holding().ok_or(Error::Gone)?;
+        let (at, slot) = self.retirement_slot().ok_or(Error::Gone)?;
         if at != expected {
             return Err(Error::Scope);
         }
-        Ok(holding.range)
+        Ok(slot.range)
     }
 }
 
@@ -117,7 +117,7 @@ impl Flat {
         }
         let expected = self.slot.state.acquire(|state| {
             state.check_instance(self.id)?;
-            Ok::<_, Error>(state.retirement_holding().map(|(at, _)| at))
+            Ok::<_, Error>(state.retirement_slot().map(|(at, _)| at))
         })??;
         let Some(expected) = expected else {
             return delete.owner.record.acquire(|record| match *record {
@@ -126,7 +126,7 @@ impl Flat {
                 _ => Err(Error::Scope),
             })?;
         };
-        self.with_holding_plan::<3, 0, _>(
+        self.with_slot_plan::<3, 0, _>(
             expected,
             mode,
             |plan| {
@@ -237,7 +237,7 @@ impl Flat {
             }
             let state = self.locked(held)?;
             let next = state.retirement_cursor().ok_or(Error::Scope)?;
-            let Some((at, holding)) = state.retirement_holding() else {
+            let Some((at, slot)) = state.retirement_slot() else {
                 state.finish_retirement()?;
                 let receipt = DeleteReceipt { flat: self.id };
                 *delete.record(held).expect("preflighted retirement record") =
@@ -245,16 +245,16 @@ impl Flat {
                 return Ok(None);
             };
             let recoverable = state.check_ordinary().is_err();
-            if recoverable && holding.residence() != Some(Residence::Candidate) {
+            if recoverable && slot.residence() != Some(Residence::Candidate) {
                 // A Resident waits here for its exact approved Preserve or
                 // Discard. DELETE alone does not surrender content.
                 return Err(Error::Conflict);
             }
-            let returning = holding.cell.prepaid_return();
+            let returning = slot.cell.prepaid_return();
             Ok(Some(Candidate {
-                range: holding.range,
+                range: slot.range,
                 next,
-                holding: SlotLocator::new(self, at).candidate(holding.cell.reference()),
+                slot: SlotLocator::new(self, at).candidate(slot.cell.reference()),
                 recoverable,
                 returning,
             }))
@@ -263,8 +263,8 @@ impl Flat {
             return Ok(RetirementProgress::Retired);
         };
 
-        let at = candidate.holding.at();
-        let maintenance = self.with_holding(at, mode, |held, cell| {
+        let at = candidate.slot.at();
+        let maintenance = self.with_slot(at, mode, |held, cell| {
             let binding = self.locked(held)?.original(at)?.care();
             match (binding, cell.current_maintenance(held)?) {
                 (None, None) => Ok(None),
@@ -277,7 +277,7 @@ impl Flat {
         })?;
         let mut workspace = TurnWorkspace::<5>::new();
         let mut plan = workspace.plan();
-        candidate.holding.plan(&mut plan);
+        candidate.slot.plan(&mut plan);
         delete.plan(&mut plan);
         let returning = candidate.returning.unwrap_or(&delete.owner.returning);
         returning.plan(&mut plan);
@@ -289,7 +289,7 @@ impl Flat {
                 return Err(Error::Gone);
             }
             let turn = super::FlatTurn::new(held);
-            let cell = candidate.holding.cell(held)?;
+            let cell = candidate.slot.cell(held)?;
             let state = self.locked(held)?;
             if state.retirement_cursor() != Some(candidate.next) {
                 return Err(Error::Gone);
@@ -312,11 +312,11 @@ impl Flat {
                     maintenance,
                     after,
                 };
-                let (index, content) = state.content_and_holding(at)?;
+                let (index, content) = state.decisions_and_data(at)?;
                 if content.disposition() != Residence::Candidate {
                     return Err(Error::Conflict);
                 }
-                Some((boundary, index.plan_cancel(turn, at, content, boundary)?))
+                Some((boundary, content.plan_cancel(index, turn, at, boundary)?))
             } else {
                 state.check_ordinary()?;
                 None
@@ -343,7 +343,7 @@ impl Flat {
                 cell.check_open(held)?;
             }
             let state = self.locked(held).expect("original Flat still protected");
-            let disposition = state.settle_retirement_holding(at, candidate.range);
+            let disposition = state.settle_retirement_slot(at, candidate.range);
             if maintenance.is_none() {
                 disposition
                     .shut_disposition(held)

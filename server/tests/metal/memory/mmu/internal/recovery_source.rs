@@ -12,7 +12,7 @@ struct Funding {
     roles: [RecoveryReceiver; ROLES],
     retire: FlatRetirement,
     content: ContentStorage<1>,
-    holdings: SlotStorage<1>,
+    slots: SlotStorage<1>,
     flat: MaybeUninit<FlatStorage>,
 }
 impl Funding {
@@ -25,7 +25,7 @@ impl Funding {
             roles: [const { RecoveryReceiver::new() }; ROLES],
             retire: FlatRetirement::new(),
             content: ContentStorage::new(),
-            holdings: SlotStorage::new(),
+            slots: SlotStorage::new(),
             flat: MaybeUninit::uninit(),
         }
     }
@@ -51,9 +51,7 @@ pub(super) fn closures(
         .unwrap();
     let mut previous = None;
     for (i, fund) in unsafe { &mut *(&raw mut FUNDING) }.iter_mut().enumerate() {
-        let slot = fund
-            .flat
-            .write(FlatStorage::new(&mut fund.holdings).unwrap());
+        let slot = fund.flat.write(FlatStorage::new(&mut fund.slots).unwrap());
         let pages = PageCount::new(1);
         let home = fund.home.create().unwrap();
         let object = fund.object.write(ObjectSlot::with_roots(&mut fund.roots));
@@ -138,7 +136,8 @@ pub(super) fn closures(
             assert!((0..16).any(|_| {
                 owner
                     .nest()
-                    .advance_revoke(owner.id(), &sweep, Fast)
+                    .locate(owner.id())
+                    .advance_revoke(&sweep, Fast)
                     .unwrap()
                     == limen_server::basis::nest::RevocationProgress::Discovered
             }));

@@ -124,7 +124,7 @@ impl Fixture {
 
 fn ordinary_slot() -> &'static CellStorage {
     Box::leak(Box::new(
-        CellStorage::for_ordinary(Box::leak(Box::new(UseStorage::<2>::new()))).unwrap(),
+        CellStorage::for_general(Box::leak(Box::new(UseStorage::<2>::new()))).unwrap(),
     ))
 }
 
@@ -173,24 +173,24 @@ fn prepared_access_is_not_an_accepted_access() {
 
         assert_eq!(record.check_consumer(&access, consumer), Err(Error::Access));
         assert_eq!(
-            record.accept_ordinary(&access, &FIRST, source, wrong, rights, consumer),
+            record.adopt_general(&access, &FIRST, source, wrong, rights, consumer),
             Err(Error::Scope)
         );
         assert_eq!(
-            record.accept_ordinary(&access, &FIRST, source, range, Rights::READ, consumer),
+            record.adopt_general(&access, &FIRST, source, range, Rights::READ, consumer),
             Err(Error::Scope)
         );
         assert_eq!(
-            record.accept_ordinary(&access, &SECOND, source, range, rights, consumer),
+            record.adopt_general(&access, &SECOND, source, range, rights, consumer),
             Err(Error::Scope)
         );
         assert_eq!(record.check_consumer(&access, consumer), Err(Error::Access));
         assert_eq!(
-            record.accept_ordinary(&access, &FIRST, other_source, range, rights, consumer),
+            record.adopt_general(&access, &FIRST, other_source, range, rights, consumer),
             Err(Error::Scope)
         );
         assert_eq!(
-            record.accept_ordinary(&access, &FIRST, source, range, rights, consumer),
+            record.adopt_general(&access, &FIRST, source, range, rights, consumer),
             Ok(())
         );
         assert_eq!(record.check_consumer(&access, consumer), Ok(()));
@@ -203,7 +203,7 @@ fn prepared_access_is_not_an_accepted_access() {
         assert_eq!(record.check_consumer(&access, other), Err(Error::Scope));
         assert_eq!(record.check_consumer(&access, consumer), Ok(()));
         assert_eq!(
-            record.accept_ordinary(&access, &FIRST, source, range, rights, consumer),
+            record.adopt_general(&access, &FIRST, source, range, rights, consumer),
             Err(Error::Access)
         );
         fixture.finish(&[a, b]);
@@ -236,7 +236,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         let consumer = consumer();
         let rights = Rights::READ_WRITE;
         let (mut old, original) = UseRecord::prepare(access_id(first), range, rights, prepared);
-        old.accept_ordinary(&original, &FIRST, source, range, rights, consumer)
+        old.adopt_general(&original, &FIRST, source, range, rights, consumer)
             .unwrap();
 
         fixture.finish(&[old_grant]);
@@ -254,7 +254,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         let (mut record, current) = UseRecord::prepare(access_id(next), range, rights, prepared);
         assert_ne!(current.id, original.id);
         assert_eq!(
-            record.accept_ordinary(&original, &FIRST, source, range, rights, consumer),
+            record.adopt_general(&original, &FIRST, source, range, rights, consumer),
             Err(Error::Scope)
         );
         assert_eq!(
@@ -262,7 +262,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
             Err(Error::Access)
         );
         record
-            .accept_ordinary(&current, &FIRST, source, range, rights, consumer)
+            .adopt_general(&current, &FIRST, source, range, rights, consumer)
             .unwrap();
         assert_eq!(
             record.check_consumer(&original, consumer),
@@ -281,7 +281,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
 fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
     std::thread::spawn(|| {
         crate::utils::sync::local::supply::<8>();
-        let mut store = OrdinaryAccesses::new(Box::leak(Box::new(UseStorage::<2>::new()))).unwrap();
+        let mut store = GeneralUses::new(Box::leak(Box::new(UseStorage::<2>::new()))).unwrap();
         let allowance = cell_allowance();
         let before = allowance.balance().unwrap();
         let fixture = Fixture::publish(ordinary_slot(), &allowance);
@@ -292,6 +292,7 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
         let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
         let rights = Rights::READ;
         let first = store.prepare(cell, range, rights, &FIRST, source).unwrap();
+        assert_eq!(store.direct_position(cell), Err(Error::Occupied));
         let second = store.prepare(cell, range, rights, &SECOND, source).unwrap();
         assert_eq!(
             store.accept(&first, &FIRST, source, range, rights, consumer(), true),
@@ -313,6 +314,7 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
             store.prepare(cell, range, rights, &SECOND, source),
             Err(Error::Occupied)
         ));
+        assert_eq!(store.direct_position(cell), Err(Error::Occupied));
         store.settle(first.id);
         assert!(store.is_empty());
         let next = store.prepare(cell, range, rights, &SECOND, source).unwrap();
@@ -325,6 +327,14 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
         store.cancel(&another, &FIRST).unwrap();
         store.settle(next.id);
         assert!(store.is_empty());
+
+        let direct = store.direct_position(cell).unwrap();
+        assert_ne!(direct, next.id);
+        let adopted = store.publish_direct(direct, range, rights, consumer());
+        assert_eq!(store.cancel(&adopted, &FIRST), Err(Error::Scope));
+        assert_eq!(store.direct_position(cell), Err(Error::Occupied));
+        store.settle(direct);
+        assert!(store.is_empty());
         fixture.finish(&[grant]);
         funding.finish();
         assert_eq!(allowance.balance(), Ok(before));
@@ -336,7 +346,7 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
 #[test]
 fn wrong_slot_kind_rejects_publication_without_consuming_identity() {
     let ordinary = Box::leak(Box::new(
-        CellStorage::for_ordinary(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
+        CellStorage::for_general(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
     ));
     let table = Box::leak(Box::new(CellStorage::for_table()));
     let mut workspace = TurnWorkspace::<2>::new();
@@ -345,13 +355,13 @@ fn wrong_slot_kind_rejects_publication_without_consuming_identity() {
     table.plan(&mut plan);
     plan.acquire(TurnMode::Fast, |held| {
         assert!(matches!(ordinary.preflight_table(held), Err(Error::Scope)));
-        assert!(matches!(table.preflight_ordinary(held), Err(Error::Scope)));
-        let ordinary_id = ordinary.preflight_ordinary(held).unwrap().id;
+        assert!(matches!(table.preflight_general(held), Err(Error::Scope)));
+        let ordinary_id = ordinary.preflight_general(held).unwrap().id;
         let table_id = table.preflight_table(held).unwrap();
         assert_ne!(ordinary_id, table_id);
         assert_eq!(ordinary_id.generation, Generation::FIRST);
         assert_eq!(table_id.generation, Generation::FIRST);
-        assert_eq!(ordinary.preflight_ordinary(held).unwrap().id, ordinary_id);
+        assert_eq!(ordinary.preflight_general(held).unwrap().id, ordinary_id);
         assert_eq!(table.preflight_table(held).unwrap(), table_id);
     })
     .unwrap();

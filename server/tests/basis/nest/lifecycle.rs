@@ -1,4 +1,4 @@
-use super::{ViewPhase, record::ViewStage};
+use super::{ViewPhase, ViewStage};
 use crate::basis::nest::{
     Error,
     memo::{MemoPhase, Views},
@@ -27,7 +27,7 @@ fn protection_commit_returns_the_original_material() {
 }
 
 #[test]
-fn mapping_closure_keeps_interrupted_protection_until_settlement() {
+fn memo_closure_keeps_interrupted_protection_until_settlement() {
     let mut views = Views::first();
     let mut first = ViewStage::Installing;
     let mut second = ViewStage::<Box<u64>>::Installing;

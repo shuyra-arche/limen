@@ -4,7 +4,7 @@ use crate::basis::flat::FlatTurn;
 
 use crate::basis::flat::data::{
     Boundary, ContentExit, DecisionId, Evidence, RecoveryHolding, RecoveryRole, Residence,
-    index::{ContentCancellation, ContentCommit},
+    decision::{ContentCancellation, ContentCommit},
 };
 use crate::basis::flat::{
     CareRequestId, CareResult, Error, Flat, FlatDelete, FlatRetirement, HeldAt, Phase, State,
@@ -23,10 +23,10 @@ impl State {
         commit: ContentCommit<'turn>,
     ) {
         assert!(commit.releases(), "original content release");
-        let (index, holding) = self
-            .content_and_holding_mut(at)
+        let (index, data) = self
+            .decisions_and_data_mut(at)
             .expect("preflighted content release");
-        index.publish_commit(turn, at, holding, commit);
+        data.publish_commit(index, turn, at, commit);
         self.detach_content(at);
     }
 
@@ -36,12 +36,12 @@ impl State {
         at: HeldAt,
         cancellation: Option<ContentCancellation<'turn>>,
     ) {
-        let (index, holding) = self
-            .content_and_holding_mut(at)
+        let (index, data) = self
+            .decisions_and_data_mut(at)
             .expect("preflighted Candidate withdrawal");
-        assert_eq!(holding.disposition(), Residence::Candidate);
+        assert_eq!(data.disposition(), Residence::Candidate);
         if let Some(cancellation) = cancellation {
-            index.publish_cancel(turn, at, holding, cancellation);
+            data.publish_cancel(index, turn, at, cancellation);
         }
         self.detach_content(at);
     }
@@ -68,7 +68,7 @@ impl Flat {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let (_, returning) = self.recovery_exit(boundary.held)?;
-        self.with_holding_plan::<{ 4 + 3 * RECEIPT_TURNS }, { 3 * RECEIPT_PINS }, _>(
+        self.with_slot_plan::<{ 4 + 3 * RECEIPT_TURNS }, { 3 * RECEIPT_PINS }, _>(
             boundary.held,
             mode,
             |plan| {
@@ -101,10 +101,10 @@ impl Flat {
                 let binding = state.content_index()?.evidence(decision, state.phase())?;
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
-                let (content, holding) = state.content_and_holding(boundary.held)?;
-                let commit = content.plan_commit(
+                let (index, data) = state.decisions_and_data(boundary.held)?;
+                let commit = data.plan_commit(
+                    index,
                     boundary.held,
-                    holding,
                     state.phase(),
                     phase,
                     boundary,
@@ -149,7 +149,7 @@ impl Flat {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let (owner, returning) = self.recovery_exit(boundary.held)?;
-        self.with_holding_plan::<{ 5 + RECEIPT_TURNS }, RECEIPT_PINS, _>(
+        self.with_slot_plan::<{ 5 + RECEIPT_TURNS }, RECEIPT_PINS, _>(
             boundary.held,
             mode,
             |plan| {
@@ -169,13 +169,13 @@ impl Flat {
                 let binding = state.content_index()?.evidence(decision, state.phase())?;
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
-                let (content, holding) = state.content_and_holding(boundary.held)?;
-                if !matches!(holding.disposition(), Residence::Resident(_)) {
+                let (index, data) = state.decisions_and_data(boundary.held)?;
+                if !matches!(data.disposition(), Residence::Resident(_)) {
                     return Err(Error::Scope);
                 }
-                let commit = content.plan_commit(
+                let commit = data.plan_commit(
+                    index,
                     boundary.held,
-                    holding,
                     state.phase(),
                     phase,
                     boundary,
@@ -198,7 +198,7 @@ impl Flat {
                 state.finish_content_release(turn, boundary.held, commit);
                 self.finish_request(held, exit);
                 let state = self.locked(held).expect("original Flat remains protected");
-                let disposition = state.settle_retirement_holding(boundary.held, extent);
+                let disposition = state.settle_retirement_slot(boundary.held, extent);
                 returning.receive_disposition(held, disposition);
                 Ok(())
             },
@@ -216,7 +216,7 @@ impl Flat {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let (owner, returning) = self.recovery_exit(boundary.held)?;
-        self.with_holding_plan::<5, 0, _>(
+        self.with_slot_plan::<5, 0, _>(
             boundary.held,
             mode,
             |plan| {
@@ -230,11 +230,11 @@ impl Flat {
                 self.check_recovery_exit(held, boundary.held, cell.id(), returning)?;
                 let turn = FlatTurn::new(held);
                 let state = self.locked(held)?;
-                let (content, holding) = state.content_and_holding(boundary.held)?;
-                if holding.disposition() != Residence::Candidate {
+                let (index, data) = state.decisions_and_data(boundary.held)?;
+                if data.disposition() != Residence::Candidate {
                     return Err(Error::Scope);
                 }
-                let cancellation = content.plan_cancel(turn, boundary.held, holding, boundary)?;
+                let cancellation = data.plan_cancel(index, turn, boundary.held, boundary)?;
                 let exit = self.check_settlement(
                     held,
                     boundary.held,

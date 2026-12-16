@@ -1,11 +1,13 @@
 //! Sole admission and completion of an original logical protection revision.
-use super::{EffectPosition, ProtectRequest, View, ViewId, ViewPhase};
+use super::{
+    EffectPosition, VIEW_PINS, VIEW_TURNS, View, ViewEdit, ViewId, ViewPhase, ViewProgress,
+};
 use crate::{
     basis::{
         cell::{self, AdoptedUse, Rights, UseCandidate},
         nest::{
-            DeckPermit, Error, Nest, NestLocator, Phase, ProtectCompletion, ProtectId,
-            Qualification, State,
+            DeckId, DeckPermit, Error, NestLocator, NestStorage, Phase, ProtectCompletion,
+            ProtectId, ProtectOutcome, Qualification, State,
         },
         pend::HoldingAccess,
     },
@@ -13,6 +15,31 @@ use crate::{
 };
 use core::ptr;
 use {limen_treaty::model::NestRange, metal::model::PhysicalRange};
+
+/// Selection by the original address owner of one view and one revision.
+/// The receiving provider validates the operation holding
+/// together with the live view dependencies when admitting the change.
+#[derive(Clone, Copy)]
+pub struct ProtectRequest {
+    pub(crate) completion: Option<&'static ProtectCompletion>,
+    pub(crate) id: ViewId,
+    pub(crate) revision: u64,
+    pub(crate) rights: Rights,
+    pub(crate) permit: HoldingAccess<DeckPermit>,
+}
+
+impl ProtectRequest {
+    pub fn with_completion(self, receiver: &'static ProtectCompletion) -> Self {
+        Self {
+            completion: Some(receiver),
+            ..self
+        }
+    }
+
+    pub fn deck(self) -> DeckId {
+        self.id.deck()
+    }
+}
 
 // The provider prepares a proposed native effect before this check. Only
 // the protected current revision can qualify its logical material change.
@@ -63,27 +90,23 @@ impl State {
         target: Rights,
         replacement: Option<&UseCandidate>,
     ) -> Result<(EffectPosition, NestRange, Rights), Error> {
-        let view = self.refresh_view(id)?;
-        if view.projection.phase() != ViewPhase::Active {
+        let edit = self.refresh_view(id)?;
+        if edit.view.phase() != ViewPhase::Active {
             return Err(Error::Busy);
         }
-        if !ptr::eq(view.projection.qualification, qualification) {
+        if !ptr::eq(edit.view.qualification, qualification) {
             return Err(Error::Scope);
         }
-        if view.projection.revision() != revision {
+        if edit.view.revision() != revision {
             return Err(Error::State);
         }
-        Change::qualify(view.projection.rights(), target, replacement)?;
-        Ok((
-            view.projection.effect_position(),
-            view.range,
-            view.projection.rights(),
-        ))
+        Change::qualify(edit.view.rights(), target, replacement)?;
+        Ok((edit.view.effect_position(), edit.range, edit.view.rights()))
     }
 }
 
-impl Nest {
-    /// Select the exact additional projection and current revision to change.
+impl NestStorage {
+    /// Select the exact additional view and current revision to change.
     pub fn prepare_protect(
         &self,
         id: ViewId,
@@ -105,7 +128,7 @@ impl Nest {
     }
 }
 
-impl NestLocator {
+impl NestLocator<'static> {
     /// Accept the complete target after the actual provider has prepared its
     /// unchanged native effect. `commit` transfers that exact preparation;
     /// it cannot fail and performs no hardware step.
@@ -126,12 +149,12 @@ impl NestLocator {
         commit: impl FnOnce(),
     ) -> Result<u64, Error> {
         let (slot, grants, recovery) = self.state().acquire(|state| {
-            state.record(self.id())?;
+            state.nest(self.id())?;
             let original = state.refresh_view(id)?;
-            if original.projection.phase() != ViewPhase::Active {
+            if original.view.phase() != ViewPhase::Active {
                 return Err(Error::Busy);
             }
-            let slot = original.projection.current.access.slot();
+            let slot = original.view.current.access.slot();
             let placement = original.placement;
             Ok::<_, Error>((
                 slot,
@@ -169,12 +192,12 @@ impl NestLocator {
                 && !permit
                     .resolve(held)
                     .map_err(Error::Pend)?
-                    .admits_protect(id.context())
+                    .admits_protect(id.deck())
             {
                 return Err(Error::Scope);
             }
             if let Some(recovery) = recovery {
-                if !self.recovery_content(id.mapping(), recovery.source, held)? {
+                if !self.recovery_content(id.memo(), recovery.source, held)? {
                     return Err(Error::Shut);
                 }
                 if !recovery.ceiling.covers(rights) {
@@ -189,21 +212,21 @@ impl NestLocator {
             }
             let (next, change) = {
                 let (state, mut cell) = slot.together(held, self.state());
-                let parent = state.record(self.id())?.phase;
+                let parent = state.nest(self.id())?.phase;
                 if parent == Phase::Draining
                     || (operation.is_some() && parent != Phase::Living)
-                    || state.deck_phase(id.context())? != Phase::Living
+                    || state.deck(id.deck())?.phase() != Phase::Living
                 {
                     return Err(Error::Shut);
                 }
                 if state.view_grants(id)? != grants
-                    || state.custody_position(id.context())? != Some(effect.custody)
+                    || state.custody_position(id.deck())? != Some(effect.custody)
                 {
                     return Err(Error::Busy);
                 }
                 let original = state.refresh_view(id)?;
                 if !original
-                    .projection
+                    .view
                     .current
                     .access
                     .admission_open(&cell)
@@ -216,34 +239,34 @@ impl NestLocator {
                     return Err(Error::Scope);
                 }
                 if input.is_some() {
-                    state.allows_new_effect(range)?;
+                    state.address.allows_new_effect(range)?;
                 }
                 placement.check(state, self.id(), range)?;
                 let original = state.refresh_view(id)?;
-                if original.projection.phase() != ViewPhase::Active {
+                if original.view.phase() != ViewPhase::Active {
                     return Err(Error::Busy);
                 }
-                if !ptr::eq(original.projection.qualification, qualification)
-                    || original.projection.effect_position() != effect
-                    || effect.projection != id
+                if !ptr::eq(original.view.qualification, qualification)
+                    || original.view.effect_position() != effect
+                    || effect.view != id
                     || !original
-                        .projection
+                        .view
                         .current
                         .access
-                        .matches_scope(id.context(), qualification.id())
+                        .matches_scope(id.deck(), qualification.id())
                 {
                     return Err(Error::Scope);
                 }
-                if original.projection.current.revision != revision {
+                if original.view.current.revision != revision {
                     return Err(Error::State);
                 }
-                if original.projection.current.rights != native_rights {
+                if original.view.current.rights != native_rights {
                     return Err(Error::Cell(cell::Error::Access));
                 }
-                let change = Change::qualify(original.projection.current.rights, rights, input)?;
+                let change = Change::qualify(original.view.current.rights, rights, input)?;
                 let next = revision.checked_add(1).ok_or(Error::Exhausted)?;
                 original
-                    .projection
+                    .view
                     .current
                     .access
                     .check_protection(
@@ -265,12 +288,12 @@ impl NestLocator {
                     let audience = held
                         .access(self.state())
                         .expect("original Nest")
-                        .source_audience(id.context(), qualification, replacement.audience)?;
+                        .source_audience(id.deck(), qualification, replacement.audience)?;
                     let allowed = replacement
                         .check_prepared(held, audience)
                         .map_err(Error::Cell)?;
-                    if !allowed.matches_scope(id.context(), qualification.id())
-                        || !audience.matches_scope(id.context(), qualification.id())
+                    if !allowed.matches_scope(id.deck(), qualification.id())
+                        || !audience.matches_scope(id.deck(), qualification.id())
                     {
                         return Err(Error::Scope);
                     }
@@ -287,7 +310,7 @@ impl NestLocator {
                     .attach(
                         held,
                         ProtectId {
-                            projection: id,
+                            view: id,
                             revision: next,
                         },
                         (),
@@ -299,7 +322,7 @@ impl NestLocator {
                 .expect("original Nest")
                 .refresh_view(id)
                 .expect("validated View")
-                .projection
+                .view
                 .begin_protection(Protection {
                     completion,
                     revision: next,
@@ -307,6 +330,63 @@ impl NestLocator {
                     access,
                 });
             Ok(next)
+        })?
+    }
+
+    // Order each native step claim and each positive completion against the
+    // original Cell and the whole continuous grant. A step claimed before a
+    // close stays covered by the retained access until native withdrawal.
+    pub(crate) fn finish_protect<F: FnOnce()>(
+        self,
+        id: ViewId,
+        qualification: &'static Qualification,
+        mode: TurnMode,
+        check: impl FnOnce(&ViewEdit<'_>) -> Result<(PhysicalRange, Rights, F), Error>,
+    ) -> Result<ViewProgress, Error> {
+        let admission = self.view_admission(id)?;
+        let completion = self.state().acquire(|state| {
+            Ok::<_, Error>(state.refresh_view(id)?.view.protect_completion(id))
+        })??;
+        let mut workspace = TurnWorkspace::<{ VIEW_TURNS + 1 }>::new();
+        let mut pins = [const { None }; VIEW_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
+        plan.insert(self.state()).expect("original Nest");
+        qualification.plan(&mut plan)?;
+        admission.plan(&mut plan)?;
+        if let Some((_, receiver)) = completion {
+            receiver.plan(&mut plan);
+        }
+        plan.acquire(mode, |held| {
+            let state = held.access(self.state()).expect("original Nest");
+            let current = state.refresh_view(id)?.view.protect_completion(id);
+            let key = |(ticket, receiver)| (ticket, ptr::from_ref(receiver));
+            if current.map(key) != completion.map(key) {
+                return Err(Error::Busy);
+            }
+            self.require_deck(held, id.deck())?;
+            let (progress, retired) =
+                admission.with_refreshed_view(self, held, qualification, |edit, cell| {
+                    if edit.view.phase() != ViewPhase::Protecting {
+                        return Ok((ViewProgress::Pending, None));
+                    }
+                    let (physical, rights, finish_native) = check(&edit)?;
+                    let retired = edit.view.apply_protection(cell, id, physical, rights)?;
+                    finish_native();
+                    Ok((ViewProgress::Active, retired))
+                })?;
+            if let Some(original) = retired {
+                assert_eq!(progress, ViewProgress::Active);
+                original
+                    .registration()
+                    .unregister(held)
+                    .expect("original replaced physical registration");
+            }
+            if progress == ViewProgress::Active
+                && let Some((ticket, receiver)) = completion
+            {
+                receiver.complete(held, ticket, ProtectOutcome::Applied(ticket));
+            }
+            Ok(progress)
         })?
     }
 }

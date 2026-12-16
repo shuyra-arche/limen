@@ -1,12 +1,12 @@
-//! Prepaid address exclusion retained independently of the original projection.
-use super::{DeckId, Error, Nest, NestId, Phase, PierId, State, ViewId};
+//! Prepaid address exclusion retained independently of the original view.
+use super::{Error, NestStorage, Phase, PierId, State, ViewId};
 use limen_treaty::model::NestRange;
 
-/// The projection identifies its exact generation and the source its original
+/// The view identifies its exact generation and the source its original
 /// permanent control position. The source remains reserved until this duty ends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Exclusion {
-    pub projection: ViewId,
+    pub view: ViewId,
     pub range: NestRange,
     pub source: PierId,
 }
@@ -25,7 +25,7 @@ impl<const N: usize> Default for ExclusionStorage<N> {
     }
 }
 
-impl Nest {
+impl NestStorage {
     /// Paid before publication. Conflict checks visit at most this many positions.
     pub fn track_exclusions<const N: usize>(
         &mut self,
@@ -35,60 +35,15 @@ impl Nest {
         if N == 0 {
             return Err(Error::Capacity);
         }
-        if state.generation.is_some() || !state.address.exclusions.is_empty() {
+        if !state.entry.is_fresh() || !state.address.exclusions.is_empty() {
             return Err(Error::State);
         }
         state.address.exclusions = &mut storage.0;
         Ok(())
     }
-
-    pub fn exclusion_at(&self, nest: NestId, position: usize) -> Result<Option<Exclusion>, Error> {
-        self.state.acquire(|state| {
-            state.record(nest)?;
-            state
-                .address
-                .exclusions
-                .get(position)
-                .copied()
-                .ok_or(Error::Capacity)
-        })?
-    }
 }
 
 impl State {
-    pub(crate) fn allows_new_effect(&self, range: NestRange) -> Result<(), Error> {
-        if self
-            .address
-            .exclusions
-            .iter()
-            .flatten()
-            .any(|duty| duty.range.overlaps(range))
-        {
-            return Err(Error::Conflict);
-        }
-        Ok(())
-    }
-
-    pub(crate) fn has_exclusions(&self) -> bool {
-        self.address.exclusions.iter().any(Option::is_some)
-    }
-
-    pub(crate) fn has_deck_exclusions(&self, context: DeckId) -> bool {
-        self.address
-            .exclusions
-            .iter()
-            .flatten()
-            .any(|duty| duty.projection.context() == context)
-    }
-
-    pub(crate) fn vacant_exclusion(&self) -> Result<usize, Error> {
-        self.address
-            .exclusions
-            .iter()
-            .position(Option::is_none)
-            .ok_or(Error::Capacity)
-    }
-
     pub(crate) fn publish_exclusion(&mut self, position: usize, duty: Exclusion) {
         assert!(self.address.exclusions[position].replace(duty).is_none());
     }
@@ -97,23 +52,23 @@ impl State {
     /// its original native owner and operation authority in this Turn.
     pub(crate) fn prepay_disjoint_exclusion(
         &mut self,
-        projection: ViewId,
+        view: ViewId,
         source: PierId,
     ) -> Result<Exclusion, Error> {
-        let context = projection.context();
-        if self.record(context.nest())?.phase != Phase::Living
-            || self.deck_phase(context)? != Phase::Living
+        let deck = view.deck();
+        if self.nest(deck.nest())?.phase != Phase::Living
+            || self.deck(deck)?.phase() != Phase::Living
         {
             return Err(Error::Shut);
         }
-        let position = self.vacant_exclusion()?;
-        if !self.view_retained(projection)? {
+        let position = self.address.vacant_exclusion()?;
+        if !self.view_retained(view)? {
             return Err(Error::Gone);
         }
-        let range = self.memo_range(projection.mapping())?;
-        self.allows_new_effect(range)?;
+        let range = self.address.memo_range(view.memo())?;
+        self.address.allows_new_effect(range)?;
         let duty = Exclusion {
-            projection,
+            view,
             range,
             source,
         };
@@ -121,28 +76,35 @@ impl State {
         Ok(duty)
     }
 
-    pub(crate) fn check_exclusion(&self, duty: Exclusion) -> Result<(), Error> {
-        self.address
-            .exclusions
-            .contains(&Some(duty))
-            .then_some(())
-            .ok_or(Error::Gone)
-    }
-
     /// The original native owner has proved its own exit. Only the exact
     /// retained range obligation may now leave the shared directory.
     pub(crate) fn settle_exclusion(&mut self, duty: Exclusion) -> Result<(), Error> {
-        self.record(duty.projection.mapping().nest())?;
+        self.nest(duty.view.memo().nest())?;
         let position = self
             .address
             .exclusions
             .iter()
             .position(|entry| *entry == Some(duty))
             .ok_or(Error::Gone)?;
-        if self.view_retained(duty.projection)? {
+        if self.view_retained(duty.view)? {
             return Err(Error::Busy);
         }
         self.address.exclusions[position] = None;
         Ok(())
+    }
+}
+
+impl crate::basis::nest::NestLocator<'_> {
+    pub fn exclusion_at(self, position: usize) -> Result<Option<Exclusion>, Error> {
+        let nest = self.id();
+        self.slot.state.acquire(|state| {
+            state.nest(nest)?;
+            state
+                .address
+                .exclusions
+                .get(position)
+                .copied()
+                .ok_or(Error::Capacity)
+        })?
     }
 }

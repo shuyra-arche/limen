@@ -31,7 +31,7 @@ impl Rights {
     }
 }
 
-/// The ordinary physical access ceiling covers this exact instance and range.
+/// The general physical access ceiling covers this exact instance and range.
 #[derive(Clone, Copy)]
 pub struct CellPermit {
     pub(in crate::basis::cell) cell: CellLocator,
@@ -83,15 +83,15 @@ impl HoldingAccess<CellPermit> {
 }
 
 impl CellLocator {
-    /// Issuance never opens the physical gate. Maintenance-only audiences
-    /// name the exact existing round and cannot become ordinary access.
+    /// Issuance never opens the physical gate. Care-only audiences
+    /// name the exact existing round and cannot become general access.
     pub(in crate::basis::cell) fn check_issuance(
         self,
         held: &mut TurnAccess<'_>,
         request: UseRequest,
     ) -> Result<(), Error> {
         match request.audience {
-            Some(Audience::Maintenance { round, .. }) => {
+            Some(Audience::Care { round, .. }) => {
                 if !Rights::READ_WRITE.covers(request.rights) {
                     return Err(Error::Scope);
                 }

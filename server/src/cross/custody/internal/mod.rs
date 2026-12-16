@@ -3,13 +3,14 @@ mod custody;
 mod issuer;
 pub(crate) mod link;
 mod retirement;
+mod root;
 pub(crate) mod view;
 pub use custody::Custody;
 pub use issuer::{ReserveIssuer, settle_flat_recovery_source};
 pub use link::{
     Binding, DeckSlot, PreparedSharedOffer, Progress, SharedAssociations, SharedPeers, Source, Use,
 };
-pub use retirement::RootCustody;
+pub use root::RootCustody;
 pub use view::Effects;
 
 pub(crate) fn range(range: limen_treaty::model::NestRange) -> metal::model::InternalRange {

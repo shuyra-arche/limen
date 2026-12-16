@@ -1,19 +1,19 @@
-//! Replace quiescent ordinary Cells while preserving their retained RAM.
+//! Replace quiescent general Cells while preserving their retained RAM.
 
 use core::{marker::PhantomData, ptr};
 
 use metal::model::PhysicalRange;
 
 use crate::basis::cell::{
-    CareId, Cell, CellLocator, CellStorage, ControlRef, Error, GeneralMaterial, GeneralRecord,
-    OrdinaryPublication, State, TurnAccess, UseId,
+    CareId, Cell, CellLocator, CellStorage, ControlRef, Error, GeneralMaterial, GeneralPublication,
+    GeneralRecord, State, TurnAccess, UseId,
 };
 use {
     crate::utils::allocator::treaty::{ConversionInput, MAX_CONVERSION_PARTS, Plot, Retired},
     metal::memory::access::treaty::ram::{RetainedRange, RetainedSnapshot},
 };
 
-/// The exact maintenance boundary that makes an old Holding eligible for
+/// The exact maintenance boundary that makes an original Slot eligible for
 /// conversion. Flat independently checks the original disposition authority.
 #[derive(Clone, Copy)]
 pub(in crate::basis) struct ConversionSource {
@@ -40,18 +40,17 @@ fn retained(
     if state.generation != Some(original.id.generation) {
         return Err(Error::Scope);
     }
-    let record = state.ordinary()?.record()?;
-    if record.allocation.id() != original.allocation {
+    let record = state.general()?.record()?;
+    if record.plot.id() != original.allocation {
         return Err(Error::Scope);
     }
     let GeneralMaterial::Retained(storage) = &record.storage else {
         return Err(Error::Access);
     };
-    if storage.physical() != original.physical || record.allocation.physical() != original.physical
-    {
+    if storage.physical() != original.physical || record.plot.physical() != original.physical {
         return Err(Error::Scope);
     }
-    Ok((&record.allocation, storage))
+    Ok((&record.plot, storage))
 }
 
 pub(in crate::basis) fn check_split_many<const OUT: usize>(
@@ -111,17 +110,17 @@ fn take_material(
     cell.reference.finish_conversion(held, source);
     let state = held.access(&cell.slot().0).expect("preflighted input Cell");
     let GeneralRecord {
-        allocation,
+        plot: allocation,
         storage,
         ..
     } = state
-        .ordinary_mut()
-        .expect("original ordinary Cell")
+        .general_mut()
+        .expect("original general Cell")
         .record
         .take()
         .expect("original conversion material");
     let GeneralMaterial::Retained(storage) = storage else {
-        unreachable!("quiescent ordinary Cell retained its storage");
+        unreachable!("quiescent general Cell retained its storage");
     };
     // The exact synchronized round excluded every original access. Its
     // irrevocable exit occurred while the original locks remain held.
@@ -178,7 +177,7 @@ pub(in crate::basis) unsafe fn merge_material_many<const IN: usize>(
 /// only during the joint Turn in which that slot was preflighted.
 pub(in crate::basis) struct ConversionOutput<'held> {
     slot: &'static CellStorage,
-    publication: OrdinaryPublication<'held>,
+    publication: GeneralPublication<'held>,
     turn: PhantomData<&'held mut ()>,
 }
 
@@ -191,7 +190,7 @@ pub(in crate::basis) fn check_outputs<'held, const OUT: usize>(
         if slots[..index].iter().any(|prior| ptr::eq(*prior, slot)) {
             return Err(Error::Scope);
         }
-        let publication = slot.preflight_ordinary(held)?;
+        let publication = slot.preflight_general(held)?;
         outputs[index] = Some(ConversionOutput {
             slot,
             publication,
@@ -210,7 +209,7 @@ impl<'held> ConversionOutput<'held> {
         allocation: Plot,
         storage: RetainedRange<'static>,
     ) -> Cell {
-        self.slot.install_ordinary(
+        self.slot.install_general(
             held,
             self.publication,
             allocation,

@@ -17,8 +17,8 @@ use crate::{
             self, CareRequest, CareRequestState, CareResult, CareZero, ContentConfirmation,
             ContentConfirmationReceipt, ContentEvidenceIssue, ContentEvidenceReceiver,
             ContentHistoryDiscovery, ContentStorage, Flat, FlatDelete, FlatPermit, FlatRight,
-            HoldingOperation, HoldingRequest, RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue,
-            RecoveryReceiver,
+            RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue, RecoveryReceiver, SlotOperation,
+            SlotRequest,
             data::{Action, Boundary, DecisionState, Evidence, Spec},
         },
         pend::{self, HoldingSlot, RootSupply},
@@ -118,7 +118,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         let allocation = material.id();
         let physical = material.physical();
         let slot = Box::leak(Box::new(
-            CellStorage::for_ordinary(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
+            CellStorage::for_general(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
         ));
         let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
         let position: &'static ObjectSlot<CellObject> = Box::leak(Box::new(ObjectSlot::new()));
@@ -221,9 +221,9 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
                 .0
         };
         let hold = grant(FlatRight::Hold);
-        let placement = Box::leak(Box::new(HoldingRequest::new()))
+        let placement = Box::leak(Box::new(SlotRequest::new()))
             .prepare(
-                HoldingOperation::HoldShared {
+                SlotOperation::HoldShared {
                     target: ordinary.id(),
                     at: page,
                     hold: hold.reference(),
@@ -539,7 +539,7 @@ fn shared_candidate_withdrawal<const DELETE: bool>() {
     let object: &'static ObjectSlot<CellObject> = Box::leak(Box::new(ObjectSlot::new()));
     let returning: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
     let slot = Box::leak(Box::new(
-        CellStorage::for_ordinary(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
+        CellStorage::for_general(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
     ));
     let request = Box::leak(Box::new(CareRequest::new()));
     let (material, spending, close) = one_cell_page(&allowance);
@@ -732,7 +732,7 @@ fn restore_and_preserve<const DELETE: bool>() {
     let allocation = material.id();
     let physical = material.physical();
     let cell_slot = Box::leak(Box::new(
-        CellStorage::for_ordinary(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
+        CellStorage::for_general(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
     ));
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let object: &'static ObjectSlot<CellObject> = Box::leak(Box::new(ObjectSlot::new()));

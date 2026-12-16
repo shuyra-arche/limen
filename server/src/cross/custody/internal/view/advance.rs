@@ -1,5 +1,5 @@
 //! Select under the logical owners, issue outside their Turn, then
-//! acknowledge only the original effect and projection.
+//! acknowledge only the original effect and view.
 use super::{
     Editor, EffectTicket, Error, TableError, TranslationPhase, TurnMode, ViewId, ViewPhase,
     ViewProgress, Work, cell, effect_ticket, rights,
@@ -25,8 +25,8 @@ impl Work {
         if self.effects.removing(id) {
             original.remove();
         }
-        let ticket = effect_ticket(original.projection(), id)?;
-        let action = match original.projection().phase() {
+        let ticket = effect_ticket(original.view(), id)?;
+        let action = match original.view().phase() {
             ViewPhase::Installing => Action::Revise(Revision::Install),
             ViewPhase::Protecting => Action::Revise(Revision::Protect),
             ViewPhase::Removing => Action::Remove,
@@ -34,7 +34,7 @@ impl Work {
                 let effect = self.effect(ticket)?;
                 if effect.phase() != TranslationPhase::Active
                     || crate::basis::nest::logical_range(effect.range()) != original.range
-                    || rights(effect.access()) != original.projection().rights()
+                    || rights(effect.access()) != original.view().rights()
                 {
                     return Err(Error::State);
                 }
@@ -47,7 +47,7 @@ impl Work {
 }
 
 impl Editor<'_, '_, '_> {
-    pub(crate) unsafe fn advance_projection(
+    pub(crate) unsafe fn advance_view(
         &mut self,
         id: ViewId,
         mode: TurnMode,
@@ -58,7 +58,7 @@ impl Editor<'_, '_, '_> {
     }
 
     unsafe fn advance_step(&mut self, id: ViewId, mode: TurnMode) -> Result<ViewProgress, Error> {
-        if id.context() != self.binding.context() || self.root.installed().is_none() {
+        if id.deck() != self.binding.deck() || self.root.installed().is_none() {
             return Err(Error::Scope);
         }
 
@@ -67,7 +67,7 @@ impl Editor<'_, '_, '_> {
         }
         if self
             .work
-            .editing_projection()
+            .editing_view()
             .is_some_and(|original| original != id)
         {
             return Err(Error::Busy);
@@ -89,7 +89,7 @@ impl Editor<'_, '_, '_> {
                 if translation.phase() != TranslationPhase::Removed {
                     return Ok(ViewProgress::Pending);
                 }
-                return self.settle_projection(ticket, mode);
+                return self.settle_view(ticket, mode);
             }
         };
         let result = match revision {
@@ -125,16 +125,16 @@ impl Editor<'_, '_, '_> {
         ticket: EffectTicket,
         mode: TurnMode,
     ) -> Result<ViewProgress, Error> {
-        let id = ticket.projection;
+        let id = ticket.view;
         self.binding.locator().with_refreshed_view(
             id,
             self.qualification,
             mode,
             |mut original, _| {
-                if effect_ticket(original.projection(), id)? != ticket {
+                if effect_ticket(original.view(), id)? != ticket {
                     return Err(Error::State);
                 }
-                if original.projection().phase() == ViewPhase::Installing {
+                if original.view().phase() == ViewPhase::Installing {
                     self.work.complete();
                     original.activate();
                     Ok(ViewProgress::Active)
@@ -150,13 +150,13 @@ impl Editor<'_, '_, '_> {
         ticket: EffectTicket,
         mode: TurnMode,
     ) -> Result<ViewProgress, Error> {
-        let id = ticket.projection;
+        let id = ticket.view;
         let work = &mut *self.work;
         self.binding
             .locator()
             .finish_protect(id, self.qualification, mode, move |original| {
                 let translation = work.editing(ticket);
-                if effect_ticket(original.projection(), id)? != ticket
+                if effect_ticket(original.view(), id)? != ticket
                     || original.range != crate::basis::nest::logical_range(translation.range())
                 {
                     return Err(Error::State);
@@ -172,19 +172,15 @@ impl Editor<'_, '_, '_> {
 }
 
 impl Editor<'_, '_, '_> {
-    // Release only the original projection. The last native withdrawal owns
-    // the address index and any observation of the original Mapping.
-    fn settle_projection(
-        &mut self,
-        ticket: EffectTicket,
-        mode: TurnMode,
-    ) -> Result<ViewProgress, Error> {
-        let id = ticket.projection;
+    // Release only the original view. The last native withdrawal owns
+    // the address index and any observation of the original Memo.
+    fn settle_view(&mut self, ticket: EffectTicket, mode: TurnMode) -> Result<ViewProgress, Error> {
+        let id = ticket.view;
         let translation = self.work.editing(ticket);
         if translation.phase() != TranslationPhase::Removed {
             return Err(Error::Cell(cell::Error::Access));
         }
-        let result = self.binding.locator().settle_projection(
+        let result = self.binding.locator().settle_view(
             id,
             crate::basis::nest::logical_range(translation.range()),
             Some(ticket.slot),

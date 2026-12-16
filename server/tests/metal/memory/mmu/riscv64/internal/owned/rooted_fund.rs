@@ -26,7 +26,7 @@ use {
         cross::{
             admission,
             continuation::{Current, ending},
-            founding::{create_funded_in_context, create_funded_user_local},
+            founding::{create_funded_in_deck, create_funded_user_local},
             occupancy::charge::{
                 self,
                 entry::enter_funded,
@@ -193,12 +193,11 @@ pub(super) fn check(
         )
     }
     .unwrap();
-    let fund =
-        unsafe { funded::attach_fund_in_context(room, set, prepared, input.binding) }.unwrap();
+    let fund = unsafe { funded::attach_fund_in_deck(room, set, prepared, input.binding) }.unwrap();
     let span = (&raw const limen_rooted_fund_span_start).addr()
         ..(&raw const limen_rooted_fund_span_end).addr();
     let unit = unsafe {
-        create_funded_in_context(units, room, fund, work, span, input.binding, input.permit)
+        create_funded_in_deck(units, room, fund, work, span, input.binding, input.permit)
     }
     .unwrap();
     admission::submit(units, room, unit).unwrap();
@@ -532,8 +531,7 @@ fn check_funded_user(
     }
     .unwrap();
     let (units, room, set) = (&execution.units, &execution.room, &execution.dispatchers);
-    let fund =
-        unsafe { funded::attach_fund_in_context(room, set, prepared, input.binding) }.unwrap();
+    let fund = unsafe { funded::attach_fund_in_deck(room, set, prepared, input.binding) }.unwrap();
     let root = Context::current().unwrap();
     let cage = CAGE.create().unwrap();
     let phase = super::user::published_doorbell_phase();

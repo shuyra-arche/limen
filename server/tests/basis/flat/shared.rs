@@ -2,7 +2,7 @@
 use super::{
     ATTRIBUTES, Alignment, Box, ByteLength, Fast, InitialPend, InitialSpend, LookupObservation,
     Mapped, MappedRange, MaybeUninit, PAGE, Request, Search, begin_flat_maintenance, begin_return,
-    flat_retirement, flat_slot, holding_request, pages, source,
+    flat_retirement, flat_slot, pages, slot_request, source,
 };
 use crate::{
     basis::{
@@ -14,8 +14,8 @@ use crate::{
         },
         flat::{
             self, CareOutcome, CareRequest, CareRequestState, CareResult, CareSlice, CareZero,
-            Flat, FlatIssuer, FlatPermit, FlatRight, HeldAt, HoldingOperation, HoldingResult,
-            RetirementProgress,
+            Flat, FlatIssuer, FlatPermit, FlatRight, HeldAt, RetirementProgress, SlotOperation,
+            SlotResult,
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply},
     },
@@ -96,7 +96,7 @@ fn placement<const DELETE: bool>() {
         .ok()
         .unwrap();
     let accesses = Box::leak(Box::new(UseStorage::<1>::new()));
-    let slot = Box::leak(Box::new(CellStorage::for_ordinary(accesses).unwrap()));
+    let slot = Box::leak(Box::new(CellStorage::for_general(accesses).unwrap()));
     let private = slot.create_private(spending, material, Fast).ok().unwrap();
     let id = private.id();
     closing.unwrap().revoke().unwrap();
@@ -166,14 +166,14 @@ fn placement<const DELETE: bool>() {
     let select = grant(&left, &issuer, supply, range, FlatRight::Select);
     let target_hold = grant(&right, &right_issuer, supply, range, FlatRight::Hold);
     let release = grant(&right, &right_issuer, supply, range, FlatRight::Release);
-    let operation = |at, publication| HoldingOperation::HoldShared {
+    let operation = |at, publication| SlotOperation::HoldShared {
         target: left.id(),
         at,
         hold: hold.reference(),
         publication,
         cell: id,
     };
-    let stale = holding_request()
+    let stale = slot_request()
         .prepare(operation(at, old_publication), Fast)
         .unwrap();
     assert_eq!(
@@ -182,7 +182,7 @@ fn placement<const DELETE: bool>() {
     );
     stale.cancel().unwrap();
     let outside = PageOffset::new(1);
-    let rejected = holding_request()
+    let rejected = slot_request()
         .prepare(operation(outside, object.publication_id()), Fast)
         .unwrap();
     assert_eq!(
@@ -194,14 +194,14 @@ fn placement<const DELETE: bool>() {
     assert_eq!(returning.reservation(), Ok(Some(id)));
     assert_eq!(left.inspect(at), Ok(None));
 
-    let request = holding_request()
+    let request = slot_request()
         .prepare(operation(at, object.publication_id()), Fast)
         .unwrap();
     let held = left
         .hold_shared(at, &object, id, hold, request, Fast)
         .unwrap();
     assert_eq!(left.inspect(at).unwrap().unwrap().cell, id);
-    let duplicate = holding_request()
+    let duplicate = slot_request()
         .prepare(operation(at, object.publication_id()), Fast)
         .unwrap();
     assert_eq!(
@@ -244,9 +244,9 @@ fn placement<const DELETE: bool>() {
         )
         .unwrap();
 
-    let movement = holding_request()
+    let movement = slot_request()
         .prepare(
-            HoldingOperation::Transfer {
+            SlotOperation::Transfer {
                 source: held,
                 transfer: transfer.reference(),
                 target: right.id(),
@@ -308,7 +308,7 @@ fn placement<const DELETE: bool>() {
         Ok(held)
     );
     let receipt = request.receipt().unwrap().unwrap();
-    assert_eq!(receipt.result, HoldingResult::Held(held));
+    assert_eq!(receipt.result, SlotResult::Held(held));
     request.acknowledge(receipt).unwrap();
 
     left.begin_delete(left_delete, Fast).unwrap();
@@ -327,21 +327,19 @@ fn placement<const DELETE: bool>() {
         );
         assert_eq!(right_delete.receiver().observe(), Ok(None));
     } else {
-        let operation = |receiver| HoldingOperation::Release {
+        let operation = |receiver| SlotOperation::Release {
             source: moved,
             release: release.reference(),
             receiver,
         };
-        let wrong = holding_request().prepare(operation(first), Fast).unwrap();
+        let wrong = slot_request().prepare(operation(first), Fast).unwrap();
         assert_eq!(
             right.release(moved, first, release, wrong, Fast),
             Err(flat::Error::Cell(CellError::Scope))
         );
         wrong.cancel().unwrap();
         assert_eq!(right.inspect(at).unwrap().unwrap().cell, id);
-        let request = holding_request()
-            .prepare(operation(returning), Fast)
-            .unwrap();
+        let request = slot_request().prepare(operation(returning), Fast).unwrap();
         right
             .release(moved, returning, release, request, Fast)
             .unwrap();

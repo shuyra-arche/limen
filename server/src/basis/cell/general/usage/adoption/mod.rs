@@ -1,4 +1,4 @@
-//! Ordinary access preparation, acceptance and settlement.
+//! General access preparation, acceptance and settlement.
 
 use core::ptr;
 
@@ -44,9 +44,9 @@ impl UseReceiver {
             if state.generation != Some(id.0.scope().generation) {
                 return Err(Error::Scope);
             }
-            let ordinary = state.ordinary_mut()?;
-            let base = ordinary.record()?.allocation.physical().start();
-            let record = ordinary.accesses.prepared(id, self, original_source)?;
+            let general = state.general_mut()?;
+            let base = general.record()?.plot.physical().start();
+            let record = general.uses.prepared(id, self, original_source)?;
             let physical = physical(base, record.range)?;
             Ok(UseCandidate {
                 receiver: self,
@@ -63,7 +63,7 @@ impl UseReceiver {
 }
 
 impl UseCandidate {
-    /// Exclusively accept a retained ordinary Cell for the original direct consumer.
+    /// Exclusively accept a retained general Cell for the original direct consumer.
     /// The original access record releases the direct gate when it settles.
     pub(crate) fn accept_direct<T: 'static>(
         &self,
@@ -85,7 +85,7 @@ impl UseCandidate {
         let cell = held
             .access(&self.slot.0)
             .ok_or(Error::Scope)?
-            .ordinary()?
+            .general()?
             .record()?;
         let GeneralMaterial::Retained(ram) = &cell.storage else {
             return Err(Error::Access);
@@ -99,7 +99,7 @@ impl UseCandidate {
             Err(Error::Scope)
         }
     }
-    pub(crate) fn region(&self) -> crate::basis::cell::Slice {
+    pub(crate) fn slice(&self) -> crate::basis::cell::Slice {
         crate::basis::cell::Slice {
             cell: self.id.0.scope(),
             bytes: self.range,
@@ -171,19 +171,19 @@ impl UseCandidate {
         {
             return Err(Error::Scope);
         }
-        let slot = state.ordinary_mut()?;
+        let slot = state.general_mut()?;
         let cell = slot.record()?;
         if cell.admission != Admission::Open {
             return Err(Error::Shut);
         }
-        if physical(cell.allocation.physical().start(), self.range)? != self.physical {
+        if physical(cell.plot.physical().start(), self.range)? != self.physical {
             return Err(Error::Scope);
         }
         if let Some((owner, exclusive)) = consumer {
             if exclusive && !matches!(cell.storage, GeneralMaterial::Retained(_)) {
                 return Err(Error::Access);
             }
-            slot.accesses.accept(
+            slot.uses.accept(
                 &original.access,
                 self.receiver,
                 self.source,
@@ -193,7 +193,7 @@ impl UseCandidate {
                 exclusive,
             )?;
         } else {
-            slot.accesses.check_prepared(
+            slot.uses.check_prepared(
                 &original.access,
                 self.receiver,
                 self.source,
@@ -306,42 +306,40 @@ impl AdoptedUse {
 
     pub(crate) fn matches_scope(
         &self,
-        context: crate::basis::nest::DeckId,
+        deck: crate::basis::nest::DeckId,
         qualification: crate::basis::nest::QualificationId,
     ) -> bool {
-        self.audience.matches_scope(context, qualification)
-            && self.target.matches_scope(context, qualification)
+        self.audience.matches_scope(deck, qualification)
+            && self.target.matches_scope(deck, qualification)
     }
 
     pub(crate) fn admits_unit(
         &self,
-        context: crate::basis::nest::DeckId,
+        deck: crate::basis::nest::DeckId,
         qualification: crate::basis::nest::QualificationId,
         unit: crate::basis::unit::UnitId,
     ) -> bool {
-        self.audience.allows_unit(context, qualification, unit)
-            && self.target.allows_unit(context, qualification, unit)
+        self.audience.allows_unit(deck, qualification, unit)
+            && self.target.allows_unit(deck, qualification, unit)
     }
 
-    pub(crate) fn requester(
+    pub(crate) fn pier(
         &self,
-        context: crate::basis::nest::identity::DeckId,
+        deck: crate::basis::nest::identity::DeckId,
     ) -> Option<crate::basis::nest::identity::PierId> {
-        self.target.requester(context)
+        self.target.pier(deck)
     }
 
-    pub(crate) fn admits_requester(
+    pub(crate) fn admits_pier(
         &self,
-        context: crate::basis::nest::identity::DeckId,
+        deck: crate::basis::nest::identity::DeckId,
         source: crate::basis::nest::identity::PierId,
         reservation: Option<crate::basis::nest::identity::LinkId>,
     ) -> bool {
         let member = match reservation {
-            Some(id) if id.context == context && id.source == source => {
-                Audience::reserved_source(id)
-            }
+            Some(id) if id.deck == deck && id.source == source => Audience::reserved_source(id),
             Some(_) => return false,
-            None => Audience::selected_source(context, source),
+            None => Audience::selected_source(deck, source),
         };
         self.audience.covers(member) && self.target.covers(member)
     }
@@ -363,7 +361,7 @@ impl AdoptedUse {
         {
             return Err(Error::Scope);
         }
-        Ok(held.state.ordinary()?.record()?.admission == Admission::Open)
+        Ok(held.state.general()?.record()?.admission == Admission::Open)
     }
 }
 

@@ -1,9 +1,9 @@
 //! Generational Deck slots and original index placement.
-use super::{DeckGate, DeckId, DeckRecord, Error, NestId};
+use super::{Deck, DeckGate, DeckId, Error, NestId};
 use crate::utils::identity::treaty::{Entry, GenerationTable, Key, ReserveError, Slot};
 
 pub struct DeckStorage<const N: usize> {
-    pub(super) records: [Entry<DeckRecord>; N],
+    pub(super) records: [Entry<Deck>; N],
 }
 impl<const N: usize> DeckStorage<N> {
     pub const fn new() -> Self {
@@ -20,7 +20,7 @@ impl<const N: usize> Default for DeckStorage<N> {
 
 pub(super) struct DeckIndex {
     scope: usize,
-    pub(super) records: GenerationTable<'static, usize, DeckRecord>,
+    pub(super) records: GenerationTable<'static, usize, Deck>,
     pub(super) live: usize,
     pub(super) cursor: usize,
 }
@@ -44,19 +44,19 @@ impl DeckIndex {
     }
     pub(super) fn publish(&mut self, id: DeckId, custody: Option<Slot>) {
         let key = self.key(id);
-        let reservation = self.records.reserve().expect("preflighted Context");
+        let reservation = self.records.reserve().expect("preflighted Deck");
         assert_eq!(reservation.key(), key);
         assert!(
             self.records
                 .publish(
                     reservation,
-                    DeckRecord {
+                    Deck {
                         custody,
                         gate: DeckGate::new(),
-                        associations: 0,
-                        association_head: None,
-                        projections: 0,
-                        projection_head: None,
+                        links: 0,
+                        link_head: None,
+                        views: 0,
+                        view_head: None,
                     }
                 )
                 .is_ok()
@@ -67,11 +67,9 @@ impl DeckIndex {
         self.publish(id, None);
     }
     pub(super) fn settle(&mut self, key: Key<usize>) {
-        self.records
-            .detach(key)
-            .expect("original withdrawn Context");
-        let (done, _) = self.records.reclaim(key).expect("detached Context");
-        self.records.release(done).expect("original Context slot");
+        self.records.detach(key).expect("original withdrawn Deck");
+        let (done, _) = self.records.reclaim(key).expect("detached Deck");
+        self.records.release(done).expect("original Deck slot");
         self.live -= 1;
     }
     pub(super) fn is_empty(&self) -> bool {

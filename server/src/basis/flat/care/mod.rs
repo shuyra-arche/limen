@@ -71,7 +71,7 @@ pub(super) enum Settlement {
     CandidateWithdrawal(super::FlatDelete),
 }
 
-/// The original Holding's binding and its active request in one joint Turn.
+/// The original Slot's binding and its active request in one joint Turn.
 struct BoundRequest<'held> {
     active: Active,
     binding: CareBinding,
@@ -159,7 +159,7 @@ impl<C: Into<CareControl>> CareSlice<C> {
 }
 
 /// Withdraw an unbegun consent by its original controller. Offer identity
-/// survives revocation of the grant or retirement of the original Holding.
+/// survives revocation of the grant or retirement of the original Slot.
 pub fn cancel_maintenance_offer(
     ticket: CareRequestId,
     current: impl Into<CareControl>,
@@ -192,7 +192,7 @@ impl Flat {
             .locked(held)
             .expect("original Flat locked")
             .original_mut(at)
-            .expect("preflighted Holding");
+            .expect("preflighted Slot");
         original.bind_care(request);
     }
 
@@ -298,7 +298,7 @@ impl Flat {
             .locked(held)
             .expect("original Flat locked")
             .original_mut(receipt.held)
-            .expect("preflighted Holding");
+            .expect("preflighted Slot");
         let binding = original.finish_care();
         assert_eq!(binding.request, ticket);
         assert!(binding.receiver.is_none());
@@ -341,8 +341,8 @@ impl Flat {
             Settlement::CandidateWithdrawal(delete) => {
                 let state = self.locked(held)?;
                 let owner = state.recovery_return()?;
-                let (_, holding) = state.content_and_holding(at)?;
-                if holding.disposition() != super::Residence::Candidate {
+                let (_, data) = state.decisions_and_data(at)?;
+                if data.disposition() != super::Residence::Candidate {
                     return Err(Error::Scope);
                 }
                 delete.check_recovery_withdrawal(held, self.id, owner)?;

@@ -19,9 +19,9 @@ impl AdoptedUse {
         if state.generation != Some(id.0.scope().generation) {
             return Err(Error::Scope);
         }
-        let slot = state.ordinary_mut()?;
-        let base = slot.record()?.allocation.physical().start();
-        let record = slot.accesses.accepted(&self.access, owner)?;
+        let slot = state.general_mut()?;
+        let base = slot.record()?.plot.physical().start();
+        let record = slot.uses.accepted(&self.access, owner)?;
         if physical(base, record.range)? != extent {
             return Err(Error::Scope);
         }
@@ -63,7 +63,7 @@ impl AdoptedUse {
         extent: PhysicalRange,
     ) -> Result<(), Error> {
         self.original_locked(held, owner, extent)?;
-        held.state.ordinary_mut()?.accesses.narrow(self.id())
+        held.state.general_mut()?.uses.narrow(self.id())
     }
 
     fn check_pair(
@@ -95,9 +95,9 @@ impl AdoptedUse {
         let id = self.access.id;
         let store = held
             .state
-            .ordinary_mut()
-            .expect("validated ordinary access store");
-        store.accesses.settle(id);
+            .general_mut()
+            .expect("validated general access store");
+        store.uses.settle(id);
     }
 
     /// Settle the old access after the consumer installs its replacement.

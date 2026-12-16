@@ -23,7 +23,7 @@ pub enum ContentHistoryDiscovery {
 
 impl ContentIndex {
     /// Observe the original history with the caller's independently
-    /// validated same-source authority. Current Holding lookup is unnecessary.
+    /// validated same-source authority. Current Slot lookup is unnecessary.
     pub(in crate::basis::flat::data) fn inspect(
         &self,
         id: DecisionId,

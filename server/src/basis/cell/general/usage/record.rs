@@ -1,4 +1,4 @@
-//! The ordinary issued/adopted Use state; Table and Care supply their own state.
+//! The general issued/adopted Use state; Table and Care supply their own state.
 use crate::basis::cell::{
     ByteRange, CellPermit, Error, Rights, Use, UseConsumer, UseReceiver, UseRecord, fmt, ptr,
 };
@@ -48,7 +48,7 @@ impl UseRecord<UseState> {
         }
     }
 
-    pub(in crate::basis::cell) fn accept_ordinary(
+    pub(in crate::basis::cell) fn adopt_general(
         &mut self,
         access: &Use,
         receiver: &UseReceiver,
@@ -57,12 +57,12 @@ impl UseRecord<UseState> {
         rights: Rights,
         consumer: UseConsumer,
     ) -> Result<(), Error> {
-        self.check_prepared_ordinary(access, receiver, source, range, rights)?;
+        self.check_issued_general(access, receiver, source, range, rights)?;
         self.state = UseState::Adopted(consumer);
         Ok(())
     }
 
-    pub(in crate::basis::cell) fn check_prepared_ordinary(
+    pub(in crate::basis::cell) fn check_issued_general(
         &self,
         access: &Use,
         receiver: &UseReceiver,

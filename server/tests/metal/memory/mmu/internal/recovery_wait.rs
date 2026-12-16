@@ -9,7 +9,7 @@ use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
-        nest::{DeckId, DeckPermit, Nest, RecoveryAttempt, ViewId},
+        nest::{DeckId, DeckPermit, NestStorage, RecoveryAttempt, ViewId},
         pend::HoldingAccess,
         room::Occupancy,
         sign::{WaitOutcome, WaitResult},
@@ -35,7 +35,7 @@ pub(crate) enum Subject {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Arm {
-    pub(crate) nest: &'static Nest,
+    pub(crate) nest: &'static NestStorage,
     pub(crate) execution: (DeckId, Grant),
     pub(crate) permit: Grant,
     pub(crate) subject: Subject,
@@ -55,7 +55,7 @@ fn wait(current: &mut Current) -> u64 {
     let source = match input.subject {
         Subject::Projection(projection, revision) => WaitSource::NestAccessible {
             nest: input.nest,
-            projection,
+            view: projection,
             revision,
             permit,
         },
@@ -114,7 +114,7 @@ pub(crate) fn on_peer(runtime: &'static Resident, slot: &DeckSlot, step: Step) {
                 .unwrap();
             let (context, permit) = input.execution;
             let unit = unsafe {
-                limen_server::cross::founding::create_with_context_permit(
+                limen_server::cross::founding::create_with_deck_permit(
                     &runtime.units,
                     wait,
                     slot.execution_binding(context).unwrap(),

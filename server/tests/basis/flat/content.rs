@@ -19,7 +19,7 @@ use {
             },
             flat::{
                 CareRequest, CareSlice, CareZero, FlatPermit, FlatRetirement, FlatRight,
-                FlatStorage, HoldingOperation, HoldingRequest, RetirementProgress, SlotStorage,
+                FlatStorage, RetirementProgress, SlotOperation, SlotRequest, SlotStorage,
             },
             pend::{
                 HoldingSlot, RootSupply,
@@ -154,7 +154,7 @@ fn boundaries() -> (Boundary, Boundary) {
         .ok()
         .unwrap();
     let accesses = Box::leak(Box::new(UseStorage::<1>::new()));
-    let slot = Box::leak(Box::new(CellStorage::for_ordinary(accesses).unwrap()));
+    let slot = Box::leak(Box::new(CellStorage::for_general(accesses).unwrap()));
     let private = slot.create_private(spending, storage, Fast).ok().unwrap();
     let cell = private.id();
     closing.unwrap().revoke().unwrap();
@@ -167,8 +167,8 @@ fn boundaries() -> (Boundary, Boundary) {
         .ok()
         .unwrap();
 
-    let holdings = Box::leak(Box::new(SlotStorage::<1>::new()));
-    let slot = Box::leak(Box::new(FlatStorage::new(holdings).unwrap()));
+    let slots = Box::leak(Box::new(SlotStorage::<1>::new()));
+    let slot = Box::leak(Box::new(FlatStorage::new(slots).unwrap()));
     let retirement = Box::leak(Box::new(FlatRetirement::new()));
     let (flat, issuer, delete, flat_home, flat_position, flat_object) = slot
         .publish_test_owner::<4>(
@@ -194,11 +194,11 @@ fn boundaries() -> (Boundary, Boundary) {
             .0
     };
     let hold = grant(FlatRight::Hold);
-    let request = Box::leak(Box::new(HoldingRequest::new()));
+    let request = Box::leak(Box::new(SlotRequest::new()));
     let at = PageOffset::new(0);
     let hold_request = request
         .prepare(
-            HoldingOperation::HoldShared {
+            SlotOperation::HoldShared {
                 target: flat.id(),
                 at,
                 hold: hold.reference(),
@@ -355,7 +355,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         let (before, after) = boundaries();
         let storage = Box::leak(Box::new(ContentStorage::<2>::new()));
         let mut index = ContentIndex::new(before.held.flat, storage).unwrap();
-        let mut holding = Data::candidate();
+        let mut data = Data::candidate();
         let stable = |boundary: Boundary| CarePhase::Quiescent {
             after: boundary.after,
         };
@@ -365,7 +365,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             action: Action::Restore(version),
         };
         let (id, first_proof, first_revoker) =
-            publish_prepared(&mut index, &mut holding, Phase::Living, first);
+            publish_prepared(&mut index, &mut data, Phase::Living, first);
         let pending = index.replay(id, first, Phase::Living).unwrap();
         assert_eq!(pending.state, DecisionState::Prepared);
         let ContentHistoryDiscovery::Found {
@@ -387,11 +387,11 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             Err(ContentError::Busy)
         );
         assert_eq!(
-            with_turn(|turn| index
+            with_turn(|turn| data
                 .plan_prepare(
+                    &index,
                     turn,
                     before.held,
-                    &holding,
                     Phase::Living,
                     stable(before),
                     first
@@ -401,10 +401,10 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         );
         let bound = index.evidence(id, Phase::Living).unwrap();
         assert_eq!(
-            resolve(bound, &first_proof, |_, verified| index
+            resolve(bound, &first_proof, |_, verified| data
                 .plan_commit(
+                    &index,
                     before.held,
-                    &holding,
                     Phase::Living,
                     stable(after),
                     after,
@@ -422,11 +422,11 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             Some(ContentError::Pend(pend::Error::Revoked))
         );
         with_turn(|turn| {
-            let plan = index
-                .plan_cancel(turn, before.held, &holding, before)
+            let plan = data
+                .plan_cancel(&index, turn, before.held, before)
                 .unwrap()
                 .unwrap();
-            index.publish_cancel(turn, before.held, &mut holding, plan);
+            data.publish_cancel(&mut index, turn, before.held, plan);
         });
         let cancelled = index.replay(id, first, Phase::Living).unwrap();
         assert_eq!(cancelled.state, DecisionState::Cancelled);
@@ -436,7 +436,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             ..first
         };
         let (restored, restored_proof, _) =
-            publish_prepared(&mut index, &mut holding, Phase::Living, second);
+            publish_prepared(&mut index, &mut data, Phase::Living, second);
         assert_eq!(
             index.replay(restored, first, Phase::Living),
             Err(ContentError::Scope)
@@ -457,10 +457,10 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             Some(ContentError::Pend(pend::Error::Receiver))
         );
         assert_eq!(
-            resolve(bound, &restored_proof, |_, verified| index
+            resolve(bound, &restored_proof, |_, verified| data
                 .plan_commit(
+                    &index,
                     before.held,
-                    &holding,
                     Phase::Living,
                     stable(after),
                     after,
@@ -473,10 +473,10 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             Some(ContentError::Action)
         );
         resolve(bound, &restored_proof, |turn, verified| {
-            let plan = index
+            let plan = data
                 .plan_commit(
+                    &index,
                     before.held,
-                    &holding,
                     Phase::Living,
                     stable(after),
                     after,
@@ -485,14 +485,14 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
                     verified,
                 )
                 .unwrap();
-            index.publish_commit(turn, before.held, &mut holding, plan);
+            data.publish_commit(&mut index, turn, before.held, plan);
         })
         .unwrap();
         let publication = Publication {
             decision: restored,
             version,
         };
-        assert_eq!(holding.disposition(), Residence::Resident(publication));
+        assert_eq!(data.disposition(), Residence::Resident(publication));
         let opened = index.replay(restored, second, Phase::Living).unwrap();
         assert_eq!(opened.state, DecisionState::Restored(publication));
         let wrong_version = Version::new(version.get() + 1).unwrap();
@@ -501,11 +501,11 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             action: Action::Preserve(wrong_version),
         };
         assert_eq!(
-            with_turn(|turn| index
+            with_turn(|turn| data
                 .plan_prepare(
+                    &index,
                     turn,
                     before.held,
-                    &holding,
                     Phase::Living,
                     stable(after),
                     invalid_preserve,
@@ -514,11 +514,8 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             Some(ContentError::Action)
         );
         assert_eq!(
-            admit_action(
-                Phase::Retiring,
-                holding.disposition(),
-                Action::Preserve(version),
-            ),
+            data.disposition()
+                .admit(Phase::Retiring, Action::Preserve(version),),
             Ok(ContentExit::Release)
         );
 
@@ -527,11 +524,11 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             action: Action::Resume(version),
         };
         assert_eq!(
-            with_turn(|turn| index
+            with_turn(|turn| data
                 .plan_prepare(
+                    &index,
                     turn,
                     before.held,
-                    &holding,
                     Phase::Living,
                     stable(after),
                     resume
@@ -541,7 +538,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         );
         index.acknowledge(cancelled, Phase::Living).unwrap();
         let (resumed, resume_proof, _) =
-            publish_prepared(&mut index, &mut holding, Phase::Living, resume);
+            publish_prepared(&mut index, &mut data, Phase::Living, resume);
         assert_ne!(resumed, id);
         let ContentHistoryDiscovery::Found {
             decision: reissued, ..
@@ -563,10 +560,10 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         );
         let bound = index.evidence(resumed, Phase::Living).unwrap();
         assert_eq!(
-            resolve(bound, &resume_proof, |_, verified| index
+            resolve(bound, &resume_proof, |_, verified| data
                 .plan_commit(
+                    &index,
                     before.held,
-                    &holding,
                     Phase::Retiring,
                     stable(after),
                     after,
@@ -578,19 +575,36 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             .unwrap(),
             Some(ContentError::Action)
         );
-        index.acknowledge(opened, Phase::Retiring).unwrap();
-        holding.forget(opened.id);
-        assert_eq!(holding.prepared, Some(resumed));
+        // Retirement cancels Resume for observers, but a failed replacement
+        // must leave the original link intact until a slot is actually free.
         let discard = Spec {
             boundary: after,
             action: Action::Discard,
         };
         assert_eq!(
-            with_turn(|turn| index
+            with_turn(|turn| data
                 .plan_prepare(
+                    &index,
                     turn,
                     before.held,
-                    &holding,
+                    Phase::Retiring,
+                    stable(after),
+                    discard
+                )
+                .err()),
+            Some(ContentError::Capacity)
+        );
+        assert_eq!(data.prepared, Some(resumed));
+        assert_eq!(data.disposition(), Residence::Resident(publication));
+        index.acknowledge(opened, Phase::Retiring).unwrap();
+        data.forget(opened.id);
+        assert_eq!(data.prepared, Some(resumed));
+        assert_eq!(
+            with_turn(|turn| data
+                .plan_prepare(
+                    &index,
+                    turn,
+                    before.held,
                     Phase::Living,
                     stable(after),
                     discard
@@ -599,17 +613,17 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             Some(ContentError::Action)
         );
         let (discarded, discard_proof, _) =
-            publish_prepared(&mut index, &mut holding, Phase::Retiring, discard);
+            publish_prepared(&mut index, &mut data, Phase::Retiring, discard);
         let bound = index.evidence(discarded, Phase::Retiring).unwrap();
         assert_eq!(
             resolve(bound, &resume_proof, |_, _| ()).err(),
             Some(ContentError::Pend(pend::Error::Receiver))
         );
         resolve(bound, &discard_proof, |turn, verified| {
-            let plan = index
+            let plan = data
                 .plan_commit(
+                    &index,
                     before.held,
-                    &holding,
                     Phase::Retiring,
                     stable(after),
                     after,
@@ -618,14 +632,14 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
                     verified,
                 )
                 .unwrap();
-            index.publish_commit(turn, before.held, &mut holding, plan);
+            data.publish_commit(&mut index, turn, before.held, plan);
         })
         .unwrap();
         assert_eq!(
             index.inspect(discarded, Phase::Retiring).unwrap().state,
             DecisionState::Discarded
         );
-        assert_eq!(holding.disposition(), Residence::Resident(publication));
+        assert_eq!(data.disposition(), Residence::Resident(publication));
         for id in [resumed, discarded] {
             let result = index.inspect(id, Phase::Retiring).unwrap();
             index.acknowledge(result, Phase::Retiring).unwrap();
@@ -686,7 +700,7 @@ fn with_turn<R>(f: impl for<'turn> FnOnce(FlatTurn<'turn>) -> R) -> R {
 
 fn publish_prepared(
     index: &mut ContentIndex,
-    holding: &mut Data,
+    data: &mut Data,
     phase: Phase,
     spec: Spec,
 ) -> (
@@ -700,10 +714,10 @@ fn publish_prepared(
         let stable = CarePhase::Quiescent {
             after: spec.boundary.after,
         };
-        let plan = index
-            .plan_prepare(turn, spec.boundary.held, holding, phase, stable, spec)
+        let plan = data
+            .plan_prepare(index, turn, spec.boundary.held, phase, stable, spec)
             .unwrap();
-        id = Some(index.publish_prepared(turn, spec.boundary.held, holding, plan, issue))
+        id = Some(data.publish_prepared(index, turn, spec.boundary.held, plan, issue))
     });
     (id.unwrap(), proof, revoke)
 }

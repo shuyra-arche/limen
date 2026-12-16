@@ -3,7 +3,10 @@ use super::*;
 use crate::{
     basis::{
         cage::{self, CageStorage, ObjectProgress},
-        nest::{DeckClose, DeckStorage, LinkStorage, MemoStorage, SpanStorage, ViewStorage},
+        nest::{
+            DeckClose, DeckPermit, DeckPublication, DeckStorage, LinkStorage, MemoStorage,
+            Progress, SpanStorage, ViewStorage,
+        },
         pend::{self, HoldingSlot, RecordCursor, RecordDiscovery},
     },
     utils::{
@@ -19,7 +22,7 @@ fn management_shortage_preserves_publication_and_returned_origin_recovers_root()
     local::supply::<8>();
     let funding = fund_pend_pool::<NestManagement>();
     let nest = Box::leak(Box::new(
-        Nest::new(
+        NestStorage::new(
             Box::leak(Box::new(SpanStorage::<0>::new())),
             Box::leak(Box::new(MemoStorage::<0>::new())),
             Box::leak(Box::new(ViewStorage::<0>::new())),
@@ -50,13 +53,13 @@ fn management_shortage_preserves_publication_and_returned_origin_recovers_root()
         Err(Error::Pend(pend::Error::Pool(PoolError::Full)))
     ));
     assert_eq!(close.original(), Ok(None));
-    assert_eq!(nest.state.acquire(|state| state.generation), Ok(None));
+    assert_eq!(nest.state.acquire(|state| state.entry.is_fresh()), Ok(true));
     assert_eq!(funding.records.capacity().unwrap().free, 0);
     for slot in occupied {
         slot.cancel().ok().unwrap();
     }
     let NestPublication {
-        id,
+        locator,
         management,
         object,
         ..
@@ -69,17 +72,61 @@ fn management_shortage_preserves_publication_and_returned_origin_recovers_root()
             TurnMode::Slow,
         )
         .unwrap();
-    assert_eq!(nest.observe(id).unwrap().domain, Some(domain));
+    let id = locator.id();
+    let stale = nest.locate(NestId {
+        generation: Generation::LAST,
+        ..id
+    });
+    assert_eq!(stale.observe(), Err(Error::Gone));
+    assert_eq!(stale.advance_retirement(), Err(Error::Gone));
+    nest.state
+        .acquire(|state| {
+            let current = state.nest(id).unwrap();
+            // Exercise the last generation on a detached local instance.
+            let mut last = Nest {
+                id: stale.id(),
+                origin: current.origin,
+                domain: Domain::FromRoot,
+                phase: Phase::Living,
+                seats: 1,
+            };
+            last.close();
+            assert!(last.allows_continuation());
+            assert_eq!(last.begin_drain(), Err(Error::Busy));
+            last.seats = 0;
+            last.begin_drain().unwrap();
+            assert!(!last.allows_continuation());
+            last.close();
+            assert_eq!(last.phase, Phase::Draining);
+        })
+        .unwrap();
+    assert_eq!(locator.observe().unwrap().domain, Some(domain));
     assert_eq!(funding.records.capacity().unwrap().free + 1, available);
+    assert_eq!(locator.advance_retirement(), Err(Error::State));
+    assert_eq!(locator.observe().unwrap().phase, Phase::Living);
     nest.shut_empty(management, TurnMode::Slow).unwrap();
+    assert_eq!(locator.observe().unwrap().phase, Phase::Closing);
+    nest.state
+        .acquire(|state| assert!(!state.nest(id).unwrap().allows_continuation()))
+        .unwrap();
     object.revoke(TurnMode::Slow).unwrap();
     assert!((0..16).any(|_| object.advance(TurnMode::Slow).unwrap() == ObjectProgress::Detached));
     let returned = close.returned().unwrap().unwrap();
     let owner = returned.take().unwrap();
     owner.shut(TurnMode::Slow).unwrap();
-    assert_eq!(nest.advance_retirement(id), Ok(Progress::Retired));
+    assert_eq!(locator.advance_retirement(), Ok(Progress::Retired));
+    assert_eq!(locator.advance_retirement(), Err(Error::Gone));
+    nest.state
+        .acquire(|state| {
+            assert!(!state.entry.is_fresh());
+            assert_eq!(
+                state.next_nest(nest).unwrap().generation,
+                Generation::next(Some(id.generation)).unwrap()
+            );
+        })
+        .unwrap();
     owner.acknowledge(TurnMode::Slow).unwrap();
-    assert_eq!(nest.observe(id), Err(Error::Gone));
+    assert_eq!(locator.observe(), Err(Error::Gone));
     assert!(matches!(
         returned.retire(TurnMode::Slow),
         Err(cage::Error::Pend(pend::Error::References))
@@ -100,27 +147,27 @@ fn management_shortage_preserves_publication_and_returned_origin_recovers_root()
 }
 
 #[test]
-fn context_issue_and_derivation_settle_the_original_typed_pool() {
+fn deck_issue_and_derivation_settle_the_original_typed_pool() {
     use crate::basis::nest::{DeckOperation, DeckRights};
 
     local::supply::<12>();
     let management = fund_pend_pool::<NestManagement>();
-    let contexts = fund_pend_pool::<DeckPermit>();
+    let decks = fund_pend_pool::<DeckPermit>();
     let nest = Box::leak(Box::new(
-        Nest::new(
+        NestStorage::new(
             Box::leak(Box::new(SpanStorage::<0>::new())),
             Box::leak(Box::new(MemoStorage::<0>::new())),
             Box::leak(Box::new(ViewStorage::<0>::new())),
             Box::leak(Box::new(DeckStorage::<1>::new())),
-            Box::leak(Box::new(LinkStorage::<0>::new())),
+            Box::leak(Box::new(LinkStorage::<2>::new())),
         )
         .unwrap(),
     ));
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let close = Box::leak(Box::new(NestClose::new()));
     let receiver = Box::leak(Box::new(HoldingSlot::new()));
-    let context_close = Box::leak(Box::new(DeckClose::new()));
-    let context_receiver = Box::leak(Box::new(HoldingSlot::new()));
+    let deck_close = Box::leak(Box::new(DeckClose::new()));
+    let deck_receiver = Box::leak(Box::new(HoldingSlot::new()));
     let child_receiver = Box::leak(Box::new(HoldingSlot::new()));
     let domain = NestRange::new(NestAddress::new(4096), NestAddress::new(8192)).unwrap();
     let original = nest
@@ -132,42 +179,73 @@ fn context_issue_and_derivation_settle_the_original_typed_pool() {
             TurnMode::Slow,
         )
         .unwrap();
-    let available = contexts.records.capacity().unwrap().free;
-    let appointment = || {
-        DeckPublication::new(
-            RootSupply::new(contexts.supply, context_receiver),
-            context_close,
-        )
-    };
+    let available = decks.records.capacity().unwrap().free;
+    let appointment =
+        || DeckPublication::new(RootSupply::new(decks.supply, deck_receiver), deck_close);
     let mut occupied = Vec::new();
     for _ in 0..available {
         let mut slot = None;
-        contexts.records.reserve(&mut slot).unwrap();
+        decks.records.reserve(&mut slot).unwrap();
         occupied.push(slot.unwrap());
     }
     assert!(matches!(
         nest.create_empty_deck(original.management, appointment(), TurnMode::Slow),
         Err(Error::Pend(pend::Error::Pool(PoolError::Full)))
     ));
-    assert_eq!(context_close.original(), Ok(None));
-    assert_eq!(contexts.records.capacity().unwrap().free, 0);
+    assert_eq!(deck_close.original(), Ok(None));
+    assert_eq!(decks.records.capacity().unwrap().free, 0);
     for slot in occupied {
         slot.cancel().ok().unwrap();
     }
     let (id, grant, _) = nest
         .create_empty_deck(original.management, appointment(), TurnMode::Slow)
         .unwrap();
-    let (child, _) = nest
+    // The empty and multiple cases both block a sole-source withdrawal.
+    // With exactly one Link, a stale expected identity must fail as Gone.
+    nest.state
+        .acquire(|state| {
+            use crate::basis::nest::{LinkId, PierId, QualificationId};
+            use core::num::NonZeroUsize;
+            let first = LinkId {
+                deck: id,
+                source: PierId {
+                    qualification: QualificationId(NonZeroUsize::MIN),
+                    slot: NonZeroUsize::MIN,
+                },
+                generation: Generation::FIRST,
+            };
+            let other = LinkId {
+                source: PierId {
+                    slot: NonZeroUsize::new(2).unwrap(),
+                    ..first.source
+                },
+                ..first
+            };
+            assert_eq!(state.sole_link(id, first), Ok(None));
+            let a = state.prepare_link().unwrap();
+            state.attach_link(a, first, None);
+            assert_eq!(state.sole_link(id, first), Ok(Some(a)));
+            assert_eq!(state.sole_link(id, other), Err(Error::Gone));
+            let b = state.prepare_link().unwrap();
+            state.attach_link(b, other, None);
+            assert_eq!(state.sole_link(id, first), Ok(None));
+            assert_eq!(state.link(first).unwrap().0, a);
+            state.detach_link(b, other);
+            assert_eq!(state.sole_link(id, first), Ok(Some(a)));
+            state.detach_link(a, first);
+        })
+        .unwrap();
+    let (child, _) = original
+        .locator
         .derive_deck(
-            original.id,
             grant,
-            contexts.supply,
+            decks.supply,
             child_receiver,
             DeckRights::only(DeckOperation::Inspect),
             TurnMode::Slow,
         )
         .unwrap();
-    assert_eq!(contexts.records.capacity().unwrap().free + 2, available);
+    assert_eq!(decks.records.capacity().unwrap().free + 2, available);
     assert_eq!(
         nest.inspect_deck(child, TurnMode::Slow).unwrap().phase,
         Phase::Living
@@ -183,18 +261,18 @@ fn context_issue_and_derivation_settle_the_original_typed_pool() {
     );
     nest.close_deck_authorized(grant, TurnMode::Slow).unwrap();
     nest.retire_empty_deck(id).unwrap();
-    context_close.acknowledge(nest, id, TurnMode::Slow).unwrap();
+    deck_close.acknowledge(nest, id, TurnMode::Slow).unwrap();
     child.release().unwrap();
     grant.release().unwrap();
-    contexts
+    decks
         .child(child.pend_id())
         .reclaim(TurnMode::Slow)
         .unwrap();
-    contexts
+    decks
         .root(&original.object, grant.pend_id())
         .reclaim(TurnMode::Slow)
         .unwrap();
-    assert_eq!(contexts.records.capacity().unwrap().free, available);
+    assert_eq!(decks.records.capacity().unwrap().free, available);
     original.management.release().unwrap();
     original.object.revoke(TurnMode::Slow).unwrap();
     assert!(
@@ -204,7 +282,7 @@ fn context_issue_and_derivation_settle_the_original_typed_pool() {
     let returned = close.returned().unwrap().unwrap();
     let owner = returned.take().unwrap();
     owner.shut(TurnMode::Slow).unwrap();
-    assert_eq!(nest.advance_retirement(original.id), Ok(Progress::Retired));
+    assert_eq!(original.locator.advance_retirement(), Ok(Progress::Retired));
     owner.acknowledge(TurnMode::Slow).unwrap();
     let RecordDiscovery::Found(record) = returned
         .discover_root(management.supply, &mut RecordCursor::default(), 64)
@@ -214,6 +292,32 @@ fn context_issue_and_derivation_settle_the_original_typed_pool() {
     };
     record.reclaim(TurnMode::Slow).unwrap();
     returned.retire(TurnMode::Slow).unwrap();
-    contexts.finish();
+    decks.finish();
     management.finish();
+}
+
+#[test]
+fn exhausted_storage_rejects_publication_and_late_directory_installation() {
+    use crate::basis::nest::MemberStorage;
+    let mut storage = NestStorage::new(
+        Box::leak(Box::new(SpanStorage::<0>::new())),
+        Box::leak(Box::new(MemoStorage::<0>::new())),
+        Box::leak(Box::new(ViewStorage::<0>::new())),
+        Box::leak(Box::new(DeckStorage::<0>::new())),
+        Box::leak(Box::new(LinkStorage::<0>::new())),
+    )
+    .unwrap();
+    storage.state.get_mut().entry = Entry::Vacant(Some(Generation::LAST));
+    assert!(matches!(
+        storage.track_members(Box::leak(Box::new(MemberStorage::<1>::new()))),
+        Err(Error::State)
+    ));
+    local::supply::<8>();
+    assert_eq!(
+        storage
+            .state
+            .acquire(|state| state.next_nest(&storage))
+            .unwrap(),
+        Err(Error::Exhausted)
+    );
 }

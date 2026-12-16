@@ -17,8 +17,8 @@ use limen_server::{
             UseStorage,
         },
         nest::{
-            self, DeckPermit, DeckStorage, MemoRetirement, MemoStorage, Nest, NestClose,
-            NestManagement, Progress, SpanStorage, ViewProgress, ViewRetirement,
+            self, DeckPermit, DeckStorage, MemoRetirement, MemoStorage, NestClose, NestManagement,
+            NestStorage, Progress, SpanStorage, ViewProgress, ViewRetirement,
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
     },
@@ -56,18 +56,18 @@ const WORD: u32 = 0x278c_d14b;
 
 static WINDOW: window::Window<32> = window::Window::new();
 static mut BUDGET: Option<Allowance> = None;
-static mut STORAGE: MaybeUninit<Nest> = MaybeUninit::uninit();
-static mut CONTEXTS: DeckStorage<1> = DeckStorage::new();
+static mut STORAGE: MaybeUninit<NestStorage> = MaybeUninit::uninit();
+static mut DECKS: DeckStorage<1> = DeckStorage::new();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
-static mut MAPPINGS: MemoStorage<1> = MemoStorage::new();
-static mut PROJECTIONS: ViewStorage<1> = ViewStorage::new();
+static mut MEMOS: MemoStorage<1> = MemoStorage::new();
+static mut VIEWS: ViewStorage<1> = ViewStorage::new();
 static CONTROL: HoldingSlot<NestManagement> = HoldingSlot::new();
 static mut MANAGEMENT_SUPPLY: pend_supply::Storage<NestManagement> = pend_supply::Storage::new();
 static ADMIN: HoldingSlot<DeckPermit> = HoldingSlot::new();
-static mut CONTEXT_SUPPLY: pend_supply::Storage<DeckPermit> = pend_supply::Storage::new();
+static mut DECK_SUPPLY: pend_supply::Storage<DeckPermit> = pend_supply::Storage::new();
 static HOME: CageStorage = CageStorage::new();
 static CLOSE: NestClose = NestClose::new();
-static CONTEXT_CLOSE: DeckClose = DeckClose::new();
+static DECK_CLOSE: DeckClose = DeckClose::new();
 
 pub(crate) fn prepare() -> Result<(), Status> {
     WINDOW.prepare()
@@ -158,10 +158,10 @@ fn wait(
 }
 
 struct Grants {
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     management: HoldingAccess<NestManagement>,
     admin: HoldingAccess<DeckPermit>,
-    context: nest::DeckId,
+    deck: nest::DeckId,
     withdrawal_error: Option<nest::Error>,
 }
 
@@ -205,11 +205,11 @@ fn transfer(
             read.then_some(image.as_slice()),
         )
     };
-    let context = grants.context;
-    let reserve = source.reserve(context).unwrap();
+    let deck = grants.deck;
+    let reserve = source.reserve(deck).unwrap();
     let rights = if read { Rights::READ } else { Rights::WRITE };
     let bytes = ByteOffset::new(0).range(target.length()).unwrap();
-    let request = UseRequest::for_requester(context, source.id(), rights);
+    let request = UseRequest::for_pier(deck, source.id(), rights);
     let (physical, _) = object
         .issue_access(RootSupply::new(supply, &PHYSICAL), bytes, request, Fast)
         .unwrap();
@@ -233,7 +233,7 @@ fn transfer(
     );
     grants
         .nest
-        .observe_retirement(view.mapping(), &MAP, Fast)
+        .observe_retirement(view.memo(), &MAP, Fast)
         .unwrap();
     grants
         .nest
@@ -259,7 +259,7 @@ fn transfer(
             Err(nest::Error::Scope)
         );
     }
-    let root = owner.observe_deck(context).unwrap().root.unwrap();
+    let root = owner.observe_deck(deck).unwrap().root.unwrap();
     let held = allowance.balance().unwrap();
     let submissions = SUBMISSIONS.load(SeqCst);
     HOLD_DRAIN.store(true, SeqCst);
@@ -281,15 +281,12 @@ fn transfer(
         // Closing new admission must preserve the already accepted command,
         // its original native withdrawal and every original return receiver.
         source.qualification().close().unwrap();
-        assert_eq!(source.reserve(context), Err(nest::Error::Shut));
-        assert_eq!(
-            owner.observe_deck(context).unwrap().phase,
-            nest::Phase::Living
-        );
+        assert_eq!(source.reserve(deck), Err(nest::Error::Shut));
+        assert_eq!(owner.observe_deck(deck).unwrap().phase, nest::Phase::Living);
         grants.nest.shut_empty(grants.management, Fast).unwrap();
     }
-    grants.nest.begin_unmap(view.mapping()).unwrap();
-    assert_eq!(MAP.observe(view.mapping()), Ok(None));
+    grants.nest.begin_unmap(view.memo()).unwrap();
+    assert_eq!(MAP.observe(view.memo()), Ok(None));
     assert_eq!(VIEW.observe(view), Ok(None));
     // Closing and an actual device completion still owe the independent
     // endpoint acknowledgement. Neither the tree nor the data can return.
@@ -306,16 +303,13 @@ fn transfer(
     let retained = |owner: &mut Custody| {
         assert_eq!(source.association(), Ok(Some(original)));
         assert!(matches!(source.detach_command(), Err(nest::Error::Busy)));
-        assert_eq!(owner.observe_deck(context).unwrap().root, Some(root));
-        assert_eq!(
-            owner.advance_projection(view, Fast),
-            Ok(ViewProgress::Pending)
-        );
+        assert_eq!(owner.observe_deck(deck).unwrap().root, Some(root));
+        assert_eq!(owner.advance_view(view, Fast), Ok(ViewProgress::Pending));
         assert_eq!(
             grants.nest.settle_requester_exclusion(exclusion, source),
             Err(nest::Error::Busy)
         );
-        assert_eq!(MAP.observe(view.mapping()), Ok(None));
+        assert_eq!(MAP.observe(view.memo()), Ok(None));
         assert_eq!(VIEW.observe(view), Ok(None));
         assert_eq!(allowance.balance(), Ok(held));
     };
@@ -336,13 +330,10 @@ fn transfer(
         owner.advance_requester(original, source, Fast),
         Err(nest::Error::Gone)
     );
-    assert_eq!(
-        owner.advance_projection(view, Fast),
-        Ok(ViewProgress::Removed)
-    );
+    assert_eq!(owner.advance_view(view, Fast), Ok(ViewProgress::Removed));
     VIEW.acknowledge(VIEW.observe(view).unwrap().unwrap())
         .unwrap();
-    MAP.acknowledge(MAP.observe(view.mapping()).unwrap().unwrap())
+    MAP.acknowledge(MAP.observe(view.memo()).unwrap().unwrap())
         .unwrap();
     grants
         .nest
@@ -430,7 +421,7 @@ pub(crate) fn check_via(
     format: crate::ExternalFormat,
     withdrawal_error: Option<nest::Error>,
     mut attach: impl FnMut(
-        &'static Nest,
+        &'static NestStorage,
         HoldingAccess<NestManagement>,
         OriginalRoot,
         DeckPublication,
@@ -457,14 +448,14 @@ pub(crate) fn check_via(
         )
     };
     let management_supply = management_funding.pend;
-    let context_funding = unsafe {
-        (&mut *(&raw mut CONTEXT_SUPPLY)).fund(
+    let deck_funding = unsafe {
+        (&mut *(&raw mut DECK_SUPPLY)).fund(
             allowance,
             memory::extent(start + 18 * PAGE, start + 20 * PAGE),
             memory::mapped,
         )
     };
-    let context_supply = context_funding.pend;
+    let deck_supply = deck_funding.pend;
     let iova = ExternalAddress::new(IOVA);
     let (root, pages) = unsafe {
         material::tree(
@@ -481,11 +472,11 @@ pub(crate) fn check_via(
         limen_server::basis::nest::LinkStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut STORAGE)).write(
-            Nest::new(
+            NestStorage::new(
                 &mut *(&raw mut SPANS),
-                &mut *(&raw mut MAPPINGS),
-                &mut *(&raw mut PROJECTIONS),
-                &mut *(&raw mut CONTEXTS),
+                &mut *(&raw mut MEMOS),
+                &mut *(&raw mut VIEWS),
+                &mut *(&raw mut DECKS),
                 &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
@@ -496,7 +487,7 @@ pub(crate) fn check_via(
         .unwrap();
     let home = HOME.create().unwrap();
     let nest::NestPublication {
-        id,
+        locator,
         management,
         object,
         ..
@@ -509,26 +500,27 @@ pub(crate) fn check_via(
             Fast,
         )
         .unwrap();
+    let id = locator.id();
     let original_root = root.id();
     let retained_balance = allowance.balance().unwrap();
     let (root, rejected) = attach(
         nest,
         management,
         root,
-        DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CONTEXT_CLOSE),
+        DeckPublication::new(RootSupply::new(deck_supply, &ADMIN), &DECK_CLOSE),
         DeckRights::new(&[DeckOperation::Inspect]).unwrap(),
     )
     .err()
     .expect("unsupported initial rights return the original tree");
     assert_eq!(rejected, nest::Error::Scope);
     assert_eq!(root.id(), original_root);
-    assert_eq!(CONTEXT_CLOSE.original(), Ok(None));
+    assert_eq!(DECK_CLOSE.original(), Ok(None));
     assert_eq!(allowance.balance(), Ok(retained_balance));
     let (mut owner, admin, _) = attach(
         nest,
         management,
         root,
-        DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CONTEXT_CLOSE),
+        DeckPublication::new(RootSupply::new(deck_supply, &ADMIN), &DECK_CLOSE),
         DeckRights::new(&[
             DeckOperation::Inspect,
             DeckOperation::Shut,
@@ -540,20 +532,17 @@ pub(crate) fn check_via(
     )
     .ok()
     .unwrap();
-    let context = owner.context();
-    assert_eq!(
-        owner.observe_deck(context).unwrap().root,
-        Some(original_root)
-    );
+    let deck = owner.deck();
+    assert_eq!(owner.observe_deck(deck).unwrap().root, Some(original_root));
     let grants = Grants {
         nest,
         management,
         admin,
-        context,
+        deck,
         withdrawal_error,
     };
     let slot = unsafe {
-        (&mut *(&raw mut DATA)).write(CellStorage::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut DATA)).write(CellStorage::for_general(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let target = memory::extent(start + 12 * PAGE, start + 13 * PAGE);
     let first = transfer(
@@ -583,26 +572,23 @@ pub(crate) fn check_via(
         owner.advance_requester(first, source, Fast),
         Err(nest::Error::Gone)
     );
-    assert_eq!(
-        owner.observe_deck(context).unwrap().root,
-        Some(original_root)
-    );
+    assert_eq!(owner.observe_deck(deck).unwrap().root, Some(original_root));
     nest.close_deck_authorized(admin, Fast).unwrap();
     admin.release().unwrap();
     for _ in 0..128 {
-        if owner.advance_context_retirement(context, Fast).unwrap() == Progress::Retired {
+        if owner.advance_deck_retirement(deck, Fast).unwrap() == Progress::Retired {
             break;
         }
     }
-    assert_eq!(nest.observe_deck(context), Err(nest::Error::Gone));
-    CONTEXT_CLOSE.acknowledge(nest, context, Fast).unwrap();
+    assert_eq!(nest.observe_deck(deck), Err(nest::Error::Gone));
+    DECK_CLOSE.acknowledge(nest, deck, Fast).unwrap();
     let (custody, returned) = retirement_owner::detach(&object, &CLOSE);
     custody.shut(Fast).unwrap();
     management.release().unwrap();
-    assert!((0..16).any(|_| nest.advance_retirement(id).unwrap() == Progress::Retired));
+    assert!((0..16).any(|_| nest.locate(id).advance_retirement().unwrap() == Progress::Retired));
     custody.acknowledge(Fast).unwrap();
     retirement_owner::root(admin.pend_id(), |cursor| {
-        returned.discover_root(context_supply, cursor, 64)
+        returned.discover_root(deck_supply, cursor, 64)
     })
     .reclaim(Fast)
     .unwrap();
@@ -614,7 +600,7 @@ pub(crate) fn check_via(
     returned.retire(Fast).unwrap();
     pages.settle();
     unsafe {
-        context_funding.finish();
+        deck_funding.finish();
         management_funding.finish();
         funding.finish();
     }

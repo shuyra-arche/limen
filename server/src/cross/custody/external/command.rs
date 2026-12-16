@@ -99,7 +99,7 @@ impl Custody {
         if members == RequesterMembers::Both && direction == Direction::WriteMemory {
             return Err(Error::Scope);
         }
-        if original.context().nest() != self.id() || bytes.get() == 0 {
+        if original.deck().nest() != self.id() || bytes.get() == 0 {
             return Err(Error::Scope);
         }
         let mut slot = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
@@ -109,28 +109,25 @@ impl Custody {
             .association_mut()
             .filter(|a| a.original == original)
             .ok_or(Error::Gone)?;
-        let projection = run.projection.ok_or(Error::Scope)?;
+        let view = run.view.ok_or(Error::Scope)?;
         if run.activity != Activity::Open {
             return Err(Error::Shut);
         }
         let driver = resident.command.as_mut().ok_or(Error::Scope)?;
         let binding = self.locator();
-        let admission = binding.view_admission(projection)?;
+        let admission = binding.view_admission(view)?;
         let grant = binding.state().acquire(|state| {
-            let grant = state
-                .association(original.id())?
-                .grant
-                .ok_or(Error::Scope)?;
+            let grant = state.link(original.id())?.1.grant.ok_or(Error::Scope)?;
             self.check(state)?;
             Ok::<_, Error>(grant)
         })??;
         // The exclusive worker and source keep this native material, range,
         // drivers and function selection stable across the joint claim.
-        if original.context() != self.context() {
+        if original.deck() != self.deck() {
             return Err(Error::Scope);
         }
         let material = &self.payload;
-        let work = material.effects.only().retained(projection)?;
+        let work = material.effects.only().retained(view)?;
         if !material
             .native
             .binding_active(original.binding)
@@ -192,14 +189,14 @@ impl Custody {
                 return Err(Error::Shut);
             }
             let state = held.access(binding.state()).expect("original Nest");
-            let member = state.association(original.id())?;
+            let (_, member) = state.link(original.id())?;
             if member.grant != Some(grant)
                 || member.stage == crate::basis::nest::deck::link::Stage::Closing
             {
                 return Err(Error::Shut);
             }
             self.check(state)?;
-            if state.record(binding.id())?.phase != Phase::Living {
+            if state.nest(binding.id())?.phase != Phase::Living {
                 return Err(Error::Shut);
             }
             // One association can claim exactly once. Each selected original

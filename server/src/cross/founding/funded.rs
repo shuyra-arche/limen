@@ -49,7 +49,7 @@ pub unsafe fn create_funded(
 /// # Safety
 /// The exact installed translation, trusted entry, native stack and stop
 /// span satisfy create_funded and the original rooted Fund's timing bounds.
-pub unsafe fn create_funded_in_context(
+pub unsafe fn create_funded_in_deck(
     units: &UnitPool,
     room: &Room,
     fund: FundId,
@@ -81,7 +81,7 @@ pub unsafe fn create_funded_in_context(
     );
     binding.class = Class::Funded(fund);
     binding.span = Some((span.start, span.end));
-    super::immediate::publish_funded_context(units, binding, native, permit)
+    super::immediate::publish_funded_deck(units, binding, native, permit)
 }
 
 /// Publish a fixed-local finite Unit in T against the independently
@@ -256,7 +256,7 @@ unsafe fn publish_peer(
     {
         return Err(Error::Unsupported);
     }
-    if tail.is_zero() || home.context() == target.context() || previous == native {
+    if tail.is_zero() || home.deck() == target.deck() || previous == native {
         return Err(Error::Protection);
     }
     let mut binding = KernelBinding::new(
@@ -321,7 +321,7 @@ fn funded_processor(units: &UnitPool, room: &Room, fund: FundId) -> Result<Proce
     let processor = check_funded_local()?;
     room.check_scope(units.scope)?;
     // The installed Nest profile has not admitted the funded stop path.
-    if units.profile == KernelProfile::Context {
+    if units.profile == KernelProfile::Deck {
         return Err(Error::Unsupported);
     }
     room.state

@@ -1,13 +1,14 @@
 //! Discover and recheck the original logical fault and its selected route.
-use super::{RecoveryExtent, delivery, request};
+use super::super::bond::RecoveryExtent;
+use super::{delivery, request};
 use limen_treaty::model::{NestAddress, NestRange};
 use {
     crate::{
         basis::{
             cell::Rights,
             nest::{
-                DeckLocator, DeckPermit, Error, FaultNotice, Nest, Qualification, RecoveryAddress,
-                SpanId,
+                DeckLocator, DeckPermit, Error, FaultNotice, NestStorage, Qualification,
+                RecoveryAddress, SpanId,
             },
             pend::HoldingAccess,
             room::Occupancy,
@@ -49,7 +50,7 @@ impl DeckLocator {
             Ok(FaultCandidate {
                 binding: self,
                 terms: RecoveryAddress {
-                    context: self.context(),
+                    deck: self.deck(),
                     span: source.id,
                     address,
                     access,
@@ -75,7 +76,7 @@ impl FaultCandidate {
             if current != self.extent {
                 return Err(Error::Busy);
             }
-            if source.privilege(self.terms.context)? != privilege {
+            if source.privilege(self.terms.deck)? != privilege {
                 return Err(Error::Scope);
             }
             let route = source.route.ok_or(Error::Shut)?;
@@ -112,7 +113,7 @@ impl FaultTarget {
         self.binding.check_continuation(held)?;
         let state = held.access(self.binding.state()).expect("original Nest");
         let (source, extent) = state.checked_recovery_extent(self.terms)?;
-        if source.privilege(self.terms.context)? != self.privilege {
+        if source.privilege(self.terms.deck)? != self.privilege {
             return Err(Error::Scope);
         }
         let current = source.route.ok_or(Error::Shut)?;
@@ -168,7 +169,7 @@ pub(crate) struct FaultRetry<'a> {
     notice: &'a FaultNotice,
 }
 
-impl Nest {
+impl NestStorage {
     pub(crate) fn prepare_fault_retry<'a>(
         &'a self,
         notice: &'a FaultNotice,

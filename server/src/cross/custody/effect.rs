@@ -10,13 +10,13 @@ use crate::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct EffectTicket {
     pub(crate) slot: Slot,
-    pub(crate) projection: ViewId,
+    pub(crate) view: ViewId,
 }
 
 pub(crate) enum EffectSlot<T> {
     Vacant,
     Prepared { request: UseTarget },
-    Accepted { projection: ViewId, native: T },
+    Accepted { view: ViewId, native: T },
     Leased { ticket: EffectTicket },
 }
 
@@ -108,15 +108,15 @@ pub(crate) struct Effects<'a, T> {
 impl<T> EffectSlot<T> {
     pub(crate) fn original(&self) -> Option<ViewId> {
         match self {
-            Self::Accepted { projection, .. } => Some(*projection),
-            Self::Leased { ticket } => Some(ticket.projection),
+            Self::Accepted { view, .. } => Some(*view),
+            Self::Leased { ticket } => Some(ticket.view),
             _ => None,
         }
     }
 
     pub(crate) fn retained(&self, id: ViewId) -> Result<&T, Error> {
         match self {
-            Self::Accepted { projection, native } if *projection == id => Ok(native),
+            Self::Accepted { view, native } if *view == id => Ok(native),
             _ => Err(Error::State),
         }
     }
@@ -133,7 +133,7 @@ impl<T> Effects<'_, T> {
     }
 
     pub(crate) fn removing(&self, id: ViewId) -> bool {
-        matches!(*self.editing, Some(Edit::Removing(ticket)) if ticket.projection == id)
+        matches!(*self.editing, Some(Edit::Removing(ticket)) if ticket.view == id)
     }
 
     pub(crate) fn vacant(&self) -> Result<Slot, Error> {
@@ -158,19 +158,19 @@ impl<T> Effects<'_, T> {
         *original = EffectSlot::Vacant;
     }
 
-    pub(crate) fn publish(&mut self, prepared: PreparedEffect, projection: ViewId, native: T) {
+    pub(crate) fn publish(&mut self, prepared: PreparedEffect, view: ViewId, native: T) {
         let original = &mut self.slots[prepared.slot.index()];
         assert!(
             matches!(original, EffectSlot::Prepared { request } if *request == prepared.request)
         );
-        *original = EffectSlot::Accepted { projection, native };
+        *original = EffectSlot::Accepted { view, native };
     }
 
     pub(crate) fn retained(&self, ticket: EffectTicket) -> Result<&T, Error> {
         self.slots
             .get(ticket.slot.index())
             .ok_or(Error::Scope)?
-            .retained(ticket.projection)
+            .retained(ticket.view)
     }
 
     pub(crate) fn lease(&mut self, ticket: EffectTicket) -> Result<EffectLease<T>, Error> {
@@ -194,7 +194,7 @@ impl<T> Effects<'_, T> {
         assert!(matches!(original, EffectSlot::Leased { ticket } if *ticket == lease.ticket));
         assert_eq!(self.editing.map(Edit::ticket), Some(lease.ticket));
         *original = EffectSlot::Accepted {
-            projection: lease.ticket.projection,
+            view: lease.ticket.view,
             native: lease.native,
         };
     }

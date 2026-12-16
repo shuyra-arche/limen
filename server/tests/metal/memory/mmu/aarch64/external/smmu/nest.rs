@@ -182,7 +182,7 @@ pub fn check<const PROVIDED: bool>(boot: Boot<'_>) {
                             .err()
                             .expect("live root slot remains held");
                         assert_eq!(
-                            owner.observe_deck(owner.context()).unwrap().root,
+                            owner.observe_deck(owner.deck()).unwrap().root,
                             Some(root_id)
                         );
                         Ok((owner, grant, revoker))

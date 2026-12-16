@@ -31,6 +31,18 @@ fn span_shutdown_does_not_release_the_reserved_range() {
 
     let next = spans.reserve(nest, range).unwrap();
     assert_ne!(next, id);
+    let read = &spans;
+    let foreign = super::SpanId(crate::utils::identity::treaty::Key::new(
+        NestId { scope: 2, ..nest },
+        next.0.slot(),
+        next.0.generation(),
+    ));
+    for stale in [id, foreign] {
+        assert_eq!(read.observe(stale), Err(Error::Gone));
+        assert!(matches!(read.authorization(stale), Err(Error::Gone)));
+        assert_eq!(read.check_map(stale, range), Err(Error::Gone));
+    }
+    assert_eq!(read.observe(next).unwrap().phase, SpanPhase::Open);
     assert_eq!(spans.close(id), Err(Error::Gone));
     assert_eq!(spans.check_map(next, range), Ok(()));
     spans.close(next).unwrap();

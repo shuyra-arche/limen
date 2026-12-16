@@ -5,25 +5,25 @@ use limen_server::cross::custody::external;
 
 #[inline(never)]
 pub(super) fn recover(
-    nest: &Nest,
+    nest: &NestStorage,
     owner: &mut external::Custody,
-    context: nest::DeckId,
+    deck: nest::DeckId,
     source: &'static external::RequesterSlot,
 ) -> metal::memory::mmu::external::usage::controller::peer::Binding {
     // The issuing holding has gone. The independent owner locates the original
     // live worker from Context and source records and can only advance its cleanup.
     assert_eq!(
-        source.association().map(|a| a
-            .filter(|a| a.context() == context)
-            .map(|a| a.id().source())),
+        source
+            .association()
+            .map(|a| a.filter(|a| a.deck() == deck).map(|a| a.id().source())),
         Ok(Some(source.id()))
     );
     let recovering = source.association().unwrap().unwrap();
-    assert_eq!(recovering.context(), context);
+    assert_eq!(recovering.deck(), deck);
     let peer = source.observe_pair(recovering).unwrap().peer.unwrap();
-    let duty = nest.exclusion_at(owner.id(), 0).unwrap().unwrap();
+    let duty = nest.locate(owner.id()).exclusion_at(0).unwrap().unwrap();
     assert_eq!(duty.source, source.id());
-    assert_eq!(duty.projection.context(), context);
+    assert_eq!(duty.view.deck(), deck);
     source.begin_unbind(recovering).unwrap();
     assert_eq!(
         owner.advance_requester(recovering, source, Fast),
@@ -38,7 +38,7 @@ pub(super) fn recover(
         );
     }
     assert_eq!(
-        owner.advance_projection(duty.projection, Fast),
+        owner.advance_view(duty.view, Fast),
         Ok(ViewProgress::Pending)
     );
 
@@ -61,7 +61,7 @@ pub(super) fn recover(
         Err(nest::Error::Busy)
     ));
     assert_eq!(
-        owner.advance_projection(duty.projection, Fast),
+        owner.advance_view(duty.view, Fast),
         Ok(ViewProgress::Pending)
     );
     device::PEER_HOLD_DRAIN.store(false, Ordering::Release);

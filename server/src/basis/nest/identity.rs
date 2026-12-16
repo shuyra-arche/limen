@@ -1,5 +1,5 @@
 //! Values shared with physical access grants. The Nest owns their issuance.
-use super::{Nest, State};
+use super::{NestStorage, State};
 use crate::utils::{
     identity::treaty::{Generation, Key},
     sync::treaty::TurnLock,
@@ -47,18 +47,18 @@ impl PierId {
     }
 }
 
-/// The exact association of a qualified requester with a Context. A prepaid
+/// The exact link of a qualified pier with a Deck. A prepaid
 /// reservation names this same identity before the original binding begins.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LinkId {
-    pub(crate) context: DeckId,
+    pub(crate) deck: DeckId,
     pub(crate) source: PierId,
     pub(crate) generation: Generation,
 }
 
 impl LinkId {
-    pub fn context(self) -> DeckId {
-        self.context
+    pub fn deck(self) -> DeckId {
+        self.deck
     }
 
     pub fn source(self) -> PierId {
@@ -68,21 +68,26 @@ impl LinkId {
 
 /// Locates the Nest itself, independently of its Decks and native owners.
 #[derive(Clone, Copy)]
-pub(crate) struct NestLocator {
-    pub(crate) slot: &'static Nest,
+pub struct NestLocator<'a> {
+    pub(crate) slot: &'a NestStorage,
     pub(crate) id: NestId,
 }
 
-impl NestLocator {
-    pub(crate) fn new(slot: &'static Nest, id: NestId) -> Self {
+impl NestStorage {
+    pub fn locate(&self, id: NestId) -> NestLocator<'_> {
+        NestLocator::new(self, id)
+    }
+}
+impl<'a> NestLocator<'a> {
+    pub(crate) fn new(slot: &'a NestStorage, id: NestId) -> Self {
         Self { slot, id }
     }
 
-    pub(crate) fn id(self) -> NestId {
+    pub fn id(self) -> NestId {
         self.id
     }
 
-    pub(crate) fn state(self) -> &'static TurnLock<State> {
+    pub(crate) fn state(self) -> &'a TurnLock<State> {
         &self.slot.state
     }
 }

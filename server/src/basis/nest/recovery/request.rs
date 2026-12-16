@@ -1,10 +1,10 @@
 //! Prepaid requests and exact attempts. A publication result has its own
-//! lifetime, independent of the Mapping, native leaf and source reservation.
+//! lifetime, independent of the Memo, native leaf and source reservation.
 use crate::{
     basis::{
         cell::{Rights, UseId},
         flat::{BoundSource, HeldAt, Publication},
-        nest::{DeckId, DeckPermit, Error, MemoId, Nest, NestId, SpanId, ViewId},
+        nest::{DeckId, DeckPermit, Error, MemoId, NestId, NestStorage, SpanId, ViewId},
         pend::{self, HOLDING_TURNS, HoldingAccess, RegisteredUse, Registration, UseTarget},
     },
     utils::{
@@ -25,7 +25,7 @@ pub struct RecoveryAttempt {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RecoveryAddress {
-    pub context: DeckId,
+    pub deck: DeckId,
     pub span: SpanId,
     pub address: NestAddress,
     pub access: Rights,
@@ -44,7 +44,7 @@ pub enum RecoveryDecision {
     Cancelled,
     Published {
         input: RecoveryInput,
-        projection: ViewId,
+        view: ViewId,
         revision: u64,
     },
 }
@@ -102,84 +102,109 @@ impl<const N: usize> Default for RecoveryRequests<N> {
     }
 }
 
-impl super::super::State {
+impl super::RecoveryState {
     pub(super) fn request(
-        &mut self,
+        &self,
         attempt: RecoveryAttempt,
-    ) -> Result<&mut Request<RegisteredUse>, Error> {
-        let request = self.original_request(attempt.request)?;
+    ) -> Result<&Request<RegisteredUse>, Error> {
+        let request = self
+            .requests
+            .get(attempt.request.0.slot().index())
+            .and_then(|entry| entry.current.as_ref())
+            .ok_or(Error::Gone)?;
         if request.attempt != attempt {
             return Err(Error::Gone);
         }
         Ok(request)
     }
 
-    pub(crate) fn request_snapshot(&mut self, attempt: RecoveryAttempt) -> Result<Request, Error> {
+    pub(crate) fn request_snapshot(&self, attempt: RecoveryAttempt) -> Result<Request, Error> {
         self.request(attempt).map(|request| request.locator())
     }
 
     pub(crate) fn has_memo_origin_capacity(&self) -> bool {
-        self.recovery
-            .requests
-            .iter()
-            .any(|entry| entry.origin.is_none())
+        self.requests.iter().any(|entry| entry.origin.is_none())
     }
 
+    pub(in crate::basis::nest) fn waiting_on(&self, span: SpanId) -> Option<RecoveryAttempt> {
+        self.requests
+            .iter()
+            .filter_map(|e| e.current.as_ref())
+            .find(|r| r.terms.span == span && r.grant.is_some())
+            .map(|r| r.attempt)
+    }
+    pub(crate) fn content_origin(
+        &self,
+        memo: MemoId,
+    ) -> Option<(crate::basis::flat::HeldAt, crate::basis::flat::Publication)> {
+        self.requests.iter().find_map(|e| {
+            e.origin
+                .filter(|v| v.0 == memo)
+                .map(|(_, at, publication)| (at, publication))
+        })
+    }
+    pub(in crate::basis::nest) fn settle_memo_origin(&mut self, memo: MemoId) {
+        if let Some(entry) = self
+            .requests
+            .iter_mut()
+            .find(|entry| entry.origin.is_some_and(|origin| origin.0 == memo))
+        {
+            entry.origin = None;
+        }
+    }
+
+    fn original_request_mut(
+        &mut self,
+        id: RecoveryRequestId,
+    ) -> Result<&mut Request<RegisteredUse>, Error> {
+        self.requests
+            .get_mut(id.0.slot().index())
+            .and_then(|s| s.current.as_mut())
+            .filter(|r| r.attempt.request == id)
+            .ok_or(Error::Gone)
+    }
+
+    fn request_mut(
+        &mut self,
+        attempt: RecoveryAttempt,
+    ) -> Result<&mut Request<RegisteredUse>, Error> {
+        let current = self.original_request_mut(attempt.request)?;
+        if current.attempt != attempt {
+            return Err(Error::Gone);
+        }
+        Ok(current)
+    }
+}
+
+impl super::super::State {
     /// Called at the original joint publication after all admission and
     /// capacity checks. The retained origin and request decision belong here.
     pub(crate) fn publish_recovery_result(
         &mut self,
         attempt: RecoveryAttempt,
         input: RecoveryInput,
-        projection: ViewId,
+        view: ViewId,
         revision: u64,
-        new_mapping: bool,
+        new_memo: bool,
     ) {
-        if new_mapping {
+        if new_memo {
             self.recovery
                 .requests
                 .iter_mut()
                 .find(|entry| entry.origin.is_none())
-                .expect("prepaid mapping origin")
-                .origin = Some((projection.mapping(), input.held, input.publication));
+                .expect("prepaid memo origin")
+                .origin = Some((view.memo(), input.held, input.publication));
         }
-        self.request(attempt).expect("original attempt").decision = RecoveryDecision::Published {
+        self.recovery
+            .request_mut(attempt)
+            .expect("original attempt")
+            .decision = RecoveryDecision::Published {
             input,
-            projection,
+            view,
             revision,
         };
     }
 
-    pub(in crate::basis::nest) fn settle_memo_origin(&mut self, mapping: MemoId) {
-        if let Some(entry) = self
-            .recovery
-            .requests
-            .iter_mut()
-            .find(|entry| entry.origin.is_some_and(|origin| origin.0 == mapping))
-        {
-            entry.origin = None;
-        }
-    }
-
-    fn original_request(
-        &mut self,
-        id: RecoveryRequestId,
-    ) -> Result<&mut Request<RegisteredUse>, Error> {
-        self.recovery
-            .requests
-            .get_mut(id.0.slot().index())
-            .and_then(|s| s.current.as_mut())
-            .filter(|r| r.attempt.request == id)
-            .ok_or(Error::Gone)
-    }
-    pub(super) fn waiting_on(&self, span: SpanId) -> Option<RecoveryAttempt> {
-        self.recovery
-            .requests
-            .iter()
-            .filter_map(|e| e.current.as_ref())
-            .find(|r| r.terms.span == span && r.grant.is_some())
-            .map(|r| r.attempt)
-    }
     pub(crate) fn revoke_recovery(
         &mut self,
         nest: NestId,
@@ -203,7 +228,7 @@ impl super::super::State {
     }
 }
 
-impl Nest {
+impl NestStorage {
     pub fn track_recovery_requests<const N: usize>(
         &mut self,
         storage: &'static mut RecoveryRequests<N>,
@@ -212,7 +237,7 @@ impl Nest {
             return Err(Error::Capacity);
         }
         let state = self.state.get_mut();
-        if state.generation.is_some() || !state.recovery.requests.is_empty() {
+        if !state.entry.is_fresh() || !state.recovery.requests.is_empty() {
             return Err(Error::State);
         }
         state.recovery.requests = &mut storage.0;
@@ -265,24 +290,6 @@ impl Nest {
         })
     }
 
-    pub fn recovery_request_at(
-        &self,
-        nest: NestId,
-        index: usize,
-    ) -> Result<Option<(RecoveryAttempt, RecoveryAddress, RecoveryDecision)>, Error> {
-        self.state.acquire(|state| {
-            Ok(state
-                .recovery
-                .requests
-                .get(index)
-                .ok_or(Error::Capacity)?
-                .current
-                .as_ref()
-                .filter(|r| r.attempt.request.0.scope() == nest)
-                .map(|r| (r.attempt, r.terms, r.decision)))
-        })?
-    }
-
     /// Close any undecided trusted attempt in the same Turn as the Unit's End.
     /// The continuous grant remains discoverable until finish_end releases it.
     pub(crate) fn close_fault_attempt(
@@ -325,7 +332,7 @@ impl Nest {
 
     pub fn recovery_decision(&self, attempt: RecoveryAttempt) -> Result<RecoveryDecision, Error> {
         self.state
-            .acquire(|state| Ok(state.request(attempt)?.decision))?
+            .acquire(|state| Ok(state.recovery.request(attempt)?.decision))?
     }
 
     pub(crate) fn observe_recovery(
@@ -334,8 +341,8 @@ impl Nest {
         attempt: RecoveryAttempt,
     ) -> Result<(DeckId, RecoveryDecision), Error> {
         let state = held.access(&self.state).expect("original Nest");
-        let request = state.request(attempt)?;
-        Ok((request.terms.context, request.decision))
+        let request = state.recovery.request(attempt)?;
+        Ok((request.terms.deck, request.decision))
     }
 
     pub(crate) fn retain_recovery_observation(
@@ -344,7 +351,7 @@ impl Nest {
         attempt: RecoveryAttempt,
     ) -> Result<(), Error> {
         let state = held.access(&self.state).expect("original Nest");
-        let request = state.request(attempt)?;
+        let request = state.recovery.request_mut(attempt)?;
         request.observers = request.observers.checked_add(1).ok_or(Error::Capacity)?;
         Ok(())
     }
@@ -357,7 +364,8 @@ impl Nest {
         // Retry replaces an attempt without recycling its request position.
         let state = held.access(&self.state).expect("original Nest");
         let request = state
-            .original_request(attempt.request)
+            .recovery
+            .original_request_mut(attempt.request)
             .expect("retained recovery request");
         request.observers = request
             .observers
@@ -386,7 +394,7 @@ impl Nest {
 
     pub(super) fn prepare_retry(&self, attempt: RecoveryAttempt) -> Result<Retry<'_>, Error> {
         self.state.acquire(|state| {
-            let original = state.request_snapshot(attempt)?;
+            let original = state.recovery.request_snapshot(attempt)?;
             Ok(Retry {
                 nest: self,
                 original,
@@ -408,7 +416,7 @@ impl Nest {
     ) -> Result<RecoveryDecision, Error> {
         let grant = self
             .state
-            .acquire(|state| Ok::<_, Error>(state.request(attempt)?.grant_locator()))??;
+            .acquire(|state| Ok::<_, Error>(state.recovery.request(attempt)?.grant_locator()))??;
         let mut space = TurnWorkspace::<3>::new();
         let mut pins = [const { None }; 1];
         let mut plan = space.plan_with_pins(&mut pins);
@@ -420,6 +428,7 @@ impl Nest {
             let r = held
                 .access(&self.state)
                 .expect("request")
+                .recovery
                 .request(attempt)?;
             if r.grant_locator() != grant {
                 return Err(Error::Busy);
@@ -430,12 +439,31 @@ impl Nest {
             let r = held
                 .access(&self.state)
                 .expect("request")
-                .request(attempt)?;
+                .recovery
+                .request_mut(attempt)?;
             r.grant = None;
             if r.decision == RecoveryDecision::Waiting {
                 r.decision = RecoveryDecision::Cancelled;
             }
             Ok(r.decision)
+        })?
+    }
+
+    /// Withdraw the exact published Memo. The retained request still owns
+    /// its result until acknowledgement, even if the Memo is already gone.
+    pub fn retract_recovery(&self, attempt: RecoveryAttempt, memo: MemoId) -> Result<(), Error> {
+        self.state.acquire(|state| {
+            let request = state.recovery.request(attempt)?;
+            let RecoveryDecision::Published { view, .. } = request.decision else {
+                return Err(Error::Scope);
+            };
+            if request.terms.deck.nest() != memo.nest() || view.memo() != memo {
+                return Err(Error::Scope);
+            }
+            match state.address.memos.close(memo) {
+                Err(Error::Gone) => Ok(()),
+                result => result,
+            }
         })?
     }
 
@@ -446,7 +474,7 @@ impl Nest {
     ) -> Result<(), Error> {
         let grant = self
             .state
-            .acquire(|state| Ok::<_, Error>(state.request(attempt)?.grant_locator()))??;
+            .acquire(|state| Ok::<_, Error>(state.recovery.request(attempt)?.grant_locator()))??;
         let mut space = TurnWorkspace::<3>::new();
         let mut pins = [const { None }; 1];
         let mut plan = space.plan_with_pins(&mut pins);
@@ -458,6 +486,7 @@ impl Nest {
             let r = held
                 .access(&self.state)
                 .expect("request")
+                .recovery
                 .request(attempt)?;
             if original == RecoveryDecision::Waiting
                 || r.decision != original
@@ -480,7 +509,7 @@ impl Nest {
 }
 
 pub(super) struct RequestAdmission<'a> {
-    nest: &'a Nest,
+    nest: &'a NestStorage,
     terms: RecoveryAddress,
     source: BoundSource,
     reservation: Registration,
@@ -513,7 +542,7 @@ impl<'nest> RequestAdmission<'nest> {
         if !permit
             .resolve(held)
             .map_err(Error::Pend)?
-            .admits_recovery(terms.context)
+            .admits_recovery(terms.deck)
         {
             return Err(Error::Scope);
         }
@@ -533,7 +562,7 @@ impl<'nest> RequestAdmission<'nest> {
             .ok_or(Error::Capacity)?;
         let generation = Generation::next(cell.generation).ok_or(Error::Exhausted)?;
         let key = Key::new(
-            terms.context.nest(),
+            terms.deck.nest(),
             Slot::new(at).expect("paid request"),
             generation,
         );
@@ -563,7 +592,7 @@ impl<'nest> RequestAdmission<'nest> {
 }
 
 pub(super) struct Retry<'a> {
-    pub(super) nest: &'a Nest,
+    pub(super) nest: &'a NestStorage,
     pub(super) original: Request,
     source: BoundSource,
     reservation: Registration,
@@ -594,7 +623,7 @@ impl<'a> Retry<'a> {
             .map_err(Error::Pend)?;
         let state = held.access(&self.nest.state).expect("original Nest");
         state.check_recovery_address(self.original.terms)?;
-        let r = state.request(self.original.attempt)?;
+        let r = state.recovery.request_mut(self.original.attempt)?;
         if r.delivered != self.original.delivered {
             return Err(Error::Scope);
         }
@@ -604,5 +633,29 @@ impl<'a> Retry<'a> {
         r.attempt.generation =
             Generation::next(Some(r.attempt.generation)).ok_or(Error::Exhausted)?;
         Ok(r.attempt)
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/basis/nest/recovery_attempt.rs"]
+mod tests;
+
+impl crate::basis::nest::NestLocator<'_> {
+    pub fn recovery_request_at(
+        self,
+        index: usize,
+    ) -> Result<Option<(RecoveryAttempt, RecoveryAddress, RecoveryDecision)>, Error> {
+        let nest = self.id();
+        self.slot.state.acquire(|state| {
+            Ok(state
+                .recovery
+                .requests
+                .get(index)
+                .ok_or(Error::Capacity)?
+                .current
+                .as_ref()
+                .filter(|r| r.attempt.request.0.scope() == nest)
+                .map(|r| (r.attempt, r.terms, r.decision)))
+        })?
     }
 }

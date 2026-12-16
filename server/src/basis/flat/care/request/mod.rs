@@ -129,7 +129,7 @@ impl CareRequest {
         plan.insert(&self.0).expect("original maintenance request");
     }
 
-    /// The Flat has validated both roots against the full original Holding.
+    /// The Flat has validated both roots against the full original Slot.
     /// Only the separately held successor can accept the resulting offer.
     pub(in crate::basis::flat) fn offer(
         &'static self,
@@ -363,7 +363,7 @@ impl CareRequestId {
     }
 
     /// Read the retained decision by its exact request identity. Looking up
-    /// the original Cell or Holding is unnecessary after a successful exit.
+    /// the original Cell or Slot is unnecessary after a successful exit.
     pub fn observe(self) -> Result<CareRequestState, Error> {
         self.request.0.acquire(|request| {
             self.check(request)?;
@@ -412,7 +412,7 @@ impl CareRequestId {
     }
 
     /// An unbegun offer carries no accepted obligation and can be withdrawn
-    /// by the original offerer even when the Holding or its grant is gone.
+    /// by the original offerer even when the Slot or its grant is gone.
     pub(in crate::basis::flat) fn cancel_offer(
         self,
         current: ControlObservation,
@@ -454,12 +454,12 @@ impl Flat {
         id: CareId,
         mode: TurnMode,
     ) -> Result<CarePhase, Error> {
-        self.with_holding(expected, mode, |held, cell| {
+        self.with_slot(expected, mode, |held, cell| {
             Ok(cell.maintenance_phase(held, id)?)
         })
     }
 
-    /// Capture the Cell's exact round through the original Holding.
+    /// Capture the Cell's exact round through the original Slot.
     pub fn observe_quiescence(
         &self,
         expected: HeldAt,
@@ -467,7 +467,7 @@ impl Flat {
         after: Option<UseId>,
         mode: TurnMode,
     ) -> Result<crate::basis::cell::CareObservation, Error> {
-        self.with_holding(expected, mode, |held, cell| {
+        self.with_slot(expected, mode, |held, cell| {
             Ok(cell.quiescence_observation(held, id, after)?)
         })
     }
@@ -480,7 +480,7 @@ impl Flat {
         id: CareId,
         mode: TurnMode,
     ) -> Result<UseCursor, Error> {
-        self.with_holding(expected, mode, |held, cell| {
+        self.with_slot(expected, mode, |held, cell| {
             cell.maintenance_phase(held, id)?;
             Ok(UseCursor::maintaining(id, cell.slot(), held)?)
         })
@@ -503,7 +503,7 @@ impl Flat {
         id: CareId,
         mode: TurnMode,
     ) -> Result<CarePhase, Error> {
-        let (phase, synchronize) = self.with_holding(expected, mode, |held, cell| {
+        let (phase, synchronize) = self.with_slot(expected, mode, |held, cell| {
             let phase = cell.maintenance_phase(held, id)?;
             if matches!(phase, CarePhase::Draining { .. }) {
                 return Ok((cell.advance_drain(held, id)?, false));
@@ -517,7 +517,7 @@ impl Flat {
             unreachable!("original visibility boundary");
         };
         synchronize_coherent();
-        self.with_holding(expected, mode, |held, cell| {
+        self.with_slot(expected, mode, |held, cell| {
             Ok(unsafe { cell.finish_synchronization(held, id, after) }?)
         })
     }

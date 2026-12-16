@@ -80,7 +80,7 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
                 grant,
                 source,
                 ceiling,
-                Audience::User(self.binding.context()),
+                Audience::User(self.binding.deck()),
             )
         })?
     }
@@ -208,7 +208,7 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
     }
 }
 
-use crate::basis::nest::{SpanId, recovery::Audience};
+use crate::basis::nest::{SpanId, bond::Audience};
 impl super::Custody<'_, '_> {
     pub fn reserve_span_authorized(
         &mut self,

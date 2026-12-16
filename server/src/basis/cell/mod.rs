@@ -1,5 +1,5 @@
 //! Physical ownership and exact access registration.
-//! Ordinary RAM construction and dedicated Internal table pages share the
+//! General RAM construction and dedicated Internal table pages share the
 //! same physical instance identity and source ownership.
 
 use core::{fmt, ptr};
@@ -31,28 +31,28 @@ struct State {
 }
 
 enum SlotBody {
-    Ordinary(GeneralStorage),
+    General(GeneralStorage),
     Table(TableSlot),
 }
 
 impl State {
     fn is_live(&self) -> bool {
         match &self.body {
-            SlotBody::Ordinary(slot) => slot.record.is_some(),
+            SlotBody::General(slot) => slot.record.is_some(),
             SlotBody::Table(slot) => slot.record.is_some(),
         }
     }
 
-    fn ordinary(&self) -> Result<&GeneralStorage, Error> {
+    fn general(&self) -> Result<&GeneralStorage, Error> {
         match &self.body {
-            SlotBody::Ordinary(slot) => Ok(slot),
+            SlotBody::General(slot) => Ok(slot),
             SlotBody::Table(_) => Err(Error::Scope),
         }
     }
 
-    fn ordinary_mut(&mut self) -> Result<&mut GeneralStorage, Error> {
+    fn general_mut(&mut self) -> Result<&mut GeneralStorage, Error> {
         match &mut self.body {
-            SlotBody::Ordinary(slot) => Ok(slot),
+            SlotBody::General(slot) => Ok(slot),
             SlotBody::Table(_) => Err(Error::Scope),
         }
     }
@@ -60,7 +60,7 @@ impl State {
     fn table_mut(&mut self) -> Result<&mut TableSlot, Error> {
         match &mut self.body {
             SlotBody::Table(slot) => Ok(slot),
-            SlotBody::Ordinary(_) => Err(Error::Scope),
+            SlotBody::General(_) => Err(Error::Scope),
         }
     }
 }
@@ -71,7 +71,7 @@ fn full_range(physical: PhysicalRange) -> ByteRange {
 }
 
 /// One stable physical instance position. Dedicated table access has one
-/// inline record; ordinary Cell access capacity is supplied explicitly.
+/// inline record; general Cell access capacity is supplied explicitly.
 pub struct CellStorage(TurnLock<State>);
 
 pub(crate) struct CellTurn<'held> {
@@ -90,14 +90,14 @@ impl CellStorage {
         }))
     }
 
-    pub fn for_ordinary<const CAPACITY: usize>(
+    pub fn for_general<const CAPACITY: usize>(
         storage: &'static mut UseStorage<CAPACITY>,
     ) -> Result<Self, Error> {
         Ok(Self(TurnLock::new(State {
             generation: None,
-            body: SlotBody::Ordinary(GeneralStorage {
+            body: SlotBody::General(GeneralStorage {
                 record: None,
-                accesses: OrdinaryAccesses::new(storage)?,
+                uses: GeneralUses::new(storage)?,
             }),
         })))
     }
@@ -240,10 +240,10 @@ impl Cell {
 mod authority;
 pub(in crate::basis) use authority::DeriveSeal;
 pub use authority::{CellPermit, Rights, derive_access};
-use general::OrdinaryPublication;
+use general::GeneralPublication;
 pub(in crate::basis) use general::care::{CareExit, ControlRef};
 pub use general::care::{CareId, CareMode, CareObservation, CarePhase};
-use general::usage::OrdinaryAccesses;
+use general::usage::GeneralUses;
 #[cfg(test)]
 use general::usage::UseState;
 pub(crate) use general::usage::{AdoptedUse, UseCandidate};

@@ -2,7 +2,7 @@ use super::{
     ATTRIBUTES, Alignment, Allocator, Box, ByteLength, Error, Fast, InitialPend, InitialSpend,
     LookupObservation, Mapped, MappedRange, MaybeUninit, PAGE, PhysicalRange, Plot, Request,
     Search, TurnAcquireError, begin_flat_maintenance, begin_return, flat_retirement, flat_slot,
-    holding_request, pages, source,
+    pages, slot_request, source,
 };
 use crate::{
     basis::{
@@ -18,7 +18,7 @@ use crate::{
         flat::{
             self, CareRequest, CareRequestState, CareResult, ConversionReceipt, ConversionSource,
             Flat, FlatConversion, FlatDelete, FlatIssuer, FlatObject, FlatPermit, FlatRight,
-            HeldAt, HoldingOperation,
+            HeldAt, SlotOperation,
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply},
     },
@@ -90,7 +90,7 @@ fn close_flat(
 
 fn cell_slot() -> &'static CellStorage {
     let accesses = Box::leak(Box::new(UseStorage::<1>::new()));
-    Box::leak(Box::new(CellStorage::for_ordinary(accesses).unwrap()))
+    Box::leak(Box::new(CellStorage::for_general(accesses).unwrap()))
 }
 
 fn quiesce(
@@ -230,9 +230,9 @@ fn place_private(
 ) -> HeldAt {
     let id = private.as_ref().unwrap().id();
     let outside = PageOffset::new(u64::MAX);
-    let rejected = holding_request()
+    let rejected = slot_request()
         .prepare(
-            HoldingOperation::HoldPrivate {
+            SlotOperation::HoldPrivate {
                 target: flat.id(),
                 at: outside,
                 hold: hold.reference(),
@@ -250,9 +250,9 @@ fn place_private(
     rejected.cancel().unwrap();
     assert_eq!(flat.inspect(at), Ok(None));
 
-    let request = holding_request()
+    let request = slot_request()
         .prepare(
-            HoldingOperation::HoldPrivate {
+            SlotOperation::HoldPrivate {
                 target: flat.id(),
                 at,
                 hold: hold.reference(),
@@ -554,9 +554,9 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
                 flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast),
                 Ok(split)
             );
-            let release_ticket = holding_request()
+            let release_ticket = slot_request()
                 .prepare(
-                    HoldingOperation::Release {
+                    SlotOperation::Release {
                         source: output.held,
                         release: release.reference(),
                         receiver: returning,
@@ -807,9 +807,9 @@ fn conversion_cannot_cancel_an_original_shared_return() {
         let control = grant_flat(&flat, &issuer, supply, full, FlatRight::Maintain);
         let successor = grant_flat(&flat, &issuer, supply, full, FlatRight::Maintain);
         let release = grant_flat(&flat, &issuer, supply, full, FlatRight::Release);
-        let ticket = holding_request()
+        let ticket = slot_request()
             .prepare(
-                HoldingOperation::HoldShared {
+                SlotOperation::HoldShared {
                     target: flat.id(),
                     at: start,
                     hold: hold.reference(),

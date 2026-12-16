@@ -18,10 +18,10 @@ pub(super) unsafe fn check(
     let start = address.get();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
     assert_eq!(
-        owner.nest().memo_at(
-            owner.id(),
-            limen_server::basis::nest::logical_address(address)
-        ),
+        owner
+            .nest()
+            .locate(owner.id())
+            .memo_at(limen_server::basis::nest::logical_address(address)),
         Ok(None)
     );
     // Shared preparation requires a concrete consumer audience. The old
@@ -32,75 +32,75 @@ pub(super) unsafe fn check(
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(None));
     assert_eq!(
-        owner.nest().memo_at(
-            owner.id(),
-            limen_server::basis::nest::logical_address(address)
-        ),
+        owner
+            .nest()
+            .locate(owner.id())
+            .memo_at(limen_server::basis::nest::logical_address(address)),
         Ok(None)
     );
     let access = FIRST_ACCESS
         .prepare(
             authority,
             bytes,
-            cell::UseRequest::for_admitted(
-                owner.context(),
-                owner.qualification().id(),
-                Rights::READ,
-            ),
+            cell::UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast,
         )
         .unwrap();
     let id = unsafe { owner.map(span, address, &FIRST_ACCESS, access, Fast) }.unwrap();
     let relation = nest::MemoObservation {
-        id: id.mapping(),
+        id: id.memo(),
         placement: nest::Placement::Reserved(span),
         range: limen_server::basis::nest::logical_range(address.range(bytes.length()).unwrap()),
         target: cell::Slice { cell, bytes },
     };
-    assert_eq!(owner.nest().observe_memo(id.mapping()), Ok(relation));
+    assert_eq!(owner.nest().observe_memo(id.memo()), Ok(relation));
     for byte in [start, start + PAGE, start + 2 * PAGE - 1] {
         assert_eq!(
-            owner.nest().memo_at(
-                owner.id(),
-                limen_server::basis::nest::logical_address(InternalAddress::new(byte))
-            ),
+            owner
+                .nest()
+                .locate(owner.id())
+                .memo_at(limen_server::basis::nest::logical_address(
+                    InternalAddress::new(byte)
+                )),
             Ok(Some(relation))
         );
     }
     for byte in [start - 1, start + 2 * PAGE] {
         assert_eq!(
-            owner.nest().memo_at(
-                owner.id(),
-                limen_server::basis::nest::logical_address(InternalAddress::new(byte))
-            ),
+            owner
+                .nest()
+                .locate(owner.id())
+                .memo_at(limen_server::basis::nest::logical_address(
+                    InternalAddress::new(byte)
+                )),
             Ok(None)
         );
     }
     assert_eq!(
-        unsafe { owner.advance_projection(id, Fast) },
+        unsafe { owner.advance_view(id, Fast) },
         Ok(ViewProgress::Pending)
     );
     owner.nest().unproject(id, 1).unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(id, Fast) },
+        unsafe { owner.advance_view(id, Fast) },
         Ok(ViewProgress::Pending)
     );
     assert_eq!(
-        owner.nest().memo_at(
-            owner.id(),
-            limen_server::basis::nest::logical_address(address)
-        ),
+        owner
+            .nest()
+            .locate(owner.id())
+            .memo_at(limen_server::basis::nest::logical_address(address)),
         Ok(Some(relation))
     );
     assert_eq!(
-        unsafe { owner.advance_projection(id, Fast) },
+        unsafe { owner.advance_view(id, Fast) },
         Ok(ViewProgress::Removed)
     );
     assert_eq!(
-        owner.nest().memo_at(
-            owner.id(),
-            limen_server::basis::nest::logical_address(address)
-        ),
+        owner
+            .nest()
+            .locate(owner.id())
+            .memo_at(limen_server::basis::nest::logical_address(address)),
         Ok(None)
     );
 
@@ -110,36 +110,27 @@ pub(super) unsafe fn check(
         .prepare(
             authority,
             bytes,
-            cell::UseRequest::for_admitted(
-                owner.context(),
-                owner.qualification().id(),
-                Rights::READ,
-            ),
+            cell::UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast,
         )
         .unwrap();
     let replacement = unsafe { owner.map(span, address, &FIRST_ACCESS, access, Fast) }.unwrap();
     assert_ne!(replacement, id);
-    assert_eq!(
-        owner.nest().observe_memo(id.mapping()),
-        Err(nest::Error::Gone)
-    );
+    assert_eq!(owner.nest().observe_memo(id.memo()), Err(nest::Error::Gone));
     let observed = owner
         .nest()
-        .memo_at(
-            owner.id(),
-            limen_server::basis::nest::logical_address(address),
-        )
+        .locate(owner.id())
+        .memo_at(limen_server::basis::nest::logical_address(address))
         .unwrap()
         .unwrap();
-    assert_eq!(observed.id, replacement.mapping());
+    assert_eq!(observed.id, replacement.memo());
     assert_eq!(observed.target, cell::Slice { cell, bytes });
     assert_eq!(
         observed.range,
         limen_server::basis::nest::logical_range(address.range(bytes.length()).unwrap())
     );
     assert_eq!(
-        unsafe { owner.advance_projection(replacement, Fast) },
+        unsafe { owner.advance_view(replacement, Fast) },
         Ok(ViewProgress::Active)
     );
     let original_page = cell_base.advance(ByteLength::new(PAGE)).unwrap();
@@ -150,16 +141,16 @@ pub(super) unsafe fn check(
         unsafe { (start as *const u64).read_volatile() },
         second_word
     );
-    owner.nest().begin_unmap(replacement.mapping()).unwrap();
+    owner.nest().begin_unmap(replacement.memo()).unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(replacement, Fast) },
+        unsafe { owner.advance_view(replacement, Fast) },
         Ok(ViewProgress::Removed)
     );
     assert_eq!(
-        owner.nest().memo_at(
-            owner.id(),
-            limen_server::basis::nest::logical_address(address)
-        ),
+        owner
+            .nest()
+            .locate(owner.id())
+            .memo_at(limen_server::basis::nest::logical_address(address)),
         Ok(None)
     );
     metal::boot::treaty::write(

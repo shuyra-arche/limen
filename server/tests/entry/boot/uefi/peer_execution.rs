@@ -15,7 +15,7 @@ use {
             cell::table::CellPage,
             nest::{
                 self, DeckClose, DeckPermit, DeckPublication, DeckStorage, LinkStorage,
-                MemoStorage, Nest, NestClose, NestDestination, SpanStorage, ViewStorage,
+                MemoStorage, NestClose, NestDestination, NestStorage, SpanStorage, ViewStorage,
             },
             pend::{HoldingAccess, HoldingSlot, RootSupply},
             room::{Admissions, Occupancy, Participants},
@@ -27,7 +27,7 @@ use {
             custody::internal::{
                 Binding, Custody, Effects, SharedAssociations, SharedPeers, Source,
             },
-            founding::create_with_context_permit,
+            founding::create_with_deck_permit,
             occupancy::{self, leave, peer},
             participation::{self, establishment::establish_in},
         },
@@ -60,7 +60,7 @@ static mut VIEWS: ViewStorage<1> = ViewStorage::new();
 static mut DECKS: DeckStorage<1> = DeckStorage::new();
 static mut LINKS: LinkStorage<2> = LinkStorage::new();
 static mut MEMBERS: nest::MemberStorage<1> = nest::MemberStorage::new();
-static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
+static mut NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
 static mut PAID: SharedPeers<1> = SharedPeers::new();
 static mut PENDING: MaybeUninit<Peer> = MaybeUninit::uninit();
 static ISSUED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
@@ -122,7 +122,7 @@ fn take<T>(slot: &TurnLock<Option<T>>) -> T {
 fn offer(owner: &mut Custody<'_, '_>, slot: &'static mut MaybeUninit<Peer>) -> &'static Peer {
     let mut scratch = SharedAssociations::<2>::new();
     let plan = owner.prepare_shared_offer::<0, 1, _>(&mut scratch).unwrap();
-    unsafe { owner.share_installed_context::<0, 1, 3>(plan, uefi_fixture::target(), slot) }.unwrap()
+    unsafe { owner.share_installed_deck::<0, 1, 3>(plan, uefi_fixture::target(), slot) }.unwrap()
 }
 
 pub(super) fn exercise(
@@ -139,7 +139,7 @@ pub(super) fn exercise(
     TARGET.store(target as usize, Release);
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
-            Nest::new(
+            NestStorage::new(
                 &mut *(&raw mut SPANS),
                 &mut *(&raw mut MAPS),
                 &mut *(&raw mut VIEWS),
@@ -333,7 +333,7 @@ fn dispatch(_: &'static ()) -> ! {
         assert_eq!(native_root(), target);
         participation::attach_in(room, set, input.binding).unwrap();
         let unit = unsafe {
-            create_with_context_permit(units, kernel_unit, input.binding, input.permit, None)
+            create_with_deck_permit(units, kernel_unit, input.binding, input.permit, None)
         }
         .unwrap();
         unsafe { founding.withdraw() }.unwrap();

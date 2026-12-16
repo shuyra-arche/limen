@@ -1,11 +1,11 @@
-//! One owner for unpublished Unit, Cage and Context material. Immediate and
+//! One owner for unpublished Unit, Cage and Deck material. Immediate and
 //! recoverable construction use the same publication and return rules.
 
 use super::{Error, UnitPool};
 use crate::{
     basis::{
         cage::{self, CageOwner, PreparedCage},
-        nest::{DeckLocator, PreparedSeat},
+        nest::PreparedSeat,
         unit::{ExecutionMemory, Origin, UnitId, UnitReservation},
     },
     cross::{continuation::KernelBinding, custody::internal::Binding},
@@ -45,16 +45,12 @@ impl Materials {
             memory: None,
         };
         match memory
-            .map(|native| {
-                held.access(native.logical.state())
-                    .expect("Nest owner")
-                    .prepare_execution(native.logical, materials.unit.id)
-            })
+            .map(|native| native.logical.prepare_seat(held, materials.unit.id))
             .transpose()
         {
             Ok(prepared) => materials.memory = prepared,
             Err(error) => {
-                materials.cancel(held, units, None);
+                materials.cancel(held, units);
                 return Err(error.into());
             }
         }
@@ -74,9 +70,9 @@ impl Materials {
             .map_err(Error::from)
     }
 
-    /// All authority, origins and native projections were revalidated and the
+    /// All authority, origins and native View effects were revalidated and the
     /// original Cage was bound in this joint Turn. Consume the preparation to
-    /// publish Context membership and the Unit without another fallible step.
+    /// publish Deck membership and the Unit without another fallible step.
     pub(super) fn publish(
         self,
         held: &mut TurnAccess<'_>,
@@ -86,12 +82,9 @@ impl Materials {
         origin: Origin,
     ) -> (UnitId, Option<CageOwner>) {
         if let Some(prepared) = self.memory {
-            let native = memory.expect("original Context");
-            let reference = held
-                .access(native.logical.state())
-                .expect("Nest owner")
-                .publish_execution(prepared);
-            binding.memory = ExecutionMemory::Context { reference, native };
+            let native = memory.expect("original Deck");
+            let reference = prepared.publish(held);
+            binding.memory = ExecutionMemory::Deck { reference, native };
         }
         let unit = held
             .access(&units.state)
@@ -101,16 +94,9 @@ impl Materials {
         (unit, fresh_cage)
     }
 
-    pub(super) fn cancel(
-        self,
-        held: &mut TurnAccess<'_>,
-        units: &UnitPool,
-        memory: Option<DeckLocator>,
-    ) {
+    pub(super) fn cancel(self, held: &mut TurnAccess<'_>, units: &UnitPool) {
         if let Some(prepared) = self.memory {
-            held.access(memory.expect("original Context").state())
-                .expect("Nest owner")
-                .cancel_execution(prepared);
+            prepared.cancel(held);
         }
         if let Some(cage) = self.cage {
             cage.cancel(held);

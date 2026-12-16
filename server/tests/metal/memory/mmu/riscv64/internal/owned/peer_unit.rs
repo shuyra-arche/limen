@@ -16,7 +16,7 @@ use {
             admission,
             continuation::{Current, ending},
             custody::internal::{Binding, SharedAssociations, SharedPeers},
-            founding::create_with_context_permit,
+            founding::create_with_deck_permit,
             occupancy::{self, leave, peer, prepared},
             participation,
         },
@@ -33,7 +33,7 @@ struct Input {
     kernel: QualifiedRoot<CellPage>,
     firmware: Range<usize>,
     run: Run,
-    context_supply: &'static PendPool<DeckPermit>,
+    deck_supply: &'static PendPool<DeckPermit>,
 }
 
 struct Run {
@@ -70,7 +70,7 @@ struct High {
     kernel: Usage<'static, 'static, CellPage>,
     firmware: Range<usize>,
     run: Run,
-    context_supply: &'static PendPool<DeckPermit>,
+    deck_supply: &'static PendPool<DeckPermit>,
 }
 
 /// Both roots install the same exclusively owned stack bytes, not two copies
@@ -202,7 +202,7 @@ fn offer(owner: &mut Custody<'_, '_>, slot: &'static mut MaybeUninit<Peer>) -> &
         .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut scratch)
         .unwrap();
     unsafe {
-        owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
+        owner.share_installed_deck::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
             prepared,
             smp::peer(),
             slot,
@@ -218,7 +218,7 @@ pub(super) fn check(
     boot: &mut Boot<'_>,
     range: PhysicalRange,
     permit: HoldingAccess<DeckPermit>,
-    context_supply: &'static PendPool<DeckPermit>,
+    deck_supply: &'static PendPool<DeckPermit>,
 ) {
     let original = tree.allowance.balance().unwrap();
     let mut kernel = Tree {
@@ -251,7 +251,7 @@ pub(super) fn check(
     let input = Input {
         kernel: root,
         firmware: boot.device_tree().unwrap(),
-        context_supply,
+        deck_supply,
         run: Run {
             kernel_satp,
             target_satp,
@@ -487,7 +487,7 @@ pub(super) fn start_high(processor: usize, _: usize) -> ! {
         kernel,
         firmware,
         run,
-        context_supply,
+        deck_supply,
     } = input.unwrap();
     let native = describe(&firmware);
     // This original CPU is the only accessor. The control is not on the
@@ -504,7 +504,7 @@ pub(super) fn start_high(processor: usize, _: usize) -> ! {
             kernel,
             firmware,
             run,
-            context_supply,
+            deck_supply,
         }))
     };
     unsafe {
@@ -533,18 +533,18 @@ fn publish_home(
     static CLOSE: DeckClose = DeckClose::new();
     static mut ROOTS: ObjectRoots<1> = ObjectRoots::new();
     static OWNER: NestClose = NestClose::with_roots(unsafe { &mut *(&raw mut ROOTS) });
-    static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
+    static mut NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
     static mut SPANS: SpanStorage<0> = SpanStorage::new();
-    static mut MAPPINGS: MemoStorage<0> = MemoStorage::new();
+    static mut MEMOS: MemoStorage<0> = MemoStorage::new();
     static mut VIEWS: ViewStorage<0> = ViewStorage::new();
     static mut DECKS: DeckStorage<1> = DeckStorage::new();
     static mut LINKS: LinkStorage<1> = LinkStorage::new();
     static mut EFFECTS: Effects<0> = Effects::new();
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
-            Nest::new(
+            NestStorage::new(
                 &mut *(&raw mut SPANS),
-                &mut *(&raw mut MAPPINGS),
+                &mut *(&raw mut MEMOS),
                 &mut *(&raw mut VIEWS),
                 &mut *(&raw mut DECKS),
                 &mut *(&raw mut LINKS),
@@ -572,12 +572,12 @@ fn run_high(_: &'static ()) -> ! {
         kernel,
         firmware,
         run,
-        context_supply,
+        deck_supply,
     } = unsafe { (&raw mut HIGH_RUNTIME).read().assume_init() };
     let execution = smp::execution();
     inspect_dispatcher(execution);
     high_permissions();
-    let mut kernel = publish_home(kernel, context_supply);
+    let mut kernel = publish_home(kernel, deck_supply);
     let (target, permit) = (run.binding, run.permit);
     drive(execution, &mut Predecessor::Owned(&mut kernel), run);
     ORDINARY_DONE.store(1, Release);
@@ -767,7 +767,7 @@ fn check_funded_peer(
         unsafe { funded::PreparedFund::new(timer, timing, config, sign, &mut *(&raw mut PERIODS)) }
             .unwrap();
     let home = kernel.execution_binding();
-    let fund = unsafe { funded::attach_fund_in_context(room, set, prepared, home) }.unwrap();
+    let fund = unsafe { funded::attach_fund_in_deck(room, set, prepared, home) }.unwrap();
     let original_root = Context::current().unwrap();
     let offered = wait_offer();
     let mut installation = unsafe { kernel.bind_successor(home, target, offered) }.unwrap();
@@ -1365,10 +1365,9 @@ fn drive(execution: &'static Resident, kernel: &mut Predecessor<'_, '_, '_>, run
             );
             participation::attach_in(&execution.room, &execution.dispatchers, binding).unwrap();
         }
-        let unit = unsafe {
-            create_with_context_permit(&execution.units, unit_body, binding, permit, None)
-        }
-        .unwrap();
+        let unit =
+            unsafe { create_with_deck_permit(&execution.units, unit_body, binding, permit, None) }
+                .unwrap();
         unsafe { target.withdraw() }.unwrap();
         observe(kernel_satp, REPLACEMENT.0[0]);
         unit

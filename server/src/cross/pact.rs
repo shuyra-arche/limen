@@ -68,7 +68,7 @@ pub fn prepare_flat_maintenance(
     mode: TurnMode,
 ) -> Result<CareRequestId, Error> {
     let source = HoldingSource::from(source).discover()?;
-    let original = flat.prepare_holding(expected)?;
+    let original = flat.prepare_slot(expected)?;
     let mut work = TurnWorkspace::<{ PAIR_MAINTENANCE_TURNS + 2 }>::new();
     let mut pins = [const { None }; 2 * HOLDING_PINS];
     let mut plan = work.plan_with_pins(&mut pins);
@@ -91,7 +91,7 @@ pub fn begin_flat_maintenance(
 ) -> Result<CareId, Error> {
     let successor = flat::maintenance_successor(ticket)?;
     let source = HoldingSource::from(source).discover()?;
-    let original = flat.prepare_holding(expected)?;
+    let original = flat.prepare_slot(expected)?;
     let mut work = TurnWorkspace::<{ PAIR_MAINTENANCE_TURNS + 2 }>::new();
     let mut pins = [const { None }; 2 * HOLDING_PINS];
     let mut plan = work.plan_with_pins(&mut pins);

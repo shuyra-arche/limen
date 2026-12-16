@@ -78,6 +78,6 @@ pub(super) fn cell_slots<const N: usize>(
     let mut pairs = stores.into_iter().zip(slots);
     core::array::from_fn(|_| {
         let (storage, slot) = pairs.next().unwrap();
-        &*slot.write(CellStorage::for_ordinary(storage).unwrap())
+        &*slot.write(CellStorage::for_general(storage).unwrap())
     })
 }

@@ -28,7 +28,7 @@ pub(super) fn dispatcher(
 ) -> Result<(ProcessorId, LocalExecution<'static, Occupancy>), Error> {
     room.check_scope(units.scope)?;
     check_dispatchers(room, dispatchers)?;
-    if units.profile != KernelProfile::Context {
+    if units.profile != KernelProfile::Deck {
         return Err(Error::Unsupported);
     }
     Ok(dispatchers.resident_dispatcher()?)
@@ -155,7 +155,7 @@ pub(super) fn original(
 > {
     let (binding, continuation) = units.live(unit)?;
     let actual = binding.memory.native().ok_or(Error::State)?;
-    if actual.original.id != target.original.id || actual.context() != target.context() {
+    if actual.original.id != target.original.id || actual.deck() != target.deck() {
         return Err(Error::State);
     }
     if binding.span.is_some() || binding.extension.is_some() || unsafe { continuation.suspended() }

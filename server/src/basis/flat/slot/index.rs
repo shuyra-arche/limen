@@ -79,8 +79,8 @@ impl SlotIndex {
 
     pub(in crate::basis::flat) fn original(&self, at: HeldAt) -> Result<&SlotRecord, Error> {
         self.entries
-            .get(at.holding.0)
-            .filter(|holding| Self::matches(at, holding))
+            .get(at.slot.0)
+            .filter(|slot| Self::matches(at, slot))
             .ok_or(Error::Gone)
     }
 
@@ -89,20 +89,20 @@ impl SlotIndex {
         at: HeldAt,
     ) -> Result<&mut SlotRecord, Error> {
         self.entries
-            .get_mut(at.holding.0)
-            .filter(|holding| Self::matches(at, holding))
+            .get_mut(at.slot.0)
+            .filter(|slot| Self::matches(at, slot))
             .ok_or(Error::Gone)
     }
 
-    fn matches(at: HeldAt, holding: &SlotRecord) -> bool {
-        at.in_scope(at.flat) && at.start == holding.range.start() && at.holding.1 == holding.serial
+    fn matches(at: HeldAt, slot: &SlotRecord) -> bool {
+        at.in_scope(at.flat) && at.start == slot.range.start() && at.slot.1 == slot.serial
     }
 
-    fn held_at(key: Key<FlatId>, holding: &SlotRecord) -> HeldAt {
+    fn held_at(key: Key<FlatId>, slot: &SlotRecord) -> HeldAt {
         HeldAt {
             flat: key.scope(),
-            start: holding.range.start(),
-            holding: SlotId(key, holding.serial),
+            start: slot.range.start(),
+            slot: SlotId(key, slot.serial),
         }
     }
 
@@ -122,15 +122,15 @@ impl SlotIndex {
                 Ordering::Equal
             }
         })?;
-        let (key, holding) = self
+        let (key, slot) = self
             .entries
             .published_at(slot.index())
             .expect("indexed SlotRecord");
         Some(SlotObservation {
-            held: Self::held_at(key, holding),
-            range: holding.range,
-            cell: holding.cell.id(),
-            physical: holding.cell.physical(),
+            held: Self::held_at(key, slot),
+            range: slot.range,
+            cell: slot.cell.id(),
+            physical: slot.cell.physical(),
         })
     }
 
@@ -139,17 +139,17 @@ impl SlotIndex {
         offset: PageOffset,
     ) -> Option<(HeldAt, &SlotRecord)> {
         let slot = self.tree.lower_bound(|slot| {
-            let (_, holding) = self
+            let (_, slot) = self
                 .entries
                 .published_at(slot.index())
                 .expect("indexed SlotRecord");
-            offset.cmp(&holding.range.start())
+            offset.cmp(&slot.range.start())
         })?;
-        let (key, holding) = self
+        let (key, slot) = self
             .entries
             .published_at(slot.index())
             .expect("indexed SlotRecord");
-        Some((Self::held_at(key, holding), holding))
+        Some((Self::held_at(key, slot), slot))
     }
 
     fn position(&self, range: PageRange) -> Result<Insertion, Error> {
@@ -183,7 +183,7 @@ impl SlotIndex {
         let at = HeldAt {
             flat: key.scope(),
             start: range.start(),
-            holding: SlotId(key, serial),
+            slot: SlotId(key, serial),
         };
         Ok(SlotInsertion {
             at,
@@ -196,20 +196,20 @@ impl SlotIndex {
         &mut self,
         _turn: FlatTurn<'held>,
         insertion: SlotInsertion<'held>,
-        holding: SlotRecord,
+        slot: SlotRecord,
     ) -> HeldAt {
         let at = insertion.at;
-        let SlotId(key, serial) = at.holding;
-        assert_eq!(holding.range, insertion.range);
-        assert_eq!(holding.serial, serial);
+        let SlotId(key, serial) = at.slot;
+        assert_eq!(slot.range, insertion.range);
+        assert_eq!(slot.serial, serial);
         assert_eq!(self.entries.next_key(), Ok(key));
         assert_eq!(Generation::next(self.last), Some(serial));
         // A prior deletion can rotate the tree without advancing its issue serial.
         let position = self
-            .position(holding.range)
+            .position(slot.range)
             .expect("preflighted SlotRecord interval");
         let reservation = self.entries.reserve().expect("preflighted SlotRecord slot");
-        assert!(self.entries.publish(reservation, holding).is_ok());
+        assert!(self.entries.publish(reservation, slot).is_ok());
         self.tree.insert(key.slot(), position);
         self.last = Some(serial);
         at
@@ -263,14 +263,14 @@ impl SlotIndex {
             original.residence().is_none(),
             "settle original content before removing its SlotRecord"
         );
-        let key = expected.holding.0;
+        let key = expected.slot.0;
         self.tree.remove(key.slot());
         self.entries.detach(key).expect("original SlotRecord");
-        let (reclamation, holding) = self.entries.reclaim(key).expect("detached SlotRecord");
+        let (reclamation, slot) = self.entries.reclaim(key).expect("detached SlotRecord");
         self.entries
             .release(reclamation)
             .expect("settled SlotRecord");
-        holding.cell
+        slot.cell
     }
 }
 

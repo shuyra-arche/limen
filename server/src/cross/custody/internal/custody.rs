@@ -9,8 +9,8 @@ use {
             cage::Published,
             cell::table::CellPage,
             nest::{
-                DeckId, DeckPermit, DeckPublication, Error, Nest, NestDestination, NestLocator,
-                NestManagement, NestOwner, Phase, Qualification,
+                DeckId, DeckPermit, DeckPublication, Error, NestDestination, NestLocator,
+                NestManagement, NestOwner, NestStorage, Phase, Qualification,
             },
             pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
@@ -126,7 +126,7 @@ impl<'c, 's> Custody<'c, 's> {
         peer: &'static metal::memory::mmu::internal::Peer,
     ) -> Result<metal::memory::mmu::internal::SharedInstallation<'static, 'local, 's>, Error> {
         let original = self.execution_binding();
-        if original.original.id != home.original.id || home.context() == target.context() {
+        if original.original.id != home.original.id || home.deck() == target.deck() {
             return Err(Error::Scope);
         }
         let (_, installed) = self.payload.root.installed().ok_or(Error::Scope)?;
@@ -214,13 +214,13 @@ impl<'c, 's> Custody<'c, 's> {
         query(self.binding(), &self.payload.root)
     }
     pub fn observe_deck(&self, id: DeckId) -> Result<super::super::RootObservation, Error> {
-        if id != self.context() {
+        if id != self.deck() {
             return Err(Error::Scope);
         }
         self.binding().state().acquire(|state| {
-            state.check_custody(id, self.position())?;
+            state.deck(id)?.check_custody(self.position())?;
             Ok(super::super::RootObservation {
-                phase: state.deck_phase(id)?,
+                phase: state.deck(id)?.phase(),
                 root: self.payload.root.root_id(),
             })
         })?
@@ -232,7 +232,7 @@ enum Destination<'a> {
     Existing(HoldingAccess<NestManagement>),
 }
 struct AdmittedUsage {
-    context: DeckId,
+    deck: DeckId,
     position: Slot,
     source: SourceUse,
     permit: HoldingAccess<DeckPermit>,
@@ -243,13 +243,13 @@ struct AdmittedUsage {
 impl AdmittedUsage {
     fn custody<'c, 's, const E: usize>(
         &self,
-        nest: &'static Nest,
+        nest: &'static NestStorage,
         root: Usage<'c, 's, CellPage>,
         effects: &'static mut Effects<E>,
     ) -> Custody<'c, 's> {
         Custody::new(
-            NestLocator::new(nest, self.context.nest()),
-            self.context,
+            NestLocator::new(nest, self.deck.nest()),
+            self.deck,
             self.position,
             Material {
                 root,
@@ -261,7 +261,7 @@ impl AdmittedUsage {
     }
 }
 
-impl Nest {
+impl NestStorage {
     /// Adopt the actual Usage. Rejection returns both original linear inputs.
     pub fn publish<'c, 's, const E: usize>(
         &'static self,
@@ -351,21 +351,21 @@ impl Nest {
                 Destination::Existing(grant) => {
                     let nest = grant.resolve_distribution(held).map_err(Error::Pend)?.id();
                     let state = held.access(&self.state).expect("Nest");
-                    let record = state.record(nest)?;
+                    let record = state.nest(nest)?;
                     if record.phase != Phase::Living {
                         return Err(Error::Shut);
                     }
-                    if !root.supports_window(super::range(record.domain.ok_or(Error::State)?)) {
+                    if !root.supports_window(super::range(record.window().ok_or(Error::State)?)) {
                         return Err(Error::Scope);
                     }
                     nest
                 }
             };
             let state = held.access(&self.state).expect("Nest");
-            let context = state.next_deck(nest)?;
+            let deck = state.next_deck(nest)?;
             let association = state.prepare_link()?;
-            let original = source.prepare(held, context)?;
-            let role = DeckPermit::fixed_management(context);
+            let original = source.prepare(held, deck)?;
+            let role = DeckPermit::fixed_management(deck);
             let (permit, revoker, object) = match destination {
                 Destination::New(position) => {
                     let (object, grant, revoker) =
@@ -381,10 +381,10 @@ impl Nest {
             original.install(held, native);
             let state = held.access(&self.state).expect("Nest");
             let position = Slot::new(0).expect("local custody");
-            state.publish_context(context, position);
+            state.publish_deck(deck, position);
             state.attach_link(association, original.id, None);
             Ok(AdmittedUsage {
-                context,
+                deck,
                 position,
                 source: original,
                 permit,
@@ -429,7 +429,7 @@ impl Custody<'_, '_> {
             let candidate = self
                 .locator()
                 .state()
-                .acquire(|state| state.stack_candidate(remaining, bytes))??;
+                .acquire(|state| state.address().stack_candidate(remaining, bytes))??;
             let Some(end) = self.payload.root.private_conflict(super::range(candidate)) else {
                 break candidate;
             };
@@ -467,7 +467,7 @@ impl Custody<'_, '_> {
     pub(crate) fn check_span_reservation(&self, range: NestRange) -> Result<(), Error> {
         check_span_alignment(range)?;
         self.locator().state().acquire(|state| {
-            let record = state.record(self.id())?;
+            let record = state.nest(self.id())?;
             if record.phase != Phase::Living {
                 return Err(Error::Shut);
             }
@@ -519,11 +519,11 @@ impl Custody<'_, '_> {
         }
         check_span_alignment(range)?;
         self.locator().state().acquire(|state| {
-            if state.record(self.id())?.phase == Phase::Draining {
+            if state.nest(self.id())?.phase == Phase::Draining {
                 return Err(Error::Shut);
             }
             placement.check(state, self.id(), range)?;
-            state.allows_new_effect(range)?;
+            state.address().allows_new_effect(range)?;
             if placement == Placement::Standalone {
                 state.check_reservation(range)?;
             }
@@ -615,7 +615,7 @@ impl Custody<'_, '_> {
     }
 
     /// Start removing the deepest empty owned table on this path.
-    /// No Span or ordinary Mapping authority is manufactured here.
+    /// No Span or ordinary Memo authority is manufactured here.
     ///
     /// # Safety
     /// Keep the original local native context and its actual table RAM
@@ -630,7 +630,7 @@ impl Custody<'_, '_> {
             return Err(Error::Busy);
         }
         self.locator().state().acquire(|state| {
-            if state.record(self.id())?.phase == Phase::Draining {
+            if state.nest(self.id())?.phase == Phase::Draining {
                 return Err(Error::Shut);
             }
             Ok(())
@@ -654,4 +654,166 @@ fn check_span_alignment(range: NestRange) -> Result<(), Error> {
         return Err(Error::Scope);
     }
     Ok(())
+}
+
+use super::root::{OriginalRoot, RootCustody};
+use crate::basis::nest::{DeckOperation, DeckRights};
+use metal::memory::mmu::internal::QualifiedRoot;
+impl Custody<'_, '_> {
+    /// Publish a logical environment with no ordinary Views or processor
+    /// associations. The trusted owner supplies a previously withdrawn or
+    /// never-installed original tree. Rejection returns that same owner.
+    pub fn create_deck(
+        &mut self,
+        root: QualifiedRoot<CellPage>,
+        initial: DeckPublication,
+        mode: TurnMode,
+    ) -> Result<
+        (RootCustody, HoldingAccess<DeckPermit>, BranchRevoker),
+        (QualifiedRoot<CellPage>, Error),
+    > {
+        self.create_managed_deck(
+            root,
+            initial,
+            const {
+                DeckRights::new(&[DeckOperation::Inspect, DeckOperation::Shut])
+                    .expect("valid Deck rights")
+            },
+            mode,
+        )
+    }
+
+    /// Publish the original tree and the first management grant together,
+    /// explicitly enabling delegation of fixed-local Unit admission.
+    pub fn create_bindable_deck(
+        &mut self,
+        root: QualifiedRoot<CellPage>,
+        initial: DeckPublication,
+        mode: TurnMode,
+    ) -> Result<
+        (RootCustody, HoldingAccess<DeckPermit>, BranchRevoker),
+        (QualifiedRoot<CellPage>, Error),
+    > {
+        self.create_managed_deck(
+            root,
+            initial,
+            const {
+                DeckRights::new(&[
+                    DeckOperation::Inspect,
+                    DeckOperation::Shut,
+                    DeckOperation::AdmitUnit,
+                ])
+                .expect("valid Deck rights")
+            },
+            mode,
+        )
+    }
+
+    /// Opt in to independently delegated Unit and ordinary view admission.
+    pub fn create_projectable_deck(
+        &mut self,
+        root: QualifiedRoot<CellPage>,
+        initial: DeckPublication,
+        mode: TurnMode,
+    ) -> Result<
+        (RootCustody, HoldingAccess<DeckPermit>, BranchRevoker),
+        (QualifiedRoot<CellPage>, Error),
+    > {
+        self.create_managed_deck(
+            root,
+            initial,
+            const {
+                DeckRights::new(&[
+                    DeckOperation::Inspect,
+                    DeckOperation::Shut,
+                    DeckOperation::AdmitUnit,
+                    DeckOperation::Project,
+                ])
+                .expect("valid Deck rights")
+            },
+            mode,
+        )
+    }
+
+    /// Also delegate changes to existing fixed-local view revisions.
+    pub fn create_editable_deck(
+        &mut self,
+        root: QualifiedRoot<CellPage>,
+        initial: DeckPublication,
+        mode: TurnMode,
+    ) -> Result<
+        (RootCustody, HoldingAccess<DeckPermit>, BranchRevoker),
+        (QualifiedRoot<CellPage>, Error),
+    > {
+        self.create_managed_deck(
+            root,
+            initial,
+            const {
+                DeckRights::new(&[
+                    DeckOperation::Inspect,
+                    DeckOperation::Shut,
+                    DeckOperation::AdmitUnit,
+                    DeckOperation::Project,
+                    DeckOperation::Protect,
+                ])
+                .expect("valid Deck rights")
+            },
+            mode,
+        )
+    }
+
+    /// Issue an explicit initial management grant for this new Deck. It
+    /// must carry Shut so the recipient can close admission. Narrower
+    /// operation holdings can be derived after publication.
+    pub fn create_managed_deck(
+        &mut self,
+        root: QualifiedRoot<CellPage>,
+        initial: DeckPublication,
+        rights: DeckRights,
+        mode: TurnMode,
+    ) -> Result<
+        (RootCustody, HoldingAccess<DeckPermit>, BranchRevoker),
+        (QualifiedRoot<CellPage>, Error),
+    > {
+        if !rights.contains(DeckOperation::Shut) || rights.contains(DeckOperation::Associate) {
+            return Err((root, Error::Scope));
+        }
+        let qualification = self.qualification();
+        let locator = self.locator();
+        let mut original = Some(root);
+        let mut space = TurnWorkspace::<6>::new();
+        let mut plan = space.plan();
+        plan.insert(locator.state()).expect("Nest");
+        if let Err(error) = qualification.plan(&mut plan) {
+            return Err((original.take().unwrap(), error));
+        }
+        if let Err(error) = self.nest().plan_origin(&mut plan) {
+            return Err((original.take().expect("original root"), error));
+        }
+        initial.plan(&mut plan);
+        let result = plan
+            .acquire(mode, |held| {
+                qualification.check_open(held)?;
+                let id = held
+                    .access(locator.state())
+                    .expect("Nest")
+                    .prepare_deck(locator.id())?;
+                let (grant, revoker) =
+                    initial.publish(self.nest(), held, DeckPermit { id, rights })?;
+                let position = Slot::new(0).expect("one original root");
+                held.access(locator.state())
+                    .expect("Nest")
+                    .publish_deck(id, position);
+                let custody = super::super::Custody::new(
+                    locator,
+                    id,
+                    position,
+                    OriginalRoot::frozen(original.take().expect("original root"), qualification),
+                );
+                Ok((custody, grant, revoker))
+            })
+            .map_err(Error::from)
+            .and_then(core::convert::identity);
+        result.map_err(|error| (original.expect("rejected root"), error))
+    }
 }

@@ -96,11 +96,11 @@ impl<const N: usize> Stacks<N> {
         Ok(())
     }
 
-    pub(crate) fn allows(&self, context: Option<DeckId>) -> bool {
+    pub(crate) fn allows(&self, deck: Option<DeckId>) -> bool {
         self.storage
             .iter()
             .zip(&self.mapped)
-            .all(|(slot, mapping)| allows(slot, mapping, context))
+            .all(|(slot, mapping)| allows(slot, mapping, deck))
     }
 
     pub const fn new() -> Self {
@@ -133,9 +133,9 @@ struct Mapping {
     view: ViewId,
     range: Range<usize>,
 }
-fn allows(slot: &Storage, mapping: &Option<Mapping>, context: Option<DeckId>) -> bool {
+fn allows(slot: &Storage, mapping: &Option<Mapping>, deck: Option<DeckId>) -> bool {
     match mapping {
-        Some(mapping) => Some(mapping.view.context()) == context,
+        Some(mapping) => Some(mapping.view.deck()) == deck,
         None => slot.supplied.is_some(),
     }
 }
@@ -149,7 +149,7 @@ fn install(
         || !range.end.is_multiple_of(16)
         || mapped.iter().flatten().any(|m| {
             m.view == view
-                || (m.view.context() == view.context()
+                || (m.view.deck() == view.deck()
                     && range.start < m.range.end
                     && m.range.start < range.end)
         })
@@ -303,12 +303,12 @@ impl StackPool {
         }
     }
 
-    pub(super) fn claim(&mut self, context: Option<DeckId>) -> Result<StackLease, Error> {
+    pub(super) fn claim(&mut self, deck: Option<DeckId>) -> Result<StackLease, Error> {
         // A private stack at the head cannot prevent another Deck
         // from claiming a compatible continuation farther down the list.
         let mut previous: Option<usize> = None;
         let mut index = self.free.ok_or(Error::Capacity)?;
-        while !allows(&self.supply[index], &self.mapped[index], context) {
+        while !allows(&self.supply[index], &self.mapped[index], deck) {
             previous = Some(index);
             index = self.next[index].ok_or(Error::Custody)?;
         }

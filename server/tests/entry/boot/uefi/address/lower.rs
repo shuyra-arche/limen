@@ -10,7 +10,7 @@ use {
         basis::{
             nest::{
                 self, DeckClose, DeckPermit, DeckPublication, DeckStorage, LinkStorage,
-                MemoStorage, Nest, NestClose, NestDestination, SpanStorage, ViewStorage,
+                MemoStorage, NestClose, NestDestination, NestStorage, SpanStorage, ViewStorage,
             },
             pend::{HoldingSlot, RootSupply},
         },
@@ -57,7 +57,7 @@ static mut MAPS: MemoStorage<1> = MemoStorage::new();
 static mut VIEWS: ViewStorage<1> = ViewStorage::new();
 static mut DECKS: DeckStorage<1> = DeckStorage::new();
 static mut LINKS: LinkStorage<1> = LinkStorage::new();
-static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
+static mut NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
 
 #[inline(never)]
 pub(super) fn adopt(plan: &mut Plan, upper: &'static mut Custody<'static, 'static>) -> ! {
@@ -70,7 +70,7 @@ pub(super) fn adopt(plan: &mut Plan, upper: &'static mut Custody<'static, 'stati
     assert_eq!(original.ttbr0, plan.lower as u64);
     assert_eq!(original.ttbr1, plan.formal as u64);
     assert_eq!(
-        upper.observe_deck(upper.context()).unwrap().root,
+        upper.observe_deck(upper.deck()).unwrap().root,
         Some(plan.tree.nodes[3].id)
     );
 
@@ -216,7 +216,7 @@ pub(super) fn adopt(plan: &mut Plan, upper: &'static mut Custody<'static, 'stati
 
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
-            Nest::new(
+            NestStorage::new(
                 &mut *(&raw mut SPANS),
                 &mut *(&raw mut MAPS),
                 &mut *(&raw mut VIEWS),
@@ -240,10 +240,10 @@ pub(super) fn adopt(plan: &mut Plan, upper: &'static mut Custody<'static, 'stati
         .ok()
         .unwrap();
     assert_eq!(
-        lower.observe_deck(lower.context()).unwrap().root,
+        lower.observe_deck(lower.deck()).unwrap().root,
         Some(root.id)
     );
-    assert_ne!(lower.context(), upper.context());
+    assert_ne!(lower.deck(), upper.deck());
     let page = |start| {
         NestRange::new(
             NestAddress::new(start),

@@ -6,7 +6,7 @@ use super::{
 
 use crate::basis::{
     flat::BoundSource,
-    nest::view::PROJECTION_TURNS,
+    nest::view::VIEW_TURNS,
     unit::{End, FaultReason, fault::WaitPhase},
 };
 use crate::{
@@ -55,9 +55,9 @@ impl<'a> Parked<'a> {
             let b = u.live_binding(original)?;
             b.memory
                 .reference()
-                .filter(|m| m.context() == self.wait.notice.target.context)
+                .filter(|m| m.deck() == self.wait.notice.target.deck)
                 .and(b.memory.native())
-                .filter(|native| native.context() == self.wait.notice.target.context)
+                .filter(|native| native.deck() == self.wait.notice.target.deck)
                 .ok_or(Error::Gone)
         })?
     }
@@ -145,7 +145,7 @@ impl<'a> Parked<'a> {
         let result = binding
             .logical
             .owner()
-            .with_recovery_ready::<{ 7 + PROJECTION_TURNS + pend::CHAIN_TURNS }, _>(
+            .with_recovery_ready::<{ 7 + VIEW_TURNS + pend::CHAIN_TURNS }, _>(
                 self.wait.notice.attempt,
                 TurnMode::Slow,
                 |plan| {
@@ -218,7 +218,7 @@ impl<'a> Parked<'a> {
         let result = binding
             .logical
             .owner()
-            .with_recovery_ready::<{ 5 + PROJECTION_TURNS + pend::CHAIN_TURNS }, _>(
+            .with_recovery_ready::<{ 5 + VIEW_TURNS + pend::CHAIN_TURNS }, _>(
                 self.wait.notice.attempt,
                 TurnMode::Slow,
                 |plan| {
@@ -249,7 +249,7 @@ impl<'a> Parked<'a> {
                         || !b.affinity.fixed(id)
                         || b.memory
                             .reference()
-                            .is_none_or(|m| m.context() != binding.context())
+                            .is_none_or(|m| m.deck() != binding.deck())
                         || !unsafe { local.permits_fault_resume(frame, self.wait.report, native) }
                     {
                         return Err(Error::Protection);

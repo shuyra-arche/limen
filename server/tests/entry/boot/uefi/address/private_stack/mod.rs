@@ -12,7 +12,7 @@ use {
                 CellObject, CellPermit, CellReturn, CellStorage, Rights, UseReceiver, UseRequest,
                 UseStorage,
             },
-            nest::{Nest, Placement, ViewId, ViewPhase, ViewProgress},
+            nest::{NestStorage, Placement, ViewId, ViewPhase, ViewProgress},
             pend::{HoldingAccess, HoldingSlot, RootSupply, initial::InitialSpend},
         },
         cross::custody::internal::Custody,
@@ -66,7 +66,7 @@ pub(super) struct Mapping {
 }
 
 impl Mapping {
-    fn check_retained(&self, nest: &Nest) {
+    fn check_retained(&self, nest: &NestStorage) {
         assert_eq!(
             nest.observe_view(self.view).unwrap().phase,
             ViewPhase::Active
@@ -146,7 +146,7 @@ pub(super) fn map(
         .unwrap();
     assert!(window.covers(physical));
     let storage = unsafe {
-        (&mut *(&raw mut CELL)).write(CellStorage::for_ordinary(&mut *(&raw mut USES)).unwrap())
+        (&mut *(&raw mut CELL)).write(CellStorage::for_general(&mut *(&raw mut USES)).unwrap())
     };
     let (object, cell, _) = unsafe {
         ordinary_ram::publish_shared(
@@ -164,7 +164,7 @@ pub(super) fn map(
     };
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(BYTES)).unwrap();
     let request = UseRequest::for_admitted(
-        custody.context(),
+        custody.deck(),
         custody.qualification().id(),
         Rights::READ_WRITE,
     );
@@ -178,15 +178,17 @@ pub(super) fn map(
         .unwrap();
     let access = ACCESS.prepare(grant, bytes, request, Fast).unwrap();
     let view = unsafe { custody.map(reserved, address, &ACCESS, access, Fast) }.unwrap();
-    assert!((0..8).any(
-        |_| unsafe { custody.advance_projection(view, Fast) }.unwrap() == ViewProgress::Active
-    ));
+    assert!(
+        (0..8)
+            .any(|_| unsafe { custody.advance_view(view, Fast) }.unwrap() == ViewProgress::Active)
+    );
     let memo = custody
         .nest()
-        .memo_at(custody.id(), NestAddress::new(STACK))
+        .locate(custody.id())
+        .memo_at(NestAddress::new(STACK))
         .unwrap()
         .unwrap();
-    assert_eq!(memo.id, view.mapping());
+    assert_eq!(memo.id, view.memo());
     assert_eq!(memo.range, stack);
     assert_eq!(memo.placement, Placement::Reserved(reserved));
     assert_eq!(memo.target.cell, cell);
@@ -239,7 +241,8 @@ pub(super) fn map(
     assert_eq!(
         custody
             .nest()
-            .memo_at(custody.id(), NestAddress::new(GUARD))
+            .locate(custody.id())
+            .memo_at(NestAddress::new(GUARD))
             .unwrap(),
         None
     );

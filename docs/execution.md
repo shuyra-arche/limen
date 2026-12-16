@@ -92,7 +92,7 @@ dispatch and uses a `processor::treaty::LaunchRecord` for each secondary
 processor. An uncertain wake retains the record and its original supplies.
 
 Establishment requires an ordinary major Executor with a fixed Turn node
-supply. The Direct profile allows Cage and needs three nodes. The Context
+supply. The Direct profile allows Cage and needs three nodes. The Deck
 profile also retains Nest and needs four. The terminal commit uses one node
 each for Unit, Room and each retained binding owner. The original major can settle
 dormant and Ending Units before any Room participation. This profile keeps
@@ -177,7 +177,7 @@ The fixed-local profile uses `create_local` to bind each Unit to an exact
 installed Nest and optional Cage. Dispatch rechecks that Unit’s original
 Nest before admitting an occupancy. The matching End returns its reference.
 
-On RV64 a trusted image can instead use `create_migratable_in_context` for
+On RV64 a trusted image can instead use `create_migratable_in_deck` for
 ordinary integer cooperative execution on two named processors. The original
 Deck must be installed on the creator, and the second processor must have an
 exact live Peer published from that same Deck. The Unit retains its original
@@ -233,9 +233,9 @@ following Ready generation while the captured frame remains suspended.
 A later cooperative Yield cannot reuse that evidence.
 
 The Unit stores one `ExecutionMemory`: the trusted `Direct` profile or a
-`Context` with its original `ExecutionRef` and exact native association.
+`Deck` with its original `Seat` and exact native association.
 The logical reference and native association cannot be independently absent
-or replaced during the published Unit's lifetime. The Context owner still
+or replaced during the published Unit's lifetime. The Deck owner still
 owns logical state and Metal owns the actual installed machine state;
 dispatch revalidates both under the joint protection after any snapshot.
 `Direct` retains the trusted entry's actual resident code, stack and machine
@@ -246,10 +246,10 @@ custody and optional native segment supply remain independent relationships.
 
 A platform supplies a resident `creation::CreateSlot` for each simultaneous
 request or unacknowledged receipt. `prepare_unit` reserves an actual record,
-continuation stack, optional Cage and original Context membership. A Fresh Cage
-remains private through preparation. Existing Cage and Context bindings retain
+continuation stack, optional Cage and original Deck membership. A Fresh Cage
+remains private through preparation. Existing Cage and Deck bindings retain
 their original generations. `Current::prepare_delegated_child` captures the
-creator from the running occupancy and accepts the applicable Cage, Context
+creator from the running occupancy and accepts the applicable Cage, Deck
 and supervisor permissions. Publication rechecks those permissions and the
 admission gates.
 
@@ -263,7 +263,7 @@ next free candidate from an already reserved identity; neither is a live Unit.
 The accepted history owns both its immutable original request and its current
 Prepared, Published or Cancelled stage. An empty slot has no accepted history.
 Stage changes leave the larger request in resident storage. Immediate trusted
-creation shares the Unit, Cage and Context material publication and return
+creation shares the Unit, Cage and Deck material publication and return
 rules; its uninterrupted joint Turn does not need a request slot or temporary
 Existing Cage borrow.
 
@@ -407,28 +407,28 @@ Copy wait supply with a PULL observation of the same queue. Arm preflights
 distinct Pend use positions when more than one member uses the same branch,
 and releases all private reservations if the combined Arm fails.
 
-`WaitSource::NestAccessible` checks an exact Projection and revision with
-INSPECT on its Context. Event requires the native provider's committed
+`WaitSource::NestAccessible` checks an exact View and revision with
+INSPECT on its Deck. Event requires the native provider's committed
 Active revision and a joint recheck of its original Nest, Cell, Span,
 qualification and continuous grants. An Installing or Protecting revision
 remains pending. The original owner advances native work. A revision that
 leaves the selected condition before observation can yield SourceShut.
 
-`WaitSource::NestRecovery` checks INSPECT on the request's original Context.
+`WaitSource::NestRecovery` checks INSPECT on the request's original Deck.
 Both Published and Cancelled are terminal decisions and yield Event. Read
 the decision by its original attempt. A retry closes observation of the
 superseded attempt, and acknowledging the result can release its position
 after the original observation duties finish. Published and Accessible
 have separate completion points.
 
-`WaitSource::FlatHolding` and `WaitSource::FlatMaintenance` observe a receipt
+`WaitSource::FlatSlot` and `WaitSource::FlatMaintenance` observe a receipt
 by its exact request identity. Canceling an unfinished request still succeeds
 while it is observed, and the original position stays reserved until those
 observers settle. A terminal receipt remains available to its original
 reader while observations settle. Receipt acknowledgment is independent of
 the waiting Unit's native departure.
 
-`WaitSource::CellQuiescent` observes the Holding's original Cell, maintenance
+`WaitSource::CellQuiescent` observes the Slot's original Cell, maintenance
 round and synchronization boundary. The boundary is initial quiescence or
 quiescence after one exact exception access. Reopening, changing rounds or
 passing that boundary closes the condition. Obtaining a maintenance access
@@ -519,8 +519,8 @@ set after a notification or poll it periodically.
 `Room::withdraw_unstarted` releases a Ready admission before its first
 occupancy. For an ordinary cooperative Unit, `withdraw_ready` also accepts a
 yielded stack after the dispatcher settles the exact leave. Direct and
-Context-bound Units retain the same stack across resubmission. A Context-bound
-Unit also retains its ExecutionRef and any Cage binding. Its next dispatch
+Deck-bound Units retain the same stack across resubmission. A Deck-bound
+Unit also retains its Seat and any Cage binding. Its next dispatch
 rechecks the original memory environment, including Fixed projection
 qualification where applicable. An active extension lease, an RV64 fault
 binding or an asynchronously suspended native frame precludes this withdrawal.

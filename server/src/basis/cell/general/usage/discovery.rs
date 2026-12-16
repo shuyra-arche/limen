@@ -1,4 +1,4 @@
-//! Bounded discovery of original uses under a closed ordinary admission gate.
+//! Bounded discovery of original uses under a closed general admission gate.
 use super::record::UseState;
 
 use crate::basis::cell::care::CareId;
@@ -79,7 +79,7 @@ impl UseCursor {
         {
             return Err(Error::Scope);
         }
-        let record = state.ordinary()?.record()?;
+        let record = state.general()?.record()?;
         match (self.gate, record.admission) {
             (Gate::Shut { next }, Admission::Shut) => Ok(next),
             (Gate::Care(id), Admission::Maintaining(maintenance)) if maintenance.id == id => {
@@ -106,7 +106,7 @@ impl UseCursor {
             Gate::Shut { next: current } => *current = next,
             Gate::Care(_) => {
                 let Admission::Maintaining(maintenance) =
-                    &mut state.ordinary_mut()?.record_mut()?.admission
+                    &mut state.general_mut()?.record_mut()?.admission
                 else {
                     unreachable!("validated maintenance cursor");
                 };
@@ -118,7 +118,7 @@ impl UseCursor {
 
     fn position(&self, state: &mut State) -> Result<Position, Error> {
         let next = self.next(state)?;
-        let store = &state.ordinary()?.accesses;
+        let store = &state.general()?.uses;
         if next >= store.capacity() {
             return Ok(Position::End);
         }

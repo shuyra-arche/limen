@@ -98,12 +98,12 @@ impl ByteRequest {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let input = preparation.discover_access(id)?;
-        let region = input.region();
+        let slice = input.slice();
         let required = match op {
             Operation::Read => Rights::READ,
             Operation::Write(_) => Rights::WRITE,
         };
-        if region.bytes.length() != ByteLength::new(1)
+        if slice.bytes.length() != ByteLength::new(1)
             || !input.rights().covers(required)
             || !Rights::READ_WRITE.covers(input.rights())
         {
@@ -129,12 +129,12 @@ impl ByteRequest {
                 return Err(Error::Scope);
             }
             let state = held.access(&input.slot().0).expect("Cell");
-            let record = state.ordinary()?.record()?;
+            let record = state.general()?.record()?;
             let GeneralMaterial::Retained(storage) = &record.storage else {
                 return Err(Error::Access);
             };
             if !storage
-                .bytes_in(region.bytes)
+                .bytes_in(slice.bytes)
                 .is_some_and(|bytes| bytes.is_bare_range(input.physical()))
             {
                 return Err(Error::Scope);
@@ -146,7 +146,7 @@ impl ByteRequest {
             held.access(&self.state).expect("byte request").request = Request::Pending(Pending {
                 access,
                 registration,
-                range: region.bytes,
+                range: slice.bytes,
                 extent: input.physical(),
                 rights: input.rights(),
                 operation: Some(op),
@@ -217,7 +217,7 @@ impl ByteRequest {
                 .ok_or(Error::Scope)?;
             let id = {
                 let mut locked = cell.slot().locked(held);
-                let slot = cell.state(&mut locked)?.ordinary_mut()?;
+                let slot = cell.state(&mut locked)?.general_mut()?;
                 let record = slot.record()?;
                 if record.admission != Admission::Open {
                     return Err(Error::Shut);
@@ -231,7 +231,7 @@ impl ByteRequest {
                 {
                     return Err(Error::Scope);
                 }
-                slot.accesses.direct_position(cell.id())?
+                slot.uses.direct_position(cell.id())?
             };
             let target = Self::target(id);
             let control_use = authority.prepare_use(held, target.0)?;
@@ -242,9 +242,9 @@ impl ByteRequest {
                 let mut locked = cell.slot().locked(held);
                 cell.state(&mut locked)
                     .expect("preflighted Cell")
-                    .ordinary_mut()
-                    .expect("preflighted ordinary Cell")
-                    .accesses
+                    .general_mut()
+                    .expect("preflighted general Cell")
+                    .uses
                     .publish_direct(id, range, required, target)
             };
             let registration = control_use.publish(held);
@@ -333,7 +333,7 @@ impl ByteRequest {
                 return Err(Error::Scope);
             };
             let run = live && source_open && consumer_open && p.access.admission_open(&cell)?;
-            let storage = &cell.state.ordinary()?.record()?.storage;
+            let storage = &cell.state.general()?.record()?.storage;
             let GeneralMaterial::Retained(storage) = storage else {
                 return Err(Error::Access);
             };

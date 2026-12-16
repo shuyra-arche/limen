@@ -10,7 +10,7 @@ use core::{
 use {
     limen_server::{
         basis::{
-            nest::{DeckPermit, Nest},
+            nest::{DeckPermit, NestStorage},
             pend::HoldingAccess,
             room::{Admissions, Occupancy, Participants, Room},
             unit::{End, Lifecycle, Stacks, UnitRecord},
@@ -19,7 +19,7 @@ use {
             admission,
             continuation::{Current, KernelBinding, UnitPool, ending},
             custody::internal::{Binding, Custody},
-            founding::create_with_context_permit,
+            founding::create_with_deck_permit,
             occupancy::{self, entry, leave, prepared},
             participation::{self, establishment::establish_in},
         },
@@ -47,7 +47,7 @@ struct Execution {
     native: Native,
     permit: HoldingAccess<DeckPermit>,
     mapping: Mapping,
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     dispatch_range: core::ops::Range<usize>,
 }
 
@@ -265,8 +265,8 @@ fn schedule(execution: &'static Execution) -> ! {
         Ok(dispatch_range.clone())
     );
     let unit =
-        unsafe { create_with_context_permit(units, unit_entry, *binding, *permit, None) }.unwrap();
-    assert_eq!(units.context(unit), Ok(Some(mapping.view.context())));
+        unsafe { create_with_deck_permit(units, unit_entry, *binding, *permit, None) }.unwrap();
+    assert_eq!(units.deck(unit), Ok(Some(mapping.view.deck())));
     assert_eq!(units.member(unit), Ok(None));
     admission::submit(units, room, unit).unwrap();
     let first = prepare_first(execution, unit);

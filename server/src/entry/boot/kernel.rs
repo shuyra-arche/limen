@@ -6,7 +6,7 @@ use crate::{
         cell::table::CellPage,
         nest::{
             DeckClose, DeckPermit, DeckPublication, DeckStorage, Error, LinkStorage, MemoStorage,
-            Nest, NestClose, NestDestination, NestOwner, SpanStorage, ViewStorage,
+            NestClose, NestDestination, NestOwner, NestStorage, SpanStorage, ViewStorage,
         },
         pend::{BranchRevoker, HoldingAccess, HoldingSlot, PendPool, RootSupply},
     },
@@ -18,12 +18,12 @@ use metal::memory::mmu::internal::Usage;
 
 pub struct KernelStorage<const S: usize, const M: usize, const V: usize, const E: usize> {
     spans: SpanStorage<S>,
-    mappings: MemoStorage<M>,
+    memos: MemoStorage<M>,
     views: ViewStorage<V>,
     decks: DeckStorage<1>,
     links: LinkStorage<1>,
     effects: Effects<E>,
-    nest: MaybeUninit<Nest>,
+    nest: MaybeUninit<NestStorage>,
     holding: HoldingSlot<DeckPermit>,
     deck: DeckClose,
 }
@@ -32,7 +32,7 @@ impl<const S: usize, const M: usize, const V: usize, const E: usize> KernelStora
     pub const fn new() -> Self {
         Self {
             spans: SpanStorage::new(),
-            mappings: MemoStorage::new(),
+            memos: MemoStorage::new(),
             views: ViewStorage::new(),
             decks: DeckStorage::new(),
             links: LinkStorage::new(),
@@ -47,9 +47,9 @@ impl<const S: usize, const M: usize, const V: usize, const E: usize> KernelStora
         &'static mut self,
         close: &'static NestClose,
     ) -> Result<KernelCandidate<E>, Error> {
-        let nest = self.nest.write(Nest::new(
+        let nest = self.nest.write(NestStorage::new(
             &mut self.spans,
-            &mut self.mappings,
+            &mut self.memos,
             &mut self.views,
             &mut self.decks,
             &mut self.links,
@@ -73,7 +73,7 @@ impl<const S: usize, const M: usize, const V: usize, const E: usize> Default
 }
 
 pub struct KernelCandidate<const E: usize> {
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     effects: Option<&'static mut Effects<E>>,
     close: &'static NestClose,
     deck: &'static DeckClose,
@@ -178,7 +178,7 @@ impl KernelRoot {
         use TurnMode::Fast;
         use Withdrawal::*;
         let directory = self.directory.ok_or(Error::Scope)?;
-        let id = self.custody.context();
+        let id = self.custody.deck();
         let nest = self.custody.nest();
         self.withdrawal = match self.withdrawal {
             Confirm => {

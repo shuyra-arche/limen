@@ -11,17 +11,15 @@ use crate::cross::continuation::{Current, UnitPool};
 use core::{mem, num::NonZeroU64, ptr};
 
 pub use error::Error;
-pub use funded::{create_funded, create_funded_in_context, create_funded_segment};
+pub use funded::{create_funded, create_funded_in_deck, create_funded_segment};
 pub use funded::{create_funded_peer, create_funded_user_peer, create_preemptible_funded_peer};
 use immediate::ordinary_binding;
 pub use immediate::{
-    UserFaultSource, create, create_bound, create_in_cage, create_in_cpu_context, create_local,
+    UserFaultSource, create, create_bound, create_in_cage, create_in_cpu_deck, create_local,
     create_migratable, create_preemptible, create_segment, create_stoppable, create_supervised,
-    create_user_local, create_user_local_recoverable, create_with_context_permit,
+    create_user_local, create_user_local_recoverable, create_with_deck_permit,
 };
-pub use immediate::{
-    create_first_user_local, create_funded_user_local, create_migratable_in_context,
-};
+pub use immediate::{create_first_user_local, create_funded_user_local, create_migratable_in_deck};
 use materials::Materials;
 use request::Stage;
 pub use request::{CreateKey, CreateReceipt, CreateSlot, CreateStatus, PreparedUnit};
@@ -46,8 +44,8 @@ use {
     metal::processor::treaty::ProcessorId,
 };
 
-pub(super) const UNIT_PROJECTION_TURNS: usize = 1 + UNIT_VIEW_LIMIT * ACTIVE_VIEW_TURNS;
-pub(super) const UNIT_PROJECTION_PINS: usize = UNIT_VIEW_LIMIT * ACTIVE_VIEW_PINS;
+pub(super) const UNIT_VIEW_TURNS: usize = 1 + UNIT_VIEW_LIMIT * ACTIVE_VIEW_TURNS;
+pub(super) const UNIT_VIEW_PINS: usize = UNIT_VIEW_LIMIT * ACTIVE_VIEW_PINS;
 
 /// Identity of an appointed kernel entry. Replays refer to the same descriptor
 /// even if the compiler merges machine code for two different functions.
@@ -83,13 +81,13 @@ impl KernelStart {
 pub struct CreatePermits {
     pub supervisor: Option<HoldingAccess<UnitPermit>>,
     pub cage: Option<HoldingAccess<CageBind>>,
-    pub context: Option<HoldingAccess<DeckPermit>>,
+    pub deck: Option<HoldingAccess<DeckPermit>>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 struct BindingPermits {
     cage: Option<HoldingAccess<CageBind>>,
-    context: Option<HoldingAccess<DeckPermit>>,
+    deck: Option<HoldingAccess<DeckPermit>>,
 }
 
 #[derive(Clone, Copy)]
@@ -121,7 +119,7 @@ pub struct CreateInput {
 
 impl Request {
     fn matches(&self, other: &Self) -> bool {
-        let memory = |binding: Binding| (binding.context(), binding.original.id);
+        let memory = |binding: Binding| (binding.deck(), binding.original.id);
         self.delegated == other.delegated
             && ptr::eq(self.units, other.units)
             && ptr::eq(self.entry, other.entry)
@@ -152,7 +150,7 @@ impl Request {
         }
         Ok(())
     }
-    // Keep the native projection working set outside ordinary Unit admission.
+    // Keep the native View working set outside ordinary Unit admission.
     #[inline(never)]
     fn validate_memory(
         &self,
@@ -166,7 +164,7 @@ impl Request {
             return Err(crate::basis::nest::Error::Scope.into());
         }
         views
-            .expect("original Context views")
+            .expect("original Deck views")
             .refresh_for_unit(memory.logical, held, id)?;
         Ok(())
     }
@@ -180,8 +178,8 @@ impl Request {
             if let Some(grant) = &delegated.cage {
                 self.validate_cage(held, grant)?;
             }
-            if let Some(grant) = &delegated.context {
-                self.validate_context(held, grant)?;
+            if let Some(grant) = &delegated.deck {
+                self.validate_deck(held, grant)?;
             }
         }
         Ok(())
@@ -218,13 +216,13 @@ impl Request {
     }
 
     #[inline(never)]
-    fn validate_context(
+    fn validate_deck(
         &self,
         held: &mut TurnAccess<'_>,
         grant: &HoldingAccess<DeckPermit>,
     ) -> Result<(), Error> {
         let permit = grant.resolve(held).map_err(nest::Error::Pend)?;
-        if !permit.admits_unit(self.memory.expect("delegated Context").context()) {
+        if !permit.admits_unit(self.memory.expect("delegated Deck").deck()) {
             return Err(Error::Protection);
         }
         Ok(())
@@ -279,7 +277,7 @@ impl Current {
     }
 
     /// Prepare a child using independently held admission permissions. Existing
-    /// Cage and Context selections require their exact BIND and ADMIT_UNIT
+    /// Cage and Deck selections require their exact BIND and ADMIT_UNIT
     /// branches. Revocation closes publication of a pending preparation.
     ///
     /// # Safety
@@ -295,7 +293,7 @@ impl Current {
             || (request.supervisor_permit.is_some()
                 && request.supervisor_permit != permits.supervisor)
             || matches!(request.cage, Some(CageTarget::Existing(_))) != permits.cage.is_some()
-            || request.memory.is_some() != permits.context.is_some()
+            || request.memory.is_some() != permits.deck.is_some()
         {
             return Err(Error::Protection);
         }
@@ -306,7 +304,7 @@ impl Current {
                 input: request,
                 delegated: Some(BindingPermits {
                     cage: permits.cage,
-                    context: permits.context,
+                    deck: permits.deck,
                 }),
             },
         )
@@ -334,7 +332,7 @@ fn prepare(
     {
         return Ok(outcome);
     }
-    if request.memory.is_some() != (request.units.profile == KernelProfile::Context) {
+    if request.memory.is_some() != (request.units.profile == KernelProfile::Deck) {
         return Err(Error::Unsupported);
     }
     let mut joint = false;
@@ -376,7 +374,7 @@ fn prepare(
 }
 
 // The reservation and history admission complete under the same joint Turn.
-// Do not keep the subsequent Cage and Context working set live on this stack
+// Do not keep the subsequent Cage and Deck working set live on this stack
 // while claiming a child stack or copying the accepted request into its slot.
 #[inline(never)]
 fn reserve_unit(
@@ -388,7 +386,7 @@ fn reserve_unit(
     let reservation = held
         .access(&request.units.state)
         .expect("Unit owner")
-        .reserve_in(request.memory.map(Binding::context))?;
+        .reserve_in(request.memory.map(Binding::deck))?;
     assert_eq!(reservation.id, unit);
     held.access(&key.slot.0).expect("request").accept(request);
     Ok(reservation)
@@ -547,7 +545,7 @@ fn cancel(key: CreateKey, owner: Option<&PreparedUnit>) -> Result<(), Error> {
         else {
             unreachable!("original prepared request");
         };
-        materials.cancel(held, units, memory);
+        materials.cancel(held, units);
         Ok(())
     })?
 }
@@ -561,12 +559,12 @@ fn with_creation<R>(
     operation: impl FnOnce(&mut TurnAccess<'_>, Option<&Views>) -> Result<R, Error>,
 ) -> Result<R, Error> {
     if let Some(memory) = request.memory {
-        with_context(key, request, room, memory, operation)
+        with_deck(key, request, room, memory, operation)
     } else if request.supervisor_permit.is_some()
         || request
             .delegated
             .as_ref()
-            .is_some_and(|permits| permits.cage.is_some() || permits.context.is_some())
+            .is_some_and(|permits| permits.cage.is_some() || permits.deck.is_some())
     {
         if request.issues.is_some() {
             with_workspace::<{ 4 + ISSUE_TURNS + 2 * HOLDING_TURNS }, { 2 * HOLDING_PINS }, _>(
@@ -589,7 +587,7 @@ fn with_creation<R>(
 }
 
 #[inline(never)]
-fn with_context<R>(
+fn with_deck<R>(
     key: CreateKey,
     request: &Request,
     room: Option<&Room>,
@@ -598,13 +596,13 @@ fn with_context<R>(
 ) -> Result<R, Error> {
     let views = memory.logical.unit_views(memory.qualification())?;
     with_workspace::<
-        { 6 + UNIT_PROJECTION_TURNS + ISSUE_TURNS + 3 * HOLDING_TURNS },
-        { 3 * HOLDING_PINS + UNIT_PROJECTION_PINS },
+        { 6 + UNIT_VIEW_TURNS + ISSUE_TURNS + 3 * HOLDING_TURNS },
+        { 3 * HOLDING_PINS + UNIT_VIEW_PINS },
         _,
     >(key, request, room, Some(&views), operation)
 }
 
-// Keep the larger Context and projection plan out of direct Kernel entries.
+// Keep the larger Deck and View plan out of direct Kernel entries.
 #[inline(never)]
 fn with_workspace<const N: usize, const PINS: usize, R>(
     key: CreateKey,
@@ -623,7 +621,7 @@ fn with_workspace<const N: usize, const PINS: usize, R>(
     }
     if let Some(memory) = request.memory {
         memory.plan(&mut plan)?;
-        views.expect("Context views").plan(&mut plan)?;
+        views.expect("Deck views").plan(&mut plan)?;
     }
     if let Some(room) = room {
         plan.insert(&room.state).expect("current Room");
@@ -643,7 +641,7 @@ fn plan_permits(request: &Request, plan: &mut TurnPlan<'_, '_>) -> Result<(), Er
         if let Some(grant) = &delegated.cage {
             grant.plan(plan).map_err(cage::Error::Pend)?;
         }
-        if let Some(grant) = &delegated.context {
+        if let Some(grant) = &delegated.deck {
             grant.plan(plan).map_err(nest::Error::Pend)?;
         }
     }

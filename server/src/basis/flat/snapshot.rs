@@ -86,7 +86,7 @@ impl Placement {
         self.flat.install(state, id, Contract::Ordinary);
         let insert = state
             .prepare(turn, full)
-            .expect("empty Flat with prepaid Holding storage");
+            .expect("empty Flat with prepaid Slot storage");
         let held_at = state.publish(turn, insert, cell);
         let flat = Flat {
             id,

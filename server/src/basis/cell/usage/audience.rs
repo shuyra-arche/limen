@@ -24,13 +24,13 @@ impl ConsumerKey {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Audience {
     Direct(ConsumerKey),
-    Context(DeckAudience),
-    Maintenance { round: CareId, receiver: ReceiverId },
+    Deck(DeckAudience),
+    Care { round: CareId, receiver: ReceiverId },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct DeckAudience {
-    pub(in crate::basis::cell) context: DeckId,
+    pub(in crate::basis::cell) deck: DeckId,
     qualification: QualificationId,
     pub(super) sources: SourceSelection,
     subjects: SubjectSelection,
@@ -39,8 +39,8 @@ pub(crate) struct DeckAudience {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SourceSelection {
     Open,
-    Slot(PierId),
-    Association(LinkId),
+    Pier(PierId),
+    Link(LinkId),
     Links(&'static [LinkId]),
 }
 
@@ -49,11 +49,11 @@ impl SourceSelection {
         use SourceSelection::*;
         match (self, child) {
             (Open, _) => true,
-            (Slot(parent), Slot(child)) => parent == child,
-            (Slot(parent), Association(child)) => parent == child.source,
-            (Slot(parent), Links(children)) => children.iter().all(|child| parent == child.source),
-            (Association(parent), Association(child)) => parent == child,
-            (Links(parents), Association(child)) => parents.contains(&child),
+            (Pier(parent), Pier(child)) => parent == child,
+            (Pier(parent), Link(child)) => parent == child.source,
+            (Pier(parent), Links(children)) => children.iter().all(|child| parent == child.source),
+            (Link(parent), Link(child)) => parent == child,
+            (Links(parents), Link(child)) => parents.contains(&child),
             (Links(parents), Links(children)) => {
                 children.iter().all(|child| parents.contains(child))
             }
@@ -81,14 +81,14 @@ impl SubjectSelection {
 }
 
 impl Audience {
-    pub(in crate::basis::cell) fn requester(
+    pub(in crate::basis::cell) fn pier(
         &self,
-        context: crate::basis::nest::identity::DeckId,
+        deck: crate::basis::nest::identity::DeckId,
     ) -> Option<crate::basis::nest::identity::PierId> {
         match self {
-            Audience::Context(audience) if audience.context == context => match audience.sources {
-                SourceSelection::Association(id) => Some(id.source),
-                SourceSelection::Slot(source) => Some(source),
+            Audience::Deck(audience) if audience.deck == deck => match audience.sources {
+                SourceSelection::Link(id) => Some(id.source),
+                SourceSelection::Pier(source) => Some(source),
                 _ => None,
             },
             _ => None,
@@ -96,43 +96,43 @@ impl Audience {
     }
 
     fn selected(
-        context: DeckId,
+        deck: DeckId,
         qualification: QualificationId,
         sources: SourceSelection,
         subjects: SubjectSelection,
     ) -> Self {
-        Self::Context(DeckAudience {
-            context,
+        Self::Deck(DeckAudience {
+            deck,
             qualification,
             sources,
             subjects,
         })
     }
 
-    pub(in crate::basis) fn qualified_sources(context: DeckId, scope: QualificationId) -> Self {
-        Self::selected(context, scope, SourceSelection::Open, SubjectSelection::Any)
+    pub(in crate::basis) fn qualified_sources(deck: DeckId, scope: QualificationId) -> Self {
+        Self::selected(deck, scope, SourceSelection::Open, SubjectSelection::Any)
     }
 
-    pub(in crate::basis) fn selected_source(context: DeckId, source: PierId) -> Self {
+    pub(in crate::basis) fn selected_source(deck: DeckId, source: PierId) -> Self {
         Self::selected(
-            context,
+            deck,
             source.qualification(),
-            SourceSelection::Slot(source),
+            SourceSelection::Pier(source),
             SubjectSelection::Any,
         )
     }
 
     pub(in crate::basis) fn reserved_source(reservation: LinkId) -> Self {
         Self::selected(
-            reservation.context,
+            reservation.deck,
             reservation.source.qualification(),
-            SourceSelection::Association(reservation),
+            SourceSelection::Link(reservation),
             SubjectSelection::Any,
         )
     }
 
     pub(in crate::basis) fn units(
-        context: DeckId,
+        deck: DeckId,
         qualification: QualificationId,
         members: &'static [UnitId],
     ) -> Result<Self, Error> {
@@ -140,16 +140,16 @@ impl Audience {
             return Err(Error::Capacity);
         }
         Ok(Self::selected(
-            context,
+            deck,
             qualification,
             SourceSelection::Open,
             SubjectSelection::Units(members),
         ))
     }
 
-    pub(in crate::basis) fn admitted(context: DeckId, qualification: QualificationId) -> Self {
+    pub(in crate::basis) fn admitted(deck: DeckId, qualification: QualificationId) -> Self {
         Self::selected(
-            context,
+            deck,
             qualification,
             SourceSelection::Open,
             SubjectSelection::Admitted,
@@ -158,30 +158,30 @@ impl Audience {
 
     pub(in crate::basis) fn selected_units(
         self,
-        context: DeckId,
+        deck: DeckId,
         qualification: QualificationId,
     ) -> Option<&'static [UnitId]> {
         match self {
-            Self::Context(DeckAudience {
-                context: original,
+            Self::Deck(DeckAudience {
+                deck: original,
                 qualification: scope,
                 subjects: SubjectSelection::Units(units),
                 ..
-            }) if original == context && scope == qualification => Some(units),
+            }) if original == deck && scope == qualification => Some(units),
             _ => None,
         }
     }
 
     pub(in crate::basis::cell) fn allows_unit(
         self,
-        context: DeckId,
+        deck: DeckId,
         qualification: QualificationId,
         unit: UnitId,
     ) -> bool {
-        let Self::Context(audience) = self else {
+        let Self::Deck(audience) = self else {
             return false;
         };
-        audience.context == context
+        audience.deck == deck
             && audience.qualification == qualification
             && audience.sources == SourceSelection::Open
             && match audience.subjects {
@@ -190,20 +190,20 @@ impl Audience {
             }
     }
 
-    pub(crate) fn matches_scope(self, context: DeckId, qualification: QualificationId) -> bool {
+    pub(crate) fn matches_scope(self, deck: DeckId, qualification: QualificationId) -> bool {
         matches!(
             self,
-            Self::Context(audience)
-                if audience.context == context && audience.qualification == qualification
+            Self::Deck(audience)
+                if audience.deck == deck && audience.qualification == qualification
         )
     }
 
     pub(in crate::basis) fn covers(self, child: Self) -> bool {
         match (self, child) {
             (Self::Direct(parent), Self::Direct(child)) => parent == child,
-            (Self::Maintenance { .. }, Self::Maintenance { .. }) => self == child,
-            (Self::Context(parent), Self::Context(child)) => {
-                parent.context == child.context
+            (Self::Care { .. }, Self::Care { .. }) => self == child,
+            (Self::Deck(parent), Self::Deck(child)) => {
+                parent.deck == child.deck
                     && parent.qualification == child.qualification
                     && parent.sources.covers(child.sources)
                     && parent.subjects.covers(child.subjects)
@@ -214,7 +214,7 @@ impl Audience {
 }
 
 /// Scope selected by the original physical access issuer. An explicit
-/// projection request permits the eligible members of one exact Context
+/// View admission request permits the eligible members of one exact Deck
 /// to use these bytes under the supplied rights.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct UseRequest {
@@ -223,7 +223,7 @@ pub struct UseRequest {
 }
 
 impl From<Rights> for UseRequest {
-    /// A byte access without any projection audience.
+    /// A byte access without any View audience.
     fn from(rights: Rights) -> Self {
         Self {
             rights,
@@ -233,38 +233,38 @@ impl From<Rights> for UseRequest {
 }
 
 impl UseRequest {
-    /// Authorize one separately qualified source in this exact Context.
+    /// Authorize one separately qualified source in this exact Deck.
     /// The resulting access remains restricted to that source position.
-    pub fn for_requester(context: DeckId, source: PierId, rights: Rights) -> Self {
+    pub fn for_pier(deck: DeckId, source: PierId, rights: Rights) -> Self {
         Self {
             rights,
-            audience: Some(Audience::selected_source(context, source)),
+            audience: Some(Audience::selected_source(deck, source)),
         }
     }
 
-    /// Permit present and future sources within the original Context and
+    /// Permit present and future sources within the original Deck and
     /// qualification scope. Each source must still pass its actual admission.
-    pub fn for_qualified_requesters(
-        context: DeckId,
+    pub fn for_qualified_piers(
+        deck: DeckId,
         qualification: QualificationId,
         rights: Rights,
     ) -> Self {
         Self {
             rights,
-            audience: Some(Audience::qualified_sources(context, qualification)),
+            audience: Some(Audience::qualified_sources(deck, qualification)),
         }
     }
 
     /// Authorize exactly these Unit generations, including an empty population.
     pub fn for_units(
-        context: DeckId,
+        deck: DeckId,
         qualification: QualificationId,
         members: &'static [UnitId],
         rights: Rights,
     ) -> Result<Self, Error> {
         Ok(Self {
             rights,
-            audience: Some(Audience::units(context, qualification, members)?),
+            audience: Some(Audience::units(deck, qualification, members)?),
         })
     }
 
@@ -272,7 +272,7 @@ impl UseRequest {
 
     /// The immutable caller-paid list names exact, previously reserved associations.
     pub fn for_reservations(
-        context: DeckId,
+        deck: DeckId,
         qualification: QualificationId,
         members: &'static [LinkId],
         rights: Rights,
@@ -281,14 +281,14 @@ impl UseRequest {
             || members.len() > Self::MAX_RESERVATIONS
             || members
                 .iter()
-                .any(|m| m.context != context || m.source.qualification() != qualification)
+                .any(|m| m.deck != deck || m.source.qualification() != qualification)
         {
             return Err(Error::Scope);
         }
         Ok(Self {
             rights,
             audience: Some(Audience::selected(
-                context,
+                deck,
                 qualification,
                 SourceSelection::Links(members),
                 SubjectSelection::Any,
@@ -310,10 +310,10 @@ impl UseRequest {
         }
     }
 
-    pub fn for_admitted(context: DeckId, qualification: QualificationId, rights: Rights) -> Self {
+    pub fn for_admitted(deck: DeckId, qualification: QualificationId, rights: Rights) -> Self {
         Self {
             rights,
-            audience: Some(Audience::admitted(context, qualification)),
+            audience: Some(Audience::admitted(deck, qualification)),
         }
     }
 }
@@ -326,7 +326,7 @@ impl UseRequest {
     ) -> Self {
         Self {
             rights,
-            audience: Some(Audience::Maintenance { round, receiver }),
+            audience: Some(Audience::Care { round, receiver }),
         }
     }
 

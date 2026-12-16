@@ -40,7 +40,7 @@ pub(in crate::basis::nest) enum Source {
 
 struct Span {
     source: Source,
-    mapping_cursor: usize,
+    memo_cursor: usize,
     id: SpanId,
     range: NestRange,
     map_start: NestAddress,
@@ -141,7 +141,7 @@ impl SpanIndex {
         assert_eq!(id.0.generation(), key.generation());
         let span = Span {
             source: Source::Plain,
-            mapping_cursor: 0,
+            memo_cursor: 0,
             id,
             range,
             map_start: range.start(),
@@ -159,7 +159,7 @@ impl SpanIndex {
     }
 
     /// The owning Turn covers both reservation and restriction. No wider
-    /// mapping authority or intermediate observation escapes.
+    /// memo authority or intermediate observation escapes.
     pub(super) fn reserve_suffix(
         &mut self,
         nest: NestId,
@@ -170,7 +170,7 @@ impl SpanIndex {
             return Err(Error::Scope);
         }
         let id = self.reserve(nest, range)?;
-        self.original(id).expect("new reservation").map_start = start;
+        self.original_mut(id).expect("new reservation").map_start = start;
         Ok(id)
     }
 
@@ -195,7 +195,15 @@ impl SpanIndex {
         Key::new(self.scope, id.0.slot(), id.0.generation())
     }
 
-    fn original(&mut self, id: SpanId) -> Result<&mut Span, Error> {
+    fn original(&self, id: SpanId) -> Result<&Span, Error> {
+        let key = self.key(id);
+        self.entries
+            .get(key)
+            .filter(|span| span.id == id)
+            .ok_or(Error::Gone)
+    }
+
+    fn original_mut(&mut self, id: SpanId) -> Result<&mut Span, Error> {
         let key = self.key(id);
         self.entries
             .get_mut(key)
@@ -203,7 +211,7 @@ impl SpanIndex {
             .ok_or(Error::Gone)
     }
 
-    pub(crate) fn observe(&mut self, id: SpanId) -> Result<SpanObservation, Error> {
+    pub(crate) fn observe(&self, id: SpanId) -> Result<SpanObservation, Error> {
         let span = self.original(id)?;
         Ok(SpanObservation {
             range: span.range,
@@ -212,7 +220,7 @@ impl SpanIndex {
         })
     }
 
-    pub(crate) fn authorization(&mut self, id: SpanId) -> Result<Option<Registration>, Error> {
+    pub(crate) fn authorization(&self, id: SpanId) -> Result<Option<Registration>, Error> {
         Ok(self
             .original(id)?
             .authorization
@@ -244,11 +252,7 @@ impl SpanIndex {
     }
 
     pub(in crate::basis::nest) fn source(&self, id: SpanId) -> Result<Source, Error> {
-        self.entries
-            .get(self.key(id))
-            .filter(|span| span.id == id)
-            .map(|span| span.source)
-            .ok_or(Error::Gone)
+        Ok(self.original(id)?.source)
     }
 
     pub(crate) fn is_recoverable(&self, id: SpanId) -> Result<bool, Error> {
@@ -256,18 +260,18 @@ impl SpanIndex {
     }
 
     pub(in crate::basis::nest) fn bind_source(&mut self, id: SpanId, position: usize) {
-        let span = self.original(id).expect("new Span");
+        let span = self.original_mut(id).expect("new Span");
         assert!(matches!(span.source, Source::Plain));
         span.source = Source::Bound(position);
     }
 
     pub(in crate::basis::nest) fn withdraw_source(&mut self, id: SpanId, position: usize) {
-        let span = self.original(id).expect("original Span");
+        let span = self.original_mut(id).expect("original Span");
         assert!(matches!(span.source, Source::Bound(at) if at == position));
         span.source = Source::Withdrawn;
     }
 
-    pub(crate) fn check_map(&mut self, id: SpanId, range: NestRange) -> Result<(), Error> {
+    pub(crate) fn check_map(&self, id: SpanId, range: NestRange) -> Result<(), Error> {
         let span = self.original(id)?;
         if span.phase != SpanPhase::Open {
             return Err(Error::Shut);
@@ -279,7 +283,7 @@ impl SpanIndex {
     }
 
     pub(crate) fn close(&mut self, id: SpanId) -> Result<(), Error> {
-        let span = self.original(id)?;
+        let span = self.original_mut(id)?;
         if span.phase == SpanPhase::Open {
             span.phase = SpanPhase::Shutting;
         }
@@ -287,7 +291,7 @@ impl SpanIndex {
     }
 
     pub(crate) fn settle(&mut self, id: SpanId) -> Result<(), Error> {
-        let span = self.original(id)?;
+        let span = self.original_mut(id)?;
         if span.phase != SpanPhase::Shutting {
             return Err(Error::State);
         }
@@ -303,9 +307,9 @@ impl SpanIndex {
     }
 
     pub(crate) fn next_memo_slot(&mut self, id: SpanId, capacity: usize) -> Result<usize, Error> {
-        let span = self.original(id)?;
-        let slot = span.mapping_cursor;
-        span.mapping_cursor = (slot + 1) % capacity;
+        let span = self.original_mut(id)?;
+        let slot = span.memo_cursor;
+        span.memo_cursor = (slot + 1) % capacity;
         Ok(slot)
     }
 
@@ -329,7 +333,7 @@ impl SpanIndex {
     }
 }
 
-impl super::Nest {
+impl super::NestStorage {
     pub fn observe_span(&self, id: SpanId) -> Result<SpanObservation, Error> {
         self.state
             .acquire(|state| state.address.spans.observe(id))?

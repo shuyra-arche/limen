@@ -80,7 +80,7 @@ impl Supply {
 
         let slot = unsafe {
             (&mut *(&raw mut SLOT))
-                .write(CellStorage::for_ordinary(&mut *(&raw mut ACCESS)).unwrap())
+                .write(CellStorage::for_general(&mut *(&raw mut ACCESS)).unwrap())
         };
         let end = BASE + PAGES as u64 * PAGE;
         // The installed working root retains the identity relationship to this

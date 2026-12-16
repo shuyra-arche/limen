@@ -137,7 +137,7 @@ pub(super) fn check(
     static SOFTWARE: UserIpiStorage = UserIpiStorage::EMPTY;
     static CAGE: CageStorage = CageStorage::new();
     static mut PLIC: MaybeUninit<Mapping> = MaybeUninit::uninit();
-    static mut CONTEXTS: [ContextSlot; 1] = [ContextSlot::EMPTY];
+    static mut DECKS: [ContextSlot; 1] = [ContextSlot::EMPTY];
     static mut SOURCES: [SourceSlot; 1] = [SourceSlot::EMPTY];
     static mut ROUTES: [RouteSlot; 1] = [RouteSlot::EMPTY];
 
@@ -171,7 +171,7 @@ pub(super) fn check(
         Controller::admit(
             controller,
             Limits::new(7, 7).unwrap(),
-            &mut *(&raw mut CONTEXTS),
+            &mut *(&raw mut DECKS),
             &mut *(&raw mut SOURCES),
             &mut *(&raw mut ROUTES),
         )

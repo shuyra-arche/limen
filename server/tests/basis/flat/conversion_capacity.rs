@@ -9,7 +9,7 @@ use {
             flat::{
                 self, CareCopy, CareRequest, CareZero, ContentStorage, ConversionReceipt,
                 ConversionSource, FlatConversion, FlatPermit, FlatRetirement, FlatRight,
-                FlatStorage, HoldingOperation, HoldingRequest, HoldingResult, Phase, SlotStorage,
+                FlatStorage, Phase, SlotOperation, SlotRequest, SlotResult, SlotStorage,
             },
             pend::{HoldingSlot, initial::InitialSpend},
         },
@@ -52,7 +52,7 @@ static mut FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
 static RETIREMENT: FlatRetirement = FlatRetirement::new();
 static GRANTS: [HoldingSlot<FlatPermit>; 5] = [const { HoldingSlot::new() }; 5];
 static mut SUPPLY: supply::Storage<FlatPermit> = supply::Storage::new();
-static HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
+static HOLD_REQUEST: SlotRequest = SlotRequest::new();
 static MAINTENANCE: [CareRequest; PARTS + 1] = [const { CareRequest::new() }; PARTS + 1];
 static SPLIT: FlatConversion<PARTS> = FlatConversion::new();
 static MERGE: FlatConversion<PARTS> = FlatConversion::new();
@@ -211,7 +211,7 @@ pub(crate) fn check(boot: &Boot<'_>) {
     });
     let hold_request = HOLD_REQUEST
         .prepare(
-            HoldingOperation::HoldPrivate {
+            SlotOperation::HoldPrivate {
                 target: flat.id(),
                 at: start,
                 hold: hold.reference(),
@@ -225,7 +225,7 @@ pub(crate) fn check(boot: &Boot<'_>) {
         .unwrap();
     assert!(private.is_none());
     let receipt = hold_request.receipt().unwrap().unwrap();
-    assert_eq!(receipt.result, HoldingResult::Held(held));
+    assert_eq!(receipt.result, SlotResult::Held(held));
     hold_request.acknowledge(receipt).unwrap();
     let mut source = begin_maintenance(&flat, held, [current, successor], &MAINTENANCE[0]);
     unsafe { quiesce(&flat, source) };

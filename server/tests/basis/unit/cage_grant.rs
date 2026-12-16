@@ -66,7 +66,7 @@ fn creator(current: &mut Current) -> u64 {
         let permits = CreatePermits {
             supervisor: Some(input.supervisor),
             cage: Some(grant),
-            context: None,
+            deck: None,
         };
         super::trace_stack("delegated Cage prepare entered");
         let outcome = unsafe { current.prepare_delegated_child(key, request, permits) }.unwrap();

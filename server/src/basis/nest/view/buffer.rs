@@ -23,10 +23,8 @@ pub(crate) struct BufferPosition {
 impl DeckLocator {
     pub(crate) fn buffer_view(self, address: NestAddress) -> Result<ViewAdmission, Error> {
         let id = self.state().acquire(|state| {
-            let memo = state.memo_at(address).ok_or(Error::Scope)?;
-            state
-                .at_endpoints(memo, self.context())?
-                .ok_or(Error::Scope)
+            let memo = state.address.memo_at(address).ok_or(Error::Scope)?;
+            state.at_endpoints(memo, self.deck())?.ok_or(Error::Scope)
         })??;
         self.locator().view_admission(id)
     }
@@ -37,7 +35,7 @@ impl ViewAdmission {
     /// physical Cell, original recovery source and grant gates remain held.
     pub(crate) fn with_buffer_word<R>(
         &self,
-        deck: DeckLocator,
+        binding: DeckLocator,
         unit: UnitId,
         held: &mut TurnAccess<'_>,
         address: NestAddress,
@@ -46,30 +44,29 @@ impl ViewAdmission {
         copy: impl FnOnce() -> R,
     ) -> Result<(BufferPosition, R), Error> {
         let span = address.range(ByteLength::new(8)).ok_or(Error::Scope)?;
-        let state = held.access(deck.state()).expect("original Nest");
+        let state = held.access(binding.state()).expect("original Nest");
         let view = state.original_view(self.id)?;
         let Placement::Reserved(reservation) = view.placement else {
             return Err(Error::Scope);
         };
-        if self.id.context() != deck.context()
+        if self.id.deck() != binding.deck()
             || !view.range.covers(span)
-            || state.recovery_for(reservation)?.privilege(deck.context())? != Privilege::User
+            || state.recovery_for(reservation)?.privilege(binding.deck())? != Privilege::User
         {
             return Err(Error::Scope);
         }
-        self.inspect_open(deck.locator(), held, Error::Scope, |projection| {
+        self.inspect_open(binding.locator(), held, Error::Scope, |view| {
             let position = BufferPosition {
                 id: self.id,
-                revision: projection.revision(),
+                revision: view.revision(),
             };
-            if projection.phase() != ViewPhase::Active
-                || !projection.rights().covers(rights)
-                || !Rights::READ_WRITE.covers(projection.rights())
-                || !projection.current.access.admits_unit(
-                    deck.context(),
-                    self.qualification().id(),
-                    unit,
-                )
+            if view.phase() != ViewPhase::Active
+                || !view.rights().covers(rights)
+                || !Rights::READ_WRITE.covers(view.rights())
+                || !view
+                    .current
+                    .access
+                    .admits_unit(binding.deck(), self.qualification().id(), unit)
                 || expected.is_some_and(|original| original != position)
             {
                 return Err(Error::Scope);

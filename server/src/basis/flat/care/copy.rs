@@ -77,7 +77,7 @@ impl Default for CareCopy {
 }
 
 impl Flat {
-    /// Protect the two real Flat/Holding and Cell positions and both
+    /// Protect the two real Flat/Slot and Cell positions and both
     /// independently held physical grants for admission. A same-Flat
     /// operation uses the same actual Turn only once.
     fn with_copy<R>(
@@ -90,8 +90,8 @@ impl Flat {
         apply: impl FnOnce(&mut TurnAccess<'_>, [CellLocator; 2]) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let [read, write] = slices;
-        let source = self.prepare_holding(read.held)?;
-        let target = destination.prepare_holding(write.held)?;
+        let source = self.prepare_slot(read.held)?;
+        let target = destination.prepare_slot(write.held)?;
         let first = source.reference();
         let second = target.reference();
         if first.id() == second.id() || first.physical().overlaps(second.physical()) {
