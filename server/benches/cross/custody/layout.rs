@@ -195,7 +195,7 @@ pub fn report() {
         "HoldingSlot<FlatPermit>" => pend::HoldingSlot<flat::FlatPermit>,
         "PendId" => pend::PendId,
         "EdgeMaterial" => pend::EdgeMaterial,
-        "HoldingLocator<CellPermit>" => pend::HoldingLocator<cell::CellPermit>,
+        "HoldingAccess<CellPermit, Observe>" => pend::HoldingAccess<cell::CellPermit,pend::Observe>,
         "StorageBorrow" => pend::StorageBorrow,
         "BranchRevoker" => pend::BranchRevoker,
         "Sweep" => pend::Sweep,

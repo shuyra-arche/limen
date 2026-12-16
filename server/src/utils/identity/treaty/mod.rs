@@ -2,6 +2,7 @@
 
 use core::{mem, num::NonZeroU32};
 
+pub(crate) use super::position::{LocalPosition, Outcome, Use};
 use super::table::State;
 pub(crate) use super::table::{Entry, GenerationTable};
 

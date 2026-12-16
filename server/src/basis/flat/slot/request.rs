@@ -7,7 +7,7 @@ use limen_treaty::model::PageOffset;
 use crate::{
     basis::{
         cell::{CellId, CellPublicationId, CellReturn},
-        pend::HoldingLocator,
+        pend::{HoldingAccess, Observe},
     },
     utils::{
         identity::treaty::Generation,
@@ -25,26 +25,26 @@ pub enum SlotOperation {
     HoldPrivate {
         target: FlatId,
         at: PageOffset,
-        hold: HoldingLocator<FlatPermit>,
+        hold: HoldingAccess<FlatPermit, Observe>,
         cell: CellId,
     },
     HoldShared {
         target: FlatId,
         at: PageOffset,
-        hold: HoldingLocator<FlatPermit>,
+        hold: HoldingAccess<FlatPermit, Observe>,
         publication: CellPublicationId,
         cell: CellId,
     },
     Transfer {
         source: HeldAt,
-        transfer: HoldingLocator<FlatPermit>,
+        transfer: HoldingAccess<FlatPermit, Observe>,
         target: FlatId,
         at: PageOffset,
-        hold: HoldingLocator<FlatPermit>,
+        hold: HoldingAccess<FlatPermit, Observe>,
     },
     Release {
         source: HeldAt,
-        release: HoldingLocator<FlatPermit>,
+        release: HoldingAccess<FlatPermit, Observe>,
         receiver: &'static CellReturn,
     },
 }

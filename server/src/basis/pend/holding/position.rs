@@ -1,101 +1,102 @@
 //! Exact holding locations, their generations and protected installation.
 use core::{any::TypeId, marker::PhantomData, ptr};
 
-use super::super::{
-    Error,
-    location::PendLocator,
-    reference::{HoldingLocator, PendRef},
-};
+use super::super::{Error, location::PendLocator, reference::PendRef};
 #[cfg(test)]
 use super::DeliveryMode;
-use super::{HeldPend, HoldingAccess};
+use super::HoldingAccess;
 #[cfg(test)]
 use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
 use crate::utils::{
-    identity::treaty::Generation,
+    identity::treaty::{Generation, LocalPosition},
     sync::treaty::{TurnAccess, TurnLock, TurnPlan},
 };
 
-pub struct HoldingPosition {
-    generation: Option<Generation>,
-    state: PositionState,
-}
+pub struct HoldingPosition(LocalPosition<PositionState>);
 
 enum PositionState {
     Vacant,
     Reserved,
-    Held(HeldPend),
+    Held(PendRef<HoldingPosition>),
 }
 
 impl HoldingPosition {
-    pub(in crate::basis) const EMPTY: Self = Self {
+    pub(in crate::basis) const EMPTY: Self = Self(LocalPosition {
+        audience: (),
         generation: None,
         state: PositionState::Vacant,
-    };
+    });
 
     #[cfg(test)]
-    pub(in crate::basis) const EXHAUSTED: Self = Self {
+    pub(in crate::basis) const EXHAUSTED: Self = Self(LocalPosition {
+        audience: (),
         generation: Some(Generation::LAST),
         state: PositionState::Vacant,
-    };
+    });
 
     pub(in crate::basis) fn is_vacant(&self) -> bool {
-        matches!(self.state, PositionState::Vacant)
+        matches!(self.0.state, PositionState::Vacant)
     }
 
     pub(in crate::basis) fn next_generation(&self) -> Result<Generation, Error> {
         if !self.is_vacant() {
             return Err(Error::Installed);
         }
-        Generation::next(self.generation).ok_or(Error::IdentityExhausted)
+        self.0.next_generation().ok_or(Error::IdentityExhausted)
     }
 
     pub(in crate::basis) fn generation(&self) -> Option<Generation> {
-        self.generation
+        self.0.generation
     }
 
     pub(in crate::basis) fn reserve(&mut self, generation: Generation) {
         assert_eq!(self.next_generation(), Ok(generation));
-        self.generation = Some(generation);
-        self.state = PositionState::Reserved;
+        self.0.advance(generation, PositionState::Reserved);
     }
 
     pub(in crate::basis) fn is_reserved(&self) -> bool {
-        matches!(self.state, PositionState::Reserved)
+        matches!(self.0.state, PositionState::Reserved)
     }
 
     pub(in crate::basis) fn cancel_reservation(&mut self) {
         assert!(self.is_reserved());
-        self.state = PositionState::Vacant;
+        self.0.state = PositionState::Vacant;
     }
 
-    pub(in crate::basis) fn withdraw(&mut self, generation: Generation) -> Result<HeldPend, Error> {
-        if self.generation != Some(generation) {
+    pub(in crate::basis) fn withdraw(
+        &mut self,
+        generation: Generation,
+    ) -> Result<PendRef<HoldingPosition>, Error> {
+        if self.0.generation != Some(generation) {
             return Err(Error::Receiver);
         }
-        if !matches!(self.state, PositionState::Held(_)) {
+        if !matches!(self.0.state, PositionState::Held(_)) {
             return Err(Error::Exhausted);
         }
         let PositionState::Held(holding) =
-            core::mem::replace(&mut self.state, PositionState::Vacant)
+            core::mem::replace(&mut self.0.state, PositionState::Vacant)
         else {
             unreachable!()
         };
         Ok(holding)
     }
 
-    pub(in crate::basis) fn accept(&mut self, generation: Generation, holding: HeldPend) {
-        match self.state {
+    pub(in crate::basis) fn accept(
+        &mut self,
+        generation: Generation,
+        holding: PendRef<HoldingPosition>,
+    ) {
+        match self.0.state {
             PositionState::Vacant => assert_eq!(self.next_generation(), Ok(generation)),
-            PositionState::Reserved => assert_eq!(self.generation, Some(generation)),
+            PositionState::Reserved => assert_eq!(self.0.generation, Some(generation)),
             PositionState::Held(_) => unreachable!("preflighted holding position"),
         }
-        self.generation = Some(generation);
-        self.state = PositionState::Held(holding);
+        self.0.generation = Some(generation);
+        self.0.state = PositionState::Held(holding);
     }
 
-    pub(in crate::basis) fn holding(&self) -> Option<&HeldPend> {
-        if let PositionState::Held(holding) = &self.state {
+    pub(in crate::basis) fn holding(&self) -> Option<&PendRef<HoldingPosition>> {
+        if let PositionState::Held(holding) = &self.0.state {
             Some(holding)
         } else {
             None
@@ -103,7 +104,7 @@ impl HoldingPosition {
     }
 }
 
-/// Only Pend may invoke the raw position mutation methods.
+/// Only Pend may borrow the owner’s slot for installation or settlement.
 pub(in crate::basis) struct PositionSeal(());
 
 pub(in crate::basis) trait HoldingOwner:
@@ -120,33 +121,13 @@ pub(in crate::basis) trait HoldingOwner:
         epoch: Option<Generation>,
     ) -> Result<(), Error>;
 
-    fn inspect<'a>(
+    fn resolve_position<'a>(
         &'static self,
         held: &'a mut TurnAccess<'_>,
         epoch: Option<Generation>,
         index: usize,
         _seal: PositionSeal,
-    ) -> Result<&'a HoldingPosition, Error>;
-
-    fn withdraw(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        epoch: Option<Generation>,
-        index: usize,
-        generation: Generation,
-        _seal: PositionSeal,
-    ) -> Result<HeldPend, Error>;
-
-    /// The caller preflighted the exact vacant or reserved position under this Turn.
-    fn accept(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        epoch: Option<Generation>,
-        index: usize,
-        generation: Generation,
-        holding: HeldPend,
-        _seal: PositionSeal,
-    );
+    ) -> Result<&'a mut HoldingPosition, Error>;
 }
 
 /// An independent typed receive position. It owns only a holding, not
@@ -172,7 +153,7 @@ impl<Permit: 'static> HoldingSlot<Permit> {
         &'static self,
         held: &mut TurnAccess<'_>,
     ) -> Result<PreparedPosition, Error> {
-        PositionRef::new(self, None, 0).prepare(held)
+        PreparedPosition::vacant(self, held)
     }
 
     fn position<'a>(
@@ -214,189 +195,160 @@ impl<Permit: 'static> HoldingOwner for HoldingSlot<Permit> {
         Ok(())
     }
 
-    fn inspect<'a>(
+    fn resolve_position<'a>(
         &'static self,
         held: &'a mut TurnAccess<'_>,
         epoch: Option<Generation>,
         index: usize,
         _seal: PositionSeal,
-    ) -> Result<&'a HoldingPosition, Error> {
-        self.position(held, epoch, index).map(|position| &*position)
-    }
-
-    fn withdraw(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        epoch: Option<Generation>,
-        index: usize,
-        generation: Generation,
-        _seal: PositionSeal,
-    ) -> Result<HeldPend, Error> {
-        self.position(held, epoch, index)?.withdraw(generation)
-    }
-
-    fn accept(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        epoch: Option<Generation>,
-        index: usize,
-        generation: Generation,
-        holding: HeldPend,
-        _seal: PositionSeal,
-    ) {
-        assert!(holding.0.locator().has_permit::<Permit>());
+    ) -> Result<&'a mut HoldingPosition, Error> {
         self.position(held, epoch, index)
-            .expect("protected direct holding")
-            .accept(generation, holding);
     }
 }
 
+/// A generation always travels with the owner that can interpret it.
+/// A typed singleton needs no namespace or index.
 #[derive(Clone, Copy)]
-pub(in crate::basis) struct PositionRef {
-    storage: &'static dyn HoldingOwner,
-    epoch: Option<Generation>,
-    index: usize,
+pub(in crate::basis) struct Position {
+    owner: &'static dyn HoldingOwner,
+    local: Option<(Generation, usize)>,
+    generation: Generation,
 }
 
-impl PartialEq for PositionRef {
+impl PartialEq for Position {
     fn eq(&self, other: &Self) -> bool {
-        ptr::addr_eq(self.storage, other.storage)
-            && self.epoch == other.epoch
-            && self.index == other.index
+        ptr::addr_eq(self.owner, other.owner)
+            && self.local == other.local
+            && self.generation == other.generation
     }
 }
 
-impl PositionRef {
-    pub(in crate::basis) const fn new(
-        storage: &'static dyn HoldingOwner,
-        epoch: Option<Generation>,
-        index: usize,
+impl Position {
+    pub(in crate::basis) fn single(
+        owner: &'static dyn HoldingOwner,
+        generation: Generation,
     ) -> Self {
         Self {
-            storage,
-            epoch,
-            index,
+            owner,
+            local: None,
+            generation,
         }
+    }
+
+    pub(in crate::basis) fn indexed(
+        owner: &'static dyn HoldingOwner,
+        epoch: Generation,
+        index: usize,
+        generation: Generation,
+    ) -> Self {
+        Self {
+            owner,
+            local: Some((epoch, index)),
+            generation,
+        }
+    }
+
+    fn resolve<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<&'a mut HoldingPosition, Error> {
+        let (epoch, index) = self.local.unzip();
+        self.owner
+            .resolve_position(held, epoch, index.unwrap_or(0), PositionSeal(()))
     }
 
     pub(in crate::basis) fn reserved(
         self,
         held: &mut TurnAccess<'_>,
-        generation: Generation,
     ) -> Result<PreparedPosition, Error> {
-        let position = self
-            .storage
-            .inspect(held, self.epoch, self.index, PositionSeal(()))?;
-        if position.generation != Some(generation) || !position.is_reserved() {
+        let position = self.resolve(held)?;
+        if position.generation() != Some(self.generation) || !position.is_reserved() {
             return Err(Error::Receiver);
         }
         Ok(PreparedPosition {
             position: self,
-            admission: PositionAdmission::Reserved(generation),
+            admission: PositionAdmission::Reserved,
         })
     }
 
     pub(in crate::basis::pend) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        self.storage.plan(plan);
-    }
-
-    pub(in crate::basis::pend) fn get(
-        self,
-        held: &mut TurnAccess<'_>,
-        generation: Generation,
-    ) -> Result<PendLocator, Error> {
-        Ok(self.reference(held, generation)?.locator())
+        self.owner.plan(plan);
     }
 
     pub(in crate::basis::pend) fn reference<'a>(
         self,
         held: &'a mut TurnAccess<'_>,
-        generation: Generation,
-    ) -> Result<&'a PendRef, Error> {
-        let position = self
-            .storage
-            .inspect(held, self.epoch, self.index, PositionSeal(()))?;
-        if position.generation != Some(generation) {
+    ) -> Result<&'a PendRef<HoldingPosition>, Error> {
+        let position = self.resolve(held)?;
+        if position.generation() != Some(self.generation) {
             return Err(Error::Receiver);
         }
-        Ok(&position.holding().ok_or(Error::Exhausted)?.0)
+        position.holding().ok_or(Error::Exhausted)
     }
 
-    /// The owner has checked the caller. Match its original installation
-    /// under the same Turn before consuming the contribution, even on close.
     pub(in crate::basis) fn release(
         self,
         held: &mut TurnAccess<'_>,
-        generation: Generation,
         pend: PendLocator,
     ) -> Result<(), Error> {
-        if self.get(held, generation)? != pend {
+        if self.reference(held)?.locator() != pend {
             return Err(Error::Receiver);
         }
         pend.consume(held)?;
-        let _settled = self.take(held, generation);
+        let _settled = self.take(held);
         Ok(())
     }
 
-    pub(in crate::basis::pend) fn take(
-        self,
-        held: &mut TurnAccess<'_>,
-        generation: Generation,
-    ) -> HeldPend {
-        self.storage
-            .withdraw(held, self.epoch, self.index, generation, PositionSeal(()))
+    pub(super) fn take(self, held: &mut TurnAccess<'_>) -> PendRef<HoldingPosition> {
+        self.resolve(held)
+            .expect("protected owner")
+            .withdraw(self.generation)
             .expect("checked holding position")
     }
 
     pub(super) fn check_distribution(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.storage.check_distribution(held, self.epoch)
-    }
-
-    pub(in crate::basis) fn prepare(
-        self,
-        held: &mut TurnAccess<'_>,
-    ) -> Result<PreparedPosition, Error> {
-        let generation = self
-            .storage
-            .inspect(held, self.epoch, self.index, PositionSeal(()))?
-            .next_generation()?;
-        Ok(PreparedPosition {
-            position: self,
-            admission: PositionAdmission::Vacant(generation),
-        })
+        self.owner
+            .check_distribution(held, self.local.map(|(epoch, _)| epoch))
     }
 }
 
 enum PositionAdmission {
-    Vacant(Generation),
-    Reserved(Generation),
+    Vacant,
+    Reserved,
 }
 
 pub(crate) struct PreparedPosition {
-    position: PositionRef,
+    position: Position,
     admission: PositionAdmission,
 }
 
 impl PreparedPosition {
-    /// Recheck the precise admission shape and owner type before a source
-    /// holding is moved or new record/edge material is published.
+    pub(in crate::basis) fn vacant(
+        owner: &'static dyn HoldingOwner,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<Self, Error> {
+        let generation = owner
+            .resolve_position(held, None, 0, PositionSeal(()))?
+            .next_generation()?;
+        Ok(Self {
+            position: Position {
+                owner,
+                local: None,
+                generation,
+            },
+            admission: PositionAdmission::Vacant,
+        })
+    }
+
     pub(in crate::basis) fn check<Permit: 'static>(
         &self,
         held: &mut TurnAccess<'_>,
     ) -> Result<(), Error> {
-        let original = self.position;
-        if !original.storage.accepts_permit(TypeId::of::<Permit>()) {
+        if !self.position.owner.accepts_permit(TypeId::of::<Permit>()) {
             return Err(Error::Receiver);
         }
-        let state =
-            original
-                .storage
-                .inspect(held, original.epoch, original.index, PositionSeal(()))?;
+        let generation = self.position.generation;
+        let state = self.position.resolve(held)?;
         match self.admission {
-            PositionAdmission::Vacant(generation) if state.next_generation() == Ok(generation) => {
-                Ok(())
-            }
-            PositionAdmission::Reserved(generation)
+            PositionAdmission::Vacant if state.next_generation() == Ok(generation) => Ok(()),
+            PositionAdmission::Reserved
                 if state.is_reserved() && state.generation() == Some(generation) =>
             {
                 Ok(())
@@ -408,29 +360,16 @@ impl PreparedPosition {
     pub(in crate::basis::pend) fn install<Permit: Copy>(
         self,
         held: &mut TurnAccess<'_>,
-        holding: HeldPend,
+        holding: PendRef<HoldingPosition>,
     ) -> HoldingAccess<Permit> {
-        let pend = holding.0.locator();
-        assert!(pend.has_permit::<Permit>(), "original holding type");
-        let generation = match self.admission {
-            PositionAdmission::Vacant(generation) | PositionAdmission::Reserved(generation) => {
-                generation
-            }
-        };
-        self.position.storage.accept(
-            held,
-            self.position.epoch,
-            self.position.index,
-            generation,
-            holding,
-            PositionSeal(()),
-        );
-        HoldingAccess(HoldingLocator {
-            slot: self.position,
-            generation,
-            pend,
-            permit: core::marker::PhantomData,
-        })
+        let access = holding
+            .access(self.position)
+            .expect("original holding type");
+        self.position
+            .resolve(held)
+            .expect("preflighted receive position")
+            .accept(self.position.generation, holding);
+        access
     }
 }
 

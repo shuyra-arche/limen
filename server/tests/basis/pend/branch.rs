@@ -385,7 +385,7 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
     })
     .unwrap();
     change(pool, parent, storage, |held| {
-        let mut node = parent.0.pend.get(held)?;
+        let mut node = parent.pend.get(held)?;
         let index = node.children();
         let first = index
             .next(&mut 0, super::index::EdgeState::Registered)
@@ -441,7 +441,7 @@ fn last_parent_holding_does_not_revoke_an_installed_child() {
 
     parent.release().unwrap();
     change(pool, child, child_place, |held| {
-        let original_parent = parent.0.pend.get(held)?;
+        let original_parent = parent.pend.get(held)?;
         assert_eq!(original_parent.holding_count(), 0);
         assert_eq!(original_parent.check_open(), Ok(()));
         assert_eq!(child.resolve(held), Ok(3));
@@ -960,7 +960,6 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
     let (resume, done) = mpsc::channel();
     let locked = thread::spawn(move || {
         child
-            .0
             .pend
             .inspect(|_| {
                 entered.send(()).unwrap();
@@ -1034,7 +1033,6 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
                 Err(Error::References)
             );
             child
-                .0
                 .pend
                 .inspect(|node| {
                     let original_parent = node.retirement_parent().unwrap();

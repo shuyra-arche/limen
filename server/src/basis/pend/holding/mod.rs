@@ -1,19 +1,15 @@
 //! Linear installed holdings and their exact receive positions.
 use super::{
-    Error,
-    branch::{AUTHORITY_TURNS, CHAIN_TURNS, PreparedUse, UseTarget},
-    location::{PendId, PendLocator},
-    reference::{HoldingLocator, PendRef, StorageBorrow},
+    AUTHORITY_TURNS, CHAIN_TURNS, Error,
+    branch::{PreparedUse, UseTarget},
+    reference::{Observe, PendRef, StorageBorrow},
 };
-use crate::utils::{
-    identity::treaty::Generation,
-    sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
-};
+use crate::utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace};
 
 mod position;
 pub use position::HoldingSlot;
 pub(crate) use position::PreparedPosition;
-pub(in crate::basis) use position::{HoldingOwner, HoldingPosition, PositionRef, PositionSeal};
+pub(in crate::basis) use position::{HoldingOwner, HoldingPosition, Position, PositionSeal};
 
 /// The holding position and authority chain, without allocating edge material.
 pub(crate) const HOLDING_AUTHORITY_TURNS: usize = 1 + AUTHORITY_TURNS;
@@ -23,36 +19,27 @@ pub(crate) const HOLDING_TURNS: usize = 1 + CHAIN_TURNS;
 /// One original stable Node pin per branch on the complete authority path.
 pub(crate) const HOLDING_PINS: usize = super::branch::MAX_DEPTH;
 
-/// Exactly one contribution to the original Pend's holding count. Moving it
-/// between positions preserves that contribution. Only Pend may create it
-/// or end its contribution under the original ledger's Turn.
-pub(in crate::basis) struct HeldPend(pub(super) PendRef);
+pub use super::reference::HoldingAccess;
 
-impl HeldPend {
-    pub(in crate::basis) fn locator(&self) -> PendLocator {
-        self.0.locator()
-    }
-
+impl PendRef<HoldingPosition> {
     /// Project the owner's checked local identity. Acting on this result
     /// still requires the same position, generation and Pend under protection.
     pub(in crate::basis) fn access<Permit: Copy + 'static>(
         &self,
-        slot: PositionRef,
-        generation: Generation,
+        slot: Position,
     ) -> Option<HoldingAccess<Permit>> {
         if !self.has_permit::<Permit>() {
             return None;
         }
-        Some(HoldingAccess(HoldingLocator {
+        Some(HoldingAccess {
             slot,
-            generation,
             pend: self.locator(),
             permit: core::marker::PhantomData,
-        }))
+        })
     }
 
     pub(in crate::basis) fn has_permit<Permit: 'static>(&self) -> bool {
-        self.0.locator().has_permit::<Permit>()
+        self.locator().has_permit::<Permit>()
     }
 }
 
@@ -61,50 +48,18 @@ pub(crate) enum DeliveryMode {
     Transfer,
 }
 
-/// Acting access to one exact installation. Copying this locator does not
-/// add another contribution to the original ledger.
-pub struct HoldingAccess<Permit: 'static>(pub(in crate::basis::pend) HoldingLocator<Permit>);
-
-impl<Permit> Clone for HoldingAccess<Permit> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<Permit> Copy for HoldingAccess<Permit> {}
-
-impl<Permit> PartialEq for HoldingAccess<Permit> {
-    fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
-    }
-}
-
-impl<Permit> Eq for HoldingAccess<Permit> {}
-
 impl<Permit: Copy> HoldingAccess<Permit> {
-    pub fn reference(self) -> HoldingLocator<Permit> {
-        self.0
-    }
-
-    pub fn pend_id(self) -> PendId {
-        self.0.pend_id()
-    }
-
-    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        self.0.plan(plan)
-    }
-
-    pub(crate) fn plan_authority(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        self.0.plan_authority(plan)
+    pub fn reference(self) -> HoldingAccess<Permit, Observe> {
+        HoldingAccess {
+            slot: self.slot,
+            pend: self.pend,
+            permit: core::marker::PhantomData,
+        }
     }
 
     pub(crate) fn plan_release(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        self.0.slot.plan(plan);
-        self.0.pend.plan(plan)
-    }
-
-    pub(crate) fn resolve(self, held: &mut TurnAccess<'_>) -> Result<Permit, Error> {
-        self.0.resolve(held)
+        self.slot.plan(plan);
+        self.pend.plan(plan)
     }
 
     pub(crate) fn resolve_distribution(self, held: &mut TurnAccess<'_>) -> Result<Permit, Error> {
@@ -116,10 +71,10 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         self,
         held: &mut TurnAccess<'_>,
     ) -> Result<(Permit, usize), Error> {
-        self.0.check_holding(held)?;
-        let (_, depth) = self.0.pend.check_ancestry(held, true)?;
-        self.0.slot.check_distribution(held)?;
-        Ok((self.0.pend.authority::<Permit>(held)?, depth))
+        self.check_holding(held)?;
+        let (_, depth) = self.pend.check_ancestry(held, true)?;
+        self.slot.check_distribution(held)?;
+        Ok((self.pend.authority::<Permit>(held)?, depth))
     }
 
     pub(crate) fn deliver(
@@ -152,34 +107,26 @@ impl<Permit: Copy> HoldingAccess<Permit> {
     ) -> Result<Self, Error> {
         self.resolve_distribution(held)?;
         receiver.check::<Permit>(held)?;
-        let pend = self.0.pend;
+        let pend = self.pend;
         let holding = match mode {
-            DeliveryMode::Transfer => self.0.slot.take(held, self.0.generation),
+            DeliveryMode::Transfer => self.slot.take(held),
             DeliveryMode::Share => {
                 let reference = PendRef::retain(pend, held)?;
                 pend.get(held)?.share()?;
-                HeldPend(reference)
+                reference.into_holding()
             }
         };
         Ok(receiver.install(held, holding))
     }
 
-    pub(in crate::basis::pend) fn plan_root_retirement(
-        self,
-        plan: &mut TurnPlan<'_, '_>,
-    ) -> Result<(), Error> {
-        self.0.slot.plan(plan);
-        self.0.pend.plan_root_retirement(plan)
-    }
-
     /// Settle the original pooled root and last holding without relying on
     /// another allocation or consuming the holding on a rejected detach.
-    pub(in crate::basis::pend) fn release_pooled_root_locked(
+    pub(in crate::basis) fn release_pooled_root_locked(
         self,
         held: &mut TurnAccess<'_>,
     ) -> Result<(), Error> {
-        self.0.check_holding(held)?;
-        let target = self.0.pend;
+        self.check_holding(held)?;
+        let target = self.pend;
         let node = target.get(held)?;
         if node.parent().is_some() {
             return Err(Error::Receiver);
@@ -187,24 +134,20 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         if node.holding_count() != 1 || !node.can_reclaim() {
             return Err(Error::References);
         }
-        let origin = node.origin();
-        if let Some(origin) = origin {
-            origin.check_reclaim(held)?;
-        }
+        let source = node.settlement();
+        source.check_reclaim(held, target)?;
 
-        target.detach_holding(held, self.0.slot, self.0.generation)?;
+        target.detach_holding(held, self.slot)?;
         self.release_locked(held)
             .expect("preflighted last pooled holding");
-        if let Some(origin) = origin {
-            origin.release_root(held, target);
-        }
+        source.finish_reclaim(held, target);
         Ok(())
     }
 
     pub(crate) fn release_locked(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.0.check_holding(held)?;
-        self.0.pend.consume(held)?;
-        let _settled = self.0.slot.take(held, self.0.generation);
+        self.check_holding(held)?;
+        self.pend.consume(held)?;
+        let _settled = self.slot.take(held);
         Ok(())
     }
 
@@ -227,11 +170,11 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         let mut work = TurnWorkspace::<2>::new();
         let mut pins = [const { None }; 1];
         let mut plan = work.plan_with_pins(&mut pins);
-        self.0.slot.plan(&mut plan);
-        let original = self.0.pend;
+        self.slot.plan(&mut plan);
+        let original = self.pend;
         original.plan(&mut plan)?;
         let borrow = plan.acquire(mode, |held| {
-            self.0.check_holding(held)?;
+            self.check_holding(held)?;
             StorageBorrow::retain(original, held)
         })??;
         Ok(observe(&borrow))
@@ -245,7 +188,7 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         target: UseTarget,
     ) -> Result<PreparedUse, Error> {
         self.resolve(held)?;
-        self.0.pend.prepare_use(held, target)
+        self.pend.prepare_use(held, target)
     }
 
     pub(crate) fn prepare_use_after(
@@ -255,53 +198,34 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         earlier: usize,
     ) -> Result<PreparedUse, Error> {
         self.resolve(held)?;
-        self.0.pend.prepare_use_after(held, target, earlier)
+        self.pend.prepare_use_after(held, target, earlier)
     }
 }
 
-/// Evidence of an exact founding publication, retained by its actual receipt
-/// owner. It neither contributes another holding nor keeps storage alive.
-/// Only the original record publisher constructs it.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::basis) struct RootReceipt<Permit: 'static>(HoldingAccess<Permit>);
-
-impl<Permit: Copy> RootReceipt<Permit> {
-    pub(in crate::basis::pend) fn published(holding: HoldingAccess<Permit>) -> Self {
-        Self(holding)
+impl super::PendLocator {
+    pub(in crate::basis) fn plan_received(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        self.plan_edges(plan);
+        self.plan_chain(plan)
     }
-
-    pub(in crate::basis) fn holding(self) -> HoldingAccess<Permit> {
-        self.0
-    }
-
-    pub(in crate::basis) fn revoker(self) -> super::BranchRevoker {
-        super::BranchRevoker::issued(self.0.0.pend)
-    }
-
-    pub(in crate::basis) fn plan_retirement(
-        self,
-        plan: &mut TurnPlan<'_, '_>,
-    ) -> Result<(), Error> {
-        self.0.plan_root_retirement(plan)
-    }
-
-    /// The receipt owner must first recheck its exact generation. A live
-    /// registered relationship refuses retirement even if the holder left.
     pub(in crate::basis) fn check_relationships(
         self,
         held: &mut TurnAccess<'_>,
     ) -> Result<(), Error> {
-        if !self.0.0.pend.get(held)?.can_reclaim() {
+        if !self.get(held)?.can_reclaim() {
             return Err(Error::References);
         }
         Ok(())
     }
-
-    pub(in crate::basis) fn detach_empty(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.0.0.pend.detach_empty_root(held)
+    pub(in crate::basis) fn revoke_received(
+        self,
+        _seal: impl crate::basis::qualification::RevokeReceived,
+    ) -> Result<super::Sweep, Error> {
+        super::BranchRevoker::issued(self).revoke()
     }
+}
 
-    pub(in crate::basis) fn release_last(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.0.release_pooled_root_locked(held)
+impl<Permit: Copy> HoldingAccess<Permit> {
+    pub(in crate::basis) fn installed(self) -> super::PendLocator {
+        self.pend
     }
 }

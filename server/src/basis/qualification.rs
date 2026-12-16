@@ -4,6 +4,7 @@
 mod sealed {
     pub trait Seal<Permit> {}
     pub trait Receive {}
+    pub trait RevokeReceived {}
     pub trait PayloadReceive {}
     pub trait HoldingOwner {}
     pub trait Issue<Permit> {}
@@ -97,6 +98,10 @@ impl<S: Send + 'static>
 }
 
 impl sealed::Receive for super::cage::consent::ReceiveSeal {}
+// A delivery destination alone cannot revoke the installed branch.
+pub(super) trait RevokeReceived: sealed::RevokeReceived {}
+impl<S: sealed::RevokeReceived> RevokeReceived for S {}
+impl sealed::RevokeReceived for super::cage::consent::ReceiveSeal {}
 impl sealed::Issue<super::flat::ContentEvidencePermit> for super::flat::EvidenceIssueSeal {}
 
 // Private roots belong to the exact owner retaining their retirement duty.
@@ -116,6 +121,6 @@ impl<S: sealed::HoldingOwner> HoldingOwner for S {}
 impl<P: 'static> sealed::HoldingOwner for super::pend::HoldingSlot<P> {}
 impl sealed::HoldingOwner for super::cage::CageStorage {}
 impl<S: Send + 'static, P: Copy + Send + Sync> sealed::HoldingOwner
-    for super::cage::consent::ConsentSlot<S, P>
+    for super::cage::consent::Target<S, P>
 {
 }

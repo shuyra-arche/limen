@@ -40,12 +40,12 @@ impl ContentEvidencePermit {
     }
 }
 
-pub type ContentEvidenceIssue = consent::OfferSlot<FlatId, ContentEvidencePermit, 1>;
+pub type ContentEvidenceIssue = consent::Group<FlatId, ContentEvidencePermit, 1>;
 pub type ContentEvidenceIssuer = consent::Issuer<FlatId, ContentEvidencePermit, 1>;
 pub type ContentEvidenceOffer = consent::Offer<FlatId, ContentEvidencePermit, 1>;
-pub type ContentEvidenceReceiver = consent::ConsentSlot<FlatId, ContentEvidencePermit>;
+pub type ContentEvidenceReceiver = consent::Target<FlatId, ContentEvidencePermit>;
 pub type ContentEvidenceConsent = consent::Consent<FlatId, ContentEvidencePermit>;
-pub type Evidence = consent::Holding<FlatId, ContentEvidencePermit>;
+pub type Evidence = consent::Handle<FlatId, ContentEvidencePermit>;
 
 /// The original decision and its actual independently received evidence.
 #[derive(Clone, Copy, Eq, PartialEq)]

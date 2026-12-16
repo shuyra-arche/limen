@@ -227,9 +227,10 @@ impl CopyDelivery {
             return Err(Error::WrongAudience);
         }
         match receipt.state {
-            ReceiveState::Reserved(original) => self.receive.shape().check(original.shape())?,
-            ReceiveState::Cancelled => return Ok(()),
-            ReceiveState::Delivered(_) => return Err(Error::Delivered),
+            ReceiveState::Pending(original) => self.receive.shape().check(original.shape())?,
+            ReceiveState::Ready(Err(_)) => return Ok(()),
+            ReceiveState::Ready(Ok(_)) => return Err(Error::Delivered),
+            ReceiveState::Closing(never) => match never {},
             ReceiveState::Vacant => unreachable!("checked original receipt"),
         }
         match state.cancel(self.receive.receipt, Audience::Owner)? {
@@ -246,16 +247,17 @@ impl CopyDelivery {
         bytes: Bytes,
     ) {
         let state = self.cage.locked(held).expect("preflighted receiving Cage");
-        *state
+        state
             .receive(self.receive.receipt)
-            .expect("original Bytes receipt") = ReceiveState::Delivered(Received::Bytes {
-            maximum: self.receive.target.maximum,
-            result: BytesResult {
-                message,
-                producer,
-                bytes,
-            },
-        });
+            .expect("original Bytes receipt")
+            .resolve(Ok(Received::Bytes {
+                maximum: self.receive.target.maximum,
+                result: BytesResult {
+                    message,
+                    producer,
+                    bytes,
+                },
+            }));
     }
 
     pub(crate) fn deliver_payload(
@@ -277,8 +279,8 @@ impl CopyDelivery {
         };
         let [a, b] = group.handles;
         Ok([
-            self.cage.position(a.slot).reserved(held, a.generation)?,
-            self.cage.position(b.slot).reserved(held, b.generation)?,
+            self.cage.position(a).reserved(held)?,
+            self.cage.position(b).reserved(held)?,
         ])
     }
 
@@ -289,17 +291,18 @@ impl CopyDelivery {
             unreachable!("preflighted Payload positions");
         };
         let [select, read] = original.handles;
-        *state
+        state
             .receive(self.receive.receipt)
-            .expect("original Payload receipt") = ReceiveState::Delivered(Received::Payload {
-            maximum: original.target.maximum,
-            result: PayloadResult {
-                producer,
-                select,
-                read,
-                original: payload,
-            },
-        });
+            .expect("original Payload receipt")
+            .resolve(Ok(Received::Payload {
+                maximum: original.target.maximum,
+                result: PayloadResult {
+                    producer,
+                    select,
+                    read,
+                    original: payload,
+                },
+            }));
     }
 }
 

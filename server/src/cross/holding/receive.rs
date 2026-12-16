@@ -1,7 +1,7 @@
 //! Receive and settlement under the original live Cage binding.
 use super::{CageSource, SourceError};
 use crate::{
-    basis::cage::{Cancel, LocalHandle, LocalReceive},
+    basis::cage::{Cancel, GrantModes, LocalHandle, LocalReceive},
     utils::sync::treaty::{TurnMode, TurnWorkspace},
 };
 
@@ -9,12 +9,16 @@ impl CageSource<'_> {
     /// Reserve for this exact Unit binding alone. A copied receive token
     /// confers no observation authority on another binding or the owner.
     pub fn reserve_receive(self) -> Result<LocalReceive, SourceError> {
+        self.reserve_grant(GrantModes::ALL)
+    }
+
+    pub fn reserve_grant(self, modes: GrantModes) -> Result<LocalReceive, SourceError> {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
         self.plan(&mut plan);
         plan.acquire(TurnMode::Fast, |held| {
             let binding = self.origin(held)?.ok_or(SourceError::Protection)?;
-            Ok(self.reference().reserve_bound(held, binding)?)
+            Ok(self.reference().reserve_bound(held, binding, modes)?)
         })?
     }
 

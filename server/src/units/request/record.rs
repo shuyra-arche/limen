@@ -7,7 +7,7 @@ use crate::basis::{
     room::Occupancy,
 };
 use crate::units::contract::Obligation;
-use crate::utils::identity::treaty::Sequence;
+use crate::utils::identity::treaty::{LocalPosition, Outcome, Sequence, Use};
 use limen_treaty::{
     reply::{Phase, Tag, Transport},
     routing::{Form, InspectRoute, InspectedRoute},
@@ -54,7 +54,6 @@ pub(super) enum Observed {
 enum Entry<Request, Admission> {
     Received(Request),
     Admitted(Admission),
-    Resolved(Decision),
 }
 
 #[derive(Clone, Copy)]
@@ -108,14 +107,9 @@ impl Decision {
     }
 }
 
-/// Forget closes new observations immediately. A prior return may still
-/// need the decision, and prevents reuse until its own settlement.
-#[derive(Clone, Copy)]
-enum Record<Request, Admission> {
-    Vacant,
-    Retained(Entry<Request, Admission>),
-    Returning(Decision),
-}
+// One owner-local sequence. Only the actual initial and observer returns
+// can still need the decision after new uses have closed.
+type Record<Request, Admission> = Outcome<Entry<Request, Admission>, Decision, Decision>;
 
 pub(super) type Requests = Slot<Incoming, Obligation, (Occupancy, Form), RecallWait>;
 
@@ -125,8 +119,7 @@ enum Return {
 }
 
 pub(super) struct Slot<Request, Admission, Initial, Observer> {
-    watermark: u64,
-    current: Record<Request, Admission>,
+    position: LocalPosition<Record<Request, Admission>, (), u64>,
     initial: Option<Initial>,
     observer: Option<Observer>,
 }
@@ -135,8 +128,11 @@ impl<Request: Copy + Eq, Admission: Copy + Eq, Initial, Observer>
     Slot<Request, Admission, Initial, Observer>
 {
     pub(super) const EMPTY: Self = Self {
-        watermark: 0,
-        current: Record::Vacant,
+        position: LocalPosition {
+            generation: 0,
+            audience: (),
+            state: Record::Vacant,
+        },
         initial: None,
         observer: None,
     };
@@ -144,15 +140,15 @@ impl<Request: Copy + Eq, Admission: Copy + Eq, Initial, Observer>
     // Only the immediate successor is evidence of an unpublished attempt.
     // Observation never reserves that sequence or waits for a future publisher.
     fn observe(&self, sequence: u64) -> Result<Observed, History> {
-        match Sequence::classify(self.watermark, sequence) {
+        match Sequence::classify(self.position.generation, sequence) {
             Sequence::Invalid => Err(History::InvalidSequence),
             Sequence::Next => Ok(Observed::Unpublished),
             Sequence::Past => Err(History::Expired),
-            Sequence::Current => match self.current {
-                Record::Retained(Entry::Received(_)) => Ok(Observed::Received),
-                Record::Retained(Entry::Admitted(_)) => Ok(Observed::Admitted),
-                Record::Retained(Entry::Resolved(decision)) => Ok(Observed::Resolved(decision)),
-                Record::Returning(_) | Record::Vacant => Err(History::Expired),
+            Sequence::Current => match self.position.state.use_result() {
+                Some(Use::Pending(Entry::Received(_))) => Ok(Observed::Received),
+                Some(Use::Pending(Entry::Admitted(_))) => Ok(Observed::Admitted),
+                Some(Use::Ready(decision)) => Ok(Observed::Resolved(*decision)),
+                None => Err(History::Expired),
             },
         }
     }
@@ -171,7 +167,7 @@ impl<Request: Copy + Eq, Admission: Copy + Eq, Initial, Observer>
         if !open {
             return Err(History::Closed);
         }
-        if !matches!(self.current, Record::Vacant) {
+        if !matches!(self.position.state, Record::Vacant) {
             return Err(History::SlotOccupied);
         }
         Ok(())
@@ -185,8 +181,8 @@ impl<Request: Copy + Eq, Admission: Copy + Eq, Initial, Observer>
         initial: Initial,
     ) -> Result<(), History> {
         self.check_next(sequence, open)?;
-        self.watermark = sequence;
-        self.current = Record::Retained(Entry::Received(request));
+        self.position.generation = sequence;
+        self.position.state = Record::Pending(Entry::Received(request));
         self.initial = Some(initial);
         Ok(())
     }
@@ -202,8 +198,8 @@ impl<Request: Copy + Eq, Admission: Copy + Eq, Initial, Observer>
     }
 
     fn pending(&self) -> Option<(u64, Request)> {
-        match self.current {
-            Record::Retained(Entry::Received(request)) => Some((self.watermark, request)),
+        match self.position.state {
+            Record::Pending(Entry::Received(request)) => Some((self.position.generation, request)),
             _ => None,
         }
     }
@@ -213,26 +209,26 @@ impl<Request: Copy + Eq, Admission: Copy + Eq, Initial, Observer>
     fn caller_withdrawn(&self) -> bool {
         self.initial.is_none()
             && matches!(
-                self.current,
-                Record::Retained(Entry::Received(_) | Entry::Admitted(_))
+                self.position.state,
+                Record::Pending(Entry::Received(_) | Entry::Admitted(_))
             )
     }
 
     fn obligation(&self) -> Option<Admission> {
-        match self.current {
-            Record::Retained(Entry::Admitted(obligation)) => Some(obligation),
+        match self.position.state {
+            Record::Pending(Entry::Admitted(obligation)) => Some(obligation),
             _ => None,
         }
     }
 
     fn accept(&mut self, original: (u64, Request), obligation: Admission) {
         assert!(self.pending() == Some(original), "original request");
-        self.current = Record::Retained(Entry::Admitted(obligation));
+        self.position.state = Record::Pending(Entry::Admitted(obligation));
     }
 
     fn resolve(&mut self, original: (u64, Request), decision: Decision) {
         assert!(self.pending() == Some(original), "original request");
-        self.current = Record::Retained(Entry::Resolved(decision));
+        self.position.state.resolve(decision);
     }
 
     fn settle(&mut self, original: Admission, decision: Decision) {
@@ -240,7 +236,7 @@ impl<Request: Copy + Eq, Admission: Copy + Eq, Initial, Observer>
             self.obligation() == Some(original),
             "original admitted request"
         );
-        self.current = Record::Retained(Entry::Resolved(decision));
+        self.position.state.resolve(decision);
     }
 
     fn finish_return(&mut self, position: Return) {
@@ -256,20 +252,20 @@ impl<Request: Copy + Eq, Admission: Copy + Eq, Initial, Observer>
     }
 
     fn forget(&mut self, sequence: u64) -> Result<(), History> {
-        let Observed::Resolved(decision) = self.present(sequence)? else {
+        let Observed::Resolved(_) = self.present(sequence)? else {
             return Err(History::DecisionPending);
         };
-        self.current = Record::Returning(decision);
+        assert!(self.position.state.forget(Some));
         self.retire_forgotten();
         Ok(())
     }
 
     fn retire_forgotten(&mut self) {
-        if matches!(self.current, Record::Returning(_))
+        if matches!(self.position.state, Record::Closing(_))
             && self.initial.is_none()
             && self.observer.is_none()
         {
-            self.current = Record::Vacant;
+            self.position.state = Record::Vacant;
         }
     }
 }
@@ -317,10 +313,8 @@ impl Route {
     }
 
     pub(super) fn decision(&self) -> Option<Decision> {
-        match self.requests.current {
-            Record::Retained(Entry::Resolved(decision)) | Record::Returning(decision) => {
-                Some(decision)
-            }
+        match self.requests.position.state {
+            Record::Ready(decision) | Record::Closing(decision) => Some(decision),
             _ => None,
         }
     }

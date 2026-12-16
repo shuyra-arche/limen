@@ -7,7 +7,7 @@ use {
 
 use super::{
     cell::{self, Cell},
-    pend::{self, HoldingAccess, HoldingLocator},
+    pend::{self, HoldingAccess, Observe},
 };
 use crate::utils::{
     identity::treaty::Generation,

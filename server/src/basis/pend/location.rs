@@ -8,14 +8,14 @@ use core::{
 
 use crate::utils::{
     allocator::treaty::pool::{self, Pool, Stable, StableKey},
-    identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 use super::{
     Error, Pend,
-    branch::{AncestryLocator, EdgeMaterial, NodeAccess},
-    holding::PositionRef,
+    branch::EdgeMaterial,
+    dependency::{NodeAccess, Source},
+    holding::Position,
     reference::PendRef,
 };
 
@@ -83,15 +83,14 @@ trait PoolLookup: Sync {
         &'static self,
         original: PendLocator,
         held: &mut TurnAccess<'_>,
-        position: PositionRef,
-        generation: Generation,
+        position: Position,
     ) -> Result<(), Error>;
     fn plan(
         &'static self,
         coordinates: (u32, u32),
         sequence: NonZeroU64,
         plan: &mut TurnPlan<'_, '_>,
-    ) -> Result<AncestryLocator, Error>;
+    ) -> Result<Source<PendLocator>, Error>;
     fn branch<'a>(
         &'static self,
         original: PendLocator,
@@ -147,11 +146,10 @@ impl<Permit: Copy + Send + Sync + 'static> PoolLookup for Pool<'static, Stable<P
         &'static self,
         original: PendLocator,
         held: &mut TurnAccess<'_>,
-        position: PositionRef,
-        generation: Generation,
+        position: Position,
     ) -> Result<(), Error> {
         self.detach_managed_position_held(held, original.coordinates, original.sequence, |held| {
-            let reference = &position.reference(held, generation).ok()?.0;
+            let reference = &position.reference(held).ok()?.0;
             (reference.get().locator == original).then_some(reference)
         })
         .map_err(lookup_error)
@@ -162,7 +160,7 @@ impl<Permit: Copy + Send + Sync + 'static> PoolLookup for Pool<'static, Stable<P
         coordinates: (u32, u32),
         sequence: NonZeroU64,
         plan: &mut TurnPlan<'_, '_>,
-    ) -> Result<AncestryLocator, Error> {
+    ) -> Result<Source<PendLocator>, Error> {
         let mut ancestry = None;
         self.plan_position(coordinates, sequence, plan, |record| {
             // The actual directory protects this immutable ancestry until
@@ -197,7 +195,7 @@ impl<Permit: Copy + Send + Sync + 'static> PoolLookup for Pool<'static, Stable<P
         let reference = self
             .retain_planned(held, |record| record.node.locator == original)
             .map_err(lookup_error)?;
-        Ok(PendRef(reference.project(|record| &record.node)))
+        Ok(PendRef::new(reference.project(|record| &record.node)))
     }
 
     fn authority<'a>(
@@ -264,7 +262,7 @@ impl PendLocator {
     pub(super) fn plan_ancestry(
         self,
         plan: &mut TurnPlan<'_, '_>,
-    ) -> Result<AncestryLocator, Error> {
+    ) -> Result<Source<PendLocator>, Error> {
         self.scope
             .records
             .plan(self.coordinates, self.sequence, plan)
@@ -278,9 +276,9 @@ impl PendLocator {
     ) -> Result<(), Error> {
         self.scope.records.plan_directory(plan);
         match self.plan_ancestry(plan)? {
-            AncestryLocator::Origin(origin) => origin.plan(plan),
-            AncestryLocator::Private => {}
-            AncestryLocator::Derived(_) => return Err(Error::Receiver),
+            Source::Origin(origin) => origin.plan(plan),
+            Source::Private => {}
+            Source::Derived(_) => return Err(Error::Receiver),
         }
         Ok(())
     }
@@ -296,26 +294,19 @@ impl PendLocator {
         if node.holding_count() != 0 || !node.can_reclaim() {
             return Err(Error::References);
         }
-        let origin = node.origin();
-        if let Some(origin) = origin {
-            origin.check_reclaim(held)?;
-        }
+        let source = node.settlement();
+        source.check_reclaim(held, self)?;
         self.scope.records.detach_empty(self, held)?;
-        if let Some(origin) = origin {
-            origin.release_root(held, self);
-        }
+        source.finish_reclaim(held, self);
         Ok(())
     }
 
     pub(super) fn detach_holding(
         self,
         held: &mut TurnAccess<'_>,
-        position: PositionRef,
-        generation: Generation,
+        position: Position,
     ) -> Result<(), Error> {
-        self.scope
-            .records
-            .detach_holding(self, held, position, generation)
+        self.scope.records.detach_holding(self, held, position)
     }
 
     pub(super) fn edge_pool(self) -> &'static Pool<'static, EdgeMaterial> {
@@ -355,7 +346,7 @@ impl PendLocator {
         self.inspect(|node| Ok(node.check_open().is_err()))
     }
 
-    pub(super) fn ancestry(self, probe: Probe) -> Result<AncestryLocator, Error> {
+    pub(super) fn ancestry(self, probe: Probe) -> Result<Source<PendLocator>, Error> {
         self.inspect(|node| {
             let Probe::Grant { require_holding } = probe;
             node.check_open()?;

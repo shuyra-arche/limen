@@ -9,7 +9,7 @@ use {
 
 use super::CareRequestId;
 use super::{
-    Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingAccess, HoldingLocator, SlotObservation,
+    Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingAccess, Observe, SlotObservation,
     TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, care::control,
 };
 use crate::basis::cell::{CareId, CellStorage, UseId, conversion};
@@ -64,7 +64,7 @@ struct Boundary {
     round: CareId,
     after: Option<UseId>,
     request: CareRequestId,
-    control: HoldingLocator<FlatPermit>,
+    control: HoldingAccess<FlatPermit, Observe>,
 }
 
 impl From<ConversionSource> for Boundary {
@@ -85,12 +85,12 @@ enum Operation<const N: usize> {
         source: Boundary,
         cuts: [Option<PageOffset>; N],
         slots: [usize; N],
-        authority: HoldingLocator<FlatPermit>,
+        authority: HoldingAccess<FlatPermit, Observe>,
     },
     Merge {
         sources: [Boundary; N],
         slot: usize,
-        authority: HoldingLocator<FlatPermit>,
+        authority: HoldingAccess<FlatPermit, Observe>,
     },
 }
 

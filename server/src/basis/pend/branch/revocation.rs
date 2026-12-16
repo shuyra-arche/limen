@@ -8,7 +8,7 @@ use crate::utils::{
 };
 
 use super::index::EdgeState;
-use super::{Error, Gate, MAX_DEPTH, NodeAccess, PendLocator, Sweep, index};
+use super::{Error, MAX_DEPTH, NodeAccess, PendLocator, Sweep, index};
 use crate::basis::pend::reference::PendRef;
 
 /// The resource owner's exact generational identity. Its type and original
@@ -289,7 +289,7 @@ enum Candidate {
 
 impl NodeAccess<'_> {
     fn select(&mut self) -> Candidate {
-        let node = &mut *self.state;
+        let node = &mut self.state.branch;
         let children = node.children.access();
         let uses = node.uses.access();
         for _ in 0..3 {
@@ -463,7 +463,7 @@ impl Sweep {
                         }) {
                             return Err(Error::Receiver);
                         }
-                        child.state.gate = Gate::Closed;
+                        child.state.branch.close();
                         target
                             .get(held)?
                             .children()

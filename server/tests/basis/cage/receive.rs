@@ -121,7 +121,7 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
     let (grant, _) = published
         .issue_bind(RootSupply::new(supply, root), Slow)
         .unwrap();
-    let receive = owner.reserve().unwrap();
+    let receive = owner.reserve_grant(super::GrantModes::SHARE).unwrap();
     let local = owner.delivery(receive).unwrap();
     let mut work = TurnWorkspace::<5>::new();
     let mut pins = [const { None }; 4];
@@ -130,6 +130,18 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
     local.plan(&mut plan);
     let handle = plan
         .acquire(Slow, |held| {
+            // Equal output shape cannot bypass the original delivery policy.
+            assert_eq!(
+                local.deliver(held, grant, DeliveryMode::Transfer),
+                Err(Error::TypeMismatch)
+            );
+            let permit = grant.resolve(held).unwrap();
+            let proof =
+                pend::Derivation::fixture(held, grant, permit, |_, _| panic!("refused derivative"));
+            assert!(matches!(
+                local.derive(proof, supply),
+                Err(Error::TypeMismatch)
+            ));
             local.deliver(held, grant, DeliveryMode::Share).unwrap()
         })
         .unwrap();
@@ -688,4 +700,18 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
         .release(other_handle, Slow)
         .unwrap();
     other.receipts().forget(other_receipt).unwrap();
+}
+
+#[test]
+fn grant_admission_rejects_unknown_modes_before_narrowing_the_word() {
+    use super::GrantModes;
+    for bits in [0, 8, 0x101, u64::MAX] {
+        assert_eq!(GrantModes::from_bits(bits), None)
+    }
+    assert_eq!(GrantModes::from_bits(1), Some(GrantModes::SHARE));
+    assert_eq!(GrantModes::from_bits(2), Some(GrantModes::DERIVE));
+    assert_eq!(GrantModes::from_bits(4), Some(GrantModes::TRANSFER));
+    for bits in 1..=7 {
+        assert!(GrantModes::from_bits(bits).is_some())
+    }
 }

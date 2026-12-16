@@ -1,5 +1,5 @@
 use super::*;
-use crate::basis::pend::{BranchRevoker, HeldPend, HoldingAccess, HoldingSlot};
+use crate::basis::pend::{BranchRevoker, HoldingAccess, HoldingSlot};
 
 impl<Permit: Copy + Send + Sync> PendPool<Permit> {
     pub(in crate::basis::pend) fn test_issue(
@@ -13,10 +13,10 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         receiver.plan(&mut plan);
         plan.acquire(TurnMode::Slow, |held| {
             let receiver = receiver.prepare(held)?;
-            let (_, reference) = self.publish_record(held, &permit, Ancestry::Private)?;
+            let (_, reference) = self.publish_record(held, &permit, Source::Private)?;
             let original = reference.locator();
             Ok((
-                receiver.install(held, HeldPend(reference)),
+                receiver.install(held, reference.into_holding()),
                 BranchRevoker::issued(original),
             ))
         })?

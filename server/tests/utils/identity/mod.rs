@@ -286,3 +286,21 @@ fn empty_scope_advances_without_reviving_old_keys() {
     assert_eq!(table.next_key().unwrap().scope(), 2);
     assert_eq!(table.get(old), None);
 }
+
+#[test]
+fn forgetting_closes_new_uses_and_preserves_only_previously_admitted_work() {
+    use super::{Outcome, Use};
+    let mut position: Outcome<u8, u8, u8> = Outcome::Pending(3);
+    assert!(!position.forget(Some));
+    assert!(matches!(position.use_result(), Some(Use::Pending(3))));
+    position.resolve(7);
+    assert!(matches!(position.use_result(), Some(Use::Ready(7))));
+    assert!(position.forget(Some));
+    assert!(position.use_result().is_none());
+    assert!(!position.forget(|_| panic!("double settlement")));
+    assert!(matches!(position, Outcome::Closing(7)));
+    let mut synchronous: Outcome<(), u8> = Outcome::Pending(());
+    synchronous.resolve(9);
+    assert!(synchronous.forget(|_| None));
+    assert!(matches!(synchronous, Outcome::Vacant));
+}

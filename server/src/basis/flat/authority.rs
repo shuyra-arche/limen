@@ -7,8 +7,8 @@ use super::{Error, Flat, FlatId, HeldAt};
 use crate::basis::pend::Derivation;
 use crate::{
     basis::pend::{
-        BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingLocator, HoldingSlot,
-        PendPool, RootSupply,
+        BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingSlot, Observe, PendPool,
+        RootSupply,
     },
     utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
@@ -113,7 +113,7 @@ impl Flat {
         &self,
         held: &mut TurnAccess<'_>,
         at: HeldAt,
-        root: HoldingLocator<FlatPermit>,
+        root: HoldingAccess<FlatPermit, Observe>,
         right: FlatRight,
     ) -> Result<(), Error> {
         let state = self.locked(held)?;
