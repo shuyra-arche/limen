@@ -1,75 +1,14 @@
 //! Shared record supply and bounded recovery of actual pooled branches.
 
-use crate::basis::qualification::{Issue, Private, Receive};
 use crate::utils::{
     allocator::treaty::pool::{ManagedCursor, ManagedDiscovery, StableKey, StablePhase},
     sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 use super::{
-    BranchRevoker, Error, HoldingAccess, HoldingSlot, PendId, PendLocator, PendPool,
-    PreparedPosition, RootRef, Sweep,
-    branch::Ancestry,
-    holding::{HeldPend, RootReceipt},
-    location::lookup_error,
-    record::Pend,
-    reference::PendRef,
+    Error, Pend, PendId, PendLocator, PendPool, RootRef, Sweep, branch::Ancestry,
+    location::lookup_error, reference::PendRef,
 };
-
-/// Independent supply and receive appointments for a root grant.
-/// Only the original domain issuer may publish through this appointment.
-pub struct RootSupply<Permit: 'static> {
-    records: &'static PendPool<Permit>,
-    receiver: &'static HoldingSlot<Permit>,
-}
-
-impl<Permit: Copy + Send + Sync> RootSupply<Permit> {
-    pub const fn new(
-        records: &'static PendPool<Permit>,
-        receiver: &'static HoldingSlot<Permit>,
-    ) -> Self {
-        Self { records, receiver }
-    }
-
-    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
-        self.records.plan_publication(plan);
-        self.receiver.plan(plan);
-    }
-
-    pub(in crate::basis) fn issue(
-        self,
-        held: &mut TurnAccess<'_>,
-        origin: RootRef,
-        permit: Permit,
-        _seal: impl Issue<Permit>,
-        finish: impl FnOnce(&mut TurnAccess<'_>, HoldingAccess<Permit>),
-    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
-        let result = origin.issue_with(held, |held| {
-            let (holding, revoker) = self.install(held, origin, permit)?;
-            Ok::<_, Error>((holding, (holding, revoker)))
-        })?;
-        finish(held, result.0);
-        Ok(result)
-    }
-
-    /// Check the exact typed receiver and record supply without publishing.
-    pub(in crate::basis) fn preflight(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.receiver.prepare(held)?.check::<Permit>(held)?;
-        self.records.check_publications(held, 1)
-    }
-
-    /// Raw installation is only available inside Pend, where the Origin index
-    /// is updated as part of the same publication.
-    pub(super) fn install(
-        self,
-        held: &mut TurnAccess<'_>,
-        origin: RootRef,
-        permit: Permit,
-    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
-        let receiver = self.receiver.prepare(held)?;
-        self.records.issue_root(held, receiver, permit, origin)
-    }
-}
 
 /// A bounded pass through one actual shared supply and selection.
 /// Restart with a fresh cursor when changing the supply or Origin.
@@ -139,61 +78,6 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         self.records
             .check_publications_held(held, count)
             .map_err(Error::Pool)
-    }
-
-    /// Install one root of a domain's already preflighted founding group.
-    /// The original publisher attaches the resulting root in this Turn.
-    pub(super) fn issue_root(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        receiver: PreparedPosition,
-        permit: Permit,
-        origin: RootRef,
-    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
-        let receipt = self.issue_root_receipt(held, receiver, permit, origin)?;
-        Ok((receipt.holding(), receipt.revoker()))
-    }
-
-    /// The exact founding receipt is a projection of the installed holding,
-    /// not a second record or an independently constructible revoker.
-    pub(super) fn issue_root_receipt(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        receiver: PreparedPosition,
-        permit: Permit,
-        origin: RootRef,
-    ) -> Result<RootReceipt<Permit>, Error> {
-        receiver.check::<Permit>(held)?;
-        let (_, reference) = self.publish_record(held, &permit, Ancestry::Origin(origin))?;
-        Ok(RootReceipt::published(
-            receiver.install(held, HeldPend(reference)),
-        ))
-    }
-
-    /// A private domain owns the lifetime of the exact root, not its
-    /// backing record. The caller preflights the actual typed supply and
-    /// the receiving position before publishing the joint delivery.
-    pub(in crate::basis) fn issue_private_root(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        receiver: PreparedPosition,
-        permit: Permit,
-        _seal: impl Private<Permit>,
-    ) -> Result<PendLocator, Error> {
-        self.install_private(held, receiver, permit)
-    }
-
-    pub(super) fn install_private(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        receiver: PreparedPosition,
-        permit: Permit,
-    ) -> Result<PendLocator, Error> {
-        receiver.check::<Permit>(held)?;
-        let (_, reference) = self.publish_record(held, &permit, Ancestry::Private)?;
-        let original = reference.locator();
-        receiver.install::<Permit>(held, HeldPend(reference));
-        Ok(original)
     }
 
     #[inline(never)]
@@ -397,22 +281,3 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
 #[cfg(test)]
 #[path = "../../../tests/basis/pend/shared_supply.rs"]
 mod tests;
-
-impl RootRef {
-    /// Issue one independently admitted root into the actual consenting owner.
-    /// The receiving owner cannot omit the original Origin index.
-    pub(in crate::basis) fn issue_received<Permit: Copy + Send + Sync>(
-        self,
-        held: &mut TurnAccess<'_>,
-        supply: &'static PendPool<Permit>,
-        receiver: PreparedPosition,
-        permit: Permit,
-        _issuer: impl Issue<Permit>,
-        _receiver: impl Receive,
-    ) -> Result<RootReceipt<Permit>, Error> {
-        self.issue_with(held, |held| {
-            let receipt = supply.issue_root_receipt(held, receiver, permit, self)?;
-            Ok((receipt.holding(), receipt))
-        })
-    }
-}

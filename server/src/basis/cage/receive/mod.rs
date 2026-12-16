@@ -126,6 +126,16 @@ pub(super) enum ReceiveState {
 }
 
 impl ReceiveState {
+    /// Claim exactly the reservation that still needs its handles returned.
+    /// Completed deliveries and terminal receipts survive a close sweep.
+    fn cancel_reservation(&mut self) -> Option<Reservation> {
+        let Self::Reserved(reservation) = *self else {
+            return None;
+        };
+        *self = Self::Cancelled;
+        Some(reservation)
+    }
+
     fn destination(self) -> Result<Reservation, Error> {
         match self {
             Self::Reserved(handle) => Ok(handle),
@@ -326,7 +336,19 @@ impl State {
         }
     }
 
-    pub(super) fn release_reservations(&mut self, reserved: Reservation) {
+    /// Closing cancels the reservation but keeps an observable receipt.
+    /// Only the original audience or proven binding retirement can forget it.
+    pub(super) fn close_receive(&mut self, index: usize) {
+        let receipt = self
+            .receive_positions()
+            .nth(index)
+            .expect("resident receive");
+        if let Some(reserved) = receipt.state.cancel_reservation() {
+            self.release_reservations(reserved);
+        }
+    }
+
+    fn release_reservations(&mut self, reserved: Reservation) {
         for handle in reserved.as_slice() {
             self.handle(*handle)
                 .expect("original reserved handle")
@@ -343,14 +365,12 @@ impl State {
         if receipt.audience != audience {
             return Err(Error::WrongAudience);
         }
-        match receipt.state {
-            ReceiveState::Reserved(reserved) => {
-                self.release_reservations(reserved);
-                *self.receive(receive)? = ReceiveState::Cancelled;
-            }
-            ReceiveState::Delivered(_) => return Ok(Cancel::Delivered),
-            ReceiveState::Cancelled => {}
-            ReceiveState::Vacant => return Err(Error::StaleReceive),
+        // receipt() already rejected vacant or stale positions.
+        if matches!(receipt.state, ReceiveState::Delivered(_)) {
+            return Ok(Cancel::Delivered);
+        }
+        if let Some(reserved) = receipt.state.cancel_reservation() {
+            self.release_reservations(reserved);
         }
         Ok(Cancel::Cancelled)
     }
@@ -369,7 +389,7 @@ impl State {
             ReceiveState::Reserved(_) => return Err(Error::Pending),
             ReceiveState::Delivered(_) | ReceiveState::Cancelled => {}
         }
-        self.receipt(receive)?.state = ReceiveState::Vacant;
+        receipt.state = ReceiveState::Vacant;
         Ok(())
     }
 

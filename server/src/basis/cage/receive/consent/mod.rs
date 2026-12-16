@@ -2,11 +2,10 @@
 use crate::utils::identity::treaty::Generation;
 
 mod issuer;
-mod publication;
 mod receiver;
 
+pub(in crate::basis) use issuer::ReceiveSeal;
 pub use issuer::{Issuer, Offer, OfferSlot};
-pub(in crate::basis) use publication::{PreparedIssue, ReceiveSeal};
 pub use receiver::{Consent, ConsentSlot, Holding, Receiver, Reference, Revoker};
 
 /// Finite policy bound for one atomic group. The caller supplies the actual

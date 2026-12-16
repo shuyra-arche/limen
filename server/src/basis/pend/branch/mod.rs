@@ -1,5 +1,6 @@
 //! Node admission, immutable ancestry, and indexed revocation work.
 
+use crate::basis::qualification::{Receive, Seal};
 use core::num::NonZeroUsize;
 
 mod index;
@@ -29,7 +30,7 @@ use super::{
     location::{PendId, PendLocator, PendPool},
 };
 use super::{
-    holding::{HeldPend, HoldingAccess, PreparedPosition},
+    holding::{HeldPend, HoldingAccess, HoldingSlot, PreparedPosition},
     reference::{PendRef, RecordObservation},
 };
 
@@ -376,6 +377,91 @@ impl PendLocator {
     }
 }
 
+/// Preparation owns no published authority. The producer fixes its own
+/// completion before passing this admission to another owner.
+#[must_use]
+pub(in crate::basis) struct Derivation<'a, 'turn, Permit: 'static, F> {
+    held: &'a mut TurnAccess<'turn>,
+    source: HoldingAccess<Permit>,
+    narrowed: Permit,
+    finish: F,
+}
+
+impl<'a, 'turn, Permit, F> Derivation<'a, 'turn, Permit, F>
+where
+    Permit: Copy + Send + Sync + 'static,
+    F: FnOnce(&mut TurnAccess<'turn>, HoldingAccess<Permit>),
+{
+    pub(in crate::basis) fn new(
+        held: &'a mut TurnAccess<'turn>,
+        source: HoldingAccess<Permit>,
+        narrowed: Permit,
+        _seal: impl Seal<Permit>,
+        finish: F,
+    ) -> Self {
+        Self {
+            held,
+            source,
+            narrowed,
+            finish,
+        }
+    }
+
+    /// The ordinary typed receiver has no separate receive receipt.
+    pub(in crate::basis) fn commit(
+        self,
+        pool: &'static PendPool<Permit>,
+        receiver: &'static HoldingSlot<Permit>,
+    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
+        let receiver = receiver.prepare(self.held)?;
+        self.commit_at(pool, receiver, |_, holding| holding)
+    }
+
+    /// Only the receiving owner can appoint a different receive contract.
+    /// Its exact position is checked before the child is published and its
+    /// receipt is settled before the result can escape.
+    pub(in crate::basis) fn commit_receive<R, E: From<Error>>(
+        self,
+        pool: &'static PendPool<Permit>,
+        prepare: impl FnOnce(&mut TurnAccess<'turn>) -> Result<PreparedPosition, E>,
+        receive: impl FnOnce(&mut TurnAccess<'turn>, HoldingAccess<Permit>) -> R,
+        _seal: impl Receive,
+    ) -> Result<(R, BranchRevoker), E> {
+        let receiver = prepare(self.held)?;
+        Ok(self.commit_at(pool, receiver, receive)?)
+    }
+
+    fn commit_at<R>(
+        self,
+        pool: &'static PendPool<Permit>,
+        receiver: PreparedPosition,
+        receive: impl FnOnce(&mut TurnAccess<'turn>, HoldingAccess<Permit>) -> R,
+    ) -> Result<(R, BranchRevoker), Error> {
+        let held = self.held;
+        let (holding, revoker) = derive(self.source, held, receiver, self.narrowed, pool)?;
+        (self.finish)(held, holding);
+        Ok((receive(held, holding), revoker))
+    }
+
+    // Private synthetic fixtures exercise the actual Pend transition.
+    #[cfg(test)]
+    pub(in crate::basis) fn fixture(
+        held: &'a mut TurnAccess<'turn>,
+        source: HoldingAccess<Permit>,
+        narrowed: Permit,
+        finish: F,
+    ) -> Self {
+        Self {
+            held,
+            source,
+            narrowed,
+            finish,
+        }
+    }
+}
+
+/// The last fallible step is publishing the typed child record. Its edge
+/// supply is already reserved by the protected capacity check.
 pub(super) fn derive<Permit: Copy + Send + Sync>(
     source: HoldingAccess<Permit>,
     held: &mut TurnAccess<'_>,

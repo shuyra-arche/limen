@@ -167,12 +167,32 @@ impl CageLocator {
 }
 
 pub(crate) struct HandleRelease {
-    pub(super) reference: CageLocator,
+    reference: CageLocator,
     pub(super) handle: LocalHandle,
-    pub(super) holding: ErasedHoldingRef,
+    holding: ErasedHoldingRef,
 }
 
 impl HandleRelease {
+    /// Capture only the original occupied generation. The final Turn must
+    /// still validate this candidate against the actual installed holding.
+    pub(super) fn at(
+        reference: CageLocator,
+        slot: usize,
+        position: &HoldingPosition,
+    ) -> Option<Self> {
+        let holding = position.observe(reference.position(slot))?;
+        let handle = LocalHandle {
+            cage: reference.id(),
+            slot,
+            generation: position.generation().expect("original handle"),
+        };
+        Some(Self {
+            reference,
+            handle,
+            holding,
+        })
+    }
+
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.reference.plan(plan);
         self.holding.plan_release(plan)?;

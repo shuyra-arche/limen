@@ -1,7 +1,5 @@
 //! Discovery of original retirement, detach and exact return acknowledgement.
-use super::{
-    CageLocator, CageOwner, Entry, Error, ObjectProgress, Published, ReturnCustody, ReturnedObject,
-};
+use super::{CageLocator, Entry, Error, ObjectProgress, Published, ReturnCustody, ReturnedObject};
 use crate::{
     basis::pend::Sweep,
     utils::sync::treaty::{TurnMode, TurnWorkspace},
@@ -69,18 +67,6 @@ impl Entry {
                 .objects
                 .entries[index] = None;
             Ok(ObjectProgress::Detached)
-        })?
-    }
-}
-
-impl CageOwner {
-    pub(in crate::basis::cage) fn close_distribution(&self) -> Result<(), Error> {
-        let home = self.reference();
-        home.storage.state.acquire(|state| {
-            home.check(state)?;
-            home.storage.distribution.shut();
-            state.lifecycle.shut();
-            Ok(())
         })?
     }
 }

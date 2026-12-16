@@ -1,4 +1,5 @@
 use super::*;
+use crate::basis::pend::{BranchRevoker, HeldPend, HoldingAccess, HoldingSlot};
 
 impl<Permit: Copy + Send + Sync> PendPool<Permit> {
     pub(in crate::basis::pend) fn test_issue(

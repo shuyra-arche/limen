@@ -58,6 +58,44 @@ fn close_returns_all_unpublished_group_positions_in_one_step() {
 }
 
 #[test]
+fn resumed_close_preserves_the_cursor_and_cannot_act_on_the_next_generation() {
+    let storage = Box::leak(Box::new(CageStorage::new()));
+    let owner = storage.create().unwrap();
+    let first = owner.reserve().unwrap();
+    let second = owner.reserve_initial(3).unwrap();
+    let receipts = owner.receipts();
+    assert!(storage.resume_close().unwrap().is_none());
+
+    owner.begin_close().unwrap();
+    assert_eq!(owner.advance_close(Slow), Ok(CloseProgress::Pending));
+    assert_eq!(receipts.result(first), Err(Error::Cancelled));
+    assert_eq!(receipts.initial_result(second), Ok(None));
+
+    owner.begin_close().unwrap();
+    let resumed = storage.resume_close().unwrap().unwrap();
+    assert_eq!(resumed.advance_close(Slow), Ok(CloseProgress::Pending));
+    assert_eq!(receipts.initial_result(second), Err(Error::Cancelled));
+    receipts.forget(second).unwrap();
+
+    // Even a fully scanned table owes the first owner's receipt.
+    for _ in 0..super::RECEIVES + super::HANDLES {
+        assert_eq!(resumed.advance_close(Slow), Ok(CloseProgress::Pending));
+    }
+    assert_eq!(receipts.cancel(first), Ok(Cancel::Cancelled));
+    receipts.forget(first).unwrap();
+    assert_eq!(resumed.advance_close(Slow), Ok(CloseProgress::Retired));
+    assert!(storage.resume_close().unwrap().is_none());
+
+    let successor = storage.create().unwrap();
+    let fresh = successor.reserve().unwrap();
+    assert_eq!(resumed.advance_close(Slow), Err(Error::Gone));
+    assert_eq!(successor.receipts().result(fresh), Ok(None));
+    assert_eq!(successor.receipts().result(first), Err(Error::StaleReceive));
+    successor.receipts().cancel(fresh).unwrap();
+    successor.receipts().forget(fresh).unwrap();
+}
+
+#[test]
 fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() {
     use crate::basis::pend::{
         self, DeliveryMode, HoldingSlot, RecordCursor, RecordDiscovery, RetirementProgress,
