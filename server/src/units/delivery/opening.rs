@@ -70,6 +70,25 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
         Ok(())
     }
 
+    pub(super) fn live_target(
+        &self,
+        held: &mut TurnAccess<'_>,
+        domain: Domain,
+    ) -> Result<(crate::basis::cage::BindingRef, bool), Rejection> {
+        let opening = self.opening.as_ref().ok_or(Rejection::Unsupported)?;
+        let routes = self.routes(domain);
+        let proof = routes.call_cage(held, opening.unit, self.owner)?;
+        let (binding, _) = held
+            .access(&routes.units.state)
+            .unwrap()
+            .live(opening.unit)
+            .map_err(|_| Rejection::Stale)?;
+        if !matches!(binding.entry, ExecutionEntry::User8004(_)) {
+            return Err(Rejection::Denied);
+        }
+        let inspect = supports_user_buffer() && binding.memory.native().is_some();
+        Ok((proof, inspect))
+    }
     pub(super) fn open_held(
         &self,
         held: &mut TurnAccess<'_>,
@@ -78,6 +97,7 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
         receive_key: u64,
         provision: Role,
         target: Role,
+        (proof, inspect): (crate::basis::cage::BindingRef, bool),
     ) -> Result<Decision, Rejection> {
         let opening = self.opening.as_ref().ok_or(Rejection::Unsupported)?;
         if opening.domain != domain {
@@ -96,18 +116,9 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
             return Err(Rejection::Denied);
         };
         let routes = self.routes(domain);
-        if key != expected || routes.call_cage(held, opening.unit, self.owner)? != entry.binding {
+        if key != expected || proof != entry.binding {
             return Err(Rejection::Denied);
         }
-        let (binding, _) = held
-            .access(&routes.units.state)
-            .unwrap()
-            .live(opening.unit)
-            .map_err(|_| Rejection::Stale)?;
-        if !matches!(binding.entry, ExecutionEntry::User8004(_)) {
-            return Err(Rejection::Denied);
-        }
-        let inspect = supports_user_buffer() && binding.memory.native().is_some();
         if held.access(&self.opened).unwrap().is_some() {
             return Err(Rejection::Capacity);
         }

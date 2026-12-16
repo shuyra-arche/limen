@@ -306,11 +306,7 @@ fn independent_histories_survive_receive_reuse_and_reject_wrong_roots_and_routes
 
 #[test]
 fn open_checks_the_exact_request_before_founding_both_route_roots() {
-    use crate::{
-        basis::unit::Origin,
-        cross::continuation::{ExecutionEntry, KernelBinding, UserProgram},
-        units::{delivery::Opening, request::RouteSlot},
-    };
+    use crate::units::{delivery::Opening, request::RouteSlot};
     use limen_treaty::units::delivery::OPEN;
     local::supply::<48>();
     let (sender, receiver, home, roles) = (cage(), cage(), cage(), cage());
@@ -335,36 +331,14 @@ fn open_checks_the_exact_request_before_founding_both_route_roots() {
         })
         .unwrap();
     let proof = to.proof();
-    // No execution or MMU access. The live binding and its audience are real.
-    let mut units = Units::new(
-        resident(Stacks::<1>::resident(resident([
-            metal::processor::treaty::Stack::new(),
-        ]))),
+    // Host Metal deliberately has no native execution context. Use its
+    // actual unoccupied identity to check the live-target refusal separately.
+    let units = Units::new(
+        resident(Stacks::<1>::new()),
         resident([UnitRecord::EMPTY]),
         unused,
     );
     let unit = units.vacant().unwrap();
-    let mut binding = KernelBinding::new(
-        ExecutionEntry::User8004(UserProgram {
-            initial: None,
-            route: None,
-            image: metal::processor::treaty::user::Image {
-                entry: 4096,
-                stack: 16384,
-                arguments: 8192,
-                argument_count: 0,
-                executable: (4096, 8192),
-                writable_stack: (12288, 16384),
-                readonly: (8192, 12288),
-            },
-        }),
-        None,
-    );
-    binding.cage = Some(to);
-    units
-        .publish(unit, binding, Origin::default())
-        .map_err(|(_, e)| e)
-        .unwrap();
     let units = resident(UnitPool::new(units, KernelProfile::Direct));
     let p = Provider::<1, 1, 1>::new(
         units,
@@ -409,6 +383,43 @@ fn open_checks_the_exact_request_before_founding_both_route_roots() {
         sp.plan_authority(&mut plan).unwrap();
         st.plan_authority(&mut plan).unwrap();
         plan.acquire(Fast, |held| {
+            if let (Command::Open(_, _, address), Operand::Pair(provision, target)) =
+                (command, operand)
+            {
+                assert!(matches!(
+                    p.live_target(held, Domain::Cage),
+                    Err(Rejection::Stale)
+                ));
+                p.roles
+                    .deliver
+                    .role_held(held, role, Class::DELIVER)
+                    .map_err(reject_cage)?;
+                let key = RequestKey {
+                    route: [1, namespace],
+                    sequence: seq,
+                };
+                assert!(matches!(
+                    p.open_held(
+                        held,
+                        Domain::Cage,
+                        key,
+                        address.key,
+                        provision,
+                        target,
+                        (from.proof(), false)
+                    ),
+                    Err(Rejection::Denied)
+                ));
+                return p.open_held(
+                    held,
+                    Domain::Cage,
+                    key,
+                    address.key,
+                    provision,
+                    target,
+                    (proof, false),
+                );
+            }
             p.apply(
                 held,
                 Domain::Cage,

@@ -272,7 +272,8 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
         }
         let decision = match (command, operand) {
             (Command::Open(_, _, address), Operand::Pair(p, t)) => {
-                self.open_held(held, domain, key, address.key, p, t)?
+                let target = self.live_target(held, domain)?;
+                self.open_held(held, domain, key, address.key, p, t, target)?
             }
 
             (Command::Reserve(_, _, terms), Operand::Role(branch)) => {
