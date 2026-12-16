@@ -59,7 +59,10 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync + 'static> HoldingOwner
         if epoch.is_some() || index != 0 {
             return Err(Error::Receiver);
         }
-        Ok(&mut self.protected(held)?.audience.material)
+        self.protected(held)?
+            .audience
+            .as_mut()
+            .ok_or(Error::Receiver)
     }
 }
 
@@ -85,15 +88,12 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync + 'static> Target<Source
         state: &ReceiverState<Source, Permit>,
         root: PendLocator,
     ) -> Result<HoldingAccess<Permit>, Error> {
-        let holding = state.audience.material.holding().ok_or(Error::Exhausted)?;
+        let installation = state.audience.as_ref().ok_or(Error::Receiver)?;
+        let holding = installation.holding().ok_or(Error::Exhausted)?;
         if holding.locator() != root {
             return Err(Error::Receiver);
         }
-        let generation = state
-            .audience
-            .material
-            .generation()
-            .ok_or(Error::Receiver)?;
+        let generation = installation.generation().ok_or(Error::Receiver)?;
         holding
             .access(Position::single(self, generation))
             .ok_or(Error::Receiver)
@@ -120,11 +120,8 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync + 'static> Target<Source
         Ok(())
     }
 
-    pub const fn new() -> Self {
-        Self::with_material(HoldingPosition::EMPTY)
-    }
     pub fn claim(&'static self) -> Result<Receiver<Source, Permit>, Error> {
-        self.appoint()?;
+        self.appoint(HoldingPosition::EMPTY)?;
         Ok(Receiver(self))
     }
 
@@ -151,7 +148,8 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync + 'static> Target<Source
         consent.check(state)?;
         match state.state {
             Outcome::Ready(Published { issue, .. })
-                if issue == consent.issue && !state.audience.material.is_vacant() =>
+                if issue == consent.issue
+                    && !state.audience.as_ref().ok_or(Error::Receiver)?.is_vacant() =>
             {
                 Ok(Handle {
                     role: PhantomData,
@@ -296,7 +294,7 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync> Receiver<Source,
             self.check(id, state)?;
             match state.state.use_result() {
                 Some(Use::Ready(Published { issue, .. })) => {
-                    if state.audience.material.is_vacant() {
+                    if state.audience.as_ref().ok_or(Error::Receiver)?.is_vacant() {
                         return Ok(None);
                     }
                     let holding = Handle {
@@ -340,7 +338,7 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync> Receiver<Source,
             {
                 return Err(Error::Receiver);
             }
-            let vacant = state.audience.material.is_vacant();
+            let vacant = state.audience.as_ref().ok_or(Error::Receiver)?.is_vacant();
             // Preserve the receipt contract: unsettled domain relationships
             // take precedence over a still installed receiving holding.
             if !already_settled {
@@ -590,7 +588,11 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync> Consent<Source, 
         }) {
             return Err(Error::Receiver);
         }
-        position.audience.material.next_generation()?;
+        position
+            .audience
+            .as_ref()
+            .ok_or(Error::Receiver)?
+            .next_generation()?;
         Ok(())
     }
 
@@ -631,6 +633,11 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync + 'static> Target<Source
 #[cfg(test)]
 impl<Source: Send + 'static, Permit: Copy + Send + Sync + 'static> Receiver<Source, Permit> {
     pub(super) fn holding_generation_for_test(&self) -> Result<Option<Generation>, Error> {
-        self.0.acquire(|state| state.audience.material.generation())
+        self.0.acquire(|state| {
+            state
+                .audience
+                .as_ref()
+                .and_then(HoldingPosition::generation)
+        })
     }
 }

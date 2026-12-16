@@ -98,8 +98,6 @@ pub(super) struct Node {
 
 pub(super) struct State {
     holdings: Holdings,
-
-    parent_indexed: bool,
     pub(super) branch: Branch,
 }
 
@@ -111,9 +109,7 @@ impl Node {
             ancestry,
             state: TurnLock::new(State {
                 holdings: Holdings::Held(NonZeroUsize::MIN),
-
-                branch: Branch::new(),
-                parent_indexed,
+                branch: Branch::new(parent_indexed),
             }),
         }
     }
@@ -194,13 +190,15 @@ impl<'a> NodeAccess<'a> {
         match self.ancestry {
             Source::Private => Source::Private,
             Source::Origin(origin) => Source::Origin(*origin),
-            Source::Derived(parent) => Source::Derived(parent.locator(self.state.parent_indexed)),
+            Source::Derived(parent) => {
+                Source::Derived(parent.locator(self.state.branch.parent_indexed))
+            }
         }
     }
 
     pub(super) fn retirement_parent(&self) -> Option<ParentLocator> {
         match self.ancestry {
-            Source::Derived(parent) => Some(parent.locator(self.state.parent_indexed)),
+            Source::Derived(parent) => Some(parent.locator(self.state.branch.parent_indexed)),
             _ => None,
         }
     }
@@ -210,7 +208,7 @@ impl<'a> NodeAccess<'a> {
         if original.branch != parent || original.ordinal != ordinal || !original.indexed {
             return Err(Error::Receiver);
         }
-        self.state.parent_indexed = false;
+        self.state.branch.parent_indexed = false;
         Ok(())
     }
 

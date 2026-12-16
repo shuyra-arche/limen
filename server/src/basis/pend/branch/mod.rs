@@ -100,6 +100,8 @@ impl Gate {
 
 pub(super) struct Branch {
     gate: Gate,
+    // Discovery can stop before the retained upstream dependency settles.
+    pub(super) parent_indexed: bool,
     // A parent cannot acquire new children after detaching a shut edge.
     // Live plus detached children therefore never exceed CHILDREN.
     retained_children: u8,
@@ -109,8 +111,9 @@ pub(super) struct Branch {
 }
 
 impl Branch {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(parent_indexed: bool) -> Self {
         Self {
+            parent_indexed,
             gate: Gate::Opened,
             retained_children: 0,
             children: Index::new(),

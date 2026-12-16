@@ -5,37 +5,37 @@ use crate::utils::{
     sync::treaty::TurnLock,
 };
 
-struct Owner<M> {
-    claimed: bool,
-    material: M,
-}
-
-type State<P, R, M = ()> = LocalPosition<Outcome<P, R>, Owner<M>>;
+// A claimed receiver owns its installation. A claimed sender owns ().
+// Neither can hand the position to a second owner by forgetting a result.
+type State<P, R, M = ()> = LocalPosition<Outcome<P, R>, Option<M>>;
 
 /// Independently claimed, prepaid result position. A group sender needs
 /// only a history, while a recipient supplies an actual installation.
 pub struct Receive<P, R, M = ()>(TurnLock<State<P, R, M>>);
 
 impl<P, R, M> Receive<P, R, M> {
-    const fn with_material(material: M) -> Self {
+    pub const fn new() -> Self {
         Self(TurnLock::new(LocalPosition {
             generation: None,
-            audience: Owner {
-                claimed: false,
-                material,
-            },
+            audience: None,
             state: Outcome::Vacant,
         }))
     }
 
-    fn appoint(&self) -> Result<(), Error> {
-        self.0.acquire(|state| {
-            if state.audience.claimed {
+    fn appoint(&self, material: M) -> Result<(), Error> {
+        self.0.acquire(|position| {
+            if position.audience.is_some() {
                 return Err(Error::Installed);
             }
-            state.audience.claimed = true;
+            position.audience = Some(material);
             Ok(())
         })?
+    }
+}
+
+impl<P, R, M> Default for Receive<P, R, M> {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

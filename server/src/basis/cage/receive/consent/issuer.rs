@@ -20,10 +20,6 @@ type IssuerState<S, P, const N: usize> = State<Batch<S, P, N>, Delivered<S, P, N
 pub type Group<S, P, const N: usize> = Receive<Batch<S, P, N>, Delivered<S, P, N>>;
 
 impl<Source, Permit, const N: usize> Group<Source, Permit, N> {
-    pub const fn new() -> Self {
-        Self::with_material(())
-    }
-
     /// The unique issuer is appointed with actual shared record supply.
     pub fn claim(
         &'static self,
@@ -33,17 +29,11 @@ impl<Source, Permit, const N: usize> Group<Source, Permit, N> {
         Source: 'static,
         Permit: 'static,
     {
-        self.appoint()?;
+        self.appoint(())?;
         Ok(Issuer {
             position: self,
             supply,
         })
-    }
-}
-
-impl<Source, Permit, const N: usize> Default for Group<Source, Permit, N> {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
