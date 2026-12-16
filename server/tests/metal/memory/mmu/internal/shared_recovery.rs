@@ -354,7 +354,7 @@ unsafe fn exercise(
 
     #[cfg(target_arch = "riscv64")]
     {
-        use super::super::super::views as remote;
+        use super::super::super::internal_view as remote;
         static PEER_GRANT: HoldingSlot<CellPermit> = HoldingSlot::new();
         static PEER_ACCESS: UseReceiver = UseReceiver::new();
         let (deck, permit) = peer;

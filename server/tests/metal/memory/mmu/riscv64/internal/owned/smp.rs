@@ -882,7 +882,7 @@ fn dispatch<const VIEW_ONLY: bool>(_: &'static ()) -> ! {
             Work::RamPager(abandon) => {
                 super::mapping::flat_recoverable::ram_pager::schedule(execution, abandon)
             }
-            Work::View => super::views::on_peer(resident_deck()),
+            Work::View => super::internal_view::on_peer(resident_deck()),
             Work::PrivateFetch(id, root, address) => {
                 use metal::memory::mmu::internal::riscv64::context::Context;
                 assert_eq!(

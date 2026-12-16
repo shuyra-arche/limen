@@ -1,7 +1,7 @@
 //! Two real Units on the peer hart exchange a fault through the prepaid Copy queue.
 use super::super::super::{
     fault_delivery::{self, Step},
-    smp, views,
+    internal_view, smp,
 };
 use super::*;
 use core::{
@@ -339,8 +339,8 @@ pub(super) fn start(
         .nest()
         .prepare_project(mapped_view.memo(), peer.0, peer.1, Rights::READ_WRITE)
         .unwrap();
-    let second = views::project_from(project, select(peer.0, &PEER), &PEER).unwrap();
-    views::advance(second, ViewProgress::Active);
+    let second = internal_view::project_from(project, select(peer.0, &PEER), &PEER).unwrap();
+    internal_view::advance(second, ViewProgress::Active);
     smp::fault_work(Step::StartWriter(
         nest,
         peer.0,
@@ -446,7 +446,7 @@ fn assert_material_busy(fill: &recovery_fill::Fill<'_>) {
 impl Eviction {
     pub(super) fn retire_peer(&self, owner: &mut Custody<'_, '_>) {
         owner.nest().unproject(self.second, 1).unwrap();
-        views::advance(self.second, ViewProgress::Removed);
+        internal_view::advance(self.second, ViewProgress::Removed);
     }
 }
 
@@ -610,7 +610,7 @@ pub(super) fn restore(
     let (attempt, mapped_view, page) = OUTPUT.acquire(|r| r.take().unwrap()).unwrap();
     assert_eq!(attempt, request);
     assert!(!r.nest.recovery_ready(attempt, Fast).unwrap());
-    views::advance(mapped_view, ViewProgress::Active);
+    internal_view::advance(mapped_view, ViewProgress::Active);
     smp::fault_work(Step::Wake(true));
     smp::fault_work(Step::Resume(Some(UPDATED_WORD)));
     let decision = r.nest.recovery_decision(attempt).unwrap();
@@ -618,12 +618,12 @@ pub(super) fn restore(
         .nest()
         .retract_recovery(attempt, mapped_view.memo())
         .unwrap();
-    views::advance(mapped_view, ViewProgress::Removed);
+    internal_view::advance(mapped_view, ViewProgress::Removed);
     let RecoveryDecision::Published { input, .. } = decision else {
         panic!("accepted restore");
     };
     assert_eq!(
-        views::publish(r.deck, attempt, input, &RESTORED, r.permit),
+        internal_view::publish(r.deck, attempt, input, &RESTORED, r.permit),
         Ok(mapped_view)
     );
     assert_eq!(
@@ -637,7 +637,7 @@ pub(super) fn restore(
     );
     r.nest.acknowledge_recovery(attempt, decision).unwrap();
     assert_eq!(
-        views::publish(r.deck, attempt, input, &RESTORED, r.permit),
+        internal_view::publish(r.deck, attempt, input, &RESTORED, r.permit),
         Err(nest::Error::Gone)
     );
     evicted.close.shut().unwrap();

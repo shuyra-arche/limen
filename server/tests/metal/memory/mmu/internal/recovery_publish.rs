@@ -84,7 +84,7 @@ pub(super) fn check(
         peer,
         page,
         |request, inspect| {
-            use super::super::super::views as remote;
+            use super::super::super::internal_view as remote;
             static RACING: UseReceiver = UseReceiver::new();
             let (deck, permit) = peer;
             let original = request.unwrap_or_else(|| {
@@ -220,7 +220,7 @@ fn check_user_retry(
     ),
     route_records: &'static PendPool<limen_server::units::request::Grant>,
 ) {
-    use super::super::super::{fault_delivery, smp, views as remote};
+    use super::super::super::{fault_delivery, internal_view as remote, smp};
     static RESERVE: HoldingSlot<NestReserve> = HoldingSlot::new();
     static INPUT: UseReceiver = UseReceiver::new();
     let domain = range(0x4000_6000, 0x4000_6000 + 2 * PAGE);
@@ -545,7 +545,7 @@ fn check_publication(
     assert_eq!(load(page + PAGE - 8), FAR_WORD);
     #[cfg(target_arch = "riscv64")]
     {
-        use super::super::super::views as remote;
+        use super::super::super::internal_view as remote;
         static PEER_INPUT: UseReceiver = UseReceiver::new();
         let (deck, peer_permit) = peer;
         let peer_attempt = nest
@@ -705,7 +705,7 @@ fn check_publication(
     }
     #[cfg(target_arch = "riscv64")]
     {
-        use super::super::super::views as remote;
+        use super::super::super::internal_view as remote;
         static FIRST_ON_PEER: UseReceiver = UseReceiver::new();
         let (deck, permit) = peer;
         let original = nest

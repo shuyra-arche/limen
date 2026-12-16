@@ -1,4 +1,4 @@
-//! Two separately granted, actual ordinary views of one address and Cell.
+//! Two independently authorized internal Views of one Memo at the same address.
 use super::*;
 use limen_server::cross::custody::internal::Custody;
 use limen_server::cross::custody::internal::DeckSlot;

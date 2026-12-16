@@ -82,6 +82,7 @@ mod external_view;
 mod fault;
 mod fault_delivery;
 mod fixed;
+mod internal_view;
 mod paired_unit;
 mod peer_unit;
 mod rooted_fund;
@@ -97,7 +98,6 @@ mod user_irq;
 mod user_plic;
 mod user_timer;
 mod view_withdrawal;
-mod views;
 mod window_timer;
 
 #[path = "../../../internal/mapping.rs"]
@@ -1116,7 +1116,7 @@ fn check_processor_context(
             Fast,
         )
         .unwrap();
-    views::check(
+    internal_view::check(
         owner,
         primary,
         &peer,
@@ -1168,7 +1168,7 @@ fn check_processor_context(
                 nest::ViewPhase::Active
             );
             smp::finish_ending_unit();
-            views::reject_closed_deck(change, input);
+            internal_view::reject_closed_deck(change, input);
             assert_eq!(owner.nest().deck_member_at(id, member), Ok(None));
             assert_eq!(nest.locate(owner.id()).observe().unwrap().seats, 0);
             smp::withdraw_deck(id);

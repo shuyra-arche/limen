@@ -96,8 +96,8 @@ pub(super) fn check(
         .prepare_project(inline.memo(), id, admin, Rights::READ)
         .unwrap();
     let input = PEER.prepare(peer, bytes, peer_request, Fast).unwrap();
-    let view = views::project_from(request, input, &PEER).unwrap();
-    views::advance(view, ViewProgress::Active);
+    let view = internal_view::project_from(request, input, &PEER).unwrap();
+    internal_view::advance(view, ViewProgress::Active);
     let original = nest.observe_view(view).unwrap();
     let charged = tree.allowance.balance().unwrap();
     smp::probe_view_withdrawal(id, admin, native);
@@ -113,7 +113,7 @@ pub(super) fn check(
     assert_eq!(tree.allowance.balance(), Ok(charged));
 
     nest.unproject(view, original.revision).unwrap();
-    views::advance(view, ViewProgress::Removed);
+    internal_view::advance(view, ViewProgress::Removed);
     peer.release().unwrap();
     cell_access::root(supply, &object, peer.pend_id())
         .reclaim(Fast)
