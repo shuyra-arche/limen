@@ -444,7 +444,9 @@ pub(super) fn check(
             Ok(Some(inline))
         );
         assert_eq!(
-            owner.nest().next_memo_view(mapped_view.memo(), Some(inline)),
+            owner
+                .nest()
+                .next_memo_view(mapped_view.memo(), Some(inline)),
             Ok(None)
         );
         let request = owner
@@ -498,7 +500,9 @@ pub(super) fn check(
             Ok(Some(inline))
         );
         assert_eq!(
-            owner.nest().next_memo_view(mapped_view.memo(), Some(inline)),
+            owner
+                .nest()
+                .next_memo_view(mapped_view.memo(), Some(inline)),
             Ok(Some(additional))
         );
         assert_eq!(
@@ -563,7 +567,12 @@ pub(super) fn check(
             issue(Command::Read(value));
             let restore = owner
                 .nest()
-                .prepare_project(mapped_view.memo(), owner.deck(), bootstrap, Rights::READ_WRITE)
+                .prepare_project(
+                    mapped_view.memo(),
+                    owner.deck(),
+                    bootstrap,
+                    Rights::READ_WRITE,
+                )
                 .unwrap();
             let input = PRIMARY
                 .prepare(
@@ -614,7 +623,10 @@ pub(super) fn check(
                 Ok(None)
             );
             check_unproject(owner, additional, grant, admin, deck_supply);
-            assert_eq!(owner.nest().memo_view_counts(mapped_view.memo()), Ok((0, 1)));
+            assert_eq!(
+                owner.nest().memo_view_counts(mapped_view.memo()),
+                Ok((0, 1))
+            );
             assert_eq!(
                 owner
                     .nest()
@@ -684,19 +696,28 @@ pub(super) fn check(
             PEER.cancel(read, Fast).unwrap();
             owner.nest().begin_unmap(mapped_view.memo()).unwrap();
             owner.nest().begin_unmap(mapped_view.memo()).unwrap();
-            assert_eq!(owner.nest().memo_view_counts(mapped_view.memo()), Ok((1, 1)));
+            assert_eq!(
+                owner.nest().memo_view_counts(mapped_view.memo()),
+                Ok((1, 1))
+            );
             assert_eq!(
                 owner.nest().observe_view(inline).unwrap().phase,
                 nest::ViewPhase::Removing
             );
-            assert_eq!(owner.nest().memo_view_counts(mapped_view.memo()), Ok((0, 1)));
+            assert_eq!(
+                owner.nest().memo_view_counts(mapped_view.memo()),
+                Ok((0, 1))
+            );
             // Re-observing an explicitly closed view cannot decrement K
             // again or discard the retained native retirement obligation.
             assert_eq!(
                 owner.nest().observe_view(inline).unwrap().phase,
                 nest::ViewPhase::Removing
             );
-            assert_eq!(owner.nest().memo_view_counts(mapped_view.memo()), Ok((0, 1)));
+            assert_eq!(
+                owner.nest().memo_view_counts(mapped_view.memo()),
+                Ok((0, 1))
+            );
             assert_eq!(
                 unsafe { owner.advance_view(inline, Fast) },
                 Ok(ViewProgress::Removed)

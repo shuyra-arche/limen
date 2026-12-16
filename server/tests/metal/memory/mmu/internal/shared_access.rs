@@ -61,11 +61,9 @@ pub(super) unsafe fn check(
     }
     .unwrap();
     assert_eq!(ACCESS.observe(), Ok(None));
-    assert!(
-        (0..8)
-            .any(|_| unsafe { owner.advance_view(projected_view, Fast) }.unwrap()
-                == ViewProgress::Active)
-    );
+    assert!((0..8).any(
+        |_| unsafe { owner.advance_view(projected_view, Fast) }.unwrap() == ViewProgress::Active
+    ));
     assert_eq!(load(address), 0);
     store(address, 0x7a);
     assert_eq!(load(address), 0x7a);
@@ -80,11 +78,9 @@ pub(super) unsafe fn check(
     owner
         .begin_protect(projected_view, 1, Rights::READ, None, Fast)
         .unwrap();
-    assert!(
-        (0..8)
-            .any(|_| unsafe { owner.advance_view(projected_view, Fast) }.unwrap()
-                == ViewProgress::Active)
-    );
+    assert!((0..8).any(
+        |_| unsafe { owner.advance_view(projected_view, Fast) }.unwrap() == ViewProgress::Active
+    ));
     assert_eq!(load(address), 0x7a);
 
     // An independent branch may replace the old read access. The old
@@ -111,11 +107,9 @@ pub(super) unsafe fn check(
             .reclaim(Fast)
             .is_err()
     );
-    assert!(
-        (0..8)
-            .any(|_| unsafe { owner.advance_view(projected_view, Fast) }.unwrap()
-                == ViewProgress::Active)
-    );
+    assert!((0..8).any(
+        |_| unsafe { owner.advance_view(projected_view, Fast) }.unwrap() == ViewProgress::Active
+    ));
     let current = owner.nest().observe_view(projected_view).unwrap();
     assert_eq!(current.revision, 3);
     assert_eq!(current.access, next);
@@ -132,11 +126,9 @@ pub(super) unsafe fn check(
         owner.begin_protect(projected_view, 3, Rights::READ, None, Fast),
         Ok(4)
     );
-    assert!(
-        (0..8)
-            .any(|_| unsafe { owner.advance_view(projected_view, Fast) }.unwrap()
-                == ViewProgress::Active)
-    );
+    assert!((0..8).any(
+        |_| unsafe { owner.advance_view(projected_view, Fast) }.unwrap() == ViewProgress::Active
+    ));
     let target = ACCESS.prepare(replacement, bytes, request, Fast).unwrap();
     assert_eq!(
         owner.begin_protect(
@@ -181,11 +173,9 @@ pub(super) unsafe fn check(
     }
     assert!(removing);
     assert!(OBJECT.returned().unwrap().is_none());
-    assert!(
-        (0..8)
-            .any(|_| unsafe { owner.advance_view(projected_view, Fast) }.unwrap()
-                == ViewProgress::Removed)
-    );
+    assert!((0..8).any(
+        |_| unsafe { owner.advance_view(projected_view, Fast) }.unwrap() == ViewProgress::Removed
+    ));
     let mut detached = false;
     for _ in 0..32 {
         match object.advance(Fast).unwrap() {

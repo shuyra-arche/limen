@@ -208,10 +208,7 @@ fn map(
     pend::BranchRevoker,
 ) {
     let Fixed {
-        nest,
-        deck,
-        permit,
-        ..
+        nest, deck, permit, ..
     } = *fixed;
     let (project, revoke) = nest
         .locate(fixed.owner)
@@ -520,10 +517,7 @@ fn retire(
     )
     .unwrap();
     QUALIFICATION.close().unwrap();
-    assert_eq!(
-        nest.observe_deck(deck).unwrap().phase,
-        nest::Phase::Living
-    );
+    assert_eq!(nest.observe_deck(deck).unwrap().phase, nest::Phase::Living);
     assert_eq!(
         fixed
             .custody
@@ -540,10 +534,7 @@ fn retire(
         fixed.custody.advance_deck_retirement(Fast),
         Ok(nest::Progress::Pending)
     );
-    assert_eq!(
-        nest.observe_deck(deck).unwrap().phase,
-        nest::Phase::Closing
-    );
+    assert_eq!(nest.observe_deck(deck).unwrap().phase, nest::Phase::Closing);
     unsafe { ending::stop_ready_fixed(&execution.units, &execution.room, &fixed.custody, unit) }
         .unwrap();
     // Room is no longer running this Unit, but Ended must consume the Seat.
@@ -551,10 +542,7 @@ fn retire(
         fixed.custody.advance_deck_retirement(Fast),
         Ok(nest::Progress::Pending)
     );
-    assert_eq!(
-        nest.observe_deck(deck).unwrap().phase,
-        nest::Phase::Closing
-    );
+    assert_eq!(nest.observe_deck(deck).unwrap().phase, nest::Phase::Closing);
     ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(execution.units.reap(unit), Ok(End::Cancelled));
     assert_eq!(

@@ -1,7 +1,7 @@
 //! Two real Units on the peer hart exchange a fault through the prepaid Copy queue.
 use super::super::super::{
     fault_delivery::{self, Step},
-    views, smp,
+    smp, views,
 };
 use super::*;
 use core::{
@@ -525,14 +525,11 @@ fn publish(
         access,
     };
     let slot = smp::resident_deck();
-    let mapped_view = unsafe {
-        slot.publish_recovery(route.deck, attempt, input, &RESTORED, route.permit, Fast)
-    }
-    .unwrap();
+    let mapped_view =
+        unsafe { slot.publish_recovery(route.deck, attempt, input, &RESTORED, route.permit, Fast) }
+            .unwrap();
     assert_eq!(
-        unsafe {
-            slot.publish_recovery(route.deck, attempt, input, &RESTORED, route.permit, Fast)
-        },
+        unsafe { slot.publish_recovery(route.deck, attempt, input, &RESTORED, route.permit, Fast) },
         Ok(mapped_view)
     );
     mapped_view
@@ -550,9 +547,7 @@ pub(crate) fn schedule(exec: &'static Resident, abandon: bool) {
         limen_server::cross::founding::create_with_deck_permit(
             &exec.units,
             if abandon { claim_and_exit } else { run },
-            smp::resident_deck()
-                .execution_binding(route.deck)
-                .unwrap(),
+            smp::resident_deck().execution_binding(route.deck).unwrap(),
             route.permit,
             None,
         )

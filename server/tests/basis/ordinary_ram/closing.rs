@@ -39,9 +39,8 @@ pub(crate) fn close_shared(
     static REQUEST: SlotRequest = SlotRequest::new();
     static mut SLOTS: SlotStorage<1> = SlotStorage::new();
     static mut SLOT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
-    let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(FlatStorage::new(&mut *(&raw mut SLOTS)).unwrap())
-    };
+    let slot =
+        unsafe { (&mut *(&raw mut SLOT)).write(FlatStorage::new(&mut *(&raw mut SLOTS)).unwrap()) };
     let home = HOME.create().unwrap();
     let at = PageOffset::new(0);
     let window = at

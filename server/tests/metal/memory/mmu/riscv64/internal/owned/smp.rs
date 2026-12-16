@@ -928,11 +928,7 @@ fn dispatch<const VIEW_ONLY: bool>(_: &'static ()) -> ! {
             Work::ClosedQualification(nest, id) => {
                 use metal::memory::mmu::internal::riscv64::context::Context;
                 let previous = Context::current();
-                limen_server::verification::check_closed_qualification(
-                    nest,
-                    resident_deck(),
-                    id,
-                );
+                limen_server::verification::check_closed_qualification(nest, resident_deck(), id);
                 assert_eq!(Context::current(), previous);
             }
             Work::WithdrawDeck(id) => return_deck(id),

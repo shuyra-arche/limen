@@ -171,10 +171,7 @@ pub(super) fn accept_deck(
     advance(0, Step::AcceptDeck);
 }
 
-fn take_deck(
-    rendezvous: &Rendezvous,
-    control: metal::memory::mmu::treaty::LocalContext<'static>,
-) {
+fn take_deck(rendezvous: &Rendezvous, control: metal::memory::mmu::treaty::LocalContext<'static>) {
     rendezvous.receive(Step::AcceptDeck);
     let Transfer {
         nest,

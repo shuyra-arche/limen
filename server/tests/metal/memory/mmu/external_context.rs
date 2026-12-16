@@ -282,10 +282,7 @@ fn transfer(
         // its original native withdrawal and every original return receiver.
         source.qualification().close().unwrap();
         assert_eq!(source.reserve(deck), Err(nest::Error::Shut));
-        assert_eq!(
-            owner.observe_deck(deck).unwrap().phase,
-            nest::Phase::Living
-        );
+        assert_eq!(owner.observe_deck(deck).unwrap().phase, nest::Phase::Living);
         grants.nest.shut_empty(grants.management, Fast).unwrap();
     }
     grants.nest.begin_unmap(view.memo()).unwrap();
@@ -536,10 +533,7 @@ pub(crate) fn check_via(
     .ok()
     .unwrap();
     let deck = owner.deck();
-    assert_eq!(
-        owner.observe_deck(deck).unwrap().root,
-        Some(original_root)
-    );
+    assert_eq!(owner.observe_deck(deck).unwrap().root, Some(original_root));
     let grants = Grants {
         nest,
         management,
@@ -578,10 +572,7 @@ pub(crate) fn check_via(
         owner.advance_requester(first, source, Fast),
         Err(nest::Error::Gone)
     );
-    assert_eq!(
-        owner.observe_deck(deck).unwrap().root,
-        Some(original_root)
-    );
+    assert_eq!(owner.observe_deck(deck).unwrap().root, Some(original_root));
     nest.close_deck_authorized(admin, Fast).unwrap();
     admin.release().unwrap();
     for _ in 0..128 {

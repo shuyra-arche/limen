@@ -51,9 +51,7 @@ pub(super) fn closures(
         .unwrap();
     let mut previous = None;
     for (i, fund) in unsafe { &mut *(&raw mut FUNDING) }.iter_mut().enumerate() {
-        let slot = fund
-            .flat
-            .write(FlatStorage::new(&mut fund.slots).unwrap());
+        let slot = fund.flat.write(FlatStorage::new(&mut fund.slots).unwrap());
         let pages = PageCount::new(1);
         let home = fund.home.create().unwrap();
         let object = fund.object.write(ObjectSlot::with_roots(&mut fund.roots));

@@ -302,10 +302,7 @@ pub(super) fn check_empty_domain(
         let (deck, admin, _) = nest
             .create_empty_deck(
                 grant,
-                DeckPublication::new(
-                    RootSupply::new(deck_supply, &CONTROLS[i]),
-                    &DECK_CLOSES[i],
-                ),
+                DeckPublication::new(RootSupply::new(deck_supply, &CONTROLS[i]), &DECK_CLOSES[i]),
                 Fast,
             )
             .unwrap();
@@ -316,10 +313,7 @@ pub(super) fn check_empty_domain(
     assert!(matches!(
         nest.create_empty_deck(
             grant,
-            DeckPublication::new(
-                RootSupply::new(deck_supply, &CONTROLS[3]),
-                &DECK_CLOSES[3]
-            ),
+            DeckPublication::new(RootSupply::new(deck_supply, &CONTROLS[3]), &DECK_CLOSES[3]),
             Fast
         ),
         Err(nest::Error::Capacity)
@@ -329,10 +323,7 @@ pub(super) fn check_empty_domain(
     let (reused, admin, _) = nest
         .create_empty_deck(
             grant,
-            DeckPublication::new(
-                RootSupply::new(deck_supply, &CONTROLS[3]),
-                &DECK_CLOSES[3],
-            ),
+            DeckPublication::new(RootSupply::new(deck_supply, &CONTROLS[3]), &DECK_CLOSES[3]),
             Fast,
         )
         .unwrap();

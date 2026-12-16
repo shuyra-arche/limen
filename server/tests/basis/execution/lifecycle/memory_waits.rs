@@ -417,11 +417,7 @@ fn check_slot(
         cell,
     };
     let ticket = SLOT.prepare(operation, Fast).unwrap();
-    let original = enter(
-        runtime,
-        Interest::Slot(ticket),
-        result(WaitOutcome::Event),
-    );
+    let original = enter(runtime, Interest::Slot(ticket), result(WaitOutcome::Event));
     quiet(runtime);
     let held = flat
         .hold_shared(at, object, cell, hold, ticket, Fast)

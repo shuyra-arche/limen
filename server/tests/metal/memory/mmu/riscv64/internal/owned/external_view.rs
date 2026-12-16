@@ -437,7 +437,9 @@ pub(super) fn check(
         Ok(Some(inline))
     );
     assert_eq!(
-        owner.nest().next_memo_view(mapped_view.memo(), Some(inline)),
+        owner
+            .nest()
+            .next_memo_view(mapped_view.memo(), Some(inline)),
         Ok(Some(first))
     );
     assert_eq!(
@@ -456,13 +458,18 @@ pub(super) fn check(
         deck_supply,
     );
     let other = other_custody.deck();
-    assert_eq!(owner.nest().memo_view_counts(mapped_view.memo()), Ok((3, 3)));
+    assert_eq!(
+        owner.nest().memo_view_counts(mapped_view.memo()),
+        Ok((3, 3))
+    );
     assert_eq!(
         owner.nest().next_memo_view(mapped_view.memo(), None),
         Ok(Some(inline))
     );
     assert_eq!(
-        owner.nest().next_memo_view(mapped_view.memo(), Some(inline)),
+        owner
+            .nest()
+            .next_memo_view(mapped_view.memo(), Some(inline)),
         Ok(Some(third))
     );
     assert_eq!(
@@ -609,9 +616,15 @@ pub(super) fn check(
         Err(nest::Error::Gone)
     );
     assert_eq!(unsafe { other_pte.read_volatile() }, entry);
-    assert_eq!(owner.nest().memo_view_counts(mapped_view.memo()), Ok((2, 2)));
+    assert_eq!(
+        owner.nest().memo_view_counts(mapped_view.memo()),
+        Ok((2, 2))
+    );
     owner.nest().unproject(third, 1).unwrap();
-    assert_eq!(owner.nest().memo_view_counts(mapped_view.memo()), Ok((1, 2)));
+    assert_eq!(
+        owner.nest().memo_view_counts(mapped_view.memo()),
+        Ok((1, 2))
+    );
     assert_eq!(
         other_custody.advance_view(third, Fast),
         Ok(ViewProgress::Removed)
@@ -740,8 +753,7 @@ pub(super) fn check(
     .unwrap();
     let qualified =
         UseRequest::for_qualified_piers(deck, source.qualification().id(), Rights::READ_WRITE);
-    let foreign =
-        UseRequest::for_qualified_piers(deck, prior.qualification(), Rights::READ_WRITE);
+    let foreign = UseRequest::for_qualified_piers(deck, prior.qualification(), Rights::READ_WRITE);
     assert!(qualified.narrow(foreign).is_err());
     assert!(foreign.narrow(selected).is_err());
     assert_eq!(

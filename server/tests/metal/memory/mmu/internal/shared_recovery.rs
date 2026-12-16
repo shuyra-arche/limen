@@ -363,14 +363,7 @@ unsafe fn exercise(
             .issue_access(RootSupply::new(supply, &PEER_GRANT), bytes, read, Fast)
             .unwrap();
         let attempt = nest
-            .request_recovery(
-                RecoveryAddress {
-                    deck,
-                    ..terms
-                },
-                permit,
-                Fast,
-            )
+            .request_recovery(RecoveryAddress { deck, ..terms }, permit, Fast)
             .unwrap();
         let offered = RecoveryInput {
             access: prepare(&PEER_ACCESS, peer, read),
@@ -429,11 +422,9 @@ unsafe fn exercise(
         Ok(2)
     );
     assert!(!nest.recovery_ready(first, Fast).unwrap());
-    assert!(
-        (0..8)
-            .any(|_| unsafe { owner.advance_view(projected_view, Fast) }.unwrap()
-                == ViewProgress::Active)
-    );
+    assert!((0..8).any(
+        |_| unsafe { owner.advance_view(projected_view, Fast) }.unwrap() == ViewProgress::Active
+    ));
     cell_authority::root(supply, object, grant.pend_id())
         .reclaim(Fast)
         .unwrap();

@@ -88,15 +88,8 @@ pub(super) fn check(
             static RACING: UseReceiver = UseReceiver::new();
             let (deck, permit) = peer;
             let original = request.unwrap_or_else(|| {
-                nest.request_recovery(
-                    RecoveryAddress {
-                        deck,
-                        ..terms
-                    },
-                    permit,
-                    Fast,
-                )
-                .unwrap()
+                nest.request_recovery(RecoveryAddress { deck, ..terms }, permit, Fast)
+                    .unwrap()
             });
             let offered = RecoveryInput {
                 held,
@@ -556,14 +549,7 @@ fn check_publication(
         static PEER_INPUT: UseReceiver = UseReceiver::new();
         let (deck, peer_permit) = peer;
         let peer_attempt = nest
-            .request_recovery(
-                RecoveryAddress {
-                    deck,
-                    ..terms
-                },
-                peer_permit,
-                Fast,
-            )
+            .request_recovery(RecoveryAddress { deck, ..terms }, peer_permit, Fast)
             .unwrap();
         let peer_input = RecoveryInput {
             access: flat
@@ -573,11 +559,7 @@ fn check_publication(
                     &select,
                     grants.peer,
                     bytes,
-                    cell::UseRequest::for_admitted(
-                        deck,
-                        owner.qualification().id(),
-                        Rights::READ,
-                    ),
+                    cell::UseRequest::for_admitted(deck, owner.qualification().id(), Rights::READ),
                     &PEER_INPUT,
                     Fast,
                 )
@@ -727,14 +709,7 @@ fn check_publication(
         static FIRST_ON_PEER: UseReceiver = UseReceiver::new();
         let (deck, permit) = peer;
         let original = nest
-            .request_recovery(
-                RecoveryAddress {
-                    deck,
-                    ..terms
-                },
-                permit,
-                Fast,
-            )
+            .request_recovery(RecoveryAddress { deck, ..terms }, permit, Fast)
             .unwrap();
         let offered = RecoveryInput {
             access: flat
@@ -744,11 +719,7 @@ fn check_publication(
                     &select,
                     grants.peer,
                     bytes,
-                    cell::UseRequest::for_admitted(
-                        deck,
-                        owner.qualification().id(),
-                        Rights::READ,
-                    ),
+                    cell::UseRequest::for_admitted(deck, owner.qualification().id(), Rights::READ),
                     &FIRST_ON_PEER,
                     Fast,
                 )

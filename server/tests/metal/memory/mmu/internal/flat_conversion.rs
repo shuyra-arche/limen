@@ -236,9 +236,8 @@ pub(super) unsafe fn check(
     let original = private.id();
     let mut private = Some(private);
 
-    let slot: &'static FlatStorage = unsafe {
-        (&mut *(&raw mut FLAT)).write(FlatStorage::new(&mut *(&raw mut SLOTS)).unwrap())
-    };
+    let slot: &'static FlatStorage =
+        unsafe { (&mut *(&raw mut FLAT)).write(FlatStorage::new(&mut *(&raw mut SLOTS)).unwrap()) };
     let (home, position) = flat_home::supply!(4 + 3 * 2);
     let (flat, issuer, publication, delete) = slot
         .publish_supervised(

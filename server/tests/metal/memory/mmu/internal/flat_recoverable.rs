@@ -1139,7 +1139,10 @@ pub(crate) unsafe fn check(
         let resident_view = if cycle == 0 {
             #[cfg(target_arch = "riscv64")]
             {
-                owner.nest().begin_unmap(first_view.mapped_view.memo()).unwrap();
+                owner
+                    .nest()
+                    .begin_unmap(first_view.mapped_view.memo())
+                    .unwrap();
                 unsafe { finish_unmap(owner, first_view) };
                 let (active, view) = ram_pager::start(
                     nest,
@@ -1525,7 +1528,10 @@ pub(crate) unsafe fn check(
             .unwrap();
     }
 
-    owner.nest().begin_unmap(stage_view.mapped_view.memo()).unwrap();
+    owner
+        .nest()
+        .begin_unmap(stage_view.mapped_view.memo())
+        .unwrap();
     unsafe { finish_unmap(owner, stage_view) };
     stage_physical.release().unwrap();
     cell_authority::root(supply, &stage_object, stage_physical.pend_id())

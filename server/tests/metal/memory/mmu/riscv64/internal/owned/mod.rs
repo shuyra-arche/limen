@@ -1253,10 +1253,7 @@ fn check_installation_close(
         let (mut custody, admin, _) = owner
             .create_deck(
                 root,
-                DeckPublication::new(
-                    RootSupply::new(deck_supply, &ADMIN[index]),
-                    &CLOSE[index],
-                ),
+                DeckPublication::new(RootSupply::new(deck_supply, &ADMIN[index]), &CLOSE[index]),
                 Fast,
             )
             .ok()
@@ -1869,15 +1866,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
         };
         assert_eq!(witness, WITNESS.0[0]);
         metal::boot::treaty::write("BEGIN owned root retirement\n");
-        drain_last_deck(
-            nest,
-            &mut owner,
-            &tree,
-            boot,
-            other,
-            cell_pend,
-            deck_supply,
-        );
+        drain_last_deck(nest, &mut owner, &tree, boot, other, cell_pend, deck_supply);
         assert_eq!(Context::current(), Some(Context::BARE));
     }
     // More than one real subtree is owned by this root. Each refund

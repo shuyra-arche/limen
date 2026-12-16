@@ -44,9 +44,8 @@ static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
 static mut PAYLOAD: MaybeUninit<PayloadSlot> = MaybeUninit::uninit();
 
 pub(super) unsafe fn initialize() -> &'static PayloadSlot {
-    let flat = unsafe {
-        (&mut *(&raw mut FLAT)).write(FlatStorage::new(&mut *(&raw mut SLOTS)).unwrap())
-    };
+    let flat =
+        unsafe { (&mut *(&raw mut FLAT)).write(FlatStorage::new(&mut *(&raw mut SLOTS)).unwrap()) };
     let cell = unsafe {
         (&mut *(&raw mut CELL)).write(CellStorage::for_general(&mut *(&raw mut ACCESSES)).unwrap())
     };

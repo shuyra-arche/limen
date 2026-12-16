@@ -872,9 +872,7 @@ unsafe fn check_translations(
         Err(nest::Error::Busy)
     );
     assert_eq!(
-        owner
-            .nest()
-            .unproject(first_view, accepted.revision + 1),
+        owner.nest().unproject(first_view, accepted.revision + 1),
         Err(nest::Error::State)
     );
     assert_eq!(owner.nest().observe_view(first_view), Ok(accepted));
@@ -954,7 +952,13 @@ unsafe fn check_translations(
     assert_eq!(before.revision, 1);
     assert_eq!(before.rights, Rights::READ_WRITE);
     assert_eq!(
-        owner.begin_protect(projected_view, before.revision + 1, Rights::READ, None, Fast),
+        owner.begin_protect(
+            projected_view,
+            before.revision + 1,
+            Rights::READ,
+            None,
+            Fast
+        ),
         Err(nest::Error::State)
     );
     let revision = owner
@@ -1541,8 +1545,7 @@ unsafe fn check_cell_closure(
     let original = owner.nest().observe_view(projected_view).unwrap();
     let granule = PageSize::new(PAGE).unwrap();
     let left_slot = unsafe {
-        (&mut *(&raw mut LEFT_FLAT))
-            .write(FlatStorage::new(&mut *(&raw mut LEFT_SLOTS)).unwrap())
+        (&mut *(&raw mut LEFT_FLAT)).write(FlatStorage::new(&mut *(&raw mut LEFT_SLOTS)).unwrap())
     };
     let (left_home, left_position) = flat_home::supply!(6);
     let (left, left_issuer, left_publication, left_delete) = left_slot
@@ -1584,8 +1587,7 @@ unsafe fn check_cell_closure(
         )
         .unwrap();
     let right_slot = unsafe {
-        (&mut *(&raw mut RIGHT_FLAT))
-            .write(FlatStorage::new(&mut *(&raw mut RIGHT_SLOTS)).unwrap())
+        (&mut *(&raw mut RIGHT_FLAT)).write(FlatStorage::new(&mut *(&raw mut RIGHT_SLOTS)).unwrap())
     };
     let (home, position) = flat_home::supply!(8);
     let (right, issuer, publication, delete) = right_slot
@@ -3213,7 +3215,13 @@ unsafe fn check_expansion(
     let before = owner.nest().observe_view(projected_view).unwrap();
     assert_eq!(before.rights, Rights::READ);
     assert_eq!(
-        owner.begin_protect(projected_view, before.revision, Rights::READ_WRITE, None, Fast),
+        owner.begin_protect(
+            projected_view,
+            before.revision,
+            Rights::READ_WRITE,
+            None,
+            Fast
+        ),
         Err(nest::Error::Scope)
     );
     assert_eq!(
