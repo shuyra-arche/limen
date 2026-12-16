@@ -19,9 +19,9 @@ use {
                 self, CareControl, CareCopy, CareOutcome, CareReceipt, CareRequest, CareRequestId,
                 CareRequestState, CareResult, CareSlice, ContentConfirmation, ContentEvidenceIssue,
                 ContentEvidencePermit, ContentEvidenceReceiver, ContentStorage, Flat, FlatId,
-                FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt, HoldingOperation,
-                HoldingRequest, HoldingResult, Phase, Publication, RECOVERY_ROLE_COUNT,
-                RecoveryHolding, RecoveryIssue, RecoveryReceiver, SlotStorage,
+                FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt, Phase, Publication,
+                RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue, RecoveryReceiver,
+                SlotOperation, SlotRequest, SlotResult, SlotStorage,
                 data::{Action, Boundary, DecisionId, DecisionState, Evidence, Spec},
             },
             nest::{NestReserve, SpanId, ViewId, ViewProgress, delivery},
@@ -97,7 +97,7 @@ static STAGE_NATIVE: HoldingSlot<CellPermit> = HoldingSlot::new();
 static STAGE_BYTES: HoldingSlot<CellPermit> = HoldingSlot::new();
 static STAGE_HOLD: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static STAGE_CONTROL: [HoldingSlot<FlatPermit>; 2] = [const { HoldingSlot::new() }; 2];
-static STAGE_HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
+static STAGE_HOLD_REQUEST: SlotRequest = SlotRequest::new();
 static STAGE_MAINTENANCE: CareRequest = CareRequest::new();
 static CANDIDATE_SPENDING: [InitialSpend; 2] = [const { InitialSpend::for_cells() }; 2];
 static CANDIDATE_ALLOCATION: [AllocationConstruction; 2] =
@@ -209,7 +209,7 @@ unsafe fn map(owner: &mut Custody<'_, '_>, address: u64, access: UseId) -> Nativ
     }
     .unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(mapping, Fast) },
+        unsafe { owner.advance_view(mapping, Fast) },
         Ok(ViewProgress::Active)
     );
     NativeView {
@@ -221,7 +221,7 @@ unsafe fn map(owner: &mut Custody<'_, '_>, address: u64, access: UseId) -> Nativ
 
 unsafe fn finish_unmap(owner: &mut Custody<'_, '_>, view: NativeView) {
     assert_eq!(
-        unsafe { owner.advance_projection(view.mapping, Fast) },
+        unsafe { owner.advance_view(view.mapping, Fast) },
         Ok(ViewProgress::Removed)
     );
     owner.nest().begin_release_span(view.span).unwrap();
@@ -269,7 +269,7 @@ unsafe fn drain(
     let retained = false;
     if retained {
         assert_eq!(
-            unsafe { owner.advance_projection(view.mapping, Fast) },
+            unsafe { owner.advance_view(view.mapping, Fast) },
             Ok(ViewProgress::Removed)
         );
     } else {
@@ -468,9 +468,9 @@ unsafe fn initialize_slots() -> (
     let recovery_slot = recovery_slot.write(FlatStorage::new(recovery_holdings).unwrap());
     let [stage_cell_slot, candidate_cell_slot] = unsafe { &mut *(&raw mut CELLS) };
     let [stage_access, candidate_access] = unsafe { &mut *(&raw mut ACCESSES) };
-    let stage_cell_slot = stage_cell_slot.write(CellStorage::for_ordinary(stage_access).unwrap());
+    let stage_cell_slot = stage_cell_slot.write(CellStorage::for_general(stage_access).unwrap());
     let candidate_cell_slot =
-        candidate_cell_slot.write(CellStorage::for_ordinary(candidate_access).unwrap());
+        candidate_cell_slot.write(CellStorage::for_general(candidate_access).unwrap());
     (
         stage_slot,
         recovery_slot,
@@ -540,7 +540,7 @@ unsafe fn prepare_stage(
         .0;
     let stage_holding_request = STAGE_HOLD_REQUEST
         .prepare(
-            HoldingOperation::HoldShared {
+            SlotOperation::HoldShared {
                 target: stage.id(),
                 at: page,
                 hold: stage_hold.reference(),
@@ -561,14 +561,14 @@ unsafe fn prepare_stage(
         )
         .unwrap();
     let held_receipt = stage_holding_request.receipt().unwrap().unwrap();
-    assert_eq!(held_receipt.result, HoldingResult::Held(stage_held));
+    assert_eq!(held_receipt.result, SlotResult::Held(stage_held));
     stage_holding_request.acknowledge(held_receipt).unwrap();
     stage_hold.release().unwrap();
     flat_authority::root(flat_supply, &publication, stage_hold.pend_id())
         .reclaim(Fast)
         .unwrap();
     let request = cell::UseRequest::for_admitted(
-        owner.context(),
+        owner.deck(),
         owner.qualification().id(),
         Rights::READ_WRITE,
     );
@@ -866,7 +866,7 @@ pub(crate) unsafe fn check(
             select,
             bytes,
             page,
-            context: owner.context(),
+            deck: owner.deck(),
             #[cfg(target_arch = "riscv64")]
             peer: peer.0,
             qualification: owner.qualification().id(),
@@ -948,7 +948,7 @@ pub(crate) unsafe fn check(
                 grants.primary,
                 bytes,
                 cell::UseRequest::for_admitted(
-                    owner.context(),
+                    owner.deck(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
                 ),
@@ -1121,7 +1121,7 @@ pub(crate) unsafe fn check(
         }
         .unwrap();
         assert_eq!(
-            unsafe { owner.advance_projection(mapping, Fast) },
+            unsafe { owner.advance_view(mapping, Fast) },
             Ok(ViewProgress::Active)
         );
         let first_view = NativeView {
@@ -1146,10 +1146,7 @@ pub(crate) unsafe fn check(
         let resident_view = if cycle == 0 {
             #[cfg(target_arch = "riscv64")]
             {
-                owner
-                    .nest()
-                    .begin_unmap(first_view.mapping.mapping())
-                    .unwrap();
+                owner.nest().begin_unmap(first_view.mapping.memo()).unwrap();
                 unsafe { finish_unmap(owner, first_view) };
                 let (active, view) = ram_pager::start(
                     nest,
@@ -1174,7 +1171,7 @@ pub(crate) unsafe fn check(
             #[cfg(not(target_arch = "riscv64"))]
             first_view
         } else {
-            owner.nest().begin_unmap(mapping.mapping()).unwrap();
+            owner.nest().begin_unmap(mapping.memo()).unwrap();
             unsafe { finish_unmap(owner, first_view) };
             let next = flat
                 .select_recoverable_shared(
@@ -1184,7 +1181,7 @@ pub(crate) unsafe fn check(
                     grants.primary,
                     bytes,
                     cell::UseRequest::for_admitted(
-                        owner.context(),
+                        owner.deck(),
                         owner.qualification().id(),
                         Rights::READ_WRITE,
                     ),
@@ -1204,7 +1201,7 @@ pub(crate) unsafe fn check(
             use limen_server::basis::nest::{RecoveryAddress, RecoveryDecision, RecoveryInput};
             static ACTIVE: UseReceiver = UseReceiver::new();
             let terms = RecoveryAddress {
-                context: owner.context(),
+                deck: owner.deck(),
                 span: bound,
                 address: limen_server::basis::nest::logical_address(InternalAddress::new(
                     resident_address,
@@ -1221,7 +1218,7 @@ pub(crate) unsafe fn check(
                     grants.primary,
                     bytes,
                     cell::UseRequest::for_admitted(
-                        terms.context,
+                        terms.deck,
                         owner.qualification().id(),
                         Rights::READ,
                     ),
@@ -1238,7 +1235,7 @@ pub(crate) unsafe fn check(
                 unsafe { owner.publish_recovery(accepted, accepted_input, &ACTIVE, pager, Fast) }
                     .unwrap();
             assert_eq!(
-                unsafe { owner.advance_projection(accepted_mapping, Fast) },
+                unsafe { owner.advance_view(accepted_mapping, Fast) },
                 Ok(ViewProgress::Active)
             );
             assert!(nest.recovery_ready(accepted, Fast).unwrap());
@@ -1285,7 +1282,7 @@ pub(crate) unsafe fn check(
                 Err(NestError::Busy)
             );
             assert_eq!(
-                unsafe { owner.advance_projection(accepted_mapping, Fast) },
+                unsafe { owner.advance_view(accepted_mapping, Fast) },
                 Ok(ViewProgress::Removed)
             );
             nest.acknowledge_recovery(pending, RecoveryDecision::Cancelled)
@@ -1294,7 +1291,7 @@ pub(crate) unsafe fn check(
                 accepted,
                 RecoveryDecision::Published {
                     input: accepted_input,
-                    projection: accepted_mapping,
+                    view: accepted_mapping,
                     revision: 1,
                 },
             )
@@ -1510,7 +1507,7 @@ pub(crate) unsafe fn check(
         .reclaim(Fast)
         .unwrap();
     let request =
-        cell::UseRequest::for_admitted(owner.context(), owner.qualification().id(), Rights::READ);
+        cell::UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ);
     let (stage_physical, _) = stage_object
         .issue_access(RootSupply::new(supply, &STAGE_NATIVE), bytes, request, Fast)
         .unwrap();
@@ -1536,10 +1533,7 @@ pub(crate) unsafe fn check(
             .unwrap();
     }
 
-    owner
-        .nest()
-        .begin_unmap(stage_view.mapping.mapping())
-        .unwrap();
+    owner.nest().begin_unmap(stage_view.mapping.memo()).unwrap();
     unsafe { finish_unmap(owner, stage_view) };
     stage_physical.release().unwrap();
     cell_authority::root(supply, &stage_object, stage_physical.pend_id())

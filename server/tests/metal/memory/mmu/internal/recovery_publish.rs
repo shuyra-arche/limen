@@ -54,7 +54,7 @@ pub(super) fn check(
         )
         .unwrap();
     let terms = RecoveryAddress {
-        context: owner.context(),
+        deck: owner.deck(),
         span,
         address: limen_server::basis::nest::logical_address(InternalAddress::new(page + 8)),
         access: Rights::READ,
@@ -88,8 +88,15 @@ pub(super) fn check(
             static RACING: UseReceiver = UseReceiver::new();
             let (context, permit) = peer;
             let original = request.unwrap_or_else(|| {
-                nest.request_recovery(RecoveryAddress { context, ..terms }, permit, Fast)
-                    .unwrap()
+                nest.request_recovery(
+                    RecoveryAddress {
+                        deck: context,
+                        ..terms
+                    },
+                    permit,
+                    Fast,
+                )
+                .unwrap()
             });
             let offered = RecoveryInput {
                 held,
@@ -129,7 +136,7 @@ pub(super) fn check(
             }
             owner
                 .nest()
-                .retract_recovery(original, mapping.mapping())
+                .retract_recovery(original, mapping.memo())
                 .unwrap();
             remote::advance(mapping, ViewProgress::Removed);
             if request.is_some() {
@@ -139,7 +146,7 @@ pub(super) fn check(
                 original,
                 Decision::Published {
                     input: offered,
-                    projection: mapping,
+                    view: mapping,
                     revision: 1,
                 },
             )
@@ -272,13 +279,13 @@ fn check_user_retry(
                     route_records,
                 ));
             }
-            nest.retract_recovery(attempt, view.mapping()).unwrap();
+            nest.retract_recovery(attempt, view.memo()).unwrap();
             remote::advance(view, ViewProgress::Removed);
             nest.acknowledge_recovery(
                 attempt,
                 Decision::Published {
                     input,
-                    projection: view,
+                    view,
                     revision: 1,
                 },
             )
@@ -289,7 +296,7 @@ fn check_user_retry(
             let replacement = nest
                 .request_recovery(
                     RecoveryAddress {
-                        context: peer.0,
+                        deck: peer.0,
                         span,
                         address: limen_server::basis::nest::logical_address(InternalAddress::new(
                             0x4000_7100,
@@ -305,13 +312,13 @@ fn check_user_retry(
             assert_ne!(view, next);
             remote::advance(next, ViewProgress::Active);
             smp::fault_work(fault_delivery::Step::FinishPageableCall);
-            nest.retract_recovery(replacement, next.mapping()).unwrap();
+            nest.retract_recovery(replacement, next.memo()).unwrap();
             remote::advance(next, ViewProgress::Removed);
             nest.acknowledge_recovery(
                 replacement,
                 Decision::Published {
                     input,
-                    projection: next,
+                    view: next,
                     revision: 1,
                 },
             )
@@ -376,7 +383,7 @@ fn check_user_publication(
     }
     .unwrap();
     let terms = RecoveryAddress {
-        context: owner.context(),
+        deck: owner.deck(),
         span,
         address: limen_server::basis::nest::logical_address(InternalAddress::new(address)),
         access: Rights::READ,
@@ -384,7 +391,7 @@ fn check_user_publication(
     assert_eq!(
         nest.request_recovery(
             RecoveryAddress {
-                context: peer.0,
+                deck: peer.0,
                 ..terms
             },
             peer.1,
@@ -404,7 +411,7 @@ fn check_user_publication(
                 grants.primary,
                 bytes,
                 cell::UseRequest::for_admitted(
-                    terms.context,
+                    terms.deck,
                     owner.qualification().id(),
                     Rights::READ,
                 ),
@@ -419,7 +426,7 @@ fn check_user_publication(
     let view = unsafe { owner.publish_recovery(original, input, &INPUT, pager, Fast) }.unwrap();
     assert!(!nest.recovery_ready(original, Fast).unwrap());
     assert_eq!(
-        unsafe { owner.advance_projection(view, Fast) },
+        unsafe { owner.advance_view(view, Fast) },
         Ok(ViewProgress::Active)
     );
     assert!(nest.recovery_ready(original, Fast).unwrap());
@@ -431,9 +438,9 @@ fn check_user_publication(
     );
     assert_eq!(SECOND.observe(), Ok(Some(also.access)));
     SECOND.cancel(also.access, Fast).unwrap();
-    nest.retract_recovery(original, view.mapping()).unwrap();
+    nest.retract_recovery(original, view.memo()).unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(view, Fast) },
+        unsafe { owner.advance_view(view, Fast) },
         Ok(ViewProgress::Removed)
     );
     check_recovered_read(address, None);
@@ -443,7 +450,7 @@ fn check_user_publication(
             attempt,
             Decision::Published {
                 input,
-                projection: view,
+                view,
                 revision: 1,
             },
         )
@@ -505,7 +512,7 @@ fn check_publication(
             &select,
             grants.primary,
             bytes,
-            cell::UseRequest::for_admitted(terms.context, qualification, Rights::READ_WRITE),
+            cell::UseRequest::for_admitted(terms.deck, qualification, Rights::READ_WRITE),
             slot,
             Fast,
         )
@@ -537,7 +544,7 @@ fn check_publication(
     );
     assert!(!nest.recovery_ready(retry, Fast).unwrap());
     assert_eq!(
-        unsafe { owner.advance_projection(map, Fast) },
+        unsafe { owner.advance_view(map, Fast) },
         Ok(ViewProgress::Active)
     );
     assert!(nest.recovery_ready(retry, Fast).unwrap());
@@ -549,7 +556,14 @@ fn check_publication(
         static PEER_INPUT: UseReceiver = UseReceiver::new();
         let (context, peer_permit) = peer;
         let peer_attempt = nest
-            .request_recovery(RecoveryAddress { context, ..terms }, peer_permit, Fast)
+            .request_recovery(
+                RecoveryAddress {
+                    deck: context,
+                    ..terms
+                },
+                peer_permit,
+                Fast,
+            )
             .unwrap();
         let peer_input = RecoveryInput {
             access: flat
@@ -578,13 +592,12 @@ fn check_publication(
         assert_eq!(nest.recovery_decision(peer_attempt), Ok(Decision::Waiting));
         let view =
             remote::publish(context, peer_attempt, peer_input, &PEER_INPUT, peer_permit).unwrap();
-        assert_eq!(view.mapping(), map.mapping());
+        assert_eq!(view.memo(), map.memo());
         assert_ne!(view, map);
-        assert_eq!(view.context(), context);
-        let head = owner.nest().next_memo_view(map.mapping(), None).unwrap();
+        assert_eq!(view.deck(), context);
+        let head = owner.nest().next_memo_view(map.memo(), None).unwrap();
         assert!(
-            head == Some(view)
-                || owner.nest().next_memo_view(map.mapping(), head) == Ok(Some(view))
+            head == Some(view) || owner.nest().next_memo_view(map.memo(), head) == Ok(Some(view))
         );
         assert!(!nest.recovery_ready(peer_attempt, Fast).unwrap());
         remote::advance(view, ViewProgress::Active);
@@ -609,7 +622,7 @@ fn check_publication(
             .unwrap();
         let select_view = owner
             .nest()
-            .prepare_project(map.mapping(), context, peer_permit, Rights::READ)
+            .prepare_project(map.memo(), context, peer_permit, Rights::READ)
             .unwrap();
         let replaced = remote::project_from(select_view, replacement, &PEER_INPUT).unwrap();
         assert_ne!(view, replaced);
@@ -622,7 +635,7 @@ fn check_publication(
             peer_attempt,
             Decision::Published {
                 input: peer_input,
-                projection: view,
+                view,
                 revision: 1,
             },
         )
@@ -654,11 +667,11 @@ fn check_publication(
         )
         .unwrap();
     let waiting = nest.request_recovery(terms, consumer, Fast).unwrap();
-    owner.nest().retract_recovery(retry, map.mapping()).unwrap();
+    owner.nest().retract_recovery(retry, map.memo()).unwrap();
     assert!(!nest.recovery_ready(second, Fast).unwrap());
     assert!(unsafe { owner.publish_recovery(waiting, other, &SECOND, pager, Fast) }.is_err());
     assert_eq!(
-        unsafe { owner.advance_projection(map, Fast) },
+        unsafe { owner.advance_view(map, Fast) },
         Ok(ViewProgress::Removed)
     );
     assert_eq!(
@@ -669,10 +682,10 @@ fn check_publication(
     let later = unsafe { owner.publish_recovery(waiting, other, &SECOND, pager, Fast) }.unwrap();
     assert_ne!(map, later);
     assert_eq!(
-        unsafe { owner.advance_projection(later, Fast) },
+        unsafe { owner.advance_view(later, Fast) },
         Ok(ViewProgress::Active)
     );
-    owner.nest().retract_recovery(retry, map.mapping()).unwrap();
+    owner.nest().retract_recovery(retry, map.memo()).unwrap();
     assert!(nest.recovery_ready(waiting, Fast).unwrap());
     close.revoke().unwrap();
     assert!(!nest.recovery_ready(waiting, Fast).unwrap());
@@ -680,16 +693,16 @@ fn check_publication(
         nest.recovery_decision(waiting).unwrap(),
         Decision::Published {
             input: other,
-            projection: later,
+            view: later,
             revision: 1
         }
     );
     owner
         .nest()
-        .retract_recovery(waiting, later.mapping())
+        .retract_recovery(waiting, later.memo())
         .unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(later, Fast) },
+        unsafe { owner.advance_view(later, Fast) },
         Ok(ViewProgress::Removed)
     );
     for (attempt, input, mapping) in [
@@ -701,7 +714,7 @@ fn check_publication(
             attempt,
             Decision::Published {
                 input,
-                projection: mapping,
+                view: mapping,
                 revision: 1,
             },
         )
@@ -714,7 +727,14 @@ fn check_publication(
         static FIRST_ON_PEER: UseReceiver = UseReceiver::new();
         let (context, permit) = peer;
         let original = nest
-            .request_recovery(RecoveryAddress { context, ..terms }, permit, Fast)
+            .request_recovery(
+                RecoveryAddress {
+                    deck: context,
+                    ..terms
+                },
+                permit,
+                Fast,
+            )
             .unwrap();
         let offered = RecoveryInput {
             access: flat
@@ -736,20 +756,20 @@ fn check_publication(
             ..input
         };
         let relation = remote::publish(context, original, offered, &FIRST_ON_PEER, permit).unwrap();
-        assert_eq!(relation.context(), context);
+        assert_eq!(relation.deck(), context);
         remote::advance(relation, ViewProgress::Active);
         remote::read_word(page + 8, INITIAL_WORD);
         assert!(nest.recovery_ready(original, Fast).unwrap());
         owner
             .nest()
-            .retract_recovery(original, relation.mapping())
+            .retract_recovery(original, relation.memo())
             .unwrap();
         remote::advance(relation, ViewProgress::Removed);
         nest.acknowledge_recovery(
             original,
             Decision::Published {
                 input: offered,
-                projection: relation,
+                view: relation,
                 revision: 1,
             },
         )

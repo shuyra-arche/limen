@@ -184,7 +184,7 @@ pub fn report() {
         "HeldAt" => flat::HeldAt,
         "SlotStorage<8>" => flat::SlotStorage<8>,
         "ContentStorage<1>" => flat::ContentStorage<1>,
-        "HoldingRequest" => flat::HoldingRequest,
+        "SlotRequest" => flat::SlotRequest,
         "CareRequest" => flat::CareRequest,
         "CareSlice" => flat::CareSlice,
         "CareCopy" => flat::CareCopy,

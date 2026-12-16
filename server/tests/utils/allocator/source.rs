@@ -38,7 +38,7 @@ use crate::basis::{
     cell::{CareId, CareMode, CellId},
     flat::{
         self, Flat, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt,
-        HoldingOperation, HoldingRequest, HoldingResult, SlotStorage,
+        SlotOperation, SlotRequest, SlotResult, SlotStorage,
     },
     flat::{CareRequest, CareRequestId},
     pend::{
@@ -85,8 +85,8 @@ fn flat_retirement() -> &'static FlatRetirement {
     Box::leak(Box::new(FlatRetirement::new()))
 }
 
-fn holding_request() -> &'static HoldingRequest {
-    Box::leak(Box::new(HoldingRequest::new()))
+fn slot_request() -> &'static SlotRequest {
+    Box::leak(Box::new(SlotRequest::new()))
 }
 
 // Use the actual published object's disposition rather than a parallel Cell source.
@@ -97,8 +97,8 @@ fn place_shared_cell(
     cell: CellId,
     hold: HoldingAccess<FlatPermit>,
 ) -> Result<HeldAt, flat::Error> {
-    let ticket = holding_request().prepare(
-        HoldingOperation::HoldShared {
+    let ticket = slot_request().prepare(
+        SlotOperation::HoldShared {
             target: flat.id(),
             at,
             hold: hold.reference(),
@@ -110,7 +110,7 @@ fn place_shared_cell(
     let result = flat.hold_shared(at, object, cell, hold, ticket, Fast);
     if let Ok(held) = result {
         let receipt = ticket.receipt()?.expect("committed Holding");
-        assert_eq!(receipt.result, HoldingResult::Held(held));
+        assert_eq!(receipt.result, SlotResult::Held(held));
         ticket.acknowledge(receipt)?;
     } else {
         assert_eq!(ticket.receipt(), Ok(None));
@@ -1160,7 +1160,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         .ok()
         .unwrap();
     let accesses = Box::leak(Box::new(UseStorage::<2>::new()));
-    let cell = Box::leak(Box::new(CellStorage::for_ordinary(accesses).unwrap()));
+    let cell = Box::leak(Box::new(CellStorage::for_general(accesses).unwrap()));
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let object_slot: &'static ObjectSlot<CellObject> = Box::leak(Box::new(ObjectSlot::new()));
     let returning: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
@@ -1275,7 +1275,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             right_funding.grant(&right, &issuer, right_window, FlatRight::Release);
         let (outside_hold, _) =
             right_funding.grant(&right, &issuer, outside_window, FlatRight::Hold);
-        let requests = holding_request();
+        let requests = slot_request();
         let prepare_movement = |source,
                                 transfer: HoldingAccess<FlatPermit>,
                                 target: &Flat,
@@ -1283,7 +1283,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                                 hold: HoldingAccess<FlatPermit>| {
             requests
                 .prepare(
-                    HoldingOperation::Transfer {
+                    SlotOperation::Transfer {
                         source,
                         transfer: transfer.reference(),
                         target: target.id(),
@@ -1297,7 +1297,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         let prepare_release = |source, release: HoldingAccess<FlatPermit>| {
             requests
                 .prepare(
-                    HoldingOperation::Release {
+                    SlotOperation::Release {
                         source,
                         release: release.reference(),
                         receiver: returning,
@@ -1384,7 +1384,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             )
             .unwrap();
         let moved_receipt = movement.receipt().unwrap().unwrap();
-        assert_eq!(moved_receipt.result, HoldingResult::Transferred(next));
+        assert_eq!(moved_receipt.result, SlotResult::Transferred(next));
         revoke_left_transfer.revoke().unwrap();
         assert_eq!(
             left.transfer(
@@ -1982,7 +1982,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 .transfer(next, &left, at, right_transfer, left_hold, request, Fast)
                 .unwrap();
             let receipt = request.receipt().unwrap().unwrap();
-            assert_eq!(receipt.result, HoldingResult::Transferred(moved));
+            assert_eq!(receipt.result, SlotResult::Transferred(moved));
             request.acknowledge(receipt).unwrap();
             assert_eq!(first.observe(), Ok(Some(selected)));
             assert_eq!(
@@ -2015,7 +2015,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             let receipt = request.receipt().unwrap().unwrap();
             assert_eq!(
                 receipt.result,
-                HoldingResult::Released {
+                SlotResult::Released {
                     held: moved,
                     cell: published
                 }
@@ -3492,7 +3492,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
             .ok()
             .unwrap();
         let slot = Box::leak(Box::new(
-            CellStorage::for_ordinary(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
+            CellStorage::for_general(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
         ));
         let private = slot.create_private(spending, material, Fast).ok().unwrap();
         let cell = private.id();
@@ -4112,7 +4112,7 @@ fn temporary_cell_borrow_ends_before_release_and_exact_reissue() {
     let allowance = cell_allowance();
     let before = allowance.balance().unwrap();
     let slot = Box::leak(Box::new(
-        CellStorage::for_ordinary(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
+        CellStorage::for_general(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
     ));
     let exit = Box::leak(Box::new(CellReturn::new()));
     let mut previous = None;

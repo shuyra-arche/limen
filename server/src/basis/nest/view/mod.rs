@@ -47,7 +47,7 @@ pub struct ProjectRequest {
 }
 
 impl ProjectRequest {
-    pub fn context(self) -> DeckId {
+    pub fn deck(self) -> DeckId {
         self.deck
     }
 }
@@ -123,15 +123,15 @@ impl View {
         held: &mut crate::utils::sync::treaty::TurnAccess<'turn>,
         install: impl FnOnce(&mut crate::utils::sync::treaty::TurnAccess<'turn>) -> Installation,
     ) -> Result<(Self, Option<RegisteredUse>), Error> {
-        if custody.context() != id.context() {
+        if custody.deck() != id.deck() {
             return Err(Error::Scope);
         }
         qualification.check_open(held)?;
-        if !audience.matches_scope(id.context(), qualification.id()) {
+        if !audience.matches_scope(id.deck(), qualification.id()) {
             return Err(Error::Scope);
         }
         let allowed = input.check_prepared(held, audience).map_err(Error::Cell)?;
-        if !allowed.matches_scope(id.context(), qualification.id()) {
+        if !allowed.matches_scope(id.deck(), qualification.id()) {
             return Err(Error::Scope);
         }
         let span = span
@@ -186,7 +186,7 @@ impl State {
         while let Some(id) = cursor {
             let record = self.view_index.original(id)?;
             if record.view.phase() != ViewPhase::Active
-                || !self.address.memos.original(id.mapping())?.admits_project()
+                || !self.address.memos.original(id.memo())?.admits_project()
             {
                 return Err(Error::Busy);
             }
@@ -213,7 +213,7 @@ impl State {
             .view
             .current
             .access
-            .pier(id.context())
+            .pier(id.deck())
             .ok_or(Error::Gone)
     }
 
@@ -231,7 +231,7 @@ impl State {
     }
 
     pub(super) fn original_view(&mut self, id: ViewId) -> Result<ViewEdit<'_>, Error> {
-        let memo = self.address.memos.original(id.mapping())?;
+        let memo = self.address.memos.original(id.memo())?;
         let (placement, range) = (memo.placement, memo.range);
         let view = &mut self.view_index.original_mut(id)?.view;
         Ok(ViewEdit {
@@ -257,7 +257,7 @@ impl State {
     }
 
     pub(crate) fn view_observation(&mut self, id: ViewId) -> Result<ViewObservation, Error> {
-        self.record(id.mapping().nest())?;
+        self.record(id.memo().nest())?;
         let edit = self.refresh_view(id)?;
         Ok(edit.view.observation(edit.placement, edit.range))
     }
@@ -308,7 +308,7 @@ impl Nest {
             let Some(cursor) = after else {
                 return Ok(memo.view_head);
             };
-            if cursor.mapping() != id {
+            if cursor.memo() != id {
                 return Err(Error::Scope);
             }
             Ok(state.view_index.original(cursor)?.next)
@@ -319,7 +319,7 @@ impl Nest {
     /// An accepted Protect keeps both accesses until native retirement completes.
     pub fn unproject(&self, id: ViewId, revision: u64) -> Result<(), Error> {
         self.state.acquire(|state| {
-            state.record(id.mapping().nest())?;
+            state.record(id.memo().nest())?;
             state.close_revision(id, revision)
         })?
     }
@@ -334,7 +334,7 @@ impl Nest {
         permit: HoldingAccess<DeckPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let binding = NestLocator::new(self, id.mapping().nest());
+        let binding = NestLocator::new(self, id.memo().nest());
         let mut space = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
         let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
@@ -344,7 +344,7 @@ impl Nest {
             if !permit
                 .resolve(held)
                 .map_err(Error::Pend)?
-                .admits_unproject(id.context())
+                .admits_unproject(id.deck())
             {
                 return Err(Error::Scope);
             }
@@ -434,11 +434,11 @@ impl State {
             .view
             .current
             .access
-            .admits_pier(id.context(), source, reservation)
+            .admits_pier(id.deck(), source, reservation)
         {
             return Err(Error::Scope);
         }
-        let memo = self.address.memos.original(id.mapping())?;
+        let memo = self.address.memos.original(id.memo())?;
         if !memo.admits_project() {
             return Err(Error::Shut);
         }

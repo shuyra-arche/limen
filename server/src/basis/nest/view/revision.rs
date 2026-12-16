@@ -168,12 +168,12 @@ impl NestLocator {
                 && !permit
                     .resolve(held)
                     .map_err(Error::Pend)?
-                    .admits_protect(id.context())
+                    .admits_protect(id.deck())
             {
                 return Err(Error::Scope);
             }
             if let Some(recovery) = recovery {
-                if !self.recovery_content(id.mapping(), recovery.source, held)? {
+                if !self.recovery_content(id.memo(), recovery.source, held)? {
                     return Err(Error::Shut);
                 }
                 if !recovery.ceiling.covers(rights) {
@@ -191,12 +191,12 @@ impl NestLocator {
                 let parent = state.record(self.id())?.phase;
                 if parent == Phase::Draining
                     || (operation.is_some() && parent != Phase::Living)
-                    || state.deck_phase(id.context())? != Phase::Living
+                    || state.deck_phase(id.deck())? != Phase::Living
                 {
                     return Err(Error::Shut);
                 }
                 if state.view_grants(id)? != grants
-                    || state.custody_position(id.context())? != Some(effect.custody)
+                    || state.custody_position(id.deck())? != Some(effect.custody)
                 {
                     return Err(Error::Busy);
                 }
@@ -229,7 +229,7 @@ impl NestLocator {
                         .view
                         .current
                         .access
-                        .matches_scope(id.context(), qualification.id())
+                        .matches_scope(id.deck(), qualification.id())
                 {
                     return Err(Error::Scope);
                 }
@@ -264,12 +264,12 @@ impl NestLocator {
                     let audience = held
                         .access(self.state())
                         .expect("original Nest")
-                        .source_audience(id.context(), qualification, replacement.audience)?;
+                        .source_audience(id.deck(), qualification, replacement.audience)?;
                     let allowed = replacement
                         .check_prepared(held, audience)
                         .map_err(Error::Cell)?;
-                    if !allowed.matches_scope(id.context(), qualification.id())
-                        || !audience.matches_scope(id.context(), qualification.id())
+                    if !allowed.matches_scope(id.deck(), qualification.id())
+                        || !audience.matches_scope(id.deck(), qualification.id())
                     {
                         return Err(Error::Scope);
                     }
@@ -286,7 +286,7 @@ impl NestLocator {
                     .attach(
                         held,
                         ProtectId {
-                            projection: id,
+                            view: id,
                             revision: next,
                         },
                         (),
@@ -339,7 +339,7 @@ impl NestLocator {
             if current.map(key) != completion.map(key) {
                 return Err(Error::Busy);
             }
-            self.require_deck(held, id.context())?;
+            self.require_deck(held, id.deck())?;
             let (progress, retired) =
                 admission.with_refreshed_view(self, held, qualification, |edit, cell| {
                     if edit.view.phase() != ViewPhase::Protecting {

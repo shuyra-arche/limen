@@ -80,7 +80,7 @@ pub(super) fn check(
         ),
     ] {
         let unit = unsafe {
-            limen_server::cross::founding::create_with_context_permit(
+            limen_server::cross::founding::create_with_deck_permit(
                 &exec.units,
                 entry,
                 slot.execution_binding(context).unwrap(),
@@ -101,7 +101,7 @@ pub(super) fn check(
         assert_eq!(failure.address.get(), address);
         assert_eq!(failure.satp, Context::current().unwrap().bits());
         assert_eq!(failure.processor.get(), leave.processor());
-        assert_eq!(exec.units.context(unit), Ok(Some(context)));
+        assert_eq!(exec.units.deck(unit), Ok(Some(context)));
         assert!(
             occupancy_leave::vacate(&exec.units, &exec.room, &exec.dispatchers, leave).is_err()
         );

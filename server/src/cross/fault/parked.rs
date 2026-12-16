@@ -55,9 +55,9 @@ impl<'a> Parked<'a> {
             let b = u.live_binding(original)?;
             b.memory
                 .reference()
-                .filter(|m| m.deck() == self.wait.notice.target.context)
+                .filter(|m| m.deck() == self.wait.notice.target.deck)
                 .and(b.memory.native())
-                .filter(|native| native.context() == self.wait.notice.target.context)
+                .filter(|native| native.deck() == self.wait.notice.target.deck)
                 .ok_or(Error::Gone)
         })?
     }
@@ -249,7 +249,7 @@ impl<'a> Parked<'a> {
                         || !b.affinity.fixed(id)
                         || b.memory
                             .reference()
-                            .is_none_or(|m| m.deck() != binding.context())
+                            .is_none_or(|m| m.deck() != binding.deck())
                         || !unsafe { local.permits_fault_resume(frame, self.wait.report, native) }
                     {
                         return Err(Error::Protection);

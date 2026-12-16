@@ -12,7 +12,7 @@ use crate::{
         admission,
         continuation::{Current, KernelBinding, UnitPool, ending},
         custody::internal::Binding,
-        founding::create_with_context_permit,
+        founding::create_with_deck_permit,
         occupancy::entry,
         participation,
     },
@@ -135,7 +135,7 @@ pub(super) fn unqualified<const S: usize, const A: usize, const P: usize, const 
         use participation::establishment::{EstablishError, establish_with_stacks};
         let f = establish_with_stacks(
             major,
-            crate::basis::unit::KernelProfile::Context,
+            crate::basis::unit::KernelProfile::Deck,
             stacks,
             records,
             admissions,
@@ -423,7 +423,7 @@ pub(crate) fn after(d: Dispatch, unit: UnitId) {
             return;
         }
         let spare = unsafe {
-            create_with_context_permit(
+            create_with_deck_permit(
                 units,
                 |_| unreachable!("inadmissible spare"),
                 first.binding,
@@ -555,7 +555,7 @@ fn successor(d: Dispatch, first: &BootUnits) {
     let cage = HOME.create().unwrap();
     let free = first.records.free_records().unwrap();
     let loader = unsafe {
-        create_with_context_permit(
+        create_with_deck_permit(
             d.units,
             first.platform.loader,
             first.binding,
@@ -576,7 +576,7 @@ pub(crate) fn delivered(d: Dispatch, loaded: &crate::units::loader::Loaded) {
     cage.begin_close().unwrap();
     assert!((0..32).any(|_| cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
     assert_ne!(loaded.root.custody.id(), predecessor);
-    assert_ne!(loaded.root.custody.id(), first.binding.context().nest());
+    assert_ne!(loaded.root.custody.id(), first.binding.deck().nest());
     assert_ne!(loaded.id(), first.user);
     assert_eq!(first.records.free_records().unwrap() + 1, free);
     assert!(admission::submit_with_permit(d.units, d.room, loaded.stop(), Fast).is_err());
@@ -677,7 +677,7 @@ pub(crate) fn retired(id: UnitId, end: End) {
         .unwrap();
     (first.platform.refund)(first.units);
     let work = unsafe {
-        create_with_context_permit(
+        create_with_deck_permit(
             first.units,
             first.platform.exercise,
             first.binding,

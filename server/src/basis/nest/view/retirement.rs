@@ -51,7 +51,7 @@ impl NestLocator {
         finish: impl FnOnce(&View, &mut cell::CellTurn<'_>) -> Result<(), Error>,
     ) -> Result<ViewProgress, Error> {
         let binding = self;
-        let memo_id = id.mapping();
+        let memo_id = id.memo();
         let (slot, retirement, view_retirement, protect_result, grants) =
             binding.state().acquire(|state| {
                 let retirement = state.address.memos.original(memo_id)?.retirement;
@@ -91,7 +91,7 @@ impl NestLocator {
             if state.view_grants(id)? != grants {
                 return Err(Error::Busy);
             }
-            let custody = state.custody_position(id.context())?;
+            let custody = state.custody_position(id.deck())?;
             let edit = state.refresh_view(id)?;
             if custody != Some(edit.view.effect_position().custody)
                 || edit.view.effect_position().view != id
@@ -109,7 +109,7 @@ impl NestLocator {
                 return Err(Error::Busy);
             }
             let memo_receipt = MemoRetired {
-                mapping: memo_id,
+                memo: memo_id,
                 placement: edit.placement,
                 range,
             };
@@ -120,7 +120,7 @@ impl NestLocator {
             let view_receipt = view_retirement
                 .map(|receiver| {
                     Ok::<_, Error>(ViewRetired {
-                        projection: id,
+                        view: id,
                         observed_revision: receiver.pending(held, id)?,
                         revision: snapshot.revision,
                         target_revision: snapshot.target.map(|(revision, _)| revision),
@@ -182,7 +182,7 @@ impl Nest {
             if !permit
                 .resolve(held)
                 .map_err(Error::Pend)?
-                .admits_unproject(id.context())
+                .admits_unproject(id.deck())
             {
                 return Err(Error::Scope);
             }
@@ -213,7 +213,7 @@ impl Nest {
         receiver: &'static ViewRetirement,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let binding = NestLocator::new(self, id.mapping().nest());
+        let binding = NestLocator::new(self, id.memo().nest());
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");

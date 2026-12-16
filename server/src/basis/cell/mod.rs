@@ -90,7 +90,7 @@ impl CellStorage {
         }))
     }
 
-    pub fn for_ordinary<const CAPACITY: usize>(
+    pub fn for_general<const CAPACITY: usize>(
         storage: &'static mut UseStorage<CAPACITY>,
     ) -> Result<Self, Error> {
         Ok(Self(TurnLock::new(State {

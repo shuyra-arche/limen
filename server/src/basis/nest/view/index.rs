@@ -116,7 +116,7 @@ impl State {
             .view_index
             .by_key(Key::new((), key.slot(), key.generation()))?
             .id;
-        (id.mapping().nest() == nest).then_some(id)
+        (id.memo().nest() == nest).then_some(id)
     }
     pub(crate) fn at_endpoints(
         &mut self,
@@ -125,7 +125,7 @@ impl State {
     ) -> Result<Option<ViewId>, Error> {
         let mut cursor = self.address.memos.original(memo)?.view_head;
         while let Some(id) = cursor {
-            if id.context() == deck {
+            if id.deck() == deck {
                 return Ok(Some(id));
             }
             cursor = self.view_index.original(id)?.next;
@@ -135,7 +135,7 @@ impl State {
     pub(crate) fn link_view(&mut self, id: ViewId, view: View, span: Option<RegisteredUse>) {
         self.address
             .memos
-            .original(id.mapping())
+            .original(id.memo())
             .expect("retained Memo")
             .views
             .retain()
@@ -149,7 +149,7 @@ impl State {
         view: View,
         span: Option<RegisteredUse>,
     ) {
-        let memo = self.address.memos.original(id.mapping()).expect("new Memo");
+        let memo = self.address.memos.original(id.memo()).expect("new Memo");
         assert_eq!(memo.views.counts(), (1, 1), "new Memo owns its first View");
         assert!(memo.view_head.is_none(), "first View has no predecessor");
         self.link_view_record(id, view, span);
@@ -159,7 +159,7 @@ impl State {
         let memo = self
             .address
             .memos
-            .original(id.mapping())
+            .original(id.memo())
             .expect("retained address");
         let previous = memo.view_head;
         let next = if let Some(previous) = previous {
@@ -213,7 +213,7 @@ impl State {
         let memo = self
             .address
             .memos
-            .original(id.mapping())
+            .original(id.memo())
             .expect("retained address");
         memo.views.settle();
         if memo.view_head == Some(id) {

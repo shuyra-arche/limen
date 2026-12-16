@@ -145,14 +145,14 @@ impl Custody<'_, '_> {
         Ok(self.retained_binding())
     }
 
-    pub fn observe_deck(&self, context: DeckId) -> Result<RootObservation, Error> {
-        if context != self.context() {
+    pub fn observe_deck(&self, deck: DeckId) -> Result<RootObservation, Error> {
+        if deck != self.deck() {
             return Err(Error::Scope);
         }
         self.locator().state().acquire(|state| {
             self.check(state)?;
             Ok(RootObservation {
-                phase: state.deck_phase(context)?,
+                phase: state.deck_phase(deck)?,
                 root: None,
             })
         })?
@@ -160,21 +160,18 @@ impl Custody<'_, '_> {
 
     /// Actual stopped members and original exclusions must settle before the
     /// source's native control and exact logical custody can be released.
-    pub fn advance_context_retirement(&mut self, mode: TurnMode) -> Result<Progress, Error> {
+    pub fn advance_deck_retirement(&mut self, mode: TurnMode) -> Result<Progress, Error> {
         let logical = self.locator();
-        let context = self.context();
+        let deck = self.deck();
         let phase = logical.state().acquire(|state| {
             self.check(state)?;
-            state.begin_deck_retirement(context)
+            state.begin_deck_retirement(deck)
         })??;
         if phase != Phase::Draining {
             return Ok(Progress::Pending);
         }
-        if let Some(projection) = logical
-            .state()
-            .acquire(|state| state.deck_view(context))??
-        {
-            self.advance_projection(projection, mode)?;
+        if let Some(view) = logical.state().acquire(|state| state.deck_view(deck))?? {
+            self.advance_view(view, mode)?;
             return Ok(Progress::Pending);
         }
         let mut workspace = TurnWorkspace::<3>::new();
@@ -185,20 +182,20 @@ impl Custody<'_, '_> {
             self.retained_native_held(held)?;
             let state = held.access(logical.state()).expect("original Nest");
             self.check(state)?;
-            if state.has_deck_exclusions(context) {
+            if state.has_deck_exclusions(deck) {
                 return Ok(Progress::Pending);
             }
-            if state.deck_has_units(context)? {
+            if state.deck_has_units(deck)? {
                 return Ok(Progress::Pending);
             }
-            if state.deck_view(context)?.is_some() || state.deck_links(context)?.count() != 1 {
+            if state.deck_view(deck)?.is_some() || state.deck_links(deck)?.count() != 1 {
                 return Ok(Progress::Pending);
             }
             let association = state.link_position(self.payload.source.id)?;
             state.detach_link(association, self.payload.source.id);
             self.payload.source.release(held);
             let state = held.access(logical.state()).expect("original Nest");
-            state.finish_deck_custody(context, self.position())?;
+            state.finish_deck_custody(deck, self.position())?;
             Ok(Progress::Retired)
         })?
     }
@@ -213,7 +210,7 @@ impl Custody<'_, '_> {
         permit: HoldingAccess<DeckPermit>,
         mode: TurnMode,
     ) -> Result<Exclusion, Error> {
-        if id.context() != self.context() {
+        if id.deck() != self.deck() {
             return Err(Error::Scope);
         }
         let binding = self.locator();
@@ -227,7 +224,7 @@ impl Custody<'_, '_> {
             if !permit
                 .resolve(held)
                 .map_err(Error::Pend)?
-                .admits_unproject(id.context())
+                .admits_unproject(id.deck())
             {
                 return Err(Error::Scope);
             }
@@ -242,8 +239,8 @@ impl Custody<'_, '_> {
     /// Only the original resident path, after all its software subjects have
     /// ended, may discharge this exact retained address obligation.
     pub fn settle_exclusion(&self, duty: Exclusion) -> Result<(), Error> {
-        let context = duty.projection.context();
-        if context != self.context() {
+        let deck = duty.view.deck();
+        if deck != self.deck() {
             return Err(Error::Scope);
         }
         let binding = self.locator();
@@ -259,14 +256,14 @@ impl Custody<'_, '_> {
             if self.payload.source.id.source() != duty.source {
                 return Err(Error::Scope);
             }
-            if state.deck_has_units(context)? {
+            if state.deck_has_units(deck)? {
                 return Err(Error::Busy);
             }
             state.settle_exclusion(duty)
         })?
     }
 
-    /// Admit an unchanged physical target to the Fixed Context. The caller
+    /// Admit an unchanged physical target to the Fixed Deck. The caller
     /// owns the platform RAM path and must provide a trusted CPU environment
     /// with no independent user of the original bytes after its Units stop.
     ///
@@ -277,14 +274,14 @@ impl Custody<'_, '_> {
     pub unsafe fn map(
         &self,
         management: HoldingAccess<NestManagement>,
-        context: DeckId,
+        deck: DeckId,
         permit: HoldingAccess<DeckPermit>,
         address: InternalAddress,
         receiver: &'static UseReceiver,
         access: UseId,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
-        if context != self.context() {
+        if deck != self.deck() {
             return Err(Error::Scope);
         }
         let input = receiver.discover_access(access).map_err(Error::Cell)?;
@@ -312,19 +309,19 @@ impl Custody<'_, '_> {
             if !management
                 .resolve(held)
                 .map_err(Error::Pend)?
-                .owns(context.nest())
+                .owns(deck.nest())
             {
                 return Err(Error::Scope);
             }
             input.check_fixed_ram(held).map_err(Error::Cell)?;
             let state = held.access(binding.state()).expect("Nest");
-            if state.deck_phase(context)? != Phase::Living {
+            if state.deck_phase(deck)? != Phase::Living {
                 return Err(Error::Shut);
             }
-            if state.deck_unit_count(context)? != 0 {
+            if state.deck_unit_count(deck)? != 0 {
                 return Err(Error::Busy);
             }
-            if state.view_count(context)? >= crate::basis::nest::view::UNIT_VIEW_LIMIT {
+            if state.view_count(deck)? >= crate::basis::nest::view::UNIT_VIEW_LIMIT {
                 return Err(Error::Capacity);
             }
             super::view::publish_map(
@@ -336,7 +333,7 @@ impl Custody<'_, '_> {
                 None,
                 Some(permit),
                 None,
-                CustodyPosition::new(context, self.position()),
+                CustodyPosition::new(deck, self.position()),
                 None,
                 false,
                 held,
@@ -356,7 +353,7 @@ impl Custody<'_, '_> {
         permit: HoldingAccess<DeckPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        if id.context() != self.context() {
+        if id.deck() != self.deck() {
             return Err(Error::Scope);
         }
         let binding = self.locator();
@@ -374,7 +371,7 @@ impl Custody<'_, '_> {
             if !permit
                 .resolve(held)
                 .map_err(Error::Pend)?
-                .admits_protect(id.context())
+                .admits_protect(id.deck())
             {
                 return Err(Error::Scope);
             }
@@ -401,14 +398,14 @@ impl Custody<'_, '_> {
 
     /// Keep the original physical use until all associated Units have ended
     /// or cancelled. A software close cannot release it while a Unit lives.
-    pub fn advance_projection(&self, id: ViewId, mode: TurnMode) -> Result<ViewProgress, Error> {
-        if id.context() != self.context() {
+    pub fn advance_view(&self, id: ViewId, mode: TurnMode) -> Result<ViewProgress, Error> {
+        if id.deck() != self.deck() {
             return Err(Error::Scope);
         }
         let binding = self.locator();
         let range = binding.state().acquire(|state| {
             self.check(state)?;
-            Ok::<_, Error>(state.memo_range(id.mapping())?)
+            Ok::<_, Error>(state.memo_range(id.memo())?)
         })??;
         let admission = binding.view_admission(id)?;
         let qualification = self.payload.source.source.qualification();
@@ -428,7 +425,7 @@ impl Custody<'_, '_> {
         if phase == ViewPhase::Active {
             return Ok(ViewProgress::Active);
         }
-        if binding.has_deck_units(id.context())? {
+        if binding.has_deck_units(id.deck())? {
             return Ok(ViewProgress::Pending);
         }
         // The Removing view rejects every new Unit association. No trusted

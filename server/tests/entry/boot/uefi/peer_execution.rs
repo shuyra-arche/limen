@@ -27,7 +27,7 @@ use {
             custody::internal::{
                 Binding, Custody, Effects, SharedAssociations, SharedPeers, Source,
             },
-            founding::create_with_context_permit,
+            founding::create_with_deck_permit,
             occupancy::{self, leave, peer},
             participation::{self, establishment::establish_in},
         },
@@ -122,7 +122,7 @@ fn take<T>(slot: &TurnLock<Option<T>>) -> T {
 fn offer(owner: &mut Custody<'_, '_>, slot: &'static mut MaybeUninit<Peer>) -> &'static Peer {
     let mut scratch = SharedAssociations::<2>::new();
     let plan = owner.prepare_shared_offer::<0, 1, _>(&mut scratch).unwrap();
-    unsafe { owner.share_installed_context::<0, 1, 3>(plan, uefi_fixture::target(), slot) }.unwrap()
+    unsafe { owner.share_installed_deck::<0, 1, 3>(plan, uefi_fixture::target(), slot) }.unwrap()
 }
 
 pub(super) fn exercise(
@@ -333,7 +333,7 @@ fn dispatch(_: &'static ()) -> ! {
         assert_eq!(native_root(), target);
         participation::attach_in(room, set, input.binding).unwrap();
         let unit = unsafe {
-            create_with_context_permit(units, kernel_unit, input.binding, input.permit, None)
+            create_with_deck_permit(units, kernel_unit, input.binding, input.permit, None)
         }
         .unwrap();
         unsafe { founding.withdraw() }.unwrap();

@@ -209,7 +209,7 @@ fn transfer(
     let reserve = source.reserve(context).unwrap();
     let rights = if read { Rights::READ } else { Rights::WRITE };
     let bytes = ByteOffset::new(0).range(target.length()).unwrap();
-    let request = UseRequest::for_requester(context, source.id(), rights);
+    let request = UseRequest::for_pier(context, source.id(), rights);
     let (physical, _) = object
         .issue_access(RootSupply::new(supply, &PHYSICAL), bytes, request, Fast)
         .unwrap();
@@ -233,7 +233,7 @@ fn transfer(
     );
     grants
         .nest
-        .observe_retirement(view.mapping(), &MAP, Fast)
+        .observe_retirement(view.memo(), &MAP, Fast)
         .unwrap();
     grants
         .nest
@@ -288,8 +288,8 @@ fn transfer(
         );
         grants.nest.shut_empty(grants.management, Fast).unwrap();
     }
-    grants.nest.begin_unmap(view.mapping()).unwrap();
-    assert_eq!(MAP.observe(view.mapping()), Ok(None));
+    grants.nest.begin_unmap(view.memo()).unwrap();
+    assert_eq!(MAP.observe(view.memo()), Ok(None));
     assert_eq!(VIEW.observe(view), Ok(None));
     // Closing and an actual device completion still owe the independent
     // endpoint acknowledgement. Neither the tree nor the data can return.
@@ -307,15 +307,12 @@ fn transfer(
         assert_eq!(source.association(), Ok(Some(original)));
         assert!(matches!(source.detach_command(), Err(nest::Error::Busy)));
         assert_eq!(owner.observe_deck(context).unwrap().root, Some(root));
-        assert_eq!(
-            owner.advance_projection(view, Fast),
-            Ok(ViewProgress::Pending)
-        );
+        assert_eq!(owner.advance_view(view, Fast), Ok(ViewProgress::Pending));
         assert_eq!(
             grants.nest.settle_requester_exclusion(exclusion, source),
             Err(nest::Error::Busy)
         );
-        assert_eq!(MAP.observe(view.mapping()), Ok(None));
+        assert_eq!(MAP.observe(view.memo()), Ok(None));
         assert_eq!(VIEW.observe(view), Ok(None));
         assert_eq!(allowance.balance(), Ok(held));
     };
@@ -336,13 +333,10 @@ fn transfer(
         owner.advance_requester(original, source, Fast),
         Err(nest::Error::Gone)
     );
-    assert_eq!(
-        owner.advance_projection(view, Fast),
-        Ok(ViewProgress::Removed)
-    );
+    assert_eq!(owner.advance_view(view, Fast), Ok(ViewProgress::Removed));
     VIEW.acknowledge(VIEW.observe(view).unwrap().unwrap())
         .unwrap();
-    MAP.acknowledge(MAP.observe(view.mapping()).unwrap().unwrap())
+    MAP.acknowledge(MAP.observe(view.memo()).unwrap().unwrap())
         .unwrap();
     grants
         .nest
@@ -540,7 +534,7 @@ pub(crate) fn check_via(
     )
     .ok()
     .unwrap();
-    let context = owner.context();
+    let context = owner.deck();
     assert_eq!(
         owner.observe_deck(context).unwrap().root,
         Some(original_root)
@@ -553,7 +547,7 @@ pub(crate) fn check_via(
         withdrawal_error,
     };
     let slot = unsafe {
-        (&mut *(&raw mut DATA)).write(CellStorage::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut DATA)).write(CellStorage::for_general(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let target = memory::extent(start + 12 * PAGE, start + 13 * PAGE);
     let first = transfer(
@@ -590,7 +584,7 @@ pub(crate) fn check_via(
     nest.close_deck_authorized(admin, Fast).unwrap();
     admin.release().unwrap();
     for _ in 0..128 {
-        if owner.advance_context_retirement(context, Fast).unwrap() == Progress::Retired {
+        if owner.advance_deck_retirement(context, Fast).unwrap() == Progress::Retired {
             break;
         }
     }

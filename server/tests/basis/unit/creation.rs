@@ -565,7 +565,7 @@ fn prepare_and_return(current: &mut limen_server::cross::continuation::Current) 
     let permits = creation::CreatePermits {
         supervisor: None,
         cage: None,
-        context: None,
+        deck: None,
     };
     assert!(matches!(
         unsafe { current.prepare_delegated_child(key, input, permits) },

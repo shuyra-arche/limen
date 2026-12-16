@@ -1,4 +1,4 @@
-//! One owner for unpublished Unit, Cage and Context material. Immediate and
+//! One owner for unpublished Unit, Cage and Deck material. Immediate and
 //! recoverable construction use the same publication and return rules.
 
 use super::{Error, UnitPool};
@@ -76,7 +76,7 @@ impl Materials {
 
     /// All authority, origins and native projections were revalidated and the
     /// original Cage was bound in this joint Turn. Consume the preparation to
-    /// publish Context membership and the Unit without another fallible step.
+    /// publish Deck membership and the Unit without another fallible step.
     pub(super) fn publish(
         self,
         held: &mut TurnAccess<'_>,
@@ -86,12 +86,12 @@ impl Materials {
         origin: Origin,
     ) -> (UnitId, Option<CageOwner>) {
         if let Some(prepared) = self.memory {
-            let native = memory.expect("original Context");
+            let native = memory.expect("original Deck");
             let reference = held
                 .access(native.logical.state())
                 .expect("Nest owner")
                 .publish_execution(prepared);
-            binding.memory = ExecutionMemory::Context { reference, native };
+            binding.memory = ExecutionMemory::Deck { reference, native };
         }
         let unit = held
             .access(&units.state)
@@ -108,7 +108,7 @@ impl Materials {
         memory: Option<DeckLocator>,
     ) {
         if let Some(prepared) = self.memory {
-            held.access(memory.expect("original Context").state())
+            held.access(memory.expect("original Deck").state())
                 .expect("Nest owner")
                 .cancel_execution(prepared);
         }

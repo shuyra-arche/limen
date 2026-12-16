@@ -70,7 +70,7 @@ pub(crate) fn enter_local<'a>(
     terminal: Terminal,
     resolve: impl FnOnce(Binding) -> Option<&'a mut Custody<'static, 'static>>,
 ) -> Result<Option<Occupancy>, Error> {
-    let (id, local) = if units.profile == KernelProfile::Context {
+    let (id, local) = if units.profile == KernelProfile::Deck {
         check_dispatchers(room, dispatchers)?;
         dispatchers.resident_dispatcher()?
     } else {
@@ -98,7 +98,7 @@ pub(crate) fn enter_local<'a>(
     if let Some(owner) = target.as_deref_mut() {
         let origin = memory.ok_or(Error::State)?;
         if !local.on_dispatcher_stack()
-            || owner.context() != origin.context()
+            || owner.deck() != origin.deck()
             || owner.execution_binding().original.id != origin.original.id
             || origin.native()?.processor() != id.get()
         {
@@ -124,7 +124,7 @@ pub(crate) fn enter_local<'a>(
                 .expect("original owners");
             room.check_candidate_ready(candidate)?;
             let (binding, context) = units.live(unit)?;
-            if binding.memory.context() != memory.map(Binding::context)
+            if binding.memory.deck() != memory.map(Binding::deck)
                 || binding.memory.native().map(|origin| origin.original.id)
                     != memory.map(|origin| origin.original.id)
             {
@@ -209,9 +209,8 @@ fn occupy_fixed<R>(
     occupy: impl FnOnce(&mut TurnAccess<'_>) -> Result<R, Error>,
 ) -> Result<R, Error> {
     let views = binding.logical.unit_views(binding.qualification())?;
-    let mut workspace =
-        TurnWorkspace::<{ 4 + crate::cross::founding::UNIT_PROJECTION_TURNS }>::new();
-    let mut pins = [const { None }; crate::cross::founding::UNIT_PROJECTION_PINS];
+    let mut workspace = TurnWorkspace::<{ 4 + crate::cross::founding::UNIT_VIEW_TURNS }>::new();
+    let mut pins = [const { None }; crate::cross::founding::UNIT_VIEW_PINS];
     let mut plan = workspace.plan_with_pins(&mut pins);
     plan.insert(&units.state).expect("Unit owner");
     plan.insert(&room.state).expect("Room owner");
@@ -287,7 +286,7 @@ unsafe fn enter_with_stop(
     stop: Stop,
 ) -> Result<Option<Occupancy>, Error> {
     let (id, local) = dispatcher(room, dispatchers)?;
-    if units.profile == KernelProfile::Context || span.is_empty() {
+    if units.profile == KernelProfile::Deck || span.is_empty() {
         return Err(Error::Unsupported);
     }
     let Some((occupancy, entry)) = with_unit_room(units, room, |units, room| {

@@ -761,7 +761,7 @@ fn construct(boot: &Boot<'_>) -> Installed {
         .unwrap();
     let id = owner.id();
     assert_eq!(
-        owner.observe_deck(owner.context()).unwrap().root,
+        owner.observe_deck(owner.deck()).unwrap().root,
         Some(root.id)
     );
     check_refs(id, Phase::Living, 0);
@@ -1046,7 +1046,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
     let execution = Resident::new(
         boot.take_major().unwrap(),
         boot.terminal(),
-        KernelProfile::Context,
+        KernelProfile::Deck,
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
@@ -1164,7 +1164,7 @@ fn staged_member(owner: &Custody<'_, '_>, processor: ProcessorId, live: UnitId) 
     static ENTRY: KernelStart = KernelStart::new(never);
     let members = || {
         core::array::from_fn::<_, 3, _>(|slot| {
-            owner.nest().deck_member_at(owner.context(), slot).unwrap()
+            owner.nest().deck_member_at(owner.deck(), slot).unwrap()
         })
     };
     let original = members();
@@ -1208,8 +1208,8 @@ fn staged_member(owner: &Custody<'_, '_>, processor: ProcessorId, live: UnitId) 
     assert_eq!(observed.iter().flatten().count(), 2);
     assert!(observed.contains(&Some(live)) && observed.contains(&Some(published.unit)));
     assert_eq!(
-        execution().units.context(published.unit),
-        Ok(Some(owner.context()))
+        execution().units.deck(published.unit),
+        Ok(Some(owner.deck()))
     );
     check_refs(owner.id(), Phase::Living, 2);
     key.acknowledge().unwrap();
@@ -1320,19 +1320,18 @@ fn exercise_members(initial: &Initial) {
     let dormant = staged_member(&owner, initial.processor, unit);
     let reserve_supply = initial.reserve_supply();
     check_original_probe(&owner, reserve_supply, "staged membership");
-    let members = core::array::from_fn::<_, 3, _>(|i| {
-        owner.nest().deck_member_at(owner.context(), i).unwrap()
-    });
+    let members =
+        core::array::from_fn::<_, 3, _>(|i| owner.nest().deck_member_at(owner.deck(), i).unwrap());
     assert!(members.contains(&Some(unit)) && members.contains(&Some(dormant)));
     assert!(members.contains(&None));
     assert_eq!(
-        owner.nest().deck_member_at(owner.context(), 3),
+        owner.nest().deck_member_at(owner.deck(), 3),
         Err(nest::Error::Scope)
     );
     assert_eq!(execution.units.nest(dormant), Ok(Some(id)));
     assert_eq!(execution.units.nest(unit), Ok(Some(id)));
-    assert_eq!(execution.units.context(dormant), Ok(Some(owner.context())));
-    assert_eq!(execution.units.context(unit), Ok(Some(owner.context())));
+    assert_eq!(execution.units.deck(dormant), Ok(Some(owner.deck())));
+    assert_eq!(execution.units.deck(unit), Ok(Some(owner.deck())));
     check_refs(id, Phase::Living, 2);
     assert_eq!(
         unsafe {
@@ -1346,10 +1345,7 @@ fn exercise_members(initial: &Initial) {
     );
     // Failed Unit publication must return its exact prepaid membership slot.
     assert_eq!(
-        core::array::from_fn::<_, 3, _>(|i| owner
-            .nest()
-            .deck_member_at(owner.context(), i)
-            .unwrap()),
+        core::array::from_fn::<_, 3, _>(|i| owner.nest().deck_member_at(owner.deck(), i).unwrap()),
         members
     );
     // This local root cannot provide a migratable execution profile.
@@ -1385,11 +1381,10 @@ fn exercise_members(initial: &Initial) {
     ending::finish_end(&execution.units, &execution.room, dormant).unwrap();
     ending::finish_end(&execution.units, &execution.room, dormant).unwrap();
     assert_eq!(execution.units.nest(dormant), Ok(None));
-    assert_eq!(execution.units.context(dormant), Ok(None));
+    assert_eq!(execution.units.deck(dormant), Ok(None));
     assert_eq!(execution.units.reap(dormant), Ok(End::Cancelled));
-    let remaining = core::array::from_fn::<_, 3, _>(|i| {
-        owner.nest().deck_member_at(owner.context(), i).unwrap()
-    });
+    let remaining =
+        core::array::from_fn::<_, 3, _>(|i| owner.nest().deck_member_at(owner.deck(), i).unwrap());
     assert!(remaining.contains(&Some(unit)) && !remaining.contains(&Some(dormant)));
     assert_eq!(remaining.iter().flatten().count(), 1);
     check_refs(id, Phase::Closing, 1);
@@ -1426,7 +1421,7 @@ fn exercise_members(initial: &Initial) {
     .unwrap();
     withdraw().unwrap();
     check_refs(initial.id, Phase::Closing, 1);
-    assert_eq!(execution.units.context(unit), Ok(Some(owner.context())));
+    assert_eq!(execution.units.deck(unit), Ok(Some(owner.deck())));
     assert!(execution.units.cage(unit).unwrap() == Some(fixture.space.reference()));
     assert_eq!(fixture.space.reference().counts(), Ok((1, 0)));
     assert_eq!(

@@ -526,7 +526,7 @@ impl Fixture {
         }
         .ok()
         .unwrap();
-        let id = native.context();
+        let id = native.deck();
         assert_eq!(id.nest(), owner.id());
         assert_eq!(native.observe_deck(id).unwrap().root, Some(original));
         assert!(nest.observe_deck(id).unwrap().custody.is_some());
@@ -558,7 +558,7 @@ impl Fixture {
         );
         nest.close_deck_authorized(admin, Fast).unwrap();
         assert_eq!(
-            native.advance_context_retirement(id, Fast),
+            native.advance_deck_retirement(id, Fast),
             Ok(Progress::Pending)
         );
         assert_eq!(
@@ -566,7 +566,7 @@ impl Fixture {
             nest::Phase::Draining
         );
         for _ in 0..16 {
-            if native.advance_context_retirement(id, Fast).unwrap() == Progress::Retired {
+            if native.advance_deck_retirement(id, Fast).unwrap() == Progress::Retired {
                 break;
             }
         }
@@ -635,7 +635,7 @@ pub(super) fn check_binding(
     }
     .ok()
     .unwrap();
-    let id = native.context();
+    let id = native.deck();
     let (bind, revoker) = owner
         .nest()
         .derive_deck(
@@ -674,7 +674,7 @@ pub(super) fn check_binding(
     assert_eq!(
         source
             .association()
-            .map(|a| a.filter(|a| a.context() == id).map(|a| a.id().source())),
+            .map(|a| a.filter(|a| a.deck() == id).map(|a| a.id().source())),
         Ok(None)
     );
     let first = native.bind_requester(id, bind, source, 5, Fast).unwrap();
@@ -692,7 +692,7 @@ pub(super) fn check_binding(
     assert_eq!(
         source
             .association()
-            .map(|a| a.filter(|a| a.context() == id).map(|a| a.id().source())),
+            .map(|a| a.filter(|a| a.deck() == id).map(|a| a.id().source())),
         Ok(Some(source.id()))
     );
     assert!(matches!(
@@ -775,7 +775,7 @@ pub(super) fn check_binding(
     assert_eq!(
         source
             .association()
-            .map(|a| a.filter(|a| a.context() == id).map(|a| a.id().source())),
+            .map(|a| a.filter(|a| a.deck() == id).map(|a| a.id().source())),
         Ok(Some(source.id()))
     );
     for _ in 0..100_000 {
@@ -835,7 +835,7 @@ pub(super) fn check_binding(
     assert_eq!(
         source
             .association()
-            .map(|a| a.filter(|a| a.context() == id).map(|a| a.id().source())),
+            .map(|a| a.filter(|a| a.deck() == id).map(|a| a.id().source())),
         Ok(None)
     );
     assert_eq!(
@@ -860,7 +860,7 @@ pub(super) fn check_binding(
     nest.close_deck_authorized(admin, Fast).unwrap();
     admin.release().unwrap();
     assert_eq!(
-        native.advance_context_retirement(id, Fast),
+        native.advance_deck_retirement(id, Fast),
         Ok(Progress::Pending)
     );
     assert_eq!(page.store.locate(page.allocation), Ok(Some(original)));
@@ -873,7 +873,7 @@ pub(super) fn check_binding(
     }
     assert_eq!(source.association(), Ok(None));
     for _ in 0..16 {
-        if native.advance_context_retirement(id, Fast).unwrap() == Progress::Retired {
+        if native.advance_deck_retirement(id, Fast).unwrap() == Progress::Retired {
             break;
         }
     }

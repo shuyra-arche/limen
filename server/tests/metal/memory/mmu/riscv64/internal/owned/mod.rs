@@ -635,11 +635,11 @@ fn check_contexts(
     context_supply: &'static PendPool<nest::DeckPermit>,
 ) {
     let balance = tree.allowance.balance().unwrap();
-    let primary = owner.context();
+    let primary = owner.deck();
     let primary_view = nest.observe_deck(primary).unwrap();
     let (first, root) = retained_node(tree, StandaloneRoot::FirstContext);
     let (mut first_custody, admin, revoker) = owner
-        .create_context(
+        .create_deck(
             root,
             {
                 static CLOSE: DeckClose = DeckClose::new();
@@ -649,7 +649,7 @@ fn check_contexts(
         )
         .ok()
         .unwrap();
-    let id = first_custody.context();
+    let id = first_custody.deck();
     assert_ne!(id, primary);
     assert_eq!(id.nest(), primary.nest());
     assert_eq!(first_custody.observe_deck(id).unwrap().root, Some(first.id));
@@ -678,12 +678,12 @@ fn check_contexts(
     }
     .ok()
     .unwrap();
-    let other = other_custody.context();
+    let other = other_custody.deck();
     let device = device::Fixture::prepare(tree, format);
     let device = device.reject_full(owner, context_supply);
     let (second, root) = retained_node(tree, StandaloneRoot::SecondContext);
     let (root, error) = owner
-        .create_context(
+        .create_deck(
             root,
             {
                 static CLOSE: DeckClose = DeckClose::new();
@@ -750,7 +750,7 @@ fn check_contexts(
     assert_eq!(first_custody.observe_deck(id), Err(nest::Error::Gone));
     assert_eq!(first.store.locate(first.allocation), Ok(None));
     let (root, failure) = owner
-        .create_context(
+        .create_deck(
             root,
             {
                 static CLOSE: DeckClose = DeckClose::new();
@@ -767,7 +767,7 @@ fn check_contexts(
     context_authority::settle(nest, owner.id(), context_supply);
     let old_device = device.check(nest, owner, tree, context_supply);
     let (mut next_custody, next_admin, _) = owner
-        .create_projectable_context(
+        .create_projectable_deck(
             root,
             {
                 static CLOSE: DeckClose = DeckClose::new();
@@ -777,7 +777,7 @@ fn check_contexts(
         )
         .ok()
         .unwrap();
-    let next = next_custody.context();
+    let next = next_custody.deck();
     assert!(matches!(
         owner.nest().derive_deck(
             owner.id(),
@@ -807,11 +807,7 @@ fn check_contexts(
     next_admin.release().unwrap();
     owner.nest().close_deck(other).unwrap();
     for _ in 0..64 {
-        if other_custody
-            .advance_context_retirement(other, Fast)
-            .unwrap()
-            == Progress::Retired
-        {
+        if other_custody.advance_deck_retirement(other, Fast).unwrap() == Progress::Retired {
             break;
         }
     }
@@ -839,7 +835,7 @@ fn check_private_image(
     static mut ACCESSES: UseStorage<2> = UseStorage::new();
     static mut SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellStorage::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellStorage::for_general(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let address = ALIAS + PAGE;
     let table = tree.find(0, address).unwrap();
@@ -939,7 +935,7 @@ fn check_processor_context(
     let address = node.store.material(node.id).unwrap().1.start();
     let root = unsafe { QualifiedRoot::prepare(node.store, node.id, Fast) }.unwrap();
     let (root, failure) = owner
-        .create_managed_context(
+        .create_managed_deck(
             root,
             {
                 static CLOSE: DeckClose = DeckClose::new();
@@ -953,7 +949,7 @@ fn check_processor_context(
     assert_eq!(failure, nest::Error::Scope);
     assert_eq!(root.id(), node.id);
     let (mut peer_custody, admin, _) = owner
-        .create_managed_context(
+        .create_managed_deck(
             root,
             {
                 static CLOSE: DeckClose = DeckClose::new();
@@ -975,7 +971,7 @@ fn check_processor_context(
         )
         .ok()
         .unwrap();
-    let id = peer_custody.context();
+    let id = peer_custody.deck();
     static EDITS: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     let (edits, _) = owner
         .nest()
@@ -1152,7 +1148,7 @@ fn check_processor_context(
                     assert_eq!(actual, unit);
                     assert!(member.replace(slot).is_none());
                 }
-                assert_eq!(owner.nest().deck_member_at(owner.context(), slot), Ok(None));
+                assert_eq!(owner.nest().deck_member_at(owner.deck(), slot), Ok(None));
             }
             let member = member.expect("missing original member during Ending");
             assert_eq!(nest.observe(owner.id()).unwrap().recoverable_refs, 1);
@@ -1165,7 +1161,7 @@ fn check_processor_context(
             assert_eq!(nest.deck_view(id), Ok(Some(additional)));
             assert_eq!(nest.next_deck_view(id, Some(additional)), Ok(None));
             assert_eq!(
-                nest.next_deck_view(owner.context(), Some(additional)),
+                nest.next_deck_view(owner.deck(), Some(additional)),
                 Err(nest::Error::Scope)
             );
             assert_eq!(
@@ -1213,7 +1209,7 @@ fn retain_other_context(
 ) -> (Node, RootCustody, pend::HoldingAccess<nest::DeckPermit>) {
     let (last, root) = retained_node(tree, StandaloneRoot::RetainedContext);
     let (last_context, last_admin, _) = owner
-        .create_context(
+        .create_deck(
             root,
             {
                 static CLOSE: DeckClose = DeckClose::new();
@@ -1256,7 +1252,7 @@ fn check_installation_close(
             retained_node(&peer, StandaloneRoot::CloseBeforeInstall)
         };
         let (mut custody, admin, _) = owner
-            .create_context(
+            .create_deck(
                 root,
                 DeckPublication::new(
                     RootSupply::new(context_supply, &ADMIN[index]),
@@ -1266,7 +1262,7 @@ fn check_installation_close(
             )
             .ok()
             .unwrap();
-        let id = custody.context();
+        let id = custody.deck();
         custody.offer(smp::peer(), &PEER_SOURCE).unwrap();
         if claim_first {
             let physical = node.store.material(node.id).unwrap().1.start();
@@ -1345,7 +1341,7 @@ fn drain_last_context(
     context_supply: &'static PendPool<nest::DeckPermit>,
 ) {
     let (last, mut last_custody, last_admin) = other;
-    let last_context = last_custody.context();
+    let last_context = last_custody.deck();
     last_custody.offer(smp::peer(), &PEER_SOURCE).unwrap();
     smp::claim_context(nest, last_context);
     assert_eq!(
@@ -1812,7 +1808,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
                 &mut owner,
                 nest,
                 pager,
-                Some(other.1.context()),
+                Some(other.1.deck()),
                 allowance,
                 extent(data_start, data_start + 2 * PAGE),
                 extent(data_start - PAGE, data_start),

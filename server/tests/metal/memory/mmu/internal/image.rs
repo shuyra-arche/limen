@@ -138,9 +138,8 @@ pub(crate) unsafe fn check(
     let (home, object, cell, allocation) =
         unsafe { fixture.publish(allowance, physical, mapped, slot, image) };
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
-    let request = |rights| {
-        cell::UseRequest::for_admitted(owner.context(), owner.qualification().id(), rights)
-    };
+    let request =
+        |rights| cell::UseRequest::for_admitted(owner.deck(), owner.qualification().id(), rights);
     assert_eq!(
         object
             .issue_access(
@@ -174,7 +173,7 @@ pub(crate) unsafe fn check(
     .unwrap();
     let active = |owner: &mut Custody<'_, '_>| {
         for _ in 0..8 {
-            if unsafe { owner.advance_projection(id, Fast) }.unwrap() == ViewProgress::Active {
+            if unsafe { owner.advance_view(id, Fast) }.unwrap() == ViewProgress::Active {
                 return;
             }
         }
@@ -218,11 +217,9 @@ pub(crate) unsafe fn check(
         .unwrap();
     active(owner);
     assert_eq!(run(), 37);
-    owner.nest().begin_unmap(id.mapping()).unwrap();
+    owner.nest().begin_unmap(id.memo()).unwrap();
     assert!(
-        (0..8).any(
-            |_| unsafe { owner.advance_projection(id, Fast) }.unwrap() == ViewProgress::Removed
-        )
+        (0..8).any(|_| unsafe { owner.advance_view(id, Fast) }.unwrap() == ViewProgress::Removed)
     );
     assert_eq!(unsafe { descriptor(table, address) }, 0);
     #[cfg(target_arch = "riscv64")]

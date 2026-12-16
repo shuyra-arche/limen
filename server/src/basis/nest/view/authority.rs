@@ -29,8 +29,8 @@ impl ProtectRequest {
         }
     }
 
-    pub fn context(self) -> DeckId {
-        self.id.context()
+    pub fn deck(self) -> DeckId {
+        self.id.deck()
     }
 }
 

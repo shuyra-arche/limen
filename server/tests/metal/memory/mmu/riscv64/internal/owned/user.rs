@@ -1193,7 +1193,7 @@ pub(super) fn check_unit(
     }
     .unwrap();
     assert!(execution.units.cage(unit) == Ok(Some(cage.reference())));
-    assert_eq!(execution.units.context(unit), Ok(Some(deck)));
+    assert_eq!(execution.units.deck(unit), Ok(Some(deck)));
     admission::submit(&execution.units, &execution.room, unit).unwrap();
     let dispatch = |original| {
         let occupancy = entry::enter(

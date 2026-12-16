@@ -126,7 +126,7 @@ impl<'c, 's> Custody<'c, 's> {
         peer: &'static metal::memory::mmu::internal::Peer,
     ) -> Result<metal::memory::mmu::internal::SharedInstallation<'static, 'local, 's>, Error> {
         let original = self.execution_binding();
-        if original.original.id != home.original.id || home.context() == target.context() {
+        if original.original.id != home.original.id || home.deck() == target.deck() {
             return Err(Error::Scope);
         }
         let (_, installed) = self.payload.root.installed().ok_or(Error::Scope)?;
@@ -214,7 +214,7 @@ impl<'c, 's> Custody<'c, 's> {
         query(self.binding(), &self.payload.root)
     }
     pub fn observe_deck(&self, id: DeckId) -> Result<super::super::RootObservation, Error> {
-        if id != self.context() {
+        if id != self.deck() {
             return Err(Error::Scope);
         }
         self.binding().state().acquire(|state| {
@@ -232,7 +232,7 @@ enum Destination<'a> {
     Existing(HoldingAccess<NestManagement>),
 }
 struct AdmittedUsage {
-    context: DeckId,
+    deck: DeckId,
     position: Slot,
     source: SourceUse,
     permit: HoldingAccess<DeckPermit>,
@@ -248,8 +248,8 @@ impl AdmittedUsage {
         effects: &'static mut Effects<E>,
     ) -> Custody<'c, 's> {
         Custody::new(
-            NestLocator::new(nest, self.context.nest()),
-            self.context,
+            NestLocator::new(nest, self.deck.nest()),
+            self.deck,
             self.position,
             Material {
                 root,
@@ -362,10 +362,10 @@ impl Nest {
                 }
             };
             let state = held.access(&self.state).expect("Nest");
-            let context = state.next_deck(nest)?;
+            let deck = state.next_deck(nest)?;
             let association = state.prepare_link()?;
-            let original = source.prepare(held, context)?;
-            let role = DeckPermit::fixed_management(context);
+            let original = source.prepare(held, deck)?;
+            let role = DeckPermit::fixed_management(deck);
             let (permit, revoker, object) = match destination {
                 Destination::New(position) => {
                     let (object, grant, revoker) =
@@ -381,10 +381,10 @@ impl Nest {
             original.install(held, native);
             let state = held.access(&self.state).expect("Nest");
             let position = Slot::new(0).expect("local custody");
-            state.publish_deck(context, position);
+            state.publish_deck(deck, position);
             state.attach_link(association, original.id, None);
             Ok(AdmittedUsage {
-                context,
+                deck,
                 position,
                 source: original,
                 permit,
@@ -615,7 +615,7 @@ impl Custody<'_, '_> {
     }
 
     /// Start removing the deepest empty owned table on this path.
-    /// No Span or ordinary Mapping authority is manufactured here.
+    /// No Span or ordinary Memo authority is manufactured here.
     ///
     /// # Safety
     /// Keep the original local native context and its actual table RAM

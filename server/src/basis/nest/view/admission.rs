@@ -55,7 +55,7 @@ impl NestLocator {
 
     pub(crate) fn view_admission(self, id: ViewId) -> Result<ViewAdmission, Error> {
         self.state().acquire(|state| {
-            let placement = state.address.memos.original(id.mapping())?.placement;
+            let placement = state.address.memos.original(id.memo())?.placement;
             let record = state.view_index.original(id)?;
             let view = &record.view;
             let phase = view.phase();
@@ -183,7 +183,7 @@ impl ViewAdmission {
                 .view
                 .current
                 .access
-                .admits_pier(self.id.context(), source, reservation)
+                .admits_pier(self.id.deck(), source, reservation)
             {
                 return Err(Error::Scope);
             }
@@ -262,16 +262,16 @@ impl ViewAdmission {
         // its Deck stays Open. General domains acquire no such permission.
         let nest_open = parent.phase == Phase::Living
             || (parent.domain.is_none() && parent.phase == Phase::Closing);
-        let memo = state.address.memos.original(id.mapping())?;
+        let memo = state.address.memos.original(id.memo())?;
         let (placement, range) = (memo.placement, memo.range);
         let placement_open = match placement.check(state, binding.id(), range) {
             Ok(()) => true,
             Err(Error::Shut) => false,
             Err(error) => return Err(error),
         };
-        let deck_open = state.deck_phase(id.context())? == Phase::Living;
+        let deck_open = state.deck_phase(id.deck())? == Phase::Living;
         let current_grants = state.view_grants(id)?;
-        let current_custody = state.custody_position(id.context())?;
+        let current_custody = state.custody_position(id.deck())?;
         let edit = state.original_view(id)?;
         if current_custody != Some(edit.view.effect_position().custody)
             || edit.view.effect_position().view != id
@@ -281,7 +281,7 @@ impl ViewAdmission {
             return Err(Error::Busy);
         }
         let matches_scope =
-            |access: &AdoptedUse| access.matches_scope(id.context(), qualification.id());
+            |access: &AdoptedUse| access.matches_scope(id.deck(), qualification.id());
         if !matches_scope(&edit.view.current.access)
             || edit
                 .view

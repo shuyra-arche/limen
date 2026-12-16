@@ -79,7 +79,7 @@ impl SlotIndex {
 
     pub(in crate::basis::flat) fn original(&self, at: HeldAt) -> Result<&SlotRecord, Error> {
         self.entries
-            .get(at.holding.0)
+            .get(at.slot.0)
             .filter(|slot| Self::matches(at, slot))
             .ok_or(Error::Gone)
     }
@@ -89,20 +89,20 @@ impl SlotIndex {
         at: HeldAt,
     ) -> Result<&mut SlotRecord, Error> {
         self.entries
-            .get_mut(at.holding.0)
+            .get_mut(at.slot.0)
             .filter(|slot| Self::matches(at, slot))
             .ok_or(Error::Gone)
     }
 
     fn matches(at: HeldAt, slot: &SlotRecord) -> bool {
-        at.in_scope(at.flat) && at.start == slot.range.start() && at.holding.1 == slot.serial
+        at.in_scope(at.flat) && at.start == slot.range.start() && at.slot.1 == slot.serial
     }
 
     fn held_at(key: Key<FlatId>, slot: &SlotRecord) -> HeldAt {
         HeldAt {
             flat: key.scope(),
             start: slot.range.start(),
-            holding: SlotId(key, slot.serial),
+            slot: SlotId(key, slot.serial),
         }
     }
 
@@ -183,7 +183,7 @@ impl SlotIndex {
         let at = HeldAt {
             flat: key.scope(),
             start: range.start(),
-            holding: SlotId(key, serial),
+            slot: SlotId(key, serial),
         };
         Ok(SlotInsertion {
             at,
@@ -199,7 +199,7 @@ impl SlotIndex {
         slot: SlotRecord,
     ) -> HeldAt {
         let at = insertion.at;
-        let SlotId(key, serial) = at.holding;
+        let SlotId(key, serial) = at.slot;
         assert_eq!(slot.range, insertion.range);
         assert_eq!(slot.serial, serial);
         assert_eq!(self.entries.next_key(), Ok(key));
@@ -263,7 +263,7 @@ impl SlotIndex {
             original.residence().is_none(),
             "settle original content before removing its SlotRecord"
         );
-        let key = expected.holding.0;
+        let key = expected.slot.0;
         self.tree.remove(key.slot());
         self.entries.detach(key).expect("original SlotRecord");
         let (reclamation, slot) = self.entries.reclaim(key).expect("detached SlotRecord");

@@ -57,7 +57,7 @@ pub struct LinkId {
 }
 
 impl LinkId {
-    pub fn context(self) -> DeckId {
+    pub fn deck(self) -> DeckId {
         self.deck
     }
 

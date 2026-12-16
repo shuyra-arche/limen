@@ -121,7 +121,7 @@ impl State {
     }
 
     pub(crate) fn link(&mut self, id: LinkId) -> Result<Link, Error> {
-        self.deck_links(id.context())?
+        self.deck_links(id.deck())?
             .find_map(|(_, original)| (original.id == id).then_some(original))
             .ok_or(Error::Gone)
     }
@@ -132,7 +132,7 @@ impl State {
 
     pub(crate) fn attach_link(&mut self, slot: Slot, id: LinkId, grant: Option<RegisteredUse>) {
         assert_eq!(self.decks.links.vacant, Some(slot));
-        let deck = self.deck_record(id.context()).expect("original Deck");
+        let deck = self.deck_record(id.deck()).expect("original Deck");
         let next = deck.link_head.replace(slot);
         deck.links += 1;
         let Entry::Vacant(vacant) = self.decks.links.records[slot.index()] else {
@@ -166,7 +166,7 @@ impl State {
     }
 
     pub(crate) fn link_position(&mut self, id: LinkId) -> Result<Slot, Error> {
-        self.deck_links(id.context())?
+        self.deck_links(id.deck())?
             .find_map(|(slot, original)| (original.id == id).then_some(slot))
             .ok_or(Error::Gone)
     }
@@ -177,7 +177,7 @@ impl State {
     pub(crate) fn detach_link(&mut self, slot: Slot, id: LinkId) {
         self.close_link(slot, id).expect("original returned Link");
         let original = self.decks.links.original(slot).locator();
-        let deck = self.deck_record(id.context()).expect("original Deck");
+        let deck = self.deck_record(id.deck()).expect("original Deck");
         deck.links -= 1;
         if original.previous.is_none() {
             assert_eq!(deck.link_head, Some(slot));

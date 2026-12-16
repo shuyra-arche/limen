@@ -11,23 +11,23 @@ use {
 };
 
 /// One admitted execution environment. Direct execution relies on the trusted
-/// entry's resident code, stack and machine-profile contract. A Context keeps
+/// entry's resident code, stack and machine-profile contract. A Deck keeps
 /// its logical reference and the exact native association together; neither
 /// half can be published or replaced independently during the Unit's lifetime.
 pub(crate) enum ExecutionMemory<Native> {
     Direct,
-    Context { reference: Seat, native: Native },
+    Deck { reference: Seat, native: Native },
 }
 
 impl<Native> ExecutionMemory<Native> {
     pub(crate) fn reference(&self) -> Option<&Seat> {
         match self {
             Self::Direct => None,
-            Self::Context { reference, .. } => Some(reference),
+            Self::Deck { reference, .. } => Some(reference),
         }
     }
 
-    pub(crate) fn context(&self) -> Option<DeckId> {
+    pub(crate) fn deck(&self) -> Option<DeckId> {
         self.reference().map(Seat::deck)
     }
 }
@@ -36,7 +36,7 @@ impl<Native: Copy> ExecutionMemory<Native> {
     pub(crate) fn native(&self) -> Option<Native> {
         match self {
             Self::Direct => None,
-            Self::Context { native, .. } => Some(*native),
+            Self::Deck { native, .. } => Some(*native),
         }
     }
 }
@@ -102,7 +102,7 @@ impl<Entry, Native> KernelBinding<Entry, Native> {
         Release {
             seat: match self.memory {
                 ExecutionMemory::Direct => None,
-                ExecutionMemory::Context { reference, .. } => Some(reference),
+                ExecutionMemory::Deck { reference, .. } => Some(reference),
             },
             cage: self.cage,
             extension: self.extension,
@@ -145,15 +145,15 @@ impl<Entry: 'static, Native: 'static, Material: 'static, Supply>
 {
     /// Observe the original Nest while the exact Unit retains its binding.
     pub fn nest(&self, unit: UnitId) -> Result<Option<NestId>, Error> {
-        Ok(self.context(unit)?.map(DeckId::nest))
+        Ok(self.deck(unit)?.map(DeckId::nest))
     }
 
     /// Logical access environment retained until the Unit's original Ended commit.
-    pub fn context(&self, unit: UnitId) -> Result<Option<DeckId>, Error> {
+    pub fn deck(&self, unit: UnitId) -> Result<Option<DeckId>, Error> {
         self.state.acquire(|units| {
             Ok(units
                 .binding(unit)?
-                .and_then(|binding| binding.memory.context()))
+                .and_then(|binding| binding.memory.deck()))
         })?
     }
 

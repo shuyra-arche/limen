@@ -77,8 +77,8 @@ impl Work {
     pub(crate) fn is_editing(&self) -> bool {
         self.effects.editing().is_some()
     }
-    pub(crate) fn editing_projection(&self) -> Option<ViewId> {
-        self.effects.editing().map(|ticket| ticket.projection)
+    pub(crate) fn editing_view(&self) -> Option<ViewId> {
+        self.effects.editing().map(|ticket| ticket.view)
     }
 
     fn free_effect(&self) -> Result<crate::utils::identity::treaty::Slot, Error> {
@@ -172,10 +172,10 @@ impl Work {
     }
 }
 
-fn effect_ticket(projection: &View, id: ViewId) -> Result<EffectTicket, Error> {
+fn effect_ticket(view: &View, id: ViewId) -> Result<EffectTicket, Error> {
     Ok(EffectTicket {
-        slot: projection.effect_slot().ok_or(Error::Scope)?,
-        projection: id,
+        slot: view.effect_slot().ok_or(Error::Scope)?,
+        view: id,
     })
 }
 
@@ -196,14 +196,14 @@ fn rights(access: LeafAccess) -> Rights {
     }
 }
 
-pub(super) fn projection_input(
+pub(super) fn view_input(
     receiver: &'static UseReceiver,
     access: UseId,
 ) -> Result<(UseCandidate, LeafAccess), cell::Error> {
-    projection_leaf(receiver.discover_access(access)?)
+    view_leaf(receiver.discover_access(access)?)
 }
 
-fn projection_leaf(input: UseCandidate) -> Result<(UseCandidate, LeafAccess), cell::Error> {
+fn view_leaf(input: UseCandidate) -> Result<(UseCandidate, LeafAccess), cell::Error> {
     let physical = input.physical();
     if !physical.length().get().is_multiple_of(PAGE_BYTES) {
         return Err(cell::Error::Access);
@@ -217,7 +217,7 @@ fn projection_leaf(input: UseCandidate) -> Result<(UseCandidate, LeafAccess), ce
 
 impl Custody<'_, '_> {
     /// Consume a Prepared access only if the selected placement, Cell authority,
-    /// Mapping slot and retained native leaf can jointly admit it.
+    /// Memo slot and retained native leaf can jointly admit it.
     /// Failure leaves the original preparation in its original receiver.
     ///
     /// # Safety
@@ -255,7 +255,7 @@ impl Custody<'_, '_> {
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         unsafe {
-            self.projection_editor()
+            self.view_editor()
                 .map_checked::<TURNS, PINS>(placement, address, receiver, access, source, mode)
         }
     }
@@ -297,7 +297,7 @@ impl Custody<'_, '_> {
     ) -> Result<core::ops::Range<usize>, Error> {
         let root = &self.payload.root;
         let work = &self.payload.work;
-        if id.context() != self.context() || root.installed().is_none() {
+        if id.deck() != self.deck() || root.installed().is_none() {
             return Err(Error::Scope);
         }
         if root.has_live_peer()
@@ -356,7 +356,7 @@ impl Editor<'_, '_, '_> {
         mode: TurnMode,
     ) -> Result<MapInput, Error> {
         let input = receiver.discover_access(access).map_err(Error::Cell)?;
-        let (input, leaf) = projection_leaf(input).map_err(Error::Cell)?;
+        let (input, leaf) = view_leaf(input).map_err(Error::Cell)?;
         let physical = input.physical();
         let range: limen_treaty::model::NestRange = crate::basis::nest::logical_range(
             address.range(physical.length()).ok_or(Error::Scope)?,
@@ -463,7 +463,7 @@ impl Editor<'_, '_, '_> {
         held: &mut TurnAccess<'_>,
         candidate: &MapInput,
         source: Option<&dyn MemoSource>,
-        context_permit: Option<crate::basis::pend::HoldingAccess<DeckPermit>>,
+        deck_permit: Option<crate::basis::pend::HoldingAccess<DeckPermit>>,
     ) -> Result<ViewId, Error> {
         let binding = self.binding;
         let input = &candidate.access;
@@ -477,11 +477,11 @@ impl Editor<'_, '_, '_> {
             input,
             candidate.qualification,
             None,
-            context_permit,
+            deck_permit,
             candidate.authorization,
             candidate.custody,
             Some(effect),
-            context_permit.is_some(),
+            deck_permit.is_some(),
             held,
             |held| {
                 root.installed().ok_or(Error::Scope)?;
@@ -571,8 +571,8 @@ impl<'a, 'control, 'scope> Editor<'a, 'control, 'scope> {
         self.work.prepared.is_some()
     }
 
-    pub(crate) fn editing_projection(&self) -> Option<ViewId> {
-        self.work.editing_projection()
+    pub(crate) fn editing_view(&self) -> Option<ViewId> {
+        self.work.editing_view()
     }
 
     pub(crate) fn with_fault_usage<R>(
@@ -584,7 +584,7 @@ impl<'a, 'control, 'scope> Editor<'a, 'control, 'scope> {
 }
 
 impl<'control, 'scope> Custody<'control, 'scope> {
-    pub(crate) fn projection_editor(&mut self) -> Editor<'_, 'control, 'scope> {
+    pub(crate) fn view_editor(&mut self) -> Editor<'_, 'control, 'scope> {
         Editor {
             binding: self.binding(),
             qualification: self.qualification(),
@@ -597,24 +597,24 @@ impl<'control, 'scope> Custody<'control, 'scope> {
 impl Custody<'_, '_> {
     /// Settle an unaccepted native preparation. It never wrote a leaf.
     pub fn cancel_preparation(&mut self, mode: TurnMode) -> Result<(), Error> {
-        self.projection_editor().cancel_preparation(mode)
+        self.view_editor().cancel_preparation(mode)
     }
 }
 
 impl Custody<'_, '_> {
     /// Drive the actual native effect outside Nest/Cell Turns, then settle
-    /// its original Mapping. A Busy acknowledgement retains the work.
+    /// its original Memo. A Busy acknowledgement retains the work.
     ///
     /// # Safety
     /// All independent users of a removing or protecting mapping have
     /// stopped and cannot reenter the old revision. Retain the original
     /// local root, backing RAM and native control scope.
-    pub unsafe fn advance_projection(
+    pub unsafe fn advance_view(
         &mut self,
         id: ViewId,
         mode: TurnMode,
     ) -> Result<ViewProgress, Error> {
-        unsafe { self.projection_editor().advance_projection(id, mode) }
+        unsafe { self.view_editor().advance_view(id, mode) }
     }
 }
 
@@ -650,10 +650,7 @@ impl Custody<'_, '_> {
         access: UseId,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
-        unsafe {
-            self.projection_editor()
-                .project(request, receiver, access, mode)
-        }
+        unsafe { self.view_editor().project(request, receiver, access, mode) }
     }
 }
 
@@ -683,7 +680,7 @@ impl Editor<'_, '_, '_> {
         }
         let binding = self.binding;
         let qualification = self.qualification;
-        let (input, leaf) = projection_input(receiver, access).map_err(Error::Cell)?;
+        let (input, leaf) = view_input(receiver, access).map_err(Error::Cell)?;
         let ((relation, _, span), custody) = binding.state().acquire(|state| {
             let position = state.project_position(request)?;
             let custody = state.custody_position(request.deck)?.ok_or(Error::Scope)?;
@@ -834,7 +831,7 @@ impl Custody<'_, '_> {
         replacement: Option<(&'static UseReceiver, UseId)>,
         mode: TurnMode,
     ) -> Result<u64, Error> {
-        self.projection_editor()
+        self.view_editor()
             .begin_protect::<{ 3 + BoundSource::TURNS + 3 * CHAIN_TURNS + HOLDING_TURNS }>(
                 id,
                 revision,
@@ -857,7 +854,7 @@ impl Custody<'_, '_> {
         mode: TurnMode,
     ) -> Result<ProtectId, Error> {
         let revision =
-            self.projection_editor()
+            self.view_editor()
                 .begin_protect::<{ 4 + BoundSource::TURNS + 3 * CHAIN_TURNS + HOLDING_TURNS }>(
                     id,
                     revision,
@@ -867,10 +864,7 @@ impl Custody<'_, '_> {
                     Some(receiver),
                     mode,
                 )?;
-        Ok(ProtectId {
-            projection: id,
-            revision,
-        })
+        Ok(ProtectId { view: id, revision })
     }
 }
 
@@ -902,7 +896,7 @@ impl Editor<'_, '_, '_> {
         completion: Option<&'static ProtectCompletion>,
         mode: TurnMode,
     ) -> Result<u64, Error> {
-        if id.context() != self.binding.deck() {
+        if id.deck() != self.binding.deck() {
             return Err(Error::Scope);
         }
         if self.work.has_preparation() || self.work.is_editing() || self.root.has_pending_edit() {
@@ -915,7 +909,7 @@ impl Editor<'_, '_, '_> {
         let binding = self.binding;
         let qualification = self.qualification;
         let input = replacement
-            .map(|(receiver, id)| projection_input(receiver, id).map(|(input, _)| input))
+            .map(|(receiver, id)| view_input(receiver, id).map(|(input, _)| input))
             .transpose()
             .map_err(Error::Cell)?;
         let (effect, range, original_rights) = binding.state().acquire(|state| {
@@ -924,7 +918,7 @@ impl Editor<'_, '_, '_> {
         let leaf = leaf(rights).map_err(Error::Cell)?;
         let ticket = EffectTicket {
             slot: effect.local.ok_or(Error::Scope)?,
-            projection: id,
+            view: id,
         };
         let translation = self.work.effect(ticket)?;
         if crate::basis::nest::logical_range(translation.range()) != range {
@@ -962,7 +956,7 @@ impl Editor<'_, '_, '_> {
 }
 
 impl Editor<'_, '_, '_> {
-    pub(crate) fn observe_recovery_mapping(
+    pub(crate) fn observe_recovery_memo(
         &self,
         id: ViewId,
         publish: &Publish,
@@ -971,7 +965,7 @@ impl Editor<'_, '_, '_> {
     ) -> Result<ViewId, Error> {
         let qualification = self.qualification;
         let binding = self.binding.locator();
-        let mapping = id.mapping();
+        let memo = id.memo();
         let admission = binding.view_admission(id)?;
         let mut workspace = TurnWorkspace::<
             { 3 + VIEW_TURNS + BoundSource::TURNS + 2 * HOLDING_TURNS + CHAIN_TURNS },
@@ -988,7 +982,7 @@ impl Editor<'_, '_, '_> {
             let state = held.access(binding.state()).expect("original Nest");
             let target = input.slice();
             let (range, span) =
-                state.recovery_memo_target(mapping, publish.original.terms.span, target)?;
+                state.recovery_memo_target(memo, publish.original.terms.span, target)?;
             let audience =
                 state.source_audience(self.binding.deck(), qualification, input.audience)?;
             input.check_prepared(held, audience).map_err(Error::Cell)?;
@@ -1027,7 +1021,7 @@ impl Custody<'_, '_> {
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         unsafe {
-            self.projection_editor()
+            self.view_editor()
                 .publish_recovery(attempt, input, receiver, permit, mode)
         }
     }
@@ -1043,15 +1037,13 @@ impl Editor<'_, '_, '_> {
     ) -> Result<ViewId, Error> {
         let binding = self.binding;
         let original = binding.state().acquire(|s| s.request_snapshot(attempt))??;
-        if original.terms.context != binding.deck() {
+        if original.terms.deck != binding.deck() {
             return Err(Error::Scope);
         }
         match original.decision {
             RecoveryDecision::Published {
-                input: prior,
-                projection,
-                ..
-            } if prior == input => return Ok(projection),
+                input: prior, view, ..
+            } if prior == input => return Ok(view),
             RecoveryDecision::Published { .. } => return Err(Error::Conflict),
             RecoveryDecision::Cancelled => return Err(Error::Shut),
             RecoveryDecision::Waiting => {}
@@ -1081,7 +1073,7 @@ impl Editor<'_, '_, '_> {
                 .state()
                 .acquire(|state| state.at_endpoints(existing, binding.deck()))??;
             if let Some(view) = view {
-                return self.observe_recovery_mapping(view, &work, &prepared, mode);
+                return self.observe_recovery_memo(view, &work, &prepared, mode);
             }
             let project = ProjectRequest {
                 memo: existing,
@@ -1093,7 +1085,7 @@ impl Editor<'_, '_, '_> {
                 self.project_checked(project, receiver, input.access, Some(&work), mode)
             };
         }
-        self.publish_recovered_mapping(
+        self.publish_recovered_memo(
             InternalAddress::new(extent.range.start().get()),
             receiver,
             &work,
@@ -1101,10 +1093,10 @@ impl Editor<'_, '_, '_> {
         )
     }
 
-    // Only a new Mapping needs this workspace. Leave it off the stack when
-    // the existing Mapping's Projection or observation takes its own Turn.
+    // Only a new Memo needs this workspace. Leave it off the stack when
+    // the existing Memo's View or observation takes its own Turn.
     #[inline(never)]
-    fn publish_recovered_mapping(
+    fn publish_recovered_memo(
         &mut self,
         address: InternalAddress,
         receiver: &'static UseReceiver,
@@ -1127,10 +1119,9 @@ impl Editor<'_, '_, '_> {
         self.stage_map(&candidate, Some(work), &mut plan, mode)?;
         let result = plan
             .acquire(mode, |held| {
-                let projection =
-                    self.publish_map(held, &candidate, Some(work), Some(work.permit))?;
-                work.record(held, projection, 1);
-                Ok(projection)
+                let view = self.publish_map(held, &candidate, Some(work), Some(work.permit))?;
+                work.record(held, view, 1);
+                Ok(view)
             })
             .map_err(Error::from)
             .and_then(core::convert::identity);
@@ -1152,22 +1143,22 @@ impl Custody<'_, '_> {
         id: SpanId,
         mode: TurnMode,
     ) -> Result<Progress, Error> {
-        let mapping = self
+        let memo = self
             .locator()
             .state()
             .acquire(|state| state.revoked_span_memo(self.id(), id))??;
-        if let Some(mapping) = mapping.1 {
-            self.binding().owner().begin_unmap(mapping)?;
+        if let Some(memo) = memo.1 {
+            self.binding().owner().begin_unmap(memo)?;
             if let Some(id) = self
                 .locator()
                 .state()
-                .acquire(|state| state.at_endpoints(mapping, self.context()))??
+                .acquire(|state| state.at_endpoints(memo, self.deck()))??
             {
-                unsafe { self.advance_projection(id, mode) }?;
+                unsafe { self.advance_view(id, mode) }?;
             }
             return Ok(Progress::Pending);
         }
-        if mapping.0 {
+        if memo.0 {
             return Ok(Progress::Pending);
         }
         self.finish_release_span(id)?;

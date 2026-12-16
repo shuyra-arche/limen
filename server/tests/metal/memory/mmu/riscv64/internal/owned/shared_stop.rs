@@ -131,7 +131,7 @@ pub(super) fn dispatch(exec: &'static Resident, input: &shared::Peer) {
         };
     }
     let unit = unsafe {
-        limen_server::cross::founding::create_with_context_permit(
+        limen_server::cross::founding::create_with_deck_permit(
             &exec.units,
             run,
             input.binding,

@@ -1,5 +1,5 @@
 //! Select under the logical owners, issue outside their Turn, then
-//! acknowledge only the original effect and projection.
+//! acknowledge only the original effect and view.
 use super::{
     Editor, EffectTicket, Error, TableError, TranslationPhase, TurnMode, ViewId, ViewPhase,
     ViewProgress, Work, cell, effect_ticket, rights,
@@ -47,7 +47,7 @@ impl Work {
 }
 
 impl Editor<'_, '_, '_> {
-    pub(crate) unsafe fn advance_projection(
+    pub(crate) unsafe fn advance_view(
         &mut self,
         id: ViewId,
         mode: TurnMode,
@@ -58,7 +58,7 @@ impl Editor<'_, '_, '_> {
     }
 
     unsafe fn advance_step(&mut self, id: ViewId, mode: TurnMode) -> Result<ViewProgress, Error> {
-        if id.context() != self.binding.deck() || self.root.installed().is_none() {
+        if id.deck() != self.binding.deck() || self.root.installed().is_none() {
             return Err(Error::Scope);
         }
 
@@ -67,7 +67,7 @@ impl Editor<'_, '_, '_> {
         }
         if self
             .work
-            .editing_projection()
+            .editing_view()
             .is_some_and(|original| original != id)
         {
             return Err(Error::Busy);
@@ -125,7 +125,7 @@ impl Editor<'_, '_, '_> {
         ticket: EffectTicket,
         mode: TurnMode,
     ) -> Result<ViewProgress, Error> {
-        let id = ticket.projection;
+        let id = ticket.view;
         self.binding.locator().with_refreshed_view(
             id,
             self.qualification,
@@ -150,7 +150,7 @@ impl Editor<'_, '_, '_> {
         ticket: EffectTicket,
         mode: TurnMode,
     ) -> Result<ViewProgress, Error> {
-        let id = ticket.projection;
+        let id = ticket.view;
         let work = &mut *self.work;
         self.binding
             .locator()
@@ -172,10 +172,10 @@ impl Editor<'_, '_, '_> {
 }
 
 impl Editor<'_, '_, '_> {
-    // Release only the original projection. The last native withdrawal owns
-    // the address index and any observation of the original Mapping.
+    // Release only the original view. The last native withdrawal owns
+    // the address index and any observation of the original Memo.
     fn settle_view(&mut self, ticket: EffectTicket, mode: TurnMode) -> Result<ViewProgress, Error> {
-        let id = ticket.projection;
+        let id = ticket.view;
         let translation = self.work.editing(ticket);
         if translation.phase() != TranslationPhase::Removed {
             return Err(Error::Cell(cell::Error::Access));

@@ -15,8 +15,7 @@ use {
             },
             flat::{
                 self, CareRequest, ConversionReceipt, FlatConversion, FlatPermit, FlatRetirement,
-                FlatRight, FlatStorage, HoldingOperation, HoldingRequest, HoldingResult, Phase,
-                SlotStorage,
+                FlatRight, FlatStorage, Phase, SlotOperation, SlotRequest, SlotResult, SlotStorage,
             },
             nest::{ViewPhase, ViewProgress},
             pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
@@ -55,7 +54,7 @@ static mut HOLDINGS: SlotStorage<2> = SlotStorage::new();
 static mut FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
 static RETIREMENT: FlatRetirement = FlatRetirement::new();
 static HOLD: HoldingSlot<FlatPermit> = HoldingSlot::new();
-static HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
+static HOLD_REQUEST: SlotRequest = SlotRequest::new();
 static SELECT: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static SPLIT: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static MERGE: HoldingSlot<FlatPermit> = HoldingSlot::new();
@@ -112,11 +111,8 @@ unsafe fn native_private(
         .ok()
         .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
-    let request = UseRequest::for_admitted(
-        owner.context(),
-        owner.qualification().id(),
-        Rights::READ_WRITE,
-    );
+    let request =
+        UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ_WRITE);
     let (old, _) = object
         .issue_access(
             RootSupply::new(supply, &PHYSICAL_GRANT),
@@ -135,11 +131,11 @@ unsafe fn native_private(
     let mapping =
         unsafe { owner.map(span, InternalAddress::new(address), &ACCESS, access, Fast) }.unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(mapping, Fast) },
+        unsafe { owner.advance_view(mapping, Fast) },
         Ok(ViewProgress::Pending)
     );
     assert_eq!(
-        unsafe { owner.advance_projection(mapping, Fast) },
+        unsafe { owner.advance_view(mapping, Fast) },
         Ok(ViewProgress::Active)
     );
     for (index, witness) in WITNESSES.into_iter().enumerate() {
@@ -176,12 +172,12 @@ unsafe fn native_private(
     assert!(CELL_OBJECT.returned().unwrap().is_none());
     assert_eq!(CELL_RETURN.reservation(), Ok(Some(original)));
     assert_eq!(
-        unsafe { owner.advance_projection(mapping, Fast) },
+        unsafe { owner.advance_view(mapping, Fast) },
         Ok(ViewProgress::Pending)
     );
     assert!(CELL_OBJECT.returned().unwrap().is_none());
     assert_eq!(
-        unsafe { owner.advance_projection(mapping, Fast) },
+        unsafe { owner.advance_view(mapping, Fast) },
         Ok(ViewProgress::Removed)
     );
     owner.nest().begin_release_span(span).unwrap();
@@ -265,9 +261,9 @@ pub(super) unsafe fn check(
         FlatRight::Hold,
         &HOLD,
     );
-    let holding_request = HOLD_REQUEST
+    let slot_request = HOLD_REQUEST
         .prepare(
-            HoldingOperation::HoldPrivate {
+            SlotOperation::HoldPrivate {
                 target: flat.id(),
                 at: start,
                 hold: hold.reference(),
@@ -277,12 +273,12 @@ pub(super) unsafe fn check(
         )
         .unwrap();
     let held = flat
-        .hold_private(start, &mut private, original, hold, holding_request, Fast)
+        .hold_private(start, &mut private, original, hold, slot_request, Fast)
         .unwrap();
     assert!(private.is_none());
-    let receipt = holding_request.receipt().unwrap().unwrap();
-    assert_eq!(receipt.result, HoldingResult::Held(held));
-    holding_request.acknowledge(receipt).unwrap();
+    let receipt = slot_request.receipt().unwrap().unwrap();
+    assert_eq!(receipt.result, SlotResult::Held(held));
+    slot_request.acknowledge(receipt).unwrap();
     hold.release().unwrap();
     flat_authority::root(flat_supply, &publication, hold.pend_id())
         .reclaim(Fast)
@@ -353,8 +349,7 @@ pub(super) unsafe fn check(
     assert_eq!(flat.inspect(start), Ok(Some(left)));
     assert_eq!(flat.inspect(cut), Ok(Some(right)));
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
-    let request =
-        UseRequest::for_admitted(owner.context(), owner.qualification().id(), Rights::READ);
+    let request = UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ);
     assert!(
         flat.select_shared(left.held, select, old, bytes, request, &ACCESS, Fast)
             .is_err()

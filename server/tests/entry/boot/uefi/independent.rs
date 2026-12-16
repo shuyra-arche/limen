@@ -243,10 +243,10 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         .unwrap();
     assert_eq!(
         nest.inspect_deck(initial, Fast),
-        nest.observe_deck(owner.context())
+        nest.observe_deck(owner.deck())
     );
     let (mut peer_custody, grant, _) = owner
-        .create_context(
+        .create_deck(
             remote_tree,
             {
                 static CLOSE: DeckClose = DeckClose::new();
@@ -256,9 +256,9 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         )
         .ok()
         .unwrap();
-    let id = peer_custody.context();
-    assert_ne!(id, owner.context());
-    assert_eq!(id.nest(), owner.context().nest());
+    let id = peer_custody.deck();
+    assert_ne!(id, owner.deck());
+    assert_eq!(id.nest(), owner.deck().nest());
     let cpu = uefi_fixture::target();
     static PEER_SOURCE: limen_server::cross::custody::internal::Source =
         limen_server::cross::custody::internal::Source::new(&QUALIFICATION);

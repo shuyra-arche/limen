@@ -56,9 +56,7 @@ pub use retirement::{
 use slot::SlotRecord;
 pub use slot::index::SlotStorage;
 use slot::index::{SlotIndex, SlotInsertion};
-pub use slot::request::{
-    HoldingOperation, HoldingReceipt, HoldingRequest, HoldingRequestId, HoldingResult,
-};
+pub use slot::request::{SlotOperation, SlotReceipt, SlotRequest, SlotRequestId, SlotResult};
 pub use slot::{HeldAt, SlotId, SlotObservation};
 
 mod identity;

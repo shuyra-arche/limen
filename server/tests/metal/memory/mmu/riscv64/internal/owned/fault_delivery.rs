@@ -323,7 +323,7 @@ fn start(
         .acquire(|s| assert!(s.replace((permit, span, address)).is_none()))
         .unwrap();
     let unit = unsafe {
-        limen_server::cross::founding::create_with_context_permit(
+        limen_server::cross::founding::create_with_deck_permit(
             &exec.units,
             run,
             slot.execution_binding(context).unwrap(),
@@ -754,7 +754,7 @@ pub(super) fn check_user(
         assert_eq!(queue.receive(claim), Ok(notice));
         assert_eq!(notice.attempt, attempt);
         assert_eq!(notice.target.span, span);
-        assert_eq!(notice.target.context, peer.0);
+        assert_eq!(notice.target.deck, peer.0);
         let (_, pc, address) = access.fault();
         assert_eq!(
             (
@@ -868,7 +868,7 @@ pub(super) fn check(
     smp::fault_work(start);
     let (claim, old) = queue.claim(pull, Fast).unwrap().unwrap();
     assert_eq!(old.attempt, first);
-    assert_eq!(old.target.context, peer.0);
+    assert_eq!(old.target.deck, peer.0);
     assert_eq!(old.pc.get(), (&raw const n14_delivery_load).addr() as u64);
     assert_eq!(old.target.address.get(), page + 8);
     assert_eq!(old.deadline, first_deadline);

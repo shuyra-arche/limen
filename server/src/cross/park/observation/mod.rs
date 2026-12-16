@@ -18,7 +18,7 @@ use crate::{
     basis::{
         cell::CareObservation,
         copy::{Permit, QueueId, Rights},
-        flat::{CareRequestId, HoldingRequestId},
+        flat::{CareRequestId, SlotRequestId},
         nest::{DeckPermit, Nest, RecoveryAttempt, ViewId, view::ViewAdmission},
         pend::{self, ShutBranch, ShutPermit},
         sign::{SignPermit, WaitOutcome},
@@ -63,10 +63,10 @@ pub enum WaitSource<'a> {
     Pend {
         permit: HoldingSource<'a, ShutPermit>,
     },
-    /// Observe the synchronized original revision under its live Context gates.
+    /// Observe the synchronized original revision under its live Deck gates.
     NestAccessible {
         nest: &'static Nest,
-        projection: ViewId,
+        view: ViewId,
         revision: u64,
         permit: HoldingSource<'a, DeckPermit>,
     },
@@ -76,8 +76,8 @@ pub enum WaitSource<'a> {
         attempt: RecoveryAttempt,
         permit: HoldingSource<'a, DeckPermit>,
     },
-    /// Wait for the original Holding request's receipt.
-    FlatHolding(HoldingRequestId),
+    /// Wait for the original Slot request's receipt.
+    FlatSlot(SlotRequestId),
     /// Wait for the original maintenance request's receipt.
     FlatMaintenance(CareRequestId),
     /// Check the original Cell round and its exact synchronized boundary.
@@ -170,10 +170,10 @@ impl Source {
     pub(super) fn probe(
         &self,
         plan: &mut TurnPlan<'_, '_>,
-        projection: &mut Option<ViewAdmission>,
+        view: &mut Option<ViewAdmission>,
     ) -> Result<(), Error> {
         if let Self::Nest(source) = self {
-            *projection = source.probe(plan)?;
+            *view = source.probe(plan)?;
         }
         Ok(())
     }

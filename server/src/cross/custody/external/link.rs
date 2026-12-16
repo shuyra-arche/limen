@@ -29,8 +29,8 @@ impl RequesterAssociation {
         self.id
     }
 
-    pub fn context(self) -> DeckId {
-        self.id.context()
+    pub fn deck(self) -> DeckId {
+        self.id.deck()
     }
 }
 
@@ -44,7 +44,7 @@ pub enum RequesterProgress {
 #[derive(Clone, Copy)]
 pub(super) struct Association {
     pub(super) original: RequesterAssociation,
-    pub(super) projection: Option<ViewId>,
+    pub(super) view: Option<ViewId>,
     pub(super) activity: Activity,
 }
 
@@ -126,7 +126,7 @@ impl Resident {
 }
 
 /// Prepaid original stop and directory controls retained independently of
-/// Context holdings. This slot is local to its trusted device worker.
+/// Deck holdings. This slot is local to its trusted device worker.
 pub struct RequesterSlot(
     pub(super) RefCell<Option<Resident>>,
     pub(super) &'static Qualification,
@@ -197,7 +197,7 @@ impl RequesterSlot {
     }
 
     /// Reserve one original future association without enabling a native source.
-    pub fn reserve(&'static self, context: DeckId) -> Result<LinkId, Error> {
+    pub fn reserve(&'static self, deck: DeckId) -> Result<LinkId, Error> {
         let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
         if local.phase == SourcePhase::Closing {
@@ -209,7 +209,7 @@ impl RequesterSlot {
             }
             let generation = Generation::next(local.generation).ok_or(Error::Exhausted)?;
             let id = LinkId {
-                deck: context,
+                deck,
                 source: self.id(),
                 generation,
             };
@@ -340,26 +340,26 @@ impl Custody {
     /// holding chain admit one original binding. The source stays stopped.
     pub fn bind_requester(
         &mut self,
-        context: DeckId,
+        deck: DeckId,
         permit: HoldingAccess<DeckPermit>,
         source: &'static RequesterSlot,
         pscid: u32,
         mode: TurnMode,
     ) -> Result<RequesterAssociation, Error> {
-        self.bind_stopped(context, permit, source, pscid, false, None, None, mode)
+        self.bind_stopped(deck, permit, source, pscid, false, None, None, mode)
     }
 
     /// Keep the original BindRequester grant registered through native
     /// withdrawal. Closing any ancestor also withdraws a late installation.
     pub fn bind_requester_continuous(
         &mut self,
-        context: DeckId,
+        deck: DeckId,
         permit: HoldingAccess<DeckPermit>,
         source: &'static RequesterSlot,
         pscid: u32,
         mode: TurnMode,
     ) -> Result<RequesterAssociation, Error> {
-        self.bind_stopped(context, permit, source, pscid, true, None, None, mode)
+        self.bind_stopped(deck, permit, source, pscid, true, None, None, mode)
     }
 
     /// Bind the exact projected view to its closed source. Physical and
@@ -372,37 +372,28 @@ impl Custody {
         pscid: u32,
         mode: TurnMode,
     ) -> Result<RequesterAssociation, Error> {
-        self.bind_stopped(
-            id.context(),
-            permit,
-            source,
-            pscid,
-            true,
-            Some(id),
-            None,
-            mode,
-        )
+        self.bind_stopped(id.deck(), permit, source, pscid, true, Some(id), None, mode)
     }
 
     pub fn bind_reserved_requester(
         &mut self,
-        projection: ViewId,
+        view: ViewId,
         permit: HoldingAccess<DeckPermit>,
         source: &'static RequesterSlot,
         reservation: LinkId,
         pscid: u32,
         mode: TurnMode,
     ) -> Result<RequesterAssociation, Error> {
-        if reservation.deck != projection.context() || reservation.source != source.id() {
+        if reservation.deck != view.deck() || reservation.source != source.id() {
             return Err(Error::Scope);
         }
         self.bind_stopped(
-            projection.context(),
+            view.deck(),
             permit,
             source,
             pscid,
             true,
-            Some(projection),
+            Some(view),
             Some(reservation),
             mode,
         )
@@ -410,21 +401,21 @@ impl Custody {
 
     fn bind_stopped(
         &mut self,
-        context: DeckId,
+        deck: DeckId,
         permit: HoldingAccess<DeckPermit>,
         source: &'static RequesterSlot,
         pscid: u32,
         continuous: bool,
-        projection: Option<ViewId>,
+        view: Option<ViewId>,
         reservation: Option<LinkId>,
         mode: TurnMode,
     ) -> Result<RequesterAssociation, Error> {
-        if context != self.context() {
+        if deck != self.deck() {
             return Err(Error::Scope);
         }
         let mut inner = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
-        if local.guarded_nest.is_some_and(|id| id != context.nest()) {
+        if local.guarded_nest.is_some_and(|id| id != deck.nest()) {
             return Err(Error::Busy);
         }
         if local.phase == SourcePhase::Closing {
@@ -439,7 +430,7 @@ impl Custody {
         let association = match reservation {
             Some(original) => original,
             None => LinkId {
-                deck: context,
+                deck,
                 source: source.id(),
                 generation: Generation::next(local.generation).ok_or(Error::Exhausted)?,
             },
@@ -453,9 +444,9 @@ impl Custody {
             return Err(Error::Busy);
         }
         let nesting = self.locator();
-        let logical = DeckLocator::candidate(nesting.slot, context);
+        let logical = DeckLocator::candidate(nesting.slot, deck);
         let views = logical.deck_views::<1>(source.qualification())?;
-        if context != self.context() {
+        if deck != self.deck() {
             return Err(Error::Scope);
         }
         let custody = &self.payload.native;
@@ -474,32 +465,32 @@ impl Custody {
         plan.acquire(mode, |held| {
             source.qualification().check_open(held)?;
             let grant = permit.resolve(held).map_err(Error::Pend)?;
-            if grant.id != context || !grant.rights.contains(DeckOperation::Associate) {
+            if grant.id != deck || !grant.rights.contains(DeckOperation::Associate) {
                 return Err(Error::Scope);
             }
-            views.refresh_for_single_source(logical, held, projection, association)?;
+            views.refresh_for_single_source(logical, held, view, association)?;
             let state = held.access(nesting.state()).expect("original Nest");
-            if state.deck_links(context)?.next().is_some() {
+            if state.deck_links(deck)?.next().is_some() {
                 return Err(Error::Busy);
             }
-            if state.record(context.nest())?.phase != Phase::Living {
+            if state.record(deck.nest())?.phase != Phase::Living {
                 return Err(Error::Shut);
             }
             if local.guarded_nest.is_some()
-                && !projection.is_some_and(|id| state.has_view_exclusion(source.id(), id))
+                && !view.is_some_and(|id| state.has_view_exclusion(source.id(), id))
             {
                 return Err(Error::Busy);
             }
-            if state.deck_phase(context)? != Phase::Living {
+            if state.deck_phase(deck)? != Phase::Living {
                 return Err(Error::Shut);
             }
             self.check(state)?;
             let relation_slot = state.prepare_link()?;
             let edge = if continuous {
                 let target = NestId::use_target::<LinkId>(Key::new(
-                    context.nest(),
-                    context.directory_position().slot(),
-                    context.directory_position().generation(),
+                    deck.nest(),
+                    deck.directory_position().slot(),
+                    deck.directory_position().generation(),
                 ));
                 Some(permit.prepare_use(held, target).map_err(Error::Pend)?)
             } else {
@@ -510,7 +501,7 @@ impl Custody {
                 effects: work,
                 ..
             } = &mut self.payload;
-            if work.only().original() != projection {
+            if work.only().original() != view {
                 return Err(Error::State);
             }
             if let Some(peer) = &local.peer {
@@ -535,7 +526,7 @@ impl Custody {
             local.generation = Some(association.generation);
             local.position = Position::Occupied(Association {
                 original,
-                projection,
+                view,
                 activity: Activity::Open,
             });
             Ok(original)
@@ -543,14 +534,14 @@ impl Custody {
     }
 
     /// Observe one native command or start withdrawal. Closing either the
-    /// Context or its parent forces withdrawal even if publication was late.
+    /// Deck or its parent forces withdrawal even if publication was late.
     pub fn advance_requester(
         &mut self,
         original: RequesterAssociation,
         source: &'static RequesterSlot,
         mode: TurnMode,
     ) -> Result<RequesterProgress, Error> {
-        if original.context() != self.context() {
+        if original.deck() != self.deck() {
             return Err(Error::Scope);
         }
         let mut inner = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
@@ -558,7 +549,7 @@ impl Custody {
         if local.position.association().map(|a| a.original) != Some(original) {
             return Err(Error::Gone);
         }
-        let context = original.context();
+        let deck = original.deck();
         let nesting = self.locator();
         // An accepted aperture belongs to exactly one preclaimed device
         // request. Keep its driver, tree and data exposure until all effects
@@ -594,14 +585,12 @@ impl Custody {
         let grant = nesting
             .state()
             .acquire(|state| state.link(original.id()).map(|member| member.grant))??;
-        let projection = local
+        let view = local
             .position
             .association()
             .expect("checked association")
-            .projection;
-        let admission = projection
-            .map(|id| nesting.view_admission(id))
-            .transpose()?;
+            .view;
+        let admission = view.map(|id| nesting.view_admission(id)).transpose()?;
         let mut space = TurnWorkspace::<{ 3 + 4 * pend::CHAIN_TURNS }>::new();
         let mut pins = [const { None }; 4 * pend::CHAIN_TURNS];
         let mut plan = space.plan_with_pins(&mut pins);
@@ -637,20 +626,20 @@ impl Custody {
                 Err(error) => return Err(Error::Pend(error)),
             };
             let state = held.access(nesting.state()).expect("original Nest");
-            let parent = state.record(context.nest())?.phase;
+            let parent = state.record(deck.nest())?.phase;
             let member = state.link(original.id())?;
             if member.grant != grant {
                 return Err(Error::Scope);
             }
             let relation_slot = state.link_position(original.id())?;
-            let context_open = state.deck_phase(context)? == Phase::Living;
+            let deck_open = state.deck_phase(deck)? == Phase::Living;
             self.check(state)?;
             let Material {
                 native: custody,
                 effects: work,
                 ..
             } = &mut self.payload;
-            if work.only().original() != projection {
+            if work.only().original() != view {
                 return Err(Error::Scope);
             }
             let binding = custody.binding().ok_or(Error::State)?;
@@ -664,7 +653,7 @@ impl Custody {
                 || !open
                 || member.stage == crate::basis::nest::deck::link::Stage::Closing
                 || parent != Phase::Living
-                || !context_open
+                || !deck_open
             {
                 association.close();
             }
@@ -722,18 +711,18 @@ impl Custody {
     /// across the whole Nest. The native singleton owner retains both controls.
     pub fn prepay_requester_exclusion(
         &mut self,
-        projection: ViewId,
+        view: ViewId,
         source: &'static RequesterSlot,
     ) -> Result<Exclusion, Error> {
-        if projection.mapping().nest() != self.id() {
+        if view.memo().nest() != self.id() {
             return Err(Error::Scope);
         }
-        let context = projection.context();
-        if context != self.context() {
+        let deck = view.deck();
+        if deck != self.deck() {
             return Err(Error::Scope);
         }
         let material = &self.payload;
-        if !material.native.is_idle() || material.effects.only().retained(projection).is_err() {
+        if !material.native.is_idle() || material.effects.only().retained(view).is_err() {
             return Err(Error::State);
         }
         let mut local = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
@@ -759,18 +748,17 @@ impl Custody {
             let state = held.access(self.locator().state()).expect("original Nest");
             self.check(state)?;
             if state.record(self.id())?.phase != Phase::Living
-                || state.deck_phase(context)? != Phase::Living
+                || state.deck_phase(deck)? != Phase::Living
             {
                 return Err(Error::Shut);
             }
-            if state.has_view_exclusion(source.id(), projection) {
+            if state.has_view_exclusion(source.id(), view) {
                 return Err(Error::Busy);
             }
-            let range =
-                state.exclusion_range(projection, source.id(), local.position.reservation())?;
+            let range = state.exclusion_range(view, source.id(), local.position.reservation())?;
             let position = state.vacant_exclusion()?;
             let duty = Exclusion {
-                projection,
+                view,
                 range,
                 source: source.id(),
             };
@@ -783,7 +771,7 @@ impl Custody {
 
 impl Nest {
     /// Recheck the exact stopped native source after original leaf removal.
-    /// The Mapping, data or table tree may already have been returned.
+    /// The Memo, data or table tree may already have been returned.
     pub fn settle_requester_exclusion(
         &self,
         duty: Exclusion,
@@ -794,7 +782,7 @@ impl Nest {
         }
         let mut local = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = local.as_mut().ok_or(Error::Gone)?;
-        if local.guarded_nest != Some(duty.projection.mapping().nest()) {
+        if local.guarded_nest != Some(duty.view.memo().nest()) {
             return Err(Error::Gone);
         }
         if let Some(peer) = &mut local.peer

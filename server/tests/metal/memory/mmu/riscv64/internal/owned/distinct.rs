@@ -63,7 +63,7 @@ impl Data {
         start: u64,
         supply: &'static PendPool<CellPermit>,
     ) -> PublishedData {
-        let slot = slot.write(CellStorage::for_ordinary(accesses).unwrap());
+        let slot = slot.write(CellStorage::for_general(accesses).unwrap());
         let physical = extent(start, start + PAGE);
         let home = self.home.create().unwrap();
         let (object, cell, allocation) = unsafe {
@@ -101,7 +101,7 @@ impl Data {
                 RootSupply::new(data.supply, &self.physical),
                 bytes,
                 UseRequest::for_admitted(
-                    owner.context(),
+                    owner.deck(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
                 ),
@@ -120,7 +120,7 @@ impl Data {
     ) -> ViewId {
         let id = self.stage_map(owner, authority, address);
         assert_eq!(
-            unsafe { owner.advance_projection(id, Fast) },
+            unsafe { owner.advance_view(id, Fast) },
             Ok(ViewProgress::Active)
         );
         let observed = owner
@@ -131,7 +131,7 @@ impl Data {
             )
             .unwrap()
             .unwrap();
-        assert_eq!(observed.id, id.mapping());
+        assert_eq!(observed.id, id.memo());
         assert_eq!(observed.target.cell, cell);
         assert_eq!(
             observed.target.bytes,
@@ -153,7 +153,7 @@ impl Data {
                 authority,
                 bytes,
                 UseRequest::for_admitted(
-                    owner.context(),
+                    owner.deck(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
                 ),
@@ -209,9 +209,9 @@ static PEER_DATA: TurnLock<Option<(PublishedData, HoldingAccess<CellPermit>)>> =
     TurnLock::new(None);
 
 fn unmap(owner: &mut Custody<'_, '_>, id: ViewId) {
-    owner.nest().begin_unmap(id.mapping()).unwrap();
+    owner.nest().begin_unmap(id.memo()).unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(id, Fast) },
+        unsafe { owner.advance_view(id, Fast) },
         Ok(ViewProgress::Removed)
     );
     assert_eq!(
@@ -513,12 +513,12 @@ pub(super) fn start(
         .unwrap();
     assert_eq!(
         nest.inspect_deck(initial, Fast),
-        nest.observe_deck(owner.context())
+        nest.observe_deck(owner.deck())
     );
-    assert_eq!(INITIAL_CLOSE.original(), Ok(Some(owner.context())));
+    assert_eq!(INITIAL_CLOSE.original(), Ok(Some(owner.deck())));
     let owner = unsafe { (&mut *(&raw mut OWNER)).write(owner) };
     assert_eq!(owner.id(), next);
-    assert!(owner.observe_deck(owner.context()).unwrap().root.is_some());
+    assert!(owner.observe_deck(owner.deck()).unwrap().root.is_some());
     let outside = InternalAddress::new(ADDRESS + 3 * PAGE)
         .range(metal::model::ByteLength::new(PAGE))
         .unwrap();
@@ -538,7 +538,7 @@ pub(super) fn start(
 
 pub(super) fn map_peer(test: Peer) {
     let owner = unsafe { (&mut *(&raw mut OWNER)).assume_init_mut() };
-    assert_ne!(owner.id(), test.major.mapping().nest());
+    assert_ne!(owner.id(), test.major.memo().nest());
     let authority = PEER.grant(owner, &test.data);
     let ids = [0, 1, 2].map(|i| PEER.map(owner, test.data.cell, authority, ADDRESS + i * PAGE));
     for (i, id) in ids.iter().enumerate() {
@@ -550,23 +550,23 @@ pub(super) fn map_peer(test: Peer) {
                 .unwrap()
                 .unwrap()
                 .id,
-            id.mapping()
+            id.memo()
         );
-        assert_eq!(owner.nest().memo_view_counts(id.mapping()), Ok((1, 1)));
+        assert_eq!(owner.nest().memo_view_counts(id.memo()), Ok((1, 1)));
     }
     for id in [ids[1], ids[2]] {
-        owner.nest().begin_unmap(id.mapping()).unwrap();
+        owner.nest().begin_unmap(id.memo()).unwrap();
         assert_eq!(
-            unsafe { owner.advance_projection(id, Fast) },
+            unsafe { owner.advance_view(id, Fast) },
             Ok(ViewProgress::Removed)
         );
     }
     assert_eq!(
-        owner.nest().observe_memo(test.major.mapping()),
+        owner.nest().observe_memo(test.major.memo()),
         Err(nest::Error::Gone)
     );
     assert!(matches!(
-        owner.nest().next_memo_view(test.major.mapping(), None),
+        owner.nest().next_memo_view(test.major.memo(), None),
         Err(nest::Error::Gone)
     ));
     let word = ADDRESS as *mut u64;
@@ -592,7 +592,7 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
         )
         .unwrap()
         .unwrap();
-    let original = owner.context();
+    let original = owner.deck();
     let nest = unsafe { (&*(&raw const PEER_NEST)).assume_init_ref() };
     static mut OFFER: MaybeUninit<metal::memory::mmu::internal::Peer> = MaybeUninit::uninit();
     let processor = usize::from(smp::peer() == 0);
@@ -603,8 +603,10 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
         .unwrap();
     let mut associations = SharedAssociations::<2>::new();
     let offered = unsafe {
-        owner.share_installed_context::<3, 2, { PreparedSharedOffer::<3, 2>::turn_bound().unwrap() }>(
-            owner.prepare_shared_offer::<3, 2, _>(&mut associations).unwrap(),
+        owner.share_installed_deck::<3, 2, { PreparedSharedOffer::<3, 2>::turn_bound().unwrap() }>(
+            owner
+                .prepare_shared_offer::<3, 2, _>(&mut associations)
+                .unwrap(),
             processor,
             &mut *(&raw mut OFFER),
         )
@@ -618,7 +620,7 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
         .unwrap();
     assert!(matches!(
         unsafe {
-            owner.share_installed_context::<3, 2, { PreparedSharedOffer::<3, 2>::turn_bound().unwrap() }>(
+            owner.share_installed_deck::<3, 2, { PreparedSharedOffer::<3, 2>::turn_bound().unwrap() }>(
                 owner.prepare_shared_offer::<3, 2, _>(&mut associations).unwrap(),
                 next,
                 &mut *(&raw mut EXCESS),
@@ -634,7 +636,7 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
     let cold = PEER.stage_map(owner, authority, ADDRESS + 2 * PAGE);
     let pending = PEER.stage_map(owner, authority, ADDRESS + PAGE);
     assert_eq!(
-        unsafe { owner.advance_projection(pending, Fast) },
+        unsafe { owner.advance_view(pending, Fast) },
         Ok(ViewProgress::Pending)
     );
     static QUALIFIED_RESERVE: HoldingSlot<NestReserve> = HoldingSlot::new();
@@ -653,7 +655,7 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
         Err(nest::Error::Shut)
     ));
     assert_eq!(
-        unsafe { owner.advance_projection(pending, Fast) },
+        unsafe { owner.advance_view(pending, Fast) },
         Ok(ViewProgress::Pending)
     );
     assert_eq!(
@@ -664,13 +666,13 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
     assert!(offered.returned());
     for id in [pending, cold, active] {
         assert_eq!(
-            unsafe { owner.advance_projection(id, Fast) },
+            unsafe { owner.advance_view(id, Fast) },
             Ok(ViewProgress::Removed)
         );
     }
     owner.nest().close_deck(original).unwrap();
     assert!((0..(CAPACITY * 8 + 16)).any(|_| {
-        unsafe { owner.advance_installed_context_retirement(original, Fast) }.unwrap()
+        unsafe { owner.advance_installed_deck_retirement(original, Fast) }.unwrap()
             == Progress::Retired
     }));
     assert_eq!(
@@ -743,17 +745,17 @@ pub(super) fn protect_during_close(
         .begin_protect_observed(view, 1, Rights::READ, None, &RESULT, Fast)
         .unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(view, Fast) },
+        unsafe { owner.advance_view(view, Fast) },
         Ok(ViewProgress::Pending)
     );
     owner.qualification().close().unwrap();
     assert_eq!(
-        owner.observe_deck(owner.context()).unwrap().phase,
+        owner.observe_deck(owner.deck()).unwrap().phase,
         nest::Phase::Living
     );
     assert_eq!(RESULT.observe(request), Ok(None));
     assert_eq!(
-        unsafe { owner.advance_projection(view, Fast) },
+        unsafe { owner.advance_view(view, Fast) },
         Ok(ViewProgress::Pending)
     );
     assert_eq!(owner.nest().observe_view(view).unwrap().revision, 1);
@@ -788,7 +790,7 @@ pub(super) fn protect_during_close(
     shared_peers::advance(1, PeerStep::ReturnClosed);
     assert!(claimed.returned());
     assert_eq!(
-        unsafe { owner.advance_projection(view, Fast) },
+        unsafe { owner.advance_view(view, Fast) },
         Ok(ViewProgress::Removed)
     );
     let result = nest::ProtectOutcome::Withdrawn(request);

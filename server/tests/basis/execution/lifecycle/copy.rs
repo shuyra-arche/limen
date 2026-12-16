@@ -48,7 +48,7 @@ pub(super) unsafe fn initialize() -> &'static PayloadSlot {
         (&mut *(&raw mut FLAT)).write(FlatStorage::new(&mut *(&raw mut HOLDINGS)).unwrap())
     };
     let cell = unsafe {
-        (&mut *(&raw mut CELL)).write(CellStorage::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut CELL)).write(CellStorage::for_general(&mut *(&raw mut ACCESSES)).unwrap())
     };
     unsafe {
         (&mut *(&raw mut PAYLOAD)).write(PayloadSlot::new(

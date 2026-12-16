@@ -36,7 +36,7 @@ impl CustodyPosition {
     pub(crate) fn new(deck: DeckId, slot: Slot) -> Self {
         Self { deck, slot }
     }
-    pub fn context(self) -> DeckId {
+    pub fn deck(self) -> DeckId {
         self.deck
     }
 }
@@ -117,13 +117,13 @@ impl super::State {
         Ok(self.deck_record(id)?.view_head)
     }
     pub(super) fn link_deck_view(&mut self, id: super::ViewId) -> Option<super::ViewId> {
-        let deck = self.deck_record(id.context()).expect("retained Deck");
+        let deck = self.deck_record(id.deck()).expect("retained Deck");
         deck.views += 1;
         deck.view_head.replace(id)
     }
 
     pub(super) fn unlink_deck_view(&mut self, id: super::ViewId, next: Option<super::ViewId>) {
-        let deck = self.deck_record(id.context()).expect("retained Deck");
+        let deck = self.deck_record(id.deck()).expect("retained Deck");
         if deck.view_head == Some(id) {
             deck.view_head = next;
         }
@@ -156,7 +156,7 @@ impl Nest {
         self.state.acquire(|state| {
             let head = state.deck_view(id)?;
             let Some(cursor) = after else { return Ok(head) };
-            if cursor.context() != id {
+            if cursor.deck() != id {
                 return Err(Error::Scope);
             }
             state.next_deck_view_link(cursor)

@@ -44,7 +44,7 @@ enum Granted {
     Copy(HoldingAccess<Permit>),
     Inspect(HoldingAccess<UnitPermit>),
     Observe(HoldingAccess<ShutPermit>),
-    Context(HoldingAccess<DeckPermit>),
+    Deck(HoldingAccess<DeckPermit>),
 }
 
 impl Granted {
@@ -61,7 +61,7 @@ impl Granted {
             Self::Copy(holding) => prepare_grant(holding, held, target, earlier, destination),
             Self::Inspect(holding) => prepare_grant(holding, held, target, earlier, destination),
             Self::Observe(holding) => prepare_grant(holding, held, target, earlier, destination),
-            Self::Context(holding) => prepare_grant(holding, held, target, earlier, destination),
+            Self::Deck(holding) => prepare_grant(holding, held, target, earlier, destination),
         };
         Ok(prepare?)
     }
@@ -127,13 +127,13 @@ impl WaitSource<'_> {
             }
             Self::NestAccessible {
                 nest,
-                projection,
+                view,
                 revision,
                 permit,
             } => Pending::Nest(
                 NestCondition::Accessible {
                     nest,
-                    projection: *projection,
+                    view: *view,
                     revision: *revision,
                 },
                 permit.discover()?,
@@ -149,7 +149,7 @@ impl WaitSource<'_> {
                 },
                 permit.discover()?,
             ),
-            Self::FlatHolding(request) => Pending::Flat(FlatReceipt::Holding(*request)),
+            Self::FlatSlot(request) => Pending::Flat(FlatReceipt::Slot(*request)),
             Self::FlatMaintenance(request) => Pending::Flat(FlatReceipt::Maintenance(*request)),
             Self::CellQuiescent(observation) => Pending::Cell(*observation),
         });
@@ -258,11 +258,11 @@ impl Pending {
                 let holding = authority.holding(held)?;
                 let permit = holding.resolve(held)?;
                 if !permit.rights.contains(DeckOperation::Inspect)
-                    || permit.id != source.context(held)?
+                    || permit.id != source.deck(held)?
                 {
                     return Err(Error::Denied);
                 }
-                Granted::Context(holding)
+                Granted::Deck(holding)
             }
         })
     }

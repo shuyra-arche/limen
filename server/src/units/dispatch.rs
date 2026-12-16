@@ -247,8 +247,7 @@ impl Dispatch {
                 let entered = entry::enter_local(units, room, set, terminal, |origin| {
                     let matches = |root: &crate::entry::boot::KernelRoot| {
                         let binding = root.custody.execution_binding();
-                        binding.original.id == origin.original.id
-                            && binding.context() == origin.context()
+                        binding.original.id == origin.original.id && binding.deck() == origin.deck()
                     };
                     if let Some(first) =
                         user.as_deref_mut().filter(|root| !closing && matches(root))

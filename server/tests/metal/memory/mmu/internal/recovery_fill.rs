@@ -20,7 +20,7 @@ pub(super) struct Fill<'a> {
     pub select: RecoveryHolding,
     pub bytes: ByteRange,
     pub page: PageOffset,
-    pub context: limen_server::basis::nest::DeckId,
+    pub deck: limen_server::basis::nest::DeckId,
     #[cfg(target_arch = "riscv64")]
     pub peer: limen_server::basis::nest::DeckId,
     pub qualification: limen_server::basis::nest::QualificationId,
@@ -46,14 +46,13 @@ impl Fill<'_> {
         cell_authority::root(supply, &object, input.authority.pend_id())
             .reclaim(Fast)
             .unwrap();
-        let request = |context| {
-            cell::UseRequest::for_admitted(context, self.qualification, Rights::READ_WRITE)
-        };
+        let request =
+            |deck| cell::UseRequest::for_admitted(deck, self.qualification, Rights::READ_WRITE);
         let (primary, _) = object
             .issue_access(
                 RootSupply::new(supply, &RECOVERED_PRIMARY),
                 self.bytes,
-                request(self.context),
+                request(self.deck),
                 Fast,
             )
             .unwrap();
@@ -106,7 +105,7 @@ impl Fill<'_> {
             current,
             settlement_release,
             page,
-            context,
+            deck,
             bytes,
             control,
             ..
@@ -151,7 +150,7 @@ impl Fill<'_> {
             object.issue_access(
                 RootSupply::new(supply, &RECOVERED_PRIMARY),
                 bytes,
-                cell::UseRequest::for_admitted(context, self.qualification, Rights::READ),
+                cell::UseRequest::for_admitted(deck, self.qualification, Rights::READ),
                 Fast
             ),
             Err(cell::Error::Shut)
@@ -193,7 +192,7 @@ impl Fill<'_> {
             authority,
             select,
             bytes,
-            context,
+            deck,
             current,
             ..
         } = *self;
@@ -226,7 +225,7 @@ impl Fill<'_> {
                 &select,
                 input.authority,
                 bytes,
-                cell::UseRequest::for_admitted(context, self.qualification, Rights::READ),
+                cell::UseRequest::for_admitted(deck, self.qualification, Rights::READ),
                 &NATIVE_ACCESS,
                 Fast
             )
@@ -250,7 +249,7 @@ impl Fill<'_> {
             object.issue_access(
                 RootSupply::new(supply, &RECOVERED_PRIMARY),
                 bytes,
-                cell::UseRequest::for_admitted(context, self.qualification, Rights::READ),
+                cell::UseRequest::for_admitted(deck, self.qualification, Rights::READ),
                 Fast
             ),
             Err(cell::Error::Shut)

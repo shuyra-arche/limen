@@ -30,14 +30,14 @@ fn project_position(state: &mut State, request: ProjectRequest) -> Result<Projec
 }
 
 impl Custody {
-    /// Project one page of an existing ordinary Mapping. The closed physical
-    /// audience and the Context grant join the original Nest, target Cell,
+    /// Project one page of an existing ordinary Memo. The closed physical
+    /// audience and the Deck grant join the original Nest, target Cell,
     /// descriptor and any Span branch before publication. A subsequent
     /// projected bind independently checks all those gates and the source.
     pub fn project_qualified(
         &mut self,
-        mapping: MemoId,
-        context: DeckId,
+        memo: MemoId,
+        deck: DeckId,
         permit: HoldingAccess<DeckPermit>,
         qualification: &'static Qualification,
         receiver: &'static UseReceiver,
@@ -45,11 +45,11 @@ impl Custody {
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         self.project_audience(
-            mapping,
-            context,
+            memo,
+            deck,
             permit,
             qualification,
-            PierAudience::qualified(context, qualification.id()),
+            PierAudience::qualified(deck, qualification.id()),
             receiver,
             access,
             mode,
@@ -59,8 +59,8 @@ impl Custody {
     /// Select one original physical isolation group.
     pub fn project(
         &mut self,
-        mapping: MemoId,
-        context: DeckId,
+        memo: MemoId,
+        deck: DeckId,
         permit: HoldingAccess<DeckPermit>,
         source: &'static RequesterSlot,
         receiver: &'static UseReceiver,
@@ -69,11 +69,11 @@ impl Custody {
     ) -> Result<ViewId, Error> {
         source.while_admitting(|| {
             self.project_audience(
-                mapping,
-                context,
+                memo,
+                deck,
                 permit,
                 source.qualification(),
-                PierAudience::slot(context, source.id()),
+                PierAudience::slot(deck, source.id()),
                 receiver,
                 access,
                 mode,
@@ -84,8 +84,8 @@ impl Custody {
     /// The original prepaid association must stay current through publication.
     pub fn project_reserved(
         &mut self,
-        mapping: MemoId,
-        context: DeckId,
+        memo: MemoId,
+        deck: DeckId,
         permit: HoldingAccess<DeckPermit>,
         source: &'static RequesterSlot,
         reservation: LinkId,
@@ -93,13 +93,13 @@ impl Custody {
         access: UseId,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
-        if reservation.source() != source.id() || reservation.context() != context {
+        if reservation.source() != source.id() || reservation.deck() != deck {
             return Err(Error::Scope);
         }
         source.while_reserved(reservation, || {
             self.project_audience(
-                mapping,
-                context,
+                memo,
+                deck,
                 permit,
                 source.qualification(),
                 PierAudience::link(reservation),
@@ -112,8 +112,8 @@ impl Custody {
 
     fn project_audience(
         &mut self,
-        mapping: MemoId,
-        context: DeckId,
+        memo: MemoId,
+        deck: DeckId,
         permit: HoldingAccess<DeckPermit>,
         qualification: &'static Qualification,
         audience: PierAudience,
@@ -122,7 +122,7 @@ impl Custody {
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         let binding = self.locator();
-        if mapping.nest() != self.id() || context.nest() != self.id() {
+        if memo.nest() != self.id() || deck.nest() != self.id() {
             return Err(Error::Scope);
         }
         let input = receiver.discover_access(access).map_err(Error::Cell)?;
@@ -133,8 +133,8 @@ impl Custody {
             _ => return Err(Error::Scope),
         };
         let request = ProjectRequest {
-            memo: mapping,
-            deck: context,
+            memo,
+            deck,
             rights: input.rights(),
             permit,
         };
@@ -148,11 +148,11 @@ impl Custody {
         {
             return Err(Error::Scope);
         }
-        if context != self.context() {
+        if deck != self.deck() {
             return Err(Error::Scope);
         }
         let local = self.position();
-        let custody_position = CustodyPosition::new(context, local);
+        let custody_position = CustodyPosition::new(deck, local);
         let material = &mut self.payload;
         let custody = &mut material.native;
         let work = &mut material.effects;
@@ -189,7 +189,7 @@ impl Custody {
             }
             plan.acquire(mode, |held| {
                 crate::cross::custody::view::publish_project(
-                    DeckLocator::candidate(binding.slot, context),
+                    DeckLocator::candidate(binding.slot, deck),
                     request,
                     relation,
                     &input,
@@ -227,8 +227,8 @@ impl Custody {
     }
 
     /// Inspect the closed physical audience for this original device view.
-    pub fn projection_requester(&self, id: ViewId) -> Result<PierId, Error> {
-        if id.context() != self.context() {
+    pub fn view_pier(&self, id: ViewId) -> Result<PierId, Error> {
+        if id.deck() != self.deck() {
             return Err(Error::Scope);
         }
         self.locator().state().acquire(|state| {
@@ -239,17 +239,13 @@ impl Custody {
 
     /// Check continuous admission or remove the original offline descriptor
     /// and settle just its physical access. Partial retirement stays in the
-    /// original Context position until the final joint settlement succeeds.
-    pub fn advance_projection(
-        &mut self,
-        id: ViewId,
-        mode: TurnMode,
-    ) -> Result<ViewProgress, Error> {
+    /// original Deck position until the final joint settlement succeeds.
+    pub fn advance_view(&mut self, id: ViewId, mode: TurnMode) -> Result<ViewProgress, Error> {
         let binding = self.locator();
-        if id.mapping().nest() != self.id() {
+        if id.memo().nest() != self.id() {
             return Err(Error::Scope);
         }
-        if id.context() != self.context() {
+        if id.deck() != self.deck() {
             return Err(Error::Scope);
         }
         let material = &mut self.payload;
@@ -289,7 +285,7 @@ impl Custody {
         }
         let ticket = EffectTicket {
             slot: effect_slot().expect("external leaf position"),
-            projection: id,
+            view: id,
         };
         let mut storage = effects.borrow();
         let mut lease = storage.lease(ticket)?;
@@ -342,8 +338,8 @@ impl Custody {
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         let binding = self.locator();
-        let context = reservation.context();
-        if context.nest() != binding.id() || reservation.source() != source.id() {
+        let deck = reservation.deck();
+        if deck.nest() != binding.id() || reservation.source() != source.id() {
             return Err(Error::Scope);
         }
         let input = receiver.discover_access(access).map_err(Error::Cell)?;
@@ -355,11 +351,11 @@ impl Custody {
             Rights::WRITE => LeafAccess::Write,
             _ => return Err(Error::Scope),
         };
-        if context != self.context() {
+        if deck != self.deck() {
             return Err(Error::Scope);
         }
         let local = self.position();
-        let custody_position = CustodyPosition::new(context, local);
+        let custody_position = CustodyPosition::new(deck, local);
         let material = &mut self.payload;
         let custody = &mut material.native;
         let work = &mut material.effects;
@@ -391,12 +387,12 @@ impl Custody {
                 if !management
                     .resolve(held)
                     .map_err(Error::Pend)?
-                    .owns(context.nest())
+                    .owns(deck.nest())
                 {
                     return Err(Error::Scope);
                 }
                 crate::cross::custody::view::publish_map(
-                    DeckLocator::candidate(binding.slot, context),
+                    DeckLocator::candidate(binding.slot, deck),
                     Placement::Standalone,
                     range,
                     &input,

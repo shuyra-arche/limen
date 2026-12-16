@@ -128,7 +128,7 @@ impl super::State {
         self.address.memos.publish(
             position,
             Memo {
-                id: id.mapping(),
+                id: id.memo(),
                 target,
                 placement,
                 range,

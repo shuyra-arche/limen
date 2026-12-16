@@ -193,7 +193,7 @@ impl Prepared {
             }
             Self::Nest(source) => Link::Nest {
                 source,
-                grant: grant.expect("original Context INSPECT use"),
+                grant: grant.expect("original Deck INSPECT use"),
             },
             Self::Flat(receipt) => Link::Flat(receipt),
             Self::Cell(observation) => Link::Cell(observation),
@@ -323,9 +323,9 @@ impl Route<ShutObservationLocator, Registration> {
     pub(in crate::cross::park) fn probe(
         &self,
         plan: &mut TurnPlan<'_, '_>,
-        projection: &mut Option<ViewAdmission>,
+        view: &mut Option<ViewAdmission>,
     ) -> Result<(), Error> {
-        self.source().probe(plan, projection)
+        self.source().probe(plan, view)
     }
 
     pub(in crate::cross::park) fn condition(

@@ -39,8 +39,8 @@ use {
             flat::{
                 self, CareCopy, CareOutcome, CareReceipt, CareReceiver, CareRequest, CareRequestId,
                 CareRequestState, CareResult, CareSlice, CareZero, Flat, FlatDelete, FlatIssuer,
-                FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt, HoldingOperation,
-                HoldingRequest, HoldingRequestId, HoldingResult, Phase as FlatPhase, SlotStorage,
+                FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt, Phase as FlatPhase,
+                SlotOperation, SlotRequest, SlotRequestId, SlotResult, SlotStorage,
             },
             nest::{self, NestReserve, RevocationProgress, ViewId, ViewPhase, ViewProgress},
             pend::{self, HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
@@ -109,8 +109,8 @@ static RIGHT_TRANSFER: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static REISSUE_HOLD: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static REISSUE_TRANSFER: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static REISSUE_RELEASE: HoldingSlot<FlatPermit> = HoldingSlot::new();
-static HOLDING_REQUEST: HoldingRequest = HoldingRequest::new();
-static TRANSFER_REPLAY: HoldingRequest = HoldingRequest::new();
+static HOLDING_REQUEST: SlotRequest = SlotRequest::new();
+static TRANSFER_REPLAY: SlotRequest = SlotRequest::new();
 static DATA_CONTROL: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static DATA_SUCCESSOR: HoldingSlot<FlatPermit> = HoldingSlot::new();
 static CONTROL_PATH: [HoldingSlot<FlatPermit>; 3] = [const { HoldingSlot::new() }; 3];
@@ -190,7 +190,7 @@ fn retire_flat(
     assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
 }
 
-fn settle_holding(ticket: HoldingRequestId, expected: Option<HoldingResult>) {
+fn settle_holding(ticket: SlotRequestId, expected: Option<SlotResult>) {
     let receipt = ticket.receipt().unwrap();
     assert_eq!(receipt.map(|receipt| receipt.result), expected);
     if let Some(receipt) = receipt {
@@ -209,7 +209,7 @@ fn hold(
 ) -> Result<HeldAt, flat::Error> {
     let ticket = HOLDING_REQUEST
         .prepare(
-            HoldingOperation::HoldShared {
+            SlotOperation::HoldShared {
                 target: flat.id(),
                 at,
                 hold: grant.reference(),
@@ -220,7 +220,7 @@ fn hold(
         )
         .unwrap();
     let result = flat.hold_shared(at, source, cell, grant, ticket, Fast);
-    settle_holding(ticket, result.ok().map(HoldingResult::Held));
+    settle_holding(ticket, result.ok().map(SlotResult::Held));
     result
 }
 
@@ -234,7 +234,7 @@ fn transfer(
 ) -> Result<HeldAt, flat::Error> {
     let ticket = HOLDING_REQUEST
         .prepare(
-            HoldingOperation::Transfer {
+            SlotOperation::Transfer {
                 source,
                 transfer: grant.reference(),
                 target: target.id(),
@@ -245,7 +245,7 @@ fn transfer(
         )
         .unwrap();
     let result = flat.transfer(source, target, at, grant, hold, ticket, Fast);
-    settle_holding(ticket, result.ok().map(HoldingResult::Transferred));
+    settle_holding(ticket, result.ok().map(SlotResult::Transferred));
     result
 }
 
@@ -258,7 +258,7 @@ fn release(
 ) -> Result<(), flat::Error> {
     let ticket = HOLDING_REQUEST
         .prepare(
-            HoldingOperation::Release {
+            SlotOperation::Release {
                 source: held,
                 release: grant.reference(),
                 receiver: returning,
@@ -269,7 +269,7 @@ fn release(
     let result = flat.release(held, returning, grant, ticket, Fast);
     settle_holding(
         ticket,
-        result.ok().map(|()| HoldingResult::Released { held, cell }),
+        result.ok().map(|()| SlotResult::Released { held, cell }),
     );
     result
 }
@@ -341,7 +341,7 @@ unsafe fn check_denied_audience(
             authority,
             bytes,
             cell::UseRequest::for_admitted(
-                owner.context(),
+                owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
             ),
@@ -505,7 +505,7 @@ unsafe fn check_translations(
     let balance = allowance.balance().unwrap();
     let slot: &'static CellStorage = unsafe {
         (&mut *(&raw mut DATA_CELL))
-            .write(CellStorage::for_ordinary(&mut *(&raw mut DATA_ACCESSES)).unwrap())
+            .write(CellStorage::for_general(&mut *(&raw mut DATA_ACCESSES)).unwrap())
     };
     metal::boot::treaty::write("BEGIN ordinary cell publication\n");
     let (home, object, cell, allocation) = unsafe {
@@ -525,7 +525,7 @@ unsafe fn check_translations(
     metal::boot::treaty::write("PASS ordinary cell publication\n");
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(LENGTH)).unwrap();
     let request = cell::UseRequest::for_admitted(
-        owner.context(),
+        owner.deck(),
         owner.qualification().id(),
         Rights::READ_WRITE,
     );
@@ -535,7 +535,7 @@ unsafe fn check_translations(
                 RootSupply::new(supply, &TRANSLATION_PHYSICAL),
                 bytes,
                 cell::UseRequest::for_admitted(
-                    owner.context(),
+                    owner.deck(),
                     owner.qualification().id(),
                     Rights::READ_EXECUTE,
                 ),
@@ -614,7 +614,7 @@ unsafe fn check_translations(
             other.unwrap_or(authority),
             bytes,
             cell::UseRequest::for_admitted(
-                other_context.unwrap_or(owner.context()),
+                other_context.unwrap_or(owner.deck()),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
             ),
@@ -625,11 +625,7 @@ unsafe fn check_translations(
         .prepare(
             authority,
             bytes,
-            cell::UseRequest::for_admitted(
-                owner.context(),
-                owner.qualification().id(),
-                Rights::READ,
-            ),
+            cell::UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast,
         )
         .unwrap();
@@ -837,9 +833,9 @@ unsafe fn check_translations(
     assert_eq!(FIRST_ACCESS.observe(), Ok(None));
     let first_projection = mapping;
     let accepted = owner.nest().observe_view(first_projection).unwrap();
-    assert_eq!(first_projection.mapping(), mapping.mapping());
-    assert_eq!(first_projection.context(), owner.context());
-    assert_eq!(first_projection.context().nest(), owner.id());
+    assert_eq!(first_projection.memo(), mapping.memo());
+    assert_eq!(first_projection.deck(), owner.deck());
+    assert_eq!(first_projection.deck().nest(), owner.id());
     assert_eq!(accepted.phase, ViewPhase::Installing);
     assert_eq!(accepted.access, first);
     assert_eq!(accepted.rights, Rights::READ_WRITE);
@@ -862,7 +858,7 @@ unsafe fn check_translations(
     // Cancel after the first real leaf was made, but before the second.
     // The full address range and the accepted physical use remain occupied.
     assert_eq!(
-        unsafe { owner.advance_projection(first_projection, Fast) },
+        unsafe { owner.advance_view(first_projection, Fast) },
         Ok(ViewProgress::Pending)
     );
     assert_eq!(
@@ -886,7 +882,7 @@ unsafe fn check_translations(
         .unproject(first_projection, accepted.revision)
         .unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(first_projection, Fast) },
+        unsafe { owner.advance_view(first_projection, Fast) },
         Ok(ViewProgress::Pending)
     );
     assert_eq!(
@@ -902,7 +898,7 @@ unsafe fn check_translations(
     );
     assert!(cancelled.is_none());
     assert_eq!(
-        unsafe { owner.advance_projection(first_projection, Fast) },
+        unsafe { owner.advance_view(first_projection, Fast) },
         Ok(ViewProgress::Removed)
     );
     assert_eq!(
@@ -914,7 +910,7 @@ unsafe fn check_translations(
             authority,
             bytes,
             cell::UseRequest::for_admitted(
-                owner.context(),
+                owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
             ),
@@ -924,11 +920,11 @@ unsafe fn check_translations(
     let complete = unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, first, Fast) }.unwrap();
     assert_ne!(complete, mapping);
     assert_eq!(
-        unsafe { owner.advance_projection(complete, Fast) },
+        unsafe { owner.advance_view(complete, Fast) },
         Ok(ViewProgress::Pending)
     );
     assert_eq!(
-        unsafe { owner.advance_projection(complete, Fast) },
+        unsafe { owner.advance_view(complete, Fast) },
         Ok(ViewProgress::Active)
     );
     let mapping = complete;
@@ -975,13 +971,13 @@ unsafe fn check_translations(
         Err(nest::Error::Busy)
     );
     assert_eq!(
-        unsafe { owner.advance_projection(projection, Fast) },
+        unsafe { owner.advance_view(projection, Fast) },
         Ok(ViewProgress::Pending)
     );
     assert_eq!(unsafe { descriptor(left, address) }, 0);
     assert_ne!(unsafe { descriptor(right, address + PAGE) }, 0);
     assert_eq!(
-        unsafe { owner.advance_projection(projection, Fast) },
+        unsafe { owner.advance_view(projection, Fast) },
         Ok(ViewProgress::Pending)
     );
     // The entire original range is broken before even the first Make.
@@ -997,7 +993,7 @@ unsafe fn check_translations(
         Err(nest::Error::Busy)
     );
     assert_eq!(
-        unsafe { owner.advance_projection(projection, Fast) },
+        unsafe { owner.advance_view(projection, Fast) },
         Ok(ViewProgress::Pending)
     );
     read_only(address, physical.start(), unsafe {
@@ -1005,7 +1001,7 @@ unsafe fn check_translations(
     });
     assert_eq!(unsafe { descriptor(right, address + PAGE) }, 0);
     assert_eq!(
-        unsafe { owner.advance_projection(projection, Fast) },
+        unsafe { owner.advance_view(projection, Fast) },
         Ok(ViewProgress::Active)
     );
     let after = owner.nest().observe_view(projection).unwrap();
@@ -1040,7 +1036,7 @@ unsafe fn check_translations(
     store(address + PAGE, adjacent);
     assert_eq!(load(address), written);
     assert_eq!(load(address + PAGE), adjacent);
-    owner.nest().begin_unmap(mapping.mapping()).unwrap();
+    owner.nest().begin_unmap(mapping.memo()).unwrap();
     assert_eq!(
         owner.nest().observe_view(projection).unwrap().phase,
         ViewPhase::Removing
@@ -1054,7 +1050,7 @@ unsafe fn check_translations(
     );
     assert!(retired.is_none());
     assert_eq!(
-        unsafe { owner.advance_projection(projection, Fast) },
+        unsafe { owner.advance_view(projection, Fast) },
         Ok(ViewProgress::Pending)
     );
     assert_eq!(
@@ -1068,7 +1064,7 @@ unsafe fn check_translations(
         Err(cell::Error::Scope)
     );
     assert_eq!(
-        unsafe { owner.advance_projection(projection, Fast) },
+        unsafe { owner.advance_view(projection, Fast) },
         Ok(ViewProgress::Removed)
     );
     assert_eq!(
@@ -1098,7 +1094,7 @@ unsafe fn check_translations(
             authority,
             bytes,
             cell::UseRequest::for_admitted(
-                owner.context(),
+                owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
             ),
@@ -1107,11 +1103,11 @@ unsafe fn check_translations(
         .unwrap();
     let changed = unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, fresh, Fast) }.unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(changed, Fast) },
+        unsafe { owner.advance_view(changed, Fast) },
         Ok(ViewProgress::Pending)
     );
     assert_eq!(
-        unsafe { owner.advance_projection(changed, Fast) },
+        unsafe { owner.advance_view(changed, Fast) },
         Ok(ViewProgress::Active)
     );
     let projection = changed;
@@ -1122,7 +1118,7 @@ unsafe fn check_translations(
     );
     for _ in 0..3 {
         assert_eq!(
-            unsafe { owner.advance_projection(projection, Fast) },
+            unsafe { owner.advance_view(projection, Fast) },
             Ok(ViewProgress::Pending)
         );
     }
@@ -1130,9 +1126,9 @@ unsafe fn check_translations(
         descriptor(left, address)
     });
     assert_eq!(unsafe { descriptor(right, address + PAGE) }, 0);
-    owner.nest().begin_unmap(changed.mapping()).unwrap();
+    owner.nest().begin_unmap(changed.memo()).unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(projection, Fast) },
+        unsafe { owner.advance_view(projection, Fast) },
         Ok(ViewProgress::Pending)
     );
     let closing = owner.nest().observe_view(projection).unwrap();
@@ -1146,7 +1142,7 @@ unsafe fn check_translations(
         Err(cell::Error::Scope)
     );
     assert_eq!(
-        unsafe { owner.advance_projection(projection, Fast) },
+        unsafe { owner.advance_view(projection, Fast) },
         Ok(ViewProgress::Removed)
     );
     assert_eq!(
@@ -1160,15 +1156,15 @@ unsafe fn check_translations(
         unsafe { owner.map(span, virtual_address, &SECOND_ACCESS, second, Fast) }.unwrap();
     assert_ne!(mapping, replacement);
     assert_eq!(
-        owner.nest().begin_unmap(mapping.mapping()),
+        owner.nest().begin_unmap(mapping.memo()),
         Err(nest::Error::Gone)
     );
     assert_eq!(
-        unsafe { owner.advance_projection(replacement, Fast) },
+        unsafe { owner.advance_view(replacement, Fast) },
         Ok(ViewProgress::Pending)
     );
     assert_eq!(
-        unsafe { owner.advance_projection(replacement, Fast) },
+        unsafe { owner.advance_view(replacement, Fast) },
         Ok(ViewProgress::Active)
     );
     assert_eq!(load(address), written);
@@ -1221,7 +1217,7 @@ unsafe fn check_translations(
         ViewPhase::Active
     );
     assert_eq!(
-        unsafe { owner.advance_projection(projection, Fast) },
+        unsafe { owner.advance_view(projection, Fast) },
         Ok(ViewProgress::Active)
     );
     revoker.revoke().unwrap();
@@ -1240,7 +1236,7 @@ unsafe fn check_translations(
     // Even before the ancestor's discovery cursor reaches this projection,
     // a fresh native step retires it and cannot report the old access Active.
     assert_eq!(
-        unsafe { owner.advance_projection(projection, Fast) },
+        unsafe { owner.advance_view(projection, Fast) },
         Ok(ViewProgress::Pending)
     );
     assert_eq!(
@@ -1292,7 +1288,7 @@ unsafe fn check_translations(
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(late)));
     assert_eq!(owner.finish_release_span(span), Err(nest::Error::Busy));
     assert_eq!(
-        unsafe { owner.advance_projection(projection, Fast) },
+        unsafe { owner.advance_view(projection, Fast) },
         Ok(ViewProgress::Removed)
     );
     owner.finish_release_span(span).unwrap();
@@ -1479,7 +1475,7 @@ unsafe fn check_cell_closure(
         .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
     let request = cell::UseRequest::for_admitted(
-        owner.context(),
+        owner.deck(),
         owner.qualification().id(),
         Rights::READ_WRITE,
     );
@@ -1517,11 +1513,11 @@ unsafe fn check_cell_closure(
     );
     let projection = mapping;
     assert_eq!(
-        unsafe { owner.advance_projection(projection, Fast) },
+        unsafe { owner.advance_view(projection, Fast) },
         Ok(ViewProgress::Pending)
     );
     assert_eq!(
-        unsafe { owner.advance_projection(projection, Fast) },
+        unsafe { owner.advance_view(projection, Fast) },
         Ok(ViewProgress::Active)
     );
     // Populate real bytes through the admitted hardware translation.
@@ -1535,12 +1531,12 @@ unsafe fn check_cell_closure(
         .unwrap();
     for _ in 0..3 {
         assert_eq!(
-            unsafe { owner.advance_projection(projection, Fast) },
+            unsafe { owner.advance_view(projection, Fast) },
             Ok(ViewProgress::Pending)
         );
     }
     assert_eq!(
-        unsafe { owner.advance_projection(projection, Fast) },
+        unsafe { owner.advance_view(projection, Fast) },
         Ok(ViewProgress::Active)
     );
     assert_eq!(load(address), 0x5678);
@@ -1690,7 +1686,7 @@ unsafe fn check_cell_closure(
     let destination = PageOffset::new(3);
     let original_transfer = TRANSFER_REPLAY
         .prepare(
-            HoldingOperation::Transfer {
+            SlotOperation::Transfer {
                 source: holding,
                 transfer: left_transfer.reference(),
                 target: right.id(),
@@ -1761,7 +1757,7 @@ unsafe fn check_cell_closure(
         ),
         Err(flat::Error::Scope)
     );
-    settle_holding(original_transfer, Some(HoldingResult::Transferred(moved)));
+    settle_holding(original_transfer, Some(SlotResult::Transferred(moved)));
     left_transfer.release().unwrap();
     flat_authority::root(flat_supply, &left_publication, left_transfer.pend_id())
         .reclaim(Fast)
@@ -1832,7 +1828,7 @@ unsafe fn check_cell_closure(
     );
     for _ in 0..3 {
         assert_eq!(
-            unsafe { owner.advance_projection(projection, Fast) },
+            unsafe { owner.advance_view(projection, Fast) },
             Ok(ViewProgress::Pending)
         );
     }
@@ -1870,18 +1866,14 @@ unsafe fn check_cell_closure(
         FIRST_ACCESS.prepare(
             authority,
             bytes,
-            cell::UseRequest::for_admitted(
-                owner.context(),
-                owner.qualification().id(),
-                Rights::READ
-            ),
+            cell::UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast
         ),
         Err(cell::Error::Shut)
     );
     // Before any discovery handoff, closure wins over the remaining Make.
     assert_eq!(
-        unsafe { owner.advance_projection(projection, Fast) },
+        unsafe { owner.advance_view(projection, Fast) },
         Ok(ViewProgress::Pending)
     );
     assert_eq!(unsafe { descriptor(tables[1], address + PAGE) }, 0);
@@ -1944,7 +1936,7 @@ unsafe fn check_cell_closure(
         Err(cell::Error::Access)
     );
     assert_eq!(
-        unsafe { owner.advance_projection(projection, Fast) },
+        unsafe { owner.advance_view(projection, Fast) },
         Ok(ViewProgress::Removed)
     );
     assert_eq!(
@@ -2185,11 +2177,7 @@ unsafe fn check_maintenance(
         FIRST_ACCESS.prepare(
             authority,
             bytes,
-            cell::UseRequest::for_admitted(
-                owner.context(),
-                owner.qualification().id(),
-                Rights::READ
-            ),
+            cell::UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast
         ),
         Err(cell::Error::Shut)
@@ -2256,7 +2244,7 @@ unsafe fn check_maintenance(
         Ok(CarePhase::Draining { next: 2 })
     );
     assert_eq!(
-        unsafe { owner.advance_projection(projection, Fast) },
+        unsafe { owner.advance_view(projection, Fast) },
         Ok(ViewProgress::Pending)
     );
     assert_eq!(
@@ -2270,7 +2258,7 @@ unsafe fn check_maintenance(
         Err(nest::Error::Conflict)
     );
     assert_eq!(
-        unsafe { owner.advance_projection(projection, Fast) },
+        unsafe { owner.advance_view(projection, Fast) },
         Ok(ViewProgress::Removed)
     );
     assert_eq!(
@@ -2329,11 +2317,7 @@ unsafe fn check_maintenance(
         .prepare(
             authority,
             bytes,
-            cell::UseRequest::for_admitted(
-                owner.context(),
-                owner.qualification().id(),
-                Rights::READ,
-            ),
+            cell::UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast,
         )
         .unwrap();
@@ -2342,7 +2326,7 @@ unsafe fn check_maintenance(
             authority,
             bytes,
             cell::UseRequest::for_admitted(
-                owner.context(),
+                owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
             ),
@@ -2365,11 +2349,11 @@ unsafe fn check_maintenance(
     .unwrap();
     assert_ne!(next, mapping);
     assert_eq!(
-        unsafe { owner.advance_projection(next, Fast) },
+        unsafe { owner.advance_view(next, Fast) },
         Ok(ViewProgress::Pending)
     );
     assert_eq!(
-        unsafe { owner.advance_projection(next, Fast) },
+        unsafe { owner.advance_view(next, Fast) },
         Ok(ViewProgress::Active)
     );
     assert_eq!(flat.inspect(held.start), Ok(Some(before)));
@@ -2442,7 +2426,7 @@ unsafe fn check_copy_and_zero(
     metal::boot::treaty::write("BEGIN maintenance staging publication\n");
     let slot: &'static CellStorage = unsafe {
         (&mut *(&raw mut STAGING_CELL))
-            .write(CellStorage::for_ordinary(&mut *(&raw mut STAGING_ACCESSES)).unwrap())
+            .write(CellStorage::for_general(&mut *(&raw mut STAGING_ACCESSES)).unwrap())
     };
     let (stage_home, stage_object, staging, allocation) = unsafe {
         publish_shared(
@@ -3252,7 +3236,7 @@ unsafe fn check_expansion(
             authority,
             short,
             cell::UseRequest::for_admitted(
-                owner.context(),
+                owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
             ),
@@ -3277,7 +3261,7 @@ unsafe fn check_expansion(
             authority,
             bytes,
             cell::UseRequest::for_admitted(
-                owner.context(),
+                owner.deck(),
                 owner.qualification().id(),
                 Rights::READ_WRITE,
             ),
@@ -3312,7 +3296,7 @@ unsafe fn check_expansion(
                 authority,
                 bytes,
                 cell::UseRequest::for_admitted(
-                    owner.context(),
+                    owner.deck(),
                     owner.qualification().id(),
                     Rights::READ
                 ),
@@ -3320,7 +3304,7 @@ unsafe fn check_expansion(
             ),
             Err(cell::Error::Capacity)
         );
-        let progress = unsafe { owner.advance_projection(projection, Fast) }.unwrap();
+        let progress = unsafe { owner.advance_view(projection, Fast) }.unwrap();
         assert_eq!(
             progress,
             if step == 3 {
@@ -3350,11 +3334,7 @@ unsafe fn check_expansion(
         .prepare(
             authority,
             bytes,
-            cell::UseRequest::for_admitted(
-                owner.context(),
-                owner.qualification().id(),
-                Rights::READ,
-            ),
+            cell::UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast,
         )
         .unwrap();
@@ -3363,11 +3343,7 @@ unsafe fn check_expansion(
         FIRST_ACCESS.prepare(
             authority,
             bytes,
-            cell::UseRequest::for_admitted(
-                owner.context(),
-                owner.qualification().id(),
-                Rights::READ
-            ),
+            cell::UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ),
             Fast
         ),
         Err(cell::Error::Capacity)
@@ -3396,9 +3372,9 @@ unsafe fn check_expansion_retirement(
         let before = owner.nest().observe_view(projection).unwrap();
         owner
             .nest()
-            .observe_retirement(original.mapping(), &RECEIPT, Fast)
+            .observe_retirement(original.memo(), &RECEIPT, Fast)
             .unwrap();
-        assert_eq!(RECEIPT.observe(original.mapping()), Ok(None));
+        assert_eq!(RECEIPT.observe(original.memo()), Ok(None));
         owner
             .nest()
             .observe_view_retirement(projection, before.revision, &PROJECTION, Fast)
@@ -3412,7 +3388,7 @@ unsafe fn check_expansion_retirement(
                 authority,
                 bytes,
                 cell::UseRequest::for_admitted(
-                    owner.context(),
+                    owner.deck(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
                 ),
@@ -3434,24 +3410,24 @@ unsafe fn check_expansion_retirement(
         assert_eq!(RESULT.observe(ticket), Ok(None));
         for _ in 0..steps {
             assert_eq!(
-                unsafe { owner.advance_projection(projection, Fast) },
+                unsafe { owner.advance_view(projection, Fast) },
                 Ok(ViewProgress::Pending)
             );
         }
-        owner.nest().begin_unmap(mapping.mapping()).unwrap();
+        owner.nest().begin_unmap(mapping.memo()).unwrap();
         // Closing the Memo leaves K and R intact. The native step must
         // propagate closure before observe_view can do so on its own.
         let nest = owner.nest();
-        let counts = || nest.memo_view_counts(mapping.mapping());
+        let counts = || nest.memo_view_counts(mapping.memo());
         assert_eq!(counts(), Ok((1, 1)));
         assert_eq!(
-            unsafe { owner.advance_projection(projection, Fast) },
+            unsafe { owner.advance_view(projection, Fast) },
             Ok(ViewProgress::Pending)
         );
         assert_eq!(counts(), Ok((0, 1)));
         let closing = owner.nest().observe_view(projection).unwrap();
         assert_eq!(counts(), Ok((0, 1)));
-        assert_eq!(RECEIPT.observe(original.mapping()), Ok(None));
+        assert_eq!(RECEIPT.observe(original.memo()), Ok(None));
         assert_eq!(closing.phase, ViewPhase::Removing);
         assert_eq!(closing.revision, before.revision);
         assert_eq!(closing.access, before.access);
@@ -3462,7 +3438,7 @@ unsafe fn check_expansion_retirement(
                 authority,
                 bytes,
                 cell::UseRequest::for_admitted(
-                    owner.context(),
+                    owner.deck(),
                     owner.qualification().id(),
                     Rights::READ
                 ),
@@ -3477,7 +3453,7 @@ unsafe fn check_expansion_retirement(
             Err(cell::Error::Scope)
         );
         assert_eq!(
-            unsafe { owner.advance_projection(projection, Fast) },
+            unsafe { owner.advance_view(projection, Fast) },
             Ok(ViewProgress::Removed)
         );
         assert_eq!(
@@ -3485,19 +3461,19 @@ unsafe fn check_expansion_retirement(
             Err(nest::Error::Gone)
         );
         let result = nest::MemoRetired {
-            mapping: original.mapping(),
+            memo: original.memo(),
             placement: nest::Placement::Reserved(span),
             range: before.range,
         };
         let view_result = nest::ViewRetired {
-            projection,
+            view: projection,
             observed_revision: before.revision,
             revision: before.revision,
             target_revision: Some(before.revision + 1),
             access: before.access,
             target_access: Some(target),
         };
-        assert_eq!(RECEIPT.observe(original.mapping()), Ok(Some(result)));
+        assert_eq!(RECEIPT.observe(original.memo()), Ok(Some(result)));
         assert_eq!(unsafe { descriptor(tables[0], address) }, 0);
         assert_eq!(unsafe { descriptor(tables[1], address + 4096) }, 0);
         // Both original access slots must be reclaimed. Occupy both
@@ -3507,7 +3483,7 @@ unsafe fn check_expansion_retirement(
                 authority,
                 bytes,
                 cell::UseRequest::for_admitted(
-                    owner.context(),
+                    owner.deck(),
                     owner.qualification().id(),
                     Rights::READ,
                 ),
@@ -3519,7 +3495,7 @@ unsafe fn check_expansion_retirement(
                 authority,
                 bytes,
                 cell::UseRequest::for_admitted(
-                    owner.context(),
+                    owner.deck(),
                     owner.qualification().id(),
                     Rights::READ_WRITE,
                 ),
@@ -3538,22 +3514,22 @@ unsafe fn check_expansion_retirement(
         }
         .unwrap();
         assert_eq!(
-            unsafe { owner.advance_projection(mapping, Fast) },
+            unsafe { owner.advance_view(mapping, Fast) },
             Ok(ViewProgress::Pending)
         );
         assert_eq!(
-            unsafe { owner.advance_projection(mapping, Fast) },
+            unsafe { owner.advance_view(mapping, Fast) },
             Ok(ViewProgress::Active)
         );
         assert_ne!(mapping, original);
-        assert_eq!(RECEIPT.observe(original.mapping()), Ok(Some(result)));
-        assert_eq!(RECEIPT.observe(mapping.mapping()), Err(nest::Error::Gone));
+        assert_eq!(RECEIPT.observe(original.memo()), Ok(Some(result)));
+        assert_eq!(RECEIPT.observe(mapping.memo()), Err(nest::Error::Gone));
         assert_eq!(PROJECTION.observe(projection), Ok(Some(view_result)));
         assert_eq!(PROJECTION.observe(mapping), Err(nest::Error::Gone));
         RECEIPT.acknowledge(result).unwrap();
         assert_eq!(PROJECTION.observe(projection), Ok(Some(view_result)));
         PROJECTION.acknowledge(view_result).unwrap();
-        assert_eq!(RECEIPT.observe(original.mapping()), Err(nest::Error::Gone));
+        assert_eq!(RECEIPT.observe(original.memo()), Err(nest::Error::Gone));
         let withdrawn = nest::ProtectOutcome::Withdrawn(ticket);
         assert_eq!(RESULT.observe(ticket), Ok(Some(withdrawn)));
         RESULT.acknowledge(withdrawn).unwrap();

@@ -112,9 +112,7 @@ fn wait<'a, const C: usize, const M: usize, const D: usize>(
     for candidate in &mut candidates[..*len] {
         let source = candidate.pending.as_ref().expect("discovered source");
         source.plan(&mut plan)?;
-        source
-            .source()
-            .probe(&mut plan, &mut candidate.projection)?;
+        source.source().probe(&mut plan, &mut candidate.view)?;
     }
 
     let arm = plan.acquire(TurnMode::Slow, |held| {
@@ -126,7 +124,7 @@ fn wait<'a, const C: usize, const M: usize, const D: usize>(
         let mut event = None;
         for (index, candidate) in candidates[..*len].iter().enumerate() {
             let source = candidate.pending.as_ref().expect("discovered source");
-            match source.condition(held, candidate.projection.as_ref())? {
+            match source.condition(held, candidate.view.as_ref())? {
                 Some(WaitOutcome::SourceShut) => {
                     shut.get_or_insert((index, WaitOutcome::SourceShut));
                 }

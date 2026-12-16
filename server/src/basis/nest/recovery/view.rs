@@ -49,7 +49,7 @@ impl Nest {
         let r = self.state.acquire(|s| s.request_snapshot(attempt))??;
         let RecoveryDecision::Published {
             input,
-            projection: id,
+            view: id,
             revision,
         } = r.decision
         else {
@@ -58,8 +58,8 @@ impl Nest {
         let Some(grant) = r.grant else {
             return Ok(None);
         };
-        let binding = NestLocator::new(self, r.terms.context.nest());
-        let memo = id.mapping();
+        let binding = NestLocator::new(self, r.terms.deck.nest());
+        let memo = id.memo();
         let admission = match binding.view_admission(id) {
             Ok(a) => a,
             Err(Error::Gone) => return Ok(None),
@@ -99,7 +99,7 @@ impl Nest {
                 .source
                 .check_resident(held, extent.offset, target, input.held, input.publication)
                 .map_err(Error::Flat)?;
-            binding.require_deck(held, id.context())?;
+            binding.require_deck(held, id.deck())?;
             let ready =
                 admission.with_refreshed_view(binding, held, qualification, |edit, _| {
                     Ok(edit.view().revision() == revision
@@ -185,7 +185,7 @@ impl NestLocator {
             .access(self.state())
             .expect("original Nest")
             .view_source(id)?;
-        self.recovery_content(id.mapping(), source, held)
+        self.recovery_content(id.memo(), source, held)
     }
 
     pub(crate) fn recovery_content(
@@ -231,7 +231,7 @@ impl super::super::State {
             if memo.placement != super::super::Placement::Reserved(terms.span)
                 || memo.range != range
                 || !self.address.memos.original(memo.id)?.admits_project()
-                || self.at_endpoints(memo.id, terms.context)?.is_some()
+                || self.at_endpoints(memo.id, terms.deck)?.is_some()
             {
                 return Err(Error::Shut);
             }

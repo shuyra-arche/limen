@@ -41,7 +41,7 @@ impl MemoSource for Publish {
         target: NestRange,
         region: Slice,
     ) -> Result<(), Error> {
-        let ctx = self.original.terms.context;
+        let ctx = self.original.terms.deck;
         let permit = self.permit.resolve(held).map_err(Error::Pend)?;
         if !permit.admits_project(ctx) || !permit.admits_recovery(ctx) {
             return Err(Error::Scope);
@@ -53,8 +53,8 @@ impl MemoSource for Publish {
             return Err(Error::State);
         }
         let (source, extent) = state.checked_recovery_extent(request.terms)?;
-        if let Some(mapping) = self.existing {
-            if state.content_origin(mapping) != Some((self.input.held, self.input.publication)) {
+        if let Some(memo) = self.existing {
+            if state.content_origin(memo) != Some((self.input.held, self.input.publication)) {
                 return Err(Error::Conflict);
             }
         } else if !state.has_memo_origin_capacity() {
@@ -82,13 +82,13 @@ impl MemoSource for Publish {
 }
 
 impl Publish {
-    pub(crate) fn record(&self, held: &mut TurnAccess<'_>, projection: ViewId, revision: u64) {
+    pub(crate) fn record(&self, held: &mut TurnAccess<'_>, view: ViewId, revision: u64) {
         held.access(self.binding.state())
             .expect("original Nest")
             .publish_recovery_result(
                 self.original.attempt,
                 self.input,
-                projection,
+                view,
                 revision,
                 self.existing.is_none(),
             );

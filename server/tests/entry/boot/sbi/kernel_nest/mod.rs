@@ -545,7 +545,7 @@ fn activate(
     let root = usage.root_id().unwrap();
     let custody = unsafe { successor.activate(usage) };
     assert_eq!(Context::current(), Some(current));
-    let observed = custody.observe_deck(custody.context()).unwrap();
+    let observed = custody.observe_deck(custody.deck()).unwrap();
     assert_eq!(observed.root, Some(root));
     assert_eq!(observed.phase, nest::Phase::Living);
     assert_eq!(
@@ -593,7 +593,7 @@ fn publish_root(
     let installed = unsafe { (&mut *(&raw mut ROOT)).write(installed) };
     let custody = &mut installed.custody;
     assert_eq!(Context::current(), Some(current));
-    let observation = custody.observe_deck(custody.context()).unwrap();
+    let observation = custody.observe_deck(custody.deck()).unwrap();
     assert_eq!(observation.root, Some(root_id));
     assert_eq!(observation.phase, nest::Phase::Living);
     assert_eq!(

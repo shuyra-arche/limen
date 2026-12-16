@@ -122,7 +122,7 @@ impl State {
             .exclusions
             .iter()
             .flatten()
-            .any(|duty| duty.source == source && duty.projection == view)
+            .any(|duty| duty.source == source && duty.view == view)
     }
 
     pub(crate) fn has_source_exclusions(&self, source: PierId) -> bool {

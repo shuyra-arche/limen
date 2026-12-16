@@ -124,7 +124,7 @@ impl Fixture {
 
 fn ordinary_slot() -> &'static CellStorage {
     Box::leak(Box::new(
-        CellStorage::for_ordinary(Box::leak(Box::new(UseStorage::<2>::new()))).unwrap(),
+        CellStorage::for_general(Box::leak(Box::new(UseStorage::<2>::new()))).unwrap(),
     ))
 }
 
@@ -346,7 +346,7 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
 #[test]
 fn wrong_slot_kind_rejects_publication_without_consuming_identity() {
     let ordinary = Box::leak(Box::new(
-        CellStorage::for_ordinary(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
+        CellStorage::for_general(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
     ));
     let table = Box::leak(Box::new(CellStorage::for_table()));
     let mut workspace = TurnWorkspace::<2>::new();

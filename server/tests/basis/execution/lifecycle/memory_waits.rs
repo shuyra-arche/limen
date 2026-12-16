@@ -18,8 +18,8 @@ use {
             flat::{
                 self, CareOutcome, CareRequest, CareRequestId, CareRequestState, CareResult,
                 CareSlice, CareZero, Flat, FlatObject, FlatObjectSlot, FlatPermit, FlatRight,
-                FlatStorage, HeldAt, HoldingOperation, HoldingRequest, HoldingRequestId,
-                HoldingResult, SlotStorage,
+                FlatStorage, HeldAt, SlotOperation, SlotRequest, SlotRequestId, SlotResult,
+                SlotStorage,
             },
             pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
             room::Occupancy,
@@ -57,7 +57,7 @@ static RETURN: CellReturn = CellReturn::new();
 static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static CLOSED: CageStorage = CageStorage::new();
 static OBJECT: FlatObjectSlot = FlatObjectSlot::new();
-static HOLDING: HoldingRequest = HoldingRequest::new();
+static HOLDING: SlotRequest = SlotRequest::new();
 static MAINTENANCE: CareRequest = CareRequest::new();
 static ZERO: CareZero = CareZero::new();
 static GRANTS: [HoldingSlot<FlatPermit>; 4] = [const { HoldingSlot::new() }; 4];
@@ -68,7 +68,7 @@ static mut HOLDINGS: SlotStorage<1> = SlotStorage::new();
 
 #[derive(Clone, Copy)]
 enum Interest {
-    Holding(HoldingRequestId),
+    Holding(SlotRequestId),
     Quiescence(CareObservation, Option<CareRequestId>),
     Maintenance(CareRequestId),
 }
@@ -77,9 +77,7 @@ fn wait(current: &mut Current) -> u64 {
     let (interest, expected) = INPUT.acquire(|input| input.take().unwrap()).unwrap();
     let result = unsafe {
         match interest {
-            Interest::Holding(request) => {
-                current.wait_any(&SET, &[WaitSource::FlatHolding(request)])
-            }
+            Interest::Holding(request) => current.wait_any(&SET, &[WaitSource::FlatSlot(request)]),
             Interest::Quiescence(observation, Some(request)) => current.wait_any(
                 &SET,
                 &[
@@ -257,7 +255,7 @@ fn publish_fixture(
         (
             (&mut *(&raw mut FLAT)).write(FlatStorage::new(&mut *(&raw mut HOLDINGS)).unwrap()),
             (&mut *(&raw mut CELL))
-                .write(CellStorage::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap()),
+                .write(CellStorage::for_general(&mut *(&raw mut ACCESSES)).unwrap()),
         )
     };
     let (object, cell, allocation) = publish_cell(cell, allowance, physical, home);
@@ -411,7 +409,7 @@ fn check_holding(
     cell: CellId,
     hold: HoldingAccess<FlatPermit>,
 ) -> HeldAt {
-    let operation = HoldingOperation::HoldShared {
+    let operation = SlotOperation::HoldShared {
         target: flat.id(),
         at,
         hold: hold.reference(),
@@ -429,7 +427,7 @@ fn check_holding(
         .hold_shared(at, object, cell, hold, ticket, Fast)
         .unwrap();
     let receipt = ticket.receipt().unwrap().unwrap();
-    assert_eq!(receipt.result, HoldingResult::Held(held));
+    assert_eq!(receipt.result, SlotResult::Held(held));
     assert_eq!(ticket.acknowledge(receipt), Err(flat::Error::Conflict));
     selected(runtime);
     ticket.acknowledge(receipt).unwrap();
@@ -582,7 +580,7 @@ fn release_holding(
 ) {
     let ticket = HOLDING
         .prepare(
-            HoldingOperation::Release {
+            SlotOperation::Release {
                 source: held,
                 release: release.reference(),
                 receiver: returning,

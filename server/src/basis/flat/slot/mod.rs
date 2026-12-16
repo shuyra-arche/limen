@@ -8,7 +8,7 @@ use {
 };
 
 use super::{
-    Error, Flat, FlatId, FlatPermit, FlatRight, HoldingOperation, HoldingRequestId, HoldingResult,
+    Error, Flat, FlatId, FlatPermit, FlatRight, SlotOperation, SlotRequestId, SlotResult,
     TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
     care::CareBinding,
     data::{Data, Publication, Residence},
@@ -36,7 +36,7 @@ pub struct SlotId(Key<FlatId>, Generation);
 pub struct HeldAt {
     pub flat: FlatId,
     pub start: PageOffset,
-    pub holding: SlotId,
+    pub slot: SlotId,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,7 +49,7 @@ pub struct SlotObservation {
 
 impl HeldAt {
     pub(in crate::basis::flat) fn in_scope(self, flat: FlatId) -> bool {
-        self.flat == flat && self.holding.0.scope() == flat
+        self.flat == flat && self.slot.0.scope() == flat
     }
 }
 
@@ -72,7 +72,7 @@ pub(super) struct SlotRecord {
 impl SlotRecord {
     pub(super) fn ordinary(insertion: &index::SlotInsertion<'_>, cell: Cell) -> Self {
         Self {
-            serial: insertion.at().holding.1,
+            serial: insertion.at().slot.1,
             range: insertion.range,
             cell,
             disposition: Disposition::Plain(None),
@@ -185,11 +185,11 @@ impl super::State {
     }
 }
 
-fn holding_request(
-    ticket: HoldingRequestId,
-    input: HoldingOperation,
-    attempt: impl FnOnce() -> Result<HoldingResult, Error>,
-) -> Result<HoldingResult, Error> {
+fn slot_request(
+    ticket: SlotRequestId,
+    input: SlotOperation,
+    attempt: impl FnOnce() -> Result<SlotResult, Error>,
+) -> Result<SlotResult, Error> {
     if let Some(result) = ticket.replay(input)? {
         return Ok(result);
     }
@@ -247,16 +247,16 @@ impl Flat {
         source: &mut Option<PrivateCell>,
         id: CellId,
         hold: HoldingAccess<FlatPermit>,
-        ticket: HoldingRequestId,
+        ticket: SlotRequestId,
         mode: TurnMode,
     ) -> Result<HeldAt, Error> {
-        let input = HoldingOperation::HoldPrivate {
+        let input = SlotOperation::HoldPrivate {
             target: self.id,
             at,
             hold: hold.reference(),
             cell: id,
         };
-        let result = holding_request(ticket, input, || {
+        let result = slot_request(ticket, input, || {
             let private = source.as_ref().ok_or(Error::Gone)?;
             if private.id() != id {
                 return Err(Error::Scope);
@@ -285,13 +285,13 @@ impl Flat {
                     .expect("preflighted private Cell")
                     .into_disposition();
                 let state = self.locked(held).expect("validated target Flat");
-                let result = HoldingResult::Held(state.publish(turn, position, disposition));
+                let result = SlotResult::Held(state.publish(turn, position, disposition));
                 ticket.finish(held, input, result);
                 Ok(result)
             })?
         })?;
-        let HoldingResult::Held(held) = result else {
-            unreachable!("holding request retains its original operation")
+        let SlotResult::Held(held) = result else {
+            unreachable!("slot request retains its original operation")
         };
         Ok(held)
     }
@@ -304,17 +304,17 @@ impl Flat {
         source: &Published<CellObject>,
         id: CellId,
         hold: HoldingAccess<FlatPermit>,
-        ticket: HoldingRequestId,
+        ticket: SlotRequestId,
         mode: TurnMode,
     ) -> Result<HeldAt, Error> {
-        let input = HoldingOperation::HoldShared {
+        let input = SlotOperation::HoldShared {
             target: self.id,
             at,
             hold: hold.reference(),
             publication: source.publication_id(),
             cell: id,
         };
-        let result = holding_request(ticket, input, || {
+        let result = slot_request(ticket, input, || {
             let (cell, returning) = source.discover_disposition(id, mode)?;
             let range = self.range(at, cell)?;
             let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS }>::new();
@@ -336,13 +336,13 @@ impl Flat {
                 let position = self.locked(held)?.prepare(turn, range)?;
                 let disposition = source.place(held, cell, returning)?;
                 let state = self.locked(held).expect("validated target Flat");
-                let result = HoldingResult::Held(state.publish(turn, position, disposition));
+                let result = SlotResult::Held(state.publish(turn, position, disposition));
                 ticket.finish(held, input, result);
                 Ok(result)
             })?
         })?;
-        let HoldingResult::Held(held) = result else {
-            unreachable!("holding request retains its original operation")
+        let SlotResult::Held(held) = result else {
+            unreachable!("slot request retains its original operation")
         };
         Ok(held)
     }
@@ -356,10 +356,10 @@ impl Flat {
         at: PageOffset,
         transfer: HoldingAccess<FlatPermit>,
         hold: HoldingAccess<FlatPermit>,
-        ticket: HoldingRequestId,
+        ticket: SlotRequestId,
         mode: TurnMode,
     ) -> Result<HeldAt, Error> {
-        let input = HoldingOperation::Transfer {
+        let input = SlotOperation::Transfer {
             source: expected,
             transfer: transfer.reference(),
             target: target.id,
@@ -369,7 +369,7 @@ impl Flat {
         if expected.flat != self.id {
             return Err(Error::Scope);
         }
-        let result = holding_request(ticket, input, || {
+        let result = slot_request(ticket, input, || {
             if ptr::eq(self.slot, target.slot) {
                 return Err(Error::Scope);
             }
@@ -400,14 +400,13 @@ impl Flat {
                 destination.check_instance(target.id)?;
                 let position = destination.prepare(turn, range)?;
                 let original = source.remove(expected);
-                let result =
-                    HoldingResult::Transferred(destination.publish(turn, position, original));
+                let result = SlotResult::Transferred(destination.publish(turn, position, original));
                 ticket.finish(held, input, result);
                 Ok(result)
             })?
         })?;
-        let HoldingResult::Transferred(held) = result else {
-            unreachable!("holding request retains its original operation")
+        let SlotResult::Transferred(held) = result else {
+            unreachable!("slot request retains its original operation")
         };
         Ok(held)
     }
@@ -480,10 +479,10 @@ impl Flat {
         expected: HeldAt,
         receiver: &'static CellReturn,
         release: HoldingAccess<FlatPermit>,
-        ticket: HoldingRequestId,
+        ticket: SlotRequestId,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let input = HoldingOperation::Release {
+        let input = SlotOperation::Release {
             source: expected,
             release: release.reference(),
             receiver,
@@ -491,7 +490,7 @@ impl Flat {
         if expected.flat != self.id {
             return Err(Error::Scope);
         }
-        holding_request(ticket, input, || {
+        slot_request(ticket, input, || {
             self.with_slot_plan::<{ 4 + HOLDING_TURNS }, HOLDING_PINS, _>(
                 expected,
                 mode,
@@ -516,7 +515,7 @@ impl Flat {
                         .shut_disposition(held)
                         .expect("preflighted open Cell");
                     receiver.receive_disposition(held, original);
-                    let result = HoldingResult::Released {
+                    let result = SlotResult::Released {
                         held: expected,
                         cell: cell.id(),
                     };

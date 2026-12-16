@@ -331,7 +331,7 @@ fn check_view_withdrawal(id: DeckId, permit: ContextGrant, physical: PhysicalAdd
         let mut pending = [None; 2];
         for position in pending.iter_mut().take(count) {
             let unit = unsafe {
-                limen_server::cross::founding::create_with_context_permit(
+                limen_server::cross::founding::create_with_deck_permit(
                     &execution.units,
                     read_withdrawal_view,
                     original,
@@ -501,7 +501,7 @@ pub(super) fn finish_ending_unit() {
 
 pub(super) fn deny_new_unit(context: DeckId, expected: limen_server::basis::nest::Error) {
     let result = unsafe {
-        limen_server::cross::founding::create_in_cpu_context(
+        limen_server::cross::founding::create_in_cpu_deck(
             &execution().units,
             read_context,
             resident_context(),
@@ -530,7 +530,7 @@ fn end_context_unit(grants: UnitGrants) {
     let slot = resident_context();
     let native = slot.execution_binding(id).unwrap();
     let publish = |binding, permit| unsafe {
-        limen_server::cross::founding::create_with_context_permit(
+        limen_server::cross::founding::create_with_deck_permit(
             &execution.units,
             read_context,
             binding,
@@ -552,7 +552,7 @@ fn end_context_unit(grants: UnitGrants) {
         Err(FoundingError::Nest(NestError::Pend(PendError::Revoked)))
     );
     let unit = publish(native, grants.bind).unwrap();
-    assert_eq!(execution.units.context(unit), Ok(Some(id)));
+    assert_eq!(execution.units.deck(unit), Ok(Some(id)));
     assert_eq!(slot.begin_withdrawal(id, Fast), Err(NestError::Busy));
     admission::submit(&execution.units, &execution.room, unit).unwrap();
     let occupancy = occupancy_entry::enter(
@@ -594,7 +594,7 @@ fn end_context_unit(grants: UnitGrants) {
     );
     assert_eq!(
         unsafe {
-            limen_server::cross::founding::create_in_cpu_context(
+            limen_server::cross::founding::create_in_cpu_deck(
                 &execution.units,
                 read_context,
                 slot,
@@ -761,7 +761,7 @@ pub(super) fn start<const VIEW_ONLY: bool>(boot: &mut Boot<'_>) {
     let instance = Resident::new(
         boot.take_major().unwrap(),
         boot.terminal(),
-        KernelProfile::Context,
+        KernelProfile::Deck,
         configure_stacks(),
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
@@ -974,7 +974,7 @@ fn dispatch<const VIEW_ONLY: bool>(_: &'static ()) -> ! {
                 UNIT.acquire(|slot| assert!(slot.replace(input).is_none()))
                     .unwrap();
                 let unit = unsafe {
-                    limen_server::cross::founding::create_in_cpu_context(
+                    limen_server::cross::founding::create_in_cpu_deck(
                         &execution.units,
                         prepare_on_peer,
                         resident_context(),

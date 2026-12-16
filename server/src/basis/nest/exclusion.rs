@@ -6,7 +6,7 @@ use limen_treaty::model::NestRange;
 /// permanent control position. The source remains reserved until this duty ends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Exclusion {
-    pub projection: ViewId,
+    pub view: ViewId,
     pub range: NestRange,
     pub source: PierId,
 }
@@ -78,7 +78,7 @@ impl State {
             .exclusions
             .iter()
             .flatten()
-            .any(|duty| duty.projection.context() == deck)
+            .any(|duty| duty.view.deck() == deck)
     }
 
     pub(crate) fn vacant_exclusion(&self) -> Result<usize, Error> {
@@ -100,7 +100,7 @@ impl State {
         view: ViewId,
         source: PierId,
     ) -> Result<Exclusion, Error> {
-        let deck = view.context();
+        let deck = view.deck();
         if self.record(deck.nest())?.phase != Phase::Living
             || self.deck_phase(deck)? != Phase::Living
         {
@@ -110,10 +110,10 @@ impl State {
         if !self.view_retained(view)? {
             return Err(Error::Gone);
         }
-        let range = self.memo_range(view.mapping())?;
+        let range = self.memo_range(view.memo())?;
         self.allows_new_effect(range)?;
         let duty = Exclusion {
-            projection: view,
+            view,
             range,
             source,
         };
@@ -132,14 +132,14 @@ impl State {
     /// The original native owner has proved its own exit. Only the exact
     /// retained range obligation may now leave the shared directory.
     pub(crate) fn settle_exclusion(&mut self, duty: Exclusion) -> Result<(), Error> {
-        self.record(duty.projection.mapping().nest())?;
+        self.record(duty.view.memo().nest())?;
         let position = self
             .address
             .exclusions
             .iter()
             .position(|entry| *entry == Some(duty))
             .ok_or(Error::Gone)?;
-        if self.view_retained(duty.projection)? {
+        if self.view_retained(duty.view)? {
             return Err(Error::Busy);
         }
         self.address.exclusions[position] = None;

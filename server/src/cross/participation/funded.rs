@@ -154,7 +154,7 @@ pub fn attach_fund(
 /// caller retains the exact logical/physical installation, resident
 /// dispatcher, native vector and all authorised spans until Fund retirement.
 /// A different root or reused physical address does not authorize a charge.
-pub unsafe fn attach_fund_in_context(
+pub unsafe fn attach_fund_in_deck(
     room: &Room,
     dispatchers: &DispatchSet<Occupancy>,
     prepared: PreparedFund<'static>,

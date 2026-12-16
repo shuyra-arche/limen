@@ -1,13 +1,13 @@
 //! The original Flat slot may be reused before either old return is acknowledged.
 
 use super::{
-    Box, Fast, FundedFlat, PAGE, begin_return, cell_allowance, flat_slot, holding_request,
-    one_cell_page,
+    Box, Fast, FundedFlat, PAGE, begin_return, cell_allowance, flat_slot, one_cell_page,
+    slot_request,
 };
 use crate::{
     basis::{
         cell::{CellReturn, CellStorage, UseStorage},
-        flat::{self, FlatRight, HoldingOperation, HoldingResult, RetirementProgress},
+        flat::{self, FlatRight, RetirementProgress, SlotOperation, SlotResult},
     },
     utils::sync::local,
 };
@@ -31,16 +31,16 @@ fn same_flat_slot_rejects_old_held_at_while_original_returns_are_pending() {
         let (material, spend, close) = one_cell_page(&allowance);
         let allocation = material.id();
         let storage = Box::leak(Box::new(
-            CellStorage::for_ordinary(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
+            CellStorage::for_general(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap(),
         ));
         let cell = storage.create_private(spend, material, Fast).ok().unwrap();
         let id = cell.id();
         close.revoke().unwrap();
         spend.release().unwrap();
         let mut source = Some(cell);
-        let ticket = holding_request()
+        let ticket = slot_request()
             .prepare(
-                HoldingOperation::HoldPrivate {
+                SlotOperation::HoldPrivate {
                     target: flat.id(),
                     at,
                     hold: hold.reference(),
@@ -54,7 +54,7 @@ fn same_flat_slot_rejects_old_held_at_while_original_returns_are_pending() {
             .unwrap();
         assert!(source.is_none());
         let receipt = ticket.receipt().unwrap().unwrap();
-        assert_eq!(receipt.result, HoldingResult::Held(held));
+        assert_eq!(receipt.result, SlotResult::Held(held));
         ticket.acknowledge(receipt).unwrap();
         (flat, issuer, delete, funding, held, id, allocation)
     };
@@ -76,9 +76,9 @@ fn same_flat_slot_rejects_old_held_at_while_original_returns_are_pending() {
     assert_ne!(old_held, next_held);
     let (release, _) = next_funding.grant(&next, &issuer, range, FlatRight::Release);
     let sink: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
-    let stale = holding_request()
+    let stale = slot_request()
         .prepare(
-            HoldingOperation::Release {
+            SlotOperation::Release {
                 source: old_held,
                 release: release.reference(),
                 receiver: sink,

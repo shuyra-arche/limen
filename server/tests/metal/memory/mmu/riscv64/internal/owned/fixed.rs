@@ -135,7 +135,7 @@ fn open<'control, 'scope>(
     }
     .unwrap();
     assert!(nest.inspect_deck(permit, Fast).unwrap().custody.is_some());
-    let context = custody.context();
+    let context = custody.deck();
     assert_eq!(custody.observe_deck(context).unwrap().root, None);
     Fixed {
         object,
@@ -259,7 +259,7 @@ fn map(
     .unwrap();
     let view = mapping;
     assert_eq!(
-        fixed.custody.advance_projection(view, Fast),
+        fixed.custody.advance_view(view, Fast),
         Ok(nest::ViewProgress::Active)
     );
     assert_eq!(
@@ -279,7 +279,7 @@ fn map(
 fn run(fixed: &Fixed<'_, '_>, execution: &'static Resident) -> limen_server::basis::unit::UnitId {
     let permit = fixed.permit;
     let bind = || unsafe {
-        limen_server::cross::founding::create_with_context_permit(
+        limen_server::cross::founding::create_with_deck_permit(
             &execution.units,
             use_byte,
             fixed.custody.execution_binding()?,
@@ -320,7 +320,7 @@ fn run(fixed: &Fixed<'_, '_>, execution: &'static Resident) -> limen_server::bas
         occupied.admission(),
     )
     .unwrap();
-    assert_eq!(execution.units.context(unit), Ok(Some(fixed.context)));
+    assert_eq!(execution.units.deck(unit), Ok(Some(fixed.context)));
     // The new admission must still honor this projection's subsequent revocation.
     let readmitted = admission::submit(&execution.units, &execution.room, unit).unwrap();
     assert_ne!(readmitted, occupied.admission());
@@ -340,7 +340,7 @@ fn withdraw(
     let Fixed { nest, permit, .. } = *fixed;
     let view = mapping;
     let bind = || unsafe {
-        limen_server::cross::founding::create_with_context_permit(
+        limen_server::cross::founding::create_with_deck_permit(
             &execution.units,
             use_byte,
             fixed.custody.execution_binding()?,
@@ -384,15 +384,15 @@ fn withdraw(
     );
     nest.unproject_observed(view, 1, permit, &WITHDRAW, Fast)
         .unwrap();
-    nest.unmap_observed(fixed.management, mapping.mapping(), &RETIRE, Fast)
+    nest.unmap_observed(fixed.management, mapping.memo(), &RETIRE, Fast)
         .unwrap();
     assert!(bind().is_err());
     assert!(enter().is_err());
     assert_eq!(
-        fixed.custody.advance_projection(view, Fast),
+        fixed.custody.advance_view(view, Fast),
         Ok(nest::ViewProgress::Pending)
     );
-    assert_eq!(RETIRE.observe(mapping.mapping()), Ok(None));
+    assert_eq!(RETIRE.observe(mapping.memo()), Ok(None));
     assert_eq!(
         DIRECT.submit_prepared(&BYTE_INPUT, read, byte_permit, Operation::Read, Fast),
         Err(cell::Error::Occupied)
@@ -400,11 +400,11 @@ fn withdraw(
     assert_eq!(BYTE_INPUT.observe(), Ok(Some(read)));
     unsafe { ending::stop_ready_fixed(&execution.units, &execution.room, &fixed.custody, unit) }
         .unwrap();
-    assert_eq!(RETIRE.observe(mapping.mapping()), Ok(None));
+    assert_eq!(RETIRE.observe(mapping.memo()), Ok(None));
     ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(execution.units.reap(unit), Ok(End::Cancelled));
     assert_eq!(
-        fixed.custody.advance_projection(view, Fast),
+        fixed.custody.advance_view(view, Fast),
         Ok(nest::ViewProgress::Removed)
     );
     assert!(
@@ -480,12 +480,12 @@ fn retire(
     .unwrap();
     assert_ne!(mapping, next);
     assert_eq!(
-        fixed.custody.advance_projection(next, Fast),
+        fixed.custody.advance_view(next, Fast),
         Ok(nest::ViewProgress::Active)
     );
     let retained = fixed.custody.prepay_exclusion(next, permit, Fast).unwrap();
     let unit = unsafe {
-        limen_server::cross::founding::create_with_context_permit(
+        limen_server::cross::founding::create_with_deck_permit(
             &execution.units,
             retain_byte,
             fixed.custody.execution_binding().unwrap(),
@@ -524,12 +524,12 @@ fn retire(
     );
     nest.unproject(next, 1).unwrap();
     assert_eq!(
-        fixed.custody.advance_projection(next, Fast),
+        fixed.custody.advance_view(next, Fast),
         Ok(nest::ViewProgress::Pending)
     );
     nest.close_deck_authorized(permit, Fast).unwrap();
     assert_eq!(
-        fixed.custody.advance_context_retirement(Fast),
+        fixed.custody.advance_deck_retirement(Fast),
         Ok(nest::Progress::Pending)
     );
     assert_eq!(
@@ -540,7 +540,7 @@ fn retire(
         .unwrap();
     // Room is no longer running this Unit, but Ended must consume the Seat.
     assert_eq!(
-        fixed.custody.advance_context_retirement(Fast),
+        fixed.custody.advance_deck_retirement(Fast),
         Ok(nest::Progress::Pending)
     );
     assert_eq!(
@@ -550,7 +550,7 @@ fn retire(
     ending::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(execution.units.reap(unit), Ok(End::Cancelled));
     assert_eq!(
-        fixed.custody.advance_projection(next, Fast),
+        fixed.custody.advance_view(next, Fast),
         Ok(nest::ViewProgress::Removed)
     );
     fixed.custody.settle_exclusion(retained).unwrap();
@@ -562,15 +562,15 @@ fn retire(
     for _ in 0..8 {
         if !returned {
             returned =
-                fixed.custody.advance_context_retirement(Fast).unwrap() == nest::Progress::Retired;
+                fixed.custody.advance_deck_retirement(Fast).unwrap() == nest::Progress::Retired;
         }
         if nest.advance_retirement(owner).unwrap() == nest::Progress::Retired {
             break;
         }
     }
     assert!(returned);
-    let receipt = RETIRE.observe(mapping.mapping()).unwrap().unwrap();
-    assert_eq!(receipt.mapping, mapping.mapping());
+    let receipt = RETIRE.observe(mapping.memo()).unwrap().unwrap();
+    assert_eq!(receipt.memo, mapping.memo());
     assert_eq!(
         receipt.range,
         limen_server::basis::nest::logical_range(
@@ -676,11 +676,11 @@ fn settle_neighbor(
     let view = mapping;
     assert_eq!(fixed.nest.deck_view(fixed.context), Ok(Some(view)));
     assert_eq!(
-        fixed.custody.advance_projection(view, Fast),
+        fixed.custody.advance_view(view, Fast),
         Ok(nest::ViewProgress::Active)
     );
     let unit = unsafe {
-        limen_server::cross::founding::create_with_context_permit(
+        limen_server::cross::founding::create_with_deck_permit(
             &execution.units,
             read_neighbor,
             fixed.custody.execution_binding().unwrap(),
@@ -716,7 +716,7 @@ fn settle_neighbor(
         .unwrap();
     assert_eq!(RECEIPT.observe(view), Ok(None));
     assert_eq!(
-        fixed.custody.advance_projection(view, Fast),
+        fixed.custody.advance_view(view, Fast),
         Ok(nest::ViewProgress::Removed)
     );
     let original = RECEIPT.observe(view).unwrap().unwrap();
@@ -854,7 +854,7 @@ pub(super) fn check(
     static mut SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     let before = tree.allowance.balance().unwrap();
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellStorage::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellStorage::for_general(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let (material, spending, closing) = unsafe {
         allocation::allocate(

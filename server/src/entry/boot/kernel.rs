@@ -178,7 +178,7 @@ impl KernelRoot {
         use TurnMode::Fast;
         use Withdrawal::*;
         let directory = self.directory.ok_or(Error::Scope)?;
-        let id = self.custody.context();
+        let id = self.custody.deck();
         let nest = self.custody.nest();
         self.withdrawal = match self.withdrawal {
             Confirm => {

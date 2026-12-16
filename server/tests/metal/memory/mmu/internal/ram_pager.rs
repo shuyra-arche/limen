@@ -166,7 +166,7 @@ pub(super) fn start(
         limen_server::basis::unit::FaultReason::SourceShut,
     )));
     let qualification = owner.qualification().id();
-    let primary_context = owner.context();
+    let primary_context = owner.deck();
     let select = |context, receiver| {
         let physical = if context == primary_context {
             grants.primary
@@ -187,9 +187,9 @@ pub(super) fn start(
             )
             .unwrap()
     };
-    let access = select(owner.context(), &PRIMARY);
+    let access = select(owner.deck(), &PRIMARY);
     let terms = RecoveryAddress {
-        context: owner.context(),
+        deck: owner.deck(),
         span,
         address: limen_server::basis::nest::logical_address(InternalAddress::new(address + 8)),
         access: Rights::READ,
@@ -230,7 +230,7 @@ pub(super) fn start(
     );
     let decision = nest.recovery_decision(original).unwrap();
     assert!(
-        matches!(decision, RecoveryDecision::Published { projection, revision: 1, .. } if projection == mapping)
+        matches!(decision, RecoveryDecision::Published { view: projection, revision: 1, .. } if projection == mapping)
     );
     assert_eq!(
         nest.acknowledge_recovery(original, decision),
@@ -243,7 +243,7 @@ pub(super) fn start(
         observer,
     );
     assert_eq!(
-        unsafe { owner.advance_projection(mapping, Fast) },
+        unsafe { owner.advance_view(mapping, Fast) },
         Ok(ViewProgress::Active)
     );
     finish();
@@ -259,7 +259,7 @@ pub(super) fn start(
     finish_protection(owner, mapping, narrowed);
     finish();
 
-    let access = select(owner.context(), &WIDEN);
+    let access = select(owner.deck(), &WIDEN);
     let widened = owner
         .begin_protect(
             mapping,
@@ -278,7 +278,7 @@ pub(super) fn start(
     finish();
     // The waiter saw SourceShut for the old revision. Its observation
     // leaves the replacement active on the same Memo.
-    assert_eq!(nest.memo_view_counts(mapping.mapping()), Ok((1, 1)));
+    assert_eq!(nest.memo_view_counts(mapping.memo()), Ok((1, 1)));
     let current = nest.observe_view(mapping).unwrap();
     assert_eq!(current.phase, nest::ViewPhase::Active);
     assert_eq!(current.revision, widened);
@@ -337,7 +337,7 @@ pub(super) fn start(
     assert_material_busy(fill);
     let project = owner
         .nest()
-        .prepare_project(mapping.mapping(), peer.0, peer.1, Rights::READ_WRITE)
+        .prepare_project(mapping.memo(), peer.0, peer.1, Rights::READ_WRITE)
         .unwrap();
     let second = projections::project_from(project, select(peer.0, &PEER), &PEER).unwrap();
     projections::advance(second, ViewProgress::Active);
@@ -378,7 +378,7 @@ pub(super) fn start(
 
 fn finish_protection(owner: &mut Custody<'_, '_>, projection: ViewId, revision: u64) {
     for _ in 0..6 {
-        match unsafe { owner.advance_projection(projection, Fast) }.unwrap() {
+        match unsafe { owner.advance_view(projection, Fast) }.unwrap() {
             ViewProgress::Active => {
                 assert_eq!(
                     owner.nest().observe_view(projection).unwrap().revision,
@@ -484,7 +484,7 @@ fn claim(current: &Current, route: Route) -> RecoveryAttempt {
     assert_eq!(
         notice.target,
         RecoveryAddress {
-            context: route.context,
+            deck: route.context,
             span: route.span,
             address: limen_server::basis::nest::logical_address(InternalAddress::new(
                 route.address + 8
@@ -547,7 +547,7 @@ fn claim_and_exit(current: &mut Current) -> u64 {
 pub(crate) fn schedule(exec: &'static Resident, abandon: bool) {
     let route = ROUTE.acquire(|r| r.unwrap()).unwrap();
     let pager = unsafe {
-        limen_server::cross::founding::create_with_context_permit(
+        limen_server::cross::founding::create_with_deck_permit(
             &exec.units,
             if abandon { claim_and_exit } else { run },
             smp::resident_context()
@@ -619,7 +619,7 @@ pub(super) fn restore(
     let decision = r.nest.recovery_decision(attempt).unwrap();
     owner
         .nest()
-        .retract_recovery(attempt, mapping.mapping())
+        .retract_recovery(attempt, mapping.memo())
         .unwrap();
     projections::advance(mapping, ViewProgress::Removed);
     let RecoveryDecision::Published { input, .. } = decision else {

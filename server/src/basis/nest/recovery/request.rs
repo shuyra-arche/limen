@@ -25,7 +25,7 @@ pub struct RecoveryAttempt {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RecoveryAddress {
-    pub context: DeckId,
+    pub deck: DeckId,
     pub span: SpanId,
     pub address: NestAddress,
     pub access: Rights,
@@ -44,7 +44,7 @@ pub enum RecoveryDecision {
     Cancelled,
     Published {
         input: RecoveryInput,
-        projection: ViewId,
+        view: ViewId,
         revision: u64,
     },
 }
@@ -141,11 +141,11 @@ impl super::super::State {
                 .iter_mut()
                 .find(|entry| entry.origin.is_none())
                 .expect("prepaid memo origin")
-                .origin = Some((view.mapping(), input.held, input.publication));
+                .origin = Some((view.memo(), input.held, input.publication));
         }
         self.request(attempt).expect("original attempt").decision = RecoveryDecision::Published {
             input,
-            projection: view,
+            view,
             revision,
         };
     }
@@ -335,7 +335,7 @@ impl Nest {
     ) -> Result<(DeckId, RecoveryDecision), Error> {
         let state = held.access(&self.state).expect("original Nest");
         let request = state.request(attempt)?;
-        Ok((request.terms.context, request.decision))
+        Ok((request.terms.deck, request.decision))
     }
 
     pub(crate) fn retain_recovery_observation(
@@ -444,13 +444,10 @@ impl Nest {
     pub fn retract_recovery(&self, attempt: RecoveryAttempt, memo: MemoId) -> Result<(), Error> {
         self.state.acquire(|state| {
             let request = state.request(attempt)?;
-            let RecoveryDecision::Published {
-                projection: view, ..
-            } = request.decision
-            else {
+            let RecoveryDecision::Published { view, .. } = request.decision else {
                 return Err(Error::Scope);
             };
-            if request.terms.context.nest() != memo.nest() || view.mapping() != memo {
+            if request.terms.deck.nest() != memo.nest() || view.memo() != memo {
                 return Err(Error::Scope);
             }
             match state.address.memos.close(memo) {
@@ -534,7 +531,7 @@ impl<'nest> RequestAdmission<'nest> {
         if !permit
             .resolve(held)
             .map_err(Error::Pend)?
-            .admits_recovery(terms.context)
+            .admits_recovery(terms.deck)
         {
             return Err(Error::Scope);
         }
@@ -554,7 +551,7 @@ impl<'nest> RequestAdmission<'nest> {
             .ok_or(Error::Capacity)?;
         let generation = Generation::next(cell.generation).ok_or(Error::Exhausted)?;
         let key = Key::new(
-            terms.context.nest(),
+            terms.deck.nest(),
             Slot::new(at).expect("paid request"),
             generation,
         );

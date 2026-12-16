@@ -45,11 +45,8 @@ pub(super) fn check(
         .ok()
         .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(PAGE), ByteOffset::new(2 * PAGE)).unwrap();
-    let request = UseRequest::for_admitted(
-        owner.context(),
-        owner.qualification().id(),
-        Rights::READ_WRITE,
-    );
+    let request =
+        UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ_WRITE);
     let (cpu, _) = object
         .issue_access(RootSupply::new(supply, &CPU), bytes, request, Fast)
         .unwrap();
@@ -65,11 +62,11 @@ pub(super) fn check(
     }
     .unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(inline, Fast) },
+        unsafe { owner.advance_view(inline, Fast) },
         Ok(ViewProgress::Active)
     );
-    let context = native.context();
-    let request = UseRequest::for_requester(context, source.id(), Rights::READ);
+    let context = native.deck();
+    let request = UseRequest::for_pier(context, source.id(), Rights::READ);
     let (physical, revoke) = object
         .issue_access(RootSupply::new(supply, &DEVICE), bytes, request, Fast)
         .unwrap();
@@ -78,7 +75,7 @@ pub(super) fn check(
         .unwrap();
     let projection = native
         .project(
-            inline.mapping(),
+            inline.memo(),
             context,
             admin,
             source,
@@ -135,7 +132,7 @@ pub(super) fn check(
         Ok(external::RequesterProgress::Pending)
     );
     assert_eq!(
-        native.advance_projection(projection, Fast),
+        native.advance_view(projection, Fast),
         Ok(ViewProgress::Pending)
     );
     assert_ne!(unsafe { pte.read_volatile() }, 0);
@@ -151,7 +148,7 @@ pub(super) fn check(
     device::HOLD_DRAIN.store(false, Ordering::Release);
     returned(native, binding, source);
     assert_eq!(
-        native.advance_projection(projection, Fast),
+        native.advance_view(projection, Fast),
         Ok(ViewProgress::Removed)
     );
     assert_eq!(unsafe { pte.read_volatile() }, 0);
@@ -179,7 +176,7 @@ pub(super) fn check(
         .unwrap();
     owner.nest().unproject(inline, 1).unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(inline, Fast) },
+        unsafe { owner.advance_view(inline, Fast) },
         Ok(ViewProgress::Removed)
     );
     cpu.release().unwrap();

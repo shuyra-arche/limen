@@ -39,7 +39,7 @@ impl Custody<'_, '_> {
     /// Publish a logical environment with no ordinary projections or processor
     /// associations. The trusted owner supplies a previously withdrawn or
     /// never-installed original tree. Rejection returns that same owner.
-    pub fn create_context(
+    pub fn create_deck(
         &mut self,
         root: QualifiedRoot<CellPage>,
         initial: DeckPublication,
@@ -48,12 +48,12 @@ impl Custody<'_, '_> {
         (RootCustody, HoldingAccess<DeckPermit>, BranchRevoker),
         (QualifiedRoot<CellPage>, Error),
     > {
-        self.create_managed_context(
+        self.create_managed_deck(
             root,
             initial,
             const {
                 DeckRights::new(&[DeckOperation::Inspect, DeckOperation::Shut])
-                    .expect("valid Context rights")
+                    .expect("valid Deck rights")
             },
             mode,
         )
@@ -61,7 +61,7 @@ impl Custody<'_, '_> {
 
     /// Publish the original tree and the first management grant together,
     /// explicitly enabling delegation of fixed-local Unit admission.
-    pub fn create_bindable_context(
+    pub fn create_bindable_deck(
         &mut self,
         root: QualifiedRoot<CellPage>,
         initial: DeckPublication,
@@ -70,7 +70,7 @@ impl Custody<'_, '_> {
         (RootCustody, HoldingAccess<DeckPermit>, BranchRevoker),
         (QualifiedRoot<CellPage>, Error),
     > {
-        self.create_managed_context(
+        self.create_managed_deck(
             root,
             initial,
             const {
@@ -79,14 +79,14 @@ impl Custody<'_, '_> {
                     DeckOperation::Shut,
                     DeckOperation::AdmitUnit,
                 ])
-                .expect("valid Context rights")
+                .expect("valid Deck rights")
             },
             mode,
         )
     }
 
-    /// Opt in to independently delegated Unit and ordinary projection admission.
-    pub fn create_projectable_context(
+    /// Opt in to independently delegated Unit and ordinary view admission.
+    pub fn create_projectable_deck(
         &mut self,
         root: QualifiedRoot<CellPage>,
         initial: DeckPublication,
@@ -95,7 +95,7 @@ impl Custody<'_, '_> {
         (RootCustody, HoldingAccess<DeckPermit>, BranchRevoker),
         (QualifiedRoot<CellPage>, Error),
     > {
-        self.create_managed_context(
+        self.create_managed_deck(
             root,
             initial,
             const {
@@ -105,14 +105,14 @@ impl Custody<'_, '_> {
                     DeckOperation::AdmitUnit,
                     DeckOperation::Project,
                 ])
-                .expect("valid Context rights")
+                .expect("valid Deck rights")
             },
             mode,
         )
     }
 
-    /// Also delegate changes to existing fixed-local projection revisions.
-    pub fn create_editable_context(
+    /// Also delegate changes to existing fixed-local view revisions.
+    pub fn create_editable_deck(
         &mut self,
         root: QualifiedRoot<CellPage>,
         initial: DeckPublication,
@@ -121,7 +121,7 @@ impl Custody<'_, '_> {
         (RootCustody, HoldingAccess<DeckPermit>, BranchRevoker),
         (QualifiedRoot<CellPage>, Error),
     > {
-        self.create_managed_context(
+        self.create_managed_deck(
             root,
             initial,
             const {
@@ -132,16 +132,16 @@ impl Custody<'_, '_> {
                     DeckOperation::Project,
                     DeckOperation::Protect,
                 ])
-                .expect("valid Context rights")
+                .expect("valid Deck rights")
             },
             mode,
         )
     }
 
-    /// Issue an explicit initial management grant for this new Context. It
+    /// Issue an explicit initial management grant for this new Deck. It
     /// must carry Shut so the recipient can close admission. Narrower
     /// operation holdings can be derived after publication.
-    pub fn create_managed_context(
+    pub fn create_managed_deck(
         &mut self,
         root: QualifiedRoot<CellPage>,
         initial: DeckPublication,
@@ -203,7 +203,7 @@ impl RootCustody {
             return Err(Error::Scope);
         }
         let locator = self.locator();
-        let id = self.context();
+        let id = self.deck();
         let position = self.position();
         let mut space = TurnWorkspace::<3>::new();
         let mut plan = space.plan();
@@ -247,7 +247,7 @@ impl RootCustody {
             return Err(Error::State);
         };
         let locator = self.locator();
-        let id = self.context();
+        let id = self.deck();
         let mut space = TurnWorkspace::<3>::new();
         let mut plan = space.plan();
         plan.insert(locator.state()).expect("Nest");
@@ -273,7 +273,7 @@ impl RootCustody {
     }
 
     pub fn observe_deck(&self, id: DeckId) -> Result<super::super::RootObservation, Error> {
-        if id != self.context() {
+        if id != self.deck() {
             return Err(Error::Scope);
         }
         let mut space = TurnWorkspace::<3>::new();
@@ -302,14 +302,14 @@ impl RootCustody {
         })?
     }
     pub fn shut(&self) -> Result<(), Error> {
-        self.locator().slot.close_deck(self.context())
+        self.locator().slot.close_deck(self.deck())
     }
     pub fn advance_retirement(&mut self) -> Result<Progress, Error> {
         if matches!(self.payload.phase, RootPhase::Retired) {
             return Ok(Progress::Retired);
         }
         let locator = self.locator();
-        let id = self.context();
+        let id = self.deck();
         let position = self.position();
         if locator
             .state()
@@ -435,7 +435,7 @@ impl Custody<'_, '_> {
         locator.state().acquire(|state| {
             state.begin_drain(locator.id())?;
             if !self.payload.retired {
-                state.close_deck(self.context())?;
+                state.close_deck(self.deck())?;
             }
             Ok(())
         })?
@@ -444,12 +444,12 @@ impl Custody<'_, '_> {
     ///
     /// # Safety
     /// End independent users and preserve the original restore path and table returns.
-    pub unsafe fn advance_installed_context_retirement(
+    pub unsafe fn advance_installed_deck_retirement(
         &mut self,
         id: DeckId,
         mode: TurnMode,
     ) -> Result<Progress, Error> {
-        if id != self.context() {
+        if id != self.deck() {
             return Err(Error::Scope);
         }
         if self.payload.retired {
@@ -483,9 +483,9 @@ impl Custody<'_, '_> {
             return Ok(Progress::Pending);
         }
         let view = binding.state().acquire(|state| state.deck_view(id))??;
-        if let Some(view) = self.payload.work.editing_projection().or(view) {
+        if let Some(view) = self.payload.work.editing_view().or(view) {
             binding.state().acquire(|state| state.remove_view(view))??;
-            unsafe { self.advance_projection(view, mode) }?;
+            unsafe { self.advance_view(view, mode) }?;
             return Ok(Progress::Pending);
         }
         if unsafe { self.payload.root.advance_retirement(mode) }? == TableProgress::Pending {
@@ -529,7 +529,7 @@ impl Custody<'_, '_> {
             }
             state.retirement_work(locator.id()).map(Some)
         })??;
-        let Some((mapping, span)) = work else {
+        let Some((memo, span)) = work else {
             return Ok(Progress::Retired);
         };
         if !self.payload.retired {
@@ -546,8 +546,8 @@ impl Custody<'_, '_> {
                 return Ok(Progress::Pending);
             }
         }
-        if let Some(mapping) = mapping {
-            locator.slot.begin_unmap(mapping)?;
+        if let Some(memo) = memo {
+            locator.slot.begin_unmap(memo)?;
         }
         if let Some((span, phase)) = span {
             match phase {
@@ -565,7 +565,7 @@ impl Custody<'_, '_> {
             }
         }
         if !self.payload.retired {
-            unsafe { self.advance_installed_context_retirement(self.context(), TurnMode::Slow) }?;
+            unsafe { self.advance_installed_deck_retirement(self.deck(), TurnMode::Slow) }?;
         }
         locator.slot.advance_retirement(locator.id())
     }

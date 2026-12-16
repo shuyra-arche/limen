@@ -18,16 +18,16 @@ use {
 #[must_use]
 pub struct Custody<P> {
     locator: NestLocator,
-    context: DeckId,
+    deck: DeckId,
     local: Slot,
     pub(crate) payload: P,
 }
 impl<P> Custody<P> {
-    pub(crate) fn new(locator: NestLocator, context: DeckId, local: Slot, payload: P) -> Self {
-        assert_eq!(locator.id(), context.nest());
+    pub(crate) fn new(locator: NestLocator, deck: DeckId, local: Slot, payload: P) -> Self {
+        assert_eq!(locator.id(), deck.nest());
         Self {
             locator,
-            context,
+            deck,
             local,
             payload,
         }
@@ -36,22 +36,22 @@ impl<P> Custody<P> {
         self.locator
     }
     pub(crate) fn binding(&self) -> DeckLocator {
-        DeckLocator::candidate(self.locator.slot, self.context)
+        DeckLocator::candidate(self.locator.slot, self.deck)
     }
     pub fn nest(&self) -> &'static Nest {
         self.locator.slot
     }
-    pub fn context(&self) -> DeckId {
-        self.context
+    pub fn deck(&self) -> DeckId {
+        self.deck
     }
     pub fn id(&self) -> crate::basis::nest::NestId {
-        self.context.nest()
+        self.deck.nest()
     }
     pub(crate) fn position(&self) -> Slot {
         self.local
     }
     pub(crate) fn check(&self, state: &mut State) -> Result<(), Error> {
-        state.check_custody(self.context, self.local)
+        state.check_custody(self.deck, self.local)
     }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

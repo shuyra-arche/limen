@@ -438,7 +438,7 @@ fn publish(
         .publish(destination, active, effects, &SOURCE, publication(), Fast)
         .ok()
         .unwrap();
-    let observation = custody.observe_deck(custody.context()).unwrap();
+    let observation = custody.observe_deck(custody.deck()).unwrap();
     assert_eq!(observation.root, Some(root.id));
     assert_eq!(observation.phase, nest::Phase::Living);
 

@@ -92,7 +92,7 @@ fn offer(
 ) -> &'static Peer {
     let mut associations = SharedAssociations::<SHARE_ASSOCIATIONS>::new();
     unsafe {
-        owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
+        owner.share_installed_deck::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
             owner
                 .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
                 .unwrap(),

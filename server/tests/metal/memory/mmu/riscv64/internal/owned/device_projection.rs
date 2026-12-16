@@ -154,8 +154,8 @@ fn third_view(
     }
     .ok()
     .unwrap();
-    let context = native.context();
-    let request = UseRequest::for_requester(context, source.id(), Rights::READ);
+    let context = native.deck();
+    let request = UseRequest::for_pier(context, source.id(), Rights::READ);
     let (physical, _) = object
         .issue_access(
             RootSupply::new(supply, &THIRD_PHYSICAL),
@@ -167,7 +167,7 @@ fn third_view(
     let access = ACCESS.prepare(physical, bytes, request, Fast).unwrap();
     let id = native
         .project(
-            mapping.mapping(),
+            mapping.memo(),
             context,
             admin,
             source,
@@ -176,10 +176,7 @@ fn third_view(
             Fast,
         )
         .unwrap();
-    assert_eq!(
-        native.advance_projection(id, Fast),
-        Ok(ViewProgress::Active)
-    );
+    assert_eq!(native.advance_view(id, Fast), Ok(ViewProgress::Active));
     (native, admin, id, pte, physical)
 }
 
@@ -235,7 +232,7 @@ pub(super) fn check(
     }
     .ok()
     .unwrap();
-    let context = native.context();
+    let context = native.deck();
     let (grant, revoke) = owner
         .nest()
         .derive_deck(
@@ -250,7 +247,7 @@ pub(super) fn check(
     let start = BASE + (PAGES as u64 - 2) * PAGE;
     let range = extent(start, start + 2 * PAGE);
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellStorage::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellStorage::for_general(&mut *(&raw mut ACCESSES)).unwrap())
     };
     shared_device::check(
         owner,
@@ -282,11 +279,8 @@ pub(super) fn check(
     let other = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let va = InternalAddress::new(ADDRESS);
     let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
-    let cpu_request = UseRequest::for_admitted(
-        owner.context(),
-        owner.qualification().id(),
-        Rights::READ_WRITE,
-    );
+    let cpu_request =
+        UseRequest::for_admitted(owner.deck(), owner.qualification().id(), Rights::READ_WRITE);
     let (cpu_physical, _) = object
         .issue_access(
             RootSupply::new(supply, &CPU_PHYSICAL),
@@ -299,7 +293,7 @@ pub(super) fn check(
         .issue_access(
             RootSupply::new(supply, &DEVICE_PHYSICAL),
             full,
-            UseRequest::for_requester(context, source.id(), Rights::READ_WRITE),
+            UseRequest::for_pier(context, source.id(), Rights::READ_WRITE),
             Fast,
         )
         .unwrap();
@@ -308,7 +302,7 @@ pub(super) fn check(
             .prepare(device_physical, bytes, request, Fast)
             .unwrap()
     };
-    let device_access = |id| UseRequest::for_requester(context, id, Rights::READ);
+    let device_access = |id| UseRequest::for_pier(context, id, Rights::READ);
     let wrong_cpu = prepare(bytes, device_access(source.id()));
     assert_eq!(
         unsafe { owner.map(Placement::Standalone, va, &DEVICE, wrong_cpu, Fast) },
@@ -335,15 +329,7 @@ pub(super) fn check(
         let access = prepare(full, device_access(source.id()));
         for _ in 0..2 {
             assert_eq!(
-                native.project(
-                    wide.mapping(),
-                    context,
-                    grant,
-                    source,
-                    &DEVICE,
-                    access,
-                    Fast,
-                ),
+                native.project(wide.memo(), context, grant, source, &DEVICE, access, Fast,),
                 Err(nest::Error::Table(TableError::Layout)),
                 "rejected native preparation must return its effect position"
             );
@@ -352,10 +338,10 @@ pub(super) fn check(
             assert_eq!(unsafe { pte.read_volatile() }, 0);
         }
         DEVICE.cancel(access, Fast).unwrap();
-        nest.begin_unmap(wide.mapping()).unwrap();
+        nest.begin_unmap(wide.memo()).unwrap();
         let mut removed = false;
         for _ in 0..16 {
-            if unsafe { owner.advance_projection(wide, Fast) }.unwrap() == ViewProgress::Removed {
+            if unsafe { owner.advance_view(wide, Fast) }.unwrap() == ViewProgress::Removed {
                 removed = true;
                 break;
             }
@@ -368,7 +354,7 @@ pub(super) fn check(
     let mapping = unsafe { owner.map(Placement::Standalone, va, &PRIMARY, primary, Fast) }.unwrap();
     let inline = mapping;
     assert_eq!(
-        unsafe { owner.advance_projection(inline, Fast) },
+        unsafe { owner.advance_view(inline, Fast) },
         Ok(ViewProgress::Active)
     );
     let wrong_audience = nest::Error::Cell(cell::Error::Scope);
@@ -392,7 +378,7 @@ pub(super) fn check(
         let access = DEVICE.prepare(alternate, range, request, Fast).unwrap();
         assert_eq!(
             native.project(
-                mapping.mapping(),
+                mapping.memo(),
                 context,
                 grant,
                 source,
@@ -411,13 +397,10 @@ pub(super) fn check(
         assert_eq!(unsafe { pte.read_volatile() }, 0);
     }
     let project = |native: &mut external::Custody, permit, rights| {
-        let access = prepare(
-            bytes,
-            UseRequest::for_requester(context, source.id(), rights),
-        );
+        let access = prepare(bytes, UseRequest::for_pier(context, source.id(), rights));
         native
             .project(
-                mapping.mapping(),
+                mapping.memo(),
                 context,
                 permit,
                 source,
@@ -446,21 +429,18 @@ pub(super) fn check(
     let unrelated = DEVICE
         .prepare(alternate, bytes, prior_request, Fast)
         .unwrap();
-    assert_eq!(native.projection_requester(first), Ok(source.id()));
+    assert_eq!(native.view_pier(first), Ok(source.id()));
+    assert_eq!(native.advance_view(first, Fast), Ok(ViewProgress::Active));
     assert_eq!(
-        native.advance_projection(first, Fast),
-        Ok(ViewProgress::Active)
-    );
-    assert_eq!(
-        owner.nest().next_memo_view(mapping.mapping(), None),
+        owner.nest().next_memo_view(mapping.memo(), None),
         Ok(Some(inline))
     );
     assert_eq!(
-        owner.nest().next_memo_view(mapping.mapping(), Some(inline)),
+        owner.nest().next_memo_view(mapping.memo(), Some(inline)),
         Ok(Some(first))
     );
     assert_eq!(
-        owner.nest().next_memo_view(mapping.mapping(), Some(first)),
+        owner.nest().next_memo_view(mapping.memo(), Some(first)),
         Ok(None)
     );
     let (mut other_custody, other_admin, third, other_pte, third_physical) = third_view(
@@ -474,22 +454,22 @@ pub(super) fn check(
         supply,
         context_supply,
     );
-    let other = other_custody.context();
-    assert_eq!(owner.nest().memo_view_counts(mapping.mapping()), Ok((3, 3)));
+    let other = other_custody.deck();
+    assert_eq!(owner.nest().memo_view_counts(mapping.memo()), Ok((3, 3)));
     assert_eq!(
-        owner.nest().next_memo_view(mapping.mapping(), None),
+        owner.nest().next_memo_view(mapping.memo(), None),
         Ok(Some(inline))
     );
     assert_eq!(
-        owner.nest().next_memo_view(mapping.mapping(), Some(inline)),
+        owner.nest().next_memo_view(mapping.memo(), Some(inline)),
         Ok(Some(third))
     );
     assert_eq!(
-        owner.nest().next_memo_view(mapping.mapping(), Some(third)),
+        owner.nest().next_memo_view(mapping.memo(), Some(third)),
         Ok(Some(first))
     );
     assert_eq!(
-        owner.nest().next_memo_view(mapping.mapping(), Some(first)),
+        owner.nest().next_memo_view(mapping.memo(), Some(first)),
         Ok(None)
     );
     let entry = unsafe { pte.read_volatile() };
@@ -565,29 +545,23 @@ pub(super) fn check(
     assert_eq!(group::recover(nest, &mut native, context, source), old_peer);
     smp::with_projection_retirement_held(&FIRST_REMOVAL, first, || {
         assert_eq!(
-            native.advance_projection(first, Fast),
+            native.advance_view(first, Fast),
             Err(nest::Error::Acquire(TurnAcquireError::Busy))
         );
         assert_eq!(unsafe { pte.read_volatile() }, 0);
         let pending = nest.observe_view(first).unwrap();
         assert_eq!(pending.phase, nest::ViewPhase::Removing);
         assert_eq!(pending.access, original.access);
-        assert_eq!(nest.memo_view_counts(mapping.mapping()), Ok((2, 3)));
+        assert_eq!(nest.memo_view_counts(mapping.memo()), Ok((2, 3)));
     });
     assert_eq!(FIRST_REMOVAL.observe(first), Ok(None));
-    assert_eq!(
-        native.advance_projection(first, Fast),
-        Ok(ViewProgress::Removed)
-    );
-    assert_eq!(nest.memo_view_counts(mapping.mapping()), Ok((2, 2)));
+    assert_eq!(native.advance_view(first, Fast), Ok(ViewProgress::Removed));
+    assert_eq!(nest.memo_view_counts(mapping.memo()), Ok((2, 2)));
     let receipt = FIRST_REMOVAL.observe(first).unwrap().unwrap();
-    assert_eq!(receipt.projection, first);
+    assert_eq!(receipt.view, first);
     assert_eq!(receipt.observed_revision, original.revision);
     assert_eq!(receipt.access, original.access);
-    assert_eq!(
-        native.advance_projection(first, Fast),
-        Err(nest::Error::Gone)
-    );
+    assert_eq!(native.advance_view(first, Fast), Err(nest::Error::Gone));
     assert_eq!(FIRST_REMOVAL.observe(first), Ok(Some(receipt)));
     FIRST_REMOVAL.acknowledge(receipt).unwrap();
     assert_eq!(unsafe { pte.read_volatile() }, 0);
@@ -599,11 +573,11 @@ pub(super) fn check(
         0xfedc
     );
     assert_eq!(
-        owner.nest().next_memo_view(mapping.mapping(), Some(first)),
+        owner.nest().next_memo_view(mapping.memo(), Some(first)),
         Err(nest::Error::Gone)
     );
     assert_eq!(
-        owner.nest().next_memo_view(mapping.mapping(), Some(third)),
+        owner.nest().next_memo_view(mapping.memo(), Some(third)),
         Ok(None)
     );
     nest.settle_requester_exclusion(first_duty, source).unwrap();
@@ -612,7 +586,7 @@ pub(super) fn check(
     let denied = prepare(bytes, device_access(source.id()));
     assert_eq!(
         native.project(
-            mapping.mapping(),
+            mapping.memo(),
             context,
             admin,
             source,
@@ -628,22 +602,18 @@ pub(super) fn check(
         Err(nest::Error::Gone)
     );
     assert_eq!(unsafe { other_pte.read_volatile() }, entry);
-    assert_eq!(owner.nest().memo_view_counts(mapping.mapping()), Ok((2, 2)));
+    assert_eq!(owner.nest().memo_view_counts(mapping.memo()), Ok((2, 2)));
     owner.nest().unproject(third, 1).unwrap();
-    assert_eq!(owner.nest().memo_view_counts(mapping.mapping()), Ok((1, 2)));
+    assert_eq!(owner.nest().memo_view_counts(mapping.memo()), Ok((1, 2)));
     assert_eq!(
-        other_custody.advance_projection(third, Fast),
+        other_custody.advance_view(third, Fast),
         Ok(ViewProgress::Removed)
     );
     assert_eq!(unsafe { other_pte.read_volatile() }, 0);
     nest.settle_requester_exclusion(third_duty, source).unwrap();
     owner.nest().close_deck(other).unwrap();
     for _ in 0..64 {
-        if other_custody
-            .advance_context_retirement(other, Fast)
-            .unwrap()
-            == Progress::Retired
-        {
+        if other_custody.advance_deck_retirement(other, Fast).unwrap() == Progress::Retired {
             break;
         }
     }
@@ -656,10 +626,7 @@ pub(super) fn check(
     // The independently stopped peer writes back its own EDU data. The primary
     // will do the same under a fresh reservation after this projection retires.
     let witness = project(&mut native, admin, Rights::READ_WRITE);
-    assert_eq!(
-        native.advance_projection(witness, Fast),
-        Ok(ViewProgress::Active)
-    );
+    assert_eq!(native.advance_view(witness, Fast), Ok(ViewProgress::Active));
     static SUCCESSOR: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     let (successor, _) = owner
         .nest()
@@ -739,7 +706,7 @@ pub(super) fn check(
     assert_eq!(unsafe { word.read_volatile() }, TAG);
     owner.nest().unproject(witness, 1).unwrap();
     assert_eq!(
-        native.advance_projection(witness, Fast),
+        native.advance_view(witness, Fast),
         Ok(ViewProgress::Removed)
     );
     let stale = source.reserve(context).unwrap();
@@ -764,13 +731,10 @@ pub(super) fn check(
         Rights::READ_WRITE,
     )
     .unwrap();
-    let qualified = UseRequest::for_qualified_requesters(
-        context,
-        source.qualification().id(),
-        Rights::READ_WRITE,
-    );
+    let qualified =
+        UseRequest::for_qualified_piers(context, source.qualification().id(), Rights::READ_WRITE);
     let foreign =
-        UseRequest::for_qualified_requesters(context, prior.qualification(), Rights::READ_WRITE);
+        UseRequest::for_qualified_piers(context, prior.qualification(), Rights::READ_WRITE);
     assert!(qualified.narrow(foreign).is_err());
     assert!(foreign.narrow(selected).is_err());
     assert_eq!(
@@ -788,7 +752,7 @@ pub(super) fn check(
     let foreign_access = DEVICE.prepare(alternate, bytes, foreign, Fast).unwrap();
     assert_eq!(
         native.project_reserved(
-            mapping.mapping(),
+            mapping.memo(),
             context,
             admin,
             source,
@@ -843,7 +807,7 @@ pub(super) fn check(
     let access = DEVICE.prepare(child, bytes, selected, Fast).unwrap();
     assert_eq!(
         native.project_reserved(
-            mapping.mapping(),
+            mapping.memo(),
             context,
             admin,
             source,
@@ -856,7 +820,7 @@ pub(super) fn check(
     );
     assert_eq!(
         native.project(
-            mapping.mapping(),
+            mapping.memo(),
             context,
             admin,
             source,
@@ -870,7 +834,7 @@ pub(super) fn check(
     assert_eq!(unsafe { pte.read_volatile() }, 0);
     let second = native
         .project_reserved(
-            mapping.mapping(),
+            mapping.memo(),
             context,
             admin,
             source,
@@ -881,13 +845,10 @@ pub(super) fn check(
         )
         .unwrap();
     assert_ne!(first, second);
-    assert_eq!(
-        native.advance_projection(first, Fast),
-        Err(nest::Error::Gone)
-    );
+    assert_eq!(native.advance_view(first, Fast), Err(nest::Error::Gone));
     owner
         .nest()
-        .observe_retirement(mapping.mapping(), &RECEIPT, Fast)
+        .observe_retirement(mapping.memo(), &RECEIPT, Fast)
         .unwrap();
     unsafe { word.write_volatile(0) };
     assert_eq!(
@@ -930,32 +891,29 @@ pub(super) fn check(
     assert_eq!(source.reserve(context), Err(nest::Error::Shut));
     owner.nest().unproject(inline, 1).unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(inline, Fast) },
+        unsafe { owner.advance_view(inline, Fast) },
         Ok(ViewProgress::Removed)
     );
     cpu_physical.release().unwrap();
     cell_access::root(supply, &object, cpu_physical.pend_id())
         .reclaim(Fast)
         .unwrap();
-    assert_eq!(RECEIPT.observe(mapping.mapping()), Ok(None));
+    assert_eq!(RECEIPT.observe(mapping.memo()), Ok(None));
     assert_ne!(unsafe { pte.read_volatile() }, 0);
     nest.close_deck_authorized(admin, Fast).unwrap();
     admin.release().unwrap();
     assert_eq!(
-        native.advance_context_retirement(context, Fast),
+        native.advance_deck_retirement(context, Fast),
         Ok(Progress::Pending)
     );
-    assert_eq!(RECEIPT.observe(mapping.mapping()), Ok(None));
+    assert_eq!(RECEIPT.observe(mapping.memo()), Ok(None));
     for _ in 0..3 {
         assert_eq!(
             native.advance_requester(write, source, Fast),
             Ok(external::RequesterProgress::Pending)
         );
-        assert_eq!(
-            native.advance_projection(second, Fast),
-            Ok(ViewProgress::Pending)
-        );
-        assert_eq!(RECEIPT.observe(mapping.mapping()), Ok(None));
+        assert_eq!(native.advance_view(second, Fast), Ok(ViewProgress::Pending));
+        assert_eq!(RECEIPT.observe(mapping.memo()), Ok(None));
         assert_ne!(unsafe { pte.read_volatile() }, 0);
     }
     device::HOLD_DRAIN.store(false, Ordering::Release);
@@ -969,14 +927,14 @@ pub(super) fn check(
         "PASS nest-requester-group sources=2 concurrent-reads=2 rediscovered=1 successor-grant=1 independent-drain=1 original-peer-readback=1 original-primary-readback=1 retained-exclusion=1 tag-reuse=1\n",
     );
     for _ in 0..32 {
-        if native.advance_context_retirement(context, Fast).unwrap() == Progress::Retired {
+        if native.advance_deck_retirement(context, Fast).unwrap() == Progress::Retired {
             break;
         }
     }
     assert_eq!(nest.observe_deck(context), Err(nest::Error::Gone));
     context_authority::settle(nest, owner.id(), context_supply);
     RECEIPT
-        .acknowledge(RECEIPT.observe(mapping.mapping()).unwrap().unwrap())
+        .acknowledge(RECEIPT.observe(mapping.memo()).unwrap().unwrap())
         .unwrap();
     assert_eq!(
         owner
@@ -1030,7 +988,7 @@ pub(super) fn check(
     static mut REOPEN_SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     let reopened = unsafe {
         (&mut *(&raw mut REOPEN_SLOT))
-            .write(CellStorage::for_ordinary(&mut *(&raw mut REOPEN_ACCESSES)).unwrap())
+            .write(CellStorage::for_general(&mut *(&raw mut REOPEN_ACCESSES)).unwrap())
     };
     let home = CELL_HOME.create().unwrap();
     let (object, next_cell, next_allocation) = unsafe {
@@ -1091,7 +1049,7 @@ pub(super) fn check(
     }
     .unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(next, Fast) },
+        unsafe { owner.advance_view(next, Fast) },
         Ok(ViewProgress::Active)
     );
     assert_eq!(
@@ -1105,11 +1063,11 @@ pub(super) fn check(
             .unwrap()
             .unwrap()
             .id,
-        next.mapping()
+        next.memo()
     );
-    owner.nest().begin_unmap(next.mapping()).unwrap();
+    owner.nest().begin_unmap(next.memo()).unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(next, Fast) },
+        unsafe { owner.advance_view(next, Fast) },
         Ok(ViewProgress::Removed)
     );
     physical.release().unwrap();

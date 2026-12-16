@@ -162,7 +162,7 @@ fn end_stopped(
                     // concurrent projection or replacement cannot be omitted
                     // when selecting a permanent reason for this access.
                     let terms = RecoveryAddress {
-                        context: binding.deck(),
+                        deck: binding.deck(),
                         span: state.span,
                         address: limen_treaty::model::NestAddress::new(report.address.get()),
                         access: super::qualification::access(report.cause),

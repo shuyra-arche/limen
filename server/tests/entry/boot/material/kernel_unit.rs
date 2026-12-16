@@ -19,7 +19,7 @@ use {
             admission,
             continuation::{Current, KernelBinding, UnitPool, ending},
             custody::internal::{Binding, Custody},
-            founding::create_with_context_permit,
+            founding::create_with_deck_permit,
             occupancy::{self, entry, leave, prepared},
             participation::{self, establishment::establish_in},
         },
@@ -265,8 +265,8 @@ fn schedule(execution: &'static Execution) -> ! {
         Ok(dispatch_range.clone())
     );
     let unit =
-        unsafe { create_with_context_permit(units, unit_entry, *binding, *permit, None) }.unwrap();
-    assert_eq!(units.context(unit), Ok(Some(mapping.view.context())));
+        unsafe { create_with_deck_permit(units, unit_entry, *binding, *permit, None) }.unwrap();
+    assert_eq!(units.deck(unit), Ok(Some(mapping.view.deck())));
     assert_eq!(units.member(unit), Ok(None));
     admission::submit(units, room, unit).unwrap();
     let first = prepare_first(execution, unit);

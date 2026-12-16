@@ -43,7 +43,7 @@ pub(super) fn check(
     let end = BASE + PAGES as u64 * PAGE;
     assert_eq!(Context::current(), Some(Context::BARE));
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellStorage::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellStorage::for_general(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let (material, spending, closing) = unsafe {
         allocation::allocate(

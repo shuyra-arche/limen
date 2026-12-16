@@ -70,7 +70,7 @@ impl Current {
                 .access(&self.units.state)
                 .expect("Unit")
                 .live_binding(self.id())?;
-            if binding.memory.context() != Some(native.context())
+            if binding.memory.deck() != Some(native.deck())
                 || binding.memory.native().map(|origin| origin.original.id)
                     != Some(native.original.id)
                 || binding.fault().is_some()
@@ -99,7 +99,7 @@ pub struct Stopped<'a> {
     dispatchers: &'a DispatchSet<Occupancy>,
     occupancy: Occupancy,
     slot: &'static FaultSlot,
-    context: DeckId,
+    deck: DeckId,
     native: Binding,
     report: PageFaultReport,
 }
@@ -115,7 +115,7 @@ impl<'a> Stopped<'a> {
         let report = dispatchers
             .pending_page_fault(occupancy)?
             .ok_or(Error::Gone)?;
-        let (context, native, slot) = units.state.acquire(|u| {
+        let (deck, native, slot) = units.state.acquire(|u| {
             let (binding, _) = u.live(occupancy.unit())?;
             let slot = binding.fault().ok_or(match report.origin {
                 treaty::PageFaultOrigin::User => Error::Unsupported,
@@ -133,7 +133,7 @@ impl<'a> Stopped<'a> {
             dispatchers,
             occupancy,
             slot,
-            context,
+            deck,
             native,
             report,
         })
@@ -145,7 +145,7 @@ impl<'a> Stopped<'a> {
         sign: &Sign<'_, N, Occupancy>,
         mode: TurnMode,
     ) -> Result<RecoveryAttempt, Error> {
-        if owner.context() != self.context {
+        if owner.deck() != self.deck {
             return Err(Error::Gone);
         }
         if let Some(old) = self.original()? {
@@ -172,7 +172,7 @@ impl<'a> Stopped<'a> {
         if let Some(old) = self.original()? {
             return Ok(old);
         }
-        let target = owner.with_fault_usage(self.context, |binding, root| {
+        let target = owner.with_fault_usage(self.deck, |binding, root| {
             qualification::target(
                 binding,
                 self.native.qualification(),
@@ -325,7 +325,7 @@ impl<'a> Stopped<'a> {
                 .access(&self.units.state)
                 .expect("Unit")
                 .live(self.occupancy.unit())?;
-            if binding.memory.context() != Some(self.context)
+            if binding.memory.deck() != Some(self.deck)
                 || binding.memory.native().map(|native| native.original.id)
                     != Some(self.native.original.id)
                 || !binding.fault().is_some_and(|p| core::ptr::eq(p, self.slot))

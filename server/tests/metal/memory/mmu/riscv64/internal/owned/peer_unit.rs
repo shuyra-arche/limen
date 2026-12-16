@@ -16,7 +16,7 @@ use {
             admission,
             continuation::{Current, ending},
             custody::internal::{Binding, SharedAssociations, SharedPeers},
-            founding::create_with_context_permit,
+            founding::create_with_deck_permit,
             occupancy::{self, leave, peer, prepared},
             participation,
         },
@@ -202,7 +202,7 @@ fn offer(owner: &mut Custody<'_, '_>, slot: &'static mut MaybeUninit<Peer>) -> &
         .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut scratch)
         .unwrap();
     unsafe {
-        owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
+        owner.share_installed_deck::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
             prepared,
             smp::peer(),
             slot,
@@ -767,7 +767,7 @@ fn check_funded_peer(
         unsafe { funded::PreparedFund::new(timer, timing, config, sign, &mut *(&raw mut PERIODS)) }
             .unwrap();
     let home = kernel.execution_binding();
-    let fund = unsafe { funded::attach_fund_in_context(room, set, prepared, home) }.unwrap();
+    let fund = unsafe { funded::attach_fund_in_deck(room, set, prepared, home) }.unwrap();
     let original_root = Context::current().unwrap();
     let offered = wait_offer();
     let mut installation = unsafe { kernel.bind_successor(home, target, offered) }.unwrap();
@@ -1365,10 +1365,9 @@ fn drive(execution: &'static Resident, kernel: &mut Predecessor<'_, '_, '_>, run
             );
             participation::attach_in(&execution.room, &execution.dispatchers, binding).unwrap();
         }
-        let unit = unsafe {
-            create_with_context_permit(&execution.units, unit_body, binding, permit, None)
-        }
-        .unwrap();
+        let unit =
+            unsafe { create_with_deck_permit(&execution.units, unit_body, binding, permit, None) }
+                .unwrap();
         unsafe { target.withdraw() }.unwrap();
         observe(kernel_satp, REPLACEMENT.0[0]);
         unit

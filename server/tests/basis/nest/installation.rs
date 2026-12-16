@@ -10,7 +10,7 @@ use crate::{
 };
 
 pub fn check_replaced_binding(old: Binding, current: Binding) {
-    assert_eq!(old.context(), current.context());
+    assert_eq!(old.deck(), current.deck());
     assert_eq!(
         old.original.source as *const _,
         current.original.source as *const _
@@ -21,7 +21,7 @@ pub fn check_replaced_binding(old: Binding, current: Binding) {
 }
 
 pub fn check_unchanged_binding(old: Binding, current: Binding) {
-    assert_eq!(old.context(), current.context());
+    assert_eq!(old.deck(), current.deck());
     assert!(core::ptr::eq(old.original.source, current.original.source));
     assert_eq!(old.original.id, current.original.id);
     let installed = old.native().unwrap();

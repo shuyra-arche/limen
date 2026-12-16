@@ -6,8 +6,8 @@ use limen_server::{
         cage::{CageStorage, CloseProgress, Published},
         cell::{CellId, CellObject, CellReturn},
         flat::{
-            FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, HoldingOperation, HoldingRequest,
-            HoldingResult, RetirementProgress, SlotStorage,
+            FlatObjectSlot, FlatPermit, FlatRight, FlatStorage, RetirementProgress, SlotOperation,
+            SlotRequest, SlotResult, SlotStorage,
         },
         pend::{HoldingSlot, PendPool, RootSupply},
     },
@@ -36,7 +36,7 @@ pub(crate) fn close_shared(
     static OBJECT: FlatObjectSlot = FlatObjectSlot::new();
     static HOLD: HoldingSlot<FlatPermit> = HoldingSlot::new();
     static RELEASE: HoldingSlot<FlatPermit> = HoldingSlot::new();
-    static REQUEST: HoldingRequest = HoldingRequest::new();
+    static REQUEST: SlotRequest = SlotRequest::new();
     static mut HOLDINGS: SlotStorage<1> = SlotStorage::new();
     static mut SLOT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
     let slot = unsafe {
@@ -70,7 +70,7 @@ pub(crate) fn close_shared(
         .unwrap();
     let ticket = REQUEST
         .prepare(
-            HoldingOperation::HoldShared {
+            SlotOperation::HoldShared {
                 target: flat.id(),
                 at,
                 hold: hold.reference(),
@@ -84,11 +84,11 @@ pub(crate) fn close_shared(
         .hold_shared(at, object, cell, hold, ticket, Fast)
         .unwrap();
     let receipt = ticket.receipt().unwrap().unwrap();
-    assert_eq!(receipt.result, HoldingResult::Held(held));
+    assert_eq!(receipt.result, SlotResult::Held(held));
     ticket.acknowledge(receipt).unwrap();
     let ticket = REQUEST
         .prepare(
-            HoldingOperation::Release {
+            SlotOperation::Release {
                 source: held,
                 release: release.reference(),
                 receiver: returning,
@@ -99,7 +99,7 @@ pub(crate) fn close_shared(
     flat.release(held, returning, release, ticket, Fast)
         .unwrap();
     let receipt = ticket.receipt().unwrap().unwrap();
-    assert_eq!(receipt.result, HoldingResult::Released { held, cell });
+    assert_eq!(receipt.result, SlotResult::Released { held, cell });
     ticket.acknowledge(receipt).unwrap();
     assert_eq!(returning.reservation(), Ok(None));
     assert_eq!(returning.observe(), Ok(Some(cell)));

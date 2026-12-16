@@ -1,4 +1,4 @@
-//! Receive one original root together with its logical Context publication.
+//! Receive one original root together with its logical Deck publication.
 use super::{Custody, Material, RequesterProvider, RootSlot, native};
 use crate::basis::{
     cell::table::CellPage,
@@ -116,7 +116,7 @@ fn attach_under_owner<S>(
         |held| {
             let state = held.access(binding.state()).expect("original Nest");
             owner.check(state)?;
-            if state.deck_phase(owner.context())? != Phase::Living {
+            if state.deck_phase(owner.deck())? != Phase::Living {
                 return Err(Error::Shut);
             }
             Ok(owner.id())
@@ -136,14 +136,14 @@ fn attach_original<S, const TURNS: usize, const PINS: usize>(
     plan_authority: impl FnOnce(&mut TurnPlan<'_, '_>) -> Result<(), Error>,
     authorize: impl FnOnce(&mut TurnAccess<'_>) -> Result<NestId, Error>,
 ) -> Result<(Custody, HoldingAccess<DeckPermit>, BranchRevoker), (S, Error)> {
-    let inspect = DeckRights::new(&[DeckOperation::Inspect, DeckOperation::Shut])
-        .expect("valid Context rights");
+    let inspect =
+        DeckRights::new(&[DeckOperation::Inspect, DeckOperation::Shut]).expect("valid Deck rights");
     let associate = DeckRights::new(&[
         DeckOperation::Inspect,
         DeckOperation::Shut,
         DeckOperation::Associate,
     ])
-    .expect("valid Context rights");
+    .expect("valid Deck rights");
     let project = DeckRights::new(&[
         DeckOperation::Inspect,
         DeckOperation::Shut,
@@ -151,7 +151,7 @@ fn attach_original<S, const TURNS: usize, const PINS: usize>(
         DeckOperation::Unproject,
         DeckOperation::Associate,
     ])
-    .expect("valid Context rights");
+    .expect("valid Deck rights");
     if rights != inspect && rights != associate && rights != project {
         return Err((source, Error::Scope));
     }
@@ -170,7 +170,7 @@ fn attach_original<S, const TURNS: usize, const PINS: usize>(
                 .access(&nest.state)
                 .expect("original Nest")
                 .prepare_deck(nest_id)?;
-            // This value is the sole payload in this owner, not a first-Context
+            // This value is the sole payload in this owner, not a first-Deck
             // privilege in the Nest directory. Exact DeckId distinguishes it.
             let local = Slot::new(0).expect("one caller-owned custody position");
             let (permit, revoker) = initial.publish(nest, held, DeckPermit { id, rights })?;
@@ -204,7 +204,7 @@ impl Custody {
         }
         let super::super::Custody {
             locator,
-            context,
+            deck,
             local,
             payload,
         } = self;
@@ -217,7 +217,7 @@ impl Custody {
             Ok(slot) => Ok(slot),
             Err(native) => Err(Self::new(
                 locator,
-                context,
+                deck,
                 local,
                 Material {
                     native,
@@ -228,15 +228,15 @@ impl Custody {
         }
     }
 
-    /// Read the original root together with its exact logical Context. A
+    /// Read the original root together with its exact logical Deck. A
     /// closed or not-yet-bound root remains observable until final return.
-    pub fn observe_deck(&self, context: DeckId) -> Result<RootObservation, Error> {
-        if context != self.context() {
+    pub fn observe_deck(&self, deck: DeckId) -> Result<RootObservation, Error> {
+        if deck != self.deck() {
             return Err(Error::Scope);
         }
         self.locator().state().acquire(|state| {
             self.check(state)?;
-            let phase = state.deck_phase(context)?;
+            let phase = state.deck_phase(deck)?;
             Ok(RootObservation {
                 phase,
                 root: self.payload.native.root_id(),

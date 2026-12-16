@@ -66,7 +66,7 @@ pub fn check(mut boot: Boot<'_>) {
     // rejection the original locations are still owned by the caller.
     let nested = establishment::establish(
         boot.take_major().expect("original major"),
-        KernelProfile::Context,
+        KernelProfile::Deck,
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },

@@ -192,7 +192,7 @@ pub fn check_delivery(
     static NEXT_PUSH: HoldingSlot<delivery::Push> = HoldingSlot::new();
     static PULL: HoldingSlot<delivery::Pull> = HoldingSlot::new();
     let binding = custody.execution_binding();
-    assert_eq!(binding.context(), terms.context);
+    assert_eq!(binding.deck(), terms.deck);
     let nest = custody.nest();
     let (sample, occupancy) =
         description_sample(metal::processor::treaty::try_current_processor().unwrap());
@@ -213,18 +213,18 @@ pub fn check_delivery(
     let (pull, _) = publication
         .issue_pull(RootSupply::new(supplies.1, &PULL), Fast)
         .unwrap();
-    assert_eq!(requests(nest, terms.context), [None; 3]);
+    assert_eq!(requests(nest, terms.deck), [None; 3]);
     assert_eq!(
         publish(binding, terms, permit, occupancy),
         Err(nest::Error::Shut)
     );
-    assert_eq!(requests(nest, terms.context), [None; 3]);
+    assert_eq!(requests(nest, terms.deck), [None; 3]);
     nest.configure_fault_route(terms.span, reserve, push, Fast)
         .unwrap();
 
     let first = publish(binding, terms, permit, occupancy).unwrap();
     assert_eq!(first.target, terms);
-    let original_requests = requests(nest, terms.context);
+    let original_requests = requests(nest, terms.deck);
     assert_eq!(original_requests.iter().flatten().count(), 1);
     assert_eq!(
         publish(binding, terms, permit, occupancy),
@@ -234,7 +234,7 @@ pub fn check_delivery(
         retry(binding, &first),
         Err(nest::Error::Delivery(delivery::Error::Capacity))
     );
-    assert_eq!(requests(nest, terms.context), original_requests);
+    assert_eq!(requests(nest, terms.deck), original_requests);
     assert_eq!(
         nest.recovery_decision(first.attempt),
         Ok(RecoveryDecision::Waiting)
@@ -306,7 +306,7 @@ pub fn check_delivery(
     let sweep = revoker.revoke().unwrap();
     let mut detached = false;
     for _ in 0..8 {
-        nest.advance_revoke(terms.context.nest(), &sweep, Fast)
+        nest.advance_revoke(terms.deck.nest(), &sweep, Fast)
             .unwrap();
         match nest.settle_fault_route(terms.span, Fast) {
             Ok(()) => {
@@ -330,7 +330,7 @@ pub fn check_delivery(
     let mut settled = false;
     for _ in 0..8 {
         if nest
-            .advance_revoke(terms.context.nest(), &sweep, Fast)
+            .advance_revoke(terms.deck.nest(), &sweep, Fast)
             .unwrap()
             == RevocationProgress::Settled
         {
@@ -349,12 +349,12 @@ pub fn check_delivery(
         nest.settle_fault_route(terms.span, Fast),
         Err(nest::Error::Busy)
     );
-    let retained_requests = requests(nest, terms.context);
+    let retained_requests = requests(nest, terms.deck);
     assert_eq!(
         submit(binding, &stale_admission, occupancy),
         Err(nest::Error::Shut)
     );
-    assert_eq!(requests(nest, terms.context), retained_requests);
+    assert_eq!(requests(nest, terms.deck), retained_requests);
     let mut space = TurnWorkspace::<TURNS>::new();
     let mut pins = [const { None }; PINS];
     let mut plan = space.plan_with_pins(&mut pins);
@@ -395,7 +395,7 @@ pub fn check_delivery(
     );
     nest.acknowledge_recovery(next.attempt, RecoveryDecision::Cancelled)
         .unwrap();
-    assert_eq!(requests(nest, terms.context), [None; 3]);
+    assert_eq!(requests(nest, terms.deck), [None; 3]);
     push.release().unwrap();
     next_push.release().unwrap();
     pull.release().unwrap();

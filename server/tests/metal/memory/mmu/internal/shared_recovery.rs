@@ -247,7 +247,7 @@ unsafe fn exercise(
     let target = address + PAGE;
     let bytes = fill.bytes;
     let qualification = owner.qualification().id();
-    let context = owner.context();
+    let context = owner.deck();
     let read = UseRequest::for_admitted(context, qualification, Rights::READ);
     let (grant, _) = object
         .issue_access(RootSupply::new(supply, &GRANT), bytes, read, Fast)
@@ -283,13 +283,13 @@ unsafe fn exercise(
     }
     .unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(inline, Fast) },
+        unsafe { owner.advance_view(inline, Fast) },
         Ok(ViewProgress::Active)
     );
     assert_eq!(load(target + 8), INITIAL_WORD);
     owner.nest().unproject(inline, 1).unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(inline, Fast) },
+        unsafe { owner.advance_view(inline, Fast) },
         Ok(ViewProgress::Removed)
     );
     owner.nest().begin_release_span(span).unwrap();
@@ -305,7 +305,7 @@ unsafe fn exercise(
         )
         .unwrap();
     let terms = RecoveryAddress {
-        context,
+        deck: context,
         span,
         address: limen_server::basis::nest::logical_address(InternalAddress::new(target + 8)),
         access: Rights::READ,
@@ -329,7 +329,7 @@ unsafe fn exercise(
     let projection = unsafe { owner.publish_recovery(first, input, &INPUT, pager, Fast) }.unwrap();
     assert!(!nest.recovery_ready(first, Fast).unwrap());
     assert_eq!(
-        unsafe { owner.advance_projection(projection, Fast) },
+        unsafe { owner.advance_view(projection, Fast) },
         Ok(ViewProgress::Active)
     );
     assert!(nest.recovery_ready(first, Fast).unwrap());
@@ -359,14 +359,21 @@ unsafe fn exercise(
             .issue_access(RootSupply::new(supply, &PEER_GRANT), bytes, read, Fast)
             .unwrap();
         let attempt = nest
-            .request_recovery(RecoveryAddress { context, ..terms }, permit, Fast)
+            .request_recovery(
+                RecoveryAddress {
+                    deck: context,
+                    ..terms
+                },
+                permit,
+                Fast,
+            )
             .unwrap();
         let offered = RecoveryInput {
             access: prepare(&PEER_ACCESS, peer, read),
             ..input
         };
         let view = remote::publish(context, attempt, offered, &PEER_ACCESS, permit).unwrap();
-        assert_eq!(view.mapping(), projection.mapping());
+        assert_eq!(view.memo(), projection.memo());
         assert_ne!(view, projection);
         remote::advance(view, ViewProgress::Active);
         assert!(nest.recovery_ready(attempt, Fast).unwrap());
@@ -388,7 +395,7 @@ unsafe fn exercise(
             attempt,
             RecoveryDecision::Published {
                 input: offered,
-                projection: view,
+                view,
                 revision: 1,
             },
         )
@@ -418,9 +425,11 @@ unsafe fn exercise(
         Ok(2)
     );
     assert!(!nest.recovery_ready(first, Fast).unwrap());
-    assert!((0..8).any(
-        |_| unsafe { owner.advance_projection(projection, Fast) }.unwrap() == ViewProgress::Active
-    ));
+    assert!(
+        (0..8)
+            .any(|_| unsafe { owner.advance_view(projection, Fast) }.unwrap()
+                == ViewProgress::Active)
+    );
     cell_authority::root(supply, object, grant.pend_id())
         .reclaim(Fast)
         .unwrap();
@@ -456,7 +465,7 @@ unsafe fn exercise(
         nest::ViewPhase::Removing
     );
     assert_eq!(
-        unsafe { owner.advance_projection(projection, Fast) },
+        unsafe { owner.advance_view(projection, Fast) },
         Ok(ViewProgress::Removed)
     );
     cell_authority::root(supply, object, wide.pend_id())
@@ -471,7 +480,7 @@ unsafe fn exercise(
             attempt,
             RecoveryDecision::Published {
                 input,
-                projection,
+                view: projection,
                 revision,
             },
         )

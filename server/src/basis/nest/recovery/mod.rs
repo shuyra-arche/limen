@@ -437,12 +437,12 @@ impl super::State {
         &mut self,
         terms: RecoveryAddress,
     ) -> Result<(Recovery, RecoveryExtent), Error> {
-        let nest = terms.context.nest();
+        let nest = terms.deck.nest();
         if terms.span.0.scope() != nest {
             return Err(Error::Scope);
         }
         if self.record(nest)?.phase != Phase::Living
-            || self.deck_phase(terms.context)? != Phase::Living
+            || self.deck_phase(terms.deck)? != Phase::Living
         {
             return Err(Error::Shut);
         }
@@ -451,7 +451,7 @@ impl super::State {
             return Err(Error::Shut);
         }
         let source = self.recovery_for(terms.span)?;
-        source.privilege(terms.context)?;
+        source.privilege(terms.deck)?;
         if source.draining {
             return Err(Error::Shut);
         }

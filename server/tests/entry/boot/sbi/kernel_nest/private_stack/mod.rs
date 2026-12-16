@@ -129,7 +129,7 @@ pub(super) fn check(
     );
 
     let storage = unsafe {
-        (&mut *(&raw mut CELL)).write(CellStorage::for_ordinary(&mut *(&raw mut USES)).unwrap())
+        (&mut *(&raw mut CELL)).write(CellStorage::for_general(&mut *(&raw mut USES)).unwrap())
     };
     let before = funding.allowance.balance().unwrap().occupied().get();
     let physical = extent(RAM, RAM + BYTES);
@@ -149,7 +149,7 @@ pub(super) fn check(
     };
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(BYTES)).unwrap();
     let request = UseRequest::for_admitted(
-        custody.context(),
+        custody.deck(),
         custody.qualification().id(),
         Rights::READ_WRITE,
     );
@@ -163,15 +163,17 @@ pub(super) fn check(
         .unwrap();
     let access = ACCESS.prepare(grant, bytes, request, Fast).unwrap();
     let view = unsafe { custody.map(reserved, address, &ACCESS, access, Fast) }.unwrap();
-    assert!((0..8).any(|_| {
-        unsafe { custody.advance_projection(view, Fast) }.unwrap() == ViewProgress::Active
-    }));
+    assert!(
+        (0..8).any(|_| {
+            unsafe { custody.advance_view(view, Fast) }.unwrap() == ViewProgress::Active
+        })
+    );
     let memo = custody
         .nest()
         .memo_at(custody.id(), NestAddress::new(STACK))
         .unwrap()
         .unwrap();
-    assert_eq!(memo.id, view.mapping());
+    assert_eq!(memo.id, view.memo());
     assert_eq!(memo.range, stack);
     assert_eq!(memo.placement, Placement::Reserved(reserved));
     assert_eq!(memo.target.cell, cell);

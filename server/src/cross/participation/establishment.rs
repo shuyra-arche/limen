@@ -152,11 +152,11 @@ fn establish_qualified<
 > {
     let profile = match &admission {
         Start::Early(profile) => *profile,
-        Start::Installed(_) => KernelProfile::Context,
+        Start::Installed(_) => KernelProfile::Deck,
     };
     let deck = match admission {
         Start::Early(_) => None,
-        Start::Installed(binding) => Some(binding.context()),
+        Start::Installed(binding) => Some(binding.deck()),
     };
     let ready = || match admission {
         Start::Early(_) => treaty::cooperative_ready(),
@@ -166,7 +166,7 @@ fn establish_qualified<
     };
     // Both profiles allow an original Cage. Reserve the largest possible
     // joint terminal plan independently of the smaller publication plan.
-    let settlement_nodes = settlement_nodes(profile == KernelProfile::Context, true);
+    let settlement_nodes = settlement_nodes(profile == KernelProfile::Deck, true);
     let reason = if !initial.is_current() {
         Some(EstablishError::WrongProcessor)
     } else if !ready() {

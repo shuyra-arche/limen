@@ -106,7 +106,7 @@ pub unsafe fn stop_ready_fixed(
 ) -> Result<(), Error> {
     room.check_scope(units.scope)?;
     let original = fixed.binding();
-    let context = original.deck();
+    let deck = original.deck();
     let mut workspace = TurnWorkspace::<3>::new();
     let mut plan = workspace.plan();
     plan.insert(&units.state).expect("Unit owner");
@@ -120,7 +120,7 @@ pub unsafe fn stop_ready_fixed(
             .access_pair(&units.state, &room.state)
             .expect("original owners");
         let (binding, _) = units.live(unit)?;
-        if binding.memory.context() != Some(context) {
+        if binding.memory.deck() != Some(deck) {
             return Err(Error::State);
         }
         room.cancel_ready(unit)?;

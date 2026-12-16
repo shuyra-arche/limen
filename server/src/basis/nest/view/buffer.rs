@@ -49,7 +49,7 @@ impl ViewAdmission {
         let Placement::Reserved(reservation) = view.placement else {
             return Err(Error::Scope);
         };
-        if self.id.context() != binding.deck()
+        if self.id.deck() != binding.deck()
             || !view.range.covers(span)
             || state.recovery_for(reservation)?.privilege(binding.deck())? != Privilege::User
         {

@@ -96,7 +96,7 @@ impl Storage {
             .unwrap();
         let slot = self
             .slot
-            .write(CellStorage::for_ordinary(&mut self.uses).unwrap());
+            .write(CellStorage::for_general(&mut self.uses).unwrap());
         let cell = slot
             .prepare_private(handle, material, None, Fast)
             .ok()
@@ -178,7 +178,7 @@ impl Candidate {
         )
         .unwrap();
         let request = UseRequest::for_admitted(
-            custody.context(),
+            custody.deck(),
             custody.qualification().id(),
             Rights::READ_WRITE,
         );
@@ -199,7 +199,7 @@ impl Candidate {
             )
         }
         .unwrap();
-        while unsafe { custody.advance_projection(view, Fast) }.unwrap() != ViewProgress::Active {}
+        while unsafe { custody.advance_view(view, Fast) }.unwrap() != ViewProgress::Active {}
         let pages = Pages {
             origin,
             home,
@@ -271,10 +271,8 @@ impl Writer {
     /// # Safety
     /// All byte accesses ended and this is the original active Kernel root.
     pub unsafe fn close(self, custody: &mut Custody<'_, '_>) -> Pages {
-        custody.nest().begin_unmap(self.view.mapping()).unwrap();
-        while unsafe { custody.advance_projection(self.view, Fast) }.unwrap()
-            != ViewProgress::Removed
-        {}
+        custody.nest().begin_unmap(self.view.memo()).unwrap();
+        while unsafe { custody.advance_view(self.view, Fast) }.unwrap() != ViewProgress::Removed {}
         self.revoke.revoke().unwrap();
         self.grant.release().unwrap();
         assert!(self.pages.origin.receiver.observe().unwrap().is_none());
@@ -378,7 +376,7 @@ impl Storage {
     ) -> Result<Construction, Failure> {
         let slot = self
             .slot
-            .write(CellStorage::for_ordinary(&mut self.uses).map_err(Failure::Cell)?);
+            .write(CellStorage::for_general(&mut self.uses).map_err(Failure::Cell)?);
         Ok(Construction {
             budget,
             span,

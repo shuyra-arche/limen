@@ -94,10 +94,10 @@ pub struct ViewId {
 }
 
 impl ViewId {
-    pub fn mapping(self) -> MemoId {
+    pub fn memo(self) -> MemoId {
         self.memo
     }
-    pub fn context(self) -> DeckId {
+    pub fn deck(self) -> DeckId {
         self.deck
     }
     pub(super) fn accepts_target(nest: NestId, target: UseTarget) -> bool {
@@ -211,7 +211,7 @@ impl View {
         let target = self.target()?;
         Some((
             ProtectId {
-                projection: id,
+                view: id,
                 revision: target.revision,
             },
             target.completion?,

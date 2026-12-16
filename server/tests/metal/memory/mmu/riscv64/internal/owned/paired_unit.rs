@@ -21,7 +21,7 @@ use {
             admission,
             continuation::{Current, KernelBinding, ending},
             custody::internal::{Binding, SharedAssociations, SharedPeers},
-            founding::{self, create_migratable_in_context, create_with_context_permit},
+            founding::{self, create_migratable_in_deck, create_with_deck_permit},
             occupancy::{self, entry, leave, peer, prepared},
             participation::{self, establishment::establish_in},
         },
@@ -207,7 +207,7 @@ fn offer(owner: &mut Custody<'_, '_>, processor: usize, offer: Offer) -> &'stati
             .add(offer as usize)
     };
     unsafe {
-        owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
+        owner.share_installed_deck::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
             original, processor, slot,
         )
     }
@@ -326,7 +326,7 @@ pub(super) fn check(
                             kernel,
                             target,
                             binding,
-                            deck: owner.context(),
+                            deck: owner.deck(),
                             permit,
                             founding: founding[index],
                             other: founding[1 - index],
@@ -565,19 +565,19 @@ fn run(index: &'static usize) -> ! {
     ATTACHED.fetch_add(1, Release);
     if index == 0 {
         assert_eq!(
-            unsafe { create_migratable_in_context(units, body, binding, founding) },
+            unsafe { create_migratable_in_deck(units, body, binding, founding) },
             Err(founding::Error::Nest(nest::Error::Scope))
         );
         let foreign = foreign.unwrap();
         assert!(!foreign.returned() && !foreign.closing());
         assert_eq!(
-            unsafe { create_migratable_in_context(units, body, binding, foreign) },
+            unsafe { create_migratable_in_deck(units, body, binding, foreign) },
             Err(founding::Error::Nest(nest::Error::Scope))
         );
         foreign.close();
         assert!(foreign.returned());
-        let unit = unsafe { create_migratable_in_context(units, body, binding, other) }.unwrap();
-        assert_eq!(units.context(unit), Ok(Some(deck)));
+        let unit = unsafe { create_migratable_in_deck(units, body, binding, other) }.unwrap();
+        assert_eq!(units.deck(unit), Ok(Some(deck)));
         admission::submit(units, room, unit).unwrap();
         // Even a confirmed T cannot bypass the predecessor duty.
         assert_eq!(
@@ -630,7 +630,7 @@ fn run(index: &'static usize) -> ! {
         let mut installed = unsafe { original.bind_over(&mut predecessor) }.unwrap();
         unsafe { installed.install() }.unwrap();
         let fixed =
-            unsafe { create_with_context_permit(units, |_| WORD, binding, permit, None) }.unwrap();
+            unsafe { create_with_deck_permit(units, |_| WORD, binding, permit, None) }.unwrap();
         unsafe { installed.withdraw() }.unwrap();
         admission::submit(units, room, fixed).unwrap();
         Step::FixedSubmitted.complete();
@@ -736,7 +736,7 @@ fn run(index: &'static usize) -> ! {
             leave::vacate(units, room, set, unused),
             Err(occupancy::Error::Gone)
         );
-        assert_eq!(units.context(old.unit()), Ok(Some(deck)));
+        assert_eq!(units.deck(old.unit()), Ok(Some(deck)));
         Step::PeerWithdrawn.complete();
         for step in 0..2 {
             let offered = receive(index, timeout);
@@ -746,7 +746,7 @@ fn run(index: &'static usize) -> ! {
             let moved = duty.occupancy();
             assert_eq!(moved.unit(), old.unit());
             assert_eq!(moved.admission(), old.admission());
-            assert_eq!(units.context(moved.unit()), Ok(Some(deck)));
+            assert_eq!(units.deck(moved.unit()), Ok(Some(deck)));
             assert_eq!(moved.processor(), processors[1]);
             assert_ne!(moved, old);
             assert_ne!(moved, unused);

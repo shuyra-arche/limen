@@ -235,7 +235,7 @@ impl From<Rights> for UseRequest {
 impl UseRequest {
     /// Authorize one separately qualified source in this exact Deck.
     /// The resulting access remains restricted to that source position.
-    pub fn for_requester(deck: DeckId, source: PierId, rights: Rights) -> Self {
+    pub fn for_pier(deck: DeckId, source: PierId, rights: Rights) -> Self {
         Self {
             rights,
             audience: Some(Audience::selected_source(deck, source)),
@@ -244,7 +244,7 @@ impl UseRequest {
 
     /// Permit present and future sources within the original Deck and
     /// qualification scope. Each source must still pass its actual admission.
-    pub fn for_qualified_requesters(
+    pub fn for_qualified_piers(
         deck: DeckId,
         qualification: QualificationId,
         rights: Rights,

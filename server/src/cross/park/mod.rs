@@ -57,7 +57,7 @@ struct Scratch<const M: usize> {
 
 struct Candidate {
     pending: Option<Pending>,
-    projection: Option<ViewAdmission>,
+    view: Option<ViewAdmission>,
     prepared: Option<Prepared>,
     grant: Option<PreparedUse>,
 }
@@ -66,7 +66,7 @@ impl Candidate {
     const fn new() -> Self {
         Self {
             pending: None,
-            projection: None,
+            view: None,
             prepared: None,
             grant: None,
         }
@@ -115,7 +115,7 @@ impl<const M: usize> Drop for Arm<'_, M> {
         for candidate in &mut storage.candidates[..storage.len] {
             assert!(candidate.prepared.is_none(), "settled preparation");
             candidate.pending = None;
-            candidate.projection = None;
+            candidate.view = None;
             candidate.grant = None;
         }
         storage.len = 0;

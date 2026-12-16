@@ -256,7 +256,7 @@ pub(super) fn on_peer(mut input: Peer, execution: &'static Resident) {
     signal(Step::PreparePeers);
     wait(Step::PeersReady);
     let unit = unsafe {
-        limen_server::cross::founding::create_with_context_permit(
+        limen_server::cross::founding::create_with_deck_permit(
             &execution.units,
             run_unit,
             input.binding,
@@ -370,12 +370,12 @@ pub(super) fn check(
     let start = BASE + (PAGES as u64 - 2) * PAGE;
     let balance = tree.allowance.balance().unwrap();
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellStorage::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellStorage::for_general(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let physical = extent(start, start + 2 * PAGE);
     let (home, object, cell, allocation) = publish_cell(tree, slot, physical);
     let request = cell::UseRequest::for_admitted(
-        owner.context(),
+        owner.deck(),
         owner.qualification().id(),
         Rights::READ_WRITE,
     );
@@ -388,7 +388,7 @@ pub(super) fn check(
     let map = |owner: &mut Custody<'_, '_>, placement| {
         let access = ACCESS.prepare(authority, bytes, request, Fast).unwrap();
         let view = unsafe { owner.map(placement, addr, &ACCESS, access, Fast) }.unwrap();
-        assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Active));
+        assert_eq!(unsafe { owner.advance_view(view, Fast) }, Ok(Active));
         view
     };
     let interval = limen_server::basis::nest::logical_range(addr.range(bytes.length()).unwrap());
@@ -404,7 +404,7 @@ pub(super) fn check(
         .unwrap();
     assert!(matches!(
         unsafe {
-            owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, { SHARE_TURNS - 1 }>(
+            owner.share_installed_deck::<SHARE_VIEWS, SHARE_MEMBERS, { SHARE_TURNS - 1 }>(
                 underfunded,
                 smp::peer(),
                 &mut *(&raw mut STALE_OFFER),
@@ -418,7 +418,7 @@ pub(super) fn check(
     let revoked = map(owner, Placement::Reserved(span));
     assert!(matches!(
         unsafe {
-            owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
+            owner.share_installed_deck::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
                 discovered,
                 smp::peer(),
                 &mut *(&raw mut STALE_OFFER),
@@ -433,7 +433,7 @@ pub(super) fn check(
     );
     assert!(matches!(
         unsafe {
-            owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
+            owner.share_installed_deck::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
                 owner
                     .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
                     .unwrap(),
@@ -443,10 +443,7 @@ pub(super) fn check(
         },
         Err(nest::Error::Shut)
     ));
-    assert_eq!(
-        unsafe { owner.advance_projection(revoked, Fast) },
-        Ok(Removed)
-    );
+    assert_eq!(unsafe { owner.advance_view(revoked, Fast) }, Ok(Removed));
     owner.nest().begin_release_span(span).unwrap();
     owner.finish_release_span(span).unwrap();
     reserve.release().unwrap();
@@ -458,11 +455,11 @@ pub(super) fn check(
     let view = mapping;
     owner
         .nest()
-        .observe_retirement(mapping.mapping(), &RETIRE, Fast)
+        .observe_retirement(mapping.memo(), &RETIRE, Fast)
         .unwrap();
     unsafe { (VA as *mut u64).write_volatile(WORD - 1) };
     let original = unsafe {
-        owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
+        owner.share_installed_deck::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
             owner
                 .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
                 .unwrap(),
@@ -474,7 +471,7 @@ pub(super) fn check(
     static mut DUPLICATE: MaybeUninit<HartPeer> = MaybeUninit::uninit();
     assert!(matches!(
         unsafe {
-            owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
+            owner.share_installed_deck::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
                 owner
                     .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
                     .unwrap(),
@@ -502,7 +499,7 @@ pub(super) fn check(
 
     let charged = tree.allowance.balance().unwrap();
     smp::start_shared(Peer {
-        deck: owner.context(),
+        deck: owner.deck(),
         binding: owner.execution_binding(),
         original,
         firmware: boot.device_tree().unwrap(),
@@ -540,7 +537,7 @@ pub(super) fn check(
         .begin_protect_observed(view, 1, Rights::READ, None, &PROTECT, Fast)
         .unwrap();
     for _ in 0..3 {
-        assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
+        assert_eq!(unsafe { owner.advance_view(view, Fast) }, Ok(Pending));
         assert_eq!(
             owner.nest().observe_view(view).unwrap().rights,
             Rights::READ_WRITE
@@ -555,29 +552,29 @@ pub(super) fn check(
     assert_eq!(SECOND.observe(), Ok(Some(second)));
     signal(Step::CheckBreak);
     wait(Step::BreakFenced);
-    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
+    assert_eq!(unsafe { owner.advance_view(view, Fast) }, Ok(Pending));
     assert_eq!(PROTECT.observe(ticket), Ok(None));
     shared_peers::advance(0, PeerStep::Break);
     // Every already-installed hart fenced. The fourth had claimed before
     // Break but had not installed the root; it still owes this exact fence.
-    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
+    assert_eq!(unsafe { owner.advance_view(view, Fast) }, Ok(Pending));
     assert_eq!(PROTECT.observe(ticket), Ok(None));
     assert_eq!(tree.allowance.balance(), Ok(charged));
     shared_peers::advance(1, PeerStep::Install);
-    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
+    assert_eq!(unsafe { owner.advance_view(view, Fast) }, Ok(Pending));
     assert_eq!(PROTECT.observe(ticket), Ok(None));
     shared_peers::advance(1, PeerStep::Break);
-    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
-    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
+    assert_eq!(unsafe { owner.advance_view(view, Fast) }, Ok(Pending));
+    assert_eq!(unsafe { owner.advance_view(view, Fast) }, Ok(Pending));
     assert_eq!(PROTECT.observe(ticket), Ok(None));
     signal(Step::CheckMake);
     wait(Step::MakeFenced);
-    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
+    assert_eq!(unsafe { owner.advance_view(view, Fast) }, Ok(Pending));
     assert_eq!(PROTECT.observe(ticket), Ok(None));
     shared_peers::advance(0, PeerStep::Make);
-    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
+    assert_eq!(unsafe { owner.advance_view(view, Fast) }, Ok(Pending));
     shared_peers::advance(1, PeerStep::Make);
-    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Active));
+    assert_eq!(unsafe { owner.advance_view(view, Fast) }, Ok(Active));
     let result = PROTECT.observe(ticket).unwrap().unwrap();
     assert_eq!(result, nest::ProtectOutcome::Applied(ticket));
     PROTECT.acknowledge(result).unwrap();
@@ -585,10 +582,10 @@ pub(super) fn check(
     signal(Step::ResumeUnit);
     shared_stop::stop(boot, original, &mut notifications);
     wait(Step::UnitEnded);
-    owner.nest().begin_unmap(mapping.mapping()).unwrap();
+    owner.nest().begin_unmap(mapping.memo()).unwrap();
     for _ in 0..2 {
-        assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
-        assert_eq!(RETIRE.observe(mapping.mapping()), Ok(None));
+        assert_eq!(unsafe { owner.advance_view(view, Fast) }, Ok(Pending));
+        assert_eq!(RETIRE.observe(mapping.memo()), Ok(None));
         assert!(
             owner
                 .nest()
@@ -600,14 +597,14 @@ pub(super) fn check(
     }
     signal(Step::CheckUnmap);
     wait(Step::UnmapFenced);
-    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
-    assert_eq!(RETIRE.observe(mapping.mapping()), Ok(None));
+    assert_eq!(unsafe { owner.advance_view(view, Fast) }, Ok(Pending));
+    assert_eq!(RETIRE.observe(mapping.memo()), Ok(None));
     shared_peers::advance(0, PeerStep::Unmap);
-    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
+    assert_eq!(unsafe { owner.advance_view(view, Fast) }, Ok(Pending));
     shared_peers::advance(1, PeerStep::Unmap);
-    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Removed));
+    assert_eq!(unsafe { owner.advance_view(view, Fast) }, Ok(Removed));
     RETIRE
-        .acknowledge(RETIRE.observe(mapping.mapping()).unwrap().unwrap())
+        .acknowledge(RETIRE.observe(mapping.memo()).unwrap().unwrap())
         .unwrap();
     original.close();
     assert!(!original.returned());
@@ -634,18 +631,15 @@ pub(super) fn check(
     let second_view =
         unsafe { owner.map(Placement::Standalone, second_addr, &SECOND, second, Fast) }.unwrap();
     assert_eq!(SECOND.observe(), Ok(None));
-    assert_eq!(
-        unsafe { owner.advance_projection(second_view, Fast) },
-        Ok(Active)
-    );
+    assert_eq!(unsafe { owner.advance_view(second_view, Fast) }, Ok(Active));
     unsafe { ((VA + PAGE) as *mut u64).write_volatile(WORD + 1) };
     assert_eq!(
         unsafe { ((VA + PAGE) as *const u64).read_volatile() },
         WORD + 1
     );
-    owner.nest().begin_unmap(second_view.mapping()).unwrap();
+    owner.nest().begin_unmap(second_view.memo()).unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(second_view, Fast) },
+        unsafe { owner.advance_view(second_view, Fast) },
         Ok(Removed)
     );
 
@@ -664,7 +658,7 @@ pub(super) fn check(
     );
     assert!(matches!(
         unsafe {
-            owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
+            owner.share_installed_deck::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
                 owner
                     .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
                     .unwrap(),
@@ -674,12 +668,9 @@ pub(super) fn check(
         },
         Err(nest::Error::Shut)
     ));
-    assert_eq!(
-        unsafe { owner.advance_projection(closing, Fast) },
-        Ok(Removed)
-    );
+    assert_eq!(unsafe { owner.advance_view(closing, Fast) }, Ok(Removed));
     let after = unsafe {
-        owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
+        owner.share_installed_deck::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
             owner
                 .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
                 .unwrap(),

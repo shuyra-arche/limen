@@ -1,4 +1,4 @@
-//! Projection accessibility and the terminal decision of an exact recovery attempt.
+//! View accessibility and the terminal decision of an exact recovery attempt.
 
 use core::ptr;
 
@@ -20,7 +20,7 @@ use super::Error;
 pub(in crate::cross::park) enum NestCondition {
     Accessible {
         nest: &'static Nest,
-        projection: ViewId,
+        view: ViewId,
         revision: u64,
     },
     Recovery {
@@ -35,15 +35,15 @@ impl NestCondition {
             (
                 Self::Accessible {
                     nest,
-                    projection,
+                    view,
                     revision,
                 },
                 Self::Accessible {
                     nest: right,
-                    projection: observed,
+                    view: observed,
                     revision: expected,
                 },
-            ) => ptr::eq(*nest, *right) && projection == observed && revision == expected,
+            ) => ptr::eq(*nest, *right) && view == observed && revision == expected,
             (
                 Self::Recovery { nest, attempt },
                 Self::Recovery {
@@ -63,12 +63,12 @@ impl NestCondition {
         }
     }
 
-    pub(super) fn context(&self, held: &mut TurnAccess<'_>) -> Result<DeckId, Error> {
+    pub(super) fn deck(&self, held: &mut TurnAccess<'_>) -> Result<DeckId, Error> {
         match self {
-            Self::Accessible { projection, .. } => Ok(projection.context()),
+            Self::Accessible { view, .. } => Ok(view.deck()),
             Self::Recovery { nest, attempt } => nest
                 .observe_recovery(held, *attempt)
-                .map(|(context, _)| context)
+                .map(|(deck, _)| deck)
                 .map_err(nest_error),
         }
     }
@@ -77,14 +77,11 @@ impl NestCondition {
         &self,
         plan: &mut TurnPlan<'_, '_>,
     ) -> Result<Option<ViewAdmission>, Error> {
-        let Self::Accessible {
-            nest, projection, ..
-        } = self
-        else {
+        let Self::Accessible { nest, view, .. } = self else {
             return Ok(None);
         };
-        let binding = NestLocator::new(nest, projection.mapping().nest());
-        match binding.view_admission(*projection).and_then(|admission| {
+        let binding = NestLocator::new(nest, view.memo().nest());
+        match binding.view_admission(*view).and_then(|admission| {
             admission.plan(plan)?;
             Ok(admission)
         }) {
@@ -103,11 +100,11 @@ impl NestCondition {
         let ready = match self {
             Self::Accessible {
                 nest,
-                projection,
+                view,
                 revision,
             } => {
                 let admission = probe.ok_or(Error::Gone)?;
-                let binding = NestLocator::new(nest, projection.mapping().nest());
+                let binding = NestLocator::new(nest, view.memo().nest());
                 match admission.accessible(binding, held, *revision) {
                     Err(nest::Error::Shut) => return Ok(Some(WaitOutcome::SourceShut)),
                     result => result.map_err(nest_error)?,

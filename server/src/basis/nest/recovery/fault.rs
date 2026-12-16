@@ -49,7 +49,7 @@ impl DeckLocator {
             Ok(FaultCandidate {
                 binding: self,
                 terms: RecoveryAddress {
-                    context: self.deck(),
+                    deck: self.deck(),
                     span: source.id,
                     address,
                     access,
@@ -75,7 +75,7 @@ impl FaultCandidate {
             if current != self.extent {
                 return Err(Error::Busy);
             }
-            if source.privilege(self.terms.context)? != privilege {
+            if source.privilege(self.terms.deck)? != privilege {
                 return Err(Error::Scope);
             }
             let route = source.route.ok_or(Error::Shut)?;
@@ -112,7 +112,7 @@ impl FaultTarget {
         self.binding.check_continuation(held)?;
         let state = held.access(self.binding.state()).expect("original Nest");
         let (source, extent) = state.checked_recovery_extent(self.terms)?;
-        if source.privilege(self.terms.context)? != self.privilege {
+        if source.privilege(self.terms.deck)? != self.privilege {
             return Err(Error::Scope);
         }
         let current = source.route.ok_or(Error::Shut)?;

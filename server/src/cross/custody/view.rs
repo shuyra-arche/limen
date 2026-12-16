@@ -58,7 +58,7 @@ pub(crate) fn publish_map<'turn, Native>(
     let state = held.access(binding.state()).expect("original Nest");
     let position = state.memo_position(binding.deck(), placement, range, recoverable)?;
     let id = state.prepare_memo(binding.deck())?;
-    if custody.context() != binding.deck() {
+    if custody.deck() != binding.deck() {
         return Err(Error::Scope);
     }
     if state.custody_position(binding.deck())? != Some(custody) {
@@ -100,7 +100,7 @@ pub(crate) fn publish_map<'turn, Native>(
 }
 
 /// Add one independent view to an unchanged address relation. Span authority
-/// and the receiving Context's Project permission remain separate original
+/// and the receiving Deck's Project permission remain separate original
 /// registrations. Native-specific geometry and reachability stay in `check`.
 pub(crate) fn publish_project<'turn, Native>(
     binding: DeckLocator,
@@ -116,7 +116,7 @@ pub(crate) fn publish_project<'turn, Native>(
     check: impl FnOnce(&mut TurnAccess<'turn>) -> Result<Native, Error>,
     transfer: impl FnOnce(Native, ViewId, &mut TurnAccess<'turn>) -> Installation,
 ) -> Result<ViewId, Error> {
-    if request.deck != binding.deck() || custody.context() != binding.deck() {
+    if request.deck != binding.deck() || custody.deck() != binding.deck() {
         return Err(Error::Scope);
     }
     qualification.check_open(held)?;

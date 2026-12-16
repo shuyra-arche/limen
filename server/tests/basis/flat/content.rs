@@ -19,7 +19,7 @@ use {
             },
             flat::{
                 CareRequest, CareSlice, CareZero, FlatPermit, FlatRetirement, FlatRight,
-                FlatStorage, HoldingOperation, HoldingRequest, RetirementProgress, SlotStorage,
+                FlatStorage, RetirementProgress, SlotOperation, SlotRequest, SlotStorage,
             },
             pend::{
                 HoldingSlot, RootSupply,
@@ -154,7 +154,7 @@ fn boundaries() -> (Boundary, Boundary) {
         .ok()
         .unwrap();
     let accesses = Box::leak(Box::new(UseStorage::<1>::new()));
-    let slot = Box::leak(Box::new(CellStorage::for_ordinary(accesses).unwrap()));
+    let slot = Box::leak(Box::new(CellStorage::for_general(accesses).unwrap()));
     let private = slot.create_private(spending, storage, Fast).ok().unwrap();
     let cell = private.id();
     closing.unwrap().revoke().unwrap();
@@ -194,11 +194,11 @@ fn boundaries() -> (Boundary, Boundary) {
             .0
     };
     let hold = grant(FlatRight::Hold);
-    let request = Box::leak(Box::new(HoldingRequest::new()));
+    let request = Box::leak(Box::new(SlotRequest::new()));
     let at = PageOffset::new(0);
     let hold_request = request
         .prepare(
-            HoldingOperation::HoldShared {
+            SlotOperation::HoldShared {
                 target: flat.id(),
                 at,
                 hold: hold.reference(),
