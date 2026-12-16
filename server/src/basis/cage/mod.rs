@@ -28,7 +28,7 @@ pub use receive::PayloadResult;
 use receive::ReceiveState;
 pub use receive::consent;
 pub use receive::{BytesResult, CopyDelivery, CopyReceive};
-pub use receive::{CageReceipts, Cancel, InitialHandles, InitialReceive, LocalReceive};
+pub use receive::{CageReceipts, Cancel, GrantModes, InitialHandles, InitialReceive, LocalReceive};
 pub(crate) use receive::{Delivery, INITIAL_LIMIT, InitialDelivery};
 pub(super) use receive::{PayloadReceiveSeal, ReceiveSeal};
 use supply::Positions;

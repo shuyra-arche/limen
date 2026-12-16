@@ -9,6 +9,30 @@ use crate::{
 use super::{CageLocator, CageOwner, Error, LocalHandle, LocalReceive, Received, Reservation};
 use super::{InitialHandles, InitialReceive, State};
 
+/// Admission policy of the original grant reservation. The result of
+/// every admitted operation has the same single-handle shape.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GrantModes(u8);
+
+impl GrantModes {
+    pub const SHARE: Self = Self(1);
+    pub const DERIVE: Self = Self(2);
+    pub const TRANSFER: Self = Self(4);
+    pub const ALL: Self = Self(Self::SHARE.0 | Self::DERIVE.0 | Self::TRANSFER.0);
+
+    pub const fn from_bits(bits: u64) -> Option<Self> {
+        if bits == 0 || bits > Self::ALL.0 as u64 {
+            None
+        } else {
+            Some(Self(bits as u8))
+        }
+    }
+
+    fn permits(self, operation: Self) -> bool {
+        self.0 & operation.0 == operation.0
+    }
+}
+
 impl CageOwner {
     pub(crate) fn delivery(&self, receive: LocalReceive) -> Result<Delivery, Error> {
         let reference = self.0;
@@ -17,7 +41,7 @@ impl CageOwner {
         }
         reference.storage.state.acquire(|state| {
             reference.check(state)?;
-            let Reservation::Grant(handle) = state.delivery_destination(receive)? else {
+            let Reservation::Grant(handle, _) = state.delivery_destination(receive)? else {
                 return Err(Error::TypeMismatch);
             };
             Ok(Delivery {
@@ -68,13 +92,20 @@ impl Delivery {
         self.reference.plan(plan);
     }
 
-    fn check(&self, held: &mut TurnAccess<'_>) -> Result<PreparedPosition, Error> {
+    fn check(
+        &self,
+        held: &mut TurnAccess<'_>,
+        operation: GrantModes,
+    ) -> Result<PreparedPosition, Error> {
         let state = self.reference.locked(held)?;
-        let Reservation::Grant(handle) = state.delivery_destination(self.receive)? else {
+        let Reservation::Grant(handle, modes) = state.delivery_destination(self.receive)? else {
             return Err(Error::TypeMismatch);
         };
         if handle != self.handle {
             return Err(Error::StaleReceive);
+        }
+        if !modes.permits(operation) {
+            return Err(Error::TypeMismatch);
         }
         if !state.handle(self.handle)?.is_reserved() {
             return Err(Error::StaleHandle);
@@ -88,7 +119,11 @@ impl Delivery {
         source: HoldingAccess<Permit>,
         mode: DeliveryMode,
     ) -> Result<LocalHandle, Error> {
-        let destination = self.check(held)?;
+        let operation = match mode {
+            DeliveryMode::Share => GrantModes::SHARE,
+            DeliveryMode::Transfer => GrantModes::TRANSFER,
+        };
+        let destination = self.check(held, operation)?;
         Ok(
             source.deliver_receive(held, destination, mode, ReceiveSeal(()), |held, _| {
                 self.publish(held)
@@ -107,7 +142,7 @@ impl Delivery {
     {
         proof.commit_receive(
             pool,
-            |held| self.check(held),
+            |held| self.check(held, GrantModes::DERIVE),
             |held, _| self.publish(held),
             ReceiveSeal(()),
         )
