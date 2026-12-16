@@ -8,3 +8,4 @@ pub enum RegisterError {
     Invalid,
     Unsupported,
 }
+pub mod delivery;

@@ -1,0 +1,121 @@
+//! Bounded Cage and Copy services for one receiving namespace.
+//! A provision fixes the three distinct, non-derivable role roots and the
+//! actual resources. No user-supplied number selects a Rust object.
+mod capture;
+mod history;
+mod opening;
+pub use opening::Opening;
+mod receive;
+mod request;
+use crate::{
+    basis::{
+        cage::{CageLocator, CageOwner, Published},
+        copy::{MessageId, ProducerId, Queue, QueueId},
+        pend::{
+            self, HoldingAccess, PendPool,
+            role::{Class, RolePermit, Target},
+        },
+    },
+    cross::continuation::UnitPool,
+    units::request::{self as route, Contract, Routes},
+    utils::sync::treaty::TurnLock,
+};
+pub(crate) use capture::Command;
+use history::Directory;
+use limen_treaty::units::delivery::Identity;
+pub(crate) use receive::Body;
+type Role = HoldingAccess<RolePermit>;
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum Domain {
+    Cage,
+    Copy,
+}
+
+/// These are the original publications, not just their wire class numbers.
+pub struct Roles {
+    pub receive: Published<Target>,
+    pub branch: Published<Target>,
+    pub deliver: Published<Target>,
+}
+
+/// The trusted owner supplies a stable public identity for this exact target.
+pub struct Subject {
+    pub identity: Identity,
+    pub class: Class,
+    pub target: Published<Target>,
+    pub records: &'static PendPool<RolePermit>,
+}
+
+pub struct Messages<const N: usize> {
+    pub identity: Identity,
+    pub queue: &'static Queue<N>,
+    pub id: QueueId,
+    /// Owner-issued public identities, never machine addresses. The mapping
+    /// must be stable and injective within this queue generation.
+    pub identify: fn(MessageId, ProducerId) -> Option<(Identity, Identity)>,
+}
+
+/// R bounds active receive keys. H separately bounds each service's
+/// outstanding delivery histories. Neither count changes the FIFO capacity.
+pub struct Provider<const N: usize, const R: usize, const H: usize> {
+    cage: Routes,
+    copy: Routes,
+    owner: CageLocator,
+    roles: Roles,
+    subject: Option<Subject>,
+    messages: Option<Messages<N>>,
+    opening: Option<Opening>,
+    opened: TurnLock<Option<route::RouteAccess>>,
+    receives: TurnLock<receive::Table<R>>,
+    grants: Directory<H>,
+    pulls: Directory<H>,
+}
+
+impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
+    pub fn new(
+        units: &'static UnitPool,
+        owner: &CageOwner,
+        roles: Roles,
+        subject: Option<Subject>,
+        messages: Option<Messages<N>>,
+        opening: Option<Opening>,
+    ) -> Result<Self, route::Error> {
+        if R == 0
+            || H == 0
+            || subject.as_ref().is_some_and(|s| s.identity == [0, 0])
+            || messages.as_ref().is_some_and(|q| q.identity == [0, 0])
+        {
+            return Err(route::Error::Denied);
+        }
+        Ok(Self {
+            cage: Routes::new(units, Contract::Cage)?,
+            copy: Routes::new(units, Contract::Copy)?,
+            owner: owner.reference(),
+            roles,
+            subject,
+            messages,
+            opening,
+            opened: TurnLock::new(None),
+            receives: TurnLock::new(receive::Table::new()),
+            grants: Directory::new(),
+            pulls: Directory::new(),
+        })
+    }
+    pub fn routes(&self, domain: Domain) -> &Routes {
+        match domain {
+            Domain::Cage => &self.cage,
+            Domain::Copy => &self.copy,
+        }
+    }
+    fn history(&self, domain: Domain) -> &Directory<H> {
+        match domain {
+            Domain::Cage => &self.grants,
+            Domain::Copy => &self.pulls,
+        }
+    }
+    /// Run independently of any user route, including during teardown.
+    pub fn advance_history(&self, domain: Domain) -> Result<bool, pend::Error> {
+        self.history(domain).advance()
+    }
+}

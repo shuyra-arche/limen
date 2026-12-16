@@ -22,6 +22,7 @@ pub(super) fn result_for(decision: Decision, buffer: bool, body: bool) -> CallRe
     if buffer && body {
         let tag = decision.tag();
         match decision {
+            Decision::Body(body) => return CallResult::body(tag, body.words()),
             Decision::Inspected(body) => return CallResult::buffer(tag, body.words()),
             Decision::Rejected(reason) => return CallResult::buffer(tag, [reason as u64, 0]),
             Decision::Word(value) => return CallResult::buffer(tag, [value]),

@@ -45,7 +45,7 @@ pub type ContentEvidenceIssuer = consent::Issuer<FlatId, ContentEvidencePermit, 
 pub type ContentEvidenceOffer = consent::Offer<FlatId, ContentEvidencePermit, 1>;
 pub type ContentEvidenceReceiver = consent::Target<FlatId, ContentEvidencePermit>;
 pub type ContentEvidenceConsent = consent::Consent<FlatId, ContentEvidencePermit>;
-pub type Evidence = consent::Handle<FlatId, ContentEvidencePermit>;
+pub type Evidence = consent::Receiver<FlatId, ContentEvidencePermit, consent::Handle>;
 
 /// The original decision and its actual independently received evidence.
 #[derive(Clone, Copy, Eq, PartialEq)]

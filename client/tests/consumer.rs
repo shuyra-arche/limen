@@ -49,6 +49,7 @@ fn subject() -> Handle {
 }
 
 enum Step {
+    Delivery([u64; 7], [u64; 3]),
     Register(u64, [u64; 6], [u64; 3]),
     Inspect(u64, [u64; 5], [u64; 3]),
     Recover(u64, [u64; 5], [u64; 3]),
@@ -65,6 +66,12 @@ impl Transport for Peer<'_> {
         let words = frame.words();
         assert_eq!(Selector::decode(selector.word()), Ok(selector));
         let (output, reply) = match *step {
+            Delivery(input, reply) => {
+                assert_eq!(selector, Selector::BUFFER_REQUEST);
+                assert_eq!(words[1], 2);
+                assert_eq!(frame.input(), input.map(u64::to_le));
+                return reply;
+            }
             Register(op, expected, reply) => {
                 assert_eq!((selector.word(), words), (op, expected));
                 assert!(frame.input().is_empty() && frame.output().is_empty());
@@ -515,4 +522,32 @@ fn expired_observation_cannot_acknowledge_an_unread_result() {
     assert_eq!(client.submit(subject()), Err(Error::WrongState));
     assert_eq!(client.sequence().unwrap().get(), 2);
     assert!(peer.0.is_empty());
+}
+
+#[test]
+fn delivery_recall_recovers_the_nested_result_without_a_second_delivery() {
+    use limen_client::units::delivery::CopyService;
+    use limen_treaty::units::delivery::{COPY, Disposition};
+    let input = [6, 0, 3, 17, 8, 42, 9];
+    let mut peer = Peer(&[
+        Register(RECALL, FULL, ID),
+        Inspect(1, description(COPY), [DONE, 40, 0]),
+        close(1),
+        Delivery(input, [DONE | 10, 0, 0]),
+        Recover(2, [3, 16, 65538, 0, 0], [DONE, 32, 0]),
+        close(2),
+    ]);
+    let mut c = CopyService::new(&mut peer, route(COPY), one());
+    c.open().unwrap();
+    let mut output = [0; 5];
+    assert!(c.request(&input, &mut output).is_err());
+    assert_eq!(c.request(&input, &mut output), Err(Error::WrongState));
+    assert_eq!(c.key().unwrap().sequence, 2);
+    assert_eq!(c.recall(&mut output).unwrap().decision, Decision::Done(4));
+    assert_eq!(
+        Disposition::decode(COPY, &output[..4]),
+        Ok(Disposition::Failed(65538))
+    );
+    c.forget().unwrap();
+    assert!(peer.0.is_empty())
 }

@@ -23,7 +23,7 @@ pub(crate) use delivery::{Delivery, InitialDelivery};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LocalReceive {
     cage: CageId,
-    slot: usize,
+    pub(crate) slot: usize,
     pub(super) generation: Generation,
 }
 
@@ -56,7 +56,7 @@ impl InitialHandles {
 
 #[derive(Clone, Copy)]
 pub(super) enum Reservation {
-    Grant(LocalHandle, GrantModes),
+    Grant(LocalHandle),
     Initial(InitialHandles),
     Bytes(CopyTarget),
     Payload(PayloadPositions),
@@ -65,7 +65,7 @@ pub(super) enum Reservation {
 impl Reservation {
     fn shape(self) -> Shape {
         match self {
-            Self::Grant(..) => Shape::Grant(()),
+            Self::Grant(..) => Shape::Grant,
             Self::Initial(group) => Shape::Initial(group.count),
             Self::Bytes(target) => Shape::Bytes(target),
             Self::Payload(group) => Shape::Payload(group.target),
@@ -74,7 +74,7 @@ impl Reservation {
 
     fn as_slice(&self) -> &[LocalHandle] {
         match self {
-            Self::Grant(handle, _) => core::slice::from_ref(handle),
+            Self::Grant(handle) => core::slice::from_ref(handle),
             Self::Initial(group) => group.as_slice(),
             Self::Bytes(_) => &[],
             Self::Payload(group) => &group.handles,
@@ -99,7 +99,7 @@ pub(super) enum Received {
 impl Received {
     fn shape(self) -> Shape {
         match self {
-            Self::Grant(_) => Shape::Grant(()),
+            Self::Grant(_) => Shape::Grant,
             Self::Initial(group) => Shape::Initial(group.count),
             Self::Bytes { maximum, result } => {
                 Shape::Bytes(CopyTarget::delivered(result.message, maximum))
@@ -112,8 +112,8 @@ impl Received {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum Shape<Admission = ()> {
-    Grant(Admission),
+enum Shape {
+    Grant,
     Initial(usize),
     Bytes(CopyTarget),
     Payload(CopyTarget),
@@ -193,7 +193,7 @@ impl State {
         &mut self,
         cage: CageId,
         audience: Audience,
-        shape: Shape<GrantModes>,
+        shape: Shape,
     ) -> Result<LocalReceive, Error> {
         self.check_open()?;
         if let Shape::Initial(count) = shape
@@ -223,9 +223,7 @@ impl State {
             Error::IdentityExhausted
         })?;
         let reserved = match shape {
-            Shape::Grant(modes) => {
-                Reservation::Grant(self.select_handles(cage, 1)?.handles[0], modes)
-            }
+            Shape::Grant => Reservation::Grant(self.select_handles(cage, 1)?.handles[0]),
             Shape::Initial(count) => Reservation::Initial(self.select_handles(cage, count)?),
             Shape::Bytes(target) => Reservation::Bytes(target),
             Shape::Payload(target) => {
@@ -301,7 +299,7 @@ impl State {
         receive: LocalReceive,
         audience: Audience,
     ) -> Result<Option<LocalHandle>, Error> {
-        match self.result_for(receive, audience, Shape::Grant(()))? {
+        match self.result_for(receive, audience, Shape::Grant)? {
             Some(Received::Grant(handle)) => Ok(Some(handle)),
             None => Ok(None),
             Some(_) => unreachable!("checked receive shape"),
@@ -454,20 +452,26 @@ impl CageLocator {
         })?
     }
 
-    pub(crate) fn reserve_bound(
+    pub(crate) fn terminal_bound(
         self,
         held: &mut TurnAccess<'_>,
         binding: BindingRef,
-        modes: GrantModes,
-    ) -> Result<LocalReceive, Error> {
-        let state = self.source_state(held, Some(binding))?;
-        state.reserve(
-            self.id(),
-            Audience::Binding(binding.local()),
-            Shape::Grant(modes),
-        )
+        receive: LocalReceive,
+    ) -> Result<Option<Cancel>, Error> {
+        if receive.cage != self.id() {
+            return Err(Error::StaleReceive);
+        }
+        let receipt = self.source_state(held, Some(binding))?.receipt(receive)?;
+        if receipt.audience != Audience::Binding(binding.local()) {
+            return Err(Error::WrongAudience);
+        }
+        match receipt.state.use_result() {
+            Some(Use::Pending(_)) => Ok(None),
+            Some(Use::Ready(Ok(_))) => Ok(Some(Cancel::Delivered)),
+            Some(Use::Ready(Err(_))) => Ok(Some(Cancel::Cancelled)),
+            None => Err(Error::StaleReceive),
+        }
     }
-
     pub(crate) fn result_bound(
         self,
         held: &mut TurnAccess<'_>,
@@ -509,23 +513,13 @@ impl CageLocator {
 }
 
 impl CageOwner {
-    /// Reserve a receipt with retained trusted-owner observation rights.
-    pub fn reserve(&self) -> Result<LocalReceive, Error> {
-        self.reserve_grant(GrantModes::ALL)
-    }
-
-    /// The original owner may narrow how a single grant arrives.
-    pub fn reserve_grant(&self, modes: GrantModes) -> Result<LocalReceive, Error> {
-        self.reserve_for(Shape::Grant(modes))
-    }
-
     /// Prepay every destination in an initial result before admitting a constructor.
     pub fn reserve_initial(&self, count: usize) -> Result<InitialReceive, Error> {
         let receipt = self.reserve_for(Shape::Initial(count))?;
         Ok(InitialReceive { receipt, count })
     }
 
-    fn reserve_for(&self, shape: Shape<GrantModes>) -> Result<LocalReceive, Error> {
+    fn reserve_for(&self, shape: Shape) -> Result<LocalReceive, Error> {
         let reference = self.0;
         reference.storage.state.acquire(|state| {
             reference.check(state)?;

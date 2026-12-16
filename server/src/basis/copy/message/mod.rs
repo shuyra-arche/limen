@@ -118,3 +118,30 @@ impl Bytes {
 }
 
 pub(in crate::basis::copy) mod producer;
+
+impl Publication {
+    pub(crate) fn deliver(
+        self,
+        held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
+        message: MessageId,
+        destination: crate::basis::cage::CopyDelivery,
+    ) -> Result<(), Error> {
+        let Self { payload, producer } = self;
+        if matches!(payload, Payload::Inline(_)) && !destination.wants_bytes() {
+            return Err(Error::Conflict);
+        }
+        match payload {
+            Payload::Inline(bytes) => destination.publish_bytes(held, message, producer, bytes),
+            Payload::Snapshot(payload) if destination.wants_bytes() => {
+                let bytes = payload.copy_bytes(held)?;
+                payload.retire(held)?;
+                destination.publish_bytes(held, message, producer, bytes);
+            }
+            Payload::Snapshot(payload) => {
+                destination.deliver_payload(held, producer, payload)?;
+            }
+        }
+
+        Ok(())
+    }
+}

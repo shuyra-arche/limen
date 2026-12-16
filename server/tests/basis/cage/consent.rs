@@ -56,7 +56,11 @@ fn issue_group(
     })?
 }
 
-fn resolve(holding: Handle<u32, Permit>, issue: IssueId, source: u32) -> Result<Permit, Error> {
+fn resolve(
+    holding: Receiver<u32, Permit, Handle>,
+    issue: IssueId,
+    source: u32,
+) -> Result<Permit, Error> {
     let mut workspace = TurnWorkspace::<RECEIPT_TURNS>::new();
     let mut pins = [const { None }; RECEIPT_PINS];
     let mut plan = workspace.plan_with_pins(&mut pins);
@@ -174,6 +178,9 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
 
         let (hold_content, content_revoker) = receiver.read(ids[0]).unwrap().unwrap();
         let (hold_recovery, _) = sibling.read(ids[1]).unwrap().unwrap();
+        let local = hold_content.handle();
+        assert_eq!(core::mem::size_of_val(&local), core::mem::size_of::<u32>());
+        assert_eq!(receiver.lookup(local).unwrap().id(), ids[0]);
         let other = Box::leak(Box::new(Group::new())).claim(supply).unwrap();
         let other_offer = other.offer(SOURCE, PERMITS).unwrap();
         assert_eq!(
@@ -275,6 +282,7 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
         assert_eq!(offer.receipt(), Err(Error::Receiver));
         assert!(receiver.read(ids[0]).unwrap().is_none());
         receiver.acknowledge(ids[0]).unwrap();
+        assert!(matches!(receiver.lookup(local), Err(Error::Receiver)));
         assert_eq!(first.is_vacant_for_test(), Ok(true));
         assert!(matches!(receiver.read(ids[0]), Err(Error::Receiver)));
         assert_eq!(content_revoker.revoke(), Err(Error::Receiver));

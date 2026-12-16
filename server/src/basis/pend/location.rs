@@ -15,7 +15,7 @@ use super::{
     Error, Pend,
     branch::EdgeMaterial,
     dependency::{NodeAccess, Source},
-    holding::Position,
+    holding::{HoldingOwner, Position},
     reference::PendRef,
 };
 
@@ -83,6 +83,7 @@ trait PoolLookup: Sync {
         &'static self,
         original: PendLocator,
         held: &mut TurnAccess<'_>,
+        owner: &'static dyn HoldingOwner,
         position: Position,
     ) -> Result<(), Error>;
     fn plan(
@@ -146,10 +147,11 @@ impl<Permit: Copy + Send + Sync + 'static> PoolLookup for Pool<'static, Stable<P
         &'static self,
         original: PendLocator,
         held: &mut TurnAccess<'_>,
+        owner: &'static dyn HoldingOwner,
         position: Position,
     ) -> Result<(), Error> {
         self.detach_managed_position_held(held, original.coordinates, original.sequence, |held| {
-            let reference = &position.reference(held).ok()?.0;
+            let reference = &owner.reference(position, held).ok()?.0;
             (reference.get().locator == original).then_some(reference)
         })
         .map_err(lookup_error)
@@ -304,9 +306,12 @@ impl PendLocator {
     pub(super) fn detach_holding(
         self,
         held: &mut TurnAccess<'_>,
+        owner: &'static dyn HoldingOwner,
         position: Position,
     ) -> Result<(), Error> {
-        self.scope.records.detach_holding(self, held, position)
+        self.scope
+            .records
+            .detach_holding(self, held, owner, position)
     }
 
     pub(super) fn edge_pool(self) -> &'static Pool<'static, EdgeMaterial> {

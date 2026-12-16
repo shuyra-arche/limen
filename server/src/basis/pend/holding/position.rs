@@ -1,5 +1,5 @@
 //! Exact holding locations, their generations and protected installation.
-use core::{any::TypeId, marker::PhantomData, ptr};
+use core::{any::TypeId, marker::PhantomData};
 
 use super::super::{Error, location::PendLocator, reference::PendRef};
 #[cfg(test)]
@@ -206,106 +206,104 @@ impl<Permit: 'static> HoldingOwner for HoldingSlot<Permit> {
     }
 }
 
-/// A generation always travels with the owner that can interpret it.
-/// A typed singleton needs no namespace or index.
-#[derive(Clone, Copy)]
+/// A local key carries neither a resolver nor authority.
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub(in crate::basis) struct Position {
-    owner: &'static dyn HoldingOwner,
-    local: Option<(Generation, usize)>,
+    epoch: Option<Generation>,
+    index: usize,
     generation: Generation,
 }
 
-impl PartialEq for Position {
-    fn eq(&self, other: &Self) -> bool {
-        ptr::addr_eq(self.owner, other.owner)
-            && self.local == other.local
-            && self.generation == other.generation
-    }
-}
-
 impl Position {
-    pub(in crate::basis) fn single(
-        owner: &'static dyn HoldingOwner,
-        generation: Generation,
-    ) -> Self {
+    pub(in crate::basis) fn single(generation: Generation) -> Self {
         Self {
-            owner,
-            local: None,
+            epoch: None,
+            index: 0,
             generation,
         }
     }
 
     pub(in crate::basis) fn indexed(
-        owner: &'static dyn HoldingOwner,
         epoch: Generation,
         index: usize,
         generation: Generation,
     ) -> Self {
         Self {
-            owner,
-            local: Some((epoch, index)),
+            epoch: Some(epoch),
+            index,
             generation,
         }
     }
+}
 
-    fn resolve<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<&'a mut HoldingPosition, Error> {
-        let (epoch, index) = self.local.unzip();
-        self.owner
-            .resolve_position(held, epoch, index.unwrap_or(0), PositionSeal(()))
+impl dyn HoldingOwner {
+    fn resolve<'a>(
+        &'static self,
+        held: &'a mut TurnAccess<'_>,
+        key: Position,
+    ) -> Result<&'a mut HoldingPosition, Error> {
+        self.resolve_position(held, key.epoch, key.index, PositionSeal(()))
     }
 
     pub(in crate::basis) fn reserved(
-        self,
+        &'static self,
+        key: Position,
         held: &mut TurnAccess<'_>,
     ) -> Result<PreparedPosition, Error> {
-        let position = self.resolve(held)?;
-        if position.generation() != Some(self.generation) || !position.is_reserved() {
+        let position = self.resolve(held, key)?;
+        if position.generation() != Some(key.generation) || !position.is_reserved() {
             return Err(Error::Receiver);
         }
         Ok(PreparedPosition {
-            position: self,
+            owner: self,
+            position: key,
             admission: PositionAdmission::Reserved,
         })
     }
 
-    pub(in crate::basis::pend) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        self.owner.plan(plan);
-    }
-
     pub(in crate::basis::pend) fn reference<'a>(
-        self,
+        &'static self,
+        key: Position,
         held: &'a mut TurnAccess<'_>,
     ) -> Result<&'a PendRef<HoldingPosition>, Error> {
-        let position = self.resolve(held)?;
-        if position.generation() != Some(self.generation) {
+        let position = self.resolve(held, key)?;
+        if position.generation() != Some(key.generation) {
             return Err(Error::Receiver);
         }
         position.holding().ok_or(Error::Exhausted)
     }
 
     pub(in crate::basis) fn release(
-        self,
+        &'static self,
+        key: Position,
         held: &mut TurnAccess<'_>,
         pend: PendLocator,
     ) -> Result<(), Error> {
-        if self.reference(held)?.locator() != pend {
+        if self.reference(key, held)?.locator() != pend {
             return Err(Error::Receiver);
         }
         pend.consume(held)?;
-        let _settled = self.take(held);
+        let _settled = self.take(key, held);
         Ok(())
     }
 
-    pub(super) fn take(self, held: &mut TurnAccess<'_>) -> PendRef<HoldingPosition> {
-        self.resolve(held)
+    pub(super) fn take(
+        &'static self,
+        key: Position,
+        held: &mut TurnAccess<'_>,
+    ) -> PendRef<HoldingPosition> {
+        self.resolve(held, key)
             .expect("protected owner")
-            .withdraw(self.generation)
+            .withdraw(key.generation)
             .expect("checked holding position")
     }
 
-    pub(super) fn check_distribution(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.owner
-            .check_distribution(held, self.local.map(|(epoch, _)| epoch))
+    pub(super) fn check_source(
+        &'static self,
+        key: Position,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<(), Error> {
+        self.check_distribution(held, key.epoch)
     }
 }
 
@@ -315,6 +313,7 @@ enum PositionAdmission {
 }
 
 pub(crate) struct PreparedPosition {
+    owner: &'static dyn HoldingOwner,
     position: Position,
     admission: PositionAdmission,
 }
@@ -328,11 +327,8 @@ impl PreparedPosition {
             .resolve_position(held, None, 0, PositionSeal(()))?
             .next_generation()?;
         Ok(Self {
-            position: Position {
-                owner,
-                local: None,
-                generation,
-            },
+            owner,
+            position: Position::single(generation),
             admission: PositionAdmission::Vacant,
         })
     }
@@ -341,11 +337,11 @@ impl PreparedPosition {
         &self,
         held: &mut TurnAccess<'_>,
     ) -> Result<(), Error> {
-        if !self.position.owner.accepts_permit(TypeId::of::<Permit>()) {
+        if !self.owner.accepts_permit(TypeId::of::<Permit>()) {
             return Err(Error::Receiver);
         }
         let generation = self.position.generation;
-        let state = self.position.resolve(held)?;
+        let state = self.owner.resolve(held, self.position)?;
         match self.admission {
             PositionAdmission::Vacant if state.next_generation() == Ok(generation) => Ok(()),
             PositionAdmission::Reserved
@@ -363,10 +359,10 @@ impl PreparedPosition {
         holding: PendRef<HoldingPosition>,
     ) -> HoldingAccess<Permit> {
         let access = holding
-            .access(self.position)
+            .access(self.owner, self.position)
             .expect("original holding type");
-        self.position
-            .resolve(held)
+        self.owner
+            .resolve(held, self.position)
             .expect("preflighted receive position")
             .accept(self.position.generation, holding);
         access

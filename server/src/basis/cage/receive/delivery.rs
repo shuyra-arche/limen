@@ -33,7 +33,71 @@ impl GrantModes {
     }
 }
 
+impl State {
+    // Only the delivery gate interprets this sidecar. A pending receipt
+    // with the exact generation must be verified before using it.
+    fn admission(&mut self, receive: LocalReceive) -> &mut GrantModes {
+        &mut self.admission[receive.slot]
+    }
+
+    fn reserve_grant(
+        &mut self,
+        cage: super::CageId,
+        audience: super::Audience,
+        modes: GrantModes,
+    ) -> Result<LocalReceive, Error> {
+        let receive = self.reserve(cage, audience, super::Shape::Grant)?;
+        *self.admission(receive) = modes;
+        Ok(receive)
+    }
+}
+
+impl CageLocator {
+    pub(crate) fn grant_destination(
+        self,
+        held: &mut TurnAccess<'_>,
+        receive: LocalReceive,
+    ) -> Result<Delivery, Error> {
+        if receive.cage != self.id() {
+            return Err(Error::StaleReceive);
+        }
+        let Reservation::Grant(handle) = self.locked(held)?.delivery_destination(receive)? else {
+            return Err(Error::TypeMismatch);
+        };
+        Ok(Delivery {
+            reference: self,
+            receive,
+            handle,
+        })
+    }
+
+    pub(crate) fn reserve_bound(
+        self,
+        held: &mut TurnAccess<'_>,
+        binding: super::BindingRef,
+        modes: GrantModes,
+    ) -> Result<LocalReceive, Error> {
+        self.source_state(held, Some(binding))?.reserve_grant(
+            self.id(),
+            super::Audience::Binding(binding.local()),
+            modes,
+        )
+    }
+}
+
 impl CageOwner {
+    pub fn reserve(&self) -> Result<LocalReceive, Error> {
+        self.reserve_grant(GrantModes::ALL)
+    }
+
+    pub fn reserve_grant(&self, modes: GrantModes) -> Result<LocalReceive, Error> {
+        let reference = self.0;
+        reference.storage.state.acquire(|state| {
+            reference.check(state)?;
+            state.reserve_grant(reference.id(), super::Audience::Owner, modes)
+        })?
+    }
+
     pub(crate) fn delivery(&self, receive: LocalReceive) -> Result<Delivery, Error> {
         let reference = self.0;
         if receive.cage != reference.id() {
@@ -41,7 +105,7 @@ impl CageOwner {
         }
         reference.storage.state.acquire(|state| {
             reference.check(state)?;
-            let Reservation::Grant(handle, _) = state.delivery_destination(receive)? else {
+            let Reservation::Grant(handle) = state.delivery_destination(receive)? else {
                 return Err(Error::TypeMismatch);
             };
             Ok(Delivery {
@@ -57,7 +121,60 @@ impl CageOwner {
         receive: InitialReceive,
         index: usize,
     ) -> Result<InitialDelivery, Error> {
-        let reference = self.0;
+        self.0.initial_delivery(receive, index)
+    }
+}
+
+impl CageLocator {
+    pub(crate) fn reserve_pair(
+        self,
+        held: &mut TurnAccess<'_>,
+        binding: super::BindingRef,
+    ) -> Result<InitialReceive, Error> {
+        let receipt = self.source_state(held, Some(binding))?.reserve(
+            self.id(),
+            super::Audience::Binding(binding.local()),
+            super::Shape::Initial(2),
+        )?;
+        Ok(InitialReceive { receipt, count: 2 })
+    }
+    /// Construct only the two opaque positions. The founding Turn still
+    /// checks the original group, audience and both reserved handles.
+    pub(crate) fn pair_positions(
+        self,
+        receive: InitialReceive,
+    ) -> Result<[InitialDelivery; 2], Error> {
+        if receive.receipt.cage != self.id() || receive.count != 2 {
+            return Err(Error::TypeMismatch);
+        }
+        Ok([0, 1].map(|index| InitialDelivery {
+            reference: self,
+            receive,
+            index,
+        }))
+    }
+    pub(crate) fn pending_pair(
+        self,
+        held: &mut TurnAccess<'_>,
+        receive: InitialReceive,
+    ) -> Result<[LocalHandle; 2], Error> {
+        if receive.receipt.cage != self.id() {
+            return Err(Error::StaleReceive);
+        }
+        let group = InitialDelivery {
+            reference: self,
+            receive,
+            index: 0,
+        }
+        .group(self.locked(held)?)?;
+        group.as_slice().try_into().map_err(|_| Error::TypeMismatch)
+    }
+    pub(crate) fn initial_delivery(
+        &self,
+        receive: InitialReceive,
+        index: usize,
+    ) -> Result<InitialDelivery, Error> {
+        let reference = *self;
         if receive.receipt.cage != reference.id() {
             return Err(Error::StaleReceive);
         }
@@ -98,19 +215,19 @@ impl Delivery {
         operation: GrantModes,
     ) -> Result<PreparedPosition, Error> {
         let state = self.reference.locked(held)?;
-        let Reservation::Grant(handle, modes) = state.delivery_destination(self.receive)? else {
+        let Reservation::Grant(handle) = state.delivery_destination(self.receive)? else {
             return Err(Error::TypeMismatch);
         };
         if handle != self.handle {
             return Err(Error::StaleReceive);
         }
-        if !modes.permits(operation) {
+        if !state.admission(self.receive).permits(operation) {
             return Err(Error::TypeMismatch);
         }
         if !state.handle(self.handle)?.is_reserved() {
             return Err(Error::StaleHandle);
         }
-        Ok(self.reference.position(self.handle).reserved(held)?)
+        Ok(self.reference.prepared(self.handle, held)?)
     }
 
     pub(crate) fn deliver<Permit: Copy + Send + Sync>(
@@ -202,7 +319,7 @@ impl InitialDelivery {
     fn position(&self, held: &mut TurnAccess<'_>) -> Result<PreparedPosition, Error> {
         let state = self.reference.locked(held)?;
         let handle = self.group(state)?.as_slice()[self.index];
-        Ok(self.reference.position(handle).reserved(held)?)
+        Ok(self.reference.prepared(handle, held)?)
     }
 
     pub(in crate::basis) fn issue_root<Permit: Copy + Send + Sync>(

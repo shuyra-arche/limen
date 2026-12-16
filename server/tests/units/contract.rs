@@ -5,6 +5,11 @@ struct Words<'a>(&'a [u64]);
 impl Input for Words<'_> {
     type Error = RegisterError;
 
+    fn read_into(self, address: u64, out: &mut [u64]) -> Result<(), Self::Error> {
+        assert_eq!(address, 0x1000);
+        out.copy_from_slice(self.0);
+        Ok(())
+    }
     fn read<const N: usize>(self, address: u64) -> Result<[u64; N], Self::Error> {
         assert_eq!(address, 0x1000);
         Ok(self.0.try_into().expect("exact input extent"))
@@ -88,4 +93,27 @@ fn only_wait_needs_the_original_park_and_the_contract_owns_its_version() {
     assert_eq!(Contract::Interrupt.major(), interrupt::MAJOR);
     assert_eq!(Contract::Execution.major(), 1);
     assert_eq!(Contract::Sign.major(), 1);
+}
+
+#[test]
+fn delivery_capture_is_bounded_and_domain_local() {
+    let key = [8, 0, 1, 2, 3, 4, 5];
+    assert!(matches!(
+        Contract::Cage.capture_buffer(span(56), Words(&key)),
+        Ok(Operation::Delivery(_))
+    ));
+    assert!(
+        Contract::Copy
+            .capture_buffer(span(56), Words(&key))
+            .is_err()
+    );
+    assert_eq!(
+        Contract::Cage.capture_buffer(span(4096), Words(&[])),
+        Err(RegisterError::Invalid)
+    );
+    let reserve = [1, 0, 1, 2, 1, 1, 1, 10, 11, 3, 0x501, 1, 7];
+    assert!(matches!(
+        Contract::Cage.capture_buffer(span(104), Words(&reserve)),
+        Ok(Operation::Delivery(_))
+    ));
 }

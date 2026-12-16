@@ -181,6 +181,11 @@ impl Current {
 
     fn read_mapped_request<const N: usize>(&self, address: u64) -> Result<[u64; N], Error> {
         let mut input = [0; N];
+        self.read_mapped_words(address, &mut input)?;
+        Ok(input)
+    }
+
+    pub(crate) fn read_mapped_words(&self, address: u64, input: &mut [u64]) -> Result<(), Error> {
         let mut link = None;
         let mut previous = None;
         let mut position = None;
@@ -198,7 +203,7 @@ impl Current {
             previous = Some(page(cursor));
             *word = value;
         }
-        Ok(input)
+        Ok(())
     }
 
     pub(crate) fn prepare_user_output(

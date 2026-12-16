@@ -36,32 +36,7 @@ impl CageOwner {
         cage.storage.state.acquire(|state| {
             cage.check(state)?;
             state.check_open()?;
-            state.holding(local)?;
-            let previous = state
-                .wire_positions()
-                .nth(local.slot)
-                .ok_or(Error::StaleHandle)?;
-            if let Some(previous) = *previous
-                && previous.generation == local.generation
-            {
-                return Ok(previous.handle);
-            }
-            let next = state
-                .wire_last
-                .checked_add(1)
-                .ok_or(Error::IdentityExhausted)?;
-            let handle = Handle::from_word(next).expect("nonzero successor");
-            // The holding and sidecar have equal prepaid position ranges.
-            let slot = state
-                .wire_positions()
-                .nth(local.slot)
-                .expect("checked sidecar slot");
-            *slot = Some(WirePosition {
-                handle,
-                generation: local.generation,
-            });
-            state.wire_last = next;
-            Ok(handle)
+            state.expose(local)
         })?
     }
 }
@@ -92,5 +67,53 @@ impl CageLocator {
         // An old sidecar word never stands in for this live check.
         state.holding(original)?;
         Ok(original)
+    }
+}
+
+impl State {
+    pub(super) fn expose(&mut self, local: LocalHandle) -> Result<Handle, Error> {
+        self.holding(local)?;
+        let previous = self
+            .wire_positions()
+            .nth(local.slot)
+            .ok_or(Error::StaleHandle)?;
+        if let Some(previous) = *previous
+            && previous.generation == local.generation
+        {
+            return Ok(previous.handle);
+        }
+        let next = self
+            .wire_last
+            .checked_add(1)
+            .ok_or(Error::IdentityExhausted)?;
+        let handle = Handle::from_word(next).expect("nonzero successor");
+        // The holding and sidecar have equal prepaid position ranges.
+        let slot = self
+            .wire_positions()
+            .nth(local.slot)
+            .expect("checked sidecar slot");
+        *slot = Some(WirePosition {
+            handle,
+            generation: local.generation,
+        });
+        self.wire_last = next;
+        Ok(handle)
+    }
+}
+
+impl CageLocator {
+    pub(crate) fn check_exports(self, held: &mut TurnAccess<'_>, count: u64) -> Result<(), Error> {
+        self.locked(held)?
+            .wire_last
+            .checked_add(count)
+            .ok_or(Error::IdentityExhausted)?;
+        Ok(())
+    }
+    pub(crate) fn export_installed(self, held: &mut TurnAccess<'_>, handle: LocalHandle) -> Handle {
+        assert_eq!(handle.cage, self.id());
+        self.locked(held)
+            .expect("original Cage")
+            .expose(handle)
+            .expect("prepaid wire export")
     }
 }

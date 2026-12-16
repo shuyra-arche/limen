@@ -105,12 +105,15 @@ impl State {
 
 impl CageLocator {
     pub(super) fn position(self, handle: LocalHandle) -> Position {
-        Position::indexed(
-            self.storage,
-            self.generation,
-            handle.slot,
-            handle.generation,
-        )
+        Position::indexed(self.generation, handle.slot, handle.generation)
+    }
+
+    pub(super) fn prepared(
+        self,
+        handle: LocalHandle,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<pend::PreparedPosition, Error> {
+        Ok((self.storage as &'static dyn HoldingOwner).reserved(self.position(handle), held)?)
     }
 
     pub(crate) fn holding<Permit: Copy>(
@@ -125,7 +128,7 @@ impl CageLocator {
         let state = self.source_state(held, binding)?;
         state
             .holding(handle)?
-            .access(self.position(handle))
+            .access(self.storage, self.position(handle))
             .ok_or(Error::TypeMismatch)
     }
 
@@ -192,6 +195,10 @@ impl HandleRelease {
         if state.holding(self.handle)?.locator() != self.pend {
             return Err(Error::StaleHandle);
         }
-        Ok(reference.position(self.handle).release(held, self.pend)?)
+        Ok((reference.storage as &'static dyn HoldingOwner).release(
+            reference.position(self.handle),
+            held,
+            self.pend,
+        )?)
     }
 }
