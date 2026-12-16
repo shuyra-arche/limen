@@ -8,7 +8,7 @@ use super::super::{
 };
 #[cfg(test)]
 use super::DeliveryMode;
-use super::{ErasedHoldingRef, HeldPend, HoldingAccess};
+use super::{HeldPend, HoldingAccess};
 #[cfg(test)]
 use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
 use crate::utils::{
@@ -94,20 +94,12 @@ impl HoldingPosition {
         self.state = PositionState::Held(holding);
     }
 
-    fn holding(&self) -> Option<&HeldPend> {
+    pub(in crate::basis) fn holding(&self) -> Option<&HeldPend> {
         if let PositionState::Held(holding) = &self.state {
             Some(holding)
         } else {
             None
         }
-    }
-
-    pub(in crate::basis) fn observe(&self, position: PositionRef) -> Option<ErasedHoldingRef> {
-        Some(ErasedHoldingRef::new(
-            position,
-            self.generation?,
-            self.holding()?.0.locator(),
-        ))
     }
 }
 
@@ -328,6 +320,22 @@ impl PositionRef {
             return Err(Error::Receiver);
         }
         Ok(&position.holding().ok_or(Error::Exhausted)?.0)
+    }
+
+    /// The owner has checked the caller. Match its original installation
+    /// under the same Turn before consuming the contribution, even on close.
+    pub(in crate::basis) fn release(
+        self,
+        held: &mut TurnAccess<'_>,
+        generation: Generation,
+        pend: PendLocator,
+    ) -> Result<(), Error> {
+        if self.get(held, generation)? != pend {
+            return Err(Error::Receiver);
+        }
+        pend.consume(held)?;
+        let _settled = self.take(held, generation);
+        Ok(())
     }
 
     pub(in crate::basis::pend) fn take(

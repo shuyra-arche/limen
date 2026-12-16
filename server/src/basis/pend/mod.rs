@@ -33,8 +33,7 @@ pub(super) use founding::Founding;
 pub(crate) use holding::PreparedPosition;
 pub(crate) use holding::{DeliveryMode, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS};
 pub(super) use holding::{
-    ErasedHoldingRef, HeldPend, HoldingOwner, HoldingPosition, PositionRef, PositionSeal,
-    RootReceipt,
+    HeldPend, HoldingOwner, HoldingPosition, PositionRef, PositionSeal, RootReceipt,
 };
 pub use holding::{HoldingAccess, HoldingSlot};
 pub use location::{PendId, PendPool};

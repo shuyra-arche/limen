@@ -71,6 +71,18 @@ enum Live<Target> {
     Resolved(Wait<Target>, Decision),
 }
 
+impl<Target> Live<Target> {
+    fn wait(&self) -> &Wait<Target> {
+        match self {
+            Self::Armed(wait) | Self::Resolved(wait, _) => wait,
+        }
+    }
+
+    fn includes(&self, index: u8) -> bool {
+        self.wait().remaining & (1_u64 << index) != 0
+    }
+}
+
 pub(in crate::basis::sign) struct Record<Target> {
     pub(in crate::basis::sign) generation: NonZeroU64,
     slot: Slot<Target>,
@@ -134,10 +146,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         if member.index > DEADLINE_MEMBER {
             return Err(WaitError::Gone);
         }
-        let original = match self.original(member.wait, target)? {
-            Live::Armed(original) | Live::Resolved(original, _) => original,
-        };
-        Ok(original.remaining & (1 << member.index) != 0)
+        Ok(self.original(member.wait, target)?.includes(member.index))
     }
 
     pub(crate) fn release_member(&mut self, member: Member, target: Target) {
@@ -171,12 +180,11 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         outcome: WaitOutcome,
     ) -> Result<(), WaitError> {
         let decision = Decision::from_source(member.index, outcome)?;
-        if !self.includes(member, target)? {
+        let original = self.original(member.wait, target)?;
+        if !original.includes(member.index) {
             return Err(WaitError::Gone);
         }
-        if let Slot::Armed(original) = self.records[member.wait.slot].slot {
-            self.resolve(member.wait.slot, original, decision);
-        }
+        self.decide(member.wait, original, decision);
         Ok(())
     }
 
@@ -218,25 +226,25 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         Ok(())
     }
 
-    fn resolve(&mut self, slot: usize, observation: Wait<Target>, decision: Decision) {
-        self.records[slot].slot = Slot::Resolved(observation, decision);
-        self.armed -= 1;
-        self.resolved += 1;
+    /// Source, timeout and target cancellation compete for one decision.
+    /// Each caller validates its own evidence even when a winner already exists.
+    fn decide(&mut self, id: TockId, original: Live<Target>, candidate: Decision) -> Decision {
+        match original {
+            Live::Resolved(_, winner) => winner,
+            Live::Armed(wait) => {
+                self.records[id.slot].slot = Slot::Resolved(wait, candidate);
+                self.armed -= 1;
+                self.resolved += 1;
+                candidate
+            }
+        }
     }
 
     /// The caller holds the exact Unit or admission cancellation evidence.
     pub(crate) fn cancel(&mut self, id: TockId, target: Target) -> Result<WaitOutcome, WaitError> {
-        match self.original(id, target)? {
-            Live::Armed(observation) => {
-                self.resolve(
-                    id.slot,
-                    observation,
-                    Decision::Cancelled(Cancellation::Target),
-                );
-                Ok(WaitOutcome::Cancelled)
-            }
-            Live::Resolved(_, decision) => Ok(decision.result().outcome),
-        }
+        let original = self.original(id, target)?;
+        let winner = self.decide(id, original, Decision::Cancelled(Cancellation::Target));
+        Ok(winner.result().outcome)
     }
 
     pub(crate) fn needs_service(&self) -> bool {

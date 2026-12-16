@@ -1490,6 +1490,27 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             right
                 .accept_maintenance(next, challenged, retired, Fast)
                 .unwrap();
+            // Moving the exact same Pend cannot move the successor's consent.
+            let retired = right_funding.move_grant(retired);
+            assert_eq!(
+                right.begin_maintenance(next, challenged, initial, Fast),
+                Err(flat::Error::Pend(PendError::Exhausted))
+            );
+            assert_eq!(challenged.observe(), Ok(CareRequestState::Consented));
+            flat::cancel_maintenance_offer(challenged, initial).unwrap();
+            let challenged = right
+                .prepare_maintenance(
+                    next,
+                    CareMode::ReadWrite,
+                    initial,
+                    retired.reference(),
+                    request,
+                    Fast,
+                )
+                .unwrap();
+            right
+                .accept_maintenance(next, challenged, retired, Fast)
+                .unwrap();
             retire_successor.revoke().unwrap();
             assert_eq!(
                 right.begin_maintenance(next, challenged, initial, Fast),

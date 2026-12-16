@@ -232,7 +232,33 @@ fn source_or_cancellation_winner_keeps_original_deadline_until_cleanup() {
             outcome
         );
         decisions.release_member(member, 8);
+        // Even a losing source must still name an outstanding member, and a
+        // late timeout needs both the original clock and a valid lower bound.
+        assert_eq!(
+            decisions.select_member(member, 8, WaitOutcome::Event),
+            Err(WaitError::Gone)
+        );
+        assert_eq!(
+            decisions.expire(wait, 8, deadline, 22),
+            Err(WaitError::State)
+        );
+        assert_eq!(
+            decisions.expire(
+                wait,
+                8,
+                ObservationDeadline {
+                    sign: SignId(6),
+                    ..deadline
+                },
+                23
+            ),
+            Err(WaitError::Gone)
+        );
         assert_eq!(decisions.expire(wait, 8, deadline, 23), Ok(outcome));
+        assert_eq!(
+            decisions.decision(wait, 8).unwrap().unwrap().0.source,
+            Some(0)
+        );
         assert_eq!(decisions.deadline(wait, 8), Ok(Some(deadline)));
         assert_eq!(decisions.retire(wait, 8), Err(WaitError::State));
         deadlines.withdraw(deadline.registration, wait).unwrap();

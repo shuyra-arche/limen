@@ -36,7 +36,7 @@ impl CageOwner {
         cage.storage.state.acquire(|state| {
             cage.check(state)?;
             state.check_open()?;
-            state.holding(cage, local)?;
+            state.holding(local)?;
             let previous = state
                 .wire_positions()
                 .nth(local.slot)
@@ -90,7 +90,7 @@ impl CageLocator {
         };
         // The original holding may already have settled or been replaced.
         // An old sidecar word never stands in for this live check.
-        state.holding(self, original)?;
+        state.holding(original)?;
         Ok(original)
     }
 }

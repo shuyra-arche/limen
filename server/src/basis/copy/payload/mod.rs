@@ -211,7 +211,7 @@ impl<const N: usize> Queue<N> {
                 }
                 let payload = target.install(held, source, message, &mut pending, bytes.as_slice().len())?;
                 self.locked(held, original.scope()).expect("protected queue")
-                    .promote(original, Payload::Snapshot(payload));
+                    .promote(original, payload);
                 Ok(())
             })?
         })();

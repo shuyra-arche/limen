@@ -3,7 +3,7 @@
 use crate::utils::identity::treaty::Key;
 
 use crate::basis::{
-    copy::{Error, Producer, QueueId},
+    copy::{Claim, Error, PayloadRef, Producer, QueueId},
     pend::PendId,
     unit::UnitId,
 };
@@ -61,6 +61,35 @@ pub(in crate::basis::copy) enum Message {
     Claimed(Publication, Claim),
 }
 
+impl Message {
+    /// The queue has checked this producer and the prepaid length. Capture
+    /// provenance from the reservation before releasing acting authority.
+    pub(super) fn publish(&mut self, payload: Payload) {
+        let Self::Reserved(producer) = self else {
+            unreachable!("preflighted reservation");
+        };
+        *self = Self::Published(Publication {
+            producer: producer.identity(),
+            payload,
+        });
+    }
+
+    pub(super) fn promote(&mut self, snapshot: PayloadRef) {
+        let Self::Published(publication) = self else {
+            unreachable!("preflighted published head");
+        };
+        assert!(matches!(publication.payload, Payload::Inline(_)));
+        publication.payload = Payload::Snapshot(snapshot);
+    }
+
+    pub(super) fn claim(&mut self, claim: Claim) {
+        let Self::Published(publication) = self else {
+            unreachable!("preflighted published head");
+        };
+        *self = Self::Claimed(*publication, claim);
+    }
+}
+
 /// Physically prepaid storage for an inline payload or byte result.
 pub const INLINE_BYTES: usize = 96;
 
@@ -88,6 +117,4 @@ impl Bytes {
     }
 }
 
-use claim::Claim;
-pub(in crate::basis::copy) mod claim;
 pub(in crate::basis::copy) mod producer;
