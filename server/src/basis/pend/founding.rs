@@ -2,7 +2,7 @@
 
 use core::marker::PhantomData;
 
-use super::super::{
+use super::{
     BranchRevoker, HoldingAccess, PendPool, PreparedPosition, RootReceipt, RootRef, RootSupply,
 };
 use crate::{

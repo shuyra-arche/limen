@@ -13,10 +13,9 @@ use crate::utils::{
 };
 
 use super::{
-    Error,
+    Error, Pend,
     branch::{AncestryLocator, EdgeMaterial, NodeAccess},
     holding::PositionRef,
-    record::Pend,
     reference::PendRef,
 };
 

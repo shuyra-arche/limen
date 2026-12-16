@@ -1,4 +1,7 @@
-//! Independently live internal handle namespaces and their preallocated receivers.
+//! A Cage owns one generation of handles, receives, bindings and objects.
+//! Closing seals distribution and leaves the original receipts addressable.
+//! Each advance visits both object retirement and the local tables so that
+//! a pending dependency cannot starve the release that will settle it.
 
 use core::{
     ptr,
@@ -16,6 +19,7 @@ pub(crate) use binding::Binding;
 pub(crate) use binding::BindingRef;
 pub use construction::CageTarget;
 pub(crate) use construction::PreparedCage;
+use handle::HandleRelease;
 pub use handle::LocalHandle;
 use lifecycle::Lifecycle;
 pub use permit::CageBind;
@@ -27,7 +31,6 @@ pub use receive::{BytesResult, CopyDelivery, CopyReceive};
 pub use receive::{CageReceipts, Cancel, InitialHandles, InitialReceive, LocalReceive};
 pub(crate) use receive::{Delivery, INITIAL_LIMIT, InitialDelivery};
 pub(super) use receive::{PayloadReceiveSeal, ReceiveSeal};
-pub use retirement::{CageClose, CloseProgress};
 use supply::Positions;
 pub use supply::Segment;
 
@@ -41,7 +44,6 @@ pub use object::{Directory, ObjectProgress, ObjectSlot, PrivateCage, Published, 
 pub(super) use object::{DirectoryAppointment, IssueSeal, PublicationSeal};
 mod permit;
 mod receive;
-mod retirement;
 mod supply;
 mod wire;
 
@@ -270,5 +272,146 @@ impl CageOwner {
 
     pub fn receipts(&self) -> CageReceipts {
         CageReceipts(self.0)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CloseProgress {
+    Pending,
+    AwaitUse(crate::basis::pend::Sweep),
+    Retired,
+}
+
+impl State {
+    fn receive_capacity(&self) -> usize {
+        RECEIVES + SUPPLIED_RECEIVES * usize::from(self.positions.supplied.is_some())
+    }
+}
+
+impl CageStorage {
+    /// Recover accepted closure from the original preallocated position.
+    pub fn resume_close(&'static self) -> Result<Option<CageClose>, Error> {
+        Ok(self.state.acquire(|state| {
+            state.lifecycle.closing().map(|generation| {
+                CageClose(CageLocator {
+                    storage: self,
+                    generation,
+                })
+            })
+        })?)
+    }
+}
+
+impl CageOwner {
+    pub fn begin_close(&self) -> Result<(), Error> {
+        let home = self.reference();
+        home.storage.state.acquire(|state| {
+            home.check(state)?;
+            home.storage.distribution.shut();
+            state.lifecycle.shut();
+            Ok(())
+        })?
+    }
+
+    pub fn advance_close(&self, mode: TurnMode) -> Result<CloseProgress, Error> {
+        CageClose(self.0).advance_close(mode)
+    }
+}
+
+/// Access to an accepted close in its original Cage generation.
+pub struct CageClose(CageLocator);
+
+impl CageClose {
+    /// Work discovered under the Cage Turn can require an independent pool
+    /// or Pend Turn. Only advance the cursor after that release commits.
+    pub fn advance_close(&self, mode: TurnMode) -> Result<CloseProgress, Error> {
+        let reference = self.0;
+        let sweep = reference.advance_object(mode)?;
+        let step = reference.storage.state.acquire(|state| {
+            reference.check(state)?;
+            state.close_step(reference)
+        })??;
+        let progress = match step {
+            CloseStep::Pending => CloseProgress::Pending,
+            CloseStep::Retired => CloseProgress::Retired,
+            CloseStep::ReturnSegment(pool) => reference.return_segment(pool, mode)?,
+            CloseStep::Release(release) => self.release_handle(release, mode)?,
+        };
+        match (sweep, progress) {
+            (Some(original), CloseProgress::Pending) => Ok(CloseProgress::AwaitUse(original)),
+            (_, progress) => Ok(progress),
+        }
+    }
+
+    fn release_handle(
+        &self,
+        release: HandleRelease,
+        mode: TurnMode,
+    ) -> Result<CloseProgress, Error> {
+        let reference = self.0;
+        let mut work = TurnWorkspace::<3>::new();
+        let mut pins = [const { None }; 1];
+        let mut plan = work.plan_with_pins(&mut pins);
+        release.plan(&mut plan)?;
+        let handle = release.handle;
+        plan.acquire(mode, |held| {
+            let state = reference.locked(held)?;
+            if state.lifecycle.cursor()? != state.receive_capacity() + handle.slot
+                || state.handle(handle)?.is_vacant()
+            {
+                return Ok(CloseProgress::Pending);
+            }
+            release.settle(held, None)?;
+            reference.locked(held)?.lifecycle.advance();
+            Ok(CloseProgress::Pending)
+        })?
+    }
+}
+
+enum CloseStep {
+    Pending,
+    Release(HandleRelease),
+    ReturnSegment(&'static pool::Pool<'static, Segment>),
+    Retired,
+}
+
+impl State {
+    fn close_step(&mut self, reference: CageLocator) -> Result<CloseStep, Error> {
+        let cursor = self.lifecycle.cursor()?;
+        let receives = self.receive_capacity();
+        if cursor < receives {
+            self.close_receive(cursor);
+            self.lifecycle.advance();
+            return Ok(CloseStep::Pending);
+        }
+        if self.retire_abandoned_receive()
+            || self.positions.bindings != 0
+            || reference.storage.borrows.load(Ordering::Acquire) != 0
+        {
+            return Ok(CloseStep::Pending);
+        }
+
+        let slot = cursor - receives;
+        let position = self.handle_positions().nth(slot);
+        if let Some(position) = position {
+            if let Some(release) = HandleRelease::at(reference, slot, position) {
+                return Ok(CloseStep::Release(release));
+            }
+            self.lifecycle.advance();
+            return Ok(CloseStep::Pending);
+        }
+
+        if self
+            .receive_positions()
+            .any(|entry| !matches!(entry.state, ReceiveState::Vacant))
+            || !self.objects.is_empty()
+        {
+            return Ok(CloseStep::Pending);
+        }
+        if let Some(segment) = self.positions.supplied.as_ref() {
+            return Ok(CloseStep::ReturnSegment(segment.pool()));
+        }
+        self.lifecycle.retire();
+        Ok(CloseStep::Retired)
     }
 }
