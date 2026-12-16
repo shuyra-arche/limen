@@ -118,7 +118,7 @@ fn pooled_last_holding_settles_the_origin_before_returning_material() {
             let mut work = TurnWorkspace::<4>::new();
             let mut pins = [const { None }; 1];
             let mut plan = work.plan_with_pins(&mut pins);
-            root.slot.plan(&mut plan);
+            root.owner.plan(&mut plan);
             root.pend.plan_root_retirement(&mut plan).unwrap();
             plan.acquire(TurnMode::Fast, |held| {
                 assert_eq!(
@@ -133,7 +133,7 @@ fn pooled_last_holding_settles_the_origin_before_returning_material() {
 
         let mut pins = [const { None }; 1];
         let mut plan = work.plan_with_pins(&mut pins);
-        root.slot.plan(&mut plan);
+        root.owner.plan(&mut plan);
         root.pend.plan_root_retirement(&mut plan).unwrap();
         plan.acquire(TurnMode::Fast, |held| {
             root.release_pooled_root_locked(held).unwrap();

@@ -278,10 +278,7 @@ impl CopyDelivery {
             return Err(Error::TypeMismatch);
         };
         let [a, b] = group.handles;
-        Ok([
-            self.cage.position(a).reserved(held)?,
-            self.cage.position(b).reserved(held)?,
-        ])
+        Ok([self.cage.prepared(a, held)?, self.cage.prepared(b, held)?])
     }
 
     fn publish_payload(self, held: &mut TurnAccess<'_>, producer: ProducerId, payload: PayloadRef) {

@@ -95,7 +95,7 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync + 'static> Target<Source
         }
         let generation = installation.generation().ok_or(Error::Receiver)?;
         holding
-            .access(Position::single(self, generation))
+            .access(self, Position::single(generation))
             .ok_or(Error::Receiver)
     }
 

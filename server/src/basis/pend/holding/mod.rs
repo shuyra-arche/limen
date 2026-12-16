@@ -26,12 +26,14 @@ impl PendRef<HoldingPosition> {
     /// still requires the same position, generation and Pend under protection.
     pub(in crate::basis) fn access<Permit: Copy + 'static>(
         &self,
+        owner: &'static dyn HoldingOwner,
         slot: Position,
     ) -> Option<HoldingAccess<Permit>> {
         if !self.has_permit::<Permit>() {
             return None;
         }
         Some(HoldingAccess {
+            owner,
             slot,
             pend: self.locator(),
             permit: core::marker::PhantomData,
@@ -51,6 +53,7 @@ pub(crate) enum DeliveryMode {
 impl<Permit: Copy> HoldingAccess<Permit> {
     pub fn reference(self) -> HoldingAccess<Permit, Observe> {
         HoldingAccess {
+            owner: self.owner,
             slot: self.slot,
             pend: self.pend,
             permit: core::marker::PhantomData,
@@ -58,7 +61,7 @@ impl<Permit: Copy> HoldingAccess<Permit> {
     }
 
     pub(crate) fn plan_release(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        self.slot.plan(plan);
+        self.owner.plan(plan);
         self.pend.plan(plan)
     }
 
@@ -73,7 +76,7 @@ impl<Permit: Copy> HoldingAccess<Permit> {
     ) -> Result<(Permit, usize), Error> {
         self.check_holding(held)?;
         let (_, depth) = self.pend.check_ancestry(held, true)?;
-        self.slot.check_distribution(held)?;
+        self.owner.check_source(self.slot, held)?;
         Ok((self.pend.authority::<Permit>(held)?, depth))
     }
 
@@ -109,7 +112,7 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         receiver.check::<Permit>(held)?;
         let pend = self.pend;
         let holding = match mode {
-            DeliveryMode::Transfer => self.slot.take(held),
+            DeliveryMode::Transfer => self.owner.take(self.slot, held),
             DeliveryMode::Share => {
                 let reference = PendRef::retain(pend, held)?;
                 pend.get(held)?.share()?;
@@ -137,7 +140,7 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         let source = node.settlement();
         source.check_reclaim(held, target)?;
 
-        target.detach_holding(held, self.slot)?;
+        target.detach_holding(held, self.owner, self.slot)?;
         self.release_locked(held)
             .expect("preflighted last pooled holding");
         source.finish_reclaim(held, target);
@@ -147,7 +150,7 @@ impl<Permit: Copy> HoldingAccess<Permit> {
     pub(crate) fn release_locked(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         self.check_holding(held)?;
         self.pend.consume(held)?;
-        let _settled = self.slot.take(held);
+        let _settled = self.owner.take(self.slot, held);
         Ok(())
     }
 
@@ -170,7 +173,7 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         let mut work = TurnWorkspace::<2>::new();
         let mut pins = [const { None }; 1];
         let mut plan = work.plan_with_pins(&mut pins);
-        self.slot.plan(&mut plan);
+        self.owner.plan(&mut plan);
         let original = self.pend;
         original.plan(&mut plan)?;
         let borrow = plan.acquire(mode, |held| {

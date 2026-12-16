@@ -95,6 +95,7 @@ const SUPPLIED_RECEIVES: usize = 2;
 const SUPPLIED_BINDINGS: usize = 4;
 
 struct State {
+    admission: [GrantModes; RECEIVES + SUPPLIED_RECEIVES],
     wire_last: u64,
     lifecycle: Lifecycle,
     positions: Positions,
@@ -103,6 +104,7 @@ struct State {
 
 impl State {
     const EMPTY: Self = Self {
+        admission: [GrantModes::ALL; RECEIVES + SUPPLIED_RECEIVES],
         wire_last: 0,
         lifecycle: Lifecycle::Vacant(None),
         positions: Positions::EMPTY,

@@ -6,7 +6,7 @@ use crate::utils::sync::treaty::TurnPlan;
 use super::{
     Error,
     dependency::Node,
-    holding::Position,
+    holding::{HoldingOwner, Position},
     location::{PendId, PendLocator, Probe},
 };
 
@@ -16,6 +16,7 @@ pub enum Observe {}
 
 /// Copying this access never creates a storage or holding contribution.
 pub struct HoldingAccess<Permit: 'static, Role = ()> {
+    pub(super) owner: &'static dyn HoldingOwner,
     pub(super) slot: Position,
     pub(super) pend: PendLocator,
     pub(super) permit: core::marker::PhantomData<fn() -> (Permit, Role)>,
@@ -31,7 +32,9 @@ impl<Permit, Role> Copy for HoldingAccess<Permit, Role> {}
 
 impl<Permit, Role> PartialEq for HoldingAccess<Permit, Role> {
     fn eq(&self, other: &Self) -> bool {
-        self.slot == other.slot && self.pend == other.pend
+        core::ptr::addr_eq(self.owner, other.owner)
+            && self.slot == other.slot
+            && self.pend == other.pend
     }
 }
 
@@ -40,6 +43,7 @@ impl<Permit, Role> Eq for HoldingAccess<Permit, Role> {}
 /// Exact installed holding identity, with no projection back to authority.
 #[derive(Clone, Copy, PartialEq)]
 pub(in crate::basis) struct HoldingIdentity {
+    namespace: usize,
     slot: Position,
     pend: PendId,
 }
@@ -49,6 +53,7 @@ impl Eq for HoldingIdentity {}
 impl<Permit: Copy, Role> HoldingAccess<Permit, Role> {
     pub(in crate::basis) fn identity(self) -> HoldingIdentity {
         HoldingIdentity {
+            namespace: core::ptr::from_ref(self.owner).addr(),
             slot: self.slot,
             pend: self.pend.id(),
         }
@@ -67,12 +72,12 @@ impl<Permit: Copy, Role> HoldingAccess<Permit, Role> {
 
     /// Join only the exact holding position, branch chain and publishing Root.
     pub(crate) fn plan_authority(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        self.slot.plan(plan);
+        self.owner.plan(plan);
         self.pend.plan_chain(plan)
     }
 
     pub(super) fn check_holding(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        let installed = self.slot.reference(held)?.locator();
+        let installed = self.owner.reference(self.slot, held)?.locator();
         if installed != self.pend {
             return Err(Error::Exhausted);
         }
