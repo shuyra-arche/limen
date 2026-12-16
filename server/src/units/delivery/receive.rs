@@ -6,7 +6,7 @@ use crate::{
         cage::{BindingRef, CopyDelivery, InitialReceive, LocalReceive},
         copy,
         pend::role::Limit,
-        unit::RETURN_WORDS,
+        unit::{ExecutionBindingId, RETURN_WORDS},
     },
     units::request::{Decision, Rejection, reject_cage},
     utils::sync::treaty::TurnAccess,
@@ -92,7 +92,8 @@ pub(super) struct Entry {
     key: u64,
     pub binding: BindingRef,
     pub destination: Destination,
-    pub exports: Exports,
+    reservation: RequestKey,
+    delivered: Option<(RequestKey, ExecutionBindingId, Exports)>,
 }
 pub(super) struct Table<const R: usize> {
     last: u64,
@@ -116,9 +117,17 @@ impl<const R: usize> Table<R> {
     pub fn get(&self, key: u64) -> Result<Entry, Rejection> {
         Ok(self.entries[self.select(key)?].unwrap())
     }
-    pub fn publish(&mut self, key: u64, exports: Exports) {
+    pub fn publish(
+        &mut self,
+        key: u64,
+        request: RequestKey,
+        origin: ExecutionBindingId,
+        exports: Exports,
+    ) {
         let index = self.select(key).expect("preflighted receive key");
-        self.entries[index].as_mut().unwrap().exports = exports;
+        let entry = self.entries[index].as_mut().unwrap();
+        assert!(entry.delivered.is_none());
+        entry.delivered = Some((request, origin, exports));
     }
 }
 
@@ -140,8 +149,17 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
         held: &mut TurnAccess<'_>,
         binding: BindingRef,
         terms: Terms,
+        request: RequestKey,
     ) -> Result<Decision, Rejection> {
         let table = held.access(&self.receives).unwrap();
+        if table
+            .entries
+            .iter()
+            .flatten()
+            .any(|e| e.reservation == request)
+        {
+            return Err(Rejection::Stale);
+        }
         let index = table
             .entries
             .iter()
@@ -197,7 +215,8 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
             key,
             binding,
             destination,
-            exports: Exports::default(),
+            reservation: request,
+            delivered: None,
         });
         table.last = key;
         Ok(Decision::Word(key))
@@ -242,7 +261,7 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
             }
             _ => (),
         }
-        let exports = entry.exports;
+
         Ok(Decision::Body(
             match self
                 .owner
@@ -251,23 +270,29 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
             {
                 None => Body::new(&[1, 0]),
                 Some(crate::basis::cage::Cancel::Cancelled) => Body::new(&[3, 0]),
-                Some(crate::basis::cage::Cancel::Delivered) => match entry.destination {
-                    Destination::Open(..) => {
-                        Body::new(&[2, 24, 2, exports.handles[0], exports.handles[1]])
+                Some(crate::basis::cage::Cancel::Delivered) => {
+                    let (request, _, exports) = entry.delivered.ok_or(Rejection::Stale)?;
+                    match entry.destination {
+                        Destination::Open(_, expected) if expected != request => {
+                            return Err(Rejection::Stale);
+                        }
+                        Destination::Open(..) => {
+                            Body::new(&[2, 24, 2, exports.handles[0], exports.handles[1]])
+                        }
+                        Destination::Grant(..) => Body::new(&[2, 8, exports.handles[0]]),
+                        Destination::Copy(copy) => {
+                            let (length, bytes, _) =
+                                copy.read_bound(held, binding).map_err(reject_cage)?;
+                            Body::message(
+                                exports.message,
+                                exports.producer,
+                                length,
+                                bytes.as_ref().map(|b| b.as_slice()),
+                                exports.handles,
+                            )
+                        }
                     }
-                    Destination::Grant(..) => Body::new(&[2, 8, exports.handles[0]]),
-                    Destination::Copy(copy) => {
-                        let (length, bytes, _) =
-                            copy.read_bound(held, binding).map_err(reject_cage)?;
-                        Body::message(
-                            exports.message,
-                            exports.producer,
-                            length,
-                            bytes.as_ref().map(|b| b.as_slice()),
-                            exports.handles,
-                        )
-                    }
-                },
+                }
             },
         ))
     }

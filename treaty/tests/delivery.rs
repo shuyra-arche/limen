@@ -91,3 +91,44 @@ fn history_has_exact_domain_key_and_nested_length() {
         assert!(Spec::decode(&[kind, 0, 1, 9]).is_ok());
     }
 }
+
+#[test]
+fn receipt_checks_original_shape_and_padding_before_consumption() {
+    let bytes = Spec::Bytes([1, 2], 3);
+    let payload = Spec::Payload([1, 2], 3);
+    let mut packet = [2, 48, 1, 2, 3, 4, 3, 0x636261];
+    assert!(Receipt::for_spec(&packet, bytes).is_ok());
+    assert!(Receipt::for_spec(&packet, payload).is_err());
+    packet[7] |= 1 << 24;
+    assert!(Receipt::for_spec(&packet, bytes).is_err());
+    assert!(Receipt::for_spec(&[2, 56, 1, 2, 3, 4, 3, 5, 6], payload).is_ok());
+    assert!(Receipt::for_spec(&[2, 56, 1, 2, 3, 4, 3, 5, 5], payload).is_err());
+    let group = Spec::decode(&[
+        2,
+        1,
+        2,
+        CAGE,
+        1 << 16,
+        OPEN,
+        3,
+        0,
+        2,
+        2,
+        0,
+        3,
+        0x1000,
+        4,
+        0,
+        2,
+        1,
+        3,
+        0x1000,
+        11,
+        0,
+    ])
+    .unwrap();
+    assert!(Receipt::for_spec(&[2, 24, 2, 7, 8], group).is_ok());
+    assert!(Receipt::for_spec(&[2, 24, 2, 7, 7], group).is_err());
+    assert!(Receipt::for_spec(&[2, 16, 1, 7], group).is_err());
+    assert!(Receipt::for_spec(&[2, 24, 2, 7, 0], group).is_err());
+}

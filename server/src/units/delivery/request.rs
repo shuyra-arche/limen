@@ -273,7 +273,7 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
         let decision = match (command, operand) {
             (Command::Open(_, _, address), Operand::Pair(p, t)) => {
                 let target = self.live_target(held, domain)?;
-                self.open_held(held, domain, key, address.key, p, t, target)?
+                self.open_held(held, domain, key, origin, address.key, p, t, target)?
             }
 
             (Command::Reserve(_, _, terms), Operand::Role(branch)) => {
@@ -281,7 +281,7 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
                     .branch
                     .role_held(held, branch, Class::BRANCH)
                     .map_err(reject_cage)?;
-                self.reserve(held, binding, terms)?
+                self.reserve(held, binding, terms, key)?
             }
             (Command::InspectReceive(_) | Command::ForgetReceive(_) | Command::Cancel(_), _) => {
                 self.receipt(held, binding, command)?
@@ -411,7 +411,7 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
                 })?;
                 held.access(&self.receives)
                     .unwrap()
-                    .publish(address.key, exports);
+                    .publish(address.key, key, origin, exports);
                 Decision::Word(1)
             }
             _ => return Err(Rejection::Denied),

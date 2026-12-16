@@ -212,6 +212,7 @@ fn independent_histories_survive_receive_reuse_and_reject_wrong_roots_and_routes
         )
     };
     assert!(matches!(reserve(1), Ok(Decision::Word(1))));
+    assert_eq!(reserve(1).err(), Some(Rejection::Stale));
     assert_eq!(grant(1, 3, 2).err(), Some(Rejection::Denied));
     assert!(matches!(grant(1, 1, 3), Ok(Decision::Word(1))));
     let Ok(Decision::Body(body)) = read(1, 6) else {
@@ -403,6 +404,7 @@ fn open_checks_the_exact_request_before_founding_both_route_roots() {
                         held,
                         Domain::Cage,
                         key,
+                        unit.binding(),
                         address.key,
                         provision,
                         target,
@@ -414,6 +416,7 @@ fn open_checks_the_exact_request_before_founding_both_route_roots() {
                     held,
                     Domain::Cage,
                     key,
+                    unit.binding(),
                     address.key,
                     provision,
                     target,

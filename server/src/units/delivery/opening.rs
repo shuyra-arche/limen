@@ -94,6 +94,7 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
         held: &mut TurnAccess<'_>,
         domain: Domain,
         key: RequestKey,
+        origin: crate::basis::unit::ExecutionBindingId,
         receive_key: u64,
         provision: Role,
         target: Role,
@@ -158,6 +159,8 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
         let handles = handles.map(|h| self.owner.export_installed(held, h).word());
         held.access(&self.receives).unwrap().publish(
             receive_key,
+            key,
+            origin,
             Exports {
                 handles,
                 ..Exports::default()

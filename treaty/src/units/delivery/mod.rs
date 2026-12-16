@@ -154,3 +154,54 @@ impl<'a> Receipt<'a> {
         }
     }
 }
+
+impl<'a> Receipt<'a> {
+    /// Validate a Delivered body against the receiver's own original template.
+    /// The wire result carries no discriminator for the four shapes.
+    pub fn for_spec(words: &'a [u64], spec: Spec<'_>) -> Result<Self, Error> {
+        let receipt = Self::decode(words)?;
+        let Self::Delivered(body) = receipt else {
+            return Ok(receipt);
+        };
+        match (spec, body) {
+            (Spec::Grant { .. }, [word]) => {
+                handle(*word)?;
+            }
+            (Spec::Initial(group), [count, handles @ ..])
+                if group.count == *count && handles.len() as u64 == *count =>
+            {
+                for (i, &word) in handles.iter().enumerate() {
+                    handle(word)?;
+                    if handles[..i].contains(&word) {
+                        return Err(Error::Invalid);
+                    }
+                }
+            }
+            (Spec::Bytes(_, max) | Spec::Payload(_, max), [a, b, c, d, length, tail @ ..])
+                if *length <= max =>
+            {
+                identity([*a, *b])?;
+                identity([*c, *d])?;
+                if matches!(spec, Spec::Bytes(..)) {
+                    let extra = *length % 8;
+                    if length.div_ceil(8) != tail.len() as u64
+                        || (extra != 0 && tail.last().is_some_and(|last| last >> (extra * 8) != 0))
+                    {
+                        return Err(Error::Invalid);
+                    }
+                } else {
+                    let [flat, cell] = tail else {
+                        return Err(Error::Invalid);
+                    };
+                    handle(*flat)?;
+                    handle(*cell)?;
+                    if flat == cell {
+                        return Err(Error::Invalid);
+                    }
+                }
+            }
+            _ => return Err(Error::Invalid),
+        }
+        Ok(receipt)
+    }
+}
