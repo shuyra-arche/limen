@@ -3,7 +3,7 @@
 use core::any::TypeId;
 
 use crate::basis::pend::{
-    self, ErasedHoldingRef, HeldPend, HoldingAccess, HoldingOwner, HoldingPosition, PositionRef,
+    self, HeldPend, HoldingAccess, HoldingOwner, HoldingPosition, PendLocator, PositionRef,
     PositionSeal,
 };
 
@@ -32,10 +32,7 @@ impl HoldingOwner for CageStorage {
         held: &mut TurnAccess<'_>,
         epoch: Option<Generation>,
     ) -> Result<(), pend::Error> {
-        let state = held.access(&self.state).ok_or(pend::Error::Protection)?;
-        if epoch.is_none() || state.lifecycle.live() != epoch {
-            return Err(pend::Error::Receiver);
-        }
+        let state = self.handle_state(held, epoch)?;
         match state.lifecycle.check_open() {
             Ok(()) => Ok(()),
             Err(Error::Shutting) => Err(pend::Error::DistributionClosed),
@@ -81,17 +78,25 @@ impl HoldingOwner for CageStorage {
 }
 
 impl CageStorage {
+    fn handle_state<'a>(
+        &'static self,
+        held: &'a mut TurnAccess<'_>,
+        epoch: Option<Generation>,
+    ) -> Result<&'a mut State, pend::Error> {
+        let state = held.access(&self.state).ok_or(pend::Error::Protection)?;
+        if epoch.is_none() || state.lifecycle.live() != epoch {
+            return Err(pend::Error::Receiver);
+        }
+        Ok(state)
+    }
+
     fn protected_position<'a>(
         &'static self,
         held: &'a mut TurnAccess<'_>,
         epoch: Option<Generation>,
         index: usize,
     ) -> Result<&'a mut HoldingPosition, pend::Error> {
-        let state = held.access(&self.state).ok_or(pend::Error::Protection)?;
-        if epoch.is_none() || state.lifecycle.live() != epoch {
-            return Err(pend::Error::Receiver);
-        }
-        state
+        self.handle_state(held, epoch)?
             .handle_positions()
             .nth(index)
             .ok_or(pend::Error::Receiver)
@@ -119,14 +124,8 @@ impl State {
         Ok(original)
     }
 
-    pub(super) fn holding(
-        &mut self,
-        cage: CageLocator,
-        id: LocalHandle,
-    ) -> Result<ErasedHoldingRef, Error> {
-        self.handle(id)?
-            .observe(cage.position(id.slot))
-            .ok_or(Error::StaleHandle)
+    pub(super) fn holding(&mut self, id: LocalHandle) -> Result<&HeldPend, Error> {
+        self.handle(id)?.holding().ok_or(Error::StaleHandle)
     }
 }
 
@@ -146,8 +145,8 @@ impl CageLocator {
         }
         let state = self.source_state(held, binding)?;
         state
-            .holding(self, handle)?
-            .typed()
+            .holding(handle)?
+            .access(self.position(handle.slot), handle.generation)
             .ok_or(Error::TypeMismatch)
     }
 
@@ -160,16 +159,18 @@ impl CageLocator {
             Ok(HandleRelease {
                 reference: self,
                 handle,
-                holding: state.holding(self, handle)?,
+                pend: state.holding(handle)?.locator(),
             })
         })?
     }
 }
 
+/// Keep the local identity and the exact Pend needed for planning. Rebuild
+/// the position from the original Cage only after binding revalidation.
 pub(crate) struct HandleRelease {
     reference: CageLocator,
     pub(super) handle: LocalHandle,
-    holding: ErasedHoldingRef,
+    pend: PendLocator,
 }
 
 impl HandleRelease {
@@ -180,7 +181,7 @@ impl HandleRelease {
         slot: usize,
         position: &HoldingPosition,
     ) -> Option<Self> {
-        let holding = position.observe(reference.position(slot))?;
+        let pend = position.holding()?.locator();
         let handle = LocalHandle {
             cage: reference.id(),
             slot,
@@ -189,13 +190,13 @@ impl HandleRelease {
         Some(Self {
             reference,
             handle,
-            holding,
+            pend,
         })
     }
 
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.reference.plan(plan);
-        self.holding.plan_release(plan)?;
+        self.pend.plan(plan)?;
         Ok(())
     }
 
@@ -209,9 +210,11 @@ impl HandleRelease {
         if let Some(binding) = binding {
             reference.check_binding(state, binding)?;
         }
-        if state.holding(reference, self.handle)? != self.holding {
+        if state.holding(self.handle)?.locator() != self.pend {
             return Err(Error::StaleHandle);
         }
-        Ok(self.holding.release(held)?)
+        Ok(reference
+            .position(self.handle.slot)
+            .release(held, self.handle.generation, self.pend)?)
     }
 }

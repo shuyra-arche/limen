@@ -611,6 +611,7 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
         Ok(other_handle)
     );
 
+    let stale = owner.reference().prepare_release(original).unwrap();
     CageSource::from_owner(&owner)
         .release(original, Slow)
         .unwrap();
@@ -622,6 +623,20 @@ fn wire_words_name_exact_holdings_only_in_their_original_cage() {
     let (next_receipt, next) = install(&owner);
     assert_eq!(next.slot, original.slot);
     assert_ne!(next.generation, original.generation);
+    // The same Pend is back at the same index, with a new generation.
+    let mut work = TurnWorkspace::<3>::new();
+    let mut pins = [const { None }; 1];
+    let mut plan = work.plan_with_pins(&mut pins);
+    stale.plan(&mut plan).unwrap();
+    assert_eq!(
+        plan.acquire(Slow, |held| stale.settle(held, None)).unwrap(),
+        Err(Error::StaleHandle)
+    );
+    grant
+        .with_borrow(Slow, |borrow| {
+            assert_eq!(borrow.observe().unwrap().holdings, 3);
+        })
+        .unwrap();
     let second = owner.expose_handle(next).unwrap();
     assert_ne!(second, first);
     assert_eq!(

@@ -29,53 +29,30 @@ pub(crate) const HOLDING_PINS: usize = super::branch::MAX_DEPTH;
 pub(in crate::basis) struct HeldPend(pub(super) PendRef);
 
 impl HeldPend {
-    pub(in crate::basis) fn has_permit<Permit: 'static>(&self) -> bool {
-        self.0.locator().has_permit::<Permit>()
-    }
-}
-
-/// An exact position observation. A typed projection checks the original
-/// storage's type and still needs the original position in the final Turn.
-#[derive(Clone, Copy, PartialEq)]
-pub(in crate::basis) struct ErasedHoldingRef {
-    position: PositionRef,
-    generation: Generation,
-    pend: PendLocator,
-}
-
-impl ErasedHoldingRef {
-    fn new(position: PositionRef, generation: Generation, pend: PendLocator) -> Self {
-        Self {
-            position,
-            generation,
-            pend,
-        }
+    pub(in crate::basis) fn locator(&self) -> PendLocator {
+        self.0.locator()
     }
 
-    pub(in crate::basis) fn typed<Permit: Copy>(self) -> Option<HoldingAccess<Permit>> {
-        if !self.pend.has_permit::<Permit>() {
+    /// Project the owner's checked local identity. Acting on this result
+    /// still requires the same position, generation and Pend under protection.
+    pub(in crate::basis) fn access<Permit: Copy + 'static>(
+        &self,
+        slot: PositionRef,
+        generation: Generation,
+    ) -> Option<HoldingAccess<Permit>> {
+        if !self.has_permit::<Permit>() {
             return None;
         }
         Some(HoldingAccess(HoldingLocator {
-            slot: self.position,
-            generation: self.generation,
-            pend: self.pend,
+            slot,
+            generation,
+            pend: self.locator(),
             permit: core::marker::PhantomData,
         }))
     }
 
-    pub(in crate::basis) fn plan_release(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        self.position.plan(plan);
-        self.pend.plan(plan)
-    }
-
-    pub(in crate::basis) fn release(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        if self.position.get(held, self.generation)? != self.pend {
-            return Err(Error::Receiver);
-        }
-        self.pend.consume(held)?;
-        let _settled = self.position.take(held, self.generation);
-        Ok(())
+    pub(in crate::basis) fn has_permit<Permit: 'static>(&self) -> bool {
+        self.0.locator().has_permit::<Permit>()
     }
 }
 
