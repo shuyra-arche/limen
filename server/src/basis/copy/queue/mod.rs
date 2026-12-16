@@ -1,6 +1,7 @@
 //! Queue admission, message transitions and logical capacity ownership.
 
 pub(in crate::basis::copy) mod authority;
+pub(super) mod claim;
 mod entries;
 mod grants;
 mod index;

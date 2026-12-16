@@ -149,15 +149,14 @@ impl<const N: usize> Positions<N> {
         Ok((*bytes, message))
     }
 
-    pub(super) fn replace(&mut self, key: Key<QueueId>, message: Message) {
-        self.original(key).expect("preflighted original position");
-        let PositionState::Occupied {
-            message: original, ..
-        } = &mut self.entries[key.slot().index()].state
-        else {
-            unreachable!("checked occupied position");
+    /// Borrow only the original entry. FIFO links and its byte charge stay fixed.
+    pub(super) fn entry_mut(&mut self, key: Key<QueueId>) -> (usize, &mut Message) {
+        let position = &mut self.entries[key.slot().index()];
+        assert_eq!(position.generation, Some(key.generation()));
+        let PositionState::Occupied { bytes, message, .. } = &mut position.state else {
+            unreachable!("preflighted occupied position");
         };
-        *original = message;
+        (*bytes, message)
     }
 
     /// Unlink the exact original position without moving any other message.

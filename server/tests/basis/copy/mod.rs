@@ -166,6 +166,10 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
         restored != key,
         "same Pull slot must publish a new generation"
     );
+    // A late cancellation names the previous Pull, even at the same FIFO head.
+    assert_eq!(queue.recover(key, Slow), Err(Error::Gone));
+    assert_eq!(queue.peek(id, pull, Slow), Ok(QueueObservation::Claimed));
+    assert_eq!(restored.recall(), Ok(None));
     let result = queue.receive(restored, Slow).unwrap();
     assert_eq!(result, PullOutcome::Delivered);
     assert!(queue.claim(id, pull, &b, target, request, Slow).unwrap() == restored);

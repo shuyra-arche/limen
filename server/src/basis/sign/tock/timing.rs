@@ -51,9 +51,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     }
 
     fn timing(&self, id: TockId, target: Target) -> Result<Timing, WaitError> {
-        match self.original(id, target)? {
-            Live::Armed(observation) | Live::Resolved(observation, _) => Ok(observation.timing),
-        }
+        Ok(self.original(id, target)?.wait().timing)
     }
 
     pub(crate) fn deadline(
@@ -88,19 +86,15 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         deadline: ObservationDeadline,
         lower: u64,
     ) -> Result<WaitOutcome, WaitError> {
-        if self.deadline(id, target)? != Some(deadline) {
+        let original = self.original(id, target)?;
+        if original.wait().timing != Timing::Registered(deadline) {
             return Err(WaitError::Gone);
         }
         if lower < deadline.count {
             return Err(WaitError::State);
         }
-        match self.original(id, target)? {
-            Live::Armed(observation) => {
-                self.resolve(id.slot, observation, Decision::TimedOut);
-                Ok(WaitOutcome::TimedOut)
-            }
-            Live::Resolved(_, decision) => Ok(decision.result().outcome),
-        }
+        let winner = self.decide(id, original, Decision::TimedOut);
+        Ok(winner.result().outcome)
     }
 
     /// The caller withdrew this exact heap or Due registration under the

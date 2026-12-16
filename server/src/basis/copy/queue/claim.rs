@@ -1,4 +1,4 @@
-//! Original claimed head and its exact relation to Pull history.
+//! The queue owns the claimed head. Publish and settle it with its exact Pull.
 use crate::basis::copy::{
     Error, MessageId, Payload, Permit, Publication, PullKey, PullOutcome, Queue, QueueId,
     message::Message,
@@ -69,9 +69,12 @@ impl<const N: usize> Queue<N> {
         original: MessageId,
         claim: Claim,
     ) {
-        self.locked(held, original.0.scope())
-            .expect("preflighted queue")
-            .claim(original.0, claim);
+        let state = self
+            .locked(held, original.queue())
+            .expect("preflighted queue");
+        assert_eq!(state.front(original.queue()), Some(original.0));
+        let (_, head) = state.positions.entry_mut(original.0);
+        head.claim(claim);
         claim.request.publish(held, original, claim);
     }
 
@@ -133,17 +136,21 @@ impl<const N: usize> Queue<N> {
         result: PullOutcome,
     ) {
         let state = self.locked(held, message.queue()).expect("validated queue");
+        let (publication, _) =
+            Self::claim_at(state, message.0, request).expect("preflighted original claim");
         match result {
-            PullOutcome::Delivered => state.deliver_claim(message.0, request),
+            PullOutcome::Delivered => state.remove(message.0),
             PullOutcome::Cancelled => {
-                state.restore_claim(message.0, request);
+                // Restore the same publication without relinking or refunding it.
+                let (_, head) = state.positions.entry_mut(message.0);
+                *head = Message::Published(publication);
             }
         }
         request.finish(held, message, result);
     }
 
     fn claim_at(
-        state: &crate::basis::copy::queue::State<N>,
+        state: &super::State<N>,
         message: Key<QueueId>,
         request: PullKey,
     ) -> Result<(Publication, Claim), Error> {

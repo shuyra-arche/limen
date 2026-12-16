@@ -2,8 +2,8 @@
 use super::{Queue, QueueId, State};
 use crate::basis::{
     copy::{
-        Bytes, Claim, Error, INLINE_BYTES, MessageId, Payload, Permit, Producer, Publication,
-        PullKey, ReservationId, Rights, message::Message,
+        Bytes, Error, INLINE_BYTES, MessageId, Payload, PayloadRef, Permit, Producer,
+        ReservationId, Rights, message::Message,
     },
     pend::HoldingAccess,
 };
@@ -175,58 +175,17 @@ impl<const N: usize> State<N> {
         Ok(())
     }
 
-    pub(in crate::basis::copy) fn publish_reserved(&mut self, key: Key<QueueId>, message: Payload) {
-        let (bytes, entry) = self.positions.get(key).expect("preflighted reservation");
-        assert_eq!(bytes, message.length());
-        let Message::Reserved(producer) = *entry else {
-            unreachable!("preflighted reservation");
-        };
-        self.positions.replace(
-            key,
-            Message::Published(Publication {
-                producer: producer.identity(),
-                payload: message,
-            }),
-        );
+    pub(in crate::basis::copy) fn publish_reserved(&mut self, key: Key<QueueId>, payload: Payload) {
+        let (bytes, entry) = self.positions.entry_mut(key);
+        assert_eq!(bytes, payload.length());
+        entry.publish(payload);
     }
 
-    pub(in crate::basis::copy) fn promote(&mut self, key: Key<QueueId>, message: Payload) {
+    pub(in crate::basis::copy) fn promote(&mut self, key: Key<QueueId>, snapshot: PayloadRef) {
         assert_eq!(self.front(key.scope()), Some(key));
-        let (bytes, entry) = self.positions.get(key).expect("preflighted head");
-        assert_eq!(bytes, message.length());
-        let Message::Published(mut publication) = *entry else {
-            unreachable!("preflighted published head");
-        };
-        assert!(matches!(publication.payload, Payload::Inline(_)));
-        publication.payload = message;
-        self.positions.replace(key, Message::Published(publication));
-    }
-
-    pub(in crate::basis::copy) fn claim(&mut self, key: Key<QueueId>, claim: Claim) {
-        assert_eq!(self.front(key.scope()), Some(key));
-        let Message::Published(message) = *self.entry(key).expect("preflighted head") else {
-            unreachable!("preflighted published head");
-        };
-        self.positions
-            .replace(key, Message::Claimed(message, claim));
-    }
-
-    pub(in crate::basis::copy) fn restore_claim(&mut self, key: Key<QueueId>, request: PullKey) {
-        assert_eq!(self.front(key.scope()), Some(key));
-        let Message::Claimed(message, claim) = *self.entry(key).expect("original claim") else {
-            unreachable!("preflighted claim");
-        };
-        assert!(request == claim.request);
-        self.positions.replace(key, Message::Published(message));
-    }
-
-    pub(in crate::basis::copy) fn deliver_claim(&mut self, key: Key<QueueId>, request: PullKey) {
-        assert_eq!(self.front(key.scope()), Some(key));
-        assert!(matches!(
-            self.entry(key).expect("original claim"),
-            Message::Claimed(_, claim) if request == claim.request
-        ));
-        self.remove(key);
+        let (bytes, entry) = self.positions.entry_mut(key);
+        assert_eq!(bytes, snapshot.length());
+        entry.promote(snapshot);
     }
 
     pub(super) fn remove(&mut self, key: Key<QueueId>) {
