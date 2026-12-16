@@ -336,7 +336,7 @@ fn joint_last_holding_retirement_refuses_before_consuming_a_retained_root() {
         let ids = issue_group(&issuer, offer, [one, two], &domain).unwrap();
         assert_eq!(material.capacity().unwrap().free, free - 2);
         let (holding, _) = receiver.read(ids[0]).unwrap().unwrap();
-        let root = holding.root_for_test().unwrap();
+        let root = holding.access().unwrap();
 
         let retire = || {
             let mut workspace = TurnWorkspace::<RECEIPT_TURNS>::new();
@@ -348,13 +348,12 @@ fn joint_last_holding_retirement_refuses_before_consuming_a_retained_root() {
             })?
         };
 
-        root.holding()
-            .with_borrow(TurnMode::Fast, |_| {
-                assert_eq!(retire(), Err(Error::References));
-                assert!(receiver.read(ids[0]).unwrap().is_some());
-                assert_eq!(resolve(holding, offer.id(), SOURCE), Ok(Permit::Content));
-            })
-            .unwrap();
+        root.with_borrow(TurnMode::Fast, |_| {
+            assert_eq!(retire(), Err(Error::References));
+            assert!(receiver.read(ids[0]).unwrap().is_some());
+            assert_eq!(resolve(holding, offer.id(), SOURCE), Ok(Permit::Content));
+        })
+        .unwrap();
 
         retire().unwrap();
         assert!(matches!(receiver.read(ids[0]), Err(Error::Receiver)));

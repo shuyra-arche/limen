@@ -2,9 +2,7 @@
 
 use core::marker::PhantomData;
 
-use super::{
-    BranchRevoker, HoldingAccess, PendPool, PreparedPosition, RootReceipt, RootRef, RootSupply,
-};
+use super::{BranchRevoker, HoldingAccess, PendPool, PreparedPosition, RootRef, RootSupply};
 use crate::{
     basis::qualification::{Publication, Receive},
     utils::sync::treaty::TurnAccess,
@@ -28,9 +26,9 @@ impl<Permit: Copy + Send + Sync + 'static> Founding<Permit> {
     ) -> (HoldingAccess<Permit>, BranchRevoker) {
         assert!(self.next < self.count);
         let result = supply
-            .install(held, self.origin, permit)
+            .install(held, self.origin, self.next, permit)
             .expect("preflighted founding supply");
-        self.attach(held, result.0);
+        self.next += 1;
         result
     }
 
@@ -41,18 +39,13 @@ impl<Permit: Copy + Send + Sync + 'static> Founding<Permit> {
         receiver: PreparedPosition,
         permit: Permit,
         _seal: impl Receive,
-    ) -> RootReceipt<Permit> {
+    ) -> (HoldingAccess<Permit>, BranchRevoker) {
         assert!(self.next < self.count);
         let receipt = supply
-            .issue_root_receipt(held, receiver, permit, self.origin)
+            .issue_at(held, receiver, permit, self.origin, self.next)
             .expect("preflighted founding receiver and supply");
-        self.attach(held, receipt.holding());
-        receipt
-    }
-
-    fn attach(&mut self, held: &mut TurnAccess<'_>, holding: HoldingAccess<Permit>) {
-        self.origin.attach_initial(held, holding, self.next);
         self.next += 1;
+        receipt
     }
 
     pub(in crate::basis) fn check_complete(&self) {

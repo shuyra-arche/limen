@@ -81,10 +81,7 @@ impl Delivery {
         if !state.handle(self.handle)?.is_reserved() {
             return Err(Error::StaleHandle);
         }
-        Ok(self
-            .reference
-            .position(self.handle.slot)
-            .reserved(held, self.handle.generation)?)
+        Ok(self.reference.position(self.handle).reserved(held)?)
     }
 
     pub(crate) fn deliver<Permit: Copy + Send + Sync>(
@@ -170,10 +167,7 @@ impl InitialDelivery {
     fn position(&self, held: &mut TurnAccess<'_>) -> Result<PreparedPosition, Error> {
         let state = self.reference.locked(held)?;
         let handle = self.group(state)?.as_slice()[self.index];
-        Ok(self
-            .reference
-            .position(handle.slot)
-            .reserved(held, handle.generation)?)
+        Ok(self.reference.position(handle).reserved(held)?)
     }
 
     pub(in crate::basis) fn issue_root<Permit: Copy + Send + Sync>(
@@ -184,8 +178,7 @@ impl InitialDelivery {
         founding: &mut Founding<Permit>,
     ) -> (HoldingAccess<Permit>, BranchRevoker) {
         let receiver = self.position(held).expect("preflighted initial receiver");
-        let receipt = founding.install_at(held, storage, receiver, permit, ReceiveSeal(()));
-        (receipt.holding(), receipt.revoker())
+        founding.install_at(held, storage, receiver, permit, ReceiveSeal(()))
     }
 
     pub(in crate::basis) fn publish_receipt<Permit: Copy + Send + Sync + 'static>(

@@ -3,7 +3,7 @@
 use core::any::TypeId;
 
 use crate::basis::pend::{
-    self, HeldPend, HoldingAccess, HoldingOwner, HoldingPosition, PendLocator, PositionRef,
+    self, HoldingAccess, HoldingOwner, HoldingPosition, PendLocator, PendRef, Position,
     PositionSeal,
 };
 
@@ -40,40 +40,14 @@ impl HoldingOwner for CageStorage {
         }
     }
 
-    fn inspect<'a>(
+    fn resolve_position<'a>(
         &'static self,
         held: &'a mut TurnAccess<'_>,
         epoch: Option<Generation>,
         index: usize,
         _seal: PositionSeal,
-    ) -> Result<&'a HoldingPosition, pend::Error> {
-        Ok(self.protected_position(held, epoch, index)?)
-    }
-
-    fn withdraw(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        epoch: Option<Generation>,
-        index: usize,
-        generation: Generation,
-        _seal: PositionSeal,
-    ) -> Result<HeldPend, pend::Error> {
-        self.protected_position(held, epoch, index)?
-            .withdraw(generation)
-    }
-
-    fn accept(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        epoch: Option<Generation>,
-        index: usize,
-        generation: Generation,
-        holding: HeldPend,
-        _seal: PositionSeal,
-    ) {
+    ) -> Result<&'a mut HoldingPosition, pend::Error> {
         self.protected_position(held, epoch, index)
-            .expect("protected receive position")
-            .accept(generation, holding)
     }
 }
 
@@ -124,14 +98,19 @@ impl State {
         Ok(original)
     }
 
-    pub(super) fn holding(&mut self, id: LocalHandle) -> Result<&HeldPend, Error> {
+    pub(super) fn holding(&mut self, id: LocalHandle) -> Result<&PendRef<HoldingPosition>, Error> {
         self.handle(id)?.holding().ok_or(Error::StaleHandle)
     }
 }
 
 impl CageLocator {
-    pub(super) fn position(self, index: usize) -> PositionRef {
-        PositionRef::new(self.storage, Some(self.generation), index)
+    pub(super) fn position(self, handle: LocalHandle) -> Position {
+        Position::indexed(
+            self.storage,
+            self.generation,
+            handle.slot,
+            handle.generation,
+        )
     }
 
     pub(crate) fn holding<Permit: Copy>(
@@ -146,7 +125,7 @@ impl CageLocator {
         let state = self.source_state(held, binding)?;
         state
             .holding(handle)?
-            .access(self.position(handle.slot), handle.generation)
+            .access(self.position(handle))
             .ok_or(Error::TypeMismatch)
     }
 
@@ -213,8 +192,6 @@ impl HandleRelease {
         if state.holding(self.handle)?.locator() != self.pend {
             return Err(Error::StaleHandle);
         }
-        Ok(reference
-            .position(self.handle.slot)
-            .release(held, self.handle.generation, self.pend)?)
+        Ok(reference.position(self.handle).release(held, self.pend)?)
     }
 }

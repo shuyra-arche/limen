@@ -17,7 +17,7 @@ use metal::memory::mmu::internal::read_private;
 use metal::memory::mmu::table::{TableId, TableProgress};
 
 use limen_server::cross::{
-    pact::{
+    maintenance::{
         Error as MaintenanceError, begin_flat_maintenance, prepare_flat_maintenance,
         share_maintenance_to_cage,
     },

@@ -277,8 +277,8 @@ impl CopyDelivery {
         };
         let [a, b] = group.handles;
         Ok([
-            self.cage.position(a.slot).reserved(held, a.generation)?,
-            self.cage.position(b.slot).reserved(held, b.generation)?,
+            self.cage.position(a).reserved(held)?,
+            self.cage.position(b).reserved(held)?,
         ])
     }
 

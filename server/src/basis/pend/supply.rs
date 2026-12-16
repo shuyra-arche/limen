@@ -6,7 +6,7 @@ use crate::utils::{
 };
 
 use super::{
-    Error, Pend, PendId, PendLocator, PendPool, RootRef, Sweep, branch::Ancestry,
+    Error, Pend, PendId, PendLocator, PendPool, RootRef, Sweep, dependency::Source,
     location::lookup_error, reference::PendRef,
 };
 
@@ -85,7 +85,7 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         &'static self,
         held: &mut TurnAccess<'_>,
         permit: &Permit,
-        ancestry: Ancestry,
+        ancestry: Source,
     ) -> Result<(StableKey<'static>, PendRef), Error> {
         let (locator, reference) = self
             .records
@@ -96,7 +96,7 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
             .map_err(|(_, error)| Error::Pool(error))?;
         Ok((
             locator.key(),
-            PendRef(reference.project(|record| &record.node)),
+            PendRef::new(reference.project(|record| &record.node)),
         ))
     }
 
@@ -129,7 +129,7 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         &'static self,
         cursor: &mut RecordCursor,
         budget: usize,
-        mut select: impl FnMut(&Ancestry, StablePhase) -> bool,
+        mut select: impl FnMut(&Source, StablePhase) -> bool,
     ) -> Result<RecordDiscovery<Permit>, Error> {
         let discovered = self
             .records
@@ -208,15 +208,10 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         key: StableKey<'static>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let (target, parent, origin, phase) = self
+        let (target, source, phase) = self
             .records
             .inspect_managed(key, |record, phase| {
-                (
-                    record.node.locator,
-                    record.node.ancestry.parent(),
-                    record.node.ancestry.origin(),
-                    phase,
-                )
+                (record.node.locator, record.node.ancestry.topology(), phase)
             })
             .map_err(lookup_error)?;
         if !target.belongs_to(&self.scope) {
@@ -230,13 +225,7 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         let mut plan = work.plan_with_pins(&mut pins);
         target.plan(&mut plan)?;
         let _ = self.records.plan(&mut plan);
-        if let Some(parent) = parent {
-            parent.plan(&mut plan)?;
-            parent.plan_edges(&mut plan);
-        }
-        if let Some(origin) = origin {
-            origin.plan(&mut plan);
-        }
+        source.plan_retirement(&mut plan)?;
         plan.acquire(mode, |held| {
             let node = target.get(held)?;
             if node.holding_count() != 0 {
@@ -245,25 +234,15 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
             if !node.can_reclaim() {
                 return Err(Error::References);
             }
-            if node.parent() != parent || node.origin() != origin {
+            if node.topology() != source {
                 return Err(Error::Receiver);
             }
-            let parent = node.retirement_parent();
-            if let Some(parent) = parent {
-                parent.check_reclaim(held, target)?;
-            }
-            if let Some(origin) = origin {
-                origin.check_reclaim(held)?;
-            }
+            let settlement = node.settlement();
+            settlement.check_reclaim(held, target)?;
             self.records
                 .detach_managed_held::<()>(held, key, None)
                 .map_err(lookup_error)?;
-            if let Some(parent) = parent {
-                parent.finish_reclaim(held, target);
-            }
-            if let Some(origin) = origin {
-                origin.release_root(held, target);
-            }
+            settlement.finish_reclaim(held, target);
             Ok(())
         })?
     }

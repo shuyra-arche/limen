@@ -32,8 +32,31 @@ pub(in crate::basis::flat) struct Offer {
     successor: ControlObservation,
 }
 
-mod pact;
-pub(in crate::basis::flat) use pact::{Duty, Pact};
+/// Only an accepted successor may take over a running operation.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(in crate::basis::flat) enum Duty {
+    Original {
+        current: ControlObservation,
+        successor: ControlObservation,
+    },
+    TakenOver(ControlObservation),
+    Candidate(ControlObservation),
+    Delete(ControlObservation),
+}
+
+impl Duty {
+    pub(in crate::basis::flat) fn current(self) -> ControlObservation {
+        match self {
+            Self::Original { current, .. }
+            | Self::TakenOver(current)
+            | Self::Candidate(current)
+            | Self::Delete(current) => current,
+        }
+    }
+    fn taken_over(self) -> bool {
+        matches!(self, Self::TakenOver(_))
+    }
+}
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(in crate::basis::flat) struct Active {
@@ -279,10 +302,10 @@ impl CareRequestId {
             held: offer.held,
             cell: offer.cell,
             round,
-            duty: Duty::Pact(Pact::Original {
+            duty: Duty::Original {
                 current: offer.current,
                 successor: offer.successor,
-            }),
+            },
         });
     }
 
@@ -338,9 +361,9 @@ impl CareRequestId {
         };
         assert!(*active == original);
         assert!(
-            matches!(active.duty, Duty::Pact(Pact::Original { successor: expected, .. }) if expected == successor)
+            matches!(active.duty, Duty::Original { successor: expected, .. } if expected == successor)
         );
-        active.duty = Duty::Pact(Pact::TakenOver(successor));
+        active.duty = Duty::TakenOver(successor);
     }
 
     pub(in crate::basis::flat::care) fn finish(

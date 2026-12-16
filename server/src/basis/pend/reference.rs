@@ -1,55 +1,55 @@
 //! Exact holding observations and counted storage borrows.
 
+use crate::utils::sync::treaty::TurnAccess;
 use crate::utils::sync::treaty::TurnPlan;
-use crate::utils::{identity::treaty::Generation, sync::treaty::TurnAccess};
 
 use super::{
     Error,
-    branch::Node,
-    holding::PositionRef,
+    dependency::Node,
+    holding::Position,
     location::{PendId, PendLocator, Probe},
 };
 
-/// An exact observation of a position, its generation and its installed
-/// record. It carries no right to move or release the holding.
-pub struct HoldingLocator<Permit: 'static> {
-    pub(super) slot: PositionRef,
-    pub(super) generation: Generation,
+/// An observation can identify the original installation but cannot act on it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Observe {}
+
+/// Copying this access never creates a storage or holding contribution.
+pub struct HoldingAccess<Permit: 'static, Role = ()> {
+    pub(super) slot: Position,
     pub(super) pend: PendLocator,
-    pub(super) permit: core::marker::PhantomData<fn() -> Permit>,
+    pub(super) permit: core::marker::PhantomData<fn() -> (Permit, Role)>,
 }
 
-impl<Permit> Clone for HoldingLocator<Permit> {
+impl<Permit, Role> Clone for HoldingAccess<Permit, Role> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<Permit> Copy for HoldingLocator<Permit> {}
+impl<Permit, Role> Copy for HoldingAccess<Permit, Role> {}
 
-impl<Permit> PartialEq for HoldingLocator<Permit> {
+impl<Permit, Role> PartialEq for HoldingAccess<Permit, Role> {
     fn eq(&self, other: &Self) -> bool {
-        self.slot == other.slot && self.generation == other.generation && self.pend == other.pend
+        self.slot == other.slot && self.pend == other.pend
     }
 }
 
-impl<Permit> Eq for HoldingLocator<Permit> {}
+impl<Permit, Role> Eq for HoldingAccess<Permit, Role> {}
 
 /// Exact installed holding identity, with no projection back to authority.
 #[derive(Clone, Copy, PartialEq)]
 pub(in crate::basis) struct HoldingIdentity {
-    slot: PositionRef,
-    generation: Generation,
+    slot: Position,
     pend: PendId,
 }
 
 impl Eq for HoldingIdentity {}
 
-impl<Permit: Copy> HoldingLocator<Permit> {
+impl<Permit: Copy, Role> HoldingAccess<Permit, Role> {
     pub(in crate::basis) fn identity(self) -> HoldingIdentity {
         HoldingIdentity {
             slot: self.slot,
-            generation: self.generation,
             pend: self.pend.id(),
         }
     }
@@ -66,13 +66,13 @@ impl<Permit: Copy> HoldingLocator<Permit> {
     }
 
     /// Join only the exact holding position, branch chain and publishing Root.
-    pub(super) fn plan_authority(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+    pub(crate) fn plan_authority(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.slot.plan(plan);
         self.pend.plan_chain(plan)
     }
 
     pub(super) fn check_holding(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        let installed = self.slot.get(held, self.generation)?;
+        let installed = self.slot.reference(held)?.locator();
         if installed != self.pend {
             return Err(Error::Exhausted);
         }
@@ -96,7 +96,7 @@ pub(crate) struct WeakGrant<Permit: Copy + Eq + 'static>(
 
 impl<Permit: Copy + Eq> WeakGrant<Permit> {
     pub(crate) fn new(holding: super::HoldingAccess<Permit>) -> Self {
-        Self(holding.0.pend, core::marker::PhantomData)
+        Self(holding.pend, core::marker::PhantomData)
     }
 
     pub(crate) fn id(self) -> super::PendId {
@@ -115,11 +115,11 @@ impl<Permit: Copy + Eq> WeakGrant<Permit> {
                 require_holding: level == 0,
             };
             match current.ancestry(probe) {
-                Ok(super::branch::AncestryLocator::Derived(parent)) => current = parent,
-                Ok(super::branch::AncestryLocator::Origin(origin)) => {
+                Ok(super::Source::Derived(parent)) => current = parent,
+                Ok(super::Source::Origin(origin)) => {
                     return origin.usable();
                 }
-                Ok(super::branch::AncestryLocator::Private) => return Ok(true),
+                Ok(super::Source::Private) => return Ok(true),
                 Err(Error::Receiver | Error::Exhausted | Error::Revoked) => return Ok(false),
                 Err(error) => return Err(error),
             }
@@ -131,8 +131,9 @@ impl<Permit: Copy + Eq> WeakGrant<Permit> {
 /// One actual storage contribution to the exact published Pend. An installed
 /// holding owns one of these; a scoped observation can own another. Neither
 /// a locator nor a receipt contributes to this account.
-pub(super) struct PendRef(
+pub(in crate::basis) struct PendRef<Role = ()>(
     pub(super) crate::utils::allocator::treaty::pool::ProjectedReference<'static, Node>,
+    core::marker::PhantomData<fn() -> Role>,
 );
 
 /// Storage retention limited to the scope of `HoldingAccess::with_borrow`.
@@ -144,9 +145,23 @@ pub struct RecordObservation {
     pub revoked: bool,
 }
 
-impl PendRef {
-    pub(super) fn locator(&self) -> PendLocator {
+impl<Role> PendRef<Role> {
+    pub(in crate::basis) fn locator(&self) -> PendLocator {
         self.0.get().locator
+    }
+}
+
+impl PendRef {
+    pub(super) fn new(
+        reference: crate::utils::allocator::treaty::pool::ProjectedReference<'static, Node>,
+    ) -> Self {
+        Self(reference, core::marker::PhantomData)
+    }
+
+    /// Publication or Share has already credited this installation. Retag
+    /// the existing contribution without taking a second storage reference.
+    pub(super) fn into_holding(self) -> PendRef<super::HoldingPosition> {
+        PendRef(self.0, core::marker::PhantomData)
     }
 
     /// New contributions are admitted under the exact Node Turn.

@@ -1,6 +1,6 @@
 //! Original offer, group admission, joint publication and sender history.
 use super::{Consent, IssueId, MAX_RECEIVERS, ReceiveId};
-use crate::basis::pend::{Error, Founding, HoldingAccess, PendPool, RootReceipt, RootRef};
+use crate::basis::pend::{Error, Founding, HoldingAccess, PendPool, RootRef};
 use crate::utils::{
     identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnLock, TurnPlan},
@@ -283,7 +283,7 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: usize>
     }
 }
 
-pub(in crate::basis) struct ReceiveSeal(());
+pub(in crate::basis) struct ReceiveSeal(pub(super) ());
 
 /// Preflighted group for this joint Turn. Finish it in the domain's real
 /// resource commit, with no intervening mutations to the checked owners.
@@ -316,20 +316,22 @@ impl<'held, Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: 
             let destination = accepted
                 .prepare_holding(self.held)
                 .expect("preflighted consenting position");
-            founding.install_at(
-                self.held,
-                self.supply,
-                destination,
-                self.permits[index],
-                ReceiveSeal(()),
-            )
+            founding
+                .install_at(
+                    self.held,
+                    self.supply,
+                    destination,
+                    self.permits[index],
+                    ReceiveSeal(()),
+                )
+                .0
         });
         self.complete(roots, publish_resource)
     }
 
     fn complete<R>(
         self,
-        roots: [RootReceipt<Permit>; N],
+        roots: [HoldingAccess<Permit>; N],
         publish_resource: impl FnOnce(&mut TurnAccess<'held>, IssueId, [HoldingAccess<Permit>; N]) -> R,
     ) -> ([ReceiveId; N], R) {
         let held = self.held;
@@ -339,10 +341,7 @@ impl<'held, Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: 
         }
         self.offer
             .record_publication(held, self.source, self.permits, receipts);
-        (
-            receipts,
-            publish_resource(held, self.offer.id(), roots.map(|root| root.holding())),
-        )
+        (receipts, publish_resource(held, self.offer.id(), roots))
     }
 }
 

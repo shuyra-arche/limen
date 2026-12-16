@@ -1,5 +1,5 @@
 //! Stable authorization roots supplied by a publishing Cage object.
-use super::{Error, HoldingAccess, PendLocator, Sweep, SweepProgress};
+use super::{Error, PendLocator, Sweep, SweepProgress};
 use crate::utils::{
     identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
@@ -235,11 +235,7 @@ impl RootRef {
     /// Include a domain's preflight and original receipt in a single funded grant.
     /// The free-position search examines at most the original RootIndex capacity,
     /// under the Root Turn. A larger supplied index explicitly increases this bound.
-    pub(super) fn issue_with<P: Copy + Send + Sync + 'static, R, E: From<Error>>(
-        self,
-        held: &mut TurnAccess<'_>,
-        install: impl FnOnce(&mut TurnAccess<'_>) -> Result<(HoldingAccess<P>, R), E>,
-    ) -> Result<R, E> {
+    pub(super) fn prepare_issue(self, held: &mut TurnAccess<'_>) -> Result<usize, Error> {
         self.check(held, true)?;
         let state = self.state(held)?;
         let index = state
@@ -248,10 +244,8 @@ impl RootRef {
             .iter()
             .position(Option::is_none)
             .ok_or(Error::Capacity)?;
-        let retained = state.retained.checked_add(1).ok_or(Error::Capacity)?;
-        let (holding, result) = install(held)?;
-        self.attach(held, holding, index, retained);
-        Ok(result)
+        state.retained.checked_add(1).ok_or(Error::Capacity)?;
+        Ok(index)
     }
 
     pub(super) fn check_founding(self, held: &mut TurnAccess<'_>, count: usize) {
@@ -260,31 +254,12 @@ impl RootRef {
         assert!(count != 0 && count <= state.roots.entries().len());
     }
 
-    /// Each preflighted founding position is installed once under the publication Turn.
-    pub(super) fn attach_initial<P: Copy + Send + Sync>(
-        self,
-        held: &mut TurnAccess<'_>,
-        holding: HoldingAccess<P>,
-        index: usize,
-    ) {
-        let state = self.state(held).expect("fresh Root");
-        assert_eq!(state.retained, index);
-        assert!(state.roots.entries()[index].is_none());
-        self.attach(held, holding, index, index + 1);
-    }
-
-    fn attach<P: Copy + Send + Sync>(
-        self,
-        held: &mut TurnAccess<'_>,
-        holding: HoldingAccess<P>,
-        position: usize,
-        retained: usize,
-    ) {
-        let root = holding.original_root(held, self);
-        let state = self.state(held).expect("protected Root");
-        state.roots.entries()[position] = Some(root);
+    /// The producer preflighted this exact entry before publication.
+    pub(super) fn attach(self, held: &mut TurnAccess<'_>, root: PendLocator, index: usize) {
+        let state = self.state(held).expect("protected Origin");
+        assert!(state.roots.entries()[index].replace(root).is_none());
         state.active += 1;
-        state.retained = retained;
+        state.retained += 1;
     }
 
     pub(in crate::basis) fn seal(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {

@@ -6,7 +6,7 @@ use super::{
 use crate::basis::{
     cell::{CellReturn, UseId},
     flat::slot::reference::SlotPlan,
-    pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingLocator},
+    pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, Observe},
 };
 use crate::utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace};
 
@@ -16,7 +16,7 @@ impl Flat {
         held: &mut TurnAccess<'_>,
         expected: HeldAt,
         current: HoldingAccess<FlatPermit>,
-        successor: HoldingLocator<FlatPermit>,
+        successor: HoldingAccess<FlatPermit, Observe>,
     ) -> Result<(ControlObservation, ControlObservation), Error> {
         if expected.flat != self.id {
             return Err(Error::Scope);
@@ -38,7 +38,7 @@ impl Flat {
         held: &mut TurnAccess<'_>,
         maintenance: CareMode,
         current: HoldingAccess<FlatPermit>,
-        successor: HoldingLocator<FlatPermit>,
+        successor: HoldingAccess<FlatPermit, Observe>,
         request: &'static CareRequest,
     ) -> Result<CareRequestId, Error> {
         let cell = original.cell(held)?;
@@ -53,7 +53,7 @@ impl Flat {
         held: &mut TurnAccess<'_>,
         ticket: CareRequestId,
         current: HoldingAccess<FlatPermit>,
-        successor: HoldingLocator<FlatPermit>,
+        successor: HoldingAccess<FlatPermit, Observe>,
     ) -> Result<CareId, Error> {
         let cell = original.cell(held)?;
         let expected = original.at();
@@ -70,7 +70,7 @@ impl Flat {
         expected: HeldAt,
         maintenance: CareMode,
         current: HoldingAccess<FlatPermit>,
-        successor: HoldingLocator<FlatPermit>,
+        successor: HoldingAccess<FlatPermit, Observe>,
         request: &'static CareRequest,
         mode: TurnMode,
     ) -> Result<CareRequestId, Error> {

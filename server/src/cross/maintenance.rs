@@ -8,7 +8,7 @@ use crate::{
             self, CareRequest, CareRequestId, Flat, FlatIssuer, FlatPermit, HeldAt,
             PAIR_MAINTENANCE_TURNS,
         },
-        pend::{self, DeliveryMode, HOLDING_PINS, HoldingLocator},
+        pend::{self, DeliveryMode, HOLDING_PINS, HoldingAccess, Observe},
     },
     utils::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
@@ -63,7 +63,7 @@ pub fn prepare_flat_maintenance(
     flat: &Flat,
     expected: HeldAt,
     maintenance: CareMode,
-    successor: HoldingLocator<FlatPermit>,
+    successor: HoldingAccess<FlatPermit, Observe>,
     request: &'static CareRequest,
     mode: TurnMode,
 ) -> Result<CareRequestId, Error> {

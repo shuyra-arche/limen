@@ -29,7 +29,7 @@ pub use copy::CareCopy;
 #[cfg(test)]
 pub(crate) use copy::while_copy_executing;
 pub use receiver::{CareOutcome, CareReceiver};
-use request::{Active, Duty, Pact};
+use request::{Active, Duty};
 pub use request::{CareReceipt, CareRequest, CareRequestId, CareRequestState, CareResult};
 pub use zero::CareZero;
 
@@ -246,7 +246,7 @@ impl Flat {
         proposed: ControlObservation,
     ) -> Result<(), Error> {
         let active = self.active_request(held, at, cell, round, ticket)?.active;
-        let Duty::Pact(Pact::Original { current, successor }) = active.duty else {
+        let Duty::Original { current, successor } = active.duty else {
             return Err(Error::Scope);
         };
         if proposed != successor {

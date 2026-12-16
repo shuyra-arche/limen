@@ -3,7 +3,7 @@
 use crate::basis::{
     cage::consent::{IssueId, RECEIPT_PINS, RECEIPT_TURNS, Reference},
     cell::ControlRef,
-    pend::{HoldingAccess, HoldingLocator},
+    pend::{HoldingAccess, Observe},
 };
 use crate::utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace};
 
@@ -16,7 +16,7 @@ use super::CareRequestId;
 /// A typed observation retained by the original logical consent.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(in crate::basis::flat) enum ControlObservation {
-    Ordinary(HoldingLocator<FlatPermit>),
+    Ordinary(HoldingAccess<FlatPermit, Observe>),
     Recovery(Reference<FlatId, RecoveryPermit>, IssueId),
 }
 
@@ -100,7 +100,7 @@ impl CareControl {
 }
 
 pub(in crate::basis::flat) fn ordinary(
-    reference: HoldingLocator<FlatPermit>,
+    reference: HoldingAccess<FlatPermit, Observe>,
 ) -> ControlObservation {
     ControlObservation::Ordinary(reference)
 }
@@ -114,7 +114,7 @@ pub(in crate::basis::flat) fn recovery(
 
 pub(crate) fn maintenance_successor(
     ticket: CareRequestId,
-) -> Result<HoldingLocator<FlatPermit>, Error> {
+) -> Result<HoldingAccess<FlatPermit, Observe>, Error> {
     match ticket.control_successor()? {
         ControlObservation::Ordinary(reference) => Ok(reference),
         ControlObservation::Recovery(..) => Err(Error::Scope),

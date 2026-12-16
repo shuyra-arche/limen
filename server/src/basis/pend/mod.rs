@@ -4,10 +4,12 @@
 //! additional shares and release. The pool supplies and reclaims records.
 
 mod branch;
+mod dependency;
 mod founding;
 mod holding;
 pub mod initial;
 mod location;
+mod observation;
 pub mod pair;
 mod reference;
 pub mod role;
@@ -17,29 +19,29 @@ pub(super) use location::PendLocator;
 pub use root::RootIndex;
 pub(super) use root::{DistributionGate, Root, RootRef};
 
-pub(super) use branch::Derivation;
-#[cfg(test)]
 pub(crate) use branch::MAX_DEPTH;
+pub use branch::SweepProgress;
 pub(crate) use branch::UseTarget;
-pub use branch::{BranchRevoker, EdgeMaterial, Sweep};
-pub(crate) use branch::{CHAIN_TURNS, Discovery, PreparedUse};
-pub(super) use branch::{DeriveSeal, IssueSeal};
-pub(crate) use branch::{
-    PreparedShutObservation, ShutBranch, ShutObservation, ShutObservationLocator,
-};
+pub(crate) use branch::{Discovery, PreparedUse};
+pub use branch::{EdgeMaterial, Sweep};
 pub(crate) use branch::{RegisteredUse, Registration};
-pub use branch::{ShutPermit, SweepProgress};
+pub use dependency::BranchRevoker;
+pub(super) use dependency::Derivation;
+pub(crate) use dependency::{AUTHORITY_TURNS, CHAIN_TURNS};
 pub(super) use founding::Founding;
 pub(crate) use holding::PreparedPosition;
 pub(crate) use holding::{DeliveryMode, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS};
-pub(super) use holding::{
-    HeldPend, HoldingOwner, HoldingPosition, PositionRef, PositionSeal, RootReceipt,
-};
 pub use holding::{HoldingAccess, HoldingSlot};
+pub(super) use holding::{HoldingOwner, HoldingPosition, Position, PositionSeal};
 pub use location::{PendId, PendPool};
-pub(super) use reference::HoldingIdentity;
+pub use observation::ShutPermit;
+pub(super) use observation::{DeriveSeal, IssueSeal};
+pub(crate) use observation::{
+    PreparedShutObservation, ShutBranch, ShutObservation, ShutObservationLocator,
+};
 pub(crate) use reference::WeakGrant;
-pub use reference::{HoldingLocator, RecordObservation, StorageBorrow};
+pub(super) use reference::{HoldingIdentity, PendRef};
+pub use reference::{Observe, RecordObservation, StorageBorrow};
 pub use supply::{PooledRecord, RecordCursor, RecordDiscovery, RetirementProgress};
 
 use crate::basis::qualification::{Issue, Private, Receive};
@@ -47,7 +49,7 @@ use crate::utils::{
     allocator::treaty as allocator,
     sync::treaty::{TurnAccess, TurnAcquireError, TurnPlan},
 };
-use branch::{Ancestry, Node};
+use dependency::{Node, Source};
 
 /// One typed authorization record. Its common node and domain authority are
 /// constructed and reclaimed together in the original supplier's storage.
@@ -57,7 +59,7 @@ pub struct Pend<Permit> {
 }
 
 impl<Permit: Copy> Pend<Permit> {
-    fn new(locator: PendLocator, permit: &Permit, ancestry: Ancestry) -> Self {
+    fn new(locator: PendLocator, permit: &Permit, ancestry: Source) -> Self {
         Self {
             node: Node::new(locator, ancestry),
             permit: *permit,
@@ -126,10 +128,8 @@ impl<Permit: Copy + Send + Sync> RootSupply<Permit> {
         _seal: impl Issue<Permit>,
         finish: impl FnOnce(&mut TurnAccess<'_>, HoldingAccess<Permit>),
     ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
-        let result = origin.issue_with(held, |held| {
-            let (holding, revoker) = self.install(held, origin, permit)?;
-            Ok::<_, Error>((holding, (holding, revoker)))
-        })?;
+        let index = origin.prepare_issue(held)?;
+        let result = self.install(held, origin, index, permit)?;
         finish(held, result.0);
         Ok(result)
     }
@@ -146,19 +146,15 @@ impl<Permit: Copy + Send + Sync> RootSupply<Permit> {
         self,
         held: &mut TurnAccess<'_>,
         origin: RootRef,
+        index: usize,
         permit: Permit,
     ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
         let receiver = self.receiver.prepare(held)?;
-        let receipt = self
-            .records
-            .issue_root_receipt(held, receiver, permit, origin)?;
-        Ok((receipt.holding(), receipt.revoker()))
+        self.records.issue_at(held, receiver, permit, origin, index)
     }
 }
 
 impl RootRef {
-    /// Issue one independently admitted root into the actual consenting owner.
-    /// The receiving owner cannot omit the original Origin index.
     pub(in crate::basis) fn issue_received<Permit: Copy + Send + Sync>(
         self,
         held: &mut TurnAccess<'_>,
@@ -167,29 +163,32 @@ impl RootRef {
         permit: Permit,
         _issuer: impl Issue<Permit>,
         _receiver: impl Receive,
-    ) -> Result<RootReceipt<Permit>, Error> {
-        self.issue_with(held, |held| {
-            let receipt = supply.issue_root_receipt(held, receiver, permit, self)?;
-            Ok((receipt.holding(), receipt))
-        })
+    ) -> Result<HoldingAccess<Permit>, Error> {
+        let index = self.prepare_issue(held)?;
+        Ok(supply.issue_at(held, receiver, permit, self, index)?.0)
     }
 }
 
 impl<Permit: Copy + Send + Sync> PendPool<Permit> {
-    /// The exact founding receipt is a projection of the installed holding,
-    /// not a second record or an independently constructible revoker.
-    fn issue_root_receipt(
+    fn issue_at(
         &'static self,
         held: &mut TurnAccess<'_>,
         receiver: PreparedPosition,
         permit: Permit,
         origin: RootRef,
-    ) -> Result<RootReceipt<Permit>, Error> {
+        index: usize,
+    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
         receiver.check::<Permit>(held)?;
-        let (_, reference) = self.publish_record(held, &permit, Ancestry::Origin(origin))?;
-        Ok(RootReceipt::published(
-            receiver.install(held, HeldPend(reference)),
-        ))
+        self.publish_dependency(
+            held,
+            receiver,
+            permit,
+            Source::Origin(origin),
+            |held, root| {
+                origin.attach(held, root, index);
+                BranchRevoker::issued(root)
+            },
+        )
     }
 
     /// A private domain owns the lifetime of the exact root, not its
@@ -212,9 +211,9 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         permit: Permit,
     ) -> Result<PendLocator, Error> {
         receiver.check::<Permit>(held)?;
-        let (_, reference) = self.publish_record(held, &permit, Ancestry::Private)?;
+        let (_, reference) = self.publish_record(held, &permit, Source::Private)?;
         let original = reference.locator();
-        receiver.install::<Permit>(held, HeldPend(reference));
+        receiver.install::<Permit>(held, reference.into_holding());
         Ok(original)
     }
 }
