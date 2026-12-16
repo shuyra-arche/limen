@@ -1,42 +1,27 @@
 //! Original offer, group admission, joint publication and sender history.
-use super::{Consent, IssueId, MAX_RECEIVERS, ReceiveId};
+use super::{Consent, IssueId, MAX_RECEIVERS, Outcome, Receive, ReceiveId, State, Use, reserve};
 use crate::basis::pend::{Error, Founding, HoldingAccess, PendPool, RootRef};
 use crate::utils::{
     identity::treaty::Generation,
-    sync::treaty::{TurnAccess, TurnLock, TurnPlan},
+    sync::treaty::{TurnAccess, TurnPlan},
 };
 use core::ptr;
 
-enum IssueRecord<Source, Permit, const N: usize> {
-    Vacant,
-    Offered {
-        source: Source,
-        permits: [Permit; N],
-    },
-    Published {
-        source: Source,
-        permits: [Permit; N],
-        receipts: [ReceiveId; N],
-    },
+pub struct Batch<S, P, const N: usize> {
+    source: S,
+    permits: [P; N],
 }
-
-struct IssuerState<Source, Permit, const N: usize> {
-    owned: bool,
-    generation: Option<Generation>,
-    record: IssueRecord<Source, Permit, N>,
+pub struct Delivered<S, P, const N: usize> {
+    source: S,
+    permits: [P; N],
+    receipts: [ReceiveId; N],
 }
+type IssuerState<S, P, const N: usize> = State<Batch<S, P, N>, Delivered<S, P, N>>;
+pub type Group<S, P, const N: usize> = Receive<Batch<S, P, N>, Delivered<S, P, N>>;
 
-/// The actual domain's preallocated request and result position. Its
-/// unique Issuer token stays with the domain authorized to mint its roots.
-pub struct OfferSlot<Source, Permit, const N: usize>(TurnLock<IssuerState<Source, Permit, N>>);
-
-impl<Source, Permit, const N: usize> OfferSlot<Source, Permit, N> {
+impl<Source, Permit, const N: usize> Group<Source, Permit, N> {
     pub const fn new() -> Self {
-        Self(TurnLock::new(IssuerState {
-            owned: false,
-            generation: None,
-            record: IssueRecord::Vacant,
-        }))
+        Self::with_material(())
     }
 
     /// The unique issuer is appointed with actual shared record supply.
@@ -48,20 +33,15 @@ impl<Source, Permit, const N: usize> OfferSlot<Source, Permit, N> {
         Source: 'static,
         Permit: 'static,
     {
-        self.0.acquire(|state| {
-            if state.owned {
-                return Err(Error::Installed);
-            }
-            state.owned = true;
-            Ok(Issuer {
-                position: self,
-                supply,
-            })
-        })?
+        self.appoint()?;
+        Ok(Issuer {
+            position: self,
+            supply,
+        })
     }
 }
 
-impl<Source, Permit, const N: usize> Default for OfferSlot<Source, Permit, N> {
+impl<Source, Permit, const N: usize> Default for Group<Source, Permit, N> {
     fn default() -> Self {
         Self::new()
     }
@@ -69,7 +49,7 @@ impl<Source, Permit, const N: usize> Default for OfferSlot<Source, Permit, N> {
 
 /// A unique issuing owner, never recovered from an offer or its receipt.
 pub struct Issuer<Source: 'static, Permit: 'static, const N: usize> {
-    position: &'static OfferSlot<Source, Permit, N>,
+    position: &'static Group<Source, Permit, N>,
     supply: &'static PendPool<Permit>,
 }
 
@@ -77,7 +57,7 @@ pub struct Issuer<Source: 'static, Permit: 'static, const N: usize> {
 /// Observing these terms confers no root holding and cannot publish them.
 #[derive(Clone, Copy)]
 pub struct Offer<Source: 'static, Permit: 'static, const N: usize> {
-    position: &'static OfferSlot<Source, Permit, N>,
+    position: &'static Group<Source, Permit, N>,
     id: IssueId,
 }
 
@@ -87,7 +67,7 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: usize>
     /// Resume the original offer or terminal decision from resident state.
     pub fn resume(&self) -> Result<Option<Offer<Source, Permit, N>>, Error> {
         Ok(self.position.0.acquire(|state| {
-            (!matches!(state.record, IssueRecord::Vacant))
+            (!matches!(state.state, Outcome::Vacant))
                 .then(|| self.offer_at(state.generation.expect("original issue generation")))
         })?)
     }
@@ -108,10 +88,10 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: usize>
         permits: [Permit; N],
     ) -> Result<Offer<Source, Permit, N>, Error> {
         self.position.0.acquire(|state| {
-            if let IssueRecord::Offered {
+            if let Outcome::Pending(Batch {
                 source: original,
                 permits: terms,
-            } = &state.record
+            }) = &state.state
                 && *original == source
                 && *terms == permits
             {
@@ -152,12 +132,7 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: usize>
         if N > MAX_RECEIVERS {
             return Err(Error::Capacity);
         }
-        if !matches!(state.record, IssueRecord::Vacant) {
-            return Err(Error::Installed);
-        }
-        let generation = Generation::next(state.generation).ok_or(Error::IdentityExhausted)?;
-        state.generation = Some(generation);
-        state.record = IssueRecord::Offered { source, permits };
+        let generation = reserve(state, Batch { source, permits })?;
         Ok(self.offer_at(generation))
     }
 
@@ -165,10 +140,10 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: usize>
         self.check_owner(offer)?;
         self.position.0.acquire(|state| {
             offer.check(state)?;
-            if !matches!(state.record, IssueRecord::Offered { .. }) {
+            if !matches!(state.state, Outcome::Pending(_)) {
                 return Err(Error::Receiver);
             }
-            state.record = IssueRecord::Vacant;
+            state.state = Outcome::Vacant;
             Ok(())
         })?
     }
@@ -182,10 +157,10 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: usize>
         self.check_owner(offer)?;
         self.position.0.acquire(|state| {
             offer.check(state)?;
-            if !matches!(state.record, IssueRecord::Published { receipts: actual, .. } if actual == receipts) {
+            if !matches!(state.state, Outcome::Ready(Delivered{ receipts: actual, .. }) if actual == receipts) {
                 return Err(Error::Receiver);
             }
-            state.record = IssueRecord::Vacant;
+            assert!(state.state.forget(|_|None));
             Ok(())
         })?
     }
@@ -220,7 +195,7 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: usize>
         self.check_owner(offer)?;
         let state = held.access(&self.position.0).ok_or(Error::Protection)?;
         offer.check(state)?;
-        let IssueRecord::Published { receipts, .. } = &state.record else {
+        let Outcome::Ready(Delivered { receipts, .. }) = &state.state else {
             return Err(Error::Receiver);
         };
         for (index, consent) in accepted.iter().enumerate() {
@@ -262,7 +237,7 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync, const N: usize>
         self.check_owner(offer)?;
         let state = held.access(&self.position.0).ok_or(Error::Protection)?;
         offer.check(state)?;
-        if !matches!(state.record, IssueRecord::Offered { source: actual, permits: actual_permits } if actual == source && permits == actual_permits)
+        if !matches!(state.state, Outcome::Pending(Batch{ source: actual, permits: actual_permits }) if actual == source && permits == actual_permits)
         {
             return Err(Error::Receiver);
         }
@@ -397,13 +372,11 @@ impl<Source: Copy, Permit: Copy, const N: usize> Offer<Source, Permit, N> {
     pub(in crate::basis) fn pending(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
         let state = held.access(&self.position.0).ok_or(Error::Protection)?;
         Ok(state.generation == Some(self.id.generation)
-            && matches!(state.record, IssueRecord::Offered { .. }))
+            && matches!(state.state, Outcome::Pending(_)))
     }
 
     fn check(&self, state: &IssuerState<Source, Permit, N>) -> Result<(), Error> {
-        if state.generation != Some(self.id.generation)
-            || matches!(state.record, IssueRecord::Vacant)
-        {
+        if state.generation != Some(self.id.generation) || matches!(state.state, Outcome::Vacant) {
             return Err(Error::Receiver);
         }
         Ok(())
@@ -421,12 +394,12 @@ impl<Source: Copy, Permit: Copy, const N: usize> Offer<Source, Permit, N> {
         index: usize,
     ) -> Result<(Source, Permit), Error> {
         self.check(state)?;
-        let (source, permits) = match &state.record {
-            IssueRecord::Offered { source, permits }
-            | IssueRecord::Published {
+        let (source, permits) = match state.state.use_result() {
+            Some(Use::Pending(Batch { source, permits }))
+            | Some(Use::Ready(Delivered {
                 source, permits, ..
-            } => (source, permits),
-            IssueRecord::Vacant => unreachable!("checked original offer"),
+            })) => (source, permits),
+            None => return Err(Error::Receiver),
         };
         Ok((*source, *permits.get(index).ok_or(Error::Receiver)?))
     }
@@ -435,8 +408,8 @@ impl<Source: Copy, Permit: Copy, const N: usize> Offer<Source, Permit, N> {
     pub fn receipt(self) -> Result<Option<[ReceiveId; N]>, Error> {
         self.position.0.acquire(|state| {
             self.check(state)?;
-            Ok(match state.record {
-                IssueRecord::Published { receipts, .. } => Some(receipts),
+            Ok(match state.state.use_result() {
+                Some(Use::Ready(Delivered { receipts, .. })) => Some(*receipts),
                 _ => None,
             })
         })?
@@ -453,7 +426,7 @@ impl<Source: Copy + Eq, Permit: Copy + Eq, const N: usize> Offer<Source, Permit,
         permit: Permit,
     ) -> Result<(), Error> {
         let state = held.access(&self.position.0).expect("original offer Turn");
-        if !matches!(state.record, IssueRecord::Offered { .. })
+        if !matches!(state.state, Outcome::Pending(_))
             || self.terms_locked(state, index)? != (source, permit)
         {
             return Err(Error::Receiver);
@@ -470,19 +443,19 @@ impl<Source: Copy + Eq, Permit: Copy + Eq, const N: usize> Offer<Source, Permit,
     ) {
         let state = held.access(&self.position.0).expect("joint issuer Turn");
         assert!(self.check(state).is_ok());
-        assert!(matches!(state.record,
-            IssueRecord::Offered { source: actual, permits: original }
+        assert!(matches!(state.state,
+            Outcome::Pending(Batch{ source: actual, permits: original })
                 if actual == source && original == permits));
-        state.record = IssueRecord::Published {
+        state.state.resolve(Delivered {
             source,
             permits,
             receipts,
-        };
+        });
     }
 }
 
 #[cfg(test)]
-impl<Source, Permit, const N: usize> OfferSlot<Source, Permit, N> {
+impl<Source, Permit, const N: usize> Group<Source, Permit, N> {
     pub(super) fn exhaust_generation_for_test(&self) -> Result<(), Error> {
         Ok(self
             .0

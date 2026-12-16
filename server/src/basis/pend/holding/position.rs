@@ -8,14 +8,11 @@ use super::HoldingAccess;
 #[cfg(test)]
 use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
 use crate::utils::{
-    identity::treaty::Generation,
+    identity::treaty::{Generation, LocalPosition},
     sync::treaty::{TurnAccess, TurnLock, TurnPlan},
 };
 
-pub struct HoldingPosition {
-    generation: Option<Generation>,
-    state: PositionState,
-}
+pub struct HoldingPosition(LocalPosition<PositionState>);
 
 enum PositionState {
     Vacant,
@@ -24,59 +21,60 @@ enum PositionState {
 }
 
 impl HoldingPosition {
-    pub(in crate::basis) const EMPTY: Self = Self {
+    pub(in crate::basis) const EMPTY: Self = Self(LocalPosition {
+        audience: (),
         generation: None,
         state: PositionState::Vacant,
-    };
+    });
 
     #[cfg(test)]
-    pub(in crate::basis) const EXHAUSTED: Self = Self {
+    pub(in crate::basis) const EXHAUSTED: Self = Self(LocalPosition {
+        audience: (),
         generation: Some(Generation::LAST),
         state: PositionState::Vacant,
-    };
+    });
 
     pub(in crate::basis) fn is_vacant(&self) -> bool {
-        matches!(self.state, PositionState::Vacant)
+        matches!(self.0.state, PositionState::Vacant)
     }
 
     pub(in crate::basis) fn next_generation(&self) -> Result<Generation, Error> {
         if !self.is_vacant() {
             return Err(Error::Installed);
         }
-        Generation::next(self.generation).ok_or(Error::IdentityExhausted)
+        self.0.next_generation().ok_or(Error::IdentityExhausted)
     }
 
     pub(in crate::basis) fn generation(&self) -> Option<Generation> {
-        self.generation
+        self.0.generation
     }
 
     pub(in crate::basis) fn reserve(&mut self, generation: Generation) {
         assert_eq!(self.next_generation(), Ok(generation));
-        self.generation = Some(generation);
-        self.state = PositionState::Reserved;
+        self.0.advance(generation, PositionState::Reserved);
     }
 
     pub(in crate::basis) fn is_reserved(&self) -> bool {
-        matches!(self.state, PositionState::Reserved)
+        matches!(self.0.state, PositionState::Reserved)
     }
 
     pub(in crate::basis) fn cancel_reservation(&mut self) {
         assert!(self.is_reserved());
-        self.state = PositionState::Vacant;
+        self.0.state = PositionState::Vacant;
     }
 
     pub(in crate::basis) fn withdraw(
         &mut self,
         generation: Generation,
     ) -> Result<PendRef<HoldingPosition>, Error> {
-        if self.generation != Some(generation) {
+        if self.0.generation != Some(generation) {
             return Err(Error::Receiver);
         }
-        if !matches!(self.state, PositionState::Held(_)) {
+        if !matches!(self.0.state, PositionState::Held(_)) {
             return Err(Error::Exhausted);
         }
         let PositionState::Held(holding) =
-            core::mem::replace(&mut self.state, PositionState::Vacant)
+            core::mem::replace(&mut self.0.state, PositionState::Vacant)
         else {
             unreachable!()
         };
@@ -88,17 +86,17 @@ impl HoldingPosition {
         generation: Generation,
         holding: PendRef<HoldingPosition>,
     ) {
-        match self.state {
+        match self.0.state {
             PositionState::Vacant => assert_eq!(self.next_generation(), Ok(generation)),
-            PositionState::Reserved => assert_eq!(self.generation, Some(generation)),
+            PositionState::Reserved => assert_eq!(self.0.generation, Some(generation)),
             PositionState::Held(_) => unreachable!("preflighted holding position"),
         }
-        self.generation = Some(generation);
-        self.state = PositionState::Held(holding);
+        self.0.generation = Some(generation);
+        self.0.state = PositionState::Held(holding);
     }
 
     pub(in crate::basis) fn holding(&self) -> Option<&PendRef<HoldingPosition>> {
-        if let PositionState::Held(holding) = &self.state {
+        if let PositionState::Held(holding) = &self.0.state {
             Some(holding)
         } else {
             None
@@ -261,7 +259,7 @@ impl Position {
         held: &mut TurnAccess<'_>,
     ) -> Result<PreparedPosition, Error> {
         let position = self.resolve(held)?;
-        if position.generation != Some(self.generation) || !position.is_reserved() {
+        if position.generation() != Some(self.generation) || !position.is_reserved() {
             return Err(Error::Receiver);
         }
         Ok(PreparedPosition {
@@ -279,7 +277,7 @@ impl Position {
         held: &'a mut TurnAccess<'_>,
     ) -> Result<&'a PendRef<HoldingPosition>, Error> {
         let position = self.resolve(held)?;
-        if position.generation != Some(self.generation) {
+        if position.generation() != Some(self.generation) {
             return Err(Error::Receiver);
         }
         position.holding().ok_or(Error::Exhausted)

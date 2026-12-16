@@ -24,7 +24,7 @@ fn terminal_holding_generation_refuses_issue_without_consuming_record_capacity()
         .unwrap();
     receiver
         .state
-        .acquire(|position| position.generation = Some(Generation::LAST))
+        .acquire(|position| *position = HoldingPosition::EXHAUSTED)
         .unwrap();
     assert!(matches!(
         funding.supply.test_issue(receiver, 7),

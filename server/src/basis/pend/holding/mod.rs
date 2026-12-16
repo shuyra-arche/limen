@@ -218,7 +218,7 @@ impl super::PendLocator {
     }
     pub(in crate::basis) fn revoke_received(
         self,
-        _seal: crate::basis::cage::consent::ReceiveSeal,
+        _seal: impl crate::basis::qualification::RevokeReceived,
     ) -> Result<super::Sweep, Error> {
         super::BranchRevoker::issued(self).revoke()
     }

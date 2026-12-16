@@ -31,10 +31,8 @@ fn replay_precedes_closure_and_never_consumes_the_next_sequence() {
 #[test]
 fn final_sequence_can_be_forgotten_and_never_wraps() {
     // Start at the boundary without iterating over all earlier publications.
-    let mut slot = TestSlot {
-        watermark: u64::MAX - 1,
-        ..TestSlot::EMPTY
-    };
+    let mut slot = TestSlot::EMPTY;
+    slot.position.generation = u64::MAX - 1;
     slot.publish(u64::MAX, true, 7, 3).unwrap();
     slot.resolve((u64::MAX, 7), Decision::Word(9));
     slot.finish_return(Return::Initial);
@@ -69,8 +67,8 @@ fn forget_requires_both_original_returns_to_settle_in_either_order() {
         };
         slot.finish_return(first);
         assert!(matches!(
-            slot.current,
-            Record::Returning(Decision::Word(23))
+            slot.position.state,
+            Record::Closing(Decision::Word(23))
         ));
         assert_eq!(slot.check_next(2, true), Err(History::SlotOccupied));
         slot.finish_return(last);

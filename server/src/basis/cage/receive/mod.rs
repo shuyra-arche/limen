@@ -4,6 +4,7 @@ use super::{BindingRef, TurnAccess};
 use super::{
     CageId, CageLocator, CageOwner, Error, Generation, LocalHandle, SUPPLIED_HANDLES, State, pend,
 };
+use crate::utils::identity::treaty::{LocalPosition, Outcome, Use};
 
 pub mod consent;
 mod copy;
@@ -117,30 +118,28 @@ enum Shape {
     Payload(CopyTarget),
 }
 
+/// A cancellation is itself a terminal result. The pending shape
+/// describes only what can be received. The producer checks its operation.
+pub(super) type ReceiveState = Outcome<Reservation, Result<Received, Cancelled>>;
 #[derive(Clone, Copy)]
-pub(super) enum ReceiveState {
-    Vacant,
-    Reserved(Reservation),
-    Delivered(Received),
-    Cancelled,
-}
+pub(super) struct Cancelled;
 
 impl ReceiveState {
     /// Claim exactly the reservation that still needs its handles returned.
     /// Completed deliveries and terminal receipts survive a close sweep.
     fn cancel_reservation(&mut self) -> Option<Reservation> {
-        let Self::Reserved(reservation) = *self else {
+        let Self::Pending(reservation) = *self else {
             return None;
         };
-        *self = Self::Cancelled;
+        self.resolve(Err(Cancelled));
         Some(reservation)
     }
 
     fn destination(self) -> Result<Reservation, Error> {
         match self {
-            Self::Reserved(handle) => Ok(handle),
-            Self::Cancelled => Err(Error::Cancelled),
-            Self::Delivered(_) => Err(Error::Delivered),
+            Self::Pending(handle) => Ok(handle),
+            Self::Ready(Err(Cancelled)) => Err(Error::Cancelled),
+            Self::Ready(Ok(_)) => Err(Error::Delivered),
             Self::Vacant => Err(Error::StaleReceive),
         }
     }
@@ -152,11 +151,7 @@ pub(super) enum Audience {
     Binding(super::binding::LocalBinding),
 }
 
-pub(super) struct ReceivePosition {
-    pub(super) generation: Option<Generation>,
-    pub(super) audience: Audience,
-    pub(super) state: ReceiveState,
-}
+pub(super) type ReceivePosition = LocalPosition<ReceiveState, Audience>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Cancel {
@@ -219,7 +214,7 @@ impl State {
                     reusable = true;
                     return None;
                 }
-                Generation::next(entry.generation).map(|generation| (slot, generation))
+                entry.next_generation().map(|generation| (slot, generation))
             });
         let (slot, generation) = position.ok_or(if reusable {
             Error::Capacity
@@ -244,14 +239,12 @@ impl State {
                 .expect("preflighted handle position")
                 .reserve(handle.generation);
         }
-        *self
+        let position = self
             .receive_positions()
             .nth(slot)
-            .expect("preflighted receive") = ReceivePosition {
-            generation: Some(generation),
-            audience,
-            state: ReceiveState::Reserved(reserved),
-        };
+            .expect("preflighted receive");
+        position.audience = audience;
+        position.advance(generation, ReceiveState::Pending(reserved));
         Ok(LocalReceive {
             cage,
             slot,
@@ -322,17 +315,17 @@ impl State {
         if receipt.audience != audience {
             return Err(Error::WrongAudience);
         }
-        match receipt.state {
-            ReceiveState::Delivered(result) => {
+        match receipt.state.use_result() {
+            Some(Use::Ready(Ok(result))) => {
                 shape.check(result.shape())?;
-                Ok(Some(result))
+                Ok(Some(*result))
             }
-            ReceiveState::Reserved(reserved) => {
+            Some(Use::Pending(reserved)) => {
                 shape.check(reserved.shape())?;
                 Ok(None)
             }
-            ReceiveState::Cancelled => Err(Error::Cancelled),
-            ReceiveState::Vacant => Err(Error::StaleReceive),
+            Some(Use::Ready(Err(Cancelled))) => Err(Error::Cancelled),
+            None => Err(Error::StaleReceive),
         }
     }
 
@@ -366,7 +359,7 @@ impl State {
             return Err(Error::WrongAudience);
         }
         // receipt() already rejected vacant or stale positions.
-        if matches!(receipt.state, ReceiveState::Delivered(_)) {
+        if matches!(receipt.state, ReceiveState::Ready(Ok(_))) {
             return Ok(Cancel::Delivered);
         }
         if let Some(reserved) = receipt.state.cancel_reservation() {
@@ -384,12 +377,9 @@ impl State {
         if receipt.audience != audience {
             return Err(Error::WrongAudience);
         }
-        match receipt.state {
-            ReceiveState::Vacant => return Err(Error::StaleReceive),
-            ReceiveState::Reserved(_) => return Err(Error::Pending),
-            ReceiveState::Delivered(_) | ReceiveState::Cancelled => {}
+        if !receipt.state.forget(|_| None) {
+            return Err(Error::Pending);
         }
-        receipt.state = ReceiveState::Vacant;
         Ok(())
     }
 
@@ -416,7 +406,7 @@ impl State {
         let Some((index, original)) = retired else {
             return false;
         };
-        if let ReceiveState::Reserved(reserved) = original {
+        if let ReceiveState::Pending(reserved) = original {
             // The internal delivery effect commits entirely under this
             // same Turn. A prepared identity has no outstanding effect.
             self.release_reservations(reserved);

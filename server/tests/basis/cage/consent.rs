@@ -56,7 +56,7 @@ fn issue_group(
     })?
 }
 
-fn resolve(holding: Holding<u32, Permit>, issue: IssueId, source: u32) -> Result<Permit, Error> {
+fn resolve(holding: Handle<u32, Permit>, issue: IssueId, source: u32) -> Result<Permit, Error> {
     let mut workspace = TurnWorkspace::<RECEIPT_TURNS>::new();
     let mut pins = [const { None }; RECEIPT_PINS];
     let mut plan = workspace.plan_with_pins(&mut pins);
@@ -68,13 +68,13 @@ fn resolve(holding: Holding<u32, Permit>, issue: IssueId, source: u32) -> Result
 fn exact_consent_and_real_domain_publish_are_atomic() {
     local::supply::<8>();
     with_pend_pool(|supply, material| {
-        let original = Box::leak(Box::new(OfferSlot::new()));
+        let original = Box::leak(Box::new(Group::new()));
         let issuer = original.claim(supply).unwrap();
         assert!(matches!(original.claim(supply), Err(Error::Installed)));
-        let first = Box::leak(Box::new(ConsentSlot::new()));
+        let first = Box::leak(Box::new(Target::new()));
         let receiver = first.claim().unwrap();
         assert!(matches!(first.claim(), Err(Error::Installed)));
-        let sibling = Box::leak(Box::new(ConsentSlot::new())).claim().unwrap();
+        let sibling = Box::leak(Box::new(Target::new())).claim().unwrap();
         let domain = TurnLock::new(None);
         let offer = issuer.offer(SOURCE, PERMITS).unwrap();
         assert_eq!(offer.terms(1), Ok((SOURCE, Permit::Recovery)));
@@ -174,7 +174,7 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
 
         let (hold_content, content_revoker) = receiver.read(ids[0]).unwrap().unwrap();
         let (hold_recovery, _) = sibling.read(ids[1]).unwrap().unwrap();
-        let other = Box::leak(Box::new(OfferSlot::new())).claim(supply).unwrap();
+        let other = Box::leak(Box::new(Group::new())).claim(supply).unwrap();
         let other_offer = other.offer(SOURCE, PERMITS).unwrap();
         assert_eq!(
             resolve(hold_content, other_offer.id(), SOURCE),
@@ -321,9 +321,9 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
 fn joint_last_holding_retirement_refuses_before_consuming_a_retained_root() {
     local::supply::<8>();
     with_pend_pool(|supply, material| {
-        let issuer = Box::leak(Box::new(OfferSlot::new())).claim(supply).unwrap();
-        let receiver = Box::leak(Box::new(ConsentSlot::new())).claim().unwrap();
-        let sibling = Box::leak(Box::new(ConsentSlot::new())).claim().unwrap();
+        let issuer = Box::leak(Box::new(Group::new())).claim(supply).unwrap();
+        let receiver = Box::leak(Box::new(Target::new())).claim().unwrap();
+        let sibling = Box::leak(Box::new(Target::new())).claim().unwrap();
         let domain = TurnLock::new(None);
         let offer = issuer.offer(SOURCE, PERMITS).unwrap();
         let one = receiver
@@ -388,11 +388,11 @@ fn independent_pool_return_precedes_original_receipt_acknowledgement() {
         let owner = Box::leak(Box::new(Root::new()));
         let gate = Box::leak(Box::new(DistributionGate::new()));
         gate.open(Generation::FIRST);
-        let issuer = Box::leak(Box::new(OfferSlot::<u32, Permit, 1>::new()))
+        let issuer = Box::leak(Box::new(Group::<u32, Permit, 1>::new()))
             .claim(supply)
             .unwrap();
-        let original = Box::leak(Box::new(ConsentSlot::new())).claim().unwrap();
-        let successor = Box::leak(Box::new(ConsentSlot::new())).claim().unwrap();
+        let original = Box::leak(Box::new(Target::new())).claim().unwrap();
+        let successor = Box::leak(Box::new(Target::new())).claim().unwrap();
 
         // Keep exactly one real record position available. A later issue
         // cannot choose another slot to hide a stale-publication mistake.
@@ -493,9 +493,9 @@ fn independent_pool_return_precedes_original_receipt_acknowledgement() {
 fn terminal_offer_and_consent_generations_refuse_without_minting_holdings() {
     local::supply::<8>();
     with_pend_pool(|supply, material| {
-        let slot = Box::leak(Box::new(OfferSlot::<u32, Permit, 2>::new()));
+        let slot = Box::leak(Box::new(Group::<u32, Permit, 2>::new()));
         let issuer = slot.claim(supply).unwrap();
-        let receive = Box::leak(Box::new(ConsentSlot::new()));
+        let receive = Box::leak(Box::new(Target::new()));
         let receiver = receive.claim().unwrap();
         let free = material.capacity().unwrap().free;
         let offer = issuer.offer(SOURCE, PERMITS).unwrap();
@@ -512,6 +512,61 @@ fn terminal_offer_and_consent_generations_refuse_without_minting_holdings() {
             Err(Error::IdentityExhausted)
         ));
         assert!(issuer.resume().unwrap().is_none());
+        assert_eq!(material.capacity().unwrap().free, free);
+    });
+}
+
+#[test]
+fn recipient_can_settle_and_reuse_before_sender_forgets_the_original_delivery() {
+    local::supply::<8>();
+    with_pend_pool(|supply, material| {
+        let free = material.capacity().unwrap().free;
+        let issuer = Box::leak(Box::new(Group::new())).claim(supply).unwrap();
+        let other = Box::leak(Box::new(Group::new())).claim(supply).unwrap();
+        let receivers = [(); 2].map(|_| Box::leak(Box::new(Target::new())).claim().unwrap());
+        let domain = TurnLock::new(None);
+        let offer = issuer.offer(SOURCE, PERMITS).unwrap();
+        let accepted = core::array::from_fn(|i| {
+            receivers[i]
+                .consent(offer, i, SOURCE, PERMITS[i], TurnMode::Fast)
+                .unwrap()
+        });
+        let ids = issue_group(&issuer, offer, accepted, &domain).unwrap();
+        let (first, revoke) = receivers[0].read(ids[0]).unwrap().unwrap();
+        let (sibling, _) = receivers[1].read(ids[1]).unwrap().unwrap();
+        first.release().unwrap();
+        revoke.revoke().unwrap();
+        receivers[0].acknowledge(ids[0]).unwrap();
+
+        let next = other.offer(SOURCE, PERMITS).unwrap();
+        let renewed = receivers[0]
+            .consent(next, 0, SOURCE, PERMITS[0], TurnMode::Fast)
+            .unwrap();
+        assert_ne!(renewed.id(), ids[0]);
+        assert_eq!(offer.receipt(), Ok(Some(ids)));
+        assert_eq!(other.acknowledge(offer, ids), Err(Error::Receiver));
+        assert_eq!(revoke.revoke(), Err(Error::Receiver));
+        assert_eq!(first.release(), Err(Error::Receiver));
+        assert_eq!(receivers[0].acknowledge(ids[0]), Err(Error::Receiver));
+
+        issuer.acknowledge(offer, ids).unwrap();
+        assert_eq!(receivers[0].resume().unwrap().unwrap().id(), renewed.id());
+        assert_eq!(resolve(sibling, offer.id(), SOURCE), Ok(Permit::Recovery));
+        receivers[0].withdraw(renewed).unwrap();
+        other.withdraw(next).unwrap();
+        sibling.release().unwrap();
+        receivers[1].acknowledge(ids[1]).unwrap();
+        let mut cursor = crate::basis::pend::RecordCursor::default();
+        for _ in 0..64 {
+            if matches!(
+                supply
+                    .advance_detached_reclamation(&mut cursor, 64)
+                    .unwrap(),
+                crate::basis::pend::RetirementProgress::End
+            ) {
+                break;
+            }
+        }
         assert_eq!(material.capacity().unwrap().free, free);
     });
 }

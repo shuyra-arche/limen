@@ -67,13 +67,13 @@ impl RecoveryPermit {
     }
 }
 
-pub type RecoveryIssue = consent::OfferSlot<FlatId, RecoveryPermit, RECOVERY_ROLE_COUNT>;
+pub type RecoveryIssue = consent::Group<FlatId, RecoveryPermit, RECOVERY_ROLE_COUNT>;
 pub type RecoveryIssuer = consent::Issuer<FlatId, RecoveryPermit, RECOVERY_ROLE_COUNT>;
 pub type RecoveryOffer = consent::Offer<FlatId, RecoveryPermit, RECOVERY_ROLE_COUNT>;
-pub type RecoveryReceiver = consent::ConsentSlot<FlatId, RecoveryPermit>;
+pub type RecoveryReceiver = consent::Target<FlatId, RecoveryPermit>;
 pub type RecoveryConsent = consent::Consent<FlatId, RecoveryPermit>;
-pub type RecoveryHolding = consent::Holding<FlatId, RecoveryPermit>;
-pub type RecoveryReference = consent::Reference<FlatId, RecoveryPermit>;
+pub type RecoveryHolding = consent::Handle<FlatId, RecoveryPermit>;
+pub type RecoveryReference = consent::Handle<FlatId, RecoveryPermit, crate::basis::pend::Observe>;
 
 pub(in crate::basis::flat) struct RecoveryContract {
     pub(in crate::basis::flat) origin: RootRef,

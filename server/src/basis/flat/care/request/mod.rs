@@ -5,7 +5,7 @@ use core::{fmt, ptr};
 use crate::{
     basis::cell::{CareId, CareMode, CarePhase, CellId, UseCursor, UseId},
     utils::{
-        identity::treaty::Generation,
+        identity::treaty::{Generation, LocalPosition, Outcome, Use},
         sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan},
     },
 };
@@ -17,10 +17,9 @@ use metal::memory::access::treaty::ram::synchronize_coherent;
 /// Prepaid storage for one offer, active request or unacknowledged result.
 pub struct CareRequest(TurnLock<Request>);
 
-struct Request {
-    generation: Option<Generation>,
-    phase: Phase,
-    observers: usize,
+type Request = LocalPosition<Phase, Observers>;
+struct Observers {
+    uses: usize,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -83,13 +82,12 @@ impl Active {
 }
 
 #[derive(Clone, Copy)]
-enum Phase {
-    Empty,
+enum Work {
     Offered(Offer),
     Consented(Offer),
     Active(Active),
-    Done(CareReceipt),
 }
+type Phase = Outcome<Work, CareReceipt>;
 
 #[derive(Clone, Copy)]
 pub struct CareRequestId {
@@ -143,8 +141,8 @@ impl CareRequest {
     pub const fn new() -> Self {
         Self(TurnLock::new(Request {
             generation: None,
-            phase: Phase::Empty,
-            observers: 0,
+            state: Phase::Vacant,
+            audience: Observers { uses: 0 },
         }))
     }
 
@@ -174,14 +172,15 @@ impl CareRequest {
             successor,
         };
         let request = held.access(&self.0).expect("original maintenance request");
-        let generation = match request.phase {
-            Phase::Empty if request.observers == 0 => {
-                let generation = Generation::next(request.generation).ok_or(Error::Exhausted)?;
-                request.generation = Some(generation);
-                request.phase = Phase::Offered(offer);
+        let generation = match request.state {
+            Phase::Vacant if request.audience.uses == 0 => {
+                let generation = request.next_generation().ok_or(Error::Exhausted)?;
+                request.advance(generation, Phase::Pending(Work::Offered(offer)));
                 generation
             }
-            Phase::Offered(original) | Phase::Consented(original) if original == offer => {
+            Phase::Pending(Work::Offered(original)) | Phase::Pending(Work::Consented(original))
+                if original == offer =>
+            {
                 request.generation.expect("original maintenance offer")
             }
             _ => return Err(Error::Conflict),
@@ -199,10 +198,10 @@ impl CareRequest {
         held: &mut TurnAccess<'_>,
     ) -> Result<CareRequestId, Error> {
         let request = held.access(&self.0).ok_or(Error::Scope)?;
-        if !matches!(request.phase, Phase::Empty) || request.observers != 0 {
+        if !matches!(request.state, Phase::Vacant) || request.audience.uses != 0 {
             return Err(Error::Conflict);
         }
-        let generation = Generation::next(request.generation).ok_or(Error::Exhausted)?;
+        let generation = request.next_generation().ok_or(Error::Exhausted)?;
         Ok(CareRequestId {
             request: self,
             generation,
@@ -222,7 +221,7 @@ impl CareRequestId {
     }
 
     fn check(self, request: &Request) -> Result<(), Error> {
-        if request.generation != Some(self.generation) || matches!(request.phase, Phase::Empty) {
+        if request.generation != Some(self.generation) || matches!(request.state, Phase::Vacant) {
             return Err(Error::Scope);
         }
         Ok(())
@@ -244,14 +243,14 @@ impl CareRequestId {
         successor: ControlObservation,
     ) -> Result<(), Error> {
         let request = self.original(held)?;
-        let offer = match request.phase {
-            Phase::Offered(offer) | Phase::Consented(offer) => offer,
+        let offer = match request.state {
+            Phase::Pending(Work::Offered(offer)) | Phase::Pending(Work::Consented(offer)) => offer,
             _ => return Err(Error::Conflict),
         };
         if offer.held != at || offer.cell != cell || offer.successor != successor {
             return Err(Error::Scope);
         }
-        request.phase = Phase::Consented(offer);
+        request.state = Phase::Pending(Work::Consented(offer));
         Ok(())
     }
 
@@ -265,7 +264,7 @@ impl CareRequestId {
         current: ControlObservation,
         successor: ControlObservation,
     ) -> Result<Offer, Error> {
-        let Phase::Consented(offer) = self.original(held)?.phase else {
+        let Phase::Pending(Work::Consented(offer)) = self.original(held)?.state else {
             return Err(Error::Conflict);
         };
         if offer.held != at
@@ -281,8 +280,8 @@ impl CareRequestId {
     pub(in crate::basis::flat) fn control_successor(self) -> Result<ControlObservation, Error> {
         self.request.0.acquire(|request| {
             self.check(request)?;
-            match request.phase {
-                Phase::Consented(offer) => Ok(offer.successor),
+            match request.state {
+                Phase::Pending(Work::Consented(offer)) => Ok(offer.successor),
                 _ => Err(Error::Conflict),
             }
         })?
@@ -297,8 +296,10 @@ impl CareRequestId {
         let request = self
             .original(held)
             .expect("preflighted maintenance request");
-        assert!(matches!(request.phase, Phase::Consented(original) if original == offer));
-        request.phase = Phase::Active(Active {
+        assert!(
+            matches!(request.state, Phase::Pending(Work::Consented(original)) if original == offer)
+        );
+        request.state = Phase::Pending(Work::Active(Active {
             held: offer.held,
             cell: offer.cell,
             round,
@@ -306,7 +307,7 @@ impl CareRequestId {
                 current: offer.current,
                 successor: offer.successor,
             },
-        });
+        }));
     }
 
     pub(in crate::basis::flat) fn start_independent(
@@ -320,16 +321,18 @@ impl CareRequestId {
         let request = held
             .access(&self.request.0)
             .expect("preflighted maintenance request");
-        assert!(matches!(request.phase, Phase::Empty) && request.observers == 0);
+        assert!(matches!(request.state, Phase::Vacant) && request.audience.uses == 0);
         assert!(matches!(duty, Duty::Candidate(_) | Duty::Delete(_)));
-        assert_eq!(Generation::next(request.generation), Some(self.generation));
-        request.generation = Some(self.generation);
-        request.phase = Phase::Active(Active {
-            held: at,
-            cell,
-            round,
-            duty,
-        });
+        assert_eq!(request.next_generation(), Some(self.generation));
+        request.advance(
+            self.generation,
+            Phase::Pending(Work::Active(Active {
+                held: at,
+                cell,
+                round,
+                duty,
+            })),
+        );
     }
 
     pub(in crate::basis::flat) fn active(
@@ -339,8 +342,8 @@ impl CareRequestId {
         cell: CellId,
         round: CareId,
     ) -> Result<Active, Error> {
-        match self.original(held)?.phase {
-            Phase::Active(active)
+        match self.original(held)?.state {
+            Phase::Pending(Work::Active(active))
                 if active.held == at && active.cell == cell && active.round == round =>
             {
                 Ok(active)
@@ -356,7 +359,7 @@ impl CareRequestId {
         successor: ControlObservation,
     ) {
         let request = self.original(held).expect("preflighted active request");
-        let Phase::Active(active) = &mut request.phase else {
+        let Phase::Pending(Work::Active(active)) = &mut request.state else {
             unreachable!("preflighted active request");
         };
         assert!(*active == original);
@@ -376,13 +379,13 @@ impl CareRequestId {
             .original(held)
             .expect("preflighted maintenance request");
         assert!(matches!(
-            request.phase,
-            Phase::Active(active) if active.held == receipt.held
+            request.state,
+            Phase::Pending(Work::Active(active)) if active.held == receipt.held
                 && active.round == receipt.round
                 && active.duty.current() == control
                 && active.duty.taken_over() == receipt.taken_over
         ));
-        request.phase = Phase::Done(receipt);
+        request.state.resolve(receipt);
     }
 
     /// Read the retained decision by its exact request identity. Looking up
@@ -390,24 +393,28 @@ impl CareRequestId {
     pub fn observe(self) -> Result<CareRequestState, Error> {
         self.request.0.acquire(|request| {
             self.check(request)?;
-            Ok(match request.phase {
-                Phase::Empty => unreachable!("validated maintenance request"),
-                Phase::Offered(_) => CareRequestState::Offered,
-                Phase::Consented(_) => CareRequestState::Consented,
-                Phase::Active(active) => CareRequestState::Active(active.round),
-                Phase::Done(receipt) => CareRequestState::Done(receipt),
+            Ok(match request.state.use_result() {
+                None => unreachable!("validated maintenance request"),
+                Some(Use::Pending(Work::Offered(_))) => CareRequestState::Offered,
+                Some(Use::Pending(Work::Consented(_))) => CareRequestState::Consented,
+                Some(Use::Pending(Work::Active(active))) => CareRequestState::Active(active.round),
+                Some(Use::Ready(receipt)) => CareRequestState::Done(*receipt),
             })
         })?
     }
 
     pub(crate) fn observed(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
         let request = self.original(held).map_err(|_| Error::Gone)?;
-        Ok(matches!(request.phase, Phase::Done(_)))
+        Ok(matches!(request.state, Phase::Ready(_)))
     }
 
     pub(crate) fn retain_observation(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let request = self.original(held).map_err(|_| Error::Gone)?;
-        request.observers = request.observers.checked_add(1).ok_or(Error::Capacity)?;
+        request.audience.uses = request
+            .audience
+            .uses
+            .checked_add(1)
+            .ok_or(Error::Capacity)?;
         Ok(())
     }
 
@@ -416,8 +423,9 @@ impl CareRequestId {
             .access(&self.request.0)
             .expect("original maintenance request");
         assert_eq!(request.generation, Some(self.generation));
-        request.observers = request
-            .observers
+        request.audience.uses = request
+            .audience
+            .uses
             .checked_sub(1)
             .expect("original observation");
     }
@@ -426,9 +434,9 @@ impl CareRequestId {
     pub fn takeover_recorded(self) -> Result<bool, Error> {
         self.request.0.acquire(|request| {
             self.check(request)?;
-            match request.phase {
-                Phase::Active(active) => Ok(active.duty.taken_over()),
-                Phase::Done(receipt) => Ok(receipt.taken_over),
+            match request.state {
+                Phase::Pending(Work::Active(active)) => Ok(active.duty.taken_over()),
+                Phase::Ready(receipt) => Ok(receipt.taken_over),
                 _ => Err(Error::Conflict),
             }
         })?
@@ -442,9 +450,11 @@ impl CareRequestId {
     ) -> Result<(), Error> {
         self.request.0.acquire(|request| {
             self.check(request)?;
-            match request.phase {
-                Phase::Offered(offer) | Phase::Consented(offer) if offer.current == current => {
-                    request.phase = Phase::Empty;
+            match request.state {
+                Phase::Pending(Work::Offered(offer)) | Phase::Pending(Work::Consented(offer))
+                    if offer.current == current =>
+                {
+                    request.state = Phase::Vacant;
                     Ok(())
                 }
                 _ => Err(Error::Scope),
@@ -456,12 +466,12 @@ impl CareRequestId {
     pub fn acknowledge(self, receipt: CareReceipt) -> Result<(), Error> {
         self.request.0.acquire(|request| {
             self.check(request)?;
-            match request.phase {
-                Phase::Done(original) if original == receipt => {
-                    if request.observers != 0 {
+            match request.state {
+                Phase::Ready(original) if original == receipt => {
+                    if request.audience.uses != 0 {
                         return Err(Error::Conflict);
                     }
-                    request.phase = Phase::Empty;
+                    assert!(request.state.forget(|_| None));
                     Ok(())
                 }
                 _ => Err(Error::Scope),

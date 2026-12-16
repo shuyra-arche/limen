@@ -6,9 +6,7 @@ use crate::{
     utils::sync::treaty::{TurnAccess, TurnPlan},
 };
 
-use super::{
-    CageLocator, CageOwner, Error, LocalHandle, LocalReceive, ReceiveState, Received, Reservation,
-};
+use super::{CageLocator, CageOwner, Error, LocalHandle, LocalReceive, Received, Reservation};
 use super::{InitialHandles, InitialReceive, State};
 
 impl CageOwner {
@@ -117,8 +115,10 @@ impl Delivery {
 
     fn publish(&self, held: &mut TurnAccess<'_>) -> LocalHandle {
         let state = self.reference.locked(held).expect("preflighted live cage");
-        *state.receive(self.receive).expect("preflighted receive") =
-            ReceiveState::Delivered(Received::Grant(self.handle));
+        state
+            .receive(self.receive)
+            .expect("preflighted receive")
+            .resolve(Ok(Received::Grant(self.handle)));
         self.handle
     }
 }
@@ -193,8 +193,9 @@ impl InitialDelivery {
             let position = state.handle(*handle).expect("installed initial handle");
             assert!(!position.is_vacant() && !position.is_reserved());
         }
-        *state
+        state
             .receive(self.receive.receipt)
-            .expect("preflighted receive") = ReceiveState::Delivered(Received::Initial(group));
+            .expect("preflighted receive")
+            .resolve(Ok(Received::Initial(group)));
     }
 }
