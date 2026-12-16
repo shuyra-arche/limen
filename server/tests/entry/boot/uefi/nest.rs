@@ -69,7 +69,7 @@ mod records;
 use limen_server::basis::flat::FlatPermit;
 static mut FLAT_SUPPLY: pend_supply::Storage<FlatPermit> = pend_supply::Storage::new();
 static mut RESERVE_SUPPLY: pend_supply::Storage<NestReserve> = pend_supply::Storage::new();
-static mut CONTEXT_SUPPLY: pend_supply::Storage<DeckPermit> = pend_supply::Storage::new();
+static mut DECK_SUPPLY: pend_supply::Storage<DeckPermit> = pend_supply::Storage::new();
 static mut PUSH_SUPPLY: records::Storage<nest::delivery::Push> = records::Storage::new();
 static mut PULL_SUPPLY: records::Storage<nest::delivery::Pull> = records::Storage::new();
 #[path = "../../../metal/memory/mmu/internal/mapping.rs"]
@@ -86,9 +86,9 @@ use tree::Tree;
 static WINDOW: window::Window<{ tree::PAGES + 8 }> = window::Window::new();
 static mut NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<2> = SpanStorage::new();
-static mut MAPPINGS: MemoStorage<1> = MemoStorage::new();
-static mut PROJECTIONS: ViewStorage<1> = ViewStorage::new();
-static mut CONTEXTS: DeckStorage<1> = DeckStorage::new();
+static mut MEMOS: MemoStorage<1> = MemoStorage::new();
+static mut VIEWS: ViewStorage<1> = ViewStorage::new();
+static mut DECKS: DeckStorage<1> = DeckStorage::new();
 static mut MEMBERS: nest::MemberStorage<3> = nest::MemberStorage::new();
 static ALIAS: AtomicUsize = AtomicUsize::new(0);
 static mut CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
@@ -675,7 +675,7 @@ fn construct(boot: &Boot<'_>) -> Installed {
     .unwrap();
     tree.link([0, 0, slot]);
     let context = unsafe {
-        (&mut *(&raw mut CONTEXT_SUPPLY)).fund(
+        (&mut *(&raw mut DECK_SUPPLY)).fund(
             tree.allowance,
             memory::extent(
                 physical.end().get() - 12 * 4096,
@@ -692,9 +692,9 @@ fn construct(boot: &Boot<'_>) -> Installed {
         let first = (&mut *(&raw mut NEST)).write(
             NestStorage::new(
                 &mut *(&raw mut SPANS),
-                &mut *(&raw mut MAPPINGS),
-                &mut *(&raw mut PROJECTIONS),
-                &mut *(&raw mut CONTEXTS),
+                &mut *(&raw mut MEMOS),
+                &mut *(&raw mut VIEWS),
+                &mut *(&raw mut DECKS),
                 &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
@@ -977,7 +977,7 @@ fn check_memory(installed: Installed) -> Prepared {
             },
         )
     };
-    mapping::context_authority::settle(nest(), owner.id(), context.pend);
+    mapping::deck_authority::settle(nest(), owner.id(), context.pend);
     unsafe {
         pull.finish();
         push.finish();

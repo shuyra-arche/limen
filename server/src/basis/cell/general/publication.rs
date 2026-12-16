@@ -139,7 +139,7 @@ impl PrivateCell {
         self.cell.reference()
     }
 
-    /// Move the unique physical disposition into a private Holding.
+    /// Move the unique physical disposition into a private Slot.
     /// The uninstalled first-access ceiling is not a shared grant.
     pub(in crate::basis) fn into_disposition(self) -> Cell {
         assert!(self.cell.prepaid_return().is_none());
@@ -356,7 +356,7 @@ impl Published<CellObject> {
         self.origin().plan(plan);
     }
 
-    /// The target has already preflighted its exact Holding and result.
+    /// The target has already preflighted its exact Slot and result.
     /// This commit leaves the original exit in the Cage object, with the
     /// unique disposition and its obligation moving to the target Flat.
     pub(in crate::basis) fn place(

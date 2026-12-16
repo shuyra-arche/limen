@@ -13,7 +13,7 @@ use {
     metal::memory::access::treaty::ram::{RetainedRange, RetainedSnapshot},
 };
 
-/// The exact maintenance boundary that makes an old Holding eligible for
+/// The exact maintenance boundary that makes an original Slot eligible for
 /// conversion. Flat independently checks the original disposition authority.
 #[derive(Clone, Copy)]
 pub(in crate::basis) struct ConversionSource {

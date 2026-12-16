@@ -111,7 +111,7 @@ mod general {
         }
     }
 
-    /// Prepaid stable receiving position for a released general Holding.
+    /// Prepaid stable receiving position for a released general Cell.
     /// Its Cell remains here while the real native/general uses drain.
     /// It owns the disposition, not the source grant or an allocator policy.
     pub struct CellReturn(TurnLock<ReturnState>);

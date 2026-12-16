@@ -98,7 +98,7 @@ pub fn establish_with_stacks<
     )
 }
 
-/// Establish the Context profile on the same Major that owns the actual
+/// Establish the Deck profile on the same Major that owns the actual
 /// installed root. A rejection returns every original, still-unused supply.
 pub fn establish_in<
     const ADMISSIONS: usize,

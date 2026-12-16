@@ -167,8 +167,8 @@ fn boundaries() -> (Boundary, Boundary) {
         .ok()
         .unwrap();
 
-    let holdings = Box::leak(Box::new(SlotStorage::<1>::new()));
-    let slot = Box::leak(Box::new(FlatStorage::new(holdings).unwrap()));
+    let slots = Box::leak(Box::new(SlotStorage::<1>::new()));
+    let slot = Box::leak(Box::new(FlatStorage::new(slots).unwrap()));
     let retirement = Box::leak(Box::new(FlatRetirement::new()));
     let (flat, issuer, delete, flat_home, flat_position, flat_object) = slot
         .publish_test_owner::<4>(

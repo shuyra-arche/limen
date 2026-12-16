@@ -160,7 +160,7 @@ fn end_stopped(
                     fault_end(report, FaultReason::SourceShut)
                 } else if let Some(last) = rejected {
                     // Delivery may have failed before the final Turn. A
-                    // concurrent projection or replacement cannot be omitted
+                    // concurrent View or replacement cannot be omitted
                     // when selecting a permanent reason for this access.
                     let terms = RecoveryAddress {
                         deck: binding.deck(),

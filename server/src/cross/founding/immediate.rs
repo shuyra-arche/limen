@@ -833,7 +833,7 @@ fn publish_deck<'a, const N: usize>(
     })?
 }
 
-// Recovery-specific projections do not enlarge the ordinary construction
+// Recovery-specific Views do not enlarge the ordinary construction
 // frame. The caller still holds the same original joint Turn throughout.
 #[inline(never)]
 fn qualify_deck_grant(

@@ -660,7 +660,7 @@ use super::root::{OriginalRoot, RootCustody};
 use crate::basis::nest::{DeckOperation, DeckRights};
 use metal::memory::mmu::internal::QualifiedRoot;
 impl Custody<'_, '_> {
-    /// Publish a logical environment with no ordinary projections or processor
+    /// Publish a logical environment with no ordinary Views or processor
     /// associations. The trusted owner supplies a previously withdrawn or
     /// never-installed original tree. Rejection returns that same owner.
     pub fn create_deck(

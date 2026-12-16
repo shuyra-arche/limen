@@ -191,10 +191,10 @@ impl Current {
             if previous != Some(page(cursor)) {
                 position = None;
             }
-            let (original, projection, value) =
+            let (original, view_position, value) =
                 self.buffer_word(cursor, BufferWord::Read, link, position)?;
             link = Some(original);
-            position = Some(projection);
+            position = Some(view_position);
             previous = Some(page(cursor));
             *word = value;
         }

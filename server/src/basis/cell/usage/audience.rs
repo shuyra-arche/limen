@@ -214,7 +214,7 @@ impl Audience {
 }
 
 /// Scope selected by the original physical access issuer. An explicit
-/// projection request permits the eligible members of one exact Deck
+/// View admission request permits the eligible members of one exact Deck
 /// to use these bytes under the supplied rights.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct UseRequest {
@@ -223,7 +223,7 @@ pub struct UseRequest {
 }
 
 impl From<Rights> for UseRequest {
-    /// A byte access without any projection audience.
+    /// A byte access without any View audience.
     fn from(rights: Rights) -> Self {
         Self {
             rights,

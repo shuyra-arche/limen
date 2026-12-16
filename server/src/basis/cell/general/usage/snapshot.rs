@@ -26,7 +26,7 @@ impl CellPermit {
 }
 
 impl CellLocator {
-    /// The payload owner has checked its original private Holding and the
+    /// The payload owner has checked its original private Slot and the
     /// read authority in this same Turn. No borrowed storage escapes it.
     pub(in crate::basis) fn read_snapshot(
         self,

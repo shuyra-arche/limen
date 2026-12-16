@@ -18,7 +18,7 @@ use metal::memory::mmu::internal::Usage;
 
 pub struct KernelStorage<const S: usize, const M: usize, const V: usize, const E: usize> {
     spans: SpanStorage<S>,
-    mappings: MemoStorage<M>,
+    memos: MemoStorage<M>,
     views: ViewStorage<V>,
     decks: DeckStorage<1>,
     links: LinkStorage<1>,
@@ -32,7 +32,7 @@ impl<const S: usize, const M: usize, const V: usize, const E: usize> KernelStora
     pub const fn new() -> Self {
         Self {
             spans: SpanStorage::new(),
-            mappings: MemoStorage::new(),
+            memos: MemoStorage::new(),
             views: ViewStorage::new(),
             decks: DeckStorage::new(),
             links: LinkStorage::new(),
@@ -49,7 +49,7 @@ impl<const S: usize, const M: usize, const V: usize, const E: usize> KernelStora
     ) -> Result<KernelCandidate<E>, Error> {
         let nest = self.nest.write(NestStorage::new(
             &mut self.spans,
-            &mut self.mappings,
+            &mut self.memos,
             &mut self.views,
             &mut self.decks,
             &mut self.links,

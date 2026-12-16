@@ -134,11 +134,11 @@ fn prepare_closing_flat(
     static HOME: CageStorage = CageStorage::new();
     static HOLD: HoldingSlot<FlatPermit> = HoldingSlot::new();
     static HOLD_REQUEST: SlotRequest = SlotRequest::new();
-    static mut HOLDINGS: SlotStorage<1> = SlotStorage::new();
+    static mut SLOTS: SlotStorage<1> = SlotStorage::new();
     static mut SLOT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
     static mut FLAT: MaybeUninit<Flat> = MaybeUninit::uninit();
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(FlatStorage::new(&mut *(&raw mut HOLDINGS)).unwrap())
+        (&mut *(&raw mut SLOT)).write(FlatStorage::new(&mut *(&raw mut SLOTS)).unwrap())
     };
     let home = HOME.create().unwrap();
     let at = PageOffset::new(0);

@@ -37,7 +37,7 @@ static RECEIVER: CageStorage = CageStorage::new();
 static UNAVAILABLE: CageStorage = CageStorage::new();
 static REQUEST: PullSlot = PullSlot::new();
 static RETIREMENT: FlatRetirement = FlatRetirement::new();
-static mut HOLDINGS: SlotStorage<1> = SlotStorage::new();
+static mut SLOTS: SlotStorage<1> = SlotStorage::new();
 static mut ACCESSES: UseStorage<1> = UseStorage::new();
 static mut FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
 static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
@@ -45,7 +45,7 @@ static mut PAYLOAD: MaybeUninit<PayloadSlot> = MaybeUninit::uninit();
 
 pub(super) unsafe fn initialize() -> &'static PayloadSlot {
     let flat = unsafe {
-        (&mut *(&raw mut FLAT)).write(FlatStorage::new(&mut *(&raw mut HOLDINGS)).unwrap())
+        (&mut *(&raw mut FLAT)).write(FlatStorage::new(&mut *(&raw mut SLOTS)).unwrap())
     };
     let cell = unsafe {
         (&mut *(&raw mut CELL)).write(CellStorage::for_general(&mut *(&raw mut ACCESSES)).unwrap())

@@ -65,18 +65,18 @@ pub(super) fn check(
         unsafe { owner.advance_view(inline, Fast) },
         Ok(ViewProgress::Active)
     );
-    let context = native.deck();
-    let request = UseRequest::for_pier(context, source.id(), Rights::READ);
+    let deck = native.deck();
+    let request = UseRequest::for_pier(deck, source.id(), Rights::READ);
     let (physical, revoke) = object
         .issue_access(RootSupply::new(supply, &DEVICE), bytes, request, Fast)
         .unwrap();
     let access = DEVICE_ACCESS
         .prepare(physical, bytes, request, Fast)
         .unwrap();
-    let projection = native
+    let projected_view = native
         .project(
             inline.memo(),
-            context,
+            deck,
             admin,
             source,
             &DEVICE_ACCESS,
@@ -85,9 +85,9 @@ pub(super) fn check(
         )
         .unwrap();
     let duty = native
-        .prepay_requester_exclusion(projection, source)
+        .prepay_requester_exclusion(projected_view, source)
         .unwrap();
-    let binding = arm(native, projection, admin, source);
+    let binding = arm(native, projected_view, admin, source);
     unsafe { (ADDRESS as *mut u32).write_volatile(0x19ba_4f20) };
     physical.release().unwrap();
     assert!(
@@ -118,12 +118,12 @@ pub(super) fn check(
             .locate(owner.id())
             .advance_revoke(&sweep, Fast)
             .unwrap();
-        if owner.nest().observe_view(projection).unwrap().phase == nest::ViewPhase::Removing {
+        if owner.nest().observe_view(projected_view).unwrap().phase == nest::ViewPhase::Removing {
             break;
         }
     }
     assert_eq!(
-        owner.nest().observe_view(projection).unwrap().phase,
+        owner.nest().observe_view(projected_view).unwrap().phase,
         nest::ViewPhase::Removing
     );
     // A revoked physical use still owns the descriptor and the accepted
@@ -133,7 +133,7 @@ pub(super) fn check(
         Ok(external::RequesterProgress::Pending)
     );
     assert_eq!(
-        native.advance_view(projection, Fast),
+        native.advance_view(projected_view, Fast),
         Ok(ViewProgress::Pending)
     );
     assert_ne!(unsafe { pte.read_volatile() }, 0);
@@ -149,7 +149,7 @@ pub(super) fn check(
     device::HOLD_DRAIN.store(false, Ordering::Release);
     returned(native, binding, source);
     assert_eq!(
-        native.advance_view(projection, Fast),
+        native.advance_view(projected_view, Fast),
         Ok(ViewProgress::Removed)
     );
     assert_eq!(unsafe { pte.read_volatile() }, 0);

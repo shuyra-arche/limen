@@ -199,7 +199,7 @@ pub(crate) fn enter_local<'a>(
 #[path = "../../../tests/cross/occupancy/entry.rs"]
 mod tests;
 
-// Keep the bounded projection plan off the ordinary dispatcher's stack.
+// Keep the bounded View plan off the ordinary dispatcher's stack.
 #[inline(never)]
 fn occupy_fixed<R>(
     units: &UnitPool,

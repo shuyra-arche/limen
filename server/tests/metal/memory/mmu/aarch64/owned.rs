@@ -39,7 +39,7 @@ mod records;
 use limen_server::basis::flat::FlatPermit;
 static mut FLAT_SUPPLY: pend_supply::Storage<FlatPermit> = pend_supply::Storage::new();
 static mut RESERVE_SUPPLY: pend_supply::Storage<NestReserve> = pend_supply::Storage::new();
-static mut CONTEXT_SUPPLY: pend_supply::Storage<DeckPermit> = pend_supply::Storage::new();
+static mut DECK_SUPPLY: pend_supply::Storage<DeckPermit> = pend_supply::Storage::new();
 static mut PUSH_SUPPLY: records::Storage<limen_server::basis::nest::delivery::Push> =
     records::Storage::new();
 static mut PULL_SUPPLY: records::Storage<limen_server::basis::nest::delivery::Pull> =
@@ -57,9 +57,9 @@ static WITNESS: Witness = Witness([0x50f1_0ace_d000_4321; 512]);
 static REPLACEMENT: Witness = Witness([0x8c11_772e_3210_6543; 512]);
 static mut NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
-static mut MAPPINGS: MemoStorage<1> = MemoStorage::new();
-static mut PROJECTIONS: ViewStorage<1> = ViewStorage::new();
-static mut CONTEXTS: DeckStorage<1> = DeckStorage::new();
+static mut MEMOS: MemoStorage<1> = MemoStorage::new();
+static mut VIEWS: ViewStorage<1> = ViewStorage::new();
+static mut DECKS: DeckStorage<1> = DeckStorage::new();
 
 fn translation(address: u64) -> u64 {
     let result: u64;
@@ -128,14 +128,14 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     }
     .unwrap();
     tree.link([0, 0, 0]);
-    let context_funding = unsafe {
-        (&mut *(&raw mut CONTEXT_SUPPLY)).fund(
+    let deck_funding = unsafe {
+        (&mut *(&raw mut DECK_SUPPLY)).fund(
             tree.allowance,
             extent(range.end().get() - 12 * PAGE, range.end().get() - 10 * PAGE),
             memory::mapped,
         )
     };
-    let context_supply = context_funding.pend;
+    let deck_supply = deck_funding.pend;
     let charged = tree.allowance.balance().unwrap();
 
     let root_address = root.store.material(root.id).unwrap().1.start().get();
@@ -277,9 +277,9 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         (&mut *(&raw mut NEST)).write(
             NestStorage::new(
                 &mut *(&raw mut SPANS),
-                &mut *(&raw mut MAPPINGS),
-                &mut *(&raw mut PROJECTIONS),
-                &mut *(&raw mut CONTEXTS),
+                &mut *(&raw mut MEMOS),
+                &mut *(&raw mut VIEWS),
+                &mut *(&raw mut DECKS),
                 &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
@@ -318,7 +318,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             &PROCESSOR_SOURCE,
             {
                 static CLOSE: DeckClose = DeckClose::new();
-                DeckPublication::new(RootSupply::new(context_supply, &PAGER), &CLOSE)
+                DeckPublication::new(RootSupply::new(deck_supply, &PAGER), &CLOSE)
             },
             limen_server::utils::sync::treaty::TurnMode::Fast,
         )
@@ -367,7 +367,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             tree.allowance,
             push_material,
             memory::mapped,
-            context_funding.edges,
+            deck_funding.edges,
         )
     };
     let pull = unsafe {
@@ -375,7 +375,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             tree.allowance,
             pull_material,
             memory::mapped,
-            context_funding.edges,
+            deck_funding.edges,
         )
     };
     unsafe {
@@ -391,7 +391,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             funding.pend,
             flat_funding.pend,
             reserve_funding.pend,
-            context_supply,
+            deck_supply,
             (push.pend, pull.pend),
             dynamic_address,
             &[head],
@@ -464,8 +464,8 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_ne!(translation(dynamic_address) & 1, 0);
     assert_ne!(translation(dynamic_address + PAGE) & 1, 0);
     assert_eq!(translation(UPPER) & 1, 0);
-    mapping::context_authority::settle(nest, owner.id(), context_supply);
-    unsafe { context_funding.finish() };
+    mapping::deck_authority::settle(nest, owner.id(), deck_supply);
+    unsafe { deck_funding.finish() };
     owner.begin_delete().unwrap();
     owner.begin_drain().unwrap();
     assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Pending));

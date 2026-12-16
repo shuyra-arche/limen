@@ -57,18 +57,18 @@ static RETURN: CellReturn = CellReturn::new();
 static CELL_OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
 static CLOSED: CageStorage = CageStorage::new();
 static OBJECT: FlatObjectSlot = FlatObjectSlot::new();
-static HOLDING: SlotRequest = SlotRequest::new();
+static SLOT: SlotRequest = SlotRequest::new();
 static MAINTENANCE: CareRequest = CareRequest::new();
 static ZERO: CareZero = CareZero::new();
 static GRANTS: [HoldingSlot<FlatPermit>; 4] = [const { HoldingSlot::new() }; 4];
 static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
 static mut ACCESSES: UseStorage<1> = UseStorage::new();
 static mut FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
-static mut HOLDINGS: SlotStorage<1> = SlotStorage::new();
+static mut SLOTS: SlotStorage<1> = SlotStorage::new();
 
 #[derive(Clone, Copy)]
 enum Interest {
-    Holding(SlotRequestId),
+    Slot(SlotRequestId),
     Quiescence(CareObservation, Option<CareRequestId>),
     Maintenance(CareRequestId),
 }
@@ -77,7 +77,7 @@ fn wait(current: &mut Current) -> u64 {
     let (interest, expected) = INPUT.acquire(|input| input.take().unwrap()).unwrap();
     let result = unsafe {
         match interest {
-            Interest::Holding(request) => current.wait_any(&SET, &[WaitSource::FlatSlot(request)]),
+            Interest::Slot(request) => current.wait_any(&SET, &[WaitSource::FlatSlot(request)]),
             Interest::Quiescence(observation, Some(request)) => current.wait_any(
                 &SET,
                 &[
@@ -253,7 +253,7 @@ fn publish_fixture(
 ) -> Fixture {
     let (slot, cell) = unsafe {
         (
-            (&mut *(&raw mut FLAT)).write(FlatStorage::new(&mut *(&raw mut HOLDINGS)).unwrap()),
+            (&mut *(&raw mut FLAT)).write(FlatStorage::new(&mut *(&raw mut SLOTS)).unwrap()),
             (&mut *(&raw mut CELL))
                 .write(CellStorage::for_general(&mut *(&raw mut ACCESSES)).unwrap()),
         )
@@ -305,7 +305,7 @@ fn publish_fixture(
 fn return_cell(fixture: &Fixture, held: HeldAt, physical: PhysicalRange) {
     let custody = retire_publication(&fixture.object, fixture.cell);
     let returning = custody.placed_return().unwrap();
-    release_holding(&fixture.flat, held, fixture.grants[3], returning);
+    release_slot(&fixture.flat, held, fixture.grants[3], returning);
     assert_eq!(returning.reservation(), Ok(None));
     assert_eq!(returning.observe(), Ok(Some(fixture.cell)));
     let mut retired = None;
@@ -361,7 +361,7 @@ pub(super) fn check(
     let before = allowance.balance().unwrap();
     let fixture = publish_fixture(allowance, physical, home, flat_supply);
     let [hold, current, successor, _] = fixture.grants;
-    let held = check_holding(
+    let held = check_slot(
         runtime,
         &fixture.flat,
         PageOffset::new(0),
@@ -401,7 +401,7 @@ fn retire_publication(object: &Published<CellObject>, cell: CellId) -> CellObjec
 }
 
 #[inline(never)]
-fn check_holding(
+fn check_slot(
     runtime: &Resident,
     flat: &Flat,
     at: PageOffset,
@@ -416,10 +416,10 @@ fn check_holding(
         publication: object.publication_id(),
         cell,
     };
-    let ticket = HOLDING.prepare(operation, Fast).unwrap();
+    let ticket = SLOT.prepare(operation, Fast).unwrap();
     let original = enter(
         runtime,
-        Interest::Holding(ticket),
+        Interest::Slot(ticket),
         result(WaitOutcome::Event),
     );
     quiet(runtime);
@@ -433,21 +433,21 @@ fn check_holding(
     ticket.acknowledge(receipt).unwrap();
     depart(runtime, original);
 
-    let cancelled = HOLDING.prepare(operation, Fast).unwrap();
+    let cancelled = SLOT.prepare(operation, Fast).unwrap();
     let original = enter(
         runtime,
-        Interest::Holding(cancelled),
+        Interest::Slot(cancelled),
         result(WaitOutcome::SourceShut),
     );
     cancelled.cancel().unwrap();
-    assert_eq!(HOLDING.prepare(operation, Fast), Err(flat::Error::Conflict));
+    assert_eq!(SLOT.prepare(operation, Fast), Err(flat::Error::Conflict));
     selected(runtime);
-    let newer = HOLDING.prepare(operation, Fast).unwrap();
+    let newer = SLOT.prepare(operation, Fast).unwrap();
     assert_ne!(newer, cancelled);
     depart(runtime, original);
     reap(
         runtime,
-        enter(runtime, Interest::Holding(cancelled), Err(Error::Gone)),
+        enter(runtime, Interest::Slot(cancelled), Err(Error::Gone)),
     );
     newer.cancel().unwrap();
 
@@ -572,13 +572,13 @@ fn check_maintenance(
     );
 }
 
-fn release_holding(
+fn release_slot(
     flat: &Flat,
     held: HeldAt,
     release: HoldingAccess<FlatPermit>,
     returning: &'static CellReturn,
 ) {
-    let ticket = HOLDING
+    let ticket = SLOT
         .prepare(
             SlotOperation::Release {
                 source: held,

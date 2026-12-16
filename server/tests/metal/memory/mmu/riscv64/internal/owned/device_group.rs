@@ -7,7 +7,7 @@ use limen_server::cross::custody::external;
 pub(super) fn recover(
     nest: &NestStorage,
     owner: &mut external::Custody,
-    context: nest::DeckId,
+    deck: nest::DeckId,
     source: &'static external::RequesterSlot,
 ) -> metal::memory::mmu::external::usage::controller::peer::Binding {
     // The issuing holding has gone. The independent owner locates the original
@@ -15,15 +15,15 @@ pub(super) fn recover(
     assert_eq!(
         source
             .association()
-            .map(|a| a.filter(|a| a.deck() == context).map(|a| a.id().source())),
+            .map(|a| a.filter(|a| a.deck() == deck).map(|a| a.id().source())),
         Ok(Some(source.id()))
     );
     let recovering = source.association().unwrap().unwrap();
-    assert_eq!(recovering.deck(), context);
+    assert_eq!(recovering.deck(), deck);
     let peer = source.observe_pair(recovering).unwrap().peer.unwrap();
     let duty = nest.locate(owner.id()).exclusion_at(0).unwrap().unwrap();
     assert_eq!(duty.source, source.id());
-    assert_eq!(duty.view.deck(), context);
+    assert_eq!(duty.view.deck(), deck);
     source.begin_unbind(recovering).unwrap();
     assert_eq!(
         owner.advance_requester(recovering, source, Fast),

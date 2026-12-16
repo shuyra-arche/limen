@@ -23,7 +23,7 @@ pub(in crate::basis::cell) struct GeneralPublication<'held> {
 
 impl CellStorage {
     /// Publish the initialized immutable material directly to its private
-    /// Flat. The caller preflights the Flat, Holding and return position
+    /// Flat. The caller preflights the Flat, Slot and return position
     /// in this same Turn; no first physical holding is installed here.
     pub(in crate::basis) fn publish_snapshot(
         &'static self,

@@ -150,7 +150,7 @@ impl Request {
         }
         Ok(())
     }
-    // Keep the native projection working set outside ordinary Unit admission.
+    // Keep the native View working set outside ordinary Unit admission.
     #[inline(never)]
     fn validate_memory(
         &self,
@@ -602,7 +602,7 @@ fn with_deck<R>(
     >(key, request, room, Some(&views), operation)
 }
 
-// Keep the larger Deck and projection plan out of direct Kernel entries.
+// Keep the larger Deck and View plan out of direct Kernel entries.
 #[inline(never)]
 fn with_workspace<const N: usize, const PINS: usize, R>(
     key: CreateKey,

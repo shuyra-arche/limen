@@ -47,14 +47,14 @@ pub(super) enum Step {
     Make,
     Unmap,
     Withdraw,
-    ContextInstalled,
-    ContextRetired,
-    ContextReassigned,
+    DeckInstalled,
+    DeckRetired,
+    DeckReassigned,
     ClaimReplacement,
     RejectClosed,
     ReturnClosed,
-    AcceptContext,
-    ReturnContext,
+    AcceptDeck,
+    ReturnDeck,
 }
 
 struct Rendezvous {
@@ -155,7 +155,7 @@ struct Transfer {
 
 static TRANSFER: AtomicPtr<Transfer> = AtomicPtr::new(core::ptr::null_mut());
 
-pub(super) fn accept_context(
+pub(super) fn accept_deck(
     nest: &'static NestStorage,
     id: nest::DeckId,
     physical: PhysicalAddress,
@@ -168,14 +168,14 @@ pub(super) fn accept_context(
         previous,
     };
     TRANSFER.store(core::ptr::from_ref(&transfer).cast_mut(), Release);
-    advance(0, Step::AcceptContext);
+    advance(0, Step::AcceptDeck);
 }
 
-fn take_context(
+fn take_deck(
     rendezvous: &Rendezvous,
     control: metal::memory::mmu::treaty::LocalContext<'static>,
 ) {
-    rendezvous.receive(Step::AcceptContext);
+    rendezvous.receive(Step::AcceptDeck);
     let Transfer {
         nest,
         id,
@@ -201,8 +201,8 @@ fn take_context(
         previous,
         slot.execution_binding(id).unwrap(),
     );
-    rendezvous.acknowledge(Step::AcceptContext);
-    rendezvous.receive(Step::ReturnContext);
+    rendezvous.acknowledge(Step::AcceptDeck);
+    rendezvous.receive(Step::ReturnDeck);
     slot.begin_withdrawal(id, Fast).unwrap();
     assert!((0..8).any(|_| unsafe { slot.advance(id, Fast) }.unwrap() == CpuProgress::Returned));
     assert_eq!(Context::current(), Some(Context::BARE));
@@ -210,7 +210,7 @@ fn take_context(
     assert!(
         (base..base + PAGE as usize).all(|at| unsafe { (at as *const u8).read_volatile() == MARK })
     );
-    rendezvous.acknowledge(Step::ReturnContext);
+    rendezvous.acknowledge(Step::ReturnDeck);
 }
 
 #[track_caller]
@@ -303,10 +303,10 @@ fn worker(hart: usize, argument: usize) -> ! {
     assert_eq!(Context::current(), Some(Context::BARE));
     rendezvous.acknowledge(Step::Withdraw);
 
-    rendezvous.confirm_bare(Step::ContextInstalled);
-    rendezvous.confirm_bare(Step::ContextRetired);
+    rendezvous.confirm_bare(Step::DeckInstalled);
+    rendezvous.confirm_bare(Step::DeckRetired);
     if delay_install {
-        rendezvous.confirm_bare(Step::ContextReassigned);
+        rendezvous.confirm_bare(Step::DeckReassigned);
         rendezvous.receive(Step::ClaimReplacement);
         let original = rendezvous.replacement.load(Acquire);
         // The Major publishes a distinct, permanently prepaid Peer slot.
@@ -326,7 +326,7 @@ fn worker(hart: usize, argument: usize) -> ! {
         rendezvous.acknowledge(Step::ReturnClosed);
     } else {
         drop(installation);
-        take_context(rendezvous, control);
+        take_deck(rendezvous, control);
     }
     loop {
         core::hint::spin_loop();

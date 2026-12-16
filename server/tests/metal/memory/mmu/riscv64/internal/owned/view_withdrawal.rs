@@ -18,7 +18,7 @@ pub(super) fn check(
     boot: &Boot<'_>,
     range: PhysicalRange,
     supply: &'static PendPool<CellPermit>,
-    context_supply: &'static PendPool<DeckPermit>,
+    deck_supply: &'static PendPool<DeckPermit>,
 ) {
     static CLOSE: DeckClose = DeckClose::new();
     static ADMIN: HoldingSlot<DeckPermit> = HoldingSlot::new();
@@ -42,7 +42,7 @@ pub(super) fn check(
     let (mut custody, admin, _) = owner
         .create_projectable_deck(
             root_supply,
-            DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE),
+            DeckPublication::new(RootSupply::new(deck_supply, &ADMIN), &CLOSE),
             Fast,
         )
         .ok()
@@ -50,7 +50,7 @@ pub(super) fn check(
     let nest = owner.nest();
     let id = custody.deck();
     custody.offer(smp::peer(), &PEER_SOURCE).unwrap();
-    smp::start_context(nest, id, boot.device_tree().unwrap(), native);
+    smp::start_deck(nest, id, boot.device_tree().unwrap(), native);
     assert_eq!(custody.observe_use(), Ok(Some(Use::Installed(smp::peer()))));
 
     let physical = extent(range.end().get() - PAGE, range.end().get());
@@ -96,8 +96,8 @@ pub(super) fn check(
         .prepare_project(inline.memo(), id, admin, Rights::READ)
         .unwrap();
     let input = PEER.prepare(peer, bytes, peer_request, Fast).unwrap();
-    let view = projections::project_from(request, input, &PEER).unwrap();
-    projections::advance(view, ViewProgress::Active);
+    let view = views::project_from(request, input, &PEER).unwrap();
+    views::advance(view, ViewProgress::Active);
     let original = nest.observe_view(view).unwrap();
     let charged = tree.allowance.balance().unwrap();
     smp::probe_view_withdrawal(id, admin, native);
@@ -113,7 +113,7 @@ pub(super) fn check(
     assert_eq!(tree.allowance.balance(), Ok(charged));
 
     nest.unproject(view, original.revision).unwrap();
-    projections::advance(view, ViewProgress::Removed);
+    views::advance(view, ViewProgress::Removed);
     peer.release().unwrap();
     cell_access::root(supply, &object, peer.pend_id())
         .reclaim(Fast)
@@ -126,7 +126,7 @@ pub(super) fn check(
     refund(home, object, primary, cell, allocation, physical, supply);
 
     smp::release_claimed(id, native);
-    smp::withdraw_context(id);
+    smp::withdraw_deck(id);
     custody.collect_returned().unwrap();
     assert_eq!(custody.observe_deck(id).unwrap().root, Some(root.id));
     nest.close_deck_authorized(admin, Fast).unwrap();
@@ -135,7 +135,7 @@ pub(super) fn check(
     );
     assert_eq!(nest.observe_deck(id), Err(nest::Error::Gone));
     admin.release().unwrap();
-    context_authority::settle(nest, owner.id(), context_supply);
+    deck_authority::settle(nest, owner.id(), deck_supply);
     assert_eq!(tree.allowance.balance(), Ok(before));
     for node in peer_tree.nodes.iter().flatten() {
         assert_eq!(node.store.locate(node.allocation), Ok(None));

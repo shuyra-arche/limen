@@ -50,7 +50,7 @@ static PHYSICAL_GRANT: HoldingSlot<CellPermit> = HoldingSlot::new();
 static ACCESS: UseReceiver = UseReceiver::new();
 static mut ACCESS_STORES: [UseStorage<1>; 4] = [const { UseStorage::new() }; 4];
 static mut CELLS: [MaybeUninit<CellStorage>; 4] = [const { MaybeUninit::uninit() }; 4];
-static mut HOLDINGS: SlotStorage<2> = SlotStorage::new();
+static mut SLOTS: SlotStorage<2> = SlotStorage::new();
 static mut FLAT: MaybeUninit<FlatStorage> = MaybeUninit::uninit();
 static RETIREMENT: FlatRetirement = FlatRetirement::new();
 static HOLD: HoldingSlot<FlatPermit> = HoldingSlot::new();
@@ -237,7 +237,7 @@ pub(super) unsafe fn check(
     let mut private = Some(private);
 
     let slot: &'static FlatStorage = unsafe {
-        (&mut *(&raw mut FLAT)).write(FlatStorage::new(&mut *(&raw mut HOLDINGS)).unwrap())
+        (&mut *(&raw mut FLAT)).write(FlatStorage::new(&mut *(&raw mut SLOTS)).unwrap())
     };
     let (home, position) = flat_home::supply!(4 + 3 * 2);
     let (flat, issuer, publication, delete) = slot

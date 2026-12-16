@@ -463,7 +463,7 @@ impl Fixture {
     pub(super) fn reject_full(
         mut self,
         owner: &mut Custody<'_, '_>,
-        context_supply: &'static PendPool<nest::DeckPermit>,
+        deck_supply: &'static PendPool<nest::DeckPermit>,
     ) -> Self {
         let id = self.root.id();
         let ((root, _slot), error) = unsafe {
@@ -479,7 +479,7 @@ impl Fixture {
                 },
                 {
                     static CLOSE: DeckClose = DeckClose::new();
-                    DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
+                    DeckPublication::new(RootSupply::new(deck_supply, &ADMIN), &CLOSE)
                 },
                 nest::DeckRights::new(&[nest::DeckOperation::Inspect, nest::DeckOperation::Shut])
                     .unwrap(),
@@ -499,7 +499,7 @@ impl Fixture {
         nest: &NestStorage,
         owner: &mut Custody<'_, '_>,
         tree: &Tree<'_>,
-        context_supply: &'static PendPool<nest::DeckPermit>,
+        deck_supply: &'static PendPool<nest::DeckPermit>,
     ) -> nest::DeckId {
         let charged = tree.allowance.balance().unwrap().occupied().get();
         let original = self.root.id();
@@ -517,7 +517,7 @@ impl Fixture {
                 },
                 {
                     static CLOSE: DeckClose = DeckClose::new();
-                    DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
+                    DeckPublication::new(RootSupply::new(deck_supply, &ADMIN), &CLOSE)
                 },
                 nest::DeckRights::new(&[nest::DeckOperation::Inspect, nest::DeckOperation::Shut])
                     .unwrap(),
@@ -533,7 +533,7 @@ impl Fixture {
         assert!(matches!(
             owner.nest().locate(owner.id()).derive_deck(
                 admin,
-                context_supply,
+                deck_supply,
                 &RECEIVER,
                 nest::DeckRights::only(nest::DeckOperation::AdmitUnit),
                 Fast
@@ -545,7 +545,7 @@ impl Fixture {
             .locate(owner.id())
             .derive_deck(
                 admin,
-                context_supply,
+                deck_supply,
                 &RECEIVER,
                 nest::DeckRights::only(nest::DeckOperation::Inspect),
                 Fast,
@@ -577,7 +577,7 @@ impl Fixture {
         assert_eq!(nest.inspect_deck(inspect, Fast), Err(nest::Error::Gone));
         inspect.release().unwrap();
         admin.release().unwrap();
-        context_authority::settle(nest, owner.id(), context_supply);
+        deck_authority::settle(nest, owner.id(), deck_supply);
         metal::boot::treaty::write(
             "PASS nest-device-context shared-directory=1 capacity-return=1 unit-refused=1 exact-refund=1\n",
         );
@@ -591,7 +591,7 @@ pub(super) fn check_binding(
     tree: &Tree<'_>,
     format: Sv39,
     source: &'static external::RequesterSlot,
-    context_supply: &'static PendPool<nest::DeckPermit>,
+    deck_supply: &'static PendPool<nest::DeckPermit>,
 ) {
     static mut TABLE: MaybeUninit<DeviceTable> = MaybeUninit::uninit();
     static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
@@ -621,7 +621,7 @@ pub(super) fn check_binding(
             },
             {
                 static CLOSE: DeckClose = DeckClose::new();
-                DeckPublication::new(RootSupply::new(context_supply, &ADMIN), &CLOSE)
+                DeckPublication::new(RootSupply::new(deck_supply, &ADMIN), &CLOSE)
             },
             nest::DeckRights::new(&[
                 nest::DeckOperation::Inspect,
@@ -640,7 +640,7 @@ pub(super) fn check_binding(
         .locate(owner.id())
         .derive_deck(
             admin,
-            context_supply,
+            deck_supply,
             &BIND,
             nest::DeckRights::only(nest::DeckOperation::Associate),
             Fast,
@@ -651,7 +651,7 @@ pub(super) fn check_binding(
         .locate(owner.id())
         .derive_deck(
             admin,
-            context_supply,
+            deck_supply,
             &INSPECT,
             nest::DeckRights::only(nest::DeckOperation::Inspect),
             Fast,
@@ -728,7 +728,7 @@ pub(super) fn check_binding(
         .locate(owner.id())
         .derive_deck(
             bind,
-            context_supply,
+            deck_supply,
             &CHILD,
             nest::DeckRights::only(nest::DeckOperation::Associate),
             Fast,
@@ -816,7 +816,7 @@ pub(super) fn check_binding(
         .locate(owner.id())
         .derive_deck(
             admin,
-            context_supply,
+            deck_supply,
             &LATE,
             nest::DeckRights::only(nest::DeckOperation::Associate),
             Fast,
@@ -886,7 +886,7 @@ pub(super) fn check_binding(
     }
     assert_eq!(nest.inspect_deck(inspect, Fast), Err(nest::Error::Gone));
     inspect.release().unwrap();
-    context_authority::settle(nest, owner.id(), context_supply);
+    deck_authority::settle(nest, owner.id(), deck_supply);
     assert_eq!(page.store.locate(page.allocation), Ok(None));
     assert_eq!(tree.allowance.balance(), Ok(before));
     metal::boot::treaty::write(

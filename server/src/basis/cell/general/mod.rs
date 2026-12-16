@@ -33,7 +33,7 @@ pub(super) enum Admission {
 pub(super) enum Material {
     Retained(RetainedRange<'static>),
     /// The Cell retains only its physical disposition. All byte uses
-    /// require an independently registered Deck mapping.
+    /// require an independently registered View in the Deck.
     Unmapped,
     WithCareReceiver,
 }

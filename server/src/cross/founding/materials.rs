@@ -70,7 +70,7 @@ impl Materials {
             .map_err(Error::from)
     }
 
-    /// All authority, origins and native projections were revalidated and the
+    /// All authority, origins and native View effects were revalidated and the
     /// original Cage was bound in this joint Turn. Consume the preparation to
     /// publish Deck membership and the Unit without another fallible step.
     pub(super) fn publish(

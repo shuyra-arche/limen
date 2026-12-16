@@ -39,11 +39,11 @@ static mut PRIMARY: Word = Word([101; 512]);
 static SECONDARY: Word = Word([202; 512]);
 static mut NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
-static mut MAPPINGS: MemoStorage<1> = MemoStorage::new();
-static mut PROJECTIONS: ViewStorage<1> = ViewStorage::new();
-static mut CONTEXTS: DeckStorage<3> = DeckStorage::new();
+static mut MEMOS: MemoStorage<1> = MemoStorage::new();
+static mut VIEWS: ViewStorage<1> = ViewStorage::new();
+static mut DECKS: DeckStorage<3> = DeckStorage::new();
 static GRANT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
-static mut CONTEXT_SUPPLY: pend_supply::Storage<nest::DeckPermit> = pend_supply::Storage::new();
+static mut DECK_SUPPLY: pend_supply::Storage<nest::DeckPermit> = pend_supply::Storage::new();
 static mut CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
 static mut SLOT: MaybeUninit<DeckSlot> = MaybeUninit::uninit();
 
@@ -148,14 +148,14 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     }
     .unwrap();
     tree.link([0, 0, branch]);
-    let context_funding = unsafe {
-        (&mut *(&raw mut CONTEXT_SUPPLY)).fund(
+    let deck_funding = unsafe {
+        (&mut *(&raw mut DECK_SUPPLY)).fund(
             tree.allowance,
             extent(range.end().get() - 2 * PAGE, range.end().get()),
             memory::mapped,
         )
     };
-    let context_supply = context_funding.pend;
+    let deck_supply = deck_funding.pend;
     let primary_charge = tree.allowance.balance().unwrap();
     let nodes: [tree::Node; 4] = core::array::from_fn(|level| {
         let start = range.start().get() + (6 + level as u64) * PAGE;
@@ -202,9 +202,9 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         (&mut *(&raw mut NEST)).write(
             NestStorage::new(
                 &mut *(&raw mut SPANS),
-                &mut *(&raw mut MAPPINGS),
-                &mut *(&raw mut PROJECTIONS),
-                &mut *(&raw mut CONTEXTS),
+                &mut *(&raw mut MEMOS),
+                &mut *(&raw mut VIEWS),
+                &mut *(&raw mut DECKS),
                 &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
@@ -235,7 +235,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             &PROCESSOR_SOURCE,
             {
                 static CLOSE: DeckClose = DeckClose::new();
-                DeckPublication::new(RootSupply::new(context_supply, &INITIAL), &CLOSE)
+                DeckPublication::new(RootSupply::new(deck_supply, &INITIAL), &CLOSE)
             },
             Fast,
         )
@@ -250,7 +250,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             remote_tree,
             {
                 static CLOSE: DeckClose = DeckClose::new();
-                DeckPublication::new(RootSupply::new(context_supply, &GRANT), &CLOSE)
+                DeckPublication::new(RootSupply::new(deck_supply, &GRANT), &CLOSE)
             },
             Fast,
         )
@@ -303,12 +303,12 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     initial.release().unwrap();
     for original in [grant, initial] {
         retirement_owner::root(original.pend_id(), |cursor| {
-            object.discover_root(context_supply, cursor, 64)
+            object.discover_root(deck_supply, cursor, 64)
         })
         .reclaim(Fast)
         .unwrap();
     }
-    unsafe { context_funding.finish() };
+    unsafe { deck_funding.finish() };
     owner.begin_delete().unwrap();
     owner.begin_drain().unwrap();
     for _ in 0..64 {

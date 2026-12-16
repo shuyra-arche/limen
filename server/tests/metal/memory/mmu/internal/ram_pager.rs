@@ -1,7 +1,7 @@
 //! Two real Units on the peer hart exchange a fault through the prepaid Copy queue.
 use super::super::super::{
     fault_delivery::{self, Step},
-    projections, smp,
+    views, smp,
 };
 use super::*;
 use core::{
@@ -48,7 +48,7 @@ struct Route {
     nest: &'static NestStorage,
     queue: &'static delivery::Queue,
     pull: pend::HoldingAccess<delivery::Pull>,
-    context: DeckId,
+    deck: DeckId,
     qualification: nest::QualificationId,
     permit: Permit,
     span: SpanId,
@@ -82,7 +82,7 @@ pub(super) fn start(
     grants: NativeGrants,
     domain: InternalRange,
     address: u64,
-    context_supply: &'static PendPool<DeckPermit>,
+    deck_supply: &'static PendPool<DeckPermit>,
     delivery_supplies: (
         &'static PendPool<delivery::Push>,
         &'static PendPool<delivery::Pull>,
@@ -166,12 +166,12 @@ pub(super) fn start(
         limen_server::basis::unit::FaultReason::SourceShut,
     )));
     let qualification = owner.qualification().id();
-    let primary_context = owner.deck();
-    let select = |context, receiver| {
-        let physical = if context == primary_context {
+    let primary_deck = owner.deck();
+    let select = |deck, receiver| {
+        let physical = if deck == primary_deck {
             grants.primary
         } else {
-            assert_eq!(context, peer.0);
+            assert_eq!(deck, peer.0);
             grants.peer
         };
         fill.flat
@@ -181,7 +181,7 @@ pub(super) fn start(
                 &fill.select,
                 physical,
                 fill.bytes,
-                cell::UseRequest::for_admitted(context, qualification, Rights::READ_WRITE),
+                cell::UseRequest::for_admitted(deck, qualification, Rights::READ_WRITE),
                 receiver,
                 Fast,
             )
@@ -210,7 +210,7 @@ pub(super) fn start(
     };
     let original = nest.request_recovery(terms, pager, Fast).unwrap();
     arm(Subject::Recovery(original), WaitOutcome::Event, observer);
-    let mapping = unsafe {
+    let mapped_view = unsafe {
         owner.publish_recovery(
             original,
             RecoveryInput {
@@ -225,12 +225,12 @@ pub(super) fn start(
     }
     .unwrap();
     assert_eq!(
-        nest.observe_view(mapping).unwrap().phase,
+        nest.observe_view(mapped_view).unwrap().phase,
         nest::ViewPhase::Installing
     );
     let decision = nest.recovery_decision(original).unwrap();
     assert!(
-        matches!(decision, RecoveryDecision::Published { view: projection, revision: 1, .. } if projection == mapping)
+        matches!(decision, RecoveryDecision::Published { view: projected_view, revision: 1, .. } if projected_view == mapped_view)
     );
     assert_eq!(
         nest.acknowledge_recovery(original, decision),
@@ -238,31 +238,31 @@ pub(super) fn start(
     );
     finish();
     arm(
-        Subject::Projection(mapping, 1),
+        Subject::Projection(mapped_view, 1),
         WaitOutcome::Event,
         observer,
     );
     assert_eq!(
-        unsafe { owner.advance_view(mapping, Fast) },
+        unsafe { owner.advance_view(mapped_view, Fast) },
         Ok(ViewProgress::Active)
     );
     finish();
 
     let narrowed = owner
-        .begin_protect(mapping, 1, Rights::READ, None, Fast)
+        .begin_protect(mapped_view, 1, Rights::READ, None, Fast)
         .unwrap();
     arm(
-        Subject::Projection(mapping, narrowed),
+        Subject::Projection(mapped_view, narrowed),
         WaitOutcome::Event,
         observer,
     );
-    finish_protection(owner, mapping, narrowed);
+    finish_protection(owner, mapped_view, narrowed);
     finish();
 
     let access = select(owner.deck(), &WIDEN);
     let widened = owner
         .begin_protect(
-            mapping,
+            mapped_view,
             narrowed,
             Rights::READ_WRITE,
             Some((&WIDEN, access)),
@@ -270,16 +270,16 @@ pub(super) fn start(
         )
         .unwrap();
     arm(
-        Subject::Projection(mapping, narrowed),
+        Subject::Projection(mapped_view, narrowed),
         WaitOutcome::SourceShut,
         observer,
     );
-    finish_protection(owner, mapping, widened);
+    finish_protection(owner, mapped_view, widened);
     finish();
     // The waiter saw SourceShut for the old revision. Its observation
     // leaves the replacement active on the same Memo.
-    assert_eq!(nest.memo_view_counts(mapping.memo()), Ok((1, 1)));
-    let current = nest.observe_view(mapping).unwrap();
+    assert_eq!(nest.memo_view_counts(mapped_view.memo()), Ok((1, 1)));
+    let current = nest.observe_view(mapped_view).unwrap();
     assert_eq!(current.phase, nest::ViewPhase::Active);
     assert_eq!(current.revision, widened);
     assert_eq!(current.access, access);
@@ -298,7 +298,7 @@ pub(super) fn start(
         .locate(owner.id())
         .derive_deck(
             observer,
-            context_supply,
+            deck_supply,
             &INSPECT,
             DeckRights::only(DeckOperation::Inspect),
             Fast,
@@ -309,7 +309,7 @@ pub(super) fn start(
     finish();
     assert_eq!(nest.recovery_decision(retry), Ok(RecoveryDecision::Waiting));
     inspect.release().unwrap();
-    context_child(context_supply, revoke.pend_id())
+    deck_child(deck_supply, revoke.pend_id())
         .reclaim(Fast)
         .unwrap();
 
@@ -328,7 +328,7 @@ pub(super) fn start(
         nest,
         queue,
         pull,
-        context: peer.0,
+        deck: peer.0,
         permit: peer.1,
         span,
         address,
@@ -337,10 +337,10 @@ pub(super) fn start(
     assert_material_busy(fill);
     let project = owner
         .nest()
-        .prepare_project(mapping.memo(), peer.0, peer.1, Rights::READ_WRITE)
+        .prepare_project(mapped_view.memo(), peer.0, peer.1, Rights::READ_WRITE)
         .unwrap();
-    let second = projections::project_from(project, select(peer.0, &PEER), &PEER).unwrap();
-    projections::advance(second, ViewProgress::Active);
+    let second = views::project_from(project, select(peer.0, &PEER), &PEER).unwrap();
+    views::advance(second, ViewProgress::Active);
     smp::fault_work(Step::StartWriter(
         nest,
         peer.0,
@@ -370,18 +370,18 @@ pub(super) fn start(
         },
         NativeView {
             span,
-            mapping,
+            mapped_view,
             access,
         },
     )
 }
 
-fn finish_protection(owner: &mut Custody<'_, '_>, projection: ViewId, revision: u64) {
+fn finish_protection(owner: &mut Custody<'_, '_>, projected_view: ViewId, revision: u64) {
     for _ in 0..6 {
-        match unsafe { owner.advance_view(projection, Fast) }.unwrap() {
+        match unsafe { owner.advance_view(projected_view, Fast) }.unwrap() {
             ViewProgress::Active => {
                 assert_eq!(
-                    owner.nest().observe_view(projection).unwrap().revision,
+                    owner.nest().observe_view(projected_view).unwrap().revision,
                     revision,
                 );
                 return;
@@ -396,7 +396,7 @@ fn finish_protection(owner: &mut Custody<'_, '_>, projection: ViewId, revision: 
 fn check_cancelled_wait(route: Route) {
     smp::fault_work(Step::Start(
         route.nest,
-        route.context,
+        route.deck,
         route.permit,
         route.span,
         route.address + 8,
@@ -446,7 +446,7 @@ fn assert_material_busy(fill: &recovery_fill::Fill<'_>) {
 impl Eviction {
     pub(super) fn retire_peer(&self, owner: &mut Custody<'_, '_>) {
         owner.nest().unproject(self.second, 1).unwrap();
-        projections::advance(self.second, ViewProgress::Removed);
+        views::advance(self.second, ViewProgress::Removed);
     }
 }
 
@@ -464,9 +464,9 @@ fn run(current: &mut Current) -> u64 {
     assert!(!offer.is_null());
     let fill = unsafe { &*offer.cast::<recovery_fill::Fill<'_>>() };
     let page = unsafe { fill.restore(1) };
-    let mapping = publish(route, attempt, fill, &page);
+    let mapped_view = publish(route, attempt, fill, &page);
     OUTPUT
-        .acquire(|s| assert!(s.replace((attempt, mapping, page)).is_none()))
+        .acquire(|s| assert!(s.replace((attempt, mapped_view, page)).is_none()))
         .unwrap();
     1
 }
@@ -484,7 +484,7 @@ fn claim(current: &Current, route: Route) -> RecoveryAttempt {
     assert_eq!(
         notice.target,
         RecoveryAddress {
-            deck: route.context,
+            deck: route.deck,
             span: route.span,
             address: limen_server::basis::nest::logical_address(InternalAddress::new(
                 route.address + 8
@@ -514,7 +514,7 @@ fn publish(
             &fill.select,
             page.grants.peer,
             fill.bytes,
-            cell::UseRequest::for_admitted(route.context, route.qualification, Rights::READ),
+            cell::UseRequest::for_admitted(route.deck, route.qualification, Rights::READ),
             &RESTORED,
             Fast,
         )
@@ -524,18 +524,18 @@ fn publish(
         publication: page.publication,
         access,
     };
-    let slot = smp::resident_context();
-    let mapping = unsafe {
-        slot.publish_recovery(route.context, attempt, input, &RESTORED, route.permit, Fast)
+    let slot = smp::resident_deck();
+    let mapped_view = unsafe {
+        slot.publish_recovery(route.deck, attempt, input, &RESTORED, route.permit, Fast)
     }
     .unwrap();
     assert_eq!(
         unsafe {
-            slot.publish_recovery(route.context, attempt, input, &RESTORED, route.permit, Fast)
+            slot.publish_recovery(route.deck, attempt, input, &RESTORED, route.permit, Fast)
         },
-        Ok(mapping)
+        Ok(mapped_view)
     );
-    mapping
+    mapped_view
 }
 
 fn claim_and_exit(current: &mut Current) -> u64 {
@@ -550,8 +550,8 @@ pub(crate) fn schedule(exec: &'static Resident, abandon: bool) {
         limen_server::cross::founding::create_with_deck_permit(
             &exec.units,
             if abandon { claim_and_exit } else { run },
-            smp::resident_context()
-                .execution_binding(route.context)
+            smp::resident_deck()
+                .execution_binding(route.deck)
                 .unwrap(),
             route.permit,
             None,
@@ -612,24 +612,24 @@ pub(super) fn restore(
     );
     smp::run_pager(false);
     ROUTE.acquire(|r| r.take().unwrap()).unwrap();
-    let (attempt, mapping, page) = OUTPUT.acquire(|r| r.take().unwrap()).unwrap();
+    let (attempt, mapped_view, page) = OUTPUT.acquire(|r| r.take().unwrap()).unwrap();
     assert_eq!(attempt, request);
     assert!(!r.nest.recovery_ready(attempt, Fast).unwrap());
-    projections::advance(mapping, ViewProgress::Active);
+    views::advance(mapped_view, ViewProgress::Active);
     smp::fault_work(Step::Wake(true));
     smp::fault_work(Step::Resume(Some(UPDATED_WORD)));
     let decision = r.nest.recovery_decision(attempt).unwrap();
     owner
         .nest()
-        .retract_recovery(attempt, mapping.memo())
+        .retract_recovery(attempt, mapped_view.memo())
         .unwrap();
-    projections::advance(mapping, ViewProgress::Removed);
+    views::advance(mapped_view, ViewProgress::Removed);
     let RecoveryDecision::Published { input, .. } = decision else {
         panic!("accepted restore");
     };
     assert_eq!(
-        projections::publish(r.context, attempt, input, &RESTORED, r.permit),
-        Ok(mapping)
+        views::publish(r.deck, attempt, input, &RESTORED, r.permit),
+        Ok(mapped_view)
     );
     assert_eq!(
         owner
@@ -642,7 +642,7 @@ pub(super) fn restore(
     );
     r.nest.acknowledge_recovery(attempt, decision).unwrap();
     assert_eq!(
-        projections::publish(r.context, attempt, input, &RESTORED, r.permit),
+        views::publish(r.deck, attempt, input, &RESTORED, r.permit),
         Err(nest::Error::Gone)
     );
     evicted.close.shut().unwrap();
@@ -665,7 +665,7 @@ pub(super) fn restore(
     page
 }
 
-fn context_child(
+fn deck_child(
     supply: &'static PendPool<DeckPermit>,
     original: pend::PendId,
 ) -> pend::PooledRecord<DeckPermit> {

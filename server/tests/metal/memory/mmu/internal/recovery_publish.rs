@@ -23,7 +23,7 @@ pub(super) fn check(
     address: u64,
     wrong: NonZeroU64,
     load: &impl Fn(u64) -> u64,
-    context_supply: &'static PendPool<DeckPermit>,
+    deck_supply: &'static PendPool<DeckPermit>,
     #[cfg(target_arch = "riscv64")] reserve_supply: &'static PendPool<NestReserve>,
     delivery_supplies: (
         &'static PendPool<delivery::Push>,
@@ -84,13 +84,13 @@ pub(super) fn check(
         peer,
         page,
         |request, inspect| {
-            use super::super::super::projections as remote;
+            use super::super::super::views as remote;
             static RACING: UseReceiver = UseReceiver::new();
-            let (context, permit) = peer;
+            let (deck, permit) = peer;
             let original = request.unwrap_or_else(|| {
                 nest.request_recovery(
                     RecoveryAddress {
-                        deck: context,
+                        deck,
                         ..terms
                     },
                     permit,
@@ -109,7 +109,7 @@ pub(super) fn check(
                         grants.peer,
                         bytes,
                         cell::UseRequest::for_admitted(
-                            context,
+                            deck,
                             owner.qualification().id(),
                             Rights::READ_WRITE,
                         ),
@@ -118,11 +118,11 @@ pub(super) fn check(
                     )
                     .unwrap(),
             };
-            let mapping = remote::publish(context, original, offered, &RACING, permit).unwrap();
-            remote::advance(mapping, ViewProgress::Active);
+            let mapped_view = remote::publish(deck, original, offered, &RACING, permit).unwrap();
+            remote::advance(mapped_view, ViewProgress::Active);
             inspect(true);
             if request.is_none() {
-                let view = mapping;
+                let view = mapped_view;
                 let narrow = owner
                     .nest()
                     .prepare_protect(view, 1, Rights::READ, permit)
@@ -136,9 +136,9 @@ pub(super) fn check(
             }
             owner
                 .nest()
-                .retract_recovery(original, mapping.memo())
+                .retract_recovery(original, mapped_view.memo())
                 .unwrap();
-            remote::advance(mapping, ViewProgress::Removed);
+            remote::advance(mapped_view, ViewProgress::Removed);
             if request.is_some() {
                 inspect(false);
             }
@@ -146,7 +146,7 @@ pub(super) fn check(
                 original,
                 Decision::Published {
                     input: offered,
-                    view: mapping,
+                    view: mapped_view,
                     revision: 1,
                 },
             )
@@ -172,7 +172,7 @@ pub(super) fn check(
         load,
         terms,
         span,
-        context_supply,
+        deck_supply,
     );
     #[cfg(target_arch = "riscv64")]
     check_user_publication(
@@ -227,7 +227,7 @@ fn check_user_retry(
     ),
     route_records: &'static PendPool<limen_server::units::request::Grant>,
 ) {
-    use super::super::super::{fault_delivery, projections as remote, smp};
+    use super::super::super::{fault_delivery, smp, views as remote};
     static RESERVE: HoldingSlot<NestReserve> = HoldingSlot::new();
     static INPUT: UseReceiver = UseReceiver::new();
     let domain = range(0x4000_6000, 0x4000_6000 + 2 * PAGE);
@@ -484,7 +484,7 @@ fn check_publication(
     load: &impl Fn(u64) -> u64,
     terms: RecoveryAddress,
     span: SpanId,
-    context_supply: &'static PendPool<DeckPermit>,
+    deck_supply: &'static PendPool<DeckPermit>,
 ) {
     static INPUT: UseReceiver = UseReceiver::new();
     static SECOND: UseReceiver = UseReceiver::new();
@@ -552,13 +552,13 @@ fn check_publication(
     assert_eq!(load(page + PAGE - 8), FAR_WORD);
     #[cfg(target_arch = "riscv64")]
     {
-        use super::super::super::projections as remote;
+        use super::super::super::views as remote;
         static PEER_INPUT: UseReceiver = UseReceiver::new();
-        let (context, peer_permit) = peer;
+        let (deck, peer_permit) = peer;
         let peer_attempt = nest
             .request_recovery(
                 RecoveryAddress {
-                    deck: context,
+                    deck,
                     ..terms
                 },
                 peer_permit,
@@ -574,7 +574,7 @@ fn check_publication(
                     grants.peer,
                     bytes,
                     cell::UseRequest::for_admitted(
-                        context,
+                        deck,
                         owner.qualification().id(),
                         Rights::READ,
                     ),
@@ -585,16 +585,16 @@ fn check_publication(
             ..input
         };
         assert_eq!(
-            remote::publish(context, peer_attempt, peer_input, &PEER_INPUT, pager),
+            remote::publish(deck, peer_attempt, peer_input, &PEER_INPUT, pager),
             Err(nest::Error::Scope)
         );
         assert_eq!(PEER_INPUT.observe(), Ok(Some(peer_input.access)));
         assert_eq!(nest.recovery_decision(peer_attempt), Ok(Decision::Waiting));
         let view =
-            remote::publish(context, peer_attempt, peer_input, &PEER_INPUT, peer_permit).unwrap();
+            remote::publish(deck, peer_attempt, peer_input, &PEER_INPUT, peer_permit).unwrap();
         assert_eq!(view.memo(), map.memo());
         assert_ne!(view, map);
-        assert_eq!(view.deck(), context);
+        assert_eq!(view.deck(), deck);
         let head = owner.nest().next_memo_view(map.memo(), None).unwrap();
         assert!(
             head == Some(view) || owner.nest().next_memo_view(map.memo(), head) == Ok(Some(view))
@@ -615,14 +615,14 @@ fn check_publication(
                 &select,
                 grants.peer,
                 bytes,
-                cell::UseRequest::for_admitted(context, owner.qualification().id(), Rights::READ),
+                cell::UseRequest::for_admitted(deck, owner.qualification().id(), Rights::READ),
                 &PEER_INPUT,
                 Fast,
             )
             .unwrap();
         let select_view = owner
             .nest()
-            .prepare_project(map.memo(), context, peer_permit, Rights::READ)
+            .prepare_project(map.memo(), deck, peer_permit, Rights::READ)
             .unwrap();
         let replaced = remote::project_from(select_view, replacement, &PEER_INPUT).unwrap();
         assert_ne!(view, replaced);
@@ -660,7 +660,7 @@ fn check_publication(
         .locate(owner.id())
         .derive_deck(
             pager,
-            context_supply,
+            deck_supply,
             &CONSUMER,
             nest::DeckRights::only(nest::DeckOperation::Recover),
             Fast,
@@ -705,7 +705,7 @@ fn check_publication(
         unsafe { owner.advance_view(later, Fast) },
         Ok(ViewProgress::Removed)
     );
-    for (attempt, input, mapping) in [
+    for (attempt, input, mapped_view) in [
         (retry, input, map),
         (second, other, map),
         (waiting, other, later),
@@ -714,7 +714,7 @@ fn check_publication(
             attempt,
             Decision::Published {
                 input,
-                view: mapping,
+                view: mapped_view,
                 revision: 1,
             },
         )
@@ -723,13 +723,13 @@ fn check_publication(
     }
     #[cfg(target_arch = "riscv64")]
     {
-        use super::super::super::projections as remote;
+        use super::super::super::views as remote;
         static FIRST_ON_PEER: UseReceiver = UseReceiver::new();
-        let (context, permit) = peer;
+        let (deck, permit) = peer;
         let original = nest
             .request_recovery(
                 RecoveryAddress {
-                    deck: context,
+                    deck,
                     ..terms
                 },
                 permit,
@@ -745,7 +745,7 @@ fn check_publication(
                     grants.peer,
                     bytes,
                     cell::UseRequest::for_admitted(
-                        context,
+                        deck,
                         owner.qualification().id(),
                         Rights::READ,
                     ),
@@ -755,8 +755,8 @@ fn check_publication(
                 .unwrap(),
             ..input
         };
-        let relation = remote::publish(context, original, offered, &FIRST_ON_PEER, permit).unwrap();
-        assert_eq!(relation.deck(), context);
+        let relation = remote::publish(deck, original, offered, &FIRST_ON_PEER, permit).unwrap();
+        assert_eq!(relation.deck(), deck);
         remote::advance(relation, ViewProgress::Active);
         remote::read_word(page + 8, INITIAL_WORD);
         assert!(nest.recovery_ready(original, Fast).unwrap());

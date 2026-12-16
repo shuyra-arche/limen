@@ -239,18 +239,18 @@ pub(super) struct Domain {
     management: pend::HoldingAccess<nest::NestManagement>,
     object: Published<nest::NestOwner>,
     supply: &'static PendPool<nest::NestManagement>,
-    context_supply: &'static PendPool<nest::DeckPermit>,
+    deck_supply: &'static PendPool<nest::DeckPermit>,
 }
 
 #[inline(never)]
 pub(super) fn check_empty_domain(
     supply: &'static PendPool<nest::NestManagement>,
-    context_supply: &'static PendPool<nest::DeckPermit>,
+    deck_supply: &'static PendPool<nest::DeckPermit>,
 ) -> Domain {
     static mut SPANS: SpanStorage<1> = SpanStorage::new();
-    static mut MAPPINGS: MemoStorage<3> = MemoStorage::new();
-    static mut PROJECTIONS: ViewStorage<3> = ViewStorage::new();
-    static mut CONTEXTS: DeckStorage<3> = DeckStorage::new();
+    static mut MEMOS: MemoStorage<3> = MemoStorage::new();
+    static mut VIEWS: ViewStorage<3> = ViewStorage::new();
+    static mut DECKS: DeckStorage<3> = DeckStorage::new();
     static HOME: CageStorage = CageStorage::new();
     static mut ROOTS: limen_server::basis::cage::ObjectRoots<5> =
         limen_server::basis::cage::ObjectRoots::new();
@@ -259,16 +259,16 @@ pub(super) fn check_empty_domain(
     static MANAGEMENT: HoldingSlot<nest::NestManagement> = HoldingSlot::new();
     static NEXT: HoldingSlot<nest::NestManagement> = HoldingSlot::new();
     static CONTROLS: [HoldingSlot<nest::DeckPermit>; 4] = [const { HoldingSlot::new() }; 4];
-    static CONTEXT_CLOSES: [DeckClose; 4] = [const { DeckClose::new() }; 4];
+    static DECK_CLOSES: [DeckClose; 4] = [const { DeckClose::new() }; 4];
     static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<3> =
         limen_server::basis::nest::LinkStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut PEER_NEST)).write(
             NestStorage::new(
                 &mut *(&raw mut SPANS),
-                &mut *(&raw mut MAPPINGS),
-                &mut *(&raw mut PROJECTIONS),
-                &mut *(&raw mut CONTEXTS),
+                &mut *(&raw mut MEMOS),
+                &mut *(&raw mut VIEWS),
+                &mut *(&raw mut DECKS),
                 &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
@@ -299,26 +299,26 @@ pub(super) fn check_empty_domain(
     let id = locator.id();
     assert_eq!(nest.locate(id).observe().unwrap().domain, Some(domain));
     let ids = [0, 1, 2].map(|i| {
-        let (context, admin, _) = nest
+        let (deck, admin, _) = nest
             .create_empty_deck(
                 grant,
                 DeckPublication::new(
-                    RootSupply::new(context_supply, &CONTROLS[i]),
-                    &CONTEXT_CLOSES[i],
+                    RootSupply::new(deck_supply, &CONTROLS[i]),
+                    &DECK_CLOSES[i],
                 ),
                 Fast,
             )
             .unwrap();
         assert_eq!(nest.inspect_deck(admin, Fast).unwrap().custody, None);
-        assert_eq!(nest.observe_rootless(context).unwrap().root, None);
-        (context, admin)
+        assert_eq!(nest.observe_rootless(deck).unwrap().root, None);
+        (deck, admin)
     });
     assert!(matches!(
         nest.create_empty_deck(
             grant,
             DeckPublication::new(
-                RootSupply::new(context_supply, &CONTROLS[3]),
-                &CONTEXT_CLOSES[3]
+                RootSupply::new(deck_supply, &CONTROLS[3]),
+                &DECK_CLOSES[3]
             ),
             Fast
         ),
@@ -330,8 +330,8 @@ pub(super) fn check_empty_domain(
         .create_empty_deck(
             grant,
             DeckPublication::new(
-                RootSupply::new(context_supply, &CONTROLS[3]),
-                &CONTEXT_CLOSES[3],
+                RootSupply::new(deck_supply, &CONTROLS[3]),
+                &DECK_CLOSES[3],
             ),
             Fast,
         )
@@ -353,14 +353,14 @@ pub(super) fn check_empty_domain(
     assert_eq!(nest.observe_deck(reused), Err(nest::Error::Gone));
     admin.release().unwrap();
     retirement_owner::root(admin.pend_id(), |cursor| {
-        returned.discover_root(context_supply, cursor, 64)
+        returned.discover_root(deck_supply, cursor, 64)
     })
     .reclaim(Fast)
     .unwrap();
     for (_, admin) in ids {
         admin.release().unwrap();
         retirement_owner::root(admin.pend_id(), |cursor| {
-            returned.discover_root(context_supply, cursor, 64)
+            returned.discover_root(deck_supply, cursor, 64)
         })
         .reclaim(Fast)
         .unwrap();
@@ -405,7 +405,7 @@ pub(super) fn check_empty_domain(
         management,
         object,
         supply,
-        context_supply,
+        deck_supply,
     }
 }
 
@@ -421,7 +421,7 @@ pub(super) fn start(
         management,
         object,
         supply,
-        context_supply,
+        deck_supply,
     } = domain;
     // Both working trees map the firmware bytes throughout this handshake.
     let bytes = unsafe { core::slice::from_raw_parts(firmware.start as *const u8, firmware.len()) };
@@ -440,7 +440,7 @@ pub(super) fn start(
     let (empty, existing, _) = nest
         .create_empty_deck(
             management,
-            DeckPublication::new(RootSupply::new(context_supply, &OCCUPIED), &OCCUPIED_CLOSE),
+            DeckPublication::new(RootSupply::new(deck_supply, &OCCUPIED), &OCCUPIED_CLOSE),
             Fast,
         )
         .unwrap();
@@ -480,7 +480,7 @@ pub(super) fn start(
                 bound,
                 effects,
                 source,
-                DeckPublication::new(RootSupply::new(context_supply, receiver), close),
+                DeckPublication::new(RootSupply::new(deck_supply, receiver), close),
                 Fast,
             )
             .err()
@@ -510,7 +510,7 @@ pub(super) fn start(
             bound,
             effects,
             &PROCESSOR_SOURCE,
-            DeckPublication::new(RootSupply::new(context_supply, &INITIAL), &INITIAL_CLOSE),
+            DeckPublication::new(RootSupply::new(deck_supply, &INITIAL), &INITIAL_CLOSE),
             Fast,
         )
         .ok()
@@ -531,7 +531,7 @@ pub(super) fn start(
         Err(nest::Error::Scope)
     );
     initial.release().unwrap();
-    context_authority::settle(nest, next, context_supply);
+    deck_authority::settle(nest, next, deck_supply);
     management.release().unwrap();
     retirement_owner::root(management.pend_id(), |cursor| {
         object.discover_root(supply, cursor, 64)
@@ -589,7 +589,7 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
         unsafe { (ADDRESS as *const u64).read_volatile() },
         PEER_WORD
     );
-    let mapping = owner
+    let memo_observation = owner
         .nest()
         .locate(owner.id())
         .memo_at(limen_server::basis::nest::logical_address(
@@ -637,7 +637,7 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
     ));
     assert!(!offered.returned());
     let active = nest.deck_view(original).unwrap().unwrap();
-    assert_eq!(mapping.target.cell, data.cell);
+    assert_eq!(memo_observation.target.cell, data.cell);
     let cold = PEER.stage_map(owner, authority, ADDRESS + 2 * PAGE);
     let pending = PEER.stage_map(owner, authority, ADDRESS + PAGE);
     assert_eq!(
@@ -657,7 +657,7 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
     assert!(matches!(
         owner.reserve_issuer().issue_reserve(
             RootSupply::new(reserve_supply, &QUALIFIED_RESERVE),
-            mapping.range,
+            memo_observation.range,
             Fast,
         ),
         Err(nest::Error::Shut)
@@ -684,7 +684,7 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
             == Progress::Retired
     }));
     assert_eq!(
-        owner.nest().observe_memo(mapping.id),
+        owner.nest().observe_memo(memo_observation.id),
         Err(nest::Error::Gone)
     );
     assert_eq!(nest.observe_deck(original), Err(nest::Error::Gone));
@@ -712,7 +712,7 @@ pub(super) fn protect_during_close(
     owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
     boot: &Boot<'_>,
-    last_context: nest::DeckId,
+    last_deck: nest::DeckId,
     supply: &'static PendPool<CellPermit>,
 ) {
     use shared_peers::Step as PeerStep;
@@ -768,7 +768,7 @@ pub(super) fn protect_during_close(
     );
     assert_eq!(owner.nest().observe_view(view).unwrap().revision, 1);
     // Preserve the independent Qualification check before closing the Nest.
-    smp::check_closed_qualification(owner.nest(), last_context);
+    smp::check_closed_qualification(owner.nest(), last_deck);
     assert!(!claimed.closing() && !claimed.returned());
     // Some earlier paths were explicitly pruned. Record which exact
     // allocations still belong to the live root before requesting close.
@@ -820,7 +820,7 @@ pub(super) fn check(
     supply: &'static PendPool<CellPermit>,
     reserve_supply: &'static PendPool<NestReserve>,
     management_supply: &'static PendPool<nest::NestManagement>,
-    context_supply: &'static PendPool<nest::DeckPermit>,
+    deck_supply: &'static PendPool<nest::DeckPermit>,
 ) {
     static mut MAJOR_SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
     static mut PEER_SLOT: MaybeUninit<CellStorage> = MaybeUninit::uninit();
@@ -870,7 +870,7 @@ pub(super) fn check(
         },
         reserve_supply,
         management_supply,
-        context_supply,
+        deck_supply,
         || {
             assert_eq!(unsafe { word.read_volatile() }, MAJOR_WORD);
             assert_eq!(unsafe { (start as *const u64).read_volatile() }, MAJOR_WORD);

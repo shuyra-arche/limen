@@ -164,9 +164,9 @@ fn retry(binding: Binding, original: &FaultNotice) -> Result<FaultNotice, nest::
     })?
 }
 
-fn requests(nest: &NestStorage, context: nest::DeckId) -> [Option<nest::RecoveryAttempt>; 3] {
+fn requests(nest: &NestStorage, deck: nest::DeckId) -> [Option<nest::RecoveryAttempt>; 3] {
     core::array::from_fn(|i| {
-        nest.locate(context.nest())
+        nest.locate(deck.nest())
             .recovery_request_at(i)
             .unwrap()
             .map(|(attempt, _, _)| attempt)
@@ -175,7 +175,7 @@ fn requests(nest: &NestStorage, context: nest::DeckId) -> [Option<nest::Recovery
 
 /// Exercise production logical delivery with the image's original installed
 /// provider and live recovery reservation. The caller has not published a
-/// Projection or recovery request in this fixture yet.
+/// View or recovery request in this fixture yet.
 #[inline(never)]
 pub fn check_delivery(
     custody: &Custody<'_, '_>,
