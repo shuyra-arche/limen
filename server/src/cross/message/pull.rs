@@ -110,26 +110,8 @@ impl<const N: usize> Queue<N> {
             let (publication, current) = self.pending_claim(held, message, request)?;
             current.check_consumer(held, id, authority)?;
             let payload = publication.payload;
-            let producer = publication.producer;
-            let length = payload.length();
-            current.destination.check(held, id, length)?;
-            match payload {
-                Payload::Inline(bytes) => current
-                    .destination
-                    .publish_bytes(held, message, producer, bytes),
-                Payload::Snapshot(payload) if current.destination.wants_bytes() => {
-                    let bytes = payload.copy_bytes(held)?;
-                    payload.retire(held)?;
-                    current
-                        .destination
-                        .publish_bytes(held, message, producer, bytes);
-                }
-                Payload::Snapshot(payload) => {
-                    current
-                        .destination
-                        .deliver_payload(held, producer, payload)?;
-                }
-            }
+            current.destination.check(held, id, payload.length())?;
+            publication.deliver(held, message, current.destination)?;
             let result = PullOutcome::Delivered;
             self.settle_claim(held, message, request, result);
             Ok(result)

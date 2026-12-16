@@ -53,6 +53,24 @@ impl State {
 }
 
 impl CageLocator {
+    pub(crate) fn grant_destination(
+        self,
+        held: &mut TurnAccess<'_>,
+        receive: LocalReceive,
+    ) -> Result<Delivery, Error> {
+        if receive.cage != self.id() {
+            return Err(Error::StaleReceive);
+        }
+        let Reservation::Grant(handle) = self.locked(held)?.delivery_destination(receive)? else {
+            return Err(Error::TypeMismatch);
+        };
+        Ok(Delivery {
+            reference: self,
+            receive,
+            handle,
+        })
+    }
+
     pub(crate) fn reserve_bound(
         self,
         held: &mut TurnAccess<'_>,

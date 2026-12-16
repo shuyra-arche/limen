@@ -5,6 +5,11 @@ struct Words<'a>(&'a [u64]);
 impl Input for Words<'_> {
     type Error = RegisterError;
 
+    fn read_into(self, address: u64, out: &mut [u64]) -> Result<(), Self::Error> {
+        assert_eq!(address, 0x1000);
+        out.copy_from_slice(self.0);
+        Ok(())
+    }
     fn read<const N: usize>(self, address: u64) -> Result<[u64; N], Self::Error> {
         assert_eq!(address, 0x1000);
         Ok(self.0.try_into().expect("exact input extent"))

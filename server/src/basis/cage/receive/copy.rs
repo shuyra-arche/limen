@@ -92,6 +92,40 @@ impl CopyReceive {
     }
 }
 
+impl CageLocator {
+    pub(crate) fn reserve_copy_bound(
+        self,
+        held: &mut TurnAccess<'_>,
+        binding: super::BindingRef,
+        queue: QueueId,
+        maximum: usize,
+        bytes: bool,
+    ) -> Result<CopyDelivery, Error> {
+        if maximum == 0 || (bytes && maximum > INLINE_BYTES) {
+            return Err(Error::Capacity);
+        }
+        let target = CopyTarget { queue, maximum };
+        let (shape, kind) = if bytes {
+            (Shape::Bytes(target), Kind::Bytes)
+        } else {
+            (Shape::Payload(target), Kind::Payload)
+        };
+        let receipt = self.source_state(held, Some(binding))?.reserve(
+            self.id(),
+            Audience::Binding(binding.local()),
+            shape,
+        )?;
+        Ok(CopyDelivery {
+            cage: self,
+            receive: CopyReceive {
+                receipt,
+                target,
+                kind,
+            },
+        })
+    }
+}
+
 impl CageOwner {
     /// Reserve literal byte storage for this exact queue.
     pub fn reserve_bytes(&self, queue: QueueId, maximum: usize) -> Result<CopyReceive, Error> {
@@ -176,7 +210,7 @@ pub struct CopyDelivery {
 }
 
 impl CopyDelivery {
-    pub(in crate::basis) fn identity(self) -> LocalReceive {
+    pub(crate) fn identity(self) -> LocalReceive {
         self.receive.receipt
     }
 
@@ -305,3 +339,25 @@ impl CopyDelivery {
 
 /// Only the complete Cage Payload receiver may install its pair of roots.
 pub(in crate::basis) struct PayloadReceiveSeal(());
+
+impl CopyDelivery {
+    pub(crate) fn read_bound(
+        self,
+        held: &mut TurnAccess<'_>,
+        binding: super::BindingRef,
+    ) -> Result<(usize, Option<BytesResult>, Option<[LocalHandle; 2]>), Error> {
+        match self.cage.source_state(held, Some(binding))?.result_for(
+            self.receive.receipt,
+            Audience::Binding(binding.local()),
+            self.receive.shape(),
+        )? {
+            Some(Received::Bytes { result, .. }) => {
+                Ok((result.as_slice().len(), Some(result), None))
+            }
+            Some(Received::Payload { result, .. }) => {
+                Ok((result.length(), None, Some([result.select, result.read])))
+            }
+            _ => Err(Error::Pending),
+        }
+    }
+}

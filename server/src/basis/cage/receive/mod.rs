@@ -23,7 +23,7 @@ pub(crate) use delivery::{Delivery, InitialDelivery};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LocalReceive {
     cage: CageId,
-    slot: usize,
+    pub(crate) slot: usize,
     pub(super) generation: Generation,
 }
 
@@ -452,6 +452,26 @@ impl CageLocator {
         })?
     }
 
+    pub(crate) fn terminal_bound(
+        self,
+        held: &mut TurnAccess<'_>,
+        binding: BindingRef,
+        receive: LocalReceive,
+    ) -> Result<Option<Cancel>, Error> {
+        if receive.cage != self.id() {
+            return Err(Error::StaleReceive);
+        }
+        let receipt = self.source_state(held, Some(binding))?.receipt(receive)?;
+        if receipt.audience != Audience::Binding(binding.local()) {
+            return Err(Error::WrongAudience);
+        }
+        match receipt.state.use_result() {
+            Some(Use::Pending(_)) => Ok(None),
+            Some(Use::Ready(Ok(_))) => Ok(Some(Cancel::Delivered)),
+            Some(Use::Ready(Err(_))) => Ok(Some(Cancel::Cancelled)),
+            None => Err(Error::StaleReceive),
+        }
+    }
     pub(crate) fn result_bound(
         self,
         held: &mut TurnAccess<'_>,

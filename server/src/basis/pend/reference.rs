@@ -59,6 +59,18 @@ impl<Permit: Copy, Role> HoldingAccess<Permit, Role> {
         }
     }
 
+    /// One child link and one independent use may draw from the same
+    /// edge pool in a joint Turn. Both individual checks would see one free slot.
+    pub(crate) fn check_joint_edges(
+        self,
+        held: &mut TurnAccess<'_>,
+        other: Self,
+    ) -> Result<(), Error> {
+        if core::ptr::eq(self.pend.edge_pool(), other.pend.edge_pool()) {
+            self.pend.check_edge_supply(held, 2)?;
+        }
+        Ok(())
+    }
     pub fn pend_id(self) -> PendId {
         self.pend.id()
     }

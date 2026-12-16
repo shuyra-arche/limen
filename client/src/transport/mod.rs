@@ -46,8 +46,8 @@ impl<'a> Frame<'a> {
     pub(crate) fn inspect(
         route: u64,
         sequence: u64,
-        input: &'a [u64; 2],
-        output: &'a mut [u64; 5],
+        input: &'a [u64],
+        output: &'a mut [u64],
     ) -> Self {
         Self {
             selector: Selector::BUFFER_REQUEST,
@@ -57,7 +57,7 @@ impl<'a> Frame<'a> {
         }
     }
 
-    pub(crate) fn recall(receipt: u64, sequence: u64, output: &'a mut [u64; 5]) -> Self {
+    pub(crate) fn recall(receipt: u64, sequence: u64, output: &'a mut [u64]) -> Self {
         Self {
             selector: Selector::BUFFER_RECALL,
             words: [receipt, sequence, 0, 0, 0, 0],

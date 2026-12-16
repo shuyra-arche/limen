@@ -49,6 +49,63 @@ pub(crate) enum PullState {
 }
 
 impl<const N: usize> Queue<N> {
+    pub(crate) fn check_maximum(
+        &self,
+        held: &mut TurnAccess<'_>,
+        id: QueueId,
+        maximum: usize,
+    ) -> Result<(), Error> {
+        let limits = self.locked(held, id)?.open()?;
+        if maximum > limits.message_bytes {
+            return Err(Error::Capacity);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn discover_head(&self, id: QueueId) -> Result<(MessageId, Publication), Error> {
+        self.inspect(id, |state| {
+            state.open()?;
+            let key = state.front(id).ok_or(Error::Busy)?;
+            let Message::Published(publication) = *state.entry(key)? else {
+                return Err(Error::Busy);
+            };
+            Ok((MessageId(key), publication))
+        })?
+    }
+
+    /// A synchronous Pull has no claim that survives the joint Turn.
+    /// Recheck the exact immutable head before any write to the destination.
+    pub(crate) fn pull_held(
+        &self,
+        held: &mut TurnAccess<'_>,
+        message: MessageId,
+        expected: Payload,
+        authority: HoldingAccess<Permit>,
+        destination: CopyDelivery,
+    ) -> Result<(), Error> {
+        let id = message.queue();
+        authority
+            .resolve(held)?
+            .check(id, crate::basis::copy::Rights::PULL)?;
+        let state = self.locked(held, id)?;
+        state.open()?;
+        if state.front(id) != Some(message.0) {
+            return Err(Error::Conflict);
+        }
+        let Message::Published(publication) = *state.entry(message.0)? else {
+            return Err(Error::Busy);
+        };
+        match (expected, publication.payload) {
+            (Payload::Inline(_), Payload::Inline(_)) => (),
+            (Payload::Snapshot(a), Payload::Snapshot(b)) if a == b => (),
+            _ => return Err(Error::Conflict),
+        }
+        destination.check(held, id, publication.payload.length())?;
+        publication.deliver(held, message, destination)?;
+        self.locked(held, id).expect("same queue").remove(message.0);
+        Ok(())
+    }
+
     pub(crate) fn published_head(
         &self,
         held: &mut TurnAccess<'_>,

@@ -17,7 +17,7 @@ pub(crate) enum CallResult {
 }
 
 /// Prepaid continuation capacity, in words. Length is checked at construction.
-pub(crate) const RETURN_WORDS: usize = 5;
+pub(crate) const RETURN_WORDS: usize = 7 + crate::basis::copy::INLINE_BYTES.div_ceil(8);
 
 #[derive(Clone, Copy)]
 pub(crate) struct ReturnBuffer {
@@ -27,6 +27,15 @@ pub(crate) struct ReturnBuffer {
 }
 
 impl CallResult {
+    pub(crate) fn body(tag: limen_treaty::reply::Tag, input: &[u64]) -> Self {
+        let mut words = [0; RETURN_WORDS];
+        words[..input.len()].copy_from_slice(input);
+        Self::Buffer(ReturnBuffer {
+            tag,
+            length: input.len() as u8,
+            words,
+        })
+    }
     pub(crate) fn buffer<const N: usize>(tag: limen_treaty::reply::Tag, input: [u64; N]) -> Self {
         const { assert!(N > 0 && N <= RETURN_WORDS && N <= u8::MAX as usize) };
         let mut words = [0; RETURN_WORDS];

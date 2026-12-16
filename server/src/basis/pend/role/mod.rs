@@ -18,14 +18,26 @@ pub(in crate::basis) struct DeriveSeal(());
 /// Service roles exclude the reserved core namespace.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Class {
-    namespace: NonZeroU16,
+    namespace: u16,
     kind: NonZeroU16,
 }
 
 impl Class {
+    pub const RECEIVE: Self = Self {
+        namespace: 0,
+        kind: NonZeroU16::MIN,
+    };
+    pub const DELIVER: Self = Self {
+        namespace: 0,
+        kind: NonZeroU16::new(2).unwrap(),
+    };
+    pub const BRANCH: Self = Self {
+        namespace: 0,
+        kind: NonZeroU16::new(3).unwrap(),
+    };
     pub fn new(namespace: u16, kind: u16) -> Option<Self> {
         Some(Self {
-            namespace: NonZeroU16::new(namespace)?,
+            namespace: NonZeroU16::new(namespace)?.get(),
             kind: NonZeroU16::new(kind)?,
         })
     }
@@ -44,13 +56,19 @@ impl Limit {
     pub const TRANSFER: u8 = 4;
 
     pub fn new(class: Class, distribution: u8) -> Option<Self> {
+        if class.namespace == 0 && distribution & Self::DERIVE != 0 {
+            return None;
+        }
         (distribution & !(Self::SHARE | Self::DERIVE | Self::TRANSFER) == 0).then_some(Self {
             class,
             distribution,
         })
     }
 
-    fn includes(self, requested: Self) -> bool {
+    pub(crate) fn class(self) -> Class {
+        self.class
+    }
+    pub(crate) fn includes(self, requested: Self) -> bool {
         self.class == requested.class && requested.distribution & !self.distribution == 0
     }
 }
@@ -63,7 +81,7 @@ pub struct Target {
 
 /// The original root already identifies the issuer slot and its generation.
 /// The class stays in the resident target and is checked under its Turn.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub struct RolePermit {
     origin: RootRef,
     distribution: u8,

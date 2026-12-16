@@ -61,11 +61,12 @@ pub(crate) enum Decision {
     Done,
     Word(u64),
     Pair([u64; 2]),
+    Body(super::super::delivery::Body),
     Inspected(InspectedRoute),
     Rejected(Rejection),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Rejection {
     Denied = 2,
     Stale = 3,
@@ -97,6 +98,11 @@ impl Decision {
             Self::Word(value) => [tag.encode(), value, 0],
             Self::Pair([a, b]) => [tag.encode(), a, b],
             Self::Done => [tag.encode(), 0, 0],
+            Self::Body(body) => [
+                tag.with_transport(Transport::OutputSize).encode(),
+                core::mem::size_of_val(body.words()) as u64,
+                0,
+            ],
             Self::Inspected(_) => [
                 tag.with_transport(Transport::OutputSize).encode(),
                 InspectRoute::OUTPUT_BYTES,

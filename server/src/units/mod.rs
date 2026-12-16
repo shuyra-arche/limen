@@ -3,6 +3,7 @@
 pub mod arguments;
 pub mod communication;
 pub(crate) mod contract;
+pub mod delivery;
 pub(crate) mod dispatch;
 pub mod execution;
 pub mod loader;

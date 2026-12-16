@@ -57,7 +57,7 @@ pub struct Client<T, O> {
     operation: PhantomData<O>,
 }
 
-impl<T: Transport, O: Operation> Client<T, O> {
+impl<T: Transport, O> Client<T, O> {
     pub fn new(transport: T, description: RouteDescription, next: NonZeroU64) -> Self {
         Self {
             transport,
@@ -76,7 +76,14 @@ impl<T: Transport, O: Operation> Client<T, O> {
     /// Verify both tokens, then inspect and close the description request.
     /// Re-entering recovers the original attempt until absence or closure
     /// is confirmed. A rejected inspection consumes its sequence too.
-    pub fn open(&mut self) -> Result<(), Error> {
+    pub fn open(&mut self) -> Result<(), Error>
+    where
+        O: Operation,
+    {
+        self.open_for(O::CONTRACT)
+    }
+
+    pub(crate) fn open_for(&mut self, contract: u64) -> Result<(), Error> {
         match self.state {
             State::Ready => return Ok(()),
             State::WrongRoute => return Err(Error::WrongRoute),
@@ -85,7 +92,7 @@ impl<T: Transport, O: Operation> Client<T, O> {
                 return Err(Error::WrongState);
             }
             State::ClosingInspection(_) => (),
-            State::Unverified | State::Inspecting(_) => self.inspect()?,
+            State::Unverified | State::Inspecting(_) => self.inspect(contract)?,
         }
         let State::ClosingInspection(outcome) = self.state else {
             return Err(Error::WrongState);
@@ -112,13 +119,13 @@ impl<T: Transport, O: Operation> Client<T, O> {
         Ok(())
     }
 
-    fn inspect(&mut self) -> Result<(), Error> {
+    fn inspect(&mut self, contract: u64) -> Result<(), Error> {
         let route = self.description;
         let mut output = [0; 5];
         let input = InspectRoute::INPUT.map(u64::to_le);
         let sequence = self.sequence.get();
         let frame = if self.state == State::Unverified {
-            if route.contract != O::CONTRACT
+            if route.contract != contract
                 || (route.major, route.minor, route.class) != (1, 0, RouteClass::Business)
             {
                 return Err(Error::WrongRoute);
@@ -163,7 +170,10 @@ impl<T: Transport, O: Operation> Client<T, O> {
 
     /// Reserve this sequence locally before entering the transport. A lost
     /// response must never allow a second Request to replace the original.
-    pub fn request(&mut self, op: O) -> Result<Reply<O::Output>, Error> {
+    pub fn request(&mut self, op: O) -> Result<Reply<O::Output>, Error>
+    where
+        O: Operation,
+    {
         match self.state {
             State::Ready => (),
             State::Exhausted => return Err(Error::Exhausted),
@@ -185,7 +195,10 @@ impl<T: Transport, O: Operation> Client<T, O> {
         self.observe(frame)
     }
 
-    pub fn recall(&mut self, mode: Mode) -> Result<Reply<O::Output>, Error> {
+    pub fn recall(&mut self, mode: Mode) -> Result<Reply<O::Output>, Error>
+    where
+        O: Operation,
+    {
         if !matches!(self.state, State::Requesting(_) | State::Resolved) {
             return Err(Error::WrongState);
         }
@@ -233,13 +246,67 @@ impl<T: Transport, O: Operation> Client<T, O> {
         result
     }
 
-    fn observe(&mut self, frame: Frame<'_>) -> Result<Reply<O::Output>, Error> {
+    fn observe(&mut self, frame: Frame<'_>) -> Result<Reply<O::Output>, Error>
+    where
+        O: Operation,
+    {
         let reply = result::observe(self.receive(frame)?, O::decode)?;
         self.state = match reply.decision {
             Decision::Done(_) | Decision::Rejected(_) | Decision::Failed(_) => State::Resolved,
             Decision::Received | Decision::Admitted => State::Requesting(Publication::Published),
         };
         Ok(reply)
+    }
+
+    /// Buffer calls use the same publication and recovery state as registers.
+    pub(crate) fn exchange(
+        &mut self,
+        input: Option<&[u64]>,
+        output: &mut [u64],
+        validate: impl FnOnce(&[u64]) -> bool,
+    ) -> Result<Reply<usize>, Error> {
+        let sequence = self.sequence.get();
+        let frame = match (self.state, input) {
+            (State::Ready, Some(input)) => {
+                self.state = State::Requesting(Publication::Uncertain);
+                Frame::inspect(self.description.route, sequence, input, output)
+            }
+            (State::Requesting(_) | State::Resolved, None) => {
+                Frame::recall(self.description.receipt, sequence, output)
+            }
+            (State::Exhausted, _) => return Err(Error::Exhausted),
+            _ => return Err(Error::WrongState),
+        };
+        let (tag, [length, reserved]) = self.receive(frame)?;
+        if tag.phase != Phase::Unpublished && matches!(self.state, State::Requesting(_)) {
+            self.state = State::Requesting(Publication::Published)
+        }
+        if reserved != 0 || length % 8 != 0 || length > core::mem::size_of_val(output) as u64 {
+            return Err(Error::Malformed);
+        }
+        let words = &mut output[..(length / 8) as usize];
+        for w in words.iter_mut() {
+            *w = u64::from_le(*w)
+        }
+        let decision = match (tag.phase, &*words) {
+            (Phase::Received, []) => Decision::Received,
+            (Phase::Admitted, []) => Decision::Admitted,
+            (Phase::Done, body) if validate(body) => Decision::Done(body.len()),
+            (Phase::Rejected, [reason, detail]) => {
+                Decision::Rejected(result::reason([*reason, *detail])?)
+            }
+            (Phase::Failed, [reason, detail]) => {
+                Decision::Failed(result::reason([*reason, *detail])?)
+            }
+            _ => return Err(Error::Malformed),
+        };
+        if !matches!(decision, Decision::Received | Decision::Admitted) {
+            self.state = State::Resolved
+        }
+        Ok(Reply {
+            guarantee: tag.guarantee,
+            decision,
+        })
     }
 
     /// Call after consuming the complete business result. Closing a result
