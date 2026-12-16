@@ -163,14 +163,6 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync + 'static> Target<Source
     }
 }
 
-impl<Source: Send + 'static, Permit: Copy + Send + Sync + 'static> Default
-    for Target<Source, Permit>
-{
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 /// Unique actual recipient; it can consent or read only in its own receiver.
 pub struct Receiver<Source: 'static, Permit: 'static>(&'static Target<Source, Permit>);
 
