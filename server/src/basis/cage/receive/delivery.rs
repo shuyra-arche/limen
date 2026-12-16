@@ -121,7 +121,60 @@ impl CageOwner {
         receive: InitialReceive,
         index: usize,
     ) -> Result<InitialDelivery, Error> {
-        let reference = self.0;
+        self.0.initial_delivery(receive, index)
+    }
+}
+
+impl CageLocator {
+    pub(crate) fn reserve_pair(
+        self,
+        held: &mut TurnAccess<'_>,
+        binding: super::BindingRef,
+    ) -> Result<InitialReceive, Error> {
+        let receipt = self.source_state(held, Some(binding))?.reserve(
+            self.id(),
+            super::Audience::Binding(binding.local()),
+            super::Shape::Initial(2),
+        )?;
+        Ok(InitialReceive { receipt, count: 2 })
+    }
+    /// Construct only the two opaque positions. The founding Turn still
+    /// checks the original group, audience and both reserved handles.
+    pub(crate) fn pair_positions(
+        self,
+        receive: InitialReceive,
+    ) -> Result<[InitialDelivery; 2], Error> {
+        if receive.receipt.cage != self.id() || receive.count != 2 {
+            return Err(Error::TypeMismatch);
+        }
+        Ok([0, 1].map(|index| InitialDelivery {
+            reference: self,
+            receive,
+            index,
+        }))
+    }
+    pub(crate) fn pending_pair(
+        self,
+        held: &mut TurnAccess<'_>,
+        receive: InitialReceive,
+    ) -> Result<[LocalHandle; 2], Error> {
+        if receive.receipt.cage != self.id() {
+            return Err(Error::StaleReceive);
+        }
+        let group = InitialDelivery {
+            reference: self,
+            receive,
+            index: 0,
+        }
+        .group(self.locked(held)?)?;
+        group.as_slice().try_into().map_err(|_| Error::TypeMismatch)
+    }
+    pub(crate) fn initial_delivery(
+        &self,
+        receive: InitialReceive,
+        index: usize,
+    ) -> Result<InitialDelivery, Error> {
+        let reference = *self;
         if receive.receipt.cage != reference.id() {
             return Err(Error::StaleReceive);
         }

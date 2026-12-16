@@ -1,0 +1,513 @@
+//! Real Cage/Queue and authority ledgers. The dispatcher and native entry
+//! are outside this fixture. Each call starts at the joint business Turn.
+use super::*;
+use crate::{
+    basis::{
+        cage::{CageOwner, CageStorage, ObjectSlot},
+        copy::{Limits, Queue, Rights},
+        pend::{
+            HoldingSlot, RootSupply,
+            role::{Issuer, Limit, RolePermit},
+        },
+        unit::{KernelProfile, Stacks, UnitRecord, Units},
+    },
+    cross::{continuation::UnitPool, holding::CageSource},
+    units::delivery::{Messages, Roles, Subject},
+    utils::{
+        allocator::fund_pend_pool,
+        sync::{local, treaty::TurnMode::Fast},
+    },
+};
+use limen_treaty::units::delivery::{CAGE, COPY};
+use std::boxed::Box;
+
+fn resident<T>(v: T) -> &'static mut T {
+    Box::leak(Box::new(v))
+}
+fn cage() -> CageOwner {
+    resident(CageStorage::new()).create().unwrap()
+}
+extern "C" fn unused(_: *const ()) -> ! {
+    unreachable!()
+}
+
+fn issue(
+    records: &'static crate::basis::pend::PendPool<RolePermit>,
+    home: &CageOwner,
+    holder: &CageOwner,
+    class: Class,
+    bits: u8,
+) -> (Published<Target>, Role, crate::basis::pend::BranchRevoker) {
+    let limit = Limit::new(class, bits).unwrap();
+    let init = holder.reserve_initial(1).unwrap();
+    let (object, revoker) = resident(Issuer::new(limit))
+        .publish(home.directory(), records, holder, init, limit, Fast)
+        .unwrap();
+    let handle = holder
+        .receipts()
+        .initial_result(init)
+        .unwrap()
+        .unwrap()
+        .as_slice()[0];
+    holder.receipts().forget(init).unwrap();
+    let access = CageSource::from_owner(holder)
+        .discover_holding::<RolePermit>(handle)
+        .unwrap()
+        .0;
+    (object, access, revoker)
+}
+
+#[test]
+fn independent_histories_survive_receive_reuse_and_reject_wrong_roots_and_routes() {
+    local::supply::<48>();
+    let units = Units::new(
+        resident(Stacks::<1>::new()),
+        resident([UnitRecord::EMPTY]),
+        unused,
+    );
+    let origin = units.vacant().unwrap().binding();
+    let units = resident(UnitPool::new(units, KernelProfile::Direct));
+    let (sender, receiver, home, resources) = (cage(), cage(), cage(), cage());
+    let funded = fund_pend_pool::<RolePermit>();
+    let records = funded.supply;
+    let issue = |home, holder, class, bits| issue(records, home, holder, class, bits);
+    let (receive, r, _) = issue(&home, &receiver, Class::RECEIVE, 0);
+    let (branch, b, _) = issue(&home, &receiver, Class::BRANCH, 0);
+    let (deliver, d, revoke) = issue(&home, &sender, Class::DELIVER, 1);
+    let class = Class::new(0x501, 1).unwrap();
+    let (target, s, _) = issue(&resources, &sender, class, 7);
+    let (_, stranger, _) = issue(&resources, &sender, Class::DELIVER, 0);
+    let mut work = TurnWorkspace::<2>::new();
+    let mut plan = work.plan();
+    sender.reference().plan(&mut plan);
+    receiver.reference().plan(&mut plan);
+    let (a, z) = plan
+        .acquire(Fast, |held| {
+            (
+                sender.reference().bind(held).unwrap(),
+                receiver.reference().bind(held).unwrap(),
+            )
+        })
+        .unwrap();
+    let qfund = fund_pend_pool::<copy::Permit>();
+    let q = &*resident(Queue::<1>::new());
+    let (qowner, pull, _) = q
+        .create(Limits {
+            message_bytes: 8,
+            queued_bytes: 8,
+        })
+        .unwrap()
+        .publish_in(
+            resources.directory(),
+            resident(ObjectSlot::new()),
+            Rights::ALL,
+            RootSupply::new(qfund.supply, resident(HoldingSlot::new())),
+            Fast,
+        )
+        .map_err(|(_, e)| e)
+        .unwrap();
+    let id = qowner.id();
+    let p = Provider::<1, 1, 1>::new(
+        units,
+        &receiver,
+        Roles {
+            receive,
+            branch,
+            deliver,
+        },
+        Some(Subject {
+            identity: [10, 11],
+            class,
+            target,
+            records,
+        }),
+        Some(Messages {
+            identity: [9, 8],
+            queue: q,
+            id,
+            identify: |_, _| Some(([15, 16], [17, 18])),
+        }),
+        None,
+    )
+    .unwrap();
+
+    let run = |contract, words: &[u64], role: Role, operand: Operand, seq, head| {
+        let command = Command::capture(contract, words).unwrap();
+        let (cage, binding) = if role == r {
+            (receiver.reference(), z.proof())
+        } else {
+            (sender.reference(), a.proof())
+        };
+        let domain = if contract == CAGE {
+            Domain::Cage
+        } else {
+            Domain::Copy
+        };
+        let mut work = TurnWorkspace::<40>::new();
+        let mut pins = [const { None }; 16];
+        let mut plan = work.plan_with_pins(&mut pins);
+        p.owner.plan(&mut plan);
+        plan.include(&p.receives);
+        plan.include(&p.history(domain).0);
+        p.authority(command).0.plan_role(&mut plan);
+        role.plan(&mut plan).unwrap();
+        p.roles.branch.plan_role(&mut plan);
+        q.plan(&mut plan);
+        p.subject.as_ref().unwrap().target.plan_role(&mut plan);
+        records.plan_publication(&mut plan);
+        match operand {
+            Operand::Pair(..) => unreachable!(),
+            Operand::Role(h) => h.plan(&mut plan).unwrap(),
+            Operand::Queue(h) => h.plan(&mut plan).unwrap(),
+            _ => (),
+        }
+        plan.acquire(Fast, |held| {
+            p.apply(
+                held,
+                domain,
+                cage,
+                binding,
+                origin,
+                RequestKey {
+                    route: [contract, 42],
+                    sequence: seq,
+                },
+                command,
+                role,
+                operand,
+                head,
+            )
+        })
+        .unwrap()
+    };
+    let reserve = |seq| {
+        run(
+            CAGE,
+            &[1, 0, 1, 2, 1, 3, 1, 10, 11, 3, 0x501, 1, 7],
+            r,
+            Operand::Role(b),
+            seq,
+            None,
+        )
+    };
+    let inspect = |key, hi, seq, op| {
+        run(
+            CAGE,
+            &[op, 0, 2, key, CAGE, hi, seq],
+            d,
+            Operand::None,
+            31,
+            None,
+        )
+    };
+    let read = |key, op| run(CAGE, &[op, 0, 1, key], r, Operand::None, 30, None);
+    let grant = |key, mode, seq| {
+        run(
+            CAGE,
+            &[2, 0, 7, 1, key, mode, 0],
+            d,
+            Operand::Role(s),
+            seq,
+            None,
+        )
+    };
+    assert!(matches!(reserve(1), Ok(Decision::Word(1))));
+    assert_eq!(grant(1, 3, 2).err(), Some(Rejection::Denied));
+    assert!(matches!(grant(1, 1, 3), Ok(Decision::Word(1))));
+    let Ok(Decision::Body(body)) = read(1, 6) else {
+        panic!()
+    };
+    assert_eq!(body.words()[..2], [2, 8]);
+    assert!(matches!(read(1, 7), Ok(Decision::Done)));
+    assert!(matches!(reserve(4), Ok(Decision::Word(2))));
+    assert_eq!(grant(2, 1, 5).err(), Some(Rejection::Capacity));
+    assert_eq!(inspect(1, 43, 3, 8).err(), Some(Rejection::Stale));
+    assert_eq!(inspect(2, 42, 3, 8).err(), Some(Rejection::Stale));
+    assert_eq!(
+        run(
+            CAGE,
+            &[8, 0, 2, 1, CAGE, 42, 3],
+            stranger,
+            Operand::None,
+            7,
+            None
+        )
+        .err(),
+        Some(Rejection::Denied)
+    );
+    assert_eq!(
+        run(COPY, &[6, 0, 2, 1, CAGE, 42, 3], d, Operand::None, 7, None).err(),
+        Some(Rejection::Stale)
+    );
+    assert!(matches!(inspect(1,42,3,8),Ok(Decision::Body(v)) if v.words()==[2,8,1]));
+    assert!(matches!(inspect(1, 42, 3, 9), Ok(Decision::Done)));
+    assert!(matches!(
+        run(
+            CAGE,
+            &[2, 0, 7, 1, 2, 2, 1, 3, 0x501, 1, 0],
+            d,
+            Operand::Role(s),
+            8,
+            None
+        ),
+        Ok(Decision::Word(1))
+    ));
+    assert_eq!(inspect(1, 42, 3, 8).err(), Some(Rejection::Stale));
+    assert!(matches!(read(2, 7), Ok(Decision::Done)));
+
+    let reserved = q.reserve(id, pull, 3, Fast).unwrap();
+    q.publish(reserved, pull, b"abc", Fast).unwrap();
+    let (message, publication) = q.discover_head(id).unwrap();
+    let head = Head {
+        message,
+        payload: publication.payload,
+        producer: publication.producer,
+    };
+    assert!(matches!(
+        run(
+            CAGE,
+            &[1, 0, 1, 2, 3, 9, 8, 8],
+            r,
+            Operand::Role(b),
+            9,
+            None
+        ),
+        Ok(Decision::Word(3))
+    ));
+    assert!(matches!(
+        run(
+            COPY,
+            &[5, 0, 7, 2, 3],
+            d,
+            Operand::Queue(pull),
+            10,
+            Some(head)
+        ),
+        Ok(Decision::Word(1))
+    ));
+    assert!(matches!(
+        run(
+            COPY,
+            &[7, 0, 2, 3, COPY, 42, 10],
+            d,
+            Operand::None,
+            11,
+            None
+        ),
+        Ok(Decision::Done)
+    ));
+    assert!(matches!(read(3,6),Ok(Decision::Body(v)) if v.words()==[2,48,15,16,17,18,3,0x636261]));
+    assert!(matches!(read(3, 7), Ok(Decision::Done)));
+    assert!(!p.advance_history(Domain::Cage).unwrap());
+    revoke.revoke().unwrap();
+    assert!(p.advance_history(Domain::Cage).unwrap());
+    assert!(!p.advance_history(Domain::Cage).unwrap());
+}
+
+#[test]
+fn open_checks_the_exact_request_before_founding_both_route_roots() {
+    use crate::{
+        basis::unit::Origin,
+        cross::continuation::{ExecutionEntry, KernelBinding, UserProgram},
+        units::{delivery::Opening, request::RouteSlot},
+    };
+    use limen_treaty::units::delivery::OPEN;
+    local::supply::<48>();
+    let (sender, receiver, home, roles) = (cage(), cage(), cage(), cage());
+    let funded = fund_pend_pool::<RolePermit>();
+    let grants = fund_pend_pool::<Grant>();
+    let records = funded.supply;
+    let (receive, r, _) = issue(records, &home, &receiver, Class::RECEIVE, 0);
+    let (branch, b, _) = issue(records, &home, &receiver, Class::BRANCH, 0);
+    let (deliver, d, _) = issue(records, &home, &sender, Class::DELIVER, 0);
+    let (provision, sp, _) = issue(records, &roles, &sender, Class::new(0x1000, 1).unwrap(), 0);
+    let (target, st, _) = issue(records, &roles, &sender, Class::new(0x1000, 2).unwrap(), 0);
+    let mut work = TurnWorkspace::<2>::new();
+    let mut plan = work.plan();
+    sender.reference().plan(&mut plan);
+    receiver.reference().plan(&mut plan);
+    let (from, to) = plan
+        .acquire(Fast, |held| {
+            (
+                sender.reference().bind(held).unwrap(),
+                receiver.reference().bind(held).unwrap(),
+            )
+        })
+        .unwrap();
+    let proof = to.proof();
+    // No execution or MMU access. The live binding and its audience are real.
+    let mut units = Units::new(
+        resident(Stacks::<1>::resident(resident([
+            metal::processor::treaty::Stack::new(),
+        ]))),
+        resident([UnitRecord::EMPTY]),
+        unused,
+    );
+    let unit = units.vacant().unwrap();
+    let mut binding = KernelBinding::new(
+        ExecutionEntry::User8004(UserProgram {
+            initial: None,
+            route: None,
+            image: metal::processor::treaty::user::Image {
+                entry: 4096,
+                stack: 16384,
+                arguments: 8192,
+                argument_count: 0,
+                executable: (4096, 8192),
+                writable_stack: (12288, 16384),
+                readonly: (8192, 12288),
+            },
+        }),
+        None,
+    );
+    binding.cage = Some(to);
+    units
+        .publish(unit, binding, Origin::default())
+        .map_err(|(_, e)| e)
+        .unwrap();
+    let units = resident(UnitPool::new(units, KernelProfile::Direct));
+    let p = Provider::<1, 1, 1>::new(
+        units,
+        &receiver,
+        Roles {
+            receive,
+            branch,
+            deliver,
+        },
+        None,
+        None,
+        Some(Opening {
+            domain: Domain::Cage,
+            provision,
+            target,
+            unit,
+            issuer: resident(cage()),
+            slot: resident(RouteSlot::new()),
+            records: grants.supply,
+        }),
+    )
+    .unwrap();
+    let namespace = p.routes(Domain::Cage).supply.namespace();
+    let run = |words: &[u64], role: Role, operand: Operand, seq| {
+        let command = Command::capture(CAGE, words).unwrap();
+        let (cage, binding) = if role == r {
+            (receiver.reference(), proof)
+        } else {
+            (sender.reference(), from.proof())
+        };
+        let mut work = TurnWorkspace::<48>::new();
+        let mut pins = [const { None }; 16];
+        let mut plan = work.plan_with_pins(&mut pins);
+        plan.include(&units.state);
+        p.owner.plan(&mut plan);
+        plan.include(&p.receives);
+        p.authority(command).0.plan_role(&mut plan);
+        role.plan(&mut plan).unwrap();
+        p.roles.branch.plan_role(&mut plan);
+        b.plan_authority(&mut plan).unwrap();
+        p.plan_open(Domain::Cage, &mut plan).unwrap();
+        sp.plan_authority(&mut plan).unwrap();
+        st.plan_authority(&mut plan).unwrap();
+        plan.acquire(Fast, |held| {
+            p.apply(
+                held,
+                Domain::Cage,
+                cage,
+                binding,
+                unit.binding(),
+                RequestKey {
+                    route: [1, namespace],
+                    sequence: seq,
+                },
+                command,
+                role,
+                operand,
+                None,
+            )
+        })
+        .unwrap()
+    };
+    let reserve = [
+        1,
+        0,
+        1,
+        2,
+        2,
+        1,
+        namespace,
+        CAGE,
+        1 << 16,
+        OPEN,
+        8,
+        0,
+        2,
+        2,
+        0,
+        3,
+        0x1000,
+        4,
+        0,
+        2,
+        1,
+        3,
+        0x1000,
+        11,
+        0,
+    ];
+    for i in [14, 20, 23, 24] {
+        let mut wrong = reserve;
+        wrong[i] ^= 1;
+        assert!(Command::capture(CAGE, &wrong).is_err());
+    }
+    let mut wrong = reserve;
+    wrong[6] = namespace + 1;
+    assert_eq!(
+        run(&wrong, r, Operand::Role(b), 1).err(),
+        Some(Rejection::Denied)
+    );
+    assert!(matches!(
+        run(&reserve, r, Operand::Role(b), 2),
+        Ok(Decision::Word(1))
+    ));
+    let open = [OPEN, 0, 1, 2, 1, 3, 1];
+    assert_eq!(
+        run(&open, d, Operand::Pair(sp, st), 7).err(),
+        Some(Rejection::Denied)
+    );
+    assert_eq!(
+        run(&open, d, Operand::Pair(st, sp), 8).err(),
+        Some(Rejection::Denied)
+    );
+    assert!(p.take_opened().unwrap().is_none());
+    let read = || run(&[6, 0, 1, 1], r, Operand::None, 4);
+    assert!(matches!(read(),Ok(Decision::Body(v)) if v.words()==[1,0]));
+    let Ok(Decision::Pair(id)) = run(&open, d, Operand::Pair(sp, st), 8) else {
+        panic!()
+    };
+    let access = p.take_opened().unwrap().unwrap();
+    assert_eq!(access.id().words(), id);
+    assert!(p.take_opened().unwrap().is_none());
+    let Ok(Decision::Body(body)) = read() else {
+        panic!()
+    };
+    assert_eq!(body.words()[..3], [2, 24, 2]);
+    let words = &body.words()[3..];
+    assert_ne!(words[0], words[1]);
+    assert!(matches!(
+        run(&[7, 0, 1, 1], r, Operand::None, 5),
+        Ok(Decision::Done)
+    ));
+    let mut work = TurnWorkspace::<1>::new();
+    let mut plan = work.plan();
+    p.owner.plan(&mut plan);
+    plan.acquire(Fast, |held| {
+        for &word in words {
+            let h = p
+                .owner
+                .wire_handle(held, Handle::from_word(word).unwrap(), Some(proof))
+                .unwrap();
+            p.owner.holding::<Grant>(held, h, Some(proof)).unwrap();
+        }
+    })
+    .unwrap();
+}

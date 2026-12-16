@@ -4,6 +4,7 @@ use crate::model::Handle;
 mod spec;
 pub use spec::{Initial, Limit, Scope, Spec, Target, Template};
 
+pub const OPEN: u64 = 65280;
 pub const CAGE: u64 = 0x100f;
 pub const COPY: u64 = 0x1007;
 pub const MAX_INPUT_WORDS: usize = 4 + 9 + 32 * 11;
@@ -47,6 +48,7 @@ pub enum Mode {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Call<'a> {
+    Open(Handle, Handle, u64, Address),
     Reserve(Handle, Handle, Spec<'a>),
     Deliver(Handle, Address, Mode),
     Cancel(Address),
@@ -63,6 +65,13 @@ impl<'a> Call<'a> {
             return Err(Invalid);
         };
         match (contract, op, args) {
+            (CAGE | COPY, OPEN, [provision, target, class @ (1 | 2), h, k]) => Ok(Self::Open(
+                handle(*provision)?,
+                handle(*target)?,
+                *class,
+                Address::decode(*h, *k)?,
+            )),
+            (CAGE | COPY, OPEN, _) => Err(Invalid),
             (CAGE, 1, [receiver, branch, spec @ ..]) => Ok(Self::Reserve(
                 handle(*receiver)?,
                 handle(*branch)?,

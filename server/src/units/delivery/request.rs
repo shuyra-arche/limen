@@ -27,6 +27,7 @@ use metal::processor::treaty::DispatchSet;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Operand {
+    Pair(Role, Role),
     Role(Role),
     Queue(HoldingAccess<copy::Permit>),
     None,
@@ -59,6 +60,7 @@ fn inputs(
             .map_err(reject_cage)?,
         role: role(held, command.authority())?,
         operand: match command {
+            Command::Open(p, t, _) => Operand::Pair(role(held, p)?, role(held, t)?),
             Command::Reserve(_, h, _) | Command::Deliver(h, ..) => Operand::Role(role(held, h)?),
             Command::Pull(h, _) => {
                 let handle = local(held, h)?;
@@ -73,7 +75,7 @@ fn inputs(
 struct Head {
     message: copy::MessageId,
     payload: copy::Payload,
-    exports: Exports,
+    producer: copy::ProducerId,
 }
 impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
     fn authority(&self, command: Command) -> (&Published<Target>, Class) {
@@ -94,6 +96,10 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
         dispatchers: &DispatchSet<Occupancy>,
     ) -> Result<bool, DispatchError> {
         let routes = self.routes(domain);
+        // One bounded reclamation step per domain, even without a new Call.
+        // A temporarily busy reaper cannot block an existing return.
+        let retired = self.advance_history(domain).unwrap_or(false);
+        let reaped = self.advance_receives().unwrap_or(false);
         let mut committed = false;
         if let Some(pending @ (_, request)) = routes.pending_call(route, room, dispatchers)? {
             committed = match request.operation {
@@ -104,7 +110,7 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
                 _ => return Err(crate::units::request::Error::Denied.into()),
             };
         }
-        Ok(routes.deliver_call(route, room, dispatchers)? || committed)
+        Ok(routes.deliver_call(route, room, dispatchers)? || committed || retired || reaped)
     }
 
     fn commit(
@@ -125,8 +131,8 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
             let binding = routes.call_cage(held, request.call.unit(), request.cage)?;
             inputs(held, request, binding, command)
         })?;
-        let mut work = TurnWorkspace::<{ 3 * pend::HOLDING_TURNS + 18 }>::new();
-        let mut pins = [const { None }; 3 * pend::HOLDING_PINS];
+        let mut work = TurnWorkspace::<{ 4 * pend::HOLDING_TURNS + 18 }>::new();
+        let mut pins = [const { None }; 4 * pend::HOLDING_PINS];
         let mut plan = work.plan_with_pins(&mut pins);
         route.plan_call(&mut plan);
         request.cage.plan(&mut plan);
@@ -138,7 +144,7 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
         let found = found.and_then(|v| {
             v.route.plan_authority(&mut plan).map_err(reject_pend)?;
             v.role.plan(&mut plan).map_err(reject_pend)?;
-            let mut head = None;
+            let mut head = Ok(None);
             if !matches!(
                 command,
                 Command::InspectDelivery(..) | Command::ForgetDelivery(..)
@@ -146,14 +152,19 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
                 self.owner.plan(&mut plan);
                 plan.include(&self.receives);
             }
-            if class == Class::DELIVER {
+            if class == Class::DELIVER && !matches!(command, Command::Open(..)) {
                 plan.include(&history.0)
             }
             match (command, v.operand) {
+                (Command::Open(..), Operand::Pair(p, t)) => {
+                    self.plan_open(domain, &mut plan)?;
+                    p.plan_authority(&mut plan).map_err(reject_pend)?;
+                    t.plan_authority(&mut plan).map_err(reject_pend)?;
+                }
                 (Command::Reserve(_, _, terms), Operand::Role(branch)) => {
                     self.roles.branch.plan_role(&mut plan);
                     branch.plan_authority(&mut plan).map_err(reject_pend)?;
-                    if !matches!(terms, Terms::Grant(..)) {
+                    if matches!(terms, Terms::Bytes(..) | Terms::Payload(..)) {
                         self.messages
                             .as_ref()
                             .ok_or(Rejection::Unsupported)?
@@ -172,37 +183,30 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
                 (Command::Pull(_, address), Operand::Queue(source)) => {
                     let messages = self.messages.as_ref().ok_or(Rejection::Unsupported)?;
                     source.plan_authority(&mut plan).map_err(reject_pend)?;
-                    let destination = self
-                        .receives
-                        .acquire(|table| table.get(address.key))
-                        .map_err(Rejection::from)??
-                        .destination;
-                    let Destination::Copy(destination) = destination else {
-                        return Err(Rejection::Denied);
-                    };
                     messages.queue.plan(&mut plan);
-                    let (message, publi) = messages
-                        .queue
-                        .discover_head(messages.id)
-                        .map_err(reject_copy)?;
-                    if let copy::Payload::Snapshot(p) = publi.payload {
-                        p.plan_delivery(&mut plan, destination.wants_bytes())
+                    head = (|| {
+                        let destination = self
+                            .receives
+                            .acquire(|table| table.get(address.key))
+                            .map_err(Rejection::from)??
+                            .destination;
+                        let Destination::Copy(destination) = destination else {
+                            return Err(Rejection::Denied);
+                        };
+                        let (message, publi) = messages
+                            .queue
+                            .discover_head(messages.id)
                             .map_err(reject_copy)?;
-                    }
-                    let (id, producer) =
-                        (messages.identify)(message, publi.producer).ok_or(Rejection::Stale)?;
-                    if id == [0, 0] || producer == [0, 0] {
-                        return Err(Rejection::Stale);
-                    }
-                    head = Some(Head {
-                        message,
-                        payload: publi.payload,
-                        exports: Exports {
-                            message: id,
-                            producer,
-                            handles: [0; 2],
-                        },
-                    });
+                        if let copy::Payload::Snapshot(p) = publi.payload {
+                            p.plan_delivery(&mut plan, destination.wants_bytes())
+                                .map_err(reject_copy)?;
+                        }
+                        Ok(Some(Head {
+                            message,
+                            payload: publi.payload,
+                            producer: publi.producer,
+                        }))
+                    })();
                 }
                 _ => (),
             }
@@ -215,150 +219,206 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
                 if inputs(held, request, binding, command)? != v {
                     return Err(Rejection::Stale);
                 }
-                owner.role_held(held, v.role, class).map_err(reject_cage)?;
-                if class == Class::RECEIVE && request.cage != self.owner {
-                    return Err(Rejection::Denied);
+                // Do not disclose destination or head discovery errors to an
+                // unauthorised caller. The joint Turn revalidates the effect.
+                if let Operand::Queue(source) = v.operand {
+                    owner.role_held(held, v.role, class).map_err(reject_cage)?;
+                    let messages = self.messages.as_ref().ok_or(Rejection::Unsupported)?;
+                    source
+                        .resolve(held)
+                        .map_err(reject_pend)?
+                        .check(messages.id, copy::Rights::PULL)
+                        .map_err(reject_copy)?;
                 }
                 let key = RequestKey {
                     route: route.id().words(),
                     sequence,
                 };
-                let decision = match (command, v.operand) {
-                    (Command::Reserve(_, _, terms), Operand::Role(branch)) => {
-                        self.roles
-                            .branch
-                            .role_held(held, branch, Class::BRANCH)
-                            .map_err(reject_cage)?;
-                        self.reserve(held, binding, terms)?
-                    }
-                    (
-                        Command::InspectReceive(_) | Command::ForgetReceive(_) | Command::Cancel(_),
-                        _,
-                    ) => self.receipt(held, binding, command)?,
-                    (Command::InspectDelivery(a, k) | Command::ForgetDelivery(a, k), _) => {
-                        let forget = matches!(command, Command::ForgetDelivery(..));
-                        history.inspect(held, v.role, a.key, k, forget)?;
-                        if forget {
-                            Decision::Done
-                        } else {
-                            Decision::Body(Body::new(&[2, 8, 1]))
-                        }
-                    }
-                    (Command::Deliver(_, address, _) | Command::Pull(_, address), _) => {
-                        let entry = held.access(&self.receives).unwrap().get(address.key)?;
-                        let original = Original {
-                            key: address.key,
-                            request: key,
-                            binding: request.call.unit().binding(),
-                            receive: entry.destination.receive(),
-                        };
-                        let exports = history.publish(held, v.role, original, |held| {
-                            match (command, v.operand, entry.destination) {
-                                (
-                                    Command::Deliver(_, _, action),
-                                    Operand::Role(source),
-                                    Destination::Grant(receive, ceiling),
-                                ) => {
-                                    let subject =
-                                        self.subject.as_ref().ok_or(Rejection::Unsupported)?;
-                                    let limit = subject
-                                        .target
-                                        .role_held(held, source, subject.class)
-                                        .map_err(reject_cage)?;
-                                    let output = match action {
-                                        Action::Derive(child) => child,
-                                        _ => limit,
-                                    };
-                                    if !ceiling.includes(output) {
-                                        return Err(Rejection::Denied);
-                                    }
-                                    let destination = self
-                                        .owner
-                                        .grant_destination(held, receive)
-                                        .map_err(reject_cage)?;
-                                    self.owner.check_exports(held, 1).map_err(reject_cage)?;
-                                    let handle = match action {
-                                        Action::Derive(child) => {
-                                            v.role
-                                                .check_joint_edges(held, source)
-                                                .map_err(reject_pend)?;
-                                            subject
-                                                .target
-                                                .derive_role_held(
-                                                    held,
-                                                    source,
-                                                    subject.class,
-                                                    destination,
-                                                    child,
-                                                    subject.records,
-                                                )
-                                                .map_err(reject_cage)?
-                                                .0
-                                        }
-                                        Action::Share | Action::Transfer => subject
-                                            .target
-                                            .deliver_role_held(
-                                                held,
-                                                source,
-                                                subject.class,
-                                                destination,
-                                                if action == Action::Share {
-                                                    DeliveryMode::Share
-                                                } else {
-                                                    DeliveryMode::Transfer
-                                                },
-                                            )
-                                            .map_err(reject_cage)?,
-                                    };
-                                    Ok(Exports {
-                                        handles: [
-                                            self.owner.export_installed(held, handle).word(),
-                                            0,
-                                        ],
-                                        ..Exports::default()
-                                    })
-                                }
-                                (
-                                    Command::Pull(..),
-                                    Operand::Queue(source),
-                                    Destination::Copy(destination),
-                                ) => {
-                                    let Head {
-                                        message,
-                                        payload,
-                                        mut exports,
-                                    } = head.ok_or(Rejection::Stale)?;
-                                    if !destination.wants_bytes() {
-                                        self.owner.check_exports(held, 2).map_err(reject_cage)?
-                                    }
-                                    self.messages
-                                        .as_ref()
-                                        .unwrap()
-                                        .queue
-                                        .pull_held(held, message, payload, source, destination)
-                                        .map_err(reject_copy)?;
-                                    if !destination.wants_bytes() {
-                                        let (_, _, handles) = destination
-                                            .read_bound(held, entry.binding)
-                                            .expect("original bound delivery");
-                                        exports.handles = handles
-                                            .expect("delivered pair")
-                                            .map(|h| self.owner.export_installed(held, h).word());
-                                    }
-                                    Ok(exports)
-                                }
-                                _ => Err(Rejection::Denied),
-                            }
-                        })?;
-                        held.access(&self.receives)
-                            .unwrap()
-                            .publish(address.key, exports);
-                        Decision::Word(1)
-                    }
-                    _ => return Err(Rejection::Denied),
-                };
-                Ok(Admission::Immediate(decision))
+                self.apply(
+                    held,
+                    domain,
+                    request.cage,
+                    binding,
+                    request.call.unit().binding(),
+                    key,
+                    command,
+                    v.role,
+                    v.operand,
+                    head?,
+                )
+                .map(Admission::Immediate)
             })
         })?
     }
+
+    fn apply(
+        &self,
+        held: &mut TurnAccess<'_>,
+        domain: Domain,
+        cage: crate::basis::cage::CageLocator,
+        binding: BindingRef,
+        origin: crate::basis::unit::ExecutionBindingId,
+        key: RequestKey,
+        command: Command,
+        role: Role,
+        operand: Operand,
+        head: Option<Head>,
+    ) -> Result<Decision, Rejection> {
+        let history = self.history(domain);
+        let (owner, class) = self.authority(command);
+        owner.role_held(held, role, class).map_err(reject_cage)?;
+        if class == Class::RECEIVE && cage != self.owner {
+            return Err(Rejection::Denied);
+        }
+        let decision = match (command, operand) {
+            (Command::Open(_, _, address), Operand::Pair(p, t)) => {
+                self.open_held(held, domain, key, address.key, p, t)?
+            }
+
+            (Command::Reserve(_, _, terms), Operand::Role(branch)) => {
+                self.roles
+                    .branch
+                    .role_held(held, branch, Class::BRANCH)
+                    .map_err(reject_cage)?;
+                self.reserve(held, binding, terms)?
+            }
+            (Command::InspectReceive(_) | Command::ForgetReceive(_) | Command::Cancel(_), _) => {
+                self.receipt(held, binding, command)?
+            }
+            (Command::InspectDelivery(a, k) | Command::ForgetDelivery(a, k), _) => {
+                let forget = matches!(command, Command::ForgetDelivery(..));
+                history.inspect(held, role, a.key, k, forget)?;
+                if forget {
+                    Decision::Done
+                } else {
+                    Decision::Body(Body::new(&[2, 8, 1]))
+                }
+            }
+            (Command::Deliver(_, address, _) | Command::Pull(_, address), _) => {
+                let entry = held.access(&self.receives).unwrap().get(address.key)?;
+                let original = Original {
+                    key: address.key,
+                    request: key,
+                    binding: origin,
+                    receive: entry.destination.receive(),
+                };
+                let exports = history.publish(held, role, original, |held| {
+                    match (command, operand, entry.destination) {
+                        (
+                            Command::Deliver(_, _, action),
+                            Operand::Role(source),
+                            Destination::Grant(receive, ceiling),
+                        ) => {
+                            let subject = self.subject.as_ref().ok_or(Rejection::Unsupported)?;
+                            let limit = subject
+                                .target
+                                .role_held(held, source, subject.class)
+                                .map_err(reject_cage)?;
+                            let output = match action {
+                                Action::Derive(child) => child,
+                                _ => limit,
+                            };
+                            if !ceiling.includes(output) {
+                                return Err(Rejection::Denied);
+                            }
+                            let destination = self
+                                .owner
+                                .grant_destination(held, receive)
+                                .map_err(reject_cage)?;
+                            self.owner.check_exports(held, 1).map_err(reject_cage)?;
+                            let handle = match action {
+                                Action::Derive(child) => {
+                                    role.check_joint_edges(held, source).map_err(reject_pend)?;
+                                    subject
+                                        .target
+                                        .derive_role_held(
+                                            held,
+                                            source,
+                                            subject.class,
+                                            destination,
+                                            child,
+                                            subject.records,
+                                        )
+                                        .map_err(reject_cage)?
+                                        .0
+                                }
+                                Action::Share | Action::Transfer => subject
+                                    .target
+                                    .deliver_role_held(
+                                        held,
+                                        source,
+                                        subject.class,
+                                        destination,
+                                        if action == Action::Share {
+                                            DeliveryMode::Share
+                                        } else {
+                                            DeliveryMode::Transfer
+                                        },
+                                    )
+                                    .map_err(reject_cage)?,
+                            };
+                            Ok(Exports {
+                                handles: [self.owner.export_installed(held, handle).word(), 0],
+                                ..Exports::default()
+                            })
+                        }
+                        (
+                            Command::Pull(..),
+                            Operand::Queue(source),
+                            Destination::Copy(destination),
+                        ) => {
+                            let Head {
+                                message,
+                                payload,
+                                producer,
+                            } = head.ok_or(Rejection::Stale)?;
+                            let messages = self.messages.as_ref().ok_or(Rejection::Unsupported)?;
+                            source
+                                .resolve(held)
+                                .map_err(reject_pend)?
+                                .check(messages.id, copy::Rights::PULL)
+                                .map_err(reject_copy)?;
+                            let (id, producer) =
+                                (messages.identify)(message, producer).ok_or(Rejection::Stale)?;
+                            if id == [0, 0] || producer == [0, 0] {
+                                return Err(Rejection::Stale);
+                            }
+                            let mut exports = Exports {
+                                message: id,
+                                producer,
+                                handles: [0; 2],
+                            };
+                            if !destination.wants_bytes() {
+                                self.owner.check_exports(held, 2).map_err(reject_cage)?
+                            }
+                            messages
+                                .queue
+                                .pull_held(held, message, payload, source, destination)
+                                .map_err(reject_copy)?;
+                            if !destination.wants_bytes() {
+                                let (_, _, handles) = destination
+                                    .read_bound(held, entry.binding)
+                                    .expect("original bound delivery");
+                                exports.handles = handles
+                                    .expect("delivered pair")
+                                    .map(|h| self.owner.export_installed(held, h).word());
+                            }
+                            Ok(exports)
+                        }
+                        _ => Err(Rejection::Denied),
+                    }
+                })?;
+                held.access(&self.receives)
+                    .unwrap()
+                    .publish(address.key, exports);
+                Decision::Word(1)
+            }
+            _ => return Err(Rejection::Denied),
+        };
+
+        Ok(decision)
+    }
 }
+#[cfg(test)]
+#[path = "../../../tests/units/delivery.rs"]
+mod tests;

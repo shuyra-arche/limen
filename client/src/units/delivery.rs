@@ -4,7 +4,7 @@ use crate::{Client, Error, Reply, transport::Transport};
 use core::num::NonZeroU64;
 use limen_treaty::{
     start::RouteDescription,
-    units::delivery::{CAGE, COPY, Call, Disposition, MAX_INPUT_WORDS, Receipt, RequestKey},
+    units::delivery::{CAGE, COPY, Call, Disposition, MAX_INPUT_WORDS, OPEN, Receipt, RequestKey},
 };
 
 pub type Cage<T> = Delivery<T, CAGE>;
@@ -64,6 +64,7 @@ impl<T: Transport, const C: u64> Delivery<T, C> {
     }
     fn valid(op: u64, body: &[u64]) -> bool {
         match (C, op, body) {
+            (CAGE | COPY, OPEN, [lo, hi]) => [*lo, *hi] != [0, 0],
             (CAGE, 1, [key]) => *key != 0,
             (CAGE, 2, [1])
             | (COPY, 5, [1])

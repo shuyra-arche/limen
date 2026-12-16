@@ -3,7 +3,7 @@
 use super::{Provider, capture::Terms};
 use crate::{
     basis::{
-        cage::{BindingRef, CopyDelivery, LocalReceive},
+        cage::{BindingRef, CopyDelivery, InitialReceive, LocalReceive},
         copy,
         pend::role::Limit,
         unit::RETURN_WORDS,
@@ -11,7 +11,7 @@ use crate::{
     units::request::{Decision, Rejection, reject_cage},
     utils::sync::treaty::TurnAccess,
 };
-use limen_treaty::units::delivery::Identity;
+use limen_treaty::units::delivery::{Identity, RequestKey};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Body {
@@ -67,12 +67,14 @@ impl Body {
 
 #[derive(Clone, Copy)]
 pub(super) enum Destination {
+    Open(InitialReceive, RequestKey),
     Grant(LocalReceive, Limit),
     Copy(CopyDelivery),
 }
 impl Destination {
     pub fn receive(self) -> LocalReceive {
         match self {
+            Self::Open(r, _) => r.into(),
             Self::Grant(r, _) => r,
             Self::Copy(d) => d.identity(),
         }
@@ -147,6 +149,15 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
             .ok_or(Rejection::Capacity)?;
         let key = table.last.checked_add(1).ok_or(Rejection::Capacity)?;
         let destination = match terms {
+            Terms::Open(contract, request) => {
+                self.check_open(contract, request)?;
+                Destination::Open(
+                    self.owner
+                        .reserve_pair(held, binding)
+                        .map_err(reject_cage)?,
+                    request,
+                )
+            }
             Terms::Grant(id, modes, limit) => {
                 let subject = self.subject.as_ref().ok_or(Rejection::Unsupported)?;
                 if subject.identity != id || subject.class != limit.class() {
@@ -241,6 +252,9 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
                 None => Body::new(&[1, 0]),
                 Some(crate::basis::cage::Cancel::Cancelled) => Body::new(&[3, 0]),
                 Some(crate::basis::cage::Cancel::Delivered) => match entry.destination {
+                    Destination::Open(..) => {
+                        Body::new(&[2, 24, 2, exports.handles[0], exports.handles[1]])
+                    }
                     Destination::Grant(..) => Body::new(&[2, 8, exports.handles[0]]),
                     Destination::Copy(copy) => {
                         let (length, bytes, _) =

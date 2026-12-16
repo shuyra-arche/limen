@@ -1,7 +1,7 @@
 //! Acting maintenance authority and projection of an original consent.
 
 use crate::basis::{
-    cage::consent::{Handle, IssueId, RECEIPT_PINS, RECEIPT_TURNS},
+    cage::consent::{Handle, IssueId, RECEIPT_PINS, RECEIPT_TURNS, Receiver},
     cell::ControlRef,
     pend::{HoldingAccess, Observe},
 };
@@ -17,7 +17,7 @@ use super::CareRequestId;
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(in crate::basis::flat) enum ControlObservation {
     Ordinary(HoldingAccess<FlatPermit, Observe>),
-    Recovery(Handle<FlatId, RecoveryPermit, Observe>, IssueId),
+    Recovery(Receiver<FlatId, RecoveryPermit, Handle<Observe>>, IssueId),
 }
 
 impl ControlObservation {
@@ -25,8 +25,7 @@ impl ControlObservation {
         match self {
             Self::Ordinary(holding) => ControlRef::Holding(holding.identity()),
             Self::Recovery(reference, issue) => {
-                let (receive, original_issue) = reference.identity();
-                debug_assert_eq!(issue, original_issue);
+                let receive = reference.id();
                 ControlRef::Issued { receive, issue }
             }
         }
@@ -106,7 +105,7 @@ pub(in crate::basis::flat) fn ordinary(
 }
 
 pub(in crate::basis::flat) fn recovery(
-    reference: Handle<FlatId, RecoveryPermit, Observe>,
+    reference: Receiver<FlatId, RecoveryPermit, Handle<Observe>>,
     issue: IssueId,
 ) -> ControlObservation {
     ControlObservation::Recovery(reference, issue)

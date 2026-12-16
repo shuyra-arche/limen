@@ -122,7 +122,10 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync + 'static> Target<Source
 
     pub fn claim(&'static self) -> Result<Receiver<Source, Permit>, Error> {
         self.appoint(HoldingPosition::EMPTY)?;
-        Ok(Receiver(self))
+        Ok(Receiver {
+            owner: self,
+            local: (),
+        })
     }
 
     /// Check the actual resident owner's appointed position independently
@@ -137,7 +140,7 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync + 'static> Target<Source
         &'static self,
         held: &mut TurnAccess<'_>,
         consent: Consent<Source, Permit>,
-    ) -> Result<Handle<Source, Permit>, Error>
+    ) -> Result<Receiver<Source, Permit, Handle>, Error>
     where
         Permit: Copy,
     {
@@ -151,11 +154,9 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync + 'static> Target<Source
                 if issue == consent.issue
                     && !state.audience.as_ref().ok_or(Error::Receiver)?.is_vacant() =>
             {
-                Ok(Handle {
-                    role: PhantomData,
-                    position: self,
-                    id: consent.id,
-                    issued_by: issue,
+                Ok(Receiver {
+                    owner: self,
+                    local: Handle(consent.id.generation, PhantomData),
                 })
             }
             _ => Err(Error::Receiver),
@@ -164,7 +165,10 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync + 'static> Target<Source
 }
 
 /// Unique actual recipient; it can consent or read only in its own receiver.
-pub struct Receiver<Source: 'static, Permit: 'static>(&'static Target<Source, Permit>);
+pub struct Receiver<Source: 'static, Permit: 'static, Local = ()> {
+    owner: &'static Target<Source, Permit>,
+    local: Local,
+}
 
 /// Non-authorizing exact target consent. Only the participant's Receiver
 /// or the domain's joint publication can settle it.
@@ -204,10 +208,10 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync> Receiver<Source,
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
         offer.plan_record(&mut plan).expect("original offer Turn");
-        plan.insert(&self.0.0).expect("original receiver Turn");
+        plan.insert(&self.owner.0).expect("original receiver Turn");
         plan.acquire(mode, |held| {
             offer.check_consent(held, index, source, permit)?;
-            let position = self.0.protected(held).expect("original receiver Turn");
+            let position = self.owner.protected(held).expect("original receiver Turn");
             let original = Reservation {
                 issue: offer.id(),
                 index,
@@ -231,9 +235,9 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync> Receiver<Source,
         index: usize,
     ) -> Consent<Source, Permit> {
         Consent {
-            position: self.0,
+            position: self.owner,
             id: ReceiveId {
-                slot: ptr::from_ref(self.0).addr(),
+                slot: ptr::from_ref(self.owner).addr(),
                 generation,
             },
             issue,
@@ -244,7 +248,7 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync> Receiver<Source,
     /// Recover the legitimate recipient's original consent or delivered
     /// identity after the immediate caller has lost the returned value.
     pub fn resume(&self) -> Result<Option<Consent<Source, Permit>>, Error> {
-        Ok(self.0.acquire(|state| {
+        Ok(self.owner.acquire(|state| {
             let (issue, index) = match state.state {
                 Outcome::Pending(original) => (original.issue, original.index),
                 Outcome::Ready(Published { issue, index, .. }) => (issue, index),
@@ -259,10 +263,10 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync> Receiver<Source,
     /// Target withdrawal is ordered against the same jointly published
     /// offer. It cannot withdraw an already published holding.
     pub fn withdraw(&self, consent: Consent<Source, Permit>) -> Result<(), Error> {
-        if !ptr::eq(consent.position, self.0) {
+        if !ptr::eq(consent.position, self.owner) {
             return Err(Error::Receiver);
         }
-        self.0.acquire(|state| {
+        self.owner.acquire(|state| {
             consent.check(state)?;
             match state.state {
                 Outcome::Pending(reserved)
@@ -281,19 +285,17 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync> Receiver<Source,
     pub fn read(
         &self,
         id: ReceiveId,
-    ) -> Result<Option<(Handle<Source, Permit>, Revoker<Source, Permit>)>, Error> {
-        self.0.acquire(|state| {
+    ) -> Result<Option<(Receiver<Source, Permit, Handle>, Revoker<Source, Permit>)>, Error> {
+        self.owner.acquire(|state| {
             self.check(id, state)?;
             match state.state.use_result() {
-                Some(Use::Ready(Published { issue, .. })) => {
+                Some(Use::Ready(Published { .. })) => {
                     if state.audience.as_ref().ok_or(Error::Receiver)?.is_vacant() {
                         return Ok(None);
                     }
-                    let holding = Handle {
-                        role: PhantomData,
-                        position: self.0,
-                        id,
-                        issued_by: *issue,
+                    let holding = Receiver {
+                        owner: self.owner,
+                        local: Handle(id.generation, PhantomData),
                     };
                     Ok(Some((holding, Revoker(holding))))
                 }
@@ -302,10 +304,21 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync> Receiver<Source,
         })?
     }
 
+    /// Resolve an acting local generation only within this receiver.
+    pub fn lookup(&self, handle: Handle) -> Result<Receiver<Source, Permit, Handle>, Error> {
+        let id = ReceiveId {
+            slot: ptr::from_ref(self.owner).addr(),
+            generation: handle.0,
+        };
+        self.read(id)?
+            .map(|(access, _)| access)
+            .ok_or(Error::Exhausted)
+    }
+
     /// Forget the exact delivered receipt after its installed holding and
     /// domain relationships have settled. The typed Pool owns physical return.
     pub fn acknowledge(&self, id: ReceiveId) -> Result<(), Error> {
-        let root = self.0.acquire(|state| {
+        let root = self.owner.acquire(|state| {
             self.check(id, state)?;
             match state.state {
                 Outcome::Ready(Published { root, .. }) => Ok(root),
@@ -317,14 +330,14 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync> Receiver<Source,
         let mut plan = work.plan_with_pins(&mut pins);
         // A detached or returned root cannot be republished at its old
         // identity. Its receipt can still be acknowledged after reclamation.
-        self.0.plan(&mut plan);
+        self.owner.plan(&mut plan);
         let already_settled = match root.plan_root_retirement(&mut plan) {
             Ok(()) => false,
             Err(Error::Receiver) => true,
             Err(error) => return Err(error),
         };
         plan.acquire(TurnMode::Fast, |held| {
-            let state = self.0.protected(held)?;
+            let state = self.owner.protected(held)?;
             self.check(id, state)?;
             if !matches!(state.state, Outcome::Ready(Published{ root: original, .. }) if original == root)
             {
@@ -342,13 +355,13 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync> Receiver<Source,
             if !already_settled {
                 root.detach_empty_root(held)?;
             }
-            assert!(self.0.protected(held)?.state.forget(|_|None));
+            assert!(self.owner.protected(held)?.state.forget(|_|None));
             Ok(())
         })?
     }
 
     fn check(&self, id: ReceiveId, state: &ReceiverState<Source, Permit>) -> Result<(), Error> {
-        if id.slot != ptr::from_ref(self.0).addr()
+        if id.slot != ptr::from_ref(self.owner).addr()
             || state.generation != Some(id.generation)
             || matches!(state.state, Outcome::Vacant)
         {
@@ -358,33 +371,30 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync> Receiver<Source,
     }
 }
 
-#[derive(Clone, Copy)]
-/// Local identity of the exact receive. Observation can be delegated
-/// independently of release, use registration and revocation.
-pub struct Handle<Source: 'static, Permit: 'static, Role = ()> {
-    role: PhantomData<fn() -> Role>,
-    position: &'static Target<Source, Permit>,
-    id: ReceiveId,
-    issued_by: IssueId,
-}
-
-impl<Source, Permit> Handle<Source, Permit, Observe> {
-    pub(in crate::basis) fn identity(self) -> (ReceiveId, IssueId) {
-        (self.id, self.issued_by)
+/// A singleton's local handle is just its generation. The receiver
+/// supplies the namespace. Issue and source are read at the owner.
+pub struct Handle<Role = ()>(Generation, PhantomData<fn() -> Role>);
+impl<R> Copy for Handle<R> {}
+impl<R> Clone for Handle<R> {
+    fn clone(&self) -> Self {
+        *self
     }
 }
-
-impl<Source, Permit> PartialEq for Handle<Source, Permit, Observe> {
+impl<S, P, R> Copy for Receiver<S, P, Handle<R>> {}
+impl<S, P, R> Clone for Receiver<S, P, Handle<R>> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<S, P> PartialEq for Receiver<S, P, Handle<Observe>> {
     fn eq(&self, other: &Self) -> bool {
-        ptr::eq(self.position, other.position)
-            && self.id == other.id
-            && self.issued_by == other.issued_by
+        ptr::eq(self.owner, other.owner) && self.local.0 == other.local.0
     }
 }
-
-impl<Source, Permit> Eq for Handle<Source, Permit, Observe> {}
-
-impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync> Handle<Source, Permit, Observe> {
+impl<S, P> Eq for Receiver<S, P, Handle<Observe>> {}
+impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync>
+    Receiver<Source, Permit, Handle<Observe>>
+{
     /// Verify liveness against the actual retained source and founding
     /// issue. This observation never returns an acting permit.
     pub fn validate(
@@ -414,17 +424,11 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync> Handle<Source, Permit
     }
 }
 
-impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync> Handle<Source, Permit> {
-    pub fn id(&self) -> ReceiveId {
-        self.id
-    }
-
-    pub fn reference(&self) -> Handle<Source, Permit, Observe> {
-        Handle {
-            role: PhantomData,
-            position: self.position,
-            id: self.id,
-            issued_by: self.issued_by,
+impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync> Receiver<Source, Permit, Handle> {
+    pub fn reference(&self) -> Receiver<Source, Permit, Handle<Observe>> {
+        Receiver {
+            owner: self.owner,
+            local: Handle(self.local.0, PhantomData),
         }
     }
 
@@ -440,30 +444,41 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync> Handle<Source, Permit
     }
 }
 
-impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync, Role> Handle<Source, Permit, Role> {
+impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync, Role>
+    Receiver<Source, Permit, Handle<Role>>
+{
+    pub fn id(&self) -> ReceiveId {
+        ReceiveId {
+            slot: ptr::from_ref(self.owner).addr(),
+            generation: self.local.0,
+        }
+    }
+    pub fn handle(&self) -> Handle<Role> {
+        self.local
+    }
     fn live(
         &self,
         held: &mut TurnAccess<'_>,
         issue: IssueId,
         source: Source,
     ) -> Result<Permit, Error> {
-        let state = self.position.protected(held)?;
-        let (original_source, root) = self.original(state)?;
-        if self.issued_by != issue || original_source != source {
+        let state = self.owner.protected(held)?;
+        let (issued_by, original_source, root) = self.original(state)?;
+        if issued_by != issue || original_source != source {
             return Err(Error::Receiver);
         }
-        self.position.project(state, root)?.resolve(held)
+        self.owner.project(state, root)?.resolve(held)
     }
 
     pub fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        self.position.plan_receipt(self.id, plan)
+        self.owner.plan_receipt(self.id(), plan)
     }
 
     fn original(
         &self,
         state: &ReceiverState<Source, Permit>,
-    ) -> Result<(Source, PendLocator), Error> {
-        if state.generation != Some(self.id.generation) {
+    ) -> Result<(IssueId, Source, PendLocator), Error> {
+        if state.generation != Some(self.local.0) {
             return Err(Error::Receiver);
         }
         match state.state {
@@ -472,29 +487,27 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync, Role> Handle<Source, 
                 source,
                 root,
                 ..
-            }) if issue == self.issued_by => Ok((source, root)),
+            }) => Ok((issue, source, root)),
             _ => Err(Error::Receiver),
         }
     }
 }
 
-impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync> Handle<Source, Permit> {
+impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync> Receiver<Source, Permit, Handle> {
     pub(in crate::basis) fn prepare_use(
         &self,
         held: &mut TurnAccess<'_>,
         target: UseTarget,
     ) -> Result<PreparedUse, Error> {
-        let state = self.position.protected(held)?;
-        let (_, root) = self.original(state)?;
-        self.position
-            .project(state, root)?
-            .prepare_use(held, target)
+        let state = self.owner.protected(held)?;
+        let (_, _, root) = self.original(state)?;
+        self.owner.project(state, root)?.prepare_use(held, target)
     }
 
     pub(super) fn access(&self) -> Result<HoldingAccess<Permit>, Error> {
-        self.position.acquire(|state| {
-            let (_, root) = self.original(state)?;
-            self.position.project(state, root)
+        self.owner.acquire(|state| {
+            let (_, _, root) = self.original(state)?;
+            self.owner.project(state, root)
         })?
     }
 
@@ -506,12 +519,12 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync> Handle<Source, Permit
     /// Include the original receiver and all participants of its last-root
     /// settlement, including the actual Pool for a supplied root.
     pub(crate) fn plan_retirement(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        self.position.plan(plan);
+        self.owner.plan(plan);
         // A completed concurrent retirement may already have consumed this
         // receipt. Its domain's joint record is rechecked at commitment.
         let root = self
-            .position
-            .acquire(|state| self.original(state).ok().map(|(_, root)| root))?;
+            .owner
+            .acquire(|state| self.original(state).ok().map(|(_, _, root)| root))?;
         if let Some(root) = root {
             root.plan_root_retirement(plan)?;
         }
@@ -524,18 +537,18 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync> Handle<Source, Permit
         self,
         held: &mut TurnAccess<'_>,
     ) -> Result<(), Error> {
-        let state = self.position.protected(held)?;
-        let (_, root) = self.original(state)?;
-        self.position
+        let state = self.owner.protected(held)?;
+        let (_, _, root) = self.original(state)?;
+        self.owner
             .project(state, root)?
             .release_pooled_root_locked(held)?;
-        assert!(self.position.protected(held)?.state.forget(|_| None));
+        assert!(self.owner.protected(held)?.state.forget(|_| None));
         Ok(())
     }
 }
 
 /// Revocation affects only its own original sibling root and generation.
-pub struct Revoker<Source: 'static, Permit: 'static>(Handle<Source, Permit>);
+pub struct Revoker<Source: 'static, Permit: 'static>(Receiver<Source, Permit, Handle>);
 
 impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync> Revoker<Source, Permit> {
     pub fn revoke(&self) -> Result<(), Error> {
@@ -544,7 +557,7 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync> Revoker<Source, Permi
 
     /// Return the exact sweep so registered resource owners can accept their exits.
     pub fn begin_revoke(&self) -> Result<Sweep, Error> {
-        let (_, root) = self.0.position.acquire(|state| self.0.original(state))??;
+        let (_, _, root) = self.0.owner.acquire(|state| self.0.original(state))??;
         root.revoke_received(super::ReceiveSeal(()))
     }
 }
@@ -625,7 +638,7 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync + 'static> Target<Source
 #[cfg(test)]
 impl<Source: Send + 'static, Permit: Copy + Send + Sync + 'static> Receiver<Source, Permit> {
     pub(super) fn holding_generation_for_test(&self) -> Result<Option<Generation>, Error> {
-        self.0.acquire(|state| {
+        self.owner.acquire(|state| {
             state
                 .audience
                 .as_ref()

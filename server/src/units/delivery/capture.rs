@@ -12,6 +12,7 @@ use limen_treaty::{
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Terms {
+    Open(u64, RequestKey),
     Grant(Identity, GrantModes, role::Limit),
     Bytes(Identity, usize),
     Payload(Identity, usize),
@@ -24,6 +25,7 @@ pub(crate) enum Action {
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Command {
+    Open(Handle, Handle, Address),
     Reserve(Handle, Handle, Terms),
     Deliver(Handle, Address, Action),
     Pull(Handle, Address),
@@ -49,7 +51,8 @@ impl Command {
     pub(super) fn authority(self) -> Handle {
         match self {
             Self::Reserve(h, ..) => h,
-            Self::Deliver(_, a, _)
+            Self::Open(_, _, a)
+            | Self::Deliver(_, a, _)
             | Self::Pull(_, a)
             | Self::Cancel(a)
             | Self::InspectReceive(a)
@@ -60,6 +63,8 @@ impl Command {
     }
     pub(crate) fn capture(contract: u64, words: &[u64]) -> Result<Self, Error> {
         Ok(match Call::capture(contract, words)? {
+            Call::Open(p, t, 1, a) => Self::Open(p, t, a),
+            Call::Open(..) => return Err(Error::Unsupported),
             Call::Reserve(h, b, spec) => Self::Reserve(
                 h,
                 b,
@@ -76,6 +81,29 @@ impl Command {
                         GrantModes::from_bits(modes).ok_or(Error::Invalid)?,
                         role(limit)?,
                     ),
+                    Spec::Initial(i)
+                        if matches!(i.contract, delivery::CAGE | delivery::COPY)
+                            && i.version == 1 << 16
+                            && i.operation == delivery::OPEN
+                            && i.count == 2 =>
+                    {
+                        let expected =
+                            [4, 11]
+                                .into_iter()
+                                .enumerate()
+                                .map(|(index, kind)| Template {
+                                    target: Target::Produced(index as u64),
+                                    limit: Limit::Role {
+                                        namespace: 0x1000,
+                                        kind,
+                                        distribution: 0,
+                                    },
+                                });
+                        if !i.templates().eq(expected) {
+                            return Err(Error::Unsupported);
+                        }
+                        Terms::Open(i.contract, i.request)
+                    }
                     Spec::Bytes(id, max) => {
                         Terms::Bytes(id, usize::try_from(max).map_err(|_| Error::Invalid)?)
                     }

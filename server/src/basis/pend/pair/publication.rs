@@ -31,6 +31,15 @@ pub(crate) struct Prepared<'a, S: 'static> {
 }
 
 impl<'a, S: Send> Prepared<'a, S> {
+    pub(crate) fn plan_pair(
+        issuer: &CageOwner,
+        position: &'static Slot<S>,
+        records: &'static PendPool<Grant<S>>,
+        plan: &mut TurnPlan<'_, '_>,
+    ) {
+        position.0.plan_publication(issuer.directory(), plan);
+        records.plan_publication(plan);
+    }
     pub(crate) fn new(
         issuer: &'a CageOwner,
         position: &'static Slot<S>,
@@ -39,15 +48,29 @@ impl<'a, S: Send> Prepared<'a, S> {
         consent: InitialReceive,
         rights: ReceiptRights,
     ) -> Result<Self, cage::Error> {
-        let route = receiver.initial_delivery(consent, 0)?;
-        if route.count() != 2 {
-            return Err(cage::Error::TypeMismatch);
-        }
+        Self::at(
+            issuer,
+            position,
+            records,
+            receiver.reference(),
+            consent,
+            rights,
+        )
+    }
+
+    pub(crate) fn at(
+        issuer: &'a CageOwner,
+        position: &'static Slot<S>,
+        records: &'static PendPool<Grant<S>>,
+        receiver: cage::CageLocator,
+        consent: InitialReceive,
+        rights: ReceiptRights,
+    ) -> Result<Self, cage::Error> {
         Ok(Self {
             issuer,
             position: &position.0,
             records,
-            pair: [route, receiver.initial_delivery(consent, 1)?],
+            pair: receiver.pair_positions(consent)?,
             rights,
             observer: None,
         })

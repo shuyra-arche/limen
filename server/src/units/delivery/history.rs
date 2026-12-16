@@ -9,7 +9,7 @@ use crate::{
     },
     units::request::{Rejection, reject_pend},
     utils::{
-        identity::treaty::{Generation, LocalPosition, Outcome, Use},
+        identity::treaty::{LocalPosition, Outcome, Use},
         sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnWorkspace},
     },
 };
@@ -111,8 +111,10 @@ impl<const H: usize> Directory<H> {
             })
             .ok_or(Rejection::Capacity)?;
         let target = UseTarget::new::<Domain>(
-            core::ptr::from_ref(self).addr(),
-            Generation::FIRST,
+            // The authenticated Route owns a globally unique namespace.
+            // Moving the provider cannot change an existing use identity.
+            0,
+            core::num::NonZeroU64::new(original.request.route[1]).ok_or(Rejection::Stale)?,
             slot,
             generation,
         );

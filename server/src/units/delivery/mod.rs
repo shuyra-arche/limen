@@ -3,6 +3,8 @@
 //! actual resources. No user-supplied number selects a Rust object.
 mod capture;
 mod history;
+mod opening;
+pub use opening::Opening;
 mod receive;
 mod request;
 use crate::{
@@ -63,6 +65,8 @@ pub struct Provider<const N: usize, const R: usize, const H: usize> {
     roles: Roles,
     subject: Option<Subject>,
     messages: Option<Messages<N>>,
+    opening: Option<Opening>,
+    opened: TurnLock<Option<route::RouteAccess>>,
     receives: TurnLock<receive::Table<R>>,
     grants: Directory<H>,
     pulls: Directory<H>,
@@ -75,6 +79,7 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
         roles: Roles,
         subject: Option<Subject>,
         messages: Option<Messages<N>>,
+        opening: Option<Opening>,
     ) -> Result<Self, route::Error> {
         if R == 0
             || H == 0
@@ -90,6 +95,8 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
             roles,
             subject,
             messages,
+            opening,
+            opened: TurnLock::new(None),
             receives: TurnLock::new(receive::Table::new()),
             grants: Directory::new(),
             pulls: Directory::new(),

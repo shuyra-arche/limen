@@ -94,3 +94,26 @@ fn only_wait_needs_the_original_park_and_the_contract_owns_its_version() {
     assert_eq!(Contract::Execution.major(), 1);
     assert_eq!(Contract::Sign.major(), 1);
 }
+
+#[test]
+fn delivery_capture_is_bounded_and_domain_local() {
+    let key = [8, 0, 1, 2, 3, 4, 5];
+    assert!(matches!(
+        Contract::Cage.capture_buffer(span(56), Words(&key)),
+        Ok(Operation::Delivery(_))
+    ));
+    assert!(
+        Contract::Copy
+            .capture_buffer(span(56), Words(&key))
+            .is_err()
+    );
+    assert_eq!(
+        Contract::Cage.capture_buffer(span(4096), Words(&[])),
+        Err(RegisterError::Invalid)
+    );
+    let reserve = [1, 0, 1, 2, 1, 1, 1, 10, 11, 3, 0x501, 1, 7];
+    assert!(matches!(
+        Contract::Cage.capture_buffer(span(104), Words(&reserve)),
+        Ok(Operation::Delivery(_))
+    ));
+}
