@@ -4,7 +4,7 @@ use crate::{
     basis::{
         cell::{self, Rights},
         nest::{
-            DeckPermit, Error, MemoRetired, Nest, NestLocator, ProtectOutcome, ViewRetired,
+            DeckPermit, Error, MemoRetired, NestLocator, NestStorage, ProtectOutcome, ViewRetired,
             ViewRetirement,
         },
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
@@ -17,7 +17,7 @@ use crate::{
 use core::ptr;
 use {limen_treaty::model::NestRange, metal::model::PhysicalRange};
 
-impl NestLocator {
+impl NestLocator<'static> {
     pub(crate) fn settle_view(
         self,
         id: ViewId,
@@ -144,7 +144,7 @@ impl NestLocator {
             let state = held.access(binding.state()).expect("original Nest");
             state.unlink_view(id);
             if last {
-                state.settle_memo_origin(memo_id);
+                state.recovery.settle_memo_origin(memo_id);
                 state.address.memos.settle(memo_id);
             }
             if let Some((ticket, receiver)) = protect_result {
@@ -161,7 +161,7 @@ impl NestLocator {
     }
 }
 
-impl Nest {
+impl NestStorage {
     /// Withdraw the original view at its committed revision. The
     /// original receiver survives its initiating holder and subsequent reuse.
     pub fn unproject_observed(
@@ -220,7 +220,7 @@ impl Nest {
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             let state = held.access(binding.state()).expect("original Nest");
-            state.record(binding.id())?;
+            state.nest(binding.id())?;
             let view = state.refresh_view(id)?.view;
             if view.revision() != revision {
                 return Err(Error::Scope);

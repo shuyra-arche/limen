@@ -115,7 +115,8 @@ pub(super) fn check(
     for _ in 0..16 {
         owner
             .nest()
-            .advance_revoke(owner.id(), &sweep, Fast)
+            .locate(owner.id())
+            .advance_revoke(&sweep, Fast)
             .unwrap();
         if owner.nest().observe_view(projection).unwrap().phase == nest::ViewPhase::Removing {
             break;
@@ -137,7 +138,7 @@ pub(super) fn check(
     );
     assert_ne!(unsafe { pte.read_volatile() }, 0);
     assert_ne!(
-        owner.nest().advance_revoke(owner.id(), &sweep, Fast),
+        owner.nest().locate(owner.id()).advance_revoke(&sweep, Fast),
         Ok(nest::RevocationProgress::Settled)
     );
     assert!(
@@ -155,7 +156,8 @@ pub(super) fn check(
     assert!((0..16).any(|_| {
         owner
             .nest()
-            .advance_revoke(owner.id(), &sweep, Fast)
+            .locate(owner.id())
+            .advance_revoke(&sweep, Fast)
             .unwrap()
             == nest::RevocationProgress::Settled
     }));

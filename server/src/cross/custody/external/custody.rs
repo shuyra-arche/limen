@@ -3,8 +3,8 @@ use super::{Custody, Material, RequesterProvider, RootSlot, native};
 use crate::basis::{
     cell::table::CellPage,
     nest::{
-        DeckId, DeckOperation, DeckPermit, DeckPublication, DeckRights, Error, Nest, NestId,
-        NestLocator, NestManagement, Phase,
+        DeckId, DeckOperation, DeckPermit, DeckPublication, DeckRights, Error, NestId, NestLocator,
+        NestManagement, NestStorage, Phase,
     },
     pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
@@ -28,7 +28,7 @@ type Supplied<C> = (
 /// # Safety
 /// The tree is empty and exclusively owned. Earlier bindings, commands and walks have settled. Keep this custody reachable until native retirement and logical return.
 pub unsafe fn attach_provided<C: RequesterProvider>(
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     management: HoldingAccess<NestManagement>,
     root: Root<CellPage, C::Format>,
     slot: &'static mut RootSlot<CellPage, C>,
@@ -71,7 +71,7 @@ pub unsafe fn attach_owned_provided<C: RequesterProvider>(
 }
 
 fn attach_managed<S>(
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     management: HoldingAccess<NestManagement>,
     source: S,
     initial: DeckPublication,
@@ -116,7 +116,7 @@ fn attach_under_owner<S>(
         |held| {
             let state = held.access(binding.state()).expect("original Nest");
             owner.check(state)?;
-            if state.deck_phase(owner.deck())? != Phase::Living {
+            if state.deck(owner.deck())?.phase() != Phase::Living {
                 return Err(Error::Shut);
             }
             Ok(owner.id())
@@ -127,7 +127,7 @@ fn attach_under_owner<S>(
 /// Both actual authorities finish their checks before this one publication.
 /// The callbacks cannot run after any receiver or native material changes.
 fn attach_original<S, const TURNS: usize, const PINS: usize>(
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     source: S,
     initial: DeckPublication,
     rights: DeckRights,
@@ -203,8 +203,7 @@ impl Custody {
             return Err(self);
         }
         let super::super::Custody {
-            locator,
-            deck,
+            binding,
             local,
             payload,
         } = self;
@@ -216,8 +215,8 @@ impl Custody {
         match native.reclaim_slot::<C>() {
             Ok(slot) => Ok(slot),
             Err(native) => Err(Self::new(
-                locator,
-                deck,
+                binding.locator(),
+                binding.deck(),
                 local,
                 Material {
                     native,
@@ -236,7 +235,7 @@ impl Custody {
         }
         self.locator().state().acquire(|state| {
             self.check(state)?;
-            let phase = state.deck_phase(deck)?;
+            let phase = state.deck(deck)?.phase();
             Ok(RootObservation {
                 phase,
                 root: self.payload.native.root_id(),

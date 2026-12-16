@@ -5,7 +5,7 @@ use limen_server::cross::custody::external;
 
 #[inline(never)]
 pub(super) fn recover(
-    nest: &Nest,
+    nest: &NestStorage,
     owner: &mut external::Custody,
     context: nest::DeckId,
     source: &'static external::RequesterSlot,
@@ -21,7 +21,7 @@ pub(super) fn recover(
     let recovering = source.association().unwrap().unwrap();
     assert_eq!(recovering.deck(), context);
     let peer = source.observe_pair(recovering).unwrap().peer.unwrap();
-    let duty = nest.exclusion_at(owner.id(), 0).unwrap().unwrap();
+    let duty = nest.locate(owner.id()).exclusion_at(0).unwrap().unwrap();
     assert_eq!(duty.source, source.id());
     assert_eq!(duty.view.deck(), context);
     source.begin_unbind(recovering).unwrap();

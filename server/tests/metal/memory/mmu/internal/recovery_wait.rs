@@ -9,7 +9,7 @@ use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
-        nest::{DeckId, DeckPermit, Nest, RecoveryAttempt, ViewId},
+        nest::{DeckId, DeckPermit, NestStorage, RecoveryAttempt, ViewId},
         pend::HoldingAccess,
         room::Occupancy,
         sign::{WaitOutcome, WaitResult},
@@ -35,7 +35,7 @@ pub(crate) enum Subject {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Arm {
-    pub(crate) nest: &'static Nest,
+    pub(crate) nest: &'static NestStorage,
     pub(crate) execution: (DeckId, Grant),
     pub(crate) permit: Grant,
     pub(crate) subject: Subject,

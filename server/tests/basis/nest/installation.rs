@@ -3,7 +3,7 @@
 use super::{Binding, DeckSlot, Gate, Progress, Residence, Resident};
 use crate::{
     basis::{
-        nest::{DeckId, DeckPermit, Error, Nest},
+        nest::{DeckId, DeckPermit, Error, NestStorage},
         pend::HoldingAccess,
     },
     utils::sync::treaty::TurnMode::Fast,
@@ -36,7 +36,7 @@ pub fn check_unchanged_binding(old: Binding, current: Binding) {
 /// The caller retains the real working mappings required by DeckSlot::advance
 /// and has no users or projections in this newly claimed Context.
 pub unsafe fn close_installation(
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     slot: &'static DeckSlot,
     id: DeckId,
     close: HoldingAccess<DeckPermit>,
@@ -111,9 +111,9 @@ pub unsafe fn close_installation(
 /// Qualification closure alone rejects the next step while the logical
 /// Context and Nest remain open. Leave the exact original tree in place so
 /// the existing parent-close scenario can settle its original obligations.
-pub fn check_closed_qualification(nest: &'static Nest, slot: &'static DeckSlot, id: DeckId) {
+pub fn check_closed_qualification(nest: &'static NestStorage, slot: &'static DeckSlot, id: DeckId) {
     assert_eq!(
-        nest.observe(id.nest()).unwrap().phase,
+        nest.locate(id.nest()).observe().unwrap().phase,
         crate::basis::nest::Phase::Living
     );
     assert_eq!(

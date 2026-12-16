@@ -41,7 +41,7 @@ use {
             },
             cell::table::{CellPage, TableError},
             nest::{
-                self, MemoStorage, Nest, NestId, NestReserve, Phase, Progress, SpanPhase,
+                self, MemoStorage, NestId, NestReserve, NestStorage, Phase, Progress, SpanPhase,
                 SpanStorage,
             },
             pend::{self, HoldingAccess, HoldingSlot, PendId, PendPool, RootSupply},
@@ -84,7 +84,7 @@ mod window;
 use tree::Tree;
 
 static WINDOW: window::Window<{ tree::PAGES + 8 }> = window::Window::new();
-static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
+static mut NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<2> = SpanStorage::new();
 static mut MAPPINGS: MemoStorage<1> = MemoStorage::new();
 static mut PROJECTIONS: ViewStorage<1> = ViewStorage::new();
@@ -561,7 +561,7 @@ fn execution() -> &'static Resident {
     unsafe { (&*(&raw const EXECUTION)).assume_init_ref() }
 }
 
-fn nest() -> &'static Nest {
+fn nest() -> &'static NestStorage {
     unsafe { (&*(&raw const NEST)).assume_init_ref() }
 }
 
@@ -570,9 +570,9 @@ fn range(start: u64, end: u64) -> InternalRange {
 }
 
 fn check_refs(id: NestId, phase: Phase, references: usize) {
-    let observation = nest().observe(id).unwrap();
+    let observation = nest().locate(id).observe().unwrap();
     assert_eq!(observation.phase, phase);
-    assert_eq!(observation.recoverable_refs, references);
+    assert_eq!(observation.seats, references);
 }
 
 fn never(_: &mut Current) -> u64 {
@@ -690,7 +690,7 @@ fn construct(boot: &Boot<'_>) -> Installed {
         static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<1> =
             limen_server::basis::nest::LinkStorage::new();
         let first = (&mut *(&raw mut NEST)).write(
-            Nest::new(
+            NestStorage::new(
                 &mut *(&raw mut SPANS),
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),
@@ -1604,7 +1604,7 @@ fn drain_nest(initial: &Initial) {
     }
     assert!(complete);
     assert_eq!(refunded, retirement_order.len());
-    assert_eq!(nest().observe(initial.id), Err(nest::Error::Gone));
+    assert_eq!(nest().locate(initial.id).observe(), Err(nest::Error::Gone));
     assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Retired));
     assert_eq!(owner.begin_delete(), Err(nest::Error::Gone));
     assert_eq!(

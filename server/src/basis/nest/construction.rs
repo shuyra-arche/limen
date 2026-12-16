@@ -1,9 +1,7 @@
 //! Publication of an Internal address domain before native installation.
-use super::{DeckId, DeckPermit, DeckPublication, Error, Nest, NestId, Phase, Record, State};
+use super::{Domain, Entry, Error, Nest, NestId, NestLocator, NestStorage, Phase, State};
 use crate::basis::cage::{Directory, ObjectRoots, ObjectSlot, Published, ReturnedObject};
-use crate::basis::pend::{
-    BranchRevoker, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HoldingAccess, RootSupply,
-};
+use crate::basis::pend::{BranchRevoker, HoldingAccess, RootSupply};
 use crate::utils::{
     identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
@@ -36,25 +34,25 @@ pub struct NestClose {
 
 /// Sole fallback close qualification, delivered to the supplier on detachment.
 pub struct NestOwner {
-    nest: &'static Nest,
-    id: NestId,
+    locator: NestLocator<'static>,
     close: &'static NestClose,
 }
 
 impl NestOwner {
     pub fn id(&self) -> NestId {
-        self.id
+        self.locator.id()
     }
     pub fn shut(&self, mode: TurnMode) -> Result<(), Error> {
-        self.close.shut(self.nest, self.id, mode)
+        self.close.shut(self.locator.slot, self.locator.id(), mode)
     }
     pub fn acknowledge(&self, mode: TurnMode) -> Result<(), Error> {
-        self.close.acknowledge(self.nest, self.id, mode)
+        self.close
+            .acknowledge(self.locator.slot, self.locator.id(), mode)
     }
 }
 
 pub struct NestPublication {
-    pub id: NestId,
+    pub locator: NestLocator<'static>,
     pub management: HoldingAccess<NestManagement>,
     pub revoker: BranchRevoker,
     pub object: Published<NestOwner>,
@@ -85,7 +83,7 @@ impl NestClose {
 
     fn with_original<R>(
         &self,
-        nest: &Nest,
+        nest: &NestStorage,
         id: NestId,
         mode: TurnMode,
         action: impl FnOnce(&mut Option<NestId>, &mut State) -> Result<R, Error>,
@@ -108,14 +106,17 @@ impl NestClose {
         })?
     }
 
-    fn shut(&self, nest: &Nest, id: NestId, mode: TurnMode) -> Result<(), Error> {
-        self.with_original(nest, id, mode, |_, state| state.shut_nest(id))
+    fn shut(&self, nest: &NestStorage, id: NestId, mode: TurnMode) -> Result<(), Error> {
+        self.with_original(nest, id, mode, |_, state| {
+            state.nest_mut(id)?.close();
+            Ok(())
+        })
     }
 
     /// Only retirement of the original generation frees this position.
-    fn acknowledge(&self, nest: &Nest, id: NestId, mode: TurnMode) -> Result<(), Error> {
+    fn acknowledge(&self, nest: &NestStorage, id: NestId, mode: TurnMode) -> Result<(), Error> {
         self.with_original(nest, id, mode, |original, state| {
-            if state.record(id).is_ok() {
+            if state.nest(id).is_ok() {
                 return Err(Error::Busy);
             }
             *original = None;
@@ -131,17 +132,16 @@ impl Default for NestClose {
 }
 
 impl State {
-    pub(crate) fn next_nest(&self, nest: &Nest) -> Result<NestId, Error> {
-        if self.record.is_some()
-            || !self.decks.is_empty()
-            || !self.address.spans.is_empty()
-            || !self.address.memos.is_empty()
-        {
+    pub(crate) fn next_nest(&self, nest: &NestStorage) -> Result<NestId, Error> {
+        let Entry::Vacant(last) = self.entry else {
+            return Err(Error::Busy);
+        };
+        if !self.decks.is_empty() || !self.address.is_settled() {
             return Err(Error::Busy);
         }
         Ok(NestId {
             scope: ptr::from_ref(nest).addr(),
-            generation: Generation::next(self.generation).ok_or(Error::Exhausted)?,
+            generation: Generation::next(last).ok_or(Error::Exhausted)?,
         })
     }
 }
@@ -166,7 +166,7 @@ impl<'a> NestDestination<'a> {
 
     pub(super) fn publish_first<P: Copy + Send + Sync>(
         self,
-        nest: &'static Nest,
+        nest: &'static NestStorage,
         held: &mut TurnAccess<'_>,
         id: NestId,
         domain: Option<NestRange>,
@@ -188,17 +188,21 @@ impl<'a> NestDestination<'a> {
             self.directory,
             held,
             1,
-            |_, _| Ok::<_, Error>(NestOwner { nest, id, close }),
+            |_, _| {
+                Ok::<_, Error>(NestOwner {
+                    locator: nest.locate(id),
+                    close,
+                })
+            },
             |held, group, origin, owner| {
                 let result = group.install(held, supply, permit);
                 let state = held.access(&nest.state).expect("original Nest");
-                state.generation = Some(id.generation);
-                state.record = Some(Record {
+                state.entry = Entry::Occupied(Nest {
                     id,
-                    domain,
+                    domain: domain.map_or(Domain::FromRoot, Domain::Window),
                     origin,
                     phase: Phase::Living,
-                    recoverable_refs: 0,
+                    seats: 0,
                 });
                 *held
                     .access(&close.original)
@@ -212,13 +216,13 @@ impl<'a> NestDestination<'a> {
     }
 }
 
-impl Nest {
+impl NestStorage {
     /// A native owner can create another Deck without the Nest management
     /// grant. Include the same original Origin in that owner's final Turn.
     pub(crate) fn plan_origin(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         if let Some(origin) = self
             .state
-            .acquire(|state| state.record.as_ref().map(|r| r.origin))?
+            .acquire(|state| state.entry.current().map(|r| r.origin))?
         {
             origin.plan(plan);
         }
@@ -233,7 +237,7 @@ impl Nest {
         Ok(held
             .access(&self.state)
             .ok_or(Error::Pend(crate::basis::pend::Error::Protection))?
-            .record(id)?
+            .nest(id)?
             .origin)
     }
 
@@ -271,47 +275,12 @@ impl Nest {
                 |_| {},
             )?;
             Ok(NestPublication {
-                id,
+                locator: self.locate(id),
                 management,
                 revoker,
                 object,
             })
         })?
-    }
-
-    /// Publish a logical Deck with its first grant and independent close position.
-    pub fn create_empty_deck(
-        &self,
-        management: HoldingAccess<NestManagement>,
-        initial: DeckPublication,
-        mode: TurnMode,
-    ) -> Result<(DeckId, HoldingAccess<DeckPermit>, BranchRevoker), Error> {
-        let mut space = TurnWorkspace::<{ 4 + HOLDING_AUTHORITY_TURNS }>::new();
-        let mut pins = [const { None }; HOLDING_PINS];
-        let mut plan = space.plan_with_pins(&mut pins);
-        plan.insert(&self.state).expect("original Nest");
-        management.plan_authority(&mut plan).map_err(Error::Pend)?;
-        initial.plan(&mut plan);
-        plan.acquire(mode, |held| {
-            let nest = management
-                .resolve_distribution(held)
-                .map_err(Error::Pend)?
-                .0;
-            let id = held
-                .access(&self.state)
-                .expect("original Nest")
-                .prepare_deck(nest)?;
-            let (grant, revoker) = initial.publish(self, held, DeckPermit::empty_management(id))?;
-            held.access(&self.state)
-                .expect("original Nest")
-                .publish_empty_deck(id);
-            Ok((id, grant, revoker))
-        })?
-    }
-
-    /// After the exact Deck closes, any successor can return its logical slot.
-    pub fn retire_empty_deck(&self, id: DeckId) -> Result<(), Error> {
-        self.state.acquire(|state| state.settle_rootless_deck(id))?
     }
 }
 

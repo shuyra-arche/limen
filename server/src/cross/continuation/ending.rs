@@ -178,9 +178,8 @@ pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Err
             if let Some(reference) = release.seat {
                 let nest = memory.expect("bound Unit retains its original Nest");
                 assert_eq!(reference.deck(), nest.deck());
-                held.access(nest.state())
-                    .expect("original Nest protection")
-                    .release_execution(reference, unit)
+                reference
+                    .release(held, unit)
                     .expect("original retained reference");
             }
             if let Some(binding) = release.cage {

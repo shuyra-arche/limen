@@ -181,7 +181,7 @@ fn third_view(
 }
 
 pub(super) fn check(
-    nest: &Nest,
+    nest: &NestStorage,
     owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
     format: Sv39,
@@ -235,8 +235,8 @@ pub(super) fn check(
     let context = native.deck();
     let (grant, revoke) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             admin,
             context_supply,
             &PROJECT,
@@ -484,7 +484,10 @@ pub(super) fn check(
         .prepay_requester_exclusion(third, source)
         .unwrap();
     assert_eq!(first_duty.range, third_duty.range);
-    assert_eq!(nest.exclusion_at(owner.id(), 1), Ok(Some(third_duty)));
+    assert_eq!(
+        nest.locate(owner.id()).exclusion_at(1),
+        Ok(Some(third_duty))
+    );
     assert_eq!(
         native.prepay_requester_exclusion(first, source),
         Err(nest::Error::Busy)
@@ -581,8 +584,11 @@ pub(super) fn check(
         Ok(None)
     );
     nest.settle_requester_exclusion(first_duty, source).unwrap();
-    assert_eq!(nest.exclusion_at(owner.id(), 0), Ok(None));
-    assert_eq!(nest.exclusion_at(owner.id(), 1), Ok(Some(third_duty)));
+    assert_eq!(nest.locate(owner.id()).exclusion_at(0), Ok(None));
+    assert_eq!(
+        nest.locate(owner.id()).exclusion_at(1),
+        Ok(Some(third_duty))
+    );
     let denied = prepare(bytes, device_access(source.id()));
     assert_eq!(
         native.project(
@@ -630,8 +636,8 @@ pub(super) fn check(
     static SUCCESSOR: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     let (successor, _) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             admin,
             context_supply,
             &SUCCESSOR,
@@ -642,8 +648,8 @@ pub(super) fn check(
     static CLOSING: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     let (closing, stop) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             admin,
             context_supply,
             &CLOSING,
@@ -856,7 +862,7 @@ pub(super) fn check(
         Err(nest::Error::Gone)
     );
     let duty = native.prepay_requester_exclusion(second, source).unwrap();
-    assert_eq!(nest.exclusion_at(owner.id(), 0), Ok(Some(duty)));
+    assert_eq!(nest.locate(owner.id()).exclusion_at(0), Ok(Some(duty)));
     assert_eq!(
         nest.settle_requester_exclusion(duty, source),
         Err(nest::Error::Busy)
@@ -939,7 +945,8 @@ pub(super) fn check(
     assert_eq!(
         owner
             .nest()
-            .memo_at(owner.id(), limen_server::basis::nest::logical_address(va)),
+            .locate(owner.id())
+            .memo_at(limen_server::basis::nest::logical_address(va)),
         Ok(None)
     );
     closing::close_shared(
@@ -970,7 +977,7 @@ pub(super) fn check(
         &CELL_RETURN
     ));
     refund_cell(cell, allocation, range);
-    assert_eq!(nest.exclusion_at(owner.id(), 0), Ok(Some(duty)));
+    assert_eq!(nest.locate(owner.id()).exclusion_at(0), Ok(Some(duty)));
     // A logical reservation may coexist with the old native exclusion.
     // Table supply / new effects must still honor that exact exclusion.
     let reused = owner.reserve_span(duty.range).unwrap();
@@ -1059,7 +1066,8 @@ pub(super) fn check(
     assert_eq!(
         owner
             .nest()
-            .memo_at(owner.id(), limen_server::basis::nest::logical_address(va))
+            .locate(owner.id())
+            .memo_at(limen_server::basis::nest::logical_address(va))
             .unwrap()
             .unwrap()
             .id,

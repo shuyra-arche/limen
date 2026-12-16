@@ -204,7 +204,7 @@ fn use_root(root: FrozenRoot, physical: PhysicalAddress, firmware: core::ops::Ra
         .unwrap();
 }
 
-use limen_server::basis::nest::{DeckId, Nest};
+use limen_server::basis::nest::{DeckId, NestStorage};
 use metal::memory::mmu::treaty::LocalContext;
 use metal::model::PhysicalAddress;
 
@@ -226,7 +226,7 @@ pub(super) fn peer() -> usize {
 }
 
 pub(super) fn start_context(
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     id: DeckId,
     firmware: core::ops::Range<usize>,
     address: PhysicalAddress,
@@ -278,7 +278,7 @@ pub(super) fn run_projection() {
     await_flag(&DONE, "peer completed the original projection step");
 }
 
-pub(super) fn claim_context(nest: &'static Nest, id: DeckId) {
+pub(super) fn claim_context(nest: &'static NestStorage, id: DeckId) {
     issue(Work::ClaimContext(nest, id));
     await_flag(&DONE, "peer claimed original Context");
 }
@@ -407,7 +407,7 @@ fn start_claimed_withdrawal(id: DeckId, physical: PhysicalAddress) {
 }
 
 pub(super) fn close_installation(
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     id: DeckId,
     close: ContextGrant,
     claim_first: bool,
@@ -416,7 +416,7 @@ pub(super) fn close_installation(
     await_flag(&DONE, "original installation claim settled after close");
 }
 
-pub(super) fn check_closed_qualification(nest: &'static Nest, id: DeckId) {
+pub(super) fn check_closed_qualification(nest: &'static NestStorage, id: DeckId) {
     issue(Work::ClosedQualification(nest, id));
     await_flag(&DONE, "qualification alone denied original installation");
 }
@@ -427,7 +427,7 @@ pub(super) fn withdraw_context(id: DeckId) {
 }
 
 fn install_context(
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     id: DeckId,
     firmware: core::ops::Range<usize>,
     address: PhysicalAddress,
@@ -649,18 +649,18 @@ enum Work {
     PrivateFetch(DeckId, PhysicalAddress, u64),
     EndContextUnit(UnitGrants),
     StartContext(
-        &'static Nest,
+        &'static NestStorage,
         DeckId,
         core::ops::Range<usize>,
         PhysicalAddress,
     ),
     WithdrawContext(DeckId),
-    ClaimContext(&'static Nest, DeckId),
+    ClaimContext(&'static NestStorage, DeckId),
     InstallClaimed(DeckId, PhysicalAddress),
     ReleaseClaimed(DeckId, PhysicalAddress),
     ProbeViewWithdrawal(DeckId, ContextGrant, PhysicalAddress),
-    CloseInstallation(&'static Nest, DeckId, ContextGrant, bool),
-    ClosedQualification(&'static Nest, DeckId),
+    CloseInstallation(&'static NestStorage, DeckId, ContextGrant, bool),
+    ClosedQualification(&'static NestStorage, DeckId),
     UseRoot(FrozenRoot, PhysicalAddress, core::ops::Range<usize>),
     RootRoundTrip,
     PeerUnitSwitch,

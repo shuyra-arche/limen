@@ -10,7 +10,7 @@ use core::{
 use {
     limen_server::{
         basis::{
-            nest::{DeckPermit, Nest},
+            nest::{DeckPermit, NestStorage},
             pend::HoldingAccess,
             room::{Admissions, Occupancy, Participants, Room},
             unit::{End, Lifecycle, Stacks, UnitRecord},
@@ -47,7 +47,7 @@ struct Execution {
     native: Native,
     permit: HoldingAccess<DeckPermit>,
     mapping: Mapping,
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     dispatch_range: core::ops::Range<usize>,
 }
 

@@ -1,7 +1,9 @@
 //! Exact admission, source control, binding and original withdrawal.
 use super::{Custody, Material};
 
-use crate::basis::nest::{DeckId, DeckOperation, DeckPermit, Error, Nest, NestId, Phase, PierId};
+use crate::basis::nest::{
+    DeckId, DeckOperation, DeckPermit, Error, NestId, NestStorage, Phase, PierId,
+};
 use crate::basis::nest::{DeckLocator, Exclusion, LinkId, Qualification, ViewId};
 use crate::utils::identity::treaty::Generation;
 use crate::utils::sync::treaty::TurnMode;
@@ -473,15 +475,15 @@ impl Custody {
             if state.deck_links(deck)?.next().is_some() {
                 return Err(Error::Busy);
             }
-            if state.record(deck.nest())?.phase != Phase::Living {
+            if state.nest(deck.nest())?.phase != Phase::Living {
                 return Err(Error::Shut);
             }
             if local.guarded_nest.is_some()
-                && !view.is_some_and(|id| state.has_view_exclusion(source.id(), id))
+                && !view.is_some_and(|id| state.address().has_view_exclusion(source.id(), id))
             {
                 return Err(Error::Busy);
             }
-            if state.deck_phase(deck)? != Phase::Living {
+            if state.deck(deck)?.phase() != Phase::Living {
                 return Err(Error::Shut);
             }
             self.check(state)?;
@@ -584,7 +586,7 @@ impl Custody {
         }
         let grant = nesting
             .state()
-            .acquire(|state| state.link(original.id()).map(|member| member.grant))??;
+            .acquire(|state| state.link(original.id()).map(|(_, member)| member.grant))??;
         let view = local
             .position
             .association()
@@ -626,13 +628,13 @@ impl Custody {
                 Err(error) => return Err(Error::Pend(error)),
             };
             let state = held.access(nesting.state()).expect("original Nest");
-            let parent = state.record(deck.nest())?.phase;
-            let member = state.link(original.id())?;
+            let parent = state.nest(deck.nest())?.phase;
+            let (relation_slot, member) = state.link(original.id())?;
             if member.grant != grant {
                 return Err(Error::Scope);
             }
-            let relation_slot = state.link_position(original.id())?;
-            let deck_open = state.deck_phase(deck)? == Phase::Living;
+
+            let deck_open = state.deck(deck)?.phase() == Phase::Living;
             self.check(state)?;
             let Material {
                 native: custody,
@@ -747,16 +749,16 @@ impl Custody {
             source.qualification().check_open(held)?;
             let state = held.access(self.locator().state()).expect("original Nest");
             self.check(state)?;
-            if state.record(self.id())?.phase != Phase::Living
-                || state.deck_phase(deck)? != Phase::Living
+            if state.nest(self.id())?.phase != Phase::Living
+                || state.deck(deck)?.phase() != Phase::Living
             {
                 return Err(Error::Shut);
             }
-            if state.has_view_exclusion(source.id(), view) {
+            if state.address().has_view_exclusion(source.id(), view) {
                 return Err(Error::Busy);
             }
             let range = state.exclusion_range(view, source.id(), local.position.reservation())?;
-            let position = state.vacant_exclusion()?;
+            let position = state.address().vacant_exclusion()?;
             let duty = Exclusion {
                 view,
                 range,
@@ -769,7 +771,7 @@ impl Custody {
     }
 }
 
-impl Nest {
+impl NestStorage {
     /// Recheck the exact stopped native source after original leaf removal.
     /// The Memo, data or table tree may already have been returned.
     pub fn settle_requester_exclusion(
@@ -797,7 +799,7 @@ impl Nest {
         }
         self.state.acquire(|state| {
             state.settle_exclusion(duty)?;
-            if !state.has_source_exclusions(source.id()) {
+            if !state.address().has_source_exclusions(source.id()) {
                 local.guarded_nest = None;
             }
             Ok(())

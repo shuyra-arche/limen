@@ -18,7 +18,7 @@ use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
         nest::{
-            self, DeckId, DeckOperation, DeckPermit, DeckRights, Nest, NestReserve,
+            self, DeckId, DeckOperation, DeckPermit, DeckRights, NestReserve, NestStorage,
             RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, delivery,
         },
         sign::WaitOutcome,
@@ -45,7 +45,7 @@ pub(super) const CLIENT_TAIL: u64 = 0x4a82_5916_e078_d3bc;
 
 #[derive(Clone, Copy)]
 struct Route {
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     queue: &'static delivery::Queue,
     pull: pend::HoldingAccess<delivery::Pull>,
     context: DeckId,
@@ -69,7 +69,7 @@ pub(super) struct Eviction {
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn start(
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     owner: &mut Custody<'_, '_>,
     pager: Permit,
     observer: Permit,
@@ -295,8 +295,8 @@ pub(super) fn start(
     finish();
 
     let (inspect, revoke) = nest
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             observer,
             context_supply,
             &INSPECT,
@@ -583,10 +583,12 @@ pub(super) fn restore(
     let r = evicted.route;
     assert_eq!(fill.flat.inspect(fill.page), Ok(None));
     assert_eq!(
-        owner.nest().memo_at(
-            owner.id(),
-            limen_server::basis::nest::logical_address(InternalAddress::new(r.address))
-        ),
+        owner
+            .nest()
+            .locate(owner.id())
+            .memo_at(limen_server::basis::nest::logical_address(
+                InternalAddress::new(r.address)
+            )),
         Ok(None)
     );
     let old = r.nest.recovery_decision(evicted.original).unwrap();
@@ -630,10 +632,12 @@ pub(super) fn restore(
         Ok(mapping)
     );
     assert_eq!(
-        owner.nest().memo_at(
-            owner.id(),
-            limen_server::basis::nest::logical_address(InternalAddress::new(r.address))
-        ),
+        owner
+            .nest()
+            .locate(owner.id())
+            .memo_at(limen_server::basis::nest::logical_address(
+                InternalAddress::new(r.address)
+            )),
         Ok(None)
     );
     r.nest.acknowledge_recovery(attempt, decision).unwrap();

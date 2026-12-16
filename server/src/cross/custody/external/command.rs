@@ -117,7 +117,7 @@ impl Custody {
         let binding = self.locator();
         let admission = binding.view_admission(view)?;
         let grant = binding.state().acquire(|state| {
-            let grant = state.link(original.id())?.grant.ok_or(Error::Scope)?;
+            let grant = state.link(original.id())?.1.grant.ok_or(Error::Scope)?;
             self.check(state)?;
             Ok::<_, Error>(grant)
         })??;
@@ -189,14 +189,14 @@ impl Custody {
                 return Err(Error::Shut);
             }
             let state = held.access(binding.state()).expect("original Nest");
-            let member = state.link(original.id())?;
+            let (_, member) = state.link(original.id())?;
             if member.grant != Some(grant)
                 || member.stage == crate::basis::nest::deck::link::Stage::Closing
             {
                 return Err(Error::Shut);
             }
             self.check(state)?;
-            if state.record(binding.id())?.phase != Phase::Living {
+            if state.nest(binding.id())?.phase != Phase::Living {
                 return Err(Error::Shut);
             }
             // One association can claim exactly once. Each selected original

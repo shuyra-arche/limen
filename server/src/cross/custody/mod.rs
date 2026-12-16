@@ -8,7 +8,7 @@ pub(crate) mod view;
 
 use {
     crate::{
-        basis::nest::{DeckId, DeckLocator, Error, Nest, NestLocator, Phase, State},
+        basis::nest::{DeckId, DeckLocator, Error, NestLocator, NestStorage, Phase, State},
         utils::identity::treaty::Slot,
     },
     metal::memory::mmu::table::TableId,
@@ -17,41 +17,52 @@ use {
 /// Joint custody of one native owner's original material.
 #[must_use]
 pub struct Custody<P> {
-    locator: NestLocator,
-    deck: DeckId,
+    binding: DeckLocator,
     local: Slot,
     pub(crate) payload: P,
 }
 impl<P> Custody<P> {
-    pub(crate) fn new(locator: NestLocator, deck: DeckId, local: Slot, payload: P) -> Self {
+    pub(crate) fn new(
+        locator: NestLocator<'static>,
+        deck: DeckId,
+        local: Slot,
+        payload: P,
+    ) -> Self {
         assert_eq!(locator.id(), deck.nest());
         Self {
-            locator,
-            deck,
+            binding: DeckLocator::candidate(locator.slot, deck),
             local,
             payload,
         }
     }
-    pub(crate) fn locator(&self) -> NestLocator {
-        self.locator
+    pub(crate) fn locator(&self) -> NestLocator<'static> {
+        self.binding.locator()
     }
     pub(crate) fn binding(&self) -> DeckLocator {
-        DeckLocator::candidate(self.locator.slot, self.deck)
+        self.binding
     }
-    pub fn nest(&self) -> &'static Nest {
-        self.locator.slot
+    pub fn nest(&self) -> &'static NestStorage {
+        self.binding.owner()
     }
     pub fn deck(&self) -> DeckId {
-        self.deck
+        self.binding.deck()
     }
     pub fn id(&self) -> crate::basis::nest::NestId {
-        self.deck.nest()
+        self.binding.id()
     }
     pub(crate) fn position(&self) -> Slot {
         self.local
     }
-    pub(crate) fn check(&self, state: &mut State) -> Result<(), Error> {
-        state.check_custody(self.deck, self.local)
+    pub(crate) fn checked_deck<'s>(
+        &self,
+        state: &'s State,
+    ) -> Result<&'s crate::basis::nest::deck::Deck, Error> {
+        let deck = state.deck(self.deck())?;
+        deck.check_custody(self.local)?;
+        Ok(deck)
+    }
+    pub(crate) fn check(&self, state: &State) -> Result<(), Error> {
+        self.checked_deck(state).map(|_| ())
     }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -64,7 +75,7 @@ impl From<(Phase, Option<TableId>)> for RootObservation {
         Self { phase, root }
     }
 }
-impl Nest {
+impl NestStorage {
     pub fn observe_rootless(&self, id: DeckId) -> Result<RootObservation, Error> {
         self.observe_rootless_deck(id)
             .map(|phase| RootObservation { phase, root: None })

@@ -533,7 +533,7 @@ fn publish_home(
     static CLOSE: DeckClose = DeckClose::new();
     static mut ROOTS: ObjectRoots<1> = ObjectRoots::new();
     static OWNER: NestClose = NestClose::with_roots(unsafe { &mut *(&raw mut ROOTS) });
-    static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
+    static mut NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
     static mut SPANS: SpanStorage<0> = SpanStorage::new();
     static mut MAPPINGS: MemoStorage<0> = MemoStorage::new();
     static mut VIEWS: ViewStorage<0> = ViewStorage::new();
@@ -542,7 +542,7 @@ fn publish_home(
     static mut EFFECTS: Effects<0> = Effects::new();
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
-            Nest::new(
+            NestStorage::new(
                 &mut *(&raw mut SPANS),
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut VIEWS),

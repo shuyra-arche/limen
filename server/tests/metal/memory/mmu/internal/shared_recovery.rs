@@ -3,7 +3,10 @@ use super::*;
 use limen_server::basis::{
     cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
     cell::{CellObject, CellPermit, CellReturn, UseRequest},
-    nest::{self, DeckPermit, Nest, NestReserve, RecoveryAddress, RecoveryDecision, RecoveryInput},
+    nest::{
+        self, DeckPermit, NestReserve, NestStorage, RecoveryAddress, RecoveryDecision,
+        RecoveryInput,
+    },
 };
 
 static OBJECT: ObjectSlot<CellObject> = ObjectSlot::new();
@@ -26,7 +29,7 @@ struct Resident {
 
 #[inline(never)]
 pub(super) unsafe fn check(
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     owner: &mut Custody<'_, '_>,
     pager: pend::HoldingAccess<DeckPermit>,
     #[cfg(target_arch = "riscv64")] peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
@@ -222,7 +225,7 @@ unsafe fn restore(fill: &recovery_fill::Fill<'_>) -> Resident {
 
 #[inline(never)]
 unsafe fn exercise(
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     owner: &mut Custody<'_, '_>,
     pager: pend::HoldingAccess<DeckPermit>,
     #[cfg(target_arch = "riscv64")] peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),

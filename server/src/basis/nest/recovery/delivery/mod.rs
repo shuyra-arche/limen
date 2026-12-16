@@ -140,10 +140,13 @@ impl Queue {
     pub fn split(&'static mut self) -> (&'static Self, Owner, Close) {
         (&*self, Owner { queue: &*self }, Close { queue: &*self })
     }
-    pub(super) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) -> Result<(), super::Error> {
+    pub(super) fn plan(
+        &'static self,
+        plan: &mut TurnPlan<'_, '_>,
+    ) -> Result<(), crate::basis::nest::Error> {
         plan.insert(&self.0)
             .map(|_| ())
-            .map_err(|_| super::Error::Capacity)
+            .map_err(|_| crate::basis::nest::Error::Capacity)
     }
     fn identity(&self) -> usize {
         core::ptr::from_ref(self).addr()

@@ -125,10 +125,10 @@ impl Data {
         );
         let observed = owner
             .nest()
-            .memo_at(
-                owner.id(),
-                limen_server::basis::nest::logical_address(InternalAddress::new(address)),
-            )
+            .locate(owner.id())
+            .memo_at(limen_server::basis::nest::logical_address(
+                InternalAddress::new(address),
+            ))
             .unwrap()
             .unwrap();
         assert_eq!(observed.id, id.memo());
@@ -215,10 +215,12 @@ fn unmap(owner: &mut Custody<'_, '_>, id: ViewId) {
         Ok(ViewProgress::Removed)
     );
     assert_eq!(
-        owner.nest().memo_at(
-            owner.id(),
-            limen_server::basis::nest::logical_address(InternalAddress::new(ADDRESS))
-        ),
+        owner
+            .nest()
+            .locate(owner.id())
+            .memo_at(limen_server::basis::nest::logical_address(
+                InternalAddress::new(ADDRESS)
+            )),
         Ok(None)
     );
 }
@@ -229,10 +231,10 @@ static mut CONTROL: MaybeUninit<metal::memory::mmu::treaty::LocalContext<'static
     MaybeUninit::uninit();
 static mut OWNER: MaybeUninit<Custody<'static, 'static>> = MaybeUninit::uninit();
 
-static mut PEER_NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
+static mut PEER_NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
 
 pub(super) struct Domain {
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     id: nest::NestId,
     management: pend::HoldingAccess<nest::NestManagement>,
     object: Published<nest::NestOwner>,
@@ -262,7 +264,7 @@ pub(super) fn check_empty_domain(
         limen_server::basis::nest::LinkStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut PEER_NEST)).write(
-            Nest::new(
+            NestStorage::new(
                 &mut *(&raw mut SPANS),
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),
@@ -281,7 +283,7 @@ pub(super) fn check_empty_domain(
         .unwrap();
     let home = HOME.create().unwrap();
     let nest::NestPublication {
-        id,
+        locator,
         management: grant,
         object,
         ..
@@ -294,7 +296,8 @@ pub(super) fn check_empty_domain(
             Fast,
         )
         .unwrap();
-    assert_eq!(nest.observe(id).unwrap().domain, Some(domain));
+    let id = locator.id();
+    assert_eq!(nest.locate(id).observe().unwrap().domain, Some(domain));
     let ids = [0, 1, 2].map(|i| {
         let (context, admin, _) = nest
             .create_empty_deck(
@@ -342,11 +345,11 @@ pub(super) fn check_empty_domain(
     assert_eq!(custody.acknowledge(Fast), Err(nest::Error::Busy));
     custody.shut(Fast).unwrap();
     for _ in 0..4 {
-        if nest.advance_retirement(id).unwrap() == nest::Progress::Retired {
+        if nest.locate(id).advance_retirement().unwrap() == nest::Progress::Retired {
             break;
         }
     }
-    assert_eq!(nest.observe(id), Err(nest::Error::Gone));
+    assert_eq!(nest.locate(id).observe(), Err(nest::Error::Gone));
     assert_eq!(nest.observe_deck(reused), Err(nest::Error::Gone));
     admin.release().unwrap();
     retirement_owner::root(admin.pend_id(), |cursor| {
@@ -380,7 +383,7 @@ pub(super) fn check_empty_domain(
     .unwrap();
     returned.retire(Fast).unwrap();
     let nest::NestPublication {
-        id: next,
+        locator,
         management,
         object,
         ..
@@ -393,6 +396,7 @@ pub(super) fn check_empty_domain(
             Fast,
         )
         .unwrap();
+    let next = locator.id();
     assert_ne!(next, id);
     assert_eq!(custody.shut(Fast), Err(nest::Error::Gone));
     Domain {
@@ -444,7 +448,7 @@ pub(super) fn start(
     static PROCESSOR_SOURCE: limen_server::cross::custody::internal::Source =
         limen_server::cross::custody::internal::Source::new(&QUALIFICATION);
     let installed = Context::current();
-    let domain = nest.observe(next).unwrap();
+    let domain = nest.locate(next).observe().unwrap();
     static mut EFFECTS: limen_server::cross::custody::internal::Effects<3> =
         limen_server::cross::custody::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
@@ -484,7 +488,7 @@ pub(super) fn start(
         (bound, effects) = (failure.0, failure.1);
         assert_eq!(failure.2, expected);
         assert_eq!(Context::current(), installed);
-        assert_eq!(nest.observe(next), Ok(domain));
+        assert_eq!(nest.locate(next).observe(), Ok(domain));
         assert_eq!(INITIAL_CLOSE.original(), Ok(None));
     }
     existing.release().unwrap();
@@ -546,7 +550,8 @@ pub(super) fn map_peer(test: Peer) {
         assert_eq!(
             owner
                 .nest()
-                .memo_at(owner.id(), limen_server::basis::nest::logical_address(at))
+                .locate(owner.id())
+                .memo_at(limen_server::basis::nest::logical_address(at))
                 .unwrap()
                 .unwrap()
                 .id,
@@ -586,10 +591,10 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
     );
     let mapping = owner
         .nest()
-        .memo_at(
-            owner.id(),
-            limen_server::basis::nest::logical_address(InternalAddress::new(ADDRESS)),
-        )
+        .locate(owner.id())
+        .memo_at(limen_server::basis::nest::logical_address(
+            InternalAddress::new(ADDRESS),
+        ))
         .unwrap()
         .unwrap();
     let original = owner.deck();
@@ -641,7 +646,10 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
     );
     static QUALIFIED_RESERVE: HoldingSlot<NestReserve> = HoldingSlot::new();
     owner.qualification().close().unwrap();
-    assert_eq!(nest.observe(owner.id()).unwrap().phase, nest::Phase::Living);
+    assert_eq!(
+        nest.locate(owner.id()).observe().unwrap().phase,
+        nest::Phase::Living
+    );
     assert_eq!(
         nest.observe_deck(original).unwrap().phase,
         nest::Phase::Living
@@ -680,7 +688,7 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
         Err(nest::Error::Gone)
     );
     assert_eq!(nest.observe_deck(original), Err(nest::Error::Gone));
-    let logical = nest.observe(owner.id()).unwrap();
+    let logical = nest.locate(owner.id()).observe().unwrap();
     assert_eq!(logical.phase, nest::Phase::Living);
     assert_eq!(Context::current(), Some(Context::BARE));
     owner.begin_delete().unwrap();

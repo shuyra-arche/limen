@@ -170,7 +170,8 @@ pub(super) fn check(
     );
     let memo = custody
         .nest()
-        .memo_at(custody.id(), NestAddress::new(STACK))
+        .locate(custody.id())
+        .memo_at(NestAddress::new(STACK))
         .unwrap()
         .unwrap();
     assert_eq!(memo.id, view.memo());
@@ -220,7 +221,8 @@ pub(super) fn check(
     assert_eq!(
         custody
             .nest()
-            .memo_at(custody.id(), NestAddress::new(GUARD))
+            .locate(custody.id())
+            .memo_at(NestAddress::new(GUARD))
             .unwrap(),
         None
     );
@@ -234,7 +236,7 @@ pub(super) fn check(
 }
 
 impl Mapping {
-    fn check_retained(&self, nest: &limen_server::basis::nest::Nest) {
+    fn check_retained(&self, nest: &limen_server::basis::nest::NestStorage) {
         assert_eq!(
             nest.observe_view(self.view).unwrap().phase,
             ViewPhase::Active

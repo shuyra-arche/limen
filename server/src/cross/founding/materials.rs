@@ -5,7 +5,7 @@ use super::{Error, UnitPool};
 use crate::{
     basis::{
         cage::{self, CageOwner, PreparedCage},
-        nest::{DeckLocator, PreparedSeat},
+        nest::PreparedSeat,
         unit::{ExecutionMemory, Origin, UnitId, UnitReservation},
     },
     cross::{continuation::KernelBinding, custody::internal::Binding},
@@ -45,16 +45,12 @@ impl Materials {
             memory: None,
         };
         match memory
-            .map(|native| {
-                held.access(native.logical.state())
-                    .expect("Nest owner")
-                    .prepare_execution(native.logical, materials.unit.id)
-            })
+            .map(|native| native.logical.prepare_seat(held, materials.unit.id))
             .transpose()
         {
             Ok(prepared) => materials.memory = prepared,
             Err(error) => {
-                materials.cancel(held, units, None);
+                materials.cancel(held, units);
                 return Err(error.into());
             }
         }
@@ -87,10 +83,7 @@ impl Materials {
     ) -> (UnitId, Option<CageOwner>) {
         if let Some(prepared) = self.memory {
             let native = memory.expect("original Deck");
-            let reference = held
-                .access(native.logical.state())
-                .expect("Nest owner")
-                .publish_execution(prepared);
+            let reference = prepared.publish(held);
             binding.memory = ExecutionMemory::Deck { reference, native };
         }
         let unit = held
@@ -101,16 +94,9 @@ impl Materials {
         (unit, fresh_cage)
     }
 
-    pub(super) fn cancel(
-        self,
-        held: &mut TurnAccess<'_>,
-        units: &UnitPool,
-        memory: Option<DeckLocator>,
-    ) {
+    pub(super) fn cancel(self, held: &mut TurnAccess<'_>, units: &UnitPool) {
         if let Some(prepared) = self.memory {
-            held.access(memory.expect("original Deck").state())
-                .expect("Nest owner")
-                .cancel_execution(prepared);
+            prepared.cancel(held);
         }
         if let Some(cage) = self.cage {
             cage.cancel(held);

@@ -110,7 +110,7 @@ pub fn check(boot: &Boot<'_>) {
     let context_supply = context_funding.pend;
     macro_rules! sample {
         ($contexts:literal) => {{
-            static mut OWNER: MaybeUninit<Nest> = MaybeUninit::uninit();
+            static mut OWNER: MaybeUninit<NestStorage> = MaybeUninit::uninit();
             static mut SPANS: SpanStorage<0> = SpanStorage::new();
             static mut MAPPINGS: MemoStorage<0> = MemoStorage::new();
             static mut PROJECTIONS: ViewStorage<0> = ViewStorage::new();
@@ -120,7 +120,7 @@ pub fn check(boot: &Boot<'_>) {
             static HOME: CageStorage = CageStorage::new();
             static CLOSE: NestClose = NestClose::new();
             let owner = unsafe {
-                (&mut *(&raw mut OWNER)).write(Nest::new(
+                (&mut *(&raw mut OWNER)).write(NestStorage::new(
                     &mut *(&raw mut SPANS), &mut *(&raw mut MAPPINGS),
                     &mut *(&raw mut PROJECTIONS), &mut *(&raw mut CONTEXTS),
                     &mut *(&raw mut ASSOCIATIONS),
@@ -128,8 +128,8 @@ pub fn check(boot: &Boot<'_>) {
             };
             let domain = NestRange::new(NestAddress::new(4096), NestAddress::new(8192)).unwrap();
             let home = HOME.create().unwrap();
-            let NestPublication {id, management, revoker, object} = owner.publish_empty(home.directory(), domain, RootSupply::new(supply, &MANAGEMENT), &CLOSE, Fast).unwrap();
-            assert_eq!(owner.observe(id).unwrap().phase, Phase::Living);
+            let NestPublication {locator, management, revoker, object} = owner.publish_empty(home.directory(), domain, RootSupply::new(supply, &MANAGEMENT), &CLOSE, Fast).unwrap(); let id=locator.id();
+            assert_eq!(owner.locate(id).observe().unwrap().phase, Phase::Living);
             if $contexts != 0 {
                 static CONTEXT: HoldingSlot<DeckPermit> = HoldingSlot::new();
                 static CONTEXT_CLOSE: DeckClose = DeckClose::new();
@@ -159,14 +159,14 @@ pub fn check(boot: &Boot<'_>) {
             management.release().unwrap();
             let (custody, returned) = retirement_owner::detach(&object, &CLOSE);
             custody.shut(Fast).unwrap();
-            assert_eq!(owner.advance_retirement(id), Ok(Progress::Retired));
+            assert_eq!(owner.locate(id).advance_retirement(), Ok(Progress::Retired));
             custody.acknowledge(Fast).unwrap();
             retirement_owner::root(management.pend_id(), |cursor| returned.discover_root(supply, cursor, 64))
                 .reclaim(Fast).unwrap();
             returned.retire(Fast).unwrap();
             assert_eq!(CLOSE.original(), Ok(None));
-            assert_eq!(owner.observe(id), Err(Error::Gone));
-            let persistent = size_of::<Nest>() + size_of::<DeckStorage<$contexts>>()
+            assert_eq!(owner.locate(id).observe(), Err(Error::Gone));
+            let persistent = size_of::<NestStorage>() + size_of::<DeckStorage<$contexts>>()
                 + size_of::<SpanStorage<0>>() + size_of::<MemoStorage<0>>()
                 + size_of::<ViewStorage<0>>() + size_of::<LinkStorage<0>>()
                 + size_of::<HoldingSlot<NestManagement>>() + size_of::<NestClose>() + size_of::<CageStorage>()

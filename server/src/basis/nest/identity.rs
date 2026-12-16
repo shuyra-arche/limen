@@ -1,5 +1,5 @@
 //! Values shared with physical access grants. The Nest owns their issuance.
-use super::{Nest, State};
+use super::{NestStorage, State};
 use crate::utils::{
     identity::treaty::{Generation, Key},
     sync::treaty::TurnLock,
@@ -68,21 +68,26 @@ impl LinkId {
 
 /// Locates the Nest itself, independently of its Decks and native owners.
 #[derive(Clone, Copy)]
-pub(crate) struct NestLocator {
-    pub(crate) slot: &'static Nest,
+pub struct NestLocator<'a> {
+    pub(crate) slot: &'a NestStorage,
     pub(crate) id: NestId,
 }
 
-impl NestLocator {
-    pub(crate) fn new(slot: &'static Nest, id: NestId) -> Self {
+impl NestStorage {
+    pub fn locate(&self, id: NestId) -> NestLocator<'_> {
+        NestLocator::new(self, id)
+    }
+}
+impl<'a> NestLocator<'a> {
+    pub(crate) fn new(slot: &'a NestStorage, id: NestId) -> Self {
         Self { slot, id }
     }
 
-    pub(crate) fn id(self) -> NestId {
+    pub fn id(self) -> NestId {
         self.id
     }
 
-    pub(crate) fn state(self) -> &'static TurnLock<State> {
+    pub(crate) fn state(self) -> &'a TurnLock<State> {
         &self.slot.state
     }
 }

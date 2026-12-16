@@ -17,7 +17,7 @@ use {
             cage::{CageStorage, ObjectProgress, ObjectSlot},
             flat::BoundSource,
             nest::{
-                self, DeckPermit, FaultNotice, Nest, NestReserve, RecoveryAddress,
+                self, DeckPermit, FaultNotice, NestReserve, NestStorage, RecoveryAddress,
                 RecoveryDecision, RevocationProgress, delivery,
             },
             pend::{
@@ -164,9 +164,10 @@ fn retry(binding: Binding, original: &FaultNotice) -> Result<FaultNotice, nest::
     })?
 }
 
-fn requests(nest: &Nest, context: nest::DeckId) -> [Option<nest::RecoveryAttempt>; 3] {
+fn requests(nest: &NestStorage, context: nest::DeckId) -> [Option<nest::RecoveryAttempt>; 3] {
     core::array::from_fn(|i| {
-        nest.recovery_request_at(context.nest(), i)
+        nest.locate(context.nest())
+            .recovery_request_at(i)
             .unwrap()
             .map(|(attempt, _, _)| attempt)
     })
@@ -306,7 +307,8 @@ pub fn check_delivery(
     let sweep = revoker.revoke().unwrap();
     let mut detached = false;
     for _ in 0..8 {
-        nest.advance_revoke(terms.deck.nest(), &sweep, Fast)
+        nest.locate(terms.deck.nest())
+            .advance_revoke(&sweep, Fast)
             .unwrap();
         match nest.settle_fault_route(terms.span, Fast) {
             Ok(()) => {
@@ -330,7 +332,8 @@ pub fn check_delivery(
     let mut settled = false;
     for _ in 0..8 {
         if nest
-            .advance_revoke(terms.deck.nest(), &sweep, Fast)
+            .locate(terms.deck.nest())
+            .advance_revoke(&sweep, Fast)
             .unwrap()
             == RevocationProgress::Settled
         {

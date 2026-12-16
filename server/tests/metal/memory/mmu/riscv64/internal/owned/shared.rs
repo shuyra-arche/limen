@@ -589,7 +589,8 @@ pub(super) fn check(
         assert!(
             owner
                 .nest()
-                .memo_at(owner.id(), limen_server::basis::nest::logical_address(addr))
+                .locate(owner.id())
+                .memo_at(limen_server::basis::nest::logical_address(addr))
                 .unwrap()
                 .is_some()
         );

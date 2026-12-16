@@ -496,7 +496,7 @@ impl Fixture {
 
     pub(super) fn check(
         self,
-        nest: &Nest,
+        nest: &NestStorage,
         owner: &mut Custody<'_, '_>,
         tree: &Tree<'_>,
         context_supply: &'static PendPool<nest::DeckPermit>,
@@ -531,8 +531,7 @@ impl Fixture {
         assert_eq!(native.observe_deck(id).unwrap().root, Some(original));
         assert!(nest.observe_deck(id).unwrap().custody.is_some());
         assert!(matches!(
-            owner.nest().derive_deck(
-                owner.id(),
+            owner.nest().locate(owner.id()).derive_deck(
                 admin,
                 context_supply,
                 &RECEIVER,
@@ -543,8 +542,8 @@ impl Fixture {
         ));
         let (inspect, _) = owner
             .nest()
+            .locate(owner.id())
             .derive_deck(
-                owner.id(),
                 admin,
                 context_supply,
                 &RECEIVER,
@@ -587,7 +586,7 @@ impl Fixture {
 }
 
 pub(super) fn check_binding(
-    nest: &Nest,
+    nest: &NestStorage,
     owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
     format: Sv39,
@@ -638,8 +637,8 @@ pub(super) fn check_binding(
     let id = native.deck();
     let (bind, revoker) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             admin,
             context_supply,
             &BIND,
@@ -649,8 +648,8 @@ pub(super) fn check_binding(
         .unwrap();
     let (inspect, _) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             admin,
             context_supply,
             &INSPECT,
@@ -726,8 +725,8 @@ pub(super) fn check_binding(
     static LATE: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     let (child, child_revoker) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             bind,
             context_supply,
             &CHILD,
@@ -754,7 +753,8 @@ pub(super) fn check_binding(
     for _ in 0..32 {
         let progress = owner
             .nest()
-            .advance_revoke(owner.id(), &sweep, Fast)
+            .locate(owner.id())
+            .advance_revoke(&sweep, Fast)
             .unwrap();
         assert_ne!(progress, nest::RevocationProgress::Settled);
         if progress == nest::RevocationProgress::Discovered {
@@ -765,7 +765,10 @@ pub(super) fn check_binding(
     // acknowledged but still registered until the original native return.
     let child_sweep = child_revoker.revoke().unwrap();
     assert_eq!(
-        owner.nest().advance_revoke(owner.id(), &child_sweep, Fast),
+        owner
+            .nest()
+            .locate(owner.id())
+            .advance_revoke(&child_sweep, Fast),
         Ok(nest::RevocationProgress::Discovered)
     );
     assert_eq!(
@@ -791,7 +794,8 @@ pub(super) fn check_binding(
     for _ in 0..32 {
         if owner
             .nest()
-            .advance_revoke(owner.id(), &sweep, Fast)
+            .locate(owner.id())
+            .advance_revoke(&sweep, Fast)
             .unwrap()
             == nest::RevocationProgress::Settled
         {
@@ -799,7 +803,7 @@ pub(super) fn check_binding(
         }
     }
     assert_eq!(
-        owner.nest().advance_revoke(owner.id(), &sweep, Fast),
+        owner.nest().locate(owner.id()).advance_revoke(&sweep, Fast),
         Ok(nest::RevocationProgress::Settled)
     );
 
@@ -809,8 +813,8 @@ pub(super) fn check_binding(
     );
     let (late, close) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             admin,
             context_supply,
             &LATE,
@@ -839,7 +843,10 @@ pub(super) fn check_binding(
         Ok(None)
     );
     assert_eq!(
-        owner.nest().advance_revoke(owner.id(), &late_sweep, Fast),
+        owner
+            .nest()
+            .locate(owner.id())
+            .advance_revoke(&late_sweep, Fast),
         Ok(nest::RevocationProgress::Settled)
     );
     assert_eq!(

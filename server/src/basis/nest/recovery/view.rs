@@ -1,8 +1,8 @@
 //! Observation rechecks the surviving native view. The incoming Cell
 //! preparation stays with its original owner when no new view is installed.
 use super::super::{
-    Error, Nest, NestLocator, RecoveryAttempt, RecoveryDecision, ViewPhase,
-    recovery::RecoveryExtent,
+    Error, NestLocator, NestStorage, RecoveryAttempt, RecoveryDecision, ViewPhase,
+    bond::RecoveryExtent,
 };
 use super::super::{MemoId, Placement};
 use crate::basis::{
@@ -11,7 +11,7 @@ use crate::basis::{
 };
 use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
 
-impl Nest {
+impl NestStorage {
     pub(crate) fn plan_recovery_view(
         &self,
         id: super::super::ViewId,
@@ -46,7 +46,9 @@ impl Nest {
         join: impl FnOnce(&mut crate::utils::sync::treaty::TurnPlan<'object, '_>),
         commit: impl FnOnce(&mut crate::utils::sync::treaty::TurnAccess<'_>) -> R,
     ) -> Result<Option<R>, Error> {
-        let r = self.state.acquire(|s| s.request_snapshot(attempt))??;
+        let r = self
+            .state
+            .acquire(|s| s.recovery.request_snapshot(attempt))??;
         let RecoveryDecision::Published {
             input,
             view: id,
@@ -82,7 +84,7 @@ impl Nest {
                 Err(e) => return Err(Error::Pend(e)),
             }
             let state = held.access(binding.state()).expect("original Nest");
-            let current = state.request(attempt)?;
+            let current = state.recovery.request(attempt)?;
             if current.decision != r.decision || current.grant_locator() != Some(grant) {
                 return Ok(None);
             }
@@ -130,7 +132,7 @@ impl super::super::State {
     /// Validate the retained address relation before publishing an exact
     /// recovery result against its still-live view.
     pub(crate) fn recovery_memo_target(
-        &mut self,
+        &self,
         memo: MemoId,
         span: super::super::SpanId,
         target: crate::basis::cell::Slice,
@@ -149,7 +151,7 @@ impl super::super::State {
             return Err(Error::Conflict);
         }
         let range = original.range;
-        self.allows_new_effect(range)?;
+        self.address.allows_new_effect(range)?;
         let interval = self.address.spans.observe(span)?.range;
         Ok((range, interval))
     }
@@ -164,18 +166,8 @@ impl super::super::State {
             .ok_or(Error::State)?
             .source)
     }
-    pub(crate) fn content_origin(
-        &self,
-        memo: MemoId,
-    ) -> Option<(crate::basis::flat::HeldAt, crate::basis::flat::Publication)> {
-        self.recovery.requests.iter().find_map(|e| {
-            e.origin
-                .filter(|v| v.0 == memo)
-                .map(|(_, at, publication)| (at, publication))
-        })
-    }
 }
-impl NestLocator {
+impl NestLocator<'static> {
     pub(crate) fn check_recovery_view(
         self,
         id: super::super::ViewId,
@@ -195,7 +187,7 @@ impl NestLocator {
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
     ) -> Result<bool, Error> {
         let state = held.access(self.state()).expect("original Nest");
-        let (at, publication) = state.content_origin(id).ok_or(Error::State)?;
+        let (at, publication) = state.recovery.content_origin(id).ok_or(Error::State)?;
         let map = state.address.memos.original(id)?;
         let Placement::Reserved(span) = map.placement else {
             return Err(Error::State);
@@ -222,11 +214,11 @@ impl NestLocator {
 
 impl super::super::State {
     pub(crate) fn check_fault_position(
-        &mut self,
+        &self,
         terms: super::super::RecoveryAddress,
         range: limen_treaty::model::NestRange,
     ) -> Result<(), Error> {
-        self.allows_new_effect(range)?;
+        self.address.allows_new_effect(range)?;
         if let Some(memo) = self.address.memos.at(terms.address) {
             if memo.placement != super::super::Placement::Reserved(terms.span)
                 || memo.range != range

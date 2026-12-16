@@ -215,7 +215,13 @@ impl UserAccess {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Step {
-    Start(&'static Nest, nest::DeckId, Permit, nest::SpanId, u64),
+    Start(
+        &'static NestStorage,
+        nest::DeckId,
+        Permit,
+        nest::SpanId,
+        u64,
+    ),
     ReserveUser(
         nest::DeckId,
         limen_treaty::model::NestRange,
@@ -226,7 +232,7 @@ pub(crate) enum Step {
     StartPageableCall(nest::DeckId, Permit, &'static PendPool<RouteGrant>),
     FinishPageableCall,
     StartWriter(
-        &'static Nest,
+        &'static NestStorage,
         nest::DeckId,
         Permit,
         nest::SpanId,
@@ -312,7 +318,7 @@ fn run(current: &mut Current) -> u64 {
 fn start(
     exec: &'static Resident,
     slot: &DeckSlot,
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     context: nest::DeckId,
     permit: Permit,
     span: nest::SpanId,
@@ -687,7 +693,7 @@ pub(crate) fn deliver() -> Result<nest::RecoveryAttempt, fault_protocol::Error> 
 }
 
 pub(super) fn check_user(
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     peer: (nest::DeckId, Permit),
     range: limen_treaty::model::NestRange,
     reserve: pend::HoldingAccess<NestReserve>,
@@ -776,7 +782,9 @@ pub(super) fn check_user(
     }
     let sweep = revoke.revoke().unwrap();
     for _ in 0..8 {
-        nest.advance_revoke(peer.0.nest(), &sweep, Fast).unwrap();
+        nest.locate(peer.0.nest())
+            .advance_revoke(&sweep, Fast)
+            .unwrap();
         match nest.settle_fault_route(span, Fast) {
             Ok(()) => break,
             Err(nest::Error::Busy) => continue,
@@ -798,7 +806,7 @@ pub(super) fn check_user(
 }
 
 pub(super) fn check(
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     span: nest::SpanId,
     previous: nest::SpanId,
     source: pend::HoldingAccess<NestReserve>,
@@ -980,7 +988,9 @@ pub(super) fn check(
     assert_eq!(ORIGINAL.request(), Ok(None));
     smp::fault_work(Step::RejectDelivery(FaultReason::DeliveryUnavailable));
     for _ in 0..8 {
-        nest.advance_revoke(peer.0.nest(), &sweep, Fast).unwrap();
+        nest.locate(peer.0.nest())
+            .advance_revoke(&sweep, Fast)
+            .unwrap();
         match nest.settle_fault_route(span, Fast) {
             Ok(()) => break,
             Err(nest::Error::Busy) => continue,

@@ -1,7 +1,7 @@
 //! Address ownership and retirement of ordinary Memo relations.
 
 use super::{
-    Error, MemoRetirement, Nest, NestId, NestManagement, Phase, SpanId, ViewId, view::View,
+    Error, MemoRetirement, NestId, NestManagement, NestStorage, Phase, SpanId, ViewId, view::View,
 };
 use crate::{
     basis::{
@@ -58,7 +58,7 @@ impl super::State {
         nest: NestId,
         id: SpanId,
     ) -> Result<(bool, Option<MemoId>), Error> {
-        self.record(nest)?;
+        self.nest(nest)?;
         let span = self.address.spans.observe(id)?;
         if span.phase != super::SpanPhase::Shutting {
             return Err(Error::State);
@@ -79,14 +79,6 @@ impl super::State {
         Ok((true, next))
     }
 
-    pub(crate) fn memo_at(&self, address: NestAddress) -> Option<MemoId> {
-        self.address.memos.at(address).map(|memo| memo.id)
-    }
-
-    pub(crate) fn memo_range(&mut self, id: MemoId) -> Result<NestRange, Error> {
-        Ok(self.address.memos.original(id)?.range)
-    }
-
     pub(crate) fn memo_position(
         &mut self,
         deck: super::DeckId,
@@ -94,12 +86,12 @@ impl super::State {
         range: NestRange,
         recoverable: bool,
     ) -> Result<Insertion, Error> {
-        if self.record(deck.nest())?.phase == Phase::Draining
-            || self.deck_phase(deck)? != Phase::Living
+        if self.nest(deck.nest())?.phase == Phase::Draining
+            || self.deck(deck)?.phase() != Phase::Living
         {
             return Err(Error::Shut);
         }
-        self.allows_new_effect(range)?;
+        self.address.allows_new_effect(range)?;
         placement.check(self, deck.nest(), range)?;
         if let Placement::Reserved(span) = placement
             && self.address.spans.is_recoverable(span)? != recoverable
@@ -118,26 +110,23 @@ impl super::State {
     pub(crate) fn publish_memo(
         &mut self,
         position: Insertion,
-        id: ViewId,
         placement: Placement,
         range: NestRange,
         target: cell::Slice,
         view: View,
-        span: Option<crate::basis::pend::RegisteredUse>,
     ) {
         self.address.memos.publish(
             position,
             Memo {
-                id: id.memo(),
+                id: view.id.memo(),
                 target,
                 placement,
                 range,
-                view_head: None,
                 views: Views::first(),
                 retirement: None,
             },
         );
-        self.link_first_view(id, view, span);
+        self.link_first_view(view);
     }
 }
 
@@ -148,23 +137,22 @@ impl Placement {
         nest: NestId,
         range: NestRange,
     ) -> Result<(), Error> {
-        let parent = state.record(nest)?;
+        let parent = state.nest(nest)?;
         if parent.phase != Phase::Living
-            && !(parent.phase == Phase::Closing
-                && parent.domain.is_none()
-                && matches!(self, Self::Reserved(_)))
+            && !(parent.allows_continuation() && matches!(self, Self::Reserved(_)))
         {
             return Err(Error::Shut);
         }
         match self {
             Self::Reserved(span) => state.address.spans.check_map(span, range),
             Self::Standalone => {
-                if state.record(nest)?.phase != Phase::Living {
+                if state.nest(nest)?.phase != Phase::Living {
                     return Err(Error::Shut);
                 }
                 if state
-                    .record(nest)?
+                    .nest(nest)?
                     .domain
+                    .window()
                     .is_some_and(|domain| !domain.covers(range))
                 {
                     return Err(Error::Scope);
@@ -186,7 +174,6 @@ pub struct MemoObservation {
 
 pub(crate) struct Memo {
     pub(crate) target: cell::Slice,
-    pub(in crate::basis::nest) view_head: Option<ViewId>,
     pub(in crate::basis::nest) views: Views,
     id: MemoId,
     pub(crate) placement: Placement,
@@ -197,6 +184,7 @@ pub(crate) struct Memo {
 /// K counts views outside Removing; R counts every unsettled view.
 /// Explicit closure is independent: a closed Memo may still have K > 0.
 pub(in crate::basis::nest) struct Views {
+    head: Option<ViewId>,
     explicitly_closed: bool,
     not_removing: usize,
     retained: usize,
@@ -212,9 +200,29 @@ pub(in crate::basis::nest) enum MemoPhase {
 }
 
 impl Views {
+    pub(super) fn head(&self) -> Option<ViewId> {
+        self.head
+    }
+    /// Preserve the first retained View as the stable iteration head.
+    pub(super) fn insert(&mut self, id: ViewId) -> Option<ViewId> {
+        let head = self.head;
+        if head.is_none() {
+            self.head = Some(id)
+        }
+        head
+    }
+    pub(super) fn unlink(&mut self, id: ViewId, next: Option<ViewId>) {
+        self.settle();
+        if self.head == Some(id) {
+            self.head = next
+        }
+        debug_assert_eq!(self.head.is_none(), self.retained == 0);
+    }
+
     /// A new Memo is only established together with its first View.
     pub(in crate::basis::nest) const fn first() -> Self {
         Self {
+            head: None,
             explicitly_closed: false,
             not_removing: 1,
             retained: 1,
@@ -339,7 +347,7 @@ impl MemoIndex {
     }
 
     pub(crate) fn close(&mut self, id: MemoId) -> Result<(), Error> {
-        self.original(id)?.views.close();
+        self.original_mut(id)?.views.close();
         Ok(())
     }
 
@@ -457,7 +465,15 @@ impl MemoIndex {
         Key::new(self.scope, id.0.slot(), id.0.generation())
     }
 
-    pub(crate) fn original(&mut self, id: MemoId) -> Result<&mut Memo, Error> {
+    pub(crate) fn original(&self, id: MemoId) -> Result<&Memo, Error> {
+        let key = self.key(id);
+        self.entries
+            .get(key)
+            .filter(|memo| memo.id == id)
+            .ok_or(Error::Gone)
+    }
+
+    pub(crate) fn original_mut(&mut self, id: MemoId) -> Result<&mut Memo, Error> {
         let key = self.key(id);
         self.entries
             .get_mut(key)
@@ -468,7 +484,10 @@ impl MemoIndex {
     pub(in crate::basis::nest) fn settle(&mut self, id: MemoId) {
         let original = self.original(id).expect("retained Memo");
         assert_eq!(original.views.phase(), MemoPhase::Settled);
-        assert!(original.view_head.is_none(), "every original View unlinked");
+        assert!(
+            original.views.head().is_none(),
+            "every original View unlinked"
+        );
         let key = self.key(id);
         self.tree.remove(key.slot());
         self.entries.detach(key).expect("original indexed Memo");
@@ -477,31 +496,18 @@ impl MemoIndex {
     }
 }
 
-impl Nest {
+impl NestStorage {
     /// Inspect the exact retained address relation, including a partially
     /// installed or withdrawing Memo. Observation grants no access.
     pub fn observe_memo(&self, id: MemoId) -> Result<MemoObservation, Error> {
         self.state.acquire(|state| {
-            state.record(id.nest())?;
+            state.nest(id.nest())?;
             Ok(state.address.memos.original(id)?.relation())
-        })?
-    }
-
-    /// Look up one byte in the original half-open address index. A Span
-    /// reservation or a vacant slot has no Memo target.
-    pub fn memo_at(
-        &self,
-        nest: NestId,
-        address: NestAddress,
-    ) -> Result<Option<MemoObservation>, Error> {
-        self.state.acquire(|state| {
-            state.record(nest)?;
-            Ok(state.address.memos.at(address))
         })?
     }
 }
 
-impl Nest {
+impl NestStorage {
     /// Observe the final release of the exact address relation.
     pub fn observe_retirement(
         &'static self,
@@ -516,7 +522,7 @@ impl Nest {
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             let state = held.access(binding.state()).expect("original Nest");
-            state.record(binding.id())?;
+            state.nest(binding.id())?;
             let memo = state.address.memos.original(id)?;
             if memo
                 .retirement
@@ -529,7 +535,7 @@ impl Nest {
                 .expect("original Nest")
                 .address
                 .memos
-                .original(id)
+                .original_mut(id)
                 .expect("validated original Memo")
                 .retirement = Some(receiver);
             Ok(())
@@ -559,7 +565,7 @@ impl Nest {
                 return Err(Error::Scope);
             }
             let state = held.access(&self.state).expect("Nest");
-            state.record(id.nest())?;
+            state.nest(id.nest())?;
             let record = state.address.memos.original(id)?;
             if record.retirement.is_some_and(|r| !ptr::eq(r, receipt)) {
                 return Err(Error::Busy);
@@ -569,7 +575,7 @@ impl Nest {
             state
                 .address
                 .memos
-                .original(id)
+                .original_mut(id)
                 .expect("original Memo")
                 .retirement = Some(receipt);
             state.address.memos.close(id)?;
@@ -581,7 +587,7 @@ impl Nest {
     /// access are retained even if installation never finished.
     pub fn begin_unmap(&self, id: MemoId) -> Result<(), Error> {
         self.state.acquire(|state| {
-            state.record(id.nest())?;
+            state.nest(id.nest())?;
             state.address.memos.close(id)
         })?
     }
@@ -606,5 +612,17 @@ impl super::State {
             self.address.memos.close(map)?;
         }
         Ok(())
+    }
+}
+
+impl crate::basis::nest::NestLocator<'_> {
+    /// Look up one byte in the original half-open address index. A Span
+    /// reservation or a vacant slot has no Memo target.
+    pub fn memo_at(self, address: NestAddress) -> Result<Option<MemoObservation>, Error> {
+        let nest = self.id();
+        self.slot.state.acquire(|state| {
+            state.nest(nest)?;
+            Ok(state.address.memos.at(address))
+        })?
     }
 }

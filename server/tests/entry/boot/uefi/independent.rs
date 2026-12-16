@@ -14,7 +14,7 @@ use metal::model::{PhysicalAddress, PhysicalRange};
 use {
     limen_server::{
         basis::{
-            nest::{self, DeckStorage, MemoStorage, Nest, Progress, SpanStorage},
+            nest::{self, DeckStorage, MemoStorage, NestStorage, Progress, SpanStorage},
             pend::{HoldingSlot, RootSupply},
         },
         entry::boot::{Boot, Retirement},
@@ -37,7 +37,7 @@ const PAGE: u64 = 4096;
 struct Word([u64; 512]);
 static mut PRIMARY: Word = Word([101; 512]);
 static SECONDARY: Word = Word([202; 512]);
-static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
+static mut NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MemoStorage<1> = MemoStorage::new();
 static mut PROJECTIONS: ViewStorage<1> = ViewStorage::new();
@@ -48,7 +48,7 @@ static mut CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
 static mut SLOT: MaybeUninit<DeckSlot> = MaybeUninit::uninit();
 
 struct Input {
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     id: nest::DeckId,
     address: u64,
     root: PhysicalAddress,
@@ -198,9 +198,9 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_ne!(major_root, remote_root.get());
     static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<2> =
         limen_server::basis::nest::LinkStorage::new();
-    let nest: &'static Nest = unsafe {
+    let nest: &'static NestStorage = unsafe {
         (&mut *(&raw mut NEST)).write(
-            Nest::new(
+            NestStorage::new(
                 &mut *(&raw mut SPANS),
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),

@@ -1,9 +1,9 @@
 //! Generational Deck slots and original index placement.
-use super::{DeckGate, DeckId, DeckRecord, Error, NestId};
+use super::{Deck, DeckGate, DeckId, Error, NestId};
 use crate::utils::identity::treaty::{Entry, GenerationTable, Key, ReserveError, Slot};
 
 pub struct DeckStorage<const N: usize> {
-    pub(super) records: [Entry<DeckRecord>; N],
+    pub(super) records: [Entry<Deck>; N],
 }
 impl<const N: usize> DeckStorage<N> {
     pub const fn new() -> Self {
@@ -20,7 +20,7 @@ impl<const N: usize> Default for DeckStorage<N> {
 
 pub(super) struct DeckIndex {
     scope: usize,
-    pub(super) records: GenerationTable<'static, usize, DeckRecord>,
+    pub(super) records: GenerationTable<'static, usize, Deck>,
     pub(super) live: usize,
     pub(super) cursor: usize,
 }
@@ -50,7 +50,7 @@ impl DeckIndex {
             self.records
                 .publish(
                     reservation,
-                    DeckRecord {
+                    Deck {
                         custody,
                         gate: DeckGate::new(),
                         links: 0,

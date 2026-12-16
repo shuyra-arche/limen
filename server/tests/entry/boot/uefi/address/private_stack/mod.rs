@@ -12,7 +12,7 @@ use {
                 CellObject, CellPermit, CellReturn, CellStorage, Rights, UseReceiver, UseRequest,
                 UseStorage,
             },
-            nest::{Nest, Placement, ViewId, ViewPhase, ViewProgress},
+            nest::{NestStorage, Placement, ViewId, ViewPhase, ViewProgress},
             pend::{HoldingAccess, HoldingSlot, RootSupply, initial::InitialSpend},
         },
         cross::custody::internal::Custody,
@@ -66,7 +66,7 @@ pub(super) struct Mapping {
 }
 
 impl Mapping {
-    fn check_retained(&self, nest: &Nest) {
+    fn check_retained(&self, nest: &NestStorage) {
         assert_eq!(
             nest.observe_view(self.view).unwrap().phase,
             ViewPhase::Active
@@ -184,7 +184,8 @@ pub(super) fn map(
     );
     let memo = custody
         .nest()
-        .memo_at(custody.id(), NestAddress::new(STACK))
+        .locate(custody.id())
+        .memo_at(NestAddress::new(STACK))
         .unwrap()
         .unwrap();
     assert_eq!(memo.id, view.memo());
@@ -240,7 +241,8 @@ pub(super) fn map(
     assert_eq!(
         custody
             .nest()
-            .memo_at(custody.id(), NestAddress::new(GUARD))
+            .locate(custody.id())
+            .memo_at(NestAddress::new(GUARD))
             .unwrap(),
         None
     );

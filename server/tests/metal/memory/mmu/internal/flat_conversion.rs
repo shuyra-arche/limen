@@ -157,7 +157,8 @@ unsafe fn native_private(
             ObjectProgress::AwaitUse(sweep) => {
                 owner
                     .nest()
-                    .advance_revoke(owner.id(), &sweep, Fast)
+                    .locate(owner.id())
+                    .advance_revoke(&sweep, Fast)
                     .unwrap();
             }
             ObjectProgress::Pending => {}
@@ -186,7 +187,8 @@ unsafe fn native_private(
         ObjectProgress::AwaitUse(sweep) => {
             owner
                 .nest()
-                .advance_revoke(owner.id(), &sweep, Fast)
+                .locate(owner.id())
+                .advance_revoke(&sweep, Fast)
                 .unwrap();
             false
         }

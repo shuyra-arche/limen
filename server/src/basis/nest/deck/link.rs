@@ -102,15 +102,11 @@ impl Links {
 }
 
 impl State {
-    pub(crate) fn deck_link_count(&mut self, id: DeckId) -> Result<usize, Error> {
-        Ok(self.deck_record(id)?.links)
-    }
-
     pub(crate) fn deck_links(
-        &mut self,
+        &self,
         id: DeckId,
     ) -> Result<impl Iterator<Item = (Slot, Link)>, Error> {
-        let mut cursor = self.deck_record(id)?.link_head;
+        let mut cursor = self.deck(id)?.link_head;
         let links = &self.decks.links;
         Ok(core::iter::from_fn(move || {
             let slot = cursor?;
@@ -120,9 +116,9 @@ impl State {
         }))
     }
 
-    pub(crate) fn link(&mut self, id: LinkId) -> Result<Link, Error> {
+    pub(crate) fn link(&self, id: LinkId) -> Result<(Slot, Link), Error> {
         self.deck_links(id.deck())?
-            .find_map(|(_, original)| (original.id == id).then_some(original))
+            .find(|(_, original)| original.id == id)
             .ok_or(Error::Gone)
     }
 
@@ -132,7 +128,7 @@ impl State {
 
     pub(crate) fn attach_link(&mut self, slot: Slot, id: LinkId, grant: Option<RegisteredUse>) {
         assert_eq!(self.decks.links.vacant, Some(slot));
-        let deck = self.deck_record(id.deck()).expect("original Deck");
+        let deck = self.deck_mut(id.deck()).expect("original Deck");
         let next = deck.link_head.replace(slot);
         deck.links += 1;
         let Entry::Vacant(vacant) = self.decks.links.records[slot.index()] else {
@@ -155,20 +151,19 @@ impl State {
         self.decks.links.close(slot, id)
     }
 
-    pub(crate) fn close_deck_links(&mut self, deck: DeckId) -> Result<(), Error> {
-        let mut cursor = self.deck_record(deck)?.link_head;
-        while let Some(slot) = cursor {
-            let original = self.decks.links.original_mut(slot);
-            original.stage = Stage::Closing;
-            cursor = original.next;
+    /// A single original Link is required before native withdrawal.
+    pub(crate) fn sole_link(&self, deck: DeckId, expected: LinkId) -> Result<Option<Slot>, Error> {
+        let mut links = self.deck_links(deck)?;
+        let Some((slot, link)) = links.next() else {
+            return Ok(None);
+        };
+        if links.next().is_some() {
+            return Ok(None);
         }
-        Ok(())
-    }
-
-    pub(crate) fn link_position(&mut self, id: LinkId) -> Result<Slot, Error> {
-        self.deck_links(id.deck())?
-            .find_map(|(slot, original)| (original.id == id).then_some(slot))
-            .ok_or(Error::Gone)
+        if link.id != expected {
+            return Err(Error::Gone);
+        }
+        Ok(Some(slot))
     }
 
     /// Only the native owner can settle the exact returned Link. A native
@@ -177,7 +172,7 @@ impl State {
     pub(crate) fn detach_link(&mut self, slot: Slot, id: LinkId) {
         self.close_link(slot, id).expect("original returned Link");
         let original = self.decks.links.original(slot).locator();
-        let deck = self.deck_record(id.deck()).expect("original Deck");
+        let deck = self.deck_mut(id.deck()).expect("original Deck");
         deck.links -= 1;
         if original.previous.is_none() {
             assert_eq!(deck.link_head, Some(slot));
@@ -220,3 +215,13 @@ impl State {
 #[cfg(test)]
 #[path = "../../../../tests/basis/nest/link.rs"]
 mod tests;
+
+impl Links {
+    pub(super) fn close_all(&mut self, mut cursor: Option<Slot>) {
+        while let Some(slot) = cursor {
+            let original = self.original_mut(slot);
+            original.stage = Stage::Closing;
+            cursor = original.next;
+        }
+    }
+}

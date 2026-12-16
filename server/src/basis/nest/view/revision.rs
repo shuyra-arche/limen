@@ -1,14 +1,13 @@
 //! Sole admission and completion of an original logical protection revision.
 use super::{
-    EffectPosition, ProtectRequest, VIEW_PINS, VIEW_TURNS, View, ViewEdit, ViewId, ViewPhase,
-    ViewProgress,
+    EffectPosition, VIEW_PINS, VIEW_TURNS, View, ViewEdit, ViewId, ViewPhase, ViewProgress,
 };
 use crate::{
     basis::{
         cell::{self, AdoptedUse, Rights, UseCandidate},
         nest::{
-            DeckPermit, Error, Nest, NestLocator, Phase, ProtectCompletion, ProtectId,
-            ProtectOutcome, Qualification, State,
+            DeckId, DeckPermit, Error, NestLocator, NestStorage, Phase, ProtectCompletion,
+            ProtectId, ProtectOutcome, Qualification, State,
         },
         pend::HoldingAccess,
     },
@@ -16,6 +15,31 @@ use crate::{
 };
 use core::ptr;
 use {limen_treaty::model::NestRange, metal::model::PhysicalRange};
+
+/// Selection by the original address owner of one view and one revision.
+/// The receiving provider validates the operation holding
+/// together with the live view dependencies when admitting the change.
+#[derive(Clone, Copy)]
+pub struct ProtectRequest {
+    pub(crate) completion: Option<&'static ProtectCompletion>,
+    pub(crate) id: ViewId,
+    pub(crate) revision: u64,
+    pub(crate) rights: Rights,
+    pub(crate) permit: HoldingAccess<DeckPermit>,
+}
+
+impl ProtectRequest {
+    pub fn with_completion(self, receiver: &'static ProtectCompletion) -> Self {
+        Self {
+            completion: Some(receiver),
+            ..self
+        }
+    }
+
+    pub fn deck(self) -> DeckId {
+        self.id.deck()
+    }
+}
 
 // The provider prepares a proposed native effect before this check. Only
 // the protected current revision can qualify its logical material change.
@@ -81,7 +105,7 @@ impl State {
     }
 }
 
-impl Nest {
+impl NestStorage {
     /// Select the exact additional view and current revision to change.
     pub fn prepare_protect(
         &self,
@@ -104,7 +128,7 @@ impl Nest {
     }
 }
 
-impl NestLocator {
+impl NestLocator<'static> {
     /// Accept the complete target after the actual provider has prepared its
     /// unchanged native effect. `commit` transfers that exact preparation;
     /// it cannot fail and performs no hardware step.
@@ -125,7 +149,7 @@ impl NestLocator {
         commit: impl FnOnce(),
     ) -> Result<u64, Error> {
         let (slot, grants, recovery) = self.state().acquire(|state| {
-            state.record(self.id())?;
+            state.nest(self.id())?;
             let original = state.refresh_view(id)?;
             if original.view.phase() != ViewPhase::Active {
                 return Err(Error::Busy);
@@ -188,10 +212,10 @@ impl NestLocator {
             }
             let (next, change) = {
                 let (state, mut cell) = slot.together(held, self.state());
-                let parent = state.record(self.id())?.phase;
+                let parent = state.nest(self.id())?.phase;
                 if parent == Phase::Draining
                     || (operation.is_some() && parent != Phase::Living)
-                    || state.deck_phase(id.deck())? != Phase::Living
+                    || state.deck(id.deck())?.phase() != Phase::Living
                 {
                     return Err(Error::Shut);
                 }
@@ -215,7 +239,7 @@ impl NestLocator {
                     return Err(Error::Scope);
                 }
                 if input.is_some() {
-                    state.allows_new_effect(range)?;
+                    state.address.allows_new_effect(range)?;
                 }
                 placement.check(state, self.id(), range)?;
                 let original = state.refresh_view(id)?;

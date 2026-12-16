@@ -138,7 +138,8 @@ pub(super) fn closures(
             assert!((0..16).any(|_| {
                 owner
                     .nest()
-                    .advance_revoke(owner.id(), &sweep, Fast)
+                    .locate(owner.id())
+                    .advance_revoke(&sweep, Fast)
                     .unwrap()
                     == limen_server::basis::nest::RevocationProgress::Discovered
             }));

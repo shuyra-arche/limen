@@ -1,7 +1,7 @@
 //! Bounded retirement of released Context branches in their original supply.
 use limen_server::{
     basis::{
-        nest::{DeckPermit, Nest, NestId},
+        nest::{DeckPermit, NestId, NestStorage},
         pend::{self, PendPool, RecordCursor, RecordDiscovery},
     },
     utils::sync::treaty::TurnMode::Fast,
@@ -9,7 +9,7 @@ use limen_server::{
 
 /// Settle each released leaf before its parent, then all available roots of
 /// this exact Nest. Live holdings and registered uses retain their records.
-pub(crate) fn settle(nest: &Nest, id: NestId, supply: &'static PendPool<DeckPermit>) {
+pub(crate) fn settle(nest: &NestStorage, id: NestId, supply: &'static PendPool<DeckPermit>) {
     for _ in 0..5 {
         let mut cursor = RecordCursor::default();
         let mut changed = false;
@@ -31,7 +31,8 @@ pub(crate) fn settle(nest: &Nest, id: NestId, supply: &'static PendPool<DeckPerm
     let mut cursor = RecordCursor::default();
     for _ in 0..64 {
         match nest
-            .discover_deck_root(id, supply, &mut cursor, 64)
+            .locate(id)
+            .discover_deck_root(supply, &mut cursor, 64)
             .unwrap()
         {
             RecordDiscovery::Found(record) => match record.reclaim(Fast) {

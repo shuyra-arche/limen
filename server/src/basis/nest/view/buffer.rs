@@ -23,7 +23,7 @@ pub(crate) struct BufferPosition {
 impl DeckLocator {
     pub(crate) fn buffer_view(self, address: NestAddress) -> Result<ViewAdmission, Error> {
         let id = self.state().acquire(|state| {
-            let memo = state.memo_at(address).ok_or(Error::Scope)?;
+            let memo = state.address.memo_at(address).ok_or(Error::Scope)?;
             state.at_endpoints(memo, self.deck())?.ok_or(Error::Scope)
         })??;
         self.locator().view_admission(id)

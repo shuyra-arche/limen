@@ -12,7 +12,7 @@ use {
             cell::table::CellPage,
             nest::{
                 self, DeckClose, DeckPermit, DeckPublication, DeckStorage, LinkStorage,
-                MemoStorage, Nest, NestClose, NestDestination, SpanStorage, ViewStorage,
+                MemoStorage, NestClose, NestDestination, NestStorage, SpanStorage, ViewStorage,
             },
             pend::{HoldingSlot, RootSupply},
         },
@@ -85,7 +85,7 @@ static mut MAPS: MemoStorage<1> = MemoStorage::new();
 static mut VIEWS: ViewStorage<1> = ViewStorage::new();
 static mut DECKS: DeckStorage<1> = DeckStorage::new();
 static mut LINKS: LinkStorage<1> = LinkStorage::new();
-static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
+static mut NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
 
 // Slot zero on x86 remains under the borrowed early branch. A separate
 // lower slot belongs to the formal Nest; do not issue rights into the borrow.
@@ -409,7 +409,7 @@ fn publish(
 
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
-            Nest::new(
+            NestStorage::new(
                 &mut *(&raw mut SPANS),
                 &mut *(&raw mut MAPS),
                 &mut *(&raw mut VIEWS),

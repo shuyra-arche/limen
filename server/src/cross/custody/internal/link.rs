@@ -6,7 +6,7 @@ use {
         basis::{
             cell::table::CellPage,
             nest::{
-                DeckId, DeckLocator, DeckPermit, Error, LinkId, Nest, Phase, PierId,
+                DeckId, DeckLocator, DeckPermit, Error, LinkId, NestStorage, Phase, PierId,
                 ProjectRequest, ProtectRequest, Qualification, RecoveryAttempt, RecoveryInput,
                 ViewId, ViewProgress,
             },
@@ -135,7 +135,7 @@ impl SourceUse {
                 && peer.native.returned()
             {
                 let state = held.access(logical.state()).expect("Nest");
-                let slot = state.link_position(peer.association)?;
+                let slot = state.link(peer.association)?.0;
                 state.detach_link(slot, peer.association);
                 self.state(held)?.peers[index] = None;
             }
@@ -338,7 +338,7 @@ impl Association {
         self.binding
     }
     pub(crate) fn claim(
-        nest: &'static crate::basis::nest::Nest,
+        nest: &'static crate::basis::nest::NestStorage,
         id: DeckId,
         source: &'static Source,
         processor: usize,
@@ -364,7 +364,9 @@ impl Association {
                 return Err(Error::Scope);
             }
             let state = held.access(logical.state()).expect("Nest");
-            state.check_custody(id, crate::utils::identity::treaty::Slot::new(0).unwrap())?;
+            state
+                .deck(id)?
+                .check_custody(crate::utils::identity::treaty::Slot::new(0).unwrap())?;
             let position = state.prepare_link()?;
             let Some(Residence::Offered { tree, .. }) = original.state(held)?.residence.take()
             else {
@@ -387,7 +389,7 @@ impl Association {
     pub(crate) fn observe<R>(&self, native: impl FnOnce() -> R) -> Result<(Phase, R), Error> {
         self.binding.logical.state().acquire(|state| {
             state.link(self.binding.original.id)?;
-            Ok((state.deck_phase(self.deck())?, native()))
+            Ok((state.deck(self.deck())?.phase(), native()))
         })?
     }
     pub(crate) fn return_tree(
@@ -401,7 +403,7 @@ impl Association {
         self.binding.plan(&mut plan)?;
         plan.acquire(TurnMode::Fast,|held|{
             let state=held.access(logical.state()).expect("Nest");
-            let position=state.link_position(original.id)?;
+            let position=state.link(original.id)?.0;
             let residence=&original.state(held)?.residence;
             if !matches!(residence,Some(Residence::Starting(p)|Residence::Withdrawing(p)) if *p==self.processor){return Err(Error::State)}
             original.state(held)?.residence=Some(Residence::Returned(tree()));
@@ -431,14 +433,16 @@ impl Association {
             }
             let id = self.deck();
             let state = held.access(logical.state()).expect("Nest");
-            if state.deck_has_units(id)?
-                || state.view_count(id)? != 0
-                || state.has_deck_exclusions(id)
-                || state.deck_links(id)?.count() != 1
+            let current = state.deck(id)?;
+            if current.has_units()
+                || current.view_count() != 0
+                || state.address().has_deck_exclusions(id)
             {
                 return Err(Error::Busy);
             }
-            let position = state.link_position(original.id)?;
+            let Some(position) = state.sole_link(id, original.id)? else {
+                return Err(Error::Busy);
+            };
             state.close_link(position, original.id)?;
             original.state(held)?.residence = Some(Residence::Withdrawing(self.processor));
             control.claim_step(false);
@@ -471,8 +475,8 @@ impl Association {
                 Some(Residence::Withdrawing(processor)) if processor == self.processor
             );
             let state = held.access(logical.state()).expect("Nest");
-            let parent = state.record(logical.id())?.phase;
-            let phase = state.deck_phase(self.deck())?;
+            let parent = state.nest(logical.id())?.phase;
+            let phase = state.deck(self.deck())?.phase();
             if !withdrawing && open && parent == Phase::Living && phase == Phase::Living {
                 original.state(held)?.residence = Some(match installed {
                     Some(native) => Residence::Installed(native),
@@ -481,14 +485,14 @@ impl Association {
                 control.claim_step(true);
                 return Ok(Gate::Open);
             }
-            if installed.is_some() && state.deck_has_units(self.deck())? {
+            if installed.is_some() && state.deck(self.deck())?.has_units() {
                 return Ok(Gate::Retained);
             }
-            if let Some(id) = editing.or(state.deck_view(self.deck())?) {
+            if let Some(id) = editing.or(state.deck(self.deck())?.view_head()) {
                 state.remove_view(id)?;
                 return Ok(Gate::DrainView(id));
             }
-            let position = state.link_position(original.id)?;
+            let position = state.link(original.id)?.0;
             state.close_link(position, original.id)?;
             original.state(held)?.residence = Some(Residence::Withdrawing(self.processor));
             control.claim_step(false);
@@ -617,7 +621,7 @@ impl super::Custody<'_, '_> {
         let qualification = self.qualification();
         let views = self.binding().deck_views::<P>(qualification)?;
         self.locator().state().acquire(|state| {
-            let count = state.deck_link_count(deck)?;
+            let count = state.deck(deck)?.link_count();
             let snapshot = scratch.entries.get_mut(..count).ok_or(Error::Capacity)?;
             {
                 let mut associations = shared_associations(state, deck, qualification)?;
@@ -680,10 +684,10 @@ impl super::Custody<'_, '_> {
         plan.acquire(TurnMode::Fast, |held| {
             views.refresh_for_shared_root(self.binding(), held)?;
             let state = held.access(binding.state()).expect("original Nest");
-            if state.record(binding.id())?.phase != Phase::Living {
+            if state.nest(binding.id())?.phase != Phase::Living {
                 return Err(Error::Shut);
             }
-            if state.deck_link_count(deck)? != original_associations.len() {
+            if state.deck(deck)?.link_count() != original_associations.len() {
                 return Err(Error::Busy);
             }
             {
@@ -703,7 +707,7 @@ impl super::Custody<'_, '_> {
             self.payload.source.reap(self.binding(), held)?;
             let state = held.access(binding.state()).expect("Nest");
             let association_slot = state.prepare_link()?;
-            if state.deck_phase(self.deck())? != Phase::Living {
+            if state.deck(self.deck())?.phase() != Phase::Living {
                 return Err(Error::Shut);
             }
             let (index, peer) = self
@@ -729,8 +733,9 @@ impl super::Custody<'_, '_> {
             if let Some(original) = returned {
                 // The original peer may return between the reap and the native offer.
                 let position = state
-                    .link_position(original.association)
-                    .expect("original returned peer");
+                    .link(original.association)
+                    .expect("original returned peer")
+                    .0;
                 state.detach_link(position, original.association);
             }
             Ok(peer)
@@ -783,7 +788,7 @@ impl DeckSlot {
     /// is attempted here. The caller must own the original processor control.
     pub fn claim(
         &'static self,
-        nest: &'static Nest,
+        nest: &'static NestStorage,
         id: DeckId,
         source: &'static Source,
     ) -> Result<(), Error> {

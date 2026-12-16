@@ -1,14 +1,14 @@
 //! Two independent original requests share the same exact Resident page.
 use super::*;
 use limen_server::basis::nest::{
-    self, DeckPermit, Nest, NestReserve, RecoveryAddress, RecoveryDecision as Decision,
+    self, DeckPermit, NestReserve, NestStorage, RecoveryAddress, RecoveryDecision as Decision,
     RecoveryInput, delivery,
 };
 use limen_server::cross::custody::internal::Custody;
 
 #[inline(never)]
 pub(super) fn check(
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     owner: &mut Custody<'_, '_>,
     pager: pend::HoldingAccess<DeckPermit>,
     #[cfg(target_arch = "riscv64")] peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
@@ -210,7 +210,7 @@ pub(super) fn check(
 #[cfg(target_arch = "riscv64")]
 #[inline(never)]
 fn check_user_retry(
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     owner: &mut Custody<'_, '_>,
     peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
     reserve_supply: &'static PendPool<NestReserve>,
@@ -342,7 +342,7 @@ fn check_user_retry(
 #[cfg(target_arch = "riscv64")]
 #[inline(never)]
 fn check_user_publication(
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     owner: &mut Custody<'_, '_>,
     pager: pend::HoldingAccess<DeckPermit>,
     peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
@@ -469,7 +469,7 @@ fn check_user_publication(
 
 #[inline(never)]
 fn check_publication(
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     owner: &mut Custody<'_, '_>,
     pager: pend::HoldingAccess<DeckPermit>,
     #[cfg(target_arch = "riscv64")] peer: (nest::DeckId, pend::HoldingAccess<DeckPermit>),
@@ -657,8 +657,8 @@ fn check_publication(
     static CONSUMER: HoldingSlot<DeckPermit> = HoldingSlot::new();
     let (consumer, close) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             pager,
             context_supply,
             &CONSUMER,

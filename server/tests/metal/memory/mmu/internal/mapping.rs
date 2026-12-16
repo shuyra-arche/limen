@@ -355,7 +355,7 @@ unsafe fn check_denied_audience(
 #[inline(never)]
 pub(super) unsafe fn check(
     owner: &mut Custody<'_, '_>,
-    nest: &'static nest::Nest,
+    nest: &'static nest::NestStorage,
     pager: limen_server::basis::pend::HoldingAccess<nest::DeckPermit>,
     other_context: Option<nest::DeckId>,
     allowance: &Allowance,
@@ -1248,11 +1248,10 @@ unsafe fn check_translations(
     let original_root = reserve_authority::root(owner, reserve_supply, parent_holding.pend_id());
     for _ in 0..3 {
         assert_eq!(
-            owner.nest().advance_revoke(
-                owner.id(),
-                &original_root.resume_revocation().unwrap().unwrap(),
-                Fast
-            ),
+            owner
+                .nest()
+                .locate(owner.id())
+                .advance_revoke(&original_root.resume_revocation().unwrap().unwrap(), Fast),
             Ok(RevocationProgress::Pending),
         );
     }
@@ -1261,20 +1260,18 @@ unsafe fn check_translations(
         ViewPhase::Removing
     );
     assert_eq!(
-        owner.nest().advance_revoke(
-            owner.id(),
-            &original_root.resume_revocation().unwrap().unwrap(),
-            Fast
-        ),
+        owner
+            .nest()
+            .locate(owner.id())
+            .advance_revoke(&original_root.resume_revocation().unwrap().unwrap(), Fast),
         Ok(RevocationProgress::Pending),
     );
     authorization.release().unwrap();
     assert_eq!(
-        owner.nest().advance_revoke(
-            owner.id(),
-            &original_root.resume_revocation().unwrap().unwrap(),
-            Fast
-        ),
+        owner
+            .nest()
+            .locate(owner.id())
+            .advance_revoke(&original_root.resume_revocation().unwrap().unwrap(), Fast),
         Ok(RevocationProgress::Pending),
     );
     metal::boot::treaty::write(
@@ -1293,19 +1290,17 @@ unsafe fn check_translations(
     );
     owner.finish_release_span(span).unwrap();
     assert_eq!(
-        owner.nest().advance_revoke(
-            owner.id(),
-            &original_root.resume_revocation().unwrap().unwrap(),
-            Fast
-        ),
+        owner
+            .nest()
+            .locate(owner.id())
+            .advance_revoke(&original_root.resume_revocation().unwrap().unwrap(), Fast),
         Ok(RevocationProgress::Pending),
     );
     assert_eq!(
-        owner.nest().advance_revoke(
-            owner.id(),
-            &original_root.resume_revocation().unwrap().unwrap(),
-            Fast
-        ),
+        owner
+            .nest()
+            .locate(owner.id())
+            .advance_revoke(&original_root.resume_revocation().unwrap().unwrap(), Fast),
         Ok(RevocationProgress::Settled),
     );
     parent_holding.release().unwrap();
@@ -1905,13 +1900,15 @@ unsafe fn check_cell_closure(
         assert_eq!(
             owner
                 .nest()
-                .accept_closed_access(owner.id(), &mut cursor, found, other, Fast),
+                .locate(owner.id())
+                .accept_closed_access(&mut cursor, found, other, Fast),
             Err(nest::Error::Cell(cell::Error::Scope))
         );
         assert_eq!(cursor.advance(Fast), Ok(discovery));
         owner
             .nest()
-            .accept_closed_access(owner.id(), &mut cursor, found, access, Fast)
+            .locate(owner.id())
+            .accept_closed_access(&mut cursor, found, access, Fast)
             .unwrap();
         let closing = owner.nest().observe_view(projection).unwrap();
         assert_eq!(closing.phase, ViewPhase::Removing);
@@ -2224,7 +2221,8 @@ unsafe fn check_maintenance(
                 assert_eq!(access, original.access);
                 owner
                     .nest()
-                    .accept_closed_access(owner.id(), work, found, access, Fast)
+                    .locate(owner.id())
+                    .accept_closed_access(work, found, access, Fast)
                     .unwrap();
                 handed = true;
             }

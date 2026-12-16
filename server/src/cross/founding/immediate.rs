@@ -866,7 +866,7 @@ fn qualify_deck_grant(
         let source = state
             .placement_source(Placement::Reserved(recovery.span))?
             .ok_or(crate::basis::nest::Error::Scope)?;
-        if state.span_observation(recovery.span)?.phase != SpanPhase::Open
+        if state.address().span_observation(recovery.span)?.phase != SpanPhase::Open
             || source.privilege(memory.deck())? != Privilege::User
         {
             return Err(crate::basis::nest::Error::Scope.into());
@@ -927,7 +927,7 @@ fn commit_binding(
     binding.cage = match materials.bind_cage(held) {
         Ok(cage) => cage,
         Err(error) => {
-            materials.cancel(held, units, memory.map(|native| native.logical));
+            materials.cancel(held, units);
             return Err(error);
         }
     };

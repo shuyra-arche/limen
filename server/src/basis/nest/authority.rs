@@ -113,72 +113,6 @@ pub enum RevocationProgress {
     Settled,
 }
 
-impl super::Nest {
-    /// Rediscover a pooled reservation root of this exact Nest publication.
-    /// This recovery operation does not require a current native Usage or
-    /// reopen the original distribution gate.
-    pub fn discover_reserve_root(
-        &self,
-        id: NestId,
-        supply: &'static PendPool<NestReserve>,
-        cursor: &mut RecordCursor,
-        budget: usize,
-    ) -> Result<RecordDiscovery<NestReserve>, Error> {
-        let origin = self
-            .state
-            .acquire(|state| state.record(id).map(|record| record.origin))??;
-        supply
-            .discover_root(origin, cursor, budget)
-            .map_err(Error::Pend)
-    }
-
-    /// Hand an exact registered use to its original address owner, including
-    /// an owner with only a Fixed Deck and no translated worker.
-    pub fn advance_revoke(
-        &self,
-        id_nest: super::NestId,
-        revocation: &Sweep,
-        mode: TurnMode,
-    ) -> Result<RevocationProgress, Error> {
-        let use_record = match revocation.discover(mode).map_err(Error::Pend)? {
-            Discovery::Progress => return Ok(RevocationProgress::Pending),
-            Discovery::Scanned => return Ok(RevocationProgress::Discovered),
-            Discovery::Settled => return Ok(RevocationProgress::Settled),
-            Discovery::Use(original) => original,
-        };
-        let mut workspace = TurnWorkspace::<2>::new();
-        let mut pins = [const { None }; 1];
-        let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(&self.state).expect("original Nest");
-        use_record.plan_branch(&mut plan).map_err(Error::Pend)?;
-        plan.acquire(mode, |held| {
-            if !use_record.check_handoff(held).map_err(Error::Pend)? {
-                return Ok(RevocationProgress::Pending);
-            }
-            let state = held.access(&self.state).expect("original Nest");
-            state.record(id_nest)?;
-            let target = use_record.target();
-            if let Some(key) = id_nest.use_identity::<SpanId>(target) {
-                let id = SpanId(key);
-                if state.address.spans.authorization(id)? == Some(use_record) {
-                    state.address.spans.close(id)?;
-                } else {
-                    state.drain_recovery_source(id, use_record)?;
-                }
-            } else if let Some(id) = state.view_target(id_nest, target) {
-                state.revoke_view(id, use_record)?;
-            } else if !state.revoke_recovery(id_nest, target, use_record)?
-                && !state.revoke_link(id_nest, target, use_record)?
-                && !state.revoke_fault_route(id_nest, target, use_record)?
-            {
-                return Err(Error::Scope);
-            }
-            use_record.acknowledge_handoff(held);
-            Ok(RevocationProgress::Pending)
-        })?
-    }
-}
-
 impl DeckLocator {
     pub(crate) fn reserve_span_held(
         &self,
@@ -221,5 +155,74 @@ impl DeckLocator {
             .spans
             .publish(position, id, range, Some(registration));
         Ok((id, source))
+    }
+}
+
+impl crate::basis::nest::NestLocator<'_> {
+    /// Rediscover a pooled reservation root of this exact Nest publication.
+    /// This recovery operation does not require a current native Usage or
+    /// reopen the original distribution gate.
+    pub fn discover_reserve_root(
+        self,
+        supply: &'static PendPool<NestReserve>,
+        cursor: &mut RecordCursor,
+        budget: usize,
+    ) -> Result<RecordDiscovery<NestReserve>, Error> {
+        let id = self.id();
+        let origin = self
+            .slot
+            .state
+            .acquire(|state| state.nest(id).map(|record| record.origin))??;
+        supply
+            .discover_root(origin, cursor, budget)
+            .map_err(Error::Pend)
+    }
+}
+
+impl crate::basis::nest::NestLocator<'_> {
+    /// Hand an exact registered use to its original address owner, including
+    /// an owner with only a Fixed Deck and no translated worker.
+    pub fn advance_revoke(
+        self,
+        revocation: &Sweep,
+        mode: TurnMode,
+    ) -> Result<RevocationProgress, Error> {
+        let id_nest = self.id();
+        let use_record = match revocation.discover(mode).map_err(Error::Pend)? {
+            Discovery::Progress => return Ok(RevocationProgress::Pending),
+            Discovery::Scanned => return Ok(RevocationProgress::Discovered),
+            Discovery::Settled => return Ok(RevocationProgress::Settled),
+            Discovery::Use(original) => original,
+        };
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut pins = [const { None }; 1];
+        let mut plan = workspace.plan_with_pins(&mut pins);
+        plan.insert(&self.slot.state).expect("original Nest");
+        use_record.plan_branch(&mut plan).map_err(Error::Pend)?;
+        plan.acquire(mode, |held| {
+            if !use_record.check_handoff(held).map_err(Error::Pend)? {
+                return Ok(RevocationProgress::Pending);
+            }
+            let state = held.access(&self.slot.state).expect("original Nest");
+            state.nest(id_nest)?;
+            let target = use_record.target();
+            if let Some(key) = id_nest.use_identity::<SpanId>(target) {
+                let id = SpanId(key);
+                if state.address.spans.authorization(id)? == Some(use_record) {
+                    state.address.spans.close(id)?;
+                } else {
+                    state.drain_recovery_source(id, use_record)?;
+                }
+            } else if let Some(id) = state.view_target(id_nest, target) {
+                state.revoke_view(id, use_record)?;
+            } else if !state.revoke_recovery(id_nest, target, use_record)?
+                && !state.revoke_link(id_nest, target, use_record)?
+                && !state.revoke_fault_route(id_nest, target, use_record)?
+            {
+                return Err(Error::Scope);
+            }
+            use_record.acknowledge_handoff(held);
+            Ok(RevocationProgress::Pending)
+        })?
     }
 }

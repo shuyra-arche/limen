@@ -5,7 +5,7 @@ use core::ptr;
 use crate::{
     basis::{
         nest::{
-            self, DeckId, Nest, NestLocator, RecoveryAttempt, RecoveryDecision, ViewId,
+            self, DeckId, NestLocator, NestStorage, RecoveryAttempt, RecoveryDecision, ViewId,
             view::ViewAdmission,
         },
         pend,
@@ -19,12 +19,12 @@ use super::Error;
 #[derive(Clone, Copy)]
 pub(in crate::cross::park) enum NestCondition {
     Accessible {
-        nest: &'static Nest,
+        nest: &'static NestStorage,
         view: ViewId,
         revision: u64,
     },
     Recovery {
-        nest: &'static Nest,
+        nest: &'static NestStorage,
         attempt: RecoveryAttempt,
     },
 }

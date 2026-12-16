@@ -25,7 +25,9 @@ use {
                 CellPermit, CellStorage,
                 table::{CellPage, TableError, publish as publish_table_cell},
             },
-            nest::{self, DeckStorage, MemoStorage, Nest, NestReserve, Progress, SpanStorage},
+            nest::{
+                self, DeckStorage, MemoStorage, NestReserve, NestStorage, Progress, SpanStorage,
+            },
             pend::{
                 self, EdgeMaterial, HoldingSlot, Pend, PendPool, RecordCursor, RecordDiscovery,
                 RetirementProgress, RootSupply,
@@ -172,7 +174,7 @@ static PROCESSOR_SOURCE: limen_server::cross::custody::internal::Source =
     limen_server::cross::custody::internal::Source::new(&QUALIFICATION);
 static PEER_SOURCE: limen_server::cross::custody::internal::Source =
     limen_server::cross::custody::internal::Source::new(&QUALIFICATION);
-static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
+static mut NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
 static ADMIN: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
 static INSPECT: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
 static SUCCESSOR_ADMIN: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
@@ -628,7 +630,7 @@ fn retained_node(tree: &Tree<'_>, slot: StandaloneRoot) -> (Node, QualifiedRoot<
 
 #[inline(never)]
 fn check_contexts(
-    nest: &Nest,
+    nest: &NestStorage,
     owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
     format: device::Sv39,
@@ -697,8 +699,8 @@ fn check_contexts(
     assert_eq!(root.id(), second.id);
     let (inspect, _) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             admin,
             context_supply,
             &INSPECT,
@@ -707,8 +709,7 @@ fn check_contexts(
         )
         .unwrap();
     assert!(matches!(
-        owner.nest().derive_deck(
-            owner.id(),
+        owner.nest().locate(owner.id()).derive_deck(
             inspect,
             context_supply,
             &LAST_ADMIN,
@@ -779,8 +780,7 @@ fn check_contexts(
         .unwrap();
     let next = next_custody.deck();
     assert!(matches!(
-        owner.nest().derive_deck(
-            owner.id(),
+        owner.nest().locate(owner.id()).derive_deck(
             next_admin,
             context_supply,
             &LAST_ADMIN,
@@ -869,7 +869,7 @@ fn check_private_image(
 }
 
 fn check_processor_context(
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     owner: &mut Custody<'_, '_>,
     primary: &Tree<'_>,
     boot: &Boot<'_>,
@@ -888,8 +888,8 @@ fn check_processor_context(
     static PAGER: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     let pager = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             bootstrap,
             context_supply,
             &PAGER,
@@ -975,8 +975,8 @@ fn check_processor_context(
     static EDITS: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     let (edits, _) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             admin,
             context_supply,
             &EDITS,
@@ -997,8 +997,8 @@ fn check_processor_context(
         .unwrap();
     let (bind, revoke) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             admin,
             context_supply,
             &BIND,
@@ -1008,8 +1008,8 @@ fn check_processor_context(
         .unwrap();
     let (inspect, _) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             edits,
             context_supply,
             &INSPECT,
@@ -1021,8 +1021,7 @@ fn check_processor_context(
         )
         .unwrap();
     assert!(matches!(
-        owner.nest().derive_deck(
-            owner.id(),
+        owner.nest().locate(owner.id()).derive_deck(
             inspect,
             context_supply,
             &CHILD,
@@ -1033,8 +1032,8 @@ fn check_processor_context(
     ));
     let (closing, ancestor) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             bind,
             context_supply,
             &CLOSED,
@@ -1044,8 +1043,8 @@ fn check_processor_context(
         .unwrap();
     let (descendant, _) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             closing,
             context_supply,
             &CHILD,
@@ -1108,8 +1107,8 @@ fn check_processor_context(
     context_authority::settle(nest, owner.id(), context_supply);
     let (project, project_revoker) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             admin,
             context_supply,
             &PROJECT,
@@ -1151,7 +1150,7 @@ fn check_processor_context(
                 assert_eq!(owner.nest().deck_member_at(owner.deck(), slot), Ok(None));
             }
             let member = member.expect("missing original member during Ending");
-            assert_eq!(nest.observe(owner.id()).unwrap().recoverable_refs, 1);
+            assert_eq!(nest.locate(owner.id()).observe().unwrap().seats, 1);
             let charged = primary.allowance.balance().unwrap();
             nest.close_deck_authorized(admin, Fast).unwrap();
             assert_eq!(peer_custody.advance_retirement(), Ok(Progress::Pending));
@@ -1171,7 +1170,7 @@ fn check_processor_context(
             smp::finish_ending_unit();
             projections::reject_closed_context(change, input);
             assert_eq!(owner.nest().deck_member_at(id, member), Ok(None));
-            assert_eq!(nest.observe(owner.id()).unwrap().recoverable_refs, 0);
+            assert_eq!(nest.locate(owner.id()).observe().unwrap().seats, 0);
             smp::withdraw_context(id);
             assert_eq!(peer_custody.observe_use(), Ok(Some(Use::Returned)));
         },
@@ -1224,7 +1223,7 @@ fn retain_other_context(
 
 #[inline(never)]
 fn check_installation_close(
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     owner: &mut Custody<'_, '_>,
     primary: &Tree<'_>,
     boot: &Boot<'_>,
@@ -1332,7 +1331,7 @@ fn check_installation_close(
 
 #[inline(never)]
 fn drain_last_context(
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
     boot: &Boot<'_>,
@@ -1358,7 +1357,10 @@ fn drain_last_context(
         if nest.observe_deck(last_context) == Err(nest::Error::Gone) {
             break;
         }
-        assert_eq!(nest.advance_retirement(owner.id()), Ok(Progress::Pending));
+        assert_eq!(
+            nest.locate(owner.id()).advance_retirement(),
+            Ok(Progress::Pending)
+        );
         if nest.observe_deck(last_context).unwrap().phase != nest::Phase::Living {
             last_custody.advance_retirement().unwrap();
         }
@@ -1617,7 +1619,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
         limen_server::basis::nest::LinkStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
-            Nest::new(
+            NestStorage::new(
                 &mut *(&raw mut SPANS),
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),
@@ -2168,7 +2170,7 @@ fn check_reserve_authority(
     let sweep = record.resume_revocation().unwrap().unwrap();
     assert_eq!(sweep.pend_id(), child_id);
     assert_eq!(
-        owner.nest().advance_revoke(owner.id(), &sweep, Fast),
+        owner.nest().locate(owner.id()).advance_revoke(&sweep, Fast),
         Ok(nest::RevocationProgress::Pending),
     );
     assert_eq!(
@@ -2222,7 +2224,7 @@ fn check_pooled_pend(
     holding
         .with_borrow(Fast, |borrow| {
             assert_eq!(
-                owner.nest().advance_revoke(owner.id(), &sweep, Fast),
+                owner.nest().locate(owner.id()).advance_revoke(&sweep, Fast),
                 Ok(nest::RevocationProgress::Pending)
             );
             assert_eq!(
@@ -2230,7 +2232,7 @@ fn check_pooled_pend(
                 Ok(Progress::Retired)
             );
             assert_eq!(
-                owner.nest().advance_revoke(owner.id(), &sweep, Fast),
+                owner.nest().locate(owner.id()).advance_revoke(&sweep, Fast),
                 Ok(nest::RevocationProgress::Settled)
             );
             assert!(borrow.observe().unwrap().revoked);
@@ -2376,7 +2378,7 @@ fn check_cage_pooled_record(
             .unwrap()
             .unwrap();
         assert_eq!(
-            owner.nest().advance_revoke(owner.id(), &sweep, Fast),
+            owner.nest().locate(owner.id()).advance_revoke(&sweep, Fast),
             Ok(expected)
         );
     }

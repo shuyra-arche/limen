@@ -6,7 +6,7 @@ use crate::{
         cell::table::CellPage,
         nest::{
             DeckClose, DeckPermit, DeckPublication, DeckStorage, Error, LinkStorage, MemoStorage,
-            Nest, NestClose, NestDestination, NestOwner, SpanStorage, ViewStorage,
+            NestClose, NestDestination, NestOwner, NestStorage, SpanStorage, ViewStorage,
         },
         pend::{BranchRevoker, HoldingAccess, HoldingSlot, PendPool, RootSupply},
     },
@@ -23,7 +23,7 @@ pub struct KernelStorage<const S: usize, const M: usize, const V: usize, const E
     decks: DeckStorage<1>,
     links: LinkStorage<1>,
     effects: Effects<E>,
-    nest: MaybeUninit<Nest>,
+    nest: MaybeUninit<NestStorage>,
     holding: HoldingSlot<DeckPermit>,
     deck: DeckClose,
 }
@@ -47,7 +47,7 @@ impl<const S: usize, const M: usize, const V: usize, const E: usize> KernelStora
         &'static mut self,
         close: &'static NestClose,
     ) -> Result<KernelCandidate<E>, Error> {
-        let nest = self.nest.write(Nest::new(
+        let nest = self.nest.write(NestStorage::new(
             &mut self.spans,
             &mut self.mappings,
             &mut self.views,
@@ -73,7 +73,7 @@ impl<const S: usize, const M: usize, const V: usize, const E: usize> Default
 }
 
 pub struct KernelCandidate<const E: usize> {
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     effects: Option<&'static mut Effects<E>>,
     close: &'static NestClose,
     deck: &'static DeckClose,

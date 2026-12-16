@@ -19,7 +19,7 @@ use crate::{
         cell::CareObservation,
         copy::{Permit, QueueId, Rights},
         flat::{CareRequestId, SlotRequestId},
-        nest::{DeckPermit, Nest, RecoveryAttempt, ViewId, view::ViewAdmission},
+        nest::{DeckPermit, NestStorage, RecoveryAttempt, ViewId, view::ViewAdmission},
         pend::{self, ShutBranch, ShutPermit},
         sign::{SignPermit, WaitOutcome},
         unit::{Lifecycle, UnitId, UnitPermit},
@@ -65,14 +65,14 @@ pub enum WaitSource<'a> {
     },
     /// Observe the synchronized original revision under its live Deck gates.
     NestAccessible {
-        nest: &'static Nest,
+        nest: &'static NestStorage,
         view: ViewId,
         revision: u64,
         permit: HoldingSource<'a, DeckPermit>,
     },
     /// Observe a terminal decision for the exact recovery attempt.
     NestRecovery {
-        nest: &'static Nest,
+        nest: &'static NestStorage,
         attempt: RecoveryAttempt,
         permit: HoldingSource<'a, DeckPermit>,
     },

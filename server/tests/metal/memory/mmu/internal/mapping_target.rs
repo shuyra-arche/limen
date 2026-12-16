@@ -18,10 +18,10 @@ pub(super) unsafe fn check(
     let start = address.get();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
     assert_eq!(
-        owner.nest().memo_at(
-            owner.id(),
-            limen_server::basis::nest::logical_address(address)
-        ),
+        owner
+            .nest()
+            .locate(owner.id())
+            .memo_at(limen_server::basis::nest::logical_address(address)),
         Ok(None)
     );
     // Shared preparation requires a concrete consumer audience. The old
@@ -32,10 +32,10 @@ pub(super) unsafe fn check(
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(None));
     assert_eq!(
-        owner.nest().memo_at(
-            owner.id(),
-            limen_server::basis::nest::logical_address(address)
-        ),
+        owner
+            .nest()
+            .locate(owner.id())
+            .memo_at(limen_server::basis::nest::logical_address(address)),
         Ok(None)
     );
     let access = FIRST_ACCESS
@@ -56,19 +56,23 @@ pub(super) unsafe fn check(
     assert_eq!(owner.nest().observe_memo(id.memo()), Ok(relation));
     for byte in [start, start + PAGE, start + 2 * PAGE - 1] {
         assert_eq!(
-            owner.nest().memo_at(
-                owner.id(),
-                limen_server::basis::nest::logical_address(InternalAddress::new(byte))
-            ),
+            owner
+                .nest()
+                .locate(owner.id())
+                .memo_at(limen_server::basis::nest::logical_address(
+                    InternalAddress::new(byte)
+                )),
             Ok(Some(relation))
         );
     }
     for byte in [start - 1, start + 2 * PAGE] {
         assert_eq!(
-            owner.nest().memo_at(
-                owner.id(),
-                limen_server::basis::nest::logical_address(InternalAddress::new(byte))
-            ),
+            owner
+                .nest()
+                .locate(owner.id())
+                .memo_at(limen_server::basis::nest::logical_address(
+                    InternalAddress::new(byte)
+                )),
             Ok(None)
         );
     }
@@ -82,10 +86,10 @@ pub(super) unsafe fn check(
         Ok(ViewProgress::Pending)
     );
     assert_eq!(
-        owner.nest().memo_at(
-            owner.id(),
-            limen_server::basis::nest::logical_address(address)
-        ),
+        owner
+            .nest()
+            .locate(owner.id())
+            .memo_at(limen_server::basis::nest::logical_address(address)),
         Ok(Some(relation))
     );
     assert_eq!(
@@ -93,10 +97,10 @@ pub(super) unsafe fn check(
         Ok(ViewProgress::Removed)
     );
     assert_eq!(
-        owner.nest().memo_at(
-            owner.id(),
-            limen_server::basis::nest::logical_address(address)
-        ),
+        owner
+            .nest()
+            .locate(owner.id())
+            .memo_at(limen_server::basis::nest::logical_address(address)),
         Ok(None)
     );
 
@@ -115,10 +119,8 @@ pub(super) unsafe fn check(
     assert_eq!(owner.nest().observe_memo(id.memo()), Err(nest::Error::Gone));
     let observed = owner
         .nest()
-        .memo_at(
-            owner.id(),
-            limen_server::basis::nest::logical_address(address),
-        )
+        .locate(owner.id())
+        .memo_at(limen_server::basis::nest::logical_address(address))
         .unwrap()
         .unwrap();
     assert_eq!(observed.id, replacement.memo());
@@ -145,10 +147,10 @@ pub(super) unsafe fn check(
         Ok(ViewProgress::Removed)
     );
     assert_eq!(
-        owner.nest().memo_at(
-            owner.id(),
-            limen_server::basis::nest::logical_address(address)
-        ),
+        owner
+            .nest()
+            .locate(owner.id())
+            .memo_at(limen_server::basis::nest::logical_address(address)),
         Ok(None)
     );
     metal::boot::treaty::write(

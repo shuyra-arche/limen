@@ -271,7 +271,7 @@ impl BoundSource {
     pub(in crate::basis) fn check_bound(
         &self,
         held: &mut TurnAccess<'_>,
-        nest: &crate::basis::nest::Nest,
+        nest: &crate::basis::nest::NestStorage,
         span: crate::basis::nest::SpanId,
     ) -> Result<(), Error> {
         if self
@@ -286,7 +286,7 @@ impl BoundSource {
     pub(in crate::basis) fn unregister(
         &self,
         held: &mut TurnAccess<'_>,
-        nest: &crate::basis::nest::Nest,
+        nest: &crate::basis::nest::NestStorage,
         span: crate::basis::nest::SpanId,
         registrations: [crate::basis::pend::Registration; 2],
     ) -> Result<(), Error> {

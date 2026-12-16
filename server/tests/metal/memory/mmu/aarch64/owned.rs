@@ -10,7 +10,7 @@ use metal::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
 use {
     limen_server::{
         basis::{
-            nest::{DeckPermit, MemoStorage, Nest, NestReserve, Progress, SpanStorage},
+            nest::{DeckPermit, MemoStorage, NestReserve, NestStorage, Progress, SpanStorage},
             pend::{HoldingSlot, RootSupply},
         },
         entry::boot::{Boot, Retirement},
@@ -55,7 +55,7 @@ struct Witness([u64; 512]);
 
 static WITNESS: Witness = Witness([0x50f1_0ace_d000_4321; 512]);
 static REPLACEMENT: Witness = Witness([0x8c11_772e_3210_6543; 512]);
-static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
+static mut NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MemoStorage<1> = MemoStorage::new();
 static mut PROJECTIONS: ViewStorage<1> = ViewStorage::new();
@@ -275,7 +275,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         limen_server::basis::nest::LinkStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
-            Nest::new(
+            NestStorage::new(
                 &mut *(&raw mut SPANS),
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),

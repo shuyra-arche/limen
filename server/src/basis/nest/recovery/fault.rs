@@ -1,13 +1,14 @@
 //! Discover and recheck the original logical fault and its selected route.
-use super::{RecoveryExtent, delivery, request};
+use super::super::bond::RecoveryExtent;
+use super::{delivery, request};
 use limen_treaty::model::{NestAddress, NestRange};
 use {
     crate::{
         basis::{
             cell::Rights,
             nest::{
-                DeckLocator, DeckPermit, Error, FaultNotice, Nest, Qualification, RecoveryAddress,
-                SpanId,
+                DeckLocator, DeckPermit, Error, FaultNotice, NestStorage, Qualification,
+                RecoveryAddress, SpanId,
             },
             pend::HoldingAccess,
             room::Occupancy,
@@ -168,7 +169,7 @@ pub(crate) struct FaultRetry<'a> {
     notice: &'a FaultNotice,
 }
 
-impl Nest {
+impl NestStorage {
     pub(crate) fn prepare_fault_retry<'a>(
         &'a self,
         notice: &'a FaultNotice,

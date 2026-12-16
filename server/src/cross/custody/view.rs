@@ -65,7 +65,7 @@ pub(crate) fn publish_map<'turn, Native>(
         return Err(Error::Scope);
     }
     let span = match placement {
-        Placement::Reserved(span) => state.span_authorization(span)?,
+        Placement::Reserved(span) => state.address().span_authorization(span)?,
         Placement::Standalone => None,
     };
     if span != original_span {
@@ -73,7 +73,7 @@ pub(crate) fn publish_map<'turn, Native>(
     }
     let audience = audience(state, binding, qualification, input, pier)?;
     let native = check(held)?;
-    let (view, span_registration) = View::adopt(
+    let view = View::adopt(
         input,
         id,
         audience,
@@ -87,15 +87,7 @@ pub(crate) fn publish_map<'turn, Native>(
     )?;
     held.access(binding.state())
         .expect("original Nest")
-        .publish_memo(
-            position,
-            id,
-            placement,
-            range,
-            input.slice(),
-            view,
-            span_registration,
-        );
+        .publish_memo(position, placement, range, input.slice(), view);
     Ok(id)
 }
 
@@ -152,7 +144,7 @@ pub(crate) fn publish_project<'turn, Native>(
         }
     }
     let native = check(held)?;
-    let (view, span_registration) = View::adopt(
+    let view = View::adopt(
         input,
         id,
         audience,
@@ -166,6 +158,6 @@ pub(crate) fn publish_project<'turn, Native>(
     )?;
     held.access(binding.state())
         .expect("original Nest")
-        .link_view(id, view, span_registration);
+        .link_view(view);
     Ok(id)
 }

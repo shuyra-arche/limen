@@ -1,4 +1,4 @@
-use super::{ViewPhase, record::ViewStage};
+use super::{ViewPhase, ViewStage};
 use crate::basis::nest::{
     Error,
     memo::{MemoPhase, Views},

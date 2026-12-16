@@ -545,7 +545,7 @@ fn cancel(key: CreateKey, owner: Option<&PreparedUnit>) -> Result<(), Error> {
         else {
             unreachable!("original prepared request");
         };
-        materials.cancel(held, units, memory);
+        materials.cancel(held, units);
         Ok(())
     })?
 }

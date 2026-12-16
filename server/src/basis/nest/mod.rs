@@ -2,6 +2,7 @@
 
 mod address;
 mod authority;
+pub(crate) mod bond;
 mod completion;
 mod construction;
 pub(crate) mod deck;
@@ -24,6 +25,7 @@ use limen_treaty::model::NestRange;
 use address::Address;
 pub(super) use authority::{DeriveSeal, IssueSeal};
 pub use authority::{NestReserve, RevocationProgress};
+pub(crate) use bond::SpanLocator;
 pub use completion::{
     MemoRetired, MemoRetirement, ProtectCompletion, ProtectId, ProtectOutcome, ViewRetired,
     ViewRetirement,
@@ -41,13 +43,12 @@ pub(super) use deck::{
 };
 pub use error::{DeliveryError, Error};
 pub use exclusion::{Exclusion, ExclusionStorage};
-pub(crate) use identity::NestLocator;
+pub use identity::NestLocator;
 pub use identity::{DeckId, LinkId, NestId, PierId, QualificationId};
 pub(crate) use memo::MemoSource;
 pub use memo::{MemoId, MemoObservation, MemoStorage, Placement};
 pub use qualification::Qualification;
 use recovery::RecoveryState;
-pub(crate) use recovery::SpanLocator;
 pub use recovery::{
     FaultNotice, RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput,
     RecoveryObservation, RecoveryRequestId, RecoveryRequests, RecoveryStorage, delivery,
@@ -76,7 +77,8 @@ pub struct Observation {
     /// Explicit Internal address window when supplied at construction.
     pub domain: Option<NestRange>,
     pub phase: Phase,
-    pub recoverable_refs: usize,
+    /// Both prepared and published execution seats retain this generation.
+    pub seats: usize,
 }
 
 /// Locate a target in a source window after checking the original Nest interval.
@@ -109,88 +111,116 @@ impl NestId {
 
 /// Stable storage for the original Nest. Its identity remains discoverable
 /// during Draining until the original whole-tree returns are acknowledged.
-pub struct Nest {
+pub struct NestStorage {
     pub(crate) state: TurnLock<State>,
 }
 
+/// One Turn protects publication and all directories. Validate the parent
+/// before splitting borrows: a Deck position alone carries no Nest generation.
+/// Pending observations and requests may outlive the occupied entry.
 pub(crate) struct State {
     address: Address,
     recovery: RecoveryState,
-    generation: Option<Generation>,
-    record: Option<Record>,
+    entry: Entry,
     decks: Decks,
     view_index: ViewIndex,
 }
 
-pub(crate) struct Record {
-    origin: super::pend::RootRef,
-    pub(crate) id: NestId,
-    pub(crate) domain: Option<NestRange>,
-    pub(crate) phase: Phase,
-    pub(crate) recoverable_refs: usize,
+enum Entry {
+    Vacant(Option<Generation>),
+    Occupied(Nest),
 }
-
-impl State {
-    pub(crate) fn record(&self, id: NestId) -> Result<&Record, Error> {
-        self.record
-            .as_ref()
-            .filter(|record| record.id == id)
-            .ok_or(Error::Gone)
+impl Entry {
+    fn is_fresh(&self) -> bool {
+        matches!(self, Self::Vacant(None))
     }
-
-    fn record_mut(&mut self, id: NestId) -> Result<&mut Record, Error> {
-        self.record
-            .as_mut()
-            .filter(|record| record.id == id)
-            .ok_or(Error::Gone)
-    }
-
-    pub(crate) fn shut_nest(&mut self, id: NestId) -> Result<(), Error> {
-        let record = self.record_mut(id)?;
-        if record.phase == Phase::Living {
-            record.phase = Phase::Closing;
+    fn current(&self) -> Option<&Nest> {
+        match self {
+            Self::Vacant(_) => None,
+            Self::Occupied(nest) => Some(nest),
         }
-        Ok(())
     }
-
-    /// Enter the original draining phase only after the last retained
-    /// execution has settled. Native retirement remains independently owned.
-    pub(crate) fn begin_drain(&mut self, id: NestId) -> Result<(), Error> {
-        let record = self.record_mut(id)?;
-        if record.phase == Phase::Living {
+    fn get_mut(&mut self, id: NestId) -> Result<&mut Nest, Error> {
+        match self {
+            Self::Occupied(nest) if nest.id == id => Ok(nest),
+            _ => Err(Error::Gone),
+        }
+    }
+}
+#[derive(Clone, Copy)]
+pub(crate) enum Domain {
+    FromRoot,
+    Window(NestRange),
+}
+impl Domain {
+    pub(crate) fn window(self) -> Option<NestRange> {
+        match self {
+            Self::FromRoot => None,
+            Self::Window(range) => Some(range),
+        }
+    }
+}
+pub(crate) struct Nest {
+    origin: super::pend::RootRef,
+    id: NestId,
+    domain: Domain,
+    pub(crate) phase: Phase,
+    seats: usize,
+}
+impl Nest {
+    pub(crate) fn window(&self) -> Option<NestRange> {
+        self.domain.window()
+    }
+    fn allows_continuation(&self) -> bool {
+        self.phase == Phase::Living
+            || (self.phase == Phase::Closing && matches!(self.domain, Domain::FromRoot))
+    }
+    pub(crate) fn close(&mut self) {
+        if self.phase == Phase::Living {
+            self.phase = Phase::Closing;
+        }
+    }
+    pub(crate) fn begin_drain(&mut self) -> Result<(), Error> {
+        if self.phase == Phase::Living {
             return Err(Error::State);
         }
-        if record.recoverable_refs != 0 {
+        if self.seats != 0 {
             return Err(Error::Busy);
         }
-        record.phase = Phase::Draining;
+        self.phase = Phase::Draining;
         Ok(())
     }
+}
+impl State {
+    pub(crate) fn address(&self) -> &Address {
+        &self.address
+    }
+    pub(crate) fn recovery(&self) -> &RecoveryState {
+        &self.recovery
+    }
 
+    pub(crate) fn nest(&self, id: NestId) -> Result<&Nest, Error> {
+        self.entry
+            .current()
+            .filter(|nest| nest.id == id)
+            .ok_or(Error::Gone)
+    }
+    pub(crate) fn nest_mut(&mut self, id: NestId) -> Result<&mut Nest, Error> {
+        self.entry.get_mut(id)
+    }
     /// One bounded logical cleanup step. Each real native owner advances its
     /// own effects independently after this shared address closure.
     pub(crate) fn retirement_work(
         &mut self,
         nest: NestId,
     ) -> Result<(Option<MemoId>, Option<(SpanId, SpanPhase)>), Error> {
-        let record = self.record(nest)?;
-        if record.phase != Phase::Draining || record.recoverable_refs != 0 {
+        let record = self.nest(nest)?;
+        if record.phase != Phase::Draining || record.seats != 0 {
             return Err(Error::Busy);
         }
-        let memo = self.address.memos.next_retirement();
-        if let Some(id) = memo {
-            self.address.memos.close(id)?;
-        }
-        let span = self
-            .address
-            .spans
-            .next_retirement()
-            .and_then(|(id, phase, range)| {
-                (phase == SpanPhase::Open || !self.address.memos.overlaps(range))
-                    .then_some((id, phase))
-            });
-        self.drain_rootless_deck(nest)?;
-        Ok((memo, span))
+        let work = self.address.retirement_work()?;
+        self.decks.drain_one(nest)?;
+        Ok(work)
     }
 
     pub(crate) fn check_span_release(&mut self, id: SpanId) -> Result<(), Error> {
@@ -205,7 +235,7 @@ impl State {
     }
 }
 
-impl Nest {
+impl NestStorage {
     pub fn new<const S: usize, const M: usize, const P: usize, const C: usize, const A: usize>(
         spans: &'static mut SpanStorage<S>,
         memos: &'static mut MemoStorage<M>,
@@ -220,23 +250,11 @@ impl Nest {
             state: TurnLock::new(State {
                 address,
                 recovery: RecoveryState::new(),
-                generation: None,
-                record: None,
+                entry: Entry::Vacant(None),
                 decks,
                 view_index,
             }),
         })
-    }
-
-    pub fn observe(&self, id: NestId) -> Result<Observation, Error> {
-        self.state.acquire(|state| {
-            let record = state.record(id)?;
-            Ok(Observation {
-                domain: record.domain,
-                phase: record.phase,
-                recoverable_refs: record.recoverable_refs,
-            })
-        })?
     }
 
     pub fn shut_empty(
@@ -253,29 +271,9 @@ impl Nest {
             let id = management.resolve(held).map_err(Error::Pend)?.id();
             held.access(&self.state)
                 .expect("original Nest")
-                .shut_nest(id)
-        })?
-    }
-
-    /// Inspect a bounded set of logical obligations. Native owners advance separately.
-    pub fn advance_retirement(&self, id: NestId) -> Result<Progress, Error> {
-        self.state.acquire(|state| {
-            match state.begin_drain(id) {
-                Ok(()) => (),
-                Err(Error::Busy) => return Ok(Progress::Pending),
-                Err(error) => return Err(error),
-            }
-            if state.drain_rootless_deck(id)? {
-                return Ok(Progress::Pending);
-            }
-            if !state.address.spans.is_empty()
-                || !state.address.memos.is_empty()
-                || state.has_exclusions()
-            {
-                return Ok(Progress::Pending);
-            }
-            state.record = None;
-            Ok(Progress::Retired)
+                .nest_mut(id)?
+                .close();
+            Ok(())
         })?
     }
 }
@@ -294,4 +292,40 @@ pub fn logical_range(range: metal::model::InternalRange) -> NestRange {
 /// Interpret the coordinate only. No Nest membership or grant is implied.
 pub fn logical_address(address: metal::model::InternalAddress) -> limen_treaty::model::NestAddress {
     limen_treaty::model::NestAddress::new(address.get())
+}
+
+impl crate::basis::nest::NestLocator<'_> {
+    pub fn observe(self) -> Result<Observation, Error> {
+        let id = self.id();
+        self.slot.state.acquire(|state| {
+            let record = state.nest(id)?;
+            Ok(Observation {
+                domain: record.window(),
+                phase: record.phase,
+                seats: record.seats,
+            })
+        })?
+    }
+}
+
+impl crate::basis::nest::NestLocator<'_> {
+    /// Inspect a bounded set of logical obligations. Native owners advance separately.
+    pub fn advance_retirement(self) -> Result<Progress, Error> {
+        let id = self.id();
+        self.slot.state.acquire(|state| {
+            match state.nest_mut(id)?.begin_drain() {
+                Ok(()) => (),
+                Err(Error::Busy) => return Ok(Progress::Pending),
+                Err(error) => return Err(error),
+            }
+            if state.decks.drain_one(id)? {
+                return Ok(Progress::Pending);
+            }
+            if !state.address.is_settled() {
+                return Ok(Progress::Pending);
+            }
+            state.entry = Entry::Vacant(Some(id.generation));
+            Ok(Progress::Retired)
+        })?
+    }
 }

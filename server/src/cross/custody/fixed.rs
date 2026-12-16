@@ -4,9 +4,9 @@ use {
         basis::{
             cell::{Rights, UseId, UseReceiver},
             nest::{
-                CustodyPosition, DeckId, DeckPermit, DeckPublication, Error, Exclusion, Nest,
-                NestLocator, NestManagement, Phase, Placement, Progress, ViewId, ViewPhase,
-                ViewProgress,
+                CustodyPosition, DeckId, DeckPermit, DeckPublication, Error, Exclusion,
+                NestLocator, NestManagement, NestStorage, Phase, Placement, Progress, ViewId,
+                ViewPhase, ViewProgress,
             },
             pend::{BranchRevoker, CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
@@ -42,7 +42,7 @@ pub type Custody<'control, 'scope> = super::Custody<Path<'control, 'scope>>;
 /// physical grant. Exclude bypassing accesses. Keep its original RAM attributes,
 /// code, stacks and independently discoverable stop duties through retirement.
 pub unsafe fn attach<'control, 'scope>(
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     management: HoldingAccess<NestManagement>,
     initial: DeckPublication,
     control: &'control LocalContext<'scope>,
@@ -150,9 +150,9 @@ impl Custody<'_, '_> {
             return Err(Error::Scope);
         }
         self.locator().state().acquire(|state| {
-            self.check(state)?;
+            let current = self.checked_deck(state)?;
             Ok(RootObservation {
-                phase: state.deck_phase(deck)?,
+                phase: current.phase(),
                 root: None,
             })
         })?
@@ -170,7 +170,10 @@ impl Custody<'_, '_> {
         if phase != Phase::Draining {
             return Ok(Progress::Pending);
         }
-        if let Some(view) = logical.state().acquire(|state| state.deck_view(deck))?? {
+        if let Some(view) = logical
+            .state()
+            .acquire(|state| state.deck(deck).map(|deck| deck.view_head()))??
+        {
             self.advance_view(view, mode)?;
             return Ok(Progress::Pending);
         }
@@ -181,17 +184,19 @@ impl Custody<'_, '_> {
         plan.acquire(mode, |held| {
             self.retained_native_held(held)?;
             let state = held.access(logical.state()).expect("original Nest");
-            self.check(state)?;
-            if state.has_deck_exclusions(deck) {
+            let current = self.checked_deck(state)?;
+            if state.address().has_deck_exclusions(deck) {
                 return Ok(Progress::Pending);
             }
-            if state.deck_has_units(deck)? {
+            if current.has_units() {
                 return Ok(Progress::Pending);
             }
-            if state.deck_view(deck)?.is_some() || state.deck_links(deck)?.count() != 1 {
+            if current.view_head().is_some() {
                 return Ok(Progress::Pending);
             }
-            let association = state.link_position(self.payload.source.id)?;
+            let Some(association) = state.sole_link(deck, self.payload.source.id)? else {
+                return Ok(Progress::Pending);
+            };
             state.detach_link(association, self.payload.source.id);
             self.payload.source.release(held);
             let state = held.access(logical.state()).expect("original Nest");
@@ -251,12 +256,12 @@ impl Custody<'_, '_> {
         plan.acquire(TurnMode::Fast, |held| {
             self.retained_native_held(held)?;
             let state = held.access(binding.state()).expect("original Nest");
-            state.check_exclusion(duty)?;
+            state.address().check_exclusion(duty)?;
             self.check(state)?;
             if self.payload.source.id.source() != duty.source {
                 return Err(Error::Scope);
             }
-            if state.deck_has_units(deck)? {
+            if state.deck(deck)?.has_units() {
                 return Err(Error::Busy);
             }
             state.settle_exclusion(duty)
@@ -315,13 +320,14 @@ impl Custody<'_, '_> {
             }
             input.check_fixed_ram(held).map_err(Error::Cell)?;
             let state = held.access(binding.state()).expect("Nest");
-            if state.deck_phase(deck)? != Phase::Living {
+            let current = state.deck(deck)?;
+            if current.phase() != Phase::Living {
                 return Err(Error::Shut);
             }
-            if state.deck_unit_count(deck)? != 0 {
+            if current.has_units() {
                 return Err(Error::Busy);
             }
-            if state.view_count(deck)? >= crate::basis::nest::view::UNIT_VIEW_LIMIT {
+            if current.view_count() >= crate::basis::nest::view::UNIT_VIEW_LIMIT {
                 return Err(Error::Capacity);
             }
             super::view::publish_map(
@@ -405,7 +411,7 @@ impl Custody<'_, '_> {
         let binding = self.locator();
         let range = binding.state().acquire(|state| {
             self.check(state)?;
-            Ok::<_, Error>(state.memo_range(id.memo())?)
+            Ok::<_, Error>(state.address().memo_range(id.memo())?)
         })??;
         let admission = binding.view_admission(id)?;
         let qualification = self.payload.source.source.qualification();

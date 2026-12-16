@@ -5,13 +5,36 @@ use crate::{
         cell::{self, AdoptedUse, Rights, UseId},
         flat::BoundSource,
         nest::{
-            DeckId, DeckLocator, Error, Nest, NestLocator, Phase, Placement, Qualification, State,
+            DeckId, DeckLocator, Error, LinkId, NestLocator, NestStorage, Phase, PierId, Placement,
+            Qualification, QualificationId, State,
         },
         pend::{CHAIN_TURNS, HOLDING_PINS, Registration},
     },
     utils::sync::treaty::{TurnMode, TurnWorkspace},
 };
 use core::ptr;
+
+/// An independently checked original pier scope for native memo providers.
+#[derive(Clone, Copy)]
+pub(crate) struct PierAudience(cell::Audience);
+
+impl PierAudience {
+    pub(crate) fn into_audience(self) -> cell::Audience {
+        self.0
+    }
+
+    pub(crate) fn qualified(deck: DeckId, scope: QualificationId) -> Self {
+        Self(cell::Audience::qualified_sources(deck, scope))
+    }
+
+    pub(crate) fn slot(deck: DeckId, slot: PierId) -> Self {
+        Self(cell::Audience::selected_source(deck, slot))
+    }
+
+    pub(crate) fn link(original: LinkId) -> Self {
+        Self(cell::Audience::reserved_source(original))
+    }
+}
 
 // A view joins its Nest, qualification, physical Cell, and any original
 // recovery source. Stable views retain three grant chains; a protection
@@ -21,7 +44,7 @@ pub(crate) const ACTIVE_VIEW_PINS: usize = BoundSource::PINS + 3 * HOLDING_PINS;
 pub(crate) const VIEW_TURNS: usize = 3 + BoundSource::TURNS + 4 * CHAIN_TURNS;
 pub(crate) const VIEW_PINS: usize = BoundSource::PINS + 4 * HOLDING_PINS;
 
-impl NestLocator {
+impl NestLocator<'static> {
     pub(crate) fn require_deck(
         self,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
@@ -29,7 +52,8 @@ impl NestLocator {
     ) -> Result<(), Error> {
         held.access(self.state())
             .expect("original Nest")
-            .deck_phase(deck)?;
+            .deck(deck)?
+            .phase();
         Ok(())
     }
 
@@ -62,7 +86,7 @@ impl NestLocator {
             let grants = if phase == ViewPhase::Removing {
                 [None; 4]
             } else {
-                record.grants()
+                record.view.grants()
             };
             let recovery = match placement {
                 Placement::Reserved(span) if state.address.spans.is_recoverable(span)? => {
@@ -109,7 +133,7 @@ pub(crate) struct ViewAdmission {
     pub(super) id: ViewId,
     slot: &'static cell::CellStorage,
     grants: [Option<Registration>; 4],
-    recovery: Option<&'static Nest>,
+    recovery: Option<&'static NestStorage>,
     revision: u64,
     access: UseId,
     phase: ViewPhase,
@@ -136,7 +160,7 @@ impl ViewAdmission {
     /// The original gates and declared revision still apply at observation.
     pub(crate) fn accessible(
         &self,
-        binding: NestLocator,
+        binding: NestLocator<'static>,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
         revision: u64,
     ) -> Result<bool, Error> {
@@ -172,7 +196,7 @@ impl ViewAdmission {
     /// Propagate closure, then report whether this source still has an Active View.
     pub(crate) fn refresh_for_source(
         &self,
-        binding: NestLocator,
+        binding: NestLocator<'static>,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
         qualification: &'static Qualification,
         source: crate::basis::nest::PierId,
@@ -195,7 +219,7 @@ impl ViewAdmission {
     /// operation refuses admission, Removing and the Memo count change stand.
     pub(crate) fn with_refreshed_view<R>(
         &self,
-        binding: NestLocator,
+        binding: NestLocator<'static>,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
         qualification: &'static Qualification,
         operation: impl FnOnce(ViewEdit<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
@@ -212,7 +236,7 @@ impl ViewAdmission {
     /// callback from seeing a revision or performing a native access.
     pub(super) fn inspect_open<R>(
         &self,
-        binding: NestLocator,
+        binding: NestLocator<'static>,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
         closed: Error,
         observe: impl FnOnce(&View) -> Result<R, Error>,
@@ -227,7 +251,7 @@ impl ViewAdmission {
 
     fn join<R>(
         &self,
-        binding: NestLocator,
+        binding: NestLocator<'static>,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
         qualification: &'static Qualification,
         operation: impl FnOnce(ViewEdit<'_>, &mut cell::CellTurn<'_>, bool) -> Result<R, Error>,
@@ -257,11 +281,10 @@ impl ViewAdmission {
             }
         }
         let (state, mut cell) = slot.together(held, binding.state());
-        let parent = state.record(binding.id())?;
+        let parent = state.nest(binding.id())?;
         // The original v2 address owner may continue its existing Span while
         // its Deck stays Open. General domains acquire no such permission.
-        let nest_open = parent.phase == Phase::Living
-            || (parent.domain.is_none() && parent.phase == Phase::Closing);
+        let nest_open = parent.allows_continuation();
         let memo = state.address.memos.original(id.memo())?;
         let (placement, range) = (memo.placement, memo.range);
         let placement_open = match placement.check(state, binding.id(), range) {
@@ -269,9 +292,10 @@ impl ViewAdmission {
             Err(Error::Shut) => false,
             Err(error) => return Err(error),
         };
-        let deck_open = state.deck_phase(id.deck())? == Phase::Living;
+        let deck = state.deck(id.deck())?.observation(id.deck());
+        let deck_open = deck.phase == Phase::Living;
         let current_grants = state.view_grants(id)?;
-        let current_custody = state.custody_position(id.deck())?;
+        let current_custody = deck.custody;
         let edit = state.original_view(id)?;
         if current_custody != Some(edit.view.effect_position().custody)
             || edit.view.effect_position().view != id
@@ -330,10 +354,8 @@ impl DeckLocator {
         qualification: &'static Qualification,
     ) -> Result<DeckViews<N>, Error> {
         let (count, mut next) = self.state().acquire(|state| {
-            Ok::<_, Error>((
-                state.view_count(self.deck())?,
-                state.deck_view(self.deck())?,
-            ))
+            let deck = state.deck(self.deck())?;
+            Ok::<_, Error>((deck.view_count(), deck.view_head()))
         })??;
         if count > N {
             return Err(Error::Capacity);
@@ -378,11 +400,12 @@ impl<const N: usize> DeckViews<N> {
         Ok(())
     }
 
-    fn check_set(&self, binding: DeckLocator, state: &mut State) -> Result<(), Error> {
-        if state.view_count(binding.deck())? != self.views.iter().flatten().count() {
+    fn check_set(&self, binding: DeckLocator, state: &State) -> Result<(), Error> {
+        let deck = state.deck(binding.deck())?;
+        if deck.view_count() != self.views.iter().flatten().count() {
             return Err(Error::Busy);
         }
-        let mut next = state.deck_view(binding.deck())?;
+        let mut next = deck.view_head();
         for candidate in self.views.iter().flatten() {
             if next != Some(candidate.id) {
                 return Err(Error::Busy);
@@ -391,7 +414,7 @@ impl<const N: usize> DeckViews<N> {
             if candidate.phase != ViewPhase::Active
                 || record.view.phase() != ViewPhase::Active
                 || !candidate.matches_view(&record.view)
-                || record.grants() != candidate.grants
+                || record.view.grants() != candidate.grants
             {
                 return Err(Error::Busy);
             }
@@ -451,7 +474,7 @@ impl<const N: usize> DeckViews<N> {
         self.qualification.check_open(held)?;
         let state = held.access(binding.state()).expect("original Nest");
         self.check_set(binding, state)?;
-        if state.deck_unit_count(binding.deck())? != 0 {
+        if state.deck(binding.deck())?.has_units() {
             return Err(Error::Scope);
         }
         let mut candidates = self.views.iter().flatten();
@@ -484,7 +507,7 @@ impl<const N: usize> DeckViews<N> {
     ) -> Result<(), Error> {
         self.qualification.check_open(held)?;
         let state = held.access(binding.state()).expect("original Nest");
-        if state.view_count(binding.deck())? != self.views.iter().flatten().count() {
+        if state.deck(binding.deck())?.view_count() != self.views.iter().flatten().count() {
             return Err(Error::Busy);
         }
         for view in self.views.iter().flatten() {

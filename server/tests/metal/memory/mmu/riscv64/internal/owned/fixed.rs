@@ -50,7 +50,7 @@ static QUALIFICATION: nest::Qualification = nest::Qualification::new();
 static PROCESSOR_SOURCE: Source = Source::new(&QUALIFICATION);
 
 pub(super) struct Input {
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     object: Published<CellObject>,
     supply: &'static PendPool<CellPermit>,
     management_supply: &'static PendPool<nest::NestManagement>,
@@ -87,7 +87,7 @@ static WITHDRAW: nest::ViewRetirement = nest::ViewRetirement::new();
 struct Fixed<'control, 'scope> {
     object: limen_server::basis::cage::Published<nest::NestOwner>,
     custody: fixed_path::Custody<'control, 'scope>,
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     owner: nest::NestId,
     management: pend::HoldingAccess<nest::NestManagement>,
     management_supply: &'static PendPool<nest::NestManagement>,
@@ -107,7 +107,7 @@ fn open<'control, 'scope>(
         .unwrap();
     let home = HOME.create().unwrap();
     let nest::NestPublication {
-        id: owner,
+        locator,
         management,
         object,
         ..
@@ -120,6 +120,7 @@ fn open<'control, 'scope>(
             Fast,
         )
         .unwrap();
+    let owner = locator.id();
     let (custody, permit, _) = unsafe {
         fixed_path::attach(
             nest,
@@ -213,8 +214,8 @@ fn map(
         ..
     } = *fixed;
     let (project, revoke) = nest
+        .locate(fixed.owner)
         .derive_deck(
-            fixed.owner,
             permit,
             fixed.context_supply,
             &PROJECT,
@@ -358,7 +359,10 @@ fn withdraw(
     };
     let exclusion = fixed.custody.prepay_exclusion(view, permit, Fast).unwrap();
     assert_eq!(exclusion.source.qualification(), QUALIFICATION.id());
-    assert_eq!(nest.exclusion_at(fixed.owner, 0), Ok(Some(exclusion)));
+    assert_eq!(
+        nest.locate(fixed.owner).exclusion_at(0),
+        Ok(Some(exclusion))
+    );
     assert_eq!(
         fixed.custody.prepay_exclusion(view, permit, Fast),
         Err(nest::Error::Capacity)
@@ -373,7 +377,8 @@ fn withdraw(
         Err(OccupancyError::Nest(nest::Error::Shut))
     ));
     assert_ne!(
-        nest.advance_revoke(fixed.owner, &physical_sweep, Fast),
+        nest.locate(fixed.owner)
+            .advance_revoke(&physical_sweep, Fast),
         Ok(nest::RevocationProgress::Settled)
     );
     // The independent Context branch still owns its original registration.
@@ -407,12 +412,15 @@ fn withdraw(
         fixed.custody.advance_view(view, Fast),
         Ok(nest::ViewProgress::Removed)
     );
-    assert!(
-        (0..32).any(|_| nest.advance_revoke(fixed.owner, &sweep, Fast).unwrap()
-            == nest::RevocationProgress::Settled)
-    );
     assert!((0..32).any(|_| {
-        nest.advance_revoke(fixed.owner, &physical_sweep, Fast)
+        nest.locate(fixed.owner)
+            .advance_revoke(&sweep, Fast)
+            .unwrap()
+            == nest::RevocationProgress::Settled
+    }));
+    assert!((0..32).any(|_| {
+        nest.locate(fixed.owner)
+            .advance_revoke(&physical_sweep, Fast)
             .unwrap()
             == nest::RevocationProgress::Settled
     }));
@@ -437,7 +445,7 @@ fn retire(
     } = *fixed;
     let view = mapping;
     let region = ByteOffset::new(11).range(ByteLength::new(1)).unwrap();
-    assert_eq!(nest.exclusion_at(owner, 0), Ok(Some(exclusion)));
+    assert_eq!(nest.locate(owner).exclusion_at(0), Ok(Some(exclusion)));
     let retry = INPUT
         .prepare(
             physical,
@@ -461,7 +469,7 @@ fn retire(
         Err(nest::Error::Conflict)
     );
     fixed.custody.settle_exclusion(exclusion).unwrap();
-    assert_eq!(nest.exclusion_at(owner, 0), Ok(None));
+    assert_eq!(nest.locate(owner).exclusion_at(0), Ok(None));
     assert_eq!(
         fixed.custody.settle_exclusion(exclusion),
         Err(nest::Error::Gone)
@@ -564,7 +572,7 @@ fn retire(
             returned =
                 fixed.custody.advance_deck_retirement(Fast).unwrap() == nest::Progress::Retired;
         }
-        if nest.advance_retirement(owner).unwrap() == nest::Progress::Retired {
+        if nest.locate(owner).advance_retirement().unwrap() == nest::Progress::Retired {
             break;
         }
     }
@@ -879,13 +887,13 @@ pub(super) fn check(
     static mut MAPPINGS: MemoStorage<2> = MemoStorage::new();
     static mut PROJECTIONS: ViewStorage<2> = ViewStorage::new();
     static mut CONTEXTS: DeckStorage<2> = DeckStorage::new();
-    static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
+    static mut NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
     static mut EXCLUSIONS: nest::ExclusionStorage<1> = nest::ExclusionStorage::new();
     static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<1> =
         limen_server::basis::nest::LinkStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
-            Nest::new(
+            NestStorage::new(
                 &mut *(&raw mut SPANS),
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),

@@ -295,7 +295,8 @@ fn check_shared_project(
     for _ in 0..16 {
         owner
             .nest()
-            .advance_revoke(owner.id(), &sweep, Fast)
+            .locate(owner.id())
+            .advance_revoke(&sweep, Fast)
             .unwrap();
         if owner.nest().observe_view(additional).unwrap().phase == nest::ViewPhase::Removing {
             break;
@@ -315,7 +316,8 @@ fn check_shared_project(
     for _ in 0..16 {
         if owner
             .nest()
-            .advance_revoke(owner.id(), &sweep, Fast)
+            .locate(owner.id())
+            .advance_revoke(&sweep, Fast)
             .unwrap()
             == nest::RevocationProgress::Settled
         {
@@ -550,10 +552,8 @@ pub(super) fn check(
             assert!(
                 owner
                     .nest()
-                    .memo_at(
-                        owner.id(),
-                        limen_server::basis::nest::logical_address(address)
-                    )
+                    .locate(owner.id())
+                    .memo_at(limen_server::basis::nest::logical_address(address))
                     .unwrap()
                     .is_some()
             );
@@ -618,10 +618,8 @@ pub(super) fn check(
             assert_eq!(
                 owner
                     .nest()
-                    .memo_at(
-                        owner.id(),
-                        limen_server::basis::nest::logical_address(address)
-                    )
+                    .locate(owner.id())
+                    .memo_at(limen_server::basis::nest::logical_address(address))
                     .map(|observed| observed.map(|relation| relation.id)),
                 Ok(Some(mapping.memo()))
             );
@@ -655,7 +653,8 @@ pub(super) fn check(
             for _ in 0..12 {
                 owner
                     .nest()
-                    .advance_revoke(owner.id(), &sweep, Fast)
+                    .locate(owner.id())
+                    .advance_revoke(&sweep, Fast)
                     .unwrap();
                 if owner.nest().observe_view(additional).unwrap().phase == nest::ViewPhase::Removing
                 {
@@ -706,10 +705,10 @@ pub(super) fn check(
         assert_eq!(descriptor(primary_table), 0);
         assert_eq!(descriptor(peer_table), 0);
         assert_eq!(
-            owner.nest().memo_at(
-                owner.id(),
-                limen_server::basis::nest::logical_address(address)
-            ),
+            owner
+                .nest()
+                .locate(owner.id())
+                .memo_at(limen_server::basis::nest::logical_address(address)),
             Ok(None)
         );
         assert!(matches!(
@@ -787,10 +786,8 @@ pub(super) fn check(
     assert_eq!(
         owner
             .nest()
-            .memo_at(
-                owner.id(),
-                limen_server::basis::nest::logical_address(address)
-            )
+            .locate(owner.id())
+            .memo_at(limen_server::basis::nest::logical_address(address))
             .unwrap()
             .unwrap()
             .id,
@@ -872,8 +869,8 @@ fn check_reserved(
     );
     let (grant, revoker) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             project_grant,
             context_supply,
             &CONTEXT,
@@ -941,7 +938,8 @@ fn check_reserved(
     for _ in 0..32 {
         owner
             .nest()
-            .advance_revoke(owner.id(), &sweep, Fast)
+            .locate(owner.id())
+            .advance_revoke(&sweep, Fast)
             .unwrap();
         if owner.nest().observe_span(span).unwrap().phase == nest::SpanPhase::Shutting
             && owner.nest().observe_view(extra).unwrap().phase == nest::ViewPhase::Removing
@@ -969,10 +967,8 @@ fn check_reserved(
     assert!(
         owner
             .nest()
-            .memo_at(
-                owner.id(),
-                limen_server::basis::nest::logical_address(address)
-            )
+            .locate(owner.id())
+            .memo_at(limen_server::basis::nest::logical_address(address))
             .unwrap()
             .is_some()
     );
@@ -982,10 +978,10 @@ fn check_reserved(
         Ok(Progress::Retired)
     );
     assert_eq!(
-        owner.nest().memo_at(
-            owner.id(),
-            limen_server::basis::nest::logical_address(address)
-        ),
+        owner
+            .nest()
+            .locate(owner.id())
+            .memo_at(limen_server::basis::nest::logical_address(address)),
         Ok(None)
     );
     assert_eq!(
@@ -1038,8 +1034,8 @@ fn check_protect(
     static CHILD: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     let (parent, revoke) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             admin,
             context_supply,
             &PARENT,
@@ -1049,8 +1045,8 @@ fn check_protect(
         .unwrap();
     let (protect, _) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             parent,
             context_supply,
             &CHILD,
@@ -1194,8 +1190,8 @@ fn check_unproject(
     static DUTY: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
     let (parent, revoke) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             admin,
             context_supply,
             &PARENT,
@@ -1205,8 +1201,8 @@ fn check_unproject(
         .unwrap();
     let (child, _) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             parent,
             context_supply,
             &CHILD,
@@ -1216,8 +1212,8 @@ fn check_unproject(
         .unwrap();
     let (delegate, release) = owner
         .nest()
+        .locate(owner.id())
         .derive_deck(
-            owner.id(),
             admin,
             context_supply,
             &DUTY,

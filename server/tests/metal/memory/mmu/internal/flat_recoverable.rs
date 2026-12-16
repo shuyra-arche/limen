@@ -254,13 +254,8 @@ unsafe fn drain(
     );
     owner
         .nest()
-        .accept_closed_access(
-            owner.id(),
-            &mut cursor,
-            view.mapping.consumer(),
-            view.access,
-            Fast,
-        )
+        .locate(owner.id())
+        .accept_closed_access(&mut cursor, view.mapping.consumer(), view.access, Fast)
         .unwrap();
     assert_eq!(next(&mut cursor), Ok(UseDiscovery::End));
     #[cfg(target_arch = "riscv64")]
@@ -726,7 +721,7 @@ fn publish_recovery(
 #[inline(never)]
 pub(crate) unsafe fn check(
     owner: &mut Custody<'_, '_>,
-    nest: &'static limen_server::basis::nest::Nest,
+    nest: &'static limen_server::basis::nest::NestStorage,
     pager: pend::HoldingAccess<limen_server::basis::nest::DeckPermit>,
     #[cfg(target_arch = "riscv64")] observer: pend::HoldingAccess<
         limen_server::basis::nest::DeckPermit,
@@ -1068,8 +1063,7 @@ pub(crate) unsafe fn check(
             );
             assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(resident_access)));
             assert_eq!(
-                owner.nest().memo_at(
-                    owner.id(),
+                owner.nest().locate(owner.id()).memo_at(
                     limen_server::basis::nest::logical_address(InternalAddress::new(destination))
                 ),
                 Ok(None)
@@ -1098,8 +1092,7 @@ pub(crate) unsafe fn check(
                     .is_err()
                 );
                 assert_eq!(
-                    owner.nest().memo_at(
-                        owner.id(),
+                    owner.nest().locate(owner.id()).memo_at(
                         limen_server::basis::nest::logical_address(InternalAddress::new(
                             resident_address
                         ))
@@ -1337,8 +1330,7 @@ pub(crate) unsafe fn check(
                 Err(limen_server::basis::nest::Error::Flat(flat::Error::Pend(_)))
             ));
             assert_eq!(
-                owner.nest().memo_at(
-                    owner.id(),
+                owner.nest().locate(owner.id()).memo_at(
                     limen_server::basis::nest::logical_address(InternalAddress::new(
                         resident_address
                     ))

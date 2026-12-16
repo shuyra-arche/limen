@@ -17,8 +17,8 @@ use limen_server::{
             UseStorage,
         },
         nest::{
-            self, DeckPermit, DeckStorage, MemoRetirement, MemoStorage, Nest, NestClose,
-            NestManagement, Progress, SpanStorage, ViewProgress, ViewRetirement,
+            self, DeckPermit, DeckStorage, MemoRetirement, MemoStorage, NestClose, NestManagement,
+            NestStorage, Progress, SpanStorage, ViewProgress, ViewRetirement,
         },
         pend::{HoldingAccess, HoldingSlot, PendPool, RootSupply, initial::InitialSpend},
     },
@@ -56,7 +56,7 @@ const WORD: u32 = 0x278c_d14b;
 
 static WINDOW: window::Window<32> = window::Window::new();
 static mut BUDGET: Option<Allowance> = None;
-static mut STORAGE: MaybeUninit<Nest> = MaybeUninit::uninit();
+static mut STORAGE: MaybeUninit<NestStorage> = MaybeUninit::uninit();
 static mut CONTEXTS: DeckStorage<1> = DeckStorage::new();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MemoStorage<1> = MemoStorage::new();
@@ -158,7 +158,7 @@ fn wait(
 }
 
 struct Grants {
-    nest: &'static Nest,
+    nest: &'static NestStorage,
     management: HoldingAccess<NestManagement>,
     admin: HoldingAccess<DeckPermit>,
     context: nest::DeckId,
@@ -424,7 +424,7 @@ pub(crate) fn check_via(
     format: crate::ExternalFormat,
     withdrawal_error: Option<nest::Error>,
     mut attach: impl FnMut(
-        &'static Nest,
+        &'static NestStorage,
         HoldingAccess<NestManagement>,
         OriginalRoot,
         DeckPublication,
@@ -475,7 +475,7 @@ pub(crate) fn check_via(
         limen_server::basis::nest::LinkStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut STORAGE)).write(
-            Nest::new(
+            NestStorage::new(
                 &mut *(&raw mut SPANS),
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),
@@ -490,7 +490,7 @@ pub(crate) fn check_via(
         .unwrap();
     let home = HOME.create().unwrap();
     let nest::NestPublication {
-        id,
+        locator,
         management,
         object,
         ..
@@ -503,6 +503,7 @@ pub(crate) fn check_via(
             Fast,
         )
         .unwrap();
+    let id = locator.id();
     let original_root = root.id();
     let retained_balance = allowance.balance().unwrap();
     let (root, rejected) = attach(
@@ -593,7 +594,7 @@ pub(crate) fn check_via(
     let (custody, returned) = retirement_owner::detach(&object, &CLOSE);
     custody.shut(Fast).unwrap();
     management.release().unwrap();
-    assert!((0..16).any(|_| nest.advance_retirement(id).unwrap() == Progress::Retired));
+    assert!((0..16).any(|_| nest.locate(id).advance_retirement().unwrap() == Progress::Retired));
     custody.acknowledge(Fast).unwrap();
     retirement_owner::root(admin.pend_id(), |cursor| {
         returned.discover_root(context_supply, cursor, 64)

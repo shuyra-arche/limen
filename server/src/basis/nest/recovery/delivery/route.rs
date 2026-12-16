@@ -1,13 +1,16 @@
 //! The original fault route and both discoverable sides of its registration.
-use super::super::*;
 use super::{Close, Push, Queue, QueuePhase};
+use crate::basis::flat::BoundSource;
+use crate::basis::nest::{Error, NestId, NestReserve, NestStorage, Phase, SpanId, SpanPhase};
+use crate::basis::pend::{self, HOLDING_TURNS};
 use crate::basis::pend::{HoldingAccess, RegisteredUse, Registration, UseTarget};
 use crate::utils::sync::treaty::{TurnAccess, TurnPlan};
+use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
 
 /// The exact delivery position owns the PUSH registration; the Nest
 /// keeps only the matching route locator.
 pub(super) struct RouteUse {
-    pub(super) nest: &'static Nest,
+    pub(super) nest: &'static NestStorage,
     pub(super) span: SpanId,
     grant: RegisteredUse,
 }
@@ -43,7 +46,7 @@ pub(in crate::basis::nest) struct FaultRoute {
     closing: bool,
 }
 
-impl Nest {
+impl NestStorage {
     /// Bind a pre-existing sender grant to this exact recoverable Span.
     /// The authority to configure the original reservation is checked jointly.
     pub fn configure_fault_route(
@@ -95,7 +98,7 @@ impl Nest {
             reservation.check_admission(held).map_err(Error::Pend)?;
             let state = held.access(&self.state).expect("original Nest");
             let observation = state.address.spans.observe(span)?;
-            if state.record(span.0.scope())?.phase != Phase::Living
+            if state.nest(span.0.scope())?.phase != Phase::Living
                 || observation.phase != SpanPhase::Open
             {
                 return Err(Error::Shut);
@@ -161,7 +164,7 @@ impl Nest {
     }
 
     /// Owner-selected withdrawal. An old settlement must name its exact registration.
-    pub(in crate::basis::nest::recovery) fn remove_fault_route(
+    pub(in crate::basis::nest) fn remove_fault_route(
         &self,
         span: SpanId,
         mode: TurnMode,

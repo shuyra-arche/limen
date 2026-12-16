@@ -15,7 +15,7 @@ use {
             cell::table::CellPage,
             nest::{
                 self, DeckClose, DeckPermit, DeckPublication, DeckStorage, LinkStorage,
-                MemoStorage, Nest, NestClose, NestDestination, SpanStorage, ViewStorage,
+                MemoStorage, NestClose, NestDestination, NestStorage, SpanStorage, ViewStorage,
             },
             pend::{HoldingAccess, HoldingSlot, RootSupply},
             room::{Admissions, Occupancy, Participants},
@@ -60,7 +60,7 @@ static mut VIEWS: ViewStorage<1> = ViewStorage::new();
 static mut DECKS: DeckStorage<1> = DeckStorage::new();
 static mut LINKS: LinkStorage<2> = LinkStorage::new();
 static mut MEMBERS: nest::MemberStorage<1> = nest::MemberStorage::new();
-static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
+static mut NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
 static mut PAID: SharedPeers<1> = SharedPeers::new();
 static mut PENDING: MaybeUninit<Peer> = MaybeUninit::uninit();
 static ISSUED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
@@ -139,7 +139,7 @@ pub(super) fn exercise(
     TARGET.store(target as usize, Release);
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
-            Nest::new(
+            NestStorage::new(
                 &mut *(&raw mut SPANS),
                 &mut *(&raw mut MAPS),
                 &mut *(&raw mut VIEWS),
