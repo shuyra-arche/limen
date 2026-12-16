@@ -1,4 +1,4 @@
-//! Common ordinary RAM Mapping lifecycle through a real installed local Nest.
+//! Common ordinary RAM Memo lifecycle through a real installed local Nest.
 #[path = "../../../../basis/ordinary_ram/authority.rs"]
 mod cell_authority;
 #[path = "../../../../basis/nest/deck_authority.rs"]
@@ -327,7 +327,7 @@ unsafe fn check_denied_audience(
     first: UseId,
 ) -> UseId {
     // Both Decks are open. Only the primary has this installed tree.
-    // A valid physical grant for the other Context cannot reach it.
+    // A valid physical grant for the other Deck cannot reach it.
     assert_eq!(
         unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, first, Fast) },
         Err(nest::Error::Cell(cell::Error::Scope))
@@ -1089,7 +1089,7 @@ unsafe fn check_translations(
 
     // A second change loses to Unmap after the first target Make.
     // Both the old and possible target effects must be retired by the
-    // original Mapping; the target revision must never become Active.
+    // original View. The target revision must never become Active.
     let fresh = FIRST_ACCESS
         .prepare(
             authority,
@@ -1424,7 +1424,7 @@ fn retire_placed(
 /// Reuse the exact refunded physical range with a new Cell generation.
 /// Close it while two accepted revisions are present and a target leaf
 /// may be visible. The Cell discovery itself, not a test-side Unmap,
-/// transfers the original Mapping into Removing.
+/// moves the original View into Removing.
 #[inline(never)]
 unsafe fn check_cell_closure(
     owner: &mut Custody<'_, '_>,
@@ -1771,7 +1771,7 @@ unsafe fn check_cell_closure(
     assert_eq!(owner.nest().observe_view(projected_view), Ok(original));
     assert_eq!(SECOND_ACCESS.observe(), Ok(Some(write)));
 
-    // A maintenance round keeps this Holding and original physical
+    // A maintenance round keeps this Slot and original physical
     // source, but retires both its accepted and unaccepted uses.
     metal::boot::treaty::write("BEGIN cell maintenance\n");
     let (mapped_view, read, write) = unsafe {
@@ -1985,7 +1985,7 @@ unsafe fn check_cell_closure(
     );
 }
 
-/// Drain one real active two-page Mapping and its prepared expansion,
+/// Drain one real active two-page Memo and its prepared expansion,
 /// synchronize the coherent local RAM and reopen the same HeldAt/CellId.
 /// A separate later permanent closure still tests accepted Protect uses.
 #[inline(never)]
@@ -2251,7 +2251,7 @@ unsafe fn check_maintenance(
         Ok(CarePhase::Draining { next: 2 })
     );
     // One native leaf is already gone. The whole original address range
-    // still belongs to this retiring standalone Mapping.
+    // still belongs to this retiring standalone Memo.
     assert_eq!(
         owner.reserve_span(original.range),
         Err(nest::Error::Conflict)
@@ -2334,7 +2334,7 @@ unsafe fn check_maintenance(
         .unwrap();
     assert_ne!(read, original.access);
     assert_ne!(next_write, write);
-    // Same physical instance, same logical Holding, different Mapping
+    // Same physical instance, same logical Slot, different Memo
     // and Access identities; no new allocator material was needed.
     let next = unsafe {
         owner.map(
@@ -2943,8 +2943,8 @@ unsafe fn check_effects(
     restored
 }
 
-/// Republish the logical slot after its original Holding has been handed
-/// off. The original close record still owns the pending physical refund.
+/// Republish the same range after handing off the original Slot. Its close record
+/// still owns the pending physical refund.
 #[inline(never)]
 unsafe fn check_flat_reuse(
     original: &StagingFlat,

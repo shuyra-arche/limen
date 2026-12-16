@@ -146,10 +146,10 @@ pub(super) fn distinct_nest(
     issue(Work::DistinctStart(root, firmware, domain));
     await_flag(&DONE, "peer published its Nest");
     issue(Work::DistinctMap(test));
-    await_flag(&DONE, "peer Nest owns a Mapping at the common address");
+    await_flag(&DONE, "peer Nest owns a Memo at the common address");
     inspect();
     issue(Work::DistinctClose(reserve_supply));
-    await_flag(&DONE, "peer Nest returned its Mapping and original root");
+    await_flag(&DONE, "peer Nest returned its Memo and original root");
 }
 
 pub(super) fn run_root_round_trip() {
@@ -725,7 +725,7 @@ fn select_peer(boot: &Boot<'_>) -> usize {
 }
 
 fn configure_stacks() -> &'static mut Stacks {
-    // The first slot also joins the translated Projection admission in Debug.
+    // The first slot also joins the translated View admission in Debug.
     // The second pays for the Pager's nested Flat/Cell maintenance operations.
     let stacks = unsafe { &mut *(&raw mut STACKS) };
     let client = unsafe { &mut *(&raw mut CLIENT_STACK) };
@@ -954,7 +954,7 @@ fn dispatch<const VIEW_ONLY: bool>(_: &'static ()) -> ! {
             Work::HoldViewRetirement(receipt, id) => {
                 receipt.with_pending_retirement_held(id, || {
                     STARTED.store(true, Release);
-                    await_flag(&PROCEED, "release Projection retirement receipt");
+                    await_flag(&PROCEED, "release View retirement receipt");
                 });
             }
             Work::Close(owner) => {
@@ -1036,13 +1036,10 @@ pub(super) fn with_view_retirement_held(
     witness: impl FnOnce(),
 ) {
     issue(Work::HoldViewRetirement(receipt, id));
-    await_flag(
-        &STARTED,
-        "peer holds original Projection retirement receipt",
-    );
+    await_flag(&STARTED, "peer holds original View retirement receipt");
     witness();
     PROCEED.store(true, Release);
-    await_flag(&DONE, "peer released Projection retirement receipt");
+    await_flag(&DONE, "peer released View retirement receipt");
 }
 
 fn prepare_on_peer(current: &mut Current) -> u64 {

@@ -1,4 +1,4 @@
-//! A shared ordinary Mapping with independently authorized CPU and PCI EDU accesses.
+//! Internal and external Views of one Memo with independent CPU and PCI EDU grants.
 use super::*;
 use limen_server::basis::nest::{DeckClose, DeckPublication};
 use limen_server::cross::custody::external;
@@ -311,7 +311,7 @@ pub(super) fn check(
     DEVICE.cancel(wrong_cpu, Fast).unwrap();
     {
         // This native provider accepts one base page per leaf effect. Rejecting
-        // a wider logical Mapping must return its prepaid effect position while
+        // a wider Memo must return its prepaid effect position while
         // preserving the caller's original Cell preparation for cancellation.
         let primary = PRIMARY
             .prepare(cpu_physical, full, cpu_request, Fast)
@@ -346,7 +346,7 @@ pub(super) fn check(
                 break;
             }
         }
-        assert!(removed, "uninstalled original wide Mapping must settle");
+        assert!(removed, "the original View of the wide Memo must settle");
     }
     let primary = PRIMARY
         .prepare(cpu_physical, bytes, cpu_request, Fast)
@@ -631,7 +631,7 @@ pub(super) fn check(
         .reclaim(Fast)
         .unwrap();
     // The independently stopped peer writes back its own EDU data. The primary
-    // will do the same under a fresh reservation after this projection retires.
+    // will do the same under a fresh reservation after this View retires.
     let witness = project(&mut native, admin, Rights::READ_WRITE);
     assert_eq!(native.advance_view(witness, Fast), Ok(ViewProgress::Active));
     static SUCCESSOR: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();

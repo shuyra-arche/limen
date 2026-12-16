@@ -1,4 +1,4 @@
-//! One installed root, one ordinary Projection, four harts and an actual Unit.
+//! One installed root, one ordinary View, four harts and an actual Unit.
 use super::*;
 use core::sync::atomic::{
     AtomicUsize,

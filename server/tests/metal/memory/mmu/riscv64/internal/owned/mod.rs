@@ -74,11 +74,11 @@ mod record_supply;
 mod round_trip;
 use limen_server::basis::flat::FlatPermit;
 mod device;
-mod device_view;
 mod direct_bytes;
 #[path = "../../../../../../basis/ordinary_ram/control.rs"]
 mod direct_control;
 mod distinct;
+mod external_view;
 mod fault;
 mod fault_delivery;
 mod fixed;
@@ -657,7 +657,7 @@ fn check_decks(
     assert_eq!(first_custody.observe_deck(id).unwrap().root, Some(first.id));
     assert_eq!(first_custody.advance_retirement(), Err(nest::Error::State));
     static FILL: HoldingSlot<nest::DeckPermit> = HoldingSlot::new();
-    let (other_root, _) = device_view::empty_path(tree, format, 6);
+    let (other_root, _) = external_view::empty_path(tree, format, 6);
     let (mut other_custody, other_admin, _) = unsafe {
         external::attach_owned_provided(
             owner,
@@ -1718,7 +1718,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
         device::with_controller(&device_tree, device_registers, |format, source, prior| {
             check_decks(nest, &mut owner, &tree, format, deck_supply);
             device::check_binding(nest, &mut owner, &tree, format, source, deck_supply);
-            device_view::check(
+            external_view::check(
                 nest,
                 &mut owner,
                 &tree,
@@ -1765,7 +1765,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
         let data_start = BASE + (PAGES as u64 - 2) * PAGE;
         assert!(data_start - 4 * PAGE >= BASE + (BACKING + TABLE_SLOTS) as u64 * PAGE);
         // Cross the boundary between two absent Sv39 root entries. Both
-        // private chains are required by the same two-page Mapping.
+        // private chains are required by the same two-page Memo.
         let dynamic_address = ALIAS + (2 << 30) - PAGE;
         check_reserve_authority(&mut owner, &POOLED_RECEIVER, pend_supply, dynamic_address);
         assert_eq!(
