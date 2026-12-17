@@ -453,7 +453,13 @@ impl<Scope: Copy + Eq, T, G: Stamp, Storage: Entries<G, Record = T>> Table<Scope
 
     pub(crate) fn get_mut(&mut self, key: Key<Scope, G>) -> Option<&mut T> {
         let index = self.locate(key).ok()?;
-        match &mut self.entries.as_mut()[index].state {
+        self.published_at_mut(index)
+    }
+
+    /// Repair an owner's live index under uninterrupted protection.
+    /// A stored or external candidate must first validate its entire key.
+    pub(crate) fn published_at_mut(&mut self, index: usize) -> Option<&mut T> {
+        match &mut self.entries.as_mut().get_mut(index)?.state {
             State::Published(value) => Some(value),
             _ => None,
         }

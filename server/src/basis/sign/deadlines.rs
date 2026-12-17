@@ -3,14 +3,28 @@
 use core::{num::NonZeroU64, ptr};
 
 use super::{TockId, WaitSetId};
-use crate::utils::index::list::{Fifo, Neighbours};
+use crate::utils::{
+    identity::treaty::{InlineTable, Key, ReserveError},
+    index::list::{Fifo, Neighbours},
+};
 
 /// One timed wait in the Sign that issued it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DeadlineId {
-    owner: usize,
-    slot: usize,
-    generation: NonZeroU64,
+pub struct DeadlineId(Key<usize, NonZeroU64>);
+
+impl DeadlineId {
+    fn slot(self) -> usize {
+        self.0.slot()
+    }
+}
+
+impl From<ReserveError> for Failure {
+    fn from(error: ReserveError) -> Self {
+        match error {
+            ReserveError::IdentityExhausted => Self::IdentityExhausted,
+            ReserveError::Capacity | ReserveError::OutputOccupied => Self::Capacity,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -35,24 +49,10 @@ struct Entry<Target> {
     observation: Option<TockId>,
 }
 
-enum Slot<Target> {
-    Vacant {
-        generation: NonZeroU64,
-        next: Option<usize>,
-    },
-    Armed {
-        generation: NonZeroU64,
-        entry: Entry<Target>,
-    },
-    Retired,
-}
-
 /// The heap and Due list share the same preallocated slots.
 /// The owner provides the exact target and count of its original clock.
 pub(crate) struct Deadlines<Target, const CAPACITY: usize> {
-    slots: [Slot<Target>; CAPACITY],
-    unused: usize,
-    free: Option<usize>,
+    slots: InlineTable<Entry<Target>, CAPACITY, NonZeroU64>,
     heap: [usize; CAPACITY],
     scheduled: usize,
     due: Fifo<usize>,
@@ -84,7 +84,7 @@ impl<Target: Copy + Eq, const N: usize> Reservation<'_, Target, N> {
 impl<Target: Copy + Eq, const N: usize> Drop for Reservation<'_, Target, N> {
     fn drop(&mut self) {
         if let Some(index) = self.index.take() {
-            let target = index.entry(self.id.slot).target;
+            let target = index.entry(self.id.slot()).target;
             index.unarm(self.id, target).expect("unpublished deadline");
         }
     }
@@ -93,14 +93,7 @@ impl<Target: Copy + Eq, const N: usize> Drop for Reservation<'_, Target, N> {
 impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     pub(in crate::basis) const fn new() -> Self {
         Self {
-            slots: [const {
-                Slot::Vacant {
-                    generation: NonZeroU64::MIN,
-                    next: None,
-                }
-            }; CAPACITY],
-            unused: 0,
-            free: None,
+            slots: InlineTable::wide(),
             heap: [0; CAPACITY],
             scheduled: 0,
             due: Fifo::new(),
@@ -116,16 +109,8 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         self.owner.is_some()
     }
 
-    /// A nonempty supply with no free, unused, or live slots is exhausted.
-    /// Scheduled and Due own all live registrations; no table scan is needed.
     pub(crate) fn check_capacity(&self) -> Result<(), Failure> {
-        if self.free.is_some() || self.unused < CAPACITY {
-            Ok(())
-        } else if CAPACITY != 0 && self.scheduled == 0 && self.due.is_empty() {
-            Err(Failure::IdentityExhausted)
-        } else {
-            Err(Failure::Capacity)
-        }
+        self.slots.check_reserve(1).map_err(Failure::from)
     }
 
     pub(crate) fn reserve(
@@ -181,38 +166,26 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         deadline: u64,
         observation: Option<TockId>,
     ) -> Result<DeadlineId, Failure> {
-        self.check_capacity()?;
-        let slot = match self.free {
-            Some(slot) => slot,
-            None if self.unused < CAPACITY => {
-                let slot = self.unused;
-                self.unused += 1;
-                slot
-            }
-            None => unreachable!("preflighted deadline capacity"),
-        };
-        let Slot::Vacant { generation, next } = self.slots[slot] else {
-            unreachable!("original free deadline slot");
-        };
-        self.free = next;
+        let key = self.slots.next_key()?;
+        let slot = key.slot();
         let position = self.scheduled;
-        self.slots[slot] = Slot::Armed {
-            generation,
-            entry: Entry {
+        self.slots.publish_next(
+            key,
+            Entry {
                 target,
                 deadline,
                 position: Position::Scheduled(position),
                 observation,
             },
-        };
+        );
         self.heap[position] = slot;
         self.scheduled += 1;
         self.sift_up(position);
-        Ok(DeadlineId {
-            owner: ptr::from_ref(self).addr(),
-            slot,
-            generation,
-        })
+        Ok(self.id(key))
+    }
+
+    fn id(&self, key: Key<(), NonZeroU64>) -> DeadlineId {
+        DeadlineId(key.in_scope(ptr::from_ref(self).addr()))
     }
 
     pub(crate) fn observation(
@@ -220,8 +193,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         id: DeadlineId,
         target: Target,
     ) -> Result<Option<TockId>, Failure> {
-        self.original(id, target)?;
-        Ok(self.entry(id.slot).observation)
+        Ok(self.original(id, target)?.observation)
     }
 
     pub(crate) fn earliest(&self) -> Option<u64> {
@@ -241,19 +213,11 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     }
 
     pub(crate) fn due(&self) -> Option<(DeadlineId, Target, u64)> {
-        let slot = self.due.first()?;
-        let Slot::Armed { generation, entry } = &self.slots[slot] else {
-            unreachable!("original Due deadline slot");
-        };
-        Some((
-            DeadlineId {
-                owner: ptr::from_ref(self).addr(),
-                slot,
-                generation: *generation,
-            },
-            entry.target,
-            entry.deadline,
-        ))
+        let (key, entry) = self
+            .slots
+            .published_at(self.due.first()?)
+            .expect("original Due deadline slot");
+        Some((self.id(key), entry.target, entry.deadline))
     }
 
     pub(in crate::basis) fn check_due(
@@ -261,7 +225,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         id: DeadlineId,
         target: Target,
     ) -> Result<(), Failure> {
-        match self.original(id, target)? {
+        match self.original(id, target)?.position {
             Position::Due(_) => Ok(()),
             Position::Scheduled(_) => Err(Failure::NotDue),
         }
@@ -270,9 +234,9 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     /// Move a still-unsettled candidate behind the other Due candidates.
     pub(crate) fn rotate_due(&mut self, id: DeadlineId, target: Target) -> Result<(), Failure> {
         self.check_due(id, target)?;
-        if self.due.last() != Some(id.slot) {
-            self.unlink_due(id.slot);
-            self.append_due(id.slot);
+        if self.due.last() != Some(id.slot()) {
+            self.unlink_due(id.slot());
+            self.append_due(id.slot());
         }
         Ok(())
     }
@@ -281,14 +245,14 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     /// under the same protected transition.
     pub(crate) fn retire_due(&mut self, id: DeadlineId, target: Target) -> Result<(), Failure> {
         self.check_due(id, target)?;
-        self.unlink_due(id.slot);
+        self.unlink_due(id.slot());
         self.recycle(id);
         Ok(())
     }
 
     /// Withdraw a scheduled Arm when its joint Room publication cannot commit.
     fn unarm(&mut self, id: DeadlineId, target: Target) -> Result<(), Failure> {
-        let Position::Scheduled(position) = self.original(id, target)? else {
+        let Position::Scheduled(position) = self.original(id, target)?.position else {
             return Err(Failure::AlreadyDue);
         };
         self.remove_scheduled(position);
@@ -300,48 +264,43 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     /// The caller commits the original target's cancellation or other winning
     /// result under the same protection; this index does not decide an outcome.
     pub(crate) fn withdraw(&mut self, id: DeadlineId, target: Target) -> Result<(), Failure> {
-        match self.original(id, target)? {
-            Position::Scheduled(_) => self.unarm(id, target),
-            Position::Due(_) => self.retire_due(id, target),
+        match self.original(id, target)?.position {
+            Position::Scheduled(position) => {
+                self.remove_scheduled(position);
+            }
+            Position::Due(_) => self.unlink_due(id.slot()),
         }
+        self.recycle(id);
+        Ok(())
     }
 
     fn recycle(&mut self, id: DeadlineId) {
-        self.slots[id.slot] = match id.generation.checked_add(1) {
-            Some(generation) => {
-                let next = self.free.replace(id.slot);
-                Slot::Vacant { generation, next }
-            }
-            None => Slot::Retired,
-        };
+        self.slots
+            .remove_settled(id.0.local())
+            .expect("original deadline");
     }
 
-    fn original(&self, id: DeadlineId, target: Target) -> Result<Position, Failure> {
-        if id.owner != ptr::from_ref(self).addr() {
+    fn original(&self, id: DeadlineId, target: Target) -> Result<&Entry<Target>, Failure> {
+        if id.0.scope() != ptr::from_ref(self).addr() {
             return Err(Failure::Gone);
         }
-        match self.slots.get(id.slot) {
-            Some(Slot::Armed { generation, entry })
-                if *generation == id.generation && entry.target == target =>
-            {
-                Ok(entry.position)
-            }
-            _ => Err(Failure::Gone),
-        }
+        self.slots
+            .get(id.0.local())
+            .filter(|entry| entry.target == target)
+            .ok_or(Failure::Gone)
     }
 
     fn entry(&self, slot: usize) -> &Entry<Target> {
-        let Slot::Armed { entry, .. } = &self.slots[slot] else {
-            unreachable!("original armed deadline slot");
-        };
-        entry
+        self.slots
+            .published_at(slot)
+            .expect("original armed deadline slot")
+            .1
     }
 
     fn entry_mut(&mut self, slot: usize) -> &mut Entry<Target> {
-        let Slot::Armed { entry, .. } = &mut self.slots[slot] else {
-            unreachable!("original armed deadline slot");
-        };
-        entry
+        self.slots
+            .published_at_mut(slot)
+            .expect("original armed deadline slot")
     }
 
     fn precedes(&self, left: usize, right: usize) -> bool {
@@ -403,17 +362,13 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         slot
     }
 
-    fn due_links(slots: &mut [Slot<Target>; CAPACITY], slot: usize) -> &mut Neighbours<usize> {
-        let Slot::Armed {
-            entry:
-                Entry {
-                    position: Position::Due(links),
-                    ..
-                },
-            ..
-        } = &mut slots[slot]
-        else {
-            unreachable!("original Due member");
+    fn due_links(
+        slots: &mut InlineTable<Entry<Target>, CAPACITY, NonZeroU64>,
+        slot: usize,
+    ) -> &mut Neighbours<usize> {
+        let entry = slots.published_at_mut(slot).expect("original Due member");
+        let Position::Due(links) = &mut entry.position else {
+            unreachable!("original Due position");
         };
         links
     }

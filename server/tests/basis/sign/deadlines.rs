@@ -1,4 +1,4 @@
-use super::{DeadlineId, Deadlines, Failure, Slot};
+use super::{Deadlines, Failure};
 use core::num::NonZeroU64;
 
 #[test]
@@ -43,7 +43,7 @@ fn exact_cancellation_repairs_the_heap_and_reuse_rejects_old_tock() {
     deadlines.unarm(middle, 3).unwrap();
     assert_eq!(deadlines.earliest(), Some(25));
     let replacement = deadlines.arm(6, 15).unwrap();
-    assert_eq!(replacement.slot, middle.slot);
+    assert_eq!(replacement.slot(), middle.slot());
     assert_ne!(replacement, middle);
     assert_eq!(deadlines.discover_due(100, 5), 3);
     assert_eq!(deadlines.unarm(replacement, 6), Err(Failure::AlreadyDue));
@@ -70,7 +70,7 @@ fn refused_deadline_keeps_due_work_and_releases_only_its_own_slot() {
     assert_eq!(deadlines.earliest(), Some(40));
     assert_eq!(deadlines.due(), Some((due, 1, 10)));
     let next = deadlines.reserve(3, 30).unwrap().commit();
-    assert_eq!(next.slot, refused.slot);
+    assert_eq!(next.slot(), refused.slot());
     assert_ne!(next, refused);
     assert_eq!(deadlines.withdraw(refused, 3), Err(Failure::Gone));
     assert_eq!(deadlines.discover_due(40, 3), 2);
@@ -84,10 +84,7 @@ fn refused_deadline_keeps_due_work_and_releases_only_its_own_slot() {
 #[test]
 fn rollback_retires_the_last_generation() {
     let mut deadlines = Deadlines::<_, 1>::new();
-    deadlines.slots[0] = Slot::Vacant {
-        generation: NonZeroU64::MAX,
-        next: None,
-    };
+    deadlines.slots.next_wide_issue(0, NonZeroU64::MAX);
     drop(deadlines.reserve(1, 20).unwrap());
     assert_eq!(deadlines.earliest(), None);
     assert!(matches!(
@@ -99,19 +96,11 @@ fn rollback_retires_the_last_generation() {
 #[test]
 fn an_exhausted_generation_cannot_be_reissued() {
     let mut deadlines = Deadlines::<_, 1>::new();
-    deadlines.slots[0] = Slot::Vacant {
-        generation: NonZeroU64::MAX,
-        next: None,
-    };
+    deadlines.slots.next_wide_issue(0, NonZeroU64::MAX);
     let original = deadlines.arm(1, 20).unwrap();
-    assert_eq!(
-        original,
-        DeadlineId {
-            owner: core::ptr::from_ref(&deadlines).addr(),
-            slot: 0,
-            generation: NonZeroU64::MAX,
-        }
-    );
+    assert_eq!(original.0.scope(), core::ptr::from_ref(&deadlines).addr());
+    assert_eq!(original.slot(), 0);
+    assert_eq!(original.0.generation(), NonZeroU64::MAX);
     assert_eq!(deadlines.discover_due(20, 1), 1);
     deadlines.retire_due(original, 1).unwrap();
     assert_eq!(deadlines.check_capacity(), Err(Failure::IdentityExhausted));
@@ -213,10 +202,7 @@ fn withdrawal_before_or_after_discovery_preserves_other_deadlines() {
 fn cancellation_does_not_reuse_an_exhausted_scheduled_or_due_identity() {
     for discovered in [false, true] {
         let mut deadlines = Deadlines::<_, 1>::new();
-        deadlines.slots[0] = Slot::Vacant {
-            generation: NonZeroU64::MAX,
-            next: None,
-        };
+        deadlines.slots.next_wide_issue(0, NonZeroU64::MAX);
         let original = deadlines.arm(7, 11).unwrap();
         if discovered {
             assert_eq!(deadlines.discover_due(11, 1), 1);
@@ -250,10 +236,7 @@ fn empty_and_partially_retired_supplies_distinguish_capacity() {
     assert_eq!(empty.arm(1, 10), Err(Failure::Capacity));
 
     let mut deadlines = Deadlines::<_, 2>::new();
-    deadlines.slots[0] = Slot::Vacant {
-        generation: NonZeroU64::MAX,
-        next: None,
-    };
+    deadlines.slots.next_wide_issue(0, NonZeroU64::MAX);
     let last = deadlines.arm(1, 10).unwrap();
     let live = deadlines.arm(2, 20).unwrap();
     assert_eq!(deadlines.check_capacity(), Err(Failure::Capacity));
@@ -264,6 +247,6 @@ fn empty_and_partially_retired_supplies_distinguish_capacity() {
     deadlines.retire_due(live, 2).unwrap();
     assert_eq!(deadlines.check_capacity(), Ok(()));
     let replacement = deadlines.arm(3, 30).unwrap();
-    assert_eq!(replacement.slot, live.slot);
+    assert_eq!(replacement.slot(), live.slot());
     assert_ne!(replacement, live);
 }
