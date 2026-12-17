@@ -122,7 +122,30 @@ fn sparse_ranges_exclude_intersections_and_reuse_only_exact_positions() {
             let conflict = ranges.iter().any(|r| r.overlaps(query));
             assert_eq!(space.position(query).is_err(), conflict);
             assert_eq!(space.conflict(query).is_some(), conflict);
+            // Include windows that cut a record and cursors outside the window.
+            // Only whole records participate, including one at the exact end.
+            for start in 0..=11 {
+                let mut cursor = point(start);
+                let original = cursor;
+                let expected = ranges
+                    .iter()
+                    .copied()
+                    .filter(|r| query.covers(*r))
+                    .min_by_key(|r| (r.start() < original, r.start()));
+                let selected = space.next_after(&mut cursor, Some(query));
+                assert_eq!(selected.map(|(_, r)| r.0), expected);
+                assert_eq!(cursor, expected.map_or(original, |r| r.end()));
+            }
         }
+    }
+
+    let mut end = point(u64::MAX);
+    for _ in 0..2 {
+        assert_eq!(
+            space.next_after(&mut end, Some(ranges[3])).unwrap().0,
+            keys[3]
+        );
+        assert_eq!(end, point(u64::MAX));
     }
 
     // The central range has two neighbors. Removing it can rotate the tree.

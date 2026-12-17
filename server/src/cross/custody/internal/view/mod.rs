@@ -1146,7 +1146,7 @@ impl Custody<'_, '_> {
             .locator()
             .state()
             .acquire(|state| state.revoked_span_memo(self.id(), id))??;
-        if let Some(memo) = memo.1 {
+        if let Some(memo) = memo {
             self.binding().owner().begin_unmap(memo)?;
             if let Some(id) = self
                 .locator()
@@ -1155,9 +1155,6 @@ impl Custody<'_, '_> {
             {
                 unsafe { self.advance_view(id, mode) }?;
             }
-            return Ok(Progress::Pending);
-        }
-        if memo.0 {
             return Ok(Progress::Pending);
         }
         self.finish_release_span(id)?;

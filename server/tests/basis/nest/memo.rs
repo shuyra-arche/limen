@@ -182,3 +182,72 @@ fn supplied_capacity_cannot_import_a_fabricated_exclusion() {
     assert!(!state.has_exclusions());
     assert_eq!(state.vacant_exclusion(), Ok(0));
 }
+
+#[test]
+fn a_revoked_span_visits_only_its_own_retained_memos_without_starvation() {
+    use crate::basis::nest::address::tests::{published, storage};
+    use limen_treaty::model::{NestAddress, NestRange};
+
+    // Visit in address order despite holes, unrelated neighbors, reverse
+    // publication order and a first Memo that cannot settle yet.
+    let range = |a, b| NestRange::new(NestAddress::new(a), NestAddress::new(b)).unwrap();
+    published(storage::<2, 16>(), |state, nest| {
+        let span = state.reserve_span(nest, range(4, 19), None).unwrap();
+        assert_eq!(
+            state.reserve_span(nest, range(19, u64::MAX), None),
+            Err(Error::Scope)
+        );
+        let peer = state.reserve_span(nest, range(19, 65536), None).unwrap();
+        let [last, high, low, first, mid] =
+            [(19, 65536), (12, 19), (0, 4), (4, 7), (8, 10)].map(|(start, end)| {
+                let interval = range(start, end);
+                let placement = state.span_at(interval.start());
+                state.check_placement(nest, placement, interval).unwrap();
+                let key = state.next_region(nest, state.memos.records()).unwrap();
+                let position = state.memos.position(interval).unwrap();
+                state.memos.publish(
+                    key.local(),
+                    position,
+                    super::Memo::new(interval, metal::model::ByteOffset::new(0)),
+                );
+                MemoId(key)
+            });
+        assert_eq!(state.revoked_span_memo(nest, span), Err(Error::State));
+        state.close_span(span).unwrap();
+        state.close_span(peer).unwrap();
+        for expected in [first, mid, high, first] {
+            assert_eq!(state.revoked_span_memo(nest, span), Ok(Some(expected)));
+            assert_eq!(state.revoked_span_memo(nest, peer), Ok(Some(last)));
+        }
+        state.settle_memo(mid);
+        assert_eq!(state.revoked_span_memo(nest, span), Ok(Some(high)));
+        state.settle_memo(high);
+        assert_eq!(state.revoked_span_memo(nest, span), Ok(Some(first)));
+        state.settle_memo(first);
+        assert_eq!(state.revoked_span_memo(nest, span), Ok(None));
+        state.spans.remove(state.removable_span(span).unwrap());
+        let next = state.reserve_span(nest, range(4, 19), None).unwrap();
+        state.close_span(next).unwrap();
+        assert_eq!(state.revoked_span_memo(nest, span), Err(Error::Gone));
+        assert_eq!(state.revoked_span_memo(nest, next), Ok(None));
+        state.settle_memo(last);
+        state.settle_memo(low);
+        for id in [next, peer] {
+            state.spans.remove(state.removable_span(id).unwrap());
+        }
+    });
+}
+
+#[test]
+fn revocation_needs_no_memo_supply_for_an_unmapped_span() {
+    use crate::basis::nest::address::tests::{published, storage};
+    use limen_treaty::model::{NestAddress, NestRange};
+
+    published(storage::<1, 0>(), |state, nest| {
+        let domain = NestRange::new(NestAddress::new(0), NestAddress::new(65536)).unwrap();
+        let span = state.reserve_span(nest, domain, None).unwrap();
+        state.close_span(span).unwrap();
+        assert_eq!(state.revoked_span_memo(nest, span), Ok(None));
+        state.spans.remove(state.removable_span(span).unwrap());
+    });
+}

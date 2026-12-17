@@ -141,6 +141,13 @@ A Memo stores its byte start. Equal lengths and the surviving View's Cell
 give the original target even during Removing. Every Project and Protect
 must preserve that slice.
 
+Revocation and source settlement visit Memos using the same circular walk
+as whole-Nest retirement, restricted to the original reservation. Each
+step needs at most two lower-bound searches. Retaining the next address
+on each Span lets a blocked device keep its Memo without starving another
+one. The cursor grants no access. Before any action the original key and
+required authority must still match. Final release checks both layers.
+
 The Memo's membership list counts all retained Views, R. The removing subset
 gives the remaining admitted count K by subtraction. Explicit closure and
 K are independent. After the initial View, Project requires an open Memo

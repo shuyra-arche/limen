@@ -11,7 +11,7 @@ use crate::{
     },
 };
 
-use super::{Error, NestId, NestLocator, Phase, State};
+use super::{Error, MemoId, NestId, NestLocator, Phase, State};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SpanId(pub(crate) Key<NestId>);
@@ -39,7 +39,7 @@ pub(in crate::basis::nest) enum Source {
 
 pub struct Span {
     source: Source,
-    memo_cursor: usize,
+    memo_after: NestAddress,
     range: NestRange,
     map_start: NestAddress,
     // The owning Nest serializes this local gate. Shared authorization
@@ -101,7 +101,7 @@ impl State {
         let range = position.range();
         let span = Span {
             source: Source::Plain,
-            memo_cursor: 0,
+            memo_after: range.start(),
             range,
             map_start,
             phase: SpanPhase::Open,
@@ -212,19 +212,31 @@ impl State {
         Ok(key)
     }
 
-    pub(crate) fn next_memo_slot(
+    /// No Memo can straddle the reservation. Its own walk must pass a
+    /// blocked first mapping even if other Spans are draining concurrently.
+    pub(super) fn next_span_memo(&mut self, id: SpanId) -> Result<Option<MemoId>, Error> {
+        let key = self.local_region(id.0)?;
+        let span = self.spans.get_mut(key).ok_or(Error::Gone)?;
+        let next = self
+            .memos
+            .next_after(&mut span.memo_after, Some(span.range));
+        Ok(next.map(|(key, _)| MemoId(key.in_scope(id.0.scope()))))
+    }
+
+    pub(crate) fn revoked_span_memo(
         &mut self,
+        nest: NestId,
         id: SpanId,
-        capacity: usize,
-    ) -> Result<(NestRange, usize), Error> {
-        let span = self.span_mut(id)?;
-        let slot = span.memo_cursor;
-        span.memo_cursor = (slot + 1) % capacity;
-        Ok((span.range, slot))
+    ) -> Result<Option<MemoId>, Error> {
+        self.nest(nest)?;
+        if self.span(id)?.phase != SpanPhase::Shutting {
+            return Err(Error::State);
+        }
+        self.next_span_memo(id)
     }
 
     pub(crate) fn next_retiring_span(&mut self) -> Option<(SpanId, SpanPhase, NestRange)> {
-        let (key, span) = self.spans.next_after(&mut self.span_after)?;
+        let (key, span) = self.spans.next_after(&mut self.span_after, None)?;
         Some((SpanId(self.region_key(key)), span.phase, span.range))
     }
 }

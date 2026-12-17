@@ -42,37 +42,6 @@ impl MemoId {
 }
 
 impl super::State {
-    /// Advance the bounded logical retirement cursor without exposing its storage.
-    pub(crate) fn revoked_span_memo(
-        &mut self,
-        nest: NestId,
-        id: SpanId,
-    ) -> Result<(bool, Option<MemoId>), Error> {
-        self.nest(nest)?;
-        let span = self.span_observation(id)?;
-        if span.phase != super::SpanPhase::Shutting {
-            return Err(Error::State);
-        }
-        if self.memos.conflict(span.range).is_none() {
-            return Ok((false, None));
-        }
-        Ok((true, self.next_span_memo(id)?))
-    }
-
-    fn next_span_memo(&mut self, id: SpanId) -> Result<Option<MemoId>, Error> {
-        let capacity = self.memos.records().capacity();
-        let (range, slot) = self.next_memo_slot(id, capacity)?;
-        Ok(self
-            .memos
-            .records()
-            .published_at(slot)
-            .and_then(|(key, memo)| {
-                range
-                    .covers(memo.range)
-                    .then(|| MemoId(self.region_key(key)))
-            }))
-    }
-
     pub(crate) fn memo_position(
         &mut self,
         deck: super::DeckId,
@@ -283,7 +252,7 @@ impl super::State {
     }
 
     pub(super) fn next_retiring_memo(&mut self) -> Option<MemoId> {
-        let (key, _) = self.memos.next_after(&mut self.memo_after)?;
+        let (key, _) = self.memos.next_after(&mut self.memo_after, None)?;
         Some(MemoId(self.region_key(key)))
     }
 
@@ -394,18 +363,6 @@ impl NestStorage {
             state.nest(id.nest())?;
             state.close_memo(id)
         })?
-    }
-}
-
-impl super::State {
-    pub(in crate::basis::nest) fn close_next_source_memo(
-        &mut self,
-        id: SpanId,
-    ) -> Result<(), Error> {
-        if let Some(map) = self.next_span_memo(id)? {
-            self.close_memo(map)?;
-        }
-        Ok(())
     }
 }
 

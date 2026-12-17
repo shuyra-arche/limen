@@ -144,10 +144,32 @@ impl<Scope: Copy + Eq, T: Ranged> Space<Scope, T> {
         Some(self.indexed(self.tree.first()?))
     }
 
-    /// Advance one owner's circular walk past the selected range.
-    /// A blocked record keeps its address without starving successors.
-    pub(crate) fn next_after(&self, cursor: &mut T::Coordinate) -> Option<(Key<Scope>, &T)> {
-        let (key, record) = self.lower_bound(*cursor).or_else(|| self.first())?;
+    /// Visit one retained record in cyclic address order, optionally
+    /// restricted to records inside a fixed window. Disjoint ranges make
+    /// the first start in the window conclusive even at the upper edge.
+    /// The cursor remains valid after removal and never adds one to an end.
+    pub(crate) fn next_after(
+        &self,
+        cursor: &mut T::Coordinate,
+        window: Option<Range<T::Coordinate>>,
+    ) -> Option<(Key<Scope>, &T)> {
+        let (key, record) = match window {
+            None => self.lower_bound(*cursor).or_else(|| self.first())?,
+            Some(bounds) => {
+                let inside = |from| {
+                    self.lower_bound(from)
+                        .filter(|(_, record)| bounds.covers(record.range()))
+                };
+                let start = (*cursor).max(bounds.start());
+                inside(start).or_else(|| {
+                    if start > bounds.start() {
+                        inside(bounds.start())
+                    } else {
+                        None
+                    }
+                })?
+            }
+        };
         *cursor = record.range().end();
         Some((key, record))
     }

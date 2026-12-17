@@ -177,8 +177,8 @@ impl SpanLocator {
             if let Some(attempt) = state.recovery.waiting_on(id) {
                 return Ok(SourceExit::Cancel(attempt));
             }
-            if state.memos.conflict(span.range).is_some() {
-                state.close_next_source_memo(id)?;
+            if let Some(memo) = state.next_span_memo(id)? {
+                state.close_memo(memo)?;
                 return Err(Error::Busy);
             }
             let source = &state.recovery.sources[at];
