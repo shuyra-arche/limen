@@ -29,9 +29,7 @@ pub(super) fn check(
         &'static PendPool<delivery::Push>,
         &'static PendPool<delivery::Pull>,
     ),
-    #[cfg(target_arch = "riscv64")] route_records: &'static PendPool<
-        limen_server::units::request::Grant,
-    >,
+    #[cfg(target_arch = "riscv64")] service_supplies: super::super::super::ServiceSupplies,
 ) {
     let domain = range(address, address + 2 * PAGE);
     let page = address + PAGE;
@@ -196,7 +194,7 @@ pub(super) fn check(
         select,
         bytes,
         delivery_supplies,
-        route_records,
+        service_supplies,
     );
 }
 
@@ -218,7 +216,7 @@ fn check_user_retry(
         &'static PendPool<delivery::Push>,
         &'static PendPool<delivery::Pull>,
     ),
-    route_records: &'static PendPool<limen_server::units::request::Grant>,
+    service_supplies: super::super::super::ServiceSupplies,
 ) {
     use super::super::super::{fault_delivery, internal_view as remote, smp};
     static RESERVE: HoldingSlot<NestReserve> = HoldingSlot::new();
@@ -269,7 +267,7 @@ fn check_user_retry(
                 smp::fault_work(fault_delivery::Step::StartPageableCall(
                     peer.0,
                     peer.1,
-                    route_records,
+                    service_supplies.0,
                 ));
             }
             nest.retract_recovery(attempt, view.memo()).unwrap();
@@ -305,6 +303,11 @@ fn check_user_retry(
             assert_ne!(view, next);
             remote::advance(next, ViewProgress::Active);
             smp::fault_work(fault_delivery::Step::FinishPageableCall);
+            smp::fault_work(fault_delivery::Step::Delivery(
+                peer.0,
+                peer.1,
+                service_supplies,
+            ));
             nest.retract_recovery(replacement, next.memo()).unwrap();
             remote::advance(next, ViewProgress::Removed);
             nest.acknowledge_recovery(
