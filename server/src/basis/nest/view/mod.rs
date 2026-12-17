@@ -31,7 +31,6 @@ use limen_treaty::model::NestRange;
 use super::{NestId, ProtectCompletion, ProtectId, ViewRetirement, memo::Memo};
 use crate::basis::pend::UseTarget;
 use crate::utils::identity::treaty::Key;
-pub(crate) use admission::PierAudience;
 pub use revision::ProtectRequest;
 use revision::Protection;
 

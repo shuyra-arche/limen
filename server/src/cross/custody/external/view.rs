@@ -2,11 +2,11 @@
 use super::{Custody, RequesterSlot};
 
 use crate::basis::{
-    cell::{Rights, UseId, UseReceiver},
+    cell::{Audience, Rights, UseId, UseReceiver},
     nest::{
         CustodyPosition, DeckId, DeckLocator, DeckPermit, Error, LinkId, MemoId, NestManagement,
         PierId, ProjectRequest, Qualification, State, ViewId, ViewPhase, ViewProgress,
-        view::{Installation, PierAudience, ProjectPosition},
+        view::{Installation, ProjectPosition},
     },
     pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
@@ -48,7 +48,7 @@ impl Custody {
             deck,
             permit,
             qualification,
-            PierAudience::qualified(deck, qualification.id()),
+            Audience::qualified_sources(deck, qualification.id()),
             receiver,
             access,
             mode,
@@ -72,7 +72,7 @@ impl Custody {
                 deck,
                 permit,
                 source.qualification(),
-                PierAudience::slot(deck, source.id()),
+                Audience::selected_source(deck, source.id()),
                 receiver,
                 access,
                 mode,
@@ -101,7 +101,7 @@ impl Custody {
                 deck,
                 permit,
                 source.qualification(),
-                PierAudience::link(reservation),
+                Audience::reserved_source(reservation),
                 receiver,
                 access,
                 mode,
@@ -115,7 +115,7 @@ impl Custody {
         deck: DeckId,
         permit: HoldingAccess<DeckPermit>,
         qualification: &'static Qualification,
-        audience: PierAudience,
+        audience: Audience,
         receiver: &'static UseReceiver,
         access: UseId,
         mode: TurnMode,
@@ -386,7 +386,7 @@ impl Custody {
                     range,
                     &input,
                     source.qualification(),
-                    Some(PierAudience::link(reservation)),
+                    Some(Audience::reserved_source(reservation)),
                     Some(permit),
                     None,
                     custody_position,

@@ -6,35 +6,13 @@ use crate::{
         flat::RecoveryWindow,
         nest::{
             DeckId, DeckLocator, Error, LinkId, NestLocator, NestStorage, Phase, PierId,
-            Qualification, QualificationId, State,
+            Qualification, State,
         },
         pend::{CHAIN_TURNS, HOLDING_PINS, Registration},
     },
     utils::sync::treaty::{TurnMode, TurnWorkspace},
 };
 use core::ptr;
-
-/// An independently checked original pier scope for native memo providers.
-#[derive(Clone, Copy)]
-pub(crate) struct PierAudience(cell::Audience);
-
-impl PierAudience {
-    pub(crate) fn into_audience(self) -> cell::Audience {
-        self.0
-    }
-
-    pub(crate) fn qualified(deck: DeckId, scope: QualificationId) -> Self {
-        Self(cell::Audience::qualified_sources(deck, scope))
-    }
-
-    pub(crate) fn slot(deck: DeckId, slot: PierId) -> Self {
-        Self(cell::Audience::selected_source(deck, slot))
-    }
-
-    pub(crate) fn link(original: LinkId) -> Self {
-        Self(cell::Audience::reserved_source(original))
-    }
-}
 
 // A view joins its Nest, qualification, physical Cell, and any original
 // recovery source. Stable views retain three grant chains; a protection
@@ -176,8 +154,8 @@ impl ViewAdmission {
         binding: NestLocator<'static>,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
         qualification: &'static Qualification,
-        source: crate::basis::nest::PierId,
-        reservation: Option<crate::basis::nest::LinkId>,
+        source: PierId,
+        reservation: Option<LinkId>,
     ) -> Result<bool, Error> {
         self.with_refreshed_view(binding, held, qualification, |edit, _| {
             if !edit
@@ -445,7 +423,7 @@ impl<const N: usize> DeckViews<N> {
         binding: DeckLocator,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
         expected: Option<ViewId>,
-        link: crate::basis::nest::LinkId,
+        link: LinkId,
     ) -> Result<(), Error> {
         self.qualification.check_open(held)?;
         let state = held.access(binding.state()).expect("original Nest");

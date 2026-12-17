@@ -95,15 +95,28 @@ impl Audience {
         })
     }
 
-    pub(in crate::basis) fn qualified_sources(deck: DeckId, scope: QualificationId) -> Self {
+    // A native projection may name the entire admitted source scope,
+    // a single permanent source or its exact reservation. A Unit
+    // selection or a grant listing alternatives cannot select a device.
+    pub(crate) fn is_source_selection(self) -> bool {
+        matches!(
+            self,
+            Self::Deck(DeckAudience {
+                selections: [Selection::Open | Selection::Pier(_) | Selection::Link(_, _)],
+                ..
+            })
+        )
+    }
+
+    pub(crate) fn qualified_sources(deck: DeckId, scope: QualificationId) -> Self {
         Self::selected(deck, scope, Selection::Open)
     }
 
-    pub(in crate::basis) fn selected_source(deck: DeckId, source: PierId) -> Self {
+    pub(crate) fn selected_source(deck: DeckId, source: PierId) -> Self {
         Self::selected(deck, source.qualification(), Selection::Pier(source.slot))
     }
 
-    pub(in crate::basis) fn reserved_source(reservation: LinkId) -> Self {
+    pub(crate) fn reserved_source(reservation: LinkId) -> Self {
         Self::selected(
             reservation.deck,
             reservation.source.qualification(),

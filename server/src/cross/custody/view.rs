@@ -5,7 +5,7 @@ use crate::{
         nest::{
             CustodyPosition, DeckLocator, DeckPermit, Error, MemoObservation, ProjectRequest,
             Qualification, SpanId, State, ViewId,
-            view::{Installation, PierAudience, View},
+            view::{Installation, View},
         },
         pend::{HoldingAccess, Registration},
     },
@@ -18,10 +18,11 @@ fn audience(
     binding: DeckLocator,
     qualification: &'static Qualification,
     input: &UseCandidate,
-    pier: Option<PierAudience>,
+    pier: Option<Audience>,
 ) -> Result<Audience, Error> {
     match pier {
-        Some(pier) => Ok(pier.into_audience()),
+        Some(selection) if selection.is_source_selection() => Ok(selection),
+        Some(_) => Err(Error::Scope),
         None => state.source_audience(binding.deck(), qualification, input.audience),
     }
 }
@@ -36,7 +37,7 @@ pub(crate) fn publish_map<'turn, Native>(
     range: NestRange,
     input: &UseCandidate,
     qualification: &'static Qualification,
-    pier: Option<PierAudience>,
+    pier: Option<Audience>,
     permit: Option<HoldingAccess<DeckPermit>>,
     original_span: Option<Registration>,
     custody: CustodyPosition,
@@ -103,7 +104,7 @@ pub(crate) fn publish_project<'turn, Native>(
     original: MemoObservation,
     input: &UseCandidate,
     qualification: &'static Qualification,
-    pier: Option<PierAudience>,
+    pier: Option<Audience>,
     original_span: Option<Registration>,
     custody: CustodyPosition,
     effect: Option<Slot>,

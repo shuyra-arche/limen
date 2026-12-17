@@ -215,6 +215,10 @@ fn all_scope_pairs_preserve_both_selections_and_the_original_coverage_rule() {
     }
     assert_eq!(cases.len(), 160);
     for &(scope, allowed) in &cases {
+        assert_eq!(
+            allowed.is_source_selection(),
+            matches!(scope.subjects, Subjects::Any) && !matches!(scope.sources, Sources::List(_))
+        );
         for &(child, target) in &cases {
             let expected = scope.permits(child);
             assert_eq!(
