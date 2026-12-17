@@ -184,10 +184,7 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
             receiver,
             permit,
             Source::Origin(origin),
-            |held, root| {
-                origin.attach(held, root, index);
-                BranchRevoker::issued(root)
-            },
+            |held, root| origin.attach(held, root, index),
         )
     }
 
@@ -201,7 +198,7 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         permit: Permit,
         _seal: impl Private<Permit>,
     ) -> Result<PendLocator, Error> {
-        self.install_private(held, receiver, permit)
+        Ok(self.install_private(held, receiver, permit)?.0.installed())
     }
 
     fn install_private(
@@ -209,11 +206,8 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         held: &mut TurnAccess<'_>,
         receiver: PreparedPosition,
         permit: Permit,
-    ) -> Result<PendLocator, Error> {
+    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
         receiver.check::<Permit>(held)?;
-        let (_, reference) = self.publish_record(held, &permit, Source::Private)?;
-        let original = reference.locator();
-        receiver.install::<Permit>(held, reference.into_holding());
-        Ok(original)
+        self.publish_dependency(held, receiver, permit, Source::Private, |_, _| {})
     }
 }

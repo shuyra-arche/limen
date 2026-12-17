@@ -319,7 +319,7 @@ impl NodeAccess<'_> {
                 }
             }
         }
-        if node.children.is_empty() && node.uses.is_empty() {
+        if node.edges_settled() {
             Candidate::Settled
         } else {
             Candidate::Idle
@@ -456,13 +456,7 @@ impl Sweep {
                             return Ok(Discovery::Progress);
                         }
                         let child = edge.value.get(held)?;
-                        if !child.retirement_parent().is_some_and(|parent| {
-                            parent.branch == target
-                                && parent.ordinal == edge.ordinal
-                                && parent.indexed
-                        }) {
-                            return Err(Error::Receiver);
-                        }
+                        child.check_indexed_parent(target, edge.ordinal)?;
                         child.state.branch.close();
                         target
                             .get(held)?

@@ -13,12 +13,7 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         receiver.plan(&mut plan);
         plan.acquire(TurnMode::Slow, |held| {
             let receiver = receiver.prepare(held)?;
-            let (_, reference) = self.publish_record(held, &permit, Source::Private)?;
-            let original = reference.locator();
-            Ok((
-                receiver.install(held, reference.into_holding()),
-                BranchRevoker::issued(original),
-            ))
+            self.install_private(held, receiver, permit)
         })?
     }
 
