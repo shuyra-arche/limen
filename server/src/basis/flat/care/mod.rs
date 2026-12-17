@@ -66,11 +66,6 @@ impl CareBinding {
     }
 }
 
-pub(super) enum Settlement {
-    Delete(super::FlatDelete),
-    CandidateWithdrawal(super::FlatDelete),
-}
-
 /// The original Slot's binding and its active request in one joint Turn.
 struct BoundRequest<'held> {
     at: HeldAt,
@@ -330,23 +325,9 @@ impl Flat {
         round: CareId,
         after: Option<UseId>,
         ticket: CareRequestId,
-        authority: Settlement,
+        delete: super::FlatDelete,
     ) -> Result<PreparedExit<'held>, Error> {
-        match authority {
-            Settlement::Delete(delete) => {
-                delete.check_accepted(held, self.id)?;
-                self.locked(held)?.check_retirement_head(at)?;
-            }
-            Settlement::CandidateWithdrawal(delete) => {
-                let state = self.locked(held)?;
-                let owner = state.instance()?.retirement;
-                let (_, data) = state.decisions_and_data(at)?;
-                if data.disposition() != super::Residence::Candidate {
-                    return Err(Error::Scope);
-                }
-                delete.check_recovery_withdrawal(held, self.id, owner)?;
-            }
-        }
+        delete.check_withdrawal(held, self, at)?;
         self.active_request(held, at, cell, round, ticket)?
             .prepare_exit(held, after, CareResult::Released)
     }

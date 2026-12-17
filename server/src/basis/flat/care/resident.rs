@@ -203,9 +203,8 @@ impl Flat {
                 Ok(())
             },
             |held, cell| {
-                delete.check_accepted(held, self.id)?;
+                delete.head(held, self, expected)?;
                 let range = self.resident_maintenance_range(held, expected, Admission::Existing)?;
-                self.locked(held)?.check_retirement_head(expected)?;
                 let issue = self.check_recovery_role_locked(
                     held,
                     settlement,

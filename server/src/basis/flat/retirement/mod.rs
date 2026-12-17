@@ -95,15 +95,17 @@ impl Flat {
         if delete.flat != self.id {
             return Err(Error::Scope);
         }
-        let expected = self.slot.state.acquire(|state| {
+        let (phase, expected) = self.slot.state.acquire(|state| {
             state.check_instance(self.id)?;
-            Ok::<_, Error>(state.retirement_slot().map(|(at, _)| at))
+            Ok::<_, Error>((state.phase(), state.retirement_slot().map(|(at, _)| at)))
         })??;
         let Some(expected) = expected else {
-            return delete.owner.record.acquire(|record| match record {
-                Record::Shutting(binding) if binding.id == self.id => Ok(None),
-                Record::Retired(receipt) if receipt.flat == self.id => Ok(None),
-                _ => Err(Error::Scope),
+            return delete.owner.record.acquire(|record| {
+                if matches!(phase, Phase::Retiring | Phase::Retired) && record.belongs_to(self.id) {
+                    Ok(None)
+                } else {
+                    Err(Error::Scope)
+                }
             })?;
         };
         self.with_slot_plan::<3, 0, _>(
@@ -114,9 +116,7 @@ impl Flat {
                 Ok(())
             },
             |held, cell| {
-                delete.check_accepted(held, self.id)?;
-                self.locked(held)?.check_retirement_head(expected)?;
-                let binding = self.locked(held)?.original(expected)?.care();
+                let binding = delete.head(held, self, expected)?.care();
                 let Some((round, phase)) = cell.current_maintenance(held)? else {
                     return if binding.is_none() {
                         Ok(None)
@@ -161,23 +161,17 @@ impl Flat {
             if !record.belongs_to(delete.flat) {
                 return Err(Error::Gone);
             }
-            match *record {
-                Record::Held { grant, .. } => Ok(grant),
-                Record::Shutting(_) => Ok(None),
-                _ => Err(Error::Gone),
-            }
+            Ok(record.pending().ok_or(Error::Gone)?.1)
         })??;
         if let Some(holding) = original {
             holding.plan_retirement(&mut plan)?;
         }
         plan.acquire(mode, |held| {
-            let grant = match *delete.record(held)? {
-                Record::Held { grant, .. } => grant,
-                Record::Shutting(_) => return Ok(()),
-                Record::Retired(_) => return Err(Error::Gone),
-                Record::Vacant => unreachable!("validated retirement record"),
-            };
+            let grant = delete.record(held)?.pending().ok_or(Error::Gone)?.1;
             let state = self.locked(held)?;
+            if state.phase() == Phase::Retiring {
+                return Ok(());
+            }
             state.check_open()?;
             let instance = state.instance()?;
             if !core::ptr::eq(instance.retirement, delete.owner)
@@ -190,10 +184,17 @@ impl Flat {
                 // Closing the source cannot strand this prepaid obligation.
                 holding.release_and_acknowledge_locked(held)?;
             }
-            let state = self.locked(held).expect("preflighted original Flat");
-            state.begin_retirement();
-            *delete.record(held).expect("preflighted retirement record") =
-                Record::Shutting(self.rebind());
+            self.locked(held)
+                .expect("preflighted original Flat")
+                .begin_retirement();
+            if grant.is_some() {
+                let Record::Pending((_, grant)) =
+                    delete.record(held).expect("preflighted retirement record")
+                else {
+                    unreachable!("pending until the original Flat retires")
+                };
+                *grant = None;
+            }
             Ok(())
         })?
     }
@@ -214,17 +215,17 @@ impl Flat {
         plan.insert(&self.slot.state).expect("original Flat");
         delete.plan(&mut plan);
         let next = plan.acquire(mode, |held| {
-            match *delete.record(held)? {
-                Record::Shutting(_) => {}
-                Record::Retired(_) => return Ok(None),
-                _ => return Err(Error::Scope),
+            if matches!(delete.record(held)?, Record::Ready(_)) {
+                return Ok(None);
             }
             let state = self.locked(held)?;
             let Some((at, slot)) = state.retirement_slot() else {
                 state.finish_retirement()?;
                 let receipt = DeleteReceipt { flat: self.id };
-                *delete.record(held).expect("preflighted retirement record") =
-                    Record::Retired(receipt);
+                delete
+                    .record(held)
+                    .expect("preflighted retirement record")
+                    .resolve(receipt);
                 return Ok(None);
             };
             if matches!(slot.residence(), Some(Residence::Resident(_))) {
@@ -264,7 +265,7 @@ impl Flat {
             ticket.plan(&mut plan);
         }
         plan.acquire(mode, |held| {
-            if !matches!(*delete.record(held)?, Record::Shutting(_)) {
+            if delete.record(held)?.pending().is_none() {
                 return Err(Error::Gone);
             }
             let turn = super::TurnScope::new(held);
@@ -299,15 +300,7 @@ impl Flat {
             };
             returning.check_disposition(held, cell.id(), prepaid)?;
             let disposition = if let Some((ticket, round, after)) = maintenance {
-                let exit = self.check_settlement(
-                    held,
-                    at,
-                    cell,
-                    round,
-                    after,
-                    ticket,
-                    super::care::Settlement::Delete(delete),
-                )?;
+                let exit = self.check_settlement(held, at, cell, round, after, ticket, delete)?;
                 Self::commit_cell_exit(held, cell, &exit)?;
                 let settled = content.map(|(boundary, cancellation)| {
                     self.locked(held)

@@ -7,8 +7,8 @@ use crate::basis::flat::data::{
     decision::{ContentCancellation, ContentCommit},
 };
 use crate::basis::flat::{
-    CareControl, CareRequestId, CareResult, Error, Flat, FlatDelete, FlatRetirement, HeldAt, Phase,
-    State, TurnAccess, TurnMode, care::Settlement,
+    CareControl, CareRequestId, CareResult, Error, Flat, FlatDelete, HeldAt, Phase, State,
+    TurnAccess, TurnMode,
 };
 use crate::basis::{
     cage::consent::{RECEIPT_PINS, RECEIPT_TURNS},
@@ -84,7 +84,7 @@ impl Flat {
         evidence: &Evidence,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let (_, returning) = self.recovery_exit(boundary.held)?;
+        let returning = self.recovery_exit(boundary.held)?;
         self.with_slot_plan::<{ 4 + 3 * RECEIPT_TURNS }, { 3 * RECEIPT_PINS }, _>(
             boundary.held,
             mode,
@@ -138,7 +138,7 @@ impl Flat {
         evidence: &Evidence,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let (owner, returning) = self.recovery_exit(boundary.held)?;
+        let returning = self.recovery_exit(boundary.held)?;
         self.with_slot_plan::<{ 5 + RECEIPT_TURNS }, RECEIPT_PINS, _>(
             boundary.held,
             mode,
@@ -150,8 +150,6 @@ impl Flat {
                 Ok(())
             },
             |held, cell| {
-                delete.check_accepted(held, self.id)?;
-                delete.check_recovery_withdrawal(held, self.id, owner)?;
                 self.release_resident(
                     held,
                     cell,
@@ -180,8 +178,8 @@ impl Flat {
         release: Release,
     ) -> Result<(), Error> {
         let at = boundary.held;
-        if matches!(release, Release::Delete(_)) {
-            self.locked(held)?.check_retirement_head(at)?;
+        if let Release::Delete(delete) = release {
+            delete.head(held, self, at)?;
         }
         self.check_recovery_exit(held, at, cell.id(), returning)?;
         let commit =
@@ -204,7 +202,7 @@ impl Flat {
                 boundary.maintenance,
                 boundary.after,
                 ticket,
-                Settlement::Delete(delete),
+                delete,
             )?,
         };
         Self::commit_cell_exit(held, cell, &exit)?;
@@ -228,7 +226,7 @@ impl Flat {
         delete: FlatDelete,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let (owner, returning) = self.recovery_exit(boundary.held)?;
+        let returning = self.recovery_exit(boundary.held)?;
         self.with_slot_plan::<5, 0, _>(
             boundary.held,
             mode,
@@ -239,7 +237,6 @@ impl Flat {
                 Ok(())
             },
             |held, cell| {
-                delete.check_recovery_withdrawal(held, self.id, owner)?;
                 self.check_recovery_exit(held, boundary.held, cell.id(), returning)?;
                 let turn = TurnScope::new(held);
                 let state = self.locked(held)?;
@@ -255,7 +252,7 @@ impl Flat {
                     boundary.maintenance,
                     boundary.after,
                     ticket,
-                    Settlement::CandidateWithdrawal(delete),
+                    delete,
                 )?;
                 Self::commit_cell_exit(held, cell, &exit)?;
                 let turn = TurnScope::new(held);
@@ -270,16 +267,13 @@ impl Flat {
 
     // Discovery chooses the actual linear disposition's receiver. The
     // final Turn revalidates it before any content or maintenance commit.
-    fn recovery_exit(
-        &self,
-        at: HeldAt,
-    ) -> Result<(&'static FlatRetirement, &'static CellReturn), Error> {
+    fn recovery_exit(&self, at: HeldAt) -> Result<&'static CellReturn, Error> {
         self.slot.state.acquire(|state| {
             state.check_instance(self.id)?;
             state.source()?;
             let owner = state.instance()?.retirement;
             let prepaid = state.original(at)?.cell.prepaid_return();
-            Ok((owner, prepaid.unwrap_or(owner.recovery_returns())))
+            Ok(prepaid.unwrap_or(owner.recovery_returns()))
         })?
     }
 

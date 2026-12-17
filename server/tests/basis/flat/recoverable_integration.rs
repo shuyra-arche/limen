@@ -368,6 +368,9 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         );
         assert_eq!(prepared.state, DecisionState::Prepared);
         flat.begin_delete(delete, Fast).unwrap();
+        // The original DELETE holding has been released and acknowledged.
+        // Repeating the accepted close must not try to consume it again.
+        flat.begin_delete(delete, Fast).unwrap();
         let cancelled = flat
             .inspect_content(&history, lookup.decision, Fast)
             .unwrap();
@@ -696,13 +699,20 @@ fn shared_candidate_withdrawal<const DELETE: bool>() {
     home.begin_close().unwrap();
     assert!((0..16).any(|_| home.advance_close(Fast).unwrap() == CloseProgress::Retired));
     current.release().unwrap();
-    flat.begin_delete(delete, Fast).unwrap();
     if DELETE {
+        flat.begin_delete(delete, Fast).unwrap();
         assert_eq!(
             flat.advance_retirement(delete, Fast),
             Ok(flat::RetirementProgress::OriginalReturn(original.cell))
         );
     } else {
+        // The appointed receiver may still withdraw a closed Candidate
+        // before DELETE. It cannot advance retirement until acceptance.
+        assert_eq!(flat.phase(), Ok(flat::Phase::Living));
+        assert_eq!(
+            flat.advance_retirement(delete, Fast),
+            Err(flat::Error::Scope)
+        );
         flat.withdraw_candidate(
             Boundary {
                 held,
@@ -714,6 +724,8 @@ fn shared_candidate_withdrawal<const DELETE: bool>() {
             Fast,
         )
         .unwrap();
+        assert_eq!(flat.phase(), Ok(flat::Phase::Living));
+        flat.begin_delete(delete, Fast).unwrap();
     }
     assert_eq!(flat.inspect(page), Ok(None));
     assert_eq!(delete.receiver().observe(), Ok(None));

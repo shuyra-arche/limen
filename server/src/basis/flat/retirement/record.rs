@@ -1,29 +1,25 @@
 //! The independently retained DELETE admission and terminal result.
 
 use super::super::{
-    Error, Flat, FlatId, RecoveryConsent, RecoveryHolding, RecoveryOffer, RecoveryPermit,
-    RecoveryReceiver, RecoveryRole, TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
-    data::DELETE_POSITION,
+    Error, Flat, FlatId, HeldAt, Phase, RecoveryConsent, RecoveryHolding, RecoveryOffer,
+    RecoveryPermit, RecoveryReceiver, RecoveryRole, SlotRecord, State, TurnAccess, TurnLock,
+    TurnMode, TurnPlan, TurnWorkspace, data::DELETE_POSITION,
 };
 use super::FlatReturn;
 use crate::basis::{cage::consent, cell::CellReturn};
 
-pub(super) enum Record {
-    Vacant,
-    Held {
-        binding: Flat,
-        grant: Option<RecoveryHolding>,
-    },
-    Shutting(Flat),
-    Retired(DeleteReceipt),
-}
+use crate::utils::identity::treaty::Outcome;
+
+// A pending binding survives loss of every caller. The original Flat alone
+// decides whether DELETE has been accepted. Only the receipt can outlive it.
+pub(super) type Record = Outcome<(Flat, Option<RecoveryHolding>), DeleteReceipt>;
 
 impl Record {
     pub(super) fn belongs_to(&self, flat: FlatId) -> bool {
         match self {
-            Self::Vacant => false,
-            Self::Held { binding, .. } | Self::Shutting(binding) => binding.id == flat,
-            Self::Retired(receipt) => receipt.flat == flat,
+            Self::Pending((binding, _)) => binding.id == flat,
+            Self::Ready(receipt) => receipt.flat == flat,
+            _ => false,
         }
     }
 }
@@ -77,10 +73,7 @@ impl FlatRetirement {
         });
         *held
             .access(&self.record)
-            .expect("original Flat retirement position") = Record::Held {
-            binding: flat.rebind(),
-            grant,
-        };
+            .expect("original Flat retirement position") = Record::Pending((flat.rebind(), grant));
         FlatDelete {
             owner: self,
             flat: flat.id,
@@ -116,15 +109,15 @@ impl FlatRetirement {
     /// binding. This position is held by the trusted, independent owner.
     pub fn resume(&'static self) -> Result<Option<(Flat, FlatDelete)>, Error> {
         self.record
-            .acquire(|record| match record {
-                Record::Held { binding, .. } | Record::Shutting(binding) => Some((
+            .acquire(|record| {
+                let (binding, _) = record.pending()?;
+                Some((
                     binding.rebind(),
                     FlatDelete {
                         owner: self,
                         flat: binding.id,
                     },
-                )),
-                _ => None,
+                ))
             })
             .map_err(Error::from)
     }
@@ -194,30 +187,53 @@ impl FlatDelete {
         Ok(record)
     }
 
-    pub(in crate::basis::flat) fn check_accepted(
+    fn pending<'a>(
         self,
-        held: &mut TurnAccess<'_>,
-        flat: FlatId,
-    ) -> Result<(), Error> {
-        if self.flat != flat || !matches!(*self.record(held)?, Record::Shutting(_)) {
+        held: &'a mut TurnAccess<'_>,
+        flat: &Flat,
+    ) -> Result<(&'a State, bool), Error> {
+        if self.flat != flat.id {
             return Err(Error::Scope);
         }
-        Ok(())
+        let (_, grant) = self.record(held)?.pending().ok_or(Error::Scope)?;
+        let appointed = grant.is_some();
+        let state = flat.locked(held)?;
+        if !core::ptr::eq(state.instance()?.retirement, self.owner) {
+            return Err(Error::Scope);
+        }
+        Ok((state, appointed))
     }
 
-    pub(in crate::basis::flat) fn check_recovery_withdrawal(
+    pub(in crate::basis::flat) fn head<'a>(
+        self,
+        held: &'a mut TurnAccess<'_>,
+        flat: &Flat,
+        expected: HeldAt,
+    ) -> Result<&'a SlotRecord, Error> {
+        self.pending(held, flat)?.0.check_retirement_head(expected)
+    }
+
+    /// A Candidate can also be withdrawn before DELETE by the appointed
+    /// recipient. A Resident or an ordinary Slot needs the accepted head.
+    pub(in crate::basis::flat) fn check_withdrawal(
         self,
         held: &mut TurnAccess<'_>,
-        flat: FlatId,
-        owner: &FlatRetirement,
+        flat: &Flat,
+        at: HeldAt,
     ) -> Result<(), Error> {
-        if self.flat != flat || !core::ptr::eq(self.owner, owner) {
-            return Err(Error::Scope);
+        let (state, appointed) = self.pending(held, flat)?;
+        if matches!(
+            state.original(at)?.residence(),
+            Some(super::Residence::Candidate)
+        ) {
+            state.source()?;
+            if !appointed && state.phase() != Phase::Retiring {
+                return Err(Error::Scope);
+            }
+        } else {
+            state.check_retirement_head(at)?;
         }
-        match *self.record(held)? {
-            Record::Held { grant: Some(_), .. } | Record::Shutting(_) => Ok(()),
-            _ => Err(Error::Scope),
-        }
+        Ok(())
     }
 
     /// A bound view of the dedicated return position. It exposes no ability
@@ -234,7 +250,7 @@ impl FlatDelete {
                 return Err(Error::Gone);
             }
             Ok(match *record {
-                Record::Retired(receipt) => Some(receipt),
+                Record::Ready(receipt) => Some(receipt),
                 _ => None,
             })
         })?
@@ -263,15 +279,17 @@ impl FlatDelete {
         held: &mut TurnAccess<'_>,
         receipt: DeleteReceipt,
     ) -> Result<(), Error> {
-        if !matches!(*self.record(held)?, Record::Retired(original) if original == receipt) {
+        if !matches!(*self.record(held)?, Record::Ready(original) if original == receipt) {
             return Err(Error::Scope);
         }
         Ok(self.owner.returning.check_empty(held)?)
     }
 
     pub(in crate::basis) fn finish_acknowledgement(self, held: &mut TurnAccess<'_>) {
-        *self
-            .record(held)
-            .expect("preflighted original delete receipt") = Record::Vacant;
+        assert!(
+            self.record(held)
+                .expect("preflighted original delete receipt")
+                .forget(|_| None)
+        );
     }
 }

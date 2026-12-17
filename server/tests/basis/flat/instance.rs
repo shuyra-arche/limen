@@ -81,13 +81,44 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
             Err(Error::Conflict)
         ));
         assert_eq!(original.phase(), Ok(Phase::Living));
-        original.begin_delete(delete, TurnMode::Fast).unwrap();
+        assert!(matches!(
+            original.retirement_maintenance(delete, TurnMode::Fast),
+            Err(Error::Scope)
+        ));
+        assert_eq!(
+            original.advance_retirement(delete, TurnMode::Fast),
+            Err(Error::Scope)
+        );
+        assert_eq!(delete.receipt(), Ok(None));
+        let (resumed, grant) = first.resume().unwrap().unwrap();
+        assert_eq!(resumed.id(), original.id());
+        resumed.begin_delete(grant, TurnMode::Fast).unwrap();
         assert_eq!(original.phase(), Ok(Phase::Retiring));
+        let (closing, closing_grant) = first.resume().unwrap().unwrap();
+        assert_eq!(closing.id(), original.id());
+        closing.begin_delete(closing_grant, TurnMode::Fast).unwrap();
+        assert!(
+            original
+                .retirement_maintenance(delete, TurnMode::Fast)
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(
             original.advance_retirement(delete, TurnMode::Fast),
             Ok(RetirementProgress::Retired)
         );
         assert_eq!(original.phase(), Ok(Phase::Retired));
+        assert!(first.resume().unwrap().is_none());
+        assert!(
+            original
+                .retirement_maintenance(delete, TurnMode::Fast)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            resumed.begin_delete(grant, TurnMode::Fast),
+            Err(Error::Gone)
+        );
         let receipt = delete.receipt().unwrap().unwrap();
 
         // A new instance does not consume the old independent receipt.
@@ -102,7 +133,20 @@ fn publication_and_retirement_keep_one_instance_and_the_original_receipt() {
         );
         assert_eq!(original.phase(), Err(Error::Gone));
         assert_eq!(delete.receipt(), Ok(Some(receipt)));
+        assert_eq!(
+            original.advance_retirement(delete, TurnMode::Fast),
+            Ok(RetirementProgress::Retired)
+        );
+        assert_eq!(
+            next.advance_retirement(delete, TurnMode::Fast),
+            Err(Error::Scope)
+        );
+        assert_eq!(
+            next_delete.acknowledge(receipt, TurnMode::Fast),
+            Err(Error::Scope)
+        );
         delete.acknowledge(receipt, TurnMode::Fast).unwrap();
+        assert_eq!(delete.receipt(), Err(Error::Gone));
         assert_eq!(next.phase(), Ok(Phase::Living));
         next.begin_delete(next_delete, TurnMode::Fast).unwrap();
         assert_eq!(
