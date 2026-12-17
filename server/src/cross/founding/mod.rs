@@ -8,7 +8,7 @@ mod materials;
 mod request;
 
 use crate::cross::continuation::{Current, UnitPool};
-use core::{mem, num::NonZeroU64, ptr};
+use core::{mem, ptr};
 
 pub use error::Error;
 pub use funded::{create_funded, create_funded_in_deck, create_funded_segment};
@@ -351,12 +351,13 @@ fn prepare(
             .expect("Unit owner")
             .vacant()?;
         request.validate(held, views, unit)?;
-        let reservation = reserve_unit(key, request, held, unit)?;
-        prepare_materials(key, request, held, reservation)?;
-        Ok(Creation::Prepared(PreparedUnit {
-            key,
-            worker: NonZeroU64::MIN,
-        }))
+        let reservation = reserve_unit(request, held, unit)?;
+        let materials = prepare_materials(request, held, reservation);
+        key.accept(
+            held.access(&key.slot.0).expect("request"),
+            request,
+            materials,
+        )
     });
     if joint {
         return result;
@@ -373,12 +374,10 @@ fn prepare(
     }
 }
 
-// The reservation and history admission complete under the same joint Turn.
-// Do not keep the subsequent Cage and Deck working set live on this stack
-// while claiming a child stack or copying the accepted request into its slot.
+// Keep the Cage and Deck working set off the stack while claiming a child
+// stack. Admission and any rollback complete under this same joint Turn.
 #[inline(never)]
 fn reserve_unit(
-    key: CreateKey,
     request: &Request,
     held: &mut TurnAccess<'_>,
     unit: UnitId,
@@ -388,29 +387,17 @@ fn reserve_unit(
         .expect("Unit owner")
         .reserve_in(request.memory.map(Binding::deck))?;
     assert_eq!(reservation.id, unit);
-    held.access(&key.slot.0).expect("request").accept(request);
     Ok(reservation)
 }
 
 #[inline(never)]
 fn prepare_materials(
-    key: CreateKey,
     request: &Request,
     held: &mut TurnAccess<'_>,
     reservation: UnitReservation,
-) -> Result<(), Error> {
+) -> Result<Materials, Error> {
     let cage = request.cage.map(|target| target.prepare(held)).transpose();
-    let materials = Materials::prepare(held, request.units, reservation, cage, request.memory)?;
-    held.access(&key.slot.0)
-        .expect("request")
-        .accepted
-        .as_mut()
-        .expect("accepted request")
-        .stage = Stage::Prepared {
-        worker: NonZeroU64::MIN,
-        materials,
-    };
-    Ok(())
+    Materials::prepare(held, request.units, reservation, cage, request.memory)
 }
 
 /// All parties validate under the original request and owner Turns. Every
@@ -420,19 +407,14 @@ pub fn publish_unit(prepared: PreparedUnit) -> Result<CreateReceipt, (Error, Pre
     let publish = || {
         let mut stored = None;
         key.slot.0.acquire(|record| {
-            stored = Some(*prepared.request(record)?);
+            let (request, _) = prepared.original(record)?;
+            stored = Some(*request);
             Ok::<_, Error>(())
         })??;
         let request = stored.as_ref().expect("original preparation");
         with_creation(key, request, None, |held, views| {
             let record = held.access(&key.slot.0).expect("request");
-            prepared.request(record)?;
-            let Stage::Prepared { materials, .. } =
-                &record.accepted.as_ref().expect("accepted request").stage
-            else {
-                unreachable!()
-            };
-            let id = materials.unit.id;
+            let (_, id) = prepared.original(record)?;
             request.validate(held, views, id)?;
             let commit = |held: &mut TurnAccess<'_>| {
                 let accepted = held
@@ -533,7 +515,7 @@ fn cancel(key: CreateKey, owner: Option<&PreparedUnit>) -> Result<(), Error> {
         let record = held.access(&key.slot.0).expect("request");
         key.check(record)?;
         if let Some(prepared) = owner {
-            prepared.request(record)?;
+            prepared.original(record)?;
         }
         let accepted = record.accepted.as_mut().ok_or(Error::State)?;
         match &accepted.stage {

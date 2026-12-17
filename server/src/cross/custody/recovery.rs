@@ -55,7 +55,9 @@ impl MemoSource for Publish {
         }
         let (source, extent) = state.checked_recovery_extent(request.terms)?;
         if let Some(memo) = self.existing {
-            if state.content_origin(memo) != Some((self.input.held, self.input.publication)) {
+            if state.content_origin(memo, &source.source, &extent)
+                != Some((self.input.held, self.input.publication))
+            {
                 return Err(Error::Conflict);
             }
         } else if !recovery.has_memo_origin_capacity() {

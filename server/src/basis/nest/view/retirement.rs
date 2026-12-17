@@ -147,13 +147,13 @@ impl NestLocator<'static> {
                 state.recovery.release_origin(origin);
             }
             if let Some((ticket, receiver)) = protect_result {
-                receiver.complete(held, ticket, ProtectOutcome::Withdrawn(ticket));
+                receiver.complete(held, ProtectOutcome::Withdrawn(ticket));
             }
             if let Some((receiver, receipt)) = view_retirement.zip(view_receipt) {
-                receiver.complete(held, id, receipt);
+                receiver.complete(held, receipt);
             }
             if last && let Some(receiver) = retirement {
-                receiver.complete(held, memo_id, memo_receipt);
+                receiver.complete(held, memo_receipt);
             }
             Ok(ViewProgress::Removed)
         })?

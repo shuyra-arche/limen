@@ -79,7 +79,7 @@ impl Placement {
             .next_identity(held.access(&self.flat.state).expect("original Flat"))?;
         let (cell, physical) = self.cell.publish_snapshot(held, authority, initialized)?;
         let reference = cell.reference();
-        let turn = super::FlatTurn::new(held);
+        let turn = super::TurnScope::new(held);
         let flat = Flat {
             id,
             pages,

@@ -566,7 +566,7 @@ fn pooled_founding_grant_admits_real_unit_operations_until_revoked() {
             pend::{self, RecordCursor, RecordDiscovery},
             unit::{
                 UnitRights,
-                founding::{UnitGrant, UnitIssues, UnitReceivers, UnitRevocationSlot},
+                founding::{IssueError, UnitGrant, UnitIssues, UnitReceivers, UnitRevocationSlot},
             },
         },
         cross::{
@@ -590,7 +590,12 @@ fn pooled_founding_grant_admits_real_unit_operations_until_revoked() {
         let object = Box::leak(Box::new(ObjectSlot::new()));
         let issuer = Box::leak(Box::new(UnitRevocationSlot::new()));
         let receive = UnitReceivers::reserve(&owner, &[UnitRights::INSPECT]).unwrap();
+        let (_, stale) = UnitGrant::revocable(issuer, &owner, receive, 0).unwrap();
         let (grant, revocation) = UnitGrant::revocable(issuer, &owner, receive, 0).unwrap();
+        assert_eq!(
+            revocation.take().err(),
+            Some(IssueError::ReceiptUnavailable)
+        );
         let issues = UnitIssues::new(owner.directory(), object, supply, [grant]).unwrap();
         let (mut records, _) = records::<1>();
         let reservation = reserve(&mut records).unwrap();
@@ -639,7 +644,19 @@ fn pooled_founding_grant_admits_real_unit_operations_until_revoked() {
             Ok(Inspection::Live)
         );
 
+        assert_eq!(stale.take().err(), Some(IssueError::ReceiptUnavailable));
+        let receipts = UnitReceivers::reserve(&peer, &[UnitRights::INSPECT]).unwrap();
+        assert_eq!(
+            UnitGrant::revocable(issuer, &peer, receipts, 0).err(),
+            Some(IssueError::ReceiptUnavailable)
+        );
+        peer.receipts().cancel(receipts.receipt()).unwrap();
+        peer.receipts().forget(receipts.receipt()).unwrap();
         let sweep = revocation.take().unwrap().revoke().unwrap();
+        assert_eq!(
+            revocation.take().err(),
+            Some(IssueError::ReceiptUnavailable)
+        );
         for (source, handle) in [(source, original), (peer_source, shared)] {
             assert_eq!(
                 inspect_with_permit(&units, (source, handle), Slow),

@@ -11,7 +11,9 @@ use super::{
 };
 use crate::utils::{
     identity::treaty::Generation,
-    sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+    sync::treaty::{
+        TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnScope, TurnWorkspace,
+    },
 };
 
 mod authority;
@@ -141,6 +143,14 @@ impl Lifecycle {
     }
 }
 
+// Closing bars new placements, conversions and maintenance. Existing
+// ordinary slots can still be selected, transferred out or settled.
+#[derive(Clone, Copy)]
+enum Admission {
+    Open,
+    Existing,
+}
+
 struct Instance {
     id: FlatId,
     lifecycle: Lifecycle,
@@ -149,17 +159,6 @@ struct Instance {
     // coordinates even before the first Slot or after the last Span.
     source: Option<Source>,
     span: Option<super::nest::SpanLocator>,
-}
-
-/// Lifetime of the uninterrupted joint Turn that checked a Flat operation.
-/// A short reborrow of TurnAccess for another participant preserves this scope.
-#[derive(Clone, Copy)]
-struct FlatTurn<'held>(core::marker::PhantomData<fn(&'held ()) -> &'held ()>);
-
-impl<'held> FlatTurn<'held> {
-    fn new(_: &TurnAccess<'held>) -> Self {
-        Self(core::marker::PhantomData)
-    }
 }
 
 struct State {
@@ -198,11 +197,14 @@ impl State {
             .map_or(Phase::Vacant, |instance| instance.lifecycle.phase())
     }
 
-    fn check_ordinary(&self) -> Result<(), Error> {
+    fn admit_ordinary(&self, admission: Admission) -> Result<(), Error> {
         if self.instance()?.source.is_some() {
             return Err(Error::Scope);
         }
-        Ok(())
+        match admission {
+            Admission::Open => self.check_open(),
+            Admission::Existing => Ok(()),
+        }
     }
 
     fn check_instance(&self, id: FlatId) -> Result<(), Error> {
@@ -238,36 +240,28 @@ impl State {
 
     fn prepare<'held>(
         &self,
-        turn: FlatTurn<'held>,
+        turn: TurnScope<'held>,
         range: PageRange,
     ) -> Result<SlotInsertion<'held>, Error> {
-        self.check_ordinary()?;
-        self.prepare_interval(turn, range)
-    }
-
-    fn prepare_interval<'held>(
-        &self,
-        turn: FlatTurn<'held>,
-        range: PageRange,
-    ) -> Result<SlotInsertion<'held>, Error> {
-        self.check_open()?;
+        self.admit_ordinary(Admission::Open)?;
         self.slots.prepare(turn, range)
     }
 
     fn publish<'held>(
         &mut self,
-        turn: FlatTurn<'held>,
+        turn: TurnScope<'held>,
         insertion: SlotInsertion<'held>,
         cell: Cell,
     ) -> HeldAt {
-        self.check_ordinary().expect("preflighted ordinary Flat");
+        self.admit_ordinary(Admission::Open)
+            .expect("preflighted ordinary Flat");
         let slot = SlotRecord::ordinary(&insertion, cell);
         self.slots.publish(turn, insertion, slot)
     }
 
     fn publish_candidate<'held>(
         &mut self,
-        turn: FlatTurn<'held>,
+        turn: TurnScope<'held>,
         insertion: SlotInsertion<'held>,
         cell: Cell,
         request: CareRequestId,
@@ -287,6 +281,12 @@ impl Flat {
         let state = held.access(&self.slot.state).expect("original Flat slot");
         state.check_instance(self.id)?;
         Ok(state)
+    }
+
+    /// Rebind the same immutable coordinates inside Flat. No disposition,
+    /// grant or DELETE authority is copied with this locator.
+    fn rebind(&self) -> Self {
+        Self { ..*self }
     }
 
     pub fn id(&self) -> FlatId {

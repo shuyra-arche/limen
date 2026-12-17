@@ -39,7 +39,6 @@ pub struct RecoverableConstruction<const CAPACITY: usize> {
     home: DirectoryAppointment,
     object: &'static ObjectSlot<RecoverableObject>,
     flat: Flat,
-    extent: PageRange,
     allow_discard: bool,
     content: TurnLock<ConstructionState<CAPACITY>>,
 }
@@ -68,7 +67,7 @@ impl FlatStorage {
         if CAPACITY == 0 || u32::try_from(CAPACITY - 1).is_err() {
             return Err((Error::Scope, storage));
         }
-        let Some(extent) = PageRange::new(PageOffset::new(0), PageOffset::new(pages.get())) else {
+        if PageRange::new(PageOffset::new(0), PageOffset::new(pages.get())).is_none() {
             return Err((Error::Capacity, storage));
         };
         let generation = self.state.acquire(|state| self.next_identity(state));
@@ -86,7 +85,6 @@ impl FlatStorage {
                 granule,
                 slot: self,
             },
-            extent,
             allow_discard,
             content: TurnLock::new(ConstructionState::Private {
                 storage,
@@ -115,6 +113,7 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
     }
 
     fn terms(&self) -> [RecoveryPermit; RECOVERY_ROLE_COUNT] {
+        let extent = self.flat.recovery_extent();
         ROLES.map(|role| {
             let role = match role {
                 RecoveryRole::ContentAuthority { .. } => RecoveryRole::ContentAuthority {
@@ -124,7 +123,7 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
             };
             RecoveryPermit {
                 flat: self.flat.id,
-                extent: self.extent,
+                extent,
                 role,
             }
         })
@@ -216,43 +215,36 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
                 held,
                 RECOVERY_ROLE_COUNT,
                 |held, _| {
-                    // Preflight the complete consent group before any publication.
-                    issuer.preflight(held, offer, self.flat.id, self.terms(), accepted)?;
-                    Ok::<_, Error>(())
-                },
-                |held, group, origin, ()| {
-                    let prepared = issuer
+                    issuer
                         .preflight(held, offer, self.flat.id, self.terms(), accepted)
-                        .expect("preflighted consent under the same Turn");
-                    let (receipts, object) = prepared.publish_founding(group, |held, issue, _| {
-                        let storage = held
-                            .access(&self.content)
-                            .expect("original content storage");
-                        let ConstructionState::Private { storage, .. } =
-                            core::mem::replace(storage, ConstructionState::Published(issue))
-                        else {
-                            unreachable!("preflighted private content storage")
-                        };
-                        let decisions = ContentIndex::new(self.flat.id, storage)
-                            .expect("private preflighted content storage");
-                        let source = Source {
-                            origin,
-                            issue,
-                            decisions,
-                        };
-                        let flat = Flat {
-                            id: self.flat.id,
-                            slot: self.flat.slot,
-                            pages: self.flat.pages,
-                            granule: self.flat.granule,
-                        };
-                        let delete = flat.install(
-                            held,
-                            retirement,
-                            Some((source, accepted[DELETE_POSITION])),
-                        );
-                        RecoverableObject { flat, delete }
-                    });
+                        .map_err(Error::from)
+                },
+                |held, group, origin, prepared| {
+                    let (receipts, object) =
+                        prepared.publish_founding(held, group, |held, issue, _| {
+                            let storage = held
+                                .access(&self.content)
+                                .expect("original content storage");
+                            let ConstructionState::Private { storage, .. } =
+                                core::mem::replace(storage, ConstructionState::Published(issue))
+                            else {
+                                unreachable!("preflighted private content storage")
+                            };
+                            let decisions = ContentIndex::new(self.flat.id, storage)
+                                .expect("private preflighted content storage");
+                            let source = Source {
+                                origin,
+                                issue,
+                                decisions,
+                            };
+                            let flat = self.flat.rebind();
+                            let delete = flat.install(
+                                held,
+                                retirement,
+                                Some((source, accepted[DELETE_POSITION])),
+                            );
+                            RecoverableObject { flat, delete }
+                        });
                     (object, receipts)
                 },
                 FoundingSeal(()),

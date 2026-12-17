@@ -184,7 +184,6 @@ impl NestLocator<'static> {
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
     ) -> Result<bool, Error> {
         let state = held.access(self.state()).expect("original Nest");
-        let (at, publication) = state.content_origin(id).ok_or(Error::State)?;
         let map = state.address.memos.original(id)?;
         let Placement::Reserved(span) = map.placement else {
             return Err(Error::State);
@@ -199,6 +198,9 @@ impl NestLocator<'static> {
         if range != extent.range {
             return Ok(false);
         }
+        let (at, publication) = state
+            .content_origin(id, &source, &extent)
+            .ok_or(Error::State)?;
         match source.check_resident(held, extent.offset, target, at, publication) {
             Ok(()) => Ok(true),
             Err(

@@ -44,6 +44,14 @@ fn last_pull_can_replay_and_settle_without_authorizing_another_claim() {
         .unwrap();
     assert_eq!(key.generation, Generation::LAST);
     assert_eq!(key.forget(), Err(Error::Busy));
+    let next = receiver.reserve_bytes(id, 2).unwrap();
+    let wrong_destination = || {
+        assert!(matches!(
+            queue.claim(id, permit, &receiver, next, slot, Slow),
+            Err(DeliveryError::Copy(Error::Conflict))
+        ));
+    };
+    wrong_destination();
     assert!(
         queue
             .claim(id, permit, &receiver, target, slot, Slow)
@@ -51,6 +59,7 @@ fn last_pull_can_replay_and_settle_without_authorizing_another_claim() {
             == key
     );
     assert_eq!(queue.recover(key, Slow), Ok(PullOutcome::Cancelled));
+    wrong_destination();
     assert!(
         queue
             .claim(id, permit, &receiver, target, slot, Slow)
@@ -62,7 +71,6 @@ fn last_pull_can_replay_and_settle_without_authorizing_another_claim() {
     assert!(slot.current().unwrap().is_none());
     assert_eq!(key.recall(), Err(Error::Gone));
     receiver.receipts().forget(target).unwrap();
-    let next = receiver.reserve_bytes(id, 2).unwrap();
     assert!(matches!(
         queue.claim(id, permit, &receiver, next, slot, Slow),
         Err(DeliveryError::Copy(Error::IdentityExhausted))
@@ -78,6 +86,12 @@ fn last_pull_can_replay_and_settle_without_authorizing_another_claim() {
         .claim(id, permit, &receiver, next, fresh, Slow)
         .unwrap();
     assert_eq!(queue.receive(retry, Slow), Ok(PullOutcome::Delivered));
+    assert!(
+        queue
+            .claim(id, permit, &receiver, next, fresh, Slow)
+            .unwrap()
+            == retry
+    );
     retry.forget().unwrap();
     receiver.receipts().forget(next).unwrap();
     release(&owner, funding.supply, &[permit]);

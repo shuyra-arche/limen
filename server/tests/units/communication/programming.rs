@@ -351,3 +351,43 @@ fn source_retains_both_claim_and_worker_until_the_original_owners_return() {
         assert!(!f.lower());
     }
 }
+
+#[test]
+fn full_programming_history_survives_retirement_and_rebinding() {
+    local::supply::<32>();
+    let f = Fixture::new(123);
+    let irq = f.irq;
+    let id = f.bind().unwrap();
+    let control = (f.cage(), f.control);
+    let mut lease = Lease::new();
+    lease.accepted = true;
+    irq.attach(id, &lease).unwrap();
+    let mut results = Vec::new();
+    for round in 0..8 {
+        let program = irq.rearm(control, id, round, Slow).unwrap();
+        assert_eq!(
+            unsafe { irq.drive(program, &mut lease) },
+            Ok(Progress::Completed)
+        );
+        lease.mask().unwrap();
+        if let Some(&previous) = results.last() {
+            assert_eq!(unsafe { irq.cleared(previous, &lease) }, Err(Error::Stale));
+        }
+        unsafe { irq.cleared(program, &lease) }.unwrap();
+        results.push(program);
+    }
+    assert_eq!(irq.rearm(control, id, 8, Slow), Err(Error::Exhausted));
+    assert_eq!(lease.writes, [1, 7]);
+    irq.unbind(control, id, Slow).unwrap();
+    assert_eq!(unsafe { irq.isolate(id, &mut lease) }, Err(Error::Pending));
+    unsafe { irq.isolate(id, &mut lease) }.unwrap();
+    irq.finalize(id, Slow).unwrap();
+    let next = f.bind().unwrap();
+    assert_ne!(id, next);
+    for result in results {
+        assert_eq!(irq.inspect_programming(result), Ok(Progress::Completed));
+    }
+    irq.forget_retired(id).unwrap();
+    irq.unbind(control, next, Slow).unwrap();
+    irq.retire_unprogrammed(next, Slow).unwrap();
+}

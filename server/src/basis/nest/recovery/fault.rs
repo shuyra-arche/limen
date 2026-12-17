@@ -51,7 +51,7 @@ impl DeckLocator {
                 binding: self,
                 terms: RecoveryAddress {
                     deck: self.deck(),
-                    span: source.id,
+                    span: id,
                     address,
                     access,
                 },
@@ -112,7 +112,7 @@ impl FaultTarget {
         })
     }
 
-    fn validate(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+    fn validate(&self, held: &mut TurnAccess<'_>) -> Result<delivery::Vacancy, Error> {
         self.qualification.check_open(held)?;
         self.binding.check_continuation(held)?;
         let state = held.access(self.binding.state()).expect("original Nest");
@@ -151,7 +151,7 @@ impl<'a> FaultAdmission<'a> {
         cause: PageFaultCause,
         deadline: u64,
     ) -> Result<FaultNotice, Error> {
-        self.target.validate(held)?;
+        let vacancy = self.target.validate(held)?;
         let request = self.request.commit(held)?;
         request.delivered = true;
         let notice = FaultNotice {
@@ -162,7 +162,7 @@ impl<'a> FaultAdmission<'a> {
             cause,
             deadline,
         };
-        self.target.route.queue.publish(held, notice);
+        vacancy.publish(held, notice);
         Ok(notice)
     }
 }
@@ -211,13 +211,13 @@ impl<'a> FaultRetry<'a> {
         if route.grant != self.route.grant {
             return Err(Error::Shut);
         }
-        route.check(held)?;
+        let vacancy = route.check(held)?;
         let attempt = self.retry.commit(held)?;
         let next = FaultNotice {
             attempt,
             ..*self.notice
         };
-        route.queue.publish(held, next);
+        vacancy.publish(held, next);
         Ok(next)
     }
 }

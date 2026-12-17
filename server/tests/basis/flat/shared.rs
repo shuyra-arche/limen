@@ -476,7 +476,25 @@ fn check_maintenance(
         Err(CellError::Access)
     );
     assert_eq!(input.observe(), Ok(None));
+    // A live successor has consented, but does not control the original round.
+    assert_eq!(
+        flat.prepare_zero(
+            CareSlice {
+                control: successor,
+                ..slice(grant, None)
+            },
+            zero,
+            Fast
+        ),
+        Err(flat::Error::Cell(CellError::Scope))
+    );
+    assert_eq!(zero.observe(), Ok(None));
     let access = flat.prepare_zero(slice(grant, None), zero, Fast).unwrap();
+    assert_eq!(
+        flat.accept_zero(held, round, access, successor, zero, Fast),
+        Err(flat::Error::Scope)
+    );
+    assert_eq!(zero.observe(), Ok(Some(access)));
     revoke.revoke().unwrap();
     assert!(
         flat.accept_zero(held, round, access, current, zero, Fast)
@@ -487,6 +505,11 @@ fn check_maintenance(
         .maintenance_receiver(held, round, access, Fast)
         .unwrap();
     assert_eq!(original.recover(access, Fast), Ok(CareOutcome::Cancelled));
+    assert_eq!(flat.cancel_zero(held, round, access, zero, Fast), Ok(()));
+    assert_eq!(
+        flat.finish_zero(held, round, access, zero, Fast),
+        Err(flat::Error::Conflict)
+    );
     zero.acknowledge(access).unwrap();
     grant.release().unwrap();
     funding.root(object, grant.pend_id()).reclaim(Fast).unwrap();

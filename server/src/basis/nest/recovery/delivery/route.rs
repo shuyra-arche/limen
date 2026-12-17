@@ -40,7 +40,7 @@ impl Close {
 
 #[derive(Clone, Copy)]
 pub(in crate::basis::nest) struct FaultRoute {
-    pub(in crate::basis::nest) queue: &'static Queue,
+    queue: &'static Queue,
     pub(in crate::basis::nest) grant: Registration,
     index: usize,
     closing: bool,
@@ -272,7 +272,10 @@ impl FaultRoute {
         self.grant.plan_admission(plan).map_err(Error::Pend)
     }
 
-    pub(in crate::basis::nest) fn check(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+    pub(in crate::basis::nest::recovery) fn check(
+        self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<super::Vacancy, Error> {
         if self.closing {
             return Err(Error::Shut);
         }

@@ -1,55 +1,25 @@
 //! The independently retained DELETE admission and terminal result.
 
 use super::super::{
-    Error, Flat, FlatId, FlatStorage, RecoveryConsent, RecoveryHolding, RecoveryOffer,
-    RecoveryPermit, RecoveryReceiver, RecoveryRole, TurnAccess, TurnLock, TurnMode, TurnPlan,
-    TurnWorkspace, data::DELETE_POSITION,
+    Error, Flat, FlatId, RecoveryConsent, RecoveryHolding, RecoveryOffer, RecoveryPermit,
+    RecoveryReceiver, RecoveryRole, TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
+    data::DELETE_POSITION,
 };
 use super::FlatReturn;
 use crate::basis::{cage::consent, cell::CellReturn};
-use metal::model::{PageCount, PageSize};
 
-#[derive(Clone, Copy)]
-pub(super) struct Binding {
-    pub(super) id: FlatId,
-    pages: PageCount,
-    granule: PageSize,
-    slot: &'static FlatStorage,
-}
-
-impl Binding {
-    fn new(flat: &Flat) -> Self {
-        Self {
-            id: flat.id,
-            pages: flat.pages,
-            granule: flat.granule,
-            slot: flat.slot,
-        }
-    }
-
-    fn flat(self) -> Flat {
-        Flat {
-            id: self.id,
-            pages: self.pages,
-            granule: self.granule,
-            slot: self.slot,
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
 pub(super) enum Record {
     Vacant,
     Held {
-        binding: Binding,
+        binding: Flat,
         grant: Option<RecoveryHolding>,
     },
-    Shutting(Binding),
+    Shutting(Flat),
     Retired(DeleteReceipt),
 }
 
 impl Record {
-    pub(super) fn belongs_to(self, flat: FlatId) -> bool {
+    pub(super) fn belongs_to(&self, flat: FlatId) -> bool {
         match self {
             Self::Vacant => false,
             Self::Held { binding, .. } | Self::Shutting(binding) => binding.id == flat,
@@ -108,7 +78,7 @@ impl FlatRetirement {
         *held
             .access(&self.record)
             .expect("original Flat retirement position") = Record::Held {
-            binding: Binding::new(flat),
+            binding: flat.rebind(),
             grant,
         };
         FlatDelete {
@@ -145,19 +115,18 @@ impl FlatRetirement {
     /// Reacquire the exact original closure work without the initiating
     /// binding. This position is held by the trusted, independent owner.
     pub fn resume(&'static self) -> Result<Option<(Flat, FlatDelete)>, Error> {
-        let binding = self.record.acquire(|record| match *record {
-            Record::Held { binding, .. } | Record::Shutting(binding) => Some(binding),
-            _ => None,
-        })?;
-        Ok(binding.map(|binding| {
-            (
-                binding.flat(),
-                FlatDelete {
-                    owner: self,
-                    flat: binding.id,
-                },
-            )
-        }))
+        self.record
+            .acquire(|record| match record {
+                Record::Held { binding, .. } | Record::Shutting(binding) => Some((
+                    binding.rebind(),
+                    FlatDelete {
+                        owner: self,
+                        flat: binding.id,
+                    },
+                )),
+                _ => None,
+            })
+            .map_err(Error::from)
     }
 }
 

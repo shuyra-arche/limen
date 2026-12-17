@@ -56,7 +56,10 @@ impl InitialHandles {
 
 #[derive(Clone, Copy)]
 pub(super) enum Reservation {
-    Grant(LocalHandle),
+    Grant {
+        handle: LocalHandle,
+        modes: GrantModes,
+    },
     Initial(InitialHandles),
     Bytes(CopyTarget),
     Payload(PayloadPositions),
@@ -65,7 +68,7 @@ pub(super) enum Reservation {
 impl Reservation {
     fn shape(self) -> Shape {
         match self {
-            Self::Grant(..) => Shape::Grant,
+            Self::Grant { .. } => Shape::Grant(()),
             Self::Initial(group) => Shape::Initial(group.count),
             Self::Bytes(target) => Shape::Bytes(target),
             Self::Payload(group) => Shape::Payload(group.target),
@@ -74,7 +77,7 @@ impl Reservation {
 
     fn as_slice(&self) -> &[LocalHandle] {
         match self {
-            Self::Grant(handle) => core::slice::from_ref(handle),
+            Self::Grant { handle, .. } => core::slice::from_ref(handle),
             Self::Initial(group) => group.as_slice(),
             Self::Bytes(_) => &[],
             Self::Payload(group) => &group.handles,
@@ -99,7 +102,7 @@ pub(super) enum Received {
 impl Received {
     fn shape(self) -> Shape {
         match self {
-            Self::Grant(_) => Shape::Grant,
+            Self::Grant(_) => Shape::Grant(()),
             Self::Initial(group) => Shape::Initial(group.count),
             Self::Bytes { maximum, result } => {
                 Shape::Bytes(CopyTarget::delivered(result.message, maximum))
@@ -111,9 +114,11 @@ impl Received {
     }
 }
 
+/// A Grant reservation fixes the permitted operation. Reading the
+/// eventual single-handle result does not require that policy.
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum Shape {
-    Grant,
+enum Shape<Admission = ()> {
+    Grant(Admission),
     Initial(usize),
     Bytes(CopyTarget),
     Payload(CopyTarget),
@@ -193,7 +198,7 @@ impl State {
         &mut self,
         cage: CageId,
         audience: Audience,
-        shape: Shape,
+        shape: Shape<GrantModes>,
     ) -> Result<LocalReceive, Error> {
         self.check_open()?;
         if let Shape::Initial(count) = shape
@@ -223,7 +228,10 @@ impl State {
             Error::IdentityExhausted
         })?;
         let reserved = match shape {
-            Shape::Grant => Reservation::Grant(self.select_handles(cage, 1)?.handles[0]),
+            Shape::Grant(modes) => Reservation::Grant {
+                handle: self.select_handles(cage, 1)?.handles[0],
+                modes,
+            },
             Shape::Initial(count) => Reservation::Initial(self.select_handles(cage, count)?),
             Shape::Bytes(target) => Reservation::Bytes(target),
             Shape::Payload(target) => {
@@ -299,7 +307,7 @@ impl State {
         receive: LocalReceive,
         audience: Audience,
     ) -> Result<Option<LocalHandle>, Error> {
-        match self.result_for(receive, audience, Shape::Grant)? {
+        match self.result_for(receive, audience, Shape::Grant(()))? {
             Some(Received::Grant(handle)) => Ok(Some(handle)),
             None => Ok(None),
             Some(_) => unreachable!("checked receive shape"),
@@ -544,7 +552,7 @@ impl CageOwner {
         Ok(InitialReceive { receipt, count })
     }
 
-    fn reserve_for(&self, shape: Shape) -> Result<LocalReceive, Error> {
+    fn reserve_for(&self, shape: Shape<GrantModes>) -> Result<LocalReceive, Error> {
         let reference = self.0;
         reference.storage.state.acquire(|state| {
             reference.check(state)?;

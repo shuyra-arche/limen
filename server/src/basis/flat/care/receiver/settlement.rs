@@ -1,6 +1,6 @@
 //! Exact cancel, completion and recovery of the original receiver positions.
 use super::{
-    Access, COMPLETED, CareOutcome, CareReceiver, Exit, History, Operation, Position, Receipt,
+    Access, COMPLETED, CareOutcome, CareReceiver, History, Operation, Position, Receipt,
     Settlement, Work,
 };
 use crate::basis::{
@@ -18,24 +18,30 @@ impl<const N: usize> Operation<N> {
         &self,
         uses: [UseId; N],
         receiver: CareReceiver,
-        exit: Exit,
+        outcome: CareOutcome,
         mode: TurnMode,
         matches: impl Fn([History; N]) -> bool,
     ) -> Result<(), Error> {
-        if self.replay(uses, exit, &matches)? {
+        let original = self.position.acquire(|position| {
+            if Receipt::replay(position, uses, outcome, &matches)? {
+                return Ok(None);
+            }
+            let original = position.pending().ok_or(Error::Gone)?.settlement();
+            if original.ids() != uses || !matches(original.history()) {
+                return Err(Error::Scope);
+            }
+            Ok(Some(original))
+        })??;
+        let Some(original) = original else {
             return Ok(());
-        }
-        let attempt = (|| {
-            let original = self.position.acquire(|position| {
-                let original = position.pending().ok_or(Error::Gone)?.settlement();
-                if original.ids() != uses || !matches(original.history()) {
-                    return Err(Error::Scope);
-                }
-                Ok(original)
-            })??;
-            self.settle_observed::<TURNS>(&original, receiver, exit, mode)
-        })();
-        if attempt.is_err() && self.replay(uses, exit, matches)? {
+        };
+        let attempt = self.settle_observed::<TURNS>(&original, receiver, outcome, mode);
+        // The observed participants may already have retired.
+        if attempt.is_err()
+            && self
+                .position
+                .acquire(|position| Receipt::replay(position, uses, outcome, matches))??
+        {
             return Ok(());
         }
         attempt
@@ -49,7 +55,7 @@ impl<const N: usize> Operation<N> {
         &self,
         original: &Settlement<N>,
         receiver: CareReceiver,
-        exit: Exit,
+        outcome: CareOutcome,
         mode: TurnMode,
     ) -> Result<(), Error> {
         let mut candidates = [None; N];
@@ -69,7 +75,7 @@ impl<const N: usize> Operation<N> {
         }
         plan.acquire(mode, |held| {
             let cells = candidates.map(|candidate| candidate.reference());
-            self.settle_locked(held, cells, original, receiver, exit)
+            self.settle_locked(held, cells, original, receiver, outcome)
         })?
     }
 
@@ -79,10 +85,9 @@ impl<const N: usize> Operation<N> {
         cells: [CellLocator; N],
         original: &Settlement<N>,
         receiver: CareReceiver,
-        exit: Exit,
+        outcome: CareOutcome,
     ) -> Result<(), Error> {
         let position = self.position(held);
-        let outcome = exit.outcome();
         if let Some(receipt) = Receipt::read(position, original.ids()) {
             return if receipt.outcome == outcome {
                 Ok(())
@@ -98,18 +103,19 @@ impl<const N: usize> Operation<N> {
         if current.registrations != original.registrations {
             return Err(TurnAcquireError::Busy.into());
         }
-        match (access, exit) {
-            (Access::Prepared(_), Exit::Abort) => {}
-            (Access::Accepted(_), Exit::Finish) if self.effect.load(Acquire) == COMPLETED => {}
+        match (access, outcome) {
+            (Access::Prepared(_), CareOutcome::Cancelled) => {}
+            (Access::Accepted(_), CareOutcome::Completed)
+                if self.effect.load(Acquire) == COMPLETED => {}
             _ => return Err(Error::Conflict),
         }
         for (side, cell) in current.sides.into_iter().zip(cells) {
             side.slot.check_receiver(held, cell, Some(receiver))?;
         }
-        match exit {
-            Exit::Abort => self.cancel_prepared(held, cells)?,
+        match outcome {
+            CareOutcome::Cancelled => self.cancel_prepared(held, cells)?,
             // The matching resident effect published actual completion.
-            Exit::Finish => unsafe { self.finish_accepted(held, cells) }?,
+            CareOutcome::Completed => unsafe { self.finish_accepted(held, cells) }?,
         }
         for side in current.sides {
             side.slot.detach_receiver(held, receiver);
@@ -197,12 +203,12 @@ impl<const N: usize> Operation<N> {
             Ok(original) => original,
             Err(outcome) => return Ok(outcome),
         };
-        let exit = match original.registrations {
-            None => Exit::Abort,
-            Some(_) => Exit::Finish,
+        let outcome = match original.registrations {
+            None => CareOutcome::Cancelled,
+            Some(_) => CareOutcome::Completed,
         };
-        match self.settle_observed::<TURNS>(&original, receiver, exit, mode) {
-            Ok(()) => Ok(exit.outcome()),
+        match self.settle_observed::<TURNS>(&original, receiver, outcome, mode) {
+            Ok(()) => Ok(outcome),
             // Another recovery may have retired the original Slots
             // between observation and collection of the original Cells.
             Err(error) => self.receipt(original.ids()).ok().flatten().ok_or(error),

@@ -89,11 +89,7 @@ impl<Permit: Copy, Role> HoldingAccess<Permit, Role> {
     }
 
     pub(super) fn check_holding(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        let installed = self.owner.reference(self.slot, held)?.locator();
-        if installed != self.pend {
-            return Err(Error::Exhausted);
-        }
-        Ok(())
+        self.owner.check_holding(self.slot, held, self.pend)
     }
 
     pub(crate) fn resolve(self, held: &mut TurnAccess<'_>) -> Result<Permit, Error> {

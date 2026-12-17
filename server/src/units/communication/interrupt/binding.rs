@@ -77,7 +77,6 @@ impl<const N: usize> InterruptSource<N> {
             .deliver(held, &self.sender, DeliveryMode::Share)
             .map_err(SourceError::from)?;
         let binding = Binding {
-            generation,
             hardware: super::Hardware::EMPTY,
             uses: pair.map(|entry| entry.publish(held)),
         };

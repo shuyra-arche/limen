@@ -81,7 +81,7 @@ impl FlatIssuer {
     fn check_ordinary(&self, flat: &Flat, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let state = flat.locked(held)?;
         state.check_open()?;
-        state.check_ordinary()
+        state.admit_ordinary(super::Admission::Existing)
     }
 }
 

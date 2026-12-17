@@ -9,8 +9,8 @@ use core::{
     sync::atomic::{AtomicU8, Ordering::Relaxed},
 };
 
-use crate::basis::flat::care::{CareCopy, CareZero, ObservedSlice};
-use crate::basis::flat::{Error, Flat, HeldAt, slot::reference::SlotLocator};
+use crate::basis::flat::care::{CareControl, CareCopy, CareZero};
+use crate::basis::flat::{Error, Flat, HeldAt, data::Boundary, slot::reference::SlotLocator};
 use crate::{
     basis::{
         cell::{
@@ -62,26 +62,16 @@ impl SlotLocator {
 
 #[derive(Clone, Copy)]
 pub(super) struct Side {
-    slot: SlotLocator,
-    physical: AccessSpec,
+    pub(super) slot: SlotLocator,
+    pub(super) physical: AccessSpec,
 }
 
 impl Side {
-    pub(super) fn new(flat: &Flat, slice: ObservedSlice) -> Self {
-        Self {
-            slot: SlotLocator::new(flat, slice.held),
-            physical: slice.physical(),
-        }
-    }
-
-    fn slice(self) -> ObservedSlice {
-        ObservedSlice {
+    fn boundary(&self) -> Boundary {
+        Boundary {
             held: self.slot.at,
-            round: self.physical.round,
+            maintenance: self.physical.round,
             after: self.physical.after,
-            control: self.physical.control,
-            authority: self.physical.authority,
-            range: self.physical.range,
         }
     }
 }
@@ -90,21 +80,6 @@ impl Side {
 pub enum CareOutcome {
     Cancelled,
     Completed,
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum Exit {
-    Abort,
-    Finish,
-}
-
-impl Exit {
-    fn outcome(self) -> CareOutcome {
-        match self {
-            Self::Abort => CareOutcome::Cancelled,
-            Self::Finish => CareOutcome::Completed,
-        }
-    }
 }
 
 /// The actual Flat receiver and its original recovery entry.
@@ -267,13 +242,13 @@ impl<const N: usize> Access<N> {
         }
     }
 
-    fn slices(&self) -> [ObservedSlice; N] {
+    fn sides(&self) -> [Side; N] {
         array::from_fn(|index| {
             let (slot, physical) = match self {
                 Self::Prepared(work) => (work.slots[index], work.uses[index].spec()),
                 Self::Accepted(work) => (work.slots[index], work.uses[index].spec()),
             };
-            Side { slot, physical }.slice()
+            Side { slot, physical }
         })
     }
 
@@ -317,6 +292,24 @@ impl<const N: usize> Receipt<N> {
             _ => None,
         }
     }
+
+    fn replay(
+        position: &Position<N>,
+        uses: [UseId; N],
+        outcome: CareOutcome,
+        matches: impl FnOnce([History; N]) -> bool,
+    ) -> Result<bool, Error> {
+        let Some(receipt) = Self::read(position, uses) else {
+            return Ok(false);
+        };
+        if !matches(receipt.sides) {
+            return Err(Error::Scope);
+        }
+        if receipt.outcome != outcome {
+            return Err(Error::Conflict);
+        }
+        Ok(true)
+    }
 }
 
 /// The ordinary ownership transition and independent physical execution word.
@@ -346,17 +339,32 @@ impl<const N: usize> Operation<N> {
     pub(super) fn prepare<'held>(
         &self,
         held: &mut TurnAccess<'held>,
-        sides: [Side; N],
+        flats: [&Flat; N],
+        sides: &[Side; N],
         cells: [CellLocator; N],
         rights: [Rights; N],
         receiver: CareReceiver,
     ) -> Result<[UseId; N], Error> {
+        // Preflight every logical boundary before checking physical access.
+        // No content is cancelled until every Cell has admitted its side.
+        let boundaries = sides.each_ref().map(Side::boundary);
+        let mut cancellations = [const { None }; N];
+        for index in 0..N {
+            cancellations[index] =
+                flats[index].plan_content_access_locked(held, boundaries[index])?;
+        }
+        if sides
+            .windows(2)
+            .any(|pair| pair[0].physical.range.length() != pair[1].physical.range.length())
+        {
+            return Err(Error::Scope);
+        }
         if !matches!(self.position(held), Position::Vacant) {
             return Err(Error::Conflict);
         }
         usage::check_distinct(&cells)?;
         let mut plans = [const { None }; N];
-        for (index, (side, cell)) in sides.into_iter().zip(cells).enumerate() {
+        for (index, (side, cell)) in sides.iter().zip(cells).enumerate() {
             side.slot.check_receiver(held, cell, None)?;
             plans[index] =
                 Some(cell.plan_access(held, side.physical, rights[index], receiver.id())?);
@@ -371,9 +379,13 @@ impl<const N: usize> Operation<N> {
         let ids = uses.each_ref().map(IssuedUse::id);
         self.effect.store(READY, Relaxed);
         *self.position(held) = Position::Pending(Access::Prepared(Work {
-            slots: sides.map(|side| side.slot),
+            slots: sides.each_ref().map(|side| side.slot),
             uses,
         }));
+        for ((flat, boundary), cancellation) in flats.into_iter().zip(boundaries).zip(cancellations)
+        {
+            flat.publish_content_access_locked(held, boundary, cancellation);
+        }
         Ok(ids)
     }
 
@@ -393,13 +405,25 @@ impl<const N: usize> Operation<N> {
         })?
     }
 
-    pub(super) fn slices(&self, uses: [UseId; N]) -> Result<[ObservedSlice; N], Error> {
+    pub(super) fn original_sides(
+        &self,
+        uses: [UseId; N],
+        controls: &[CareControl; N],
+    ) -> Result<[Side; N], Error> {
         self.position.acquire(|position| {
             let access = position.pending().ok_or(Error::Gone)?;
             if access.ids() != uses {
                 return Err(Error::Scope);
             }
-            Ok(access.slices())
+            let sides = access.sides();
+            if sides
+                .iter()
+                .zip(controls)
+                .any(|(side, control)| side.physical.control != control.reference().physical())
+            {
+                return Err(Error::Scope);
+            }
+            Ok(sides)
         })?
     }
 
@@ -425,26 +449,6 @@ impl<const N: usize> Operation<N> {
             Receipt::read(position, uses).ok_or(Error::Scope)?;
             assert!(position.forget(|_| None));
             Ok(())
-        })?
-    }
-
-    fn replay(
-        &self,
-        uses: [UseId; N],
-        exit: Exit,
-        matches: impl FnOnce([History; N]) -> bool,
-    ) -> Result<bool, Error> {
-        self.position.acquire(|position| {
-            let Some(receipt) = Receipt::read(position, uses) else {
-                return Ok(false);
-            };
-            if !matches(receipt.sides) {
-                return Err(Error::Scope);
-            }
-            if receipt.outcome != exit.outcome() {
-                return Err(Error::Conflict);
-            }
-            Ok(true)
         })?
     }
 

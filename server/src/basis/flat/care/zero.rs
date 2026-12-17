@@ -1,17 +1,13 @@
 //! One authorized Zero operation and its Flat entry points.
 
-use super::super::{Error, Flat, HeldAt, data::Boundary};
-use super::receiver::Exit;
-use super::{
-    CareControl, CareOutcome, CareReceiver, CareSlice, ObservedSlice,
-    receiver::{Operation, Side},
-};
+use super::super::{Error, Flat, HeldAt};
+use super::{CareControl, CareOutcome, CareReceiver, CareSlice, receiver::Operation};
 use crate::{
     basis::{
         cell::{CareId, CellLocator, CellPermit, Rights, UseId, UseRequest},
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
-    utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan},
+    utils::sync::treaty::{TurnAccess, TurnMode},
 };
 
 /// Prepaid position and history for one original zero operation.
@@ -27,10 +23,6 @@ impl CareZero {
         UseRequest::for_maintenance(round, CareReceiver::Zero(self).id(), Rights::WRITE)
     }
 
-    pub(super) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
-        self.0.plan(plan);
-    }
-
     pub fn observe(&self) -> Result<Option<UseId>, Error> {
         Ok(self.0.observe()?.map(|[access]| access))
     }
@@ -41,10 +33,6 @@ impl CareZero {
 
     pub fn acknowledge(&self, access: UseId) -> Result<(), Error> {
         self.0.acknowledge([access])
-    }
-
-    fn slice(&self, access: UseId) -> Result<ObservedSlice, Error> {
-        Ok(self.0.slices([access])?[0])
     }
 
     /// Perform the original accepted write outside all ordinary Turns.
@@ -84,7 +72,7 @@ impl Flat {
                 authority
                     .plan(plan)
                     .map_err(crate::basis::cell::Error::from)?;
-                receiver.plan(plan);
+                receiver.0.plan(plan);
                 Ok(())
             },
             |held, cell| {
@@ -103,28 +91,22 @@ impl Flat {
         receiver: &'static CareZero,
         mode: TurnMode,
     ) -> Result<UseId, Error> {
-        let (slice, control) = slice.observe_control();
+        let (side, control) = slice.observe_control(self);
         self.with_maintenance_authority(
-            slice.held,
+            side.slot.at,
             control,
-            slice.authority,
+            side.physical.authority,
             receiver,
             mode,
             |held, cell| {
-                let boundary = Boundary {
-                    held: slice.held,
-                    maintenance: slice.round,
-                    after: slice.after,
-                };
-                let cancellation = self.plan_content_access_locked(held, boundary)?;
                 let [access] = receiver.0.prepare(
                     held,
-                    [Side::new(self, slice)],
+                    [self],
+                    &[side],
                     [cell],
                     [Rights::WRITE],
                     CareReceiver::Zero(receiver),
                 )?;
-                self.publish_content_access_locked(held, boundary, cancellation);
                 Ok(access)
             },
         )
@@ -142,23 +124,20 @@ impl Flat {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let control = control.into();
-        let original = receiver.slice(access)?;
-        if original.held != expected
-            || original.round != id
-            || original.control != control.reference().physical()
-        {
+        let [original] = receiver.0.original_sides([access], &[control])?;
+        if original.slot.at != expected || original.physical.round != id {
             return Err(Error::Scope);
         }
         self.with_maintenance_authority(
             expected,
             control,
-            original.authority,
+            original.physical.authority,
             receiver,
             mode,
             |held, cell| {
-                Ok(receiver
+                receiver
                     .0
-                    .accept(held, [cell], [access], CareReceiver::Zero(receiver))?)
+                    .accept(held, [cell], [access], CareReceiver::Zero(receiver))
             },
         )
     }
@@ -171,7 +150,7 @@ impl Flat {
         receiver: &'static CareZero,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.settle_zero(expected, id, access, receiver, Exit::Abort, mode)
+        self.settle_zero(expected, id, access, receiver, CareOutcome::Cancelled, mode)
     }
 
     /// Finish the original completed operation even when its grant or
@@ -185,7 +164,7 @@ impl Flat {
         receiver: &'static CareZero,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.settle_zero(expected, id, access, receiver, Exit::Finish, mode)
+        self.settle_zero(expected, id, access, receiver, CareOutcome::Completed, mode)
     }
 
     fn settle_zero(
@@ -194,7 +173,7 @@ impl Flat {
         id: CareId,
         access: UseId,
         receiver: &'static CareZero,
-        exit: Exit,
+        outcome: CareOutcome,
         mode: TurnMode,
     ) -> Result<(), Error> {
         if expected.flat != self.id {
@@ -203,7 +182,7 @@ impl Flat {
         receiver.0.settle::<5>(
             [access],
             CareReceiver::Zero(receiver),
-            exit,
+            outcome,
             mode,
             |[side]| side.held == expected && side.round == id,
         )

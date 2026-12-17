@@ -113,21 +113,31 @@ impl Data {
     }
 }
 
+impl Action {
+    /// Retirement closes only actions that would reopen the Cell.
+    fn exit(self) -> ContentExit {
+        match self {
+            Action::Restore(_) | Action::Resume(_) => ContentExit::Open,
+            Action::Preserve(_) | Action::Discard => ContentExit::Release,
+        }
+    }
+}
+
 impl Residence {
     fn admit(self, phase: Phase, action: Action) -> Result<ContentExit, ContentError> {
-        match (phase, self, action) {
-            (Phase::Living, Residence::Candidate, Action::Restore(_)) => Ok(ContentExit::Open),
-            (Phase::Living, Residence::Resident(publication), Action::Resume(version))
-                if publication.version == version =>
-            {
-                Ok(ContentExit::Open)
-            }
+        let exit = action.exit();
+        match phase {
+            Phase::Living if action != Action::Discard => {}
+            Phase::Retiring if exit == ContentExit::Release => {}
+            _ => return Err(ContentError::Action),
+        }
+        match (self, action) {
+            (Residence::Candidate, Action::Restore(_))
+            | (Residence::Resident(_), Action::Discard) => Ok(exit),
             (
-                Phase::Living | Phase::Retiring,
                 Residence::Resident(publication),
-                Action::Preserve(version),
-            ) if publication.version == version => Ok(ContentExit::Release),
-            (Phase::Retiring, Residence::Resident(_), Action::Discard) => Ok(ContentExit::Release),
+                Action::Resume(version) | Action::Preserve(version),
+            ) if publication.version == version => Ok(exit),
             _ => Err(ContentError::Action),
         }
     }

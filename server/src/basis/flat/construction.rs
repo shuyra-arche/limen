@@ -34,7 +34,7 @@ impl<D: Send + 'static> FlatObject<D> {
         let slot = self.flat.slot;
         let id = self.flat.id;
         let pages = self.flat.pages;
-        let granule = self.flat.granule;
+        let flat = self.flat.rebind();
         let mut original = Some(self);
         let mut work = TurnWorkspace::<5>::new();
         let mut plan = work.plan();
@@ -48,12 +48,7 @@ impl<D: Send + 'static> FlatObject<D> {
                 Ok::<_, Error>(original.take().expect("private Flat"))
             })?;
             Ok((
-                Flat {
-                    id,
-                    pages,
-                    granule,
-                    slot,
-                },
+                flat,
                 FlatIssuer {
                     flat: id,
                     pages,
@@ -192,12 +187,7 @@ impl FlatStorage {
                     let FlatObject { flat, delete } =
                         self.construct(held, pages, granule, retirement)?;
                     let (delete, receipt) = appoint(delete);
-                    let reference = Flat {
-                        id: flat.id,
-                        pages,
-                        granule,
-                        slot: self,
-                    };
+                    let reference = flat.rebind();
                     Ok::<_, Error>((FlatObject { flat, delete }, (reference, receipt)))
                 })?;
             let issuer = FlatIssuer {

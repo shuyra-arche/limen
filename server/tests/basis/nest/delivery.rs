@@ -271,11 +271,15 @@ pub fn check_delivery(
     }
     assert_eq!(close.claim_at(0), Ok(Some(claim)));
     queue.release_claim(claim).unwrap();
+    assert_eq!(close.claim_at(0), Ok(None));
+    assert_eq!(queue.descriptor(claim), Err(delivery::Error::Gone));
     let (takeover, same) = queue.claim(pull, Fast).unwrap().unwrap();
     assert_ne!(takeover, claim);
     assert_eq!(same, first);
     assert_eq!(queue.descriptor(takeover), Ok(descriptor));
     assert_eq!(queue.receive(claim), Err(delivery::Error::Gone));
+    assert_eq!(queue.release_claim(claim), Err(delivery::Error::Gone));
+    assert_eq!(close.claim_at(0), Ok(Some(takeover)));
     assert_eq!(queue.receive(takeover), Ok(first));
 
     let next = retry(binding, &first).unwrap();
@@ -390,6 +394,7 @@ pub fn check_delivery(
         Err(nest::Error::Gone)
     );
     assert_eq!(queue.receive(retained_claim), Ok(next));
+    assert_eq!(close.claim_at(0), Ok(None));
     assert_eq!(queue.receive(retained_claim), Err(delivery::Error::Gone));
     assert_eq!(close.drain_at(0), Ok(None));
     assert_eq!(

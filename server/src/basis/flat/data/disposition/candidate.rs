@@ -1,6 +1,6 @@
 //! Real closed Candidate publication and exact Recoverable disposition exits.
 
-use crate::basis::flat::FlatTurn;
+use crate::basis::flat::TurnScope;
 use limen_treaty::model::{PageOffset, PageRange};
 
 use crate::basis::flat::data::{RecoveryHolding, RecoveryReference, RecoveryRole};
@@ -136,9 +136,10 @@ impl Flat {
             RecoveryRole::SettlementRelease,
             range,
         )?;
-        let turn = FlatTurn::new(held);
+        let turn = TurnScope::new(held);
         let state = self.locked(held)?;
-        let placement = state.prepare_interval(turn, range)?;
+        state.check_open()?;
+        let placement = state.slots.prepare(turn, range)?;
         let current = CareControl::recovery(held, self.id, *current, issue)?;
         let ticket = request.preflight(held)?;
         Ok((placement, current, ticket))
@@ -153,7 +154,7 @@ impl Flat {
         ticket: CareRequestId,
         current: CareControl,
     ) -> (HeldAt, CareId, CareRequestId) {
-        let turn = FlatTurn::new(held);
+        let turn = TurnScope::new(held);
         let at = placement.at();
         let id = cell.id();
         let state = self.locked(held).expect("preflighted original Flat");

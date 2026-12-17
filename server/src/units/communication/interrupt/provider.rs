@@ -255,7 +255,8 @@ impl<const N: usize> InterruptProvider<N> {
         plan: Plan<N>,
     ) -> Result<Decision, Rejection> {
         let source = self.source;
-        let identity = |generation: Generation, round: u64| {
+        let identity = |id: BindingId, round: u64| {
+            let generation = source.generation(id);
             Decision::Pair([
                 (NonZeroU64::from(generation).get() << 32) | round,
                 self.routes.supply.namespace(),
@@ -281,13 +282,7 @@ impl<const N: usize> InterruptProvider<N> {
                 let id = source
                     .bind_held(held, role, self.tick, raise)
                     .map_err(reject)?;
-                let generation = held
-                    .access(&source.state)
-                    .expect("IRQ record")
-                    .original(id)
-                    .expect("just bound")
-                    .generation;
-                Ok(identity(generation, 0))
+                Ok(identity(id, 0))
             }
             Plan::Close(id) => {
                 authorize(held)?;
@@ -306,7 +301,7 @@ impl<const N: usize> InterruptProvider<N> {
                     .original(id)
                     .map_err(reject)?;
                 let program = binding.hardware.record(id, round).map_err(reject)?;
-                Ok(identity(binding.generation, program.round as u64 + 1))
+                Ok(identity(id, program.round as u64 + 1))
             }
         }
     }

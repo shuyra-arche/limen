@@ -1,7 +1,8 @@
 //! Linear byte access to maintained Cells, transferred as a checked batch.
 
 use crate::basis::pend::HoldingIdentity;
-use core::{marker::PhantomData, mem, ptr};
+use crate::utils::sync::treaty::TurnScope;
+use core::{mem, ptr};
 
 use metal::model::ByteRange;
 
@@ -101,7 +102,7 @@ struct Check {
 /// The next exception in the uninterrupted joint Turn.
 pub(in crate::basis) struct Plan<'held> {
     check: Check,
-    turn: PhantomData<fn(&'held ()) -> &'held ()>,
+    _turn: TurnScope<'held>,
 }
 
 /// The Cell still holds the retained mapping in this stage.
@@ -275,7 +276,7 @@ impl CellLocator {
                 id: UseId(Key::new(self.id(), slot, generation)),
                 receiver,
             },
-            turn: PhantomData,
+            _turn: TurnScope::new(held),
         })
     }
 

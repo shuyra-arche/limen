@@ -1,6 +1,8 @@
-use core::{marker::PhantomData, ptr};
+use core::ptr;
 
-use crate::utils::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
+use crate::utils::sync::treaty::{
+    TurnAccess, TurnLock, TurnMode, TurnPlan, TurnScope, TurnWorkspace,
+};
 use metal::model::{PhysicalAddress, PhysicalRange};
 
 use super::super::{
@@ -213,7 +215,7 @@ impl<const INPUTS: usize, const OUTPUTS: usize> Conversion<INPUTS, OUTPUTS> {
             inputs,
             records: records.map(|place| place.expect("all conversion inputs checked")),
             outputs: self.outputs,
-            turn: PhantomData,
+            _turn: TurnScope::new(held),
         })
     }
 }
@@ -227,7 +229,7 @@ pub struct PreparedConversion<'held, const INPUTS: usize, const OUTPUTS: usize> 
     inputs: [ConversionInput; INPUTS],
     records: [AllocationRecord; INPUTS],
     outputs: [PhysicalRange; OUTPUTS],
-    turn: PhantomData<fn(&'held ()) -> &'held ()>,
+    _turn: TurnScope<'held>,
 }
 
 impl<'held, const INPUTS: usize, const OUTPUTS: usize> PreparedConversion<'held, INPUTS, OUTPUTS> {

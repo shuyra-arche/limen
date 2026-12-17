@@ -56,21 +56,21 @@ impl<Permit: Copy + Send + Sync + 'static> Founding<Permit> {
 impl RootRef {
     /// Cage already admitted the full group and committed the object under
     /// this Turn. Founding must finish without ordinary business refusal.
-    pub(in crate::basis) fn found<Permit: Copy + Send + Sync + 'static, R>(
+    pub(in crate::basis) fn found<'held, Permit: Copy + Send + Sync + 'static, R>(
         self,
-        held: &mut TurnAccess<'_>,
+        held: &mut TurnAccess<'held>,
         count: usize,
         _seal: impl Publication,
-        publish: impl FnOnce(&mut TurnAccess<'_>, &mut Founding<Permit>) -> R,
+        publish: impl FnOnce(&mut TurnAccess<'held>, &mut Founding<Permit>) -> R,
     ) -> R {
         self.complete_founding(held, count, publish)
     }
 
-    fn complete_founding<Permit: Copy + Send + Sync + 'static, R>(
+    fn complete_founding<'held, Permit: Copy + Send + Sync + 'static, R>(
         self,
-        held: &mut TurnAccess<'_>,
+        held: &mut TurnAccess<'held>,
         count: usize,
-        publish: impl FnOnce(&mut TurnAccess<'_>, &mut Founding<Permit>) -> R,
+        publish: impl FnOnce(&mut TurnAccess<'held>, &mut Founding<Permit>) -> R,
     ) -> R {
         self.check_founding(held, count);
         let mut group = Founding {
@@ -85,11 +85,11 @@ impl RootRef {
     }
 
     #[cfg(test)]
-    pub(in crate::basis) fn fixture_found<Permit: Copy + Send + Sync + 'static, R>(
+    pub(in crate::basis) fn fixture_found<'held, Permit: Copy + Send + Sync + 'static, R>(
         self,
-        held: &mut TurnAccess<'_>,
+        held: &mut TurnAccess<'held>,
         count: usize,
-        publish: impl FnOnce(&mut TurnAccess<'_>, &mut Founding<Permit>) -> R,
+        publish: impl FnOnce(&mut TurnAccess<'held>, &mut Founding<Permit>) -> R,
     ) -> R {
         self.complete_founding(held, count, publish)
     }

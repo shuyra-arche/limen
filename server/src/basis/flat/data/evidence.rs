@@ -1,10 +1,12 @@
 //! Evidence terms and exact observation under the joint original Turn.
 use super::{Action, ContentError, DecisionId, FlatId, Spec};
 use crate::{
-    basis::cage::consent::{self, IssueId},
+    basis::{
+        cage::consent::{self, IssueId},
+        flat::TurnScope,
+    },
     utils::sync::treaty::TurnAccess,
 };
-use core::marker::PhantomData;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ContentEvidenceRole {
@@ -55,7 +57,7 @@ pub(super) struct ContentEvidenceBinding {
 
 pub(super) struct ResolvedContentEvidence<'held> {
     pub(super) original: ContentEvidenceBinding,
-    turn: PhantomData<&'held mut &'held ()>,
+    _turn: TurnScope<'held>,
 }
 
 impl ContentEvidenceBinding {
@@ -73,7 +75,7 @@ impl ContentEvidenceBinding {
         }
         Ok(ResolvedContentEvidence {
             original: self,
-            turn: PhantomData,
+            _turn: TurnScope::new(held),
         })
     }
 }

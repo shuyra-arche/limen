@@ -1,7 +1,7 @@
 //! Retained decisions, bounded discovery and exact acknowledgement.
-#[cfg(test)]
-use super::Spec;
-use super::{ContentError, ContentIndex, Decision, DecisionId, DecisionState, FlatId, Phase};
+use super::{
+    ContentError, ContentIndex, Decision, DecisionId, DecisionState, FlatId, HeldAt, Phase,
+};
 use core::num::NonZeroUsize;
 
 /// A bounded scan position in one exact Recoverable Flat generation.
@@ -72,27 +72,13 @@ impl ContentIndex {
         })
     }
 
-    /// Read the result of the exact request whose retained outcome supplied
-    /// this id. Replaying the result does not reissue evidence or act again.
-    #[cfg(test)]
-    pub(in crate::basis::flat::data) fn replay(
-        &self,
-        id: DecisionId,
-        spec: Spec,
-        phase: Phase,
-    ) -> Result<Decision, ContentError> {
-        let decision = self.inspect(id, phase)?;
-        if decision.spec != spec {
-            return Err(ContentError::Scope);
-        }
-        Ok(decision)
-    }
-
+    /// Only a preparation cancelled by the Flat gate can still have a
+    /// Slot link. A settled record is independent of the Slot and its reuse.
     pub(in crate::basis::flat::data) fn acknowledge(
         &mut self,
         expected: Decision,
         phase: Phase,
-    ) -> Result<(), ContentError> {
+    ) -> Result<Option<HeldAt>, ContentError> {
         let original = self.inspect(expected.id, phase)?;
         if original.state == DecisionState::Prepared {
             return Err(ContentError::Busy);
@@ -103,7 +89,7 @@ impl ContentIndex {
         self.records
             .detach(expected.id.0)
             .expect("validated content history");
-        let (reclamation, _) = self
+        let (reclamation, record) = self
             .records
             .reclaim(expected.id.0)
             .expect("detached content history");
@@ -111,6 +97,6 @@ impl ContentIndex {
             .release(reclamation)
             .expect("settled content history");
         self.retained -= 1;
-        Ok(())
+        Ok(record.pending_slot())
     }
 }

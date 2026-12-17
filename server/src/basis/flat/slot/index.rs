@@ -10,7 +10,7 @@ use crate::utils::{
     },
 };
 
-use super::super::{Error, FlatId, FlatTurn, care::PreparedExit, data::SettledContent};
+use super::super::{Error, FlatId, TurnScope, care::PreparedExit, data::SettledContent};
 use super::{Cell, Disposition, HeldAt, SlotId, SlotObservation, SlotRecord};
 
 impl Ranged for SlotRecord {
@@ -40,7 +40,7 @@ impl<const CAPACITY: usize> Default for SlotStorage<CAPACITY> {
 pub(in crate::basis::flat) struct SlotInsertion<'held> {
     at: HeldAt,
     pub(super) range: PageRange,
-    _turn: FlatTurn<'held>,
+    _turn: TurnScope<'held>,
 }
 
 impl SlotInsertion<'_> {
@@ -131,7 +131,7 @@ impl SlotIndex {
 
     pub(in crate::basis::flat) fn prepare<'held>(
         &self,
-        turn: FlatTurn<'held>,
+        turn: TurnScope<'held>,
         range: PageRange,
     ) -> Result<SlotInsertion<'held>, Error> {
         let serial = Generation::next(self.last).ok_or(Error::Exhausted)?;
@@ -151,7 +151,7 @@ impl SlotIndex {
 
     pub(in crate::basis::flat) fn publish<'held>(
         &mut self,
-        _turn: FlatTurn<'held>,
+        _turn: TurnScope<'held>,
         insertion: SlotInsertion<'held>,
         slot: SlotRecord,
     ) -> HeldAt {

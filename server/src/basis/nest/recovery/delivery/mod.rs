@@ -68,9 +68,8 @@ pub struct Claim {
 }
 #[derive(Clone, Copy)]
 struct Message {
-    id: MessageId,
+    serial: u64,
     notice: FaultNotice,
-    claimed: Option<Claim>,
 }
 
 pub struct Storage<const M: usize, const R: usize> {
@@ -102,6 +101,9 @@ struct State {
     phase: QueuePhase,
     next_message: u64,
     next_claim: u64,
+    // Only the FIFO head can be claimed. No successor can be claimed
+    // before this position is received or released.
+    claimed: Option<usize>,
     messages: &'static mut [Option<Message>],
     routes: &'static mut [Option<RouteUse>],
 }
@@ -122,6 +124,25 @@ pub struct PublishedQueue {
     object: Published<Owner>,
 }
 
+/// Selected under the same Turn as request publication or retry.
+pub(super) struct Vacancy {
+    queue: &'static Queue,
+    at: usize,
+}
+
+impl Vacancy {
+    pub(super) fn publish(self, held: &mut TurnAccess<'_>, notice: FaultNotice) {
+        let state = held.access(&self.queue.0).expect("original fault queue");
+        state.next_message += 1;
+        let slot = &mut state.messages[self.at];
+        assert!(slot.is_none(), "prepaid message");
+        *slot = Some(Message {
+            serial: state.next_message,
+            notice,
+        });
+    }
+}
+
 impl Queue {
     pub fn new<const M: usize, const R: usize>(
         storage: &'static mut Storage<M, R>,
@@ -133,6 +154,7 @@ impl Queue {
             phase: QueuePhase::Private,
             next_message: 0,
             next_claim: 0,
+            claimed: None,
             messages: &mut storage.messages,
             routes: &mut storage.routes,
         })))
@@ -151,7 +173,7 @@ impl Queue {
     fn identity(&self) -> usize {
         core::ptr::from_ref(self).addr()
     }
-    fn preflight(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+    fn preflight(&'static self, held: &mut TurnAccess<'_>) -> Result<Vacancy, Error> {
         let state = held.access(&self.0).ok_or(Error::Scope)?;
         if state.phase != QueuePhase::Open {
             return Err(Error::Shut);
@@ -159,29 +181,34 @@ impl Queue {
         if state.next_message == u64::MAX {
             return Err(Error::Exhausted);
         }
-        if state.messages.iter().all(Option::is_some) {
-            return Err(Error::Capacity);
-        }
-        Ok(())
-    }
-    /// Called only by the original checked CPU request producer under the same Turn.
-    pub(super) fn publish(&self, held: &mut TurnAccess<'_>, notice: FaultNotice) -> MessageId {
-        let state = held.access(&self.0).expect("original fault queue");
-        state.next_message += 1;
-        let id = MessageId {
-            queue: self.identity(),
-            serial: state.next_message,
-        };
-        *state
+        let at = state
             .messages
-            .iter_mut()
-            .find(|m| m.is_none())
-            .expect("prepaid message") = Some(Message {
-            id,
-            notice,
-            claimed: None,
-        });
-        id
+            .iter()
+            .position(Option::is_none)
+            .ok_or(Error::Capacity)?;
+        Ok(Vacancy { queue: self, at })
+    }
+
+    fn current_claim(&self, state: &State) -> Option<(usize, Claim)> {
+        let at = state.claimed?;
+        let serial = state.messages[at].as_ref().expect("retained head").serial;
+        Some((
+            at,
+            Claim {
+                message: MessageId {
+                    queue: self.identity(),
+                    serial,
+                },
+                generation: state.next_claim,
+            },
+        ))
+    }
+
+    fn claimed_position(&self, state: &State, claim: Claim) -> Result<usize, Error> {
+        self.current_claim(state)
+            .filter(|(_, original)| *original == claim)
+            .map(|(at, _)| at)
+            .ok_or(Error::Gone)
     }
 
     pub fn claim(
@@ -202,58 +229,46 @@ impl Queue {
             if state.phase != QueuePhase::Open {
                 return Err(Error::Shut);
             }
-            let Some(head) = state
+            if state.claimed.is_some() {
+                return Err(Error::Busy);
+            }
+            let Some((at, head)) = state
                 .messages
-                .iter_mut()
-                .flatten()
-                .min_by_key(|m| m.id.serial)
+                .iter()
+                .enumerate()
+                .filter_map(|(at, slot)| slot.as_ref().map(|m| (at, m)))
+                .min_by_key(|(_, m)| m.serial)
             else {
                 return Ok(None);
             };
-            if head.claimed.is_some() {
-                return Err(Error::Busy);
-            }
             state.next_claim = state.next_claim.checked_add(1).ok_or(Error::Exhausted)?;
-            let claim = Claim {
-                message: head.id,
-                generation: state.next_claim,
-            };
-            head.claimed = Some(claim);
+            state.claimed = Some(at);
+            let (_, claim) = self.current_claim(state).expect("new claim");
             Ok(Some((claim, head.notice)))
         })?
     }
 
-    /// Settle the same linear claim, even if admission to new work has closed.
+    /// The exact original claim survives closure of admission.
     pub fn descriptor(&self, claim: Claim) -> Result<[u8; 40], Error> {
-        self.0.acquire(|s| {
-            s.messages
-                .iter()
-                .flatten()
-                .find(|m| m.claimed == Some(claim))
-                .map(|m| m.notice.descriptor(m.id.serial))
-                .ok_or(Error::Gone)
+        self.0.acquire(|state| {
+            let at = self.claimed_position(state, claim)?;
+            let m = state.messages[at].as_ref().expect("retained head");
+            Ok(m.notice.descriptor(m.serial))
         })?
     }
 
     pub fn receive(&self, claim: Claim) -> Result<FaultNotice, Error> {
-        self.0.acquire(|s| {
-            let slot = s
-                .messages
-                .iter_mut()
-                .find(|v| v.as_ref().is_some_and(|m| m.claimed == Some(claim)))
-                .ok_or(Error::Gone)?;
-            Ok(slot.take().expect("original claim").notice)
+        self.0.acquire(|state| {
+            let at = self.claimed_position(state, claim)?;
+            state.claimed = None;
+            Ok(state.messages[at].take().expect("retained head").notice)
         })?
     }
+
     pub fn release_claim(&self, claim: Claim) -> Result<(), Error> {
-        self.0.acquire(|s| {
-            let m = s
-                .messages
-                .iter_mut()
-                .flatten()
-                .find(|m| m.claimed == Some(claim))
-                .ok_or(Error::Gone)?;
-            m.claimed = None;
+        self.0.acquire(|state| {
+            self.claimed_position(state, claim)?;
+            state.claimed = None;
             Ok(())
         })?
     }
@@ -359,10 +374,12 @@ impl Close {
     /// An independent owner can rediscover an abandoned claim exactly.
     pub fn claim_at(&self, at: usize) -> Result<Option<Claim>, Error> {
         self.queue.0.acquire(|s| {
-            Ok(s.messages
-                .get(at)
-                .ok_or(Error::Capacity)?
-                .and_then(|m| m.claimed))
+            s.messages.get(at).ok_or(Error::Capacity)?;
+            Ok(self
+                .queue
+                .current_claim(s)
+                .filter(|(index, _)| *index == at)
+                .map(|(_, claim)| claim))
         })?
     }
     pub fn shut(&self) -> Result<(), Error> {
@@ -374,11 +391,11 @@ impl Close {
             if s.phase != QueuePhase::Shut {
                 return Err(Error::Busy);
             }
-            Ok(s.messages
-                .get_mut(at)
-                .ok_or(Error::Capacity)?
-                .take()
-                .map(|m| m.notice))
+            let slot = s.messages.get_mut(at).ok_or(Error::Capacity)?;
+            if s.claimed == Some(at) {
+                s.claimed = None;
+            }
+            Ok(slot.take().map(|m| m.notice))
         })?
     }
 }

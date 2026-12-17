@@ -121,7 +121,13 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
     let (grant, _) = published
         .issue_bind(RootSupply::new(supply, root), Slow)
         .unwrap();
+    let old = owner.reserve_grant(super::GrantModes::TRANSFER).unwrap();
+    let stale = owner.delivery(old).unwrap();
+    owner.receipts().cancel(old).unwrap();
+    owner.receipts().forget(old).unwrap();
     let receive = owner.reserve_grant(super::GrantModes::SHARE).unwrap();
+    assert_eq!(old.slot, receive.slot);
+    assert_ne!(old, receive);
     let local = owner.delivery(receive).unwrap();
     let mut work = TurnWorkspace::<5>::new();
     let mut pins = [const { None }; 4];
@@ -130,6 +136,11 @@ fn closing_source_refuses_distribution_but_preserves_use_receipts_and_release() 
     local.plan(&mut plan);
     let handle = plan
         .acquire(Slow, |held| {
+            // Reuse cannot authorize the old destination or its old mode.
+            assert_eq!(
+                stale.deliver(held, grant, DeliveryMode::Transfer),
+                Err(Error::StaleReceive)
+            );
             // Equal output shape cannot bypass the original delivery policy.
             assert_eq!(
                 local.deliver(held, grant, DeliveryMode::Transfer),

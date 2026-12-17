@@ -25,8 +25,8 @@ pub(crate) const MAX_DEPTH: usize = 4;
 const CHILDREN: usize = 4;
 const USES: usize = 4;
 
-/// The parent counts this dependency until the child detaches from the
-/// Pool, even after revocation has removed the discovery edge.
+/// The parent's index retains this dependency until reclamation or
+/// handoff to the detached count. The child's ancestry never changes.
 pub(super) struct Parent {
     pub(super) branch: PendLocator,
     pub(super) ordinal: u64,
@@ -61,7 +61,7 @@ impl ParentLocator {
             self.branch.check_edge_supply(held, 0)?;
         }
         let mut parent = self.branch.get(held)?;
-        if parent.state.branch.retained_children == 0
+        if (!self.indexed && parent.state.branch.detached_children == 0)
             || parent.children().contains(self.ordinal, target) != self.indexed
         {
             return Err(Error::Receiver);
@@ -71,15 +71,14 @@ impl ParentLocator {
 
     pub(super) fn finish_reclaim(self, held: &mut TurnAccess<'_>, target: PendLocator) {
         let mut parent = self.branch.get(held).expect("checked parent");
-        let removed = self.indexed.then(|| {
+        if self.indexed {
             parent
                 .children()
                 .remove_exact(self.ordinal, target)
                 .expect("checked original child edge")
-        });
-        parent.state.branch.retained_children -= 1;
-        if let Some(removed) = removed {
-            removed.release(held);
+                .release(held);
+        } else {
+            parent.state.branch.detached_children -= 1;
         }
     }
 }
@@ -102,9 +101,9 @@ pub(super) struct Branch {
     gate: Gate,
     // Discovery can stop before the retained upstream dependency settles.
     pub(super) parent_indexed: bool,
-    // A parent cannot acquire new children after detaching a shut edge.
-    // Live plus detached children therefore never exceed CHILDREN.
-    retained_children: u8,
+    // Only children no longer in the index can contribute here. Detachment
+    // requires a closed gate, so this count cannot exceed CHILDREN.
+    detached_children: u8,
     children: Index<PendLocator, CHILDREN>,
     uses: Index<UseTarget, USES>,
     schedule: revocation::Schedule,
@@ -115,7 +114,7 @@ impl Branch {
         Self {
             parent_indexed,
             gate: Gate::Opened,
-            retained_children: 0,
+            detached_children: 0,
             children: Index::new(),
             uses: Index::new(),
             schedule: revocation::Schedule::NEW,
@@ -133,7 +132,7 @@ impl Branch {
     }
 
     pub(super) fn can_reclaim(&self) -> bool {
-        self.edges_settled() && self.retained_children == 0
+        self.edges_settled() && self.detached_children == 0
     }
 }
 
@@ -176,9 +175,11 @@ impl Child {
             .occupy_value_held(held, EdgeMaterial::new(&index, child))
             .ok()
             .expect("checked child supply in the same Turn");
-        let mut original = parent.get(held).expect("checked parent");
-        original.children().insert(index, child, material);
-        original.state.branch.retained_children += 1;
+        parent
+            .get(held)
+            .expect("checked parent")
+            .children()
+            .insert(index, child, material);
     }
 }
 /// Exact locator for an admitted revocation. Recovered from the original

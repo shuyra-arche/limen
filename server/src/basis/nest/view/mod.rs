@@ -121,7 +121,8 @@ impl<Target> ViewStage<Target> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ViewId {
     memo: MemoId,
-    deck: DeckId,
+    // Both endpoints belong to the same original Nest.
+    deck: Key<()>,
     position: Key<()>,
 }
 
@@ -130,7 +131,7 @@ impl ViewId {
         self.memo
     }
     pub fn deck(self) -> DeckId {
-        self.deck
+        DeckId::at(self.memo.nest(), self.deck)
     }
     fn accepts_target(nest: NestId, target: UseTarget) -> bool {
         nest.use_identity::<Self>(target).is_some()
@@ -609,7 +610,7 @@ impl NestStorage {
             if cursor.memo() != id {
                 return Err(Error::Scope);
             }
-            Ok(state.view_index.original(cursor)?.next())
+            Ok(state.view_index.original(cursor)?.next(&state.view_index))
         })?
     }
 
@@ -684,13 +685,12 @@ impl State {
         if !memo.admits_project() {
             return Err(Error::Shut);
         }
-        let mut next = memo.views.head();
-        while let Some(id) = next {
-            let record = self.view_index.original(id)?;
-            if record.view.phase() != ViewPhase::Active {
-                return Err(Error::Busy);
-            }
-            next = record.next();
+        if self
+            .view_index
+            .members(memo.views.head())
+            .any(|record| record.view.phase() != ViewPhase::Active)
+        {
+            return Err(Error::Busy);
         }
         Ok(range)
     }

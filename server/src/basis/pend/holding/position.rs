@@ -257,16 +257,20 @@ impl dyn HoldingOwner {
         })
     }
 
-    pub(in crate::basis::pend) fn reference<'a>(
+    pub(in crate::basis::pend) fn check_holding(
         &'static self,
         key: Position,
-        held: &'a mut TurnAccess<'_>,
-    ) -> Result<&'a Installed, Error> {
+        held: &mut TurnAccess<'_>,
+        pend: PendLocator,
+    ) -> Result<(), Error> {
         let position = self.resolve(held, key)?;
         if position.generation() != Some(key.generation) {
             return Err(Error::Receiver);
         }
-        position.holding().ok_or(Error::Exhausted)
+        if position.holding().map(Installed::locator) != Some(pend) {
+            return Err(Error::Exhausted);
+        }
+        Ok(())
     }
 
     pub(in crate::basis) fn release(
@@ -275,9 +279,7 @@ impl dyn HoldingOwner {
         held: &mut TurnAccess<'_>,
         pend: PendLocator,
     ) -> Result<(), Error> {
-        if self.reference(key, held)?.locator() != pend {
-            return Err(Error::Receiver);
-        }
+        self.check_holding(key, held, pend)?;
         pend.consume(held)?;
         let _settled = self.take(key, held);
         Ok(())

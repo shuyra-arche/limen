@@ -2,7 +2,7 @@
 
 use {
     limen_treaty::model::{PageOffset, PageRange},
-    metal::model::{ByteLength, PageCount},
+    metal::model::ByteLength,
 };
 
 use super::{Publication, RecoveryHolding, RecoveryRole, Residence};
@@ -46,37 +46,14 @@ impl Flat {
         let mut workspace = TurnWorkspace::<{ BoundSource::TURNS }>::new();
         let mut pins = [const { None }; BoundSource::PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
-        window.plan(&mut plan)?;
-        plan.acquire(mode, |held| window.validate(held))??;
+        let binding = window.binding();
+        binding.plan(&mut plan)?;
+        plan.acquire(mode, |held| binding.validate(held))??;
         Ok(window)
     }
 }
 
 impl RecoveryWindow<'_> {
-    pub(in crate::basis) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        plan.insert(&self.flat.slot.state)
-            .map_err(|_| Error::Capacity)?;
-        self.source.plan(plan)?;
-        Ok(self.select.plan(plan)?)
-    }
-
-    pub(in crate::basis) fn validate(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.flat.locked(held)?.check_open()?;
-        self.flat.check_recovery_role_locked(
-            held,
-            &self.source,
-            RecoveryRole::RecoverySource,
-            self.pages,
-        )?;
-        self.flat.check_recovery_role_locked(
-            held,
-            &self.select,
-            RecoveryRole::Select,
-            self.pages,
-        )?;
-        Ok(())
-    }
-
     pub fn page(&self, at: HeldAt, publication: Publication) -> ResidentPage<'_> {
         ResidentPage {
             window: self,
@@ -92,7 +69,7 @@ impl ResidentPage<'_> {
     }
 
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        self.window.plan(plan)
+        self.window.binding().plan(plan)
     }
 
     pub(crate) fn validate_page(
@@ -101,28 +78,9 @@ impl ResidentPage<'_> {
         page: PageOffset,
         slice: Slice,
     ) -> Result<(), Error> {
-        let window = self.window;
-        let size = window.flat.granule.get();
-        let page_range = page
-            .range(limen_treaty::model::PageCount::new(1))
-            .ok_or(Error::Scope)?;
-        if !window.pages.covers(page_range)
-            || self.at.start != page
-            || slice.bytes.start().get() != 0
-            || slice.bytes.length().get() != size
-        {
-            return Err(Error::Scope);
-        }
-        window.validate(held)?;
-        let state = window.flat.locked(held)?;
-        let slot = state.original(self.at)?;
-        if slot.cell.id() != slice.cell
-            || slot.range != page_range
-            || slot.residence() != Some(Residence::Resident(self.publication))
-        {
-            return Err(Error::Scope);
-        }
-        Ok(())
+        self.window
+            .binding()
+            .check_resident(held, page, slice, self.at, self.publication)
     }
 }
 
@@ -132,7 +90,6 @@ impl ResidentPage<'_> {
 pub(crate) struct BoundSource {
     flat: crate::basis::flat::FlatId,
     slot: &'static crate::basis::flat::FlatStorage,
-    extent: PageCount,
     pub(crate) coordinates: PageWindow,
     source: RecoveryHolding,
     select: RecoveryHolding,
@@ -146,19 +103,22 @@ impl RecoveryWindow<'_> {
         }
     }
 
-    pub(crate) fn for_extent(&self, length: ByteLength) -> Result<BoundSource, Error> {
-        let coordinates = self.coordinates();
-        if !coordinates.fits(length.get()) {
-            return Err(Error::Scope);
-        }
-        Ok(BoundSource {
+    fn binding(&self) -> BoundSource {
+        BoundSource {
             flat: self.flat.id,
             slot: self.flat.slot,
-            extent: self.flat.pages,
-            coordinates,
+            coordinates: self.coordinates(),
             source: self.source,
             select: self.select,
-        })
+        }
+    }
+
+    pub(crate) fn for_extent(&self, length: ByteLength) -> Result<BoundSource, Error> {
+        let binding = self.binding();
+        if !binding.coordinates.fits(length.get()) {
+            return Err(Error::Scope);
+        }
+        Ok(binding)
     }
 }
 
@@ -188,35 +148,39 @@ impl BoundSource {
     pub(crate) const TURNS: usize = 1 + 2 * RECEIPT_TURNS;
     pub(crate) const PINS: usize = 2 * RECEIPT_PINS;
 
-    fn flat(&self) -> Flat {
-        Flat {
-            id: self.flat,
-            pages: self.extent,
-            granule: self.coordinates.granule,
-            slot: self.slot,
-        }
+    fn locked<'a>(
+        &self,
+        held: &'a mut TurnAccess<'_>,
+    ) -> Result<&'a mut super::super::State, Error> {
+        let state = held.access(&self.slot.state).ok_or(Error::Scope)?;
+        state.check_instance(self.flat)?;
+        Ok(state)
     }
+
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         plan.insert(&self.slot.state).map_err(|_| Error::Capacity)?;
         self.source.plan(plan)?;
         Ok(self.select.plan(plan)?)
     }
+
     pub(in crate::basis) fn validate(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        let flat = self.flat();
-        RecoveryWindow {
-            flat: &flat,
-            pages: self.coordinates.pages,
-            source: self.source,
-            select: self.select,
+        let state = self.locked(held)?;
+        state.check_open()?;
+        let issue = state.source()?.issue;
+        for (grant, role) in [
+            (&self.source, RecoveryRole::RecoverySource),
+            (&self.select, RecoveryRole::Select),
+        ] {
+            role.check(held, grant, issue, self.flat, self.coordinates.pages)?;
         }
-        .validate(held)
+        Ok(())
     }
+
     fn original<'a>(
         &self,
         held: &'a mut TurnAccess<'_>,
     ) -> Result<&'a mut Option<crate::basis::nest::SpanLocator>, Error> {
-        let state = held.access(&self.slot.state).ok_or(Error::Scope)?;
-        state.check_instance(self.flat)?;
+        let state = self.locked(held)?;
         state.source()?;
         Ok(&mut state.instance_mut()?.span)
     }
@@ -296,16 +260,29 @@ impl BoundSource {
         at: HeldAt,
         publication: Publication,
     ) -> Result<(), Error> {
-        let flat = self.flat();
-        RecoveryWindow {
-            flat: &flat,
-            pages: self.coordinates.pages,
-            source: self.source,
-            select: self.select,
+        let size = self.coordinates.granule.get();
+        let page_range = page
+            .range(limen_treaty::model::PageCount::new(1))
+            .ok_or(Error::Scope)?;
+        if !self.coordinates.pages.covers(page_range)
+            || at.start != page
+            || slice.bytes.start().get() != 0
+            || slice.bytes.length().get() != size
+        {
+            return Err(Error::Scope);
         }
-        .page(at, publication)
-        .validate_page(held, page, slice)
+        self.validate(held)?;
+        let state = self.locked(held)?;
+        let slot = state.original(at)?;
+        if slot.cell.id() != slice.cell
+            || slot.range != page_range
+            || slot.residence() != Some(Residence::Resident(publication))
+        {
+            return Err(Error::Scope);
+        }
+        Ok(())
     }
+
     pub(in crate::basis) fn open(&self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
         match self.validate(held) {
             Ok(()) => Ok(true),
