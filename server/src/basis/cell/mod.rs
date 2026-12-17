@@ -23,7 +23,7 @@ mod general;
 use general::{Admission, GeneralRecord, GeneralStorage, Material as GeneralMaterial};
 pub mod table;
 use crate::utils::identity::treaty::Slot;
-use table::TableSlot;
+use table::TableRecord;
 
 struct State {
     generation: Option<Generation>,
@@ -32,14 +32,14 @@ struct State {
 
 enum SlotBody {
     General(GeneralStorage),
-    Table(TableSlot),
+    Table(Option<TableRecord>),
 }
 
 impl State {
     fn is_live(&self) -> bool {
         match &self.body {
             SlotBody::General(slot) => slot.record.is_some(),
-            SlotBody::Table(slot) => slot.record.is_some(),
+            SlotBody::Table(slot) => slot.is_some(),
         }
     }
 
@@ -57,7 +57,7 @@ impl State {
         }
     }
 
-    fn table_mut(&mut self) -> Result<&mut TableSlot, Error> {
+    fn table_mut(&mut self) -> Result<&mut Option<TableRecord>, Error> {
         match &mut self.body {
             SlotBody::Table(slot) => Ok(slot),
             SlotBody::General(_) => Err(Error::Scope),
@@ -70,8 +70,8 @@ fn full_range(physical: PhysicalRange) -> ByteRange {
         .expect("nonempty physical range")
 }
 
-/// One stable physical instance position. Dedicated table access has one
-/// inline record; general Cell access capacity is supplied explicitly.
+/// One stable physical instance position. A table page has one dedicated
+/// access phase. General Cell access capacity is supplied explicitly.
 pub struct CellStorage(TurnLock<State>);
 
 pub(crate) struct CellTurn<'held> {
@@ -83,10 +83,7 @@ impl CellStorage {
     pub const fn for_table() -> Self {
         Self(TurnLock::new(State {
             generation: None,
-            body: SlotBody::Table(TableSlot {
-                record: None,
-                access: None,
-            }),
+            body: SlotBody::Table(None),
         }))
     }
 
