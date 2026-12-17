@@ -33,25 +33,6 @@ impl GrantModes {
     }
 }
 
-impl State {
-    // Only the delivery gate interprets this sidecar. A pending receipt
-    // with the exact generation must be verified before using it.
-    fn admission(&mut self, receive: LocalReceive) -> &mut GrantModes {
-        &mut self.admission[receive.slot]
-    }
-
-    fn reserve_grant(
-        &mut self,
-        cage: super::CageId,
-        audience: super::Audience,
-        modes: GrantModes,
-    ) -> Result<LocalReceive, Error> {
-        let receive = self.reserve(cage, audience, super::Shape::Grant)?;
-        *self.admission(receive) = modes;
-        Ok(receive)
-    }
-}
-
 impl CageLocator {
     pub(crate) fn grant_destination(
         self,
@@ -61,7 +42,8 @@ impl CageLocator {
         if receive.cage != self.id() {
             return Err(Error::StaleReceive);
         }
-        let Reservation::Grant(handle) = self.locked(held)?.delivery_destination(receive)? else {
+        let Reservation::Grant { handle, .. } = self.locked(held)?.delivery_destination(receive)?
+        else {
             return Err(Error::TypeMismatch);
         };
         Ok(Delivery {
@@ -77,10 +59,10 @@ impl CageLocator {
         binding: super::BindingRef,
         modes: GrantModes,
     ) -> Result<LocalReceive, Error> {
-        self.source_state(held, Some(binding))?.reserve_grant(
+        self.source_state(held, Some(binding))?.reserve(
             self.id(),
             super::Audience::Binding(binding.local()),
-            modes,
+            super::Shape::Grant(modes),
         )
     }
 }
@@ -91,11 +73,7 @@ impl CageOwner {
     }
 
     pub fn reserve_grant(&self, modes: GrantModes) -> Result<LocalReceive, Error> {
-        let reference = self.0;
-        reference.storage.state.acquire(|state| {
-            reference.check(state)?;
-            state.reserve_grant(reference.id(), super::Audience::Owner, modes)
-        })?
+        self.reserve_for(super::Shape::Grant(modes))
     }
 
     pub(crate) fn delivery(&self, receive: LocalReceive) -> Result<Delivery, Error> {
@@ -105,7 +83,7 @@ impl CageOwner {
         }
         reference.storage.state.acquire(|state| {
             reference.check(state)?;
-            let Reservation::Grant(handle) = state.delivery_destination(receive)? else {
+            let Reservation::Grant { handle, .. } = state.delivery_destination(receive)? else {
                 return Err(Error::TypeMismatch);
             };
             Ok(Delivery {
@@ -215,13 +193,13 @@ impl Delivery {
         operation: GrantModes,
     ) -> Result<PreparedPosition, Error> {
         let state = self.reference.locked(held)?;
-        let Reservation::Grant(handle) = state.delivery_destination(self.receive)? else {
+        let Reservation::Grant { handle, modes } = state.delivery_destination(self.receive)? else {
             return Err(Error::TypeMismatch);
         };
         if handle != self.handle {
             return Err(Error::StaleReceive);
         }
-        if !state.admission(self.receive).permits(operation) {
+        if !modes.permits(operation) {
             return Err(Error::TypeMismatch);
         }
         if !state.handle(self.handle)?.is_reserved() {

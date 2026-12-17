@@ -535,6 +535,33 @@ fn try_confirm(
     let request = Box::leak(Box::new(ContentConfirmation::new()));
     let receipt = flat.confirm_content(authority, spec, &issue, offer, consent, request, Fast)?;
     assert_eq!(request.observe(receipt.issue), Ok(Some(receipt)));
+    let changed = Spec {
+        action: match spec.action {
+            Action::Restore(v) => Action::Resume(v),
+            Action::Resume(v) | Action::Preserve(v) => Action::Restore(v),
+            Action::Discard => Action::Restore(NonZeroU64::MIN),
+        },
+        ..spec
+    };
+    assert_eq!(
+        flat.confirm_content(authority, changed, &issue, offer, consent, request, Fast),
+        Err(flat::Error::Conflict)
+    );
+    // An acknowledged issuer may reuse its position. Replay still requires
+    // that original issuer, without depending on its current generation.
+    issue.acknowledge(offer, [receipt.evidence]).unwrap();
+    let later = flat
+        .offer_content_evidence(authority, spec, &issue, Fast)
+        .unwrap();
+    assert_ne!(later.id(), offer.id());
+    let other = Box::leak(Box::new(ContentEvidenceIssue::new()))
+        .claim(funding.supply)
+        .unwrap();
+    assert_eq!(
+        flat.confirm_content(authority, spec, &other, offer, consent, request, Fast),
+        Err(flat::Error::Pend(pend::Error::Receiver))
+    );
+    issue.withdraw(later).unwrap();
     assert_eq!(
         flat.confirm_content(authority, spec, &issue, offer, consent, request, Fast),
         Ok(receipt)

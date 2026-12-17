@@ -16,12 +16,10 @@ use crate::{
 
 use limen_treaty::model::NestRange;
 #[derive(Clone, Copy)]
-pub(crate) struct Bond<Grant = pend::Registration> {
+pub(crate) struct Bond {
     pub(super) route: Option<delivery::route::FaultRoute>,
-    pub(crate) id: SpanId,
     pub(crate) source: BoundSource,
     pub(super) draining: bool,
-    grants: [Grant; 2],
     pub(crate) ceiling: Rights,
     audience: Audience,
 }
@@ -34,7 +32,7 @@ pub(crate) enum Audience {
     User(DeckId),
 }
 
-impl<Grant> Bond<Grant> {
+impl Bond {
     pub(crate) fn privilege(
         &self,
         deck: DeckId,
@@ -49,18 +47,12 @@ impl<Grant> Bond<Grant> {
     }
 }
 
-impl Bond<pend::RegisteredUse> {
-    fn locator(&self) -> Bond {
-        Bond {
-            route: self.route,
-            id: self.id,
-            source: self.source,
-            draining: self.draining,
-            grants: self.grants.each_ref().map(pend::RegisteredUse::locator),
-            ceiling: self.ceiling,
-            audience: self.audience,
-        }
-    }
+/// The Span owns both registrations. Admission needs only the binding,
+/// while reverse discovery and retirement use this original record.
+pub(super) struct Binding {
+    pub(super) id: SpanId,
+    pub(super) bond: Bond,
+    grants: [pend::RegisteredUse; 2],
 }
 
 /// Reverse discovery of one original Span in its actual resident Nest.
@@ -129,14 +121,16 @@ impl DeckLocator {
         })?;
         let state = held.access(self.state()).expect("reserved Nest");
         state.address.spans.bind_source(id, at);
-        state.recovery.sources[at] = Some(Bond {
-            route: None,
-            grants,
-            draining: false,
+        state.recovery.sources[at] = Some(Binding {
             id,
-            source,
-            ceiling,
-            audience,
+            grants,
+            bond: Bond {
+                route: None,
+                draining: false,
+                source,
+                ceiling,
+                audience,
+            },
         });
         Ok(id)
     }
@@ -164,10 +158,10 @@ impl SpanLocator {
             let source = state.recovery.sources[at]
                 .as_ref()
                 .expect("original source");
-            if expected_flat.is_some_and(|flat| flat != source.source.flat_id()) {
+            if expected_flat.is_some_and(|flat| flat != source.bond.source.flat_id()) {
                 return Err(Error::Gone);
             }
-            Ok::<_, Error>((at, source.source))
+            Ok::<_, Error>((at, source.bond.source))
         })??;
         let mut space = TurnWorkspace::<{ 1 + BoundSource::TURNS }>::new();
         let mut pins = [const { None }; BoundSource::PINS];
@@ -185,6 +179,7 @@ impl SpanLocator {
             let draining = state.recovery.sources[at]
                 .as_ref()
                 .expect("original source")
+                .bond
                 .draining;
             original
                 .check_bound(held, self.nest, id)
@@ -202,7 +197,7 @@ impl SpanLocator {
             }
             if state.recovery.sources[at]
                 .as_ref()
-                .is_some_and(|r| r.route.is_some())
+                .is_some_and(|r| r.bond.route.is_some())
             {
                 return Ok(SourceExit::DetachRoute);
             }
@@ -240,7 +235,8 @@ impl super::State {
         span: SpanId,
         grant: pend::Registration,
     ) -> Result<(), Error> {
-        let source = self.recovery_mut(span).map_err(|_| Error::Scope)?;
+        let at = self.recovery_position(span).map_err(|_| Error::Scope)?;
+        let source = self.recovery.sources[at].as_mut().expect("original source");
         if !source
             .grants
             .iter()
@@ -248,7 +244,7 @@ impl super::State {
         {
             return Err(Error::Scope);
         }
-        source.draining = true;
+        source.bond.draining = true;
         Ok(())
     }
 
@@ -285,12 +281,12 @@ impl super::State {
         self.recovery_position(id).is_ok()
     }
 
-    pub(super) fn recovery_mut(
-        &mut self,
-        id: SpanId,
-    ) -> Result<&mut Bond<pend::RegisteredUse>, Error> {
+    pub(super) fn recovery_mut(&mut self, id: SpanId) -> Result<&mut Bond, Error> {
         let at = self.recovery_position(id).map_err(|_| Error::Gone)?;
-        Ok(self.recovery.sources[at].as_mut().expect("original source"))
+        Ok(&mut self.recovery.sources[at]
+            .as_mut()
+            .expect("original source")
+            .bond)
     }
 
     pub(super) fn recovery_for(&self, id: SpanId) -> Result<Bond, Error> {
@@ -298,6 +294,6 @@ impl super::State {
         Ok(self.recovery.sources[at]
             .as_ref()
             .expect("original source")
-            .locator())
+            .bond)
     }
 }

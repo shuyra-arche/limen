@@ -171,7 +171,7 @@ impl<const N: usize> InterruptSource<N> {
             if original.id() != id {
                 return Err(Error::Stale);
             }
-            let generation = original.generation;
+            let generation = self.generation(id);
             let hw = &original.hardware;
             if !hw.can_retire(retirement) {
                 return Err(Error::Pending);

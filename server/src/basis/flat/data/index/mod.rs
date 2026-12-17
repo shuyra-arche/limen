@@ -1,11 +1,9 @@
 //! Bounded positions and retained history under the original Flat Turn.
-#[cfg(test)]
-use super::Spec;
 use super::{
     Boundary, ContentError, Decision, DecisionId, DecisionState, FlatId, HeldAt, Phase,
     decision::Record,
 };
-use crate::utils::identity::treaty::{Entry, GenerationTable, Reservation, ReserveError};
+use crate::utils::identity::treaty::{Entry, GenerationTable, ReserveError};
 
 mod history;
 pub use history::{ContentHistoryCursor, ContentHistoryDiscovery};
@@ -30,6 +28,8 @@ impl<const CAPACITY: usize> Default for ContentStorage<CAPACITY> {
 
 pub(in crate::basis::flat) struct ContentIndex {
     records: GenerationTable<'static, FlatId, Record>,
+    // Constant-time emptiness projection. No reservation or detached
+    // record survives a Turn, so this counts exactly the published entries.
     retained: usize,
 }
 
@@ -85,14 +85,16 @@ impl ContentIndex {
         })
     }
 
-    pub(super) fn reserve(&mut self) -> Reservation<FlatId> {
-        self.records
+    /// Capacity is preflighted under the same Flat Turn. A reservation
+    /// has no independent lifetime or identity outside this publication.
+    pub(super) fn publish(&mut self, record: Record) -> DecisionId {
+        let reservation = self
+            .records
             .reserve()
-            .expect("preflighted content capacity")
-    }
-
-    pub(super) fn publish(&mut self, reservation: Reservation<FlatId>, record: Record) {
+            .expect("preflighted content capacity");
+        let id = DecisionId(reservation.key());
         assert!(self.records.publish(reservation, record).is_ok());
         self.retained += 1;
+        id
     }
 }

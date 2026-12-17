@@ -4,7 +4,10 @@ use limen_treaty::model::NestRange;
 
 use crate::{
     basis::cell::UseId,
-    utils::sync::treaty::{TurnAccess, TurnLock, TurnPlan},
+    utils::{
+        identity::treaty::{Outcome, Use},
+        sync::treaty::{TurnAccess, TurnLock, TurnPlan},
+    },
 };
 
 use super::{Error, MemoId, Placement, ViewId};
@@ -51,12 +54,32 @@ pub enum ProtectOutcome {
 
 pub type ProtectCompletion = Retirement<ProtectId, (), ProtectOutcome>;
 
-#[derive(Clone, Copy)]
-enum State<I, V, R> {
-    Empty,
-    Pending(I, V),
-    Done(I, R),
+/// Each terminal value already names its original relation.
+pub trait Completion<I> {
+    fn original(&self) -> I;
 }
+
+impl Completion<MemoId> for MemoRetired {
+    fn original(&self) -> MemoId {
+        self.memo
+    }
+}
+
+impl Completion<ViewId> for ViewRetired {
+    fn original(&self) -> ViewId {
+        self.view
+    }
+}
+
+impl Completion<ProtectId> for ProtectOutcome {
+    fn original(&self) -> ProtectId {
+        match *self {
+            Self::Applied(id) | Self::Withdrawn(id) => id,
+        }
+    }
+}
+
+type State<I, V, R> = Outcome<(I, V), R>;
 
 /// A single externally owned result position, reserved before closure.
 /// The caller can retain a result across reuse of the original object slot.
@@ -64,7 +87,7 @@ pub struct Retirement<I, V, R>(TurnLock<State<I, V, R>>);
 
 impl<I: Copy + Eq, V: Copy + Eq, R: Copy + Eq> Retirement<I, V, R> {
     pub const fn new() -> Self {
-        Self(TurnLock::new(State::Empty))
+        Self(TurnLock::new(Outcome::Vacant))
     }
 
     pub(super) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
@@ -76,7 +99,7 @@ impl<I: Copy + Eq, V: Copy + Eq, R: Copy + Eq> Retirement<I, V, R> {
     }
 
     pub(super) fn require_empty(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        if matches!(self.position(held), State::Empty) {
+        if matches!(self.position(held), Outcome::Vacant) {
             Ok(())
         } else {
             Err(Error::Busy)
@@ -86,8 +109,8 @@ impl<I: Copy + Eq, V: Copy + Eq, R: Copy + Eq> Retirement<I, V, R> {
     pub(super) fn attach(&self, held: &mut TurnAccess<'_>, id: I, version: V) -> Result<(), Error> {
         let state = self.position(held);
         match *state {
-            State::Empty => *state = State::Pending(id, version),
-            State::Pending(original, observed) if original == id && observed == version => {}
+            Outcome::Vacant => *state = Outcome::Pending((id, version)),
+            Outcome::Pending((original, observed)) if original == id && observed == version => {}
             _ => return Err(Error::Busy),
         }
         Ok(())
@@ -95,27 +118,39 @@ impl<I: Copy + Eq, V: Copy + Eq, R: Copy + Eq> Retirement<I, V, R> {
 
     pub(super) fn pending(&self, held: &mut TurnAccess<'_>, id: I) -> Result<V, Error> {
         match *self.position(held) {
-            State::Pending(original, version) if original == id => Ok(version),
+            Outcome::Pending((original, version)) if original == id => Ok(version),
             _ => Err(Error::State),
         }
     }
 
-    pub(super) fn complete(&self, held: &mut TurnAccess<'_>, id: I, result: R) {
-        *self.position(held) = State::Done(id, result);
+    pub(super) fn complete(&self, held: &mut TurnAccess<'_>, result: R)
+    where
+        R: Completion<I>,
+    {
+        let position = self.position(held);
+        assert!(
+            position
+                .pending()
+                .is_some_and(|(id, _)| *id == result.original())
+        );
+        position.resolve(result);
     }
 
-    pub fn observe(&self, id: I) -> Result<Option<R>, Error> {
-        self.0.acquire(|state| match *state {
-            State::Pending(original, _) if original == id => Ok(None),
-            State::Done(original, result) if original == id => Ok(Some(result)),
+    pub fn observe(&self, id: I) -> Result<Option<R>, Error>
+    where
+        R: Completion<I>,
+    {
+        self.0.acquire(|state| match state.use_result() {
+            Some(Use::Pending((original, _))) if *original == id => Ok(None),
+            Some(Use::Ready(result)) if result.original() == id => Ok(Some(*result)),
             _ => Err(Error::Gone),
         })?
     }
 
     pub fn acknowledge(&self, result: R) -> Result<(), Error> {
         self.0.acquire(|state| match *state {
-            State::Done(_, original) if original == result => {
-                *state = State::Empty;
+            Outcome::Ready(original) if original == result => {
+                assert!(state.forget(|_| None));
                 Ok(())
             }
             _ => Err(Error::Gone),

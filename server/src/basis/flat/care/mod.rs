@@ -8,12 +8,12 @@ use crate::{
             CareExit, CareId, CareMode, Cell, CellLocator, CellPermit, UseId,
             care::usage::AccessSpec,
         },
-        pend::{HOLDING_TURNS, HoldingAccess, HoldingIdentity},
+        pend::{HOLDING_TURNS, HoldingAccess},
     },
     utils::sync::treaty::TurnAccess,
 };
 
-use super::{Error, Flat, FlatPermit, FlatRight, FlatTurn, HeldAt};
+use super::{Admission, Error, Flat, FlatPermit, FlatRight, HeldAt, TurnScope};
 
 pub(super) mod control;
 pub use control::CareControl;
@@ -76,7 +76,7 @@ struct BoundRequest<'held> {
     active: Active,
     binding: CareBinding,
     cell: CellLocator,
-    turn: FlatTurn<'held>,
+    turn: TurnScope<'held>,
 }
 
 impl<'held> BoundRequest<'held> {
@@ -107,7 +107,7 @@ pub(super) struct PreparedExit<'held> {
     ticket: CareRequestId,
     control: ControlObservation,
     receipt: CareReceipt,
-    _turn: FlatTurn<'held>,
+    _turn: TurnScope<'held>,
 }
 
 impl<'held> PreparedExit<'held> {
@@ -127,28 +127,6 @@ impl<'held> PreparedExit<'held> {
     }
 }
 
-#[derive(Clone, Copy)]
-struct ObservedSlice {
-    held: HeldAt,
-    round: CareId,
-    after: Option<UseId>,
-    control: HoldingIdentity,
-    authority: HoldingAccess<CellPermit>,
-    range: ByteRange,
-}
-
-impl ObservedSlice {
-    fn physical(self) -> AccessSpec {
-        AccessSpec {
-            round: self.round,
-            after: self.after,
-            control: self.control,
-            authority: self.authority,
-            range: self.range,
-        }
-    }
-}
-
 /// An exact held boundary and independently authorized byte range.
 #[derive(Clone, Copy)]
 pub struct CareSlice<C = HoldingAccess<FlatPermit>> {
@@ -161,17 +139,22 @@ pub struct CareSlice<C = HoldingAccess<FlatPermit>> {
 }
 
 impl<C: Into<CareControl>> CareSlice<C> {
-    fn observe_control(self) -> (ObservedSlice, CareControl) {
+    fn observe_control(self, flat: &Flat) -> (receiver::Side, CareControl) {
         let control = self.control.into();
-        let observed = ObservedSlice {
-            held: self.held,
+        let physical = AccessSpec {
             round: self.round,
             after: self.after,
             control: control.reference().physical(),
             authority: self.authority,
             range: self.range,
         };
-        (observed, control)
+        (
+            receiver::Side {
+                slot: super::slot::reference::SlotLocator::new(flat, self.held),
+                physical,
+            },
+            control,
+        )
     }
 }
 
@@ -186,6 +169,21 @@ pub fn cancel_maintenance_offer(
 
 /// Flat, Cell, request, and two independently installed grants.
 pub(crate) const PAIR_MAINTENANCE_TURNS: usize = 3 + 2 * HOLDING_TURNS;
+
+#[derive(Clone, Copy)]
+enum Succession {
+    Accept,
+    Takeover(CareId),
+}
+
+impl Succession {
+    fn admission(self) -> Admission {
+        match self {
+            Self::Accept => Admission::Open,
+            Self::Takeover(_) => Admission::Existing,
+        }
+    }
+}
 
 impl Flat {
     pub(super) fn check_unmaintained(
@@ -249,19 +247,22 @@ impl Flat {
             active,
             binding,
             cell,
-            turn: FlatTurn::new(held),
+            turn: TurnScope::new(held),
         })
     }
 
-    pub(super) fn takeover_held(
+    fn succeed_held(
         &self,
         held: &mut TurnAccess<'_>,
         at: HeldAt,
         cell: CellLocator,
-        round: CareId,
+        action: Succession,
         ticket: CareRequestId,
         proposed: ControlObservation,
     ) -> Result<(), Error> {
+        let Succession::Takeover(round) = action else {
+            return Ok(ticket.accept(held, at, cell.id(), proposed)?);
+        };
         let active = self.active_request(held, at, cell, round, ticket)?.active;
         let Duty::Original { current, successor } = active.duty else {
             return Err(Error::Scope);
@@ -285,14 +286,7 @@ impl Flat {
         control: CareControl,
         result: CareResult,
     ) -> Result<PreparedExit<'held>, Error> {
-        if let Some(ordinary) = control.ordinary_holding() {
-            self.check_right(held, at, ordinary.reference(), FlatRight::Maintain)?;
-        } else {
-            let (holding, issue) = control
-                .recovery_holding()
-                .expect("recovery maintenance control");
-            self.check_recovery_maintenance_access_locked(held, at, &holding, issue)?;
-        }
+        self.check_maintenance_control(held, at, control)?;
         let request = self.active_request(held, at, cell, round, ticket)?;
         if request.active.duty.current() != control.reference() {
             return Err(Error::Scope);

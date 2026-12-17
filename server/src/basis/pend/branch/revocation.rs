@@ -401,11 +401,12 @@ impl Sweep {
                 if let (Candidate::Settled, Visit::Child { parent, edge }) = (&candidate, &visit) {
                     record.detach_parent(*parent, edge.ordinal)?;
                     let mut original = parent.get(held).expect("protected parent edge");
-                    original
+                    let removed = original
                         .children()
                         .remove_exact(edge.ordinal, target)
-                        .expect("checked original child edge")
-                        .release(held);
+                        .expect("checked original child edge");
+                    original.state.branch.detached_children += 1;
+                    removed.release(held);
                 }
                 Ok(Some(candidate))
             })??;

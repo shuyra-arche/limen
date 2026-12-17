@@ -154,10 +154,7 @@ impl<Permit: Copy> HoldingAccess<Permit> {
     }
 
     pub(crate) fn release_locked(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.check_holding(held)?;
-        self.pend.consume(held)?;
-        let _settled = self.owner.take(self.slot, held);
-        Ok(())
+        self.owner.release(self.slot, held, self.pend)
     }
 
     pub fn release(self) -> Result<(), Error> {

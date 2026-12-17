@@ -88,7 +88,6 @@ impl Progress {
 pub(super) struct Hardware {
     association: Association,
     pub(super) rows: [Option<Progress>; ROUNDS],
-    count: usize,
     pub(super) delivery: Delivery,
 }
 
@@ -96,7 +95,6 @@ impl Hardware {
     pub(super) const EMPTY: Self = Self {
         association: Association::Software,
         rows: [None; ROUNDS],
-        count: 0,
         delivery: Delivery::EMPTY,
     };
 
@@ -138,8 +136,14 @@ impl Hardware {
         matches!(self.association, Association::Occupied(_)) && self.completed()
     }
 
+    // Programming appends to one bounded prefix. No operation removes a
+    // round before retirement, including a cancelled or isolated write.
+    fn rounds(&self) -> usize {
+        self.rows.partition_point(Option::is_some)
+    }
+
     fn completed(&self) -> bool {
-        self.count != 0 && self.rows[self.count - 1] == Some(Progress::Completed)
+        self.rows.iter().flatten().next_back() == Some(&Progress::Completed)
     }
 
     pub(super) fn record(
@@ -150,13 +154,12 @@ impl Hardware {
         let Association::Ready(context) = self.association else {
             return Err(Error::Pending);
         };
-        if round != self.count as u64 {
+        let pos = self.rounds();
+        if round != pos as u64 {
             return Err(Error::Pending);
         }
-        let pos = self.count;
         let row = self.rows.get_mut(pos).ok_or(Error::Exhausted)?;
         *row = Some(Progress::Recorded);
-        self.count += 1;
         self.association = Association::Occupied(context);
         Ok(ProgrammingId {
             binding,
@@ -168,7 +171,7 @@ impl Hardware {
         if let Association::Ready(context) = self.association {
             self.association = Association::Occupied(context);
         }
-        if let Some(Some(latest)) = self.rows[..self.count].last_mut() {
+        if let Some(latest) = self.rows.iter_mut().flatten().next_back() {
             latest.cancel_unissued();
         }
         self.delivery.cancel();
@@ -180,7 +183,10 @@ impl Hardware {
         source: (PhysicalAddress, u32),
         destination: Option<(PhysicalAddress, u64, u32)>,
     ) -> Result<(), Error> {
-        if round + 1 != self.count || !self.completed() || !self.delivery.drained() {
+        if round.checked_add(1) != Some(self.rounds())
+            || self.rows[round] != Some(Progress::Completed)
+            || !self.delivery.drained()
+        {
             return Err(Error::Stale);
         }
         let (Association::Occupied(context) | Association::Ready(context)) = self.association
@@ -229,7 +235,8 @@ impl Hardware {
     fn finish_isolation(&mut self) -> Result<(), Error> {
         match self.association {
             Association::Retiring(context) => {
-                if let Some(Some(last @ Progress::Awaiting)) = self.rows[..self.count].last_mut() {
+                if let Some(last @ Progress::Awaiting) = self.rows.iter_mut().flatten().next_back()
+                {
                     *last = Progress::Isolated;
                 }
                 self.association = Association::Isolated(context);

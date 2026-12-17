@@ -31,8 +31,6 @@ impl RetirementStep {
 }
 
 struct Candidate {
-    range: PageRange,
-    next: PageOffset,
     slot: SlotPlan,
     returning: Option<&'static CellReturn>,
 }
@@ -128,7 +126,7 @@ impl Flat {
             Ok::<_, Error>(state.retirement_slot().map(|(at, _)| at))
         })??;
         let Some(expected) = expected else {
-            return delete.owner.record.acquire(|record| match *record {
+            return delete.owner.record.acquire(|record| match record {
                 Record::Shutting(binding) if binding.id == self.id => Ok(None),
                 Record::Retired(receipt) if receipt.flat == self.id => Ok(None),
                 _ => Err(Error::Scope),
@@ -199,8 +197,8 @@ impl Flat {
             holding.plan_retirement(&mut plan)?;
         }
         plan.acquire(mode, |held| {
-            let (binding, grant) = match *delete.record(held)? {
-                Record::Held { binding, grant } => (binding, grant),
+            let grant = match *delete.record(held)? {
+                Record::Held { grant, .. } => grant,
                 Record::Shutting(_) => return Ok(()),
                 Record::Retired(_) => return Err(Error::Gone),
                 Record::Vacant => unreachable!("validated retirement record"),
@@ -221,7 +219,7 @@ impl Flat {
             let state = self.locked(held).expect("preflighted original Flat");
             state.begin_retirement();
             *delete.record(held).expect("preflighted retirement record") =
-                Record::Shutting(binding);
+                Record::Shutting(self.rebind());
             Ok(())
         })?
     }
@@ -248,7 +246,6 @@ impl Flat {
                 _ => return Err(Error::Scope),
             }
             let state = self.locked(held)?;
-            let next = state.retirement_cursor().ok_or(Error::Scope)?;
             let Some((at, slot)) = state.retirement_slot() else {
                 state.finish_retirement()?;
                 let receipt = DeleteReceipt { flat: self.id };
@@ -263,8 +260,6 @@ impl Flat {
             }
             let returning = slot.cell.prepaid_return();
             Ok(Some(Candidate {
-                range: slot.range,
-                next,
                 slot: SlotLocator::new(self, at).candidate(slot.cell.reference()),
                 returning,
             }))
@@ -298,16 +293,12 @@ impl Flat {
             if !matches!(*delete.record(held)?, Record::Shutting(_)) {
                 return Err(Error::Gone);
             }
-            let turn = super::FlatTurn::new(held);
+            let turn = super::TurnScope::new(held);
             let cell = candidate.slot.cell(held)?;
             let state = self.locked(held)?;
-            if state.retirement_cursor() != Some(candidate.next) {
-                return Err(Error::Gone);
-            }
+            // The closing index can only shrink. The exact original head
+            // fixes its range, so a stale plan cannot advance a later head.
             let cursor = state.check_retirement_cursor(at)?;
-            if cursor.range != candidate.range {
-                return Err(Error::Gone);
-            }
             let slot = state.original(at)?;
             let prepaid = slot.cell.prepaid_return();
             if prepaid.map(core::ptr::from_ref) != candidate.returning.map(core::ptr::from_ref) {
@@ -329,7 +320,7 @@ impl Flat {
                     Some((boundary, content.plan_cancel(index, turn, at, boundary)?))
                 }
                 None => {
-                    state.check_ordinary()?;
+                    state.admit_ordinary(super::Admission::Existing)?;
                     None
                 }
             };

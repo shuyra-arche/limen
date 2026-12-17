@@ -49,12 +49,12 @@ impl<Id: Copy + Eq> Members<Id> {
     }
 }
 
-// Back links never escape this bank. Only the exact position and generation
+// Links never escape this bank. Only the exact position and generation
 // are needed to repair an adjacent record under the same Nest Turn.
 #[derive(Clone, Copy)]
 struct Links {
     previous: Option<Key<()>>,
-    next: Option<ViewId>,
+    next: Option<Key<()>>,
 }
 
 pub(super) struct ViewRecord {
@@ -64,8 +64,8 @@ pub(super) struct ViewRecord {
 }
 
 impl ViewRecord {
-    pub(super) fn next(&self) -> Option<ViewId> {
-        self.memo.next
+    pub(super) fn next(&self, index: &ViewIndex) -> Option<ViewId> {
+        index.follow(self.memo.next)
     }
 }
 
@@ -109,15 +109,31 @@ impl ViewIndex {
         memo: MemoId,
         deck: DeckId,
     ) -> Result<ViewId, Error> {
+        if memo.nest() != deck.nest() {
+            return Err(Error::Scope);
+        }
         let position = self.records.next_key().map_err(|error| match error {
             ReserveError::IdentityExhausted => Error::Exhausted,
             _ => Error::Capacity,
         })?;
         Ok(ViewId {
             memo,
-            deck,
+            deck: deck.directory_position(),
             position,
         })
+    }
+
+    pub(super) fn members(&self, head: Option<ViewId>) -> impl Iterator<Item = &ViewRecord> {
+        let mut cursor = head.map(|id| id.position);
+        core::iter::from_fn(move || {
+            let record = self.by_key(cursor?).expect("retained Memo member");
+            cursor = record.memo.next;
+            Some(record)
+        })
+    }
+
+    fn follow(&self, key: Option<Key<()>>) -> Option<ViewId> {
+        key.map(|key| self.by_key(key).expect("retained View link").view.id)
     }
 
     fn by_key(&self, key: Key<()>) -> Option<&ViewRecord> {
@@ -149,19 +165,28 @@ impl ViewIndex {
         bank.release(duty).expect("original position");
     }
 
-    fn unlink(&mut self, id: ViewId, links: Links, select: impl Fn(&mut ViewRecord) -> &mut Links) {
+    fn unlink(
+        &mut self,
+        id: ViewId,
+        links: Links,
+        select: impl Fn(&mut ViewRecord) -> &mut Links,
+    ) -> Option<ViewId> {
         if let Some(previous) = links.previous {
             let before = select(self.records.get_mut(previous).expect("predecessor"));
-            assert!(before.next == Some(id), "original forward link");
+            assert!(before.next == Some(id.position), "original forward link");
             before.next = links.next;
         }
         if let Some(next) = links.next {
-            let after = select(self.original_mut(next).expect("successor"));
+            let record = self.records.get_mut(next).expect("successor");
+            let after = select(record);
             assert!(
                 after.previous == Some(id.position),
                 "original backward link"
             );
             after.previous = links.previous;
+            Some(record.view.id)
+        } else {
+            None
         }
     }
 }
@@ -181,14 +206,12 @@ impl State {
         (id.memo().nest() == nest).then_some(id)
     }
     pub(crate) fn at_endpoints(&self, memo: MemoId, deck: DeckId) -> Result<Option<ViewId>, Error> {
-        let mut cursor = self.address.memos.original(memo)?.views.head();
-        while let Some(id) = cursor {
-            if id.deck() == deck {
-                return Ok(Some(id));
-            }
-            cursor = self.view_index.original(id)?.next();
-        }
-        Ok(None)
+        let head = self.address.memos.original(memo)?.views.head();
+        Ok(self
+            .view_index
+            .members(head)
+            .map(|r| r.view.id)
+            .find(|id| id.deck() == deck))
     }
     pub(in crate::basis::nest) fn link_view_record(&mut self, view: View) {
         let id = view.id;
@@ -203,7 +226,8 @@ impl State {
             self.view_index
                 .original(head)
                 .expect("original head")
-                .next()
+                .memo
+                .next
         });
         let deck_next = self
             .deck_mut(id.deck())
@@ -218,7 +242,7 @@ impl State {
             },
             deck: Links {
                 previous: None,
-                next: deck_next,
+                next: deck_next.map(|next| next.position),
             },
         });
         if let Some(previous) = previous {
@@ -226,11 +250,12 @@ impl State {
                 .original_mut(previous)
                 .expect("predecessor")
                 .memo
-                .next = Some(id);
+                .next = Some(id.position);
         }
         if let Some(next) = next {
             self.view_index
-                .original_mut(next)
+                .records
+                .get_mut(next)
                 .expect("successor")
                 .memo
                 .previous = Some(id.position);
@@ -247,20 +272,22 @@ impl State {
     pub(crate) fn unlink_view(&mut self, id: ViewId) {
         let record = self.view_index.original(id).expect("settled View");
         let (memo, deck) = (record.memo, record.deck);
-        self.view_index.unlink(id, memo, |r| &mut r.memo);
-        self.view_index.unlink(id, deck, |r| &mut r.deck);
+        let memo_next = self.view_index.unlink(id, memo, |r| &mut r.memo);
+        let deck_next = self.view_index.unlink(id, deck, |r| &mut r.deck);
         self.address
             .memos
             .original_mut(id.memo())
             .expect("retained Memo")
-            .settle_view(id, memo.next);
+            .settle_view(id, memo_next);
         self.deck_mut(id.deck())
             .expect("retained Deck")
             .views
-            .unlink(id, deck.next);
+            .unlink(id, deck_next);
         self.view_index.reclaim(id);
     }
     pub(crate) fn next_deck_view_link(&self, id: ViewId) -> Result<Option<ViewId>, Error> {
-        Ok(self.view_index.original(id)?.deck.next)
+        Ok(self
+            .view_index
+            .follow(self.view_index.original(id)?.deck.next))
     }
 }

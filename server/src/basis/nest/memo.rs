@@ -482,3 +482,7 @@ impl crate::basis::nest::NestLocator<'_> {
         })?
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/basis/nest/memo.rs"]
+mod tests;

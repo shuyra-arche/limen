@@ -42,13 +42,11 @@ fn issue_group(
             return Err(Error::Installed);
         }
         owner.check_capacity(held, 2)?;
-        issuer.preflight(held, offer, SOURCE, PERMITS, consents)?;
+        let prepared = issuer.preflight(held, offer, SOURCE, PERMITS, consents)?;
         let origin = owner.publish(held, gate, Generation::FIRST)?;
         Ok(origin.fixture_found(held, 2, |held, group| {
-            issuer
-                .preflight(held, offer, SOURCE, PERMITS, consents)
-                .unwrap()
-                .publish_founding(group, |held, id, _| {
+            prepared
+                .publish_founding(held, group, |held, id, _| {
                     *held.access(domain).expect("joint resource Turn") = Some(id)
                 })
                 .0
@@ -166,6 +164,8 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
         assert_eq!(ids, [one.id(), two.id()]);
         assert_eq!(domain.acquire(|id| *id), Ok(Some(offer.id())));
         assert_eq!(offer.receipt(), Ok(Some(ids)));
+        assert_eq!(offer.terms(0), Ok((SOURCE, PERMITS[0])));
+        assert_eq!(offer.terms(1), Ok((SOURCE, PERMITS[1])));
         assert_eq!(
             sibling.holding_generation_for_test(),
             Ok(Some(Generation::FIRST))
@@ -430,15 +430,12 @@ fn independent_pool_return_precedes_original_receipt_acknowledgement() {
             issuer.plan(offer, &accepted, &mut plan).unwrap();
             let (receipts, origin) = plan
                 .acquire(TurnMode::Fast, |held| {
-                    issuer
+                    let prepared = issuer
                         .preflight(held, offer, SOURCE, terms, accepted)
                         .unwrap();
                     let origin = owner.publish(held, gate, Generation::FIRST).unwrap();
                     origin.fixture_found(held, 1, |held, group| {
-                        issuer
-                            .preflight(held, offer, SOURCE, terms, accepted)
-                            .unwrap()
-                            .publish_founding(group, |_, _, _| origin)
+                        prepared.publish_founding(held, group, |_, _, _| origin)
                     })
                 })
                 .unwrap();
@@ -583,5 +580,44 @@ fn recipient_can_settle_and_reuse_before_sender_forgets_the_original_delivery() 
             }
         }
         assert_eq!(material.capacity().unwrap().free, free);
+    });
+}
+
+#[test]
+fn identical_terms_cannot_rebind_consent_to_a_reused_offer() {
+    local::supply::<8>();
+    with_pend_pool(|supply, material| {
+        let free = material.capacity().unwrap().free;
+        let issuer = Box::leak(Box::new(Group::new())).claim(supply).unwrap();
+        let receiver = Box::leak(Box::new(Target::new())).claim().unwrap();
+        let sibling = Box::leak(Box::new(Target::new())).claim().unwrap();
+        let old = issuer.offer(SOURCE, PERMITS).unwrap();
+        let consent = receiver
+            .consent(old, 0, SOURCE, PERMITS[0], TurnMode::Fast)
+            .unwrap();
+        issuer.withdraw(old).unwrap();
+        let current = issuer.offer(SOURCE, PERMITS).unwrap();
+        assert_ne!(old.id(), current.id());
+        assert_eq!(old.terms(0), Err(Error::Receiver));
+        assert!(matches!(
+            receiver.consent(current, 0, SOURCE, PERMITS[0], TurnMode::Fast),
+            Err(Error::Installed)
+        ));
+        let second = sibling
+            .consent(current, 1, SOURCE, PERMITS[1], TurnMode::Fast)
+            .unwrap();
+        let domain = TurnLock::new(None);
+        assert_eq!(
+            issue_group(&issuer, current, [consent, second], &domain),
+            Err(Error::Receiver)
+        );
+        assert_eq!(domain.acquire(|original| *original), Ok(None));
+        assert_eq!(material.capacity().unwrap().free, free);
+        assert_eq!(current.receipt(), Ok(None));
+        let resumed = receiver.resume().unwrap().unwrap();
+        assert_eq!(resumed.id(), consent.id());
+        receiver.withdraw(resumed).unwrap();
+        sibling.withdraw(second).unwrap();
+        issuer.withdraw(current).unwrap();
     });
 }

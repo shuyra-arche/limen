@@ -160,7 +160,7 @@ impl SlotRecord {
 impl super::State {
     pub(in crate::basis::flat) fn publish_replacement(
         &mut self,
-        turn: super::FlatTurn<'_>,
+        turn: super::TurnScope<'_>,
         range: PageRange,
         cell: Cell,
     ) -> SlotObservation {
@@ -269,7 +269,7 @@ impl Flat {
                 }
                 hold.resolve(held)?
                     .verify_range(self.id, range, FlatRight::Hold)?;
-                let turn = super::FlatTurn::new(held);
+                let turn = super::TurnScope::new(held);
                 let position = self.locked(held)?.prepare(turn, range)?;
                 cell.check_open(held)?;
                 let disposition = source
@@ -324,7 +324,7 @@ impl Flat {
                 }
                 hold.resolve(held)?
                     .verify_range(self.id, range, FlatRight::Hold)?;
-                let turn = super::FlatTurn::new(held);
+                let turn = super::TurnScope::new(held);
                 let position = self.locked(held)?.prepare(turn, range)?;
                 let disposition = source.place(held, cell, returning)?;
                 let state = self.locked(held).expect("validated target Flat");
@@ -380,12 +380,13 @@ impl Flat {
                 if let Some(result) = ticket.check(held, input)? {
                     return Ok(result);
                 }
-                self.locked(held)?.check_ordinary()?;
+                self.locked(held)?
+                    .admit_ordinary(super::Admission::Existing)?;
                 self.check_right(held, expected, transfer.reference(), FlatRight::Transfer)?;
                 hold.resolve(held)?
                     .verify_range(target.id, range, FlatRight::Hold)?;
                 original_plan.cell(held)?.check_open(held)?;
-                let turn = super::FlatTurn::new(held);
+                let turn = super::TurnScope::new(held);
                 let (source, destination) = held
                     .access_pair(&self.slot.state, &target.slot.state)
                     .expect("distinct Flat slots");
@@ -454,7 +455,7 @@ impl Flat {
         select: HoldingAccess<FlatPermit>,
     ) -> Result<(), Error> {
         let state = self.locked(held)?;
-        state.check_ordinary()?;
+        state.admit_ordinary(super::Admission::Existing)?;
         if !state.original(expected)?.range.covers(pages) {
             return Err(Error::Scope);
         }
@@ -496,7 +497,8 @@ impl Flat {
                     if let Some(result) = ticket.check(held, input)? {
                         return Ok(result);
                     }
-                    self.locked(held)?.check_ordinary()?;
+                    self.locked(held)?
+                        .admit_ordinary(super::Admission::Existing)?;
                     self.check_right(held, expected, release.reference(), FlatRight::Release)?;
                     let prepaid = self.locked(held)?.original(expected)?.cell.prepaid_return();
                     receiver.check_disposition(held, cell.id(), prepaid)?;

@@ -1,6 +1,6 @@
 //! Real closed Candidate publication and exact Recoverable disposition exits.
 
-use crate::basis::flat::FlatTurn;
+use crate::basis::flat::TurnScope;
 
 use crate::basis::flat::data::{
     Boundary, DecisionId, Evidence, RecoveryHolding, RecoveryRole, Residence,
@@ -19,7 +19,7 @@ use crate::basis::{
 /// of a pending decision nor a maintenance receipt is sufficient by itself.
 pub(in crate::basis::flat) struct SettledContent<'turn> {
     boundary: Boundary,
-    _turn: FlatTurn<'turn>,
+    _turn: TurnScope<'turn>,
 }
 
 impl SettledContent<'_> {
@@ -36,7 +36,7 @@ pub(super) enum Release {
 impl State {
     fn finish_content_release<'turn>(
         &mut self,
-        turn: FlatTurn<'turn>,
+        turn: TurnScope<'turn>,
         commit: ContentCommit<'turn>,
     ) -> SettledContent<'turn> {
         let boundary = commit.release_boundary();
@@ -52,7 +52,7 @@ impl State {
 
     pub(in crate::basis::flat) fn finish_candidate_withdrawal<'turn>(
         &mut self,
-        turn: FlatTurn<'turn>,
+        turn: TurnScope<'turn>,
         boundary: Boundary,
         cancellation: Option<ContentCancellation<'turn>>,
     ) -> SettledContent<'turn> {
@@ -209,7 +209,7 @@ impl Flat {
             )?,
         };
         Self::commit_cell_exit(held, cell, &exit)?;
-        let turn = FlatTurn::new(held);
+        let turn = TurnScope::new(held);
         let settled = self
             .locked(held)
             .expect("preflighted original Flat")
@@ -245,7 +245,7 @@ impl Flat {
             |held, cell| {
                 delete.check_recovery_withdrawal(held, self.id, owner)?;
                 self.check_recovery_exit(held, boundary.held, cell.id(), returning)?;
-                let turn = FlatTurn::new(held);
+                let turn = TurnScope::new(held);
                 let state = self.locked(held)?;
                 let (index, data) = state.decisions_and_data(boundary.held)?;
                 if data.disposition() != Residence::Candidate {
@@ -262,7 +262,7 @@ impl Flat {
                     Settlement::CandidateWithdrawal(delete),
                 )?;
                 Self::commit_cell_exit(held, cell, &exit)?;
-                let turn = FlatTurn::new(held);
+                let turn = TurnScope::new(held);
                 let state = self.locked(held).expect("preflighted original Flat");
                 let settled = state.finish_candidate_withdrawal(turn, boundary, cancellation);
                 let disposition = self.consume_maintained(held, exit, Some(settled));

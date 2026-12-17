@@ -133,7 +133,7 @@ impl<const N: usize> Queue<N> {
             .expect("preflighted queue");
         assert_eq!(state.front(original.queue()), Some(original.0));
         state.positions.entry_mut(original.0).claim(claim);
-        claim.request.publish(held, original, claim);
+        claim.request.publish(held, original);
     }
 
     pub(crate) fn discover_claim(&self, request: PullKey) -> Result<PullState, Error> {
@@ -194,7 +194,7 @@ impl<const N: usize> Queue<N> {
         result: PullOutcome,
     ) {
         let state = self.locked(held, message.queue()).expect("validated queue");
-        let (publication, _) =
+        let (publication, claim) =
             Self::claim_at(state, message.0, request).expect("preflighted original claim");
         match result {
             PullOutcome::Delivered => state.remove(message.0),
@@ -203,7 +203,7 @@ impl<const N: usize> Queue<N> {
                 *state.positions.entry_mut(message.0) = Message::Published(publication);
             }
         }
-        request.finish(held, message, result);
+        claim.finish(held, message, result);
     }
 
     fn claim_at(

@@ -76,12 +76,6 @@ pub struct ReceiveId {
     generation: Generation,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-struct Terms<Source, Permit> {
-    source: Source,
-    permit: Permit,
-}
-
 #[cfg(test)]
 #[path = "../../../../../tests/basis/cage/consent.rs"]
 mod tests;

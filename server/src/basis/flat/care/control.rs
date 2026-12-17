@@ -1,27 +1,27 @@
 //! Acting maintenance authority and projection of an original consent.
 
 use crate::basis::{
-    cage::consent::{Handle, IssueId, RECEIPT_PINS, RECEIPT_TURNS, Receiver},
+    cage::consent::{IssueId, RECEIPT_PINS, RECEIPT_TURNS},
     pend::{HoldingAccess, HoldingIdentity, Observe},
 };
 use crate::utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace};
 
 use super::super::{
-    Error, Flat, FlatId, FlatPermit, FlatRight, HeldAt, RecoveryHolding, RecoveryPermit,
+    Error, Flat, FlatId, FlatPermit, FlatRight, HeldAt, RecoveryHolding, RecoveryReference,
     RecoveryRole,
 };
-use super::CareRequestId;
+use super::{Admission, CareRequestId};
 
-/// A typed observation retained by the original logical consent.
+/// Acting grants and their observations have the same shape. Only the
+/// held form can enter a new operation or authorize a controlled exit.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(in crate::basis::flat) enum ControlObservation {
-    Ordinary(HoldingAccess<FlatPermit, Observe>),
-    Recovery(
-        Receiver<FlatId, RecoveryPermit, Handle<Observe>>,
-        IssueId,
-        HoldingIdentity,
-    ),
+pub(in crate::basis::flat) enum Authority<Ordinary, Grouped> {
+    Ordinary(Ordinary),
+    Recovery(Grouped, IssueId, HoldingIdentity),
 }
+
+pub(in crate::basis::flat) type ControlObservation =
+    Authority<HoldingAccess<FlatPermit, Observe>, RecoveryReference>;
 
 impl ControlObservation {
     pub(in crate::basis::flat) fn physical(self) -> HoldingIdentity {
@@ -41,13 +41,7 @@ impl ControlObservation {
 
 /// An actual held ordinary grant or a grouped holding in its original issue.
 #[derive(Clone, Copy)]
-pub struct CareControl(Authority);
-
-#[derive(Clone, Copy)]
-enum Authority {
-    Ordinary(HoldingAccess<FlatPermit>),
-    Recovery(RecoveryHolding, IssueId, HoldingIdentity),
-}
+pub struct CareControl(Authority<HoldingAccess<FlatPermit>, RecoveryHolding>);
 
 impl From<HoldingAccess<FlatPermit>> for CareControl {
     fn from(holding: HoldingAccess<FlatPermit>) -> Self {
@@ -72,20 +66,6 @@ impl CareControl {
     ) -> Result<Self, Error> {
         let identity = holding.holding_identity(held, issue, flat)?;
         Ok(Self(Authority::Recovery(holding, issue, identity)))
-    }
-
-    pub(in crate::basis::flat) fn ordinary_holding(self) -> Option<HoldingAccess<FlatPermit>> {
-        match self.0 {
-            Authority::Ordinary(holding) => Some(holding),
-            Authority::Recovery(..) => None,
-        }
-    }
-
-    pub(in crate::basis::flat) fn recovery_holding(self) -> Option<(RecoveryHolding, IssueId)> {
-        match self.0 {
-            Authority::Ordinary(_) => None,
-            Authority::Recovery(holding, issue, _) => Some((holding, issue)),
-        }
     }
 
     pub(in crate::basis::flat) fn reference(self) -> ControlObservation {
@@ -115,7 +95,7 @@ pub(in crate::basis::flat) fn ordinary(
 pub(super) fn recovery(
     held: &mut TurnAccess<'_>,
     flat: FlatId,
-    reference: Receiver<FlatId, RecoveryPermit, Handle<Observe>>,
+    reference: RecoveryReference,
     issue: IssueId,
 ) -> Result<ControlObservation, Error> {
     let identity = reference.holding_identity(held, issue, flat)?;
@@ -164,15 +144,27 @@ impl Flat {
         expected: HeldAt,
         control: CareControl,
     ) -> Result<(), Error> {
-        if let Some(ordinary) = control.ordinary_holding() {
-            let state = self.locked(held)?;
-            state.check_ordinary()?;
-            state.check_open()?;
-            return self.check_right(held, expected, ordinary.reference(), FlatRight::Maintain);
+        if matches!(control.0, Authority::Ordinary(_)) {
+            self.locked(held)?.admit_ordinary(Admission::Open)?;
         }
-        let (holding, issue) = control
-            .recovery_holding()
-            .expect("grouped maintenance role");
-        self.check_recovery_maintenance_access_locked(held, expected, &holding, issue)
+        self.check_maintenance_control(held, expected, control)
+    }
+
+    // Exit callers already checked the disposition-specific admission
+    // (release, conversion or reopen). Recheck the acting root in all cases.
+    pub(super) fn check_maintenance_control(
+        &self,
+        held: &mut TurnAccess<'_>,
+        expected: HeldAt,
+        control: CareControl,
+    ) -> Result<(), Error> {
+        match control.0 {
+            Authority::Ordinary(holding) => {
+                self.check_right(held, expected, holding.reference(), FlatRight::Maintain)
+            }
+            Authority::Recovery(holding, issue, _) => {
+                self.check_recovery_maintenance_access_locked(held, expected, &holding, issue)
+            }
+        }
     }
 }

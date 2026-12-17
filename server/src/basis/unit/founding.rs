@@ -10,7 +10,7 @@ use crate::{
         pend::{self, BranchRevoker, PendPool},
     },
     utils::{
-        identity::treaty::Generation,
+        identity::treaty::{Generation, LocalPosition, Outcome},
         sync::treaty::{TurnAccess, TurnLock, TurnPlan},
     },
 };
@@ -22,35 +22,27 @@ pub(in crate::basis) struct FoundingSeal(());
 /// and exists only for grants whose revoker must be collected separately.
 pub struct UnitRevocationSlot(TurnLock<Issuer>);
 
-struct Issuer {
-    generation: Option<Generation>,
-    state: ReceiptState,
-}
-
-enum ReceiptState {
-    Vacant,
-    Appointed,
-    Ready(BranchRevoker),
-}
+type Issuer = LocalPosition<Outcome<(), BranchRevoker>>;
 
 impl UnitRevocationSlot {
     pub const fn new() -> Self {
         Self(TurnLock::new(Issuer {
             generation: None,
-            state: ReceiptState::Vacant,
+            audience: (),
+            state: Outcome::Vacant,
         }))
     }
 
     fn appoint(&'static self) -> Result<Appointment, IssueError> {
         self.0
             .acquire(|issuer| {
-                if matches!(issuer.state, ReceiptState::Ready(_)) {
+                if matches!(issuer.state, Outcome::Ready(_)) {
                     return Err(IssueError::ReceiptUnavailable);
                 }
-                let generation =
-                    Generation::next(issuer.generation).ok_or(IssueError::IdentityExhausted)?;
-                issuer.generation = Some(generation);
-                issuer.state = ReceiptState::Appointed;
+                let generation = issuer
+                    .next_generation()
+                    .ok_or(IssueError::IdentityExhausted)?;
+                issuer.advance(generation, Outcome::Pending(()));
                 Ok(Appointment {
                     slot: self,
                     generation,
@@ -87,9 +79,7 @@ impl Appointment {
 
     fn check(self, held: &mut TurnAccess<'_>) -> Result<(), IssueError> {
         let issuer = held.access(&self.slot.0).ok_or(pend::Error::Protection)?;
-        if issuer.generation != Some(self.generation)
-            || !matches!(issuer.state, ReceiptState::Appointed)
-        {
+        if issuer.generation != Some(self.generation) || issuer.state.pending().is_none() {
             return Err(IssueError::ReceiptUnavailable);
         }
         Ok(())
@@ -97,7 +87,10 @@ impl Appointment {
 
     fn publish(self, held: &mut TurnAccess<'_>, revoker: BranchRevoker) {
         self.check(held).expect("preflighted issuer appointment");
-        held.access(&self.slot.0).expect("protected issuer").state = ReceiptState::Ready(revoker);
+        held.access(&self.slot.0)
+            .expect("protected issuer")
+            .state
+            .resolve(revoker);
     }
 }
 
@@ -213,17 +206,15 @@ impl UnitRevocationReceipt {
             .slot
             .0
             .acquire(|issuer| {
-                if issuer.generation != Some(self.0.generation)
-                    || !matches!(issuer.state, ReceiptState::Ready(_))
-                {
+                if issuer.generation != Some(self.0.generation) {
                     return Err(IssueError::ReceiptUnavailable);
                 }
-                let ReceiptState::Ready(revoker) =
-                    core::mem::replace(&mut issuer.state, ReceiptState::Vacant)
-                else {
-                    unreachable!("matched receipt");
-                };
-                Ok(revoker)
+                let mut revoker = None;
+                issuer.state.forget(|ready| {
+                    revoker = Some(ready);
+                    None
+                });
+                revoker.ok_or(IssueError::ReceiptUnavailable)
             })
             .map_err(pend::Error::from)?
     }

@@ -29,7 +29,7 @@ pub(super) enum Stage {
 }
 
 pub(super) struct Record {
-    pub generation: Option<NonZeroU64>,
+    generation: Option<NonZeroU64>,
     pub accepted: Option<Accepted>,
     fresh_owner: Option<(NonZeroU64, CageOwner)>,
     object: Option<(NonZeroU64, UnitPublication)>,
@@ -65,17 +65,6 @@ impl Record {
         }
         self.accepted.as_mut().expect("accepted request").stage = Stage::Published(receipt);
         receipt
-    }
-
-    #[inline(never)]
-    pub(super) fn accept(&mut self, request: &Request) {
-        assert!(self.accepted.is_none());
-        self.accepted = Some(Accepted {
-            request: *request,
-            // Preparation either installs its material in this same Turn or
-            // returns it before the cancellation tombstone becomes observable.
-            stage: Stage::Cancelled,
-        });
     }
 }
 
@@ -192,6 +181,34 @@ pub enum CreateStatus {
 }
 
 impl CreateKey {
+    /// A reserved Unit consumes this round even when the remaining preparation
+    /// fails. In that case Materials has already returned every reservation.
+    #[inline(never)]
+    pub(super) fn accept(
+        self,
+        record: &mut Record,
+        request: &Request,
+        materials: Result<Materials, Error>,
+    ) -> Result<Creation, Error> {
+        assert_eq!(record.generation, Some(self.generation));
+        assert!(record.accepted.is_none());
+        let (stage, result) = match materials {
+            Ok(materials) => {
+                let worker = NonZeroU64::MIN;
+                (
+                    Stage::Prepared { worker, materials },
+                    Ok(Creation::Prepared(PreparedUnit { key: self, worker })),
+                )
+            }
+            Err(error) => (Stage::Cancelled, Err(error)),
+        };
+        record.accepted = Some(Accepted {
+            request: *request,
+            stage,
+        });
+        result
+    }
+
     pub(super) fn check(self, record: &Record) -> Result<(), Error> {
         (record.generation == Some(self.generation))
             .then_some(())
@@ -280,17 +297,17 @@ impl CreateKey {
 #[must_use]
 pub struct PreparedUnit {
     pub(super) key: CreateKey,
-    pub(super) worker: NonZeroU64,
+    worker: NonZeroU64,
 }
 
 impl PreparedUnit {
-    pub(super) fn request<'a>(&self, record: &'a Record) -> Result<&'a Request, Error> {
+    pub(super) fn original<'a>(&self, record: &'a Record) -> Result<(&'a Request, UnitId), Error> {
         self.key.check(record)?;
         match &record.accepted {
             Some(Accepted {
                 request,
-                stage: Stage::Prepared { worker, .. },
-            }) if *worker == self.worker => Ok(request),
+                stage: Stage::Prepared { worker, materials },
+            }) if *worker == self.worker => Ok((request, materials.unit.id)),
             _ => Err(Error::Gone),
         }
     }

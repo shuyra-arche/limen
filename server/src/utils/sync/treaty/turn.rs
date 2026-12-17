@@ -5,6 +5,18 @@ use crate::utils::sync::turn::{
     TurnPlanError, TurnWorkspace, acquire,
 };
 
+/// The lifetime of a single acquired set, invariant across short reborrows.
+/// It grants no access and cannot substitute for checking the original
+/// participants or for keeping them unchanged until commit.
+#[derive(Clone, Copy)]
+pub(crate) struct TurnScope<'held>(PhantomData<fn(&'held ()) -> &'held ()>);
+
+impl<'held> TurnScope<'held> {
+    pub(crate) fn new(_: &TurnAccess<'held>) -> Self {
+        Self(PhantomData)
+    }
+}
+
 impl<T> TurnLock<T> {
     /// Recover an exclusively owned value with no outstanding Turn participants.
     pub(crate) fn into_inner(self) -> T {

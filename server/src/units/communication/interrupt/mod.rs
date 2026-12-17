@@ -82,7 +82,6 @@ pub struct InterruptSource<const N: usize> {
 }
 
 struct Binding {
-    generation: Generation,
     uses: [RegisteredUse; 2],
     hardware: Hardware,
 }
@@ -178,6 +177,16 @@ impl<const N: usize> InterruptSource<N> {
             self.number as usize,
             generation,
         )
+    }
+
+    // Binding IDs validated by this source name the original registered uses.
+    // Their target also supplies the generation for the next vacant position.
+    fn generation(&self, id: BindingId) -> Generation {
+        let (slot, generation) =
+            id.0.identity::<Self>(ptr::from_ref(self).addr(), Generation::FIRST)
+                .expect("original IRQ target");
+        assert_eq!(slot.index(), self.number as usize);
+        generation
     }
 
     /// Phase is an observation only. A branch can close before its sweep.

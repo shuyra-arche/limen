@@ -113,14 +113,14 @@ impl<T: Send + 'static> ObjectSlot<T> {
 
     /// The original constructor appoints both object construction and the
     /// entire preflighted founding group. No partial group result can escape.
-    pub(in crate::basis) fn publish_group<Permit, R, O, E: From<Error>>(
+    pub(in crate::basis) fn publish_group<'held, Permit, R, O, E: From<Error>>(
         &'static self,
         destination: Directory<'_>,
-        held: &mut TurnAccess<'_>,
+        held: &mut TurnAccess<'held>,
         grants: usize,
-        prepare: impl FnOnce(&mut TurnAccess<'_>, RootRef) -> Result<R, E>,
+        prepare: impl FnOnce(&mut TurnAccess<'held>, RootRef) -> Result<R, E>,
         complete: impl FnOnce(
-            &mut TurnAccess<'_>,
+            &mut TurnAccess<'held>,
             &mut crate::basis::pend::Founding<Permit>,
             RootRef,
             R,

@@ -51,6 +51,15 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
     assert_eq!(recovery.next_request(parent), Ok(first.request));
     recovery.requests[0] = Position::Occupied(make(first));
     assert_eq!(recovery.next_request(parent), Err(Error::Capacity));
+    assert_eq!(
+        nest.acknowledge_recovery(first, RecoveryDecision::Waiting),
+        Err(Error::State)
+    );
+    assert_eq!(
+        nest.acknowledge_recovery(first, RecoveryDecision::Cancelled),
+        Err(Error::State)
+    );
+    assert_eq!(nest.recovery_decision(first), Ok(RecoveryDecision::Waiting));
     let historical = nest.locate(parent);
     let successor = nest.locate(NestId {
         generation: next,
@@ -92,6 +101,10 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
     assert_eq!(
         nest.acknowledge_recovery(second, RecoveryDecision::Cancelled),
         Err(Error::Busy)
+    );
+    assert_eq!(
+        nest.cancel_recovery(second, TurnMode::Slow),
+        Ok(RecoveryDecision::Cancelled)
     );
     let mut plan = space.plan();
     plan.insert(&nest.state).unwrap();

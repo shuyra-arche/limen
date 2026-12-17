@@ -446,6 +446,7 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
     .unwrap();
     change(pool, parent, storage, |held| {
         let mut node = parent.pend.get(held)?;
+        assert_eq!(node.state.branch.detached_children, 0);
         let index = node.children();
         let first = index
             .next(&mut 0, super::index::EdgeState::Registered)
@@ -457,7 +458,7 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
     })
     .unwrap();
     assert_eq!(change(pool, next, extra, |held| next.resolve(held)), Ok(1));
-    revoke.revoke().unwrap();
+    let sweep = revoke.revoke().unwrap();
     assert_eq!(
         change(pool, next, extra, |held| next.resolve(held)),
         Err(Error::Revoked)
@@ -473,13 +474,29 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
         change(pool, independent, removed, |held| independent.resolve(held)),
         Ok(7)
     );
+    parent.release().unwrap();
+    assert!(
+        (0..3 * CHILDREN).any(|_| sweep.advance(TurnMode::Slow).unwrap() == SweepProgress::Settled)
+    );
+    let detached = || {
+        parent
+            .pend
+            .inspect(|node| Ok(node.state.branch.detached_children))
+            .unwrap()
+    };
+    assert_eq!(usize::from(detached()), CHILDREN);
     for (_, holding) in children.into_iter().skip(1) {
         holding.release().unwrap();
         reclaim(pool, holding.pend_id(), TurnMode::Slow).unwrap();
     }
+    assert_eq!(detached(), 1);
+    assert_eq!(
+        reclaim(pool, parent.pend_id(), TurnMode::Slow),
+        Err(Error::References)
+    );
     next.release().unwrap();
     reclaim(pool, next.pend_id(), TurnMode::Slow).unwrap();
-    parent.release().unwrap();
+    assert_eq!(detached(), 0);
     reclaim(pool, parent.pend_id(), TurnMode::Slow).unwrap();
     independent.release().unwrap();
     reclaim(pool, independent.pend_id(), TurnMode::Slow).unwrap();

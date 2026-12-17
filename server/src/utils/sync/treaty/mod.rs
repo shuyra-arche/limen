@@ -6,6 +6,8 @@ mod leaf;
 mod snap;
 mod turn;
 
+pub(crate) use turn::TurnScope;
+
 pub use super::{
     leaf::{LeafError, LeafLock},
     snap::{Observation, PublishError, SnapLock, Snapshot, SnapshotBusy},

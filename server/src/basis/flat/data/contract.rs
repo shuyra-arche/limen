@@ -66,6 +66,21 @@ impl RecoveryPermit {
 }
 
 impl RecoveryRole {
+    pub(super) fn check(
+        self,
+        held: &mut TurnAccess<'_>,
+        authority: &RecoveryHolding,
+        issue: IssueId,
+        flat: FlatId,
+        range: PageRange,
+    ) -> Result<(), Error> {
+        let actual = authority.resolve(held, issue, flat)?.role_in(flat, range)?;
+        if !actual.includes(self) {
+            return Err(Error::Scope);
+        }
+        Ok(())
+    }
+
     /// Content authority includes history. Discard requires an explicit grant.
     fn includes(self, required: Self) -> bool {
         self == required
@@ -166,12 +181,7 @@ impl Flat {
         range: PageRange,
     ) -> Result<IssueId, Error> {
         let issue = self.recovery_issue_locked(held)?;
-        let actual = authority
-            .resolve(held, issue, self.id)?
-            .role_in(self.id, range)?;
-        if !actual.includes(role) {
-            return Err(Error::Scope);
-        }
+        role.check(held, authority, issue, self.id, range)?;
         Ok(issue)
     }
 

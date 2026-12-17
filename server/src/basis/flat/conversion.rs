@@ -297,9 +297,7 @@ impl Flat {
                     if let Some(done) = receipt.check(held, operation)? {
                         return Ok(done);
                     }
-                    let state = self.locked(held)?;
-                    state.check_ordinary()?;
-                    state.check_open()?;
+                    self.locked(held)?.admit_ordinary(super::Admission::Open)?;
                     self.check_right(held, source.held, authority.reference(), FlatRight::Split)?;
                     original_plan.cell(held)?;
                     let state = self.locked(held)?;
@@ -337,7 +335,7 @@ impl Flat {
                         let (((slot, allocation), mapping), range) =
                             outputs.next().expect("preflighted output");
                         let cell = slot.publish(held, allocation, mapping);
-                        let turn = super::FlatTurn::new(held);
+                        let turn = super::TurnScope::new(held);
                         self.locked(held)
                             .expect("original Flat")
                             .publish_replacement(turn, range, cell)
@@ -418,9 +416,7 @@ impl Flat {
                     if let Some(done) = receipt.check(held, operation)? {
                         return Ok(done);
                     }
-                    let state = self.locked(held)?;
-                    state.check_ordinary()?;
-                    state.check_open()?;
+                    self.locked(held)?.admit_ordinary(super::Admission::Open)?;
                     for source in sources {
                         self.check_right(
                             held,
@@ -485,7 +481,7 @@ impl Flat {
                         unsafe { conversion::merge_material_many(held, originals) };
                     let [allocation] = unsafe { ready.commit(held, retired) };
                     let cell = slot.publish(held, allocation, mapping);
-                    let turn = super::FlatTurn::new(held);
+                    let turn = super::TurnScope::new(held);
                     let output = self
                         .locked(held)
                         .expect("original Flat")

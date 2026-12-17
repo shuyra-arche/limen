@@ -1,14 +1,14 @@
 //! Ordinary Slot maintenance admission, control and release.
 use super::{
-    CareId, CareMode, CareRequest, CareRequestId, CareResult, ControlObservation, Error, Flat,
-    FlatPermit, FlatRight, HeldAt, PAIR_MAINTENANCE_TURNS, control,
+    Admission, CareId, CareMode, CareRequest, CareRequestId, CareResult, ControlObservation, Error,
+    Flat, FlatPermit, FlatRight, HeldAt, PAIR_MAINTENANCE_TURNS, Succession, control,
 };
 use crate::basis::{
     cell::{CellReturn, UseId},
     flat::slot::reference::SlotPlan,
     pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, Observe},
 };
-use crate::utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace};
+use crate::utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace};
 
 impl Flat {
     fn ordinary_controllers(
@@ -21,9 +21,7 @@ impl Flat {
         if expected.flat != self.id {
             return Err(Error::Scope);
         }
-        let state = self.locked(held)?;
-        state.check_ordinary()?;
-        state.check_open()?;
+        self.locked(held)?.admit_ordinary(Admission::Open)?;
         self.check_right(held, expected, current.reference(), FlatRight::Maintain)?;
         self.check_right(held, expected, successor, FlatRight::Maintain)?;
         Ok((
@@ -63,6 +61,26 @@ impl Flat {
 }
 
 impl Flat {
+    fn with_controllers<T>(
+        &self,
+        expected: HeldAt,
+        current: HoldingAccess<FlatPermit>,
+        successor: HoldingAccess<FlatPermit, Observe>,
+        mode: TurnMode,
+        request: impl FnOnce(&mut TurnPlan<'_, '_>),
+        apply: impl FnOnce(SlotPlan, &mut TurnAccess<'_>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let original = self.prepare_slot(expected)?;
+        let mut work = TurnWorkspace::<PAIR_MAINTENANCE_TURNS>::new();
+        let mut pins = [const { None }; 2 * HOLDING_PINS];
+        let mut plan = work.plan_with_pins(&mut pins);
+        original.plan(&mut plan);
+        current.plan(&mut plan)?;
+        successor.plan(&mut plan)?;
+        request(&mut plan);
+        plan.acquire(mode, |held| apply(original, held))?
+    }
+
     /// Prepay one exact request with a separate live successor root.
     /// The successor must accept this specific offer before freeze.
     pub fn prepare_maintenance(
@@ -74,17 +92,23 @@ impl Flat {
         request: &'static CareRequest,
         mode: TurnMode,
     ) -> Result<CareRequestId, Error> {
-        let original = self.prepare_slot(expected)?;
-        let mut work = TurnWorkspace::<PAIR_MAINTENANCE_TURNS>::new();
-        let mut pins = [const { None }; 2 * HOLDING_PINS];
-        let mut plan = work.plan_with_pins(&mut pins);
-        original.plan(&mut plan);
-        current.plan(&mut plan)?;
-        successor.plan(&mut plan)?;
-        request.plan(&mut plan);
-        plan.acquire(mode, |held| {
-            self.offer_maintenance_held(original, held, maintenance, current, successor, request)
-        })?
+        self.with_controllers(
+            expected,
+            current,
+            successor,
+            mode,
+            |plan| request.plan(plan),
+            |original, held| {
+                self.offer_maintenance_held(
+                    original,
+                    held,
+                    maintenance,
+                    current,
+                    successor,
+                    request,
+                )
+            },
+        )
     }
 
     pub fn accept_maintenance(
@@ -94,27 +118,7 @@ impl Flat {
         successor: HoldingAccess<FlatPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_slot_plan::<{ 3 + HOLDING_TURNS }, HOLDING_PINS, _>(
-            expected,
-            mode,
-            |plan| {
-                successor.plan(plan)?;
-                ticket.plan(plan);
-                Ok(())
-            },
-            |held, cell| {
-                let state = self.locked(held)?;
-                state.check_ordinary()?;
-                state.check_open()?;
-                self.check_right(held, expected, successor.reference(), FlatRight::Maintain)?;
-                Ok(ticket.accept(
-                    held,
-                    expected,
-                    cell.id(),
-                    control::ordinary(successor.reference()),
-                )?)
-            },
-        )
+        self.ordinary_succession(expected, ticket, successor, Succession::Accept, mode)
     }
 
     /// Freeze one complete Slot only with its original accepted request
@@ -127,17 +131,16 @@ impl Flat {
         mode: TurnMode,
     ) -> Result<CareId, Error> {
         let successor = control::maintenance_successor(ticket)?;
-        let original = self.prepare_slot(expected)?;
-        let mut work = TurnWorkspace::<PAIR_MAINTENANCE_TURNS>::new();
-        let mut pins = [const { None }; 2 * HOLDING_PINS];
-        let mut plan = work.plan_with_pins(&mut pins);
-        original.plan(&mut plan);
-        current.plan(&mut plan)?;
-        successor.plan(&mut plan)?;
-        ticket.plan(&mut plan);
-        plan.acquire(mode, |held| {
-            self.begin_maintenance_held(original, held, ticket, current, successor)
-        })?
+        self.with_controllers(
+            expected,
+            current,
+            successor,
+            mode,
+            |plan| ticket.plan(plan),
+            |original, held| {
+                self.begin_maintenance_held(original, held, ticket, current, successor)
+            },
+        )
     }
 
     /// Consume the pre-accepted succession only when the original round
@@ -150,6 +153,17 @@ impl Flat {
         successor: HoldingAccess<FlatPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
+        self.ordinary_succession(expected, ticket, successor, Succession::Takeover(id), mode)
+    }
+
+    fn ordinary_succession(
+        &self,
+        expected: HeldAt,
+        ticket: CareRequestId,
+        successor: HoldingAccess<FlatPermit>,
+        action: Succession,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
         self.with_slot_plan::<{ 3 + HOLDING_TURNS }, HOLDING_PINS, _>(
             expected,
             mode,
@@ -159,14 +173,13 @@ impl Flat {
                 Ok(())
             },
             |held, cell| {
-                let state = self.locked(held)?;
-                state.check_ordinary()?;
+                self.locked(held)?.admit_ordinary(action.admission())?;
                 self.check_right(held, expected, successor.reference(), FlatRight::Maintain)?;
-                self.takeover_held(
+                self.succeed_held(
                     held,
                     expected,
                     cell,
-                    id,
+                    action,
                     ticket,
                     control::ordinary(successor.reference()),
                 )
@@ -194,9 +207,7 @@ impl Flat {
                 Ok(())
             },
             |held, cell| {
-                let state = self.locked(held)?;
-                state.check_ordinary()?;
-                state.check_open()?;
+                self.locked(held)?.admit_ordinary(Admission::Open)?;
                 let exit = self.check_controlled_exit(
                     held,
                     expected,
@@ -239,8 +250,7 @@ impl Flat {
                 Ok(())
             },
             |held, cell| {
-                let state = self.locked(held)?;
-                state.check_ordinary()?;
+                self.locked(held)?.admit_ordinary(Admission::Existing)?;
                 self.check_right(held, expected, release.reference(), FlatRight::Release)?;
                 let prepaid = self.locked(held)?.original(expected)?.cell.prepaid_return();
                 receiver.check_disposition(held, cell.id(), prepaid)?;

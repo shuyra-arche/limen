@@ -124,6 +124,9 @@ impl Flat {
                 .acquire(|saved| ContentConfirmation::original(*saved, issue, spec, evidence))??;
             if original.is_some() {
                 self.check_recovery_role(authority, role, self.recovery_extent(), mode)?;
+                // Replays need the same issuer, even after it acknowledged
+                // this offer and reused its position for another generation.
+                issuer.check_owner(offer)?;
             }
             Ok(original)
         };
@@ -150,7 +153,7 @@ impl Flat {
             {
                 return Ok(original);
             }
-            let turn = crate::basis::flat::FlatTurn::new(held);
+            let turn = crate::basis::flat::TurnScope::new(held);
             let stable = cell.maintenance_phase(held, boundary.maintenance)?;
             let state = self.locked(held)?;
             if state.original(boundary.held)?.cell.id() != cell.id() {
@@ -161,22 +164,23 @@ impl Flat {
                 data.plan_prepare(index, turn, boundary.held, state.phase(), stable, spec)?;
             let origin = state.source()?.origin;
             let issue_plan = issuer.preflight(held, offer, source, terms, [accepted])?;
-            let (_, result) = issue_plan.publish(origin, IssueSeal(()), |held, issue, _| {
-                let state = self.locked(held).expect("preflighted content owner");
-                let (index, data) = state
-                    .decisions_and_data_mut(boundary.held)
-                    .expect("preflighted content and Slot");
-                let decision =
-                    data.publish_prepared(index, turn, boundary.held, preparation, issue);
-                let result = ContentConfirmationReceipt {
-                    issue,
-                    spec,
-                    decision,
-                    evidence,
-                };
-                *receipt.locked(held) = Some(result);
-                result
-            })?;
+            let (_, result) =
+                issue_plan.publish(held, origin, IssueSeal(()), |held, issue, _| {
+                    let state = self.locked(held).expect("preflighted content owner");
+                    let (index, data) = state
+                        .decisions_and_data_mut(boundary.held)
+                        .expect("preflighted content and Slot");
+                    let decision =
+                        data.publish_prepared(index, turn, boundary.held, preparation, issue);
+                    let result = ContentConfirmationReceipt {
+                        issue,
+                        spec,
+                        decision,
+                        evidence,
+                    };
+                    *receipt.locked(held) = Some(result);
+                    result
+                })?;
             Ok(result)
         })?
     }
@@ -246,11 +250,9 @@ impl Flat {
     ) -> Result<(), Error> {
         self.with_content_history(authority, mode, |state| {
             let phase = state.phase();
-            state.content_index_mut()?.acknowledge(expected, phase)?;
-            // A cancelled opening decision may still name an original live
-            // Slot. Detach only its exact link, not a newer decision or
-            // the independently retained current publication.
-            if let Ok(original) = state.original_mut(expected.spec.boundary.held)
+            // Only a lazily cancelled opening may need the original Slot.
+            if let Some(at) = state.content_index_mut()?.acknowledge(expected, phase)?
+                && let Ok(original) = state.original_mut(at)
                 && let Some(data) = original.data_mut()
             {
                 data.forget(expected.id);

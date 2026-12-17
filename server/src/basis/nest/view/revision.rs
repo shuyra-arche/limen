@@ -384,7 +384,7 @@ impl NestLocator<'static> {
             if progress == ViewProgress::Active
                 && let Some((ticket, receiver)) = completion
             {
-                receiver.complete(held, ticket, ProtectOutcome::Applied(ticket));
+                receiver.complete(held, ProtectOutcome::Applied(ticket));
             }
             Ok(progress)
         })?

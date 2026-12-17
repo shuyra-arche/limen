@@ -60,6 +60,12 @@ pub(crate) struct Request<Grant = Registration> {
 }
 
 impl Request<RegisteredUse> {
+    fn cancel_pending(&mut self) {
+        if self.decision == RecoveryDecision::Waiting {
+            self.decision = RecoveryDecision::Cancelled;
+        }
+    }
+
     pub(super) fn grant_locator(&self) -> Option<Registration> {
         self.grant.as_ref().map(RegisteredUse::locator)
     }
@@ -230,9 +236,7 @@ impl super::super::State {
         if original.grant_locator() != Some(grant) {
             return Err(Error::Scope);
         }
-        if original.decision == RecoveryDecision::Waiting {
-            original.decision = RecoveryDecision::Cancelled;
-        }
+        original.cancel_pending();
         Ok(true)
     }
 }
@@ -310,9 +314,8 @@ impl NestStorage {
         let state = held.access(&self.state).expect("original Nest");
         if let Some(r) = state.recovery.original_request_mut(id)
             && r.delivered
-            && r.decision == RecoveryDecision::Waiting
         {
-            r.decision = RecoveryDecision::Cancelled;
+            r.cancel_pending();
         }
     }
 
@@ -414,39 +417,7 @@ impl NestStorage {
         attempt: RecoveryAttempt,
         mode: TurnMode,
     ) -> Result<RecoveryDecision, Error> {
-        let grant = self
-            .state
-            .acquire(|state| Ok::<_, Error>(state.recovery.request(attempt)?.grant_locator()))??;
-        let mut space = TurnWorkspace::<3>::new();
-        let mut pins = [const { None }; 1];
-        let mut plan = space.plan_with_pins(&mut pins);
-        plan.insert(&self.state).expect("request");
-        if let Some(g) = grant {
-            g.plan_retirement(&mut plan).map_err(Error::Pend)?;
-        }
-        plan.acquire(mode, |held| {
-            let r = held
-                .access(&self.state)
-                .expect("request")
-                .recovery
-                .request(attempt)?;
-            if r.grant_locator() != grant {
-                return Err(Error::Busy);
-            }
-            if let Some(g) = grant {
-                g.unregister(held).map_err(Error::Pend)?;
-            }
-            let r = held
-                .access(&self.state)
-                .expect("request")
-                .recovery
-                .request_mut(attempt)?;
-            r.grant = None;
-            if r.decision == RecoveryDecision::Waiting {
-                r.decision = RecoveryDecision::Cancelled;
-            }
-            Ok(r.decision)
-        })?
+        self.settle_request(attempt, mode, None)
     }
 
     /// Withdraw the exact published Memo. The retained request still owns
@@ -472,6 +443,19 @@ impl NestStorage {
         attempt: RecoveryAttempt,
         original: RecoveryDecision,
     ) -> Result<(), Error> {
+        self.settle_request(attempt, TurnMode::Slow, Some(original))
+            .map(|_| ())
+    }
+
+    /// Both exits surrender the exact registration under the request Turn.
+    /// Only an acknowledgement of an unobserved terminal result returns
+    /// the position. Cancellation preserves an existing publication.
+    fn settle_request(
+        &self,
+        attempt: RecoveryAttempt,
+        mode: TurnMode,
+        acknowledge: Option<RecoveryDecision>,
+    ) -> Result<RecoveryDecision, Error> {
         let grant = self
             .state
             .acquire(|state| Ok::<_, Error>(state.recovery.request(attempt)?.grant_locator()))??;
@@ -482,28 +466,40 @@ impl NestStorage {
         if let Some(g) = grant {
             g.plan_retirement(&mut plan).map_err(Error::Pend)?;
         }
-        plan.acquire(TurnMode::Slow, |held| {
+        plan.acquire(mode, |held| {
             let r = held
                 .access(&self.state)
                 .expect("request")
                 .recovery
                 .request(attempt)?;
-            if original == RecoveryDecision::Waiting
-                || r.decision != original
-                || r.grant_locator() != grant
-            {
-                return Err(Error::State);
-            }
-            if r.observers != 0 {
+            let decision = r.decision;
+            if let Some(original) = acknowledge {
+                if original == RecoveryDecision::Waiting
+                    || decision != original
+                    || r.grant_locator() != grant
+                {
+                    return Err(Error::State);
+                }
+                if r.observers != 0 {
+                    return Err(Error::Busy);
+                }
+            } else if r.grant_locator() != grant {
                 return Err(Error::Busy);
             }
             if let Some(g) = grant {
                 g.unregister(held).map_err(Error::Pend)?;
             }
-            held.access(&self.state).expect("request").recovery.requests
-                [attempt.request.0.slot().index()] =
-                Position::Vacant(Some(attempt.request.0.generation()));
-            Ok(())
+            let recovery = &mut held.access(&self.state).expect("request").recovery;
+            if acknowledge.is_some() {
+                recovery.requests[attempt.request.0.slot().index()] =
+                    Position::Vacant(Some(attempt.request.0.generation()));
+                Ok(decision)
+            } else {
+                let r = recovery.request_mut(attempt).expect("retained request");
+                r.grant = None;
+                r.cancel_pending();
+                Ok(r.decision)
+            }
         })?
     }
 }

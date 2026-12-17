@@ -1,5 +1,5 @@
 //! The original consent and local holding under the recipient's Turn.
-use super::{IssueId, Offer, Outcome, Receive, ReceiveId, State, Terms, Use, reserve};
+use super::{IssueId, Offer, Outcome, Receive, ReceiveId, State, Use, reserve};
 use crate::basis::pend::Observe;
 use crate::basis::pend::{
     Error, HoldingAccess, HoldingIdentity, HoldingOwner, HoldingPosition, PendLocator, Position,
@@ -11,21 +11,24 @@ use crate::utils::{
 };
 use core::{any::TypeId, marker::PhantomData, ptr};
 
+/// The original issue fixes the source and every permit until withdrawal
+/// or publication. The recipient consents to exactly one member of it.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub struct Reservation<Source, Permit> {
+pub struct Member<Permit> {
     issue: IssueId,
     index: usize,
-    terms: Terms<Source, Permit>,
+    permit: PhantomData<Permit>,
 }
 
-pub struct Published<S> {
-    issue: IssueId,
-    index: usize,
+/// The issuer can forget its history first. The recipient still needs
+/// the original source and a weak root for independent revocation.
+pub struct Published<S, P> {
+    member: Member<P>,
     source: S,
     root: PendLocator,
 }
-type ReceiverState<S, P> = State<Reservation<S, P>, Published<S>, HoldingPosition>;
-pub type Target<S, P> = Receive<Reservation<S, P>, Published<S>, HoldingPosition>;
+type ReceiverState<S, P> = State<Member<P>, Published<S, P>, HoldingPosition>;
+pub type Target<S, P> = Receive<Member<P>, Published<S, P>, HoldingPosition>;
 
 impl<Source: Send + 'static, Permit: Copy + Send + Sync + 'static> HoldingOwner
     for Target<Source, Permit>
@@ -150,13 +153,11 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync + 'static> Target<Source
         let state = self.protected(held)?;
         consent.check(state)?;
         match state.state {
-            Outcome::Ready(Published { issue, .. })
-                if issue == consent.issue
-                    && !state.audience.as_ref().ok_or(Error::Receiver)?.is_vacant() =>
-            {
+            Outcome::Ready(Published { root, .. }) => {
+                self.project(state, root).map_err(|_| Error::Receiver)?;
                 Ok(Receiver {
                     owner: self,
-                    local: Handle(consent.id.generation, PhantomData),
+                    local: Handle(consent.generation, PhantomData),
                 })
             }
             _ => Err(Error::Receiver),
@@ -175,18 +176,26 @@ pub struct Receiver<Source: 'static, Permit: 'static, Local = ()> {
 #[derive(Clone, Copy)]
 pub struct Consent<Source: 'static, Permit: 'static> {
     position: &'static Target<Source, Permit>,
-    id: ReceiveId,
-    issue: IssueId,
-    index: usize,
+    generation: Generation,
+    member: Member<Permit>,
 }
 
 impl<Source, Permit> Consent<Source, Permit> {
     pub fn id(&self) -> ReceiveId {
-        self.id
+        ReceiveId {
+            slot: ptr::from_ref(self.position).addr(),
+            generation: self.generation,
+        }
     }
 
     fn check(&self, state: &ReceiverState<Source, Permit>) -> Result<(), Error> {
-        if state.generation != Some(self.id.generation) || matches!(state.state, Outcome::Vacant) {
+        let member = match state.state.use_result() {
+            Some(Use::Pending(member)) | Some(Use::Ready(Published { member, .. })) => member,
+            None => return Err(Error::Receiver),
+        };
+        if state.generation != Some(self.generation)
+            || !self.matches_role(member.issue, member.index)
+        {
             return Err(Error::Receiver);
         }
         Ok(())
@@ -212,10 +221,10 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync> Receiver<Source,
         plan.acquire(mode, |held| {
             offer.check_consent(held, index, source, permit)?;
             let position = self.owner.protected(held).expect("original receiver Turn");
-            let original = Reservation {
+            let original = Member {
                 issue: offer.id(),
                 index,
-                terms: Terms { source, permit },
+                permit: PhantomData,
             };
             let generation = match position.state {
                 Outcome::Vacant => reserve(position, original)?,
@@ -224,24 +233,19 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync> Receiver<Source,
                 }
                 _ => return Err(Error::Installed),
             };
-            Ok(self.consent_at(generation, original.issue, original.index))
+            Ok(self.consent_at(generation, original))
         })?
     }
 
     fn consent_at(
         &self,
         generation: Generation,
-        issue: IssueId,
-        index: usize,
+        member: Member<Permit>,
     ) -> Consent<Source, Permit> {
         Consent {
             position: self.owner,
-            id: ReceiveId {
-                slot: ptr::from_ref(self.owner).addr(),
-                generation,
-            },
-            issue,
-            index,
+            generation,
+            member,
         }
     }
 
@@ -249,14 +253,11 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync> Receiver<Source,
     /// identity after the immediate caller has lost the returned value.
     pub fn resume(&self) -> Result<Option<Consent<Source, Permit>>, Error> {
         Ok(self.owner.acquire(|state| {
-            let (issue, index) = match state.state {
-                Outcome::Pending(original) => (original.issue, original.index),
-                Outcome::Ready(Published { issue, index, .. }) => (issue, index),
-                Outcome::Vacant => return None,
-                Outcome::Closing(never) => match never {},
+            let member = match state.state.use_result()? {
+                Use::Pending(member) | Use::Ready(Published { member, .. }) => *member,
             };
             let generation = state.generation.expect("original receive generation");
-            Some(self.consent_at(generation, issue, index))
+            Some(self.consent_at(generation, member))
         })?)
     }
 
@@ -269,9 +270,7 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync> Receiver<Source,
         self.owner.acquire(|state| {
             consent.check(state)?;
             match state.state {
-                Outcome::Pending(reserved)
-                    if reserved.issue == consent.issue && reserved.index == consent.index =>
-                {
+                Outcome::Pending(_) => {
                     state.state = Outcome::Vacant;
                     Ok(())
                 }
@@ -503,11 +502,10 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync, Role>
         }
         match state.state {
             Outcome::Ready(Published {
-                issue,
+                member,
                 source,
                 root,
-                ..
-            }) => Ok((issue, source, root)),
+            }) => Ok((member.issue, source, root)),
             _ => Err(Error::Receiver),
         }
     }
@@ -584,7 +582,7 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync> Revoker<Source, Permi
 
 impl<Source, Permit> Consent<Source, Permit> {
     pub(super) fn matches_role(&self, issue: IssueId, index: usize) -> bool {
-        self.issue == issue && self.index == index
+        self.member.issue == issue && self.member.index == index
     }
 
     pub(super) fn same_position(&self, other: &Self) -> bool {
@@ -597,20 +595,10 @@ impl<Source, Permit> Consent<Source, Permit> {
 }
 
 impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync> Consent<Source, Permit> {
-    pub(super) fn check_publication(
-        &self,
-        held: &mut TurnAccess<'_>,
-        source: Source,
-        permit: Permit,
-    ) -> Result<(), Error> {
+    pub(super) fn check_publication(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let position = self.position.protected(held)?;
         self.check(position)?;
-        if !matches!(position.state, Outcome::Pending(reserved)
-        if reserved == Reservation {
-            issue: self.issue,
-            index: self.index,
-            terms: Terms { source, permit },
-        }) {
+        if !matches!(position.state, Outcome::Pending(_)) {
             return Err(Error::Receiver);
         }
         position
@@ -636,8 +624,7 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Eq + Send + Sync> Consent<Source, 
     ) {
         let state = self.position.protected(held).expect("joint receiver Turn");
         state.state.resolve(Published {
-            issue: self.issue,
-            index: self.index,
+            member: self.member,
             source,
             root: root.installed(),
         });

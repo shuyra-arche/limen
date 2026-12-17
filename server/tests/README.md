@@ -385,8 +385,12 @@ reassignment. Each rendezvous keeps its own ten-second deadline.
 
 The rooted Kernel Fund test reserves wall time for six occupancies and
 the 250 ms Tock wait. Each occupancy has a 260 ms ceiling. The 800 ms
-charged quota applies across the entire period. After Tock, the final
-entry must still satisfy the 20 ms Start and 120 ms stop margins.
+charged quota applies across the entire period. The comparison reserves
+160 ms of each ceiling for the stop, including restoration of the kernel
+root when the timer becomes pending on the target. After Tock, the final
+entry must still satisfy the 20 ms Start and full stop margins. The guest
+checks zero excess at every settlement and again when the period closes.
+The separate User Fund retains its own 120 ms stop margin.
 
 For each two-hart panic image, `machine-observer --test runtime-terminal` checks
 the linked stack sizes, alignment and disjoint ranges. It runs the same ELF

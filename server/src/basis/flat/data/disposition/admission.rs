@@ -1,6 +1,6 @@
 //! Real closed Candidate publication and exact Recoverable disposition exits.
 
-use crate::basis::flat::FlatTurn;
+use crate::basis::flat::TurnScope;
 use metal::model::ByteRange;
 
 use crate::basis::flat::data::{
@@ -22,7 +22,7 @@ impl Flat {
         held: &mut TurnAccess<'turn>,
         boundary: Boundary,
     ) -> Result<Option<ContentCancellation<'turn>>, Error> {
-        let turn = FlatTurn::new(held);
+        let turn = TurnScope::new(held);
         let state = self.locked(held)?;
         let slot = state.original(boundary.held)?;
         if slot.residence().is_none() {
@@ -40,7 +40,7 @@ impl Flat {
         cancellation: Option<ContentCancellation<'turn>>,
     ) {
         if let Some(cancellation) = cancellation {
-            let turn = FlatTurn::new(held);
+            let turn = TurnScope::new(held);
             let (index, data) = self
                 .locked(held)
                 .expect("preflighted original Flat")
@@ -132,7 +132,7 @@ impl Flat {
                     CareResult::Opened,
                 )?;
                 Self::commit_cell_exit(held, cell, &exit)?;
-                let turn = FlatTurn::new(held);
+                let turn = TurnScope::new(held);
                 let state = self.locked(held).expect("preflighted original Flat");
                 let (index, data) = state
                     .decisions_and_data_mut(boundary.held)
