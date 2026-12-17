@@ -193,6 +193,12 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
         free
     }
 
+    /// Local namespace for index lookups. Owners still check the original
+    /// external identity before accepting a record.
+    pub(crate) fn scope(&self) -> Scope {
+        self.scope
+    }
+
     /// Reuse settled storage only by advancing its original namespace.
     /// Unrelated or earlier scopes must not compare greater.
     pub(crate) fn advance_empty_scope(&mut self, scope: Scope) -> Result<(), InitializeError>

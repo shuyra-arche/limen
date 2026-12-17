@@ -47,9 +47,10 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
         grant: None,
         observers: 0,
     };
-    let entry = &mut nest.state.get_mut().recovery.requests[0];
-    entry.current = Some(make(first));
-    entry.generation = Some(first.request.0.generation());
+    let recovery = &mut nest.state.get_mut().recovery;
+    assert_eq!(recovery.next_request(parent), Ok(first.request));
+    recovery.requests[0].request = Position::Occupied(make(first));
+    assert_eq!(recovery.next_request(parent), Err(Error::Capacity));
     let historical = nest.locate(parent);
     let successor = nest.locate(NestId {
         generation: next,
@@ -81,35 +82,65 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
             state.recovery().request_snapshot(second).unwrap().observers,
             1
         );
+    })
+    .unwrap();
+
+    assert_eq!(
+        nest.cancel_recovery(second, TurnMode::Slow),
+        Ok(RecoveryDecision::Cancelled)
+    );
+    assert_eq!(
+        nest.acknowledge_recovery(second, RecoveryDecision::Cancelled),
+        Err(Error::Busy)
+    );
+    let mut plan = space.plan();
+    plan.insert(&nest.state).unwrap();
+    plan.acquire(TurnMode::Slow, |held| {
         nest.release_recovery_observation(held, first);
         let state = held.access(&nest.state).unwrap();
         assert_eq!(
             state.recovery().request_snapshot(second).unwrap().observers,
             0
         );
-        let replacement = RecoveryAttempt {
-            request: RecoveryRequestId(Key::new(parent, slot, next)),
-            ..first
-        };
-        let entry = &mut state.recovery.requests[0];
-        entry.generation = Some(next);
-        entry.current = Some(make(replacement));
-        assert!(matches!(
-            state.recovery().request_snapshot(first),
-            Err(Error::Gone)
-        ));
-        assert!(matches!(
-            state.recovery.original_request_mut(first.request),
-            Err(Error::Gone)
-        ));
-        assert_eq!(
-            state
-                .recovery()
-                .request_snapshot(replacement)
-                .unwrap()
-                .attempt,
-            replacement
-        );
     })
     .unwrap();
+    nest.acknowledge_recovery(second, RecoveryDecision::Cancelled)
+        .unwrap();
+    assert!(historical.recovery_request_at(0).unwrap().is_none());
+
+    // Reuse advances the original request, not the retried attempt.
+    let replacement = RecoveryAttempt {
+        request: RecoveryRequestId(Key::new(parent, slot, next)),
+        ..first
+    };
+    let recovery = &mut nest.state.get_mut().recovery;
+    assert_eq!(recovery.next_request(parent), Ok(replacement.request));
+    recovery.requests[0].request = Position::Occupied(make(replacement));
+    assert!(recovery.original_request_mut(first.request).is_none());
+    assert_eq!(nest.recovery_decision(first), Err(Error::Gone));
+    assert_eq!(
+        nest.acknowledge_recovery(second, RecoveryDecision::Cancelled),
+        Err(Error::Gone)
+    );
+    nest.cancel_original_request(first.request).unwrap();
+    assert_eq!(
+        nest.recovery_decision(replacement),
+        Ok(RecoveryDecision::Waiting)
+    );
+}
+
+#[test]
+fn exhausted_request_identity_skips_only_its_own_position() {
+    let parent = NestId {
+        scope: 1,
+        generation: Generation::FIRST,
+    };
+    let mut recovery = super::super::RecoveryState::new();
+    recovery.requests = &mut Box::leak(Box::new(RecoveryRequests::<2>::new())).0;
+    recovery.requests[0].request = Position::Vacant(Some(Generation::LAST));
+    let available = recovery.next_request(parent).unwrap();
+    assert_eq!(available.0.slot().index(), 1);
+    assert_eq!(available.0.generation(), Generation::FIRST);
+    recovery.requests[1].request = Position::Vacant(Some(Generation::LAST));
+    assert_eq!(recovery.next_request(parent), Err(Error::Capacity));
 }

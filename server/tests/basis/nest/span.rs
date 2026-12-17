@@ -112,3 +112,51 @@ fn guard_occupies_the_span_but_never_authorizes_a_leaf() {
     spans.settle(id).unwrap();
     assert_eq!(spans.conflict(whole), None);
 }
+
+#[test]
+fn blocked_retirement_keeps_its_range_and_advances_past_reused_slots() {
+    let mut spans = SpanIndex::new(Box::leak(Box::new(SpanStorage::<3>::new()))).unwrap();
+    let nest = NestId {
+        scope: 1,
+        generation: Generation::FIRST,
+    };
+    let range =
+        |start, end| NestRange::new(NestAddress::new(start), NestAddress::new(end)).unwrap();
+    let left = range(4096, 8192);
+    let middle = range(8192, 12288);
+    let right = range(12288, 16384);
+    // Issue out of address order so a slot cursor would choose a different record.
+    let b = spans.reserve(nest, middle).unwrap();
+    let a = spans.reserve(nest, left).unwrap();
+    let c = spans.reserve(nest, right).unwrap();
+    spans.bind_source(a, 0);
+    spans.close(a).unwrap();
+    assert_eq!(
+        spans.next_retirement(),
+        Some((a, SpanPhase::Shutting, left))
+    );
+    assert_eq!(spans.settle(a), Err(Error::Busy));
+    assert_eq!(spans.reserve(nest, left), Err(Error::Conflict));
+    assert_eq!(spans.next_retirement(), Some((b, SpanPhase::Open, middle)));
+    spans.close(b).unwrap();
+    spans.settle(b).unwrap();
+    let replacement = spans.reserve(nest, middle).unwrap();
+    assert_ne!(b, replacement);
+    assert_eq!(spans.close(b), Err(Error::Gone));
+    assert_eq!(spans.next_retirement(), Some((c, SpanPhase::Open, right)));
+    assert_eq!(
+        spans.next_retirement(),
+        Some((a, SpanPhase::Shutting, left))
+    );
+    spans.withdraw_source(a, 0);
+    spans.settle(a).unwrap();
+    assert_eq!(
+        spans.next_retirement(),
+        Some((replacement, SpanPhase::Open, middle))
+    );
+    for id in [replacement, c] {
+        spans.close(id).unwrap();
+        spans.settle(id).unwrap();
+    }
+    assert_eq!(spans.next_retirement(), None);
+}

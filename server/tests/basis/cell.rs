@@ -532,3 +532,53 @@ fn pooled_cell_derivation_rechecks_the_original_range_audience_and_ancestry() {
     funding.finish();
     assert_eq!(allowance.balance(), Ok(before));
 }
+
+#[test]
+fn reused_preparation_rechecks_the_original_use_and_its_own_holding() {
+    crate::utils::sync::local::supply::<12>();
+    let allowance = cell_allowance();
+    let before = allowance.balance().unwrap();
+    let fixture = Fixture::publish(ordinary_slot(), &allowance);
+    let funding = fund_pend_pool();
+    let first = fixture.grant(funding.supply);
+    let second = fixture.grant(funding.supply);
+    let receiver = Box::leak(Box::new(UseReceiver::new()));
+    let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
+    let request = UseRequest::for_direct_bytes(fixture.consumer, Rights::READ);
+    let check = |candidate: &UseCandidate| {
+        let mut workspace = TurnWorkspace::<{ 2 + pend::HOLDING_TURNS }>::new();
+        let mut pins = [const { None }; pend::HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
+        candidate.plan_access(&mut plan).unwrap();
+        plan.acquire(TurnMode::Fast, |held| {
+            candidate.check_prepared(held, candidate.audience)
+        })
+        .unwrap()
+    };
+    let old = receiver
+        .prepare(first.1, range, request, TurnMode::Fast)
+        .unwrap();
+    let stale = receiver.discover_access(old).unwrap();
+    receiver.cancel(old, TurnMode::Fast).unwrap();
+
+    // Reuse the same receiver, Cell position, range and audience. The old
+    // source remains live but can no longer authorize this preparation.
+    let current = receiver
+        .prepare(second.1, range, request, TurnMode::Fast)
+        .unwrap();
+    assert_ne!(current, old);
+    assert_eq!(current.0.slot(), old.0.slot());
+    assert_eq!(check(&stale), Err(Error::Scope));
+    let candidate = receiver.discover_access(current).unwrap();
+    assert_eq!(check(&candidate), Ok(candidate.audience));
+
+    second.1.release().unwrap();
+    assert_eq!(check(&candidate), Err(Error::Pend(pend::Error::Exhausted)));
+    second.0.reclaim(TurnMode::Fast).unwrap();
+    assert_eq!(receiver.cancel(old, TurnMode::Fast), Err(Error::Scope));
+    assert_eq!(receiver.observe(), Ok(Some(current)));
+    receiver.cancel(current, TurnMode::Fast).unwrap();
+    fixture.finish(&[first]);
+    funding.finish();
+    assert_eq!(allowance.balance(), Ok(before));
+}

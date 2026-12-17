@@ -12,6 +12,7 @@ pub(crate) mod identity;
 mod memo;
 mod qualification;
 pub(crate) mod recovery;
+mod region;
 mod span;
 pub(crate) mod view;
 

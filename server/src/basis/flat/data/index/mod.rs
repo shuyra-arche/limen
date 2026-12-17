@@ -29,7 +29,6 @@ impl<const CAPACITY: usize> Default for ContentStorage<CAPACITY> {
 }
 
 pub(in crate::basis::flat) struct ContentIndex {
-    flat: FlatId,
     records: GenerationTable<'static, FlatId, Record>,
     retained: usize,
 }
@@ -43,7 +42,6 @@ impl ContentIndex {
             return Err(ContentError::Capacity);
         }
         Ok(Self {
-            flat,
             records: GenerationTable::new(flat, &mut storage.records)
                 .map_err(|_| ContentError::Capacity)?,
             retained: 0,
@@ -61,14 +59,14 @@ impl ContentIndex {
         held: HeldAt,
         boundary: Boundary,
     ) -> Result<(), ContentError> {
-        if held != boundary.held || !held.in_scope(self.flat) {
+        if held != boundary.held || !held.in_scope(self.records.scope()) {
             return Err(ContentError::Scope);
         }
         Ok(())
     }
 
     pub(super) fn original(&self, id: DecisionId) -> Result<&Record, ContentError> {
-        if id.0.scope() != self.flat {
+        if id.0.scope() != self.records.scope() {
             return Err(ContentError::Scope);
         }
         self.records.get(id.0).ok_or(ContentError::Gone)

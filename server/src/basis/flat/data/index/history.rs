@@ -41,10 +41,10 @@ impl ContentIndex {
         const MAX_SLOTS: usize = 16;
         let capacity = self.records.capacity();
         let cursor = cursor.unwrap_or(ContentHistoryCursor {
-            flat: self.flat,
+            flat: self.records.scope(),
             next: 0,
         });
-        if cursor.flat != self.flat || cursor.next > capacity {
+        if cursor.flat != self.records.scope() || cursor.next > capacity {
             return Err(ContentError::Scope);
         }
         let end = cursor
