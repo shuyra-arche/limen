@@ -255,30 +255,39 @@ fn two_configurators_compete_then_retire_and_rebind() {
     };
     let original = holdings();
     let barrier = Barrier::new(2);
+    let left = || (f.cage(), f.control);
+    let right = || (CageSource::from_owner(&peer), alias);
     let bind = |control| {
         local::supply::<32>();
         barrier.wait();
-        // Planning a shared ancestor can return Busy before the joint
-        // commit. Retry only that transient outcome with the same inputs.
-        use crate::utils::sync::treaty::TurnAcquireError::Busy;
-        for _ in 0..128 {
-            match f.irq.bind(control, f.tick, f.root, Slow) {
-                Err(
-                    Error::Acquire(Busy)
-                    | Error::Source(
-                        SourceError::Acquire(Busy) | SourceError::Pend(pend::Error::Acquire(Busy)),
-                    ),
-                ) => thread::yield_now(),
-                result => return result,
-            }
-        }
-        panic!("shared source remained busy")
+        f.irq.bind(control, f.tick, f.root, Slow)
     };
     let (a, b) = thread::scope(|scope| {
-        let first = scope.spawn(|| bind((f.cage(), f.control)));
-        let second = scope.spawn(|| bind((CageSource::from_owner(&peer), alias)));
+        let first = scope.spawn(|| bind(left()));
+        let second = scope.spawn(|| bind(right()));
         (first.join().unwrap(), second.join().unwrap())
     });
+
+    // Planning can report a busy shared ancestor before the other
+    // configurator runs to completion. Check both initial effects, then
+    // retry each such refusal exactly once after both Turns have exited.
+    let committed = usize::from(a.is_ok()) + usize::from(b.is_ok());
+    assert!(committed <= 1);
+    assert_eq!(f.edges.capacity().unwrap().free, free - 2 * committed);
+    assert_eq!(holdings(), original + committed);
+    let settle = |control, result| {
+        use crate::utils::sync::treaty::TurnAcquireError::Busy;
+        match result {
+            Err(
+                Error::Acquire(Busy)
+                | Error::Source(
+                    SourceError::Acquire(Busy) | SourceError::Pend(pend::Error::Acquire(Busy)),
+                ),
+            ) => f.irq.bind(control, f.tick, f.root, Slow),
+            result => result,
+        }
+    };
+    let (a, b) = (settle(left(), a), settle(right(), b));
     let id = match (a, b) {
         (Ok(id), Err(Error::Occupied)) | (Err(Error::Occupied), Ok(id)) => id,
         other => panic!("unexpected bind results {other:?}"),
