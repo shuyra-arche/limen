@@ -1,7 +1,7 @@
 //! Observation rechecks the surviving native view. The incoming Cell
 //! preparation stays with its original owner when no new view is installed.
+use super::super::MemoId;
 use super::super::{Error, NestLocator, NestStorage, RecoveryAttempt, RecoveryDecision, ViewPhase};
-use super::super::{MemoId, Placement};
 use crate::basis::{
     nest::view::{VIEW_PINS, VIEW_TURNS},
     pend::{CHAIN_TURNS, HOLDING_PINS},
@@ -88,7 +88,7 @@ impl NestStorage {
             let (source, extent) = state.checked_recovery_extent(terms)?;
             let m = state.address.memos.original(memo)?;
             if !m.admits_project()
-                || m.placement != Placement::Reserved(terms.span)
+                || m.placement(&state.address.spans) != Some(terms.span)
                 || m.range != extent.range
             {
                 return Ok(None);
@@ -142,7 +142,7 @@ impl super::super::State {
     > {
         let original = self.address.memos.original(memo)?;
         if !original.admits_project()
-            || original.placement != Placement::Reserved(span)
+            || original.placement(&self.address.spans) != Some(span)
             || original.target(&self.views) != target
         {
             return Err(Error::Conflict);
@@ -172,7 +172,7 @@ impl NestLocator<'static> {
     ) -> Result<bool, Error> {
         held.access(self.state())
             .expect("original Nest")
-            .original_view(id)?;
+            .retained_view(id)?;
         Ok(self.recovery_ceiling(id.memo(), held)?.is_some())
     }
 
@@ -183,7 +183,7 @@ impl NestLocator<'static> {
     ) -> Result<Option<crate::basis::cell::Rights>, Error> {
         let state = held.access(self.state()).expect("original Nest");
         let map = state.address.memos.original(id)?;
-        let Placement::Reserved(span) = map.placement else {
+        let Some(span) = map.placement(&state.address.spans) else {
             return Err(Error::State);
         };
         let bond = state.recovery_for(span)?;
@@ -223,7 +223,7 @@ impl super::super::State {
     ) -> Result<(), Error> {
         self.address.allows_new_effect(range)?;
         if let Some((id, memo)) = self.address.memos.at(terms.address) {
-            if memo.placement != super::super::Placement::Reserved(terms.span)
+            if memo.placement(&self.address.spans) != Some(terms.span)
                 || memo.range != range
                 || !memo.admits_project()
                 || self.at_endpoints(id, terms.deck)?.is_some()

@@ -11,7 +11,7 @@ use {
             },
             flat::RecoveryWindow,
             nest::{
-                CustodyPosition, DeckLocator, DeckPermit, Error, MemoSource, Placement, Progress,
+                CustodyPosition, DeckLocator, DeckPermit, Error, MemoSource, Progress,
                 ProjectRequest, ProtectCompletion, ProtectId, ProtectRequest, Qualification,
                 RecoveryAttempt, RecoveryDecision, RecoveryInput, SpanId, ViewId, ViewPhase,
                 ViewProgress,
@@ -227,7 +227,7 @@ impl Custody<'_, '_> {
     /// Processor scope, not a remote or device translation.
     pub unsafe fn map(
         &mut self,
-        placement: impl Into<Placement>,
+        placement: impl Into<Option<SpanId>>,
         address: InternalAddress,
         receiver: &'static UseReceiver,
         access: UseId,
@@ -247,7 +247,7 @@ impl Custody<'_, '_> {
 
     pub(crate) unsafe fn map_checked<const TURNS: usize, const PINS: usize>(
         &mut self,
-        placement: Placement,
+        placement: Option<SpanId>,
         address: InternalAddress,
         receiver: &'static UseReceiver,
         access: UseId,
@@ -334,7 +334,7 @@ impl Custody<'_, '_> {
 /// The Cell preparation, selected logical range and original Span grant discovered
 /// before taking the joint Turn. Publication revalidates all three under protection.
 pub(crate) struct MapInput {
-    placement: Placement,
+    placement: Option<SpanId>,
     range: NestRange,
     access: cell::UseCandidate,
     leaf: metal::memory::mmu::treaty::LeafAccess,
@@ -348,7 +348,7 @@ pub(crate) struct MapInput {
 impl Editor<'_, '_, '_> {
     pub(crate) fn map_input(
         &self,
-        placement: Placement,
+        placement: Option<SpanId>,
         address: InternalAddress,
         receiver: &'static UseReceiver,
         access: UseId,
@@ -372,8 +372,8 @@ impl Editor<'_, '_, '_> {
             }
             state.prepare_memo(binding.deck())?;
             let authorization = match placement {
-                Placement::Reserved(span) => state.address().span_authorization(span)?,
-                Placement::Standalone => None,
+                Some(span) => state.address().span_authorization(span)?,
+                None => None,
             };
             let custody = state
                 .custody_position(binding.deck())?
@@ -486,7 +486,7 @@ impl Editor<'_, '_, '_> {
             |held| {
                 root.installed().ok_or(Error::Scope)?;
                 if let Some(source) = source {
-                    let Placement::Reserved(span) = candidate.placement else {
+                    let Some(span) = candidate.placement else {
                         return Err(Error::Scope);
                     };
                     let interval = held
@@ -521,7 +521,7 @@ impl Editor<'_, '_, '_> {
 
     pub(crate) unsafe fn map_checked<const TURNS: usize, const PINS: usize>(
         &mut self,
-        placement: Placement,
+        placement: Option<SpanId>,
         address: InternalAddress,
         receiver: &'static UseReceiver,
         access: UseId,
@@ -780,7 +780,7 @@ impl Editor<'_, '_, '_> {
                             return Err(Error::Scope);
                         }
                         if let Some(publish) = publish {
-                            let Placement::Reserved(span) = relation.placement else {
+                            let Some(span) = relation.placement else {
                                 return Err(Error::Scope);
                             };
                             if span != publish.span {
@@ -1110,7 +1110,7 @@ impl Editor<'_, '_, '_> {
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         let candidate = self.map_input(
-            Placement::Reserved(work.span),
+            Some(work.span),
             address,
             receiver,
             work.input.access,

@@ -10,13 +10,13 @@ use crate::{
     },
 };
 
-use super::{Error, MemoId, Placement, ViewId};
+use super::{Error, MemoId, SpanId, ViewId};
 
 /// All views of this original address relation have settled.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MemoRetired {
     pub memo: MemoId,
-    pub placement: Placement,
+    pub placement: Option<SpanId>,
     pub range: NestRange,
 }
 

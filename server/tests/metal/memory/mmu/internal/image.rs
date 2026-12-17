@@ -163,7 +163,7 @@ pub(crate) unsafe fn check(
     let access = fixture.access.prepare(grant, bytes, request, Fast).unwrap();
     let id = unsafe {
         owner.map(
-            nest::Placement::Standalone,
+            None,
             InternalAddress::new(address),
             &fixture.access,
             access,

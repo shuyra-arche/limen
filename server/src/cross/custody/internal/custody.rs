@@ -401,7 +401,7 @@ impl NestStorage {
 }
 
 use crate::basis::cell::table::TableError;
-use crate::basis::nest::{Placement, SpanId};
+use crate::basis::nest::SpanId;
 use metal::memory::mmu::internal::{OwnedTable, PAGE_BYTES};
 use metal::memory::mmu::table::TableId;
 use {
@@ -493,7 +493,7 @@ impl Custody<'_, '_> {
 
     fn check_layout(
         &self,
-        placement: Placement,
+        placement: Option<SpanId>,
         range: NestRange,
         mode: TurnMode,
     ) -> Result<(), Error> {
@@ -501,7 +501,7 @@ impl Custody<'_, '_> {
         if self.payload.root.has_pending_edit() {
             return Err(Error::Table(TableError::State));
         }
-        if placement == Placement::Standalone
+        if placement.is_none()
             && !self
                 .payload
                 .root
@@ -515,7 +515,7 @@ impl Custody<'_, '_> {
 
     fn check_supply(
         &self,
-        placement: Placement,
+        placement: Option<SpanId>,
         range: NestRange,
         mode: TurnMode,
     ) -> Result<(), Error> {
@@ -527,9 +527,9 @@ impl Custody<'_, '_> {
             if state.nest(self.id())?.phase == Phase::Draining {
                 return Err(Error::Shut);
             }
-            placement.check(state, self.id(), range)?;
+            state.check_placement(self.id(), placement, range)?;
             state.address().allows_new_effect(range)?;
-            if placement == Placement::Standalone {
+            if placement.is_none() {
                 state.check_reservation(range)?;
             }
             Ok::<(), Error>(())
@@ -567,7 +567,7 @@ impl Custody<'_, '_> {
     /// Locate the next real missing table for this admissible address range.
     pub fn missing_table(
         &self,
-        placement: impl Into<Placement>,
+        placement: impl Into<Option<SpanId>>,
         address: InternalAddress,
         mode: TurnMode,
     ) -> Result<Option<usize>, Error> {
@@ -595,7 +595,7 @@ impl Custody<'_, '_> {
     /// retirement under the admitted local control.
     pub unsafe fn supply_paths(
         &mut self,
-        placement: impl Into<Placement>,
+        placement: impl Into<Option<SpanId>>,
         range: NestRange,
         roots: &[(&'static OwnedTable<CellPage>, TableId)],
         mode: TurnMode,

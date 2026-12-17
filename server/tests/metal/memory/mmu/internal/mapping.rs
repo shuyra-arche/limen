@@ -574,7 +574,7 @@ unsafe fn check_translations(
     assert!(
         owner
             .missing_table(
-                nest::Placement::Standalone,
+                None,
                 InternalAddress::new(address),
                 Fast
             )
@@ -590,7 +590,7 @@ unsafe fn check_translations(
         .unwrap();
     assert_eq!(
         owner.missing_table(
-            nest::Placement::Standalone,
+            None,
             InternalAddress::new(address),
             Fast
         ),
@@ -763,7 +763,7 @@ unsafe fn check_translations(
     owner.finish_release_span(span).unwrap();
     unsafe {
         owner.supply_paths(
-            nest::Placement::Standalone,
+            None,
             limen_server::basis::nest::logical_range(extent),
             roots,
             Fast,
@@ -772,14 +772,14 @@ unsafe fn check_translations(
     .unwrap();
     for address in [virtual_address, last_address] {
         assert_eq!(
-            owner.missing_table(nest::Placement::Standalone, address, Fast),
+            owner.missing_table(None, address, Fast),
             Err(nest::Error::Table(TableError::State))
         );
     }
     assert_eq!(
         unsafe {
             owner.map(
-                nest::Placement::Standalone,
+                None,
                 virtual_address,
                 &FIRST_ACCESS,
                 first,
@@ -1283,6 +1283,12 @@ unsafe fn check_translations(
         "PASS pend-revoke ancestor=1 span-handoff=1 mapping-handoff=1 retained=1\n",
     );
     assert_eq!(owner.finish_release_span(span), Err(nest::Error::Busy));
+    // Shutting keeps the reservation in the interval index until even the
+    // last Removing projection has actually returned its access.
+    assert_eq!(
+        owner.nest().observe_memo(projected_view.memo()).unwrap().placement,
+        Some(span)
+    );
     assert_eq!(
         unsafe { owner.map(span, other_address, &FIRST_ACCESS, late, Fast) },
         Err(nest::Error::Shut)
@@ -1495,21 +1501,21 @@ unsafe fn check_cell_closure(
         .unwrap();
     let at = InternalAddress::new(address);
     assert_eq!(
-        unsafe { owner.map(nest::Placement::Standalone, at, &FIRST_ACCESS, read, Fast) },
+        unsafe { owner.map(None, at, &FIRST_ACCESS, read, Fast) },
         Err(nest::Error::Conflict),
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(read)));
     owner.nest().begin_release_span(reserved).unwrap();
     owner.finish_release_span(reserved).unwrap();
     let mapped_view =
-        unsafe { owner.map(nest::Placement::Standalone, at, &FIRST_ACCESS, read, Fast) }.unwrap();
+        unsafe { owner.map(None, at, &FIRST_ACCESS, read, Fast) }.unwrap();
     assert_eq!(
         owner.reserve_span(limen_server::basis::nest::logical_range(interval)),
         Err(nest::Error::Conflict)
     );
     assert_eq!(
         owner.nest().observe_view(mapped_view).unwrap().placement,
-        nest::Placement::Standalone
+        None
     );
     let projected_view = mapped_view;
     assert_eq!(
@@ -3477,7 +3483,7 @@ unsafe fn check_expansion_retirement(
         );
         let result = nest::MemoRetired {
             memo: original.memo(),
-            placement: nest::Placement::Reserved(span),
+            placement: Some(span),
             range: before.range,
         };
         let view_result = nest::ViewRetired {

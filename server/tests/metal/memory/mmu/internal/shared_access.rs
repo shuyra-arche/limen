@@ -52,7 +52,7 @@ pub(super) unsafe fn check(
     let access = ACCESS.prepare(grant, bytes, request, Fast).unwrap();
     let projected_view = unsafe {
         owner.map(
-            nest::Placement::Standalone,
+            None,
             InternalAddress::new(address),
             &ACCESS,
             access,

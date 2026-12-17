@@ -5,7 +5,7 @@ use {
             cell::{Rights, Slice, UseId, UseReceiver},
             flat::{RecoveryWindow, ResidentPage},
             nest::{
-                DeckLocator, DeckPermit, Error, MemoId, MemoSource, Placement, RecoveryAttempt,
+                DeckLocator, DeckPermit, Error, MemoId, MemoSource, RecoveryAttempt,
                 RecoveryDecision, RecoveryInput, SpanId, ViewId,
             },
             pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, Registration},
@@ -152,7 +152,7 @@ impl Custody<'_, '_> {
                 { 5 + RecoveryWindow::TURNS + CHAIN_TURNS + HOLDING_TURNS },
                 { RecoveryWindow::PINS + 2 * HOLDING_PINS },
             >(
-                Placement::Reserved(span),
+                Some(span),
                 address,
                 receiver,
                 access,

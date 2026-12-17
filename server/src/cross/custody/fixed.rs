@@ -5,8 +5,8 @@ use {
             cell::{Rights, UseId, UseReceiver},
             nest::{
                 CustodyPosition, DeckId, DeckPermit, DeckPublication, Error, Exclusion,
-                NestLocator, NestManagement, NestStorage, Phase, Placement, Progress, ViewId,
-                ViewPhase, ViewProgress,
+                NestLocator, NestManagement, NestStorage, Phase, Progress, ViewId, ViewPhase,
+                ViewProgress,
             },
             pend::{BranchRevoker, CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
@@ -332,7 +332,7 @@ impl Custody<'_, '_> {
             }
             super::view::publish_map(
                 self.binding(),
-                Placement::Standalone,
+                None,
                 range,
                 &input,
                 qualification,

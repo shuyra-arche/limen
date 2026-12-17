@@ -69,12 +69,6 @@ impl<T: Ranged<Coordinate = NestAddress>> Regions<T> {
             .map(|(key, record)| (self.key(key), record))
     }
 
-    pub(super) fn at_or_after(&self, start: NestAddress) -> Option<(Key<NestId>, &T)> {
-        self.space
-            .lower_bound(start)
-            .map(|(key, record)| (self.key(key), record))
-    }
-
     /// Visit one original record per step. A blocked retirement cannot
     /// starve its successors, even if the tree rotates between steps.
     pub(super) fn next_region(&mut self) -> Option<(Key<NestId>, &T)> {

@@ -3,7 +3,7 @@ use super::*;
 use limen_server::basis::{
     cage::{CageOwner, ObjectProgress, Published},
     cell::{self, CellId, CellObject, Rights, UseReceiver, UseStorage},
-    nest::{DeckPermit, Placement, ViewProgress},
+    nest::{DeckPermit, ViewProgress},
     pend::HoldingAccess,
 };
 use metal::model::{ByteOffset, ByteRange};
@@ -79,7 +79,7 @@ pub(super) fn check(
         .unwrap();
     let inline = unsafe {
         owner.map(
-            Placement::Standalone,
+            None,
             InternalAddress::new(ADDRESS),
             &PRIMARY,
             input,

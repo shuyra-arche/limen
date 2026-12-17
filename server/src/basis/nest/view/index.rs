@@ -57,11 +57,8 @@ impl View {
         self.memo == id.memo.0.slot() && self.deck == id.deck.slot()
     }
 
-    pub(in crate::basis::nest) fn slice(&self) -> crate::basis::cell::Slice {
-        crate::basis::cell::Slice {
-            cell: self.current.access.id().cell(),
-            bytes: self.bytes,
-        }
+    pub(in crate::basis::nest) fn cell(&self) -> crate::basis::cell::CellId {
+        self.current.access.id().cell()
     }
 
     fn member(views: &mut Views, at: Slot) -> &mut View {
@@ -101,7 +98,7 @@ impl State {
         Some(self.view_id(position, view))
     }
 
-    pub(super) fn retained_view(&self, id: ViewId) -> Result<&View, Error> {
+    pub(in crate::basis::nest) fn retained_view(&self, id: ViewId) -> Result<&View, Error> {
         self.address.memos.original(id.memo())?;
         self.deck(id.deck())?;
         self.views

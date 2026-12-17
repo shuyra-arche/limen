@@ -203,11 +203,15 @@ impl Regions<Span> {
         Ok(())
     }
 
-    pub(crate) fn next_memo_slot(&mut self, id: SpanId, capacity: usize) -> Result<usize, Error> {
+    pub(crate) fn next_memo_slot(
+        &mut self,
+        id: SpanId,
+        capacity: usize,
+    ) -> Result<(NestRange, usize), Error> {
         let span = self.original_mut(id)?;
         let slot = span.memo_cursor;
         span.memo_cursor = (slot + 1) % capacity;
-        Ok(slot)
+        Ok((span.range, slot))
     }
 
     pub(crate) fn next_retirement(&mut self) -> Option<(SpanId, SpanPhase, NestRange)> {

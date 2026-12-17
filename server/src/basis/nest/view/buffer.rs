@@ -6,7 +6,7 @@ use {
     crate::{
         basis::{
             cell::Rights,
-            nest::{DeckLocator, Error, Placement},
+            nest::{DeckLocator, Error},
             unit::UnitId,
         },
         utils::sync::treaty::TurnAccess,
@@ -46,7 +46,7 @@ impl ViewAdmission {
         let span = address.range(ByteLength::new(8)).ok_or(Error::Scope)?;
         let state = held.access(binding.state()).expect("original Nest");
         let view = state.original_view(self.id)?;
-        let Placement::Reserved(reservation) = view.placement else {
+        let Some(reservation) = view.placement else {
             return Err(Error::Scope);
         };
         if self.id.deck() != binding.deck()

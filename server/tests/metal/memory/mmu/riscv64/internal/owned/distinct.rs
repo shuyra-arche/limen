@@ -8,7 +8,7 @@ use limen_server::basis::{
     cell::{
         CellId, CellObject, CellPermit, CellReturn, Rights, UseReceiver, UseRequest, UseStorage,
     },
-    nest::{Placement, ViewId, ViewProgress},
+    nest::{ViewId, ViewProgress},
     pend::HoldingAccess,
 };
 use limen_server::cross::custody::internal::{Custody, SharedAssociations, SharedPeers};
@@ -161,7 +161,7 @@ impl Data {
             )
             .unwrap();
         let address = InternalAddress::new(address);
-        unsafe { owner.map(Placement::Standalone, address, &self.input, input, Fast) }.unwrap()
+        unsafe { owner.map(None, address, &self.input, input, Fast) }.unwrap()
     }
 
     #[inline(never)]

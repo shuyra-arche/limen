@@ -3,8 +3,8 @@ use crate::{
     basis::{
         cell::{Audience, UseCandidate},
         nest::{
-            CustodyPosition, DeckLocator, DeckPermit, Error, MemoObservation, Placement,
-            ProjectRequest, Qualification, State, ViewId,
+            CustodyPosition, DeckLocator, DeckPermit, Error, MemoObservation, ProjectRequest,
+            Qualification, SpanId, State, ViewId,
             view::{Installation, PierAudience, View},
         },
         pend::{HoldingAccess, Registration},
@@ -32,7 +32,7 @@ fn audience(
 /// `transfer` must only perform its infallible original native handoff.
 pub(crate) fn publish_map<'turn, Native>(
     binding: DeckLocator,
-    placement: Placement,
+    placement: Option<SpanId>,
     range: NestRange,
     input: &UseCandidate,
     qualification: &'static Qualification,
@@ -57,6 +57,10 @@ pub(crate) fn publish_map<'turn, Native>(
     }
     let state = held.access(binding.state()).expect("original Nest");
     let position = state.memo_position(binding.deck(), placement, range, recoverable)?;
+    let bytes = input.slice().bytes;
+    if bytes.length().get() != range.length().get() {
+        return Err(Error::Scope);
+    }
     let id = state.prepare_memo(binding.deck())?;
     if custody.deck() != binding.deck() {
         return Err(Error::Scope);
@@ -65,8 +69,8 @@ pub(crate) fn publish_map<'turn, Native>(
         return Err(Error::Scope);
     }
     let span = match placement {
-        Placement::Reserved(span) => state.address().span_authorization(span)?,
-        Placement::Standalone => None,
+        Some(span) => state.address().span_authorization(span)?,
+        None => None,
     };
     if span != original_span {
         return Err(Error::Busy);
@@ -86,7 +90,7 @@ pub(crate) fn publish_map<'turn, Native>(
     )?;
     held.access(binding.state())
         .expect("original Nest")
-        .publish_memo(position, placement, id, view);
+        .publish_memo(position, placement, bytes.start(), id, view);
     Ok(id)
 }
 

@@ -6,7 +6,7 @@ use crate::basis::{
     cell::{Rights, UseId, UseReceiver},
     nest::{
         CustodyPosition, DeckId, DeckLocator, DeckPermit, Error, LinkId, MemoId, NestManagement,
-        PierId, Placement, ProjectRequest, Qualification, State, ViewId, ViewPhase, ViewProgress,
+        PierId, ProjectRequest, Qualification, State, ViewId, ViewPhase, ViewProgress,
         view::{Installation, PierAudience, ProjectPosition},
     },
     pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
@@ -393,7 +393,7 @@ impl Custody {
                 }
                 crate::cross::custody::view::publish_map(
                     DeckLocator::candidate(binding.slot, deck),
-                    Placement::Standalone,
+                    None,
                     range,
                     &input,
                     source.qualification(),

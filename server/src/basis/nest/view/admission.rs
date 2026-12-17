@@ -5,7 +5,7 @@ use crate::{
         cell::{self, AdoptedUse, Rights, UseId},
         flat::RecoveryWindow,
         nest::{
-            DeckId, DeckLocator, Error, LinkId, NestLocator, NestStorage, Phase, PierId, Placement,
+            DeckId, DeckLocator, Error, LinkId, NestLocator, NestStorage, Phase, PierId,
             Qualification, QualificationId, State,
         },
         pend::{CHAIN_TURNS, HOLDING_PINS, Registration},
@@ -79,7 +79,11 @@ impl NestLocator<'static> {
 
     pub(crate) fn view_admission(self, id: ViewId) -> Result<ViewAdmission, Error> {
         self.state().acquire(|state| {
-            let placement = state.address.memos.original(id.memo())?.placement;
+            let placement = state
+                .address
+                .memos
+                .original(id.memo())?
+                .placement(&state.address.spans);
             let view = state.retained_view(id)?;
             let phase = view.phase();
             let grants = if phase == ViewPhase::Removing {
@@ -88,9 +92,7 @@ impl NestLocator<'static> {
                 view.grants()
             };
             let recovery = match placement {
-                Placement::Reserved(span) if state.address.spans.is_recoverable(span)? => {
-                    Some(self.slot)
-                }
+                Some(span) if state.address.spans.is_recoverable(span)? => Some(self.slot),
                 _ => None,
             };
             Ok(ViewAdmission {
@@ -285,8 +287,8 @@ impl ViewAdmission {
         // its Deck stays Open. General domains acquire no such permission.
         let nest_open = parent.allows_continuation();
         let memo = state.address.memos.original(id.memo())?;
-        let (placement, range) = (memo.placement, memo.range);
-        let placement_open = match placement.check(state, binding.id(), range) {
+        let (placement, range) = (memo.placement(&state.address.spans), memo.range);
+        let placement_open = match state.check_placement(binding.id(), placement, range) {
             Ok(()) => true,
             Err(Error::Shut) => false,
             Err(error) => return Err(error),

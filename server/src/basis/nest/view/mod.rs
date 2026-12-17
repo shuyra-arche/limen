@@ -9,7 +9,7 @@ mod revision;
 
 use super::{
     CustodyPosition, DeckId, DeckPermit, Error, LinkId, MemoId, MemoObservation, NestLocator,
-    NestStorage, Phase, PierId, Placement, Qualification, State,
+    NestStorage, Phase, PierId, Qualification, SpanId, State,
 };
 use crate::basis::{
     cell::{self, AdoptedUse, Rights, UseCandidate, UseConsumer, UseCursor, UseId},
@@ -152,7 +152,7 @@ impl ViewId {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ViewObservation {
-    pub placement: Placement,
+    pub placement: Option<SpanId>,
     pub range: NestRange,
     pub rights: Rights,
     pub access: UseId,
@@ -171,9 +171,6 @@ pub(crate) enum Installation {
 }
 
 pub(crate) struct View {
-    // Captured from the accepted use. Protect only admits a replacement
-    // for these exact bytes of the same Cell generation.
-    bytes: metal::model::ByteRange,
     current: RevisionAccess,
     stage: ViewStage<Protection>,
     retirement: Option<&'static ViewRetirement>,
@@ -200,7 +197,6 @@ impl View {
         qualification: &'static Qualification,
     ) -> Self {
         Self {
-            bytes: input.slice().bytes,
             current: RevisionAccess {
                 rights: input.rights(),
                 access,
@@ -264,7 +260,7 @@ impl View {
 }
 
 impl View {
-    fn observation(&self, placement: Placement, range: NestRange) -> ViewObservation {
+    fn observation(&self, placement: Option<SpanId>, range: NestRange) -> ViewObservation {
         ViewObservation {
             placement,
             range,
@@ -296,7 +292,7 @@ impl View {
 pub(crate) struct ViewEdit<'a> {
     pub(crate) stack_payload: bool,
     memo: &'a mut Memo,
-    pub(crate) placement: Placement,
+    pub(crate) placement: Option<SpanId>,
     pub(crate) range: NestRange,
     view: &'a mut View,
 }
@@ -353,7 +349,7 @@ impl State {
             return Err(Error::Shut);
         }
         let memo = self.address.memos.original(request.memo)?;
-        let relation = memo.relation(request.memo, &self.views);
+        let relation = memo.relation(request.memo, self);
         if !memo.admits_project() {
             return Err(Error::Shut);
         }
@@ -361,12 +357,10 @@ impl State {
             return Err(Error::Conflict);
         }
         self.address.allows_new_effect(relation.range)?;
-        relation
-            .placement
-            .check(self, deck.nest(), relation.range)?;
+        self.check_placement(deck.nest(), relation.placement, relation.range)?;
         let span = match relation.placement {
-            Placement::Reserved(id) => self.address.spans.authorization(id)?,
-            Placement::Standalone => None,
+            Some(id) => self.address.spans.authorization(id)?,
+            None => None,
         };
         let id = ViewId::prepare(&self.views, request.memo, deck)?;
         Ok((relation, id, span))
@@ -506,7 +500,7 @@ impl State {
     pub(super) fn original_view(&mut self, id: ViewId) -> Result<ViewEdit<'_>, Error> {
         self.deck(id.deck())?;
         let memo = self.address.memos.original_mut(id.memo())?;
-        let (placement, range) = (memo.placement, memo.range);
+        let (placement, range) = (memo.placement(&self.address.spans), memo.range);
         let view = self
             .views
             .get_mut(id.position)
@@ -514,8 +508,8 @@ impl State {
             .ok_or(Error::Gone)?;
         Ok(ViewEdit {
             stack_payload: match placement {
-                super::Placement::Standalone => false,
-                super::Placement::Reserved(id) => {
+                None => false,
+                Some(id) => {
                     let span = self.address.spans.observe(id)?;
                     span.phase == super::SpanPhase::Open
                         && span.mappable == range

@@ -47,7 +47,7 @@ pub use exclusion::{Exclusion, ExclusionStorage};
 pub use identity::NestLocator;
 pub use identity::{DeckId, LinkId, NestId, PierId, QualificationId};
 pub(crate) use memo::MemoSource;
-pub use memo::{MemoId, MemoObservation, MemoStorage, Placement};
+pub use memo::{MemoId, MemoObservation, MemoStorage};
 pub use qualification::Qualification;
 use recovery::RecoveryState;
 pub use recovery::{

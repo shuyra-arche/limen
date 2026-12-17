@@ -6,7 +6,7 @@ use limen_server::{
     basis::{
         cage::{CageOwner, ObjectProgress, ObjectSlot, Published},
         cell::{self, CellObject, CellPermit, CellReturn, Rights, UseId, UseReceiver, UseStorage},
-        nest::{MemoRetirement, Placement, ProjectRequest, ViewId, ViewProgress},
+        nest::{MemoRetirement, ProjectRequest, ViewId, ViewProgress},
         pend::{BranchRevoker, HoldingAccess},
     },
     utils::{allocator::treaty::AllocationId, sync::treaty::TurnLock},
@@ -257,7 +257,7 @@ fn check_shared_project(
         .unwrap();
     let inline = unsafe {
         owner.map(
-            Placement::Standalone,
+            None,
             InternalAddress::new(ADDRESS),
             &PRIMARY,
             input,
@@ -433,7 +433,7 @@ pub(super) fn check(
             )
             .unwrap();
         let mapped_view =
-            unsafe { owner.map(Placement::Standalone, address, &PRIMARY, access, Fast) }.unwrap();
+            unsafe { owner.map(None, address, &PRIMARY, access, Fast) }.unwrap();
         let relation = owner.nest().observe_memo(mapped_view.memo()).unwrap();
         assert_eq!(relation.target.bytes, bytes);
         let inline = mapped_view;
@@ -768,7 +768,7 @@ pub(super) fn check(
         )
         .unwrap();
     let mapped_view =
-        unsafe { owner.map(Placement::Standalone, address, &PRIMARY, access, Fast) }.unwrap();
+        unsafe { owner.map(None, address, &PRIMARY, access, Fast) }.unwrap();
     let inline = mapped_view;
     assert_eq!(
         unsafe { owner.advance_view(inline, Fast) },
@@ -886,7 +886,7 @@ fn check_reserved(
         )
         .unwrap();
     let mapped_view =
-        unsafe { owner.map(Placement::Reserved(span), address, &PRIMARY, primary, Fast) }.unwrap();
+        unsafe { owner.map(Some(span), address, &PRIMARY, primary, Fast) }.unwrap();
     let inline = mapped_view;
     assert_eq!(
         unsafe { owner.advance_view(inline, Fast) },

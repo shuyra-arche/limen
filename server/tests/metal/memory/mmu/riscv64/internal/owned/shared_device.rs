@@ -53,7 +53,7 @@ pub(super) fn check(
     let access = CPU_ACCESS.prepare(cpu, bytes, request, Fast).unwrap();
     let inline = unsafe {
         owner.map(
-            Placement::Standalone,
+            None,
             InternalAddress::new(ADDRESS),
             &CPU_ACCESS,
             access,

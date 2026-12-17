@@ -343,7 +343,7 @@ pub(super) fn check(
     service_supplies: ServiceSupplies,
 ) {
     use nest::{
-        Placement,
+
         ViewProgress::{Active, Pending, Removed},
     };
     use shared_peers::Step as PeerStep;
@@ -418,7 +418,7 @@ pub(super) fn check(
     let discovered = owner
         .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS, _>(&mut associations)
         .unwrap();
-    let revoked = map(owner, Placement::Reserved(span));
+    let revoked = map(owner, Some(span));
     assert!(matches!(
         unsafe {
             owner.share_installed_deck::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
@@ -454,7 +454,7 @@ pub(super) fn check(
         .reclaim(Fast)
         .unwrap();
 
-    let mapping = map(owner, Placement::Standalone);
+    let mapping = map(owner, None);
     let view = mapping;
     owner
         .nest()
@@ -549,7 +549,7 @@ pub(super) fn check(
         assert_eq!(tree.allowance.balance(), Ok(charged));
     }
     assert_eq!(
-        unsafe { owner.map(Placement::Standalone, second_addr, &SECOND, second, Fast) },
+        unsafe { owner.map(None, second_addr, &SECOND, second, Fast) },
         Err(nest::Error::Busy)
     );
     assert_eq!(SECOND.observe(), Ok(Some(second)));
@@ -633,7 +633,7 @@ pub(super) fn check(
     assert!(fourth.returned());
 
     let second_view =
-        unsafe { owner.map(Placement::Standalone, second_addr, &SECOND, second, Fast) }.unwrap();
+        unsafe { owner.map(None, second_addr, &SECOND, second, Fast) }.unwrap();
     assert_eq!(SECOND.observe(), Ok(None));
     assert_eq!(unsafe { owner.advance_view(second_view, Fast) }, Ok(Active));
     unsafe { ((VA + PAGE) as *mut u64).write_volatile(WORD + 1) };
@@ -647,7 +647,7 @@ pub(super) fn check(
         Ok(Removed)
     );
 
-    let closing = map(owner, Placement::Standalone);
+    let closing = map(owner, None);
     closing::close_shared(
         &object,
         cell,

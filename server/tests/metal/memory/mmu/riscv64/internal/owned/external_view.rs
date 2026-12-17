@@ -19,7 +19,7 @@ use {
             self, CellId, CellObject, CellPermit, CellReturn, Rights, UseReceiver, UseRequest,
             UseStorage, derive_access,
         },
-        nest::{MemoRetirement, Placement, ViewProgress},
+        nest::{MemoRetirement, ViewProgress},
     },
     metal::memory::mmu::table::{TableBranch, TableStore},
     metal_riscv64::mmu::iommu::{table::Root, translation::Sv39},
@@ -305,7 +305,7 @@ pub(super) fn check(
     let device_access = |id| UseRequest::for_pier(deck, id, Rights::READ);
     let wrong_cpu = prepare(bytes, device_access(source.id()));
     assert_eq!(
-        unsafe { owner.map(Placement::Standalone, va, &DEVICE, wrong_cpu, Fast) },
+        unsafe { owner.map(None, va, &DEVICE, wrong_cpu, Fast) },
         Err(nest::Error::Cell(cell::Error::Scope))
     );
     DEVICE.cancel(wrong_cpu, Fast).unwrap();
@@ -318,7 +318,7 @@ pub(super) fn check(
             .unwrap();
         let wide = unsafe {
             owner.map(
-                Placement::Standalone,
+                None,
                 InternalAddress::new(ADDRESS - PAGE),
                 &PRIMARY,
                 primary,
@@ -352,7 +352,7 @@ pub(super) fn check(
         .prepare(cpu_physical, bytes, cpu_request, Fast)
         .unwrap();
     let mapped_view =
-        unsafe { owner.map(Placement::Standalone, va, &PRIMARY, primary, Fast) }.unwrap();
+        unsafe { owner.map(None, va, &PRIMARY, primary, Fast) }.unwrap();
     let inline = mapped_view;
     assert_eq!(
         unsafe { owner.advance_view(inline, Fast) },
@@ -995,7 +995,7 @@ pub(super) fn check(
     // Table supply / new effects must still honor that exact exclusion.
     let reused = owner.reserve_span(duty.range).unwrap();
     assert_eq!(
-        owner.missing_table(Placement::Reserved(reused), va, Fast),
+        owner.missing_table(Some(reused), va, Fast),
         Err(nest::Error::Conflict)
     );
     // Reallocate the returned bytes under a fresh Cell identity. The old
@@ -1042,7 +1042,7 @@ pub(super) fn check(
     assert_eq!(
         unsafe {
             owner.map(
-                Placement::Reserved(reused),
+                Some(reused),
                 va,
                 &REOPEN_ACCESS,
                 access,
@@ -1055,12 +1055,12 @@ pub(super) fn check(
     nest.settle_requester_exclusion(duty, source).unwrap();
     assert!(
         owner
-            .missing_table(Placement::Reserved(reused), va, Fast)
+            .missing_table(Some(reused), va, Fast)
             .is_ok()
     );
     let next = unsafe {
         owner.map(
-            Placement::Reserved(reused),
+            Some(reused),
             va,
             &REOPEN_ACCESS,
             access,

@@ -236,17 +236,17 @@ impl super::State {
 
     pub(crate) fn has_recoverable_contents(
         &self,
-        placement: super::Placement,
+        placement: Option<super::SpanId>,
     ) -> Result<bool, Error> {
         Ok(self.placement_source(placement)?.is_some())
     }
 
     pub(crate) fn placement_source(
         &self,
-        placement: super::Placement,
+        placement: Option<super::SpanId>,
     ) -> Result<Option<&Bond>, Error> {
         match placement {
-            super::Placement::Reserved(span) if self.address.spans.is_recoverable(span)? => {
+            Some(span) if self.address.spans.is_recoverable(span)? => {
                 self.recovery_for(span).map(Some)
             }
             _ => Ok(None),

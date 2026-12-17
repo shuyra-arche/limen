@@ -249,7 +249,7 @@ impl NestLocator<'static> {
                 if input.is_some() {
                     state.address.allows_new_effect(range)?;
                 }
-                placement.check(state, self.id(), range)?;
+                state.check_placement(self.id(), placement, range)?;
                 let original = state.refresh_view(id)?;
                 if original.view.phase() != ViewPhase::Active {
                     return Err(Error::Busy);

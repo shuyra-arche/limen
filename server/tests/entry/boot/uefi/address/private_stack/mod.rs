@@ -12,7 +12,7 @@ use {
                 CellObject, CellPermit, CellReturn, CellStorage, Rights, UseReceiver, UseRequest,
                 UseStorage,
             },
-            nest::{NestStorage, Placement, ViewId, ViewPhase, ViewProgress},
+            nest::{NestStorage, ViewId, ViewPhase, ViewProgress},
             pend::{HoldingAccess, HoldingSlot, RootSupply, initial::InitialSpend},
         },
         cross::custody::internal::Custody,
@@ -190,7 +190,7 @@ pub(super) fn map(
         .unwrap();
     assert_eq!(memo.id, view.memo());
     assert_eq!(memo.range, stack);
-    assert_eq!(memo.placement, Placement::Reserved(reserved));
+    assert_eq!(memo.placement, Some(reserved));
     assert_eq!(memo.target.cell, cell);
     assert_eq!(memo.target.bytes, bytes);
     let observed = custody.nest().observe_view(view).unwrap();

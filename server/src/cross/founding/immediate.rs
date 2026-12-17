@@ -12,7 +12,7 @@ use {
     crate::{
         basis::{
             cage::{CageLocator, CageOwner, CageTarget},
-            nest::{DeckId, DeckPermit, Placement, SpanId, SpanPhase},
+            nest::{DeckId, DeckPermit, SpanId, SpanPhase},
             pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
             room::{Occupancy, Room},
             sign::{Sign, SignId},
@@ -864,7 +864,7 @@ fn qualify_deck_grant(
         }
         let state = held.access(memory.logical.state()).expect("original Nest");
         let source = state
-            .placement_source(Placement::Reserved(recovery.span))?
+            .placement_source(Some(recovery.span))?
             .ok_or(crate::basis::nest::Error::Scope)?;
         if state.address().span_observation(recovery.span)?.phase != SpanPhase::Open
             || source.privilege(memory.deck())? != Privilege::User
