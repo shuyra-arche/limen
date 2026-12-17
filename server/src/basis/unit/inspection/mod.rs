@@ -10,7 +10,7 @@ use crate::{
     basis::pend::{HoldingAccess, WeakGrant},
     utils::{
         identity::treaty::Slot,
-        index::slots::{Entry, Slots},
+        index::slots::{Slots, Supply},
     },
 };
 
@@ -19,23 +19,7 @@ const INLINE_GRANTS: usize = 4;
 /// Prepaid INSPECT branch capacity for one Unit record, reused across its
 /// generations. Sharing and transferring a holding use its existing position;
 /// a derived INSPECT branch consumes its own position.
-pub struct InspectionStorage<const N: usize> {
-    positions: [Entry<WeakGrant<UnitPermit>>; N],
-}
-
-impl<const N: usize> InspectionStorage<N> {
-    pub const fn new() -> Self {
-        Self {
-            positions: [const { Entry::EMPTY }; N],
-        }
-    }
-}
-
-impl<const N: usize> Default for InspectionStorage<N> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub type InspectionStorage<const N: usize> = Supply<WeakGrant<UnitPermit>, N>;
 
 /// INSPECT keeps its first-free inline order. A supplied bank has an
 /// independent free chain and tracks capacity without scanning its entries.
@@ -52,12 +36,9 @@ impl<T, const N: usize> Positions<T, N> {
         }
     }
 
-    const fn supplied(entries: &'static mut [Entry<T>]) -> Self {
-        let available = entries.len();
-        Self::Supplied {
-            bank: Slots::new(entries),
-            available,
-        }
+    fn supplied(bank: Slots<T>) -> Self {
+        let available = bank.capacity();
+        Self::Supplied { bank, available }
     }
 
     fn capacity(&self) -> usize {
@@ -164,7 +145,7 @@ impl<B, M> Record<B, M> {
         {
             return Err(storage);
         }
-        self.inspection.grants = Positions::supplied(&mut storage.positions);
+        self.inspection.grants = Positions::supplied(storage.slots());
         Ok(())
     }
 }

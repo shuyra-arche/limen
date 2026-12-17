@@ -60,7 +60,7 @@ impl Decks {
         Ok(Self {
             records: decks.table(()).map_err(|_| Error::Capacity)?,
             cursor: 0,
-            links: Slots::new(&mut links.0),
+            links: links.slots(),
             seats: seat::Seats::Counted(0),
         })
     }

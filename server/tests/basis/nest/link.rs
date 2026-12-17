@@ -8,7 +8,7 @@ use std::boxed::Box;
 
 #[test]
 fn close_rechecks_the_exact_link_before_touching_a_reused_position() {
-    let mut links = Slots::new(&mut Box::leak(Box::new(LinkStorage::<1>::new())).0);
+    let mut links: Slots<Link> = Box::leak(Box::new(LinkStorage::<1>::new())).slots();
     let slot = Slot::new(0).unwrap();
     let nest = NestId {
         scope: 9,

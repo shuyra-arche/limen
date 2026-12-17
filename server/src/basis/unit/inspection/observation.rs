@@ -7,11 +7,11 @@ use crate::{
         pend::{RegisteredUse, Registration},
         sign::Member,
     },
-    utils::{identity::treaty::Slot, index::slots::Entry},
+    utils::{identity::treaty::Slot, index::slots::Supply},
 };
 
 /// The original Unit retains this Tock member and its INSPECT use.
-pub(crate) struct Observation {
+pub struct Observation {
     pub(crate) member: Member,
     pub(crate) grant: RegisteredUse,
 }
@@ -33,23 +33,7 @@ impl Observation {
 
 /// Prepaid completion observation capacity for one Unit record. Each entry
 /// remains with this storage until its original Tock and Pend use settle.
-pub struct ObserverStorage<const N: usize> {
-    positions: [Entry<Observation>; N],
-}
-
-impl<const N: usize> ObserverStorage<N> {
-    pub const fn new() -> Self {
-        Self {
-            positions: [const { Entry::EMPTY }; N],
-        }
-    }
-}
-
-impl<const N: usize> Default for ObserverStorage<N> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub type ObserverStorage<const N: usize> = Supply<Observation, N>;
 
 impl<B, M> Record<B, M> {
     /// Replace the single inline position before pool establishment. A used
@@ -66,7 +50,7 @@ impl<B, M> Record<B, M> {
         {
             return Err(storage);
         }
-        self.inspection.observers = Positions::supplied(&mut storage.positions);
+        self.inspection.observers = Positions::supplied(storage.slots());
         Ok(())
     }
 }

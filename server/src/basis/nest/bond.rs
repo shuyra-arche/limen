@@ -21,7 +21,7 @@ use limen_treaty::model::NestRange;
 
 /// The original Span cannot leave while bound. Its position is sufficient
 /// to resolve the reverse edge under the Nest Turn. The roles are linear.
-pub(crate) struct Bond {
+pub struct Bond {
     pub(super) span: Slot,
     grants: [pend::RegisteredUse; 2],
     pub(super) route: Option<delivery::route::FaultRoute>,

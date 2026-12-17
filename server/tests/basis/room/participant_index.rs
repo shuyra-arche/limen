@@ -88,7 +88,7 @@ fn final_participation_round_can_detach_without_reusing_identity() {
         Box::leak(Box::new(Admissions::<1>::new())),
         Box::leak(Box::new(Participants::<2>::new())),
     );
-    *state.participants.next_round = Some(NonZeroU64::MAX);
+    state.participants.next_round = Some(NonZeroU64::MAX);
     state.attach(processor).unwrap();
     let original = state.participation(processor).unwrap();
     assert_eq!(original.round, NonZeroU64::MAX);

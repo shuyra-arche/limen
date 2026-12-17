@@ -5,8 +5,8 @@ use super::{Error, Lifecycle, Pool, PoolState, Record, UnitId};
 use crate::utils::{
     identity::treaty::Slot,
     index::{
-        Link, Tree,
-        slots::{Entry, Slots},
+        Tree,
+        slots::{OrderedSupply, Slots},
     },
 };
 
@@ -27,25 +27,7 @@ pub struct MemberPage {
 }
 
 /// Resident index for one supervisor slot, reusable across its generations.
-pub struct MemberStorage<const N: usize> {
-    edges: [Entry<UnitId>; N],
-    links: [Link; N],
-}
-
-impl<const N: usize> MemberStorage<N> {
-    pub const fn new() -> Self {
-        Self {
-            edges: [const { Entry::EMPTY }; N],
-            links: [Link::EMPTY; N],
-        }
-    }
-}
-
-impl<const N: usize> Default for MemberStorage<N> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub type MemberStorage<const N: usize> = OrderedSupply<UnitId, N>;
 
 impl<Binding, Material> Record<Binding, Material> {
     /// Set the direct member quota before establishment. A rejected supply
@@ -61,10 +43,8 @@ impl<Binding, Material> Record<Binding, Material> {
         {
             return Err(storage);
         }
-        self.members = Members::Supplied {
-            tree: Tree::new(&mut storage.links),
-            edges: Slots::new(&mut storage.edges),
-        };
+        let (edges, tree) = storage.indexed();
+        self.members = Members::Supplied { tree, edges };
         Ok(())
     }
 }

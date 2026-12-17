@@ -1,11 +1,11 @@
 //! Equal capacity need not imply equal slot selection after two returns.
-use super::{Entry, Positions, Slot, Slots};
+use super::{Positions, Slot, Slots, Supply};
 use std::boxed::Box;
 
 #[test]
 fn first_free_and_free_chain_keep_their_original_reuse_order() {
-    let storage = Box::leak(Box::new([const { Entry::EMPTY }; 4]));
-    let mut supplied = Positions::<u32, 1>::supplied(storage);
+    let storage = Box::leak(Box::new(Supply::<u32, 4>::new()));
+    let mut supplied = Positions::<u32, 1>::supplied(storage.slots());
     let mut local = Positions::<u32, 4>::inline();
     let mut embedded = Slots::<u32, 4>::embedded();
     let keys = core::array::from_fn::<_, 4, _>(|i| Slot::new(i).unwrap());

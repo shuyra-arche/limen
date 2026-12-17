@@ -10,7 +10,7 @@ use crate::{
         identity::treaty::Slot,
         index::{
             list::Neighbours,
-            slots::{Entry, Slots},
+            slots::{Slots, Supply},
         },
     },
 };
@@ -21,7 +21,7 @@ pub(crate) enum Stage {
     Closing,
 }
 
-pub(crate) struct Link {
+pub struct Link {
     pub(crate) id: LinkId,
     pub(crate) stage: Stage,
     grant: Option<RegisteredUse>,
@@ -35,19 +35,7 @@ impl Link {
 }
 
 /// Space for the actual maximum simultaneous source relationships of a Nest.
-pub struct LinkStorage<const N: usize>(pub(super) [Entry<Link>; N]);
-
-impl<const N: usize> LinkStorage<N> {
-    pub const fn new() -> Self {
-        Self([const { Entry::EMPTY }; N])
-    }
-}
-
-impl<const N: usize> Default for LinkStorage<N> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub type LinkStorage<const N: usize> = Supply<Link, N>;
 
 impl Slots<Link> {
     fn close(&mut self, slot: Slot, id: LinkId) -> Result<(), Error> {

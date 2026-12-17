@@ -2,27 +2,12 @@
 use super::{Permit, State};
 use crate::{
     basis::pend::{HoldingAccess, WeakGrant},
-    utils::{identity::treaty::Slot, index::slots::Entry},
+    utils::{identity::treaty::Slot, index::slots::Supply},
 };
 
 /// Independent capacity for a queue with more than four root/derived branches.
 /// It does not supply Pend records or make a branch retain an external holder.
-pub struct QueueGrants<const G: usize>(pub(super) [Entry<WeakGrant<Permit>>; G]);
-
-impl<const G: usize> QueueGrants<G> {
-    pub const fn new() -> Self {
-        const {
-            assert!(G != 0 && G - 1 <= u32::MAX as usize);
-        }
-        Self([const { Entry::EMPTY }; G])
-    }
-}
-
-impl<const G: usize> Default for QueueGrants<G> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub type QueueGrants<const G: usize> = Supply<WeakGrant<Permit>, G, true>;
 
 impl<const N: usize> State<N> {
     pub(super) fn record_grant(&mut self, holding: HoldingAccess<Permit>) {

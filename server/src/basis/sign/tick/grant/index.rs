@@ -6,41 +6,15 @@ use super::SignPermit;
 use crate::{
     basis::pend::{HoldingAccess, PendId, WeakGrant},
     utils::index::{
-        Link, Tree,
-        slots::{Entry, Slots},
+        Tree,
+        slots::{OrderedSupply, Slots},
     },
 };
 
 type Grant = WeakGrant<SignPermit>;
 
 /// Permanent storage for the Tick's independent founding and derived branches.
-pub struct TickGrants<const G: usize> {
-    entries: [Entry<Grant>; G],
-    links: [Link; G],
-}
-
-impl<const G: usize> TickGrants<G> {
-    pub const fn new() -> Self {
-        Self {
-            entries: [const { Entry::EMPTY }; G],
-            links: [Link::EMPTY; G],
-        }
-    }
-
-    pub(super) fn index(&'static mut self) -> GrantIndex {
-        GrantIndex {
-            entries: Slots::new(&mut self.entries),
-            tree: Tree::new(&mut self.links),
-            after: None,
-        }
-    }
-}
-
-impl<const G: usize> Default for TickGrants<G> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub type TickGrants<const G: usize> = OrderedSupply<Grant, G>;
 
 pub(super) struct GrantIndex {
     entries: Slots<Grant>,
@@ -49,6 +23,15 @@ pub(super) struct GrantIndex {
 }
 
 impl GrantIndex {
+    pub(super) fn new<const G: usize>(storage: &'static mut TickGrants<G>) -> Self {
+        let (entries, tree) = storage.indexed();
+        Self {
+            entries,
+            tree,
+            after: None,
+        }
+    }
+
     pub(super) fn has_capacity(&self) -> bool {
         self.entries.vacant().is_some()
     }

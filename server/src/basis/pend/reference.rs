@@ -102,7 +102,7 @@ impl<Permit: Copy, Role> HoldingAccess<Permit, Role> {
 /// An exact, non-retaining branch locator for a resource's external grants.
 /// Its only observation is whether any external holding still has this grant.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) struct WeakGrant<Permit: Copy + Eq + 'static>(
+pub struct WeakGrant<Permit: Copy + Eq + 'static>(
     PendLocator,
     core::marker::PhantomData<fn() -> Permit>,
 );

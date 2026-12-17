@@ -7,8 +7,8 @@ use crate::basis::{
 use crate::utils::{
     identity::treaty::Slot,
     index::{
-        Insertion, Link, Tree,
-        slots::{Entry, Slots},
+        Insertion, Tree,
+        slots::{OrderedSupply, Slots},
     },
 };
 use core::{
@@ -18,16 +18,14 @@ use core::{
 
 /// Stable, caller-supplied storage for admissions and their ordered identity index.
 pub struct Admissions<const CAPACITY: usize> {
-    entries: [Entry<Admission>; CAPACITY],
-    links: [Link; CAPACITY],
+    positions: OrderedSupply<Admission, CAPACITY>,
     ready_revision: AtomicU64,
 }
 
 impl<const CAPACITY: usize> Admissions<CAPACITY> {
     pub const fn new() -> Self {
         Self {
-            entries: [const { Entry::EMPTY }; CAPACITY],
-            links: [Link::EMPTY; CAPACITY],
+            positions: OrderedSupply::new(),
             ready_revision: AtomicU64::new(0),
         }
     }
@@ -35,19 +33,15 @@ impl<const CAPACITY: usize> Admissions<CAPACITY> {
     pub(crate) fn accepts(&self) -> bool {
         CAPACITY != 0
             && CAPACITY.checked_sub(1).and_then(Slot::new).is_some()
-            && self
-                .entries
-                .iter()
-                .all(|entry| matches!(entry, Entry::Free(None)))
-            && self.links.iter().all(|link| *link == Link::EMPTY)
+            && self.positions.unoccupied(|next| next.is_none())
             && self.ready_revision.load(Relaxed) == 0
     }
 
     pub(in crate::basis::room) fn establish(&'static mut self) -> (AdmissionStore, ReadyIndex) {
-        let tree = Tree::new(&mut self.links);
+        let (entries, tree) = self.positions.indexed();
         (
             AdmissionStore {
-                entries: Slots::new(&mut self.entries),
+                entries,
                 tree,
                 next: Some(AdmissionId(NonZeroU64::MIN)),
             },

@@ -7,7 +7,7 @@ use super::{Error, NestStorage, Phase, SpanId, SpanPhase, bond::Bond};
 use crate::basis::{cell::Rights, correspondence::MappedPage, flat::FlatId};
 use crate::utils::{
     identity::treaty::Slot,
-    index::slots::{Entry, Slots},
+    index::slots::{Slots, Supply},
 };
 pub use delivery::FaultNotice;
 use limen_treaty::model::PageRange;
@@ -29,7 +29,7 @@ pub(crate) struct RecoveryState {
 impl RecoveryState {
     pub(super) fn new() -> Self {
         Self {
-            sources: Slots::new(&mut []),
+            sources: Slots::embedded(),
             requests: &mut [],
             recovered_memos: 0,
         }
@@ -52,17 +52,7 @@ impl RecoveryState {
     }
 }
 
-pub struct RecoveryStorage<const N: usize>([Entry<Bond>; N]);
-impl<const N: usize> RecoveryStorage<N> {
-    pub const fn new() -> Self {
-        Self([const { Entry::EMPTY }; N])
-    }
-}
-impl<const N: usize> Default for RecoveryStorage<N> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub type RecoveryStorage<const N: usize> = Supply<Bond, N>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RecoveryObservation {
@@ -84,7 +74,7 @@ impl NestStorage {
         if state.entry.generation.is_some() || state.recovery.sources.capacity() != 0 {
             return Err(Error::State);
         }
-        state.recovery.sources = Slots::new(&mut storage.0);
+        state.recovery.sources = storage.slots();
         Ok(())
     }
 }

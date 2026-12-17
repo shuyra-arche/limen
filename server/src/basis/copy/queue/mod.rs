@@ -91,7 +91,7 @@ impl<const N: usize> Queue<N> {
     }
 
     pub const fn with_grants<const G: usize>(storage: &'static mut QueueGrants<G>) -> Self {
-        Self::with_index(slots::Slots::new(&mut storage.0))
+        Self::with_index(storage.slots())
     }
 
     const fn with_index(grants: slots::Slots<WeakGrant<Permit>, 4>) -> Self {

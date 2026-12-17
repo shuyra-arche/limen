@@ -2,19 +2,76 @@
 //! A physical slot alone is valid only under continuous owner protection.
 //! Rediscovery must check the retained identity before changing the record.
 
+use super::{Link, Tree};
 use crate::utils::identity::treaty::Slot;
 use core::{
     mem,
     ops::{Index, IndexMut},
 };
 
-pub(crate) enum Entry<T> {
+enum Entry<T> {
     Free(Option<Slot>),
     Occupied(T),
 }
 
 impl<T> Entry<T> {
-    pub(crate) const EMPTY: Self = Self::Free(None);
+    const EMPTY: Self = Self::Free(None);
+}
+
+/// The record type fixes the destination. An infallible, nonempty
+/// consumer may require every position to be addressable at construction.
+/// Other owners check their actual quota when installing the supply.
+pub struct Supply<T, const N: usize, const EXACT: bool = false>([Entry<T>; N]);
+
+impl<T, const N: usize, const EXACT: bool> Supply<T, N, EXACT> {
+    pub const fn new() -> Self {
+        const { assert!(!EXACT || (N != 0 && Slot::new(N - 1).is_some())) }
+        Self([const { Entry::EMPTY }; N])
+    }
+
+    pub(crate) const fn slots<const INLINE: usize>(&'static mut self) -> Slots<T, INLINE> {
+        Slots::new(&mut self.0)
+    }
+}
+
+impl<T, const N: usize, const EXACT: bool> Default for Supply<T, N, EXACT> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The record itself supplies the ordering key. Every position has
+/// exactly one intrusive link under the same owner's protection.
+pub struct OrderedSupply<T, const N: usize> {
+    positions: Supply<T, N>,
+    links: [Link; N],
+}
+
+impl<T, const N: usize> OrderedSupply<T, N> {
+    pub const fn new() -> Self {
+        Self {
+            positions: Supply::new(),
+            links: [Link::EMPTY; N],
+        }
+    }
+
+    pub(crate) fn unoccupied(&self, accepts_next: impl Fn(Option<Slot>) -> bool) -> bool {
+        self.positions
+            .0
+            .iter()
+            .all(|entry| matches!(entry, Entry::Free(next) if accepts_next(*next)))
+            && self.links.iter().all(|link| *link == Link::EMPTY)
+    }
+
+    pub(crate) fn indexed(&'static mut self) -> (Slots<T>, Tree) {
+        (self.positions.slots(), Tree::new(&mut self.links))
+    }
+}
+
+impl<T, const N: usize> Default for OrderedSupply<T, N> {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// The same free chain can be backed by an embedded array or external
@@ -30,7 +87,7 @@ pub(crate) struct Slots<T: 'static, const N: usize = 0> {
 }
 
 impl<T, const N: usize> Slots<T, N> {
-    pub(crate) const fn new(entries: &'static mut [Entry<T>]) -> Self {
+    const fn new(entries: &'static mut [Entry<T>]) -> Self {
         let free = Self::link(entries);
         Self {
             storage: Storage::Supplied(entries),

@@ -6,8 +6,8 @@ use {
     crate::utils::{
         identity::treaty::Slot,
         index::{
-            Link, Tree,
-            slots::{Entry, Slots},
+            Tree,
+            slots::{OrderedSupply, Slots},
         },
     },
     metal::processor::treaty::{DispatchError, DispatchSet, ProcessorId},
@@ -23,7 +23,7 @@ pub(super) enum ParticipationClass {
     Funded(Fund),
 }
 
-pub(super) struct Participant {
+pub struct Participant {
     pub(super) round: NonZeroU64,
     pub(super) processor: ProcessorId,
     pub(super) gate: Gate,
@@ -76,50 +76,29 @@ impl Participant {
 }
 
 /// Stable, caller-supplied storage for participants and their ProcessorId index.
-pub struct Participants<const CAPACITY: usize> {
-    entries: [Entry<Participant>; CAPACITY],
-    links: [Link; CAPACITY],
-    next_round: Option<NonZeroU64>,
-}
+pub type Participants<const N: usize> = OrderedSupply<Participant, N>;
 
-impl<const CAPACITY: usize> Participants<CAPACITY> {
-    pub const fn new() -> Self {
-        Self {
-            entries: [const { Entry::EMPTY }; CAPACITY],
-            links: [Link::EMPTY; CAPACITY],
-            next_round: Some(NonZeroU64::MIN),
-        }
-    }
-
+impl<const N: usize> Participants<N> {
     pub(crate) fn accepts(&self) -> bool {
-        CAPACITY != 0
-            && CAPACITY.checked_sub(1).and_then(Slot::new).is_some()
-            && self
-                .entries
-                .iter()
-                .all(|entry| matches!(entry, Entry::Free(_)))
-            && self.links.iter().all(|link| *link == Link::EMPTY)
+        N != 0 && Slot::new(N - 1).is_some() && self.unoccupied(|_| true)
     }
 
     pub(super) fn establish(&'static mut self) -> ParticipantStore {
+        let (entries, tree) = self.indexed();
         ParticipantStore {
-            entries: Slots::new(&mut self.entries),
-            tree: Tree::new(&mut self.links),
-            next_round: &mut self.next_round,
+            entries,
+            tree,
+            next_round: Some(NonZeroU64::MIN),
         }
-    }
-}
-
-impl<const CAPACITY: usize> Default for Participants<CAPACITY> {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
 pub(super) struct ParticipantStore {
     entries: Slots<Participant>,
     tree: Tree,
-    next_round: &'static mut Option<NonZeroU64>,
+    // ParticipationId is scoped by this Room. The supply is consumed
+    // before the first issue and never rebound to a different Room.
+    next_round: Option<NonZeroU64>,
 }
 
 impl ParticipantStore {
@@ -182,12 +161,15 @@ impl RoomState {
             return Err(Error::Busy);
         }
         let slot = self.participants.entries.vacant().ok_or(Error::Capacity)?;
-        let round = (*self.participants.next_round).ok_or(Error::IdentityExhausted)?;
+        let round = self
+            .participants
+            .next_round
+            .ok_or(Error::IdentityExhausted)?;
         Ok(ParticipationId { slot, round })
     }
 
     pub(super) fn install_participant(&mut self, id: ParticipationId, participant: Participant) {
-        debug_assert_eq!(*self.participants.next_round, Some(id.round));
+        debug_assert_eq!(self.participants.next_round, Some(id.round));
         debug_assert_eq!(participant.round, id.round);
         let position = self
             .participants
@@ -201,7 +183,7 @@ impl RoomState {
             .expect("preflight unique ProcessorId");
         self.participants.entries.insert(id.slot, participant);
         self.participants.tree.insert(id.slot, position);
-        *self.participants.next_round = id.round.checked_add(1);
+        self.participants.next_round = id.round.checked_add(1);
         self.notify_dispatchers();
     }
 

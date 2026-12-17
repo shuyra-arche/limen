@@ -197,7 +197,7 @@ impl<const N: usize> Tick<N> {
         let mut state = State::new();
         state.source = Source::Managed(Grants {
             instance: Instance::Vacant { previous: None },
-            index: storage.index(),
+            index: GrantIndex::new(storage),
         });
         TickSupply(position.write(Self {
             state: TurnLock::new(state),
