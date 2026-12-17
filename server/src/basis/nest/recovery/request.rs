@@ -516,25 +516,19 @@ impl<'nest> RequestAdmission<'nest> {
             .expect("original Nest")
             .recovery
             .requests;
-        let reserved = requests.reserve().expect("preflighted request");
-        assert_eq!(reserved.key(), request.0.local());
-        assert!(
-            requests
-                .publish(
-                    reserved,
-                    Request {
-                        attempt: attempt.generation,
-                        deck: terms.deck,
-                        span: terms.span.0.local(),
-                        address: terms.address,
-                        access: terms.access,
-                        result: None,
-                        grant: Some(grant),
-                        readers: 0,
-                        delivered,
-                    }
-                )
-                .is_ok()
+        requests.publish_next(
+            request.0.local(),
+            Request {
+                attempt: attempt.generation,
+                deck: terms.deck,
+                span: terms.span.0.local(),
+                address: terms.address,
+                access: terms.access,
+                result: None,
+                grant: Some(grant),
+                readers: 0,
+                delivered,
+            },
         );
         Ok(attempt)
     }

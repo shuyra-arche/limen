@@ -162,9 +162,7 @@ impl State {
         let views = &mut self.views;
         view.memo_links = Neighbours::insert(views, at, previous, next, View::memo_links);
         view.deck_links = Neighbours::insert(views, at, None, deck_next, View::deck_links);
-        let position = views.reserve().expect("preflighted View");
-        assert_eq!(id.position, position.key());
-        assert!(views.publish(position, view).is_ok());
+        views.publish_next(id.position, view);
     }
 
     pub(crate) fn unlink_view(&mut self, id: ViewId) {

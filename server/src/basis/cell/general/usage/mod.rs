@@ -110,18 +110,15 @@ impl GeneralUses {
         consumer: UseConsumer,
     ) -> Key<()> {
         assert_eq!(self.direct_position(id.0.scope()), Ok(id));
-        let reservation = self.entries.reserve().expect("preflighted direct access");
-        let key = reservation.key();
-        self.entries
-            .publish(
-                reservation,
-                UseRecord {
-                    range,
-                    rights,
-                    state: UseState::Adopted(consumer),
-                },
-            )
-            .expect("original direct access");
+        let key = id.0.local();
+        self.entries.publish_next(
+            key,
+            UseRecord {
+                range,
+                rights,
+                state: UseState::Adopted(consumer),
+            },
+        );
         self.exclusive = true;
         key
     }

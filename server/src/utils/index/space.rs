@@ -161,9 +161,7 @@ impl<Scope: Copy + Eq, T: Ranged> Space<Scope, T> {
         record: T,
     ) {
         assert!(insertion.range == record.range(), "preflighted interval");
-        let reservation = self.records.reserve().expect("preflighted region");
-        assert!(reservation.key() == key);
-        assert!(self.records.publish(reservation, record).is_ok());
+        self.records.publish_next(key, record);
         self.tree.insert(key.slot(), insertion.position);
     }
 

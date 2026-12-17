@@ -123,3 +123,29 @@ fn occupancy_spans_private_reservation_detachment_and_final_release() {
     );
     assert!(table.is_empty());
 }
+
+#[test]
+fn changed_preflight_cannot_consume_the_next_free_position() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let mut entries = [const { Entry::EMPTY }; 2];
+    let mut table = GenerationTable::new(7, &mut entries).unwrap();
+    let first = table.next_key().unwrap();
+    table.publish_next(first, 12);
+    let second = table.next_key().unwrap();
+    assert_eq!(table.remove_settled(first), Ok(12));
+    let current = table.next_key().unwrap();
+    assert_eq!(current.slot(), first.slot());
+    assert_ne!(first, current);
+
+    for wrong in [first, second, current.local().in_scope(8)] {
+        assert!(catch_unwind(AssertUnwindSafe(|| table.publish_next(wrong, 47))).is_err());
+        assert_eq!(table.next_key(), Ok(current));
+        assert_eq!(table.occupied(), 0);
+        assert!(table.get(wrong).is_none());
+    }
+    table.publish_next(current, 30);
+    assert_eq!(table.next_key(), Ok(second));
+    table.publish_next(second, 40);
+    assert_eq!(table.remove_settled(current), Ok(30));
+    assert_eq!(table.remove_settled(second), Ok(40));
+}

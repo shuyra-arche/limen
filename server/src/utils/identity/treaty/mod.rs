@@ -245,6 +245,15 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
         Ok(Key::new(self.scope, slot, generation))
     }
 
+    /// Publish a preflighted position under uninterrupted owner protection.
+    /// The free head must still be exactly the observed key. No private
+    /// reservation crosses the operation or survives an assertion failure.
+    pub(crate) fn publish_next(&mut self, key: Key<Scope>, value: T) {
+        assert!(self.next_key() == Ok(key), "preflighted position");
+        let reservation = self.reserve_front(key.slot());
+        assert!(self.publish(reservation, value).is_ok());
+    }
+
     /// Observe available slots under the current protection without claiming any.
     pub(crate) fn check_reserve(&self, count: usize) -> Result<(), ReserveError> {
         if count > self.entries.len() {

@@ -14,22 +14,16 @@ impl Decks {
     }
     pub(super) fn publish(&mut self, id: DeckId, custody: Option<Slot>) {
         let key = id.directory_position();
-        let reservation = self.records.reserve().expect("preflighted Deck");
-        assert_eq!(reservation.key(), key);
-        assert!(
-            self.records
-                .publish(
-                    reservation,
-                    Deck {
-                        custody,
-                        phase: Phase::Living,
-                        prepared: 0,
-                        published: 0,
-                        links: super::Members::new(),
-                        views: super::Members::new(),
-                    }
-                )
-                .is_ok()
+        self.records.publish_next(
+            key,
+            Deck {
+                custody,
+                phase: Phase::Living,
+                prepared: 0,
+                published: 0,
+                links: super::Members::new(),
+                views: super::Members::new(),
+            },
         );
     }
     pub(super) fn release(&mut self, key: Key<()>) {
