@@ -33,16 +33,26 @@ pub(super) enum Residence {
     Withdrawing(usize),
     Returned(QualifiedRoot<CellPage>),
 }
-#[derive(Clone, Copy)]
-pub(super) struct PeerUse {
-    pub(super) native: &'static Peer,
-    pub(super) association: LinkId,
+// Each Peer is written once into an exclusively supplied permanent
+// position. Reusing a registry entry requires a different Peer. The
+// position's address, its original Deck and qualification identify the
+// Link without retaining a second copy of that identity.
+fn peer_link(deck: DeckId, qualification: &'static Qualification, peer: &'static Peer) -> LinkId {
+    LinkId {
+        deck,
+        source: PierId {
+            qualification: qualification.id(),
+            slot: NonZeroUsize::new(ptr::from_ref(peer).addr()).expect("permanent peer slot"),
+        },
+        generation: Generation::FIRST,
+    }
 }
+
 pub(super) struct SourceState {
     generation: Option<Generation>,
     original: Option<LinkId>,
     pub(super) residence: Option<Residence>,
-    pub(super) peers: &'static mut [Option<PeerUse>],
+    pub(super) peers: &'static mut [Option<&'static Peer>],
     pub(super) boot_words: Option<&'static metal::memory::mmu::internal::BootWords>,
 }
 /// The permanent source slot uses its original Turn for generation and handoff.
@@ -132,11 +142,12 @@ impl SourceUse {
         let count = self.state(held)?.peers.len();
         for index in 0..count {
             if let Some(peer) = self.state(held)?.peers[index]
-                && peer.native.returned()
+                && peer.returned()
             {
                 let state = held.access(logical.state()).expect("Nest");
-                let slot = state.link(peer.association)?.0;
-                state.detach_link(slot, peer.association);
+                let id = peer_link(logical.deck(), self.source.qualification(), peer);
+                let slot = state.link(id)?.0;
+                state.detach_link(slot, id);
                 self.state(held)?.peers[index] = None;
             }
         }
@@ -144,7 +155,7 @@ impl SourceUse {
     }
     pub(super) fn close_peers(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         for peer in self.state(held)?.peers.iter().flatten() {
-            peer.native.close();
+            peer.close();
         }
         Ok(())
     }
@@ -218,7 +229,7 @@ impl Binding {
             .peers
             .iter()
             .flatten()
-            .find_map(|peer| peer.native.native_here().map(|n| (peer.native, n)))
+            .find_map(|&peer| peer.native_here().map(|n| (peer, n)))
         {
             if admitting && peer.closing() {
                 return Err(Error::Shut);
@@ -279,7 +290,7 @@ impl Binding {
                 .peers
                 .iter()
                 .flatten()
-                .any(|use_| ptr::eq(use_.native, peer))
+                .any(|&original| ptr::eq(original, peer))
         {
             return Err(Error::Scope);
         }
@@ -299,11 +310,7 @@ impl Binding {
             };
             (
                 native.root().is_none(),
-                state
-                    .peers
-                    .iter()
-                    .flatten()
-                    .any(|peer| !peer.native.returned()),
+                state.peers.iter().flatten().any(|peer| !peer.returned()),
             )
         };
         if fixed {
@@ -535,7 +542,7 @@ impl Association {
 /// and their exact logical associations owned by the original Source.
 pub struct SharedPeers<const N: usize> {
     native: PeerSlots<N>,
-    logical: [Option<PeerUse>; N],
+    logical: [Option<&'static Peer>; N],
 }
 
 impl<const N: usize> SharedPeers<N> {
@@ -745,28 +752,15 @@ impl super::Custody<'_, '_> {
                 .root
                 .share(processor, slot)
                 .map_err(Error::Switch)?;
-            let id = LinkId {
-                deck: self.deck(),
-                source: PierId {
-                    qualification: qualification.id(),
-                    slot: core::num::NonZeroUsize::new(core::ptr::from_ref(peer).addr())
-                        .expect("permanent peer slot"),
-                },
-                generation: crate::utils::identity::treaty::Generation::FIRST,
-            };
-            let returned = self.payload.source.state(held)?.peers[index].replace(PeerUse {
-                native: peer,
-                association: id,
-            });
+            let id = peer_link(deck, qualification, peer);
+            let returned = self.payload.source.state(held)?.peers[index].replace(peer);
             let state = held.access(binding.state()).expect("Nest");
             state.attach_link(association_slot, id, None);
             if let Some(original) = returned {
                 // The original peer may return between the reap and the native offer.
-                let position = state
-                    .link(original.association)
-                    .expect("original returned peer")
-                    .0;
-                state.detach_link(position, original.association);
+                let prior = peer_link(deck, qualification, original);
+                let position = state.link(prior).expect("original returned peer").0;
+                state.detach_link(position, prior);
             }
             Ok(peer)
         })?
