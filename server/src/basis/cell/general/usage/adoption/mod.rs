@@ -142,6 +142,7 @@ impl UseCandidate {
         target: Audience,
     ) -> Result<Audience, Error> {
         self.resolve_preparation(held, target, None)
+            .map(|_| self.audience)
     }
 
     fn resolve_preparation(
@@ -149,7 +150,7 @@ impl UseCandidate {
         held: &mut TurnAccess<'_>,
         target: Audience,
         consumer: Option<(UseConsumer, bool)>,
-    ) -> Result<Audience, Error> {
+    ) -> Result<Audience<2>, Error> {
         let cell_id = self.id.0.scope();
         self.source.check_access(
             held,
@@ -166,10 +167,7 @@ impl UseCandidate {
             .as_ref()
             .filter(|p| p.id() == self.id)
             .ok_or(Error::Scope)?;
-        let audience = original.audience;
-        if !audience.covers(target) {
-            return Err(Error::Scope);
-        }
+        let audience = original.audience.pair(target).ok_or(Error::Scope)?;
         if original.audience != self.audience {
             return Err(Error::Scope);
         }
@@ -252,12 +250,16 @@ impl UseCandidate {
                 .flatten()
                 .chain(core::iter::once(&physical)),
         )?;
-        self.resolve_preparation(held, target, Some((owner, exclusive)))?;
+        let audience = self.resolve_preparation(held, target, Some((owner, exclusive)))?;
         let receiver = held.access(&self.receiver.0).expect("original receiver");
         let original = receiver.take().expect("validated prepared access");
         Ok(AdoptedUse {
-            access: original,
-            target,
+            access: Use {
+                audience,
+                slot: original.slot,
+                generation: original.generation,
+                key: original.key,
+            },
             physical: physical.publish(held),
         })
     }
@@ -266,9 +268,8 @@ impl UseCandidate {
 /// Linear credential retained by the exact accepted consumer until settlement.
 #[must_use]
 pub(crate) struct AdoptedUse {
-    access: Use,
-    // Actual target checked against the issuer's audience at joint commit.
-    target: Audience,
+    // Both selections stay immutable in the same admitted scope.
+    access: Use<2>,
     physical: RegisteredUse,
 }
 
@@ -284,9 +285,8 @@ impl AdoptedUse {
                 slot: cell.slot(),
                 generation: cell.id().generation,
                 key,
-                audience,
+                audience: audience.pair(audience).expect("exact direct consumer"),
             },
-            target: audience,
             physical,
         }
     }
@@ -298,7 +298,7 @@ impl AdoptedUse {
     }
 
     pub(crate) fn audiences(&self) -> [Audience; 2] {
-        [self.access.audience, self.target]
+        self.access.audience.members()
     }
 
     pub(crate) fn matches_scope(
@@ -307,7 +307,6 @@ impl AdoptedUse {
         qualification: crate::basis::nest::QualificationId,
     ) -> bool {
         self.access.audience.matches_scope(deck, qualification)
-            && self.target.matches_scope(deck, qualification)
     }
 
     pub(crate) fn admits_unit(
@@ -316,15 +315,16 @@ impl AdoptedUse {
         qualification: crate::basis::nest::QualificationId,
         unit: crate::basis::unit::UnitId,
     ) -> bool {
-        self.access.audience.allows_unit(deck, qualification, unit)
-            && self.target.allows_unit(deck, qualification, unit)
+        self.audiences()
+            .into_iter()
+            .all(|audience| audience.allows_unit(deck, qualification, unit))
     }
 
     pub(crate) fn pier(
         &self,
         deck: crate::basis::nest::identity::DeckId,
     ) -> Option<crate::basis::nest::identity::PierId> {
-        self.target.pier(deck)
+        self.audiences()[1].pier(deck)
     }
 
     pub(crate) fn admits_pier(
@@ -338,7 +338,9 @@ impl AdoptedUse {
             Some(_) => return false,
             None => Audience::selected_source(deck, source),
         };
-        self.access.audience.covers(member) && self.target.covers(member)
+        self.audiences()
+            .into_iter()
+            .all(|audience| audience.covers(member))
     }
 
     pub(crate) fn id(&self) -> UseId {

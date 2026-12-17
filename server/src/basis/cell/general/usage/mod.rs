@@ -24,14 +24,14 @@ pub use store::UseStorage;
 /// Its Cell reference supplies the address and keeps the original reachable.
 /// A local position may be used only after matching the held instance.
 #[must_use]
-struct Use {
+struct Use<const N: usize = 1> {
     slot: &'static CellStorage,
     generation: Generation,
     key: Key<()>,
-    audience: Audience,
+    audience: Audience<N>,
 }
 
-impl Use {
+impl<const N: usize> Use<N> {
     fn id(&self) -> UseId {
         UseId(self.key.in_scope(self.slot.identity(self.generation)))
     }

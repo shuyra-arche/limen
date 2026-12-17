@@ -1,5 +1,7 @@
 //! The access ceiling and audience selected by the original physical grant.
 use super::super::{CareId, Error, Rights, care::usage::ReceiverId};
+use crate::utils::identity::treaty::Generation;
+use core::num::NonZeroUsize;
 
 use crate::basis::{
     nest::{DeckId, LinkId, PierId, QualificationId},
@@ -22,38 +24,46 @@ impl ConsumerKey {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Audience {
+pub(crate) enum Audience<const N: usize = 1> {
     Direct(ConsumerKey),
-    Deck(DeckAudience),
+    Deck(DeckAudience<N>),
     Care { round: CareId, receiver: ReceiverId },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct DeckAudience {
-    pub(in crate::basis::cell) deck: DeckId,
+pub(crate) struct DeckAudience<const N: usize> {
+    deck: DeckId,
     qualification: QualificationId,
-    pub(super) sources: SourceSelection,
-    subjects: SubjectSelection,
+    selections: [Selection; N],
 }
 
+/// Exact image of the supported constructors. A closed source selects
+/// any subject. Admitted or enumerated Units require an open source.
+/// Only the containing DeckAudience supplies the Deck and qualification.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum SourceSelection {
+enum Selection {
     Open,
-    Pier(PierId),
-    Link(LinkId),
+    Admitted,
+    Units(&'static [UnitId]),
+    Pier(NonZeroUsize),
+    Link(NonZeroUsize, Generation),
     Links(&'static [LinkId]),
 }
 
-impl SourceSelection {
+impl Selection {
+    /// Called only after the common Deck and qualification match. Every
+    /// element of a prepaid list was checked against both at construction.
     fn covers(self, child: Self) -> bool {
-        use SourceSelection::*;
+        use Selection::*;
         match (self, child) {
-            (Open, _) => true,
-            (Pier(parent), Pier(child)) => parent == child,
-            (Pier(parent), Link(child)) => parent == child.source,
-            (Pier(parent), Links(children)) => children.iter().all(|child| parent == child.source),
-            (Link(parent), Link(child)) => parent == child,
-            (Links(parents), Link(child)) => parents.contains(&child),
+            (Open, _) | (Admitted, Admitted | Units(_)) => true,
+            (Units(allowed), Units(selected)) => selected.iter().all(|id| allowed.contains(id)),
+            (Pier(parent), Pier(child) | Link(child, _)) => parent == child,
+            (Pier(parent), Links(children)) => children.iter().all(|id| parent == id.source.slot),
+            (Link(slot, generation), Link(other, stamp)) => slot == other && generation == stamp,
+            (Links(parents), Link(slot, generation)) => parents
+                .iter()
+                .any(|id| id.source.slot == slot && id.generation == generation),
             (Links(parents), Links(children)) => {
                 children.iter().all(|child| parents.contains(child))
             }
@@ -62,72 +72,42 @@ impl SourceSelection {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum SubjectSelection {
-    Any,
-    Admitted,
-    Units(&'static [UnitId]),
-}
-
-impl SubjectSelection {
-    fn covers(self, child: Self) -> bool {
-        use SubjectSelection::*;
-        match (self, child) {
-            (Any, _) | (Admitted, Admitted | Units(_)) => true,
-            (Units(allowed), Units(selected)) => selected.iter().all(|id| allowed.contains(id)),
-            _ => false,
-        }
-    }
-}
-
 impl Audience {
-    pub(in crate::basis::cell) fn pier(
-        &self,
-        deck: crate::basis::nest::identity::DeckId,
-    ) -> Option<crate::basis::nest::identity::PierId> {
-        match self {
-            Audience::Deck(audience) if audience.deck == deck => match audience.sources {
-                SourceSelection::Link(id) => Some(id.source),
-                SourceSelection::Pier(source) => Some(source),
-                _ => None,
-            },
-            _ => None,
-        }
+    pub(in crate::basis::cell) fn pier(self, deck: DeckId) -> Option<PierId> {
+        let Self::Deck(audience) = self else {
+            return None;
+        };
+        let slot = match audience.selections[0] {
+            Selection::Link(slot, _) | Selection::Pier(slot) => slot,
+            _ => return None,
+        };
+        (audience.deck == deck).then_some(PierId {
+            qualification: audience.qualification,
+            slot,
+        })
     }
 
-    fn selected(
-        deck: DeckId,
-        qualification: QualificationId,
-        sources: SourceSelection,
-        subjects: SubjectSelection,
-    ) -> Self {
+    fn selected(deck: DeckId, qualification: QualificationId, selection: Selection) -> Self {
         Self::Deck(DeckAudience {
             deck,
             qualification,
-            sources,
-            subjects,
+            selections: [selection],
         })
     }
 
     pub(in crate::basis) fn qualified_sources(deck: DeckId, scope: QualificationId) -> Self {
-        Self::selected(deck, scope, SourceSelection::Open, SubjectSelection::Any)
+        Self::selected(deck, scope, Selection::Open)
     }
 
     pub(in crate::basis) fn selected_source(deck: DeckId, source: PierId) -> Self {
-        Self::selected(
-            deck,
-            source.qualification(),
-            SourceSelection::Pier(source),
-            SubjectSelection::Any,
-        )
+        Self::selected(deck, source.qualification(), Selection::Pier(source.slot))
     }
 
     pub(in crate::basis) fn reserved_source(reservation: LinkId) -> Self {
         Self::selected(
             reservation.deck,
             reservation.source.qualification(),
-            SourceSelection::Link(reservation),
-            SubjectSelection::Any,
+            Selection::Link(reservation.source.slot, reservation.generation),
         )
     }
 
@@ -142,18 +122,12 @@ impl Audience {
         Ok(Self::selected(
             deck,
             qualification,
-            SourceSelection::Open,
-            SubjectSelection::Units(members),
+            Selection::Units(members),
         ))
     }
 
     pub(in crate::basis) fn admitted(deck: DeckId, qualification: QualificationId) -> Self {
-        Self::selected(
-            deck,
-            qualification,
-            SourceSelection::Open,
-            SubjectSelection::Admitted,
-        )
+        Self::selected(deck, qualification, Selection::Admitted)
     }
 
     pub(in crate::basis) fn selected_units(
@@ -165,8 +139,7 @@ impl Audience {
             Self::Deck(DeckAudience {
                 deck: original,
                 qualification: scope,
-                subjects: SubjectSelection::Units(units),
-                ..
+                selections: [Selection::Units(units)],
             }) if original == deck && scope == qualification => Some(units),
             _ => None,
         }
@@ -183,13 +156,42 @@ impl Audience {
         };
         audience.deck == deck
             && audience.qualification == qualification
-            && audience.sources == SourceSelection::Open
-            && match audience.subjects {
-                SubjectSelection::Any | SubjectSelection::Admitted => true,
-                SubjectSelection::Units(members) => members.contains(&unit),
+            && match audience.selections[0] {
+                Selection::Open | Selection::Admitted => true,
+                Selection::Units(members) => members.contains(&unit),
+                _ => false,
             }
     }
 
+    pub(in crate::basis) fn covers(self, child: Self) -> bool {
+        self.pair(child).is_some()
+    }
+
+    // Pair the original selections only after proving complete coverage.
+    // Direct and maintenance audiences are exact and can only match themselves.
+    pub(in crate::basis::cell) fn pair(self, target: Self) -> Option<Audience<2>> {
+        match (self, target) {
+            (Self::Direct(key), _) if self == target => Some(Audience::Direct(key)),
+            (Self::Care { round, receiver }, _) if self == target => {
+                Some(Audience::Care { round, receiver })
+            }
+            (Self::Deck(allowed), Self::Deck(actual))
+                if allowed.deck == actual.deck
+                    && allowed.qualification == actual.qualification
+                    && allowed.selections[0].covers(actual.selections[0]) =>
+            {
+                Some(Audience::Deck(DeckAudience {
+                    selections: [allowed.selections[0], actual.selections[0]],
+                    deck: allowed.deck,
+                    qualification: allowed.qualification,
+                }))
+            }
+            _ => None,
+        }
+    }
+}
+
+impl<const N: usize> Audience<N> {
     pub(crate) fn matches_scope(self, deck: DeckId, qualification: QualificationId) -> bool {
         matches!(
             self,
@@ -197,18 +199,16 @@ impl Audience {
                 if audience.deck == deck && audience.qualification == qualification
         )
     }
+}
 
-    pub(in crate::basis) fn covers(self, child: Self) -> bool {
-        match (self, child) {
-            (Self::Direct(parent), Self::Direct(child)) => parent == child,
-            (Self::Care { .. }, Self::Care { .. }) => self == child,
-            (Self::Deck(parent), Self::Deck(child)) => {
-                parent.deck == child.deck
-                    && parent.qualification == child.qualification
-                    && parent.sources.covers(child.sources)
-                    && parent.subjects.covers(child.subjects)
-            }
-            _ => false,
+impl Audience<2> {
+    pub(in crate::basis::cell) fn members(self) -> [Audience; 2] {
+        match self {
+            Self::Deck(scope) => scope
+                .selections
+                .map(|selection| Audience::selected(scope.deck, scope.qualification, selection)),
+            Self::Direct(key) => [Audience::Direct(key); 2],
+            Self::Care { round, receiver } => [Audience::Care { round, receiver }; 2],
         }
     }
 }
@@ -290,8 +290,7 @@ impl UseRequest {
             audience: Some(Audience::selected(
                 deck,
                 qualification,
-                SourceSelection::Links(members),
-                SubjectSelection::Any,
+                Selection::Links(members),
             )),
         })
     }
@@ -337,3 +336,7 @@ impl UseRequest {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/basis/cell/audience.rs"]
+mod tests;
