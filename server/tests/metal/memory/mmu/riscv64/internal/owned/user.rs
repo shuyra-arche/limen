@@ -1749,8 +1749,14 @@ pub(super) fn check_timer(
             trap.enter_user_until(original, timer, deadline)
         })
         .unwrap()
-        .ok()
-        .unwrap();
+        .unwrap_or_else(|error| {
+            let count = clock.sample().map(|sample| sample.count());
+            panic!(
+                "User timer entry failed {error:?}, start {}, deadline {:?}, observed {count:?}",
+                before.count(),
+                clock.count_for(deadline),
+            );
+        });
     let report = captured.report();
     assert_eq!(report.cause, (1 << (usize::BITS - 1)) | 5);
     assert!(waits.contains(&report.pc));
@@ -1778,8 +1784,7 @@ pub(super) fn check_timer(
             trap.enter_user_until(accepted.resume().unwrap(), timer, deadline)
         })
         .unwrap()
-        .ok()
-        .unwrap();
+        .expect("resume User before the second comparison");
     let captured = match returned.settle().ok().unwrap() {
         UserTimedReturn::Trap(capture) => capture,
         UserTimedReturn::Timer(_) => panic!("earlier real ECALL is not a timer"),

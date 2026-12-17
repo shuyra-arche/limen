@@ -164,7 +164,12 @@ pub unsafe fn deny_after_root_switch<const N: usize>(
     }
     match exhaustion {
         Exhaustion::NearDeadline => {
-            assert!(clock.sample().unwrap().count() < armed_count);
+            let observed = clock.sample().unwrap().count();
+            assert!(
+                observed < armed_count,
+                "target appeared at {}, observed {observed}, armed for {armed_count}",
+                appeared.count()
+            );
             assert!(!supervisor_timer_pending());
         }
         Exhaustion::PendingOnTarget => {

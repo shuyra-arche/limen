@@ -564,8 +564,11 @@ fn check_funded_user(
     for (wanted, release, interrupted) in [(1, 2, true), (2, 5, false), (6, 7, true), (7, 7, false)]
     {
         let occupied = enter_funded(units, room, set, execution.terminal, fund, sign)
-            .unwrap()
-            .unwrap();
+            .unwrap_or_else(|error| {
+                let elapsed = clock.sample().and_then(|sample| sample.elapsed_since(now));
+                panic!("funded User entry {wanted} failed {error:?}, elapsed {elapsed:?}");
+            })
+            .expect("admitted funded User");
         assert_eq!(occupied.unit(), unit);
         assert_eq!(occupied.processor(), smp::peer());
         assert_eq!(phase.load(Acquire), wanted);
