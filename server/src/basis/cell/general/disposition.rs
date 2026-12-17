@@ -37,7 +37,7 @@ mod general {
                 return Err(Error::Scope);
             }
             let record = state.general()?.record()?;
-            if record.admission != Admission::Open {
+            if record.admission.state != Admission::Open {
                 return Err(Error::Shut);
             }
             Ok(())
@@ -106,7 +106,7 @@ mod general {
         ) -> Result<(), Error> {
             self.reference.check_open(held)?;
             let state = held.access(&self.slot().0).expect("original Cell");
-            state.general_mut()?.record_mut()?.admission = Admission::Shut;
+            state.general_mut()?.record_mut()?.admission.state = Admission::Shut;
             Ok(())
         }
     }

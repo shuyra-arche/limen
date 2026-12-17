@@ -11,7 +11,8 @@ use crate::basis::cell::{
 };
 use crate::utils::allocator::treaty::{InitialAccess, RamPurpose};
 
-use crate::basis::cell::care::Care;
+use crate::basis::{cell::care::Care, pend::HoldingIdentity};
+use crate::utils::identity::treaty::LocalPosition;
 
 /// Candidate identity in the original, still protected general slot.
 /// Preflight consumes neither an instance generation nor physical material.
@@ -85,7 +86,7 @@ impl CellStorage {
         publication: GeneralPublication<'held>,
         allocation: Plot,
         storage: GeneralMaterial,
-        maintenance: Option<Care>,
+        maintenance: Option<HoldingIdentity>,
     ) -> Cell {
         let id = publication.id;
         let state = held.access(&self.0).expect("preflighted general Cell");
@@ -102,14 +103,16 @@ impl CellStorage {
         };
         let general = state.general_mut().expect("preflighted general slot");
         assert!(general.record.is_none() && general.uses.is_empty());
-        if let Some(round) = maintenance {
-            assert_eq!(round.id.cell, id);
-        }
         general.record = Some(GeneralRecord {
             plot: allocation,
             storage,
-            admission: maintenance.map_or(Admission::Open, Admission::Maintaining),
-            last_care: maintenance.map(|_| Generation::FIRST),
+            admission: LocalPosition {
+                generation: maintenance.map(|_| Generation::FIRST),
+                audience: (),
+                state: maintenance.map_or(Admission::Open, |control| {
+                    Admission::Maintaining(Care::initial(control))
+                }),
+            },
         });
         state.generation = Some(id.generation);
         Cell::new(reference)
@@ -174,7 +177,7 @@ impl InitializedCell {
         slot: &'static CellStorage,
         held: &mut TurnAccess<'held>,
         publication: GeneralPublication<'held>,
-        maintenance: Option<Care>,
+        maintenance: Option<HoldingIdentity>,
         rights: Rights,
     ) -> (Cell, CellPermit) {
         let (allocation, mapping) = self.into_material().into_parts();

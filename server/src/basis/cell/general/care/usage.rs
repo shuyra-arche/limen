@@ -6,12 +6,12 @@ use core::{mem, ptr};
 
 use metal::model::ByteRange;
 
-use super::{CareId, CareMode, CarePhase, Maintained, RoundProgress};
+use super::{CareId, CareMode, CarePhase, GeneralUses, Maintained, RoundProgress};
 use {
     crate::basis::{
         cell::{
-            CellLocator, CellPermit, Error, GeneralMaterial, Generation, Key, Rights, Slot,
-            TurnAccess, Use, UseId, UsePhase, UseRecord, UseRequest, full_range,
+            CellId, CellLocator, CellPermit, Error, GeneralMaterial, Generation, Key, Rights, Slot,
+            TurnAccess, UseId, UsePhase, UseRequest, full_range,
         },
         pend::{HoldingAccess, PreparedUse, RegisteredUse, Registration},
     },
@@ -32,52 +32,20 @@ impl ReceiverId {
     }
 }
 
-pub(in crate::basis::cell) struct Exception {
-    record: UseRecord<HoldingAccess<CellPermit>>,
-    receiver: ReceiverId,
-}
-
-impl Exception {
-    pub(super) fn id(&self) -> UseId {
-        self.record.id
-    }
-}
-
-#[derive(Default)]
-pub(in crate::basis::cell) struct ExceptionSlot {
-    generation: Option<Generation>,
-    record: Option<Exception>,
-}
-
-impl ExceptionSlot {
-    pub(in crate::basis::cell) fn current(&self) -> Option<&Exception> {
-        self.record.as_ref()
-    }
-
-    pub(super) fn next(&self) -> Result<Generation, Error> {
-        if self.record.is_some() {
+impl GeneralUses {
+    pub(super) fn next_exception(&self) -> Result<Generation, Error> {
+        if self.exception.state.is_some() {
             return Err(Error::Access);
         }
-        Generation::next(self.generation).ok_or(Error::Exhausted)
+        self.exception.next_generation().ok_or(Error::Exhausted)
     }
 
-    fn publish(&mut self, exception: Exception) {
-        let generation = exception.id().0.generation();
-        assert_eq!(self.next(), Ok(generation));
-        self.generation = Some(generation);
-        self.record = Some(exception);
-    }
-
-    fn original(&self, id: UseId, receiver: ReceiverId) -> Result<&Exception, Error> {
-        self.current()
-            .filter(|original| original.id() == id && original.receiver == receiver)
-            .ok_or(Error::Scope)
-    }
-
-    fn settle(&mut self, id: UseId, receiver: ReceiverId) {
-        self.original(id, receiver)
-            .expect("preflighted maintenance access");
-        self.record = None;
+    // The one exception is just beyond the fixed general slots. Its last
+    // generation survives cancellation, completion and later rounds.
+    pub(super) fn last_exception(&self, cell: CellId) -> UseId {
+        let slot = Slot::new(self.capacity()).expect("prepaid exception position");
+        let generation = self.exception.generation.expect("issued exception");
+        UseId(Key::new(cell, slot, generation))
     }
 }
 
@@ -90,27 +58,23 @@ pub(in crate::basis) struct AccessSpec {
     pub range: ByteRange,
 }
 
-/// A non-authorizing observation of the exact registered use.
-#[derive(Clone, Copy)]
-struct Check {
-    spec: AccessSpec,
-    rights: Rights,
-    id: UseId,
-    receiver: ReceiverId,
-}
-
 /// The next exception in the uninterrupted joint Turn.
 pub(in crate::basis) struct Plan<'held> {
-    check: Check,
+    spec: AccessSpec,
+    rights: Rights,
+    receiver: ReceiverId,
+    generation: Generation,
     _turn: TurnScope<'held>,
 }
 
-/// The Cell still holds the retained mapping in this stage.
+/// Only publication constructs this linear original. Its terms cannot be
+/// replaced by a discovery snapshot. The Cell keeps the generation and
+/// receiver, and retains the mapping until acceptance.
 pub(in crate::basis) struct IssuedUse {
     spec: AccessSpec,
     rights: Rights,
     receiver: ReceiverId,
-    access: Use,
+    key: Key<()>,
 }
 
 /// The original receiver now holds the actual mapping.
@@ -122,16 +86,11 @@ pub(in crate::basis) struct AdoptedUse {
 
 impl IssuedUse {
     pub(in crate::basis) fn id(&self) -> UseId {
-        self.access.id
-    }
-
-    fn check(&self) -> Check {
-        Check {
-            spec: self.spec,
-            rights: self.rights,
-            receiver: self.receiver,
-            id: self.id(),
-        }
+        UseId(Key::new(
+            self.spec.round.cell,
+            self.key.slot(),
+            self.key.generation(),
+        ))
     }
 
     pub(in crate::basis) fn spec(&self) -> AccessSpec {
@@ -146,10 +105,6 @@ impl IssuedUse {
 impl AdoptedUse {
     pub(in crate::basis) fn id(&self) -> UseId {
         self.prepared.id()
-    }
-
-    fn check(&self) -> Check {
-        self.prepared.check()
     }
 
     pub(in crate::basis) fn spec(&self) -> AccessSpec {
@@ -188,24 +143,6 @@ fn check_authority(
     )
 }
 
-fn check_record(
-    state: &Maintained<'_>,
-    Check {
-        spec,
-        rights,
-        id,
-        receiver,
-    }: Check,
-) -> Result<(), Error> {
-    let store = &state.uses;
-    let exception = store.exception.original(id, receiver)?;
-    let record = &exception.record;
-    if record.state != spec.authority || record.range != spec.range || record.rights != rights {
-        return Err(Error::Access);
-    }
-    Ok(())
-}
-
 fn check_mode(state: &Maintained<'_>, rights: Rights) -> Result<(), Error> {
     if !matches!(rights, Rights::READ | Rights::WRITE)
         || (rights == Rights::WRITE && state.care.mode != CareMode::ReadWrite)
@@ -216,32 +153,25 @@ fn check_mode(state: &Maintained<'_>, rights: Rights) -> Result<(), Error> {
     Ok(())
 }
 
-/// Project the one exception from the actual material owner, not from a
-/// second progress field. Returning a mapping is a different event from
-/// publishing that its byte effect has completed.
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum CareUse {
-    Issued(UseId),
-    Adopted(UseId),
-}
-
-fn care_use(state: &Maintained<'_>) -> Result<Option<CareUse>, Error> {
-    let Some(exception) = state.uses.exception.current() else {
-        return match state.material {
-            GeneralMaterial::Retained(_) => Ok(None),
-            GeneralMaterial::WithCareReceiver | GeneralMaterial::Unmapped => Err(Error::Access),
-        };
-    };
-    if !matches!(state.care.progress, RoundProgress::Quiescent { .. })
-        || !state.uses.general_empty()
-    {
-        return Err(Error::Access);
+impl Maintained<'_> {
+    // Discovery and settlement check the same physical owner. The byte
+    // effect can already be complete while the receiver still has custody.
+    fn check_exception(&self, id: UseId, receiver: ReceiverId) -> Result<UsePhase, Error> {
+        if self.uses.exception.state != Some(receiver) || self.uses.last_exception(self.cell) != id
+        {
+            return Err(Error::Scope);
+        }
+        if !matches!(self.care.progress, RoundProgress::Quiescent { .. })
+            || !self.uses.general_empty()
+        {
+            return Err(Error::Access);
+        }
+        match self.material {
+            GeneralMaterial::Retained(_) => Ok(UsePhase::Issued),
+            GeneralMaterial::WithCareReceiver => Ok(UsePhase::Adopted),
+            GeneralMaterial::Unmapped => Err(Error::Access),
+        }
     }
-    Ok(Some(match state.material {
-        GeneralMaterial::Unmapped => return Err(Error::Access),
-        GeneralMaterial::Retained(_) => CareUse::Issued(exception.id()),
-        GeneralMaterial::WithCareReceiver => CareUse::Adopted(exception.id()),
-    }))
 }
 
 impl CellLocator {
@@ -259,23 +189,15 @@ impl CellLocator {
         self.check_maintenance_control(held, spec.round, spec.control)?;
         check_authority(held, self, spec, rights, receiver)?;
         let state = self.maintained(held, spec.round)?;
-        if state.phase() != (CarePhase::Quiescent { after: spec.after })
-            || care_use(&state)?.is_some()
-            || !state.uses.general_empty()
-        {
+        if state.phase() != (CarePhase::Quiescent { after: spec.after }) || !state.uses.is_empty() {
             return Err(Error::Access);
         }
         check_mode(&state, rights)?;
-        let store = &state.uses;
-        let generation = store.exception.next()?;
-        let slot = Slot::new(store.capacity()).expect("prepaid exception position");
         Ok(Plan {
-            check: Check {
-                spec,
-                rights,
-                id: UseId(Key::new(self.id(), slot, generation)),
-                receiver,
-            },
+            spec,
+            rights,
+            receiver,
+            generation: state.uses.next_exception()?,
             _turn: TurnScope::new(held),
         })
     }
@@ -286,35 +208,31 @@ impl CellLocator {
         held: &mut TurnAccess<'held>,
         plan: Plan<'held>,
     ) -> IssuedUse {
-        let Check {
-            spec,
-            rights,
-            id,
-            receiver,
-        } = plan.check;
         let state = self
-            .maintained(held, spec.round)
+            .maintained(held, plan.spec.round)
             .expect("preflighted round");
         let store = state.uses;
-        let (record, access) = UseRecord::prepare(id, spec.range, rights, spec.authority);
-        store.exception.publish(Exception { record, receiver });
+        assert_eq!(store.next_exception(), Ok(plan.generation));
+        store
+            .exception
+            .advance(plan.generation, Some(plan.receiver));
+        let slot = Slot::new(store.capacity()).expect("prepaid exception position");
         IssuedUse {
-            spec,
-            rights,
-            receiver,
-            access,
+            spec: plan.spec,
+            rights: plan.rights,
+            receiver: plan.receiver,
+            key: Key::new((), slot, plan.generation),
         }
     }
 
-    fn check_acceptance(self, held: &mut TurnAccess<'_>, access: Check) -> Result<(), Error> {
+    fn check_acceptance(self, held: &mut TurnAccess<'_>, access: &IssuedUse) -> Result<(), Error> {
         let spec = access.spec;
         self.check_maintenance_control(held, spec.round, spec.control)?;
         check_authority(held, self, spec, access.rights, access.receiver)?;
         let state = self.maintained(held, spec.round)?;
-        if care_use(&state)? != Some(CareUse::Issued(access.id)) {
+        if state.check_exception(access.id(), access.receiver)? != UsePhase::Issued {
             return Err(Error::Access);
         }
-        check_record(&state, access)?;
         check_mode(&state, access.rights)
     }
 
@@ -343,26 +261,14 @@ impl CellLocator {
     fn check_settlement(
         self,
         held: &mut TurnAccess<'_>,
-        access: Check,
+        access: &IssuedUse,
         expected: UsePhase,
     ) -> Result<(), Error> {
         let state = self.maintained(held, access.spec.round)?;
-        let expected = match expected {
-            UsePhase::Issued => CareUse::Issued(access.id),
-            UsePhase::Adopted => CareUse::Adopted(access.id),
-        };
-        if care_use(&state)? != Some(expected) {
+        if state.check_exception(access.id(), access.receiver)? != expected {
             return Err(Error::Access);
         }
-        check_record(&state, access)
-    }
-
-    fn check_cancellation(self, held: &mut TurnAccess<'_>, access: Check) -> Result<(), Error> {
-        self.check_settlement(held, access, UsePhase::Issued)
-    }
-
-    fn check_finish(self, held: &mut TurnAccess<'_>, access: Check) -> Result<(), Error> {
-        self.check_settlement(held, access, UsePhase::Adopted)
+        Ok(())
     }
 
     fn cancel_access(self, held: &mut TurnAccess<'_>, access: IssuedUse) {
@@ -392,10 +298,9 @@ impl CellLocator {
         if let Some(storage) = storage {
             *state.material = GeneralMaterial::Retained(storage);
         }
-        state.uses.exception.settle(access.id(), access.receiver);
-        state.care.progress = RoundProgress::Synchronizing {
-            after: Some(access.id()),
-        };
+        assert_eq!(state.uses.last_exception(self.id()), access.id());
+        assert_eq!(state.uses.exception.state.take(), Some(access.receiver));
+        state.care.progress = RoundProgress::Synchronizing { after_access: true };
     }
 
     pub(in crate::basis) fn check_maintenance_receiver(
@@ -406,13 +311,7 @@ impl CellLocator {
         receiver: ReceiverId,
     ) -> Result<(), Error> {
         let state = self.maintained(held, id)?;
-        if !matches!(
-            care_use(&state)?,
-            Some(CareUse::Issued(id) | CareUse::Adopted(id)) if id == access
-        ) {
-            return Err(Error::Scope);
-        }
-        state.uses.exception.original(access, receiver)?;
+        state.check_exception(access, receiver)?;
         Ok(())
     }
 }
@@ -443,7 +342,7 @@ pub(in crate::basis) fn accept_all<const N: usize>(
         check_distinct(&cells)?;
         let mut uses: [Option<PreparedUse>; N] = [const { None }; N];
         for (index, (cell, access)) in cells.into_iter().zip(&issued).enumerate() {
-            cell.check_acceptance(held, access.check())?;
+            cell.check_acceptance(held, access)?;
             uses[index] = Some(
                 access
                     .spec
@@ -488,7 +387,7 @@ pub(in crate::basis) fn cancel_all<const N: usize>(
     let checked = (|| {
         check_distinct(&cells)?;
         for (cell, access) in cells.into_iter().zip(&issued) {
-            cell.check_cancellation(held, access.check())?;
+            cell.check_settlement(held, access, UsePhase::Issued)?;
         }
         Ok(())
     })();
@@ -515,7 +414,7 @@ pub(in crate::basis) unsafe fn finish_all<const N: usize>(
     let checked = (|| {
         check_distinct(&cells)?;
         for (cell, access) in cells.into_iter().zip(&adopted) {
-            cell.check_finish(held, access.check())?;
+            cell.check_settlement(held, &access.prepared, UsePhase::Adopted)?;
             if !access.registration().registered(held)? {
                 return Err(Error::Scope);
             }

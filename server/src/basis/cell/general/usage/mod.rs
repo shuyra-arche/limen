@@ -27,7 +27,8 @@ pub(in crate::basis::cell) struct GeneralUses {
     exclusive: bool,
     // The exclusive maintenance exception is prepaid independently of
     // general access capacity, including a completely full general store.
-    pub(in crate::basis::cell) exception: care::usage::ExceptionSlot,
+    pub(super) exception:
+        crate::utils::identity::treaty::LocalPosition<Option<care::usage::ReceiverId>>,
 }
 
 impl GeneralUses {
@@ -169,9 +170,6 @@ impl GeneralUses {
     }
 
     pub(in crate::basis::cell) fn is_empty(&self) -> bool {
-        if self.exception.current().is_some() {
-            return false;
-        }
-        self.general_empty()
+        self.exception.state.is_none() && self.general_empty()
     }
 }

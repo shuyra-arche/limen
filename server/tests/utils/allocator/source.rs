@@ -1744,6 +1744,12 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 .unwrap();
             assert_ne!(cleared, canceled);
             assert_eq!(
+                right
+                    .maintenance_receiver(next, round, canceled, Fast)
+                    .err(),
+                Some(flat::Error::Cell(CellError::Scope))
+            );
+            assert_eq!(
                 right.accept_zero(next, round, canceled, successor, work, Fast),
                 Err(flat::Error::Scope)
             );
@@ -1889,6 +1895,16 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             let revoked = right
                 .prepare_zero(zero(revoked_round, None, half, revoked_grant), work, Fast)
                 .unwrap();
+            assert_ne!(revoked, cleared);
+            for (old_round, access) in [(round, revoked), (revoked_round, cleared)] {
+                assert_eq!(
+                    right
+                        .maintenance_receiver(next, old_round, access, Fast)
+                        .err(),
+                    Some(flat::Error::Cell(CellError::Scope))
+                );
+            }
+            assert_eq!(work.observe(), Ok(Some(revoked)));
             revoke_zero.revoke().unwrap();
             assert_eq!(
                 right.accept_zero(next, revoked_round, revoked, successor, work, Fast),

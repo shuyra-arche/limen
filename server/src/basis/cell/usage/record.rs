@@ -1,4 +1,4 @@
-//! Exact general, table and maintenance Cell access records.
+//! Physical access identities, phases and general access records.
 use super::super::{ByteRange, CellId, Error, Key, Rights, Use, pend};
 
 /// Identifies one registered use in an exact Cell instance, not a permit

@@ -38,7 +38,11 @@ impl GeneralUses {
         Ok(Self {
             entries,
             exclusive: false,
-            exception: Default::default(),
+            exception: crate::utils::identity::treaty::LocalPosition {
+                generation: None,
+                audience: (),
+                state: None,
+            },
         })
     }
 

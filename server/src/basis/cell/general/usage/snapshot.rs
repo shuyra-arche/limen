@@ -41,7 +41,7 @@ impl CellLocator {
         }
         let mut cell = self.slot().locked(held);
         let record = self.state(&mut cell)?.general()?.record()?;
-        if record.admission != Admission::Open {
+        if record.admission.state != Admission::Open {
             return Err(Error::Shut);
         }
         let GeneralMaterial::Retained(storage) = &record.storage else {

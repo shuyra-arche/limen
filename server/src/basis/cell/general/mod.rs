@@ -1,5 +1,6 @@
 use self::usage::GeneralUses;
-use super::{Error, Generation, Plot, RetainedRange};
+use super::{Error, Plot, RetainedRange};
+use crate::utils::identity::treaty::LocalPosition;
 
 pub(super) struct GeneralStorage {
     pub(super) record: Option<GeneralRecord>,
@@ -9,8 +10,7 @@ pub(super) struct GeneralStorage {
 pub(super) struct GeneralRecord {
     pub(super) plot: Plot,
     pub(super) storage: Material,
-    pub(super) admission: Admission,
-    pub(super) last_care: Option<Generation>,
+    pub(super) admission: LocalPosition<Admission>,
 }
 
 impl GeneralStorage {

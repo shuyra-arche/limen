@@ -211,7 +211,7 @@ impl ByteRequest {
                 let mut locked = cell.slot().locked(held);
                 let slot = cell.state(&mut locked)?.general_mut()?;
                 let record = slot.record()?;
-                if record.admission != Admission::Open {
+                if record.admission.state != Admission::Open {
                     return Err(Error::Shut);
                 }
                 let GeneralMaterial::Retained(storage) = &record.storage else {

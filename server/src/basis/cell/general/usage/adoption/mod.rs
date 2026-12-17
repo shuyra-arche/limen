@@ -177,7 +177,7 @@ impl UseCandidate {
         }
         let slot = state.general_mut()?;
         let cell = slot.record()?;
-        if cell.admission != Admission::Open {
+        if cell.admission.state != Admission::Open {
             return Err(Error::Shut);
         }
         if physical(cell.plot.physical().start(), self.range)? != self.physical {
@@ -365,7 +365,7 @@ impl AdoptedUse {
         {
             return Err(Error::Scope);
         }
-        Ok(held.state.general()?.record()?.admission == Admission::Open)
+        Ok(held.state.general()?.record()?.admission.state == Admission::Open)
     }
 }
 

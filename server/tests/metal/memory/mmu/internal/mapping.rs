@@ -2792,6 +2792,14 @@ unsafe fn check_effects(
         stage_ticket.observe(),
         Ok(CareRequestState::Active(stage_round))
     );
+    // Both accepted sides have the same receiver. Neither the peer's
+    // original key nor a previous use of this slot names the current side.
+    for wrong in [saved[1], canceled[0]] {
+        assert_eq!(
+            flat.maintenance_receiver(held, round, wrong, Fast).err(),
+            Some(flat::Error::Cell(cell::Error::Scope))
+        );
+    }
     assert!(flat.maintenance_receiver(held, round, saved[0], Fast) == Ok(CareReceiver::Copy(copy)));
     let CareReceiver::Copy(recovered) = staging_flat
         .maintenance_receiver(staging_held, stage_round, saved[1], Fast)

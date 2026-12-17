@@ -85,9 +85,11 @@ impl UseCursor {
             return Err(Error::Scope);
         }
         let record = state.general()?.record()?;
-        match (self.gate, record.admission) {
+        match (self.gate, record.admission.state) {
             (Gate::Shut { next, .. }, Admission::Shut) => Ok(next),
-            (Gate::Care(id), Admission::Maintaining(maintenance)) if maintenance.id == id => {
+            (Gate::Care(id), Admission::Maintaining(maintenance))
+                if record.admission.generation == Some(id.round) =>
+            {
                 maintenance.discovery_position()
             }
             (Gate::Care(_), _) => Err(Error::Scope),
@@ -111,7 +113,7 @@ impl UseCursor {
             Gate::Shut { next: current, .. } => *current = next,
             Gate::Care(_) => {
                 let Admission::Maintaining(maintenance) =
-                    &mut state.general_mut()?.record_mut()?.admission
+                    &mut state.general_mut()?.record_mut()?.admission.state
                 else {
                     unreachable!("validated maintenance cursor");
                 };
