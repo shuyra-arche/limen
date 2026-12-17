@@ -119,14 +119,13 @@ pub struct CreateInput {
 
 impl Request {
     fn matches(&self, other: &Self) -> bool {
-        let memory = |binding: Binding| (binding.deck(), binding.original.id);
         self.delegated == other.delegated
             && ptr::eq(self.units, other.units)
             && ptr::eq(self.entry, other.entry)
             && self.processor == other.processor
             && self.origin == other.origin
             && self.cage == other.cage
-            && self.memory.map(memory) == other.memory.map(memory)
+            && self.memory.map(Binding::link) == other.memory.map(Binding::link)
             && self.issues == other.issues
             && self.supervisor_permit == other.supervisor_permit
     }

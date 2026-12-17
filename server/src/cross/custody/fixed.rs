@@ -4,9 +4,9 @@ use {
         basis::{
             cell::{Rights, UseId, UseReceiver},
             nest::{
-                CustodyPosition, DeckId, DeckPermit, DeckPublication, Error, Exclusion,
-                NestLocator, NestManagement, NestStorage, Phase, Progress, ViewId, ViewPhase,
-                ViewProgress,
+                CustodyPosition, DeckId, DeckLocator, DeckPermit, DeckPublication, Error,
+                Exclusion, NestLocator, NestManagement, NestStorage, Phase, Progress, ViewId,
+                ViewPhase, ViewProgress,
             },
             pend::{BranchRevoker, CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
@@ -24,13 +24,13 @@ use {
 
 use super::{
     RootObservation,
-    internal::link::{Binding, Source, SourceUse},
+    internal::link::{Binding, Source, SourcePosition},
 };
 
 /// The unchanged path remains tied to the exact original control and source.
 pub struct Path<'control, 'scope> {
     control: &'control LocalContext<'scope>,
-    source: SourceUse,
+    source: SourcePosition,
 }
 
 pub type Custody<'control, 'scope> = super::Custody<Path<'control, 'scope>>;
@@ -72,17 +72,16 @@ pub unsafe fn attach<'control, 'scope>(
         let state = held.access(&nest.state).expect("original Nest");
         let id = state.prepare_deck(grant.id())?;
         let association = state.prepare_link()?;
-        let original = source.prepare(held, id)?;
+        let original = source.prepare(held, DeckLocator::candidate(nest, id))?;
         if control.current() != Some(native) || !native.is_current() {
             return Err(Error::Scope);
         }
         let (permit, revoker) = initial.publish(nest, held, DeckPermit::fixed_management(id))?;
-        original.publish(held);
         original.install(held, native);
         let local = Slot::new(0).expect("one original path");
         let state = held.access(&nest.state).expect("original Nest");
         state.publish_deck(id, local);
-        state.attach_link(association, original.id, None);
+        state.attach_link(association, original.link(), None);
         Ok((
             Custody::new(
                 NestLocator::new(nest, id.nest()),
@@ -90,7 +89,7 @@ pub unsafe fn attach<'control, 'scope>(
                 local,
                 Path {
                     control,
-                    source: original,
+                    source: original.position(),
                 },
             ),
             permit,
@@ -118,7 +117,7 @@ impl Custody<'_, '_> {
         let native = self.retained_binding().native_held(held, false)?;
         let state = held.access(self.locator().state()).expect("original Nest");
         self.check(state)?;
-        state.link(self.payload.source.id)?;
+        state.link(self.retained_binding().link())?;
         if native.root().is_some() {
             return Err(Error::Scope);
         }
@@ -179,8 +178,7 @@ impl Custody<'_, '_> {
         }
         let mut workspace = TurnWorkspace::<3>::new();
         let mut plan = workspace.plan();
-        plan.insert(logical.state()).expect("original Nest");
-        self.payload.source.source.plan(&mut plan)?;
+        self.retained_binding().plan(&mut plan)?;
         plan.acquire(mode, |held| {
             self.retained_native_held(held)?;
             let state = held.access(logical.state()).expect("original Nest");
@@ -194,11 +192,11 @@ impl Custody<'_, '_> {
             if current.view_count() != 0 {
                 return Ok(Progress::Pending);
             }
-            let Some(association) = state.sole_link(deck, self.payload.source.id)? else {
+            let Some(association) = state.sole_link(deck, self.retained_binding().link())? else {
                 return Ok(Progress::Pending);
             };
-            state.detach_link(association, self.payload.source.id);
-            self.payload.source.release(held);
+            state.detach_link(association, self.retained_binding().link());
+            self.retained_binding().release(held);
             let state = held.access(logical.state()).expect("original Nest");
             state.finish_deck_custody(deck, self.position())?;
             Ok(Progress::Retired)
@@ -222,9 +220,8 @@ impl Custody<'_, '_> {
         let mut workspace = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
         let mut pins = [const { None }; 1 * HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(binding.state()).expect("original Nest");
         permit.plan(&mut plan).map_err(Error::Pend)?;
-        self.payload.source.source.plan(&mut plan)?;
+        self.retained_binding().plan(&mut plan)?;
         plan.acquire(mode, |held| {
             if !permit
                 .resolve(held)
@@ -236,7 +233,7 @@ impl Custody<'_, '_> {
             self.native_held(held)?;
             let state = held.access(binding.state()).expect("original Nest");
             self.check(state)?;
-            let source = self.payload.source.id.source();
+            let source = self.retained_binding().link().source();
             state.prepay_disjoint_exclusion(id, source)
         })?
     }
@@ -251,14 +248,13 @@ impl Custody<'_, '_> {
         let binding = self.locator();
         let mut workspace = TurnWorkspace::<3>::new();
         let mut plan = workspace.plan();
-        plan.insert(binding.state()).expect("original Nest");
-        self.payload.source.source.plan(&mut plan)?;
+        self.retained_binding().plan(&mut plan)?;
         plan.acquire(TurnMode::Fast, |held| {
             self.retained_native_held(held)?;
             let state = held.access(binding.state()).expect("original Nest");
             state.check_exclusion(duty)?;
             self.check(state)?;
-            if self.payload.source.id.source() != duty.source {
+            if self.retained_binding().link().source() != duty.source {
                 return Err(Error::Scope);
             }
             if state.deck(deck)?.has_units() {
@@ -300,13 +296,12 @@ impl Custody<'_, '_> {
             address.range(physical.length()).ok_or(Error::Scope)?,
         );
         let binding = self.locator();
-        let qualification = self.payload.source.source.qualification();
+        let qualification = self.retained_binding().qualification();
         let mut ws = TurnWorkspace::<{ 6 + 3 * HOLDING_TURNS }>::new();
         let mut pins = [const { None }; 3 * HOLDING_PINS];
         let mut plan = ws.plan_with_pins(&mut pins);
-        plan.insert(binding.state()).expect("Nest");
         input.plan_access(&mut plan).map_err(Error::Cell)?;
-        self.payload.source.source.plan(&mut plan)?;
+        self.retained_binding().plan(&mut plan)?;
         management.plan(&mut plan).map_err(Error::Pend)?;
         permit.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
@@ -364,12 +359,11 @@ impl Custody<'_, '_> {
         }
         let binding = self.locator();
         let admission = binding.view_admission(id)?;
-        let qualification = self.payload.source.source.qualification();
+        let qualification = self.retained_binding().qualification();
         let mut workspace = TurnWorkspace::<{ 4 + 2 * CHAIN_TURNS + HOLDING_TURNS }>::new();
         let mut pins = [const { None }; 3 * HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(binding.state()).expect("Nest owner");
-        self.payload.source.source.plan(&mut plan)?;
+        self.retained_binding().plan(&mut plan)?;
         admission.plan(&mut plan)?;
         permit.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
@@ -414,12 +408,11 @@ impl Custody<'_, '_> {
             Ok::<_, Error>(state.memo_range(id.memo())?)
         })??;
         let admission = binding.view_admission(id)?;
-        let qualification = self.payload.source.source.qualification();
+        let qualification = self.retained_binding().qualification();
         let mut ws = TurnWorkspace::<{ 4 + 2 * CHAIN_TURNS }>::new();
         let mut pins = [const { None }; 2 * HOLDING_PINS];
         let mut plan = ws.plan_with_pins(&mut pins);
-        plan.insert(binding.state()).expect("Nest");
-        self.payload.source.source.plan(&mut plan)?;
+        self.retained_binding().plan(&mut plan)?;
         admission.plan(&mut plan)?;
         let phase = plan.acquire(mode, |held| {
             self.check(held.access(binding.state()).expect("Nest"))?;

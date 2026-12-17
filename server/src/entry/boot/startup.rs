@@ -145,6 +145,6 @@ impl Startup {
             && unit
                 .memory
                 .native()
-                .is_some_and(|binding| binding.original.id == expected.original.id)
+                .is_some_and(|binding| binding.link() == expected.link())
     }
 }

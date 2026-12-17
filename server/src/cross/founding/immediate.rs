@@ -806,7 +806,7 @@ fn publish_deck<'a, const N: usize>(
                 return Err(Error::Unsupported);
             }
             let room = held.access(&room.state).expect("original Fund");
-            if room.fund(affinity, fund)?.link != Some(memory.original.id) {
+            if room.fund(affinity, fund)?.link != Some(memory.link()) {
                 return Err(Error::Protection);
             }
             room.check_funded_admission(fund)?;
@@ -818,7 +818,7 @@ fn publish_deck<'a, const N: usize>(
                 return Err(Error::Protection);
             }
             let room = held.access(&fund.room.state).expect("original Fund");
-            if room.fund(affinity, fund.fund)?.link != Some(fund.home.original.id) {
+            if room.fund(affinity, fund.fund)?.link != Some(fund.home.link()) {
                 return Err(Error::Protection);
             }
             room.check_funded_admission(fund.fund)?;

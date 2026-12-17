@@ -71,8 +71,7 @@ impl Current {
                 .expect("Unit")
                 .live_binding(self.id())?;
             if binding.memory.deck() != Some(native.deck())
-                || binding.memory.native().map(|origin| origin.original.id)
-                    != Some(native.original.id)
+                || binding.memory.native().map(|origin| origin.link()) != Some(native.link())
                 || binding.fault().is_some()
             {
                 return Err(Error::State);
@@ -250,8 +249,7 @@ impl<'a> Stopped<'a> {
                 .expect("Unit")
                 .live(self.occupancy.unit())?;
             if !binding.fault().is_some_and(|f| core::ptr::eq(f, self.slot))
-                || binding.memory.native().map(|native| native.original.id)
-                    != Some(self.native.original.id)
+                || binding.memory.native().map(|native| native.link()) != Some(self.native.link())
             {
                 return Err(Error::Gone);
             }
@@ -326,8 +324,7 @@ impl<'a> Stopped<'a> {
                 .expect("Unit")
                 .live(self.occupancy.unit())?;
             if binding.memory.deck() != Some(self.deck)
-                || binding.memory.native().map(|native| native.original.id)
-                    != Some(self.native.original.id)
+                || binding.memory.native().map(|native| native.link()) != Some(self.native.link())
                 || !binding.fault().is_some_and(|p| core::ptr::eq(p, self.slot))
             {
                 return Err(Error::Gone);

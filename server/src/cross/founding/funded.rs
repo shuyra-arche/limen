@@ -71,7 +71,7 @@ pub unsafe fn create_funded_in_deck(
     if room
         .state
         .acquire(|room| room.fund(processor, fund).map(|assigned| assigned.link))??
-        != Some(native.original.id)
+        != Some(native.link())
     {
         return Err(Error::Unsupported);
     }
@@ -261,7 +261,7 @@ unsafe fn publish_peer(
     }
     let mut binding = KernelBinding::new(
         ExecutionEntry::FundedPeer(FundedPeerEntry {
-            home: home.original.id,
+            home: home.link(),
             body,
             tail,
         }),

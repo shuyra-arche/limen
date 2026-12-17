@@ -155,7 +155,7 @@ pub(super) fn original(
 > {
     let (binding, continuation) = units.live(unit)?;
     let actual = binding.memory.native().ok_or(Error::State)?;
-    if actual.original.id != target.original.id || actual.deck() != target.deck() {
+    if actual.link() != target.link() {
         return Err(Error::State);
     }
     if binding.span.is_some() || binding.extension.is_some() || unsafe { continuation.suspended() }

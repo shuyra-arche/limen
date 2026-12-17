@@ -98,8 +98,7 @@ pub(crate) fn enter_local<'a>(
     if let Some(owner) = target.as_deref_mut() {
         let origin = memory.ok_or(Error::State)?;
         if !local.on_dispatcher_stack()
-            || owner.deck() != origin.deck()
-            || owner.execution_binding().original.id != origin.original.id
+            || owner.execution_binding().link() != origin.link()
             || origin.native()?.processor() != id.get()
         {
             return Err(Error::Protection);
@@ -125,8 +124,8 @@ pub(crate) fn enter_local<'a>(
             room.check_candidate_ready(candidate)?;
             let (binding, context) = units.live(unit)?;
             if binding.memory.deck() != memory.map(Binding::deck)
-                || binding.memory.native().map(|origin| origin.original.id)
-                    != memory.map(|origin| origin.original.id)
+                || binding.memory.native().map(|origin| origin.link())
+                    != memory.map(|origin| origin.link())
             {
                 return Err(Error::State);
             }

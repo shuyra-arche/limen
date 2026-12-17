@@ -81,7 +81,7 @@ impl Current {
                 .map_err(|_| Error::Protection)?
                 .ok_or(Error::Unsupported)?;
             access.check_owner(held)?;
-            Ok((position, native, access.binding.original.id))
+            Ok((position, native, access.binding.link()))
         })?
     }
 
@@ -138,8 +138,8 @@ impl BufferAccess<'_> {
                 .0
                 .memory
                 .native()
-                .map(|actual| actual.original.id)
-                != Some(self.binding.original.id)
+                .map(|actual| actual.link())
+                != Some(self.binding.link())
         {
             return Err(Error::Protection);
         }
@@ -302,7 +302,7 @@ impl Current {
         }
         let address = NestAddress::new(address);
         let access = self.buffer_access()?;
-        let link = access.binding.original.id;
+        let link = access.binding.link();
         if expected_link.is_some_and(|original| original != link) {
             return Err(Error::Protection);
         }

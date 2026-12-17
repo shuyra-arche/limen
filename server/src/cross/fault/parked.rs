@@ -89,7 +89,7 @@ impl<'a> Parked<'a> {
     fn matches_binding(&self, unit: &KernelBinding, binding: &Binding) -> bool {
         unit.fault()
             .is_some_and(|slot| core::ptr::eq(slot, self.slot))
-            && unit.memory.native().map(|origin| origin.original.id) == Some(binding.original.id)
+            && unit.memory.native().map(|origin| origin.link()) == Some(binding.link())
     }
 
     fn matches_continuation(

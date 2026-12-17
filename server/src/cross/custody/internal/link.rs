@@ -12,7 +12,7 @@ use {
             },
         },
         utils::{
-            identity::treaty::Generation,
+            identity::treaty::{Generation, LocalPosition},
             sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
         },
     },
@@ -49,9 +49,8 @@ fn peer_link(deck: DeckId, qualification: &'static Qualification, peer: &'static
 }
 
 pub(super) struct SourceState {
-    generation: Option<Generation>,
-    original: Option<LinkId>,
-    pub(super) residence: Option<Residence>,
+    deck: DeckId,
+    pub(super) residence: Residence,
     pub(super) peers: &'static mut [Option<&'static Peer>],
     pub(super) boot_words: Option<&'static metal::memory::mmu::internal::BootWords>,
 }
@@ -59,23 +58,21 @@ pub(super) struct SourceState {
 /// No native material or return position is stored in the logical Nest.
 pub struct Source {
     qualification: &'static Qualification,
-    pub(super) state: TurnLock<SourceState>,
+    state: TurnLock<LocalPosition<Option<SourceState>>>,
 }
-#[derive(Clone, Copy)]
-pub(crate) struct SourceUse {
-    pub(crate) id: LinkId,
-    pub(crate) source: &'static Source,
-}
+
+/// A custody already identifies its Deck. Only its original source and
+/// issuance must survive independently of that Deck.
+pub(in crate::cross::custody) type SourcePosition = (&'static Source, Generation);
+
 impl Source {
     pub const fn new(qualification: &'static Qualification) -> Self {
         Self {
             qualification,
-            state: TurnLock::new(SourceState {
+            state: TurnLock::new(LocalPosition {
                 generation: None,
-                original: None,
-                residence: None,
-                peers: &mut [],
-                boot_words: None,
+                audience: (),
+                state: None,
             }),
         }
     }
@@ -87,58 +84,102 @@ impl Source {
         plan.insert(&self.state).map_err(|_| Error::Capacity)?;
         Ok(())
     }
-    pub(crate) fn prepare(
+    pub(in crate::cross::custody) fn prepare(
         &'static self,
         held: &mut TurnAccess<'_>,
-        deck: DeckId,
-    ) -> Result<SourceUse, Error> {
+        logical: DeckLocator,
+    ) -> Result<Binding, Error> {
         self.qualification.check_open(held)?;
-        let state = held.access(&self.state).expect("original source");
-        if state.original.is_some() || state.residence.is_some() {
+        let slot = held.access(&self.state).expect("original source");
+        if slot.state.is_some() {
             return Err(Error::Busy);
         }
-        let generation = Generation::next(state.generation).ok_or(Error::Exhausted)?;
-        Ok(SourceUse {
-            source: self,
-            id: LinkId {
-                deck,
-                generation,
-                source: PierId {
-                    qualification: self.qualification.id(),
-                    slot: NonZeroUsize::new(ptr::from_ref(self).addr()).expect("stable source"),
-                },
-            },
-        })
+        let generation = slot.next_generation().ok_or(Error::Exhausted)?;
+        Ok(Binding::new(logical, (self, generation)))
     }
 }
-impl SourceUse {
-    pub(crate) fn publish(self, held: &mut TurnAccess<'_>) {
-        let state = held.access(&self.source.state).expect("original source");
-        assert!(state.original.replace(self.id).is_none());
-        state.generation = Some(self.id.generation);
+
+/// A retained actual execution source, paired with its exact logical relation.
+/// It cannot be constructed from a Deck identifier or observation.
+#[derive(Clone, Copy)]
+pub struct Binding {
+    pub(crate) logical: DeckLocator,
+    source: &'static Source,
+    generation: Generation,
+}
+impl Binding {
+    pub(in crate::cross::custody) fn new(
+        logical: DeckLocator,
+        (source, generation): SourcePosition,
+    ) -> Self {
+        Self {
+            logical,
+            source,
+            generation,
+        }
+    }
+    pub(in crate::cross::custody) fn position(self) -> SourcePosition {
+        (self.source, self.generation)
+    }
+    pub(crate) fn link(self) -> LinkId {
+        LinkId {
+            deck: self.deck(),
+            generation: self.generation,
+            source: PierId {
+                qualification: self.qualification().id(),
+                slot: NonZeroUsize::new(ptr::from_ref(self.source).addr()).expect("stable source"),
+            },
+        }
+    }
+    // Publish once after all fallible checks in the original joint Turn.
+    // An occupied position always has an actual residence.
+    pub(super) fn publish(self, held: &mut TurnAccess<'_>, residence: Residence) {
+        let slot = held.access(&self.source.state).expect("original source");
+        assert!(slot.state.is_none());
+        slot.advance(
+            self.generation,
+            Some(SourceState {
+                deck: self.deck(),
+                residence,
+                peers: &mut [],
+                boot_words: None,
+            }),
+        );
+    }
+    fn current(
+        self,
+        slot: &mut LocalPosition<Option<SourceState>>,
+    ) -> Result<&mut SourceState, Error> {
+        if slot.generation != Some(self.generation) {
+            return Err(Error::Gone);
+        }
+        slot.state
+            .as_mut()
+            .filter(|state| state.deck == self.deck())
+            .ok_or(Error::Gone)
     }
     pub(super) fn state<'a>(
         self,
         held: &'a mut TurnAccess<'_>,
     ) -> Result<&'a mut SourceState, Error> {
-        let state = held.access(&self.source.state).expect("original source");
-        if state.original != Some(self.id) {
-            return Err(Error::Gone);
-        }
-        Ok(state)
+        self.current(held.access(&self.source.state).expect("original source"))
     }
-    pub(crate) fn install(self, held: &mut TurnAccess<'_>, native: Context) {
-        self.state(held).expect("original source").residence = Some(Residence::Installed(native));
+    pub(in crate::cross::custody) fn install(self, held: &mut TurnAccess<'_>, native: Context) {
+        self.publish(held, Residence::Installed(native));
     }
-    pub(crate) fn release(self, held: &mut TurnAccess<'_>) {
-        let state = self.state(held).expect("original source");
+    pub(super) fn take(self, held: &mut TurnAccess<'_>) -> Residence {
+        let slot = held.access(&self.source.state).expect("original source");
+        let state = self
+            .current(slot)
+            .expect("original source generation and Deck");
         assert!(state.peers.iter().all(Option::is_none));
-        state.residence = None;
-        state.original = None;
-        state.peers = &mut [];
-        state.boot_words = None;
+        slot.state.take().expect("occupied source").residence
     }
-    pub(super) fn reap(self, logical: DeckLocator, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+    pub(in crate::cross::custody) fn release(self, held: &mut TurnAccess<'_>) {
+        assert!(matches!(self.take(held), Residence::Installed(_)));
+    }
+    pub(super) fn reap(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        let logical = self.logical;
         let count = self.state(held)?.peers.len();
         for index in 0..count {
             if let Some(peer) = self.state(held)?.peers[index]
@@ -159,15 +200,7 @@ impl SourceUse {
         }
         Ok(())
     }
-}
-/// A retained actual execution source, paired with its exact logical relation.
-/// It cannot be constructed from a Deck identifier or observation.
-#[derive(Clone, Copy)]
-pub struct Binding {
-    pub(crate) logical: DeckLocator,
-    pub(crate) original: SourceUse,
-}
-impl Binding {
+
     pub(super) fn publish_boot_words(
         self,
         page: metal::memory::mmu::internal::BootWords,
@@ -188,7 +221,7 @@ impl Binding {
         let mut supplied = Some(slot);
         match plan.acquire(mode, |held| {
             self.check_admission(held)?;
-            let state = self.original.state(held)?;
+            let state = self.state(held)?;
             if state.boot_words.is_some() {
                 return Err(Error::Busy);
             }
@@ -201,28 +234,25 @@ impl Binding {
         }
     }
 
-    pub(crate) fn new(logical: DeckLocator, original: SourceUse) -> Self {
-        Self { logical, original }
-    }
     pub(crate) fn deck(self) -> DeckId {
         self.logical.deck()
     }
     pub(crate) fn qualification(self) -> &'static Qualification {
-        self.original.source.qualification()
+        self.source.qualification()
     }
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         plan.insert(self.logical.state())
             .map_err(|_| Error::Capacity)?;
-        self.original.source.plan(plan)
+        self.source.plan(plan)
     }
     pub(crate) fn native_held(
         self,
         held: &mut TurnAccess<'_>,
         admitting: bool,
     ) -> Result<Context, Error> {
-        let state = self.original.state(held)?;
+        let state = self.state(held)?;
         let native = match state.residence {
-            Some(Residence::Installed(native)) => native,
+            Residence::Installed(native) => native,
             _ => return Err(Error::Scope),
         };
         if let Some((peer, native)) = state
@@ -246,17 +276,17 @@ impl Binding {
     }
     pub(crate) fn check_retained(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         self.logical.check_retained(held)?;
-        self.original.state(held)?;
+        self.state(held)?;
         held.access(self.logical.state())
             .expect("Nest")
-            .link(self.original.id)?;
+            .link(self.link())?;
         Ok(())
     }
     pub(crate) fn boot_words(
         self,
         held: &mut TurnAccess<'_>,
     ) -> Result<Option<&'static metal::memory::mmu::internal::BootWords>, Error> {
-        Ok(self.original.state(held)?.boot_words)
+        Ok(self.state(held)?.boot_words)
     }
 
     pub(crate) fn check_open(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
@@ -284,8 +314,8 @@ impl Binding {
     /// is current. The original Source and Nest retain both associations.
     pub(crate) fn check_peer(self, held: &mut TurnAccess<'_>, peer: &Peer) -> Result<(), Error> {
         self.check_continuation(held)?;
-        let native = self.original.state(held)?;
-        if !matches!(native.residence, Some(Residence::Installed(_)))
+        let native = self.state(held)?;
+        if !matches!(native.residence, Residence::Installed(_))
             || !native
                 .peers
                 .iter()
@@ -304,8 +334,8 @@ impl Binding {
 
     fn current_held(self, held: &mut TurnAccess<'_>) -> Result<Context, Error> {
         let (fixed, shared) = {
-            let state = self.original.state(held)?;
-            let Some(Residence::Installed(native)) = state.residence else {
+            let state = self.state(held)?;
+            let Residence::Installed(native) = state.residence else {
                 return Err(Error::Scope);
             };
             (
@@ -317,7 +347,7 @@ impl Binding {
             self.logical.check_open(held)?;
         }
         let state = held.access(self.logical.state()).expect("Nest");
-        state.link(self.original.id)?;
+        state.link(self.link())?;
         // Only these actual native paths require every retained view to be
         // stable before dispatch. Ordinary independent admission keeps its
         // original per-view checks and their error contract.
@@ -340,19 +370,16 @@ pub enum Use {
     Withdrawing(usize),
     Returned,
 }
-impl SourceUse {
-    pub(super) fn observe(self) -> Result<Option<Use>, Error> {
-        self.source.state.acquire(|state| {
-            if state.original != Some(self.id) {
-                return Err(Error::Gone);
-            }
-            Ok(state.residence.as_ref().map(|residence| match residence {
+impl Binding {
+    pub(super) fn observe(self) -> Result<Use, Error> {
+        self.source.state.acquire(|slot| {
+            Ok(match &self.current(slot)?.residence {
                 Residence::Offered { processor, .. } => Use::Offered(*processor),
                 Residence::Starting(p) => Use::Starting(*p),
                 Residence::Installed(c) => Use::Installed(c.processor()),
                 Residence::Withdrawing(p) => Use::Withdrawing(*p),
                 Residence::Returned(_) => Use::Returned,
-            }))
+            })
         })?
     }
 }
@@ -392,15 +419,10 @@ impl Association {
         plan.acquire(TurnMode::Fast, |held| {
             source.qualification().check_open(held)?;
             logical.check_open(held)?;
-            let state = held.access(&source.state).expect("source");
-            let original = SourceUse {
-                source,
-                id: state
-                    .original
-                    .filter(|original| original.deck() == id)
-                    .ok_or(Error::Gone)?,
-            };
-            if !matches!(state.residence,Some(Residence::Offered{processor:p,..}) if p==processor) {
+            let slot = held.access(&source.state).expect("source");
+            let original = Binding::new(logical, (source, slot.generation.ok_or(Error::Gone)?));
+            let state = original.current(slot)?;
+            if !matches!(state.residence, Residence::Offered{processor:p,..} if p==processor) {
                 return Err(Error::Scope);
             }
             let state = held.access(logical.state()).expect("Nest");
@@ -408,27 +430,30 @@ impl Association {
                 .deck(id)?
                 .check_custody(crate::utils::identity::treaty::Slot::new(0).unwrap())?;
             let position = state.prepare_link()?;
-            let Some(Residence::Offered { tree, .. }) = original.state(held)?.residence.take()
-            else {
+            let Residence::Offered { tree, .. } = core::mem::replace(
+                &mut original.state(held).expect("validated source").residence,
+                Residence::Starting(processor),
+            ) else {
                 unreachable!()
             };
             receive(
                 Self {
-                    binding: Binding::new(logical, original),
+                    binding: original,
                     processor,
                 },
                 tree,
             );
-            original.state(held)?.residence = Some(Residence::Starting(processor));
-            held.access(logical.state())
-                .expect("Nest")
-                .attach_link(position, original.id, None);
+            held.access(logical.state()).expect("Nest").attach_link(
+                position,
+                original.link(),
+                None,
+            );
             Ok(())
         })?
     }
     pub(crate) fn observe<R>(&self, native: impl FnOnce() -> R) -> Result<(Phase, R), Error> {
         self.binding.logical.state().acquire(|state| {
-            state.link(self.binding.original.id)?;
+            state.link(self.binding.link())?;
             Ok((state.deck(self.deck())?.phase(), native()))
         })?
     }
@@ -437,17 +462,18 @@ impl Association {
         tree: impl FnOnce() -> QualifiedRoot<CellPage>,
     ) -> Result<(), Error> {
         let logical = self.binding.logical;
-        let original = self.binding.original;
+        let original = self.binding;
         let mut space = TurnWorkspace::<3>::new();
         let mut plan = space.plan();
         self.binding.plan(&mut plan)?;
-        plan.acquire(TurnMode::Fast,|held|{
-            let state=held.access(logical.state()).expect("Nest");
-            let position=state.link(original.id)?.0;
-            let residence=&original.state(held)?.residence;
-            if !matches!(residence,Some(Residence::Starting(p)|Residence::Withdrawing(p)) if *p==self.processor){return Err(Error::State)}
-            original.state(held)?.residence=Some(Residence::Returned(tree()));
-            held.access(logical.state()).expect("Nest").detach_link(position,original.id);
+        plan.acquire(TurnMode::Fast, |held| {
+            let position = held.access(logical.state()).expect("Nest").link(original.link())?.0;
+            let residence = &mut original.state(held)?.residence;
+            if !matches!(residence, Residence::Starting(p) | Residence::Withdrawing(p) if *p == self.processor) {
+                return Err(Error::State);
+            }
+            *residence = Residence::Returned(tree());
+            held.access(logical.state()).expect("Nest").detach_link(position,original.link());
             Ok(())
         })?
     }
@@ -459,14 +485,14 @@ impl Association {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let logical = self.binding.logical;
-        let original = self.binding.original;
+        let original = self.binding;
         let mut space = TurnWorkspace::<3>::new();
         let mut plan = space.plan();
         self.binding.plan(&mut plan)?;
         plan.acquire(mode, |held| {
             self.binding.check_open(held)?;
             let source = original.state(held)?;
-            if !matches!(source.residence, Some(Residence::Installed(current)) if current == native)
+            if !matches!(source.residence, Residence::Installed(current) if current == native)
                 || source.peers.iter().any(Option::is_some)
             {
                 return Err(Error::Busy);
@@ -477,11 +503,11 @@ impl Association {
             if current.has_units() || current.view_count() != 0 || state.has_deck_exclusions(id) {
                 return Err(Error::Busy);
             }
-            let Some(position) = state.sole_link(id, original.id)? else {
+            let Some(position) = state.sole_link(id, original.link())? else {
                 return Err(Error::Busy);
             };
-            state.close_link(position, original.id)?;
-            original.state(held)?.residence = Some(Residence::Withdrawing(self.processor));
+            state.close_link(position, original.link())?;
+            original.state(held)?.residence = Residence::Withdrawing(self.processor);
             control.claim_step(false);
             Ok(())
         })?
@@ -501,7 +527,7 @@ impl Association {
             })
             .transpose()?;
         let logical = self.binding.logical;
-        let original = self.binding.original;
+        let original = self.binding;
         let mut space = TurnWorkspace::<3>::new();
         let mut plan = space.plan();
         self.binding.plan(&mut plan)?;
@@ -509,16 +535,16 @@ impl Association {
             let open = self.binding.qualification().is_open(held);
             let withdrawing = matches!(
                 original.state(held)?.residence,
-                Some(Residence::Withdrawing(processor)) if processor == self.processor
+                Residence::Withdrawing(processor) if processor == self.processor
             );
             let state = held.access(logical.state()).expect("Nest");
             let parent = state.nest(logical.id())?.phase;
             let phase = state.deck(self.deck())?.phase();
             if !withdrawing && open && parent == Phase::Living && phase == Phase::Living {
-                original.state(held)?.residence = Some(match installed {
+                original.state(held)?.residence = match installed {
                     Some(native) => Residence::Installed(native),
                     None => Residence::Starting(self.processor),
-                });
+                };
                 control.claim_step(true);
                 return Ok(Gate::Open);
             }
@@ -529,9 +555,9 @@ impl Association {
                 state.remove_view(id)?;
                 return Ok(Gate::DrainView(id));
             }
-            let position = state.link(original.id)?.0;
-            state.close_link(position, original.id)?;
-            original.state(held)?.residence = Some(Residence::Withdrawing(self.processor));
+            let position = state.link(original.link())?.0;
+            state.close_link(position, original.link())?;
+            original.state(held)?.residence = Residence::Withdrawing(self.processor);
             control.claim_step(false);
             Ok(Gate::Closed)
         })?
@@ -620,7 +646,6 @@ impl super::Custody<'_, '_> {
         supply: &'static mut SharedPeers<N>,
     ) -> Result<(), (Error, &'static mut SharedPeers<N>)> {
         let binding = self.execution_binding();
-        let source = self.payload.source;
         let mut space = TurnWorkspace::<3>::new();
         let mut plan = space.plan();
         if let Err(error) = binding.plan(&mut plan) {
@@ -629,7 +654,7 @@ impl super::Custody<'_, '_> {
         let mut supply = Some(supply);
         let outcome = plan.acquire(TurnMode::Fast, |held| {
             binding.check_admission(held)?;
-            let state = source.state(held)?;
+            let state = binding.state(held)?;
             if N == 0 || !state.peers.is_empty() || !self.payload.root.needs_peer_slots() {
                 return Err(Error::Capacity);
             }
@@ -715,9 +740,9 @@ impl super::Custody<'_, '_> {
         let mut space = TurnWorkspace::<TURNS>::new();
         let mut pins = [const { [const { None }; crate::basis::nest::view::ACTIVE_VIEW_PINS] }; P];
         let mut plan = space.plan_with_pins(pins.as_flattened_mut());
-        plan.insert(binding.state()).expect("original Nest");
+        let original = self.execution_binding();
+        original.plan(&mut plan)?;
         views.plan(&mut plan)?;
-        self.payload.source.source.plan(&mut plan)?;
         plan.acquire(TurnMode::Fast, |held| {
             views.refresh_for_shared_root(self.binding(), held)?;
             let state = held.access(binding.state()).expect("original Nest");
@@ -741,7 +766,7 @@ impl super::Custody<'_, '_> {
             if state.shared_members::<U>(deck)? != original_members {
                 return Err(Error::Busy);
             }
-            self.payload.source.reap(self.binding(), held)?;
+            original.reap(held)?;
             let state = held.access(binding.state()).expect("Nest");
             let association_slot = state.prepare_link()?;
             if state.deck(self.deck())?.phase() != Phase::Living {
@@ -753,7 +778,8 @@ impl super::Custody<'_, '_> {
                 .share(processor, slot)
                 .map_err(Error::Switch)?;
             let id = peer_link(deck, qualification, peer);
-            let returned = self.payload.source.state(held)?.peers[index].replace(peer);
+            let returned =
+                original.state(held).expect("validated source").peers[index].replace(peer);
             let state = held.access(binding.state()).expect("Nest");
             state.attach_link(association_slot, id, None);
             if let Some(original) = returned {
@@ -1094,6 +1120,10 @@ impl DeckSlot {
         Ok(Progress::Pending)
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/cross/custody/source.rs"]
+mod tests;
 
 native_fixture! {
     #[path = "../../../../tests/basis/nest/installation.rs"]

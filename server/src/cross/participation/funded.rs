@@ -240,7 +240,7 @@ fn attach(
         let position = state.attachment_position(processor).map_err(Error::from)?;
         let id = room.fund_identity(position);
         let prepared = original.take().expect("original unaccepted Fund");
-        let link = binding.map(|binding| binding.original.id);
+        let link = binding.map(|binding| binding.link());
         if link.is_some() {
             state.attach_fund_in(
                 processor,

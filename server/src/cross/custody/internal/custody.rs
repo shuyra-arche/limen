@@ -1,6 +1,6 @@
 //! A concrete installed Usage with its own local effects and associations.
 use super::{
-    link::{Binding, Source, SourceUse},
+    link::{Binding, Source, SourcePosition},
     view::{Effects, Work},
 };
 use {
@@ -9,8 +9,8 @@ use {
             cage::Published,
             cell::table::CellPage,
             nest::{
-                DeckId, DeckPermit, DeckPublication, Error, NestDestination, NestLocator,
-                NestManagement, NestOwner, NestStorage, Phase, Qualification,
+                DeckId, DeckLocator, DeckPermit, DeckPublication, Error, NestDestination,
+                NestLocator, NestManagement, NestOwner, NestStorage, Phase, Qualification,
             },
             pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
@@ -25,7 +25,7 @@ use {
 pub struct Material<'control, 'scope> {
     pub(crate) root: Usage<'control, 'scope, CellPage>,
     pub(crate) work: Work,
-    pub(super) source: SourceUse,
+    pub(super) source: SourcePosition,
     pub(super) retired: bool,
 }
 
@@ -126,7 +126,7 @@ impl<'c, 's> Custody<'c, 's> {
         peer: &'static metal::memory::mmu::internal::Peer,
     ) -> Result<metal::memory::mmu::internal::SharedInstallation<'static, 'local, 's>, Error> {
         let original = self.execution_binding();
-        if original.original.id != home.original.id || home.deck() == target.deck() {
+        if original.link() != home.link() || home.deck() == target.deck() {
             return Err(Error::Scope);
         }
         let (_, installed) = self.payload.root.installed().ok_or(Error::Scope)?;
@@ -207,7 +207,7 @@ impl<'c, 's> Custody<'c, 's> {
     }
 
     pub fn qualification(&self) -> &'static Qualification {
-        self.payload.source.source.qualification()
+        self.execution_binding().qualification()
     }
     pub fn execution_binding(&self) -> Binding {
         Binding::new(self.binding(), self.payload.source)
@@ -239,7 +239,7 @@ enum Destination<'a> {
 struct AdmittedUsage {
     deck: DeckId,
     position: Slot,
-    source: SourceUse,
+    source: SourcePosition,
     permit: HoldingAccess<DeckPermit>,
     revoker: BranchRevoker,
     object: Option<Published<NestOwner>>,
@@ -369,7 +369,7 @@ impl NestStorage {
             let state = held.access(&self.state).expect("Nest");
             let deck = state.next_deck(nest)?;
             let association = state.prepare_link()?;
-            let original = source.prepare(held, deck)?;
+            let original = source.prepare(held, DeckLocator::candidate(self, deck))?;
             let role = DeckPermit::fixed_management(deck);
             let (permit, revoker, object) = match destination {
                 Destination::New(position) => {
@@ -382,16 +382,15 @@ impl NestStorage {
                     (grant, revoker, None)
                 }
             };
-            original.publish(held);
             original.install(held, native);
             let state = held.access(&self.state).expect("Nest");
             let position = Slot::new(0).expect("local custody");
             state.publish_deck(deck, position);
-            state.attach_link(association, original.id, None);
+            state.attach_link(association, original.link(), None);
             Ok(AdmittedUsage {
                 deck,
                 position,
-                source: original,
+                source: original.position(),
                 permit,
                 revoker,
                 object,

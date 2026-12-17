@@ -12,18 +12,18 @@ use crate::{
 pub fn check_replaced_binding(old: Binding, current: Binding) {
     assert_eq!(old.deck(), current.deck());
     assert_eq!(
-        old.original.source as *const _,
-        current.original.source as *const _
+        old.source as *const _,
+        current.source as *const _
     );
-    assert_ne!(old.original.id, current.original.id);
+    assert_ne!(old.link(), current.link());
     assert_eq!(old.native(), Err(Error::Gone));
     assert!(current.native().unwrap().is_current());
 }
 
 pub fn check_unchanged_binding(old: Binding, current: Binding) {
     assert_eq!(old.deck(), current.deck());
-    assert!(core::ptr::eq(old.original.source, current.original.source));
-    assert_eq!(old.original.id, current.original.id);
+    assert!(core::ptr::eq(old.source, current.source));
+    assert_eq!(old.link(), current.link());
     let installed = old.native().unwrap();
     assert_eq!(current.native(), Ok(installed));
     assert!(installed.is_current());
@@ -53,7 +53,7 @@ pub unsafe fn close_installation(
         if claim_first {
             assert!(matches!(owner.gate(control, None), Ok(Gate::Open)));
         }
-        (owner.binding.original, root)
+        (owner.binding, root)
     };
     // A still-unconfirmed installation cannot enter the quiescent path,
     // including when its native step has already been claimed.
@@ -77,8 +77,8 @@ pub unsafe fn close_installation(
             .source
             .state
             .acquire(|state| {
-                assert_eq!(state.original, Some(original.id));
-                assert!(matches!(state.residence, Some(Residence::Withdrawing(_))));
+                let state = original.current(state).unwrap();
+                assert!(matches!(state.residence, Residence::Withdrawing(_)));
             })
             .unwrap();
     } else {
@@ -98,8 +98,8 @@ pub unsafe fn close_installation(
         .source
         .state
         .acquire(|state| {
-            assert_eq!(state.original, Some(original.id));
-            let Some(Residence::Returned(tree)) = &state.residence else {
+            let state = original.current(state).unwrap();
+            let Residence::Returned(tree) = &state.residence else {
                 panic!("original source retains the returned tree")
             };
             assert_eq!(tree.id(), root_id);
@@ -128,13 +128,13 @@ pub fn check_closed_qualification(nest: &'static NestStorage, slot: &'static Dec
     assert!(matches!(owner.gate(control, None), Ok(Gate::Closed)));
     assert!(control.installed().is_none());
     assert_eq!(control.root_id(), Some(root));
-    let original = owner.binding.original;
+    let original = owner.binding;
     original
         .source
         .state
         .acquire(|state| {
-            assert_eq!(state.original, Some(original.id));
-            assert!(matches!(state.residence, Some(Residence::Withdrawing(_))));
+            let state = original.current(state).unwrap();
+            assert!(matches!(state.residence, Residence::Withdrawing(_)));
         })
         .unwrap();
 }

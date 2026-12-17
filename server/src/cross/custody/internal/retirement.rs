@@ -44,7 +44,7 @@ impl Custody<'_, '_> {
                 .nest_mut(locator.id())?
                 .close();
             if !self.payload.retired {
-                self.payload.source.close_peers(held)?;
+                self.execution_binding().close_peers(held)?;
             }
             Ok(())
         })?
@@ -82,8 +82,8 @@ impl Custody<'_, '_> {
             let state = held.access(binding.state()).expect("Nest");
             self.check(state)?;
             let phase = state.begin_deck_retirement(id)?;
-            self.payload.source.close_peers(held)?;
-            self.payload.source.reap(binding, held)?;
+            self.execution_binding().close_peers(held)?;
+            self.execution_binding().reap(held)?;
             Ok::<_, Error>(phase)
         })??;
         if phase != Phase::Draining {
@@ -116,20 +116,20 @@ impl Custody<'_, '_> {
         let mut plan = space.plan();
         self.execution_binding().plan(&mut plan)?;
         plan.acquire(mode, |held| {
-            self.payload.source.reap(binding, held)?;
+            self.execution_binding().reap(held)?;
             let state = held.access(binding.state()).expect("Nest");
             let current = self.checked_deck(state)?;
             if current.has_units() || current.view_count() != 0 || state.has_deck_exclusions(id) {
                 return Ok(Progress::Pending);
             }
-            let Some(source_slot) = state.sole_link(id, self.payload.source.id)? else {
+            let Some(source_slot) = state.sole_link(id, self.execution_binding().link())? else {
                 return Ok(Progress::Pending);
             };
-            state.detach_link(source_slot, self.payload.source.id);
+            state.detach_link(source_slot, self.execution_binding().link());
             state
                 .finish_deck_custody(id, self.position())
                 .expect("closed exact native custody with no outstanding relationships");
-            self.payload.source.release(held);
+            self.execution_binding().release(held);
             self.payload.retired = true;
             Ok(Progress::Retired)
         })?
