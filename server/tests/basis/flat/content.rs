@@ -806,7 +806,10 @@ fn publish_prepared(
         let plan = data
             .plan_prepare(index, turn, spec.boundary.held, phase, stable, spec)
             .unwrap();
-        id = Some(data.publish_prepared(index, turn, spec.boundary.held, plan, issue))
+        id = Some(
+            data.publish_prepared(index, turn, spec.boundary.held, plan, issue)
+                .id,
+        )
     });
     (id.unwrap(), proof, revoke)
 }

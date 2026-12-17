@@ -51,7 +51,7 @@ pub type Evidence = consent::Receiver<FlatId, ContentEvidencePermit, consent::Ha
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) struct ContentEvidenceBinding {
     pub(super) id: DecisionId,
-    pub(super) spec: Spec,
+    pub(super) terms: super::decision::Terms,
     pub(super) issue: IssueId,
 }
 
@@ -61,12 +61,16 @@ pub(super) struct ResolvedContentEvidence<'held> {
 }
 
 impl ContentEvidenceBinding {
+    pub(super) fn spec(self) -> Spec {
+        self.terms.spec(self.id.0.scope())
+    }
+
     pub(super) fn resolve<'held>(
         self,
         held: &mut TurnAccess<'held>,
         evidence: &Evidence,
     ) -> Result<ResolvedContentEvidence<'held>, ContentError> {
-        let (flat, [expected]) = ContentEvidencePermit::terms(self.spec);
+        let (flat, [expected]) = ContentEvidencePermit::terms(self.spec());
         let permit = evidence
             .resolve(held, self.issue, flat)
             .map_err(ContentError::Pend)?;

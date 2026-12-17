@@ -67,31 +67,55 @@ enum State {
     Committed,
 }
 
-// The index owns the Flat scope and the maintenance round owns the
-// Cell scope. Do not consult the current Slot or Cell on replay. Both
-// may already have been reused when this history is acknowledged.
-pub struct Record {
+// Both independent histories know their original Flat. The maintenance
+// round identifies the Cell. Neither history may consult a reused Slot,
+// Cell, issuer or receiver when reconstructing the request.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) struct Terms {
     slot: (PageOffset, Key<()>),
     maintenance: CareId,
     after: Option<Key<()>>,
     action: Action,
-    state: State,
 }
 
-impl Record {
-    fn spec(&self, id: DecisionId) -> Spec {
+impl Terms {
+    fn checked(spec: Spec) -> Result<Self, ContentError> {
+        let Boundary {
+            held,
+            maintenance,
+            after,
+        } = spec.boundary;
+        let after = after
+            .map(|access| maintenance.position(access).ok_or(ContentError::Scope))
+            .transpose()?;
+        Ok(Self {
+            slot: held.local(),
+            maintenance,
+            after,
+            action: spec.action,
+        })
+    }
+
+    pub(super) fn spec(self, flat: FlatId) -> Spec {
         Spec {
             boundary: Boundary {
-                held: HeldAt::at(id.0.scope(), self.slot),
+                held: HeldAt::at(flat, self.slot),
                 maintenance: self.maintenance,
                 after: self.after.map(|key| self.maintenance.access(key)),
             },
             action: self.action,
         }
     }
+}
 
+pub struct Record {
+    terms: Terms,
+    state: State,
+}
+
+impl Record {
     pub(super) fn pending_slot(&self, flat: FlatId) -> Option<HeldAt> {
-        matches!(self.state, State::Prepared { .. }).then(|| HeldAt::at(flat, self.slot))
+        matches!(self.state, State::Prepared { .. }).then(|| HeldAt::at(flat, self.terms.slot))
     }
 
     fn pending(
@@ -100,19 +124,23 @@ impl Record {
         boundary: Boundary,
         publication: Option<LocalPublication>,
     ) -> Result<ContentEvidenceBinding, ContentError> {
-        let spec = self.spec(id);
+        let spec = self.terms.spec(id.0.scope());
         match self.state {
             State::Prepared { original, issue }
                 if spec.boundary == boundary && original == publication =>
             {
-                Ok(ContentEvidenceBinding { id, spec, issue })
+                Ok(ContentEvidenceBinding {
+                    id,
+                    terms: self.terms,
+                    issue,
+                })
             }
             _ => Err(ContentError::Scope),
         }
     }
 
     fn committed(&self, id: DecisionId) -> DecisionState {
-        match self.action {
+        match self.terms.action {
             Action::Preserve(version) => DecisionState::Preserved(version),
             Action::Restore(version) => DecisionState::Restored(Publication {
                 decision: id,
@@ -131,7 +159,7 @@ impl Record {
     fn effective(&self, phase: Phase) -> State {
         match self.state {
             State::Prepared { .. }
-                if phase != Phase::Living && self.action.result() == CareResult::Opened =>
+                if phase != Phase::Living && self.terms.action.result() == CareResult::Opened =>
             {
                 State::Cancelled
             }
@@ -147,7 +175,7 @@ impl Record {
         };
         Decision {
             id,
-            spec: self.spec(id),
+            spec: self.terms.spec(id.0.scope()),
             state,
         }
     }
@@ -156,7 +184,7 @@ impl Record {
 /// The plan must be consumed under the same protection as its checks.
 pub(super) struct ContentPreparation<'held> {
     _turn: TurnScope<'held>,
-    spec: Spec,
+    terms: Terms,
     original: Option<LocalPublication>,
     previous: Option<DecisionId>,
 }
@@ -166,11 +194,11 @@ pub(super) struct ContentCommit<'held>(ResolvedContentEvidence<'held>);
 
 impl ContentCommit<'_> {
     pub(super) fn result(&self) -> CareResult {
-        self.0.original.spec.action.result()
+        self.0.original.terms.action.result()
     }
 
     pub(super) fn release_boundary(&self) -> Boundary {
-        let spec = self.0.original.spec;
+        let spec = self.0.original.spec();
         assert_eq!(spec.action.result(), CareResult::Released);
         spec.boundary
     }
@@ -208,13 +236,7 @@ impl Data {
     ) -> Result<ContentPreparation<'turn>, ContentError> {
         index.check_boundary(held, spec.boundary)?;
         Self::check_stable(spec, stable)?;
-        if spec
-            .boundary
-            .after
-            .is_some_and(|access| spec.boundary.maintenance.position(access).is_none())
-        {
-            return Err(ContentError::Scope);
-        }
+        let terms = Terms::checked(spec)?;
         spec.action.admit(phase, self.publication)?;
         let original = self.publication;
         let previous = self.pending(index.scope());
@@ -230,7 +252,7 @@ impl Data {
         index.check_capacity()?;
         Ok(ContentPreparation {
             _turn: turn,
-            spec,
+            terms,
             original,
             previous,
         })
@@ -245,28 +267,24 @@ impl Data {
         held: HeldAt,
         plan: ContentPreparation<'turn>,
         issue: IssueId,
-    ) -> DecisionId {
-        assert_eq!(held, plan.spec.boundary.held);
+    ) -> ContentEvidenceBinding {
+        let terms = plan.terms;
+        let boundary = terms.spec(index.scope()).boundary;
+        assert_eq!(held, boundary.held);
         assert_eq!(self.publication, plan.original);
         assert_eq!(self.pending(index.scope()), plan.previous);
         if let Some(cancel) = plan.previous {
-            self.settle(index, cancel, plan.spec.boundary, None);
+            self.settle(index, cancel, boundary, None);
         }
-        let Boundary {
-            maintenance, after, ..
-        } = plan.spec.boundary;
         let id = index.publish_decision(Record {
-            slot: held.local(),
-            maintenance,
-            after: after.map(|access| maintenance.position(access).expect("same Cell")),
-            action: plan.spec.action,
+            terms,
             state: State::Prepared {
                 original: plan.original,
                 issue,
             },
         });
         self.prepared = Some(id.0.local());
-        id
+        ContentEvidenceBinding { id, terms, issue }
     }
 
     /// Resolve the exact evidence before any real Cell/Open/Release write.
@@ -287,8 +305,8 @@ impl Data {
         if self.pending(index.scope()) != Some(id) || evidence.original != expected {
             return Err(ContentError::Scope);
         }
-        Self::check_stable(expected.spec, stable)?;
-        if record.action.admit(phase, self.publication)? != exit {
+        Self::check_stable(expected.spec(), stable)?;
+        if record.terms.action.admit(phase, self.publication)? != exit {
             return Err(ContentError::Action);
         }
         Ok(ContentCommit(evidence))
@@ -303,7 +321,8 @@ impl Data {
         held: HeldAt,
         plan: ContentCommit<'turn>,
     ) {
-        let ContentEvidenceBinding { id, spec, .. } = plan.0.original;
+        let id = plan.0.original.id;
+        let spec = plan.0.original.spec();
         assert_eq!(held, spec.boundary.held);
         self.settle(index, id, spec.boundary, Some(plan));
     }
@@ -380,7 +399,7 @@ impl ContentIndex {
         };
         Ok(ContentEvidenceBinding {
             id,
-            spec: record.spec(id),
+            terms: record.terms,
             issue,
         })
     }

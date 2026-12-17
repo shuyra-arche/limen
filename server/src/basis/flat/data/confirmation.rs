@@ -8,9 +8,9 @@ use crate::basis::cage::consent::{IssueId, RECEIPT_PINS, RECEIPT_TURNS, ReceiveI
 
 use super::super::{Error, Flat, State, TurnAccess, TurnLock, TurnMode, TurnWorkspace};
 use super::{
-    Action, ContentEvidenceConsent, ContentEvidenceIssuer, ContentEvidenceOffer,
-    ContentEvidencePermit, ContentHistoryCursor, ContentHistoryDiscovery, Decision, DecisionId,
-    RecoveryHolding, RecoveryRole, Spec,
+    Action, ContentEvidenceBinding, ContentEvidenceConsent, ContentEvidenceIssuer,
+    ContentEvidenceOffer, ContentEvidencePermit, ContentHistoryCursor, ContentHistoryDiscovery,
+    Decision, DecisionId, RecoveryHolding, RecoveryRole, Spec,
 };
 
 /// The original confirmation and evidence-delivery result. Its retention is
@@ -23,8 +23,23 @@ pub struct ContentConfirmationReceipt {
     pub evidence: ReceiveId,
 }
 
+// The receiver's identity belongs only to the original confirmation.
+// Its evidence binding can be read even after the decision was forgotten.
+type Saved = (ContentEvidenceBinding, ReceiveId);
+
+impl ContentConfirmationReceipt {
+    fn from_saved((binding, evidence): Saved) -> Self {
+        Self {
+            issue: binding.issue,
+            spec: binding.spec(),
+            decision: binding.id,
+            evidence,
+        }
+    }
+}
+
 /// Prepaid receipt storage for one original confirmation request.
-pub struct ContentConfirmation(TurnLock<Option<ContentConfirmationReceipt>>);
+pub struct ContentConfirmation(TurnLock<Option<Saved>>);
 
 impl ContentConfirmation {
     pub const fn new() -> Self {
@@ -33,16 +48,18 @@ impl ContentConfirmation {
 
     /// The trusted receipt owner may recover the result by exact issue.
     pub fn observe(&self, issue: IssueId) -> Result<Option<ContentConfirmationReceipt>, Error> {
-        Ok(self
-            .0
-            .acquire(|result| result.filter(|result| result.issue == issue))?)
+        Ok(self.0.acquire(|result| {
+            result
+                .filter(|(binding, _)| binding.issue == issue)
+                .map(ContentConfirmationReceipt::from_saved)
+        })?)
     }
 
     /// Return only this receipt position. This neither cancels the decision
     /// nor releases the delivered evidence's real data.
     pub fn acknowledge(&self, receipt: ContentConfirmationReceipt) -> Result<(), Error> {
         self.0.acquire(|result| {
-            if *result != Some(receipt) {
+            if result.map(ContentConfirmationReceipt::from_saved) != Some(receipt) {
                 return Err(Error::Gone);
             }
             *result = None;
@@ -51,11 +68,12 @@ impl ContentConfirmation {
     }
 
     fn original(
-        saved: Option<ContentConfirmationReceipt>,
+        saved: Option<Saved>,
         issue: IssueId,
         spec: Spec,
         evidence: ReceiveId,
     ) -> Result<Option<ContentConfirmationReceipt>, Error> {
+        let saved = saved.map(ContentConfirmationReceipt::from_saved);
         if saved.is_some_and(|saved| {
             saved.issue != issue || saved.spec != spec || saved.evidence != evidence
         }) {
@@ -64,10 +82,7 @@ impl ContentConfirmation {
         Ok(saved)
     }
 
-    fn locked<'a>(
-        &'a self,
-        held: &'a mut TurnAccess<'_>,
-    ) -> &'a mut Option<ContentConfirmationReceipt> {
+    fn locked<'a>(&'a self, held: &'a mut TurnAccess<'_>) -> &'a mut Option<Saved> {
         held.access(&self.0).expect("original content receipt")
     }
 }
@@ -170,16 +185,11 @@ impl Flat {
                     let (index, data) = state
                         .decisions_and_data_mut(boundary.held)
                         .expect("preflighted content and Slot");
-                    let decision =
+                    let binding =
                         data.publish_prepared(index, turn, boundary.held, preparation, issue);
-                    let result = ContentConfirmationReceipt {
-                        issue,
-                        spec,
-                        decision,
-                        evidence,
-                    };
-                    *receipt.locked(held) = Some(result);
-                    result
+                    let saved = (binding, evidence);
+                    *receipt.locked(held) = Some(saved);
+                    ContentConfirmationReceipt::from_saved(saved)
                 })?;
             Ok(result)
         })?
