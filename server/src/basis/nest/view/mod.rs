@@ -8,8 +8,8 @@ mod retirement;
 mod revision;
 
 use super::{
-    CustodyPosition, DeckId, DeckPermit, Error, LinkId, MemoId, MemoObservation, NestLocator,
-    NestStorage, Phase, PierId, Qualification, SpanId, State,
+    DeckId, DeckPermit, Error, LinkId, MemoId, MemoObservation, NestLocator, NestStorage, Phase,
+    PierId, Qualification, SpanId, State,
 };
 use crate::basis::{
     cell::{self, AdoptedUse, Rights, UseCandidate, UseConsumer, UseCursor, UseId},
@@ -34,10 +34,11 @@ pub(crate) use admission::PierAudience;
 pub use revision::ProtectRequest;
 use revision::{Protection, RevisionAccess};
 
+/// The exact View and its original local native position. The provider
+/// owns the actual effect, its lease and any outstanding native edit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct EffectPosition {
-    pub(crate) custody: CustodyPosition,
-    pub(crate) local: Option<Slot>,
+    pub(crate) slot: Slot,
     pub(crate) view: ViewId,
 }
 
@@ -245,6 +246,13 @@ impl View {
 
     pub(crate) fn effect_slot(&self) -> Option<Slot> {
         self.local
+    }
+
+    pub(crate) fn effect_position(&self, view: ViewId) -> Result<EffectPosition, Error> {
+        Ok(EffectPosition {
+            slot: self.effect_slot().ok_or(Error::Scope)?,
+            view,
+        })
     }
 
     fn protect_completion(&self, id: ViewId) -> Option<(ProtectId, &'static ProtectCompletion)> {

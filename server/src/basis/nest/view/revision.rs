@@ -11,7 +11,10 @@ use crate::{
         },
         pend::HoldingAccess,
     },
-    utils::sync::treaty::{TurnMode, TurnWorkspace},
+    utils::{
+        identity::treaty::Slot,
+        sync::treaty::{TurnMode, TurnWorkspace},
+    },
 };
 use core::ptr;
 use {limen_treaty::model::NestRange, metal::model::PhysicalRange};
@@ -89,7 +92,7 @@ impl State {
         qualification: &'static Qualification,
         target: Rights,
         replacement: Option<&UseCandidate>,
-    ) -> Result<(EffectPosition, NestRange, Rights), Error> {
+    ) -> Result<(EffectPosition, Slot, NestRange, Rights), Error> {
         let edit = self.refresh_view(id)?;
         if edit.view.phase() != ViewPhase::Active {
             return Err(Error::Busy);
@@ -101,17 +104,10 @@ impl State {
             return Err(Error::State);
         }
         Change::qualify(edit.view.rights(), target, replacement)?;
-        let (local, range, rights) = (edit.view.effect_slot(), edit.range, edit.view.rights());
+        let ticket = edit.view.effect_position(id)?;
+        let (range, rights) = (edit.range, edit.view.rights());
         let custody = self.custody_position(id.deck())?.ok_or(Error::Scope)?;
-        Ok((
-            EffectPosition {
-                custody,
-                local,
-                view: id,
-            },
-            range,
-            rights,
-        ))
+        Ok((ticket, custody.slot, range, rights))
     }
 }
 
@@ -144,20 +140,21 @@ impl NestLocator<'static> {
     /// it cannot fail and performs no hardware step.
     pub(crate) fn protect<const TURNS: usize>(
         self,
-        id: ViewId,
+        effect: EffectPosition,
         revision: u64,
         rights: Rights,
         input: Option<&UseCandidate>,
         operation: Option<HoldingAccess<DeckPermit>>,
         completion: Option<&'static ProtectCompletion>,
         qualification: &'static Qualification,
-        effect: EffectPosition,
+        custody: Slot,
         range: NestRange,
         physical: PhysicalRange,
         native_rights: Rights,
         mode: TurnMode,
         commit: impl FnOnce(),
     ) -> Result<u64, Error> {
+        let id = effect.view;
         let (slot, grants, recovery) = self.state().acquire(|state| {
             state.nest(self.id())?;
             let original = state.refresh_view(id)?;
@@ -228,7 +225,10 @@ impl NestLocator<'static> {
                     return Err(Error::Shut);
                 }
                 if state.view_grants(id)? != grants
-                    || state.custody_position(id.deck())? != Some(effect.custody)
+                    || state
+                        .custody_position(id.deck())?
+                        .map(|position| position.slot)
+                        != Some(custody)
                 {
                     return Err(Error::Busy);
                 }
@@ -255,8 +255,7 @@ impl NestLocator<'static> {
                     return Err(Error::Busy);
                 }
                 if !ptr::eq(original.view.qualification, qualification)
-                    || original.view.effect_slot() != effect.local
-                    || effect.view != id
+                    || original.view.effect_slot() != Some(effect.slot)
                     || !original
                         .view
                         .current

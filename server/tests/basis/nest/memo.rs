@@ -251,3 +251,78 @@ fn revocation_needs_no_memo_supply_for_an_unmapped_span() {
         state.spans.remove(state.removable_span(span).unwrap());
     });
 }
+
+#[test]
+fn pending_native_edit_retains_material_and_refuses_a_reused_position() {
+    use crate::{basis::nest::view::EffectPosition, cross::custody::effect::EffectStorage};
+
+    let first = view();
+    let deck = first.deck();
+    let (memo, position) = first.positions(deck);
+    let peer = Key::new((), Slot::new(1).unwrap(), Generation::FIRST);
+    let other = ViewId::at(deck, (peer, peer));
+    let next = Key::new(
+        (),
+        position.slot(),
+        Generation::next(Some(position.generation())).unwrap(),
+    );
+    let replacement = ViewId::at(deck, (memo, next));
+    let mut supply = EffectStorage::<u64, 2>::new();
+    let (a, b) = {
+        let mut effects = supply.borrow();
+        let prep = effects.prepare(first.target()).unwrap();
+        let a = EffectPosition {
+            view: first,
+            slot: prep.slot(),
+        };
+        assert_eq!(effects.retained(a), Err(Error::State));
+        effects.cancel(prep);
+        let prep = effects.prepare(first.target()).unwrap();
+        assert_eq!(prep.slot(), a.slot);
+        effects.publish(prep, first, 11);
+        let prep = effects.prepare(other.target()).unwrap();
+        let b = EffectPosition {
+            view: other,
+            slot: prep.slot(),
+        };
+        effects.publish(prep, other, 22);
+        assert_eq!(effects.vacant(), Err(Error::Capacity));
+        effects.begin_edit(a).unwrap();
+        *effects.editing_mut(a) = 33;
+        // End this entire provider borrow while native work is pending.
+        (a, b)
+    };
+    let mut effects = supply.borrow();
+    assert_eq!(effects.editing(), Some(a));
+    assert_eq!(effects.retained(a), Ok(&33));
+    assert_eq!(effects.retained(b), Ok(&22));
+    assert_eq!(effects.begin_edit(b), Err(Error::Busy));
+    assert_eq!(effects.vacant(), Err(Error::Capacity));
+    effects.require_removal(a);
+    assert!(effects.removing(first));
+    assert!(!effects.removing(other));
+    effects.begin_edit(a).unwrap();
+    assert!(effects.removing(first));
+    assert_eq!(*effects.editing_mut(a), 33);
+    effects.settle(a);
+    assert_eq!(effects.editing(), None);
+    assert_eq!(effects.vacant(), Ok(a.slot));
+    effects.begin_edit(b).unwrap();
+    effects.complete_edit(b);
+    assert_eq!(effects.editing(), None);
+    assert_eq!(effects.retained(b), Ok(&22));
+    let prep = effects.prepare(replacement.target()).unwrap();
+    assert_eq!(a.slot, prep.slot());
+    effects.publish(prep, replacement, 44);
+    assert_eq!(effects.begin_edit(a), Err(Error::State));
+    assert_eq!(effects.editing(), None);
+    let current = EffectPosition {
+        slot: a.slot,
+        view: replacement,
+    };
+    assert_eq!(effects.retained(current), Ok(&44));
+    effects.begin_edit(current).unwrap();
+    effects.settle(current);
+    effects.begin_edit(b).unwrap();
+    effects.settle(b);
+}

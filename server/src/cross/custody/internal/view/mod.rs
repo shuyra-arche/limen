@@ -15,15 +15,12 @@ use {
                 ProjectRequest, ProtectCompletion, ProtectId, ProtectRequest, Qualification,
                 RecoveryAttempt, RecoveryDecision, RecoveryInput, SpanId, ViewId, ViewPhase,
                 ViewProgress,
-                view::{Installation, VIEW_PINS, VIEW_TURNS, View},
+                view::{EffectPosition, Installation, VIEW_PINS, VIEW_TURNS},
             },
             pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
         cross::custody::{
-            effect::{
-                EffectLease, EffectStorage, EffectTicket, Effects as BorrowedEffects,
-                PreparedEffect,
-            },
+            effect::{EffectStorage, Effects as BorrowedEffects, PreparedEffect},
             recovery::Publish,
         },
         utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
@@ -44,22 +41,11 @@ struct Preparation {
     native: Translation<CellPage>,
 }
 
-struct ActiveWork {
-    lease: EffectLease<Translation<CellPage>>,
-}
-
-impl ActiveWork {
-    fn ticket(&self) -> EffectTicket {
-        self.lease.ticket()
-    }
-}
-
 /// The exact native owner retains failed preparations and every in-flight edit.
 /// The prepaid storage retains its edit position between individual polls.
 pub(crate) struct Work {
     effects: BorrowedEffects<'static, Translation<CellPage>>,
     prepared: Option<Preparation>,
-    active: Option<ActiveWork>,
 }
 
 impl Work {
@@ -67,7 +53,6 @@ impl Work {
         Self {
             effects: effects.borrow(),
             prepared: None,
-            active: None,
         }
     }
 
@@ -122,61 +107,6 @@ impl Work {
         self.effects
             .publish(preparation.reservation, id, preparation.native);
     }
-
-    fn effect(&self, ticket: EffectTicket) -> Result<&Translation<CellPage>, Error> {
-        self.effects.retained(ticket)
-    }
-
-    fn lease(&mut self, ticket: EffectTicket) -> Result<(), Error> {
-        if let Some(active) = &self.active {
-            return if active.ticket() == ticket {
-                Ok(())
-            } else {
-                Err(Error::Busy)
-            };
-        }
-        self.active = Some(ActiveWork {
-            lease: self.effects.lease(ticket)?,
-        });
-        Ok(())
-    }
-
-    fn editing(&self, ticket: EffectTicket) -> &Translation<CellPage> {
-        let active = self.active.as_ref().expect("original leased effect");
-        assert_eq!(active.ticket(), ticket);
-        active.lease.native()
-    }
-
-    fn editing_mut(&mut self, ticket: EffectTicket) -> &mut Translation<CellPage> {
-        let active = self.active.as_mut().expect("original leased effect");
-        assert_eq!(active.ticket(), ticket);
-        active.lease.native_mut()
-    }
-
-    fn return_pending(&mut self) {
-        if let Some(active) = self.active.take() {
-            self.effects.return_lease(active.lease);
-        }
-    }
-
-    fn complete(&mut self) {
-        let active = self.active.take().expect("original leased effect");
-        let ticket = active.ticket();
-        self.effects.return_lease(active.lease);
-        self.effects.complete_edit(ticket);
-    }
-
-    fn settle(&mut self) {
-        let active = self.active.take().expect("original leased effect");
-        self.effects.settle(active.lease);
-    }
-}
-
-fn effect_ticket(view: &View, id: ViewId) -> Result<EffectTicket, Error> {
-    Ok(EffectTicket {
-        slot: view.effect_slot().ok_or(Error::Scope)?,
-        view: id,
-    })
 }
 
 fn leaf(rights: Rights) -> Result<LeafAccess, cell::Error> {
@@ -315,7 +245,9 @@ impl Custody<'_, '_> {
                 {
                     return Err(Error::State);
                 }
-                let effect = work.effect(effect_ticket(original.view(), id)?)?;
+                let effect = work
+                    .effects
+                    .retained(original.view().effect_position(id)?)?;
                 if effect.phase() != TranslationPhase::Active
                     || crate::basis::nest::logical_range(effect.range()) != original.range
                     || effect.access() != LeafAccess::ReadWrite
@@ -908,15 +840,11 @@ impl Editor<'_, '_, '_> {
             .map(|(receiver, id)| view_input(receiver, id).map(|(input, _)| input))
             .transpose()
             .map_err(Error::Cell)?;
-        let (effect, range, original_rights) = binding.state().acquire(|state| {
+        let (ticket, custody, range, original_rights) = binding.state().acquire(|state| {
             state.protection_position(id, revision, qualification, rights, input.as_ref())
         })??;
         let leaf = leaf(rights).map_err(Error::Cell)?;
-        let ticket = EffectTicket {
-            slot: effect.local.ok_or(Error::Scope)?,
-            view: id,
-        };
-        let translation = self.work.effect(ticket)?;
+        let translation = self.work.effects.retained(ticket)?;
         if crate::basis::nest::logical_range(translation.range()) != range {
             return Err(Error::Scope);
         }
@@ -926,28 +854,30 @@ impl Editor<'_, '_, '_> {
         }
         let physical = translation.physical();
         let protection = translation.prepare_protection(leaf).map_err(Error::Table)?;
-        let result = binding.locator().protect::<TURNS>(
-            id,
+        binding.locator().protect::<TURNS>(
+            ticket,
             revision,
             rights,
             input.as_ref(),
             operation,
             completion,
             qualification,
-            effect,
+            custody,
             range,
             physical,
             native_rights,
             mode,
             || {
                 self.work
-                    .lease(ticket)
+                    .effects
+                    .begin_edit(ticket)
                     .expect("preflighted original effect");
-                self.work.editing_mut(ticket).begin_protection(protection);
+                self.work
+                    .effects
+                    .editing_mut(ticket)
+                    .begin_protection(protection);
             },
-        );
-        self.work.return_pending();
-        result
+        )
     }
 }
 
@@ -985,7 +915,10 @@ impl Editor<'_, '_, '_> {
             self.root.installed().ok_or(Error::Scope)?;
             let revision =
                 admission.with_refreshed_view(binding, held, qualification, |edit, _| {
-                    let native = self.work.effect(effect_ticket(edit.view(), id)?)?;
+                    let native = self
+                        .work
+                        .effects
+                        .retained(edit.view().effect_position(id)?)?;
                     if edit.view().phase() != ViewPhase::Active
                         || !edit.view().rights().covers(publish.rights)
                         || native.phase() != TranslationPhase::Active

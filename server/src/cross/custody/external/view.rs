@@ -1,6 +1,5 @@
 //! Native descriptor admission and retirement for independently retained device trees.
 use super::{Custody, RequesterSlot};
-use crate::cross::custody::effect::EffectTicket;
 
 use crate::basis::{
     cell::{Rights, UseId, UseReceiver},
@@ -272,44 +271,41 @@ impl Custody {
         if !custody.is_idle() {
             return Err(Error::Scope);
         }
-        let phase = binding.with_refreshed_view(id, qualification, mode, |edit, _| {
+        let (phase, ticket) = binding.with_refreshed_view(id, qualification, mode, |edit, _| {
             if edit.view().effect_slot() != effect_slot() {
                 return Err(Error::State);
             }
-            Ok(edit.view().phase())
+            Ok((edit.view().phase(), edit.view().effect_position(id)?))
         })?;
         match phase {
             ViewPhase::Active => return Ok(ViewProgress::Active),
             ViewPhase::Removing => {}
             _ => return Err(Error::State),
         }
-        let ticket = EffectTicket {
-            slot: effect_slot().expect("external leaf position"),
-            view: id,
-        };
         let mut storage = effects.borrow();
-        let mut lease = storage.lease(ticket)?;
-        if let Some(leaf) = lease.native_mut().leaf.take() {
-            if let Err((original, error)) = unsafe { custody.unmap_idle_page(leaf, mode) } {
-                lease.native_mut().leaf = Some(original);
-                storage.return_lease(lease);
-                return Err(Error::Table(error));
-            }
+        storage.begin_edit(ticket)?;
+        let work = storage.editing_mut(ticket);
+        if let Some(leaf) = work.leaf.take()
+            && let Err((original, error)) = unsafe { custody.unmap_idle_page(leaf, mode) }
+        {
+            work.leaf = Some(original);
+            return Err(Error::Table(error));
         }
-        let work = lease.native();
         let range = NestAddress::new(work.range.start().get())
             .range(limen_treaty::model::ByteLength::new(
                 work.range.length().get(),
             ))
             .expect("validated device range");
-        let result =
-            binding.settle_view(id, range, effect_slot(), work.physical, work.rights, mode);
-        if result.is_ok() {
-            storage.settle(lease);
-        } else {
-            storage.return_lease(lease);
-        }
-        result
+        let result = binding.settle_view(
+            id,
+            range,
+            Some(ticket.slot),
+            work.physical,
+            work.rights,
+            mode,
+        )?;
+        storage.settle(ticket);
+        Ok(result)
     }
 }
 

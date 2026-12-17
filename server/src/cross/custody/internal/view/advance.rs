@@ -1,8 +1,8 @@
 //! Select under the logical owners, issue outside their Turn, then
 //! acknowledge only the original effect and view.
 use super::{
-    Editor, EffectTicket, Error, TableError, TranslationPhase, TurnMode, ViewId, ViewPhase,
-    ViewProgress, Work, cell, effect_ticket, rights,
+    Editor, EffectPosition, Error, TableError, TranslationPhase, TurnMode, ViewId, ViewPhase,
+    ViewProgress, Work, cell, rights,
 };
 use crate::basis::nest::view::ViewEdit;
 
@@ -21,17 +21,17 @@ impl Work {
         &mut self,
         id: ViewId,
         mut original: ViewEdit<'_>,
-    ) -> Result<Option<(EffectTicket, Action)>, Error> {
+    ) -> Result<Option<(EffectPosition, Action)>, Error> {
         if self.effects.removing(id) {
             original.remove();
         }
-        let ticket = effect_ticket(original.view(), id)?;
+        let ticket = original.view().effect_position(id)?;
         let action = match original.view().phase() {
             ViewPhase::Installing => Action::Revise(Revision::Install),
             ViewPhase::Protecting => Action::Revise(Revision::Protect),
             ViewPhase::Removing => Action::Remove,
             ViewPhase::Active => {
-                let effect = self.effect(ticket)?;
+                let effect = self.effects.retained(ticket)?;
                 if effect.phase() != TranslationPhase::Active
                     || crate::basis::nest::logical_range(effect.range()) != original.range
                     || rights(effect.access()) != original.view().rights()
@@ -41,7 +41,7 @@ impl Work {
                 return Ok(None);
             }
         };
-        self.lease(ticket)?;
+        self.effects.begin_edit(ticket)?;
         Ok(Some((ticket, action)))
     }
 }
@@ -52,12 +52,6 @@ impl Editor<'_, '_, '_> {
         id: ViewId,
         mode: TurnMode,
     ) -> Result<ViewProgress, Error> {
-        let result = unsafe { self.advance_step(id, mode) };
-        self.work.return_pending();
-        result
-    }
-
-    unsafe fn advance_step(&mut self, id: ViewId, mode: TurnMode) -> Result<ViewProgress, Error> {
         if id.deck() != self.binding.deck() || self.root.installed().is_none() {
             return Err(Error::Scope);
         }
@@ -81,7 +75,7 @@ impl Editor<'_, '_, '_> {
         else {
             return Ok(ViewProgress::Active);
         };
-        let translation = self.work.editing_mut(ticket);
+        let translation = self.work.effects.editing_mut(ticket);
         let revision = match action {
             Action::Revise(revision) => revision,
             Action::Remove => {
@@ -122,7 +116,7 @@ impl Editor<'_, '_, '_> {
 
     fn finish_install(
         &mut self,
-        ticket: EffectTicket,
+        ticket: EffectPosition,
         mode: TurnMode,
     ) -> Result<ViewProgress, Error> {
         let id = ticket.view;
@@ -131,11 +125,11 @@ impl Editor<'_, '_, '_> {
             self.qualification,
             mode,
             |mut original, _| {
-                if effect_ticket(original.view(), id)? != ticket {
+                if original.view().effect_position(id)? != ticket {
                     return Err(Error::State);
                 }
                 if original.view().phase() == ViewPhase::Installing {
-                    self.work.complete();
+                    self.work.effects.complete_edit(ticket);
                     original.activate();
                     Ok(ViewProgress::Active)
                 } else {
@@ -147,7 +141,7 @@ impl Editor<'_, '_, '_> {
 
     fn finish_protect(
         &mut self,
-        ticket: EffectTicket,
+        ticket: EffectPosition,
         mode: TurnMode,
     ) -> Result<ViewProgress, Error> {
         let id = ticket.view;
@@ -155,8 +149,8 @@ impl Editor<'_, '_, '_> {
         self.binding
             .locator()
             .finish_protect(id, self.qualification, mode, move |original| {
-                let translation = work.editing(ticket);
-                if effect_ticket(original.view(), id)? != ticket
+                let translation = work.effects.retained(ticket)?;
+                if original.view().effect_position(id)? != ticket
                     || original.range != crate::basis::nest::logical_range(translation.range())
                 {
                     return Err(Error::State);
@@ -166,7 +160,7 @@ impl Editor<'_, '_, '_> {
                 }
                 let physical = translation.physical();
                 let rights = rights(translation.access());
-                Ok((physical, rights, move || work.complete()))
+                Ok((physical, rights, move || work.effects.complete_edit(ticket)))
             })
     }
 }
@@ -174,9 +168,13 @@ impl Editor<'_, '_, '_> {
 impl Editor<'_, '_, '_> {
     // Release only the original view. The last native withdrawal owns
     // the address index and any observation of the original Memo.
-    fn settle_view(&mut self, ticket: EffectTicket, mode: TurnMode) -> Result<ViewProgress, Error> {
+    fn settle_view(
+        &mut self,
+        ticket: EffectPosition,
+        mode: TurnMode,
+    ) -> Result<ViewProgress, Error> {
         let id = ticket.view;
-        let translation = self.work.editing(ticket);
+        let translation = self.work.effects.retained(ticket)?;
         if translation.phase() != TranslationPhase::Removed {
             return Err(Error::Cell(cell::Error::Access));
         }
@@ -188,7 +186,7 @@ impl Editor<'_, '_, '_> {
             rights(translation.access()),
             mode,
         )?;
-        self.work.settle();
+        self.work.effects.settle(ticket);
         Ok(result)
     }
 }
