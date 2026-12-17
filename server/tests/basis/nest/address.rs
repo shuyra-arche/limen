@@ -18,11 +18,15 @@ use std::boxed::Box;
 
 pub(in crate::basis::nest) fn storage<const S: usize, const M: usize>() -> &'static mut NestStorage
 {
-    storage_with_decks::<S, M, 0>()
+    storage_with_decks::<S, M, 0, 0>()
 }
 
-pub(in crate::basis::nest) fn storage_with_decks<const S: usize, const M: usize, const D: usize>()
--> &'static mut NestStorage {
+pub(in crate::basis::nest) fn storage_with_decks<
+    const S: usize,
+    const M: usize,
+    const D: usize,
+    const L: usize,
+>() -> &'static mut NestStorage {
     local::supply::<12>();
     Box::leak(Box::new(
         NestStorage::new(
@@ -30,7 +34,7 @@ pub(in crate::basis::nest) fn storage_with_decks<const S: usize, const M: usize,
             Box::leak(Box::new(MemoStorage::<M>::new())),
             Box::leak(Box::new(ViewStorage::<1>::new())),
             Box::leak(Box::new(DeckStorage::<D>::new())),
-            Box::leak(Box::new(LinkStorage::<0>::new())),
+            Box::leak(Box::new(LinkStorage::<L>::new())),
         )
         .unwrap(),
     ))

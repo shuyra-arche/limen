@@ -78,7 +78,7 @@ fn retained_preparation(tracked: bool) {
         utils::sync::treaty::{TurnMode::Slow, TurnWorkspace},
     };
     let (_units, [first, second]) = room_units::<2>();
-    let nest = storage_with_decks::<0, 0, 2>();
+    let nest = storage_with_decks::<0, 0, 2, 0>();
     if tracked {
         nest.track_members(Box::leak(Box::new(MemberStorage::<2>::new())))
             .unwrap();

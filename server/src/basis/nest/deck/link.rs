@@ -3,11 +3,11 @@
 use super::{DeckId, Error};
 use crate::{
     basis::{
-        nest::{LinkId, State},
+        nest::{LinkId, PierId, State},
         pend::{RegisteredUse, Registration},
     },
     utils::{
-        identity::treaty::Slot,
+        identity::treaty::{Generation, Slot},
         index::{
             list::Neighbours,
             slots::{Slots, Supply},
@@ -22,13 +22,26 @@ pub(crate) enum Stage {
 }
 
 pub struct Link {
-    pub(crate) id: LinkId,
+    // Closing by a discovered slot must reject a different live Deck in
+    // constant time. The original Deck cannot leave until this unlink.
+    deck: Slot,
+    source: PierId,
+    generation: Generation,
     pub(crate) stage: Stage,
     grant: Option<RegisteredUse>,
     links: Neighbours<Slot>,
 }
 
 impl Link {
+    fn id(&self, deck: DeckId) -> LinkId {
+        assert_eq!(self.deck, deck.directory_position().slot());
+        LinkId {
+            deck,
+            source: self.source,
+            generation: self.generation,
+        }
+    }
+
     pub(crate) fn grant(&self) -> Option<Registration> {
         self.grant.as_ref().map(RegisteredUse::locator)
     }
@@ -38,15 +51,6 @@ impl Link {
 pub type LinkStorage<const N: usize> = Supply<Link, N>;
 
 impl Slots<Link> {
-    fn close(&mut self, slot: Slot, id: LinkId) -> Result<(), Error> {
-        let original = self
-            .at_mut(slot)
-            .filter(|original| original.id == id)
-            .ok_or(Error::Gone)?;
-        original.stage = Stage::Closing;
-        Ok(())
-    }
-
     pub(super) fn close_all(&mut self, mut cursor: Option<Slot>) {
         while let Some(slot) = cursor {
             let original = &mut self[slot];
@@ -60,20 +64,20 @@ impl State {
     pub(crate) fn deck_links(
         &self,
         id: DeckId,
-    ) -> Result<impl Iterator<Item = (Slot, &Link)>, Error> {
+    ) -> Result<impl Iterator<Item = (Slot, LinkId, &Link)>, Error> {
         let mut cursor = self.deck(id)?.links.head();
         let links = &self.decks.links;
         Ok(core::iter::from_fn(move || {
             let slot = cursor?;
             let original = &links[slot];
             cursor = original.links.next;
-            Some((slot, original))
+            Some((slot, original.id(id), original))
         }))
     }
 
     pub(crate) fn link(&self, id: LinkId) -> Result<(Slot, &Link), Error> {
         self.deck_links(id.deck())?
-            .find(|(_, original)| original.id == id)
+            .find_map(|(slot, original, link)| (original == id).then_some((slot, link)))
             .ok_or(Error::Gone)
     }
 
@@ -90,7 +94,9 @@ impl State {
         bank.insert(
             slot,
             Link {
-                id,
+                deck: id.deck().directory_position().slot(),
+                source: id.source(),
+                generation: id.generation,
                 stage: Stage::Attached,
                 grant,
                 links,
@@ -99,19 +105,31 @@ impl State {
     }
 
     pub(crate) fn close_link(&mut self, slot: Slot, id: LinkId) -> Result<(), Error> {
-        self.decks.links.close(slot, id)
+        self.deck(id.deck())?;
+        let original = self
+            .decks
+            .links
+            .at_mut(slot)
+            .filter(|link| {
+                link.deck == id.deck().directory_position().slot()
+                    && link.source == id.source()
+                    && link.generation == id.generation
+            })
+            .ok_or(Error::Gone)?;
+        original.stage = Stage::Closing;
+        Ok(())
     }
 
     /// A single original Link is required before native withdrawal.
     pub(crate) fn sole_link(&self, deck: DeckId, expected: LinkId) -> Result<Option<Slot>, Error> {
         let mut links = self.deck_links(deck)?;
-        let Some((slot, link)) = links.next() else {
+        let Some((slot, link, _)) = links.next() else {
             return Ok(None);
         };
         if links.next().is_some() {
             return Ok(None);
         }
-        if link.id != expected {
+        if link != expected {
             return Err(Error::Gone);
         }
         Ok(Some(slot))
@@ -146,7 +164,7 @@ impl State {
         let deck = DeckId::at(key.scope(), key.local());
         let (slot, id) = self
             .deck_links(deck)?
-            .find_map(|(slot, member)| (member.grant() == Some(grant)).then_some((slot, member.id)))
+            .find_map(|(slot, id, member)| (member.grant() == Some(grant)).then_some((slot, id)))
             .ok_or(Error::Scope)?;
         self.close_link(slot, id)?;
         Ok(true)
