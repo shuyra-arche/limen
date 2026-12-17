@@ -157,17 +157,21 @@ impl Flat {
         let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(&self.slot.state).expect("original Flat");
         delete.plan(&mut plan);
-        let original = delete.owner.record.acquire(|record| {
-            if !record.belongs_to(delete.flat) {
-                return Err(Error::Gone);
+        let needs_role = self.slot.state.acquire(|state| {
+            state.check_instance(self.id)?;
+            let instance = state.instance()?;
+            if !core::ptr::eq(instance.retirement, delete.owner) {
+                return Err(Error::Scope);
             }
-            Ok(record.pending().ok_or(Error::Gone)?.1)
+            Ok(state.phase() == Phase::Living && instance.source.is_some())
         })??;
-        if let Some(holding) = original {
-            holding.plan_retirement(&mut plan)?;
-        }
+        let grant = if needs_role {
+            delete.owner.plan_delete(self.id, &mut plan)?
+        } else {
+            None
+        };
         plan.acquire(mode, |held| {
-            let grant = delete.record(held)?.pending().ok_or(Error::Gone)?.1;
+            delete.record(held)?.pending().ok_or(Error::Gone)?;
             let state = self.locked(held)?;
             if state.phase() == Phase::Retiring {
                 return Ok(());
@@ -180,21 +184,12 @@ impl Flat {
                 return Err(Error::Scope);
             }
             if let Some(holding) = grant {
-                // The dedicated retirement owner consented during publication.
-                // Closing the source cannot strand this prepaid obligation.
-                holding.release_and_acknowledge_locked(held)?;
+                let issue = self.recovery_issue_locked(held)?;
+                holding.release_and_acknowledge_locked(held, issue, self.id)?;
             }
             self.locked(held)
                 .expect("preflighted original Flat")
                 .begin_retirement();
-            if grant.is_some() {
-                let Record::Pending((_, grant)) =
-                    delete.record(held).expect("preflighted retirement record")
-                else {
-                    unreachable!("pending until the original Flat retires")
-                };
-                *grant = None;
-            }
             Ok(())
         })?
     }

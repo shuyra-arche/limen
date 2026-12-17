@@ -353,24 +353,35 @@ fn joint_last_holding_retirement_refuses_before_consuming_a_retained_root() {
         let (holding, _) = receiver.read(ids[0]).unwrap().unwrap();
         let root = holding.access().unwrap();
 
-        let retire = || {
+        let retire = |issue, source, index| {
             let mut workspace = TurnWorkspace::<RECEIPT_TURNS>::new();
             let mut pins = [const { None }; RECEIPT_PINS];
             let mut plan = workspace.plan_with_pins(&mut pins);
-            holding.plan_retirement(&mut plan)?;
+            let original = receiver
+                .plan_retirement(source, index, &mut plan)?
+                .ok_or(Error::Receiver)?;
+            assert_eq!(original.id(), ids[0]);
             plan.acquire(TurnMode::Fast, |held| {
-                holding.release_and_acknowledge_locked(held)
+                original.release_and_acknowledge_locked(held, issue, source)
             })?
         };
+        let other = Box::leak(Box::new(Group::new())).claim(supply).unwrap();
+        let wrong = other.offer(SOURCE, PERMITS).unwrap();
+        assert_eq!(retire(wrong.id(), SOURCE, 0), Err(Error::Receiver));
+        assert_eq!(retire(offer.id(), SOURCE + 1, 0), Err(Error::Receiver));
+        assert_eq!(retire(offer.id(), SOURCE, 1), Err(Error::Receiver));
+        assert_eq!(resolve(holding, offer.id(), SOURCE), Ok(Permit::Content));
+        other.withdraw(wrong).unwrap();
 
         root.with_borrow(TurnMode::Fast, |_| {
-            assert_eq!(retire(), Err(Error::References));
+            assert_eq!(retire(offer.id(), SOURCE, 0), Err(Error::References));
             assert!(receiver.read(ids[0]).unwrap().is_some());
             assert_eq!(resolve(holding, offer.id(), SOURCE), Ok(Permit::Content));
         })
         .unwrap();
 
-        retire().unwrap();
+        retire(offer.id(), SOURCE, 0).unwrap();
+        assert_eq!(retire(offer.id(), SOURCE, 0), Err(Error::Receiver));
         assert!(matches!(receiver.read(ids[0]), Err(Error::Receiver)));
         let (other, _) = sibling.read(ids[1]).unwrap().unwrap();
         assert_eq!(resolve(other, offer.id(), SOURCE), Ok(Permit::Recovery));

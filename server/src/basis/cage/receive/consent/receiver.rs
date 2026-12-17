@@ -130,39 +130,6 @@ impl<Source: Send + 'static, Permit: Copy + Send + Sync + 'static> Target<Source
             local: (),
         })
     }
-
-    /// Check the actual resident owner's appointed position independently
-    /// of the issuer's otherwise valid group consent.
-    pub(crate) fn matches_consent(&self, consent: &Consent<Source, Permit>) -> bool {
-        ptr::eq(self, consent.position)
-    }
-
-    /// A domain's own embedded recipient may retain its genuine published
-    /// holding with its resource record in the original publication Turn.
-    pub(crate) fn installed(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        consent: Consent<Source, Permit>,
-    ) -> Result<Receiver<Source, Permit, Handle>, Error>
-    where
-        Permit: Copy,
-    {
-        if !self.matches_consent(&consent) {
-            return Err(Error::Receiver);
-        }
-        let state = self.protected(held)?;
-        consent.check(state)?;
-        match state.state {
-            Outcome::Ready(Published { root, .. }) => {
-                self.project(state, root).map_err(|_| Error::Receiver)?;
-                Ok(Receiver {
-                    owner: self,
-                    local: Handle(consent.generation, PhantomData),
-                })
-            }
-            _ => Err(Error::Receiver),
-        }
-    }
 }
 
 /// Unique actual recipient; it can consent or read only in its own receiver.
@@ -534,34 +501,58 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync> Receiver<Source, Perm
         self.access()?.release()
     }
 
-    /// Include the original receiver and all participants of its last-root
-    /// settlement, including the actual Pool for a supplied root.
-    pub(crate) fn plan_retirement(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        self.owner.plan(plan);
-        // A completed concurrent retirement may already have consumed this
-        // receipt. Its domain's joint record is rechecked at commitment.
-        let root = self
-            .owner
-            .acquire(|state| self.original(state).ok().map(|(_, _, root)| root))?;
-        if let Some(root) = root {
-            root.plan_root_retirement(plan)?;
-        }
-        Ok(())
-    }
-
-    /// A domain can jointly record the last use of an installed role,
-    /// consume its holding, and acknowledge its exact local receipt.
+    /// Consume only the exact original installation. A previous revocation
+    /// closes admission but does not remove this holder's responsibility.
     pub(crate) fn release_and_acknowledge_locked(
         self,
         held: &mut TurnAccess<'_>,
+        issue: IssueId,
+        source: Source,
     ) -> Result<(), Error> {
-        let state = self.owner.protected(held)?;
-        let (_, _, root) = self.original(state)?;
-        self.owner
-            .project(state, root)?
+        self.installation(held, issue, source)?
             .release_pooled_root_locked(held)?;
         assert!(self.owner.protected(held)?.state.forget(|_| None));
         Ok(())
+    }
+}
+
+impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync> Receiver<Source, Permit> {
+    pub(crate) fn matches_consent(&self, consent: &Consent<Source, Permit>) -> bool {
+        ptr::eq(self.owner, consent.position)
+    }
+
+    /// The unique recipient can rediscover the exact installed member.
+    /// A concurrent close can already have consumed it. The joint commit
+    /// must recheck the generation, issue, source and installed root.
+    pub(crate) fn plan_retirement(
+        &self,
+        source: Source,
+        index: usize,
+        plan: &mut TurnPlan<'_, '_>,
+    ) -> Result<Option<Receiver<Source, Permit, Handle>>, Error> {
+        let original = self.owner.acquire(|state| {
+            let Outcome::Ready(Published {
+                member,
+                source: original,
+                root,
+            }) = state.state
+            else {
+                return None;
+            };
+            if original != source || member.index != index {
+                return None;
+            }
+            Some((state.generation?, root))
+        })?;
+        let Some((generation, root)) = original else {
+            return Ok(None);
+        };
+        self.owner.plan(plan);
+        root.plan_root_retirement(plan)?;
+        Ok(Some(Receiver {
+            owner: self.owner,
+            local: Handle(generation, PhantomData),
+        }))
     }
 }
 

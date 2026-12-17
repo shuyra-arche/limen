@@ -240,11 +240,7 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
                                 decisions,
                             };
                             let flat = self.flat.rebind();
-                            let delete = flat.install(
-                                held,
-                                retirement,
-                                Some((source, accepted[DELETE_POSITION])),
-                            );
+                            let delete = flat.install(held, retirement, Some(source));
                             RecoverableObject { flat, delete }
                         });
                     (object, receipts)

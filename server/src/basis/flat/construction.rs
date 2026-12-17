@@ -1,8 +1,8 @@
 //! Construction and reuse of an original Flat generation.
 use super::{
     Error, Flat, FlatDelete, FlatId, FlatIssuer, FlatRetirement, FlatStorage, Generation, Instance,
-    PageCount, PageOffset, PageRange, PageSize, Phase, RecoveryConsent, SlotStorage, Source, State,
-    TurnLock, TurnMode, TurnWorkspace,
+    PageCount, PageOffset, PageRange, PageSize, Phase, SlotStorage, Source, State, TurnLock,
+    TurnMode, TurnWorkspace,
 };
 use crate::{
     basis::cage::{Directory, ObjectSlot, Published, ReturnedObject},
@@ -241,7 +241,7 @@ impl Flat {
         &self,
         held: &mut TurnAccess<'_>,
         retirement: &'static FlatRetirement,
-        content: Option<(Source, RecoveryConsent)>,
+        source: Option<Source>,
     ) -> FlatDelete {
         let state = held.access(&self.slot.state).expect("original Flat slot");
         assert_eq!(state.next_identity(), Ok(self.id));
@@ -252,13 +252,12 @@ impl Flat {
                 .advance_empty_scope(self.id)
                 .expect("settled Flat storage");
         }
-        let (source, delete) = content.unzip();
         state.instance = Some(Instance {
             issued: None,
             phase: Phase::Living,
             retirement,
             source,
         });
-        retirement.publish(held, self, delete)
+        retirement.publish(held, self)
     }
 }

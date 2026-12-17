@@ -70,8 +70,9 @@ pub(super) fn closures(
             .unwrap();
         let founding = fund.issue.claim(supply).unwrap();
         let offer = construct.offer(&founding).unwrap();
-        let (retire, delete) = FlatRetirement::with_recovery(&fund.target).unwrap();
+        let retire = FlatRetirement::with_recovery(&fund.target).unwrap();
         let retire = fund.retire.write(retire);
+let delete = retire.delete_receiver().unwrap();
         let receivers = fund.roles.each_ref().map(|r| r.claim().unwrap());
         let consents = core::array::from_fn(|idx| {
             let (flat, terms) = offer.terms(idx).unwrap();

@@ -673,9 +673,10 @@ fn publish_recovery(
         .unwrap_or_else(|(error, _)| panic!("Recoverable metadata: {error:?}"));
     let issuer = RECOVERY_ISSUE.claim(supply).unwrap();
     let recipients = RECOVERY_ROLES.each_ref().map(|slot| slot.claim().unwrap());
-    let (retirement, delete_receiver) = FlatRetirement::with_recovery(&DELETE_TARGET).unwrap();
+    let retirement = FlatRetirement::with_recovery(&DELETE_TARGET).unwrap();
     // The single successful claim owns this fixture's one initialization.
     let retirement = unsafe { &mut *(&raw mut RECOVERY_RETURN) }.write(retirement);
+let delete_receiver = retirement.delete_receiver().unwrap();
     let offer = pending.offer(&issuer).unwrap();
     let consents = core::array::from_fn(|position| {
         let (id, permit) = offer.terms(position).unwrap();

@@ -34,9 +34,10 @@ fn create_recoverable() -> (
     [RecoveryHolding; RECOVERY_ROLE_COUNT - 1],
     CageOwner,
 ) {
-    let (retirement, delete) =
+    let retirement =
         flat::FlatRetirement::with_recovery(Box::leak(Box::new(RecoveryReceiver::new()))).unwrap();
     let retirement = Box::leak(Box::new(retirement));
+    let delete = retirement.delete_receiver().unwrap();
     let storage = Box::leak(Box::new(ContentStorage::<2>::new()));
     let slot = flat_slot::<2>();
     let (home, object) =
