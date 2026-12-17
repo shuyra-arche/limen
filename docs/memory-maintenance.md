@@ -113,7 +113,8 @@ The original decision table retains history independently of the Slot.
 
 `flat/retirement/` binds the independently prepaid DELETE owner. For a
 Recoverable Flat, `FlatRetirement::with_recovery` claims a separate consent
-target. The borrowed `delete_receiver()` permits consent and withdrawal.
+target once. Keep this owner through retries and reuse. The borrowed
+`delete_receiver()` permits consent and withdrawal.
 Acceptance checks the appointed installation and settles that grant in
 the same Turn. Ordinary Flats need no extra target. After acceptance the
 tree can only shrink. Each step discovers the current minimum and rechecks

@@ -27,6 +27,7 @@ impl Record {
 
 /// A prepaid independent DELETE position for a trusted Flat constructor.
 /// Its dedicated Cell receiver supplies one outstanding handoff at a time.
+#[must_use = "retain the original DELETE owner and its appointed recipient"]
 pub struct FlatRetirement {
     recoverable: Option<RecoveryDeleteReceiver>,
     pub(super) record: TurnLock<Record>,
@@ -78,6 +79,8 @@ impl FlatRetirement {
     /// Only a Recoverable publication needs a separate consent position.
     /// The unique recipient stays here. Cooperating constructors can borrow
     /// its consent side but cannot release or forget an installed holding.
+    /// Claiming the target appoints this owner once. Keep it in resident
+    /// storage across failed publication attempts and subsequent reuse.
     pub fn with_recovery(target: &'static RecoveryReceiver) -> Result<Self, Error> {
         Ok(Self {
             recoverable: Some(RecoveryDeleteReceiver(target.claim()?)),
