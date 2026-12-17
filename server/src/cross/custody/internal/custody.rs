@@ -179,7 +179,8 @@ impl<'c, 's> Custody<'c, 's> {
             Ok(page) => page,
             Err(error) => return Err((slot, Error::Table(error))),
         };
-        self.publish_boot_words(page, slot, mode)
+        self.execution_binding()
+            .publish_boot_words(page, slot, mode)
     }
 
     /// # Safety
@@ -201,41 +202,8 @@ impl<'c, 's> Custody<'c, 's> {
             Ok(page) => page,
             Err(error) => return Err((slot, Error::Table(error))),
         };
-        self.publish_boot_words(page, slot, mode)
-    }
-
-    fn publish_boot_words(
-        &mut self,
-        page: metal::memory::mmu::internal::BootWords,
-        slot: &'static mut core::mem::MaybeUninit<metal::memory::mmu::internal::BootWords>,
-        mode: TurnMode,
-    ) -> Result<
-        (),
-        (
-            &'static mut core::mem::MaybeUninit<metal::memory::mmu::internal::BootWords>,
-            Error,
-        ),
-    > {
-        let binding = self.execution_binding();
-        let mut workspace = TurnWorkspace::<3>::new();
-        let mut plan = workspace.plan();
-        if let Err(error) = binding.plan(&mut plan) {
-            return Err((slot, error));
-        }
-        let mut supplied = Some(slot);
-        match plan.acquire(mode, |held| {
-            binding.check_admission(held)?;
-            let state = binding.original.state(held)?;
-            if state.boot_words.is_some() {
-                return Err(Error::Busy);
-            }
-            state.boot_words = Some(supplied.take().expect("original slot").write(page));
-            Ok(())
-        }) {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(error)) => Err((supplied.expect("unconsumed slot"), error)),
-            Err(error) => Err((supplied.expect("unconsumed slot"), error.into())),
-        }
+        self.execution_binding()
+            .publish_boot_words(page, slot, mode)
     }
 
     pub fn qualification(&self) -> &'static Qualification {

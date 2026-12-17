@@ -22,8 +22,8 @@ use {
 // the transfer so frame growth cannot silently overwrite Peer records.
 const MARK: u8 = 0xa5;
 static STACKS: [Stack<{ 64 * 1024 }>; 2] = [const { Stack::new() }; 2];
-// The first secondary later dispatches a routed User on its own Deck.
-static SENDER: LocalStorage<22> = LocalStorage::with_idle(Supply::new());
+// Both resident dispatchers can execute the same 23-participant Initial Open.
+static SENDER: LocalStorage<23> = LocalStorage::with_idle(Supply::new());
 static DELAYED: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
 static MINORS: [LaunchRecord; 2] = [
     LaunchRecord::new(&STACKS[0], &SENDER),
@@ -50,6 +50,11 @@ pub(super) enum Step {
     Unmap,
     Withdraw,
     DeckInstalled,
+    SenderInstalled,
+    CopyReturned,
+    GrantsReturned,
+    CallsReturned,
+    SenderRetired,
     DeckRetired,
     DeckReassigned,
     ClaimReplacement,
@@ -188,6 +193,7 @@ fn start_dispatcher(control: metal::memory::mmu::treaty::LocalContext<'static>) 
 fn dispatch(slot: &'static DeckSlot) -> ! {
     let rendezvous = &SIGNALS[0];
     other_deck::run(slot);
+    rendezvous.confirm_bare(Step::SenderRetired);
     rendezvous.confirm_bare(Step::DeckRetired);
     take_deck(rendezvous, slot);
     loop {
@@ -241,8 +247,8 @@ pub(super) fn advance(index: usize, step: Step) {
     wait(rendezvous, step);
 }
 
-// Both harts must be Bare at each boundary. The first installs and
-// returns the sender Deck between DeckInstalled and DeckRetired.
+// Both harts must be Bare at each joint boundary. Only the idle hart
+// can confirm Bare while the other dispatcher holds the sender Deck.
 pub(super) fn check_bare(step: Step) {
     advance(0, step);
     advance(1, step);
@@ -322,6 +328,11 @@ fn worker(hart: usize, argument: usize) -> ! {
         drop(installation);
         start_dispatcher(control);
     }
+    rendezvous.confirm_bare(Step::SenderInstalled);
+    rendezvous.confirm_bare(Step::CopyReturned);
+    rendezvous.confirm_bare(Step::GrantsReturned);
+    rendezvous.confirm_bare(Step::CallsReturned);
+    rendezvous.confirm_bare(Step::SenderRetired);
     rendezvous.confirm_bare(Step::DeckRetired);
     {
         rendezvous.confirm_bare(Step::DeckReassigned);

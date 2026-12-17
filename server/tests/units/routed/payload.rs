@@ -1,4 +1,4 @@
-//! One physical Snapshot served through the regular User Pull route.
+//! Reuse one physical page across successive User Pull scenarios.
 //! Separate SELECT and READ supplies let a failed second preflight prove
 //! the original head, first grant and receive position are still intact.
 use super::super::{EdgePool, PAGE, READ_BASE, SELECT_BASE, mapped, record_supply};
@@ -26,6 +26,8 @@ use limen_server::{
 use metal::model::{Alignment, ByteLength, PhysicalRange};
 
 const LENGTH: usize = 96;
+// One failure/replay scenario and one snapshot for every racing pair.
+const SNAPSHOTS: usize = 1 + super::race::TRIALS.len();
 type Records<P> = Pool<'static, Stable<Pend<P>>>;
 type ReadRecord = Stable<Pend<CellPermit>>;
 type Reservations = [Option<Reservation<'static, 'static, ReadRecord>>; MAX];
@@ -57,8 +59,9 @@ impl Supplies {
 struct Prepared {
     supplies: Supplies,
     physical: PhysicalRange,
-    spending: Handle,
-    closing: Revoker,
+    // Initial spending positions and construction receivers are one-shot.
+    // The page and grant storage return here only after physical refund.
+    issues: core::array::IntoIter<(Handle, Revoker, &'static AllocationConstruction), SNAPSHOTS>,
 }
 
 // The major provides the original private storage once. Only the peer
@@ -80,7 +83,9 @@ impl Grants {
     /// The major owns this ordinary page and the one-shot private positions.
     #[inline(never)]
     pub(in super::super) unsafe fn prepare(&self, allowance: &Allowance, physical: PhysicalRange) {
-        static SPEND: InitialSpend = InitialSpend::for_cells();
+        static SPEND: [InitialSpend; SNAPSHOTS] = [const { InitialSpend::for_cells() }; SNAPSHOTS];
+        static MATERIAL: [AllocationConstruction; SNAPSHOTS] =
+            [const { AllocationConstruction::new() }; SNAPSHOTS];
         static mut RESERVED: Reservations = [const { None }; MAX];
         static RETIREMENT: FlatRetirement = FlatRetirement::new();
         static mut SLOTS: SlotStorage<1> = SlotStorage::new();
@@ -89,21 +94,24 @@ impl Grants {
         static mut CELL: MaybeUninit<CellStorage> = MaybeUninit::uninit();
         static mut SLOT: MaybeUninit<PayloadSlot> = MaybeUninit::uninit();
 
-        let mut spending = None;
-        let mut closing = None;
-        unsafe {
-            SPEND.publish_initial(
-                allowance,
-                ByteLength::new(PAGE),
-                Alignment::new(PAGE).unwrap(),
-                Initial {
-                    spending: &mut spending,
-                    closing: &mut closing,
-                },
-                Fast,
-            )
-        }
-        .unwrap();
+        let issues = core::array::from_fn(|i| {
+            let mut spending = None;
+            let mut closing = None;
+            unsafe {
+                SPEND[i].publish_initial(
+                    allowance,
+                    ByteLength::new(PAGE),
+                    Alignment::new(PAGE).unwrap(),
+                    Initial {
+                        spending: &mut spending,
+                        closing: &mut closing,
+                    },
+                    Fast,
+                )
+            }
+            .unwrap();
+            (spending.unwrap(), closing.unwrap(), &MATERIAL[i])
+        });
         let slot = unsafe {
             let flat =
                 (&mut *(&raw mut FLAT)).write(FlatStorage::new(&mut *(&raw mut SLOTS)).unwrap());
@@ -128,8 +136,7 @@ impl Grants {
         let page = Prepared {
             supplies,
             physical,
-            spending: spending.unwrap(),
-            closing: closing.unwrap(),
+            issues: issues.into_iter(),
         };
         PREPARED
             .acquire(|s| assert!(s.replace(page).is_none()))
@@ -149,8 +156,7 @@ pub(super) struct Published {
     push: HoldingAccess<Permit>,
     message: MessageId,
     allocation: AllocationId,
-    physical: PhysicalRange,
-    supplies: Supplies,
+    prepared: Prepared,
     free: [usize; 2],
 }
 
@@ -160,26 +166,21 @@ pub(super) fn publish(
     id: QueueId,
     push: HoldingAccess<Permit>,
 ) -> Published {
-    let Prepared {
-        supplies,
-        physical,
-        spending,
-        closing,
-    } = PREPARED.acquire(Option::take).unwrap().unwrap();
-    // Issue and return the Plot within this one scenario. Enclosing tests
-    // check the same original allocator balance across their own lifetimes.
-    static MATERIAL: AllocationConstruction = AllocationConstruction::new();
+    let mut prepared = PREPARED.acquire(Option::take).unwrap().unwrap();
+    let (spending, closing, construction) = prepared.issues.next().unwrap();
+    let physical = prepared.physical;
+    let supplies = &prepared.supplies;
     let allocation = spending
         .allocate(
             physical,
             Alignment::new(PAGE).unwrap(),
-            &MATERIAL,
+            construction,
             &mut [LookupObservation::EMPTY; 3],
             Fast,
         )
         .unwrap();
     let mut plot = None;
-    unsafe { MATERIAL.take(&mut plot) }.unwrap();
+    unsafe { construction.take(&mut plot) }.unwrap();
     let material = unsafe { MappedStorage::prepare(plot.unwrap(), mapped(physical)) }
         .ok()
         .unwrap();
@@ -208,18 +209,17 @@ pub(super) fn publish(
         push,
         message,
         allocation,
-        physical,
-        supplies,
+        prepared,
         free,
     }
 }
 
 impl Published {
     pub(super) fn exhaust(&mut self) {
-        for hold in &mut self.supplies.reserved[..self.free[1]] {
-            self.supplies.reads.reserve(hold).unwrap();
+        for hold in &mut self.prepared.supplies.reserved[..self.free[1]] {
+            self.prepared.supplies.reads.reserve(hold).unwrap();
         }
-        assert_eq!(self.supplies.free(), [self.free[0], 0]);
+        assert_eq!(self.prepared.supplies.free(), [self.free[0], 0]);
     }
 
     pub(super) fn restore(&mut self) {
@@ -230,11 +230,33 @@ impl Published {
                 length: LENGTH,
             })
         );
-        assert_eq!(self.supplies.free(), [self.free[0], 0]);
-        for hold in &mut self.supplies.reserved[..self.free[1]] {
+        assert_eq!(self.prepared.supplies.free(), [self.free[0], 0]);
+        for hold in &mut self.prepared.supplies.reserved[..self.free[1]] {
             hold.take().unwrap().cancel().ok().unwrap();
         }
-        assert_eq!(self.supplies.free(), self.free);
+        assert_eq!(self.prepared.supplies.free(), self.free);
+    }
+
+    pub(super) fn queued(&self) {
+        assert_eq!(
+            self.queue.peek(self.id, self.push, Fast),
+            Ok(QueueObservation::Ready {
+                message: self.message,
+                length: LENGTH
+            })
+        );
+        assert_eq!(self.prepared.supplies.free(), self.free);
+        let mut returned = None;
+        assert_eq!(
+            unsafe {
+                self.prepared
+                    .supplies
+                    .slot
+                    .advance_retirement(&mut returned, Fast)
+            },
+            Err(limen_server::basis::copy::Error::Busy)
+        );
+        assert!(returned.is_none());
     }
 
     pub(super) fn delivered(&self) {
@@ -242,26 +264,39 @@ impl Published {
             self.queue.peek(self.id, self.push, Fast),
             Ok(QueueObservation::Empty)
         );
-        assert_eq!(self.supplies.free(), self.free.map(|n| n - 1));
+        assert_eq!(self.prepared.supplies.free(), self.free.map(|n| n - 1));
         // Both holds are live even after the service has returned the result.
         let mut returned = None;
         assert_eq!(
-            unsafe { self.supplies.slot.advance_retirement(&mut returned, Fast) },
+            unsafe {
+                self.prepared
+                    .supplies
+                    .slot
+                    .advance_retirement(&mut returned, Fast)
+            },
             Ok(CloseProgress::Pending)
         );
         assert!(returned.is_none());
     }
 
     #[inline(never)]
-    pub(super) fn finish(self) {
+    pub(super) fn finish(self, delivered: bool) {
         let mut returned = None;
         assert!((0..12).any(|_| {
-            unsafe { self.supplies.slot.advance_retirement(&mut returned, Fast) }.unwrap()
+            unsafe {
+                self.prepared
+                    .supplies
+                    .slot
+                    .advance_retirement(&mut returned, Fast)
+            }
+            .unwrap()
                 == CloseProgress::Retired
         }));
-        reclaim(self.supplies.select);
-        reclaim(self.supplies.read);
-        assert_eq!(self.supplies.free(), self.free);
+        if delivered {
+            reclaim(self.prepared.supplies.select);
+            reclaim(self.prepared.supplies.read);
+        }
+        assert_eq!(self.prepared.supplies.free(), self.free);
         let mut receipt = None;
         unsafe { returned.unwrap().begin_return(&mut receipt) }
             .ok()
@@ -269,8 +304,14 @@ impl Published {
         let receipt = receipt.unwrap();
         let original = receipt.finish(Fast).unwrap();
         assert_eq!(original.allocation, self.allocation);
-        assert_eq!(original.physical, self.physical);
+        assert_eq!(original.physical, self.prepared.physical);
         receipt.acknowledge().unwrap();
+        assert!(self.prepared.supplies.reserved.iter().all(Option::is_none));
+        if self.prepared.issues.len() != 0 {
+            PREPARED
+                .acquire(|slot| assert!(slot.replace(self.prepared).is_none()))
+                .unwrap();
+        }
     }
 }
 

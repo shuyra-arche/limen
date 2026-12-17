@@ -3,8 +3,8 @@ use super::{OBSERVER_STACK, PAGE, PAGEABLE_INPUT, ROUTE_CASES, pager_image, rout
 use core::mem::size_of_val;
 use limen_treaty::control::{FORGET, RECALL, REQUEST};
 use metal::processor::treaty::user::Image;
-const DONE: u64 = 4 << 16;
-const REJECTED: u64 = 3 << 16;
+pub(super) const DONE: u64 = 4 << 16;
+pub(super) const REJECTED: u64 = 3 << 16;
 const BUFFER: u64 = 1 << 32;
 const WORDS: usize = 250;
 const INPUT_WORDS: usize = 32;
@@ -29,6 +29,7 @@ pub(super) struct Script {
     base: *mut u64,
     route: u64,
     receipt: u64,
+    output: u64,
     cursor: usize,
     rows: u64,
     sequence: u64,
@@ -40,9 +41,20 @@ impl Script {
             base: unsafe { route_words().add(index * WORDS) },
             route,
             receipt,
+            output: if index == 1 {
+                super::super::user::SENDER_OUTPUT
+            } else {
+                OUTPUT
+            },
             cursor: 1,
             rows: 0,
             sequence: 0,
+        }
+    }
+    pub(super) fn local(index: usize, route: u64, receipt: u64) -> Self {
+        Self {
+            output: OUTPUT,
+            ..Self::new(index, route, receipt)
         }
     }
     fn row(&mut self, header: [u64; 10], input: &[u64], output: &[u64]) {
@@ -88,7 +100,7 @@ impl Script {
                 seq,
                 PAGEABLE_INPUT,
                 size_of_val(input) as u64,
-                OUTPUT,
+                self.output,
                 if short { 8 } else { bytes.max(8) },
                 if short { DONE | 11 } else { tag },
                 bytes,
@@ -124,7 +136,7 @@ impl Script {
                     self.receipt,
                     seq,
                     1,
-                    OUTPUT,
+                    self.output,
                     bytes,
                     0,
                     tag,
@@ -145,6 +157,33 @@ impl Script {
     }
     pub(super) fn reject(&mut self, input: &[u64], reason: u64) {
         self.buffer(input, &[reason, 0], REJECTED, false)
+    }
+    /// The winner is not known when we seal the read-only script. Exit with
+    /// the actual tag and result word so both callers can be checked together.
+    pub(super) fn outcome(&mut self, input: &[u64]) {
+        self.result(input, u64::MAX, &[]);
+    }
+    pub(super) fn open_outcome(&mut self, input: &[u64], identity: [u64; 2]) {
+        self.result(input, u64::MAX - 1, &identity);
+    }
+    fn result(&mut self, input: &[u64], marker: u64, expected: &[u64]) {
+        self.sequence += 1;
+        self.row(
+            [
+                REQUEST | BUFFER,
+                self.route,
+                self.sequence,
+                PAGEABLE_INPUT,
+                size_of_val(input) as u64,
+                self.output,
+                16,
+                marker,
+                0,
+                0,
+            ],
+            input,
+            expected,
+        );
     }
     pub(super) fn identify(&mut self, request: u64, receipt: u64, expected: [u64; 2]) {
         self.row(

@@ -214,6 +214,25 @@ impl UserAccess {
 }
 
 #[derive(Clone, Copy)]
+pub(crate) enum Delivery {
+    Copy,
+    Grant,
+    Initial,
+}
+
+/// Keep the recovered View live throughout. Each group returns its resources
+/// and confirms the idle hart still runs Bare before handing off to the next.
+pub(super) fn check_deliveries(
+    deck: nest::DeckId,
+    permit: Permit,
+    supplies: super::ServiceSupplies,
+) {
+    for group in [Delivery::Copy, Delivery::Grant, Delivery::Initial] {
+        smp::fault_work(Step::Delivery(deck, permit, supplies, group));
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(crate) enum Step {
     Start(
         &'static NestStorage,
@@ -231,7 +250,7 @@ pub(crate) enum Step {
     StartUser(nest::DeckId, Permit, nest::SpanId, UserAccess),
     StartPageableCall(nest::DeckId, Permit, &'static PendPool<RouteGrant>),
     FinishPageableCall,
-    Delivery(nest::DeckId, Permit, super::ServiceSupplies),
+    Delivery(nest::DeckId, Permit, super::ServiceSupplies, Delivery),
     StartWriter(
         &'static NestStorage,
         nest::DeckId,
@@ -436,12 +455,25 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
                 .acquire(|state| assert!(state.replace(call).is_none()))
                 .unwrap();
         }
-        Step::Delivery(deck, permit, supplies) => super::routed::delivery::check(
-            exec,
-            slot.execution_binding(deck).unwrap(),
-            permit,
-            supplies,
-        ),
+        Step::Delivery(deck, permit, supplies, group) => {
+            use super::{routed, shared_peers};
+            let binding = slot.execution_binding(deck).unwrap();
+            let returned = match group {
+                Delivery::Copy => {
+                    routed::delivery::check(exec, binding, permit, supplies);
+                    shared_peers::Step::CopyReturned
+                }
+                Delivery::Grant => {
+                    routed::check_grants(exec, binding, permit, supplies);
+                    shared_peers::Step::GrantsReturned
+                }
+                Delivery::Initial => {
+                    routed::check_initial(exec, binding, permit, supplies);
+                    shared_peers::Step::CallsReturned
+                }
+            };
+            shared_peers::advance(1, returned);
+        }
         Step::FinishPageableCall => PAGEABLE_CALL
             .acquire(Option::take)
             .unwrap()

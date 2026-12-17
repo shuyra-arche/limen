@@ -1093,6 +1093,9 @@ fn check_processor_context(
     smp::check_fault(id, bind);
     check_private_image(owner, primary, &peer, id, address, supply);
     let sender = other_deck::install(owner, nest, primary, boot, range, id, deck_supply);
+    // Check the idle hart at both ends of the sender's actual residency.
+    // Each bounded wait covers one phase of the handoff.
+    shared_peers::advance(1, shared_peers::Step::SenderInstalled);
     let data_start = BASE + (PAGES as u64 - 2) * PAGE;
     unsafe {
         mapping::flat_recoverable::check(
@@ -1117,6 +1120,7 @@ fn check_processor_context(
         );
     }
     sender.retire(nest);
+    shared_peers::check_bare(shared_peers::Step::SenderRetired);
     deck_authority::settle(nest, owner.id(), deck_supply);
     let (project, project_revoker) = owner
         .nest()

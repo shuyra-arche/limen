@@ -392,10 +392,14 @@ fn construct(
     };
     let tables = unsafe {
         if let Some(region) = early_tables {
-            let tables =
-                ptr::with_exposed_provenance_mut::<Tables>(region.physical.start().get() as usize);
-            tables.write(Tables::empty());
-            &mut *tables
+            assert_eq!(
+                region.physical.length().get(),
+                core::mem::size_of::<Tables>() as u64
+            );
+            let storage = ptr::with_exposed_provenance_mut::<MaybeUninit<Tables>>(
+                region.physical.start().get() as usize,
+            );
+            Tables::initialize(&mut *storage)
         } else {
             &mut *(&raw mut EARLY)
         }
@@ -518,6 +522,7 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
         let (arguments, funding) = first.take().unwrap();
         let writer = private_stack::writer(arguments, tree, custody);
         let user = production::user_root(tree, custody, *description, pool, None);
+        let partner = production::partner(tree, custody, *description, pool, user);
         let early_tables = tree.boot_tables(early_tables.take().unwrap());
         unsafe { production::retain(tree, *description, pool) };
         production::enter(
@@ -526,6 +531,7 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
             custody,
             current,
             user,
+            partner,
             writer,
             (funding, early_tables),
         );

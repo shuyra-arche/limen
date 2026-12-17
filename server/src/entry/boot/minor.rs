@@ -148,7 +148,7 @@ fn arrive(peer: &'static Peer) -> ! {
         core::hint::spin_loop();
     }
     participation::attach(dispatch.room, dispatch.set).expect("minor Attach");
-    dispatch.run(None)
+    dispatch.run(None, None)
 }
 
 #[cfg(test)]

@@ -206,6 +206,7 @@ pub fn major<P: Platform<B>, const B: usize>(
 
 struct Transfer {
     user: core::cell::Cell<Option<&'static mut super::KernelRoot>>,
+    waiting: core::cell::Cell<Option<&'static mut crate::units::loader::Loaded>>,
     startup: Startup,
     seal: Seal,
     dispatch: Dispatch,
@@ -264,6 +265,8 @@ impl<P: Platform<B>, const B: usize> Successor<P, B> {
     /// peers. The installed Direct mappings cover the full delayed inputs
     /// and remain stable for the lifetime of their pools. The supplied
     /// access must correspond to each exclusive, freshly issued Plot.
+    /// Retain each additional User root, frozen program and switch path
+    /// through Loader retirement. Close every Start writer before wake.
     /// Transfer all obligations off the original Major frames.
     pub unsafe fn installed<const S: usize, const A: usize, const N: usize, const D: usize>(
         self,
@@ -300,8 +303,19 @@ impl<P: Platform<B>, const B: usize> Successor<P, B> {
         );
 
         let pools = unsafe { direct.install(self.plan) }.expect("Direct metadata");
+        let mut waiting = None;
         let (startup, dispatch, launches) = founding::found(
-            &mut seal, initial, binding, grant, user, terminal, payload, supply, pools, arguments,
+            &mut seal,
+            initial,
+            binding,
+            grant,
+            user,
+            terminal,
+            payload,
+            supply,
+            pools,
+            arguments,
+            &mut waiting,
         );
         close();
         seal.check(startup).expect("initial Room");
@@ -313,6 +327,7 @@ impl<P: Platform<B>, const B: usize> Successor<P, B> {
                 arrive::<P, B>,
                 Transfer {
                     user: core::cell::Cell::new(Some(user)),
+                    waiting: core::cell::Cell::new(waiting),
                     startup,
                     seal,
                     dispatch,
@@ -340,6 +355,7 @@ impl<P: Platform<B>, const B: usize> Successor<P, B> {
 fn arrive<P: Platform<B>, const B: usize>(transfer: &'static Transfer) -> ! {
     let Transfer {
         user,
+        waiting,
         startup,
         seal,
         dispatch,
@@ -355,7 +371,7 @@ fn arrive<P: Platform<B>, const B: usize>(transfer: &'static Transfer) -> ! {
         kernel: startup.kernel,
         submit: startup.submit,
         position: startup.position,
-        service: startup.service,
+        service: &startup.service,
     });
     native_fixture!(@observe { super::observer::sealed(*dispatch,seal.check(*startup)); });
     P::retire(departure);
@@ -365,5 +381,8 @@ fn arrive<P: Platform<B>, const B: usize>(transfer: &'static Transfer) -> ! {
     native_fixture!(@observe { super::observer::wait_peer(); });
     participation::attach_in(dispatch.room, dispatch.set, startup.binding).expect("major Attach");
     native_fixture!(@observe { super::observer::attached(); });
-    dispatch.run(Some(user.take().expect("unique local installation")))
+    dispatch.run(
+        Some(user.take().expect("unique local installation")),
+        waiting.take().map(|list| (startup.position, list)),
+    )
 }

@@ -51,6 +51,24 @@ and the original grants. It must supply empty storage and enough records
 before founding. The image receives the opposite endpoint through `Peer`
 and is responsible for opening and servicing its Route.
 
+An image can instead use `Service::paired` with a [Loader](../server/src/units/loader.rs)
+destination and a private User root. In this form `Startup.peer` is `()`.
+The Loader creates the opposite Cage and retains its only owner. Each
+partner needs one more Unit record, stack and STOP grant, two grants for
+its Route and Receipt, and four local handles including the business pair.
+The trusted Start writer receives only that User's handles and Route.
+It must finish writing the correct private mapping before any processor
+can enter the User. The image retains the frozen leaves and switch paths
+until the Loader returns the root.
+
+Only the original dispatcher takes the dormant Loader products. It waits
+for the first User's committed admission so that the partners cannot use
+the last Room position needed by K. The observed sequence confers no
+rights. Each partner still goes through ordinary Submit, Enter and End.
+The dispatcher services both Routes independently, even if one is busy.
+In this mode `Peer` reports the installed endpoint to its owner. The image
+must not open a second Route for it.
+
 Start v2 retains its wire layout. Work handles come first. In service order,
 each delivery endpoint appends two local handles, Receive and Branch for
 Cage, or Pull and Deliver for Copy. Each service also requires its normal
@@ -64,11 +82,19 @@ abandoned results on idle turns. End removes the first binding. Its owner
 then advances both the private root and the first Cage until each has
 returned. Releasing the local Deliver handle permits the final delivery
 registration to retire. The peer and the owner of each published root
-retain their independent duties.
+retain their independent duties. For a paired User the Loader closes its
+Cage and retires its STOP grant, stack and private root. The owner retains
+the responsibility for shutting down resident services and reclaiming their
+Route and Receipt grants, role issuers and queue.
 
 A buffered startup call needs a supported User copy backend. On RV64
 `appoint_boot_buffers::<N, O>` fixes the exact input and output starts and
-word bounds on separate retained pages. The original two- or six-word input
+word bounds on separate retained pages. For a root received through
+`DeckSlot`, the local owner can make the same appointment after installation.
+Both paths publish once on the original source association. A rejected
+appointment returns its empty slot and leaves any existing positions intact.
+The owner retains the initial leaves until the last native use returns.
+The original two- or six-word input
 and five-word output entry points remain available. The dispatcher checks
 the advertised output capacity against the appointment before admission.
 Resumed output checks the original Unit and mapping again. Ordinary User

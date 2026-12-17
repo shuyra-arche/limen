@@ -72,6 +72,18 @@ pub struct Tables {
 }
 
 impl Tables {
+    /// Initialize the reserved pages in place. Returning these tables by
+    /// value at runtime can exhaust the Major stack before paging is active.
+    pub fn initialize(storage: &mut core::mem::MaybeUninit<Self>) -> &mut Self {
+        // Tables contains only arrays of u64 entries. Zero is valid for
+        // every entry and denotes an invalid Sv39 descriptor.
+        unsafe {
+            storage.as_mut_ptr().write_bytes(0, 1);
+            storage.assume_init_mut()
+        }
+    }
+
+    /// For statically allocated tables.
     pub const fn empty() -> Self {
         Self {
             root: Table([0; SLOTS]),

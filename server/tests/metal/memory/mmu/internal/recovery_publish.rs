@@ -303,11 +303,7 @@ fn check_user_retry(
             assert_ne!(view, next);
             remote::advance(next, ViewProgress::Active);
             smp::fault_work(fault_delivery::Step::FinishPageableCall);
-            smp::fault_work(fault_delivery::Step::Delivery(
-                peer.0,
-                peer.1,
-                service_supplies,
-            ));
+            fault_delivery::check_deliveries(peer.0, peer.1, service_supplies);
             nest.retract_recovery(replacement, next.memo()).unwrap();
             remote::advance(next, ViewProgress::Removed);
             nest.acknowledge_recovery(

@@ -1,4 +1,4 @@
-//! One funded mailbox between the first User and an independently owned Cage.
+//! One funded mailbox between the first User and a distinct peer Cage.
 //! The owner supplies the queue, the role storage and both endpoint budgets.
 //! Only the original Server establishes the grants and chooses each audience.
 use super::{Domain, Messages, Provider, Roles};
@@ -19,7 +19,8 @@ use crate::{
 use core::mem::MaybeUninit;
 use metal::processor::treaty::DispatchSet;
 
-/// The opposite audience can use this ordinary provider to open its own Route.
+/// An external audience uses this provider to open its own Route. For a
+/// paired User the dispatcher has already taken responsibility for that Route.
 /// The words are meaningful only in the supplied peer Cage.
 pub struct Peer<const N: usize, const R: usize, const H: usize> {
     pub provider: &'static Provider<N, R, H>,
@@ -30,9 +31,10 @@ pub struct Peer<const N: usize, const R: usize, const H: usize> {
 /// The server publishes the three non-distributable roles into the two
 /// original Cages. The first Cage receives either [Receive, Branch] for
 /// Cage or [Pull, Deliver] for Copy. Only a PULL-only source is shared.
-pub struct Startup<const N: usize, const R: usize, const H: usize> {
+pub struct Startup<const N: usize, const R: usize, const H: usize, P = &'static CageOwner> {
     pub first: Domain,
-    pub peer: &'static CageOwner,
+    /// An independently owned Cage, or () when the Loader supplies it.
+    pub peer: P,
     pub result: &'static TurnLock<Option<Peer<N, R, H>>>,
     pub home: &'static CageOwner,
     pub records: &'static PendPool<RolePermit>,
@@ -49,15 +51,16 @@ pub(in crate::units) trait Install {
         &'static mut self,
         units: &'static UnitPool,
         user: &CageOwner,
+        peer: &CageOwner,
         handles: &mut [u64],
-    ) -> (Domain, &'static dyn Mailbox);
+    ) -> (Domain, &'static dyn Mailbox, [u64; 2]);
 }
 pub(in crate::units) trait Mailbox: Sync {
     fn routes(&self, domain: Domain) -> &Routes;
     fn service(
         &self,
         domain: Domain,
-        route: &RouteAccess,
+        route: Option<&RouteAccess>,
         room: &Room,
         set: &DispatchSet<Occupancy>,
     ) -> Result<bool, DispatchError>;
@@ -70,35 +73,34 @@ impl<const N: usize, const R: usize, const H: usize> Mailbox for Provider<N, R, 
     fn service(
         &self,
         domain: Domain,
-        route: &RouteAccess,
+        route: Option<&RouteAccess>,
         room: &Room,
         set: &DispatchSet<Occupancy>,
     ) -> Result<bool, DispatchError> {
         // Even a peer which no longer has a live Route can leave an
         // outstanding history. Advance each independent directory once.
-        let peer = match domain {
-            Domain::Cage => Domain::Copy,
-            Domain::Copy => Domain::Cage,
-        };
-        let retired = self.advance_history(peer).unwrap_or(false);
-        Ok(self.service_call(domain, route, room, set)? || retired)
+        match route {
+            Some(route) => self.service_call(domain, route, room, set),
+            None => Ok(self.advance_history(domain).unwrap_or(false)),
+        }
     }
 }
 
-impl<const N: usize, const R: usize, const H: usize> Install for Startup<N, R, H> {
+impl<const N: usize, const R: usize, const H: usize, P> Install for Startup<N, R, H, P> {
     fn install(
         &'static mut self,
         units: &'static UnitPool,
         user: &CageOwner,
+        peer: &CageOwner,
         handles: &mut [u64],
-    ) -> (Domain, &'static dyn Mailbox) {
+    ) -> (Domain, &'static dyn Mailbox, [u64; 2]) {
         assert_eq!(handles.len(), 2);
         assert!(R != 0 && H != 0 && self.messages.identity != [0, 0]);
         assert!(self.result.acquire(|slot| slot.is_none()).unwrap());
         assert!(self.records.free_records().unwrap() >= 3);
         let (receiver, sender) = match self.first {
-            Domain::Cage => (user, self.peer),
-            Domain::Copy => (self.peer, user),
+            Domain::Cage => (user, peer),
+            Domain::Copy => (peer, user),
         };
         let queue = self.messages.queue;
         {
@@ -173,6 +175,6 @@ impl<const N: usize, const R: usize, const H: usize> Install for Startup<N, R, H
                 });
             })
             .unwrap();
-        (self.first, provider)
+        (self.first, provider, other)
     }
 }

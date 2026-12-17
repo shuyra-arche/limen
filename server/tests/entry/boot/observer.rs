@@ -16,10 +16,7 @@ use crate::{
         occupancy::entry,
         participation,
     },
-    units::{
-        dispatch::Dispatch,
-        request::{FirstUser, StartupRoute},
-    },
+    units::{dispatch::Dispatch, request::FirstUser},
     utils::sync::treaty::TurnMode::Fast,
 };
 use core::{
@@ -45,11 +42,15 @@ pub enum StopAt {
     Vacated,
     AfterReserve,
     AfterPull,
+    PairedDelivery,
 }
 
 impl StopAt {
     pub const fn delivery(self) -> bool {
-        matches!(self, Self::AfterReserve | Self::AfterPull)
+        matches!(
+            self,
+            Self::AfterReserve | Self::AfterPull | Self::PairedDelivery
+        )
     }
 }
 
@@ -190,9 +191,7 @@ pub(super) fn inspect(
 ) {
     assert_eq!(secondary(), 0);
     let [work, second] = unsafe { WORK };
-    static mut REVERSED: MaybeUninit<StartupRoute> = MaybeUninit::uninit();
     static WRONG: FirstAdmission = FirstAdmission::new();
-    let reversed = unsafe { (&mut *(&raw mut REVERSED)).write(startup.service.reversed()) };
     let processor = metal::processor::treaty::try_current_processor().unwrap();
     for invalid in [
         Startup {
@@ -200,7 +199,7 @@ pub(super) fn inspect(
             ..startup
         },
         Startup {
-            service: reversed,
+            service: startup.service.reversed(),
             ..startup
         },
         Startup {
@@ -355,6 +354,10 @@ pub(crate) fn idle(d: Dispatch) {
     }
     assert!(DONE.load(Acquire));
     if first.platform.stop_at.delivery() {
+        if first.platform.stop_at == StopAt::PairedDelivery {
+            assert!(FINISHED.load(Acquire));
+            assert!(d.additional[0].peer.is_some());
+        }
         close_services(d, first);
         (first.platform.check_context)();
         (first.platform.finish)()
@@ -421,6 +424,9 @@ pub(crate) fn after(d: Dispatch, unit: UnitId, ended: bool) {
     let Some((work, work_object)) = first.work else {
         assert!(first.platform.stop_at.delivery());
         assert_eq!(first.platform.peers, 0);
+        if first.platform.stop_at == StopAt::PairedDelivery && second(unit) {
+            return;
+        }
         if unit == first.kernel {
             assert_eq!(units.reap(unit), Ok(End::Returned { value: 0 }));
         } else {
@@ -549,7 +555,11 @@ fn close_services(d: Dispatch, first: &BootUnits) {
         d.first_cage.reference().advance_receive_retirement(),
         Err(CageError::Gone)
     );
-    for route in core::iter::once(d.route).chain(d.additional.iter().map(|e| e.route)) {
+    for route in core::iter::once(d.route).chain(
+        d.additional
+            .iter()
+            .flat_map(|e| core::iter::once(e.route).chain(e.peer)),
+    ) {
         route.shut(Fast).unwrap();
         route.revoke(Fast).unwrap();
         assert!((0..32).any(|_| route.advance(Fast).unwrap() == ObjectProgress::Detached));
@@ -639,6 +649,12 @@ fn stop(units: &UnitPool, room: &Room, permit: HoldingAccess<UnitPermit>) {
 
 pub(crate) fn submitted(item: &crate::units::loader::Loaded, units: &UnitPool, room: &Room) {
     let id = item.id();
+    if first().platform.stop_at == StopAt::PairedDelivery {
+        assert_ne!(id, first().user);
+        assert_ne!(item.nest(), first().binding.deck().nest());
+        let free = first().records.free_records().unwrap() + 1;
+        assert!(unsafe { (&mut *(&raw mut SECOND)).replace((id, free)).is_none() });
+    }
     let range = units.state.acquire(|u| u.stack_range(id)).unwrap().unwrap();
     assert!(unsafe { (&mut *(&raw mut CONTROL)).replace((id, item.stop(), range)) }.is_none());
     if first().platform.stop_at == StopAt::Submitted {
@@ -698,7 +714,9 @@ pub(crate) fn retired(id: UnitId, end: End) {
     assert_eq!(id, original);
     match first.platform.stop_at {
         StopAt::AfterReserve | StopAt::AfterPull => unreachable!(),
-        StopAt::Never | StopAt::First => assert_eq!(end, End::Returned { value: 0x7874 }),
+        StopAt::Never | StopAt::First | StopAt::PairedDelivery => {
+            assert_eq!(end, End::Returned { value: 0x7874 })
+        }
         StopAt::Leaving | StopAt::Submitted | StopAt::Vacated => {
             assert_eq!(end, End::Cancelled);
             write("PASS stopped Loader product retired without a further Leave\n");
@@ -715,6 +733,12 @@ pub(crate) fn retired(id: UnitId, end: End) {
         .state
         .acquire(|u| u.assert_returned(stack))
         .unwrap();
+    if first.platform.stop_at == StopAt::PairedDelivery {
+        write(
+            "PASS paired User returned through ordinary Loader, STOP, stack and private Nest retired\n",
+        );
+        return;
+    }
     (first.platform.refund)(first.units);
     let work = unsafe {
         create_with_deck_permit(

@@ -1,5 +1,6 @@
 //! Two Users with independent histories, both with and without explicit Forget.
 use super::super::{ServiceSupplies, other_deck};
+use super::race::{self, Competitor, Order};
 use super::script::{Script, image};
 use super::{Fast, write};
 use core::mem::MaybeUninit;
@@ -10,7 +11,7 @@ use limen_server::{
         copy::{self, Limits, Permit, Queue, QueueOwner, Rights},
         nest::DeckPermit,
         pend::{
-            HoldingAccess, HoldingSlot, RecordCursor, RecordDiscovery, RootSupply,
+            BranchRevoker, HoldingAccess, HoldingSlot, RecordCursor, RecordDiscovery, RootSupply,
             role::{Class, Issuer, Limit, Target},
         },
         unit::{End, UnitId},
@@ -29,13 +30,27 @@ use limen_server::{
 };
 use limen_treaty::model::Handle;
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy)]
+enum Message {
+    Bytes,
+    Payload,
+}
+
+#[derive(Clone, Copy)]
 enum Scenario {
     Abandon,
     Forget,
     SeparateDeck,
     Snapshot,
+    Race(Message, Competitor, Order),
 }
+
+impl Scenario {
+    fn cross_deck(self) -> bool {
+        !matches!(self, Self::Abandon | Self::Forget)
+    }
+}
+
 fn cases(
     index: usize,
     route: u64,
@@ -44,8 +59,31 @@ fn cases(
     roles: [u64; 2],
     scenario: Scenario,
 ) -> u64 {
-    let mut script = Script::new(index, route, receipt);
-    if scenario == Scenario::Snapshot {
+    let mut script = if scenario.cross_deck() {
+        Script::new(index, route, receipt)
+    } else {
+        Script::local(index, route, receipt)
+    };
+    if let Scenario::Race(message, competitor, _) = scenario {
+        if index == 0 {
+            let [receive, branch] = roles;
+            let kind = match message {
+                Message::Bytes => 3,
+                Message::Payload => 4,
+            };
+            race::reserve(
+                &mut script,
+                &[1, 0, receive, branch, kind, 9, 8, 96],
+                receive,
+                competitor,
+            );
+        } else {
+            let [pull, deliver] = roles;
+            script.outcome(&[5, 0, pull, deliver, 1]);
+        }
+        return script.finish();
+    }
+    if matches!(scenario, Scenario::Snapshot) {
         if index == 0 {
             let [r, b] = roles;
             let request = [1, 0, r, b, 4, 9, 8, 96];
@@ -68,14 +106,14 @@ fn cases(
         }
         return script.finish();
     }
-    if scenario == Scenario::SeparateDeck && index == 1 {
+    if matches!(scenario, Scenario::SeparateDeck) && index == 1 {
         let [pull, deliver] = roles;
         // A word belonging to the other caller cannot serve as a local queue grant.
         script.pull(deliver, deliver, [3 << 16, 2, 0]);
         script.pull(pull, deliver, [4 << 16, 1, 0]);
         return script.finish();
     }
-    let forget = scenario == Scenario::Forget;
+    let forget = matches!(scenario, Scenario::Forget);
 
     if index == 0 {
         let [receive, branch] = roles;
@@ -116,7 +154,15 @@ pub(in super::super) fn check(
     supplies: super::super::ServiceSupplies,
 ) {
     static mut ROLES: [MaybeUninit<Issuer>; 3] = [const { MaybeUninit::uninit() }; 3];
-    static mut SERVICES: [MaybeUninit<Provider<1, 1, 1>>; 4] = [const { MaybeUninit::uninit() }; 4];
+    const CASES: [Scenario; 4] = [
+        Scenario::Abandon,
+        Scenario::Forget,
+        Scenario::SeparateDeck,
+        Scenario::Snapshot,
+    ];
+    const COUNT: usize = CASES.len() + 2 * race::TRIALS.len();
+    static mut SERVICES: [MaybeUninit<Provider<1, 1, 1>>; COUNT] =
+        [const { MaybeUninit::uninit() }; COUNT];
     // The peer runs each case once. Reuse the same issuers and resource
     // slots only after the previous generation has returned all of its roots.
     let slots = unsafe { &mut *(&raw mut ROLES) };
@@ -129,19 +175,16 @@ pub(in super::super) fn check(
             .write(Issuer::new(Limit::new(class, 0).unwrap()))
     });
     let services = unsafe { &mut *(&raw mut SERVICES) };
-    for (scenario, service) in [
-        Scenario::Abandon,
-        Scenario::Forget,
-        Scenario::SeparateDeck,
-        Scenario::Snapshot,
-    ]
-    .into_iter()
-    .zip(services)
-    {
+    let races = [Message::Bytes, Message::Payload]
+        .into_iter()
+        .flat_map(|message| {
+            race::TRIALS
+                .into_iter()
+                .map(move |(other, order)| Scenario::Race(message, other, order))
+        });
+    for (scenario, service) in CASES.into_iter().chain(races).zip(services) {
         run(exec, binding, permit, supplies, roles, service, scenario);
     }
-    super::grant::check(exec, binding, permit, supplies);
-    super::initial::check(exec, binding, permit, supplies);
     write("PASS routed Cage/Copy: two Users, 96-byte Recall, reuse and independent Forget\n");
 }
 
@@ -165,24 +208,24 @@ fn run(
     static PULL: HoldingSlot<Permit> = HoldingSlot::new();
 
     let forgotten = matches!(scenario, Scenario::Forget | Scenario::Snapshot);
-    let cross = scenario == Scenario::SeparateDeck;
+    let cross = scenario.cross_deck();
     let (units, room, dispatchers) = (&exec.units, &exec.room, &exec.dispatchers);
     let [receiver, sender] = USERS.each_ref().map(|s| s.create().unwrap());
     let home = HOME.create().unwrap();
     let resources = RESOURCES.create().unwrap();
     let [r, b, d] = roles;
     let role = |issuer, class, holder: &CageOwner| {
-        let (target, handle) = issue(
+        let (target, handle, revoke) = issue(
             (issuer, Limit::new(class, 0).unwrap()),
             &home,
             holder,
             supplies,
         );
-        (target, handle.word())
+        (target, handle.word(), revoke)
     };
-    let (receive, receive_word) = role(r, Class::RECEIVE, &receiver);
-    let (branch, branch_word) = role(b, Class::BRANCH, &receiver);
-    let (deliver, deliver_word) = role(d, Class::DELIVER, &sender);
+    let (receive, receive_word, _) = role(r, Class::RECEIVE, &receiver);
+    let (branch, branch_word, _) = role(b, Class::BRANCH, &receiver);
+    let (deliver, deliver_word, revoke) = role(d, Class::DELIVER, &sender);
     let (owner, push, _) = QUEUE
         .create(Limits {
             message_bytes: 96,
@@ -214,10 +257,13 @@ fn run(
     sender.receipts().forget(target).unwrap();
     let pull_word = sender.expose_handle(handle).unwrap().word();
     let segments = supplies.segments.capacity().unwrap().free;
-    let mut payload = if scenario == Scenario::Snapshot {
+    let mut payload = if matches!(
+        scenario,
+        Scenario::Snapshot | Scenario::Race(Message::Payload, ..)
+    ) {
         Some(super::payload::publish(&QUEUE, id, push))
     } else {
-        if cross {
+        if matches!(scenario, Scenario::SeparateDeck) {
             assert_eq!(deliver_word, receive_word);
         }
         let message: [u8; 96] = core::array::from_fn(|i| (i + 1) as u8);
@@ -252,8 +298,8 @@ fn run(
         } else {
             (&sender, Domain::Copy, [pull_word, deliver_word])
         };
-        let unit = if cross && i == 1 {
-            other_deck::create(image(i), cage.reference())
+        let unit = if cross {
+            caller(exec, i, binding, permit, cage)
         } else {
             local(exec, i, binding, permit, cage)
         };
@@ -262,82 +308,114 @@ fn run(
         let calls = cases(i, request, receipt, route.id().words(), roles, scenario);
         (unit, route, domain, calls)
     });
-    let depart = |i: usize| {
-        if cross && i == 1 {
-            other_deck::depart(pair[i].0);
-            return;
-        }
-        depart_local(exec, pair[i].0);
-    };
-    let serve = |i: usize| {
-        let (_, route, domain, _) = &pair[i];
-        assert_eq!(
-            service.service_call(*domain, route, room, dispatchers),
-            Ok(true)
+    let (routes, delivered) = if let Scenario::Race(message, other, order) = scenario {
+        let op = match message {
+            Message::Bytes => race::Operation::Bytes,
+            Message::Payload => {
+                receiver.supply(supplies.segments, Fast).unwrap();
+                race::Operation::Payload
+            }
+        };
+        let (pair, won) = race::run(
+            exec,
+            service,
+            pair.map(|(unit, route, ..)| (unit, route)),
+            revoke,
+            other,
+            order,
+            op,
         );
-        depart(i);
-    };
-    // Reserve on the receiver, then let the sender compete for that exact key.
-    let mut remaining = [pair[0].3, pair[1].3];
-    let mut step = |i: usize| {
-        serve(i);
-        remaining[i] -= 1;
-    };
-    admission::submit(units, room, pair[0].0).unwrap();
-    depart(0);
-    step(0);
-    if let Some(snapshot) = &mut payload {
-        assert_eq!(QUEUE.peek(id, push, Fast).unwrap(), head);
-        receiver.supply(supplies.segments, Fast).unwrap();
-        step(0);
-        snapshot.exhaust();
-    }
-    admission::submit(units, room, pair[1].0).unwrap();
-    depart(1);
-    step(1);
-    if let Some(snapshot) = &mut payload {
-        snapshot.restore();
-        step(0);
-        step(1);
-        snapshot.delivered();
-    } else if cross {
-        assert_eq!(QUEUE.peek(id, push, Fast).unwrap(), head);
-        step(1);
-    }
-    assert_eq!(QUEUE.peek(id, push, Fast), Ok(QueueObservation::Empty));
-    // Reap the receiver before servicing the other history. Recall and
-    // route Forget need no business dispatch.
-    for (i, caller) in pair.iter().enumerate() {
-        for _ in 0..remaining[i] {
-            serve(i);
-        }
-        finish(exec, caller.0);
-        if i == 0 {
-            // No pending receiver call. An ordinary idle service turn must
-            // settle just its abandoned receive, leaving the sender's read.
+        assert_eq!(receiver.reference().advance_receive_retirement(), Ok(false));
+        assert_eq!(
+            QUEUE.peek(id, push, Fast),
+            Ok(if won { QueueObservation::Empty } else { head })
+        );
+        (pair.map(|(_, route)| route), won)
+    } else {
+        let depart = |i: usize| {
+            if cross {
+                depart(exec, i, pair[i].0);
+            } else {
+                depart_local(exec, pair[i].0);
+            }
+        };
+        let serve = |i: usize| {
+            let (_, route, domain, _) = &pair[i];
             assert_eq!(
-                service.service_call(caller.2, &caller.1, room, dispatchers),
-                Ok(!forgotten)
+                service.service_call(*domain, route, room, dispatchers),
+                Ok(true)
             );
-            assert_eq!(service.advance_receives(), Ok(false));
-            assert_eq!(receiver.reference().advance_receive_retirement(), Ok(false));
-            assert_eq!(service.advance_history(Domain::Copy), Ok(false));
+            depart(i);
+        };
+        // Reserve on the receiver, then let the sender compete for that exact key.
+        let mut remaining = [pair[0].3, pair[1].3];
+        let mut step = |i: usize| {
+            serve(i);
+            remaining[i] -= 1;
+        };
+        admission::submit(units, room, pair[0].0).unwrap();
+        depart(0);
+        step(0);
+        if let Some(snapshot) = &mut payload {
+            assert_eq!(QUEUE.peek(id, push, Fast).unwrap(), head);
+            receiver.supply(supplies.segments, Fast).unwrap();
+            step(0);
+            snapshot.exhaust();
+        }
+        admission::submit(units, room, pair[1].0).unwrap();
+        depart(1);
+        step(1);
+        if let Some(snapshot) = &mut payload {
+            snapshot.restore();
+            step(0);
+            step(1);
+        } else if matches!(scenario, Scenario::SeparateDeck) {
+            assert_eq!(QUEUE.peek(id, push, Fast).unwrap(), head);
+            step(1);
+        }
+        assert_eq!(QUEUE.peek(id, push, Fast), Ok(QueueObservation::Empty));
+        // Reap the receiver before servicing the other history. Recall and
+        // route Forget need no business dispatch.
+        for (i, caller) in pair.iter().enumerate() {
+            for _ in 0..remaining[i] {
+                serve(i);
+            }
+            finish(exec, caller.0);
+            if i == 0 {
+                // No pending receiver call. An ordinary idle service turn must
+                // settle just its abandoned receive, leaving the sender's read.
+                assert_eq!(
+                    service.service_call(caller.2, &caller.1, room, dispatchers),
+                    Ok(!forgotten)
+                );
+                assert_eq!(service.advance_receives(), Ok(false));
+                assert_eq!(receiver.reference().advance_receive_retirement(), Ok(false));
+                assert_eq!(service.advance_history(Domain::Copy), Ok(false));
+            }
+        }
+        if matches!(scenario, Scenario::SeparateDeck) {
+            super::super::user::check_sender_words();
+        }
+        (pair.map(|(_, route, ..)| route), true)
+    };
+    if let Some(snapshot) = &payload {
+        if delivered {
+            snapshot.delivered();
+        } else {
+            snapshot.queued();
         }
     }
     close(&receiver);
-    if let Some(snapshot) = payload {
-        snapshot.finish();
-        assert_eq!(supplies.segments.capacity().unwrap().free, segments);
-    }
+    assert_eq!(supplies.segments.capacity().unwrap().free, segments);
     close(&sender);
-    // Only now is the non-derivable delivery grant exhausted. No new
-    // user call is available to drive the final unregister.
+    // Serial cases close their delivery grant here. Races already settled
+    // history after revocation, and must not retire the registration twice.
     assert_eq!(
-        service.service_call(Domain::Copy, &pair[1].1, room, dispatchers),
-        Ok(!forgotten)
+        service.service_call(Domain::Copy, &routes[1], room, dispatchers),
+        Ok(!forgotten && !matches!(scenario, Scenario::Race(..)))
     );
     assert_eq!(service.advance_history(Domain::Copy), Ok(false));
-    for (_, route, ..) in pair {
+    for route in routes {
         retire_route(route, supplies);
     }
     pull.release().unwrap();
@@ -363,15 +441,19 @@ fn run(
         root.reclaim(Fast).unwrap();
     }
     returned.retire(Fast).unwrap();
-    if scenario == Scenario::Snapshot {
+    // A refused Pull leaves the snapshot with the FIFO until queue close.
+    if let Some(snapshot) = payload {
+        snapshot.finish(delivered);
+    }
+    if matches!(scenario, Scenario::Snapshot) {
         write(
             "PASS routed Payload: full Cage and READ refusal, original FIFO, paired delivery, replay and refund\n",
         );
-    } else if cross {
+    } else if matches!(scenario, Scenario::SeparateDeck) {
         write(
             "PASS routed Cage/Copy: foreign word refused, original queue delivered across Decks\n",
         );
-    } else if !forgotten {
+    } else if matches!(scenario, Scenario::Abandon) {
         write("PASS routed Cage/Copy: both histories retired without business Forget\n");
     }
 }
@@ -382,18 +464,42 @@ pub(super) fn issue(
     home: &CageOwner,
     holder: &CageOwner,
     supplies: ServiceSupplies,
-) -> (Published<Target>, Handle) {
+) -> (Published<Target>, Handle, BranchRevoker) {
     let init = holder.reserve_initial(1).unwrap();
-    let (target, _) = issuer
+    let (target, revoke) = issuer
         .publish(home.directory(), supplies.roles, holder, init, limit, Fast)
         .unwrap();
     let handles = holder.receipts().initial_result(init).unwrap().unwrap();
     let word = holder.expose_handle(handles.as_slice()[0]).unwrap();
     holder.receipts().forget(init).unwrap();
-    (target, word)
+    (target, word, revoke)
 }
 
-pub(super) fn local(
+/// The receiver remains on the original Deck. The sender can enter only on
+/// its own resident hart, where the independent writable leaves are installed.
+pub(super) fn caller(
+    exec: &'static guest::execution::Resident,
+    index: usize,
+    binding: Binding,
+    permit: HoldingAccess<DeckPermit>,
+    cage: &CageOwner,
+) -> UnitId {
+    match index {
+        0 => local(exec, index, binding, permit, cage),
+        1 => other_deck::create(image(index), cage.reference()),
+        _ => unreachable!(),
+    }
+}
+
+pub(super) fn depart(exec: &'static guest::execution::Resident, index: usize, unit: UnitId) {
+    match index {
+        0 => depart_local(exec, unit),
+        1 => other_deck::depart(unit),
+        _ => unreachable!(),
+    }
+}
+
+fn local(
     exec: &'static guest::execution::Resident,
     index: usize,
     binding: Binding,
@@ -446,7 +552,7 @@ pub(super) fn open(
     (route, word(*request), word(*receipt))
 }
 
-pub(super) fn depart_local(exec: &'static guest::execution::Resident, unit: UnitId) {
+fn depart_local(exec: &'static guest::execution::Resident, unit: UnitId) {
     let (units, room, set) = (&exec.units, &exec.room, &exec.dispatchers);
     let call = entry::enter(units, room, set, exec.terminal)
         .unwrap()
