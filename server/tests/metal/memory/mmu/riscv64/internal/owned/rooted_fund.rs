@@ -152,7 +152,12 @@ pub(super) fn check(
         unsafe { (&mut *(&raw mut SIGN)).write((clock, Sign::new(clock))) };
     let sign = &original.1;
     let start = clock.sample().unwrap();
+    let quota = Duration::from_millis(800);
     let ceiling = Duration::from_millis(260);
+    // A pending stop on T includes restoring K before we can settle.
+    // Reserve that tail inside the same ceiling even when QEMU harts
+    // share a host CPU. The comparison still follows the original meter.
+    let stop_tail = Duration::from_millis(160);
     // Reserve wall time for the unused occupancy, two denied preparations,
     // three kernel entries and the Tock wait. The last entry still needs
     // its full Start and stop margins. The charged quota stays independent.
@@ -180,11 +185,11 @@ pub(super) fn check(
             funded::FundConfig {
                 opens: clock.deadline(start.count()),
                 shuts: limit,
-                quota: Duration::from_millis(800),
+                quota,
                 ceiling,
                 stop: StopBounds {
-                    elapsed: Duration::from_millis(120),
-                    charged: Duration::from_millis(120),
+                    elapsed: stop_tail,
+                    charged: stop_tail,
                     start: Duration::from_millis(20),
                 },
             },
@@ -213,7 +218,7 @@ pub(super) fn check(
     assert_eq!((unused.period, unused.occupancy.unit()), (period, unit));
     assert_eq!(unused.spent, Duration::ZERO);
     assert_eq!(unused.excess, Duration::ZERO);
-    assert_eq!(unused.free, Duration::from_millis(800));
+    assert_eq!(unused.free, quota);
     assert_eq!(STARTED.load(Acquire), 0);
 
     let until = clock.sample().unwrap().count() + hertz.get() / 2;
@@ -253,12 +258,13 @@ pub(super) fn check(
             Exhaustion::NearDeadline,
         )
     };
+    assert_eq!(paid.excess, Duration::ZERO);
     assert_eq!((paid.period, paid.occupancy.unit()), (period, unit));
     assert_ne!(paid.occupancy, unused.occupancy);
     assert_eq!(paid.occupancy.admission(), unused.occupancy.admission());
     assert_eq!(paid.spent, paid.evidence.maximum);
     assert!(paid.spent > Duration::ZERO);
-    assert_eq!(paid.free + paid.spent, Duration::from_millis(800));
+    assert_eq!(paid.free + paid.spent, quota);
     assert_eq!(STARTED.load(Acquire), 0);
     assert_eq!(Context::current(), Some(root));
 
@@ -290,11 +296,12 @@ pub(super) fn check(
             Exhaustion::PendingOnTarget,
         )
     };
+    assert_eq!(expired.excess, Duration::ZERO);
     assert_eq!((expired.period, expired.occupancy.unit()), (period, unit));
     assert_eq!(expired.occupancy.admission(), paid.occupancy.admission());
     assert_ne!(expired.occupancy, paid.occupancy);
     assert_eq!(expired.spent, paid.spent + expired.evidence.maximum);
-    assert_eq!(expired.free + expired.spent, Duration::from_millis(800));
+    assert_eq!(expired.free + expired.spent, quota);
     assert_eq!(STARTED.load(Acquire), 0);
     assert_eq!(Context::current(), Some(root));
     let until = clock.sample().unwrap().count() + hertz.get() / 2;
@@ -340,8 +347,10 @@ pub(super) fn check(
         idle_interrupts + 1
     );
     let first_meter = vacate_funded(units, room, set, fund, first).unwrap();
+    assert_eq!(first_meter.excess, Duration::ZERO);
     assert_eq!((first_meter.period, first_meter.occupancy), (period, first));
     assert!(first_meter.evidence.maximum > Duration::ZERO);
+    assert_eq!(first_meter.free + first_meter.spent, quota);
     assert_eq!(
         first_meter.spent,
         expired.spent + first_meter.evidence.maximum
@@ -373,6 +382,7 @@ pub(super) fn check(
     );
     assert_eq!(set.pending_leave().unwrap(), Some(second));
     let second_meter = vacate_funded_with_sign(units, room, set, fund, second, sign).unwrap();
+    assert_eq!(second_meter.excess, Duration::ZERO);
     assert_eq!(
         (second_meter.period, second_meter.occupancy),
         (period, second)
@@ -382,10 +392,7 @@ pub(super) fn check(
         second_meter.spent,
         first_meter.spent + second_meter.evidence.maximum
     );
-    assert_eq!(
-        second_meter.free + second_meter.spent,
-        Duration::from_millis(800)
-    );
+    assert_eq!(second_meter.free + second_meter.spent, quota);
     assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Living));
     assert_eq!(
         vacate_funded_with_sign(units, room, set, fund, second, sign),
@@ -430,16 +437,14 @@ pub(super) fn check(
     assert_eq!(STARTED.load(Acquire), 1);
     assert_eq!(WAIT_RETURNED.load(Acquire), 1);
     let third_meter = vacate_funded(units, room, set, fund, third).unwrap();
+    assert_eq!(third_meter.excess, Duration::ZERO);
     assert_eq!((third_meter.period, third_meter.occupancy), (period, third));
     assert!(third_meter.evidence.maximum > Duration::ZERO);
     assert_eq!(
         third_meter.spent,
         second_meter.spent + third_meter.evidence.maximum
     );
-    assert_eq!(
-        third_meter.free + third_meter.spent,
-        Duration::from_millis(800)
-    );
+    assert_eq!(third_meter.free + third_meter.spent, quota);
     ending::finish_end(units, room, unit).unwrap();
     assert_eq!(units.reap(unit), Ok(End::Returned { value: 0x734 }));
 
@@ -449,6 +454,7 @@ pub(super) fn check(
         "formal-root Fund reaches the original finite period",
     );
     let closed = funded::advance_funded_period(room, set, fund, period).unwrap();
+    assert_eq!(closed.excess, Duration::ZERO);
     assert_eq!(closed.spent, third_meter.spent);
     let until = clock.sample().unwrap().count() + hertz.get();
     loop {
