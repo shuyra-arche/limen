@@ -427,16 +427,17 @@ fn race(
         ending::finish_end(units, room, unit).unwrap();
     }
     let refusal = if other == Competitor::Revoke { 2 } else { 3 };
-    // A racing revoke can occupy the exact Pend during authority discovery.
-    // Busy is a terminal rejection for this sequence. It must have no effect
-    // on the destination, the original holding or the delivery directory.
+    // Grant and Cancel discover authorities in shared pools. Either can
+    // return Busy before publication. A rejected sequence has no effect.
+    // Neither the serial controls nor receiver End races admit this result.
     const BUSY: u64 = 12;
     let (delivered, grant_busy) = match units.reap(sender).unwrap() {
         End::Returned { value } if value == (DONE | 1) => (true, false),
         End::Returned { value } if value == (REJECTED | refusal) => (false, false),
         End::Returned { value }
             if value == (REJECTED | BUSY)
-                && matches!((other, order), (Competitor::Revoke, Order::Concurrent)) =>
+                && matches!(order, Order::Concurrent)
+                && matches!(other, Competitor::Cancel | Competitor::Revoke) =>
         {
             (false, true)
         }
@@ -452,7 +453,22 @@ fn race(
         _ if delivered => DONE | 2,
         _ => DONE | 3,
     };
-    assert_eq!(units.reap(receiver), Ok(End::Returned { value: result }));
+    let receiver_end = units.reap(receiver).unwrap();
+    let cancel_busy = receiver_end
+        == End::Returned {
+            value: REJECTED | BUSY,
+        };
+    if cancel_busy {
+        assert!(matches!(
+            (other, order),
+            (Competitor::Cancel, Order::Concurrent)
+        ));
+        // A refused Cancel cannot make a Grant stale. Either the Grant
+        // committed, or both calls refused and only exit can drain the slot.
+        assert!(delivered || grant_busy);
+    } else {
+        assert_eq!(receiver_end, End::Returned { value: result });
+    }
     // If End won, the peer's idle step may already have retired the receipt.
     let removed = service.advance_receives().unwrap();
     assert!(removed || (!delivered && other == Competitor::Exit));
@@ -473,12 +489,20 @@ fn race(
         Order::Concurrent => "concurrent ",
         Order::AfterGrant => "after ",
     });
-    write(if grant_busy {
-        "delivered=0 busy=1\n"
-    } else if delivered {
-        "delivered=1\n"
+    write(if delivered {
+        "delivered=1"
     } else {
-        "delivered=0\n"
+        "delivered=0"
     });
+    if grant_busy {
+        write(" busy=1");
+    }
+    if cancel_busy {
+        write(" cancel_busy=1");
+    }
+    if revoke_busy {
+        write(" revoke_busy=1");
+    }
+    write("\n");
     ([(receiver, receive), (sender, deliver)], delivered)
 }
