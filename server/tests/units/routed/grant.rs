@@ -58,20 +58,13 @@ impl Grant {
             Self::Transfer => (4, 7),
             Self::Derive => (2, 1),
         };
-        script.call(
-            &[
-                1, 0, receive, branch, 1, mode, 1, 10, 11, 3, 0x501, 1, ceiling,
-            ],
-            &[1],
-        );
+        let request = [
+            1, 0, receive, branch, 1, mode, 1, 10, 11, 3, 0x501, 1, ceiling,
+        ];
         if let Some(other) = competitor {
-            if other != Competitor::Exit {
-                // Park Cancel now. With Revoke, service it after the race
-                // to verify that the receiver still sees the original winner.
-                script.outcome(&[3, 0, receive, 1]);
-            }
-            return;
+            return race::reserve(script, &request, receive, other);
         }
+        script.call(&request, &[1]);
         script.call(&[6, 0, receive, 1], &[1, 0]);
         script.call(&[6, 0, receive, 1], &[2, 8, export]);
         script.call(&[7, 0, receive, 1], &[]);

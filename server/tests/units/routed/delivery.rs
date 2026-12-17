@@ -71,10 +71,12 @@ fn cases(
                 Message::Bytes => 3,
                 Message::Payload => 4,
             };
-            script.call(&[1, 0, receive, branch, kind, 9, 8, 96], &[1]);
-            if competitor != Competitor::Exit {
-                script.outcome(&[3, 0, receive, 1]);
-            }
+            race::reserve(
+                &mut script,
+                &[1, 0, receive, branch, kind, 9, 8, 96],
+                receive,
+                competitor,
+            );
         } else {
             let [pull, deliver] = roles;
             script.outcome(&[5, 0, pull, deliver, 1]);

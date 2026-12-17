@@ -3,7 +3,7 @@
 use super::{
     super::other_deck,
     delivery::depart,
-    script::{DONE, REJECTED},
+    script::{DONE, REJECTED, Script},
     write,
 };
 use limen_server::{
@@ -55,6 +55,19 @@ pub(super) enum Operation {
     Initial,
     Bytes,
     Payload,
+}
+
+/// The last Call remains observable until End. In particular, an exiting
+/// receiver reports the Reserve result directly. A transport Forget there
+/// would race the sender for the same Cage before the intended User exit.
+pub(super) fn reserve(script: &mut Script, request: &[u64], receive: u64, other: Competitor) {
+    if other == Competitor::Exit {
+        script.outcome(request);
+    } else {
+        script.call(request, &[1]);
+        // A revocation trial runs Cancel afterwards to observe the winner.
+        script.outcome(&[3, 0, receive, 1]);
+    }
 }
 
 type Pair = [(UnitId, RouteAccess); 2];
@@ -180,7 +193,7 @@ pub(super) fn run(
         Order::After => assert!(delivered),
     }
     let result = match other {
-        Competitor::Exit => 0x759,
+        Competitor::Exit => DONE | 1,
         _ if delivered => DONE | 2,
         _ => DONE | 3,
     };

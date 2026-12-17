@@ -173,7 +173,6 @@ fn run(
         11,
         0,
     ];
-    read.call(&initial, &[1]);
     let request = routes[0].2 + 1;
     let receipt = request + 1;
     let mut send = Script::new(1, routes[1].1, routes[1].2);
@@ -184,9 +183,7 @@ fn run(
     let sources = || [p, t].map(|word| source.resolve_wire(word).unwrap());
     let originals = sources();
     let (pair, delivered) = if let Some((other, order)) = trial {
-        if other != Competitor::Exit {
-            read.outcome(&[3, 0, r.word(), 1]);
-        }
+        race::reserve(&mut read, &initial, r.word(), other);
         assert_eq!(read.finish(), if other == Competitor::Exit { 1 } else { 2 });
         send.open_outcome(&open, identity);
         assert_eq!(send.finish(), 1);
@@ -200,6 +197,7 @@ fn run(
             race::Operation::Initial,
         )
     } else {
+        read.call(&initial, &[1]);
         read.call(&[6, 0, r.word(), 1], &[1, 0]);
         read.call(&[6, 0, r.word(), 1], &[2, 24, 2, request, receipt]);
         read.call(&[7, 0, r.word(), 1], &[]);
