@@ -185,12 +185,11 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
                     source.plan_authority(&mut plan).map_err(reject_pend)?;
                     messages.queue.plan(&mut plan);
                     head = (|| {
-                        let destination = self
+                        let (_, entry) = self
                             .receives
                             .acquire(|table| table.get(address.key))
-                            .map_err(Rejection::from)??
-                            .destination;
-                        let Destination::Copy(destination) = destination else {
+                            .map_err(Rejection::from)??;
+                        let Destination::Copy(destination) = entry.destination else {
                             return Err(Rejection::Denied);
                         };
                         let (message, publi) = messages
@@ -296,7 +295,7 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
                 }
             }
             (Command::Deliver(_, address, _) | Command::Pull(_, address), _) => {
-                let entry = held.access(&self.receives).unwrap().get(address.key)?;
+                let (slot, entry) = held.access(&self.receives).unwrap().get(address.key)?;
                 let original = Original {
                     key: address.key,
                     request: key,
@@ -409,9 +408,13 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
                         _ => Err(Rejection::Denied),
                     }
                 })?;
-                held.access(&self.receives)
-                    .unwrap()
-                    .publish(address.key, key, origin, exports);
+                held.access(&self.receives).unwrap().publish(
+                    slot,
+                    address.key,
+                    key,
+                    origin,
+                    exports,
+                );
                 Decision::Word(1)
             }
             _ => return Err(Rejection::Denied),

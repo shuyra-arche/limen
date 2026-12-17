@@ -1,4 +1,4 @@
-//! A User on each side of Copy.Pull. Each can discard its own history.
+//! Two Users with independent histories, both with and without explicit Forget.
 use super::{
     Fast, OBSERVER_STACK, PAGE, PAGEABLE_INPUT, PAGEABLE_OUTPUT, ROUTE_CASES, pager_image,
     route_words, write,
@@ -37,7 +37,14 @@ const SPLIT: usize = 264;
 // The kernel fills disjoint sections of the read-only page before admission.
 // Each request ends with a separate route Forget, including failed copy-out
 // after the caller has recovered the original body.
-fn cases(index: usize, route: u64, receipt: u64, id: [u64; 2], roles: [u64; 2]) -> u64 {
+fn cases(
+    index: usize,
+    route: u64,
+    receipt: u64,
+    id: [u64; 2],
+    roles: [u64; 2],
+    forget: bool,
+) -> u64 {
     let limit = if index == 0 { SPLIT } else { 500 - SPLIT };
     let mut cursor = 1;
     let base = unsafe { route_words().add(index * SPLIT) };
@@ -109,16 +116,23 @@ fn cases(index: usize, route: u64, receipt: u64, id: [u64; 2], roles: [u64; 2]) 
         body[..7].copy_from_slice(&[2, 136, 15, 16, 17, 18, 96]);
         call(&reserve, &[1]);
         call(&[6, 0, receive, 1], &body);
-        call(&[7, 0, receive, 1], &[]);
-        call(&reserve, &[2]);
-        call(&[3, 0, receive, 2], &[3]);
-        call(&[7, 0, receive, 2], &[]);
+        if forget {
+            call(&[7, 0, receive, 1], &[]);
+            call(&reserve, &[2]);
+            call(&[3, 0, receive, 2], &[3]);
+            call(&[7, 0, receive, 2], &[]);
+        } else {
+            // A late Cancel on the delivered generation sees the original winner.
+            call(&[3, 0, receive, 1], &[2]);
+        }
     } else {
         let [pull, deliver] = roles;
         let [lo, hi] = id;
         call(&[5, 0, pull, deliver, 1], &[1]);
         call(&[6, 0, deliver, 1, lo, hi, 1], &[2, 8, 1]);
-        call(&[7, 0, deliver, 1, lo, hi, 1], &[]);
+        if forget {
+            call(&[7, 0, deliver, 1, lo, hi, 1], &[]);
+        }
     }
     unsafe { base.write(count) };
     seq
@@ -131,6 +145,36 @@ pub(in super::super) fn check(
     permit: HoldingAccess<DeckPermit>,
     supplies: super::super::ServiceSupplies,
 ) {
+    static mut ROLES: [MaybeUninit<Issuer>; 3] = [const { MaybeUninit::uninit() }; 3];
+    static mut SERVICES: [MaybeUninit<Provider<1, 1, 1>>; 2] = [const { MaybeUninit::uninit() }; 2];
+    // The peer runs both cases once. Reuse the same issuers and resource
+    // slots only after the previous generation has returned all of its roots.
+    let slots = unsafe { &mut *(&raw mut ROLES) };
+    let classes = [Class::RECEIVE, Class::BRANCH, Class::DELIVER];
+    let mut slots = slots.iter_mut();
+    let roles = classes.map(|class| {
+        &*slots
+            .next()
+            .unwrap()
+            .write(Issuer::new(Limit::new(class, 0).unwrap()))
+    });
+    let services = unsafe { &mut *(&raw mut SERVICES) };
+    for (forget, service) in [false, true].into_iter().zip(services) {
+        run(exec, binding, permit, supplies, roles, service, forget);
+    }
+    write("PASS routed Cage/Copy: two Users, 96-byte Recall, reuse and independent Forget\n");
+}
+
+#[inline(never)]
+fn run(
+    exec: &'static guest::execution::Resident,
+    binding: Binding,
+    permit: HoldingAccess<DeckPermit>,
+    supplies: super::super::ServiceSupplies,
+    roles: [&'static Issuer; 3],
+    storage: &'static mut MaybeUninit<Provider<1, 1, 1>>,
+    forget: bool,
+) {
     static USERS: [CageStorage; 2] = [const { CageStorage::new() }; 2];
     static HOME: CageStorage = CageStorage::new();
     static RESOURCES: CageStorage = CageStorage::new();
@@ -139,16 +183,13 @@ pub(in super::super) fn check(
     static QUEUE_SLOT: ObjectSlot<QueueOwner<1>> = ObjectSlot::new();
     static PUSH: HoldingSlot<Permit> = HoldingSlot::new();
     static PULL: HoldingSlot<Permit> = HoldingSlot::new();
-    static mut ROLES: [MaybeUninit<Issuer>; 3] = [const { MaybeUninit::uninit() }; 3];
-    static mut SERVICE: MaybeUninit<Provider<1, 1, 1>> = MaybeUninit::uninit();
 
     let (units, room, dispatchers) = (&exec.units, &exec.room, &exec.dispatchers);
     let [receiver, sender] = USERS.each_ref().map(|s| s.create().unwrap());
     let home = HOME.create().unwrap();
     let resources = RESOURCES.create().unwrap();
-    let issue = |slot: &'static mut MaybeUninit<Issuer>, class, holder: &CageOwner| {
+    let issue = |issuer: &'static Issuer, class, holder: &CageOwner| {
         let limit = Limit::new(class, 0).unwrap();
-        let issuer = &*slot.write(Issuer::new(limit));
         let init = holder.reserve_initial(1).unwrap();
         let (target, _) = issuer
             .publish(home.directory(), supplies.3, holder, init, limit, Fast)
@@ -158,8 +199,7 @@ pub(in super::super) fn check(
         holder.receipts().forget(init).unwrap();
         (issuer, target, word)
     };
-    // The peer executes this step once while the replacement View is active.
-    let [r, b, d] = unsafe { &mut *(&raw mut ROLES) };
+    let [r, b, d] = roles;
     let (r, receive, receive_word) = issue(r, Class::RECEIVE, &receiver);
     let (b, branch, branch_word) = issue(b, Class::BRANCH, &receiver);
     let (d, deliver, deliver_word) = issue(d, Class::DELIVER, &sender);
@@ -209,7 +249,7 @@ pub(in super::super) fn check(
         None,
     )
     .unwrap();
-    let service = unsafe { &*(&mut *(&raw mut SERVICE)).write(provider) };
+    let service = &*storage.write(provider);
     let pair = [0usize, 1].map(|i| {
         let (cage, domain, roles) = if i == 0 {
             (&receiver, Domain::Cage, [receive_word, branch_word])
@@ -258,7 +298,14 @@ pub(in super::super) fn check(
             panic!("expected paired route")
         };
         let word = |h| cage.expose_handle(h).unwrap().word();
-        let calls = cases(i, word(*request), word(*receipt), route.id().words(), roles);
+        let calls = cases(
+            i,
+            word(*request),
+            word(*receipt),
+            route.id().words(),
+            roles,
+            forget,
+        );
         (unit, route, domain, calls)
     });
     let depart = |i: usize| {
@@ -283,8 +330,8 @@ pub(in super::super) fn check(
         depart(i);
         serve(i);
     }
-    // Reuse the only receive slot and reap its User before servicing the
-    // other history. Recall and route Forget need no business dispatch.
+    // Reap the receiver before servicing the other history. Recall and
+    // route Forget need no business dispatch.
     for (i, caller) in pair.iter().enumerate() {
         for _ in 1..caller.3 {
             serve(i);
@@ -292,6 +339,17 @@ pub(in super::super) fn check(
         let unit = caller.0;
         ending::finish_end(units, room, unit).unwrap();
         assert_eq!(units.reap(unit), Ok(End::Returned { value: 0x759 }));
+        if i == 0 {
+            // No pending receiver call. An ordinary idle service turn must
+            // settle just its abandoned receive, leaving the sender's read.
+            assert_eq!(
+                service.service_call(caller.2, &caller.1, room, dispatchers),
+                Ok(!forget)
+            );
+            assert_eq!(service.advance_receives(), Ok(false));
+            assert_eq!(receiver.reference().advance_receive_retirement(), Ok(false));
+            assert_eq!(service.advance_history(Domain::Copy), Ok(false));
+        }
     }
     let close = |cage: &CageOwner| {
         cage.begin_close().unwrap();
@@ -299,6 +357,13 @@ pub(in super::super) fn check(
     };
     close(&receiver);
     close(&sender);
+    // Only now is the non-derivable delivery grant exhausted. No new
+    // user call is available to drive the final unregister.
+    assert_eq!(
+        service.service_call(Domain::Copy, &pair[1].1, room, dispatchers),
+        Ok(!forget)
+    );
+    assert_eq!(service.advance_history(Domain::Copy), Ok(false));
     for (_, route, ..) in pair {
         route.revoke(Fast).unwrap();
         assert!((0..32).any(|_| route.advance(Fast).unwrap() == ObjectProgress::Detached));
@@ -344,5 +409,7 @@ pub(in super::super) fn check(
         root.reclaim(Fast).unwrap();
     }
     returned.retire(Fast).unwrap();
-    write("PASS routed Cage/Copy: two Users, 96-byte Recall, reuse and independent Forget\n");
+    if !forget {
+        write("PASS routed Cage/Copy: both histories retired without business Forget\n");
+    }
 }

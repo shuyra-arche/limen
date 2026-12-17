@@ -112,7 +112,7 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
             .target
             .role_held(held, target, Class::new(0x1000, 2).unwrap())
             .map_err(reject_cage)?;
-        let entry = held.access(&self.receives).unwrap().get(receive_key)?;
+        let (slot, entry) = held.access(&self.receives).unwrap().get(receive_key)?;
         let Destination::Open(receive, expected) = entry.destination else {
             return Err(Rejection::Denied);
         };
@@ -158,6 +158,7 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
         let id = access.id().words();
         let handles = handles.map(|h| self.owner.export_installed(held, h).word());
         held.access(&self.receives).unwrap().publish(
+            slot,
             receive_key,
             key,
             origin,

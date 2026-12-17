@@ -140,6 +140,12 @@ impl Registration {
         self.branch.id()
     }
 
+    /// Check external holdings on the original branch, independently of
+    /// this registration's storage contribution. Descendants have their own grants.
+    pub(crate) fn retains_grant(self) -> Result<bool, Error> {
+        self.branch.retains_grant()
+    }
+
     pub(crate) fn target(self) -> UseTarget {
         self.target
     }

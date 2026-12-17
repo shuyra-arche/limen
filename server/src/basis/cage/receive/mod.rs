@@ -388,7 +388,7 @@ impl State {
     /// delegation path. Its returned binding generation remains retired
     /// after reuse. Owner-held receipts have no automatic expiry proof.
     pub(super) fn retire_abandoned_receive(&mut self) -> bool {
-        let retired = self
+        let index = self
             .positions
             .resident
             .receives
@@ -398,25 +398,29 @@ impl State {
                     .iter()
                     .flat_map(|segment| segment.get().0.receives.iter()),
             )
-            .enumerate()
-            .find(|(_, receipt)| {
+            .position(|receipt| {
                 !matches!(receipt.state, ReceiveState::Vacant)
                     && matches!(receipt.audience, Audience::Binding(binding) if !self.has_local_binding(binding))
-            })
-            .map(|(index, receipt)| (index, receipt.state));
-        let Some((index, original)) = retired else {
+            });
+        let Some(index) = index else {
             return false;
         };
+        self.retire_abandoned_at(index);
+        true
+    }
+
+    /// The original Binding was proven absent in this same Cage Turn.
+    fn retire_abandoned_at(&mut self, index: usize) {
+        let receipt = self
+            .receive_positions()
+            .nth(index)
+            .expect("original receive");
+        let original = core::mem::replace(&mut receipt.state, ReceiveState::Vacant);
         if let ReceiveState::Pending(reserved) = original {
             // The internal delivery effect commits entirely under this
             // same Turn. A prepared identity has no outstanding effect.
             self.release_reservations(reserved);
         }
-        self.receive_positions()
-            .nth(index)
-            .expect("original receive")
-            .state = ReceiveState::Vacant;
-        true
     }
 
     fn delivery_destination(&mut self, receive: LocalReceive) -> Result<Reservation, Error> {
@@ -450,6 +454,27 @@ impl CageLocator {
             self.check(state)?;
             Ok(state.retire_abandoned_receive())
         })?
+    }
+
+    /// Retire only the receipt named by the service index. Check the
+    /// audience stored on the original Cage generation before releasing it.
+    pub(crate) fn retire_bound_receive(
+        self,
+        held: &mut TurnAccess<'_>,
+        receive: LocalReceive,
+    ) -> Result<bool, Error> {
+        if receive.cage != self.id() {
+            return Err(Error::WrongAudience);
+        }
+        let state = self.locked(held)?;
+        let Audience::Binding(binding) = state.receipt(receive)?.audience else {
+            return Err(Error::WrongAudience);
+        };
+        if state.has_local_binding(binding) {
+            return Ok(false);
+        }
+        state.retire_abandoned_at(receive.slot);
+        Ok(true)
     }
 
     pub(crate) fn terminal_bound(

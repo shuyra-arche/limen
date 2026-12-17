@@ -19,7 +19,7 @@ use crate::{
     },
 };
 use limen_treaty::units::delivery::{CAGE, COPY};
-use std::boxed::Box;
+use std::{boxed::Box, sync::Barrier, thread};
 
 fn resident<T>(v: T) -> &'static mut T {
     Box::leak(Box::new(v))
@@ -59,6 +59,69 @@ fn issue(
 
 #[test]
 fn independent_histories_survive_receive_reuse_and_reject_wrong_roots_and_routes() {
+    check_delivery(None);
+}
+
+#[derive(Clone, Copy)]
+enum Competitor {
+    Cancel,
+    Revoke,
+    Exit,
+}
+
+#[derive(Clone, Copy)]
+enum Order {
+    BeforeGrant,
+    Concurrent,
+    AfterGrant,
+}
+
+#[test]
+fn grant_and_cancel_compete_for_the_same_receive() {
+    check_delivery(Some((Competitor::Cancel, Order::Concurrent)));
+}
+
+#[test]
+fn grant_and_revocation_order_the_original_registration() {
+    check_delivery(Some((Competitor::Revoke, Order::Concurrent)));
+}
+
+#[test]
+fn grant_and_binding_exit_cannot_strand_the_receive() {
+    check_delivery(Some((Competitor::Exit, Order::Concurrent)));
+}
+
+#[test]
+fn grant_and_cancellation_before_publication() {
+    check_delivery(Some((Competitor::Cancel, Order::BeforeGrant)));
+}
+
+#[test]
+fn grant_and_cancellation_after_publication() {
+    check_delivery(Some((Competitor::Cancel, Order::AfterGrant)));
+}
+
+#[test]
+fn grant_and_revocation_before_publication() {
+    check_delivery(Some((Competitor::Revoke, Order::BeforeGrant)));
+}
+
+#[test]
+fn grant_and_revocation_after_publication() {
+    check_delivery(Some((Competitor::Revoke, Order::AfterGrant)));
+}
+
+#[test]
+fn grant_and_binding_exit_before_publication() {
+    check_delivery(Some((Competitor::Exit, Order::BeforeGrant)));
+}
+
+#[test]
+fn grant_and_binding_exit_after_publication() {
+    check_delivery(Some((Competitor::Exit, Order::AfterGrant)));
+}
+
+fn check_delivery(race: Option<(Competitor, Order)>) {
     local::supply::<48>();
     let units = Units::new(
         resident(Stacks::<1>::new()),
@@ -131,10 +194,12 @@ fn independent_histories_survive_receive_reuse_and_reject_wrong_roots_and_routes
     )
     .unwrap();
 
+    let start = Barrier::new(2);
+    let proof = z.proof();
     let run = |contract, words: &[u64], role: Role, operand: Operand, seq, head| {
         let command = Command::capture(contract, words).unwrap();
         let (cage, binding) = if role == r {
-            (receiver.reference(), z.proof())
+            (receiver.reference(), proof)
         } else {
             (sender.reference(), a.proof())
         };
@@ -161,7 +226,11 @@ fn independent_histories_survive_receive_reuse_and_reject_wrong_roots_and_routes
             Operand::Queue(h) => h.plan(&mut plan).unwrap(),
             _ => (),
         }
-        plan.acquire(Fast, |held| {
+        if matches!(race, Some((_, Order::Concurrent))) && matches!(command, Command::Deliver(..)) {
+            start.wait();
+        }
+        let mode = if race.is_some() { TurnMode::Slow } else { Fast };
+        plan.acquire(mode, |held| {
             p.apply(
                 held,
                 domain,
@@ -212,6 +281,114 @@ fn independent_histories_survive_receive_reuse_and_reject_wrong_roots_and_routes
         )
     };
     assert!(matches!(reserve(1), Ok(Decision::Word(1))));
+    if let Some((other, order)) = race {
+        let free = funded.edges.capacity().unwrap().free;
+        // Both sides have discovered the same original before either Turn.
+        let (_, entry) = p.receives.acquire(|t| t.get(1).unwrap()).unwrap();
+        let receive = entry.destination.receive();
+        let mut work = TurnWorkspace::<1>::new();
+        let mut plan = work.plan();
+        p.owner.plan(&mut plan);
+        let mut binding = Some(z);
+        let mut cancel = None;
+        let compete =
+            || match other {
+                Competitor::Revoke => match revoke.revoke() {
+                    Ok(_) => (),
+                    Err(pend::Error::Acquire(
+                        crate::utils::sync::treaty::TurnAcquireError::Busy,
+                    )) if matches!(order, Order::Concurrent) => (),
+                    Err(error) => panic!("unexpected revoke result {error:?}"),
+                },
+                Competitor::Exit | Competitor::Cancel => plan
+                    .acquire(TurnMode::Slow, |held| {
+                        if matches!(other, Competitor::Exit) {
+                            binding.take().unwrap().release(held);
+                        } else {
+                            cancel = Some(p.owner.cancel_bound(held, proof, receive).unwrap());
+                        }
+                    })
+                    .unwrap(),
+            };
+        // A prepared Turn already pins the role. Exercise withdrawal before
+        // planning separately from contention with that pin and the late case.
+        let result = match order {
+            Order::BeforeGrant => {
+                compete();
+                grant(1, 1, 3)
+            }
+            Order::AfterGrant => {
+                let result = grant(1, 1, 3);
+                compete();
+                result
+            }
+            Order::Concurrent => thread::scope(|scope| {
+                let sender = scope.spawn(|| {
+                    local::supply::<48>();
+                    grant(1, 1, 3)
+                });
+                start.wait();
+                compete();
+                sender.join().unwrap()
+            }),
+        };
+        let delivered = match (other, result) {
+            (_, Ok(Decision::Word(1))) => true,
+            (Competitor::Revoke, Err(Rejection::Denied))
+            | (Competitor::Exit | Competitor::Cancel, Err(Rejection::Stale)) => false,
+            _ => panic!("invalid grant result"),
+        };
+        match order {
+            Order::BeforeGrant => assert!(!delivered),
+            Order::AfterGrant => assert!(delivered),
+            Order::Concurrent => (),
+        }
+        if matches!(other, Competitor::Cancel) {
+            use crate::basis::cage::Cancel;
+            assert_eq!(
+                cancel,
+                Some(if delivered {
+                    Cancel::Delivered
+                } else {
+                    Cancel::Cancelled
+                })
+            );
+        }
+        // Settle the delivery first on revocation. Receiver rights survive.
+        if matches!(other, Competitor::Revoke) {
+            revoke.revoke().unwrap();
+            assert_eq!(p.advance_history(Domain::Cage), Ok(delivered));
+            let Ok(Decision::Body(body)) = read(1, 6) else {
+                panic!("receiver lost its original result");
+            };
+            assert_eq!(body.words()[..2], if delivered { [2, 8] } else { [1, 0] });
+        }
+        if let Some(original) = binding {
+            assert_eq!(p.advance_receives(), Ok(false));
+            let mut work = TurnWorkspace::<1>::new();
+            let mut plan = work.plan();
+            p.owner.plan(&mut plan);
+            plan.acquire(TurnMode::Slow, |held| original.release(held))
+                .unwrap();
+        }
+        assert_eq!(p.advance_receives(), Ok(true));
+        assert_eq!(p.advance_receives(), Ok(false));
+        assert_eq!(p.owner.advance_receive_retirement(), Ok(false));
+        if !matches!(other, Competitor::Revoke) {
+            assert_eq!(p.advance_history(Domain::Cage), Ok(false));
+            assert_eq!(inspect(1, 42, 3, 8).is_ok(), delivered);
+            revoke.revoke().unwrap();
+            assert_eq!(p.advance_history(Domain::Cage), Ok(delivered));
+        }
+        assert_eq!(p.advance_history(Domain::Cage), Ok(false));
+        assert_eq!(
+            s.with_borrow(Fast, |b| b.observe().unwrap().holdings)
+                .unwrap(),
+            1 + usize::from(delivered)
+        );
+        assert_eq!(funded.edges.capacity().unwrap().free, free);
+        return;
+    }
     assert_eq!(reserve(1).err(), Some(Rejection::Stale));
     assert_eq!(grant(1, 3, 2).err(), Some(Rejection::Denied));
     assert!(matches!(grant(1, 1, 3), Ok(Decision::Word(1))));
@@ -240,8 +417,25 @@ fn independent_histories_survive_receive_reuse_and_reject_wrong_roots_and_routes
         run(COPY, &[6, 0, 2, 1, CAGE, 42, 3], d, Operand::None, 7, None).err(),
         Some(Rejection::Stale)
     );
+    // Simulate a retirement Turn missing the edge supply. Unregistration
+    // fails before either the record or its contribution may be released.
+    let free = funded.edges.capacity().unwrap().free;
+    let directory = p.history(Domain::Cage);
+    let mut work = TurnWorkspace::<1>::new();
+    let mut plan = work.plan();
+    plan.include(&directory.0);
+    let original = RequestKey {
+        route: [CAGE, 42],
+        sequence: 3,
+    };
+    assert_eq!(
+        plan.acquire(Fast, |held| directory.inspect(held, d, 1, original, true)),
+        Ok(Err(Rejection::Denied))
+    );
+    assert_eq!(funded.edges.capacity().unwrap().free, free);
     assert!(matches!(inspect(1,42,3,8),Ok(Decision::Body(v)) if v.words()==[2,8,1]));
     assert!(matches!(inspect(1, 42, 3, 9), Ok(Decision::Done)));
+    assert_eq!(funded.edges.capacity().unwrap().free, free + 1);
     assert!(matches!(
         run(
             CAGE,

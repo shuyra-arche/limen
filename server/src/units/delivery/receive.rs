@@ -108,24 +108,26 @@ impl<const R: usize> Table<R> {
             cursor: 0,
         }
     }
-    fn select(&self, key: u64) -> Result<usize, Rejection> {
+    pub fn get(&self, key: u64) -> Result<(usize, Entry), Rejection> {
         self.entries
             .iter()
-            .position(|e| e.is_some_and(|e| e.key == key))
+            .enumerate()
+            .find_map(|(slot, e)| {
+                let entry = e.as_ref()?;
+                (entry.key == key).then(|| (slot, *entry))
+            })
             .ok_or(Rejection::Stale)
-    }
-    pub fn get(&self, key: u64) -> Result<Entry, Rejection> {
-        Ok(self.entries[self.select(key)?].unwrap())
     }
     pub fn publish(
         &mut self,
+        slot: usize,
         key: u64,
         request: RequestKey,
         origin: ExecutionBindingId,
         exports: Exports,
     ) {
-        let index = self.select(key).expect("preflighted receive key");
-        let entry = self.entries[index].as_mut().unwrap();
+        let entry = self.entries[slot].as_mut().expect("preflighted receive");
+        assert_eq!(entry.key, key);
         assert!(entry.delivered.is_none());
         entry.delivered = Some((request, origin, exports));
     }
@@ -233,8 +235,7 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
             _ => return Err(Rejection::Denied),
         };
         let table = held.access(&self.receives).unwrap();
-        let slot = table.select(key)?;
-        let entry = table.entries[slot].unwrap();
+        let (slot, entry) = table.get(key)?;
         if binding != entry.binding {
             return Err(Rejection::Denied);
         }
@@ -296,8 +297,8 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
             },
         ))
     }
-    /// Reap one index after the Cage has retired the original binding.
-    /// This is independent of the delivery-side registration.
+    /// Retire one abandoned receipt and its index together. The Cage may
+    /// already have retired that exact receipt. Delivery remains independent.
     pub fn advance_receives(&self) -> Result<bool, crate::basis::cage::Error> {
         use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
         let mut work = TurnWorkspace::<2>::new();
@@ -311,20 +312,17 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
             let Some(entry) = table.entries[slot] else {
                 return Ok(false);
             };
+            use crate::basis::cage::Error;
             match self
                 .owner
-                .terminal_bound(held, entry.binding, entry.destination.receive())
+                .retire_bound_receive(held, entry.destination.receive())
             {
-                Err(
-                    crate::basis::cage::Error::StaleBinding
-                    | crate::basis::cage::Error::Gone
-                    | crate::basis::cage::Error::StaleReceive,
-                ) => {
+                Ok(true) | Err(Error::Gone | Error::StaleReceive) => {
                     held.access(&self.receives).unwrap().entries[slot] = None;
                     Ok(true)
                 }
                 Err(e) => Err(e),
-                Ok(_) => Ok(false),
+                Ok(false) => Ok(false),
             }
         })?
     }

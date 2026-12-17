@@ -3,16 +3,17 @@
 use super::{BINDINGS, CageLocator, Error, Generation, State, TurnAccess};
 
 pub(super) enum BindingPosition {
+    // The last generation can still be returned. Generation::next alone
+    // decides whether this vacant position can be issued again.
     Vacant(Option<Generation>),
     Bound(Generation),
-    Retired,
 }
 
 impl BindingPosition {
     fn next_generation(&self) -> Option<Generation> {
         match self {
             Self::Vacant(previous) => Generation::next(*previous),
-            Self::Bound(_) | Self::Retired => None,
+            Self::Bound(_) => None,
         }
     }
 
@@ -26,11 +27,7 @@ impl BindingPosition {
 
     fn unbind(&mut self, generation: Generation) {
         assert!(self.matches(generation));
-        *self = if generation.exhausted() {
-            Self::Retired
-        } else {
-            Self::Vacant(Some(generation))
-        };
+        *self = Self::Vacant(Some(generation));
     }
 }
 
