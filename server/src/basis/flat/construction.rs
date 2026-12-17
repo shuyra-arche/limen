@@ -8,16 +8,28 @@ use crate::{
     basis::cage::{Directory, ObjectSlot, Published, ReturnedObject},
     utils::sync::treaty::TurnAccess,
 };
-use core::ptr;
+use core::{marker::PhantomData, ptr};
 
-/// Private custody of an ordinary Flat generation. The constructor may keep
-/// the independent DELETE receiver here or appoint a separate supervisor.
-pub struct FlatObject<D = FlatDelete> {
+/// A private or returned Flat. The grant family fixes the sharing
+/// protocol. Only ordinary objects can re-enter ordinary publication.
+/// A supervisor can receive DELETE separately during ordinary publication.
+pub struct FlatObject<D = FlatDelete, Permit = super::FlatPermit> {
     flat: Flat,
     delete: D,
+    permit: PhantomData<Permit>,
 }
 
-impl FlatObject {
+impl<D, Permit> FlatObject<D, Permit> {
+    pub(super) fn new(flat: Flat, delete: D) -> Self {
+        Self {
+            flat,
+            delete,
+            permit: PhantomData,
+        }
+    }
+}
+
+impl<Permit> FlatObject<FlatDelete, Permit> {
     pub fn into_parts(self) -> (Flat, FlatDelete) {
         (self.flat, self.delete)
     }
@@ -181,11 +193,12 @@ impl FlatStorage {
         plan.acquire(mode, |held| {
             let (published, (flat, receipt)) =
                 object.publish_with_receipt(home, held, |held, _| {
-                    let FlatObject { flat, delete } =
-                        self.construct(held, pages, granule, retirement)?;
+                    let (flat, delete) = self
+                        .construct(held, pages, granule, retirement)?
+                        .into_parts();
                     let (delete, receipt) = appoint(delete);
                     let reference = flat.rebind();
-                    Ok::<_, Error>((FlatObject { flat, delete }, (reference, receipt)))
+                    Ok::<_, Error>((FlatObject::new(flat, delete), (reference, receipt)))
                 })?;
             let issuer = FlatIssuer {
                 flat: flat.id,
@@ -213,7 +226,7 @@ impl FlatStorage {
             slot: self,
         };
         let delete = flat.install(held, retirement, None);
-        Ok(FlatObject { flat, delete })
+        Ok(FlatObject::new(flat, delete))
     }
 }
 

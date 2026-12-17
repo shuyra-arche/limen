@@ -92,3 +92,21 @@ pub fn use_delete_as_a_grant(receiver: &flat::RecoveryDeleteReceiver) {
     let _ = receiver.release();
     let _ = receiver.acknowledge();
 }
+
+pub fn take_returned(
+    recovered: flat::RecoverableObject,
+    ordinary: flat::FlatObject,
+) -> [(flat::Flat, flat::FlatDelete); 2] {
+    [recovered.into_parts(), ordinary.into_parts()]
+}
+
+#[cfg(contract = "basis-returned")]
+pub fn exchange_roles(recovered: flat::RecoverableObject, ordinary: flat::FlatObject) {
+    let _: flat::FlatObject = recovered;
+    let _: flat::RecoverableObject = ordinary;
+}
+
+#[cfg(contract = "basis-republish")]
+pub fn bypass_group() {
+    let _ = flat::RecoverableObject::publish_in;
+}

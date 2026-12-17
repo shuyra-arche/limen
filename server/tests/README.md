@@ -67,8 +67,9 @@ after removal and rejection of the wrong Deck or revision. The portable
 Run `bash server/tests/entry/boot/contracts.sh` for the external compiler
 contracts. The fixture includes `tests/basis/relations.rs`. It constructs the
 typed supplies and checks that ticket swaps, private fields, mismatched
-storage, table initialization and grant access through a DELETE recipient
-are refused. Each grouped check requires the exact error code and count.
+storage, table initialization, grant access through a DELETE recipient and
+ordinary republication of a returned Recoverable Flat are refused. Each
+grouped check requires the exact error code and count.
 
 The Sign grant capacity and stale-generation contract uses the same scenario
 body in the Host owner tests and the native `sign-tick-grants` guest. The Host

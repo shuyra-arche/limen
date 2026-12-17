@@ -111,6 +111,14 @@ and next index. Restart after concurrent publication or reuse. A matching
 terminal state and live history authority are needed for acknowledgement.
 The original decision table retains history independently of the Slot.
 
+Returned objects share the same Flat and DELETE storage. The permit type
+distinguishes ordinary publication from a Recoverable group. Both return
+their original parts. Only an ordinary object can start a new ordinary
+publication cycle. The group needs ten consent positions, the issuer,
+its shared Pend pool, the Flat, preparation, retirement, directory, object
+and Root. A nested directory may add one authority, for at most 19 Turns.
+Replaying a successful publication uses only preparation and issuer history.
+
 `flat/retirement/` binds the independently prepaid DELETE owner. For a
 Recoverable Flat, `FlatRetirement::with_recovery` claims a separate consent
 target once. Keep this owner through retries and reuse. The borrowed

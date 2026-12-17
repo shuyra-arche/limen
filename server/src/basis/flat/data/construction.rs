@@ -19,17 +19,9 @@ use super::contract::{
 
 pub(in crate::basis) struct FoundingSeal(());
 
-/// Unique private disposition returned when this sharing cycle ends.
-pub struct RecoverableObject {
-    flat: Flat,
-    delete: super::super::FlatDelete,
-}
-
-impl RecoverableObject {
-    pub fn into_parts(self) -> (Flat, super::super::FlatDelete) {
-        (self.flat, self.delete)
-    }
-}
+/// Recoverable custody can be dismantled after return. Ordinary
+/// publication would bypass the original group and its DELETE recipient.
+pub type RecoverableObject = super::super::FlatObject<super::super::FlatDelete, RecoveryPermit>;
 
 /// Prepaid private metadata for one exact upcoming generation. It remains
 /// here on any failed group admission. An ordinary constructor may win the
@@ -241,7 +233,7 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
                             };
                             let flat = self.flat.rebind();
                             let delete = flat.install(held, retirement, Some(source));
-                            RecoverableObject { flat, delete }
+                            RecoverableObject::new(flat, delete)
                         });
                     (object, receipts)
                 },
