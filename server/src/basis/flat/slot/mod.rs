@@ -346,8 +346,7 @@ impl Flat {
                 if let Some(result) = ticket.check(held, input)? {
                     return Ok(result);
                 }
-                self.locked(held)?
-                    .admit_ordinary(super::Admission::Existing)?;
+                self.locked(held)?.check_ordinary()?;
                 self.check_right(held, expected, transfer.reference(), FlatRight::Transfer)?;
                 hold.resolve(held)?
                     .verify_range(target.id, range, FlatRight::Hold)?;
@@ -421,7 +420,7 @@ impl Flat {
         select: HoldingAccess<FlatPermit>,
     ) -> Result<(), Error> {
         let state = self.locked(held)?;
-        state.admit_ordinary(super::Admission::Existing)?;
+        state.check_ordinary()?;
         if !state.original(expected)?.range.covers(pages) {
             return Err(Error::Scope);
         }
@@ -459,8 +458,7 @@ impl Flat {
                     if let Some(result) = ticket.check(held, input)? {
                         return Ok(result);
                     }
-                    self.locked(held)?
-                        .admit_ordinary(super::Admission::Existing)?;
+                    self.locked(held)?.check_ordinary()?;
                     self.check_right(held, expected, release.reference(), FlatRight::Release)?;
                     let prepaid = self.locked(held)?.original(expected)?.cell.prepaid_return();
                     receiver.check_disposition(held, cell.id(), prepaid)?;

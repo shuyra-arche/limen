@@ -286,7 +286,7 @@ impl Flat {
                     if let Some(done) = receipt.check(held, grant, matches)? {
                         return Ok(done);
                     }
-                    self.locked(held)?.admit_ordinary(super::Admission::Open)?;
+                    self.locked(held)?.admit_ordinary()?;
                     self.check_right(held, source.held, authority.reference(), FlatRight::Split)?;
                     original_plan.cell(held)?;
                     let state = self.locked(held)?;
@@ -408,7 +408,7 @@ impl Flat {
                     if let Some(done) = receipt.check(held, grant, matches)? {
                         return Ok(done);
                     }
-                    self.locked(held)?.admit_ordinary(super::Admission::Open)?;
+                    self.locked(held)?.admit_ordinary()?;
                     for source in sources {
                         self.check_right(
                             held,

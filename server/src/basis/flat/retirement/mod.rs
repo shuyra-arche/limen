@@ -289,7 +289,7 @@ impl Flat {
                     Some((boundary, content.plan_cancel(index, turn, at, boundary)?))
                 }
                 None => {
-                    state.admit_ordinary(super::Admission::Existing)?;
+                    state.check_ordinary()?;
                     None
                 }
             };

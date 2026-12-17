@@ -126,14 +126,6 @@ pub enum Phase {
     Retired,
 }
 
-// Closing bars new placements, conversions and maintenance. Existing
-// ordinary slots can still be selected, transferred out or settled.
-#[derive(Clone, Copy)]
-enum Admission {
-    Open,
-    Existing,
-}
-
 struct Instance {
     // All placements share this issuance budget, including replacements.
     // Removing a Slot only returns its storage, never an issuance.
@@ -182,14 +174,18 @@ impl State {
             .map_or(Phase::Vacant, |instance| instance.phase)
     }
 
-    fn admit_ordinary(&self, admission: Admission) -> Result<(), Error> {
+    // Closing bars new placements, conversions and maintenance. Existing
+    // ordinary slots can still be selected, transferred out or settled.
+    fn check_ordinary(&self) -> Result<(), Error> {
         if self.instance()?.source.is_some() {
             return Err(Error::Scope);
         }
-        match admission {
-            Admission::Open => self.check_open(),
-            Admission::Existing => Ok(()),
-        }
+        Ok(())
+    }
+
+    fn admit_ordinary(&self) -> Result<(), Error> {
+        self.check_ordinary()?;
+        self.check_open()
     }
 
     fn check_instance(&self, id: FlatId) -> Result<(), Error> {
@@ -219,7 +215,7 @@ impl State {
         turn: TurnScope<'held>,
         range: PageRange,
     ) -> Result<SlotInsertion<'held>, Error> {
-        self.admit_ordinary(Admission::Open)?;
+        self.admit_ordinary()?;
         self.prepare_slot(turn, range)
     }
 
@@ -229,8 +225,7 @@ impl State {
         insertion: SlotInsertion<'held>,
         cell: Cell,
     ) -> HeldAt {
-        self.admit_ordinary(Admission::Open)
-            .expect("preflighted ordinary Flat");
+        self.admit_ordinary().expect("preflighted ordinary Flat");
         self.publish_slot(turn, insertion, |range| SlotRecord::ordinary(range, cell))
     }
 

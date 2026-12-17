@@ -13,7 +13,7 @@ use crate::{
     utils::sync::treaty::TurnAccess,
 };
 
-use super::{Admission, Error, Flat, FlatPermit, FlatRight, HeldAt, TurnScope};
+use super::{Error, Flat, FlatPermit, FlatRight, HeldAt, TurnScope};
 
 mod control;
 pub use control::CareControl;
@@ -163,21 +163,6 @@ pub fn cancel_maintenance_offer(
 /// Flat, Cell, request, and two independently installed grants.
 pub(crate) const PAIR_MAINTENANCE_TURNS: usize = 3 + 2 * HOLDING_TURNS;
 
-#[derive(Clone, Copy)]
-enum Succession {
-    Accept,
-    Takeover(CareId),
-}
-
-impl Succession {
-    fn admission(self) -> Admission {
-        match self {
-            Self::Accept => Admission::Open,
-            Self::Takeover(_) => Admission::Existing,
-        }
-    }
-}
-
 impl Flat {
     pub(super) fn check_unmaintained(
         &self,
@@ -249,11 +234,11 @@ impl Flat {
         held: &mut TurnAccess<'_>,
         at: HeldAt,
         cell: CellLocator,
-        action: Succession,
+        round: Option<CareId>,
         ticket: CareRequestId,
         proposed: CareControl,
     ) -> Result<(), Error> {
-        let Succession::Takeover(round) = action else {
+        let Some(round) = round else {
             return Ok(ticket.accept(held, at, proposed.successor())?);
         };
         self.active_request(held, at, cell, round, ticket)?

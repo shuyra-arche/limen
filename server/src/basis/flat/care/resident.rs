@@ -14,19 +14,15 @@ use crate::{
 use super::super::{
     Error, Flat, FlatDelete, HeldAt, RecoveryHolding, RecoveryReference, RecoveryRole, Residence,
 };
-use super::{Admission, CareControl, CareRequest, CareRequestId, Succession, Successor};
+use super::{CareControl, CareRequest, CareRequestId, Successor};
 
 impl Flat {
     fn resident_maintenance_range(
         &self,
         held: &mut TurnAccess<'_>,
         expected: HeldAt,
-        admission: Admission,
     ) -> Result<PageRange, Error> {
         let state = self.locked(held)?;
-        if matches!(admission, Admission::Open) {
-            state.check_open()?;
-        }
         let slot = state.original(expected)?;
         if !matches!(slot.residence(), Some(Residence::Resident(_))) {
             return Err(Error::Scope);
@@ -53,7 +49,8 @@ impl Flat {
                 Ok(())
             },
             |held, cell| {
-                let range = self.resident_maintenance_range(held, expected, Admission::Open)?;
+                self.locked(held)?.check_open()?;
+                let range = self.resident_maintenance_range(held, expected)?;
                 let issue = self.check_recovery_role_locked(
                     held,
                     current,
@@ -107,7 +104,7 @@ impl Flat {
         successor: &RecoveryHolding,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.resident_succession(expected, ticket, successor, Succession::Accept, mode)
+        self.resident_succession(expected, ticket, successor, None, mode)
     }
 
     pub fn begin_resident_maintenance(
@@ -143,13 +140,7 @@ impl Flat {
         successor: &RecoveryHolding,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.resident_succession(
-            expected,
-            ticket,
-            successor,
-            Succession::Takeover(round),
-            mode,
-        )
+        self.resident_succession(expected, ticket, successor, Some(round), mode)
     }
 
     fn resident_succession(
@@ -157,7 +148,7 @@ impl Flat {
         expected: HeldAt,
         ticket: CareRequestId,
         successor: &RecoveryHolding,
-        action: Succession,
+        round: Option<CareId>,
         mode: TurnMode,
     ) -> Result<(), Error> {
         self.with_slot_plan::<{ 3 + RECEIPT_TURNS }, RECEIPT_PINS, _>(
@@ -169,7 +160,10 @@ impl Flat {
                 Ok(())
             },
             |held, cell| {
-                let range = self.resident_maintenance_range(held, expected, action.admission())?;
+                if round.is_none() {
+                    self.locked(held)?.check_open()?;
+                }
+                let range = self.resident_maintenance_range(held, expected)?;
                 let issue = self.check_recovery_role_locked(
                     held,
                     successor,
@@ -177,7 +171,7 @@ impl Flat {
                     range,
                 )?;
                 let successor = CareControl::recovery(held, self.id, *successor, issue)?;
-                self.succeed_held(held, expected, cell, action, ticket, successor)
+                self.succeed_held(held, expected, cell, round, ticket, successor)
             },
         )
     }
@@ -204,7 +198,7 @@ impl Flat {
             },
             |held, cell| {
                 delete.head(held, self, expected)?;
-                let range = self.resident_maintenance_range(held, expected, Admission::Existing)?;
+                let range = self.resident_maintenance_range(held, expected)?;
                 let issue = self.check_recovery_role_locked(
                     held,
                     settlement,

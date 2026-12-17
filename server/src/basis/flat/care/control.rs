@@ -10,7 +10,7 @@ use super::super::{
     Error, Flat, FlatId, FlatPermit, FlatRight, HeldAt, RecoveryHolding, RecoveryReference,
     RecoveryRole,
 };
-use super::{Admission, CareRequestId};
+use super::CareRequestId;
 
 /// A consent must still find the original successor when the proposer is
 /// gone. Neither observation can operate or reinstall a holding.
@@ -121,7 +121,7 @@ impl Flat {
         control: CareControl,
     ) -> Result<(), Error> {
         if matches!(control.0, Authority::Ordinary(_)) {
-            self.locked(held)?.admit_ordinary(Admission::Open)?;
+            self.locked(held)?.admit_ordinary()?;
         }
         self.check_maintenance_control(held, expected, control)
     }

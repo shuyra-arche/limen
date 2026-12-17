@@ -182,7 +182,7 @@ impl FlatIssuer {
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             let state = flat.locked(held)?;
-            state.admit_ordinary(Admission::Open)?;
+            state.admit_ordinary()?;
             let permit = source.resolve(held)?;
             if self.flat != flat.id || permit.flat != flat.id {
                 return Err(Error::Scope);

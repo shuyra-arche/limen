@@ -1,7 +1,7 @@
 //! Ordinary Slot maintenance admission, control and release.
 use super::{
-    Admission, CareId, CareMode, CareRequest, CareRequestId, CareResult, Error, Flat, FlatPermit,
-    FlatRight, HeldAt, PAIR_MAINTENANCE_TURNS, Succession, Successor, control,
+    CareId, CareMode, CareRequest, CareRequestId, CareResult, Error, Flat, FlatPermit, FlatRight,
+    HeldAt, PAIR_MAINTENANCE_TURNS, Successor, control,
 };
 use crate::basis::{
     cell::{CellReturn, UseId},
@@ -21,7 +21,7 @@ impl Flat {
         if expected.flat() != self.id {
             return Err(Error::Scope);
         }
-        self.locked(held)?.admit_ordinary(Admission::Open)?;
+        self.locked(held)?.admit_ordinary()?;
         self.check_right(held, expected, current.reference(), FlatRight::Maintain)?;
         self.check_right(held, expected, successor, FlatRight::Maintain)?;
         if current.pend_id() == successor.pend_id() {
@@ -118,7 +118,7 @@ impl Flat {
         successor: HoldingAccess<FlatPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.ordinary_succession(expected, ticket, successor, Succession::Accept, mode)
+        self.ordinary_succession(expected, ticket, successor, None, mode)
     }
 
     /// Freeze one complete Slot only with its original accepted request
@@ -153,7 +153,7 @@ impl Flat {
         successor: HoldingAccess<FlatPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.ordinary_succession(expected, ticket, successor, Succession::Takeover(id), mode)
+        self.ordinary_succession(expected, ticket, successor, Some(id), mode)
     }
 
     fn ordinary_succession(
@@ -161,7 +161,7 @@ impl Flat {
         expected: HeldAt,
         ticket: CareRequestId,
         successor: HoldingAccess<FlatPermit>,
-        action: Succession,
+        round: Option<CareId>,
         mode: TurnMode,
     ) -> Result<(), Error> {
         self.with_slot_plan::<{ 3 + HOLDING_TURNS }, HOLDING_PINS, _>(
@@ -173,9 +173,13 @@ impl Flat {
                 Ok(())
             },
             |held, cell| {
-                self.locked(held)?.admit_ordinary(action.admission())?;
+                let state = self.locked(held)?;
+                state.check_ordinary()?;
+                if round.is_none() {
+                    state.check_open()?;
+                }
                 self.check_right(held, expected, successor.reference(), FlatRight::Maintain)?;
-                self.succeed_held(held, expected, cell, action, ticket, successor.into())
+                self.succeed_held(held, expected, cell, round, ticket, successor.into())
             },
         )
     }
@@ -200,7 +204,7 @@ impl Flat {
                 Ok(())
             },
             |held, cell| {
-                self.locked(held)?.admit_ordinary(Admission::Open)?;
+                self.locked(held)?.admit_ordinary()?;
                 let exit = self.check_controlled_exit(
                     held,
                     expected,
@@ -243,7 +247,7 @@ impl Flat {
                 Ok(())
             },
             |held, cell| {
-                self.locked(held)?.admit_ordinary(Admission::Existing)?;
+                self.locked(held)?.check_ordinary()?;
                 self.check_right(held, expected, release.reference(), FlatRight::Release)?;
                 let prepaid = self.locked(held)?.original(expected)?.cell.prepaid_return();
                 receiver.check_disposition(held, cell.id(), prepaid)?;
