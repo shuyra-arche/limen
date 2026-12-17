@@ -10,14 +10,16 @@ use crate::basis::{
 use crate::utils::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnWorkspace};
 use core::{mem, sync::atomic::Ordering::Acquire};
 
-impl<const N: usize> Operation<N> {
+impl<const N: usize> Operation<N>
+where
+    CareReceiver: From<&'static Self>,
+{
     /// Settle an explicit cancel or finish using only the original
     /// receiver boundaries. Admission authority is not required to end
     /// an effect, and replay still names the exact original operation.
     pub(in crate::basis::flat::care) fn settle<const TURNS: usize>(
-        &self,
+        &'static self,
         uses: [UseId; N],
-        receiver: CareReceiver,
         outcome: CareOutcome,
         mode: TurnMode,
         matches: impl Fn([History; N]) -> bool,
@@ -35,7 +37,7 @@ impl<const N: usize> Operation<N> {
         let Some(original) = original else {
             return Ok(());
         };
-        let attempt = self.settle_observed::<TURNS>(&original, receiver, outcome, mode);
+        let attempt = self.settle_observed::<TURNS>(&original, outcome, mode);
         // The observed participants may already have retired.
         if attempt.is_err()
             && self
@@ -52,9 +54,8 @@ impl<const N: usize> Operation<N> {
     // enters this settlement frame.
     #[inline(never)]
     fn settle_observed<const TURNS: usize>(
-        &self,
+        &'static self,
         original: &Settlement<N>,
-        receiver: CareReceiver,
         outcome: CareOutcome,
         mode: TurnMode,
     ) -> Result<(), Error> {
@@ -75,16 +76,15 @@ impl<const N: usize> Operation<N> {
         }
         plan.acquire(mode, |held| {
             let cells = candidates.map(|candidate| candidate.reference());
-            self.settle_locked(held, cells, original, receiver, outcome)
+            self.settle_locked(held, cells, original, outcome)
         })?
     }
 
     fn settle_locked(
-        &self,
+        &'static self,
         held: &mut TurnAccess<'_>,
         cells: [CellLocator; N],
         original: &Settlement<N>,
-        receiver: CareReceiver,
         outcome: CareOutcome,
     ) -> Result<(), Error> {
         let position = self.position(held);
@@ -109,6 +109,7 @@ impl<const N: usize> Operation<N> {
                 if self.effect.load(Acquire) == COMPLETED => {}
             _ => return Err(Error::Conflict),
         }
+        let receiver = CareReceiver::from(self);
         for (side, cell) in current.sides.into_iter().zip(cells) {
             side.slot.check_receiver(held, cell, Some(receiver))?;
         }
@@ -177,9 +178,8 @@ impl<const N: usize> Operation<N> {
     }
 
     pub(in crate::basis::flat::care) fn recover<const TURNS: usize>(
-        &self,
+        &'static self,
         access: UseId,
-        receiver: CareReceiver,
         mode: TurnMode,
     ) -> Result<CareOutcome, Error> {
         let original = self.position.acquire(|position| {
@@ -207,7 +207,7 @@ impl<const N: usize> Operation<N> {
             None => CareOutcome::Cancelled,
             Some(_) => CareOutcome::Completed,
         };
-        match self.settle_observed::<TURNS>(&original, receiver, outcome, mode) {
+        match self.settle_observed::<TURNS>(&original, outcome, mode) {
             Ok(()) => Ok(outcome),
             // Another recovery may have retired the original Slots
             // between observation and collection of the original Cells.

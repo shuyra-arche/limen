@@ -122,17 +122,7 @@ impl Flat {
             receiver,
             &[read_control, write_control],
             mode,
-            |held, cells| {
-                receiver.prepare(
-                    held,
-                    [self, destination],
-                    &sides,
-                    after,
-                    cells,
-                    [Rights::READ, Rights::WRITE],
-                    CareReceiver::Copy(receiver),
-                )
-            },
+            |held, cells| receiver.prepare(held, [self, destination], &sides, after, cells),
         )
     }
 
@@ -154,7 +144,7 @@ impl Flat {
             receiver,
             &controls,
             mode,
-            |held, cells| receiver.accept(held, cells, accesses, CareReceiver::Copy(receiver)),
+            |held, cells| receiver.accept(held, cells, accesses),
         )
     }
 
@@ -201,12 +191,8 @@ impl Flat {
         outcome: CareOutcome,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        receiver.settle::<9>(
-            accesses,
-            CareReceiver::Copy(receiver),
-            outcome,
-            mode,
-            |sides| [self.id, destination.id] == sides.map(|side| side.slot.flat()),
-        )
+        receiver.settle::<9>(accesses, outcome, mode, |sides| {
+            [self.id, destination.id] == sides.map(|side| side.slot.flat())
+        })
     }
 }

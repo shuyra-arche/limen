@@ -89,7 +89,29 @@ pub enum CareReceiver {
     Copy(&'static CareCopy),
 }
 
+impl From<&'static CareZero> for CareReceiver {
+    fn from(receiver: &'static CareZero) -> Self {
+        Self::Zero(receiver)
+    }
+}
+
+impl From<&'static CareCopy> for CareReceiver {
+    fn from(receiver: &'static CareCopy) -> Self {
+        Self::Copy(receiver)
+    }
+}
+
 impl CareReceiver {
+    // The receiver fixes both arity and order. A caller cannot supply
+    // a second list of rights that disagrees with the physical operation.
+    fn rights(self, index: usize) -> Rights {
+        match (self, index) {
+            (Self::Copy(_), 0) => Rights::READ,
+            (Self::Copy(_), 1) | (Self::Zero(_), 0) => Rights::WRITE,
+            _ => unreachable!("original maintenance side"),
+        }
+    }
+
     // Cell compares this stable nonzero receiver address with its original round
     // and UseId. Recovery takes the actual reference from the checked Slot.
     pub(in crate::basis::flat) fn id(self) -> ReceiverId {
@@ -137,8 +159,8 @@ impl CareReceiver {
     /// An accepted effect still waiting or executing retains its material.
     pub fn recover(self, access: UseId, mode: TurnMode) -> Result<CareOutcome, Error> {
         match self {
-            Self::Zero(receiver) => receiver.recover::<5>(access, self, mode),
-            Self::Copy(receiver) => receiver.recover::<9>(access, self, mode),
+            Self::Zero(receiver) => receiver.recover::<5>(access, mode),
+            Self::Copy(receiver) => receiver.recover::<9>(access, mode),
         }
     }
 
@@ -330,15 +352,17 @@ impl<const N: usize> Operation<N> {
     }
 
     pub(super) fn prepare<'held>(
-        &self,
+        &'static self,
         held: &mut TurnAccess<'held>,
         flats: [&Flat; N],
         sides: &[Side; N],
         after: [Option<UseId>; N],
         cells: [CellLocator; N],
-        rights: [Rights; N],
-        receiver: CareReceiver,
-    ) -> Result<[UseId; N], Error> {
+    ) -> Result<[UseId; N], Error>
+    where
+        CareReceiver: From<&'static Self>,
+    {
+        let receiver = CareReceiver::from(self);
         // Preflight every logical boundary before checking physical access.
         // No content is cancelled until every Cell has admitted its side.
         let boundaries = array::from_fn::<_, N, _>(|i| sides[i].boundary(after[i]));
@@ -364,7 +388,7 @@ impl<const N: usize> Operation<N> {
                 held,
                 side.physical,
                 after[index],
-                rights[index],
+                receiver.rights(index),
                 receiver.id(),
             )?);
         }
@@ -452,12 +476,15 @@ impl<const N: usize> Operation<N> {
     }
 
     pub(super) fn accept(
-        &self,
+        &'static self,
         held: &mut TurnAccess<'_>,
         cells: [CellLocator; N],
         uses: [UseId; N],
-        receiver: CareReceiver,
-    ) -> Result<(), Error> {
+    ) -> Result<(), Error>
+    where
+        CareReceiver: From<&'static Self>,
+    {
+        let receiver = CareReceiver::from(self);
         let position = self.position(held);
         let access = position.pending().ok_or(Error::Gone)?;
         if access.ids() != uses {

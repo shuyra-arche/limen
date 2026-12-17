@@ -90,15 +90,7 @@ impl Flat {
             receiver,
             mode,
             |held, cell| {
-                let [access] = receiver.prepare(
-                    held,
-                    [self],
-                    &[side],
-                    [after],
-                    [cell],
-                    [Rights::WRITE],
-                    CareReceiver::Zero(receiver),
-                )?;
+                let [access] = receiver.prepare(held, [self], &[side], [after], [cell])?;
                 Ok(access)
             },
         )
@@ -126,7 +118,7 @@ impl Flat {
             original.physical.authority,
             receiver,
             mode,
-            |held, cell| receiver.accept(held, [cell], [access], CareReceiver::Zero(receiver)),
+            |held, cell| receiver.accept(held, [cell], [access]),
         )
     }
 
@@ -167,12 +159,8 @@ impl Flat {
         if expected.flat() != self.id {
             return Err(Error::Scope);
         }
-        receiver.settle::<5>(
-            [access],
-            CareReceiver::Zero(receiver),
-            outcome,
-            mode,
-            |[side]| side.slot == expected && side.round == id,
-        )
+        receiver.settle::<5>([access], outcome, mode, |[side]| {
+            side.slot == expected && side.round == id
+        })
     }
 }
