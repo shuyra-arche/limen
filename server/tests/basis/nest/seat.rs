@@ -58,3 +58,95 @@ fn both_profiles_retain_private_and_published_seats_to_their_own_exit() {
         assert_eq!(decks.seat_count(), 0);
     }
 }
+
+#[test]
+fn counted_seat_blocks_drain_after_the_private_reservation_rolls_back() {
+    retained_preparation(false);
+}
+
+#[test]
+fn tracked_reservation_blocks_drain_after_the_published_unit_leaves() {
+    retained_preparation(true);
+}
+
+fn retained_preparation(tracked: bool) {
+    use crate::{
+        basis::nest::{
+            DeckLocator, Phase,
+            address::tests::{living, storage_with_decks},
+        },
+        utils::sync::treaty::{TurnMode::Slow, TurnWorkspace},
+    };
+    let (_units, [first, second]) = room_units::<2>();
+    let nest = storage_with_decks::<0, 0, 2>();
+    if tracked {
+        nest.track_members(Box::leak(Box::new(MemberStorage::<2>::new())))
+            .unwrap();
+    }
+    living(nest, |parent| {
+        let (id, other) = nest
+            .state
+            .acquire(|state| {
+                let id = state.prepare_deck(parent).unwrap();
+                state.publish_empty_deck(id);
+                let other = state.prepare_deck(parent).unwrap();
+                state.publish_empty_deck(other);
+                assert_eq!(state.begin_deck_retirement(id), Err(Error::State));
+                (id, other)
+            })
+            .unwrap();
+        let binding = DeckLocator::candidate(nest, id);
+        let mut work = TurnWorkspace::<1>::new();
+        let mut plan = work.plan();
+        plan.insert(&nest.state).unwrap();
+        let (seat, private) = plan
+            .acquire(Slow, |held| {
+                let first = binding.prepare_seat(held, first).unwrap();
+                let second = binding.prepare_seat(held, second).unwrap();
+                (first.publish(held), second)
+            })
+            .unwrap();
+        assert_eq!(nest.locate(parent).observe().unwrap().seats, 2);
+        if tracked {
+            assert_eq!(nest.deck_member_at(id, 0), Ok(Some(first)));
+            assert_eq!(nest.deck_member_at(id, 1), Ok(None));
+            assert_eq!(nest.deck_member_at(other, 0), Ok(None));
+        }
+        nest.close_deck(other).unwrap();
+        nest.retire_empty_deck(other).unwrap();
+        nest.close_deck(id).unwrap();
+        assert_eq!(nest.retire_empty_deck(id), Err(Error::Busy));
+        let mut plan = work.plan();
+        plan.insert(&nest.state).unwrap();
+        plan.acquire(Slow, |held| {
+            assert!(matches!(
+                binding.prepare_seat(held, second),
+                Err(Error::Shut)
+            ));
+            if tracked {
+                seat.release(held, first).unwrap();
+                let state = held.access(&nest.state).unwrap();
+                assert!(!state.deck(id).unwrap().has_units());
+                assert_eq!(state.begin_deck_retirement(id), Ok(Phase::Closing));
+                private.cancel(held);
+            } else {
+                private.cancel(held);
+                let state = held.access(&nest.state).unwrap();
+                assert!(state.deck(id).unwrap().has_units());
+                assert_eq!(state.begin_deck_retirement(id), Ok(Phase::Closing));
+                seat.release(held, first).unwrap();
+            }
+        })
+        .unwrap();
+        assert_eq!(nest.locate(parent).observe().unwrap().seats, 0);
+        nest.state
+            .acquire(|state| {
+                assert_eq!(state.begin_deck_retirement(id), Ok(Phase::Draining));
+                state.close_deck(id).unwrap();
+                assert_eq!(state.deck(id).unwrap().phase(), Phase::Draining);
+            })
+            .unwrap();
+        nest.retire_empty_deck(id).unwrap();
+        assert_eq!(nest.observe_deck(id), Err(Error::Gone));
+    });
+}

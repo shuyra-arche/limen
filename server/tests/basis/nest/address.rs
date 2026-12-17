@@ -18,13 +18,18 @@ use std::boxed::Box;
 
 pub(in crate::basis::nest) fn storage<const S: usize, const M: usize>() -> &'static mut NestStorage
 {
+    storage_with_decks::<S, M, 0>()
+}
+
+pub(in crate::basis::nest) fn storage_with_decks<const S: usize, const M: usize, const D: usize>()
+-> &'static mut NestStorage {
     local::supply::<12>();
     Box::leak(Box::new(
         NestStorage::new(
             Box::leak(Box::new(SpanStorage::<S>::new())),
             Box::leak(Box::new(MemoStorage::<M>::new())),
             Box::leak(Box::new(ViewStorage::<1>::new())),
-            Box::leak(Box::new(DeckStorage::<0>::new())),
+            Box::leak(Box::new(DeckStorage::<D>::new())),
             Box::leak(Box::new(LinkStorage::<0>::new())),
         )
         .unwrap(),
@@ -34,6 +39,15 @@ pub(in crate::basis::nest) fn storage<const S: usize, const M: usize>() -> &'sta
 pub(in crate::basis::nest) fn published<T>(
     nest: &'static NestStorage,
     test: impl FnOnce(&mut State, NestId) -> T,
+) -> T {
+    living(nest, |id| {
+        nest.state.acquire(|state| test(state, id)).unwrap()
+    })
+}
+
+pub(in crate::basis::nest) fn living<T>(
+    nest: &'static NestStorage,
+    test: impl FnOnce(NestId) -> T,
 ) -> T {
     let funding = fund_pend_pool::<NestManagement>();
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
@@ -54,10 +68,7 @@ pub(in crate::basis::nest) fn published<T>(
             Slow,
         )
         .unwrap();
-    let outcome = nest
-        .state
-        .acquire(|state| test(state, locator.id()))
-        .unwrap();
+    let outcome = test(locator.id());
     nest.shut_empty(management, Slow).unwrap();
     object.revoke(Slow).unwrap();
     assert!((0..16).any(|_| object.advance(Slow).unwrap() == ObjectProgress::Detached));

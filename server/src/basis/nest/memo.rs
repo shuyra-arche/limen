@@ -114,17 +114,8 @@ impl super::State {
         }
         let range = position.range();
         let key = self.local_region(id.memo().0).expect("original Nest");
-        self.memos.publish(
-            key,
-            position,
-            Memo {
-                byte_start,
-                range,
-                views: Members::new(),
-                gate: ProjectGate::new(),
-                retirement: None,
-            },
-        );
+        self.memos
+            .publish(key, position, Memo::new(range, byte_start));
         self.link_view(id, view);
     }
 
@@ -191,24 +182,24 @@ pub struct MemoObservation {
 
 pub struct Memo {
     pub(super) views: Members<Slot>,
-    gate: ProjectGate,
+    // Explicit closure may precede any withdrawal. Only the first accepted
+    // removal of each View contributes to the subset until native unlink.
+    closed: bool,
+    removing: usize,
     byte_start: metal::model::ByteOffset,
     pub(crate) range: NestRange,
     pub(crate) retirement: Option<&'static MemoRetirement>,
 }
 
-/// Explicit closure may precede any withdrawal. A View contributes to
-/// the removing subset from the first accepted withdrawal until unlink.
-pub(super) struct ProjectGate {
-    closed: bool,
-    removing: usize,
-}
-
-impl ProjectGate {
-    pub(super) fn new() -> Self {
+impl Memo {
+    pub(super) fn new(range: NestRange, byte_start: metal::model::ByteOffset) -> Self {
         Self {
+            range,
+            byte_start,
+            views: Members::new(),
             closed: false,
             removing: 0,
+            retirement: None,
         }
     }
 
@@ -216,7 +207,8 @@ impl ProjectGate {
         self.closed = true;
     }
 
-    pub(super) fn counts(&self, retained: usize) -> (usize, usize) {
+    pub(super) fn view_counts(&self) -> (usize, usize) {
+        let retained = self.views.len();
         (
             retained
                 .checked_sub(self.removing)
@@ -225,39 +217,21 @@ impl ProjectGate {
         )
     }
 
-    pub(super) fn admits(&self, retained: usize) -> bool {
-        !self.closed && self.removing < retained
-    }
-
-    pub(super) fn begin_removal(&mut self, retained: usize) {
-        assert!(self.removing < retained);
+    pub(super) fn begin_removal(&mut self) {
+        assert!(self.removing < self.views.len());
         self.removing += 1;
     }
 
-    pub(super) fn settle(&mut self) {
+    pub(super) fn settle_view(&mut self, id: Slot, next: Option<Slot>) {
         self.removing = self
             .removing
             .checked_sub(1)
             .expect("original Removing View");
-    }
-}
-
-impl Memo {
-    pub(super) fn view_counts(&self) -> (usize, usize) {
-        self.gate.counts(self.views.len())
-    }
-
-    pub(super) fn begin_removal(&mut self) {
-        self.gate.begin_removal(self.views.len())
-    }
-
-    pub(super) fn settle_view(&mut self, id: Slot, next: Option<Slot>) {
-        self.gate.settle();
         self.views.unlink(id, next);
     }
 
     pub(crate) fn admits_project(&self) -> bool {
-        self.gate.admits(self.views.len())
+        !self.closed && self.removing < self.views.len()
     }
 
     // Map accepts either a fully contained interval or no overlap at all.
@@ -304,7 +278,7 @@ pub type MemoStorage<const N: usize> = RegionStorage<Memo, N>;
 
 impl super::State {
     pub(super) fn close_memo(&mut self, id: MemoId) -> Result<(), Error> {
-        self.memo_mut(id)?.gate.close();
+        self.memo_mut(id)?.close();
         Ok(())
     }
 

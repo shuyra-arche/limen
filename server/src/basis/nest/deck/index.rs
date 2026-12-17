@@ -1,5 +1,5 @@
 //! Generational Deck slots and original index placement.
-use super::{Deck, DeckGate, DeckId, Decks, Error, NestId};
+use super::{Deck, DeckId, Decks, Error, NestId, Phase};
 use crate::utils::identity::treaty::{Key, ReserveError, Slot, TableStorage};
 
 pub type DeckStorage<const N: usize> = TableStorage<Deck, N>;
@@ -22,7 +22,9 @@ impl Decks {
                     reservation,
                     Deck {
                         custody,
-                        gate: DeckGate::new(),
+                        phase: Phase::Living,
+                        prepared: 0,
+                        published: 0,
                         links: super::Members::new(),
                         views: super::Members::new(),
                     }

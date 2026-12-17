@@ -1,9 +1,22 @@
 //! Drain and return the exact original Deck custody.
-use super::{DeckId, Decks, Error, NestId, NestStorage, Phase, Slot, State};
+use super::{Deck, DeckId, Decks, Error, NestId, NestStorage, Phase, Slot, State};
+
+impl Deck {
+    fn begin_drain(&mut self) -> Result<Phase, Error> {
+        // This progress operation reports Closing while a Seat is retained.
+        match self
+            .phase
+            .begin_drain(self.prepared != 0 || self.published != 0)
+        {
+            Ok(()) | Err(Error::Busy) => Ok(self.phase),
+            Err(error) => Err(error),
+        }
+    }
+}
 
 impl State {
     pub(crate) fn begin_deck_retirement(&mut self, id: DeckId) -> Result<Phase, Error> {
-        self.deck_mut(id)?.gate.begin_drain()
+        self.deck_mut(id)?.begin_drain()
     }
 
     /// Only the actual owner, after native return, can settle this custody.
@@ -25,14 +38,18 @@ impl Decks {
         let key = id.directory_position();
         let deck = self.records.get_mut(key).ok_or(Error::Gone)?;
         self.links.close_all(deck.links.head());
-        deck.gate.close();
+        deck.phase.close();
         Ok(())
     }
     fn settle(&mut self, id: DeckId, custody: Option<Slot>) -> Result<(), Error> {
         // Independent pier exclusions can outlive the Deck and its native tree.
         let key = id.directory_position();
         let deck = self.records.get(key).ok_or(Error::Gone)?;
-        deck.gate.check_draining()?;
+        match deck.phase {
+            Phase::Living => return Err(Error::State),
+            Phase::Closing => return Err(Error::Busy),
+            Phase::Draining => (),
+        }
         deck.check_edges_settled()?;
         if deck.custody != custody {
             return Err(Error::Busy);
@@ -43,7 +60,7 @@ impl Decks {
     fn settle_rootless(&mut self, id: DeckId) -> Result<(), Error> {
         let key = id.directory_position();
         let deck = self.records.get_mut(key).ok_or(Error::Gone)?;
-        if deck.custody.is_some() || deck.gate.begin_drain()? != Phase::Draining {
+        if deck.custody.is_some() || deck.begin_drain()? != Phase::Draining {
             return Err(Error::Busy);
         }
         self.settle(id, None)

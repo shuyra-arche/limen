@@ -66,6 +66,26 @@ pub enum Phase {
     Draining,
 }
 
+impl Phase {
+    fn close(&mut self) {
+        if *self == Self::Living {
+            *self = Self::Closing;
+        }
+    }
+
+    /// The owner supplies its exact private and admitted Seat obligations.
+    fn begin_drain(&mut self, retained: bool) -> Result<(), Error> {
+        if *self == Self::Living {
+            return Err(Error::State);
+        }
+        if retained {
+            return Err(Error::Busy);
+        }
+        *self = Self::Draining;
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Progress {
     Pending,
@@ -132,19 +152,10 @@ impl Nest {
         self.phase == Phase::Living || (self.phase == Phase::Closing && self.domain.is_none())
     }
     pub(crate) fn close(&mut self) {
-        if self.phase == Phase::Living {
-            self.phase = Phase::Closing;
-        }
+        self.phase.close();
     }
     fn begin_drain(&mut self, seats: usize) -> Result<(), Error> {
-        if self.phase == Phase::Living {
-            return Err(Error::State);
-        }
-        if seats != 0 {
-            return Err(Error::Busy);
-        }
-        self.phase = Phase::Draining;
-        Ok(())
+        self.phase.begin_drain(seats != 0)
     }
 }
 impl State {

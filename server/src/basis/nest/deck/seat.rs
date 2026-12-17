@@ -146,7 +146,7 @@ impl super::super::State {
         &mut self,
         deck: DeckId,
     ) -> Result<(usize, Option<[Option<UnitId>; N]>), Error> {
-        let count = self.deck(deck)?.gate.published;
+        let count = self.deck(deck)?.published;
         let Some(members) = self.decks.seats.members() else {
             return Ok((count, None));
         };
@@ -183,7 +183,7 @@ impl super::super::State {
         let Some(allowed) = audience.selected_units(id, qualification) else {
             return Ok(Audience::admitted(id, qualification));
         };
-        let count = self.deck(id)?.gate.published;
+        let count = self.deck(id)?.published;
         if count != 0 {
             let members = self.decks.seats.members().ok_or(Error::Scope)?;
             if members.capacity() > UseRequest::MAX_RESERVATIONS {
@@ -245,7 +245,8 @@ impl DeckLocator {
             return Err(Error::Shut);
         }
         let position = state.decks.seats.reserve()?;
-        deck.gate.prepare();
+        // This Deck's total is bounded by the successful Nest reservation.
+        deck.prepared += 1;
         Ok(PreparedSeat {
             binding: self,
             unit,
@@ -253,6 +254,15 @@ impl DeckLocator {
         })
     }
 }
+impl super::Deck {
+    fn end_preparation(&mut self) {
+        self.prepared = self
+            .prepared
+            .checked_sub(1)
+            .expect("original prepared Seat");
+    }
+}
+
 impl PreparedSeat {
     /// Publish only in the joint Unit commit after rechecking native admission.
     pub(crate) fn publish(self, held: &mut TurnAccess<'_>) -> Seat {
@@ -262,11 +272,10 @@ impl PreparedSeat {
             position,
         } = self;
         let state = held.access(binding.state()).expect("original Nest");
-        state
-            .deck_mut(binding.deck())
-            .expect("prepared Deck")
-            .gate
-            .publish();
+        let deck = state.deck_mut(binding.deck()).expect("prepared Deck");
+        assert_eq!(deck.phase, Phase::Living, "original Seat admission");
+        deck.end_preparation();
+        deck.published += 1;
         let position = state.decks.seats.publish(position, binding.deck(), unit);
         Seat { binding, position }
     }
@@ -278,8 +287,7 @@ impl PreparedSeat {
         state
             .deck_mut(binding.deck())
             .expect("prepared Deck")
-            .gate
-            .cancel();
+            .end_preparation();
         state.decks.seats.cancel(position);
     }
 }
@@ -297,7 +305,7 @@ impl Seat {
             return Err(Error::State);
         }
         state.decks.seats.release(self.position, id, unit)?;
-        deck.gate.consume();
+        deck.published -= 1;
         Ok(())
     }
 }

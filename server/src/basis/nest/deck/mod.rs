@@ -1,10 +1,8 @@
 //! Logical Deck identities, custody positions, relationships and retirement.
 
 mod authority;
-mod gate;
 mod index;
 mod retirement;
-use gate::DeckGate;
 pub use index::DeckStorage;
 pub(crate) mod link;
 pub(in crate::basis) use authority::{DeriveSeal, FoundingSeal, IssueSeal};
@@ -86,7 +84,11 @@ impl super::NestLocator<'static> {
 
 pub struct Deck {
     custody: Option<Slot>,
-    gate: DeckGate,
+    phase: Phase,
+    // A retained constructor can still roll back without admitting a Unit.
+    // Both counts block retirement. Only publication enters the audience.
+    prepared: usize,
+    published: usize,
     links: Members<Slot>,
     pub(super) views: Members<Slot>,
 }
@@ -98,23 +100,17 @@ impl Deck {
         }
         Ok(())
     }
-}
-
-impl Deck {
     pub(super) fn observation(&self, id: DeckId) -> DeckObservation {
         DeckObservation {
             custody: self.custody.map(|slot| CustodyPosition::new(id, slot)),
-            phase: self.gate.phase(),
+            phase: self.phase,
         }
     }
-}
-
-impl Deck {
     pub(crate) fn phase(&self) -> Phase {
-        self.gate.phase()
+        self.phase
     }
     pub(crate) fn has_units(&self) -> bool {
-        self.gate.published != 0
+        self.published != 0
     }
     pub(crate) fn view_count(&self) -> usize {
         self.views.len()
@@ -211,7 +207,7 @@ impl NestStorage {
             if record.custody.is_some() {
                 return Err(Error::Scope);
             }
-            Ok(record.gate.phase())
+            Ok(record.phase)
         })?
     }
 }
@@ -287,7 +283,3 @@ impl DeckLocator {
         Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/basis/nest/deck_gate.rs"]
-mod deck_gate_tests;

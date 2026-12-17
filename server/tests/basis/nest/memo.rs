@@ -115,13 +115,7 @@ fn a_retained_interval_cannot_gain_lose_or_exchange_its_parent() {
                 state.memos.publish(
                     state.local_region(id.0).unwrap(),
                     position,
-                    super::Memo {
-                        views: super::Members::new(),
-                        gate: super::ProjectGate::new(),
-                        byte_start: metal::model::ByteOffset::new(17),
-                        range: interval,
-                        retirement: None,
-                    },
+                    super::Memo::new(interval, metal::model::ByteOffset::new(17)),
                 );
                 let expected = inside.then_some(span);
                 assert_eq!(state.memo(id).unwrap().placement(state), expected);
