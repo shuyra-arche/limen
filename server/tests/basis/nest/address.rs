@@ -16,7 +16,8 @@ use crate::{
 };
 use std::boxed::Box;
 
-pub(in crate::basis::nest) fn storage<const S: usize, const M: usize>() -> &'static NestStorage {
+pub(in crate::basis::nest) fn storage<const S: usize, const M: usize>() -> &'static mut NestStorage
+{
     local::supply::<12>();
     Box::leak(Box::new(
         NestStorage::new(

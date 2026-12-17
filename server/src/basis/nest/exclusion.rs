@@ -11,34 +11,24 @@ pub struct Exclusion {
     pub source: PierId,
 }
 
-pub struct ExclusionStorage<const N: usize>([Option<Exclusion>; N]);
-
-impl<const N: usize> ExclusionStorage<N> {
-    pub const fn new() -> Self {
-        Self([None; N])
-    }
-}
-
-impl<const N: usize> Default for ExclusionStorage<N> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl NestStorage {
-    /// Paid before publication. Conflict checks visit at most this many positions.
-    pub fn track_exclusions<const N: usize>(
+    /// Supply empty positions before publication. Only the original owner
+    /// may create a duty. Each conflict check visits at most this slice.
+    pub fn track_exclusions(
         &mut self,
-        storage: &'static mut ExclusionStorage<N>,
+        storage: &'static mut [Option<Exclusion>],
     ) -> Result<(), Error> {
         let state = self.state.get_mut();
-        if N == 0 {
+        if storage.is_empty() {
             return Err(Error::Capacity);
         }
-        if state.entry.generation.is_some() || !state.exclusions.is_empty() {
+        if state.entry.generation.is_some()
+            || !state.exclusions.is_empty()
+            || storage.iter().any(Option::is_some)
+        {
             return Err(Error::State);
         }
-        state.exclusions = &mut storage.0;
+        state.exclusions = storage;
         Ok(())
     }
 }

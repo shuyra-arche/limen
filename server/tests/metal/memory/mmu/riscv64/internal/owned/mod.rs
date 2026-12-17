@@ -1661,7 +1661,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
             .unwrap(),
         )
     };
-    static mut EXCLUSIONS: nest::ExclusionStorage<2> = nest::ExclusionStorage::new();
+    static mut EXCLUSIONS: [Option<nest::Exclusion>; 2] = [None; 2];
     static mut REQUESTS: limen_server::basis::nest::RecoveryRequests<3> =
         limen_server::basis::nest::RecoveryRequests::new();
     nest.track_recovery_requests(unsafe { &mut *(&raw mut REQUESTS) })

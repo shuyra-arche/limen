@@ -482,7 +482,7 @@ pub(crate) fn check_via(
             .unwrap(),
         )
     };
-    static mut EXCLUSIONS: nest::ExclusionStorage<1> = nest::ExclusionStorage::new();
+    static mut EXCLUSIONS: [Option<nest::Exclusion>; 1] = [None; 1];
     nest.track_exclusions(unsafe { &mut *(&raw mut EXCLUSIONS) })
         .unwrap();
     let home = HOME.create().unwrap();

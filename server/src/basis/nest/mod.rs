@@ -42,7 +42,7 @@ pub(super) use deck::{
     DeriveSeal as DeckDeriveSeal, FoundingSeal as DeckFoundingSeal, IssueSeal as DeckIssueSeal,
 };
 pub use error::{DeliveryError, Error};
-pub use exclusion::{Exclusion, ExclusionStorage};
+pub use exclusion::Exclusion;
 pub use identity::NestLocator;
 pub use identity::{DeckId, LinkId, NestId, PierId, QualificationId};
 pub(crate) use memo::MemoSource;

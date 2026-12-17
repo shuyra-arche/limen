@@ -156,3 +156,35 @@ fn a_retained_interval_cannot_gain_lose_or_exchange_its_parent() {
         }
     });
 }
+
+#[test]
+fn supplied_capacity_cannot_import_a_fabricated_exclusion() {
+    use crate::basis::nest::{Exclusion, PierId, QualificationId, address::tests::storage};
+    use core::num::NonZeroUsize;
+    use limen_treaty::model::{NestAddress, NestRange};
+    let nest = storage::<0, 0>();
+    let duty = Exclusion {
+        view: view(),
+        source: PierId {
+            qualification: QualificationId(NonZeroUsize::MIN),
+            slot: NonZeroUsize::MIN,
+        },
+        range: NestRange::new(NestAddress::new(0), NestAddress::new(4096)).unwrap(),
+    };
+    assert_eq!(nest.track_exclusions(&mut []), Err(Error::Capacity));
+    assert_eq!(
+        nest.track_exclusions(Box::leak(Box::new([None, Some(duty)]))),
+        Err(Error::State)
+    );
+    assert_eq!(
+        nest.track_exclusions(Box::leak(Box::new([None; 2]))),
+        Ok(())
+    );
+    assert_eq!(
+        nest.track_exclusions(Box::leak(Box::new([None]))),
+        Err(Error::State)
+    );
+    let state = nest.state.get_mut();
+    assert!(!state.has_exclusions());
+    assert_eq!(state.vacant_exclusion(), Ok(0));
+}

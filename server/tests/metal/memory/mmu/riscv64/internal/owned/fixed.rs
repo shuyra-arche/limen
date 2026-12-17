@@ -876,7 +876,7 @@ pub(super) fn check(
     static mut VIEWS: ViewStorage<2> = ViewStorage::new();
     static mut DECKS: DeckStorage<2> = DeckStorage::new();
     static mut NEST: MaybeUninit<NestStorage> = MaybeUninit::uninit();
-    static mut EXCLUSIONS: nest::ExclusionStorage<1> = nest::ExclusionStorage::new();
+    static mut EXCLUSIONS: [Option<nest::Exclusion>; 1] = [None; 1];
     static mut ASSOCIATIONS: limen_server::basis::nest::LinkStorage<1> =
         limen_server::basis::nest::LinkStorage::new();
     let nest = unsafe {
