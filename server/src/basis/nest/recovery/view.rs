@@ -82,7 +82,7 @@ impl NestStorage {
             }
             let state = held.access(binding.state()).expect("original Nest");
             let current = state.recovery.request(attempt)?;
-            if current.decision != decision || current.grant_locator() != Some(grant) {
+            if current.decision() != decision || current.grant_locator() != Some(grant) {
                 return Ok(None);
             }
             let (source, extent) = state.checked_recovery_extent(terms)?;

@@ -30,11 +30,22 @@ impl ViewId {
             ReserveError::IdentityExhausted => Error::Exhausted,
             _ => Error::Capacity,
         })?;
-        Ok(Self {
-            memo,
+        Ok(Self::at(deck, (memo.0.local(), position)))
+    }
+
+    // A retained result fixes its exact Deck, even after both endpoints
+    // have left the directory. Keep both local keys, including generations.
+    pub(in crate::basis::nest) fn positions(self, deck: DeckId) -> (Key<()>, Key<()>) {
+        assert_eq!(self.deck(), deck);
+        (self.memo.0.local(), self.position)
+    }
+
+    pub(in crate::basis::nest) fn at(deck: DeckId, (memo, position): (Key<()>, Key<()>)) -> Self {
+        Self {
+            memo: MemoId(memo.in_scope(deck.nest())),
             deck: deck.directory_position(),
             position,
-        })
+        }
     }
 }
 
@@ -111,7 +122,7 @@ impl State {
 
     pub(crate) fn view_target(&self, nest: NestId, target: UseTarget) -> Option<ViewId> {
         let key = nest.use_identity::<ViewId>(target)?;
-        let position = Key::new((), key.slot(), key.generation());
+        let position = key.local();
         let id = self.view_id(position, self.views.get(position)?);
         (id.memo().nest() == nest).then_some(id)
     }

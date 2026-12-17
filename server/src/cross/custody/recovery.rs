@@ -51,12 +51,12 @@ impl MemoSource for Publish {
         let state = held.access(self.binding.state()).expect("original Nest");
         let recovery = state.recovery();
         let request = recovery.request(self.attempt)?;
-        if request.decision != RecoveryDecision::Waiting
+        if request.decision() != RecoveryDecision::Waiting
             || request.grant_locator() != Some(self.grant)
         {
             return Err(Error::State);
         }
-        let terms = request.terms;
+        let terms = request.terms();
         if terms.deck != ctx || terms.span != self.span {
             return Err(Error::Scope);
         }

@@ -8,14 +8,24 @@ pub(super) fn issued_generation<Scope>(key: Key<Scope>) -> u32 {
     key.generation.0.get()
 }
 
+impl<Scope: Copy + Eq, T> GenerationTable<'_, Scope, T> {
+    /// Prepare a real free position for its last admission. Settlement and
+    /// all generation checks still use the ordinary owner path.
+    pub(crate) fn last_issue_at(&mut self, index: usize) {
+        let entry = &mut self.entries[index];
+        assert!(matches!(entry.state, State::Free { .. }));
+        assert_eq!(entry.generation, None);
+        entry.generation = Some(Generation(NonZeroU32::new(u32::MAX - 1).unwrap()));
+    }
+}
+
 #[test]
 fn maximum_generation_can_settle_while_the_rest_of_the_table_is_full() {
     let mut entries = [const { Entry::EMPTY }; 2];
     let mut table = GenerationTable::new((), &mut entries).unwrap();
     // Start two legitimate free slots immediately below their last issue.
-    let previous = Some(Generation(NonZeroU32::new(u32::MAX - 1).unwrap()));
-    table.entries[0].generation = previous;
-    table.entries[1].generation = previous;
+    table.last_issue_at(0);
+    table.last_issue_at(1);
     let first = table.reserve().unwrap();
     let second = table.reserve().unwrap();
     assert_eq!(first.key().generation.0.get(), u32::MAX);
@@ -83,9 +93,8 @@ fn stale_and_outside_keys_cannot_change_the_current_entry() {
 fn occupancy_spans_private_reservation_detachment_and_final_release() {
     let mut entries = [const { Entry::EMPTY }; 2];
     let mut table = GenerationTable::new((), &mut entries).unwrap();
-    let previous = Some(Generation(NonZeroU32::new(u32::MAX - 1).unwrap()));
-    table.entries[0].generation = previous;
-    table.entries[1].generation = previous;
+    table.last_issue_at(0);
+    table.last_issue_at(1);
     assert!(table.is_empty());
     let reservation = table.reserve().unwrap();
     assert_eq!(table.occupied(), 1);

@@ -151,11 +151,9 @@ impl<'a> FaultAdmission<'a> {
         deadline: u64,
     ) -> Result<FaultNotice, Error> {
         self.target.validated_route(held)?.deliver(held, |held| {
-            let (attempt, request) = self.request.commit(held)?;
-            request.delivered = true;
             Ok(FaultNotice {
-                attempt,
-                target: request.terms,
+                attempt: self.request.commit(held, true)?,
+                target: self.request.terms,
                 occupancy,
                 pc,
                 cause,

@@ -6,7 +6,7 @@ mod view;
 use super::{Error, NestStorage, Phase, SpanId, SpanPhase, bond::Bond};
 use crate::basis::{cell::Rights, correspondence::MappedPage, flat::FlatId};
 use crate::utils::{
-    identity::treaty::Slot,
+    identity::treaty::{GenerationTable, Slot},
     index::slots::{Slots, Supply},
 };
 pub use delivery::FaultNotice;
@@ -20,7 +20,7 @@ pub use request::{
 /// prepaid storage. Neither is an address reservation or a native effect.
 pub(crate) struct RecoveryState {
     pub(super) sources: Slots<Bond>,
-    requests: &'static mut [request::Position],
+    requests: GenerationTable<'static, (), request::Request>,
     // The supplier limits concurrent recovered Memos independently of
     // request reuse. Each Memo is charged once through its last View.
     recovered_memos: usize,
@@ -30,13 +30,13 @@ impl RecoveryState {
     pub(super) fn new() -> Self {
         Self {
             sources: Slots::embedded(),
-            requests: &mut [],
+            requests: GenerationTable::new((), &mut []).expect("empty request table"),
             recovered_memos: 0,
         }
     }
 
     pub(crate) fn has_memo_capacity(&self) -> bool {
-        self.recovered_memos < self.requests.len()
+        self.recovered_memos < self.requests.capacity()
     }
 
     pub(super) fn charge_memo(&mut self) {

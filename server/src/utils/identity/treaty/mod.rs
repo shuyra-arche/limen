@@ -2,7 +2,7 @@
 
 use core::{mem, num::NonZeroU32};
 
-pub(crate) use super::position::{LocalPosition, Outcome, Use};
+pub(crate) use super::position::{LocalPosition, Outcome, Use, release_reader, retain_reader};
 use super::table::State;
 pub(crate) use super::table::{Entry, GenerationTable, TableStorage};
 
@@ -104,6 +104,12 @@ impl<Scope: Copy> Key<Scope> {
             slot,
             generation,
         }
+    }
+
+    /// The owner must validate the original namespace, or keep it with
+    /// this local position when storing a result past that owner's exit.
+    pub(crate) fn local(self) -> Key<()> {
+        Key::new((), self.slot, self.generation)
     }
 
     pub(crate) fn scope(self) -> Scope {

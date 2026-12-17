@@ -13,7 +13,7 @@ impl State {
 
     pub(super) fn local_region(&self, id: Key<NestId>) -> Result<Key<()>, Error> {
         self.nest(id.scope())?;
-        Ok(Key::new((), id.slot(), id.generation()))
+        Ok(id.local())
     }
 
     pub(super) fn next_region<T>(

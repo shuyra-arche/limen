@@ -18,7 +18,7 @@ pub struct DeckId(Key<NestId>);
 
 impl DeckId {
     pub(crate) fn directory_position(self) -> Key<()> {
-        Key::new((), self.0.slot(), self.0.generation())
+        self.0.local()
     }
 
     pub(crate) fn at(nest: NestId, position: Key<()>) -> Self {

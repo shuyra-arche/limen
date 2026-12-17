@@ -3,7 +3,9 @@
 //! The position owns generation, visibility and reuse under that same Turn.
 
 use super::{Error, TurnAccess, TurnLock, TurnPlan};
-use crate::utils::identity::treaty::{Generation, LocalPosition, Outcome, Use};
+use crate::utils::identity::treaty::{
+    Generation, LocalPosition, Outcome, Use, release_reader, retain_reader,
+};
 use core::{fmt, ptr};
 
 /// Recheck only the original result when a competing invocation can
@@ -185,11 +187,12 @@ impl<P, R> Prepaid<P, R> {
 
     pub(super) fn retain_reader(&mut self, generation: Generation) -> Result<(), Error> {
         self.read(generation).ok_or(Error::Gone)?;
-        self.retain(generation).ok_or(Error::Capacity)
+        retain_reader(&mut self.audience).ok_or(Error::Capacity)
     }
 
     pub(super) fn release_reader(&mut self, generation: Generation) {
-        if self.release(generation) {
+        assert_eq!(self.generation, Some(generation));
+        if release_reader(&mut self.audience) {
             self.state.finish_closing();
         }
     }

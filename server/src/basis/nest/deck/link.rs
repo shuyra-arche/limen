@@ -143,10 +143,7 @@ impl State {
         let Some(key) = nest.use_identity::<LinkId>(target) else {
             return Ok(false);
         };
-        let deck = DeckId::at(
-            key.scope(),
-            crate::utils::identity::treaty::Key::new((), key.slot(), key.generation()),
-        );
+        let deck = DeckId::at(key.scope(), key.local());
         let (slot, id) = self
             .deck_links(deck)?
             .find_map(|(slot, member)| (member.grant() == Some(grant)).then_some((slot, member.id)))
