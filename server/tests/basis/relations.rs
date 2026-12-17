@@ -1,0 +1,94 @@
+//! External Rust boundary of the opaque supplies and typed requests.
+//! Compiled by the existing boot and resource compiler fixture.
+use limen_server::basis::{cell, copy, flat, nest, sign, unit};
+pub static CARE: flat::CareRequest = flat::CareRequest::new();
+pub static SLOT: flat::SlotRequest = flat::SlotRequest::new();
+
+pub fn read(slot: flat::SlotRequestId, care: flat::CareRequestId) {
+    let _ = slot.receipt();
+    let _ = care.observe();
+    let _ = care.takeover_recorded();
+}
+
+#[cfg(contract = "basis-ticket")]
+pub fn interchange(slot: flat::SlotRequestId, care: flat::CareRequestId) {
+    let _: flat::SlotRequestId = care;
+    let _: flat::CareRequestId = slot;
+}
+
+#[cfg(contract = "basis-action")]
+pub fn wrong_action(slot: flat::SlotRequestId, care: flat::CareRequestId) {
+    let _ = care.cancel();
+    let _ = slot.takeover_recorded();
+}
+
+#[cfg(contract = "basis-request")]
+pub fn request_state(care: flat::CareRequestId) {
+    let _ = &SLOT.0;
+    let _ = care.generation;
+}
+
+pub const CELL: cell::UseStorage<1> = cell::UseStorage::new();
+pub const DECISIONS: flat::ContentStorage<1> = flat::ContentStorage::new();
+pub const SLOTS: flat::SlotStorage<1> = flat::SlotStorage::new();
+pub const SPANS: nest::SpanStorage<1> = nest::SpanStorage::new();
+pub const MEMOS: nest::MemoStorage<1> = nest::MemoStorage::new();
+pub const VIEWS: nest::ViewStorage<1> = nest::ViewStorage::new();
+pub const DECKS: nest::DeckStorage<1> = nest::DeckStorage::new();
+pub const MEMBERS: nest::MemberStorage<1> = nest::MemberStorage::new();
+pub const LINKS: nest::LinkStorage<1> = nest::LinkStorage::new();
+pub const SOURCES: nest::RecoveryStorage<1> = nest::RecoveryStorage::new();
+pub const REQUESTS: nest::RecoveryRequests<1> = nest::RecoveryRequests::new();
+pub const WAITING: nest::RecoveryDecision = nest::RecoveryDecision::Waiting;
+pub fn default_result() {
+    let _decision = nest::RecoveryDecision::Cancelled;
+}
+pub const QUEUE: copy::QueueGrants<1> = copy::QueueGrants::new();
+pub const TICK: sign::TickGrants<1> = sign::TickGrants::new();
+pub const SUPERVISOR: unit::MemberStorage<1> = unit::MemberStorage::new();
+pub const INSPECTIONS: unit::InspectionStorage<1> = unit::InspectionStorage::new();
+pub const OBSERVERS: unit::ObserverStorage<1> = unit::ObserverStorage::new();
+pub static ZERO: flat::CareZero = flat::CareZero::new();
+pub static COPY: flat::CareCopy = flat::CareCopy::new();
+pub fn claim(target: &'static flat::RecoveryReceiver) -> Result<flat::FlatRetirement, flat::Error> {
+    let owner = flat::FlatRetirement::with_recovery(target)?;
+    let _ = owner.delete_receiver();
+    Ok(owner)
+}
+#[cfg(contract = "basis-wrong-storage")]
+pub fn mixed_storage() {
+    let _: nest::SpanStorage<1> = MEMOS;
+    let _: flat::SlotStorage<1> = SPANS;
+    let _: nest::MemberStorage<1> = DECKS;
+    let _: cell::UseStorage<1> = DECISIONS;
+    let _: nest::ViewStorage<1> = MEMBERS;
+    let _: nest::RecoveryStorage<1> = LINKS;
+    let _: nest::RecoveryRequests<1> = SOURCES;
+    let _: nest::ViewStorage<1> = REQUESTS;
+    let _: unit::InspectionStorage<1> = OBSERVERS;
+    let _: sign::TickGrants<1> = SUPERVISOR;
+    let _: copy::QueueGrants<1> = INSPECTIONS;
+    let _: &'static flat::CareCopy = &ZERO;
+    let _: &'static flat::CareZero = &COPY;
+}
+#[cfg(contract = "basis-fields")]
+pub fn read_private_positions() {
+    let _ = SLOTS.entries;
+    let _ = MEMOS.links;
+    let _ = REQUESTS.0;
+    let _ = CELL.0;
+    let _ = VIEWS.0;
+    let _ = &ZERO.effect;
+    let _ = &COPY.position;
+}
+#[cfg(contract = "basis-table")]
+pub fn create_table(mut s: flat::ContentStorage<1>, mut v: nest::ViewStorage<1>) {
+    let _ = s.table(());
+    let _ = v.table(());
+}
+#[cfg(contract = "basis-grant")]
+pub fn use_delete_as_a_grant(receiver: &flat::RecoveryDeleteReceiver) {
+    let _ = receiver.read();
+    let _ = receiver.release();
+    let _ = receiver.acknowledge();
+}

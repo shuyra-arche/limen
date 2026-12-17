@@ -1,5 +1,8 @@
 #![no_std]
 
+#[path = "../../basis/relations.rs"]
+pub mod relations;
+
 use limen_server::{
     basis::pend::{self, EdgeMaterial, HoldingSlot, Pend, PendPool, RootSupply, initial::Revoker},
     utils::{

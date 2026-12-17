@@ -55,6 +55,21 @@ integration tests link the ordinary library, which has no installed local
 processor protection: `LeafLock` and `TurnLock` must reject acquisition with
 `Context`. Compiling Basis and Cross APIs for Host does not grant that authority.
 
+The Flat and Nest owner tests exercise stale preflights, replacement and
+generation exhaustion, reader retention, original refunds and both orders of
+Seat rollback and departure. The interval tests compare all 441 pairs from
+seven endpoints. The list tests compare all 65,536 length-eight sequences
+over four keys with a reference FIFO. The RV64 `owned-root` guest tests the
+original recovery input, two Decks on one Memo, Protect, retained history
+after removal and rejection of the wrong Deck or revision. The portable
+`flat-conversion` guest records the Split and Merge stack marks at 32 parts.
+
+Run `bash server/tests/entry/boot/contracts.sh` for the external compiler
+contracts. The fixture includes `tests/basis/relations.rs`. It constructs the
+typed supplies and checks that ticket swaps, private fields, mismatched
+storage, table initialization and grant access through a DELETE recipient
+are refused. Each grouped check requires the exact error code and count.
+
 The Sign grant capacity and stale-generation contract uses the same scenario
 body in the Host owner tests and the native `sign-tick-grants` guest. The Host
 run checks publication, rollback and exact grant reclamation with its controlled
