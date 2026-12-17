@@ -14,7 +14,7 @@ use crate::{
 
 mod index;
 mod publication;
-use index::GrantIndex;
+use index::Grant;
 pub use index::TickGrants;
 pub(in crate::basis) use publication::FoundingSeal;
 pub use publication::{TickOwner, TickPublication, TickSupply};
@@ -105,7 +105,8 @@ enum Instance {
 
 pub(super) struct Grants {
     instance: Instance,
-    index: GrantIndex,
+    index: crate::utils::index::slots::Ordered<Grant>,
+    after: Option<pend::PendId>,
 }
 
 impl Grants {
@@ -164,9 +165,9 @@ impl<const N: usize> State<N> {
         Ok(grants)
     }
 
-    fn index_for(&mut self, id: TickId) -> Result<&mut GrantIndex, TickError> {
+    fn grants_for(&mut self, id: TickId) -> Result<&mut Grants, TickError> {
         self.check_instance(id)?;
-        Ok(&mut self.grants_mut()?.index)
+        self.grants_mut()
     }
 
     /// The caller resolved this permit from its precise holding and chain
@@ -197,7 +198,8 @@ impl<const N: usize> Tick<N> {
         let mut state = State::new();
         state.source = Source::Managed(Grants {
             instance: Instance::Vacant { previous: None },
-            index: GrantIndex::new(storage),
+            index: storage.indexed(),
+            after: None,
         });
         TickSupply(position.write(Self {
             state: TurnLock::new(state),
@@ -218,7 +220,7 @@ impl<const N: usize> Tick<N> {
         let original = source.resolve(held)?;
         let state = held.access(&self.state).expect("Tick owner");
         state.authorize(original, rights)?;
-        if !state.grants()?.index.has_capacity() {
+        if state.grants()?.index.records().vacant().is_none() {
             return Err(TickError::Capacity.into());
         }
         let proof = Derivation::new(
@@ -234,7 +236,6 @@ impl<const N: usize> Tick<N> {
                     .expect("Tick owner")
                     .grants_mut()
                     .expect("managed source")
-                    .index
                     .track(holding);
             },
         );
@@ -246,7 +247,7 @@ impl<const N: usize> Tick<N> {
     /// traversal cursor. Each subsequent call resumes from its latest probe.
     pub fn collect_grants(&self, id: TickId, budget: usize) -> Result<usize, GrantError> {
         let limit = self.state.acquire(|state| {
-            Ok::<_, TickError>(budget.min(state.check_instance(id)?.index.len()))
+            Ok::<_, TickError>(budget.min(state.check_instance(id)?.index.records().len()))
         })??;
         self.collect_published(id, limit)
     }
@@ -269,7 +270,7 @@ impl<const N: usize> Tick<N> {
             };
             Ok::<_, TickError>(match grants.instance {
                 Instance::Published { .. } => {
-                    Some((state.identity(), budget.min(grants.index.len())))
+                    Some((state.identity(), budget.min(grants.index.records().len())))
                 }
                 Instance::Vacant { .. } => None,
             })
@@ -288,7 +289,7 @@ impl<const N: usize> Tick<N> {
         for _ in 0..limit {
             let candidate = self
                 .state
-                .acquire(|state| Ok::<_, TickError>(state.index_for(id)?.candidate()))??;
+                .acquire(|state| Ok::<_, TickError>(state.grants_for(id)?.candidate()))??;
             let Some(original) = candidate else { break };
             if original.retains()? {
                 continue;
@@ -296,9 +297,9 @@ impl<const N: usize> Tick<N> {
             // Zero holdings, closed ancestry and reclamation cannot reverse.
             // Revalidate both exact identities after returning to the Tick.
             removed += usize::from(self.state.acquire(|state| {
-                let index = state.index_for(id)?;
-                let removed = index.remove(original);
-                if removed && index.is_empty() {
+                let grants = state.grants_for(id)?;
+                let removed = grants.remove(original);
+                if removed && grants.index.records().is_empty() {
                     state.shut();
                 }
                 Ok::<_, TickError>(removed)
@@ -316,7 +317,7 @@ impl<const N: usize> Tick<N> {
                 return Err(TickError::State.into());
             }
             let grants = state.grants_mut()?;
-            debug_assert!(grants.index.is_empty());
+            debug_assert!(grants.index.records().is_empty());
             grants.instance = Instance::Vacant {
                 previous: Some(id.generation()),
             };

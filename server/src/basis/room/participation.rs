@@ -5,10 +5,7 @@ use core::num::NonZeroU64;
 use {
     crate::utils::{
         identity::treaty::Slot,
-        index::{
-            Tree,
-            slots::{OrderedSupply, Slots},
-        },
+        index::slots::{Ordered, OrderedSupply},
     },
     metal::processor::treaty::{DispatchError, DispatchSet, ProcessorId},
 };
@@ -84,18 +81,15 @@ impl<const N: usize> Participants<N> {
     }
 
     pub(super) fn establish(&'static mut self) -> ParticipantStore {
-        let (entries, tree) = self.indexed();
         ParticipantStore {
-            entries,
-            tree,
+            entries: self.indexed(),
             next_round: Some(NonZeroU64::MIN),
         }
     }
 }
 
 pub(super) struct ParticipantStore {
-    entries: Slots<Participant>,
-    tree: Tree,
+    entries: Ordered<Participant>,
     // ParticipationId is scoped by this Room. The supply is consumed
     // before the first issue and never rebound to a different Room.
     next_round: Option<NonZeroU64>,
@@ -103,11 +97,12 @@ pub(super) struct ParticipantStore {
 
 impl ParticipantStore {
     fn get(&self, slot: Slot) -> &Participant {
-        &self.entries[slot]
+        &self.entries.records()[slot]
     }
 
     pub(super) fn original(&self, id: ParticipationId) -> Result<&Participant, Error> {
         self.entries
+            .records()
             .at(id.slot)
             .filter(|p| p.round == id.round)
             .ok_or(Error::Gone)
@@ -125,7 +120,6 @@ impl ParticipantStore {
         // Active slots and tree members are one invariant; the original
         // round establishes membership without a second ProcessorId search.
         self.original(id).expect("original participant");
-        self.tree.remove(id.slot);
         self.entries.remove(id.slot)
     }
 }
@@ -148,19 +142,15 @@ impl RoomState {
         if matches!(self.boot, Some(super::BootGate::Pending(_))) {
             return Err(Error::State);
         }
-        if self
-            .participants
-            .tree
-            .find(|slot| {
-                processor
-                    .get()
-                    .cmp(&self.participants.get(slot).processor.get())
-            })
-            .is_some()
-        {
+        if self.participation(processor).is_some() {
             return Err(Error::Busy);
         }
-        let slot = self.participants.entries.vacant().ok_or(Error::Capacity)?;
+        let slot = self
+            .participants
+            .entries
+            .records()
+            .vacant()
+            .ok_or(Error::Capacity)?;
         let round = self
             .participants
             .next_round
@@ -173,26 +163,21 @@ impl RoomState {
         debug_assert_eq!(participant.round, id.round);
         let position = self
             .participants
-            .tree
-            .prepare(|other| {
-                participant
-                    .processor
-                    .get()
-                    .cmp(&self.participants.get(other).processor.get())
-            })
+            .entries
+            .prepare(|other| participant.processor.get().cmp(&other.processor.get()))
             .expect("preflight unique ProcessorId");
-        self.participants.entries.insert(id.slot, participant);
-        self.participants.tree.insert(id.slot, position);
+        self.participants
+            .entries
+            .insert(id.slot, position, participant);
         self.participants.next_round = id.round.checked_add(1);
         self.notify_dispatchers();
     }
 
     pub(super) fn participation(&self, processor: ProcessorId) -> Option<ParticipationId> {
-        let slot = self.participants.tree.find(|other| {
-            processor
-                .get()
-                .cmp(&self.participants.get(other).processor.get())
-        })?;
+        let slot = self
+            .participants
+            .entries
+            .find(|other| processor.get().cmp(&other.processor.get()))?;
         Some(ParticipationId {
             slot,
             round: self.participants.get(slot).round,

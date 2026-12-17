@@ -43,7 +43,7 @@ fn terminal_tick_generation_refuses_founding_without_spending_supply() {
     tick.state
         .acquire(|state| {
             let grants = state.grants().unwrap();
-            assert!(grants.index.is_empty());
+            assert!(grants.index.records().is_empty());
             assert!(matches!(
                 grants.instance,
                 Instance::Vacant {

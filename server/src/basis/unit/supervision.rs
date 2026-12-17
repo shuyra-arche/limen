@@ -4,10 +4,7 @@ use core::cmp::Ordering;
 use super::{Error, Lifecycle, Pool, PoolState, Record, UnitId};
 use crate::utils::{
     identity::treaty::Slot,
-    index::{
-        Tree,
-        slots::{OrderedSupply, Slots},
-    },
+    index::slots::{Ordered, OrderedSupply},
 };
 
 /// Creation identities are historical values. Neither role grants authority
@@ -43,15 +40,14 @@ impl<Binding, Material> Record<Binding, Material> {
         {
             return Err(storage);
         }
-        let (edges, tree) = storage.indexed();
-        self.members = Members::Supplied { tree, edges };
+        self.members = Members::Supplied(storage.indexed());
         Ok(())
     }
 }
 
 pub(super) enum Members {
     Inline(Option<UnitId>),
-    Supplied { tree: Tree, edges: Slots<UnitId> },
+    Supplied(Ordered<UnitId>),
 }
 
 fn compare(left: UnitId, right: UnitId) -> Ordering {
@@ -66,32 +62,33 @@ impl Members {
     pub(super) fn first(&self) -> Option<UnitId> {
         match self {
             Self::Inline(id) => *id,
-            Self::Supplied { tree, edges } => tree.first().map(|slot| edges[slot]),
+            Self::Supplied(edges) => edges.first().copied(),
         }
     }
 
     pub(super) fn is_empty(&self) -> bool {
         match self {
             Self::Inline(id) => id.is_none(),
-            Self::Supplied { tree, .. } => tree.is_empty(),
+            Self::Supplied(edges) => edges.records().is_empty(),
         }
     }
 
     pub(super) fn has_capacity(&self) -> bool {
         match self {
             Self::Inline(id) => id.is_none(),
-            Self::Supplied { edges, .. } => edges.vacant().is_some(),
+            Self::Supplied(edges) => edges.records().vacant().is_some(),
         }
     }
 
     pub(super) fn insert(&mut self, id: UnitId) {
         match self {
             Self::Inline(slot) => assert!(slot.replace(id).is_none()),
-            Self::Supplied { tree, edges } => {
-                let slot = edges.vacant().expect("prepaid member edge");
-                let insertion = tree.prepare(|s| compare(id, edges[s])).expect("new child");
-                edges.insert(slot, id);
-                tree.insert(slot, insertion);
+            Self::Supplied(edges) => {
+                let slot = edges.records().vacant().expect("prepaid member edge");
+                let insertion = edges
+                    .prepare(|other| compare(id, *other))
+                    .expect("new child");
+                edges.insert(slot, insertion, id);
             }
         }
     }
@@ -99,11 +96,10 @@ impl Members {
     pub(super) fn remove(&mut self, id: UnitId) {
         match self {
             Self::Inline(slot) => assert_eq!(slot.take(), Some(id)),
-            Self::Supplied { tree, edges } => {
-                let slot = tree
-                    .find(|s| compare(id, edges[s]))
+            Self::Supplied(edges) => {
+                let slot = edges
+                    .find(|other| compare(id, *other))
                     .expect("original direct edge");
-                tree.remove(slot);
                 assert_eq!(edges.remove(slot), id);
             }
         }
@@ -127,23 +123,15 @@ impl Members {
                     has_more: false,
                 })
             }
-            Self::Supplied { tree, edges } => {
-                let mut next = match after {
-                    None => tree.first(),
-                    Some(cursor) => tree.lower_bound(|s| {
-                        if compare(cursor, edges[s]).is_lt() {
-                            Ordering::Less
-                        } else {
-                            Ordering::Greater
-                        }
-                    }),
-                };
+            Self::Supplied(edges) => {
+                let mut next =
+                    edges.following(|id| after.is_some_and(|cursor| compare(*id, cursor).is_le()));
                 let mut count = 0;
                 for item in output {
                     let Some(slot) = next else { break };
-                    *item = Some(edges[slot]);
+                    *item = Some(edges.records()[slot]);
                     count += 1;
-                    next = tree.successor(slot);
+                    next = edges.successor(slot);
                 }
                 Ok(MemberPage {
                     count,

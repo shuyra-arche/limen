@@ -7,8 +7,8 @@ use crate::basis::{
 use crate::utils::{
     identity::treaty::Slot,
     index::{
-        Insertion, Tree,
-        slots::{OrderedSupply, Slots},
+        Insertion,
+        slots::{Ordered, OrderedSupply},
     },
 };
 use core::{
@@ -38,11 +38,9 @@ impl<const CAPACITY: usize> Admissions<CAPACITY> {
     }
 
     pub(in crate::basis::room) fn establish(&'static mut self) -> (AdmissionStore, ReadyIndex) {
-        let (entries, tree) = self.positions.indexed();
         (
             AdmissionStore {
-                entries,
-                tree,
+                entries: self.positions.indexed(),
                 next: Some(AdmissionId(NonZeroU64::MIN)),
             },
             ReadyIndex::new(&self.ready_revision),
@@ -57,8 +55,7 @@ impl<const CAPACITY: usize> Default for Admissions<CAPACITY> {
 }
 
 pub(in crate::basis::room) struct AdmissionStore {
-    entries: Slots<Admission>,
-    tree: Tree,
+    entries: Ordered<Admission>,
     next: Option<AdmissionId>,
 }
 
@@ -66,26 +63,26 @@ impl AdmissionStore {
     /// A candidate slot may have been released or reused. Its caller still
     /// checks the complete original identity before using the observation.
     pub(in crate::basis::room) fn at(&self, slot: Slot) -> Option<&Admission> {
-        self.entries.at(slot)
+        self.entries.records().at(slot)
     }
 
     pub(in crate::basis::room) fn get(&self, slot: Slot) -> &Admission {
-        &self.entries[slot]
+        &self.entries.records()[slot]
     }
 
     pub(in crate::basis::room) fn get_mut(&mut self, slot: Slot) -> &mut Admission {
-        &mut self.entries[slot]
+        self.entries.at_mut(slot).expect("original admission")
     }
 
     pub(super) fn prepare(&self, unit: UnitId) -> Result<Insertion, Error> {
-        self.tree
-            .prepare(|other| unit.index_key().cmp(&self.get(other).unit.index_key()))
+        self.entries
+            .prepare(|other| unit.index_key().cmp(&other.unit.index_key()))
             .map_err(|_| Error::Busy)
     }
 
     /// Observe the next free slot and ordinal without consuming either.
     pub(super) fn available(&self) -> Result<(Slot, AdmissionId), Error> {
-        let slot = self.entries.vacant().ok_or(Error::Capacity)?;
+        let slot = self.entries.records().vacant().ok_or(Error::Capacity)?;
         let id = self.next.ok_or(Error::IdentityExhausted)?;
         Ok((slot, id))
     }
@@ -93,29 +90,26 @@ impl AdmissionStore {
     /// Consume the position, slot and ordinal from this uninterrupted Turn.
     pub(super) fn insert(&mut self, slot: Slot, position: Insertion, entry: Admission) {
         self.next = entry.admission.0.checked_add(1).map(AdmissionId);
-        self.entries.insert(slot, entry);
-        self.tree.insert(slot, position);
+        self.entries.insert(slot, position, entry);
     }
 
     pub(super) fn remove(&mut self, slot: Slot) {
-        self.tree.remove(slot);
         self.entries.remove(slot);
     }
 }
 
 impl RoomState {
     pub(crate) fn boot_admissions(&self) -> usize {
-        self.admissions.entries.len()
+        self.admissions.entries.records().len()
     }
 
     pub(in crate::basis::room) fn unit_slot(&self, unit: UnitId) -> Option<Slot> {
         if unit.scope() != self.scope {
             return None;
         }
-        self.admissions.tree.find(|other| {
-            unit.index_key()
-                .cmp(&self.admissions.get(other).unit.index_key())
-        })
+        self.admissions
+            .entries
+            .find(|other| unit.index_key().cmp(&other.unit.index_key()))
     }
 }
 

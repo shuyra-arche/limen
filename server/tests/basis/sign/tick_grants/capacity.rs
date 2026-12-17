@@ -152,7 +152,7 @@ pub(super) fn check(
     assert_eq!(previous.raise_with_permit(old, Slow), Ok(()));
 
     // Reuse the exact holding position before returning its original root.
-    // The old GrantIndex must never collect the new, fully live branch.
+    // The old Tick generation must never collect the new, fully live branch.
     old.release().unwrap();
     let old_record = super::publication::root(&old_object, records, old.pend_id());
     assert!(matches!(

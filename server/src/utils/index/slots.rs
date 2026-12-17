@@ -2,9 +2,10 @@
 //! A physical slot alone is valid only under continuous owner protection.
 //! Rediscovery must check the retained identity before changing the record.
 
-use super::{Link, Tree};
+use super::{Insertion, Link, Tree};
 use crate::utils::identity::treaty::Slot;
 use core::{
+    cmp::Ordering,
     mem,
     ops::{Index, IndexMut},
 };
@@ -63,8 +64,11 @@ impl<T, const N: usize> OrderedSupply<T, N> {
             && self.links.iter().all(|link| *link == Link::EMPTY)
     }
 
-    pub(crate) fn indexed(&'static mut self) -> (Slots<T>, Tree) {
-        (self.positions.slots(), Tree::new(&mut self.links))
+    pub(crate) fn indexed(&'static mut self) -> Ordered<T> {
+        Ordered {
+            records: self.positions.slots(),
+            tree: Tree::new(&mut self.links),
+        }
     }
 }
 
@@ -217,5 +221,69 @@ impl<T, const N: usize> Index<Slot> for Slots<T, N> {
 impl<T, const N: usize> IndexMut<Slot> for Slots<T, N> {
     fn index_mut(&mut self, slot: Slot) -> &mut T {
         self.at_mut(slot).expect("indexed member")
+    }
+}
+
+/// An occupied position and its ordering link enter and leave together.
+/// The owner checks scopes, quotas and the exact identity under its Turn.
+/// All comparisons consult the original record in place.
+pub(crate) struct Ordered<T: 'static> {
+    records: Slots<T>,
+    tree: Tree,
+}
+
+impl<T> Ordered<T> {
+    pub(crate) fn records(&self) -> &Slots<T> {
+        &self.records
+    }
+
+    /// Only non-key fields may change while the position is indexed.
+    pub(crate) fn at_mut(&mut self, slot: Slot) -> Option<&mut T> {
+        self.records.at_mut(slot)
+    }
+
+    pub(crate) fn prepare(&self, mut compare: impl FnMut(&T) -> Ordering) -> Result<Insertion, ()> {
+        self.tree.prepare(|slot| compare(&self.records[slot]))
+    }
+
+    /// The caller checked this exact key and position in the current
+    /// Turn, without an intervening insertion or removal.
+    pub(crate) fn insert(&mut self, slot: Slot, position: Insertion, value: T) {
+        self.records.insert(slot, value);
+        self.tree.insert(slot, position);
+    }
+
+    pub(crate) fn remove(&mut self, slot: Slot) -> T {
+        self.tree.remove(slot);
+        self.records.remove(slot)
+    }
+
+    pub(crate) fn find(&self, mut compare: impl FnMut(&T) -> Ordering) -> Option<Slot> {
+        self.tree.find(|slot| compare(&self.records[slot]))
+    }
+
+    pub(crate) fn first(&self) -> Option<&T> {
+        Some(&self.records[self.tree.first()?])
+    }
+
+    /// Skip a sorted prefix in logarithmic time even if the original
+    /// cursor has left. Inspecting one candidate need not visit its successor.
+    pub(crate) fn following(&self, mut skip: impl FnMut(&T) -> bool) -> Option<Slot> {
+        self.tree.lower_bound(|slot| {
+            if skip(&self.records[slot]) {
+                Ordering::Greater
+            } else {
+                Ordering::Less
+            }
+        })
+    }
+
+    pub(crate) fn successor(&self, slot: Slot) -> Option<Slot> {
+        self.tree.successor(slot)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tree(&self) -> &Tree {
+        &self.tree
     }
 }

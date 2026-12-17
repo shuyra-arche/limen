@@ -27,14 +27,14 @@ fn unit_index_and_free_chain_preserve_exact_identity_and_fifo() {
         state.submit(foreign, Processors::Any, Class::Ordinary),
         Err(Error::Gone)
     );
-    assert!(state.admissions.tree.is_empty());
+    assert!(state.admissions.entries.tree().is_empty());
     let initial = [u3, u1, u5, u0, u6, u2, u4];
     for unit in initial {
         state
             .submit(unit, Processors::Any, Class::Ordinary)
             .unwrap();
     }
-    assert_eq!(state.admissions.entries.len(), 7);
+    assert_eq!(state.admissions.entries.records().len(), 7);
     assert_eq!(
         state.submit(overflow, Processors::Any, Class::Ordinary),
         Err(Error::Capacity)
@@ -46,8 +46,8 @@ fn unit_index_and_free_chain_preserve_exact_identity_and_fifo() {
 
     // The insertion order produces a root with two children. Removing it
     // exercises successor transplant through the same production index.
-    let root = state.admissions.tree.root().unwrap();
-    let link = state.admissions.tree.link(root);
+    let root = state.admissions.entries.tree().root().unwrap();
+    let link = state.admissions.entries.tree().link(root);
     assert!(link.left.is_some() && link.right.is_some());
     let root_unit = state.admissions.get(root).unit;
     assert_eq!(root_unit, u3);
@@ -59,7 +59,7 @@ fn unit_index_and_free_chain_preserve_exact_identity_and_fifo() {
         state.withdraw_unstarted(unit, original).unwrap();
         assert!(!state.admitted(unit));
     }
-    assert_eq!(state.admissions.entries.len(), 3);
+    assert_eq!(state.admissions.entries.records().len(), 3);
     assert_eq!(state.check_candidate_ready(stale), Err(Error::Busy));
 
     for (unit, original) in removed {
@@ -73,7 +73,7 @@ fn unit_index_and_free_chain_preserve_exact_identity_and_fifo() {
     let mut maximum = 0;
     for unit in [u6, u2, u4, u3, u0, u5, u1] {
         let mut checks = 0;
-        let found = state.admissions.tree.find(|slot| {
+        let found = state.admissions.entries.tree().find(|slot| {
             checks += 1;
             unit.index_key()
                 .cmp(&state.admissions.get(slot).unit.index_key())
@@ -95,8 +95,8 @@ fn unit_index_and_free_chain_preserve_exact_identity_and_fifo() {
             .unwrap();
         state.commit_leave(occupied).unwrap();
     }
-    assert_eq!(state.admissions.entries.len(), 0);
-    assert!(state.admissions.tree.is_empty());
+    assert_eq!(state.admissions.entries.records().len(), 0);
+    assert!(state.admissions.entries.tree().is_empty());
     assert_eq!(state.candidate(processor), Ok(None));
 
     let final_admission = state
@@ -104,7 +104,7 @@ fn unit_index_and_free_chain_preserve_exact_identity_and_fifo() {
         .unwrap();
     assert!(state.admitted(overflow));
     state.withdraw_unstarted(overflow, final_admission).unwrap();
-    assert!(state.admissions.tree.is_empty());
+    assert!(state.admissions.entries.tree().is_empty());
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn final_admission_ordinal_does_not_block_original_settlement() {
         .submit(unit, Processors::Any, Class::Ordinary)
         .unwrap();
     assert_eq!(admission, AdmissionId(NonZeroU64::MAX));
-    let free = state.admissions.entries.vacant();
+    let free = state.admissions.entries.records().vacant();
     assert_eq!(
         state.submit(unit, Processors::Any, Class::Ordinary),
         Err(Error::Busy)
@@ -131,8 +131,8 @@ fn final_admission_ordinal_does_not_block_original_settlement() {
         state.submit(other, Processors::Any, Class::Ordinary),
         Err(Error::IdentityExhausted)
     );
-    assert_eq!(state.admissions.entries.vacant(), free);
-    assert_eq!(state.admissions.entries.len(), 1);
+    assert_eq!(state.admissions.entries.records().vacant(), free);
+    assert_eq!(state.admissions.entries.records().len(), 1);
 
     let candidate = state.nominate(processor).unwrap().unwrap();
     let original = state.occupy_candidate(candidate, false).unwrap();
@@ -140,7 +140,7 @@ fn final_admission_ordinal_does_not_block_original_settlement() {
         .request_leave(original, LeaveDestination::RELEASE)
         .unwrap();
     state.commit_leave(original).unwrap();
-    assert!(state.admissions.tree.is_empty());
+    assert!(state.admissions.entries.tree().is_empty());
     assert_eq!(state.commit_leave(original), Err(Error::Gone));
     assert_eq!(
         state.submit(unit, Processors::Any, Class::Ordinary),
@@ -187,5 +187,5 @@ fn duplicate_then_fund_then_supply_errors_leave_the_original_ready() {
         state.submit(other, Processors::Any, Class::Ordinary),
         Err(Error::IdentityExhausted)
     );
-    assert!(state.admissions.tree.is_empty());
+    assert!(state.admissions.entries.tree().is_empty());
 }
