@@ -89,6 +89,6 @@ impl ContentIndex {
         let record = self
             .remove_settled(expected.id.0)
             .expect("validated content history");
-        Ok(record.pending_slot())
+        Ok(record.pending_slot(self.scope()))
     }
 }

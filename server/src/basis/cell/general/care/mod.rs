@@ -2,8 +2,8 @@
 
 use super::usage::GeneralUses;
 use crate::basis::cell::{
-    Admission, CellId, CellLocator, CellStorage, Error, GeneralMaterial, Generation, TurnAccess,
-    UseId, conversion::ConversionSource,
+    Admission, CellId, CellLocator, CellStorage, Error, GeneralMaterial, Generation, Key,
+    TurnAccess, UseId, conversion::ConversionSource,
 };
 
 pub(in crate::basis) mod usage;
@@ -16,6 +16,18 @@ use crate::basis::pend::HoldingIdentity;
 pub struct CareId {
     pub(in crate::basis::cell) cell: CellId,
     pub(super) round: Generation,
+}
+
+impl CareId {
+    // The round already identifies the Cell. An access in its history
+    // still needs its exact local position and generation.
+    pub(in crate::basis) fn position(self, access: UseId) -> Option<Key<()>> {
+        (access.cell() == self.cell).then_some(access.0.local())
+    }
+
+    pub(in crate::basis) fn access(self, position: Key<()>) -> UseId {
+        UseId(position.in_scope(self.cell))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

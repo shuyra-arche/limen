@@ -364,6 +364,32 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             boundary: before,
             action: Action::Restore(version),
         };
+        // Equal local keys from another Cell cannot be re-scoped by
+        // presenting a matching last-use token to a different round.
+        let (foreign, other) = boundaries();
+        assert_ne!(other.after.unwrap().cell(), after.after.unwrap().cell());
+        let wrong = Boundary {
+            after: other.after,
+            ..before
+        };
+        assert_eq!(
+            with_turn(|turn| data
+                .plan_prepare(
+                    &index,
+                    turn,
+                    before.held,
+                    Phase::Living,
+                    stable(wrong),
+                    Spec {
+                        boundary: wrong,
+                        ..first
+                    },
+                )
+                .err()),
+            Some(ContentError::Scope)
+        );
+        assert!(!data.has_pending());
+        assert!(index.is_empty());
         // The evidence role follows the action. Restore and Resume share
         // a role but their exact terms must never become interchangeable.
         let evidence = |action| {
@@ -386,6 +412,14 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         );
         let (id, first_proof, first_revoker) =
             publish_prepared(&mut index, &mut data, Phase::Living, first);
+        let foreign_id = DecisionId(id.0.local().in_scope(foreign.held.flat()));
+        assert_ne!(id, foreign_id);
+        assert_eq!(
+            index.inspect(foreign_id, Phase::Living),
+            Err(ContentError::Scope)
+        );
+        data.forget(index.scope(), foreign_id);
+        assert_eq!(data.pending(index.scope()), Some(id));
         let pending = index.inspect(id, Phase::Living).unwrap();
         assert_eq!(pending.spec, first);
         assert_eq!(pending.state, DecisionState::Prepared);

@@ -49,6 +49,17 @@ impl HeldAt {
     pub fn flat(self) -> FlatId {
         self.key.scope()
     }
+
+    pub(super) fn local(self) -> (PageOffset, Key<()>) {
+        (self.start, self.key.local())
+    }
+
+    pub(super) fn at(flat: FlatId, (start, key): (PageOffset, Key<()>)) -> Self {
+        Self {
+            start,
+            key: key.in_scope(flat),
+        }
+    }
 }
 
 /// Without an original Care, recoverable Data can only retain its published
