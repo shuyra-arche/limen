@@ -1,6 +1,6 @@
 //! Discover and recheck the original logical fault and its selected route.
-use super::super::bond::RecoveryExtent;
 use super::{delivery, request};
+use crate::basis::correspondence::MappedPage;
 use limen_treaty::model::{NestAddress, NestRange};
 use {
     crate::{
@@ -30,7 +30,7 @@ pub(crate) struct FaultTarget {
 pub(crate) struct FaultCandidate {
     binding: DeckLocator,
     terms: RecoveryAddress,
-    extent: RecoveryExtent,
+    extent: MappedPage,
 }
 
 impl DeckLocator {
@@ -55,7 +55,11 @@ impl DeckLocator {
                     address,
                     access,
                 },
-                extent: RecoveryExtent::resolve(span.range, address, source.source)?,
+                extent: source
+                    .source
+                    .coordinates
+                    .locate(span.range, address)
+                    .ok_or(Error::Scope)?,
             })
         })?
     }

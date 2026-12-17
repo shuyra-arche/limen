@@ -81,7 +81,7 @@ impl<const N: usize, const R: usize, const H: usize> Mailbox for Provider<N, R, 
         // outstanding history. Advance each independent directory once.
         match route {
             Some(route) => self.service_call(domain, route, room, set),
-            None => Ok(self.advance_history(domain).unwrap_or(false)),
+            None => super::reclaimed(self.advance_history(domain)),
         }
     }
 }

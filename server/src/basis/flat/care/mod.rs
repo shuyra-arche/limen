@@ -353,7 +353,7 @@ impl Flat {
             }
             Settlement::CandidateWithdrawal(delete) => {
                 let state = self.locked(held)?;
-                let owner = state.recovery_return()?;
+                let owner = state.instance()?.retirement;
                 let (_, data) = state.decisions_and_data(at)?;
                 if data.disposition() != super::Residence::Candidate {
                     return Err(Error::Scope);

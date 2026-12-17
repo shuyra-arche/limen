@@ -3,7 +3,7 @@
 use crate::basis::flat::FlatTurn;
 use limen_treaty::model::{PageOffset, PageRange};
 
-use crate::basis::flat::data::{RecoveryHolding, RecoveryPermit, RecoveryReference, RecoveryRole};
+use crate::basis::flat::data::{RecoveryHolding, RecoveryReference, RecoveryRole};
 use crate::basis::flat::{
     CareControl, CareRequest, CareRequestId, Error, Flat, HeldAt, SlotInsertion, TurnAccess,
     TurnMode, TurnWorkspace, care::request::Duty,
@@ -130,15 +130,14 @@ impl Flat {
         )?;
         let issue =
             self.check_recovery_role_locked(held, current, RecoveryRole::CurrentMaintain, range)?;
-        withdrawal.validate_permit(
+        self.check_recovery_reference_locked(
             held,
-            issue,
-            self.id,
-            RecoveryPermit::for_settlement_release(self.id, self.recovery_extent()),
+            &withdrawal,
+            RecoveryRole::SettlementRelease,
+            range,
         )?;
         let turn = FlatTurn::new(held);
         let state = self.locked(held)?;
-        state.recovery_return()?;
         let placement = state.prepare_interval(turn, range)?;
         let current = CareControl::recovery(held, self.id, *current, issue)?;
         let ticket = request.preflight(held)?;

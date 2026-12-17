@@ -159,7 +159,7 @@ impl Flat {
             let (index, data) = state.decisions_and_data(boundary.held)?;
             let preparation =
                 data.plan_prepare(index, turn, boundary.held, state.phase(), stable, spec)?;
-            let origin = state.recovery_contract()?.origin;
+            let origin = state.source()?.origin;
             let issue_plan = issuer.preflight(held, offer, source, terms, [accepted])?;
             let (_, result) = issue_plan.publish(origin, IssueSeal(()), |held, issue, _| {
                 let state = self.locked(held).expect("preflighted content owner");

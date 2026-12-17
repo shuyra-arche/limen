@@ -106,8 +106,8 @@ impl CageLocator {
             if !ptr::eq(original.pool(), pool) {
                 return Err(Error::Gone);
             }
-            // A Segment now owns linear holding references. Return it only
-            // after its actual positions have settled, never by skipping Drop.
+            // A segment still owns every occupied position. Returning its
+            // storage cannot substitute for settling the original members.
             let segment = &original.get().0;
             if segment.handles.iter().any(|slot| !slot.is_vacant())
                 || segment

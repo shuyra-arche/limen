@@ -3,7 +3,7 @@
 use core::any::TypeId;
 
 use crate::basis::pend::{
-    self, HoldingAccess, HoldingOwner, HoldingPosition, PendLocator, PendRef, Position,
+    self, HoldingAccess, HoldingOwner, HoldingPosition, Installed, PendLocator, Position,
     PositionSeal,
 };
 
@@ -98,7 +98,7 @@ impl State {
         Ok(original)
     }
 
-    pub(super) fn holding(&mut self, id: LocalHandle) -> Result<&PendRef<HoldingPosition>, Error> {
+    pub(super) fn holding(&mut self, id: LocalHandle) -> Result<&Installed, Error> {
         self.handle(id)?.holding().ok_or(Error::StaleHandle)
     }
 }

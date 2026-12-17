@@ -5,6 +5,7 @@ use super::{
     capture::{Action, Terms},
     history::Original,
     receive::{Destination, Exports, reject_copy},
+    reclaimed,
 };
 use crate::{
     basis::{
@@ -98,8 +99,8 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
         let routes = self.routes(domain);
         // One bounded reclamation step per domain, even without a new Call.
         // A temporarily busy reaper cannot block an existing return.
-        let retired = self.advance_history(domain).unwrap_or(false);
-        let reaped = self.advance_receives().unwrap_or(false);
+        let retired = reclaimed(self.advance_history(domain))?;
+        let reaped = reclaimed(self.advance_receives())?;
         let mut committed = false;
         if let Some(pending @ (_, request)) = routes.pending_call(route, room, dispatchers)? {
             committed = match request.operation {

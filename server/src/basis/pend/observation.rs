@@ -6,6 +6,7 @@ pub(in crate::basis) struct IssueSeal(());
 use super::{AUTHORITY_TURNS, BranchRevoker, Error, PendLocator, RegisteredUse, Registration};
 use crate::basis::pend::Derivation;
 use crate::basis::pend::reference::PendRef;
+use crate::utils::allocator::treaty::pool::REFERENCE_LIMIT;
 use crate::{
     basis::pend::{HOLDING_TURNS, HoldingAccess, HoldingSlot, PendPool, RootSupply},
     utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
@@ -107,6 +108,12 @@ impl ShutBranch {
         self,
         held: &mut TurnAccess<'_>,
     ) -> Result<PreparedShutObservation, Error> {
+        // Every outstanding preflight owns a pin on this exact record.
+        // Leave room for all of them to publish, even if several observe
+        // the same count before any one of them commits.
+        if self.0.get(held)?.state.observations > usize::MAX - REFERENCE_LIMIT {
+            return Err(Error::Capacity);
+        }
         Ok(PreparedShutObservation(PendRef::retain(self.0, held)?))
     }
 }
@@ -116,18 +123,27 @@ pub(crate) struct PreparedShutObservation(PendRef);
 
 impl PreparedShutObservation {
     /// The independent grant's exact use has been published in this Turn.
-    pub(crate) fn publish(self, grant: RegisteredUse) -> ShutObservation {
-        ShutObservation {
-            reference: self.0,
-            grant,
-        }
+    pub(crate) fn publish(
+        self,
+        held: &mut TurnAccess<'_>,
+        grant: RegisteredUse,
+    ) -> ShutObservation {
+        let branch = ShutBranch(self.0.locator());
+        branch
+            .0
+            .get(held)
+            .expect("preflighted target")
+            .state
+            .observations += 1;
+        ShutObservation { branch, grant }
     }
 }
 
-/// One accepted use and its actual retention of the observed generation.
-/// Only the original registration can return this contribution.
+/// A linear member of the observed branch and an independent grant use.
+/// Only the original observation can return the target membership.
+#[must_use]
 pub(crate) struct ShutObservation {
-    reference: PendRef,
+    branch: ShutBranch,
     grant: RegisteredUse,
 }
 
@@ -142,7 +158,7 @@ pub(crate) struct ShutObservationLocator {
 impl ShutObservation {
     pub(crate) fn locator(&self) -> ShutObservationLocator {
         ShutObservationLocator {
-            branch: ShutBranch(self.reference.locator()),
+            branch: self.branch,
             grant: self.grant.locator(),
         }
     }
@@ -156,7 +172,12 @@ impl ShutObservation {
             .locator()
             .unregister(held)
             .expect("original observation use");
-        // The retained target is released only after its exact use settles.
+        self.branch
+            .0
+            .get(held)
+            .expect("checked target")
+            .state
+            .observations -= 1;
     }
 }
 
@@ -173,7 +194,9 @@ impl ShutObservationLocator {
         if !self.grant.registered(held)? {
             return Err(Error::Receiver);
         }
-        self.branch.0.get(held)?;
+        if self.branch.0.get(held)?.state.observations == 0 {
+            return Err(Error::Receiver);
+        }
         Ok(())
     }
 }

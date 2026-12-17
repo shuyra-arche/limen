@@ -53,8 +53,7 @@ impl DeckIndex {
                         gate: DeckGate::new(),
                         links: 0,
                         link_head: None,
-                        views: 0,
-                        view_head: None,
+                        views: crate::basis::nest::view::Members::new(),
                     }
                 )
                 .is_ok()

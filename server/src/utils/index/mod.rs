@@ -1,5 +1,7 @@
 //! Fixed red-black links shared by the physical and virtual range indices.
 
+pub(crate) mod space;
+
 use core::cmp::Ordering;
 
 use crate::utils::identity::treaty::Slot;
@@ -369,5 +371,5 @@ impl Tree {
 }
 
 #[cfg(test)]
-#[path = "../../tests/utils/index.rs"]
+#[path = "../../../tests/utils/index.rs"]
 mod tests;

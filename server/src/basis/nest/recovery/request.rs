@@ -78,46 +78,40 @@ impl Request<RegisteredUse> {
 
 /// Only a vacant position needs to remember its last request generation.
 /// Retrying an occupied request advances its attempt, never its position.
-enum Position {
+pub(super) enum Position {
     Vacant(Option<Generation>),
     Occupied(Request<RegisteredUse>),
 }
 
-/// Request acknowledgement and final Memo removal return independent
-/// obligations, even when both were paid for by the same storage entry.
-pub(super) struct Entry {
-    request: Position,
-    origin: Option<(MemoId, HeldAt, Publication)>,
-}
-
-impl Entry {
+impl Position {
     fn current(&self) -> Option<&Request<RegisteredUse>> {
-        match &self.request {
+        match self {
             Position::Vacant(_) => None,
             Position::Occupied(request) => Some(request),
         }
     }
 
     fn current_mut(&mut self) -> Option<&mut Request<RegisteredUse>> {
-        match &mut self.request {
+        match self {
             Position::Vacant(_) => None,
             Position::Occupied(request) => Some(request),
         }
     }
 }
 
-pub struct RecoveryRequests<const N: usize>([Entry; N]);
+/// Two independent supplies from a single prepayment. An acknowledged
+/// request slot may be reused while its Memo still owns an origin.
+pub struct RecoveryRequests<const N: usize> {
+    requests: [Position; N],
+    origins: [Option<super::Origin>; N],
+}
 
 impl<const N: usize> RecoveryRequests<N> {
     pub const fn new() -> Self {
-        Self(
-            [const {
-                Entry {
-                    request: Position::Vacant(None),
-                    origin: None,
-                }
-            }; N],
-        )
+        Self {
+            requests: [const { Position::Vacant(None) }; N],
+            origins: [None; N],
+        }
     }
 }
 impl<const N: usize> Default for RecoveryRequests<N> {
@@ -132,7 +126,7 @@ impl super::RecoveryState {
             .iter()
             .enumerate()
             .find_map(|(index, entry)| {
-                let Position::Vacant(last) = entry.request else {
+                let Position::Vacant(last) = *entry else {
                     return None;
                 };
                 let generation = Generation::next(last)?;
@@ -145,7 +139,7 @@ impl super::RecoveryState {
     fn original_request(&self, id: RecoveryRequestId) -> Option<&Request<RegisteredUse>> {
         self.requests
             .get(id.0.slot().index())
-            .and_then(Entry::current)
+            .and_then(Position::current)
             .filter(|request| request.attempt.request == id)
     }
 
@@ -164,35 +158,12 @@ impl super::RecoveryState {
         self.request(attempt).map(|request| request.locator())
     }
 
-    pub(crate) fn has_memo_origin_capacity(&self) -> bool {
-        self.requests.iter().any(|entry| entry.origin.is_none())
-    }
-
     pub(in crate::basis::nest) fn waiting_on(&self, span: SpanId) -> Option<RecoveryAttempt> {
         self.requests
             .iter()
-            .filter_map(Entry::current)
+            .filter_map(Position::current)
             .find(|r| r.terms.span == span && r.grant.is_some())
             .map(|r| r.attempt)
-    }
-    pub(crate) fn content_origin(
-        &self,
-        memo: MemoId,
-    ) -> Option<(crate::basis::flat::HeldAt, crate::basis::flat::Publication)> {
-        self.requests.iter().find_map(|e| {
-            e.origin
-                .filter(|v| v.0 == memo)
-                .map(|(_, at, publication)| (at, publication))
-        })
-    }
-    pub(in crate::basis::nest) fn settle_memo_origin(&mut self, memo: MemoId) {
-        if let Some(entry) = self
-            .requests
-            .iter_mut()
-            .find(|entry| entry.origin.is_some_and(|origin| origin.0 == memo))
-        {
-            entry.origin = None;
-        }
     }
 
     fn original_request_mut(
@@ -201,7 +172,7 @@ impl super::RecoveryState {
     ) -> Option<&mut Request<RegisteredUse>> {
         self.requests
             .get_mut(id.0.slot().index())
-            .and_then(Entry::current_mut)
+            .and_then(Position::current_mut)
             .filter(|r| r.attempt.request == id)
     }
 
@@ -221,7 +192,7 @@ impl super::RecoveryState {
 
 impl super::super::State {
     /// Called at the original joint publication after all admission and
-    /// capacity checks. The retained origin and request decision belong here.
+    /// capacity checks. Only the first View establishes the Memo origin.
     pub(crate) fn publish_recovery_result(
         &mut self,
         attempt: RecoveryAttempt,
@@ -231,12 +202,7 @@ impl super::super::State {
         new_memo: bool,
     ) {
         if new_memo {
-            self.recovery
-                .requests
-                .iter_mut()
-                .find(|entry| entry.origin.is_none())
-                .expect("prepaid memo origin")
-                .origin = Some((view.memo(), input.held, input.publication));
+            self.bind_origin(view.memo(), input);
         }
         self.recovery
             .request_mut(attempt)
@@ -283,7 +249,8 @@ impl NestStorage {
         if !state.entry.is_fresh() || !state.recovery.requests.is_empty() {
             return Err(Error::State);
         }
-        state.recovery.requests = &mut storage.0;
+        state.recovery.requests = &mut storage.requests;
+        state.recovery.origins = &mut storage.origins;
         Ok(())
     }
 
@@ -534,8 +501,8 @@ impl NestStorage {
                 g.unregister(held).map_err(Error::Pend)?;
             }
             held.access(&self.state).expect("request").recovery.requests
-                [attempt.request.0.slot().index()]
-            .request = Position::Vacant(Some(attempt.request.0.generation()));
+                [attempt.request.0.slot().index()] =
+                Position::Vacant(Some(attempt.request.0.generation()));
             Ok(())
         })?
     }
@@ -600,7 +567,7 @@ impl<'nest> RequestAdmission<'nest> {
             .expect("original Nest")
             .recovery
             .requests[request.0.slot().index()];
-        slot.request = Position::Occupied(Request {
+        *slot = Position::Occupied(Request {
             attempt,
             terms,
             decision: RecoveryDecision::Waiting,

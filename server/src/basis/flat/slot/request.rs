@@ -10,12 +10,12 @@ use crate::{
         pend::{HoldingAccess, Observe},
     },
     utils::{
-        identity::treaty::Generation,
+        identity::treaty::{Generation, Use},
         sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
 
-use super::super::{Error, FlatId, FlatPermit, HeldAt};
+use super::super::{Error, FlatId, FlatPermit, HeldAt, result::Prepaid};
 
 /// The original operation and authority identities, without operable grants.
 /// A preparation only reserves the receiver. The operation still has to
@@ -158,29 +158,16 @@ impl SlotOperation {
     }
 }
 
-struct Slot {
-    generation: Option<Generation>,
-    state: State,
-    observers: usize,
-}
-
-#[derive(Clone, Copy)]
-enum State {
-    Empty,
-    Pending(SlotOperation),
-    Done(SlotOperation, SlotResult),
-}
+// Preserve the original operand for replay, even if the Flat and Cell
+// have already returned. Neither the operand nor its result owns a grant.
+type Slot = Prepaid<SlotOperation, (SlotOperation, SlotResult)>;
 
 /// Prepaid resident position for one request or its unacknowledged result.
 pub struct SlotRequest(TurnLock<Slot>);
 
 impl SlotRequest {
     pub const fn new() -> Self {
-        Self(TurnLock::new(Slot {
-            generation: None,
-            state: State::Empty,
-            observers: 0,
-        }))
+        Self(TurnLock::new(Slot::EMPTY))
     }
 
     /// Reserve a fresh request before any Slot or Cell effect. The owner
@@ -195,12 +182,8 @@ impl SlotRequest {
         plan.insert(&self.0).expect("slot request position");
         plan.acquire(mode, |held| {
             let slot = held.access(&self.0).expect("slot request position");
-            if !matches!(slot.state, State::Empty) || slot.observers != 0 {
-                return Err(Error::Conflict);
-            }
-            let generation = Generation::next(slot.generation).ok_or(Error::Exhausted)?;
-            slot.generation = Some(generation);
-            slot.state = State::Pending(input);
+            let generation = slot.preflight()?;
+            slot.publish(generation, input);
             Ok(SlotRequestId {
                 request: self,
                 generation,
@@ -251,21 +234,10 @@ impl SlotRequestId {
         plan.insert(&self.request.0).expect("original slot request");
     }
 
-    fn original(self, slot: &mut Slot) -> Result<&mut State, Error> {
-        if slot.generation != Some(self.generation) || matches!(slot.state, State::Empty) {
-            return Err(Error::Gone);
-        }
-        Ok(&mut slot.state)
-    }
-
-    fn check_input(
-        self,
-        slot: &mut Slot,
-        input: SlotOperation,
-    ) -> Result<Option<SlotResult>, Error> {
-        match *self.original(slot)? {
-            State::Pending(original) if original == input => Ok(None),
-            State::Done(original, result) if original == input => Ok(Some(result)),
+    fn check_input(self, slot: &Slot, input: SlotOperation) -> Result<Option<SlotResult>, Error> {
+        match slot.read(self.generation).ok_or(Error::Gone)? {
+            Use::Pending(original) if *original == input => Ok(None),
+            Use::Ready((original, result)) if *original == input => Ok(Some(*result)),
             _ => Err(Error::Scope),
         }
     }
@@ -296,56 +268,52 @@ impl SlotRequestId {
         result: SlotResult,
     ) {
         let slot = held.access(&self.request.0).expect("original slot request");
-        let state = self
-            .original(slot)
-            .expect("validated slot request generation");
-        assert!(matches!(*state, State::Pending(original) if original == input));
+        assert!(
+            matches!(slot.read(self.generation), Some(Use::Pending(original)) if *original == input)
+        );
         assert!(input.matches(result));
-        *state = State::Done(input, result);
+        slot.resolve(self.generation, (input, result));
     }
 
     /// Reacquire the exact result independently of any original Flat, Cell,
     /// authority, dispatcher, or return response. None means still pending.
     pub fn receipt(self) -> Result<Option<SlotReceipt>, Error> {
-        self.request.0.acquire(|slot| self.receipt_at(slot))?
-    }
-
-    fn receipt_at(self, slot: &mut Slot) -> Result<Option<SlotReceipt>, Error> {
-        Ok(match *self.original(slot)? {
-            State::Done(_, result) => Some(SlotReceipt {
-                request: self,
-                result,
-            }),
-            _ => None,
-        })
+        self.request.0.acquire(|slot| {
+            Ok(match slot.read(self.generation).ok_or(Error::Gone)? {
+                Use::Ready((_, result)) => Some(SlotReceipt {
+                    request: self,
+                    result: *result,
+                }),
+                Use::Pending(_) => None,
+            })
+        })?
     }
 
     pub(crate) fn observed(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
         let slot = held.access(&self.request.0).expect("original slot request");
-        self.receipt_at(slot).map(|receipt| receipt.is_some())
+        slot.observed(self.generation)
     }
 
     pub(crate) fn retain_observation(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let slot = held.access(&self.request.0).expect("original slot request");
-        self.original(slot)?;
-        slot.observers = slot.observers.checked_add(1).ok_or(Error::Capacity)?;
-        Ok(())
+        slot.retain(self.generation)
     }
 
     pub(crate) fn release_observation(self, held: &mut TurnAccess<'_>) {
         let slot = held.access(&self.request.0).expect("original slot request");
-        assert_eq!(slot.generation, Some(self.generation));
-        slot.observers = slot.observers.checked_sub(1).expect("original observation");
+        slot.release(self.generation);
     }
 
     /// Abandon the exact request if its business operation has not committed.
     pub fn cancel(self) -> Result<(), Error> {
         self.request.0.acquire(|slot| {
-            let state = self.original(slot)?;
-            if !matches!(state, State::Pending(_)) {
+            if !matches!(
+                slot.read(self.generation).ok_or(Error::Gone)?,
+                Use::Pending(_)
+            ) {
                 return Err(Error::Conflict);
             }
-            *state = State::Empty;
+            slot.cancel(self.generation);
             Ok(())
         })?
     }
@@ -353,18 +321,13 @@ impl SlotRequestId {
     /// Acknowledging the exact terminal receipt permits receiver reuse.
     pub fn acknowledge(self, receipt: SlotReceipt) -> Result<(), Error> {
         self.request.0.acquire(|slot| {
-            let observed = slot.observers != 0;
-            let state = self.original(slot)?;
+            let original = slot.read(self.generation).ok_or(Error::Gone)?;
             if self != receipt.request
-                || !matches!(*state, State::Done(_, result) if result == receipt.result)
+                || !matches!(original, Use::Ready((_, result)) if *result == receipt.result)
             {
                 return Err(Error::Scope);
             }
-            if observed {
-                return Err(Error::Conflict);
-            }
-            *state = State::Empty;
-            Ok(())
+            slot.acknowledge(self.generation)
         })?
     }
 }

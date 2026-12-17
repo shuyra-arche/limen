@@ -28,6 +28,23 @@ pub(crate) use receive::Body;
 pub use startup::{Peer, Startup};
 type Role = HoldingAccess<RolePermit>;
 
+/// A contended reaper keeps the original obligation for its next visit.
+/// Keep servicing calls and returns in this pass. Other failures need the
+/// dispatcher's attention, including on an idle or withdrawn Route.
+fn reclaimed(step: Result<bool, impl Into<route::Error>>) -> Result<bool, route::DispatchError> {
+    use crate::{
+        basis::{cage::Error as Cage, pend::Error as Pend},
+        utils::{allocator::treaty::pool::Error as Pool, sync::treaty::TurnAcquireError::Busy},
+    };
+    match step.map_err(Into::into) {
+        Err(
+            route::Error::Pend(Pend::Acquire(Busy) | Pend::Pool(Pool::Busy))
+            | route::Error::Cage(Cage::Acquire(Busy) | Cage::Pool(Pool::Busy)),
+        ) => Ok(false),
+        other => other.map_err(Into::into),
+    }
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum Domain {
     Cage,

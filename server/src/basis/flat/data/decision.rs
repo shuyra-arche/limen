@@ -54,26 +54,29 @@ pub struct Decision {
     pub state: DecisionState,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Only a prepared position can depend on the old residence and bind
+/// evidence. Its terminal form keeps just the request and the chosen outcome.
+#[derive(Clone, Copy)]
 enum State {
-    Prepared,
+    Prepared { original: Residence, issue: IssueId },
     Cancelled,
     Committed,
 }
 
 pub(super) struct Record {
     spec: Spec,
-    original: Residence,
-    issue: IssueId,
     state: State,
 }
 
 impl Record {
-    fn evidence(&self, id: DecisionId) -> ContentEvidenceBinding {
-        ContentEvidenceBinding {
-            id,
-            spec: self.spec,
-            issue: self.issue,
+    fn pending(&self, boundary: Boundary, residence: Residence) -> Result<IssueId, ContentError> {
+        match self.state {
+            State::Prepared { original, issue }
+                if self.spec.boundary == boundary && original == residence =>
+            {
+                Ok(issue)
+            }
+            _ => Err(ContentError::Scope),
         }
     }
 
@@ -92,17 +95,25 @@ impl Record {
         }
     }
 
-    pub(super) fn observed(&self, id: DecisionId, phase: Phase) -> Decision {
-        let state = match self.state {
-            State::Committed => self.committed(id),
-            State::Cancelled => DecisionState::Cancelled,
-            State::Prepared
+    /// Closing bars reopening even before the original preparation has
+    /// been consumed by cancellation or acknowledgement.
+    fn effective(&self, phase: Phase) -> State {
+        match self.state {
+            State::Prepared { .. }
                 if phase != Phase::Living
                     && matches!(self.spec.action, Action::Restore(_) | Action::Resume(_)) =>
             {
-                DecisionState::Cancelled
+                State::Cancelled
             }
-            State::Prepared => DecisionState::Prepared,
+            state => state,
+        }
+    }
+
+    pub(super) fn observed(&self, id: DecisionId, phase: Phase) -> Decision {
+        let state = match self.effective(phase) {
+            State::Committed => self.committed(id),
+            State::Cancelled => DecisionState::Cancelled,
+            State::Prepared { .. } => DecisionState::Prepared,
         };
         Decision {
             id,
@@ -122,7 +133,6 @@ pub(super) struct ContentPreparation<'held> {
 
 /// The plan must be consumed under the same protection as its checks.
 pub(super) struct ContentCommit<'held> {
-    decision: Decision,
     original: Residence,
     evidence: ResolvedContentEvidence<'held>,
 }
@@ -130,10 +140,10 @@ pub(super) struct ContentCommit<'held> {
 impl ContentCommit<'_> {
     pub(super) fn release_boundary(&self) -> Boundary {
         assert!(matches!(
-            self.decision.state,
-            DecisionState::Preserved(_) | DecisionState::Discarded
+            self.evidence.original.spec.action,
+            Action::Preserve(_) | Action::Discard
         ));
-        self.decision.spec.boundary
+        self.evidence.original.spec.boundary
     }
 }
 
@@ -170,13 +180,8 @@ impl Data {
         let previous = self.prepared;
         if let Some(id) = previous {
             let record = index.original(id)?;
-            if record.spec.boundary != spec.boundary
-                || record.original != original
-                || record.state != State::Prepared
-            {
-                return Err(ContentError::Scope);
-            }
-            if record.observed(id, phase).state == DecisionState::Prepared {
+            record.pending(spec.boundary, original)?;
+            if matches!(record.effective(phase), State::Prepared { .. }) {
                 return Err(ContentError::Busy);
             }
             // Only the now-effectively-cancelled original preparation may
@@ -210,10 +215,11 @@ impl Data {
         }
         let id = DecisionId(reservation.key());
         let record = Record {
-            original: plan.original,
-            issue,
             spec: plan.spec,
-            state: State::Prepared,
+            state: State::Prepared {
+                original: plan.original,
+                issue,
+            },
         };
         index.publish(reservation, record);
         self.prepared = Some(id);
@@ -234,26 +240,23 @@ impl Data {
     ) -> Result<ContentCommit<'held>, ContentError> {
         index.check_boundary(held, boundary)?;
         let record = index.original(id)?;
-        let mut decision = record.observed(id, phase);
-        if decision.spec.boundary != boundary
-            || self.prepared != Some(id)
-            || self.disposition() != record.original
-            || evidence.original != record.evidence(id)
-        {
+        let original = self.disposition();
+        let issue = record.pending(boundary, original)?;
+        let expected = ContentEvidenceBinding {
+            id,
+            spec: record.spec,
+            issue,
+        };
+        if self.prepared != Some(id) || evidence.original != expected {
             return Err(ContentError::Scope);
         }
-        Self::check_stable(decision.spec, stable)?;
-        if decision.state != DecisionState::Prepared
-            || record.original.admit(phase, decision.spec.action)? != exit
+        Self::check_stable(record.spec, stable)?;
+        if !matches!(record.effective(phase), State::Prepared { .. })
+            || original.admit(phase, record.spec.action)? != exit
         {
             return Err(ContentError::Action);
         }
-        decision.state = record.committed(id);
-        Ok(ContentCommit {
-            decision,
-            original: record.original,
-            evidence,
-        })
+        Ok(ContentCommit { original, evidence })
     }
 
     /// Commit together with the Cell gate, Slot disposition or removal,
@@ -265,19 +268,17 @@ impl Data {
         held: HeldAt,
         plan: ContentCommit<'turn>,
     ) {
-        let decision = plan.decision;
-        assert_eq!(held, decision.spec.boundary.held);
+        let ContentEvidenceBinding { id, spec, issue } = plan.evidence.original;
+        assert_eq!(held, spec.boundary.held);
         assert_eq!(self.disposition(), plan.original);
-        assert_eq!(self.prepared, Some(decision.id));
-        assert!(
-            index
-                .original(decision.id)
-                .is_ok_and(|record| record.evidence(decision.id) == plan.evidence.original)
-        );
-        index.prepared_mut(decision.id).state = State::Committed;
+        assert_eq!(self.prepared, Some(id));
+        let record = index.prepared_mut(id);
+        assert_eq!(record.spec, spec);
+        assert_eq!(record.pending(spec.boundary, plan.original), Ok(issue));
+        record.state = State::Committed;
         self.prepared = None;
         if let DecisionState::Restored(publication) | DecisionState::Resumed(publication) =
-            decision.state
+            record.committed(id)
         {
             self.disposition = Residence::Resident(publication);
         }
@@ -296,13 +297,7 @@ impl Data {
         let Some(id) = self.prepared else {
             return Ok(None);
         };
-        let record = index.original(id)?;
-        if record.spec.boundary != boundary
-            || record.original != self.disposition()
-            || record.state != State::Prepared
-        {
-            return Err(ContentError::Scope);
-        }
+        index.original(id)?.pending(boundary, self.disposition())?;
         Ok(Some(ContentCancellation(id, boundary, turn)))
     }
 
@@ -324,7 +319,7 @@ impl Data {
 impl ContentIndex {
     fn prepared_mut(&mut self, id: DecisionId) -> &mut Record {
         let record = self.original_mut(id);
-        assert_eq!(record.state, State::Prepared);
+        assert!(matches!(record.state, State::Prepared { .. }));
         record
     }
 
@@ -334,9 +329,13 @@ impl ContentIndex {
         phase: Phase,
     ) -> Result<ContentEvidenceBinding, ContentError> {
         let record = self.original(id)?;
-        if record.observed(id, phase).state != DecisionState::Prepared {
+        let State::Prepared { issue, .. } = record.effective(phase) else {
             return Err(ContentError::Action);
-        }
-        Ok(record.evidence(id))
+        };
+        Ok(ContentEvidenceBinding {
+            id,
+            spec: record.spec,
+            issue,
+        })
     }
 }

@@ -22,6 +22,7 @@ mod conversion;
 pub mod data;
 mod slot;
 pub(crate) use care::PAIR_MAINTENANCE_TURNS;
+mod result;
 mod retirement;
 pub(in crate::basis) mod snapshot;
 
@@ -38,7 +39,7 @@ pub use care::{
 pub(crate) use conversion::tests::{interleave_merge, interleave_split};
 pub use conversion::{ConversionReceipt, ConversionSource, FlatConversion};
 pub(crate) use data::BoundSource;
-use data::RecoveryContract;
+use data::Source;
 pub use data::{
     ContentConfirmation, ContentConfirmationReceipt, ContentError, ContentEvidenceConsent,
     ContentEvidenceIssue, ContentEvidenceIssuer, ContentEvidenceOffer, ContentEvidencePermit,
@@ -140,15 +141,14 @@ impl Lifecycle {
     }
 }
 
-enum Contract {
-    Ordinary,
-    Recoverable(RecoveryContract),
-}
-
 struct Instance {
     id: FlatId,
     lifecycle: Lifecycle,
-    contract: Contract,
+    retirement: &'static FlatRetirement,
+    // A content source fixes the interpretation of this generation's
+    // coordinates even before the first Slot or after the last Span.
+    source: Option<Source>,
+    span: Option<super::nest::SpanLocator>,
 }
 
 /// Lifetime of the uninterrupted joint Turn that checked a Flat operation.
@@ -174,7 +174,7 @@ pub struct FlatStorage {
     state: TurnLock<State>,
 }
 
-/// A trusted kernel binding to one exact Ordinary Flat generation. It
+/// A trusted kernel binding to one exact Flat generation. It
 /// contains no borrow of mutable instance or SlotRecord storage.
 pub struct Flat {
     id: FlatId,
@@ -199,7 +199,7 @@ impl State {
     }
 
     fn check_ordinary(&self) -> Result<(), Error> {
-        if !matches!(self.instance()?.contract, Contract::Ordinary) {
+        if self.instance()?.source.is_some() {
             return Err(Error::Scope);
         }
         Ok(())
@@ -272,8 +272,7 @@ impl State {
         cell: Cell,
         request: CareRequestId,
     ) -> HeldAt {
-        self.recovery_contract()
-            .expect("preflighted Recoverable Flat");
+        self.source().expect("preflighted content source");
         let slot = SlotRecord::candidate(&insertion, cell, request);
         self.slots.publish(turn, insertion, slot)
     }

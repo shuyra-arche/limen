@@ -196,28 +196,34 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
             .unwrap()
             .unwrap();
         let extent = PageRange::new(PageOffset::new(0), PageOffset::new(2)).unwrap();
-        assert_eq!(
-            flat.check_recovery_role(
-                &granted,
-                RecoveryRole::ContentAuthority { discard: false },
-                extent,
-                mode
-            ),
-            Ok(())
-        );
-        assert_eq!(
-            flat.check_recovery_role(&granted, RecoveryRole::RecoverySource, extent, mode),
-            Err(Error::Scope)
-        );
-        assert_eq!(
-            flat.check_recovery_role(
-                &granted,
-                RecoveryRole::ContentAuthority { discard: true },
-                extent,
-                mode
-            ),
-            Err(Error::Scope)
-        );
+        // Each grant is independently held. An empty source has no Span
+        // or Slot, yet its permissions remain restricted to the original
+        // window. None of these recipients may exercise DELETE.
+        let outside = PageRange::new(PageOffset::new(1), PageOffset::new(3)).unwrap();
+        for (i, receiver) in participants.iter().enumerate() {
+            let (holder, _) = receiver.read(receipts[i]).unwrap().unwrap();
+            let actual = offer.terms(i).unwrap().1.role();
+            assert_eq!(actual, ROLES[i]);
+            for required in ROLES
+                .into_iter()
+                .chain([RecoveryRole::ContentAuthority { discard: true }])
+            {
+                let expected =
+                    if required == actual || (i == 0 && required == RecoveryRole::ContentHistory) {
+                        Ok(())
+                    } else {
+                        Err(Error::Scope)
+                    };
+                assert_eq!(
+                    flat.check_recovery_role(&holder, required, extent, mode),
+                    expected
+                );
+            }
+            assert_eq!(
+                flat.check_recovery_role(&holder, actual, outside, mode),
+                Err(Error::Scope)
+            );
+        }
         revoker.revoke().unwrap();
         assert_eq!(
             flat.check_recovery_role(

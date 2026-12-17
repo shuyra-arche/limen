@@ -359,8 +359,8 @@ impl ByteRequest {
             physical
                 .unregister(held)
                 .expect("validated physical registration");
-            // Both original registrations settle before their owners return
-            // the retained references with the completed request.
+            // Both original registrations settle before the request
+            // releases its owners and publishes the completed result.
             held.access(&self.state).expect("consumer").request = Request::Done(id, result);
             Ok(result)
         })?

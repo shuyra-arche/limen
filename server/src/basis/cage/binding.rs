@@ -1,6 +1,7 @@
 //! Exact Unit bindings and their lifetime checks.
 
 use super::{BINDINGS, CageLocator, Error, Generation, State, TurnAccess};
+use crate::utils::identity::treaty::Slot;
 
 pub(super) enum BindingPosition {
     // The last generation can still be returned. Generation::next alone
@@ -50,9 +51,9 @@ impl State {
             .positions
             .resident
             .binding_slots
-            .get(binding.slot)
+            .get(binding.slot.index())
             .or_else(|| {
-                let index = binding.slot.checked_sub(BINDINGS)?;
+                let index = binding.slot.index().checked_sub(BINDINGS)?;
                 self.positions
                     .supplied
                     .as_ref()?
@@ -90,12 +91,12 @@ impl CageLocator {
             } else {
                 Error::IdentityExhausted
             })?;
+        let slot = Slot::new(slot).ok_or(Error::Capacity)?;
         *position = BindingPosition::Bound(generation);
         state.positions.bindings += 1;
         Ok(Binding(BindingRef {
             reference: self,
-            slot,
-            generation,
+            local: LocalBinding { slot, generation },
         }))
     }
 
@@ -125,23 +126,19 @@ pub(crate) struct Binding(BindingRef);
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) struct BindingRef {
     reference: CageLocator,
-    slot: usize,
-    generation: Generation,
+    local: LocalBinding,
 }
 
 /// Stored only inside the already validated Cage generation.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) struct LocalBinding {
-    slot: usize,
+    slot: Slot,
     generation: Generation,
 }
 
 impl BindingRef {
     pub(super) fn local(self) -> LocalBinding {
-        LocalBinding {
-            slot: self.slot,
-            generation: self.generation,
-        }
+        self.local
     }
 }
 
@@ -168,9 +165,9 @@ impl Binding {
         // discoverable without a second queue or scanning the Unit table.
         state
             .binding_positions()
-            .nth(binding.slot)
+            .nth(binding.local.slot.index())
             .expect("original binding")
-            .unbind(binding.generation);
+            .unbind(binding.local.generation);
         state.positions.bindings -= 1;
     }
 }

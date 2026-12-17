@@ -3,8 +3,7 @@
 use limen_treaty::model::{PageOffset, PageRange};
 
 use super::super::{
-    Contract, Error, Flat, FlatId, FlatRetirement, HeldAt, Phase, State, TurnAccess, TurnMode,
-    TurnWorkspace,
+    Error, Flat, FlatId, HeldAt, Phase, State, TurnAccess, TurnMode, TurnWorkspace,
 };
 use super::{Data, Residence, index::ContentIndex};
 use crate::basis::cage::consent::{self, IssueId, RECEIPT_PINS, RECEIPT_TURNS};
@@ -58,12 +57,25 @@ impl RecoveryPermit {
         self.role
     }
 
-    pub(super) fn for_settlement_release(flat: FlatId, extent: PageRange) -> Self {
-        Self {
-            flat,
-            extent,
-            role: RecoveryRole::SettlementRelease,
+    pub(super) fn role_in(self, flat: FlatId, range: PageRange) -> Result<RecoveryRole, Error> {
+        if self.flat != flat || !self.extent.covers(range) {
+            return Err(Error::Scope);
         }
+        Ok(self.role)
+    }
+}
+
+impl RecoveryRole {
+    /// Content authority includes history. Discard requires an explicit grant.
+    fn includes(self, required: Self) -> bool {
+        self == required
+            || matches!(
+                (self, required),
+                (
+                    Self::ContentAuthority { discard: true },
+                    Self::ContentAuthority { discard: false }
+                ) | (Self::ContentAuthority { .. }, Self::ContentHistory)
+            )
     }
 }
 
@@ -76,37 +88,37 @@ pub type RecoveryHolding = consent::Receiver<FlatId, RecoveryPermit, consent::Ha
 pub type RecoveryReference =
     consent::Receiver<FlatId, RecoveryPermit, consent::Handle<crate::basis::pend::Observe>>;
 
-pub(in crate::basis::flat) struct RecoveryContract {
-    pub(in crate::basis::flat) origin: RootRef,
-    pub(in crate::basis::flat) issue: IssueId,
-    pub(in crate::basis::flat) content: ContentIndex,
-    pub(in crate::basis::flat) retirement: &'static FlatRetirement,
-    pub(in crate::basis::flat) span: Option<crate::basis::nest::SpanLocator>,
+/// The original source's jointly published grants and their prepaid history.
+/// Releasing a role, acknowledging a result or unbinding the Span preserves
+/// the source of the remaining coordinates for the whole Flat generation.
+pub(in crate::basis::flat) struct Source {
+    pub(super) origin: RootRef,
+    pub(super) issue: IssueId,
+    pub(super) decisions: ContentIndex,
+}
+
+impl Source {
+    pub(in crate::basis::flat) fn decisions_settled(&self) -> bool {
+        self.decisions.is_empty()
+    }
 }
 
 impl State {
-    pub(in crate::basis::flat) fn recovery_contract(&self) -> Result<&RecoveryContract, Error> {
-        match &self.instance()?.contract {
-            Contract::Recoverable(contract) => Ok(contract),
-            Contract::Ordinary => Err(Error::Scope),
-        }
-    }
-
-    pub(in crate::basis::flat) fn recovery_contract_mut(
-        &mut self,
-    ) -> Result<&mut RecoveryContract, Error> {
-        match &mut self.instance_mut()?.contract {
-            Contract::Recoverable(contract) => Ok(contract),
-            Contract::Ordinary => Err(Error::Scope),
-        }
+    pub(in crate::basis::flat) fn source(&self) -> Result<&Source, Error> {
+        self.instance()?.source.as_ref().ok_or(Error::Scope)
     }
 
     pub(super) fn content_index(&self) -> Result<&ContentIndex, Error> {
-        Ok(&self.recovery_contract()?.content)
+        Ok(&self.source()?.decisions)
     }
 
     pub(super) fn content_index_mut(&mut self) -> Result<&mut ContentIndex, Error> {
-        Ok(&mut self.recovery_contract_mut()?.content)
+        Ok(&mut self
+            .instance_mut()?
+            .source
+            .as_mut()
+            .ok_or(Error::Scope)?
+            .decisions)
     }
 
     pub(in crate::basis::flat) fn decisions_and_data(
@@ -124,15 +136,9 @@ impl State {
     ) -> Result<(&mut ContentIndex, &mut Data), Error> {
         self.check_slot_scope(expected)?;
         let instance = self.instance.as_mut().ok_or(Error::Gone)?;
-        let Contract::Recoverable(contract) = &mut instance.contract else {
-            return Err(Error::Scope);
-        };
+        let source = instance.source.as_mut().ok_or(Error::Scope)?;
         let slot = self.slots.original_mut(expected)?;
-        Ok((&mut contract.content, slot.data_mut().ok_or(Error::Scope)?))
-    }
-
-    pub(in crate::basis::flat) fn recovery_return(&self) -> Result<&'static FlatRetirement, Error> {
-        Ok(self.recovery_contract()?.retirement)
+        Ok((&mut source.decisions, slot.data_mut().ok_or(Error::Scope)?))
     }
 }
 
@@ -149,7 +155,7 @@ impl Flat {
         &self,
         held: &mut TurnAccess<'_>,
     ) -> Result<IssueId, Error> {
-        Ok(self.locked(held)?.recovery_contract()?.issue)
+        Ok(self.locked(held)?.source()?.issue)
     }
 
     pub(in crate::basis) fn check_recovery_role_locked(
@@ -160,19 +166,10 @@ impl Flat {
         range: PageRange,
     ) -> Result<IssueId, Error> {
         let issue = self.recovery_issue_locked(held)?;
-        let permit = authority.resolve(held, issue, self.id)?;
-        let sufficient = permit.role == role
-            || matches!(
-                (permit.role, role),
-                (
-                    RecoveryRole::ContentAuthority { discard: true },
-                    RecoveryRole::ContentAuthority { discard: false }
-                ) | (
-                    RecoveryRole::ContentAuthority { .. },
-                    RecoveryRole::ContentHistory
-                )
-            );
-        if permit.flat != self.id || !sufficient || !permit.extent.covers(range) {
+        let actual = authority
+            .resolve(held, issue, self.id)?
+            .role_in(self.id, range)?;
+        if !actual.includes(role) {
             return Err(Error::Scope);
         }
         Ok(issue)
@@ -218,10 +215,8 @@ impl Flat {
         let state = self.locked(held)?;
         let slot = state.original(expected)?;
         let content = slot.residence().ok_or(Error::Scope)?;
-        if permit.flat != self.id || !permit.extent.covers(slot.range) {
-            return Err(Error::Scope);
-        }
-        match (state.phase(), permit.role, content) {
+        let role = permit.role_in(self.id, slot.range)?;
+        match (state.phase(), role, content) {
             (
                 Phase::Living,
                 RecoveryRole::CurrentMaintain | RecoveryRole::SettlementMaintain,

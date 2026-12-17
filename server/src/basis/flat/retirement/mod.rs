@@ -11,7 +11,7 @@ use crate::basis::cell::{CareId, CarePhase, CellId, CellReturn};
 
 mod record;
 mod returning;
-use record::{DeleteAuthority, Record};
+use record::Record;
 pub use record::{DeleteReceipt, FlatDelete, FlatRetirement, RecoveryDeleteReceiver};
 pub use returning::FlatReturn;
 
@@ -34,7 +34,6 @@ struct Candidate {
     range: PageRange,
     next: PageOffset,
     slot: SlotPlan,
-    recoverable: bool,
     returning: Option<&'static CellReturn>,
 }
 
@@ -78,8 +77,12 @@ impl State {
             return Err(Error::Scope);
         }
         assert!(self.slots.is_empty());
-        if let super::Contract::Recoverable(contract) = &self.instance()?.contract
-            && (!contract.content.is_empty() || contract.span.is_some())
+        let instance = self.instance()?;
+        if instance.span.is_some()
+            || instance
+                .source
+                .as_ref()
+                .is_some_and(|s| !s.decisions_settled())
         {
             return Err(Error::Conflict);
         }
@@ -187,29 +190,33 @@ impl Flat {
                 return Err(Error::Gone);
             }
             match *record {
-                Record::Held { authority, .. } => Ok(Some(authority)),
+                Record::Held { grant, .. } => Ok(grant),
                 Record::Shutting(_) => Ok(None),
                 _ => Err(Error::Gone),
             }
         })??;
-        if let Some(DeleteAuthority::Recoverable(holding)) = original {
+        if let Some(holding) = original {
             holding.plan_retirement(&mut plan)?;
         }
         plan.acquire(mode, |held| {
-            let (binding, authority) = match *delete.record(held)? {
-                Record::Held { binding, authority } => (binding, authority),
+            let (binding, grant) = match *delete.record(held)? {
+                Record::Held { binding, grant } => (binding, grant),
                 Record::Shutting(_) => return Ok(()),
                 Record::Retired(_) => return Err(Error::Gone),
                 Record::Vacant => unreachable!("validated retirement record"),
             };
-            self.locked(held)?.check_open()?;
-            match authority {
-                DeleteAuthority::Private => self.locked(held)?.check_ordinary()?,
-                DeleteAuthority::Recoverable(holding) => {
-                    // The exact retirement owner accepted this exit when its dedicated
-                    // DELETE position consented and received its founding holding.
-                    holding.release_and_acknowledge_locked(held)?;
-                }
+            let state = self.locked(held)?;
+            state.check_open()?;
+            let instance = state.instance()?;
+            if !core::ptr::eq(instance.retirement, delete.owner)
+                || instance.source.is_some() != grant.is_some()
+            {
+                return Err(Error::Scope);
+            }
+            if let Some(holding) = grant {
+                // The dedicated retirement owner consented during publication.
+                // Closing the source cannot strand this prepaid obligation.
+                holding.release_and_acknowledge_locked(held)?;
             }
             let state = self.locked(held).expect("preflighted original Flat");
             state.begin_retirement();
@@ -249,8 +256,7 @@ impl Flat {
                     Record::Retired(receipt);
                 return Ok(None);
             };
-            let recoverable = state.check_ordinary().is_err();
-            if recoverable && slot.residence() != Some(Residence::Candidate) {
+            if matches!(slot.residence(), Some(Residence::Resident(_))) {
                 // A Resident waits here for its exact approved Preserve or
                 // Discard. DELETE alone does not surrender content.
                 return Err(Error::Conflict);
@@ -260,7 +266,6 @@ impl Flat {
                 range: slot.range,
                 next,
                 slot: SlotLocator::new(self, at).candidate(slot.cell.reference()),
-                recoverable,
                 returning,
             }))
         })??;
@@ -303,28 +308,30 @@ impl Flat {
             if cursor.range != candidate.range {
                 return Err(Error::Gone);
             }
-            let prepaid = state.original(at)?.cell.prepaid_return();
+            let slot = state.original(at)?;
+            let prepaid = slot.cell.prepaid_return();
             if prepaid.map(core::ptr::from_ref) != candidate.returning.map(core::ptr::from_ref) {
                 return Err(Error::Scope);
             }
-            let content = if candidate.recoverable {
-                let (_, maintenance, after) = maintenance.ok_or(Error::Conflict)?;
-                if !core::ptr::eq(state.recovery_return()?, delete.owner) {
-                    return Err(Error::Scope);
+            if !core::ptr::eq(state.instance()?.retirement, delete.owner) {
+                return Err(Error::Scope);
+            }
+            let content = match slot.residence() {
+                Some(Residence::Resident(_)) => return Err(Error::Conflict),
+                Some(Residence::Candidate) => {
+                    let (_, maintenance, after) = maintenance.ok_or(Error::Conflict)?;
+                    let boundary = Boundary {
+                        held: at,
+                        maintenance,
+                        after,
+                    };
+                    let (index, content) = state.decisions_and_data(at)?;
+                    Some((boundary, content.plan_cancel(index, turn, at, boundary)?))
                 }
-                let boundary = Boundary {
-                    held: at,
-                    maintenance,
-                    after,
-                };
-                let (index, content) = state.decisions_and_data(at)?;
-                if content.disposition() != Residence::Candidate {
-                    return Err(Error::Conflict);
+                None => {
+                    state.check_ordinary()?;
+                    None
                 }
-                Some((boundary, content.plan_cancel(index, turn, at, boundary)?))
-            } else {
-                state.check_ordinary()?;
-                None
             };
             returning.check_disposition(held, cell.id(), prepaid)?;
             let disposition = if let Some((ticket, round, after)) = maintenance {

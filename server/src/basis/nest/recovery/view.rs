@@ -1,9 +1,6 @@
 //! Observation rechecks the surviving native view. The incoming Cell
 //! preparation stays with its original owner when no new view is installed.
-use super::super::{
-    Error, NestLocator, NestStorage, RecoveryAttempt, RecoveryDecision, ViewPhase,
-    bond::RecoveryExtent,
-};
+use super::super::{Error, NestLocator, NestStorage, RecoveryAttempt, RecoveryDecision, ViewPhase};
 use super::super::{MemoId, Placement};
 use crate::basis::{
     nest::view::{VIEW_PINS, VIEW_TURNS},
@@ -96,7 +93,7 @@ impl NestStorage {
             {
                 return Ok(None);
             }
-            let target = m.target;
+            let target = m.target(&state.view_index);
             source
                 .source
                 .check_resident(held, extent.offset, target, input.held, input.publication)
@@ -146,7 +143,7 @@ impl super::super::State {
         let original = self.address.memos.original(memo)?;
         if !original.admits_project()
             || original.placement != Placement::Reserved(span)
-            || original.target != target
+            || original.target(&self.view_index) != target
         {
             return Err(Error::Conflict);
         }
@@ -187,15 +184,18 @@ impl NestLocator<'static> {
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
     ) -> Result<bool, Error> {
         let state = held.access(self.state()).expect("original Nest");
-        let (at, publication) = state.recovery.content_origin(id).ok_or(Error::State)?;
+        let (at, publication) = state.content_origin(id).ok_or(Error::State)?;
         let map = state.address.memos.original(id)?;
         let Placement::Reserved(span) = map.placement else {
             return Err(Error::State);
         };
-        let (range, target) = (map.range, map.target);
+        let (range, target) = (map.range, map.target(&state.view_index));
         let interval = state.address.spans.observe(span)?.range;
         use crate::basis::{flat, pend};
-        let extent = RecoveryExtent::resolve(interval, range.start(), source)?;
+        let extent = source
+            .coordinates
+            .locate(interval, range.start())
+            .ok_or(Error::Scope)?;
         if range != extent.range {
             return Ok(false);
         }
@@ -222,7 +222,7 @@ impl super::super::State {
         if let Some(memo) = self.address.memos.at(terms.address) {
             if memo.placement != super::super::Placement::Reserved(terms.span)
                 || memo.range != range
-                || !self.address.memos.original(memo.id)?.admits_project()
+                || !memo.admits_project()
                 || self.at_endpoints(memo.id, terms.deck)?.is_some()
             {
                 return Err(Error::Shut);

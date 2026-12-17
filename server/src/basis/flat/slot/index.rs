@@ -1,27 +1,31 @@
 //! The original sparse interval index and its prepaid issuance capacity.
 
-use core::cmp::Ordering;
 use limen_treaty::model::{PageOffset, PageRange};
 
 use crate::utils::{
-    identity::treaty::{Entry, Generation, GenerationTable, Key, ReserveError},
-    index::{Insertion, Link, Tree},
+    identity::treaty::{Generation, Key, ReserveError},
+    index::{
+        Insertion,
+        space::{Ranged, RegionStorage, Space},
+    },
 };
 
 use super::super::{Error, FlatId, FlatTurn, care::PreparedExit, data::SettledContent};
 use super::{Cell, Disposition, HeldAt, SlotId, SlotObservation, SlotRecord};
 
-pub struct SlotStorage<const CAPACITY: usize> {
-    entries: [Entry<SlotRecord>; CAPACITY],
-    links: [Link; CAPACITY],
+impl Ranged for SlotRecord {
+    type Coordinate = PageOffset;
+
+    fn range(&self) -> PageRange {
+        self.range
+    }
 }
+
+pub struct SlotStorage<const CAPACITY: usize>(RegionStorage<SlotRecord, CAPACITY>);
 
 impl<const CAPACITY: usize> SlotStorage<CAPACITY> {
     pub const fn new() -> Self {
-        Self {
-            entries: [const { Entry::EMPTY }; CAPACITY],
-            links: [Link::EMPTY; CAPACITY],
-        }
+        Self(RegionStorage::new())
     }
 }
 
@@ -46,8 +50,7 @@ impl SlotInsertion<'_> {
 }
 
 pub(in crate::basis::flat) struct SlotIndex {
-    entries: GenerationTable<'static, FlatId, SlotRecord>,
-    tree: Tree,
+    space: Space<FlatId, SlotRecord>,
     last: Option<Generation>,
 }
 
@@ -56,29 +59,27 @@ impl SlotIndex {
         id: FlatId,
         storage: &'static mut SlotStorage<CAPACITY>,
     ) -> Result<Self, Error> {
-        let entries =
-            GenerationTable::new(id, &mut storage.entries).map_err(|_| Error::Capacity)?;
         Ok(Self {
-            entries,
-            tree: Tree::new(&mut storage.links),
+            space: Space::new(id, &mut storage.0).map_err(|_| Error::Capacity)?,
             last: None,
         })
     }
 
     pub(in crate::basis::flat) fn is_empty(&self) -> bool {
-        self.tree.is_empty()
+        self.space.is_empty()
     }
 
     pub(in crate::basis::flat) fn recycle(&mut self, id: FlatId) {
         assert!(self.is_empty());
-        self.entries
+        self.space
             .advance_empty_scope(id)
             .expect("fully retired SlotRecord storage");
         self.last = None;
     }
 
     pub(in crate::basis::flat) fn original(&self, at: HeldAt) -> Result<&SlotRecord, Error> {
-        self.entries
+        self.space
+            .records()
             .get(at.slot.0)
             .filter(|slot| Self::matches(at, slot))
             .ok_or(Error::Gone)
@@ -88,7 +89,7 @@ impl SlotIndex {
         &mut self,
         at: HeldAt,
     ) -> Result<&mut SlotRecord, Error> {
-        self.entries
+        self.space
             .get_mut(at.slot.0)
             .filter(|slot| Self::matches(at, slot))
             .ok_or(Error::Gone)
@@ -107,25 +108,7 @@ impl SlotIndex {
     }
 
     pub(in crate::basis::flat) fn containing(&self, offset: PageOffset) -> Option<SlotObservation> {
-        let slot = self.tree.find(|slot| {
-            let range = self
-                .entries
-                .published_at(slot.index())
-                .expect("indexed SlotRecord")
-                .1
-                .range;
-            if offset < range.start() {
-                Ordering::Less
-            } else if offset >= range.end() {
-                Ordering::Greater
-            } else {
-                Ordering::Equal
-            }
-        })?;
-        let (key, slot) = self
-            .entries
-            .published_at(slot.index())
-            .expect("indexed SlotRecord");
+        let (key, slot) = self.space.containing(offset)?;
         Some(SlotObservation {
             held: Self::held_at(key, slot),
             range: slot.range,
@@ -138,38 +121,12 @@ impl SlotIndex {
         &self,
         offset: PageOffset,
     ) -> Option<(HeldAt, &SlotRecord)> {
-        let slot = self.tree.lower_bound(|slot| {
-            let (_, slot) = self
-                .entries
-                .published_at(slot.index())
-                .expect("indexed SlotRecord");
-            offset.cmp(&slot.range.start())
-        })?;
-        let (key, slot) = self
-            .entries
-            .published_at(slot.index())
-            .expect("indexed SlotRecord");
+        let (key, slot) = self.space.lower_bound(offset)?;
         Some((Self::held_at(key, slot), slot))
     }
 
     fn position(&self, range: PageRange) -> Result<Insertion, Error> {
-        self.tree
-            .prepare(|slot| {
-                let existing = self
-                    .entries
-                    .published_at(slot.index())
-                    .expect("indexed SlotRecord")
-                    .1
-                    .range;
-                if range.end() <= existing.start() {
-                    Ordering::Less
-                } else if range.start() >= existing.end() {
-                    Ordering::Greater
-                } else {
-                    Ordering::Equal
-                }
-            })
-            .map_err(|_| Error::Conflict)
+        self.space.position(range).map_err(|_| Error::Conflict)
     }
 
     pub(in crate::basis::flat) fn prepare<'held>(
@@ -179,7 +136,7 @@ impl SlotIndex {
     ) -> Result<SlotInsertion<'held>, Error> {
         let serial = Generation::next(self.last).ok_or(Error::Exhausted)?;
         self.position(range)?;
-        let key = self.entries.next_key().map_err(reserve_error)?;
+        let key = self.space.records().next_key().map_err(reserve_error)?;
         let at = HeldAt {
             flat: key.scope(),
             start: range.start(),
@@ -202,15 +159,13 @@ impl SlotIndex {
         let SlotId(key, serial) = at.slot;
         assert_eq!(slot.range, insertion.range);
         assert_eq!(slot.serial, serial);
-        assert_eq!(self.entries.next_key(), Ok(key));
+        assert_eq!(self.space.records().next_key(), Ok(key));
         assert_eq!(Generation::next(self.last), Some(serial));
         // A prior deletion can rotate the tree without advancing its issue serial.
         let position = self
             .position(slot.range)
             .expect("preflighted SlotRecord interval");
-        let reservation = self.entries.reserve().expect("preflighted SlotRecord slot");
-        assert!(self.entries.publish(reservation, slot).is_ok());
-        self.tree.insert(key.slot(), position);
+        self.space.publish(key, position, slot);
         self.last = Some(serial);
         at
     }
@@ -248,7 +203,8 @@ impl SlotIndex {
         // issuance count never exceeds the instance-wide count. Since at
         // least one more instance issuance is possible, deletion can reuse
         // every input slot. Recompute insertions after the actual removals.
-        self.entries
+        self.space
+            .records()
             .check_reserve(O.saturating_sub(I))
             .map_err(reserve_error)
     }
@@ -282,14 +238,7 @@ impl SlotIndex {
     }
 
     fn detach(&mut self, expected: HeldAt) -> Cell {
-        let key = expected.slot.0;
-        self.tree.remove(key.slot());
-        self.entries.detach(key).expect("original SlotRecord");
-        let (reclamation, slot) = self.entries.reclaim(key).expect("detached SlotRecord");
-        self.entries
-            .release(reclamation)
-            .expect("settled SlotRecord");
-        slot.cell
+        self.space.remove(expected.slot.0).cell
     }
 }
 

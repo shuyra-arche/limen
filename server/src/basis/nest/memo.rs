@@ -3,7 +3,7 @@
 use super::{
     Error, MemoRetirement, NestId, NestManagement, NestStorage, Phase, SpanId, ViewId,
     region::{Region, RegionStorage, Regions},
-    view::View,
+    view::{Members, View},
 };
 use crate::{
     basis::{
@@ -12,7 +12,7 @@ use crate::{
     },
     utils::{
         identity::treaty::Key,
-        index::Insertion,
+        index::{Insertion, space::Ranged},
         sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
@@ -112,21 +112,21 @@ impl super::State {
         position: Insertion,
         placement: Placement,
         range: NestRange,
-        target: cell::Slice,
         view: View,
     ) {
         self.address.memos.regions.publish(
             position,
             Memo {
                 id: view.id.memo(),
-                target,
                 placement,
                 range,
-                views: Views::first(),
+                views: Members::new(),
+                gate: ProjectGate::new(),
+                origin: None,
                 retirement: None,
             },
         );
-        self.link_first_view(view);
+        self.link_view_record(view);
     }
 }
 
@@ -169,119 +169,90 @@ pub struct MemoObservation {
 }
 
 pub(crate) struct Memo {
-    pub(crate) target: cell::Slice,
-    pub(in crate::basis::nest) views: Views,
-    id: MemoId,
+    pub(super) origin: Option<super::recovery::OriginSlot>,
+    pub(super) views: Members<ViewId>,
+    gate: ProjectGate,
+    pub(super) id: MemoId,
     pub(crate) placement: Placement,
     pub(crate) range: NestRange,
     pub(crate) retirement: Option<&'static MemoRetirement>,
 }
 
-/// K counts views outside Removing; R counts every unsettled view.
-/// Explicit closure is independent: a closed Memo may still have K > 0.
-pub(in crate::basis::nest) struct Views {
-    head: Option<ViewId>,
-    explicitly_closed: bool,
-    not_removing: usize,
-    retained: usize,
+/// Explicit closure may precede any withdrawal. A View contributes to
+/// the removing subset from the first accepted withdrawal until unlink.
+pub(super) struct ProjectGate {
+    closed: bool,
+    removing: usize,
 }
 
-/// A read-only view of closure and the two exact view counts.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::basis::nest) enum MemoPhase {
-    Open,
-    Closing,
-    Retiring,
-    Settled,
-}
-
-impl Views {
-    pub(super) fn head(&self) -> Option<ViewId> {
-        self.head
-    }
-    /// Preserve the first retained View as the stable iteration head.
-    pub(super) fn insert(&mut self, id: ViewId) -> Option<ViewId> {
-        let head = self.head;
-        if head.is_none() {
-            self.head = Some(id)
-        }
-        head
-    }
-    pub(super) fn unlink(&mut self, id: ViewId, next: Option<ViewId>) {
-        self.settle();
-        if self.head == Some(id) {
-            self.head = next
-        }
-        debug_assert_eq!(self.head.is_none(), self.retained == 0);
-    }
-
-    /// A new Memo is only established together with its first View.
-    pub(in crate::basis::nest) const fn first() -> Self {
+impl ProjectGate {
+    pub(super) fn new() -> Self {
         Self {
-            head: None,
-            explicitly_closed: false,
-            not_removing: 1,
-            retained: 1,
+            closed: false,
+            removing: 0,
         }
     }
 
-    pub(in crate::basis::nest) fn counts(&self) -> (usize, usize) {
-        (self.not_removing, self.retained)
+    pub(super) fn close(&mut self) {
+        self.closed = true;
     }
 
-    pub(in crate::basis::nest) fn phase(&self) -> MemoPhase {
-        debug_assert!(self.not_removing <= self.retained);
-        match (self.not_removing, self.retained, self.explicitly_closed) {
-            (_, 0, _) => MemoPhase::Settled,
-            (0, _, _) => MemoPhase::Retiring,
-            (_, _, true) => MemoPhase::Closing,
-            _ => MemoPhase::Open,
-        }
+    pub(super) fn counts(&self, retained: usize) -> (usize, usize) {
+        (
+            retained
+                .checked_sub(self.removing)
+                .expect("removing subset"),
+            retained,
+        )
     }
 
-    pub(in crate::basis::nest) fn close(&mut self) {
-        self.explicitly_closed = true;
+    pub(super) fn admits(&self, retained: usize) -> bool {
+        !self.closed && self.removing < retained
     }
 
-    /// Add a further View, not a replacement for an emptied original Memo.
-    pub(in crate::basis::nest) fn retain(&mut self) -> Result<(), Error> {
-        if self.phase() != MemoPhase::Open {
-            return Err(Error::Shut);
-        }
-        self.not_removing += 1;
-        self.retained += 1;
-        Ok(())
+    pub(super) fn begin_removal(&mut self, retained: usize) {
+        assert!(self.removing < retained);
+        self.removing += 1;
     }
 
-    pub(in crate::basis::nest) fn begin_removal(&mut self) {
-        assert!(self.not_removing > 0 && self.not_removing <= self.retained);
-        self.not_removing -= 1;
-    }
-
-    pub(in crate::basis::nest) fn settle(&mut self) {
-        assert!(
-            self.retained > self.not_removing,
-            "an original Removing view"
-        );
-        self.retained -= 1;
-    }
-
-    pub(in crate::basis::nest) fn admits_project(&self) -> bool {
-        self.phase() == MemoPhase::Open
+    pub(super) fn settle(&mut self) {
+        self.removing = self
+            .removing
+            .checked_sub(1)
+            .expect("original Removing View");
     }
 }
 
 impl Memo {
-    pub(crate) fn admits_project(&self) -> bool {
-        self.views.admits_project()
+    pub(super) fn view_counts(&self) -> (usize, usize) {
+        self.gate.counts(self.views.len())
     }
 
-    pub(crate) fn relation(&self) -> MemoObservation {
+    pub(super) fn begin_removal(&mut self) {
+        self.gate.begin_removal(self.views.len())
+    }
+
+    pub(super) fn settle_view(&mut self, id: ViewId, next: Option<ViewId>) {
+        self.gate.settle();
+        self.views.unlink(id, next);
+    }
+
+    pub(crate) fn admits_project(&self) -> bool {
+        self.gate.admits(self.views.len())
+    }
+
+    /// All Views admit the same byte interval. The head remains retained
+    /// through Removing, and the last unlink retires this Memo in the same Turn.
+    pub(super) fn target(&self, index: &super::ViewIndex) -> cell::Slice {
+        index.slice(self.views.head().expect("retained Memo has a View"))
+    }
+
+    pub(super) fn relation(&self, index: &super::ViewIndex) -> MemoObservation {
         MemoObservation {
             id: self.id,
             placement: self.placement,
             range: self.range,
-            target: self.target,
+            target: self.target(index),
         }
     }
 }
@@ -290,6 +261,10 @@ impl Region for Memo {
     fn key(&self) -> Key<NestId> {
         self.id.0
     }
+}
+
+impl Ranged for Memo {
+    type Coordinate = NestAddress;
 
     fn range(&self) -> NestRange {
         self.range
@@ -326,7 +301,7 @@ impl MemoIndex {
     }
 
     pub(crate) fn close(&mut self, id: MemoId) -> Result<(), Error> {
-        self.original_mut(id)?.views.close();
+        self.original_mut(id)?.gate.close();
         Ok(())
     }
 
@@ -334,8 +309,8 @@ impl MemoIndex {
         self.regions.next_retirement().map(|memo| memo.id)
     }
 
-    pub(crate) fn at(&self, address: NestAddress) -> Option<MemoObservation> {
-        self.regions.containing(address).map(Memo::relation)
+    pub(super) fn at(&self, address: NestAddress) -> Option<&Memo> {
+        self.regions.containing(address)
     }
 
     pub(crate) fn first_in(&self, span: SpanId, range: NestRange) -> Option<MemoId> {
@@ -363,14 +338,19 @@ impl MemoIndex {
         self.regions.original_mut(id.0)
     }
 
-    pub(in crate::basis::nest) fn settle(&mut self, id: MemoId) {
-        let original = self.original(id).expect("retained Memo");
-        assert_eq!(original.views.phase(), MemoPhase::Settled);
+    pub(in crate::basis::nest) fn settle(
+        &mut self,
+        id: MemoId,
+    ) -> Option<super::recovery::OriginSlot> {
+        let original = self.original_mut(id).expect("retained Memo");
+        assert_eq!(original.view_counts(), (0, 0));
         assert!(
             original.views.head().is_none(),
             "every original View unlinked"
         );
+        let origin = original.origin.take();
         self.regions.remove(id.0);
+        origin
     }
 }
 
@@ -380,7 +360,11 @@ impl NestStorage {
     pub fn observe_memo(&self, id: MemoId) -> Result<MemoObservation, Error> {
         self.state.acquire(|state| {
             state.nest(id.nest())?;
-            Ok(state.address.memos.original(id)?.relation())
+            Ok(state
+                .address
+                .memos
+                .original(id)?
+                .relation(&state.view_index))
         })?
     }
 }
@@ -490,7 +474,11 @@ impl crate::basis::nest::NestLocator<'_> {
         let nest = self.id();
         self.slot.state.acquire(|state| {
             state.nest(nest)?;
-            Ok(state.address.memos.at(address))
+            Ok(state
+                .address
+                .memos
+                .at(address)
+                .map(|memo| memo.relation(&state.view_index)))
         })?
     }
 }

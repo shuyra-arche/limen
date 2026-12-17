@@ -102,7 +102,7 @@ impl Flat {
                 let permit = release.resolve(held, issue, self.id)?;
                 let state = self.locked(held)?;
                 let extent = state.original(boundary.held)?.range;
-                let role = permit.role();
+                let role = permit.role_in(self.id, extent)?;
                 if !matches!(
                     role,
                     RecoveryRole::CurrentRelease | RecoveryRole::SettlementRelease
@@ -111,7 +111,6 @@ impl Flat {
                 {
                     return Err(Error::Scope);
                 }
-                self.check_recovery_role_locked(held, release, role, extent)?;
                 self.release_resident(
                     held,
                     cell,
@@ -281,7 +280,8 @@ impl Flat {
     ) -> Result<(&'static FlatRetirement, &'static CellReturn), Error> {
         self.slot.state.acquire(|state| {
             state.check_instance(self.id)?;
-            let owner = state.recovery_return()?;
+            state.source()?;
+            let owner = state.instance()?.retirement;
             let prepaid = state.original(at)?.cell.prepaid_return();
             Ok((owner, prepaid.unwrap_or(owner.recovery_returns())))
         })?
@@ -300,7 +300,7 @@ impl Flat {
             return Err(Error::Scope);
         }
         let expected = original.cell.prepaid_return();
-        let receiver = expected.unwrap_or(state.recovery_return()?.recovery_returns());
+        let receiver = expected.unwrap_or(state.instance()?.retirement.recovery_returns());
         if !core::ptr::eq(receiver, returning) {
             return Err(Error::Scope);
         }

@@ -189,7 +189,7 @@ impl Prepared {
                 Link::Unit { units, unit, slot }
             }
             Self::Pend(prepared) => {
-                Link::Pend(prepared.publish(grant.expect("original Shut observation use")))
+                Link::Pend(prepared.publish(held, grant.expect("original Shut observation use")))
             }
             Self::Nest(source) => Link::Nest {
                 source,

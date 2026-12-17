@@ -3,12 +3,13 @@ pub mod delivery;
 pub(crate) mod fault;
 pub(crate) mod request;
 mod view;
-use super::{
-    Error, NestStorage, Phase, SpanId, SpanPhase,
-    bond::{Bond, RecoveryExtent},
+use super::{Error, NestStorage, Phase, SpanId, SpanPhase, bond::Bond};
+use crate::basis::{
+    cell::Rights,
+    correspondence::MappedPage,
+    flat::{FlatId, HeldAt, Publication},
+    pend,
 };
-use crate::basis::pend;
-use crate::basis::{cell::Rights, flat::FlatId};
 pub use delivery::FaultNotice;
 use limen_treaty::model::PageRange;
 pub use request::{
@@ -20,7 +21,8 @@ pub use request::{
 /// prepaid storage. Neither is an address reservation or a native effect.
 pub(crate) struct RecoveryState {
     pub(super) sources: &'static mut [Option<Bond<pend::RegisteredUse>>],
-    requests: &'static mut [request::Entry],
+    requests: &'static mut [request::Position],
+    origins: &'static mut [Option<Origin>],
 }
 
 impl RecoveryState {
@@ -28,9 +30,56 @@ impl RecoveryState {
         Self {
             sources: &mut [],
             requests: &mut [],
+            origins: &mut [],
         }
     }
 }
+
+/// Only the original Memo owns this position. Keeping the slot private
+/// and linear ties every read and release to an exact live Memo generation.
+pub(super) struct OriginSlot(usize);
+
+#[derive(Clone, Copy)]
+struct Origin {
+    held: HeldAt,
+    publication: Publication,
+}
+
+impl RecoveryState {
+    pub(crate) fn has_memo_origin_capacity(&self) -> bool {
+        self.origins.iter().any(Option::is_none)
+    }
+
+    pub(super) fn release_origin(&mut self, slot: OriginSlot) {
+        self.origins[slot.0].take().expect("retained Memo origin");
+    }
+}
+
+impl super::State {
+    fn bind_origin(&mut self, memo: super::MemoId, input: RecoveryInput) {
+        let owner = self.address.memos.original_mut(memo).expect("new Memo");
+        assert!(owner.origin.is_none());
+        let (index, slot) = self
+            .recovery
+            .origins
+            .iter_mut()
+            .enumerate()
+            .find(|(_, slot)| slot.is_none())
+            .expect("prepaid Memo origin");
+        *slot = Some(Origin {
+            held: input.held,
+            publication: input.publication,
+        });
+        owner.origin = Some(OriginSlot(index));
+    }
+
+    pub(crate) fn content_origin(&self, memo: super::MemoId) -> Option<(HeldAt, Publication)> {
+        let slot = self.address.memos.original(memo).ok()?.origin.as_ref()?;
+        let origin = self.recovery.origins[slot.0].expect("retained Memo origin");
+        Some((origin.held, origin.publication))
+    }
+}
+
 pub struct RecoveryStorage<const N: usize>([Option<Bond<pend::RegisteredUse>>; N]);
 impl<const N: usize> RecoveryStorage<N> {
     pub const fn new() -> Self {
@@ -77,7 +126,7 @@ impl super::State {
     pub(crate) fn checked_recovery_extent(
         &self,
         terms: RecoveryAddress,
-    ) -> Result<(Bond, RecoveryExtent), Error> {
+    ) -> Result<(Bond, MappedPage), Error> {
         let nest = terms.deck.nest();
         if terms.span.0.scope() != nest {
             return Err(Error::Scope);
@@ -99,7 +148,11 @@ impl super::State {
         if !source.ceiling.covers(terms.access) {
             return Err(Error::Scope);
         }
-        let extent = RecoveryExtent::resolve(span.range, terms.address, source.source)?;
+        let extent = source
+            .source
+            .coordinates
+            .locate(span.range, terms.address)
+            .ok_or(Error::Scope)?;
         Ok((source, extent))
     }
 }
@@ -118,7 +171,7 @@ impl crate::basis::nest::NestLocator<'_> {
                 .map(|r| RecoveryObservation {
                     span: r.id,
                     flat: r.source.flat_id(),
-                    pages: r.source.pages(),
+                    pages: r.source.coordinates.pages,
                     ceiling: r.ceiling,
                 }))
         })?

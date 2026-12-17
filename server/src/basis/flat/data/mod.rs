@@ -27,7 +27,7 @@ pub(in crate::basis) use confirmation::IssueSeal as EvidenceIssueSeal;
 pub use confirmation::{ContentConfirmation, ContentConfirmationReceipt};
 pub(in crate::basis) use construction::FoundingSeal;
 pub use construction::{RecoverableConstruction, RecoverableObject};
-pub(super) use contract::{DELETE_POSITION, RecoveryContract};
+pub(super) use contract::{DELETE_POSITION, Source};
 pub use contract::{
     RECOVERY_ROLE_COUNT, RecoveryConsent, RecoveryHolding, RecoveryIssue, RecoveryIssuer,
     RecoveryOffer, RecoveryPermit, RecoveryReceiver, RecoveryReference, RecoveryRole,

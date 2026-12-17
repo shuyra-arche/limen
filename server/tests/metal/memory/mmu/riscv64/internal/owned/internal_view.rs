@@ -434,6 +434,8 @@ pub(super) fn check(
             .unwrap();
         let mapped_view =
             unsafe { owner.map(Placement::Standalone, address, &PRIMARY, access, Fast) }.unwrap();
+        let relation = owner.nest().observe_memo(mapped_view.memo()).unwrap();
+        assert_eq!(relation.target.bytes, bytes);
         let inline = mapped_view;
         assert_eq!(
             unsafe { owner.advance_view(inline, Fast) },
@@ -622,6 +624,9 @@ pub(super) fn check(
                     .next_memo_view(mapped_view.memo(), Some(additional)),
                 Ok(None)
             );
+            // The first View has retired and the survivor widened its access.
+            // Its current Use must still identify the original Cell bytes.
+            assert_eq!(owner.nest().observe_memo(mapped_view.memo()), Ok(relation));
             check_unproject(owner, additional, grant, admin, deck_supply);
             assert_eq!(
                 owner.nest().memo_view_counts(mapped_view.memo()),
@@ -631,9 +636,8 @@ pub(super) fn check(
                 owner
                     .nest()
                     .locate(owner.id())
-                    .memo_at(limen_server::basis::nest::logical_address(address))
-                    .map(|observed| observed.map(|relation| relation.id)),
-                Ok(Some(mapped_view.memo()))
+                    .memo_at(limen_server::basis::nest::logical_address(address)),
+                Ok(Some(relation))
             );
             assert_eq!(RECEIPT.observe(mapped_view.memo()), Ok(None));
             assert!(matches!(

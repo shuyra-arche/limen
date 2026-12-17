@@ -63,7 +63,7 @@ impl Source {
         match self {
             Self::Private => Source::Private,
             Self::Origin(origin) => Source::Origin(*origin),
-            Self::Derived(parent) => Source::Derived(parent.reference.locator()),
+            Self::Derived(parent) => Source::Derived(parent.branch),
         }
     }
 
@@ -76,7 +76,7 @@ impl Source {
 
     pub(super) fn parent(&self) -> Option<PendLocator> {
         match self {
-            Self::Derived(parent) => Some(parent.reference.locator()),
+            Self::Derived(parent) => Some(parent.branch),
             _ => None,
         }
     }
@@ -98,6 +98,7 @@ pub(super) struct Node {
 
 pub(super) struct State {
     holdings: Holdings,
+    pub(super) observations: usize,
     pub(super) branch: Branch,
 }
 
@@ -109,6 +110,7 @@ impl Node {
             ancestry,
             state: TurnLock::new(State {
                 holdings: Holdings::Held(NonZeroUsize::MIN),
+                observations: 0,
                 branch: Branch::new(parent_indexed),
             }),
         }
@@ -183,7 +185,7 @@ impl<'a> NodeAccess<'a> {
     }
 
     pub(super) fn can_reclaim(&self) -> bool {
-        self.state.branch.can_reclaim()
+        self.state.observations == 0 && self.state.branch.can_reclaim()
     }
 
     pub(super) fn settlement(&self) -> Source<ParentLocator> {

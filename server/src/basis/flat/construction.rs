@@ -1,8 +1,8 @@
 //! Construction and reuse of an original Flat generation.
 use super::{
-    Contract, Error, Flat, FlatDelete, FlatId, FlatIssuer, FlatRetirement, FlatStorage, Generation,
-    Instance, Lifecycle, PageCount, PageOffset, PageRange, PageSize, SlotIndex, SlotStorage, State,
-    TurnLock, TurnMode, TurnWorkspace,
+    Error, Flat, FlatDelete, FlatId, FlatIssuer, FlatRetirement, FlatStorage, Generation, Instance,
+    Lifecycle, PageCount, PageOffset, PageRange, PageSize, RecoveryConsent, SlotIndex, SlotStorage,
+    Source, State, TurnLock, TurnMode, TurnWorkspace,
 };
 use crate::{
     basis::cage::{Directory, ObjectSlot, Published, ReturnedObject},
@@ -220,14 +220,13 @@ impl FlatStorage {
         retirement.preflight_publication(held)?;
         let state = held.access(&self.state).expect("original Flat slot");
         let id = self.next_identity(state)?;
-        self.install(state, id, Contract::Ordinary);
         let flat = Flat {
             id,
             pages,
             granule,
             slot: self,
         };
-        let delete = retirement.publish(held, &flat);
+        let delete = flat.install(held, retirement, None);
         Ok(FlatObject { flat, delete })
     }
 
@@ -244,17 +243,32 @@ impl FlatStorage {
             generation,
         })
     }
+}
 
-    pub(super) fn install(&self, state: &mut State, id: FlatId, contract: Contract) {
-        assert_eq!(self.next_identity(state), Ok(id));
+impl Flat {
+    /// Publish the original Flat and its unique DELETE owner together.
+    /// A source brings its independently consented DELETE grant. The
+    /// dedicated receiver, supply and identity are checked before commit.
+    pub(super) fn install(
+        &self,
+        held: &mut TurnAccess<'_>,
+        retirement: &'static FlatRetirement,
+        content: Option<(Source, RecoveryConsent)>,
+    ) -> FlatDelete {
+        let state = held.access(&self.slot.state).expect("original Flat slot");
+        assert_eq!(self.slot.next_identity(state), Ok(self.id));
         assert!(state.slots.is_empty());
         if state.instance.is_some() {
-            state.slots.recycle(id);
+            state.slots.recycle(self.id);
         }
+        let (source, delete) = content.unzip();
         state.instance = Some(Instance {
-            id,
+            id: self.id,
             lifecycle: Lifecycle::Living,
-            contract,
+            retirement,
+            source,
+            span: None,
         });
+        retirement.publish(held, self, delete)
     }
 }

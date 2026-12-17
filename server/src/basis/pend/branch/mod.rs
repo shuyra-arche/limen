@@ -15,7 +15,7 @@ mod tests;
 
 #[cfg(test)]
 use super::{BranchRevoker, CHAIN_TURNS, DeliveryMode, HoldingAccess, PendPool};
-use super::{Error, PendId, PendLocator, dependency::NodeAccess, reference::PendRef};
+use super::{Error, PendId, PendLocator, dependency::NodeAccess};
 use crate::utils::sync::treaty::TurnAccess;
 #[cfg(test)]
 use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
@@ -25,17 +25,17 @@ pub(crate) const MAX_DEPTH: usize = 4;
 const CHILDREN: usize = 4;
 const USES: usize = 4;
 
-/// A child owns this reference until its original parent relation settles,
-/// even after revocation has detached the parent's discovery edge.
+/// The parent counts this dependency until the child detaches from the
+/// Pool, even after revocation has removed the discovery edge.
 pub(super) struct Parent {
-    pub(super) reference: PendRef,
+    pub(super) branch: PendLocator,
     pub(super) ordinal: u64,
 }
 
 impl Parent {
     pub(super) fn locator(&self, indexed: bool) -> ParentLocator {
         ParentLocator {
-            branch: self.reference.locator(),
+            branch: self.branch,
             ordinal: self.ordinal,
             indexed,
         }
@@ -161,7 +161,7 @@ impl Child {
         let index = parent.get(held)?.children().prepare()?;
         parent.check_edge_supply(held, 1)?;
         let edge = Parent {
-            reference: PendRef::retain(parent, held)?,
+            branch: parent,
             ordinal: index.ordinal,
         };
         Ok((edge, Self { parent, index }))

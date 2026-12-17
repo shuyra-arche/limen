@@ -57,7 +57,7 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         let bytes = metal::memory::mmu::internal::PAGE_BYTES;
         if !range.start().get().is_multiple_of(bytes)
             || !range.length().get().is_multiple_of(bytes)
-            || window.granule().get() != bytes
+            || window.coordinates().granule.get() != bytes
             || !self.usage.supports_user_window(ranges)
             || !self.usage.admits_span(ranges, mode).map_err(Error::Table)?
         {
@@ -279,7 +279,7 @@ impl super::Custody<'_, '_> {
         mode: TurnMode,
     ) -> Result<SpanId, Error> {
         self.check_span_reservation(range)?;
-        if window.granule().get() != metal::memory::mmu::internal::PAGE_BYTES {
+        if window.coordinates().granule.get() != metal::memory::mmu::internal::PAGE_BYTES {
             return Err(Error::Scope);
         }
         let source = window

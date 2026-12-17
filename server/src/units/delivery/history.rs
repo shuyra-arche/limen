@@ -4,7 +4,7 @@ use super::{Domain, Role};
 use crate::{
     basis::{
         cage::LocalReceive,
-        pend::{RegisteredUse, Registration, UseTarget},
+        pend::{self, RegisteredUse, Registration, UseTarget},
         unit::ExecutionBindingId,
     },
     units::request::{Rejection, reject_pend},
@@ -162,18 +162,29 @@ impl<const H: usize> Directory<H> {
         if registration.retains_grant()? {
             return Ok(false);
         }
+        let current = |state: &State<H>| {
+            let entry = &state.entries[slot];
+            entry.generation == generation
+                && entry.state.as_ref().is_some_and(|r| {
+                    r.original == original && r.registration.locator() == registration
+                })
+        };
         let mut work = TurnWorkspace::<3>::new();
         let mut pins = [None];
         let mut plan = work.plan_with_pins(&mut pins);
         plan.include(&self.0);
-        registration.plan_retirement(&mut plan)?;
+        if let Err(error) = registration.plan_retirement(&mut plan) {
+            // Forget or another reaper can unregister the sampled edge and
+            // return its Pend before planning. Only the directory can prove
+            // that this exact obligation is already gone.
+            drop(plan);
+            if error == pend::Error::Receiver && !self.0.acquire(|s| current(s))? {
+                return Ok(false);
+            }
+            return Err(error);
+        }
         plan.acquire(TurnMode::Slow, |held| {
-            let e = &held.access(&self.0).unwrap().entries[slot];
-            if e.generation != generation
-                || !e.state.as_ref().is_some_and(|r| {
-                    r.original == original && r.registration.locator() == registration
-                })
-            {
+            if !current(held.access(&self.0).unwrap()) {
                 return Ok(false);
             }
             self.remove(held, slot, registration)?;

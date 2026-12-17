@@ -87,7 +87,7 @@ impl NestLocator<'static> {
             if memo.retirement.map(ptr::from_ref) != retirement.map(ptr::from_ref) {
                 return Err(Error::Busy);
             }
-            let last = memo.views.counts().1 == 1;
+            let last = memo.views.len() == 1;
             if state.view_grants(id)? != grants {
                 return Err(Error::Busy);
             }
@@ -143,9 +143,8 @@ impl NestLocator<'static> {
             }
             let state = held.access(binding.state()).expect("original Nest");
             state.unlink_view(id);
-            if last {
-                state.recovery.settle_memo_origin(memo_id);
-                state.address.memos.settle(memo_id);
+            if last && let Some(origin) = state.address.memos.settle(memo_id) {
+                state.recovery.release_origin(origin);
             }
             if let Some((ticket, receiver)) = protect_result {
                 receiver.complete(held, ticket, ProtectOutcome::Withdrawn(ticket));

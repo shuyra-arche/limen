@@ -55,7 +55,7 @@ impl MemoSource for Publish {
         }
         let (source, extent) = state.checked_recovery_extent(request.terms)?;
         if let Some(memo) = self.existing {
-            if recovery.content_origin(memo) != Some((self.input.held, self.input.publication)) {
+            if state.content_origin(memo) != Some((self.input.held, self.input.publication)) {
                 return Err(Error::Conflict);
             }
         } else if !recovery.has_memo_origin_capacity() {
@@ -108,18 +108,20 @@ impl MemoSource for ResidentPage<'_> {
         target: NestRange,
         region: Slice,
     ) -> Result<(), Error> {
-        if self.granule().get() != metal::memory::mmu::internal::PAGE_BYTES {
+        let coordinates = self.coordinates();
+        let size = coordinates.granule.get();
+        if size != metal::memory::mmu::internal::PAGE_BYTES
+            || !span.covers(target)
+            || !span.start().get().is_multiple_of(size)
+        {
             return Err(Error::Scope);
         }
-        let selected = crate::basis::nest::relative_source_range(span, target, self.granule())?;
-        ResidentPage::validate(
-            self,
-            held,
-            metal::model::ByteLength::new(span.length().get()),
-            selected,
-            region,
-        )
-        .map_err(Error::Flat)
+        let selected = coordinates
+            .locate(span, target.start())
+            .filter(|page| page.range == target)
+            .ok_or(Error::Flat(crate::basis::flat::Error::Scope))?;
+        self.validate_page(held, selected.offset, region)
+            .map_err(Error::Flat)
     }
 }
 

@@ -1,6 +1,7 @@
 //! Original participant custody and prepaid outcome of a maintenance receiver.
 mod effect;
 mod settlement;
+use crate::utils::identity::treaty::Outcome;
 use effect::{COMPLETED, READY};
 
 use core::{
@@ -249,67 +250,68 @@ impl<const N: usize> Settlement<N> {
     }
 }
 
-enum Position<const N: usize> {
-    Empty,
+// The original UseIds already identify this position. The only observers
+// are protected reads. The executor keeps its own independent effect word.
+type Position<const N: usize> = Outcome<Access<N>, Receipt<N>>;
+
+enum Access<const N: usize> {
     Prepared(Work<IssuedUse, N>),
     Accepted(Work<AdoptedUse, N>),
-    Settled(Receipt<N>),
 }
 
-impl<const N: usize> Position<N> {
-    fn ids(&self) -> Option<[UseId; N]> {
+impl<const N: usize> Access<N> {
+    fn ids(&self) -> [UseId; N] {
         match self {
-            Self::Prepared(work) => Some(work.uses.each_ref().map(IssuedUse::id)),
-            Self::Accepted(work) => Some(work.uses.each_ref().map(AdoptedUse::id)),
-            _ => None,
+            Self::Prepared(work) => work.uses.each_ref().map(IssuedUse::id),
+            Self::Accepted(work) => work.uses.each_ref().map(AdoptedUse::id),
         }
     }
 
-    fn slices(&self) -> Option<[ObservedSlice; N]> {
-        match self {
-            Self::Prepared(work) => Some(array::from_fn(|index| {
-                Side {
-                    slot: work.slots[index],
-                    physical: work.uses[index].spec(),
-                }
-                .slice()
-            })),
-            Self::Accepted(work) => Some(array::from_fn(|index| {
-                Side {
-                    slot: work.slots[index],
-                    physical: work.uses[index].spec(),
-                }
-                .slice()
-            })),
-            _ => None,
-        }
+    fn slices(&self) -> [ObservedSlice; N] {
+        array::from_fn(|index| {
+            let (slot, physical) = match self {
+                Self::Prepared(work) => (work.slots[index], work.uses[index].spec()),
+                Self::Accepted(work) => (work.slots[index], work.uses[index].spec()),
+            };
+            Side { slot, physical }.slice()
+        })
     }
 
-    fn settlement(&self) -> Option<Settlement<N>> {
-        match self {
-            Self::Prepared(work) => Some(Settlement {
-                sides: array::from_fn(|index| SettlementSide {
-                    slot: work.slots[index],
-                    round: work.uses[index].round(),
-                    access: work.uses[index].id(),
-                }),
-                registrations: None,
-            }),
-            Self::Accepted(work) => Some(Settlement {
-                sides: array::from_fn(|index| SettlementSide {
-                    slot: work.slots[index],
-                    round: work.uses[index].round(),
-                    access: work.uses[index].id(),
-                }),
-                registrations: Some(work.uses.each_ref().map(AdoptedUse::registration)),
-            }),
-            _ => None,
+    fn settlement(&self) -> Settlement<N> {
+        let sides = array::from_fn(|index| {
+            let (slot, round, access) = match self {
+                Self::Prepared(work) => (
+                    work.slots[index],
+                    work.uses[index].round(),
+                    work.uses[index].id(),
+                ),
+                Self::Accepted(work) => (
+                    work.slots[index],
+                    work.uses[index].round(),
+                    work.uses[index].id(),
+                ),
+            };
+            SettlementSide {
+                slot,
+                round,
+                access,
+            }
+        });
+        let registrations = match self {
+            Self::Prepared(_) => None,
+            Self::Accepted(work) => Some(work.uses.each_ref().map(AdoptedUse::registration)),
+        };
+        Settlement {
+            sides,
+            registrations,
         }
     }
+}
 
-    fn receipt(&self, uses: [UseId; N]) -> Option<Receipt<N>> {
-        match self {
-            Self::Settled(receipt) if receipt.sides.map(|side| side.access) == uses => {
+impl<const N: usize> Receipt<N> {
+    fn read(position: &Position<N>, uses: [UseId; N]) -> Option<Self> {
+        match position {
+            Position::Ready(receipt) if receipt.sides.map(|side| side.access) == uses => {
                 Some(*receipt)
             }
             _ => None,
@@ -326,7 +328,7 @@ pub(super) struct Operation<const N: usize> {
 impl<const N: usize> Operation<N> {
     pub(super) const fn new() -> Self {
         Self {
-            position: TurnLock::new(Position::Empty),
+            position: TurnLock::new(Position::Vacant),
             effect: AtomicU8::new(READY),
         }
     }
@@ -349,7 +351,7 @@ impl<const N: usize> Operation<N> {
         rights: [Rights; N],
         receiver: CareReceiver,
     ) -> Result<[UseId; N], Error> {
-        if !matches!(self.position(held), Position::Empty) {
+        if !matches!(self.position(held), Position::Vacant) {
             return Err(Error::Conflict);
         }
         usage::check_distinct(&cells)?;
@@ -368,22 +370,24 @@ impl<const N: usize> Operation<N> {
         });
         let ids = uses.each_ref().map(IssuedUse::id);
         self.effect.store(READY, Relaxed);
-        *self.position(held) = Position::Prepared(Work {
+        *self.position(held) = Position::Pending(Access::Prepared(Work {
             slots: sides.map(|side| side.slot),
             uses,
-        });
+        }));
         Ok(ids)
     }
 
     pub(super) fn observe(&self) -> Result<Option<[UseId; N]>, Error> {
-        Ok(self.position.acquire(|position| position.ids())?)
+        Ok(self
+            .position
+            .acquire(|position| position.pending().map(Access::ids))?)
     }
 
     pub(super) fn original_operation(&self, access: UseId) -> Result<[UseId; N], Error> {
         self.position.acquire(|position| {
             let ids = match position {
-                Position::Settled(receipt) => receipt.sides.map(|side| side.access),
-                _ => position.ids().ok_or(Error::Gone)?,
+                Position::Ready(receipt) => receipt.sides.map(|side| side.access),
+                _ => position.pending().ok_or(Error::Gone)?.ids(),
             };
             ids.contains(&access).then_some(ids).ok_or(Error::Scope)
         })?
@@ -391,16 +395,17 @@ impl<const N: usize> Operation<N> {
 
     pub(super) fn slices(&self, uses: [UseId; N]) -> Result<[ObservedSlice; N], Error> {
         self.position.acquire(|position| {
-            if position.ids().ok_or(Error::Gone)? != uses {
+            let access = position.pending().ok_or(Error::Gone)?;
+            if access.ids() != uses {
                 return Err(Error::Scope);
             }
-            position.slices().ok_or(Error::Gone)
+            Ok(access.slices())
         })?
     }
 
     fn access_for_registration(&self, original: Registration) -> Result<Option<UseId>, Error> {
         Ok(self.position.acquire(|position| match position {
-            Position::Accepted(work) => work
+            Position::Pending(Access::Accepted(work)) => work
                 .uses
                 .iter()
                 .find(|access| access.registration() == original)
@@ -412,13 +417,13 @@ impl<const N: usize> Operation<N> {
     pub(super) fn receipt(&self, uses: [UseId; N]) -> Result<Option<CareOutcome>, Error> {
         Ok(self
             .position
-            .acquire(|position| position.receipt(uses).map(|receipt| receipt.outcome))?)
+            .acquire(|position| Receipt::read(position, uses).map(|receipt| receipt.outcome))?)
     }
 
     pub(super) fn acknowledge(&self, uses: [UseId; N]) -> Result<(), Error> {
         self.position.acquire(|position| {
-            position.receipt(uses).ok_or(Error::Scope)?;
-            *position = Position::Empty;
+            Receipt::read(position, uses).ok_or(Error::Scope)?;
+            assert!(position.forget(|_| None));
             Ok(())
         })?
     }
@@ -430,7 +435,7 @@ impl<const N: usize> Operation<N> {
         matches: impl FnOnce([History; N]) -> bool,
     ) -> Result<bool, Error> {
         self.position.acquire(|position| {
-            let Some(receipt) = position.receipt(uses) else {
+            let Some(receipt) = Receipt::read(position, uses) else {
                 return Ok(false);
             };
             if !matches(receipt.sides) {
@@ -451,17 +456,20 @@ impl<const N: usize> Operation<N> {
         receiver: CareReceiver,
     ) -> Result<(), Error> {
         let position = self.position(held);
-        if position.ids().ok_or(Error::Gone)? != uses {
+        let access = position.pending().ok_or(Error::Gone)?;
+        if access.ids() != uses {
             return Err(Error::Scope);
         }
-        let Position::Prepared(work) = position else {
+        let Access::Prepared(work) = access else {
             return Err(Error::Conflict);
         };
         let slots = work.slots;
         for (slot, cell) in slots.into_iter().zip(cells) {
             slot.check_receiver(held, cell, Some(receiver))?;
         }
-        let Position::Prepared(work) = mem::replace(self.position(held), Position::Empty) else {
+        let Position::Pending(Access::Prepared(work)) =
+            mem::replace(self.position(held), Position::Vacant)
+        else {
             unreachable!("preflighted receiver");
         };
         let uses = match usage::accept_all(held, cells, work.uses) {
@@ -469,17 +477,17 @@ impl<const N: usize> Operation<N> {
             Err((error, uses)) => {
                 // Custody only moved into this protected local operation.
                 // Restore the original receiver before releasing its Turn.
-                *self.position(held) = Position::Prepared(Work {
+                *self.position(held) = Position::Pending(Access::Prepared(Work {
                     slots: work.slots,
                     uses,
-                });
+                }));
                 return Err(error.into());
             }
         };
-        *self.position(held) = Position::Accepted(Work {
+        *self.position(held) = Position::Pending(Access::Accepted(Work {
             slots: work.slots,
             uses,
-        });
+        }));
         Ok(())
     }
 }

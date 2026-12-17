@@ -65,29 +65,23 @@ pub(crate) struct Registration {
     target: UseTarget,
 }
 
-/// A use preflighted together with its real resource-owned retention.
-/// Dropping a rejected preparation returns the reference without publishing.
+/// A preflight pins the candidate until publication or rejection. No
+/// accepted edge exists yet, so it cannot protect the original storage.
 pub(crate) struct PreparedUse {
     reference: PendRef,
     position: index::Position,
     target: UseTarget,
 }
 
-/// The accepted resource record owns the original storage contribution.
-/// Discovery copies only the exact registration identity.
-pub(crate) struct RegisteredUse {
-    reference: PendRef,
-    ordinal: u64,
-    target: UseTarget,
-}
+/// The owner keeps a linear record of its exact edge. The edge itself
+/// prevents reclamation through handoff and until exact unregister. A
+/// stale owner cannot access a Node without planning its publication.
+#[must_use]
+pub(crate) struct RegisteredUse(Registration);
 
 impl RegisteredUse {
     pub(crate) fn locator(&self) -> Registration {
-        Registration {
-            branch: self.reference.locator(),
-            ordinal: self.ordinal,
-            target: self.target,
-        }
+        self.0
     }
 }
 
@@ -127,11 +121,13 @@ impl PreparedUse {
             .expect("checked group edge supply in the same Turn");
         let mut record = branch.get(held).expect("preflighted branch");
         let ordinal = record.uses().insert(self.position, self.target, material);
-        RegisteredUse {
-            reference: self.reference,
+        // The index now owns the obligation. Release the preparation's
+        // counted borrow before leaving this Turn.
+        RegisteredUse(Registration {
+            branch,
             ordinal,
             target: self.target,
-        }
+        })
     }
 }
 
@@ -140,8 +136,8 @@ impl Registration {
         self.branch.id()
     }
 
-    /// Check external holdings on the original branch, independently of
-    /// this registration's storage contribution. Descendants have their own grants.
+    /// Check external holdings independently of this accepted use.
+    /// Descendants have their own grants.
     pub(crate) fn retains_grant(self) -> Result<bool, Error> {
         self.branch.retains_grant()
     }
