@@ -43,6 +43,17 @@ impl<M: TableMaterial> Control<M> {
         }
     }
 
+    /// The processor of the original exclusive control, including while
+    /// a switch is unconfirmed. This does not attest a current Context.
+    pub fn processor(&self) -> Option<usize> {
+        match self.position.as_ref()? {
+            Position::Unbound(control, _) | Position::Binding(control, _) => {
+                Some(control.processor())
+            }
+            Position::Bound(root) => Some(root.scope.local().ok()?.control.processor()),
+        }
+    }
+
     pub fn idle_context(&self) -> Option<Context> {
         match self.position.as_ref()? {
             Position::Unbound(control, None) => control.current(),

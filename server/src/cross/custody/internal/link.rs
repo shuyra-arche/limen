@@ -384,27 +384,14 @@ impl Binding {
     }
 }
 
-pub(crate) enum Gate {
+enum Gate {
     Open,
     Retained,
     DrainView(crate::basis::nest::ViewId),
     Closed,
 }
-pub(crate) struct Association {
-    binding: Binding,
-    processor: usize,
-}
-impl Association {
-    pub(crate) fn deck(&self) -> DeckId {
-        self.binding.deck()
-    }
-    pub(crate) fn binding(&self) -> DeckLocator {
-        self.binding.logical
-    }
-    pub(crate) fn execution_binding(&self) -> Binding {
-        self.binding
-    }
-    pub(crate) fn claim(
+impl Binding {
+    fn claim(
         nest: &'static crate::basis::nest::NestStorage,
         id: DeckId,
         source: &'static Source,
@@ -436,13 +423,7 @@ impl Association {
             ) else {
                 unreachable!()
             };
-            receive(
-                Self {
-                    binding: original,
-                    processor,
-                },
-                tree,
-            );
+            receive(original, tree);
             held.access(logical.state()).expect("Nest").attach_link(
                 position,
                 original.link(),
@@ -451,47 +432,36 @@ impl Association {
             Ok(())
         })?
     }
-    pub(crate) fn observe<R>(&self, native: impl FnOnce() -> R) -> Result<(Phase, R), Error> {
-        self.binding.logical.state().acquire(|state| {
-            state.link(self.binding.link())?;
-            Ok((state.deck(self.deck())?.phase(), native()))
-        })?
-    }
-    pub(crate) fn return_tree(
-        &self,
-        tree: impl FnOnce() -> QualifiedRoot<CellPage>,
-    ) -> Result<(), Error> {
-        let logical = self.binding.logical;
-        let original = self.binding;
+    fn return_tree(self, control: &mut NativeControl<CellPage>) -> Result<(), Error> {
+        let processor = control.processor().ok_or(Error::Scope)?;
         let mut space = TurnWorkspace::<3>::new();
         let mut plan = space.plan();
-        self.binding.plan(&mut plan)?;
+        self.plan(&mut plan)?;
         plan.acquire(TurnMode::Fast, |held| {
-            let position = held.access(logical.state()).expect("Nest").link(original.link())?.0;
-            let residence = &mut original.state(held)?.residence;
-            if !matches!(residence, Residence::Starting(p) | Residence::Withdrawing(p) if *p == self.processor) {
+            let position = held.access(self.logical.state()).expect("Nest").link(self.link())?.0;
+            let residence = &mut self.state(held)?.residence;
+            if !matches!(residence, Residence::Starting(p) | Residence::Withdrawing(p) if *p == processor) {
                 return Err(Error::State);
             }
-            *residence = Residence::Returned(tree());
-            held.access(logical.state()).expect("Nest").detach_link(position,original.link());
+            *residence = Residence::Returned(control.take_tree());
+            held.access(self.logical.state()).expect("Nest").detach_link(position,self.link());
             Ok(())
         })?
     }
 
     fn begin_withdrawal(
-        &self,
+        self,
         native: Context,
         control: &mut NativeControl<CellPage>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let logical = self.binding.logical;
-        let original = self.binding;
+        let logical = self.logical;
         let mut space = TurnWorkspace::<3>::new();
         let mut plan = space.plan();
-        self.binding.plan(&mut plan)?;
+        self.plan(&mut plan)?;
         plan.acquire(mode, |held| {
-            self.binding.check_open(held)?;
-            let source = original.state(held)?;
+            self.check_open(held)?;
+            let source = self.state(held)?;
             if !matches!(source.residence, Residence::Installed(current) if current == native)
                 || source.peers.iter().any(Option::is_some)
             {
@@ -503,21 +473,22 @@ impl Association {
             if current.has_units() || current.view_count() != 0 || state.has_deck_exclusions(id) {
                 return Err(Error::Busy);
             }
-            let Some(position) = state.sole_link(id, original.link())? else {
+            let Some(position) = state.sole_link(id, self.link())? else {
                 return Err(Error::Busy);
             };
-            state.close_link(position, original.link())?;
-            original.state(held)?.residence = Residence::Withdrawing(self.processor);
+            state.close_link(position, self.link())?;
+            self.state(held)?.residence = Residence::Withdrawing(native.processor());
             control.claim_step(false);
             Ok(())
         })?
     }
 
-    pub(crate) fn gate(
-        &self,
+    fn gate(
+        self,
         control: &mut NativeControl<CellPage>,
         editing: Option<crate::basis::nest::ViewId>,
     ) -> Result<Gate, Error> {
+        let processor = control.processor().ok_or(Error::Scope)?;
         let installed = control
             .installed()
             .map(|root| {
@@ -526,24 +497,25 @@ impl Association {
                     .ok_or(Error::Scope)
             })
             .transpose()?;
-        let logical = self.binding.logical;
-        let original = self.binding;
+        let logical = self.logical;
         let mut space = TurnWorkspace::<3>::new();
         let mut plan = space.plan();
-        self.binding.plan(&mut plan)?;
+        self.plan(&mut plan)?;
         plan.acquire(TurnMode::Fast, |held| {
-            let open = self.binding.qualification().is_open(held);
-            let withdrawing = matches!(
-                original.state(held)?.residence,
-                Residence::Withdrawing(processor) if processor == self.processor
-            );
+            let open = self.qualification().is_open(held);
+            let withdrawing = match self.state(held)?.residence {
+                Residence::Withdrawing(p) if p == processor => true,
+                Residence::Starting(p) if p == processor => false,
+                Residence::Installed(native) if native.processor() == processor => false,
+                _ => return Err(Error::Scope),
+            };
             let state = held.access(logical.state()).expect("Nest");
             let parent = state.nest(logical.id())?.phase;
             let phase = state.deck(self.deck())?.phase();
             if !withdrawing && open && parent == Phase::Living && phase == Phase::Living {
-                original.state(held)?.residence = match installed {
+                self.state(held)?.residence = match installed {
                     Some(native) => Residence::Installed(native),
-                    None => Residence::Starting(self.processor),
+                    None => Residence::Starting(processor),
                 };
                 control.claim_step(true);
                 return Ok(Gate::Open);
@@ -555,9 +527,9 @@ impl Association {
                 state.remove_view(id)?;
                 return Ok(Gate::DrainView(id));
             }
-            let position = state.link(original.link())?.0;
-            state.close_link(position, original.link())?;
-            original.state(held)?.residence = Residence::Withdrawing(self.processor);
+            let position = state.link(self.link())?.0;
+            state.close_link(position, self.link())?;
+            self.state(held)?.residence = Residence::Withdrawing(processor);
             control.claim_step(false);
             Ok(Gate::Closed)
         })?
@@ -804,7 +776,7 @@ pub enum Progress {
 
 struct Resident {
     control: NativeControl<CellPage>,
-    owner: Option<Association>,
+    owner: Option<Binding>,
     work: Work,
 }
 
@@ -851,7 +823,7 @@ impl DeckSlot {
             return Err(Error::Scope);
         }
         let processor = current.processor();
-        Association::claim(nest, id, source, processor, |original, tree| {
+        Binding::claim(nest, id, source, processor, |original, tree| {
             local.control.receive(tree);
             local.owner = Some(original);
         })
@@ -864,7 +836,10 @@ impl DeckSlot {
             .as_ref()
             .filter(|owner| owner.deck() == id)
             .ok_or(Error::Gone)?;
-        original.observe(|| local.control.root_id())
+        original.logical.state().acquire(|state| {
+            state.link(original.link())?;
+            Ok((state.deck(id)?.phase(), local.control.root_id()))
+        })?
     }
 
     pub fn observe_deck(&self, id: DeckId) -> Result<super::super::RootObservation, Error> {
@@ -890,10 +865,10 @@ impl DeckSlot {
             .ok_or(Error::Gone)?;
         let root = control.installed_mut().ok_or(Error::State)?;
         root.installed().ok_or(Error::Scope)?;
-        let binding = original.binding();
+        let binding = original.logical;
         apply(&mut Editor::processor(
             binding,
-            original.execution_binding().qualification(),
+            original.qualification(),
             root,
             work,
         ))
@@ -994,7 +969,7 @@ impl DeckSlot {
             .ok_or(Error::Gone)?;
         let root = local.control.installed().ok_or(Error::State)?;
         root.installed().ok_or(Error::Scope)?;
-        Ok(original.execution_binding())
+        Ok(*original)
     }
 
     /// Appoint the original, installed Deck's two fixed User buffers once.
@@ -1082,12 +1057,8 @@ impl DeckSlot {
             .ok_or(Error::Gone)?;
         if let Some(root) = control.installed_mut() {
             root.installed().ok_or(Error::Scope)?;
-            let mut editor = Editor::processor(
-                original.binding(),
-                original.execution_binding().qualification(),
-                root,
-                work,
-            );
+            let mut editor =
+                Editor::processor(original.logical, original.qualification(), root, work);
             if editor.has_preparation() {
                 editor.cancel_preparation(mode)?;
                 return Ok(Progress::Pending);
@@ -1096,12 +1067,8 @@ impl DeckSlot {
             match original.gate(control, editing)? {
                 Gate::DrainView(view) => {
                     let root = control.installed_mut().expect("original installed control");
-                    let mut editor = Editor::processor(
-                        original.binding(),
-                        original.execution_binding().qualification(),
-                        root,
-                        work,
-                    );
+                    let mut editor =
+                        Editor::processor(original.logical, original.qualification(), root, work);
                     unsafe { editor.advance_view(view, mode) }?;
                     return Ok(Progress::Pending);
                 }
@@ -1113,7 +1080,7 @@ impl DeckSlot {
             original.gate(control, None)?;
         }
         if unsafe { control.advance(mode) }? {
-            original.return_tree(|| control.take_tree())?;
+            original.return_tree(control)?;
             *owner = None;
             return Ok(Progress::Returned);
         }

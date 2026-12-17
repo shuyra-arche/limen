@@ -49,11 +49,13 @@ pub unsafe fn close_installation(
         let Resident { owner, control, .. } = &mut *local;
         let owner = owner.as_ref().unwrap();
         assert!(control.installed().is_none());
+        let processor = control.processor().expect("original processor");
+        assert_eq!(owner.observe(), Ok(super::Use::Starting(processor)));
         let root = control.root_id().unwrap();
         if claim_first {
             assert!(matches!(owner.gate(control, None), Ok(Gate::Open)));
         }
-        (owner.binding, root)
+        (*owner, root)
     };
     // A still-unconfirmed installation cannot enter the quiescent path,
     // including when its native step has already been claimed.
@@ -73,6 +75,8 @@ pub unsafe fn close_installation(
         let (installed, current) = root.installed().expect("native switch readback");
         assert_eq!(installed, root_id);
         assert!(current.is_current());
+        assert_eq!(local.control.processor(), Some(current.processor()));
+        assert_eq!(original.observe(), Ok(super::Use::Withdrawing(current.processor())));
         original
             .source
             .state
@@ -128,7 +132,7 @@ pub fn check_closed_qualification(nest: &'static NestStorage, slot: &'static Dec
     assert!(matches!(owner.gate(control, None), Ok(Gate::Closed)));
     assert!(control.installed().is_none());
     assert_eq!(control.root_id(), Some(root));
-    let original = owner.binding;
+    let original = *owner;
     original
         .source
         .state

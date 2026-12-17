@@ -122,6 +122,10 @@ mod bound {
             }
         }
 
+        pub(in crate::memory::mmu::internal) fn processor(&self) -> usize {
+            self.installation.processor()
+        }
+
         /// Last confirmed context, absent while the original write is unsettled.
         pub fn current(&self) -> Option<Context> {
             self.installation
