@@ -12,12 +12,13 @@ use crate::{
         pend::{self, HoldingAccess},
     },
     utils::{
-        identity::treaty::Slot,
+        identity::treaty::{Key, Slot},
         sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
 };
 
 use limen_treaty::model::NestRange;
+use metal::memory::mmu::treaty::Privilege;
 
 /// The original Span cannot leave while bound. Its position is sufficient
 /// to resolve the reverse edge under the Nest Turn. The roles are linear.
@@ -28,29 +29,21 @@ pub struct Bond {
     pub(crate) source: RecoveryWindow,
     pub(super) draining: bool,
     pub(crate) ceiling: Rights,
-    audience: Audience,
+    // The Span keeps the Nest alive. A User Deck can leave and be
+    // replaced first, so keep its entire local key, including generation.
+    user_deck: Option<Key<()>>,
 }
 
-/// The Span owner, not the Pager, fixes which kind of native visibility the
-/// recovered contents can acquire. A User source is local to one exact Deck.
-#[derive(Clone, Copy)]
-pub(crate) enum Audience {
-    Supervisor,
-    User(DeckId),
-}
-
-impl Bond {
-    pub(crate) fn privilege(
-        &self,
-        deck: DeckId,
-    ) -> Result<metal::memory::mmu::treaty::Privilege, Error> {
-        use metal::memory::mmu::treaty::Privilege;
-
-        match self.audience {
-            Audience::Supervisor => Ok(Privilege::Kernel),
-            Audience::User(original) if deck == original => Ok(Privilege::User),
-            Audience::User(_) => Err(Error::Scope),
-        }
+/// A Kernel source can be projected within its Nest. Only the Deck
+/// appointed at reservation can admit User mappings of this source.
+fn visibility(user: Option<Key<()>>, parent: NestId, deck: DeckId) -> Result<Privilege, Error> {
+    if parent != deck.nest() {
+        return Err(Error::Scope);
+    }
+    match user {
+        None => Ok(Privilege::Kernel),
+        Some(position) if position == deck.directory_position() => Ok(Privilege::User),
+        Some(_) => Err(Error::Scope),
     }
 }
 
@@ -87,7 +80,7 @@ impl DeckLocator {
         grant: HoldingAccess<NestReserve>,
         source: RecoveryWindow,
         ceiling: Rights,
-        audience: Audience,
+        privilege: Privilege,
     ) -> Result<SpanId, Error> {
         if !matches!(
             ceiling,
@@ -128,7 +121,7 @@ impl DeckLocator {
                 draining: false,
                 source,
                 ceiling,
-                audience,
+                user_deck: (privilege == Privilege::User).then(|| self.deck().directory_position()),
             },
         );
         Ok(id)
@@ -251,6 +244,31 @@ impl super::State {
         }
     }
 
+    pub(crate) fn projection_source(
+        &self,
+        placement: Option<SpanId>,
+        deck: DeckId,
+    ) -> Result<Option<(RecoveryWindow, Privilege)>, Error> {
+        let Some(span) = placement else {
+            return Ok(None);
+        };
+        if !self.recoverable_span(span)? {
+            return Ok(None);
+        }
+        let (source, privilege) = self.source_for_deck(span, deck)?;
+        Ok(Some((source.source, privilege)))
+    }
+
+    pub(super) fn source_for_deck(
+        &self,
+        span: SpanId,
+        deck: DeckId,
+    ) -> Result<(&Bond, Privilege), Error> {
+        let source = self.recovery_for(span)?;
+        let privilege = visibility(source.user_deck, span.0.scope(), deck)?;
+        Ok((source, privilege))
+    }
+
     pub(super) fn recovery_position(&self, id: SpanId) -> Result<Slot, Error> {
         let Source::Bound(at) = self.span_source(id)? else {
             return Err(Error::Shut);
@@ -277,3 +295,7 @@ impl super::State {
         Ok(&self.recovery.sources[at])
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/basis/nest/bond.rs"]
+mod tests;

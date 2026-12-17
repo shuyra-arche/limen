@@ -863,11 +863,11 @@ fn qualify_deck_grant(
             return Err(Error::State);
         }
         let state = held.access(memory.logical.state()).expect("original Nest");
-        let source = state
-            .placement_source(Some(recovery.span))?
+        let (_, privilege) = state
+            .projection_source(Some(recovery.span), memory.deck())?
             .ok_or(crate::basis::nest::Error::Scope)?;
         if state.span_observation(recovery.span)?.phase != SpanPhase::Open
-            || source.privilege(memory.deck())? != Privilege::User
+            || privilege != Privilege::User
         {
             return Err(crate::basis::nest::Error::Scope.into());
         }

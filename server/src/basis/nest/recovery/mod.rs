@@ -11,6 +11,7 @@ use crate::utils::{
 };
 pub use delivery::FaultNotice;
 use limen_treaty::model::PageRange;
+use metal::memory::mmu::treaty::Privilege;
 pub use request::{
     RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, RecoveryRequestId,
     RecoveryRequests,
@@ -82,13 +83,13 @@ impl NestStorage {
 impl super::State {
     pub(super) fn check_recovery_address(&self, terms: RecoveryAddress) -> Result<&Bond, Error> {
         self.checked_recovery_extent(terms)
-            .map(|(source, _)| source)
+            .map(|(source, _, _)| source)
     }
 
     pub(crate) fn checked_recovery_extent(
         &self,
         terms: RecoveryAddress,
-    ) -> Result<(&Bond, MappedPage), Error> {
+    ) -> Result<(&Bond, MappedPage, Privilege), Error> {
         let nest = terms.deck.nest();
         if terms.span.0.scope() != nest {
             return Err(Error::Scope);
@@ -102,8 +103,7 @@ impl super::State {
         if span.phase != SpanPhase::Open {
             return Err(Error::Shut);
         }
-        let source = self.recovery_for(terms.span)?;
-        source.privilege(terms.deck)?;
+        let (source, privilege) = self.source_for_deck(terms.span, terms.deck)?;
         if source.draining {
             return Err(Error::Shut);
         }
@@ -115,7 +115,7 @@ impl super::State {
             .coordinates()
             .locate(span.range, terms.address)
             .ok_or(Error::Scope)?;
-        Ok((source, extent))
+        Ok((source, extent, privilege))
     }
 }
 

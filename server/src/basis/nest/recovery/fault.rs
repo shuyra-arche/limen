@@ -72,11 +72,11 @@ impl FaultCandidate {
         privilege: Privilege,
     ) -> Result<FaultTarget, Error> {
         self.binding.state().acquire(|state| {
-            let (source, current) = state.checked_recovery_extent(self.terms)?;
+            let (source, current, allowed) = state.checked_recovery_extent(self.terms)?;
             if current != self.extent {
                 return Err(Error::Busy);
             }
-            if source.privilege(self.terms.deck)? != privilege {
+            if allowed != privilege {
                 return Err(Error::Scope);
             }
             let route = source.route.ok_or(Error::Shut)?;
@@ -115,8 +115,8 @@ impl FaultTarget {
         self.qualification.check_open(held)?;
         self.binding.check_continuation(held)?;
         let state = held.access(self.binding.state()).expect("original Nest");
-        let (source, extent) = state.checked_recovery_extent(self.terms)?;
-        if source.privilege(self.terms.deck)? != self.privilege {
+        let (source, extent, allowed) = state.checked_recovery_extent(self.terms)?;
+        if allowed != self.privilege {
             return Err(Error::Scope);
         }
         let current = source.route.ok_or(Error::Shut)?;

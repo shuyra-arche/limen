@@ -168,7 +168,7 @@ fn end_stopped(
                         access: super::qualification::access(report.cause),
                     };
                     let nest = held.access(binding.state()).expect("original Nest");
-                    let (_, extent) = nest.checked_recovery_extent(terms)?;
+                    let (_, extent, _) = nest.checked_recovery_extent(terms)?;
                     nest.check_fault_position(terms, extent.range)?;
                     let reason =
                         if last.clock.sample().ok_or(Error::Timing)?.count() >= state.deadline {

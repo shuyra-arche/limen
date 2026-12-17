@@ -696,20 +696,15 @@ impl Editor<'_, '_, '_> {
             return Err(Error::Scope);
         }
         let (recovery, privilege) = binding.state().acquire(|state| {
-            let source = state.placement_source(relation.placement)?;
-            let privilege = match (source, publish) {
-                (Some(source), Some(publish))
-                    if source.privilege(request.deck)? == publish.privilege =>
-                {
-                    publish.privilege
+            let source = state.projection_source(relation.placement, request.deck)?;
+            match (source, publish) {
+                (Some((window, privilege)), Some(publish)) if privilege == publish.privilege => {
+                    Ok((Some(window), privilege))
                 }
-                (Some(source), None) if source.privilege(request.deck)? == Privilege::Kernel => {
-                    Privilege::Kernel
-                }
-                (None, None) => Privilege::Kernel,
-                _ => return Err(Error::Scope),
-            };
-            Ok((source.map(|bond| bond.source), privilege))
+                (Some((window, Privilege::Kernel)), None) => Ok((Some(window), Privilege::Kernel)),
+                (None, None) => Ok((None, Privilege::Kernel)),
+                _ => Err(Error::Scope),
+            }
         })??;
         let effect = self.work.free_effect()?;
         let physical = input.physical();
@@ -1051,8 +1046,8 @@ impl Editor<'_, '_, '_> {
             RecoveryDecision::Waiting => {}
         }
         let (source, extent, privilege) = binding.state().acquire(|state| {
-            let (source, extent) = state.checked_recovery_extent(terms)?;
-            Ok::<_, Error>((source.source, extent, source.privilege(binding.deck())?))
+            let (source, extent, privilege) = state.checked_recovery_extent(terms)?;
+            Ok::<_, Error>((source.source, extent, privilege))
         })??;
         let prepared = receiver
             .discover_access(input.access)

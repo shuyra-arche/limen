@@ -85,7 +85,7 @@ impl NestStorage {
             if current.decision() != decision || current.grant_locator() != Some(grant) {
                 return Ok(None);
             }
-            let (source, extent) = state.checked_recovery_extent(terms)?;
+            let (source, extent, _) = state.checked_recovery_extent(terms)?;
             let m = state.memo(memo)?;
             if !m.admits_project()
                 || m.placement(state) != Some(terms.span)

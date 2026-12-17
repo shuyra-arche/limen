@@ -81,7 +81,7 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
                 grant,
                 source,
                 ceiling,
-                Audience::User(self.binding.deck()),
+                Privilege::User,
             )
         })?
     }
@@ -209,7 +209,8 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
     }
 }
 
-use crate::basis::nest::{SpanId, bond::Audience};
+use crate::basis::nest::SpanId;
+use metal::memory::mmu::treaty::Privilege;
 impl super::Custody<'_, '_> {
     pub fn reserve_span_authorized(
         &mut self,
@@ -249,36 +250,6 @@ impl super::Custody<'_, '_> {
         ceiling: crate::basis::cell::Rights,
         mode: TurnMode,
     ) -> Result<SpanId, Error> {
-        self.reserve_recovery(range, grant, window, ceiling, Audience::Supervisor, mode)
-    }
-
-    /// Reserve an original User recovery range for this installed Deck.
-    /// Subsequent Pager publication cannot change its visibility.
-    ///
-    /// # Safety
-    /// The trusted owner authorizes User access in this exact Deck to the
-    /// contents recoverable through the supplied window and rights.
-    pub unsafe fn reserve_user_recoverable_span(
-        &mut self,
-        range: NestRange,
-        grant: HoldingAccess<NestReserve>,
-        window: &RecoveryWindow,
-        ceiling: crate::basis::cell::Rights,
-        mode: TurnMode,
-    ) -> Result<SpanId, Error> {
-        self.reserve_issuer()
-            .reserve_user_recovery(range, grant, window, ceiling, mode)
-    }
-
-    fn reserve_recovery(
-        &mut self,
-        range: NestRange,
-        grant: HoldingAccess<NestReserve>,
-        window: &RecoveryWindow,
-        ceiling: crate::basis::cell::Rights,
-        audience: Audience,
-        mode: TurnMode,
-    ) -> Result<SpanId, Error> {
         self.check_span_reservation(range)?;
         if window.coordinates().granule.get() != metal::memory::mmu::internal::PAGE_BYTES {
             return Err(Error::Scope);
@@ -299,10 +270,35 @@ impl super::Custody<'_, '_> {
                 .installed()
                 .filter(|(_, native)| native.is_current())
                 .ok_or(Error::Scope)?;
-            self.binding()
-                .reserve_recoverable_span_held(held, range, grant, source, ceiling, audience)
+            self.binding().reserve_recoverable_span_held(
+                held,
+                range,
+                grant,
+                source,
+                ceiling,
+                Privilege::Kernel,
+            )
         })?
     }
+
+    /// Reserve an original User recovery range for this installed Deck.
+    /// Subsequent Pager publication cannot change its visibility.
+    ///
+    /// # Safety
+    /// The trusted owner authorizes User access in this exact Deck to the
+    /// contents recoverable through the supplied window and rights.
+    pub unsafe fn reserve_user_recoverable_span(
+        &mut self,
+        range: NestRange,
+        grant: HoldingAccess<NestReserve>,
+        window: &RecoveryWindow,
+        ceiling: crate::basis::cell::Rights,
+        mode: TurnMode,
+    ) -> Result<SpanId, Error> {
+        self.reserve_issuer()
+            .reserve_user_recovery(range, grant, window, ceiling, mode)
+    }
+
     pub fn settle_recovery_source(&mut self, id: SpanId, mode: TurnMode) -> Result<(), Error> {
         self.binding().settle_recovery_source(id, mode)
     }

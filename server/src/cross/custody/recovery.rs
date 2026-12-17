@@ -60,8 +60,8 @@ impl MemoSource for Publish {
         if terms.deck != ctx || terms.span != self.span {
             return Err(Error::Scope);
         }
-        let (source, extent) = state.checked_recovery_extent(terms)?;
-        let (window, privilege, ceiling) = (source.source, source.privilege(ctx)?, source.ceiling);
+        let (source, extent, privilege) = state.checked_recovery_extent(terms)?;
+        let (window, ceiling) = (source.source, source.ceiling);
         let page = window.page(self.input.held, self.input.publication);
         let interval = state.span_observation(terms.span)?.range;
         if let Some(memo) = self.existing {
