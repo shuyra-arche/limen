@@ -4,12 +4,10 @@ use crate::basis::flat::TurnScope;
 use metal::model::ByteRange;
 
 use crate::basis::flat::data::{
-    Boundary, DecisionId, Evidence, Publication, RecoveryHolding, RecoveryRole, Residence,
+    Boundary, DecisionId, Evidence, Publication, RecoveryHolding, RecoveryRole,
     decision::ContentCancellation,
 };
-use crate::basis::flat::{
-    CareRequestId, CareResult, Error, Flat, HeldAt, TurnAccess, TurnMode, TurnWorkspace,
-};
+use crate::basis::flat::{CareRequestId, Error, Flat, HeldAt, TurnAccess, TurnMode, TurnWorkspace};
 use crate::basis::{
     cage::consent::{RECEIPT_PINS, RECEIPT_TURNS},
     cell::{CellLocator, CellPermit, UseId, UseReceiver, UseRequest},
@@ -25,7 +23,7 @@ impl Flat {
         let turn = TurnScope::new(held);
         let state = self.locked(held)?;
         let slot = state.original(boundary.held)?;
-        if slot.residence(boundary.held.flat()).is_none() {
+        if !slot.recoverable() {
             return Ok(None);
         }
         let data = slot.data().ok_or(Error::Scope)?;
@@ -87,9 +85,7 @@ impl Flat {
         let state = self.locked(held)?;
         state.check_open()?;
         let slot = state.original(at)?;
-        if slot.cell.id() != cell.id()
-            || slot.residence(at.flat()) != Some(Residence::Resident(publication))
-        {
+        if slot.cell.id() != cell.id() || slot.publication(at.flat()) != Some(publication) {
             return Err(Error::Scope);
         }
         let extent = slot.range;
@@ -130,7 +126,7 @@ impl Flat {
                     boundary.after,
                     ticket,
                     control,
-                    CareResult::Opened,
+                    commit.result(),
                 )?;
                 Self::commit_cell_exit(held, cell, &exit)?;
                 let turn = TurnScope::new(held);

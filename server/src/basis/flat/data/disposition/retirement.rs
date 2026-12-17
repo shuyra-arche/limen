@@ -3,12 +3,11 @@
 use crate::basis::flat::TurnScope;
 
 use crate::basis::flat::data::{
-    Boundary, DecisionId, Evidence, RecoveryHolding, RecoveryRole, Residence,
+    Boundary, DecisionId, Evidence, RecoveryHolding, RecoveryRole,
     decision::{ContentCancellation, ContentCommit},
 };
 use crate::basis::flat::{
-    CareControl, CareRequestId, CareResult, Error, Flat, FlatDelete, HeldAt, Phase, State,
-    TurnAccess, TurnMode,
+    CareControl, CareRequestId, Error, Flat, FlatDelete, HeldAt, Phase, State, TurnAccess, TurnMode,
 };
 use crate::basis::{
     cage::consent::{RECEIPT_PINS, RECEIPT_TURNS},
@@ -59,7 +58,7 @@ impl State {
         let (index, data) = self
             .decisions_and_data_mut(boundary.held)
             .expect("preflighted Candidate withdrawal");
-        assert_eq!(data.disposition(index.scope()), Residence::Candidate);
+        assert!(data.publication.is_none());
         if let Some(cancellation) = cancellation {
             data.publish_cancel(index, turn, boundary.held, cancellation);
         }
@@ -193,7 +192,7 @@ impl Flat {
                 boundary.after,
                 ticket,
                 control,
-                CareResult::Released,
+                commit.result(),
             )?,
             Release::Delete(delete) => self.check_settlement(
                 held,
@@ -241,7 +240,7 @@ impl Flat {
                 let turn = TurnScope::new(held);
                 let state = self.locked(held)?;
                 let (index, data) = state.decisions_and_data(boundary.held)?;
-                if data.disposition(index.scope()) != Residence::Candidate {
+                if data.publication.is_some() {
                     return Err(Error::Scope);
                 }
                 let cancellation = data.plan_cancel(index, turn, boundary.held, boundary)?;

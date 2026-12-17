@@ -233,10 +233,8 @@ impl FlatDelete {
         at: HeldAt,
     ) -> Result<(), Error> {
         let state = self.pending(held, flat)?;
-        if matches!(
-            state.original(at)?.residence(at.flat()),
-            Some(super::Residence::Candidate)
-        ) {
+        let slot = state.original(at)?;
+        if slot.recoverable() && slot.publication(at.flat()).is_none() {
             // Publication required this owner's unique recipient. Its only
             // exit consumes the installed DELETE in the same Turn that closes
             // the Flat. Candidate withdrawal is valid on either side of it.

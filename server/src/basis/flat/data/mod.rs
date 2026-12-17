@@ -8,7 +8,7 @@
 
 use crate::{basis::pend, utils::identity::treaty::Key};
 
-use super::{FlatId, HeldAt, Phase};
+use super::{CareResult, FlatId, HeldAt, Phase};
 
 mod confirmation;
 mod construction;
@@ -65,18 +65,6 @@ impl Publication {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Residence {
-    Candidate,
-    Resident(Publication),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum ContentExit {
-    Open,
-    Release,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ContentError {
     Scope,
     Busy,
@@ -102,11 +90,9 @@ impl Data {
         }
     }
 
-    pub(super) fn disposition(&self, flat: FlatId) -> Residence {
-        match self.publication {
-            Some(original) => Residence::Resident(Publication::at(flat, original)),
-            None => Residence::Candidate,
-        }
+    pub(super) fn publication(&self, flat: FlatId) -> Option<Publication> {
+        self.publication
+            .map(|original| Publication::at(flat, original))
     }
 
     pub(super) fn resident(publication: LocalPublication) -> Self {
@@ -137,29 +123,31 @@ impl Data {
 
 impl Action {
     /// Retirement closes only actions that would reopen the Cell.
-    fn exit(self) -> ContentExit {
+    fn result(self) -> CareResult {
         match self {
-            Action::Restore(_) | Action::Resume(_) => ContentExit::Open,
-            Action::Preserve(_) | Action::Discard => ContentExit::Release,
+            Action::Restore(_) | Action::Resume(_) => CareResult::Opened,
+            Action::Preserve(_) | Action::Discard => CareResult::Released,
         }
     }
-}
 
-impl Residence {
-    fn admit(self, phase: Phase, action: Action) -> Result<ContentExit, ContentError> {
-        let exit = action.exit();
+    fn admit(
+        self,
+        phase: Phase,
+        publication: Option<LocalPublication>,
+    ) -> Result<CareResult, ContentError> {
+        let result = self.result();
         match phase {
-            Phase::Living if action != Action::Discard => {}
-            Phase::Retiring if exit == ContentExit::Release => {}
+            Phase::Living if self != Action::Discard => {}
+            Phase::Retiring if result == CareResult::Released => {}
             _ => return Err(ContentError::Action),
         }
-        match (self, action) {
-            (Residence::Candidate, Action::Restore(_))
-            | (Residence::Resident(_), Action::Discard) => Ok(exit),
-            (
-                Residence::Resident(publication),
-                Action::Resume(version) | Action::Preserve(version),
-            ) if publication.version == version => Ok(exit),
+        match (publication, self) {
+            (None, Action::Restore(_)) | (Some(_), Action::Discard) => Ok(result),
+            (Some((_, original)), Action::Resume(version) | Action::Preserve(version))
+                if original == version =>
+            {
+                Ok(result)
+            }
             _ => Err(ContentError::Action),
         }
     }

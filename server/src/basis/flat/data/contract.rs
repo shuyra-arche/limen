@@ -5,7 +5,7 @@ use limen_treaty::model::{PageOffset, PageRange};
 use super::super::{
     Error, Flat, FlatId, HeldAt, Phase, State, TurnAccess, TurnMode, TurnWorkspace,
 };
-use super::{Data, Residence, index::ContentIndex};
+use super::{Data, index::ContentIndex};
 use crate::basis::cage::consent::{self, IssueId, RECEIPT_PINS, RECEIPT_TURNS};
 use crate::basis::pend::RootRef;
 
@@ -224,7 +224,10 @@ impl Flat {
         let permit = authority.resolve(held, issue, self.id)?;
         let state = self.locked(held)?;
         let slot = state.original(expected)?;
-        let content = slot.residence(expected.flat()).ok_or(Error::Scope)?;
+        if !slot.recoverable() {
+            return Err(Error::Scope);
+        }
+        let content = slot.publication(expected.flat());
         let role = permit.role_in(self.id, slot.range)?;
         match (state.phase(), role, content) {
             (
@@ -232,7 +235,7 @@ impl Flat {
                 RecoveryRole::CurrentMaintain | RecoveryRole::SettlementMaintain,
                 _,
             ) => Ok(()),
-            (Phase::Retiring, RecoveryRole::SettlementMaintain, Residence::Resident(_)) => Ok(()),
+            (Phase::Retiring, RecoveryRole::SettlementMaintain, Some(_)) => Ok(()),
             (Phase::Retiring, _, _) => Err(Error::Shut),
             _ => Err(Error::Scope),
         }

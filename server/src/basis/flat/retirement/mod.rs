@@ -2,7 +2,7 @@
 
 use super::{
     CareReceiver, Error, Flat, HeldAt, Phase, SlotRecord, State, TurnMode, TurnWorkspace,
-    data::{Boundary, Residence},
+    data::Boundary,
     slot::reference::{SlotLocator, SlotPlan},
 };
 use crate::basis::cell::{CareId, CarePhase, CellId, CellReturn};
@@ -223,7 +223,7 @@ impl Flat {
                     .resolve(receipt);
                 return Ok(None);
             };
-            if matches!(slot.residence(at.flat()), Some(Residence::Resident(_))) {
+            if slot.publication(at.flat()).is_some() {
                 // A Resident waits here for its exact approved Preserve or
                 // Discard. DELETE alone does not surrender content.
                 return Err(Error::Conflict);
@@ -276,9 +276,9 @@ impl Flat {
             if !core::ptr::eq(state.instance()?.retirement, delete.owner) {
                 return Err(Error::Scope);
             }
-            let content = match slot.residence(at.flat()) {
-                Some(Residence::Resident(_)) => return Err(Error::Conflict),
-                Some(Residence::Candidate) => {
+            let content = match slot.publication(at.flat()) {
+                Some(_) => return Err(Error::Conflict),
+                None if slot.recoverable() => {
                     let (_, maintenance, after) = maintenance.ok_or(Error::Conflict)?;
                     let boundary = Boundary {
                         held: at,

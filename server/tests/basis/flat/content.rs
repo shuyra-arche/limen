@@ -464,7 +464,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
                     stable(after),
                     after,
                     id,
-                    ContentExit::Open,
+                    CareResult::Opened,
                     verified,
                 )
                 .err())
@@ -522,7 +522,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
                     stable(after),
                     after,
                     restored,
-                    ContentExit::Release,
+                    CareResult::Released,
                     verified,
                 )
                 .err())
@@ -538,7 +538,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
                     stable(after),
                     after,
                     restored,
-                    ContentExit::Open,
+                    CareResult::Opened,
                     verified,
                 )
                 .unwrap();
@@ -549,10 +549,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             decision: restored,
             version,
         };
-        assert_eq!(
-            data.disposition(index.scope()),
-            Residence::Resident(publication)
-        );
+        assert_eq!(data.publication(index.scope()), Some(publication));
         let opened = index.inspect(restored, Phase::Living).unwrap();
         assert_eq!(opened.state, DecisionState::Restored(publication));
         // The old confirmation remains readable, but closing cannot reverse
@@ -581,9 +578,8 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             Some(ContentError::Action)
         );
         assert_eq!(
-            data.disposition(index.scope())
-                .admit(Phase::Retiring, Action::Preserve(version),),
-            Ok(ContentExit::Release)
+            Action::Preserve(version).admit(Phase::Retiring, data.publication),
+            Ok(CareResult::Released)
         );
 
         let resume = Spec {
@@ -649,7 +645,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
                     stable(after),
                     after,
                     resumed,
-                    ContentExit::Open,
+                    CareResult::Opened,
                     verified,
                 )
                 .err())
@@ -676,10 +672,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             Some(ContentError::Capacity)
         );
         assert_eq!(data.pending(index.scope()), Some(resumed));
-        assert_eq!(
-            data.disposition(index.scope()),
-            Residence::Resident(publication)
-        );
+        assert_eq!(data.publication(index.scope()), Some(publication));
         assert_eq!(index.acknowledge(opened, Phase::Retiring), Ok(None));
         assert_eq!(data.pending(index.scope()), Some(resumed));
         assert_eq!(
@@ -711,7 +704,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
                     stable(after),
                     after,
                     discarded,
-                    ContentExit::Release,
+                    CareResult::Released,
                     verified,
                 )
                 .unwrap();
@@ -722,10 +715,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             index.inspect(discarded, Phase::Retiring).unwrap().state,
             DecisionState::Discarded
         );
-        assert_eq!(
-            data.disposition(index.scope()),
-            Residence::Resident(publication)
-        );
+        assert_eq!(data.publication(index.scope()), Some(publication));
         for id in [resumed, discarded] {
             let result = index.inspect(id, Phase::Retiring).unwrap();
             assert_eq!(index.acknowledge(result, Phase::Retiring), Ok(None));

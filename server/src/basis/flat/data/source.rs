@@ -5,7 +5,7 @@ use {
     metal::model::ByteLength,
 };
 
-use super::{Publication, RecoveryHolding, RecoveryRole, Residence};
+use super::{Publication, RecoveryHolding, RecoveryRole};
 use crate::basis::{
     cage::consent::{RECEIPT_PINS, RECEIPT_TURNS},
     cell::Slice,
@@ -278,7 +278,7 @@ impl RecoveryWindow {
         let (at, slot) = self.locked(held)?.covering(page).ok_or(Error::Gone)?;
         if slot.cell.id() != slice.cell
             || slot.range != range
-            || !matches!(slot.residence(at.flat()), Some(Residence::Resident(_)))
+            || slot.publication(at.flat()).is_none()
         {
             return Err(Error::Scope);
         }
@@ -312,7 +312,7 @@ impl RecoveryWindow {
         let slot = self.locked(held)?.original(at)?;
         if slot.cell.id() != slice.cell
             || slot.range != range
-            || slot.residence(at.flat()) != Some(Residence::Resident(publication))
+            || slot.publication(at.flat()) != Some(publication)
         {
             return Err(Error::Scope);
         }

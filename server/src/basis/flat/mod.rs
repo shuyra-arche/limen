@@ -48,7 +48,7 @@ pub use data::{
     ContentEvidenceReceiver, ContentEvidenceRole, ContentHistoryCursor, ContentHistoryDiscovery,
     ContentStorage, Decision, Publication, RECOVERY_ROLE_COUNT, RecoverableConstruction,
     RecoverableObject, RecoveryConsent, RecoveryHolding, RecoveryIssue, RecoveryIssuer,
-    RecoveryOffer, RecoveryPermit, RecoveryReceiver, RecoveryReference, RecoveryRole, Residence,
+    RecoveryOffer, RecoveryPermit, RecoveryReceiver, RecoveryReference, RecoveryRole,
 };
 pub(super) use data::{EvidenceIssueSeal, FoundingSeal};
 pub use data::{RecoveryWindow, ResidentPage};

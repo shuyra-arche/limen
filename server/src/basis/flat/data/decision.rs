@@ -1,7 +1,7 @@
 //! One Slot decides what may change. The original decision survives
 //! independently in Flat history until exact acknowledgement.
 use super::{
-    ContentError, ContentEvidenceBinding, ContentExit, Data, FlatId, HeldAt, LocalPublication,
+    CareResult, ContentError, ContentEvidenceBinding, Data, FlatId, HeldAt, LocalPublication,
     Phase, Publication, ResolvedContentEvidence, index::ContentIndex,
 };
 use crate::basis::{cage::consent::IssueId, cell::CarePhase, flat::TurnScope};
@@ -131,7 +131,7 @@ impl Record {
     fn effective(&self, phase: Phase) -> State {
         match self.state {
             State::Prepared { .. }
-                if phase != Phase::Living && self.action.exit() == ContentExit::Open =>
+                if phase != Phase::Living && self.action.result() == CareResult::Opened =>
             {
                 State::Cancelled
             }
@@ -165,9 +165,13 @@ pub(super) struct ContentPreparation<'held> {
 pub(super) struct ContentCommit<'held>(ResolvedContentEvidence<'held>);
 
 impl ContentCommit<'_> {
+    pub(super) fn result(&self) -> CareResult {
+        self.0.original.spec.action.result()
+    }
+
     pub(super) fn release_boundary(&self) -> Boundary {
         let spec = self.0.original.spec;
-        assert_eq!(spec.action.exit(), ContentExit::Release);
+        assert_eq!(spec.action.result(), CareResult::Released);
         spec.boundary
     }
 }
@@ -211,7 +215,7 @@ impl Data {
         {
             return Err(ContentError::Scope);
         }
-        self.disposition(index.scope()).admit(phase, spec.action)?;
+        spec.action.admit(phase, self.publication)?;
         let original = self.publication;
         let previous = self.pending(index.scope());
         if let Some(id) = previous {
@@ -274,18 +278,17 @@ impl Data {
         stable: CarePhase,
         boundary: Boundary,
         id: DecisionId,
-        exit: ContentExit,
+        exit: CareResult,
         evidence: ResolvedContentEvidence<'held>,
     ) -> Result<ContentCommit<'held>, ContentError> {
         index.check_boundary(held, boundary)?;
         let record = index.original(id)?;
-        let original = self.disposition(index.scope());
         let expected = record.pending(id, boundary, self.publication)?;
         if self.pending(index.scope()) != Some(id) || evidence.original != expected {
             return Err(ContentError::Scope);
         }
         Self::check_stable(expected.spec, stable)?;
-        if original.admit(phase, record.action)? != exit {
+        if record.action.admit(phase, self.publication)? != exit {
             return Err(ContentError::Action);
         }
         Ok(ContentCommit(evidence))

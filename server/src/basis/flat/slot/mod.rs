@@ -11,7 +11,7 @@ use super::{
     Error, Flat, FlatId, FlatPermit, FlatRight, SlotOperation, SlotRequestId, SlotResult,
     TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
     care::CareBinding,
-    data::{Data, LocalPublication, Publication, Residence},
+    data::{Data, LocalPublication, Publication},
 };
 use crate::basis::{
     cage::Published,
@@ -126,13 +126,16 @@ impl SlotRecord {
         }
     }
 
-    pub(super) fn residence(&self, flat: FlatId) -> Option<Residence> {
+    pub(super) fn recoverable(&self) -> bool {
+        !matches!(self.disposition, Disposition::Plain(_))
+    }
+
+    // Only a recoverable Slot without a publication is a Candidate.
+    pub(super) fn publication(&self, flat: FlatId) -> Option<Publication> {
         match &self.disposition {
             Disposition::Plain(_) => None,
-            Disposition::Resident(publication) => {
-                Some(Residence::Resident(Publication::at(flat, *publication)))
-            }
-            Disposition::MaintainedData { data, .. } => Some(data.disposition(flat)),
+            Disposition::Resident(original) => Some(Publication::at(flat, *original)),
+            Disposition::MaintainedData { data, .. } => data.publication(flat),
         }
     }
 

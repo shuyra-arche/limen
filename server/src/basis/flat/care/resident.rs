@@ -12,7 +12,7 @@ use crate::{
 };
 
 use super::super::{
-    Error, Flat, FlatDelete, HeldAt, RecoveryHolding, RecoveryReference, RecoveryRole, Residence,
+    Error, Flat, FlatDelete, HeldAt, RecoveryHolding, RecoveryReference, RecoveryRole,
 };
 use super::{CareControl, CareRequest, CareRequestId, Successor};
 
@@ -24,10 +24,7 @@ impl Flat {
     ) -> Result<PageRange, Error> {
         let state = self.locked(held)?;
         let slot = state.original(expected)?;
-        if !matches!(
-            slot.residence(expected.flat()),
-            Some(Residence::Resident(_))
-        ) {
+        if slot.publication(expected.flat()).is_none() {
             return Err(Error::Scope);
         }
         Ok(slot.range)
