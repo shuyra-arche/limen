@@ -1518,7 +1518,7 @@ fn managed_detachment_requires_the_exact_pin_and_all_ordinary_borrows_returned()
         Ok(StablePhase::Detached)
     );
     assert_eq!(pool.resolve_key(key).err(), Some(Error::Stale));
-    assert_eq!(pool.take_managed(key).unwrap().into_inner(), 7);
+    assert_eq!(*pool.take_managed(key).unwrap().get_mut(), 7);
 
     let key = second.key();
     let mut plan = work.plan_with_pins(&mut pins);
@@ -1531,7 +1531,7 @@ fn managed_detachment_requires_the_exact_pin_and_all_ordinary_borrows_returned()
         pool.detach_managed_held(held, key).unwrap();
     })
     .unwrap();
-    assert_eq!(pool.take_managed(key).unwrap().into_inner(), 13);
+    assert_eq!(*pool.take_managed(key).unwrap().get_mut(), 13);
     assert_eq!(pool.capacity().unwrap().free, free);
     pool.shut(group).unwrap();
     unsafe { pool.begin_return(group, Fast) }.unwrap();

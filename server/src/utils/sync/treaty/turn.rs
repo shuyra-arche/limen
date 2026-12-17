@@ -18,11 +18,6 @@ impl<'held> TurnScope<'held> {
 }
 
 impl<T> TurnLock<T> {
-    /// Recover an exclusively owned value with no outstanding Turn participants.
-    pub(crate) fn into_inner(self) -> T {
-        self.value.into_inner()
-    }
-
     pub fn get_mut(&mut self) -> &mut T {
         self.value.get_mut()
     }
