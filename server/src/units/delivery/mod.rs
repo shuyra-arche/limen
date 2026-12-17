@@ -34,6 +34,15 @@ pub enum Domain {
     Copy,
 }
 
+impl Domain {
+    pub(super) fn other(self) -> Self {
+        match self {
+            Self::Cage => Self::Copy,
+            Self::Copy => Self::Cage,
+        }
+    }
+}
+
 /// These are the original publications, not just their wire class numbers.
 pub struct Roles {
     pub receive: Published<Target>,

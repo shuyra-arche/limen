@@ -122,6 +122,7 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
     funding: Supply<S, A, P, D>,
     pools: super::direct::Pools,
     arguments: &mut [u8],
+    waiting: &mut Option<&'static mut crate::units::loader::Loaded>,
 ) -> (Startup, Dispatch, &'static mut [super::Launch]) {
     let Payload {
         loaded,
@@ -136,7 +137,8 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
         manifest,
     } = payload;
     let jobs = work.len();
-    let count = jobs.checked_add(2).expect("initial Units");
+    let partners = services.iter().filter(|s| s.paired_user()).count();
+    let count = jobs.checked_add(2 + partners).expect("initial Units");
     assert!(funding.records.len() >= count && S >= count && A >= 2);
     assert!(!services.is_empty() && services[0].handles() == 0);
     let extra = services.iter().map(super::Service::handles).sum::<usize>();
@@ -155,7 +157,7 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
     // Each Work receives Submit. The first User has independent Submit
     // and Stop branches. Each service delivers a Route and its Receipt.
     assert!(pools.units.free_records().unwrap() >= count);
-    assert!(pools.routes.free_records().unwrap() >= 2 * services.len());
+    assert!(pools.routes.free_records().unwrap() >= 2 * (services.len() + partners));
     if let Some(pool) = pools.extension {
         assert!(pool.capacity().unwrap().free > 0);
     }
@@ -282,6 +284,8 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
     };
     let (dispatch, service) = Dispatch::establish(
         loaded,
+        pools.units,
+        waiting,
         units,
         room,
         dispatchers,

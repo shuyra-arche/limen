@@ -5,14 +5,15 @@ use super::{
         startup::{Install, Mailbox},
     },
     execution::ExecutionProvider,
+    loader::{Loaded, Loading},
     request::{Grant, ReceiptRights, RouteAccess, RouteSlot, RouteTarget, StartupRoute},
 };
 use crate::{
     basis::{
-        cage::CageOwner,
+        cage::{CageOwner, LocalHandle},
         pend::PendPool,
         room::{Occupancy, Room},
-        unit::UnitId,
+        unit::{FirstAdmission, UnitId, UnitPermit},
     },
     cross::{
         continuation::{UnitPool, ending},
@@ -26,15 +27,45 @@ use metal::processor::treaty::{DispatchSet, Terminal};
 
 /// One prepaid startup route with independent request and return storage.
 pub struct Service {
-    slot: RouteSlot,
+    position: Position,
     source: Source,
-    access: MaybeUninit<RouteAccess>,
-    startup: MaybeUninit<StartupRoute>,
 }
 
 enum Source {
     Execution(MaybeUninit<ExecutionProvider>),
-    Delivery(&'static mut dyn Install),
+    Delivery(&'static mut dyn Install, Target),
+}
+
+enum Target {
+    External(&'static CageOwner),
+    Local(&'static mut Partner),
+}
+
+/// A second dormant User. Its ordinary Loader owns the Cage, publication,
+/// STOP and private root through final retirement.
+pub struct Partner {
+    loading: Loading,
+    loaded: MaybeUninit<Loaded>,
+    position: Position,
+    write: fn([u64; 2], start::RouteDescription),
+}
+
+impl Partner {
+    /// The image writes the local grants and route into this User's
+    /// immutable Start before closing its only writer and entering Seal.
+    pub fn new(loading: Loading, write: fn([u64; 2], start::RouteDescription)) -> Self {
+        Self {
+            loading,
+            loaded: MaybeUninit::uninit(),
+            position: Position::new(),
+            write,
+        }
+    }
+}
+
+struct Position {
+    slot: RouteSlot,
+    access: MaybeUninit<RouteAccess>,
 }
 
 impl Service {
@@ -44,24 +75,36 @@ impl Service {
     pub fn delivery<const N: usize, const R: usize, const H: usize>(
         material: &'static mut delivery::Startup<N, R, H>,
     ) -> Self {
+        let peer = material.peer;
         Self {
-            source: Source::Delivery(material),
+            source: Source::Delivery(material, Target::External(peer)),
             ..Self::new()
         }
     }
+    /// Only the original dispatcher receives this User's private root.
+    pub fn paired<const N: usize, const R: usize, const H: usize>(
+        material: &'static mut delivery::Startup<N, R, H, ()>,
+        peer: &'static mut Partner,
+    ) -> Self {
+        Self {
+            source: Source::Delivery(material, Target::Local(peer)),
+            ..Self::new()
+        }
+    }
+    pub(crate) fn paired_user(&self) -> bool {
+        matches!(self.source, Source::Delivery(_, Target::Local(_)))
+    }
     pub(crate) fn handles(&self) -> usize {
         match self.source {
-            Source::Delivery(_) => 2,
+            Source::Delivery(..) => 2,
             Source::Execution(_) => 0,
         }
     }
 
     pub const fn new() -> Self {
         Self {
-            slot: RouteSlot::new(),
+            position: Position::new(),
             source: Source::Execution(MaybeUninit::uninit()),
-            access: MaybeUninit::uninit(),
-            startup: MaybeUninit::uninit(),
         }
     }
 }
@@ -89,7 +132,7 @@ impl Driver {
 pub struct Endpoint {
     provider: Driver,
     pub(crate) route: &'static RouteAccess,
-    service: &'static StartupRoute,
+    pub(crate) peer: Option<&'static RouteAccess>,
 }
 
 #[derive(Clone, Copy)]
@@ -106,25 +149,26 @@ pub(crate) struct Dispatch {
     pub additional: &'static [Endpoint],
 }
 
-impl Service {
+impl Position {
+    const fn new() -> Self {
+        Self {
+            slot: RouteSlot::new(),
+            access: MaybeUninit::uninit(),
+        }
+    }
+
     fn open(
         &'static mut self,
-        units: &'static UnitPool,
+        provider: Driver,
         route_issuer: &CageOwner,
         routes: &'static PendPool<Grant>,
         user: UnitId,
         user_cage: &CageOwner,
-        handles: &mut [u64],
-    ) -> (Endpoint, start::RouteDescription) {
-        let provider = match &mut self.source {
-            Source::Execution(storage) => {
-                Driver::Execution(storage.write(ExecutionProvider::new(units).unwrap()))
-            }
-            Source::Delivery(input) => {
-                let (domain, mailbox) = input.install(units, user_cage, handles);
-                Driver::Delivery(domain, mailbox)
-            }
-        };
+    ) -> (
+        &'static RouteAccess,
+        [LocalHandle; 2],
+        start::RouteDescription,
+    ) {
         let consent = user_cage.reserve_initial(2).unwrap();
         let access = provider
             .routes()
@@ -149,13 +193,6 @@ impl Service {
         user_cage.receipts().forget(consent).unwrap();
         let route = self.access.write(access);
         let role_handles = [pair.as_slice()[0], pair.as_slice()[1]];
-        let target_cage = user_cage.reference();
-        let service = self.startup.write(StartupRoute::new(
-            provider.routes(),
-            route,
-            target_cage,
-            role_handles,
-        ));
         let contract = provider.routes().describe_route(route.id());
         let description = start::RouteDescription {
             contract: contract.contract.get(),
@@ -167,12 +204,65 @@ impl Service {
             receipt: user_cage.expose_handle(pair.as_slice()[1]).unwrap().word(),
         };
 
+        (route, role_handles, description)
+    }
+}
+
+impl Service {
+    fn open(
+        &'static mut self,
+        units: &'static UnitPool,
+        records: &'static PendPool<UnitPermit>,
+        route_issuer: &CageOwner,
+        routes: &'static PendPool<Grant>,
+        user: UnitId,
+        user_cage: &CageOwner,
+        handles: &mut [u64],
+        waiting: &mut Option<&'static mut Loaded>,
+    ) -> (Endpoint, [LocalHandle; 2], start::RouteDescription) {
+        let mut peer = None;
+        let provider = match &mut self.source {
+            Source::Execution(storage) => {
+                Driver::Execution(storage.write(ExecutionProvider::new(units).unwrap()))
+            }
+            Source::Delivery(input, Target::External(cage)) => {
+                let (domain, mailbox, _) = input.install(units, user_cage, cage, handles);
+                Driver::Delivery(domain, mailbox)
+            }
+            Source::Delivery(input, Target::Local(partner)) => {
+                let cpu = metal::processor::treaty::try_current_processor().unwrap();
+                // The trusted image retains both switch paths and the original
+                // frozen leaves until this ordinary Loader product retires.
+                let loaded = partner.loaded.write(
+                    unsafe { partner.loading.load_on(units, cpu.get(), records) }
+                        .expect("prepaid peer User"),
+                );
+                let (domain, mailbox, words) =
+                    input.install(units, user_cage, &loaded.cage, handles);
+                let (access, _, description) = partner.position.open(
+                    Driver::Delivery(domain.other(), mailbox),
+                    route_issuer,
+                    routes,
+                    loaded.id(),
+                    &loaded.cage,
+                );
+                (partner.write)(words, description);
+                peer = Some(access);
+                loaded.next = waiting.take();
+                *waiting = Some(loaded);
+                Driver::Delivery(domain, mailbox)
+            }
+        };
+        let (route, role_handles, description) =
+            self.position
+                .open(provider, route_issuer, routes, user, user_cage);
         (
             Endpoint {
                 provider,
                 route,
-                service,
+                peer,
             },
+            role_handles,
             description,
         )
     }
@@ -183,6 +273,8 @@ impl Dispatch {
     /// additional service progresses under the same ordinary dispatcher.
     pub(crate) fn establish(
         loaded: super::loader::Delivery,
+        records: &'static PendPool<UnitPermit>,
+        waiting: &mut Option<&'static mut Loaded>,
         units: &'static UnitPool,
         room: &'static Room,
         set: &'static DispatchSet<Occupancy>,
@@ -195,12 +287,13 @@ impl Dispatch {
         services: &'static mut [Service],
         positions: &'static mut [MaybeUninit<Endpoint>],
         descriptions: &mut [MaybeUninit<start::RouteDescription>],
-    ) -> (Self, &'static StartupRoute) {
+    ) -> (Self, StartupRoute) {
         assert!(
             !services.is_empty()
                 && services.len() == positions.len()
                 && services.len() == descriptions.len()
         );
+        let mut first_pair = None;
         for ((service, position), description) in services
             .iter_mut()
             .zip(positions.iter_mut())
@@ -208,8 +301,17 @@ impl Dispatch {
         {
             let (words, remaining) = handles.split_at_mut(service.handles());
             handles = remaining;
-            let (endpoint, route) =
-                service.open(units, route_issuer, routes, user, user_cage, words);
+            let (endpoint, pair, route) = service.open(
+                units,
+                records,
+                route_issuer,
+                routes,
+                user,
+                user_cage,
+                words,
+                waiting,
+            );
+            first_pair.get_or_insert(pair);
             position.write(endpoint);
             description.write(route);
         }
@@ -218,6 +320,12 @@ impl Dispatch {
         let (primary, additional) = unsafe { positions.assume_init_ref() }
             .split_first()
             .unwrap();
+        let Driver::Execution(provider) = primary.provider else {
+            unreachable!("checked first service")
+        };
+        // Only the first Execution pair participates in Seal and first Enter.
+        let service =
+            provider.startup_route(primary.route, user_cage.reference(), first_pair.unwrap());
         (
             Self {
                 first: user,
@@ -227,18 +335,19 @@ impl Dispatch {
                 room,
                 set,
                 terminal,
-                provider: match primary.provider {
-                    Driver::Execution(p) => p,
-                    _ => unreachable!("checked first service"),
-                },
+                provider,
                 route: primary.route,
                 additional,
             },
-            primary.service,
+            service,
         )
     }
 
-    pub fn run(self, mut user: Option<&mut crate::entry::boot::KernelRoot>) -> ! {
+    pub fn run(
+        self,
+        mut user: Option<&mut crate::entry::boot::KernelRoot>,
+        initial: Option<(&'static FirstAdmission, &'static mut Loaded)>,
+    ) -> ! {
         let Self {
             units,
             room,
@@ -246,8 +355,8 @@ impl Dispatch {
             terminal,
             ..
         } = self;
-        use super::loader::{Error, Loaded};
-        let mut pending: Option<&'static mut Loaded> = None;
+        use super::loader::Error;
+        let (mut first_submit, mut pending) = initial.unzip();
         let mut closing = false;
         // Only the dispatcher carrying the original private User root also
         // owns that User's dedicated business Cage. A peer has its own owner.
@@ -306,10 +415,17 @@ impl Dispatch {
             // stays linked on refusal. Dispatch and services can release
             // other obligations between any two visits.
             settling |= closing;
+            // Reserve Room capacity for K's first Submit. Its sequence only
+            // gates attempts. Each Loaded must still obtain ordinary admission.
+            first_submit.take_if(|first| first.decision().is_some());
             let pass = visit(
                 &mut pending,
                 |item| &mut item.next,
                 |item| {
+                    if first_submit.is_some() {
+                        settling = true;
+                        return Progress::Waiting;
+                    }
                     if returned == Some(item.id()) {
                         return Progress::Retry;
                     }
@@ -423,12 +539,21 @@ impl Dispatch {
                 // Only this original processor funds the full delivery Turn.
                 Driver::Delivery(..) if !local => continue,
                 Driver::Delivery(domain, provider) => {
-                    match provider.service(domain, endpoint.route, room, set) {
-                        Ok(_)
-                        | Err(super::DispatchError::Room(crate::basis::room::Error::Busy)) => (),
-                        Err(err) => self
-                            .terminal
-                            .reject(format_args!("FAIL delivery service {err:?}")),
+                    // A transient refusal on one Route cannot suppress the
+                    // other Route's service or hide a permanent failure.
+                    for (side, route) in [
+                        (domain, Some(endpoint.route)),
+                        (domain.other(), endpoint.peer),
+                    ] {
+                        match provider.service(side, route, room, set) {
+                            Ok(_)
+                            | Err(super::DispatchError::Room(crate::basis::room::Error::Busy)) => {
+                                ()
+                            }
+                            Err(err) => self
+                                .terminal
+                                .reject(format_args!("FAIL delivery service {err:?}")),
+                        }
                     }
                 }
             }

@@ -16,10 +16,7 @@ use crate::{
         occupancy::entry,
         participation,
     },
-    units::{
-        dispatch::Dispatch,
-        request::{FirstUser, StartupRoute},
-    },
+    units::{dispatch::Dispatch, request::FirstUser},
     utils::sync::treaty::TurnMode::Fast,
 };
 use core::{
@@ -190,9 +187,7 @@ pub(super) fn inspect(
 ) {
     assert_eq!(secondary(), 0);
     let [work, second] = unsafe { WORK };
-    static mut REVERSED: MaybeUninit<StartupRoute> = MaybeUninit::uninit();
     static WRONG: FirstAdmission = FirstAdmission::new();
-    let reversed = unsafe { (&mut *(&raw mut REVERSED)).write(startup.service.reversed()) };
     let processor = metal::processor::treaty::try_current_processor().unwrap();
     for invalid in [
         Startup {
@@ -200,7 +195,7 @@ pub(super) fn inspect(
             ..startup
         },
         Startup {
-            service: reversed,
+            service: startup.service.reversed(),
             ..startup
         },
         Startup {

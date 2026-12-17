@@ -115,12 +115,26 @@ impl Loading {
         current: &mut Current,
         records: &'static PendPool<UnitPermit>,
     ) -> Result<Loaded, Error> {
+        let processor = current.occupancy().map_err(|_| Error::State)?.processor();
+        unsafe { self.load_on(current.units, processor, records) }
+    }
+
+    /// Before Seal the original processor may found a dormant Unit. A normal
+    /// Loader instead supplies the processor of its actual occupancy.
+    /// # Safety
+    /// Same private root and backing contract as [Self::load].
+    #[inline(never)]
+    pub(super) unsafe fn load_on(
+        &mut self,
+        units: &'static UnitPool,
+        processor: usize,
+        records: &'static PendPool<UnitPermit>,
+    ) -> Result<Loaded, Error> {
         if self.cancelling.is_some() {
             return Err(Error::State);
         }
-        let processor = current.occupancy().map_err(|_| Error::State)?.processor();
         let root = self.root.as_mut().ok_or(Error::State)?;
-        if !core::ptr::eq(*self.units.get_or_insert(current.units), current.units)
+        if !core::ptr::eq(*self.units.get_or_insert(units), units)
             || root
                 .custody
                 .execution_binding()
@@ -148,7 +162,7 @@ impl Loading {
             let cage = self.cage.as_ref().ok_or(Error::State)?;
             let created = unsafe {
                 create_user_local(
-                    current.units,
+                    units,
                     hook::user(self.image),
                     root.custody.execution_binding(),
                     root.permit,
@@ -165,8 +179,7 @@ impl Loading {
         if self.object.is_none() {
             let controller = self.controller.as_ref().ok_or(Error::State)?;
             self.object = Some(
-                current
-                    .units
+                units
                     .publish_in(id, controller.directory(), &target.position, Fast)
                     .map_err(Error::Permit)?,
             );
@@ -176,7 +189,7 @@ impl Loading {
             .as_ref()
             .ok_or(Error::State)?
             .issue_permit(
-                current.units,
+                units,
                 UnitRights::STOP,
                 RootSupply::new(records, &target.stop),
                 Fast,
@@ -367,7 +380,7 @@ pub struct Loaded {
     end: Option<End>,
     pub(crate) root: &'static mut KernelRoot,
     pub(crate) id: UnitId,
-    cage: CageOwner,
+    pub(super) cage: CageOwner,
     controller: CageOwner,
     object: PublishedUnit,
     stop: (HoldingAccess<UnitPermit>, BranchRevoker),

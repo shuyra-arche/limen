@@ -31,7 +31,7 @@ pub(crate) struct Startup {
     pub(crate) stop: HoldingAccess<UnitPermit>,
     pub(crate) submit: HoldingAccess<UnitPermit>,
     pub(crate) position: &'static crate::basis::unit::FirstAdmission,
-    pub(crate) service: &'static StartupRoute,
+    pub(crate) service: StartupRoute,
 }
 
 impl Startup {

@@ -18,7 +18,7 @@ pub use user::{Node, Resident, UserPublication, UserStorage};
 mod major;
 pub mod metadata;
 mod minor;
-pub use crate::units::dispatch::{Endpoint, Service};
+pub use crate::units::dispatch::{Endpoint, Partner, Service};
 pub use founding::{Payload, Supply, Work};
 pub use major::major;
 pub use major::{Geometry, Memory, Platform, Successor, Workload};
