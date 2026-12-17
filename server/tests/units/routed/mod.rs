@@ -10,6 +10,7 @@ use limen_server::cross::continuation::Current;
 use metal::boot::treaty::write;
 
 pub(super) mod copy;
+pub(super) mod delivery;
 mod identify;
 pub(super) mod interrupt;
 mod pageable;

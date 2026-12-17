@@ -1101,7 +1101,7 @@ fn check_processor_context(
             reserve_supply,
             deck_supply,
             delivery_supplies,
-            service_supplies.0,
+            service_supplies,
         );
     }
     deck_authority::settle(nest, owner.id(), deck_supply);

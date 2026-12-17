@@ -86,6 +86,7 @@ unsafe extern "C" {
     static limen_user_pager_store: u8;
     static limen_user_identify_start: u8;
     static limen_user_submit_start: u8;
+    static limen_user_delivery: u8;
     static limen_user_pageable_call: u8;
     static limen_user_timer_start: u8;
     static limen_user_timer_wait: u8;
@@ -394,6 +395,69 @@ limen_user_submit_start:
 .Lsubmit_bad_tag:
     slli a3, s1, 32
     or a3, a3, a0
+    j .Lexit_unit
+    // Each row has ten call/check words, eight input words and only
+    // the expected successful output. Both Users run one call at a time.
+    .globl limen_user_delivery
+limen_user_delivery:
+    ld s1, 0(a0)
+    addi s0, a0, 8
+.Ldelivery_case:
+    addi t0, s0, 80
+    li t1, {pageable_input}
+    addi t2, s0, 144
+.Ldelivery_input:
+    ld t3, 0(t0)
+    sd t3, 0(t1)
+    addi t0, t0, 8
+    addi t1, t1, 8
+    bne t0, t2, .Ldelivery_input
+    li t0, {pageable_output}
+    addi t1, t0, 152
+    li t2, -1
+.Ldelivery_clear:
+    sd t2, 0(t0)
+    addi t0, t0, 8
+    bne t0, t1, .Ldelivery_clear
+    ld a7, 0(s0)
+    ld a0, 8(s0)
+    ld a1, 16(s0)
+    ld a2, 24(s0)
+    ld a3, 32(s0)
+    ld a4, 40(s0)
+    ld a5, 48(s0)
+    ecall
+    ld t0, 56(s0)
+    bne a0, t0, .Lsubmit_bad_tag
+    ld t0, 64(s0)
+    bne a1, t0, .Lbad_unit
+    ld t0, 72(s0)
+    bne a2, t0, .Lbad_unit
+    addi s0, s0, 144
+    li t0, 0x4000b
+    bne a0, t0, .Ldelivery_copied
+    li t0, {pageable_output}
+    ld t0, 0(t0)
+    li t1, -1
+    bne t0, t1, .Lbad_unit
+    j .Ldelivery_next
+.Ldelivery_copied:
+    li t0, 0x40000
+    bne a0, t0, .Ldelivery_next
+    beqz a1, .Ldelivery_next
+    li t0, {pageable_output}
+    add t1, t0, a1
+.Ldelivery_words:
+    ld t2, 0(t0)
+    ld t3, 0(s0)
+    bne t2, t3, .Lbad_unit
+    addi t0, t0, 8
+    addi s0, s0, 8
+    bne t0, t1, .Ldelivery_words
+.Ldelivery_next:
+    addi s1, s1, -1
+    bnez s1, .Ldelivery_case
+    li a3, 0x759
     j .Lexit_unit
     .globl limen_user_timer_start
 limen_user_timer_start:
@@ -1327,6 +1391,10 @@ pub(super) fn check_unit(
 
 pub(super) fn identify_entry() -> usize {
     user_address(&raw const limen_user_identify_start)
+}
+
+pub(super) fn delivery_entry() -> usize {
+    user_address(&raw const limen_user_delivery)
 }
 
 pub(super) fn submit_entry() -> usize {

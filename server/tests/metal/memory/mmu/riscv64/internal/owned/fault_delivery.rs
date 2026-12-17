@@ -231,6 +231,7 @@ pub(crate) enum Step {
     StartUser(nest::DeckId, Permit, nest::SpanId, UserAccess),
     StartPageableCall(nest::DeckId, Permit, &'static PendPool<RouteGrant>),
     FinishPageableCall,
+    Delivery(nest::DeckId, Permit, super::ServiceSupplies),
     StartWriter(
         &'static NestStorage,
         nest::DeckId,
@@ -435,6 +436,12 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
                 .acquire(|state| assert!(state.replace(call).is_none()))
                 .unwrap();
         }
+        Step::Delivery(deck, permit, supplies) => super::routed::delivery::check(
+            exec,
+            slot.execution_binding(deck).unwrap(),
+            permit,
+            supplies,
+        ),
         Step::FinishPageableCall => PAGEABLE_CALL
             .acquire(Option::take)
             .unwrap()
