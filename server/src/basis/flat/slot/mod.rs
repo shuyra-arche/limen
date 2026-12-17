@@ -169,22 +169,6 @@ impl super::State {
     }
 }
 
-fn slot_request(
-    ticket: SlotRequestId,
-    input: SlotOperation,
-    attempt: impl FnOnce() -> Result<SlotResult, Error>,
-) -> Result<SlotResult, Error> {
-    if let Some(result) = ticket.replay(input)? {
-        return Ok(result);
-    }
-    match attempt() {
-        Ok(result) => Ok(result),
-        // Another invocation can have completed the original request
-        // between observation and discovery of its now-removed input.
-        Err(error) => ticket.replay(input).ok().flatten().ok_or(error),
-    }
-}
-
 impl Flat {
     pub(crate) fn prepare_slot(&self, expected: HeldAt) -> Result<SlotPlan, Error> {
         if expected.flat() != self.id {
@@ -234,13 +218,8 @@ impl Flat {
         ticket: SlotRequestId,
         mode: TurnMode,
     ) -> Result<HeldAt, Error> {
-        let input = SlotOperation::HoldPrivate {
-            target: self.id,
-            at,
-            hold: hold.reference(),
-            cell: id,
-        };
-        let result = slot_request(ticket, input, || {
+        let input = SlotOperation::hold_private(self.id, at, hold.reference(), id);
+        let result = ticket.attempt(input, || {
             let private = source.as_ref().ok_or(Error::Gone)?;
             if private.id() != id {
                 return Err(Error::Scope);
@@ -291,14 +270,9 @@ impl Flat {
         ticket: SlotRequestId,
         mode: TurnMode,
     ) -> Result<HeldAt, Error> {
-        let input = SlotOperation::HoldShared {
-            target: self.id,
-            at,
-            hold: hold.reference(),
-            publication: source.publication_id(),
-            cell: id,
-        };
-        let result = slot_request(ticket, input, || {
+        let input =
+            SlotOperation::hold_shared(self.id, at, hold.reference(), source.publication_id(), id);
+        let result = ticket.attempt(input, || {
             let (cell, returning) = source.discover_disposition(id, mode)?;
             let range = self.range(at, cell)?;
             let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS }>::new();
@@ -343,17 +317,17 @@ impl Flat {
         ticket: SlotRequestId,
         mode: TurnMode,
     ) -> Result<HeldAt, Error> {
-        let input = SlotOperation::Transfer {
-            source: expected,
-            transfer: transfer.reference(),
-            target: target.id,
+        let input = SlotOperation::transfer(
+            expected,
+            transfer.reference(),
+            target.id,
             at,
-            hold: hold.reference(),
-        };
+            hold.reference(),
+        );
         if expected.flat() != self.id {
             return Err(Error::Scope);
         }
-        let result = slot_request(ticket, input, || {
+        let result = ticket.attempt(input, || {
             if ptr::eq(self.slot, target.slot) {
                 return Err(Error::Scope);
             }
@@ -467,15 +441,11 @@ impl Flat {
         ticket: SlotRequestId,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let input = SlotOperation::Release {
-            source: expected,
-            release: release.reference(),
-            receiver,
-        };
+        let input = SlotOperation::release(expected, release.reference(), receiver);
         if expected.flat() != self.id {
             return Err(Error::Scope);
         }
-        slot_request(ticket, input, || {
+        ticket.attempt(input, || {
             self.with_slot_plan::<{ 4 + HOLDING_TURNS }, HOLDING_PINS, _>(
                 expected,
                 mode,

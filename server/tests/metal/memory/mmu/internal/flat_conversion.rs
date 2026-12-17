@@ -264,12 +264,7 @@ pub(super) unsafe fn check(
     );
     let slot_request = HOLD_REQUEST
         .prepare(
-            SlotOperation::HoldPrivate {
-                target: flat.id(),
-                at: start,
-                hold: hold.reference(),
-                cell: original,
-            },
+            SlotOperation::hold_private(flat.id(), start, hold.reference(), original),
             Fast,
         )
         .unwrap();

@@ -6,6 +6,21 @@ use super::{Error, TurnAccess, TurnLock, TurnPlan};
 use crate::utils::identity::treaty::{Generation, LocalPosition, Outcome, Use};
 use core::{fmt, ptr};
 
+/// Recheck only the original result when a competing invocation can
+/// remove the input during discovery. Otherwise retain the original error.
+pub(super) fn replay_attempt<T>(
+    mut replay: impl FnMut() -> Result<Option<T>, Error>,
+    attempt: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    if let Some(result) = replay()? {
+        return Ok(result);
+    }
+    match attempt() {
+        Ok(result) => Ok(result),
+        Err(error) => replay().ok().flatten().ok_or(error),
+    }
+}
+
 /// A single prepaid operation. The concrete pending and terminal types
 /// distinguish the business protocols, even across a lost return.
 pub struct Request<P, R>(pub(super) TurnLock<Prepaid<P, R>>);

@@ -209,13 +209,7 @@ fn hold(
 ) -> Result<HeldAt, flat::Error> {
     let ticket = SLOT_REQUEST
         .prepare(
-            SlotOperation::HoldShared {
-                target: flat.id(),
-                at,
-                hold: grant.reference(),
-                publication: source.publication_id(),
-                cell,
-            },
+            SlotOperation::hold_shared(flat.id(), at, grant.reference(), source.publication_id(), cell),
             Fast,
         )
         .unwrap();
@@ -234,13 +228,7 @@ fn transfer(
 ) -> Result<HeldAt, flat::Error> {
     let ticket = SLOT_REQUEST
         .prepare(
-            SlotOperation::Transfer {
-                source,
-                transfer: grant.reference(),
-                target: target.id(),
-                at,
-                hold: hold.reference(),
-            },
+            SlotOperation::transfer(source, grant.reference(), target.id(), at, hold.reference()),
             Fast,
         )
         .unwrap();
@@ -258,11 +246,7 @@ fn release(
 ) -> Result<(), flat::Error> {
     let ticket = SLOT_REQUEST
         .prepare(
-            SlotOperation::Release {
-                source: held,
-                release: grant.reference(),
-                receiver: returning,
-            },
+            SlotOperation::release(held, grant.reference(), returning),
             Fast,
         )
         .unwrap();
@@ -1690,13 +1674,7 @@ unsafe fn check_cell_closure(
     let destination = PageOffset::new(3);
     let original_transfer = TRANSFER_REPLAY
         .prepare(
-            SlotOperation::Transfer {
-                source: held_at,
-                transfer: left_transfer.reference(),
-                target: right.id(),
-                at: destination,
-                hold: right_hold.reference(),
-            },
+            SlotOperation::transfer(held_at, left_transfer.reference(), right.id(), destination, right_hold.reference()),
             Fast,
         )
         .unwrap();

@@ -535,13 +535,7 @@ unsafe fn prepare_stage(
         .0;
     let stage_slot_request = STAGE_HOLD_REQUEST
         .prepare(
-            SlotOperation::HoldShared {
-                target: stage.id(),
-                at: page,
-                hold: stage_hold.reference(),
-                publication: stage_object.publication_id(),
-                cell: stage_cell,
-            },
+            SlotOperation::hold_shared(stage.id(), page, stage_hold.reference(), stage_object.publication_id(), stage_cell),
             Fast,
         )
         .unwrap();

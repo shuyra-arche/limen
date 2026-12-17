@@ -38,12 +38,7 @@ fn place_page(
     let mut source = Some(cell);
     let ticket = slot_request()
         .prepare(
-            SlotOperation::HoldPrivate {
-                target: flat.id(),
-                at,
-                hold: hold.reference(),
-                cell: id,
-            },
+            SlotOperation::hold_private(flat.id(), at, hold.reference(), id),
             Fast,
         )
         .unwrap();
@@ -92,11 +87,7 @@ fn same_flat_slot_rejects_old_held_at_while_original_returns_are_pending() {
     let sink: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
     let stale = slot_request()
         .prepare(
-            SlotOperation::Release {
-                source: old_held,
-                release: release.reference(),
-                receiver: sink,
-            },
+            SlotOperation::release(old_held, release.reference(), sink),
             Fast,
         )
         .unwrap();
@@ -176,11 +167,7 @@ fn delete_rechecks_the_first_remaining_range_after_a_blocked_return_and_an_indep
     let sink: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
     let ticket = slot_request()
         .prepare(
-            SlotOperation::Release {
-                source: middle.0,
-                release: release.reference(),
-                receiver: sink,
-            },
+            SlotOperation::release(middle.0, release.reference(), sink),
             Fast,
         )
         .unwrap();

@@ -175,13 +175,7 @@ fn prepare_closing_flat(
         .unwrap();
     let ticket = HOLD_REQUEST
         .prepare(
-            SlotOperation::HoldShared {
-                target: flat.id(),
-                at,
-                hold: hold.reference(),
-                publication: object.publication_id(),
-                cell,
-            },
+            SlotOperation::hold_shared(flat.id(), at, hold.reference(), object.publication_id(), cell),
             Fast,
         )
         .unwrap();
@@ -209,11 +203,7 @@ impl ClosingFlat {
     fn arm(&self, cell: CellId) {
         let ticket = CLOSE_REQUEST
             .prepare(
-                SlotOperation::Release {
-                    source: self.held,
-                    release: self.release.reference(),
-                    receiver: &CELL_RETURN,
-                },
+                SlotOperation::release(self.held, self.release.reference(), &CELL_RETURN),
                 Fast,
             )
             .unwrap();

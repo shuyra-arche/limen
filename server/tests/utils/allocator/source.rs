@@ -98,13 +98,13 @@ fn place_shared_cell(
     hold: HoldingAccess<FlatPermit>,
 ) -> Result<HeldAt, flat::Error> {
     let ticket = slot_request().prepare(
-        SlotOperation::HoldShared {
-            target: flat.id(),
+        SlotOperation::hold_shared(
+            flat.id(),
             at,
-            hold: hold.reference(),
-            publication: object.publication_id(),
+            hold.reference(),
+            object.publication_id(),
             cell,
-        },
+        ),
         Fast,
     )?;
     let result = flat.hold_shared(at, object, cell, hold, ticket, Fast);
@@ -1283,13 +1283,13 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                                 hold: HoldingAccess<FlatPermit>| {
             requests
                 .prepare(
-                    SlotOperation::Transfer {
+                    SlotOperation::transfer(
                         source,
-                        transfer: transfer.reference(),
-                        target: target.id(),
+                        transfer.reference(),
+                        target.id(),
                         at,
-                        hold: hold.reference(),
-                    },
+                        hold.reference(),
+                    ),
                     Fast,
                 )
                 .unwrap()
@@ -1297,11 +1297,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         let prepare_release = |source, release: HoldingAccess<FlatPermit>| {
             requests
                 .prepare(
-                    SlotOperation::Release {
-                        source,
-                        release: release.reference(),
-                        receiver: returning,
-                    },
+                    SlotOperation::release(source, release.reference(), returning),
                     Fast,
                 )
                 .unwrap()

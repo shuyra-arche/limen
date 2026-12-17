@@ -232,12 +232,7 @@ fn place_private(
     let outside = PageOffset::new(u64::MAX);
     let rejected = slot_request()
         .prepare(
-            SlotOperation::HoldPrivate {
-                target: flat.id(),
-                at: outside,
-                hold: hold.reference(),
-                cell: id,
-            },
+            SlotOperation::hold_private(flat.id(), outside, hold.reference(), id),
             Fast,
         )
         .unwrap();
@@ -252,12 +247,7 @@ fn place_private(
 
     let request = slot_request()
         .prepare(
-            SlotOperation::HoldPrivate {
-                target: flat.id(),
-                at,
-                hold: hold.reference(),
-                cell: id,
-            },
+            SlotOperation::hold_private(flat.id(), at, hold.reference(), id),
             Fast,
         )
         .unwrap();
@@ -629,11 +619,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
             assert_eq!(allowance.balance(), Ok(occupied));
             let release_ticket = slot_request()
                 .prepare(
-                    SlotOperation::Release {
-                        source: output.held,
-                        release: release.reference(),
-                        receiver: returning,
-                    },
+                    SlotOperation::release(output.held, release.reference(), returning),
                     Fast,
                 )
                 .unwrap();
@@ -901,13 +887,13 @@ fn conversion_cannot_cancel_an_original_shared_return() {
         let release = grant_flat(&flat, &issuer, supply, full, FlatRight::Release);
         let ticket = slot_request()
             .prepare(
-                SlotOperation::HoldShared {
-                    target: flat.id(),
-                    at: start,
-                    hold: hold.reference(),
-                    publication: object.publication_id(),
+                SlotOperation::hold_shared(
+                    flat.id(),
+                    start,
+                    hold.reference(),
+                    object.publication_id(),
                     cell,
-                },
+                ),
                 Fast,
             )
             .unwrap();

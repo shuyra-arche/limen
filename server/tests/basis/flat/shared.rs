@@ -166,12 +166,8 @@ fn placement<const DELETE: bool>() {
     let select = grant(&left, &issuer, supply, range, FlatRight::Select);
     let target_hold = grant(&right, &right_issuer, supply, range, FlatRight::Hold);
     let release = grant(&right, &right_issuer, supply, range, FlatRight::Release);
-    let operation = |at, publication| SlotOperation::HoldShared {
-        target: left.id(),
-        at,
-        hold: hold.reference(),
-        publication,
-        cell: id,
+    let operation = |at, publication| {
+        SlotOperation::hold_shared(left.id(), at, hold.reference(), publication, id)
     };
     let stale = slot_request()
         .prepare(operation(at, old_publication), Fast)
@@ -246,13 +242,13 @@ fn placement<const DELETE: bool>() {
 
     let movement = slot_request()
         .prepare(
-            SlotOperation::Transfer {
-                source: held,
-                transfer: transfer.reference(),
-                target: right.id(),
+            SlotOperation::transfer(
+                held,
+                transfer.reference(),
+                right.id(),
                 at,
-                hold: target_hold.reference(),
-            },
+                target_hold.reference(),
+            ),
             Fast,
         )
         .unwrap();
@@ -262,9 +258,30 @@ fn placement<const DELETE: bool>() {
     assert_eq!(left.inspect(at), Ok(None));
     assert_eq!(right.inspect(at).unwrap().unwrap().cell, id);
     assert_eq!(returning.reservation(), Ok(Some(id)));
-    movement
-        .acknowledge(movement.receipt().unwrap().unwrap())
-        .unwrap();
+    // No source Slot remains. The original arguments still replay the
+    // committed move, but a new target, coordinate or holding cannot.
+    for (to, start, send, receive) in [
+        (&left, at, transfer, target_hold),
+        (&right, outside, transfer, target_hold),
+        (&right, at, select, target_hold),
+        (&right, at, transfer, hold),
+    ] {
+        assert_eq!(
+            left.transfer(held, to, start, send, receive, movement, Fast),
+            Err(flat::Error::Scope)
+        );
+    }
+    assert_eq!(
+        left.transfer(held, &right, at, transfer, target_hold, movement, Fast),
+        Ok(moved)
+    );
+    let completed = movement.receipt().unwrap().unwrap();
+    assert_eq!(completed.result, SlotResult::Transferred(moved));
+    assert_eq!(
+        movement.acknowledge(request.receipt().unwrap().unwrap()),
+        Err(flat::Error::Scope)
+    );
+    movement.acknowledge(completed).unwrap();
 
     assert_eq!(preparation.observe(), Ok(Some(access)));
     let stale = Box::leak(Box::new(UseReceiver::new()));
@@ -307,6 +324,14 @@ fn placement<const DELETE: bool>() {
         left.hold_shared(at, &object, id, hold, request, Fast),
         Ok(held)
     );
+    assert_eq!(
+        left.hold_shared(at, &object, id, select, request, Fast),
+        Err(flat::Error::Scope)
+    );
+    assert_eq!(
+        left.hold_private(at, &mut None, id, hold, request, Fast),
+        Err(flat::Error::Scope)
+    );
     let receipt = request.receipt().unwrap().unwrap();
     assert_eq!(receipt.result, SlotResult::Held(held));
     request.acknowledge(receipt).unwrap();
@@ -327,11 +352,7 @@ fn placement<const DELETE: bool>() {
         );
         assert_eq!(right_delete.receiver().observe(), Ok(None));
     } else {
-        let operation = |receiver| SlotOperation::Release {
-            source: moved,
-            release: release.reference(),
-            receiver,
-        };
+        let operation = |receiver| SlotOperation::release(moved, release.reference(), receiver);
         let wrong = slot_request().prepare(operation(first), Fast).unwrap();
         assert_eq!(
             right.release(moved, first, release, wrong, Fast),
@@ -343,6 +364,15 @@ fn placement<const DELETE: bool>() {
         right
             .release(moved, returning, release, request, Fast)
             .unwrap();
+        assert_eq!(
+            right.release(moved, first, release, request, Fast),
+            Err(flat::Error::Scope)
+        );
+        assert_eq!(
+            right.release(moved, returning, release, request, Fast),
+            Ok(())
+        );
+        assert_eq!(returning.observe(), Ok(Some(id)));
         request
             .acknowledge(request.receipt().unwrap().unwrap())
             .unwrap();

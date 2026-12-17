@@ -198,13 +198,13 @@ fn boundaries() -> (Boundary, Boundary) {
     let at = PageOffset::new(0);
     let hold_request = request
         .prepare(
-            SlotOperation::HoldShared {
-                target: flat.id(),
+            SlotOperation::hold_shared(
+                flat.id(),
                 at,
-                hold: hold.reference(),
-                publication: object.publication_id(),
+                hold.reference(),
+                object.publication_id(),
                 cell,
-            },
+            ),
             Fast,
         )
         .unwrap();

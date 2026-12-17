@@ -7,7 +7,7 @@ use {
     metal::model::PhysicalAddress,
 };
 
-use super::CareRequestId;
+use super::{CareRequestId, result::replay_attempt};
 use super::{
     Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingAccess, SlotObservation, TurnAccess,
     TurnLock, TurnMode, TurnPlan, TurnWorkspace,
@@ -19,19 +19,6 @@ use crate::utils::allocator::treaty::{ConversionInput, MAX_CONVERSION_PARTS};
 #[cfg(test)]
 #[path = "../../../tests/basis/flat/conversion.rs"]
 pub(super) mod tests;
-
-fn replay_attempt<T>(
-    mut replay: impl FnMut() -> Result<Option<T>, Error>,
-    attempt: impl FnOnce() -> Result<T, Error>,
-) -> Result<T, Error> {
-    if let Some(result) = replay()? {
-        return Ok(result);
-    }
-    match attempt() {
-        Ok(result) => Ok(result),
-        Err(error) => replay().ok().flatten().ok_or(error),
-    }
-}
 
 /// The original maintained Slot and its live controller for conversion.
 #[derive(Clone, Copy)]

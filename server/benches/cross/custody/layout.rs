@@ -180,11 +180,14 @@ pub fn report() {
         "SlotStorage<1>" => flat::SlotStorage<1>,
         // Keep the single-slot series for historical comparisons and report
         // a multi-slot pool for the S2 Data/Care representation.
-        "SlotId" => flat::SlotId,
         "HeldAt" => flat::HeldAt,
         "SlotStorage<8>" => flat::SlotStorage<8>,
         "ContentStorage<1>" => flat::ContentStorage<1>,
+        "SlotOperation" => flat::SlotOperation,
         "SlotRequest" => flat::SlotRequest,
+        "FlatConversion<2>" => flat::FlatConversion<2>,
+        "FlatConversion<32>" => flat::FlatConversion<32>,
+        "PayloadSlot" => copy::PayloadSlot,
         "CareRequest" => flat::CareRequest,
         "CareSlice" => flat::CareSlice,
         "CareCopy" => flat::CareCopy,

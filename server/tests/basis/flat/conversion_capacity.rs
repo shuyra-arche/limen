@@ -211,12 +211,7 @@ pub(crate) fn check(boot: &Boot<'_>) {
     });
     let hold_request = HOLD_REQUEST
         .prepare(
-            SlotOperation::HoldPrivate {
-                target: flat.id(),
-                at: start,
-                hold: hold.reference(),
-                cell: original,
-            },
+            SlotOperation::hold_private(flat.id(), start, hold.reference(), original),
             Fast,
         )
         .unwrap();

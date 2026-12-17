@@ -231,13 +231,13 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         let hold = grant(FlatRight::Hold);
         let placement = Box::leak(Box::new(SlotRequest::new()))
             .prepare(
-                SlotOperation::HoldShared {
-                    target: ordinary.id(),
-                    at: page,
-                    hold: hold.reference(),
-                    publication: published.publication_id(),
-                    cell: info.cell,
-                },
+                SlotOperation::hold_shared(
+                    ordinary.id(),
+                    page,
+                    hold.reference(),
+                    published.publication_id(),
+                    info.cell,
+                ),
                 Fast,
             )
             .unwrap();
