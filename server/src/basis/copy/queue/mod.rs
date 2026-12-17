@@ -15,15 +15,15 @@ pub(crate) use retirement::CloseStep;
 use core::{num::NonZeroUsize, ptr};
 
 use crate::{
-    basis::pend::HoldingAccess,
+    basis::pend::{HoldingAccess, WeakGrant},
     utils::{
         identity::treaty::{Generation, Slot},
+        index::slots,
         sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode},
     },
 };
 
 use super::{Error, MessageId, Payload, Permit, PullKey, Rights, message::Message};
-use grants::Grants;
 use index::Positions;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -65,7 +65,9 @@ struct Observers {
 pub(super) struct State<const N: usize> {
     phase: Phase,
     positions: Positions<N>,
-    grants: Grants,
+    grants: slots::Slots<WeakGrant<Permit>, 4>,
+    grant_scan: usize,
+    grant_count: usize,
     bytes: usize,
     scan: usize,
     observers: Option<Observers>,
@@ -85,18 +87,20 @@ impl<const N: usize> Queue<N> {
     }
 
     pub const fn new() -> Self {
-        Self::with_index(Grants::inline())
+        Self::with_index(slots::Slots::embedded())
     }
 
     pub const fn with_grants<const G: usize>(storage: &'static mut QueueGrants<G>) -> Self {
-        Self::with_index(Grants::supplied(storage))
+        Self::with_index(slots::Slots::new(&mut storage.0))
     }
 
-    const fn with_index(grants: Grants) -> Self {
+    const fn with_index(grants: slots::Slots<WeakGrant<Permit>, 4>) -> Self {
         Self(TurnLock::new(State {
             phase: Phase::Vacant { previous: None },
             positions: Positions::new(),
             grants,
+            grant_scan: 0,
+            grant_count: 0,
             bytes: 0,
             scan: 0,
             observers: None,
@@ -120,8 +124,12 @@ impl<const N: usize> Queue<N> {
             let generation = Generation::next(previous).ok_or(Error::IdentityExhausted)?;
             if previous.is_none() {
                 state.positions.initialize();
+            } else {
+                // Explicit Delete can leave old weak locators after retirement.
+                state.grants.clear();
             }
-            state.grants.initialize();
+            state.grant_scan = 0;
+            state.grant_count = 0;
             state.phase = Phase::Occupied {
                 generation,
                 lifecycle: Lifecycle::Private(limits),
@@ -204,7 +212,7 @@ impl<const N: usize> State<N> {
             Phase::Occupied {
                 lifecycle: Lifecycle::Private(_),
                 ..
-            } => self.grants.check_capacity(),
+            } => self.grants.vacant().map(|_| ()).ok_or(Error::Capacity),
             Phase::Occupied {
                 lifecycle: Lifecycle::Retiring,
                 ..
@@ -221,8 +229,8 @@ impl<const N: usize> State<N> {
         else {
             unreachable!("preflighted private queue");
         };
-        assert!(self.grants.is_empty());
-        self.grants.track(holding);
+        assert_eq!(self.grant_count, 0);
+        self.record_grant(holding);
         self.phase = Phase::Occupied {
             generation,
             lifecycle: Lifecycle::Living(limits),
@@ -231,12 +239,12 @@ impl<const N: usize> State<N> {
 
     pub(super) fn check_grant_capacity(&self) -> Result<(), Error> {
         self.open()?;
-        self.grants.check_capacity()
+        self.grants.vacant().map(|_| ()).ok_or(Error::Capacity)
     }
 
     pub(super) fn track_grant(&mut self, holding: HoldingAccess<Permit>) {
         assert!(self.open().is_ok());
-        self.grants.track(holding);
+        self.record_grant(holding);
     }
 
     pub(super) fn open(&self) -> Result<Limits, Error> {

@@ -32,8 +32,12 @@ impl Sequence {
 pub(crate) struct Slot(u32);
 
 impl Slot {
-    pub(crate) fn new(index: usize) -> Option<Self> {
-        u32::try_from(index).ok().map(Self)
+    pub(crate) const fn new(index: usize) -> Option<Self> {
+        if index <= u32::MAX as usize {
+            Some(Self(index as u32))
+        } else {
+            None
+        }
     }
 
     pub(crate) fn index(self) -> usize {

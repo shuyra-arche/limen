@@ -40,9 +40,9 @@ impl<const N: usize> Queue<N> {
         for _ in 0..limit {
             let candidate = self.0.acquire(|state| {
                 self.check(state, id)?;
-                Ok::<_, Error>(state.grants.candidate())
+                Ok::<_, Error>(state.grant_candidate())
             })??;
-            let Some(candidate) = candidate else {
+            let Some((slot, candidate)) = candidate else {
                 continue;
             };
             if candidate.retains()? {
@@ -50,11 +50,15 @@ impl<const N: usize> Queue<N> {
             }
             removed += usize::from(self.0.acquire(|state| {
                 self.check(state, id)?;
-                let removed = state.grants.remove(candidate);
-                if removed && state.grants.is_empty() && state.open().is_ok() {
+                if state.grants.at(slot) != Some(&candidate) {
+                    return Ok::<_, Error>(false);
+                }
+                state.grants.remove(slot);
+                state.grant_count -= 1;
+                if state.grant_count == 0 && state.open().is_ok() {
                     state.close();
                 }
-                Ok::<_, Error>(removed)
+                Ok::<_, Error>(true)
             })??);
         }
         Ok(removed)

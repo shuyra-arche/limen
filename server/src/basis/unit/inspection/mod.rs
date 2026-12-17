@@ -3,33 +3,30 @@
 mod observation;
 
 pub use observation::ObserverStorage;
-use observation::Observers;
 pub(crate) use observation::{Observation, ObservationLocator};
 
 use super::{Error, Pool, PoolState, Record, RecordState, UnitId, UnitPermit};
 use crate::{
     basis::pend::{HoldingAccess, WeakGrant},
-    utils::identity::treaty::Slot,
+    utils::{
+        identity::treaty::Slot,
+        index::slots::{Entry, Slots},
+    },
 };
 
 const INLINE_GRANTS: usize = 4;
-
-enum Position {
-    Free(Option<Slot>),
-    Grant(WeakGrant<UnitPermit>),
-}
 
 /// Prepaid INSPECT branch capacity for one Unit record, reused across its
 /// generations. Sharing and transferring a holding use its existing position;
 /// a derived INSPECT branch consumes its own position.
 pub struct InspectionStorage<const N: usize> {
-    positions: [Position; N],
+    positions: [Entry<WeakGrant<UnitPermit>>; N],
 }
 
 impl<const N: usize> InspectionStorage<N> {
     pub const fn new() -> Self {
         Self {
-            positions: [const { Position::Free(None) }; N],
+            positions: [const { Entry::EMPTY }; N],
         }
     }
 }
@@ -40,97 +37,113 @@ impl<const N: usize> Default for InspectionStorage<N> {
     }
 }
 
-enum Grants {
-    Inline([Option<WeakGrant<UnitPermit>>; INLINE_GRANTS]),
-    Supplied {
-        positions: &'static mut [Position],
-        free: Option<Slot>,
-        available: usize,
-    },
+/// INSPECT keeps its first-free inline order. A supplied bank has an
+/// independent free chain and tracks capacity without scanning its entries.
+enum Positions<T: 'static, const N: usize> {
+    Inline { entries: [Option<T>; N] },
+    Supplied { bank: Slots<T>, available: usize },
 }
 
-/// External INSPECT branches and accepted observations have independent
-/// capacity and lifetimes. Either can retain the original completion record.
-pub(super) struct Inspection {
-    grants: Grants,
-    observers: Observers,
-}
+impl<T, const N: usize> Positions<T, N> {
+    const fn inline() -> Self {
+        const { assert!(N > 0 && N <= u32::MAX as usize) };
+        Self::Inline {
+            entries: [const { None }; N],
+        }
+    }
 
-impl Inspection {
-    pub(super) const EMPTY: Self = Self {
-        grants: Grants::Inline([None; INLINE_GRANTS]),
-        observers: Observers::Inline(None),
-    };
+    const fn supplied(entries: &'static mut [Entry<T>]) -> Self {
+        let available = entries.len();
+        Self::Supplied {
+            bank: Slots::new(entries),
+            available,
+        }
+    }
 
     fn capacity(&self) -> usize {
-        match &self.grants {
-            Grants::Inline(grants) => grants.len(),
-            Grants::Supplied { positions, .. } => positions.len(),
+        match self {
+            Self::Inline { .. } => N,
+            Self::Supplied { bank, .. } => bank.capacity(),
         }
     }
 
-    pub(super) fn available(&self) -> usize {
-        match &self.grants {
-            Grants::Inline(grants) => grants.iter().filter(|grant| grant.is_none()).count(),
-            Grants::Supplied { available, .. } => *available,
+    fn available(&self) -> usize {
+        match self {
+            Self::Inline { entries } => entries.iter().filter(|value| value.is_none()).count(),
+            Self::Supplied { available, .. } => *available,
         }
     }
 
-    pub(super) fn retained(&self) -> bool {
-        self.observers.retained() || self.available() != self.capacity()
+    fn is_empty(&self) -> bool {
+        self.capacity() == self.available()
     }
 
-    pub(super) fn track(&mut self, holding: HoldingAccess<UnitPermit>) {
-        let grant = WeakGrant::new(holding);
-        match &mut self.grants {
-            Grants::Inline(grants) => {
-                let position = grants
-                    .iter_mut()
-                    .find(|grant| grant.is_none())
-                    .expect("prepaid INSPECT branch");
-                *position = Some(grant);
+    fn vacant(&self) -> Option<Slot> {
+        match self {
+            Self::Inline { entries } => {
+                entries.iter().position(Option::is_none).and_then(Slot::new)
             }
-            Grants::Supplied {
-                positions,
-                free,
-                available,
-            } => {
-                let slot = free.expect("prepaid INSPECT branch");
-                let Position::Free(next) = positions[slot.index()] else {
-                    unreachable!("free inspection position")
-                };
-                *free = next;
-                positions[slot.index()] = Position::Grant(grant);
+            Self::Supplied { bank, .. } => bank.vacant(),
+        }
+    }
+
+    fn at(&self, slot: Slot) -> Option<&T> {
+        match self {
+            Self::Inline { entries } => entries.get(slot.index())?.as_ref(),
+            Self::Supplied { bank, .. } => bank.at(slot),
+        }
+    }
+
+    fn insert(&mut self, slot: Slot, value: T) {
+        match self {
+            Self::Inline { entries } => {
+                assert!(entries[slot.index()].replace(value).is_none());
+            }
+            Self::Supplied { bank, available } => {
+                bank.insert(slot, value);
                 *available -= 1;
             }
         }
     }
 
-    fn original(&self, index: usize) -> Option<WeakGrant<UnitPermit>> {
-        match &self.grants {
-            Grants::Inline(grants) => grants[index],
-            Grants::Supplied { positions, .. } => match positions[index] {
-                Position::Grant(grant) => Some(grant),
-                Position::Free(_) => None,
-            },
-        }
-    }
-
-    fn remove(&mut self, index: usize, original: WeakGrant<UnitPermit>) {
-        if self.original(index) != Some(original) {
-            return;
-        }
-        match &mut self.grants {
-            Grants::Inline(grants) => grants[index] = None,
-            Grants::Supplied {
-                positions,
-                free,
-                available,
-            } => {
-                positions[index] = Position::Free(free.replace(Slot::new(index).unwrap()));
+    fn remove(&mut self, slot: Slot) -> T {
+        match self {
+            Self::Inline { entries } => entries[slot.index()]
+                .take()
+                .expect("original inline position"),
+            Self::Supplied { bank, available } => {
+                let value = bank.remove(slot);
                 *available += 1;
+                value
             }
         }
+    }
+}
+
+/// External INSPECT branches and accepted observations have independent
+/// capacity and lifetimes. Either can retain the original completion record.
+pub(super) struct Inspection {
+    grants: Positions<WeakGrant<UnitPermit>, INLINE_GRANTS>,
+    observers: Positions<Observation, 1>,
+}
+
+impl Inspection {
+    pub(super) const EMPTY: Self = Self {
+        grants: Positions::inline(),
+        observers: Positions::inline(),
+    };
+
+    pub(super) fn available(&self) -> usize {
+        self.grants.available()
+    }
+
+    pub(super) fn retained(&self) -> bool {
+        !self.observers.is_empty() || !self.grants.is_empty()
+    }
+
+    pub(super) fn track(&mut self, holding: HoldingAccess<UnitPermit>) {
+        let slot = self.grants.vacant().expect("prepaid INSPECT branch");
+        self.grants.insert(slot, WeakGrant::new(holding));
     }
 }
 
@@ -146,20 +159,12 @@ impl<B, M> Record<B, M> {
             || Slot::new(N - 1).is_none()
             || self.generation.is_some()
             || !matches!(self.state, RecordState::Vacant(None))
-            || !matches!(&self.inspection.grants, Grants::Inline(grants) if grants.iter().all(Option::is_none))
+            || !matches!(self.inspection.grants, Positions::Inline { .. })
+            || !self.inspection.grants.is_empty()
         {
             return Err(storage);
         }
-        let mut free = None;
-        for (index, position) in storage.positions.iter_mut().enumerate().rev() {
-            *position = Position::Free(free);
-            free = Slot::new(index);
-        }
-        self.inspection.grants = Grants::Supplied {
-            positions: &mut storage.positions,
-            free,
-            available: N,
-        };
+        self.inspection.grants = Positions::supplied(&mut storage.positions);
         Ok(())
     }
 }
@@ -187,20 +192,28 @@ impl<B: 'static, M: 'static, S> Pool<B, M, S> {
     pub fn collect_inspect(&self, unit: UnitId) -> Result<(), Error> {
         let capacity = self
             .state
-            .acquire(|units| Ok::<_, Error>(units.record(unit)?.inspection.capacity()))??;
+            .acquire(|units| Ok::<_, Error>(units.record(unit)?.inspection.grants.capacity()))??;
         for index in 0..capacity {
+            let slot = Slot::new(index).expect("original inspection capacity");
             let original = self.state.acquire(|units| {
-                Ok::<_, Error>(units.record(unit)?.inspection.original(index))
+                Ok::<_, Error>(units.record(unit)?.inspection.grants.at(slot).copied())
             })??;
             let Some(original) = original else { continue };
             if original.retains().map_err(Error::Inspection)? {
                 continue;
             }
             self.state.acquire(|units| {
-                units.record(unit)?.inspection.remove(index, original);
+                let grants = &mut units.record(unit)?.inspection.grants;
+                if grants.at(slot) == Some(&original) {
+                    grants.remove(slot);
+                }
                 Ok::<_, Error>(())
             })??;
         }
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/basis/unit/inspection_positions.rs"]
+mod tests;
