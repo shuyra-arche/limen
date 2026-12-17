@@ -3,8 +3,8 @@
 use core::{mem, num::NonZeroU32};
 
 pub(crate) use super::position::{LocalPosition, Outcome, Use, release_reader, retain_reader};
-use super::table::State;
-pub(crate) use super::table::{Entry, GenerationTable, TableStorage};
+use super::table::{Entries, State, Table};
+pub(crate) use super::table::{Entry, GenerationTable, InlineTable, TableStorage};
 
 /// A non-wrapping sequence starts at one. Retention and admission are
 /// policies of the caller, independent of this ordering.
@@ -190,7 +190,7 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
         if entries.iter().any(|entry| entry.generation.is_some()) {
             return Err(InitializeError::UsedStorage);
         }
-        let free = Self::initialize_free(entries);
+        let free = Self::link(entries);
         Ok(Self {
             scope,
             entries,
@@ -198,17 +198,36 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
             occupied: 0,
         })
     }
+}
 
-    fn initialize_free(entries: &mut [Entry<T>]) -> Option<Slot> {
-        let mut free = None;
-        for (index, entry) in entries.iter_mut().enumerate().rev() {
-            *entry = Entry {
-                generation: None,
-                state: State::Free { next: free },
-            };
-            free = Some(Slot::new(index).expect("table capacity checked"));
+impl<T, const N: usize> InlineTable<T, N> {
+    /// A queue must support static construction before it has an identity.
+    /// Link the original storage once; owner recreation retains generations.
+    pub(crate) const fn inline() -> Self {
+        let mut entries = [const { Entry::EMPTY }; N];
+        let free = Self::link(&mut entries);
+        Self {
+            scope: (),
+            entries,
+            free,
+            occupied: 0,
         }
-        free
+    }
+}
+
+impl<Scope: Copy + Eq, T, Storage: Entries<Record = T>> Table<Scope, Storage> {
+    const fn link(entries: &mut [Entry<T>]) -> Option<Slot> {
+        let mut head = None;
+        let mut index = entries.len();
+        while index > 0 {
+            index -= 1;
+            let State::Free { next } = &mut entries[index].state else {
+                panic!("fresh generation storage");
+            };
+            *next = head;
+            head = Slot::new(index);
+        }
+        head
     }
 
     /// Local namespace for index lookups. Owners still check the original
@@ -227,7 +246,16 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
         {
             return Err(InitializeError::UsedStorage);
         }
-        self.free = Self::initialize_free(self.entries);
+        let entries = self.entries.as_mut();
+        let mut free = None;
+        for (index, entry) in entries.iter_mut().enumerate().rev() {
+            *entry = Entry {
+                generation: None,
+                state: State::Free { next: free },
+            };
+            free = Some(Slot::new(index).expect("table capacity checked"));
+        }
+        self.free = free;
         self.scope = scope;
         Ok(())
     }
@@ -256,7 +284,7 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
 
     /// Observe available slots under the current protection without claiming any.
     pub(crate) fn check_reserve(&self, count: usize) -> Result<(), ReserveError> {
-        if count > self.entries.len() {
+        if count > self.entries.as_ref().len() {
             return Err(ReserveError::Capacity);
         }
         let mut front = self.free;
@@ -299,8 +327,8 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
     ) -> Result<Key<Scope>, (Reservation<Scope>, T, KeyError)> {
         let key = reservation.key();
         match self.locate(key) {
-            Ok(index) if matches!(self.entries[index].state, State::Reserved) => {
-                self.entries[index].state = State::Published(value);
+            Ok(index) if matches!(self.entries.as_ref()[index].state, State::Reserved) => {
+                self.entries.as_mut()[index].state = State::Published(value);
                 Ok(key)
             }
             Ok(_) => Err((reservation, value, KeyError::WrongState)),
@@ -317,8 +345,8 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
     ) -> Result<Reclamation<Scope>, (Reservation<Scope>, KeyError)> {
         let key = reservation.key();
         match self.locate(key) {
-            Ok(index) if matches!(self.entries[index].state, State::Reserved) => {
-                self.entries[index].state = State::Reclaiming;
+            Ok(index) if matches!(self.entries.as_ref()[index].state, State::Reserved) => {
+                self.entries.as_mut()[index].state = State::Reclaiming;
                 Ok(Reclamation(key))
             }
             Ok(_) => Err((reservation, KeyError::WrongState)),
@@ -328,7 +356,7 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
 
     pub(crate) fn get(&self, key: Key<Scope>) -> Option<&T> {
         let index = self.locate(key).ok()?;
-        match &self.entries[index].state {
+        match &self.entries.as_ref()[index].state {
             State::Published(value) => Some(value),
             _ => None,
         }
@@ -346,11 +374,11 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
     }
 
     pub(crate) fn capacity(&self) -> usize {
-        self.entries.len()
+        self.entries.as_ref().len()
     }
 
     pub(crate) fn published_at(&self, index: usize) -> Option<(Key<Scope>, &T)> {
-        let entry = self.entries.get(index)?;
+        let entry = self.entries.as_ref().get(index)?;
         let State::Published(value) = &entry.state else {
             return None;
         };
@@ -361,7 +389,7 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
 
     pub(crate) fn get_mut(&mut self, key: Key<Scope>) -> Option<&mut T> {
         let index = self.locate(key).ok()?;
-        match &mut self.entries[index].state {
+        match &mut self.entries.as_mut()[index].state {
             State::Published(value) => Some(value),
             _ => None,
         }
@@ -370,7 +398,7 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
     /// Close ordinary lookup. The entry retains the original value and duties.
     pub(crate) fn detach(&mut self, key: Key<Scope>) -> Result<(), KeyError> {
         let index = self.locate(key)?;
-        let state = &mut self.entries[index].state;
+        let state = &mut self.entries.as_mut()[index].state;
         if !matches!(state, State::Published(_)) {
             return Err(KeyError::WrongState);
         }
@@ -385,7 +413,7 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
     /// value. Fixed objects with external borrows must use a stable locator as T.
     pub(crate) fn reclaim(&mut self, key: Key<Scope>) -> Result<(Reclamation<Scope>, T), KeyError> {
         let index = self.locate(key)?;
-        let state = &mut self.entries[index].state;
+        let state = &mut self.entries.as_mut()[index].state;
         if !matches!(state, State::Detached(_)) {
             return Err(KeyError::WrongState);
         }
@@ -415,7 +443,7 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
             Ok(index) => index,
             Err(reason) => return Err((reclamation, reason)),
         };
-        let entry = &mut self.entries[index];
+        let entry = &mut self.entries.as_mut()[index];
         if !matches!(entry.state, State::Reclaiming) {
             return Err((reclamation, KeyError::WrongState));
         }

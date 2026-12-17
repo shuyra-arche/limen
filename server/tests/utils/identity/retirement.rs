@@ -8,11 +8,11 @@ pub(super) fn issued_generation<Scope>(key: Key<Scope>) -> u32 {
     key.generation.0.get()
 }
 
-impl<Scope: Copy + Eq, T> GenerationTable<'_, Scope, T> {
+impl<Scope: Copy + Eq, Storage: super::super::Entries> super::super::Table<Scope, Storage> {
     /// Prepare a real free position for its last admission. Settlement and
     /// all generation checks still use the ordinary owner path.
     pub(crate) fn last_issue_at(&mut self, index: usize) {
-        let entry = &mut self.entries[index];
+        let entry = &mut self.entries.as_mut()[index];
         assert!(matches!(entry.state, State::Free { .. }));
         assert_eq!(entry.generation, None);
         entry.generation = Some(Generation(NonZeroU32::new(u32::MAX - 1).unwrap()));
@@ -148,4 +148,47 @@ fn changed_preflight_cannot_consume_the_next_free_position() {
     table.publish_next(second, 40);
     assert_eq!(table.remove_settled(current), Ok(30));
     assert_eq!(table.remove_settled(second), Ok(40));
+}
+
+#[test]
+fn inline_and_supplied_positions_have_the_same_order_and_last_release() {
+    use super::super::InlineTable;
+
+    let mut storage = [const { Entry::EMPTY }; 3];
+    let mut external = GenerationTable::new((), &mut storage).unwrap();
+    let mut resident = InlineTable::<u32, 3>::inline();
+    for index in [0, 2] {
+        external.last_issue_at(index);
+        resident.last_issue_at(index);
+    }
+    let mut keys = [None; 3];
+    for (index, position) in keys.iter_mut().enumerate() {
+        let key = external.next_key().unwrap();
+        assert_eq!(resident.next_key(), Ok(key));
+        let value = index as u32;
+        external.publish_next(key, value);
+        resident.publish_next(key, value);
+        *position = Some(key);
+    }
+    assert_eq!(external.next_key(), Err(ReserveError::Capacity));
+    assert_eq!(resident.next_key(), external.next_key());
+    for index in [1, 2, 0] {
+        let key = keys[index].unwrap();
+        assert_eq!(external.remove_settled(key), Ok(index as u32));
+        assert_eq!(resident.remove_settled(key), Ok(index as u32));
+        assert_eq!(external.occupied(), resident.occupied());
+        assert_eq!(resident.get(key), None);
+        assert_eq!(resident.next_key(), external.next_key());
+    }
+    let survivor = resident.next_key().unwrap();
+    assert_eq!(survivor.slot(), Slot::new(1).unwrap());
+    assert_ne!(Some(survivor), keys[1]);
+    // Cancellation retains the same position until the returned duty settles.
+    let hold = resident.reserve().unwrap();
+    let duty = resident.cancel(hold).unwrap();
+    assert_eq!(resident.next_key(), Err(ReserveError::Capacity));
+    assert_eq!(resident.occupied(), 1);
+    resident.release(duty).unwrap();
+    assert!(resident.is_empty());
+    assert_ne!(resident.next_key().unwrap(), survivor);
 }

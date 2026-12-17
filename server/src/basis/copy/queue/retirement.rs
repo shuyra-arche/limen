@@ -84,7 +84,7 @@ impl<const N: usize> Queue<N> {
             self.check(state, id)?;
             let index = state.scan;
             state.scan = (index + 1) % N;
-            Ok::<_, Error>(match state.positions.at(id, index) {
+            Ok::<_, Error>(match state.at(id, index) {
                 Some((key, Message::Reserved { producer, .. })) => Some((key, *producer)),
                 _ => None,
             })
