@@ -97,3 +97,19 @@ fn rejected_queue_publication_keeps_owner_and_both_roles_share_one_origin() {
     senders.finish();
     receivers.finish();
 }
+
+#[test]
+fn the_last_notice_never_reopens_the_sequence_after_receive() {
+    let storage = Box::leak(Box::new(Storage::<3, 1>::new()));
+    let mut queue = Queue::new(storage).unwrap();
+    let state = queue.0.get_mut();
+    state.phase = QueuePhase::Open;
+    state.published = u64::MAX - 1;
+    state.received = state.published;
+    assert_eq!(state.tail(), Ok(2));
+    state.published = u64::MAX;
+    state.received = u64::MAX;
+    assert_eq!(state.tail(), Err(Error::Exhausted));
+    state.phase = QueuePhase::Shut;
+    assert_eq!(state.tail(), Err(Error::Shut));
+}

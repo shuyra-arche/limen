@@ -112,7 +112,10 @@ impl FaultTarget {
         })
     }
 
-    fn validate(&self, held: &mut TurnAccess<'_>) -> Result<delivery::Vacancy, Error> {
+    fn validated_route(
+        &self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<delivery::route::FaultRoute, Error> {
         self.qualification.check_open(held)?;
         self.binding.check_continuation(held)?;
         let state = held.access(self.binding.state()).expect("original Nest");
@@ -125,7 +128,7 @@ impl FaultTarget {
             return Err(Error::Shut);
         }
         state.check_fault_position(self.terms, extent.range)?;
-        current.check(held)
+        Ok(current)
     }
 }
 
@@ -151,19 +154,18 @@ impl<'a> FaultAdmission<'a> {
         cause: PageFaultCause,
         deadline: u64,
     ) -> Result<FaultNotice, Error> {
-        let vacancy = self.target.validate(held)?;
-        let (attempt, request) = self.request.commit(held)?;
-        request.delivered = true;
-        let notice = FaultNotice {
-            attempt,
-            target: request.terms,
-            occupancy,
-            pc,
-            cause,
-            deadline,
-        };
-        vacancy.publish(held, notice);
-        Ok(notice)
+        self.target.validated_route(held)?.deliver(held, |held| {
+            let (attempt, request) = self.request.commit(held)?;
+            request.delivered = true;
+            Ok(FaultNotice {
+                attempt,
+                target: request.terms,
+                occupancy,
+                pc,
+                cause,
+                deadline,
+            })
+        })
     }
 }
 
@@ -211,13 +213,11 @@ impl<'a> FaultRetry<'a> {
         if route.grant != self.route.grant {
             return Err(Error::Shut);
         }
-        let vacancy = route.check(held)?;
-        let attempt = self.retry.commit(held)?;
-        let next = FaultNotice {
-            attempt,
-            ..*self.notice
-        };
-        vacancy.publish(held, next);
-        Ok(next)
+        route.deliver(held, |held| {
+            Ok(FaultNotice {
+                attempt: self.retry.commit(held)?,
+                ..*self.notice
+            })
+        })
     }
 }

@@ -272,14 +272,26 @@ impl FaultRoute {
         self.grant.plan_admission(plan).map_err(Error::Pend)
     }
 
-    pub(in crate::basis::nest::recovery) fn check(
+    /// Preflight the tail before the first request write. The callback
+    /// commits only the request or retry under this same joint Turn.
+    pub(in crate::basis::nest::recovery) fn deliver<'held>(
         self,
-        held: &mut TurnAccess<'_>,
-    ) -> Result<super::Vacancy, Error> {
+        held: &mut TurnAccess<'held>,
+        commit: impl FnOnce(&mut TurnAccess<'held>) -> Result<super::FaultNotice, Error>,
+    ) -> Result<super::FaultNotice, Error> {
         if self.closing {
             return Err(Error::Shut);
         }
         self.grant.check_admission(held).map_err(Error::Pend)?;
-        self.queue.preflight(held).map_err(Error::Delivery)
+        let at = held
+            .access(&self.queue.0)
+            .ok_or(Error::Delivery(super::Error::Scope))?
+            .tail()
+            .map_err(Error::Delivery)?;
+        let notice = commit(held)?;
+        let queue = held.access(&self.queue.0).expect("original fault queue");
+        assert!(queue.messages[at].replace(notice).is_none());
+        queue.published += 1;
+        Ok(notice)
     }
 }

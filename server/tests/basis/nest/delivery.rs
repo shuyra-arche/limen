@@ -415,6 +415,8 @@ pub fn check_delivery(
         pull.pend_id(),
     );
 
+    check_fifo(binding, terms, permit, reserve, occupancy, supplies, claim);
+
     // Keep the description's original logical identity. This fixture never
     // entered hardware and therefore does not invent a machine Leave to refund it.
     assert_eq!(
@@ -430,6 +432,77 @@ pub fn check_delivery(
     metal::boot::treaty::write(
         "PASS logical-fault-delivery queue=1 full-atomic=1 delivered-retry=1 stale-attempt=1 claim-takeover=1 revoked-route=1 stale-route=1 closed-claim=1 independent-cleanup=1 native-capture=0\n",
     );
+}
+
+/// Exercise several deliveries for one request. Its old attempts remain
+/// ordered messages even after a retry and reuse of the first physical slot.
+#[inline(never)]
+fn check_fifo(
+    binding: Binding,
+    terms: RecoveryAddress,
+    permit: HoldingAccess<DeckPermit>,
+    reserve: HoldingAccess<NestReserve>,
+    occupancy: Occupancy,
+    supplies: (
+        &'static PendPool<delivery::Push>,
+        &'static PendPool<delivery::Pull>,
+    ),
+    foreign: delivery::Claim,
+) {
+    static mut STORAGE: delivery::Storage<3, 1> = delivery::Storage::new();
+    static mut QUEUE: MaybeUninit<delivery::Queue> = MaybeUninit::uninit();
+    static HOME: CageStorage = CageStorage::new();
+    static OBJECT: ObjectSlot<delivery::Owner> = ObjectSlot::new();
+    static PUSH: HoldingSlot<delivery::Push> = HoldingSlot::new();
+    static PULL: HoldingSlot<delivery::Pull> = HoldingSlot::new();
+    let nest = binding.logical.owner();
+    // The enclosing fixture is single-use and owns both resident arrays.
+    let (queue, owner, close) = unsafe {
+        (&mut *(&raw mut QUEUE)).write(delivery::Queue::new(&mut *(&raw mut STORAGE)).unwrap())
+    }
+    .split();
+    let home = HOME.create().unwrap();
+    let publication = owner.publish_in(home.directory(), &OBJECT, Fast).ok().unwrap();
+    let (push, _) = publication.issue_push(RootSupply::new(supplies.0, &PUSH), Fast).unwrap();
+    let (pull, _) = publication.issue_pull(RootSupply::new(supplies.1, &PULL), Fast).unwrap();
+    nest.configure_fault_route(terms.span, reserve, push, Fast).unwrap();
+    let first = publish(binding, terms, permit, occupancy).unwrap();
+    let second = retry(binding, &first).unwrap();
+    let third = retry(binding, &second).unwrap();
+    assert_eq!(retry(binding, &third), Err(nest::Error::Delivery(delivery::Error::Capacity)));
+    let (old, notice) = queue.claim(pull, Fast).unwrap().unwrap();
+    assert_eq!(notice, first);
+    assert_eq!(queue.receive(foreign), Err(delivery::Error::Gone));
+    assert_eq!(queue.descriptor(old), Ok(first.descriptor(1)));
+    assert_eq!(queue.receive(old), Ok(first));
+    let fourth = retry(binding, &third).unwrap();
+    let (head, notice) = queue.claim(pull, Fast).unwrap().unwrap();
+    assert_eq!(notice, second);
+    assert_eq!(close.claim_at(0), Ok(None));
+    assert_eq!(close.claim_at(1), Ok(Some(head)));
+    assert_eq!(queue.receive(old), Err(delivery::Error::Gone));
+    assert_eq!(queue.descriptor(head), Ok(second.descriptor(2)));
+    assert_eq!(queue.receive(head), Ok(second));
+    let (head, notice) = queue.claim(pull, Fast).unwrap().unwrap();
+    assert_eq!(notice, third);
+    let fifth = retry(binding, &fourth).unwrap();
+    assert_eq!(close.drain_at(0), Err(delivery::Error::Busy));
+    close.shut().unwrap();
+    close.close_route_at(0, Fast).unwrap();
+    assert_eq!(close.drain_at(1), Ok(Some(fifth)));
+    assert_eq!(close.drain_at(1), Ok(None));
+    assert_eq!(close.drain_at(3), Err(delivery::Error::Capacity));
+    assert_eq!(close.claim_at(2), Ok(Some(head)));
+    assert_eq!(queue.descriptor(head), Ok(third.descriptor(3)));
+    assert_eq!(close.drain_at(2), Ok(Some(third)));
+    assert_eq!(queue.receive(head), Err(delivery::Error::Gone));
+    assert_eq!(queue.release_claim(head), Err(delivery::Error::Gone));
+    assert_eq!(close.drain_at(0), Ok(Some(fourth)));
+    assert_eq!(nest.cancel_recovery(fifth.attempt, Fast), Ok(RecoveryDecision::Cancelled));
+    nest.acknowledge_recovery(fifth.attempt, RecoveryDecision::Cancelled).unwrap();
+    push.release().unwrap();
+    pull.release().unwrap();
+    retire_delivery(publication, &OBJECT, supplies, &[push.pend_id()], pull.pend_id());
 }
 
 /// Only native fixture callers use this exact original supply settlement.
