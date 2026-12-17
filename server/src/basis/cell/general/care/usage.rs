@@ -52,7 +52,6 @@ impl GeneralUses {
 #[derive(Clone, Copy)]
 pub(in crate::basis) struct AccessSpec {
     pub round: CareId,
-    pub after: Option<UseId>,
     pub control: HoldingIdentity,
     pub authority: HoldingAccess<CellPermit>,
     pub range: ByteRange,
@@ -175,6 +174,7 @@ impl CellLocator {
         self,
         held: &mut TurnAccess<'held>,
         spec: AccessSpec,
+        after: Option<UseId>,
         rights: Rights,
         receiver: ReceiverId,
     ) -> Result<Plan<'held>, Error> {
@@ -185,7 +185,9 @@ impl CellLocator {
         self.check_maintenance_control(held, spec.round, spec.control)?;
         check_authority(held, self, spec, rights, receiver)?;
         let state = self.maintained(held, spec.round)?;
-        if state.phase() != (CarePhase::Quiescent { after: spec.after }) || !state.uses.is_empty() {
+        // Publication consumes this boundary. Acceptance and settlement
+        // identify the new exception by its own exact generation.
+        if state.phase() != (CarePhase::Quiescent { after }) || !state.uses.is_empty() {
             return Err(Error::Access);
         }
         check_mode(&state, rights)?;

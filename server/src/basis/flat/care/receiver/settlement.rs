@@ -211,7 +211,7 @@ impl<const N: usize> Operation<N> {
             Ok(()) => Ok(outcome),
             // Another recovery may have retired the original Slots
             // between observation and collection of the original Cells.
-            Err(error) => self.receipt(original.ids()).ok().flatten().ok_or(error),
+            Err(error) => self.outcome(original.ids()).ok().flatten().ok_or(error),
         }
     }
 }

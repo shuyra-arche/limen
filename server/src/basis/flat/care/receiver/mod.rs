@@ -67,11 +67,11 @@ pub(super) struct Side {
 }
 
 impl Side {
-    fn boundary(&self) -> Boundary {
+    fn boundary(&self, after: Option<UseId>) -> Boundary {
         Boundary {
             held: self.slot.at,
             maintenance: self.physical.round,
-            after: self.physical.after,
+            after,
         }
     }
 }
@@ -114,8 +114,8 @@ impl CareReceiver {
             pend::Discovery::Progress | pend::Discovery::Scanned => Ok(false),
             pend::Discovery::Use(edge) => {
                 let access = match self {
-                    Self::Zero(receiver) => receiver.0.access_for_registration(edge)?,
-                    Self::Copy(receiver) => receiver.0.access_for_registration(edge)?,
+                    Self::Zero(receiver) => receiver.access_for_registration(edge)?,
+                    Self::Copy(receiver) => receiver.access_for_registration(edge)?,
                 };
                 if let Some(access) = access {
                     unsafe { self.advance(access, mode) }?;
@@ -137,8 +137,8 @@ impl CareReceiver {
     /// An accepted effect still waiting or executing retains its material.
     pub fn recover(self, access: UseId, mode: TurnMode) -> Result<CareOutcome, Error> {
         match self {
-            Self::Zero(receiver) => receiver.0.recover::<5>(access, self, mode),
-            Self::Copy(receiver) => receiver.0.recover::<9>(access, self, mode),
+            Self::Zero(receiver) => receiver.recover::<5>(access, self, mode),
+            Self::Copy(receiver) => receiver.recover::<9>(access, self, mode),
         }
     }
 
@@ -178,8 +178,8 @@ struct Work<T, const N: usize> {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) struct History {
-    pub(super) held: HeldAt,
+pub(super) struct History<S = HeldAt> {
+    pub(super) slot: S,
     pub(super) round: CareId,
     access: UseId,
 }
@@ -193,25 +193,8 @@ struct Receipt<const N: usize> {
 // An observation used only to collect the original settlement locks. A
 // prepared operation has no registrations; an accepted operation has all
 // of them. The final Turn still revalidates every original side.
-#[derive(Clone, Copy)]
-struct SettlementSide {
-    slot: SlotLocator,
-    round: CareId,
-    access: UseId,
-}
-
-impl SettlementSide {
-    fn history(self) -> History {
-        History {
-            held: self.slot.at,
-            round: self.round,
-            access: self.access,
-        }
-    }
-}
-
 struct Settlement<const N: usize> {
-    sides: [SettlementSide; N],
+    sides: [History<SlotLocator>; N],
     registrations: Option<[Registration; N]>,
 }
 
@@ -221,7 +204,11 @@ impl<const N: usize> Settlement<N> {
     }
 
     fn history(&self) -> [History; N] {
-        self.sides.map(SettlementSide::history)
+        self.sides.map(|side| History {
+            slot: side.slot.at,
+            round: side.round,
+            access: side.access,
+        })
     }
 }
 
@@ -266,7 +253,7 @@ impl<const N: usize> Access<N> {
                     work.uses[index].id(),
                 ),
             };
-            SettlementSide {
+            History {
                 slot,
                 round,
                 access,
@@ -313,13 +300,19 @@ impl<const N: usize> Receipt<N> {
 }
 
 /// The ordinary ownership transition and independent physical execution word.
-pub(super) struct Operation<const N: usize> {
+pub struct Operation<const N: usize> {
     position: TurnLock<Position<N>>,
     effect: AtomicU8,
 }
 
+impl<const N: usize> Default for Operation<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<const N: usize> Operation<N> {
-    pub(super) const fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             position: TurnLock::new(Position::Vacant),
             effect: AtomicU8::new(READY),
@@ -341,13 +334,14 @@ impl<const N: usize> Operation<N> {
         held: &mut TurnAccess<'held>,
         flats: [&Flat; N],
         sides: &[Side; N],
+        after: [Option<UseId>; N],
         cells: [CellLocator; N],
         rights: [Rights; N],
         receiver: CareReceiver,
     ) -> Result<[UseId; N], Error> {
         // Preflight every logical boundary before checking physical access.
         // No content is cancelled until every Cell has admitted its side.
-        let boundaries = sides.each_ref().map(Side::boundary);
+        let boundaries = array::from_fn::<_, N, _>(|i| sides[i].boundary(after[i]));
         let mut cancellations = [const { None }; N];
         for index in 0..N {
             cancellations[index] =
@@ -366,8 +360,13 @@ impl<const N: usize> Operation<N> {
         let mut plans = [const { None }; N];
         for (index, (side, cell)) in sides.iter().zip(cells).enumerate() {
             side.slot.check_receiver(held, cell, None)?;
-            plans[index] =
-                Some(cell.plan_access(held, side.physical, rights[index], receiver.id())?);
+            plans[index] = Some(cell.plan_access(
+                held,
+                side.physical,
+                after[index],
+                rights[index],
+                receiver.id(),
+            )?);
         }
         let mut plans = plans.into_iter();
         let uses = array::from_fn::<_, N, _>(|index| {
@@ -389,7 +388,7 @@ impl<const N: usize> Operation<N> {
         Ok(ids)
     }
 
-    pub(super) fn observe(&self) -> Result<Option<[UseId; N]>, Error> {
+    pub(super) fn active_ids(&self) -> Result<Option<[UseId; N]>, Error> {
         Ok(self
             .position
             .acquire(|position| position.pending().map(Access::ids))?)
@@ -438,13 +437,13 @@ impl<const N: usize> Operation<N> {
         })?)
     }
 
-    pub(super) fn receipt(&self, uses: [UseId; N]) -> Result<Option<CareOutcome>, Error> {
+    pub(super) fn outcome(&self, uses: [UseId; N]) -> Result<Option<CareOutcome>, Error> {
         Ok(self
             .position
             .acquire(|position| Receipt::read(position, uses).map(|receipt| receipt.outcome))?)
     }
 
-    pub(super) fn acknowledge(&self, uses: [UseId; N]) -> Result<(), Error> {
+    pub(super) fn forget(&self, uses: [UseId; N]) -> Result<(), Error> {
         self.position.acquire(|position| {
             Receipt::read(position, uses).ok_or(Error::Scope)?;
             assert!(position.forget(|_| None));

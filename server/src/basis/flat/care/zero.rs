@@ -11,28 +11,24 @@ use crate::{
 };
 
 /// Prepaid position and history for one original zero operation.
-pub struct CareZero(pub(super) Operation<1>);
+pub type CareZero = Operation<1>;
 
 impl CareZero {
-    pub const fn new() -> Self {
-        Self(Operation::new())
-    }
-
     /// Select this exact zero receiver and maintenance round for WRITE.
     pub fn access_request(&'static self, round: CareId) -> UseRequest {
         UseRequest::for_maintenance(round, CareReceiver::Zero(self).id(), Rights::WRITE)
     }
 
     pub fn observe(&self) -> Result<Option<UseId>, Error> {
-        Ok(self.0.observe()?.map(|[access]| access))
+        Ok(self.active_ids()?.map(|[access]| access))
     }
 
     pub fn receipt(&self, access: UseId) -> Result<Option<CareOutcome>, Error> {
-        self.0.receipt([access])
+        self.outcome([access])
     }
 
     pub fn acknowledge(&self, access: UseId) -> Result<(), Error> {
-        self.0.acknowledge([access])
+        self.forget([access])
     }
 
     /// Perform the original accepted write outside all ordinary Turns.
@@ -41,16 +37,10 @@ impl CareZero {
     /// Preserve the original coherent-RAM qualification and exclude
     /// conflicting access until completion is published.
     pub unsafe fn clear(&'static self, access: UseId) -> Result<(), Error> {
-        if let Some(claim) = self.0.claim([access])? {
+        if let Some(claim) = self.claim([access])? {
             unsafe { claim.clear() };
         }
         Ok(())
-    }
-}
-
-impl Default for CareZero {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -72,7 +62,7 @@ impl Flat {
                 authority
                     .plan(plan)
                     .map_err(crate::basis::cell::Error::from)?;
-                receiver.0.plan(plan);
+                receiver.plan(plan);
                 Ok(())
             },
             |held, cell| {
@@ -91,6 +81,7 @@ impl Flat {
         receiver: &'static CareZero,
         mode: TurnMode,
     ) -> Result<UseId, Error> {
+        let after = slice.after;
         let (side, control) = slice.observe_control(self);
         self.with_maintenance_authority(
             side.slot.at,
@@ -99,10 +90,11 @@ impl Flat {
             receiver,
             mode,
             |held, cell| {
-                let [access] = receiver.0.prepare(
+                let [access] = receiver.prepare(
                     held,
                     [self],
                     &[side],
+                    [after],
                     [cell],
                     [Rights::WRITE],
                     CareReceiver::Zero(receiver),
@@ -124,7 +116,7 @@ impl Flat {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let control = control.into();
-        let [original] = receiver.0.original_sides([access], &[control])?;
+        let [original] = receiver.original_sides([access], &[control])?;
         if original.slot.at != expected || original.physical.round != id {
             return Err(Error::Scope);
         }
@@ -134,11 +126,7 @@ impl Flat {
             original.physical.authority,
             receiver,
             mode,
-            |held, cell| {
-                receiver
-                    .0
-                    .accept(held, [cell], [access], CareReceiver::Zero(receiver))
-            },
+            |held, cell| receiver.accept(held, [cell], [access], CareReceiver::Zero(receiver)),
         )
     }
 
@@ -179,12 +167,12 @@ impl Flat {
         if expected.flat() != self.id {
             return Err(Error::Scope);
         }
-        receiver.0.settle::<5>(
+        receiver.settle::<5>(
             [access],
             CareReceiver::Zero(receiver),
             outcome,
             mode,
-            |[side]| side.held == expected && side.round == id,
+            |[side]| side.slot == expected && side.round == id,
         )
     }
 }

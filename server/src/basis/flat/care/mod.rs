@@ -137,7 +137,6 @@ impl<C: Into<CareControl>> CareSlice<C> {
         let control = self.control.into();
         let physical = AccessSpec {
             round: self.round,
-            after: self.after,
             control: control.identity(),
             authority: self.authority,
             range: self.range,

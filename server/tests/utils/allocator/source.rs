@@ -3910,6 +3910,34 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool, const SHARED: bool>(
             );
         }
 
+        // Both previous boundaries have been consumed. A missing source
+        // or the source's id at the destination must not issue either side.
+        for (source_after, target_after) in [(None, write.after), (read.after, read.after)] {
+            assert_eq!(
+                source_flat.prepare_copy(
+                    CareSlice {
+                        after: source_after,
+                        ..read
+                    },
+                    &target_flat,
+                    CareSlice {
+                        after: target_after,
+                        ..write
+                    },
+                    copy,
+                    Fast
+                ),
+                Err(flat::Error::Cell(CellError::Access))
+            );
+            assert_eq!(copy.observe(), Ok(None));
+            for (flat, slice) in [(&source_flat, read), (&target_flat, write)] {
+                assert_eq!(
+                    flat.maintenance_phase(slice.held, slice.round, Fast),
+                    Ok(CarePhase::Quiescent { after: slice.after })
+                );
+            }
+        }
+
         // Revocation of the second grant after Prepare must leave both
         // original work positions Prepared; cancellation remains valid.
         let next = source_flat
