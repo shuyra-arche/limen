@@ -57,7 +57,7 @@ impl Custody<'_, '_> {
     pub fn begin_drain(&mut self) -> Result<(), Error> {
         let locator = self.locator();
         locator.state().acquire(|state| {
-            state.nest_mut(locator.id())?.begin_drain()?;
+            state.begin_drain(locator.id())?;
             if !self.payload.retired {
                 state.close_deck(self.deck())?;
             }

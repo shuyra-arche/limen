@@ -150,7 +150,6 @@ pub(crate) struct Nest {
     id: NestId,
     domain: Domain,
     pub(crate) phase: Phase,
-    seats: usize,
 }
 impl Nest {
     pub(crate) fn window(&self) -> Option<NestRange> {
@@ -165,11 +164,11 @@ impl Nest {
             self.phase = Phase::Closing;
         }
     }
-    pub(crate) fn begin_drain(&mut self) -> Result<(), Error> {
+    fn begin_drain(&mut self, seats: usize) -> Result<(), Error> {
         if self.phase == Phase::Living {
             return Err(Error::State);
         }
-        if self.seats != 0 {
+        if seats != 0 {
             return Err(Error::Busy);
         }
         self.phase = Phase::Draining;
@@ -193,6 +192,11 @@ impl State {
     pub(crate) fn nest_mut(&mut self, id: NestId) -> Result<&mut Nest, Error> {
         self.entry.get_mut(id)
     }
+    pub(crate) fn begin_drain(&mut self, id: NestId) -> Result<(), Error> {
+        let seats = self.decks.seat_count();
+        self.nest_mut(id)?.begin_drain(seats)
+    }
+
     /// One bounded logical cleanup step. Each real native owner advances its
     /// own effects independently after this shared address closure.
     pub(crate) fn retirement_work(
@@ -200,7 +204,7 @@ impl State {
         nest: NestId,
     ) -> Result<(Option<MemoId>, Option<(SpanId, SpanPhase)>), Error> {
         let record = self.nest(nest)?;
-        if record.phase != Phase::Draining || record.seats != 0 {
+        if record.phase != Phase::Draining || self.decks.seat_count() != 0 {
             return Err(Error::Busy);
         }
         let work = self.address.retirement_work()?;
@@ -287,7 +291,7 @@ impl crate::basis::nest::NestLocator<'_> {
             Ok(Observation {
                 domain: record.window(),
                 phase: record.phase,
-                seats: record.seats,
+                seats: state.decks.seat_count(),
             })
         })?
     }
@@ -298,7 +302,7 @@ impl crate::basis::nest::NestLocator<'_> {
     pub fn advance_retirement(self) -> Result<Progress, Error> {
         let id = self.id();
         self.slot.state.acquire(|state| {
-            match state.nest_mut(id)?.begin_drain() {
+            match state.begin_drain(id) {
                 Ok(()) => (),
                 Err(Error::Busy) => return Ok(Progress::Pending),
                 Err(error) => return Err(error),

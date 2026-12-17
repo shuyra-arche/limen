@@ -88,13 +88,11 @@ fn management_shortage_preserves_publication_and_returned_origin_recovers_root()
                 origin: current.origin,
                 domain: Domain::FromRoot,
                 phase: Phase::Living,
-                seats: 1,
             };
             last.close();
             assert!(last.allows_continuation());
-            assert_eq!(last.begin_drain(), Err(Error::Busy));
-            last.seats = 0;
-            last.begin_drain().unwrap();
+            assert_eq!(last.begin_drain(1), Err(Error::Busy));
+            last.begin_drain(0).unwrap();
             assert!(!last.allows_continuation());
             last.close();
             assert_eq!(last.phase, Phase::Draining);

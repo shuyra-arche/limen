@@ -46,7 +46,7 @@ pub(super) struct Decks {
     records: GenerationTable<'static, (), Deck>,
     cursor: usize,
     links: Slots<link::Link>,
-    members: Option<seat::Members>,
+    seats: seat::Seats,
 }
 
 impl Decks {
@@ -61,7 +61,7 @@ impl Decks {
             records: GenerationTable::new((), &mut decks.records).map_err(|_| Error::Capacity)?,
             cursor: 0,
             links: Slots::new(&mut links.0),
-            members: None,
+            seats: seat::Seats::Counted(0),
         })
     }
 

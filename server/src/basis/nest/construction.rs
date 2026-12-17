@@ -202,7 +202,6 @@ impl<'a> NestDestination<'a> {
                     domain: domain.map_or(Domain::FromRoot, Domain::Window),
                     origin,
                     phase: Phase::Living,
-                    seats: 0,
                 });
                 *held
                     .access(&close.original)
