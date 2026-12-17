@@ -5,10 +5,10 @@ use metal::model::ByteRange;
 use crate::{
     basis::{
         cell::{
-            CareExit, CareId, CareMode, CellLocator, CellPermit, ControlRef, UseId,
+            CareExit, CareId, CareMode, Cell, CellLocator, CellPermit, UseId,
             care::usage::AccessSpec,
         },
-        pend::{HOLDING_TURNS, HoldingAccess},
+        pend::{HOLDING_TURNS, HoldingAccess, HoldingIdentity},
     },
     utils::sync::treaty::TurnAccess,
 };
@@ -110,12 +110,29 @@ pub(super) struct PreparedExit<'held> {
     _turn: FlatTurn<'held>,
 }
 
+impl<'held> PreparedExit<'held> {
+    pub(super) fn removal(
+        &self,
+        content: Option<&super::data::SettledContent<'held>>,
+    ) -> (HeldAt, CareRequestId) {
+        assert_ne!(self.receipt.result, CareResult::Opened);
+        if let Some(settled) = content {
+            assert_eq!(self.receipt.result, CareResult::Released);
+            let boundary = settled.boundary();
+            assert_eq!(boundary.held, self.receipt.held);
+            assert_eq!(boundary.maintenance, self.receipt.round);
+            assert_eq!(boundary.after, self.receipt.after);
+        }
+        (self.receipt.held, self.ticket)
+    }
+}
+
 #[derive(Clone, Copy)]
 struct ObservedSlice {
     held: HeldAt,
     round: CareId,
     after: Option<UseId>,
-    control: ControlRef,
+    control: HoldingIdentity,
     authority: HoldingAccess<CellPermit>,
     range: ByteRange,
 }
@@ -283,44 +300,40 @@ impl Flat {
         request.prepare_exit(held, after, result)
     }
 
-    pub(super) fn finish_request<'held>(
+    /// Only Open keeps this Slot. Restore and Resume have already published
+    /// their new content before the binding is removed.
+    pub(super) fn finish_open<'held>(
         &self,
         held: &mut TurnAccess<'held>,
         exit: PreparedExit<'held>,
     ) {
-        let PreparedExit {
-            ticket,
-            control,
-            receipt,
-            ..
-        } = exit;
-        let original = self
+        assert_eq!(exit.receipt.result, CareResult::Opened);
+        let binding = self
             .locked(held)
             .expect("original Flat locked")
-            .original_mut(receipt.held)
-            .expect("preflighted Slot");
-        let binding = original.finish_care();
-        assert_eq!(binding.request, ticket);
+            .original_mut(exit.receipt.held)
+            .expect("preflighted Slot")
+            .reopen();
+        assert_eq!(binding.request, exit.ticket);
         assert!(binding.receiver.is_none());
-        ticket.finish(held, control, receipt);
+        exit.ticket.finish(held, exit.control, exit.receipt);
     }
 
-    pub(super) fn finish_controlled_exit(
+    /// Release and conversion consume the exact active Slot, never reopening
+    /// it. The caller preflights the destination and owns the returned Cell.
+    pub(super) fn consume_maintained<'held>(
         &self,
-        held: &mut TurnAccess<'_>,
-        at: HeldAt,
-        cell: CellLocator,
-        round: CareId,
-        after: Option<UseId>,
-        ticket: CareRequestId,
-        control: CareControl,
-        result: CareResult,
-    ) -> Result<(), Error> {
-        let prepared =
-            self.check_controlled_exit(held, at, cell, round, after, ticket, control, result)?;
-        Self::commit_cell_exit(held, cell, &prepared)?;
-        self.finish_request(held, prepared);
-        Ok(())
+        held: &mut TurnAccess<'held>,
+        exit: PreparedExit<'held>,
+        content: Option<super::data::SettledContent<'held>>,
+    ) -> Cell {
+        let cell = self
+            .locked(held)
+            .expect("original Flat locked")
+            .slots
+            .remove_maintained(&exit, content);
+        exit.ticket.finish(held, exit.control, exit.receipt);
+        cell
     }
 
     pub(super) fn check_settlement<'held>(

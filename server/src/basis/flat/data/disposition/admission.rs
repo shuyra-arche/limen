@@ -4,8 +4,8 @@ use crate::basis::flat::FlatTurn;
 use metal::model::ByteRange;
 
 use crate::basis::flat::data::{
-    Boundary, ContentExit, DecisionId, Evidence, Publication, RecoveryHolding, RecoveryRole,
-    Residence, decision::ContentCancellation,
+    Boundary, DecisionId, Evidence, Publication, RecoveryHolding, RecoveryRole, Residence,
+    decision::ContentCancellation,
 };
 use crate::basis::flat::{
     CareRequestId, CareResult, Error, Flat, HeldAt, TurnAccess, TurnMode, TurnWorkspace,
@@ -117,22 +117,8 @@ impl Flat {
             |held, cell| {
                 self.locked(held)?.check_open()?;
                 let control = self.recovery_control(held, current)?;
-                let phase = cell.maintenance_phase(held, boundary.maintenance)?;
-                let state = self.locked(held)?;
-                let binding = state.content_index()?.evidence(decision, state.phase())?;
-                let evidence = binding.resolve(held, evidence)?;
-                let state = self.locked(held)?;
-                let (index, data) = state.decisions_and_data(boundary.held)?;
-                let commit = data.plan_commit(
-                    index,
-                    boundary.held,
-                    state.phase(),
-                    phase,
-                    boundary,
-                    decision,
-                    ContentExit::Open,
-                    evidence,
-                )?;
+                let commit =
+                    self.plan_content_exit(held, cell, boundary, decision, evidence, None)?;
                 let exit = self.check_controlled_exit(
                     held,
                     boundary.held,
@@ -150,7 +136,7 @@ impl Flat {
                     .decisions_and_data_mut(boundary.held)
                     .expect("preflighted original content");
                 data.publish_commit(index, turn, boundary.held, commit);
-                self.finish_request(held, exit);
+                self.finish_open(held, exit);
                 Ok(())
             },
         )

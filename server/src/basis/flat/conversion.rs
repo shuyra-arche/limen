@@ -321,11 +321,7 @@ impl Flat {
                     let output_slots = conversion::check_outputs(held, outputs)?;
                     let ready = allocator.preflight(held, inputs)?;
 
-                    self.finish_request(held, exit);
-                    let original = self
-                        .locked(held)
-                        .expect("original Flat")
-                        .remove(source.held);
+                    let original = self.consume_maintained(held, exit, None);
                     // All source, Cell, Flat, and resident result checks precede the
                     // first write, and the output slots stay in this same Turn.
                     let (retired, mappings) = unsafe {
@@ -477,12 +473,13 @@ impl Flat {
                     let [slot] = conversion::check_outputs(held, [output])?;
                     let ready = allocator.preflight(held, inputs)?;
 
-                    for exit in exits {
-                        self.finish_request(held, exit.expect("preflighted exit"));
-                    }
-                    let state = self.locked(held).expect("original Flat");
-                    let originals =
-                        sources.map(|source| (state.remove(source.held), source.physical()));
+                    let originals = array::from_fn(|index| {
+                        let exit = exits[index].take().expect("preflighted exit");
+                        (
+                            self.consume_maintained(held, exit, None),
+                            sources[index].physical(),
+                        )
+                    });
                     // The exact sources and output owner are preflighted and protected.
                     let (retired, [mapping]) =
                         unsafe { conversion::merge_material_many(held, originals) };

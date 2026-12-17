@@ -8,7 +8,9 @@ use {
 use super::{Box, Fast, PAGE, begin_return, flat_retirement, flat_slot, one_cell_page, source};
 use crate::{
     basis::{
-        cage::{CageStorage, CloseProgress, ObjectProgress, ObjectSlot},
+        cage::{
+            CageOwner, CageStorage, CloseProgress, ObjectProgress, ObjectSlot, consent::Revoker,
+        },
         cell::{
             CarePhase, CellObject, CellPermit, CellReturn, CellStorage, Error as CellError, Rights,
             UseReceiver, UseRequest, UseStorage, direct::ByteRequest,
@@ -26,7 +28,12 @@ use crate::{
     utils::{allocator::treaty::AllocationId, sync::local},
 };
 
-fn create_recoverable() -> (Flat, FlatDelete, [RecoveryHolding; RECOVERY_ROLE_COUNT - 1]) {
+fn create_recoverable() -> (
+    Flat,
+    FlatDelete,
+    [RecoveryHolding; RECOVERY_ROLE_COUNT - 1],
+    CageOwner,
+) {
     let retirement = flat_retirement();
     let delete = retirement.claim_recoverable().unwrap();
     let storage = Box::leak(Box::new(ContentStorage::<2>::new()));
@@ -76,7 +83,7 @@ fn create_recoverable() -> (Flat, FlatDelete, [RecoveryHolding; RECOVERY_ROLE_CO
             .0
     });
     assert_eq!(offer.receipt(), Ok(Some(receipts)));
-    (flat, delete, grants)
+    (flat, delete, grants, home)
 }
 
 #[test]
@@ -113,6 +120,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
                 candidate_hold,
                 history,
             ],
+            _,
         ) = create_recoverable();
         let (material, spending, close_spending) = one_cell_page(&allowance);
         let allocation = material.id();
@@ -330,7 +338,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
             flat.offer_content_evidence(&history, abandoned.spec, &issuer, Fast),
             Err(flat::Error::Scope)
         ));
-        let (foreign, foreign_delete, foreign_roles) = create_recoverable();
+        let (foreign, foreign_delete, foreign_roles, _) = create_recoverable();
         let foreign_history = &foreign_roles[RECOVERY_ROLE_COUNT - 2];
         assert_eq!(
             flat.inspect_content(foreign_history, lookup.decision, Fast),
@@ -494,6 +502,23 @@ fn confirm(
     Evidence,
     &'static ContentConfirmation,
 ) {
+    let (receipt, evidence, request, _) = try_confirm(flat, authority, spec).unwrap();
+    (receipt, evidence, request)
+}
+
+fn try_confirm(
+    flat: &Flat,
+    authority: &RecoveryHolding,
+    spec: Spec,
+) -> Result<
+    (
+        ContentConfirmationReceipt,
+        Evidence,
+        &'static ContentConfirmation,
+        Revoker<flat::FlatId, flat::ContentEvidencePermit>,
+    ),
+    flat::Error,
+> {
     let funding = Box::leak(Box::new(crate::utils::allocator::fund_pend_pool()));
     let issue = Box::leak(Box::new(ContentEvidenceIssue::new()))
         .claim(funding.supply)
@@ -508,16 +533,14 @@ fn confirm(
         .unwrap();
     let consent = receiver.consent(offer, 0, target, permit, Fast).unwrap();
     let request = Box::leak(Box::new(ContentConfirmation::new()));
-    let receipt = flat
-        .confirm_content(authority, spec, &issue, offer, consent, request, Fast)
-        .unwrap();
+    let receipt = flat.confirm_content(authority, spec, &issue, offer, consent, request, Fast)?;
     assert_eq!(request.observe(receipt.issue), Ok(Some(receipt)));
     assert_eq!(
         flat.confirm_content(authority, spec, &issue, offer, consent, request, Fast),
         Ok(receipt)
     );
-    let (evidence, _) = receiver.read(receipt.evidence).unwrap().unwrap();
-    (receipt, evidence, request)
+    let (evidence, revoker) = receiver.read(receipt.evidence).unwrap().unwrap();
+    Ok((receipt, evidence, request, revoker))
 }
 
 #[test]
@@ -534,7 +557,8 @@ fn shared_candidate_withdrawal<const DELETE: bool>() {
     local::supply::<{ RECOVERY_ROLE_COUNT + 9 }>();
     let (_, allowance) = source(&mut None, 8 * PAGE);
     let before = allowance.balance().unwrap();
-    let (flat, delete, [content, _, current, _, _, settlement, _, hold, _]) = create_recoverable();
+    let (flat, delete, [content, _, current, _, _, settlement, _, hold, _], _) =
+        create_recoverable();
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let object: &'static ObjectSlot<CellObject> = Box::leak(Box::new(ObjectSlot::new()));
     let returning: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
@@ -697,19 +721,49 @@ fn shared_candidate_withdrawal<const DELETE: bool>() {
 
 #[test]
 fn restore_consumes_exact_evidence_and_reports_the_original_publication() {
-    std::thread::spawn(restore_and_preserve::<false>)
+    std::thread::spawn(|| restore_and_preserve(Preserve::Controlled))
         .join()
         .unwrap();
 }
 
 #[test]
 fn accepted_delete_preserves_the_original_resident_without_live_release() {
-    std::thread::spawn(restore_and_preserve::<true>)
+    std::thread::spawn(|| restore_and_preserve(Preserve::Delete))
         .join()
         .unwrap();
 }
 
-fn restore_and_preserve<const DELETE: bool>() {
+#[test]
+fn closing_distribution_blocks_fresh_evidence_but_keeps_the_resident() {
+    std::thread::spawn(|| restore_and_preserve(Preserve::CloseBeforeIssue))
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn revoking_preserve_evidence_does_not_consume_the_delete_cursor() {
+    std::thread::spawn(|| restore_and_preserve(Preserve::RevokeEvidence))
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn concurrent_delete_and_controlled_release_return_one_resident() {
+    std::thread::spawn(|| restore_and_preserve(Preserve::Race))
+        .join()
+        .unwrap();
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Preserve {
+    Race,
+    Controlled,
+    Delete,
+    CloseBeforeIssue,
+    RevokeEvidence,
+}
+
+fn restore_and_preserve(path: Preserve) {
     local::supply::<{ RECOVERY_ROLE_COUNT + 9 }>();
     let (_, allowance) = source(&mut None, 8 * PAGE);
     let baseline = allowance.balance().unwrap();
@@ -727,6 +781,7 @@ fn restore_and_preserve<const DELETE: bool>() {
             candidate_hold,
             _,
         ],
+        flat_home,
     ) = create_recoverable();
     let (material, spending, spending_close) = one_cell_page(&allowance);
     let allocation = material.id();
@@ -887,18 +942,20 @@ fn restore_and_preserve<const DELETE: bool>() {
     assert_eq!(opened.result, CareResult::Opened);
     ticket.acknowledge(opened).unwrap();
 
-    if !DELETE {
+    if path == Preserve::Controlled {
         resume_after_takeover(&flat, held, version, &content, &current, &settlement);
     }
 
     // The resident has the same trusted all-zero snapshot after only a
     // read access was prepared and cancelled. Confirm that saved image
     // under the exact new read-only maintenance round before returning.
-    fulfill_preserve_and_refund::<DELETE>(
+    fulfill_preserve_and_refund(
+        path,
+        &flat_home,
         &flat,
         delete,
         &content,
-        [&current, &current_release, &settlement],
+        [&current, &current_release, &settlement, &settlement_release],
         &accepted,
         info,
         version,
@@ -906,7 +963,19 @@ fn restore_and_preserve<const DELETE: bool>() {
         custody.placed_return().unwrap(),
     );
     accepted.release().unwrap();
-    assert_eq!(allowance.balance(), Ok(baseline));
+    if matches!(path, Preserve::CloseBeforeIssue | Preserve::RevokeEvidence) {
+        assert_ne!(allowance.balance(), Ok(baseline));
+        assert_eq!(flat.inspect(held.start), Ok(Some(info)));
+        assert_eq!(returning.reservation(), Ok(Some(info.cell)));
+        assert_eq!(returning.observe(), Ok(None));
+        assert_eq!(
+            flat.advance_retirement(delete, Fast),
+            Err(flat::Error::Conflict)
+        );
+        assert_eq!(delete.receipt(), Ok(None));
+    } else {
+        assert_eq!(allowance.balance(), Ok(baseline));
+    }
 }
 
 fn resume_after_takeover(
@@ -1009,11 +1078,13 @@ fn resume_after_takeover(
     accepted.release().unwrap();
 }
 
-fn fulfill_preserve_and_refund<const DELETE: bool>(
+fn fulfill_preserve_and_refund(
+    path: Preserve,
+    home: &CageOwner,
     flat: &Flat,
     delete: FlatDelete,
     authority: &RecoveryHolding,
-    [current, release, successor]: [&RecoveryHolding; 3],
+    [current, release, successor, settlement_release]: [&RecoveryHolding; 4],
     old_evidence: &Evidence,
     original: flat::SlotObservation,
     version: NonZeroU64,
@@ -1022,7 +1093,7 @@ fn fulfill_preserve_and_refund<const DELETE: bool>(
 ) {
     let held = original.held;
     let request = Box::leak(Box::new(CareRequest::new()));
-    let (ticket, maintenance) = if DELETE {
+    let (ticket, maintenance) = if path != Preserve::Controlled {
         flat.begin_delete(delete, Fast).unwrap();
         assert_eq!(
             flat.advance_retirement(delete, Fast),
@@ -1045,7 +1116,7 @@ fn fulfill_preserve_and_refund<const DELETE: bool>(
             .unwrap();
         (ticket, maintenance)
     };
-    if !DELETE {
+    if path == Preserve::Controlled {
         flat.takeover_resident_maintenance(held, maintenance, ticket, successor, Fast)
             .unwrap();
         assert_eq!(ticket.takeover_recorded(), Ok(true));
@@ -1071,8 +1142,97 @@ fn fulfill_preserve_and_refund<const DELETE: bool>(
         boundary,
         action: Action::Preserve(version),
     };
-    let (confirmed, saved, recovery) = confirm(flat, authority, spec);
-    if DELETE {
+    if path == Preserve::CloseBeforeIssue {
+        home.begin_close().unwrap();
+        assert!(matches!(
+            try_confirm(flat, authority, spec),
+            Err(flat::Error::Pend(pend::Error::DistributionClosed))
+        ));
+        assert_eq!(ticket.observe(), Ok(CareRequestState::Active(maintenance)));
+        assert_eq!(
+            flat.retirement_maintenance(delete, Fast)
+                .unwrap()
+                .unwrap()
+                .request,
+            ticket
+        );
+        return;
+    }
+    let (confirmed, saved, recovery, revoker) = try_confirm(flat, authority, spec).unwrap();
+    if path == Preserve::RevokeEvidence {
+        revoker.revoke().unwrap();
+        // A saved receipt is still observable. A second independent issue
+        // cannot replace the pending decision or renew its revoked evidence.
+        assert_eq!(recovery.observe(confirmed.issue), Ok(Some(confirmed)));
+        assert!(matches!(
+            try_confirm(flat, authority, spec),
+            Err(flat::Error::Content(flat::ContentError::Busy))
+        ));
+        assert_eq!(
+            flat.release_content_for_delete(
+                boundary,
+                ticket,
+                delete,
+                confirmed.decision,
+                &saved,
+                Fast
+            ),
+            Err(flat::Error::Content(flat::ContentError::Pend(
+                pend::Error::Revoked
+            )))
+        );
+        assert_eq!(
+            flat.inspect_content(authority, confirmed.decision, Fast)
+                .unwrap()
+                .state,
+            DecisionState::Prepared
+        );
+        assert_eq!(ticket.observe(), Ok(CareRequestState::Active(maintenance)));
+        assert_eq!(
+            flat.retirement_maintenance(delete, Fast)
+                .unwrap()
+                .unwrap()
+                .request,
+            ticket
+        );
+        return;
+    }
+    if path == Preserve::Race {
+        use crate::utils::sync::treaty::TurnMode::Slow;
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let controlled = scope.spawn(|| {
+                local::supply::<{ RECOVERY_ROLE_COUNT + 9 }>();
+                start.wait();
+                flat.release_content(
+                    boundary,
+                    ticket,
+                    successor,
+                    settlement_release,
+                    confirmed.decision,
+                    &saved,
+                    Slow,
+                )
+            });
+            start.wait();
+            let closing = flat.release_content_for_delete(
+                boundary,
+                ticket,
+                delete,
+                confirmed.decision,
+                &saved,
+                Slow,
+            );
+            let controlled = controlled.join().unwrap();
+            assert_ne!(
+                controlled.is_ok(),
+                closing.is_ok(),
+                "{controlled:?} / {closing:?}"
+            );
+        });
+    } else if path != Preserve::Controlled {
+        // Closing distribution after confirmation preserves the original proof.
+        home.begin_close().unwrap();
         // The still-live Restore evidence from the previous round cannot
         // discharge this separately confirmed Preserve decision.
         assert!(
@@ -1136,6 +1296,11 @@ fn fulfill_preserve_and_refund<const DELETE: bool>(
         )
         .unwrap();
     }
+    // A late contender cannot return this page twice or change either receipt.
+    assert!(
+        flat.release_content_for_delete(boundary, ticket, delete, confirmed.decision, &saved, Fast)
+            .is_err()
+    );
     assert_eq!(flat.inspect(held.start), Ok(None));
     let mut retired = None;
     assert_eq!(delete.receiver().observe(), Ok(None));
@@ -1163,9 +1328,9 @@ fn fulfill_preserve_and_refund<const DELETE: bool>(
     assert_eq!(outcome.held, held);
     assert_eq!(outcome.round, maintenance);
     assert_eq!(outcome.after, boundary.after);
-    assert_eq!(outcome.taken_over, !DELETE);
+    assert_eq!(outcome.taken_over, path == Preserve::Controlled);
     ticket.acknowledge(outcome).unwrap();
-    if !DELETE {
+    if path == Preserve::Controlled {
         flat.begin_delete(delete, Fast).unwrap();
     }
     assert_eq!(

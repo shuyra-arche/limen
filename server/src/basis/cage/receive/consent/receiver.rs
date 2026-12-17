@@ -2,8 +2,8 @@
 use super::{IssueId, Offer, Outcome, Receive, ReceiveId, State, Terms, Use, reserve};
 use crate::basis::pend::Observe;
 use crate::basis::pend::{
-    Error, HoldingAccess, HoldingOwner, HoldingPosition, PendLocator, Position, PositionSeal,
-    PreparedPosition, PreparedUse, Sweep, UseTarget,
+    Error, HoldingAccess, HoldingIdentity, HoldingOwner, HoldingPosition, PendLocator, Position,
+    PositionSeal, PreparedPosition, PreparedUse, Sweep, UseTarget,
 };
 use crate::utils::{
     identity::treaty::Generation,
@@ -462,12 +462,32 @@ impl<Source: Copy + Eq + Send, Permit: Copy + Send + Sync, Role>
         issue: IssueId,
         source: Source,
     ) -> Result<Permit, Error> {
+        self.installation(held, issue, source)?.resolve(held)
+    }
+
+    /// Identify the original installation without projecting authority to
+    /// the observer. Liveness still has to be checked for each new effect.
+    pub(in crate::basis) fn holding_identity(
+        &self,
+        held: &mut TurnAccess<'_>,
+        issue: IssueId,
+        source: Source,
+    ) -> Result<HoldingIdentity, Error> {
+        Ok(self.installation(held, issue, source)?.identity())
+    }
+
+    fn installation(
+        &self,
+        held: &mut TurnAccess<'_>,
+        issue: IssueId,
+        source: Source,
+    ) -> Result<HoldingAccess<Permit>, Error> {
         let state = self.owner.protected(held)?;
         let (issued_by, original_source, root) = self.original(state)?;
         if issued_by != issue || original_source != source {
             return Err(Error::Receiver);
         }
-        self.owner.project(state, root)?.resolve(held)
+        self.owner.project(state, root)
     }
 
     pub fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {

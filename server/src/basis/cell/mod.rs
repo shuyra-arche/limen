@@ -241,7 +241,7 @@ mod authority;
 pub(in crate::basis) use authority::DeriveSeal;
 pub use authority::{CellPermit, Rights, derive_access};
 use general::GeneralPublication;
-pub(in crate::basis) use general::care::{CareExit, ControlRef};
+pub(in crate::basis) use general::care::CareExit;
 pub use general::care::{CareId, CareMode, CareObservation, CarePhase};
 use general::usage::GeneralUses;
 #[cfg(test)]

@@ -1,10 +1,11 @@
 //! Linear byte access to maintained Cells, transferred as a checked batch.
 
+use crate::basis::pend::HoldingIdentity;
 use core::{marker::PhantomData, mem, ptr};
 
 use metal::model::ByteRange;
 
-use super::{CareId, CareMode, CarePhase, ControlRef, Maintained, RoundProgress};
+use super::{CareId, CareMode, CarePhase, Maintained, RoundProgress};
 use {
     crate::basis::{
         cell::{
@@ -83,7 +84,7 @@ impl ExceptionSlot {
 pub(in crate::basis) struct AccessSpec {
     pub round: CareId,
     pub after: Option<UseId>,
-    pub control: ControlRef,
+    pub control: HoldingIdentity,
     pub authority: HoldingAccess<CellPermit>,
     pub range: ByteRange,
 }
