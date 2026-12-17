@@ -15,19 +15,13 @@ use crate::{
     },
 };
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) enum Stage {
-    Attached,
-    Closing,
-}
-
 pub struct Link {
     // Closing by a discovered slot must reject a different live Deck in
     // constant time. The original Deck cannot leave until this unlink.
     deck: Slot,
     source: PierId,
     generation: Generation,
-    pub(crate) stage: Stage,
+    pub(crate) closing: bool,
     grant: Option<RegisteredUse>,
     links: Neighbours<Slot>,
 }
@@ -54,7 +48,7 @@ impl Slots<Link> {
     pub(super) fn close_all(&mut self, mut cursor: Option<Slot>) {
         while let Some(slot) = cursor {
             let original = &mut self[slot];
-            original.stage = Stage::Closing;
+            original.closing = true;
             cursor = original.links.next;
         }
     }
@@ -97,7 +91,7 @@ impl State {
                 deck: id.deck().directory_position().slot(),
                 source: id.source(),
                 generation: id.generation,
-                stage: Stage::Attached,
+                closing: false,
                 grant,
                 links,
             },
@@ -116,7 +110,7 @@ impl State {
                     && link.generation == id.generation
             })
             .ok_or(Error::Gone)?;
-        original.stage = Stage::Closing;
+        original.closing = true;
         Ok(())
     }
 

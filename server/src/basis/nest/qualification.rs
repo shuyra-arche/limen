@@ -7,22 +7,16 @@ use crate::utils::sync::treaty::{TurnAccess, TurnPlan};
 
 use super::{Error, identity::QualificationId};
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Phase {
-    Opened,
-    Closed,
-}
-
 /// The trusted issuer supplies one permanent position per authorization scope.
 /// Sources and the issuer keep the same position for its entire lifetime.
 pub struct Qualification {
-    state: TurnLock<Phase>,
+    open: TurnLock<bool>,
 }
 
 impl Qualification {
     pub const fn new() -> Self {
         Self {
-            state: TurnLock::new(Phase::Opened),
+            open: TurnLock::new(true),
         }
     }
 
@@ -35,15 +29,15 @@ impl Qualification {
     /// Close admission for all sources of this scope. Their outstanding
     /// effects retain their original settlement responsibilities.
     pub fn close(&'static self) -> Result<(), Error> {
-        Ok(self.state.acquire(|phase| *phase = Phase::Closed)?)
+        Ok(self.open.acquire(|open| *open = false)?)
     }
 
     pub(crate) fn while_open<R>(
         &self,
         action: impl FnOnce() -> Result<R, Error>,
     ) -> Result<R, Error> {
-        self.state.acquire(|phase| {
-            if *phase != Phase::Opened {
+        self.open.acquire(|open| {
+            if !*open {
                 return Err(Error::Shut);
             }
             action()
@@ -51,13 +45,13 @@ impl Qualification {
     }
 
     pub(crate) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        plan.insert(&self.state)
+        plan.insert(&self.open)
             .map(|_| ())
             .map_err(|_| Error::Capacity)
     }
 
     pub(crate) fn is_open(&self, held: &mut TurnAccess<'_>) -> bool {
-        *held.access(&self.state).expect("planned qualification") == Phase::Opened
+        *held.access(&self.open).expect("planned qualification")
     }
 
     pub(crate) fn check_open(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {

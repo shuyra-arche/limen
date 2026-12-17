@@ -653,7 +653,7 @@ impl Custody {
             if !scope_open
                 || !projected
                 || !open
-                || member.stage == crate::basis::nest::deck::link::Stage::Closing
+                || member.closing
                 || parent != Phase::Living
                 || !deck_open
             {

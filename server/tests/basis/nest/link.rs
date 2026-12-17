@@ -1,5 +1,5 @@
 //! A Link keeps its Deck alive, even while either gate is closed.
-use super::{Error, LinkId, Stage};
+use super::{Error, LinkId};
 use crate::{
     basis::nest::{
         PierId, QualificationId,
@@ -39,7 +39,7 @@ fn close_rechecks_both_original_endpoints_before_touching_a_reused_position() {
                 let mut foreign = id;
                 foreign.source.slot = NonZeroUsize::new(12).unwrap();
                 assert_eq!(state.close_link(slot, foreign), Err(Error::Gone));
-                assert!(state.link(id).unwrap().1.stage == Stage::Attached);
+                assert!(!state.link(id).unwrap().1.closing);
                 (deck, other, id, slot)
             })
             .unwrap();
@@ -47,7 +47,7 @@ fn close_rechecks_both_original_endpoints_before_touching_a_reused_position() {
         assert_eq!(nest.retire_empty_deck(first), Err(Error::Busy));
         nest.state
             .acquire(|state| {
-                assert!(state.link(id).unwrap().1.stage == Stage::Closing);
+                assert!(state.link(id).unwrap().1.closing);
                 state.detach_link(slot, id);
             })
             .unwrap();
@@ -70,7 +70,7 @@ fn close_rechecks_both_original_endpoints_before_touching_a_reused_position() {
                 state.attach_link(slot, next, None);
                 // The same numeric Deck slot, Pier and source generation are insufficient.
                 assert_eq!(state.close_link(slot, id), Err(Error::Gone));
-                assert!(state.link(next).unwrap().1.stage == Stage::Attached);
+                assert!(!state.link(next).unwrap().1.closing);
                 state.detach_link(slot, next);
                 let successor = LinkId {
                     generation: Generation::next(Some(next.generation)).unwrap(),
@@ -78,9 +78,9 @@ fn close_rechecks_both_original_endpoints_before_touching_a_reused_position() {
                 };
                 state.attach_link(slot, successor, None);
                 assert_eq!(state.close_link(slot, next), Err(Error::Gone));
-                assert!(state.link(successor).unwrap().1.stage == Stage::Attached);
+                assert!(!state.link(successor).unwrap().1.closing);
                 state.close_link(slot, successor).unwrap();
-                assert!(state.link(successor).unwrap().1.stage == Stage::Closing);
+                assert!(state.link(successor).unwrap().1.closing);
                 state.detach_link(slot, successor);
                 replacement
             })

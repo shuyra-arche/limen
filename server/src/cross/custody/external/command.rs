@@ -190,9 +190,7 @@ impl Custody {
             }
             let state = held.access(binding.state()).expect("original Nest");
             let (_, member) = state.link(original.id())?;
-            if member.grant() != Some(grant)
-                || member.stage == crate::basis::nest::deck::link::Stage::Closing
-            {
+            if member.grant() != Some(grant) || member.closing {
                 return Err(Error::Shut);
             }
             self.check(state)?;

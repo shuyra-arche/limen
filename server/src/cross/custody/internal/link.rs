@@ -558,7 +558,9 @@ impl<const N: usize> Default for SharedPeers<N> {
     }
 }
 
-type ObservedLink = (LinkId, crate::basis::nest::deck::link::Stage);
+// The offer checks the common Deck and permanent qualification even
+// with no views. Only the original slot, issuance and gate vary per Link.
+type ObservedLink = (NonZeroUsize, Generation, bool);
 
 /// The caller pays for the scratch used to discover the exact logical list.
 pub struct SharedAssociations<const N: usize> {
@@ -581,12 +583,12 @@ fn shared_associations<'state>(
     state: &'state mut crate::basis::nest::State,
     deck: DeckId,
     qualification: &'static Qualification,
-) -> Result<impl Iterator<Item = Result<Option<ObservedLink>, Error>> + 'state, Error> {
+) -> Result<impl Iterator<Item = Result<ObservedLink, Error>> + 'state, Error> {
     Ok(state.deck_links(deck)?.map(move |(_, id, original)| {
         if id.source().qualification() != qualification.id() || original.grant().is_some() {
             return Err(Error::Scope);
         }
-        Ok(Some((id, original.stage)))
+        Ok((id.source().slot, id.generation, original.closing))
     }))
 }
 
@@ -660,7 +662,7 @@ impl super::Custody<'_, '_> {
             {
                 let mut associations = shared_associations(state, deck, qualification)?;
                 for entry in &mut *snapshot {
-                    *entry = associations.next().ok_or(Error::Busy)??;
+                    *entry = Some(associations.next().ok_or(Error::Busy)??);
                 }
                 if associations.next().is_some() {
                     return Err(Error::Busy);
@@ -700,7 +702,7 @@ impl super::Custody<'_, '_> {
         let binding = self.locator();
         let deck = self.deck();
         let qualification = self.qualification();
-        if offer.deck != deck {
+        if offer.deck != deck || !ptr::eq(offer.views.qualification(), qualification) {
             return Err(Error::Scope);
         }
         let PreparedSharedOffer {
@@ -727,7 +729,7 @@ impl super::Custody<'_, '_> {
             {
                 let mut actual = shared_associations(state, deck, qualification)?;
                 for original in original_associations {
-                    if actual.next().ok_or(Error::Busy)?? != *original {
+                    if Some(actual.next().ok_or(Error::Busy)??) != *original {
                         return Err(Error::Busy);
                     }
                 }

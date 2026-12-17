@@ -14,11 +14,7 @@ use {
     metal::memory::mmu::treaty::Privilege,
 };
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) struct BufferPosition {
-    id: ViewId,
-    revision: u64,
-}
+pub(crate) type BufferPosition = (ViewId, u64);
 
 impl DeckLocator {
     pub(crate) fn buffer_view(self, address: NestAddress) -> Result<ViewAdmission, Error> {
@@ -56,10 +52,7 @@ impl ViewAdmission {
             return Err(Error::Scope);
         }
         self.inspect_open(binding.locator(), held, Error::Scope, |view| {
-            let position = BufferPosition {
-                id: self.id,
-                revision: view.revision(),
-            };
+            let position = (self.id, view.revision());
             if view.phase() != ViewPhase::Active
                 || !view.rights().covers(rights)
                 || !Rights::READ_WRITE.covers(view.rights())

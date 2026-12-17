@@ -356,6 +356,10 @@ impl DeckLocator {
 }
 
 impl<const N: usize> DeckViews<N> {
+    pub(crate) fn qualification(&self) -> &'static Qualification {
+        self.qualification
+    }
+
     pub(crate) fn plan(
         &self,
         plan: &mut crate::utils::sync::treaty::TurnPlan<'_, '_>,
