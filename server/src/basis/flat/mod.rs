@@ -60,7 +60,7 @@ use slot::SlotRecord;
 use slot::index::SlotInsertion;
 pub use slot::index::SlotStorage;
 pub use slot::request::{SlotOperation, SlotReceipt, SlotRequest, SlotRequestId, SlotResult};
-pub use slot::{HeldAt, SlotId, SlotObservation};
+pub use slot::{HeldAt, SlotObservation};
 
 mod identity;
 pub use identity::FlatId;

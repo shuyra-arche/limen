@@ -143,8 +143,8 @@ impl NestLocator<'static> {
             }
             let state = held.access(binding.state()).expect("original Nest");
             state.unlink_view(id);
-            if last && let Some(origin) = state.address.memos.settle(memo_id) {
-                state.recovery.release_origin(origin);
+            if last {
+                state.settle_memo(memo_id);
             }
             if let Some((ticket, receiver)) = protect_result {
                 receiver.complete(held, ProtectOutcome::Withdrawn(ticket));

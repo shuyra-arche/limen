@@ -7,12 +7,7 @@ use super::{
     Error, NestStorage, Phase, SpanId, SpanPhase,
     bond::{Binding, Bond},
 };
-use crate::basis::{
-    cell::Rights,
-    correspondence::MappedPage,
-    flat::{FlatId, HeldAt, Publication, RecoveryWindow, SlotId},
-};
-use crate::utils::identity::treaty::Slot;
+use crate::basis::{cell::Rights, correspondence::MappedPage, flat::FlatId};
 pub use delivery::FaultNotice;
 use limen_treaty::model::PageRange;
 pub use request::{
@@ -25,7 +20,9 @@ pub use request::{
 pub(crate) struct RecoveryState {
     pub(super) sources: &'static mut [Option<Binding>],
     requests: &'static mut [request::Position],
-    origins: &'static mut [Option<Origin>],
+    // The supplier limits concurrent recovered Memos independently of
+    // request reuse. Each Memo is charged once through its last View.
+    recovered_memos: usize,
 }
 
 impl RecoveryState {
@@ -33,71 +30,24 @@ impl RecoveryState {
         Self {
             sources: &mut [],
             requests: &mut [],
-            origins: &mut [],
+            recovered_memos: 0,
         }
     }
-}
 
-/// Only the original Memo owns this position. Keeping the slot private
-/// and linear ties every read and release to an exact live Memo generation.
-pub(super) struct OriginSlot(Slot);
-
-#[derive(Clone, Copy)]
-struct Origin {
-    slot: SlotId,
-    publication: Publication,
-}
-
-impl RecoveryState {
-    pub(crate) fn has_memo_origin_capacity(&self) -> bool {
-        self.origins.iter().any(Option::is_none)
+    pub(crate) fn has_memo_capacity(&self) -> bool {
+        self.recovered_memos < self.requests.len()
     }
 
-    pub(super) fn release_origin(&mut self, slot: OriginSlot) {
-        self.origins[slot.0.index()]
-            .take()
-            .expect("retained Memo origin");
-    }
-}
-
-impl super::State {
-    fn bind_origin(&mut self, memo: super::MemoId, input: RecoveryInput) {
-        let owner = self.address.memos.original_mut(memo).expect("new Memo");
-        assert!(owner.origin.is_none());
-        let (index, slot) = self
-            .recovery
-            .origins
-            .iter_mut()
-            .enumerate()
-            .find(|(_, slot)| slot.is_none())
-            .expect("prepaid Memo origin");
-        *slot = Some(Origin {
-            slot: input.held.slot,
-            publication: input.publication,
-        });
-        owner.origin = Some(OriginSlot(Slot::new(index).expect("prepaid origin")));
+    pub(super) fn charge_memo(&mut self) {
+        assert!(self.has_memo_capacity());
+        self.recovered_memos += 1;
     }
 
-    /// The original Span fixes both the Flat and the page offset for this
-    /// Memo. Keep the exact Slot generation and publication across reuse of
-    /// the creating request. The Flat rechecks the entire HeldAt on admission.
-    pub(crate) fn content_origin(
-        &self,
-        memo: super::MemoId,
-        source: &RecoveryWindow,
-        extent: &MappedPage,
-    ) -> Option<(HeldAt, Publication)> {
-        let map = self.address.memos.original(memo).ok()?;
-        if map.range != extent.range {
-            return None;
-        }
-        let slot = map.origin.as_ref()?;
-        let origin = self.recovery.origins[slot.0.index()].expect("retained Memo origin");
-        let at = HeldAt {
-            start: extent.offset,
-            slot: origin.slot,
-        };
-        (at.flat() == source.flat_id()).then_some((at, origin.publication))
+    pub(super) fn release_memo(&mut self) {
+        self.recovered_memos = self
+            .recovered_memos
+            .checked_sub(1)
+            .expect("retained recovered Memo");
     }
 }
 

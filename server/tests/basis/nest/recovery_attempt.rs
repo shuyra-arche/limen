@@ -51,6 +51,10 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
     assert_eq!(recovery.next_request(parent), Ok(first.request));
     recovery.requests[0] = Position::Occupied(make(first));
     assert_eq!(recovery.next_request(parent), Err(Error::Capacity));
+    // Request and Memo limits are independent even at capacity one.
+    assert!(recovery.has_memo_capacity());
+    recovery.charge_memo();
+    assert!(!recovery.has_memo_capacity());
     assert_eq!(
         nest.acknowledge_recovery(first, RecoveryDecision::Waiting),
         Err(Error::State)
@@ -128,6 +132,9 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
     };
     let recovery = &mut nest.state.get_mut().recovery;
     assert_eq!(recovery.next_request(parent), Ok(replacement.request));
+    assert!(!recovery.has_memo_capacity());
+    recovery.release_memo();
+    assert!(recovery.has_memo_capacity());
     recovery.requests[0] = Position::Occupied(make(replacement));
     assert!(recovery.original_request_mut(first.request).is_none());
     assert_eq!(nest.recovery_decision(first), Err(Error::Gone));

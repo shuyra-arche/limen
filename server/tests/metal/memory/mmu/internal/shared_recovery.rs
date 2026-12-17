@@ -369,6 +369,20 @@ unsafe fn exercise(
             access: prepare(&PEER_ACCESS, peer, read),
             ..input
         };
+        // A different Deck cannot project a later version into this same
+        // Memo. Refusal must leave the incoming Use and request untouched.
+        assert_eq!(
+            remote::publish(
+                deck,
+                attempt,
+                RecoveryInput { publication: stale.publication, ..offered },
+                &PEER_ACCESS,
+                permit,
+            ),
+            Err(nest::Error::Conflict)
+        );
+        assert_eq!(nest.recovery_decision(attempt), Ok(RecoveryDecision::Waiting));
+        assert_eq!(PEER_ACCESS.observe(), Ok(Some(offered.access)));
         let view = remote::publish(deck, attempt, offered, &PEER_ACCESS, permit).unwrap();
         assert_eq!(view.memo(), projected_view.memo());
         assert_ne!(view, projected_view);
@@ -452,6 +466,23 @@ unsafe fn exercise(
         access: prepare(&OBSERVE, wide, writable),
         ..input
     };
+    // The creating request has already been forgotten. An equal page
+    // offset on a different Flat and an invented version both conflict
+    // with the surviving View, even after native Protect completed.
+    let mut foreign = fill.backing.held;
+    foreign.start = held.start;
+    for wrong in [
+        RecoveryInput { held: foreign, ..current },
+        RecoveryInput { publication: stale.publication, ..current },
+    ] {
+        assert_eq!(
+            unsafe { owner.publish_recovery(last, wrong, &OBSERVE, pager, Fast) },
+            Err(nest::Error::Conflict)
+        );
+        assert_eq!(nest.recovery_decision(last), Ok(RecoveryDecision::Waiting));
+        assert_eq!(OBSERVE.observe(), Ok(Some(current.access)));
+        assert_eq!(nest.observe_view(projected_view).unwrap().phase, nest::ViewPhase::Active);
+    }
     assert_eq!(
         unsafe { owner.publish_recovery(last, current, &OBSERVE, pager, Fast) },
         Ok(projected_view)

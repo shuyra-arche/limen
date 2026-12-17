@@ -114,6 +114,9 @@ impl super::State {
         range: NestRange,
         view: View,
     ) {
+        if self.recovered_placement(placement) {
+            self.recovery.charge_memo();
+        }
         self.address.memos.regions.publish(
             position,
             Memo {
@@ -122,11 +125,24 @@ impl super::State {
                 range,
                 views: Members::new(),
                 gate: ProjectGate::new(),
-                origin: None,
                 retirement: None,
             },
         );
         self.link_view_record(view);
+    }
+
+    // The Span cannot be withdrawn or reused while any Memo overlaps it.
+    // Ordinary Map (including a one-shot ResidentPage) never pays this charge.
+    fn recovered_placement(&self, placement: Placement) -> bool {
+        matches!(placement, Placement::Reserved(span)
+            if self.address.spans.is_recoverable(span).expect("original Span"))
+    }
+
+    pub(super) fn settle_memo(&mut self, id: MemoId) {
+        let placement = self.address.memos.settle(id);
+        if self.recovered_placement(placement) {
+            self.recovery.release_memo();
+        }
     }
 }
 
@@ -169,7 +185,6 @@ pub struct MemoObservation {
 }
 
 pub(crate) struct Memo {
-    pub(super) origin: Option<super::recovery::OriginSlot>,
     pub(super) views: Members<ViewId>,
     gate: ProjectGate,
     pub(super) id: MemoId,
@@ -338,19 +353,16 @@ impl MemoIndex {
         self.regions.original_mut(id.0)
     }
 
-    pub(in crate::basis::nest) fn settle(
-        &mut self,
-        id: MemoId,
-    ) -> Option<super::recovery::OriginSlot> {
-        let original = self.original_mut(id).expect("retained Memo");
+    fn settle(&mut self, id: MemoId) -> Placement {
+        let original = self.original(id).expect("retained Memo");
         assert_eq!(original.view_counts(), (0, 0));
         assert!(
             original.views.head().is_none(),
             "every original View unlinked"
         );
-        let origin = original.origin.take();
+        let placement = original.placement;
         self.regions.remove(id.0);
-        origin
+        placement
     }
 }
 

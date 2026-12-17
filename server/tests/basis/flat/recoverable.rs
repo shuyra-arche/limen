@@ -233,7 +233,10 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         window.check_extent(length(4096)).unwrap();
         assert_eq!(window.coordinates().pages, right);
         assert_eq!(window.flat_id(), flat.id());
-        assert!(matches!(window.check_extent(length(8192)), Err(Error::Scope)));
+        assert!(matches!(
+            window.check_extent(length(8192)),
+            Err(Error::Scope)
+        ));
         assert!(matches!(
             flat.recovery_window(right, select, binding, mode),
             Err(Error::Scope)

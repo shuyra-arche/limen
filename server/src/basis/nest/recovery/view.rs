@@ -198,11 +198,11 @@ impl NestLocator<'static> {
         if range != extent.range {
             return Ok(false);
         }
-        let (at, publication) = state
-            .content_origin(id, &source, &extent)
-            .ok_or(Error::State)?;
-        match source.check_resident(held, extent.offset, target, at, publication) {
-            Ok(()) => Ok(true),
+        match source
+            .validate(held)
+            .and_then(|()| source.observe_resident(held, extent.offset, target))
+        {
+            Ok(_) => Ok(true),
             Err(
                 flat::Error::Scope
                 | flat::Error::Gone

@@ -54,20 +54,26 @@ impl MemoSource for Publish {
             return Err(Error::State);
         }
         let (source, extent) = state.checked_recovery_extent(request.terms)?;
+        let interval = state.address().span_observation(request.terms.span)?.range;
         if let Some(memo) = self.existing {
-            if state.content_origin(memo, &source.source, &extent)
-                != Some((self.input.held, self.input.publication))
+            let (range, _) = state.recovery_memo_target(memo, request.terms.span, region)?;
+            if range != extent.range
+                || source
+                    .source
+                    .observe_resident(held, extent.offset, region)
+                    .ok()
+                    != Some((self.input.held, self.input.publication))
             {
                 return Err(Error::Conflict);
             }
-        } else if !recovery.has_memo_origin_capacity() {
+        } else if !recovery.has_memo_capacity() {
             return Err(Error::Capacity);
         }
 
         if source.privilege(ctx)? != self.privilege
             || !source.ceiling.covers(self.rights)
             || !self.rights.covers(request.terms.access)
-            || state.address().span_observation(request.terms.span)?.range != span
+            || interval != span
             || target != extent.range
         {
             return Err(Error::Scope);
@@ -88,13 +94,7 @@ impl Publish {
     pub(crate) fn record(&self, held: &mut TurnAccess<'_>, view: ViewId, revision: u64) {
         held.access(self.binding.state())
             .expect("original Nest")
-            .publish_recovery_result(
-                self.original.attempt,
-                self.input,
-                view,
-                revision,
-                self.existing.is_none(),
-            );
+            .publish_recovery_result(self.original.attempt, self.input, view, revision);
     }
 }
 

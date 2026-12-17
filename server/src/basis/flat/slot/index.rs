@@ -11,7 +11,7 @@ use crate::utils::{
 };
 
 use super::super::{Error, FlatId, State, TurnScope, care::PreparedExit, data::SettledContent};
-use super::{Cell, Disposition, HeldAt, SlotId, SlotObservation, SlotRecord};
+use super::{Cell, Disposition, HeldAt, SlotObservation, SlotRecord};
 
 impl Ranged for SlotRecord {
     type Coordinate = PageOffset;
@@ -51,7 +51,7 @@ impl HeldAt {
         slots: &mut Space<FlatId, SlotRecord>,
     ) -> Result<&mut SlotRecord, Error> {
         slots
-            .get_mut(self.slot.0)
+            .get_mut(self.key)
             .filter(|slot| slot.range.start() == self.start)
             .ok_or(Error::Gone)
     }
@@ -62,7 +62,7 @@ impl State {
         self.check_slot_scope(at)?;
         self.slots
             .records()
-            .get(at.slot.0)
+            .get(at.key)
             .filter(|slot| slot.range.start() == at.start)
             .ok_or(Error::Gone)
     }
@@ -78,14 +78,22 @@ impl State {
     fn held_at(key: Key<FlatId>, slot: &SlotRecord) -> HeldAt {
         HeldAt {
             start: slot.range.start(),
-            slot: SlotId(key),
+            key,
         }
     }
 
-    pub(in crate::basis::flat) fn containing(&self, offset: PageOffset) -> Option<SlotObservation> {
+    pub(in crate::basis::flat) fn covering(
+        &self,
+        offset: PageOffset,
+    ) -> Option<(HeldAt, &SlotRecord)> {
         let (key, slot) = self.slots.containing(offset)?;
+        Some((Self::held_at(key, slot), slot))
+    }
+
+    pub(in crate::basis::flat) fn containing(&self, offset: PageOffset) -> Option<SlotObservation> {
+        let (held, slot) = self.covering(offset)?;
         Some(SlotObservation {
-            held: Self::held_at(key, slot),
+            held,
             range: slot.range,
             cell: slot.cell.id(),
             physical: slot.cell.physical(),
@@ -114,7 +122,7 @@ impl State {
         let key = self.slots.records().next_key().map_err(reserve_error)?;
         let at = HeldAt {
             start: range.start(),
-            slot: SlotId(key),
+            key,
         };
         Ok(SlotInsertion {
             at,
@@ -130,7 +138,7 @@ impl State {
         slot: SlotRecord,
     ) -> HeldAt {
         let at = insertion.at;
-        let SlotId(key) = at.slot;
+        let key = at.key;
         assert_eq!(slot.range, insertion.range);
         assert_eq!(self.slots.records().next_key(), Ok(key));
         let issued = Generation::next(self.instance().expect("preflighted Flat").issued)
@@ -212,7 +220,7 @@ impl State {
     }
 
     fn detach(&mut self, expected: HeldAt) -> Cell {
-        self.slots.remove(expected.slot.0).cell
+        self.slots.remove(expected.key).cell
     }
 }
 

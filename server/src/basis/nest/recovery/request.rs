@@ -105,18 +105,16 @@ impl Position {
     }
 }
 
-/// Two independent supplies from a single prepayment. An acknowledged
-/// request slot may be reused while its Memo still owns an origin.
+/// N request positions and an independent limit of N recovered Memos.
+/// Acknowledgement can recycle a request while its Memo is still live.
 pub struct RecoveryRequests<const N: usize> {
     requests: [Position; N],
-    origins: [Option<super::Origin>; N],
 }
 
 impl<const N: usize> RecoveryRequests<N> {
     pub const fn new() -> Self {
         Self {
             requests: [const { Position::Vacant(None) }; N],
-            origins: [None; N],
         }
     }
 }
@@ -198,18 +196,14 @@ impl super::RecoveryState {
 
 impl super::super::State {
     /// Called at the original joint publication after all admission and
-    /// capacity checks. Only the first View establishes the Memo origin.
+    /// capacity checks. The history survives removal of the original View.
     pub(crate) fn publish_recovery_result(
         &mut self,
         attempt: RecoveryAttempt,
         input: RecoveryInput,
         view: ViewId,
         revision: u64,
-        new_memo: bool,
     ) {
-        if new_memo {
-            self.bind_origin(view.memo(), input);
-        }
         self.recovery
             .request_mut(attempt)
             .expect("original attempt")
@@ -254,7 +248,6 @@ impl NestStorage {
             return Err(Error::State);
         }
         state.recovery.requests = &mut storage.requests;
-        state.recovery.origins = &mut storage.origins;
         Ok(())
     }
 

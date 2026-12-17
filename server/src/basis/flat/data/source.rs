@@ -230,6 +230,40 @@ impl RecoveryWindow {
         self.flat
     }
 
+    fn page_range(&self, page: PageOffset, slice: Slice) -> Result<PageRange, Error> {
+        let range = page
+            .range(limen_treaty::model::PageCount::new(1))
+            .ok_or(Error::Scope)?;
+        if !self.coordinates.pages.covers(range)
+            || slice.bytes.start().get() != 0
+            || slice.bytes.length().get() != self.coordinates.granule.get()
+        {
+            return Err(Error::Scope);
+        }
+        Ok(range)
+    }
+
+    /// A retained View pins its original Cell and bytes. A Recoverable
+    /// Slot cannot transfer, change publication or leave until that Use
+    /// drains. Look up the exact page under the original Flat Turn. This
+    /// observation alone admits no new work.
+    pub(crate) fn observe_resident(
+        &self,
+        held: &mut TurnAccess<'_>,
+        page: PageOffset,
+        slice: Slice,
+    ) -> Result<(HeldAt, Publication), Error> {
+        let range = self.page_range(page, slice)?;
+        let (at, slot) = self.locked(held)?.covering(page).ok_or(Error::Gone)?;
+        if slot.cell.id() != slice.cell || slot.range != range {
+            return Err(Error::Scope);
+        }
+        let Some(Residence::Resident(publication)) = slot.residence() else {
+            return Err(Error::Scope);
+        };
+        Ok((at, publication))
+    }
+
     pub(crate) fn check_resident(
         &self,
         held: &mut TurnAccess<'_>,
@@ -238,22 +272,14 @@ impl RecoveryWindow {
         at: HeldAt,
         publication: Publication,
     ) -> Result<(), Error> {
-        let size = self.coordinates.granule.get();
-        let page_range = page
-            .range(limen_treaty::model::PageCount::new(1))
-            .ok_or(Error::Scope)?;
-        if !self.coordinates.pages.covers(page_range)
-            || at.start != page
-            || slice.bytes.start().get() != 0
-            || slice.bytes.length().get() != size
-        {
+        let range = self.page_range(page, slice)?;
+        if at.start != page {
             return Err(Error::Scope);
         }
         self.validate(held)?;
-        let state = self.locked(held)?;
-        let slot = state.original(at)?;
+        let slot = self.locked(held)?.original(at)?;
         if slot.cell.id() != slice.cell
-            || slot.range != page_range
+            || slot.range != range
             || slot.residence() != Some(Residence::Resident(publication))
         {
             return Err(Error::Scope);

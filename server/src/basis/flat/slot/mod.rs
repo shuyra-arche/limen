@@ -30,12 +30,9 @@ pub(super) mod request;
 use reference::{SlotLocator, SlotPlan};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SlotId(Key<FlatId>);
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HeldAt {
     pub start: PageOffset,
-    pub slot: SlotId,
+    key: Key<FlatId>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -50,7 +47,7 @@ impl HeldAt {
     /// The original instance is the namespace of the issued key. It
     /// cannot be substituted independently when a Flat slot is recycled.
     pub fn flat(self) -> FlatId {
-        self.slot.0.scope()
+        self.key.scope()
     }
 }
 
