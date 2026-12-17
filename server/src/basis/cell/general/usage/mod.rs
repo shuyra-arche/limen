@@ -20,14 +20,11 @@ pub use issue::UseReceiver;
 pub(in crate::basis::cell) use record::UseState;
 pub use store::UseStorage;
 
-enum Usage {
-    NonExclusive { retained: usize },
-    Exclusive,
-}
-
 pub(in crate::basis::cell) struct GeneralUses {
     entries: GenerationTable<'static, usize, UseRecord<UseState>>,
-    usage: Usage,
+    // Exclusive admission requires the sole occupied position. Shared
+    // access can also be alone, so the mode cannot be inferred from count.
+    exclusive: bool,
     // The exclusive maintenance exception is prepaid independently of
     // general access capacity, including a completely full general store.
     pub(in crate::basis::cell) exception: care::usage::ExceptionSlot,
@@ -42,9 +39,9 @@ impl GeneralUses {
         receiver: &'static UseReceiver,
         source: HoldingAccess<CellPermit>,
     ) -> Result<Use, Error> {
-        let Usage::NonExclusive { retained } = &mut self.usage else {
+        if self.exclusive {
             return Err(Error::Occupied);
-        };
+        }
         let reservation = self.entries.reserve().map_err(|error| match error {
             ReserveError::IdentityExhausted => Error::Exhausted,
             _ => Error::Capacity,
@@ -56,14 +53,13 @@ impl GeneralUses {
         self.entries
             .publish(reservation, record)
             .expect("original reserved access position");
-        *retained += 1;
         Ok(access)
     }
 
     /// Preflight the exact access for a direct, exclusive acceptance.
     /// No separate preparation is published in this combined operation.
     pub(in crate::basis::cell) fn direct_position(&self, cell: CellId) -> Result<UseId, Error> {
-        if !matches!(self.usage, Usage::NonExclusive { retained: 0 }) {
+        if !self.entries.is_empty() {
             return Err(Error::Occupied);
         }
         let key = self.entries.next_key().map_err(|error| match error {
@@ -88,7 +84,7 @@ impl GeneralUses {
         self.entries
             .publish(reservation, record)
             .expect("original direct access");
-        self.usage = Usage::Exclusive;
+        self.exclusive = true;
         access
     }
 
@@ -107,7 +103,7 @@ impl GeneralUses {
             return Err(Error::Scope);
         }
         record.check(access)?;
-        debug_assert!(matches!(self.usage, Usage::NonExclusive { .. }));
+        debug_assert!(!self.exclusive);
         self.remove(key);
         Ok(())
     }
@@ -144,16 +140,13 @@ impl GeneralUses {
         consumer: UseConsumer,
         exclusive: bool,
     ) -> Result<(), Error> {
-        let Usage::NonExclusive { retained } = self.usage else {
-            return Err(Error::Occupied);
-        };
-        if exclusive && retained != 1 {
+        if self.exclusive || (exclusive && self.entries.occupied() != 1) {
             return Err(Error::Occupied);
         }
         self.original_mut(access.id)?
             .adopt_general(access, receiver, source, range, rights, consumer)?;
         if exclusive {
-            self.usage = Usage::Exclusive;
+            self.exclusive = true;
         }
         Ok(())
     }
@@ -167,15 +160,12 @@ impl GeneralUses {
     }
 
     fn remove(&mut self, key: Key<usize>) {
-        self.release_position(key);
-        match &mut self.usage {
-            Usage::NonExclusive { retained } => *retained -= 1,
-            Usage::Exclusive => self.usage = Usage::NonExclusive { retained: 0 },
-        }
+        self.entries.remove_settled(key).expect("validated access");
+        self.exclusive = false;
     }
 
     pub(in crate::basis::cell) fn general_empty(&self) -> bool {
-        matches!(self.usage, Usage::NonExclusive { retained: 0 })
+        self.entries.is_empty()
     }
 
     pub(in crate::basis::cell) fn is_empty(&self) -> bool {

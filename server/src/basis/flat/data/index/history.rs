@@ -39,12 +39,12 @@ impl ContentIndex {
         phase: Phase,
     ) -> Result<ContentHistoryDiscovery, ContentError> {
         const MAX_SLOTS: usize = 16;
-        let capacity = self.records.capacity();
+        let capacity = self.capacity();
         let cursor = cursor.unwrap_or(ContentHistoryCursor {
-            flat: self.records.scope(),
+            flat: self.scope(),
             next: 0,
         });
-        if cursor.flat != self.records.scope() || cursor.next > capacity {
+        if cursor.flat != self.scope() || cursor.next > capacity {
             return Err(ContentError::Scope);
         }
         let end = cursor
@@ -52,7 +52,7 @@ impl ContentIndex {
             .saturating_add(budget.get().min(MAX_SLOTS))
             .min(capacity);
         for index in cursor.next..end {
-            if let Some((key, record)) = self.records.published_at(index) {
+            if let Some((key, record)) = self.published_at(index) {
                 return Ok(ContentHistoryDiscovery::Found {
                     decision: record.observed(DecisionId(key), phase),
                     next: ContentHistoryCursor {
@@ -86,17 +86,9 @@ impl ContentIndex {
         if original != expected {
             return Err(ContentError::Scope);
         }
-        self.records
-            .detach(expected.id.0)
+        let record = self
+            .remove_settled(expected.id.0)
             .expect("validated content history");
-        let (reclamation, record) = self
-            .records
-            .reclaim(expected.id.0)
-            .expect("detached content history");
-        self.records
-            .release(reclamation)
-            .expect("settled content history");
-        self.retained -= 1;
         Ok(record.pending_slot())
     }
 }

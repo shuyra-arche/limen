@@ -63,7 +63,7 @@ enum State {
     Committed,
 }
 
-pub(super) struct Record {
+pub(in crate::basis::flat) struct Record {
     spec: Spec,
     state: State,
 }
@@ -223,7 +223,7 @@ impl Data {
         if let Some(cancel) = plan.previous {
             self.settle(index, cancel, plan.spec.boundary, None);
         }
-        let id = index.publish(Record {
+        let id = index.publish_decision(Record {
             spec: plan.spec,
             state: State::Prepared {
                 original: plan.original,

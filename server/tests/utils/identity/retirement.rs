@@ -78,3 +78,39 @@ fn stale_and_outside_keys_cannot_change_the_current_entry() {
     assert_eq!(value, 9);
     table.release(actual).unwrap();
 }
+
+#[test]
+fn occupancy_spans_private_reservation_detachment_and_final_release() {
+    let mut entries = [const { Entry::EMPTY }; 2];
+    let mut table = GenerationTable::new((), &mut entries).unwrap();
+    let previous = Some(Generation(NonZeroU32::new(u32::MAX - 1).unwrap()));
+    table.entries[0].generation = previous;
+    table.entries[1].generation = previous;
+    assert!(table.is_empty());
+    let reservation = table.reserve().unwrap();
+    assert_eq!(table.occupied(), 1);
+    let key = table.publish(reservation, 19).unwrap();
+    table.detach(key).unwrap();
+    assert_eq!(table.occupied(), 1);
+    assert_eq!(table.remove_settled(key), Err(KeyError::WrongState));
+    let (duty, _) = table.reclaim(key).unwrap();
+    assert_eq!(table.occupied(), 1);
+    table.release(duty).unwrap();
+    assert!(table.is_empty());
+    assert_eq!(table.check_reserve(2), Err(ReserveError::Capacity));
+    assert_eq!(table.check_reserve(1), Ok(()));
+    assert!(table.is_empty());
+
+    let last = table.reserve().unwrap();
+    let pending = table.cancel(last).unwrap();
+    assert_eq!(table.occupied(), 1);
+    assert_eq!(table.reserve().unwrap_err(), ReserveError::Capacity);
+    table.release(pending).unwrap();
+    assert!(table.is_empty());
+    assert_eq!(table.check_reserve(1), Err(ReserveError::IdentityExhausted));
+    assert_eq!(
+        table.release(Reclamation(key)).unwrap_err().1,
+        KeyError::WrongState
+    );
+    assert!(table.is_empty());
+}

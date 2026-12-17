@@ -1,5 +1,5 @@
 //! Prepaid positions and exact generation lookup for general Cell uses.
-use super::{GeneralUses, Usage, UseState};
+use super::{GeneralUses, UseState};
 use crate::basis::cell::{Entry, Error, GenerationTable, Key, Slot, UseId, UseRecord};
 
 /// Explicitly supplied general Cell access metadata, not data-page storage.
@@ -37,7 +37,7 @@ impl GeneralUses {
             GenerationTable::new(scope, &mut storage.entries).map_err(|_| Error::Capacity)?;
         Ok(Self {
             entries,
-            usage: Usage::NonExclusive { retained: 0 },
+            exclusive: false,
             exception: Default::default(),
         })
     }
@@ -60,14 +60,6 @@ impl GeneralUses {
             .get_mut(key)
             .filter(|record| record.id == id)
             .ok_or(Error::Scope)
-    }
-
-    pub(super) fn release_position(&mut self, key: Key<usize>) {
-        self.entries.detach(key).expect("validated access");
-        let (reclamation, _) = self.entries.reclaim(key).expect("detached access");
-        self.entries
-            .release(reclamation)
-            .expect("settled access position");
     }
 
     pub(in crate::basis::cell) fn capacity(&self) -> usize {

@@ -354,7 +354,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         crate::utils::sync::local::supply::<12>();
         let (before, after) = boundaries();
         let storage = Box::leak(Box::new(ContentStorage::<2>::new()));
-        let mut index = ContentIndex::new(before.held.flat(), storage).unwrap();
+        let mut index = storage.table(before.held.flat()).unwrap();
         let mut data = Data::candidate();
         let stable = |boundary: Boundary| CarePhase::Quiescent {
             after: boundary.after,

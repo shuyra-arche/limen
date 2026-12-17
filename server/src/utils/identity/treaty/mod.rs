@@ -181,7 +181,7 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
             scope,
             entries,
             free,
-            retired: 0,
+            occupied: 0,
         })
     }
 
@@ -209,17 +209,12 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
     where
         Scope: PartialOrd,
     {
-        if scope.partial_cmp(&self.scope) != Some(core::cmp::Ordering::Greater)
-            || self
-                .entries
-                .iter()
-                .any(|entry| !matches!(entry.state, State::Free { .. } | State::Retired))
+        if scope.partial_cmp(&self.scope) != Some(core::cmp::Ordering::Greater) || !self.is_empty()
         {
             return Err(InitializeError::UsedStorage);
         }
         self.free = Self::initialize_free(self.entries);
         self.scope = scope;
-        self.retired = 0;
         Ok(())
     }
 
@@ -316,6 +311,17 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
         }
     }
 
+    /// Count all positions from successful reserve to final release.
+    /// Only owners without cross-Turn reservations or deferred returns
+    /// can also use this as the number of published records between Turns.
+    pub(crate) fn occupied(&self) -> usize {
+        self.occupied
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.occupied == 0
+    }
+
     pub(crate) fn capacity(&self) -> usize {
         self.entries.len()
     }
@@ -366,6 +372,16 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
         Ok((Reclamation(key), value))
     }
 
+    /// For an already settled record, close lookup and return its position
+    /// in one uninterrupted owner operation. An asynchronous exit must use
+    /// detach, reclaim and release separately.
+    pub(crate) fn remove_settled(&mut self, key: Key<Scope>) -> Result<T, KeyError> {
+        self.detach(key)?;
+        let (duty, record) = self.reclaim(key).expect("just detached");
+        assert!(self.release(duty).is_ok(), "original settled position");
+        Ok(record)
+    }
+
     /// Release after the owner settles the original preparation or object.
     pub(crate) fn release(
         &mut self,
@@ -380,9 +396,9 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
         if !matches!(entry.state, State::Reclaiming) {
             return Err((reclamation, KeyError::WrongState));
         }
+        self.occupied = self.occupied.checked_sub(1).expect("original position");
         if key.generation().exhausted() {
             entry.state = State::Retired;
-            self.retired += 1;
         } else {
             entry.state = State::Free { next: self.free };
             self.free = Some(key.slot());

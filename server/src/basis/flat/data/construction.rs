@@ -8,7 +8,7 @@ use {
 use super::super::{
     Error, Flat, FlatId, FlatRetirement, FlatStorage, TurnAccess, TurnLock, TurnMode, TurnWorkspace,
 };
-use super::{ContentStorage, index::ContentIndex};
+use super::ContentStorage;
 use crate::basis::cage::consent::{IssueId, ReceiveId};
 use crate::basis::cage::{Directory, DirectoryAppointment, ObjectSlot};
 
@@ -230,7 +230,8 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
                             else {
                                 unreachable!("preflighted private content storage")
                             };
-                            let decisions = ContentIndex::new(self.flat.id, storage)
+                            let decisions = storage
+                                .table(self.flat.id)
                                 .expect("private preflighted content storage");
                             let source = Source {
                                 span: None,

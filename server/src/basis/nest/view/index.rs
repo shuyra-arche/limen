@@ -193,10 +193,8 @@ impl State {
             .views
             .unlink(at, deck.next);
         self.views
-            .detach(id.position)
-            .expect("original settled View");
-        let (duty, _) = self.views.reclaim(id.position).expect("detached View");
-        self.views.release(duty).expect("original position");
+            .remove_settled(id.position)
+            .expect("settled View");
     }
 
     pub(crate) fn next_deck_view_link(&self, id: ViewId) -> Result<Option<ViewId>, Error> {

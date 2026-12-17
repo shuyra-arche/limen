@@ -44,7 +44,6 @@ impl CustodyPosition {
 
 pub(super) struct Decks {
     records: GenerationTable<'static, (), Deck>,
-    live: usize,
     cursor: usize,
     links: Slots<link::Link>,
     members: Option<seat::Members>,
@@ -60,7 +59,6 @@ impl Decks {
         }
         Ok(Self {
             records: GenerationTable::new((), &mut decks.records).map_err(|_| Error::Capacity)?,
-            live: 0,
             cursor: 0,
             links: Slots::new(&mut links.0),
             members: None,
@@ -75,7 +73,7 @@ impl Decks {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.live == 0
+        self.records.is_empty()
     }
 }
 

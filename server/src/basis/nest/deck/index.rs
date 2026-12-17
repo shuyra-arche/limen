@@ -43,12 +43,8 @@ impl Decks {
                 )
                 .is_ok()
         );
-        self.live += 1;
     }
     pub(super) fn release(&mut self, key: Key<()>) {
-        self.records.detach(key).expect("original withdrawn Deck");
-        let (done, _) = self.records.reclaim(key).expect("detached Deck");
-        self.records.release(done).expect("original Deck slot");
-        self.live -= 1;
+        self.records.remove_settled(key).expect("settled Deck");
     }
 }

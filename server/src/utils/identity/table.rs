@@ -30,7 +30,8 @@ pub(crate) struct GenerationTable<'storage, Scope, T> {
     pub(super) scope: Scope,
     pub(super) entries: &'storage mut [Entry<T>],
     pub(super) free: Option<Slot>,
-    pub(super) retired: usize,
+    // Reserved through Reclaiming, including positions outside lookup.
+    pub(super) occupied: usize,
 }
 
 impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
@@ -63,13 +64,16 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
             state: State::Reserved,
         };
         self.free = next;
+        self.occupied += 1;
         Reservation(Key::new(self.scope, slot, generation))
     }
 
     pub(super) fn unavailable(&self) -> ReserveError {
         // A full table can contain live or reclaimable entries. Exhaustion
         // requires a nonempty table with every slot permanently retired.
-        if self.retired != 0 && self.retired == self.entries.len() {
+        // During a bulk preflight the local cursor may have reached
+        // the end even though the actual free chain is nonempty.
+        if !self.entries.is_empty() && self.free.is_none() && self.occupied == 0 {
             ReserveError::IdentityExhausted
         } else {
             ReserveError::Capacity

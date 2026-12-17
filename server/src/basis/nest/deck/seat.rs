@@ -71,9 +71,7 @@ impl Members {
         if self.records.get(key) != Some(&Member { deck, unit }) {
             return Err(Error::Gone);
         }
-        self.records.detach(key).expect("original member");
-        let (done, _) = self.records.reclaim(key).expect("detached member");
-        self.records.release(done).expect("completed member");
+        self.records.remove_settled(key).expect("completed member");
         Ok(())
     }
 }

@@ -50,7 +50,7 @@ impl Decks {
     }
     /// Inspect one logical position; actual owners independently finish native work.
     pub(in crate::basis::nest) fn drain_one(&mut self, nest: NestId) -> Result<bool, Error> {
-        if self.live == 0 {
+        if self.is_empty() {
             return Ok(false);
         }
         let cursor = self.cursor;
