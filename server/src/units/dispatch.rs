@@ -1,5 +1,9 @@
 //! Ordinary Room work. Neither dispatcher retains a boot qualification.
 use super::{
+    delivery::{
+        self, Domain,
+        startup::{Install, Mailbox},
+    },
     execution::ExecutionProvider,
     request::{Grant, ReceiptRights, RouteAccess, RouteSlot, RouteTarget, StartupRoute},
 };
@@ -17,22 +21,45 @@ use crate::{
     utils::sync::treaty::TurnMode::Fast,
 };
 use core::mem::MaybeUninit;
-use limen_treaty::{start, units::execution};
+use limen_treaty::start;
 use metal::processor::treaty::{DispatchSet, Terminal};
 
-/// One prepaid execution service, including independent request and return storage.
+/// One prepaid startup route with independent request and return storage.
 pub struct Service {
     slot: RouteSlot,
-    provider: MaybeUninit<ExecutionProvider>,
+    source: Source,
     access: MaybeUninit<RouteAccess>,
     startup: MaybeUninit<StartupRoute>,
 }
 
+enum Source {
+    Execution(MaybeUninit<ExecutionProvider>),
+    Delivery(&'static mut dyn Install),
+}
+
 impl Service {
+    /// Additional trusted delivery service. Founding consumes the exact
+    /// materials once, before publishing any dispatcher. Its two business
+    /// handles follow the Work handles in Start, in service order.
+    pub fn delivery<const N: usize, const R: usize, const H: usize>(
+        material: &'static mut delivery::Startup<N, R, H>,
+    ) -> Self {
+        Self {
+            source: Source::Delivery(material),
+            ..Self::new()
+        }
+    }
+    pub(crate) fn handles(&self) -> usize {
+        match self.source {
+            Source::Delivery(_) => 2,
+            Source::Execution(_) => 0,
+        }
+    }
+
     pub const fn new() -> Self {
         Self {
             slot: RouteSlot::new(),
-            provider: MaybeUninit::uninit(),
+            source: Source::Execution(MaybeUninit::uninit()),
             access: MaybeUninit::uninit(),
             startup: MaybeUninit::uninit(),
         }
@@ -45,8 +72,22 @@ impl Default for Service {
 }
 
 #[derive(Clone, Copy)]
+enum Driver {
+    Execution(&'static ExecutionProvider),
+    Delivery(Domain, &'static dyn Mailbox),
+}
+impl Driver {
+    fn routes(self) -> &'static super::request::Routes {
+        match self {
+            Self::Execution(provider) => provider.routes(),
+            Self::Delivery(domain, provider) => provider.routes(domain),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 pub struct Endpoint {
-    provider: &'static ExecutionProvider,
+    provider: Driver,
     pub(crate) route: &'static RouteAccess,
     service: &'static StartupRoute,
 }
@@ -54,6 +95,7 @@ pub struct Endpoint {
 #[derive(Clone, Copy)]
 pub(crate) struct Dispatch {
     first: UnitId,
+    pub(crate) first_cage: &'static CageOwner,
     loaded: super::loader::Delivery,
     pub units: &'static UnitPool,
     pub room: &'static Room,
@@ -72,8 +114,17 @@ impl Service {
         routes: &'static PendPool<Grant>,
         user: UnitId,
         user_cage: &CageOwner,
+        handles: &mut [u64],
     ) -> (Endpoint, start::RouteDescription) {
-        let provider = self.provider.write(ExecutionProvider::new(units).unwrap());
+        let provider = match &mut self.source {
+            Source::Execution(storage) => {
+                Driver::Execution(storage.write(ExecutionProvider::new(units).unwrap()))
+            }
+            Source::Delivery(input) => {
+                let (domain, mailbox) = input.install(units, user_cage, handles);
+                Driver::Delivery(domain, mailbox)
+            }
+        };
         let consent = user_cage.reserve_initial(2).unwrap();
         let access = provider
             .routes()
@@ -99,15 +150,19 @@ impl Service {
         let route = self.access.write(access);
         let role_handles = [pair.as_slice()[0], pair.as_slice()[1]];
         let target_cage = user_cage.reference();
-        let service = self
-            .startup
-            .write(provider.startup_route(route, target_cage, role_handles));
+        let service = self.startup.write(StartupRoute::new(
+            provider.routes(),
+            route,
+            target_cage,
+            role_handles,
+        ));
+        let contract = provider.routes().describe_route(route.id());
         let description = start::RouteDescription {
-            contract: execution::CONTRACT,
-            major: 1,
-            minor: 0,
-            class: start::RouteClass::Business,
-            identity: route.id().words(),
+            contract: contract.contract.get(),
+            major: contract.major,
+            minor: contract.minor,
+            class: contract.class,
+            identity: contract.identity,
             route: user_cage.expose_handle(pair.as_slice()[0]).unwrap().word(),
             receipt: user_cage.expose_handle(pair.as_slice()[1]).unwrap().word(),
         };
@@ -135,7 +190,8 @@ impl Dispatch {
         route_issuer: &CageOwner,
         routes: &'static PendPool<Grant>,
         user: UnitId,
-        user_cage: &CageOwner,
+        user_cage: &'static CageOwner,
+        mut handles: &mut [u64],
         services: &'static mut [Service],
         positions: &'static mut [MaybeUninit<Endpoint>],
         descriptions: &mut [MaybeUninit<start::RouteDescription>],
@@ -150,10 +206,14 @@ impl Dispatch {
             .zip(positions.iter_mut())
             .zip(descriptions)
         {
-            let (endpoint, route) = service.open(units, route_issuer, routes, user, user_cage);
+            let (words, remaining) = handles.split_at_mut(service.handles());
+            handles = remaining;
+            let (endpoint, route) =
+                service.open(units, route_issuer, routes, user, user_cage, words);
             position.write(endpoint);
             description.write(route);
         }
+        assert!(handles.is_empty());
         // Every position was initialized once by the zipped, equal-length walk.
         let (primary, additional) = unsafe { positions.assume_init_ref() }
             .split_first()
@@ -161,12 +221,16 @@ impl Dispatch {
         (
             Self {
                 first: user,
+                first_cage: user_cage,
                 loaded,
                 units,
                 room,
                 set,
                 terminal,
-                provider: primary.provider,
+                provider: match primary.provider {
+                    Driver::Execution(p) => p,
+                    _ => unreachable!("checked first service"),
+                },
                 route: primary.route,
                 additional,
             },
@@ -185,6 +249,10 @@ impl Dispatch {
         use super::loader::{Error, Loaded};
         let mut pending: Option<&'static mut Loaded> = None;
         let mut closing = false;
+        // Only the dispatcher carrying the original private User root also
+        // owns that User's dedicated business Cage. A peer has its own owner.
+        let local = user.is_some();
+        let mut cage = local.then_some(self.first_cage);
         // One prepaid return position on this Minor. A retry must not
         // re-vacate the native receipt or deliver a Loader product twice.
         let mut returned = None;
@@ -206,16 +274,33 @@ impl Dispatch {
                     .map(|done| done.then_some(()))
                     .map_err(Error::Nest);
                 match progress(step) {
-                    Progress::Complete(()) => {
-                        user = None;
-                        closing = false;
-                    }
+                    Progress::Complete(()) => user = None,
                     Progress::Advance | Progress::Retry | Progress::Waiting => (),
                     Progress::Rejected(error) => {
                         terminal.reject(format_args!("FAIL first withdrawal {error:?}\n"))
                     }
                 }
             }
+
+            if closing && let Some(owner) = cage {
+                // End removed the original binding. Releasing the surviving
+                // local Handles lets autonomous provider retirement make progress.
+                let step = owner
+                    .begin_close()
+                    .and_then(|()| owner.advance_close(Fast))
+                    .map(|state| {
+                        (state == crate::basis::cage::CloseProgress::Retired).then_some(())
+                    })
+                    .map_err(Error::Cage);
+                match progress(step) {
+                    Progress::Complete(()) => cage = None,
+                    Progress::Advance | Progress::Retry | Progress::Waiting => (),
+                    Progress::Rejected(error) => {
+                        terminal.reject(format_args!("FAIL first Cage withdrawal {error:?}\n"))
+                    }
+                }
+            }
+            closing &= user.is_some() || cage.is_some();
 
             // One bounded step per original owner and pass. The local list
             // stays linked on refusal. Dispatch and services can release
@@ -266,7 +351,7 @@ impl Dispatch {
                 let occupancy = match entered {
                     Ok(value) => value,
                     Err(crate::cross::occupancy::Error::Busy) => {
-                        self.service();
+                        self.service(local);
                         continue;
                     }
                     Err(error) => terminal.reject(format_args!("FAIL Room Enter {error:?}\n")),
@@ -286,7 +371,7 @@ impl Dispatch {
                 }
             }
             if let Some((unit, ended)) = self.finish_return(&mut returned) {
-                native_fixture!(@observe {crate::entry::boot::observer::after(self,unit);});
+                native_fixture!(@observe {crate::entry::boot::observer::after(self,unit,ended);});
                 if ended {
                     if unit == self.first && user.is_some() {
                         native_fixture!(@observe {crate::entry::boot::observer::original(user.as_ref().unwrap().custody.id());});
@@ -299,7 +384,7 @@ impl Dispatch {
                     }
                 }
             }
-            self.service();
+            self.service(local);
         }
     }
 
@@ -316,7 +401,7 @@ impl Dispatch {
         }
     }
 
-    fn service(self) {
+    fn service(self, local: bool) {
         let Self {
             provider,
             route,
@@ -329,10 +414,24 @@ impl Dispatch {
             .service_call(route, room, set)
             .expect("execution service");
         for endpoint in additional {
-            endpoint
-                .provider
-                .service_call(endpoint.route, room, set)
-                .expect("additional execution service");
+            match endpoint.provider {
+                Driver::Execution(provider) => {
+                    provider
+                        .service_call(endpoint.route, room, set)
+                        .expect("additional execution service");
+                }
+                // Only this original processor funds the full delivery Turn.
+                Driver::Delivery(..) if !local => continue,
+                Driver::Delivery(domain, provider) => {
+                    match provider.service(domain, endpoint.route, room, set) {
+                        Ok(_)
+                        | Err(super::DispatchError::Room(crate::basis::room::Error::Busy)) => (),
+                        Err(err) => self
+                            .terminal
+                            .reject(format_args!("FAIL delivery service {err:?}")),
+                    }
+                }
+            }
         }
     }
 }

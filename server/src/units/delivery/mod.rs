@@ -7,6 +7,7 @@ mod opening;
 pub use opening::Opening;
 mod receive;
 mod request;
+pub(in crate::units) mod startup;
 use crate::{
     basis::{
         cage::{CageLocator, CageOwner, Published},
@@ -24,6 +25,7 @@ pub(crate) use capture::Command;
 use history::Directory;
 use limen_treaty::units::delivery::Identity;
 pub(crate) use receive::Body;
+pub use startup::{Peer, Startup};
 type Role = HoldingAccess<RolePermit>;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -47,6 +49,7 @@ pub struct Subject {
     pub records: &'static PendPool<RolePermit>,
 }
 
+#[derive(Clone, Copy)]
 pub struct Messages<const N: usize> {
     pub identity: Identity,
     pub queue: &'static Queue<N>,

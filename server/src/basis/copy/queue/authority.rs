@@ -151,6 +151,9 @@ pub struct Permit {
 }
 
 impl Permit {
+    pub(crate) fn only_pull(self) -> bool {
+        self.rights == Rights::PULL
+    }
     fn check_scope(self, queue: QueueId) -> Result<(), Error> {
         if self.queue != queue {
             return Err(Error::Scope);

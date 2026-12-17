@@ -209,7 +209,11 @@ use limen_server::{
     cross::continuation::KernelBinding,
     entry::boot::Launch,
 };
-pub(super) const JOBS: usize = if COUNT >= 4 { 2 } else { 1 };
+#[cfg(target_arch = "riscv64")]
+const MAILBOX: bool = super::MAILBOX;
+#[cfg(not(target_arch = "riscv64"))]
+const MAILBOX: bool = false;
+pub(super) const JOBS: usize = if COUNT >= 4 || MAILBOX { 2 } else { 1 };
 const STACKS: usize = JOBS + 2;
 const MARK: u8 = 0xa5;
 const BYTES: usize = 64 * 1024;
