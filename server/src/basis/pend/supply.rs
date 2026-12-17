@@ -6,8 +6,8 @@ use crate::utils::{
 };
 
 use super::{
-    Error, Pend, PendId, PendLocator, PendPool, RootRef, Sweep, dependency::Source,
-    location::lookup_error, reference::PendRef,
+    BranchRevoker, Error, HoldingAccess, Pend, PendId, PendLocator, PendPool, PreparedPosition,
+    RootRef, Sweep, dependency::Source, location::lookup_error, reference::PendRef,
 };
 
 /// A bounded pass through one actual shared supply and selection.
@@ -80,24 +80,46 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
             .map_err(Error::Pool)
     }
 
+    /// The producer has checked the receiver and any required reverse edge.
+    /// Publication is the last fallible step. The original source determines
+    /// the revoker's authority even if its discovery edge is later detached.
+    pub(super) fn publish_dependency(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        receiver: PreparedPosition,
+        permit: Permit,
+        source: Source,
+        attach: impl FnOnce(&mut TurnAccess<'_>, PendLocator),
+    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
+        let parent = source.parent();
+        let reference = self.publish_record(held, &permit, source)?;
+        let target = reference.locator();
+        attach(held, target);
+        let holding = receiver.install(held, reference.into_holding());
+        Ok((
+            holding,
+            BranchRevoker {
+                target,
+                authority: parent.unwrap_or(target),
+            },
+        ))
+    }
+
     #[inline(never)]
-    pub(super) fn publish_record(
+    fn publish_record(
         &'static self,
         held: &mut TurnAccess<'_>,
         permit: &Permit,
         ancestry: Source,
-    ) -> Result<(StableKey<'static>, PendRef), Error> {
-        let (locator, reference) = self
+    ) -> Result<PendRef, Error> {
+        let (_, reference) = self
             .records
             .occupy_managed_held(held, ancestry, |ancestry, key| {
                 let locator = PendLocator::pooled(&self.scope, key);
                 Pend::new(locator, permit, ancestry)
             })
             .map_err(|(_, error)| Error::Pool(error))?;
-        Ok((
-            locator.key(),
-            PendRef::new(reference.project(|record| &record.node)),
-        ))
+        Ok(PendRef::new(reference.project(|record| &record.node)))
     }
 
     /// Discover a derived record from the original directory. Root

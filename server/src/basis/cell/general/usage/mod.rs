@@ -26,7 +26,6 @@ enum Usage {
 }
 
 pub(in crate::basis::cell) struct GeneralUses {
-    scope: usize,
     entries: GenerationTable<'static, usize, UseRecord<UseState>>,
     usage: Usage,
     // The exclusive maintenance exception is prepaid independently of
@@ -111,20 +110,6 @@ impl GeneralUses {
         debug_assert!(matches!(self.usage, Usage::NonExclusive { .. }));
         self.remove(key);
         Ok(())
-    }
-
-    fn prepared(
-        &self,
-        id: UseId,
-        receiver: &UseReceiver,
-        source: HoldingAccess<CellPermit>,
-    ) -> Result<&UseRecord<UseState>, Error> {
-        let record = self.original(id)?;
-        if !matches!(record.state, UseState::Issued { receiver: r, source: s } if core::ptr::eq(r, receiver) && s == source)
-        {
-            return Err(Error::Scope);
-        }
-        Ok(record)
     }
 
     fn check_prepared(

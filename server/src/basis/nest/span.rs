@@ -1,18 +1,16 @@
 //! Ordinary local Span reservation and settlement, under the owning Nest Turn.
 
-use core::{cmp::Ordering, ptr};
-
 use limen_treaty::model::{NestAddress, NestRange};
 
 use crate::{
     basis::pend::{RegisteredUse, Registration},
-    utils::{
-        identity::treaty::{Entry, GenerationTable, Key, ReserveError},
-        index::{Insertion, Link, Tree},
-    },
+    utils::{identity::treaty::Key, index::Insertion},
 };
 
-use super::{Error, NestId};
+use super::{
+    Error, NestId,
+    region::{Region, RegionStorage, Regions},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SpanId(pub(crate) Key<NestId>);
@@ -50,68 +48,47 @@ struct Span {
     authorization: Option<RegisteredUse>,
 }
 
-pub struct SpanStorage<const CAPACITY: usize> {
-    entries: [Entry<Span>; CAPACITY],
-    links: [Link; CAPACITY],
-}
+impl Region for Span {
+    fn key(&self) -> Key<NestId> {
+        self.id.0
+    }
 
-impl<const CAPACITY: usize> SpanStorage<CAPACITY> {
-    pub const fn new() -> Self {
-        Self {
-            entries: [const { Entry::EMPTY }; CAPACITY],
-            links: [Link::EMPTY; CAPACITY],
-        }
+    fn range(&self) -> NestRange {
+        self.range
     }
 }
 
-impl<const CAPACITY: usize> Default for SpanStorage<CAPACITY> {
+pub struct SpanStorage<const N: usize>(RegionStorage<Span, N>);
+
+impl<const N: usize> SpanStorage<N> {
+    pub const fn new() -> Self {
+        Self(RegionStorage::new())
+    }
+}
+
+impl<const N: usize> Default for SpanStorage<N> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-pub(crate) struct SpanIndex {
-    retirement_after: NestAddress,
-    scope: usize,
-    entries: GenerationTable<'static, usize, Span>,
-    tree: Tree,
+pub(super) struct SpanIndex {
+    regions: Regions<Span>,
 }
 
 impl SpanIndex {
-    pub(crate) fn new<const CAPACITY: usize>(
-        storage: &'static mut SpanStorage<CAPACITY>,
-    ) -> Result<Self, Error> {
-        let scope = ptr::from_ref(storage).addr();
-        let entries =
-            GenerationTable::new(scope, &mut storage.entries).map_err(|_| Error::Capacity)?;
+    pub(super) fn new<const N: usize>(storage: &'static mut SpanStorage<N>) -> Result<Self, Error> {
         Ok(Self {
-            retirement_after: NestAddress::new(0),
-            scope,
-            entries,
-            tree: Tree::new(&mut storage.links),
+            regions: Regions::new(&mut storage.0)?,
         })
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.tree.is_empty()
+    pub(super) fn is_empty(&self) -> bool {
+        self.regions.is_empty()
     }
 
-    pub(crate) fn position(&self, range: NestRange) -> Result<Insertion, Error> {
-        self.tree
-            .prepare(|slot| {
-                let (_, span) = self
-                    .entries
-                    .published_at(slot.index())
-                    .expect("original Span index member");
-                if range.end() <= span.range.start() {
-                    Ordering::Less
-                } else if range.start() >= span.range.end() {
-                    Ordering::Greater
-                } else {
-                    Ordering::Equal
-                }
-            })
-            .map_err(|_| Error::Conflict)
+    pub(super) fn position(&self, range: NestRange) -> Result<Insertion, Error> {
+        self.regions.position(range)
     }
 
     pub(crate) fn prepare(
@@ -120,11 +97,7 @@ impl SpanIndex {
         range: NestRange,
     ) -> Result<(Insertion, SpanId), Error> {
         let position = self.position(range)?;
-        let key = self.entries.next_key().map_err(|error| match error {
-            ReserveError::IdentityExhausted => Error::Exhausted,
-            _ => Error::Capacity,
-        })?;
-        let id = SpanId(Key::new(nest, key.slot(), key.generation()));
+        let id = SpanId(self.regions.next_key(nest)?);
         Ok((position, id))
     }
 
@@ -135,10 +108,6 @@ impl SpanIndex {
         range: NestRange,
         authorization: Option<RegisteredUse>,
     ) {
-        let reservation = self.entries.reserve().expect("preflighted Span");
-        let key = reservation.key();
-        assert_eq!(id.0.slot(), key.slot());
-        assert_eq!(id.0.generation(), key.generation());
         let span = Span {
             source: Source::Plain,
             memo_cursor: 0,
@@ -148,8 +117,7 @@ impl SpanIndex {
             phase: SpanPhase::Open,
             authorization,
         };
-        assert!(self.entries.publish(reservation, span).is_ok());
-        self.tree.insert(key.slot(), position);
+        self.regions.publish(position, span);
     }
 
     pub(crate) fn reserve(&mut self, nest: NestId, range: NestRange) -> Result<SpanId, Error> {
@@ -175,40 +143,15 @@ impl SpanIndex {
     }
 
     pub(super) fn conflict(&self, range: NestRange) -> Option<NestRange> {
-        let slot = self.tree.find(|slot| {
-            let (_, span) = self
-                .entries
-                .published_at(slot.index())
-                .expect("indexed Span");
-            super::memo::compare(range, span.range)
-        })?;
-        Some(
-            self.entries
-                .published_at(slot.index())
-                .expect("indexed Span")
-                .1
-                .range,
-        )
-    }
-
-    fn key(&self, id: SpanId) -> Key<usize> {
-        Key::new(self.scope, id.0.slot(), id.0.generation())
+        self.regions.conflict(range)
     }
 
     fn original(&self, id: SpanId) -> Result<&Span, Error> {
-        let key = self.key(id);
-        self.entries
-            .get(key)
-            .filter(|span| span.id == id)
-            .ok_or(Error::Gone)
+        self.regions.original(id.0)
     }
 
     fn original_mut(&mut self, id: SpanId) -> Result<&mut Span, Error> {
-        let key = self.key(id);
-        self.entries
-            .get_mut(key)
-            .filter(|span| span.id == id)
-            .ok_or(Error::Gone)
+        self.regions.original_mut(id.0)
     }
 
     pub(crate) fn observe(&self, id: SpanId) -> Result<SpanObservation, Error> {
@@ -229,26 +172,7 @@ impl SpanIndex {
     }
 
     pub(in crate::basis::nest) fn containing(&self, address: NestAddress) -> Option<SpanId> {
-        let slot = self.tree.find(|slot| {
-            let (_, span) = self
-                .entries
-                .published_at(slot.index())
-                .expect("original Span index member");
-            if address < span.range.start() {
-                Ordering::Less
-            } else if address >= span.range.end() {
-                Ordering::Greater
-            } else {
-                Ordering::Equal
-            }
-        })?;
-        Some(
-            self.entries
-                .published_at(slot.index())
-                .expect("original Span index member")
-                .1
-                .id,
-        )
+        self.regions.containing(address).map(|span| span.id)
     }
 
     pub(in crate::basis::nest) fn source(&self, id: SpanId) -> Result<Source, Error> {
@@ -298,11 +222,7 @@ impl SpanIndex {
         if matches!(span.source, Source::Bound(_)) {
             return Err(Error::Busy);
         }
-        let key = self.key(id);
-        self.tree.remove(key.slot());
-        self.entries.detach(key).expect("original indexed Span");
-        let (reclamation, _) = self.entries.reclaim(key).expect("detached Span");
-        self.entries.release(reclamation).expect("settled Span");
+        self.regions.remove(id.0);
         Ok(())
     }
 
@@ -314,21 +234,7 @@ impl SpanIndex {
     }
 
     pub(crate) fn next_retirement(&mut self) -> Option<(SpanId, SpanPhase, NestRange)> {
-        let slot = self
-            .tree
-            .lower_bound(|slot| {
-                let (_, span) = self
-                    .entries
-                    .published_at(slot.index())
-                    .expect("indexed Span");
-                self.retirement_after.cmp(&span.range.start())
-            })
-            .or_else(|| self.tree.first())?;
-        let (_, span) = self
-            .entries
-            .published_at(slot.index())
-            .expect("indexed Span");
-        self.retirement_after = span.range.end();
+        let span = self.regions.next_retirement()?;
         Some((span.id, span.phase, span.range))
     }
 }

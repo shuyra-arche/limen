@@ -31,7 +31,7 @@ enum Position {
 
 #[derive(Clone, Copy)]
 enum Gate {
-    Shut { next: usize },
+    Shut { cell: CellId, next: usize },
     Care(CareId),
 }
 
@@ -40,7 +40,6 @@ enum Gate {
 /// persistent cursor in the actual Cell maintenance round.
 #[must_use]
 pub struct UseCursor {
-    cell: CellId,
     slot: &'static CellStorage,
     gate: Gate,
 }
@@ -51,9 +50,8 @@ impl UseCursor {
         slot: &'static CellStorage,
     ) -> Result<Self, Error> {
         let cursor = Self {
-            cell,
             slot,
-            gate: Gate::Shut { next: 0 },
+            gate: Gate::Shut { cell, next: 0 },
         };
         slot.0.acquire(|state| cursor.next(state).map(|_| ()))??;
         Ok(cursor)
@@ -65,7 +63,6 @@ impl UseCursor {
         held: &mut crate::basis::cell::TurnAccess<'_>,
     ) -> Result<Self, Error> {
         let cursor = Self {
-            cell: id.cell,
             slot,
             gate: Gate::Care(id),
         };
@@ -73,15 +70,23 @@ impl UseCursor {
         Ok(cursor)
     }
 
+    fn cell(&self) -> CellId {
+        match self.gate {
+            Gate::Shut { cell, .. } => cell,
+            Gate::Care(id) => id.cell,
+        }
+    }
+
     fn next(&self, state: &State) -> Result<usize, Error> {
-        if self.cell.slot != core::ptr::from_ref(self.slot).addr()
-            || state.generation != Some(self.cell.generation)
+        let cell = self.cell();
+        if cell.slot != core::ptr::from_ref(self.slot).addr()
+            || state.generation != Some(cell.generation)
         {
             return Err(Error::Scope);
         }
         let record = state.general()?.record()?;
         match (self.gate, record.admission) {
-            (Gate::Shut { next }, Admission::Shut) => Ok(next),
+            (Gate::Shut { next, .. }, Admission::Shut) => Ok(next),
             (Gate::Care(id), Admission::Maintaining(maintenance)) if maintenance.id == id => {
                 maintenance.discovery_position()
             }
@@ -103,7 +108,7 @@ impl UseCursor {
         }
         let next = next.checked_add(1).expect("bounded AccessStore cursor");
         match &mut self.gate {
-            Gate::Shut { next: current } => *current = next,
+            Gate::Shut { next: current, .. } => *current = next,
             Gate::Care(_) => {
                 let Admission::Maintaining(maintenance) =
                     &mut state.general_mut()?.record_mut()?.admission
@@ -116,8 +121,7 @@ impl UseCursor {
         Ok(())
     }
 
-    fn position(&self, state: &mut State) -> Result<Position, Error> {
-        let next = self.next(state)?;
+    fn position(&self, state: &State, next: usize) -> Result<Position, Error> {
         let store = &state.general()?.uses;
         if next >= store.capacity() {
             return Ok(Position::End);
@@ -125,7 +129,7 @@ impl UseCursor {
         let Some((key, record)) = store.published_at(next) else {
             return Ok(Position::Empty);
         };
-        if record.id.0.scope() != self.cell
+        if record.id.0.scope() != self.cell()
             || record.id.0.slot() != key.slot()
             || record.id.0.generation() != key.generation()
         {
@@ -148,7 +152,7 @@ impl UseCursor {
         let slot = self.slot;
         let (index, position) = slot.0.acquire(|state| {
             let index = self.next(state)?;
-            let position = self.position(state)?;
+            let position = self.position(state, index)?;
             if matches!(position, Position::Empty) {
                 self.step(state, index)?;
             }
@@ -184,13 +188,14 @@ impl UseCursor {
         consumer: UseConsumer,
         access: UseId,
     ) -> Result<bool, Error> {
+        let index = access.0.slot().index();
         if !core::ptr::eq(held.slot, self.slot)
-            || access.0.scope() != self.cell
-            || access.0.slot().index() != self.next(held.state)?
+            || access.0.scope() != self.cell()
+            || index != self.next(held.state)?
         {
             return Err(Error::Scope);
         }
-        match self.position(held.state)? {
+        match self.position(held.state, index)? {
             Position::Empty => Ok(false),
             Position::Accepted {
                 consumer: original,

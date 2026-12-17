@@ -3,11 +3,10 @@
 use core::num::NonZeroUsize;
 
 pub(in crate::basis) struct IssueSeal(());
-use limen_treaty::model::{PageOffset, PageRange};
 
 use crate::basis::cage::consent::{IssueId, RECEIPT_PINS, RECEIPT_TURNS, ReceiveId};
 
-use super::super::{Error, Flat, TurnAccess, TurnLock, TurnMode, TurnWorkspace};
+use super::super::{Error, Flat, State, TurnAccess, TurnLock, TurnMode, TurnWorkspace};
 use super::{
     Action, ContentEvidenceConsent, ContentEvidenceIssuer, ContentEvidenceOffer,
     ContentEvidencePermit, ContentHistoryCursor, ContentHistoryDiscovery, Decision, DecisionId,
@@ -80,11 +79,6 @@ impl Default for ContentConfirmation {
 }
 
 impl Flat {
-    fn content_extent(&self) -> PageRange {
-        PageRange::new(PageOffset::new(0), PageOffset::new(self.pages.get()))
-            .expect("published recoverable Flat has an extent")
-    }
-
     /// Offer precisely the evidence role that would result from this source's
     /// declaration. Actual confirmation revalidates the source and Cell.
     pub fn offer_content_evidence(
@@ -99,7 +93,7 @@ impl Flat {
             return Err(Error::Scope);
         }
         let role = content_authority(spec.action);
-        self.check_recovery_role(authority, role, self.content_extent(), mode)?;
+        self.check_recovery_role(authority, role, self.recovery_extent(), mode)?;
         Ok(issuer.offer(source, terms)?)
     }
 
@@ -129,7 +123,7 @@ impl Flat {
                 .0
                 .acquire(|saved| ContentConfirmation::original(*saved, issue, spec, evidence))??;
             if original.is_some() {
-                self.check_recovery_role(authority, role, self.content_extent(), mode)?;
+                self.check_recovery_role(authority, role, self.recovery_extent(), mode)?;
             }
             Ok(original)
         };
@@ -150,7 +144,7 @@ impl Flat {
         plan.insert(&receipt.0).expect("original content receipt");
         issuer.plan(offer, &[accepted], &mut plan)?;
         plan.acquire(mode, |held| {
-            self.check_recovery_role_locked(held, authority, role, self.content_extent())?;
+            self.check_recovery_role_locked(held, authority, role, self.recovery_extent())?;
             if let Some(original) =
                 ContentConfirmation::original(*receipt.locked(held), issue, spec, evidence)?
             {
@@ -165,7 +159,7 @@ impl Flat {
             let (index, data) = state.decisions_and_data(boundary.held)?;
             let preparation =
                 data.plan_prepare(index, turn, boundary.held, state.phase(), stable, spec)?;
-            let origin = self.locked(held)?.recovery_contract()?.origin;
+            let origin = state.recovery_contract()?.origin;
             let issue_plan = issuer.preflight(held, offer, source, terms, [accepted])?;
             let (_, result) = issue_plan.publish(origin, IssueSeal(()), |held, issue, _| {
                 let state = self.locked(held).expect("preflighted content owner");
@@ -187,14 +181,14 @@ impl Flat {
         })?
     }
 
-    /// Read independently authorized original decision history after its
-    /// active Slot and the original confirmation receipt have settled.
-    pub fn inspect_content(
+    /// Every history operation rechecks the actual grant and original Flat.
+    /// A retained outcome can outlive both the Slot and the confirmation.
+    fn with_content_history<R>(
         &self,
         authority: &RecoveryHolding,
-        decision: DecisionId,
         mode: TurnMode,
-    ) -> Result<Decision, Error> {
+        operation: impl FnOnce(&mut State) -> Result<R, Error>,
+    ) -> Result<R, Error> {
         let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
         let mut pins = [const { None }; RECEIPT_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
@@ -206,11 +200,23 @@ impl Flat {
                 held,
                 authority,
                 RecoveryRole::ContentHistory,
-                self.content_extent(),
+                self.recovery_extent(),
             )?;
-            let state = self.locked(held)?;
-            Ok(state.content_index()?.inspect(decision, state.phase())?)
+            operation(self.locked(held)?)
         })?
+    }
+
+    /// Read independently authorized original decision history after its
+    /// active Slot and the original confirmation receipt have settled.
+    pub fn inspect_content(
+        &self,
+        authority: &RecoveryHolding,
+        decision: DecisionId,
+        mode: TurnMode,
+    ) -> Result<Decision, Error> {
+        self.with_content_history(authority, mode, |state| {
+            Ok(state.content_index()?.inspect(decision, state.phase())?)
+        })
     }
 
     /// Discover original decision records without a confirmation receipt or
@@ -224,24 +230,11 @@ impl Flat {
         budget: NonZeroUsize,
         mode: TurnMode,
     ) -> Result<ContentHistoryDiscovery, Error> {
-        let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
-        let mut pins = [const { None }; RECEIPT_PINS];
-        let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(&self.slot.state)
-            .expect("original recoverable Flat");
-        authority.plan(&mut plan)?;
-        plan.acquire(mode, |held| {
-            self.check_recovery_role_locked(
-                held,
-                authority,
-                RecoveryRole::ContentHistory,
-                self.content_extent(),
-            )?;
-            let state = self.locked(held)?;
+        self.with_content_history(authority, mode, |state| {
             Ok(state
                 .content_index()?
                 .discover(cursor, budget, state.phase())?)
-        })?
+        })
     }
 
     /// Acknowledge only the exact already observed terminal decision.
@@ -251,20 +244,7 @@ impl Flat {
         expected: Decision,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
-        let mut pins = [const { None }; RECEIPT_PINS];
-        let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(&self.slot.state)
-            .expect("original recoverable Flat");
-        authority.plan(&mut plan)?;
-        plan.acquire(mode, |held| {
-            self.check_recovery_role_locked(
-                held,
-                authority,
-                RecoveryRole::ContentHistory,
-                self.content_extent(),
-            )?;
-            let state = self.locked(held)?;
+        self.with_content_history(authority, mode, |state| {
             let phase = state.phase();
             state.content_index_mut()?.acknowledge(expected, phase)?;
             // A cancelled opening decision may still name an original live
@@ -276,7 +256,7 @@ impl Flat {
                 data.forget(expected.id);
             }
             Ok(())
-        })?
+        })
     }
 }
 

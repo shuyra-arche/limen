@@ -315,6 +315,36 @@ fn cancelled_shut_observation_preparation_returns_its_target_reference() {
     let (watch, _) = revoker
         .issue_shut_observer(RootSupply::new(observers.supply, observer), TurnMode::Slow)
         .unwrap();
+    // A derived revoker qualifies through its parent, so it may still
+    // appoint an independent observer of the child's own completed Shut.
+    let slot = || &*Box::leak(Box::new(HoldingSlot::new()));
+    let (child, revoke_child) = watch
+        .derive_shut_observer(observers.supply, slot(), TurnMode::Slow)
+        .unwrap();
+    revoke_child.revoke().unwrap();
+    let (late, _) = revoke_child
+        .issue_shut_observer(RootSupply::new(observers.supply, slot()), TurnMode::Slow)
+        .unwrap();
+    let closed = late.shut_branch().unwrap();
+    let mut work = TurnWorkspace::<1>::new();
+    let mut pins = [None];
+    let mut plan = work.plan_with_pins(&mut pins);
+    closed.plan(&mut plan).unwrap();
+    assert_eq!(
+        plan.acquire(TurnMode::Slow, |held| closed.is_shut(held))
+            .unwrap(),
+        Ok(true)
+    );
+    for holding in [late, child] {
+        holding.release().unwrap();
+        observers
+            .supply
+            .test_record(holding.pend_id())
+            .unwrap()
+            .reclaim(TurnMode::Slow)
+            .unwrap();
+    }
+
     let branch = watch.shut_branch().unwrap();
     let mut work = TurnWorkspace::<1>::new();
     let mut pins = [const { None }; 1];
@@ -667,6 +697,81 @@ fn same_target_uses_unregister_only_the_original_registration() {
     .unwrap();
     next.release().unwrap();
     reclaim(pool, next.pend_id(), TurnMode::Fast).unwrap();
+    funding.finish();
+}
+
+#[test]
+fn handed_off_child_use_keeps_the_parent_edge_until_exact_unregister() {
+    local::supply::<12>();
+    let funding = fund_pend_pool::<u8>();
+    let pool = funding.supply;
+    let (parent, revoker) = issue(pool, place()).unwrap();
+    let receiver = place();
+    let (child, child_revoker) = change(pool, parent, receiver, |held| {
+        derive(pool, receiver, held, parent, 3)
+    })
+    .unwrap();
+    let target = UseTarget::new::<u8>(
+        ptr::from_ref(receiver).addr(),
+        Generation::FIRST,
+        0usize,
+        Generation::FIRST,
+    );
+    let owner = change(pool, child, receiver, |held| {
+        Ok(child.prepare_use(held, target)?.publish(held))
+    })
+    .unwrap();
+    let registration = owner.locator();
+    child.release().unwrap();
+    parent.release().unwrap();
+
+    let sweep = revoker.revoke().unwrap();
+    assert_eq!(child_revoker.revoke(), Err(Error::Revoked));
+    assert_eq!(sweep.advance(TurnMode::Slow), Ok(SweepProgress::Pending));
+    let Discovery::Use(found) = sweep.discover(TurnMode::Slow).unwrap() else {
+        panic!("the child still owes its registered use");
+    };
+    assert!(found == registration);
+    change(pool, child, receiver, |held| {
+        assert!(found.check_handoff(held)?);
+        found.acknowledge_handoff(held);
+        assert!(!found.check_handoff(held)?);
+        assert!(found.registered(held)?);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(sweep.advance(TurnMode::Slow), Ok(SweepProgress::Pending));
+    assert_eq!(
+        reclaim(pool, child.pend_id(), TurnMode::Slow),
+        Err(Error::References)
+    );
+    assert_eq!(
+        reclaim(pool, parent.pend_id(), TurnMode::Slow),
+        Err(Error::References)
+    );
+
+    change(pool, child, receiver, |held| {
+        registration.unregister(held)?;
+        assert!(!registration.registered(held)?);
+        assert_eq!(registration.unregister(held), Err(Error::Receiver));
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(sweep.advance(TurnMode::Slow), Ok(SweepProgress::Pending));
+    assert_eq!(sweep.advance(TurnMode::Slow), Ok(SweepProgress::Settled));
+    // Neither edge remains discoverable. The actual child still retains its
+    // parent until the resource releases its storage and the child retires.
+    assert_eq!(
+        reclaim(pool, child.pend_id(), TurnMode::Slow),
+        Err(Error::References)
+    );
+    drop(owner);
+    assert_eq!(
+        reclaim(pool, parent.pend_id(), TurnMode::Slow),
+        Err(Error::References)
+    );
+    reclaim(pool, child.pend_id(), TurnMode::Slow).unwrap();
+    reclaim(pool, parent.pend_id(), TurnMode::Slow).unwrap();
     funding.finish();
 }
 
@@ -1035,9 +1140,7 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
             child
                 .pend
                 .inspect(|node| {
-                    let original_parent = node.retirement_parent().unwrap();
-                    assert_eq!(original_parent.branch.id(), parent.pend_id());
-                    assert!(!original_parent.indexed);
+                    assert_eq!(node.detached_parent().unwrap().id(), parent.pend_id());
                     Ok(())
                 })
                 .unwrap();

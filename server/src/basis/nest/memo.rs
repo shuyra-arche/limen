@@ -1,7 +1,9 @@
 //! Address ownership and retirement of ordinary Memo relations.
 
 use super::{
-    Error, MemoRetirement, NestId, NestManagement, NestStorage, Phase, SpanId, ViewId, view::View,
+    Error, MemoRetirement, NestId, NestManagement, NestStorage, Phase, SpanId, ViewId,
+    region::{Region, RegionStorage, Regions},
+    view::View,
 };
 use crate::{
     basis::{
@@ -9,12 +11,12 @@ use crate::{
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
     utils::{
-        identity::treaty::{Entry, GenerationTable, Key, ReserveError},
-        index::{Insertion, Link, Tree},
+        identity::treaty::Key,
+        index::Insertion,
         sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
-use core::{cmp::Ordering, ptr};
+use core::ptr;
 use limen_treaty::model::{NestAddress, NestRange};
 
 /// Additional source obligations held through the same Memo publication.
@@ -66,17 +68,15 @@ impl super::State {
         if self.address.memos.first_in(id, span.range).is_none() {
             return Ok((false, None));
         }
-        let slot = self
-            .address
-            .spans
-            .next_memo_slot(id, self.address.memos.entries.capacity())?;
-        let next = self
-            .address
-            .memos
-            .entries
+        Ok((true, self.next_span_memo(id)?))
+    }
+
+    fn next_span_memo(&mut self, id: SpanId) -> Result<Option<MemoId>, Error> {
+        let records = &self.address.memos.regions;
+        let slot = self.address.spans.next_memo_slot(id, records.capacity())?;
+        Ok(records
             .published_at(slot)
-            .and_then(|(_, memo)| (memo.placement == Placement::Reserved(id)).then_some(memo.id));
-        Ok((true, next))
+            .and_then(|memo| (memo.placement == Placement::Reserved(id)).then_some(memo.id)))
     }
 
     pub(crate) fn memo_position(
@@ -98,7 +98,7 @@ impl super::State {
         {
             return Err(Error::Scope);
         }
-        self.address.memos.position(range)
+        self.address.memos.regions.position(range)
     }
 
     pub(crate) fn prepare_memo(&self, deck: super::DeckId) -> Result<ViewId, Error> {
@@ -115,7 +115,7 @@ impl super::State {
         target: cell::Slice,
         view: View,
     ) {
-        self.address.memos.publish(
+        self.address.memos.regions.publish(
             position,
             Memo {
                 id: view.id.memo(),
@@ -146,11 +146,7 @@ impl Placement {
         match self {
             Self::Reserved(span) => state.address.spans.check_map(span, range),
             Self::Standalone => {
-                if state.nest(nest)?.phase != Phase::Living {
-                    return Err(Error::Shut);
-                }
-                if state
-                    .nest(nest)?
+                if parent
                     .domain
                     .window()
                     .is_some_and(|domain| !domain.covers(range))
@@ -290,60 +286,43 @@ impl Memo {
     }
 }
 
-pub struct MemoStorage<const CAPACITY: usize> {
-    entries: [Entry<Memo>; CAPACITY],
-    links: [Link; CAPACITY],
-}
+impl Region for Memo {
+    fn key(&self) -> Key<NestId> {
+        self.id.0
+    }
 
-impl<const CAPACITY: usize> MemoStorage<CAPACITY> {
-    pub const fn new() -> Self {
-        Self {
-            entries: [const { Entry::EMPTY }; CAPACITY],
-            links: [Link::EMPTY; CAPACITY],
-        }
+    fn range(&self) -> NestRange {
+        self.range
     }
 }
 
-impl<const CAPACITY: usize> Default for MemoStorage<CAPACITY> {
+pub struct MemoStorage<const N: usize>(RegionStorage<Memo, N>);
+
+impl<const N: usize> MemoStorage<N> {
+    pub const fn new() -> Self {
+        Self(RegionStorage::new())
+    }
+}
+
+impl<const N: usize> Default for MemoStorage<N> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-pub(in crate::basis::nest) struct MemoIndex {
-    retirement_after: NestAddress,
-    scope: usize,
-    entries: GenerationTable<'static, usize, Memo>,
-    tree: Tree,
-}
-
-pub(super) fn compare(range: NestRange, existing: NestRange) -> Ordering {
-    if range.end() <= existing.start() {
-        Ordering::Less
-    } else if range.start() >= existing.end() {
-        Ordering::Greater
-    } else {
-        Ordering::Equal
-    }
+pub(super) struct MemoIndex {
+    regions: Regions<Memo>,
 }
 
 impl MemoIndex {
-    pub(in crate::basis::nest) fn new<const CAPACITY: usize>(
-        storage: &'static mut MemoStorage<CAPACITY>,
-    ) -> Result<Self, Error> {
-        let scope = ptr::from_ref(storage).addr();
-        let entries =
-            GenerationTable::new(scope, &mut storage.entries).map_err(|_| Error::Capacity)?;
+    pub(super) fn new<const N: usize>(storage: &'static mut MemoStorage<N>) -> Result<Self, Error> {
         Ok(Self {
-            retirement_after: NestAddress::new(0),
-            scope,
-            entries,
-            tree: Tree::new(&mut storage.links),
+            regions: Regions::new(&mut storage.0)?,
         })
     }
 
-    pub(in crate::basis::nest) fn is_empty(&self) -> bool {
-        self.tree.is_empty()
+    pub(super) fn is_empty(&self) -> bool {
+        self.regions.is_empty()
     }
 
     pub(crate) fn close(&mut self, id: MemoId) -> Result<(), Error> {
@@ -352,133 +331,36 @@ impl MemoIndex {
     }
 
     pub(crate) fn next_retirement(&mut self) -> Option<MemoId> {
-        let slot = self
-            .tree
-            .lower_bound(|slot| {
-                let (_, memo) = self
-                    .entries
-                    .published_at(slot.index())
-                    .expect("indexed Memo");
-                self.retirement_after.cmp(&memo.range.start())
-            })
-            .or_else(|| self.tree.first())?;
-        let (_, memo) = self
-            .entries
-            .published_at(slot.index())
-            .expect("indexed Memo");
-        self.retirement_after = memo.range.end();
-        Some(memo.id)
+        self.regions.next_retirement().map(|memo| memo.id)
     }
 
     pub(crate) fn at(&self, address: NestAddress) -> Option<MemoObservation> {
-        let slot = self.tree.find(|slot| {
-            let (_, memo) = self
-                .entries
-                .published_at(slot.index())
-                .expect("indexed Memo");
-            if address < memo.range.start() {
-                Ordering::Less
-            } else if address >= memo.range.end() {
-                Ordering::Greater
-            } else {
-                Ordering::Equal
-            }
-        })?;
-        Some(
-            self.entries
-                .published_at(slot.index())
-                .expect("indexed Memo")
-                .1
-                .relation(),
-        )
+        self.regions.containing(address).map(Memo::relation)
     }
 
     pub(crate) fn first_in(&self, span: SpanId, range: NestRange) -> Option<MemoId> {
-        let slot = self.tree.lower_bound(|slot| {
-            let memo = self
-                .entries
-                .published_at(slot.index())
-                .expect("indexed Memo")
-                .1;
-            range.start().cmp(&memo.range.start())
-        })?;
-        let memo = self
-            .entries
-            .published_at(slot.index())
-            .expect("indexed Memo")
-            .1;
+        let memo = self.regions.at_or_after(range.start())?;
         (memo.placement == Placement::Reserved(span) && range.covers(memo.range)).then_some(memo.id)
     }
 
-    fn position(&self, range: NestRange) -> Result<Insertion, Error> {
-        self.tree
-            .prepare(|slot| {
-                let (_, memo) = self
-                    .entries
-                    .published_at(slot.index())
-                    .expect("original indexed Memo");
-                compare(range, memo.range)
-            })
-            .map_err(|_| Error::Conflict)
-    }
-
     pub(super) fn conflict(&self, range: NestRange) -> Option<NestRange> {
-        let slot = self.tree.find(|slot| {
-            let (_, memo) = self
-                .entries
-                .published_at(slot.index())
-                .expect("indexed Memo");
-            compare(range, memo.range)
-        })?;
-        Some(
-            self.entries
-                .published_at(slot.index())
-                .expect("indexed Memo")
-                .1
-                .range,
-        )
+        self.regions.conflict(range)
     }
 
     pub(crate) fn overlaps(&self, range: NestRange) -> bool {
-        self.position(range).is_err()
+        self.regions.position(range).is_err()
     }
 
     fn prepare(&self, nest: NestId) -> Result<MemoId, Error> {
-        let key = self.entries.next_key().map_err(|error| match error {
-            ReserveError::IdentityExhausted => Error::Exhausted,
-            _ => Error::Capacity,
-        })?;
-        Ok(MemoId(Key::new(nest, key.slot(), key.generation())))
-    }
-
-    fn publish(&mut self, position: Insertion, memo: Memo) {
-        let id = memo.id;
-        let reservation = self.entries.reserve().expect("preflighted Memo slot");
-        let key = reservation.key();
-        assert_eq!(id.0.slot(), key.slot());
-        assert_eq!(id.0.generation(), key.generation());
-        assert!(self.entries.publish(reservation, memo).is_ok());
-        self.tree.insert(key.slot(), position);
-    }
-
-    fn key(&self, id: MemoId) -> Key<usize> {
-        Key::new(self.scope, id.0.slot(), id.0.generation())
+        self.regions.next_key(nest).map(MemoId)
     }
 
     pub(crate) fn original(&self, id: MemoId) -> Result<&Memo, Error> {
-        let key = self.key(id);
-        self.entries
-            .get(key)
-            .filter(|memo| memo.id == id)
-            .ok_or(Error::Gone)
+        self.regions.original(id.0)
     }
 
     pub(crate) fn original_mut(&mut self, id: MemoId) -> Result<&mut Memo, Error> {
-        let key = self.key(id);
-        self.entries
-            .get_mut(key)
-            .filter(|memo| memo.id == id)
-            .ok_or(Error::Gone)
+        self.regions.original_mut(id.0)
     }
 
     pub(in crate::basis::nest) fn settle(&mut self, id: MemoId) {
@@ -488,11 +370,7 @@ impl MemoIndex {
             original.views.head().is_none(),
             "every original View unlinked"
         );
-        let key = self.key(id);
-        self.tree.remove(key.slot());
-        self.entries.detach(key).expect("original indexed Memo");
-        let (reclamation, _) = self.entries.reclaim(key).expect("detached Memo");
-        self.entries.release(reclamation).expect("settled Memo");
+        self.regions.remove(id.0);
     }
 }
 
@@ -598,17 +476,7 @@ impl super::State {
         &mut self,
         id: SpanId,
     ) -> Result<(), Error> {
-        let pos = self
-            .address
-            .spans
-            .next_memo_slot(id, self.address.memos.entries.capacity())?;
-        let map = self
-            .address
-            .memos
-            .entries
-            .published_at(pos)
-            .and_then(|(_, m)| (m.placement == Placement::Reserved(id)).then_some(m.id));
-        if let Some(map) = map {
+        if let Some(map) = self.next_span_memo(id)? {
             self.address.memos.close(map)?;
         }
         Ok(())

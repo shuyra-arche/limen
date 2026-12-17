@@ -120,13 +120,14 @@ impl<const N: usize> State<N> {
     ) -> Result<ReservationId, Error> {
         let (position, generation, bytes) = self.reservation(length)?.ok_or(Error::Capacity)?;
         self.positions
-            .append(position, generation, length, Message::Reserved(producer));
+            .append(position, generation, Message::Reserved { producer, length });
         self.bytes = bytes;
         Ok(ReservationId(Key::new(id, position, generation)))
     }
 
     fn cancel_reserved(&mut self, key: Key<QueueId>, producer: Producer) -> Result<(), Error> {
-        if !matches!(*self.entry(key)?, Message::Reserved(found) if found == producer) {
+        if !matches!(*self.entry(key)?, Message::Reserved { producer: found, .. } if found == producer)
+        {
             return Err(Error::Conflict);
         }
         self.remove(key);
@@ -159,7 +160,7 @@ impl<const N: usize> State<N> {
     }
 
     pub(in crate::basis::copy) fn entry(&self, key: Key<QueueId>) -> Result<&Message, Error> {
-        self.positions.get(key).map(|(_, entry)| entry)
+        self.positions.get(key)
     }
 
     pub(in crate::basis::copy) fn check_reserved(
@@ -168,24 +169,22 @@ impl<const N: usize> State<N> {
         producer: Producer,
         length: usize,
     ) -> Result<(), Error> {
-        let (bytes, entry) = self.positions.get(key)?;
-        if bytes != length || !matches!(*entry, Message::Reserved(found) if found == producer) {
-            return Err(Error::Conflict);
+        match *self.entry(key)? {
+            Message::Reserved {
+                producer: found,
+                length: bytes,
+            } if found == producer && bytes == length => Ok(()),
+            _ => Err(Error::Conflict),
         }
-        Ok(())
     }
 
     pub(in crate::basis::copy) fn publish_reserved(&mut self, key: Key<QueueId>, payload: Payload) {
-        let (bytes, entry) = self.positions.entry_mut(key);
-        assert_eq!(bytes, payload.length());
-        entry.publish(payload);
+        self.positions.entry_mut(key).publish(payload);
     }
 
     pub(in crate::basis::copy) fn promote(&mut self, key: Key<QueueId>, snapshot: PayloadRef) {
         assert_eq!(self.front(key.scope()), Some(key));
-        let (bytes, entry) = self.positions.entry_mut(key);
-        assert_eq!(bytes, snapshot.length());
-        entry.promote(snapshot);
+        self.positions.entry_mut(key).promote(snapshot);
     }
 
     pub(super) fn remove(&mut self, key: Key<QueueId>) {

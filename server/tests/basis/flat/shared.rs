@@ -438,10 +438,16 @@ fn check_maintenance(
         successor,
         Box::leak(Box::new(CareRequest::new())),
     );
+    // Reacquiring a maintenance cursor observes the same Cell-owned pass.
+    let mut first = flat.maintenance_accesses(held, round, Fast).unwrap();
+    let mut second = flat.maintenance_accesses(held, round, Fast).unwrap();
+    assert_eq!(first.advance(Fast), Ok(UseDiscovery::More));
+    assert_eq!(second.advance(Fast), Ok(UseDiscovery::End));
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
         Ok(CarePhase::Synchronizing { after: None })
     );
+    assert_eq!(first.advance(Fast), Err(CellError::Access));
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
         Ok(CarePhase::Quiescent { after: None })

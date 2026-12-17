@@ -34,7 +34,7 @@ impl TockId {
     }
 }
 
-pub(crate) const DEADLINE_MEMBER: u8 = 32;
+pub(crate) const DEADLINE_MEMBER: u8 = u32::BITS as u8;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Member {
@@ -54,7 +54,16 @@ pub(crate) enum WaitError {
 struct Wait<Target> {
     target: Target,
     timing: Timing,
-    remaining: u64,
+    sources: u32,
+}
+
+impl<Target> Wait<Target> {
+    /// Source bits belong to their registrations. Only the original deadline
+    /// registration contributes bit 32, even when the clock still serves us.
+    fn remaining(&self) -> u64 {
+        let deadline = matches!(self.timing, Timing::Registered(_));
+        u64::from(self.sources) | (u64::from(deadline) << DEADLINE_MEMBER)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -79,7 +88,7 @@ impl<Target> Live<Target> {
     }
 
     fn includes(&self, index: u8) -> bool {
-        self.wait().remaining & (1_u64 << index) != 0
+        self.wait().remaining() & (1_u64 << index) != 0
     }
 }
 
@@ -126,7 +135,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         self.records[slot].slot = Slot::Armed(Wait {
             target,
             timing: Timing::Untimed,
-            remaining: 0,
+            sources: 0,
         });
         self.armed += 1;
         Ok(self.id(slot))
@@ -137,8 +146,8 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
             unreachable!("new Tock");
         };
         assert!(count > 0 && count <= DEADLINE_MEMBER);
-        assert_eq!(original.remaining & ((1_u64 << DEADLINE_MEMBER) - 1), 0);
-        original.remaining |= (1_u64 << count) - 1;
+        assert_eq!(original.sources, 0);
+        original.sources = u32::MAX >> (DEADLINE_MEMBER - count);
         self.records[id.slot].slot = Slot::Armed(original);
     }
 
@@ -152,11 +161,12 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     pub(crate) fn release_member(&mut self, member: Member, target: Target) {
         // Only the exact deadline cleanup operation can return its bit.
         assert!(member.index < DEADLINE_MEMBER);
-        assert_eq!(self.includes(member, target), Ok(true));
-        let Slot::Resolved(mut original, result) = self.records[member.wait.slot].slot else {
+        let Ok(Live::Resolved(mut original, result)) = self.original(member.wait, target) else {
             unreachable!("member retires only after selection");
         };
-        original.remaining &= !(1 << member.index);
+        let source = 1_u32 << member.index;
+        assert_ne!(original.sources & source, 0);
+        original.sources &= !source;
         self.records[member.wait.slot].slot = Slot::Resolved(original, result);
     }
 
@@ -168,7 +178,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         match self.original(id, target)? {
             Live::Armed(_) => Ok(None),
             Live::Resolved(original, decision) => {
-                Ok(Some((decision.result(), original.remaining == 0)))
+                Ok(Some((decision.result(), original.remaining() == 0)))
             }
         }
     }
@@ -213,7 +223,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
             self.original(id, target)?,
             Live::Armed(Wait {
                 timing: Timing::Untimed,
-                remaining: 0,
+                sources: 0,
                 ..
             })
         ) {
@@ -266,19 +276,15 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         let Live::Resolved(observation, _) = self.original(id, target)? else {
             return Err(WaitError::State);
         };
-        if observation.remaining != 0 {
+        if observation.remaining() != 0 {
             return Err(WaitError::State);
         }
-        match observation.timing {
-            Timing::Untimed => {}
-            Timing::Registered(_) => return Err(WaitError::State),
-            Timing::Cleared(original) => {
-                let (clock, waits) = self.clock.as_mut().expect("original finite wait");
-                assert_eq!(*clock, original);
-                *waits -= 1;
-                if *waits == 0 {
-                    self.clock = None;
-                }
+        if let Timing::Cleared(original) = observation.timing {
+            let (clock, waits) = self.clock.as_mut().expect("original finite wait");
+            assert_eq!(*clock, original);
+            *waits -= 1;
+            if *waits == 0 {
+                self.clock = None;
             }
         }
         self.resolved -= 1;

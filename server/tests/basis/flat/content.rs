@@ -364,6 +364,26 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             boundary: before,
             action: Action::Restore(version),
         };
+        // The evidence role follows the action. Restore and Resume share
+        // a role but their exact terms must never become interchangeable.
+        let evidence = |action| {
+            let (source, [permit]) = ContentEvidencePermit::terms(Spec { action, ..first });
+            assert_eq!(source, before.held.flat);
+            permit
+        };
+        let restore = evidence(first.action);
+        let resume = evidence(Action::Resume(version));
+        assert_eq!(restore.role(), ContentEvidenceRole::Accepted);
+        assert_eq!(resume.role(), ContentEvidenceRole::Accepted);
+        assert_ne!(restore, resume);
+        assert_eq!(
+            evidence(Action::Preserve(version)).role(),
+            ContentEvidenceRole::Saved
+        );
+        assert_eq!(
+            evidence(Action::Discard).role(),
+            ContentEvidenceRole::Discarded
+        );
         let (id, first_proof, first_revoker) =
             publish_prepared(&mut index, &mut data, Phase::Living, first);
         let pending = index.replay(id, first, Phase::Living).unwrap();

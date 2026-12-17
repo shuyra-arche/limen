@@ -3,7 +3,7 @@
 use core::ptr;
 
 use crate::utils::{
-    identity::treaty::Generation,
+    identity::treaty::{Generation, LocalPosition},
     sync::treaty::{TurnAccess, TurnLock, TurnPlan},
 };
 
@@ -15,12 +15,12 @@ use crate::basis::{
 };
 
 /// Equality evidence survives settlement without retaining acting authority.
-#[derive(Clone, Copy)]
-struct Original {
+struct Pull {
     message: MessageId,
     unit: Option<UnitId>,
     holding: HoldingIdentity,
     destination: LocalReceive,
+    result: Option<PullOutcome>,
 }
 
 pub(crate) enum PreparedPull {
@@ -35,21 +35,7 @@ pub enum PullOutcome {
     Cancelled,
 }
 
-#[derive(Clone, Copy)]
-enum State {
-    Vacant,
-    Retired,
-    Pending(Original),
-    Finished {
-        original: Original,
-        result: PullOutcome,
-    },
-}
-
-struct PullRecord {
-    generation: Option<Generation>,
-    state: State,
-}
+type PullRecord = LocalPosition<Option<Pull>>;
 
 /// One prepaid original Pull, independent of both the FIFO and the Cage result.
 pub struct PullSlot(TurnLock<PullRecord>);
@@ -72,7 +58,8 @@ impl PullSlot {
     pub const fn new() -> Self {
         Self(TurnLock::new(PullRecord {
             generation: None,
-            state: State::Vacant,
+            audience: (),
+            state: None,
         }))
     }
 
@@ -82,12 +69,11 @@ impl PullSlot {
 
     /// Recover the accepted request when the claimant lost its return value.
     pub fn current(&'static self) -> Result<Option<PullKey>, Error> {
-        Ok(self.0.acquire(|record| match record.state {
-            State::Vacant | State::Retired => None,
-            _ => Some(PullKey {
+        Ok(self.0.acquire(|record| {
+            record.state.as_ref().map(|_| PullKey {
                 slot: self,
                 generation: record.generation.expect("original Pull"),
-            }),
+            })
         })?)
     }
 }
@@ -107,24 +93,20 @@ impl<const N: usize> Queue<N> {
             return Err(Error::Gone);
         }
         let record = held.access(&slot.0).expect("original Pull receiver");
-        match record.state {
-            State::Retired => return Err(Error::IdentityExhausted),
-            State::Pending(original) | State::Finished { original, .. } => {
-                if original.message.queue() != id
-                    || original.unit != unit.map(UnitLocator::id)
-                    || original.holding != authority.reference().identity()
-                    || original.destination != destination.identity()
-                {
-                    return Err(Error::Conflict);
-                }
-                return Ok(PreparedPull::Replay(PullKey {
-                    slot,
-                    generation: record.generation.expect("original Pull"),
-                }));
+        if let Some(original) = &record.state {
+            if original.message.queue() != id
+                || original.unit != unit.map(UnitLocator::id)
+                || original.holding != authority.reference().identity()
+                || original.destination != destination.identity()
+            {
+                return Err(Error::Conflict);
             }
-            State::Vacant => {}
+            return Ok(PreparedPull::Replay(PullKey {
+                slot,
+                generation: record.generation.expect("original Pull"),
+            }));
         }
-        let generation = Generation::next(record.generation).ok_or(Error::IdentityExhausted)?;
+        let generation = record.next_generation().ok_or(Error::IdentityExhausted)?;
         Ok(PreparedPull::Fresh(Claim {
             request: PullKey { slot, generation },
             unit,
@@ -149,41 +131,31 @@ impl PullKey {
         held: &mut TurnAccess<'_>,
         message: MessageId,
     ) -> Result<Option<PullOutcome>, Error> {
-        match self.check(held.access(&self.slot.0).expect("original Pull"))? {
-            State::Finished { original, result } if original.message == message => Ok(Some(result)),
-            State::Pending(original) if original.message == message => Ok(None),
-            _ => Err(Error::Conflict),
+        let pull = self.check(held.access(&self.slot.0).expect("original Pull"))?;
+        if pull.message != message {
+            return Err(Error::Conflict);
         }
+        Ok(pull.result)
     }
-    fn check(self, state: &PullRecord) -> Result<State, Error> {
-        if state.generation != Some(self.generation)
-            || matches!(state.state, State::Vacant | State::Retired)
-        {
+
+    fn check(self, record: &PullRecord) -> Result<&Pull, Error> {
+        if record.generation != Some(self.generation) {
             return Err(Error::Gone);
         }
-        Ok(state.state)
+        record.state.as_ref().ok_or(Error::Gone)
     }
 
     pub fn recall(self) -> Result<Option<PullOutcome>, Error> {
-        self.slot.0.acquire(|record| {
-            Ok(match self.check(record)? {
-                State::Pending(_) => None,
-                State::Finished { result, .. } => Some(result),
-                State::Vacant | State::Retired => unreachable!("checked Pull"),
-            })
-        })?
+        self.slot
+            .0
+            .acquire(|record| Ok(self.check(record)?.result))?
     }
 
     pub fn forget(self) -> Result<(), Error> {
         self.slot.0.acquire(|record| {
-            if !matches!(self.check(record)?, State::Finished { .. }) {
-                return Err(Error::Busy);
-            }
-            record.state = if self.generation.exhausted() {
-                State::Retired
-            } else {
-                State::Vacant
-            };
+            self.check(record)?.result.ok_or(Error::Busy)?;
+            // Retain the generation. Only the next fresh Claim needs a successor.
+            record.state = None;
             Ok(())
         })?
     }
@@ -195,37 +167,35 @@ impl PullKey {
         result: PullOutcome,
     ) {
         let record = held.access(&self.slot.0).expect("original Pull");
-        let State::Pending(pending) = record.state else {
-            unreachable!("preflighted pending Pull");
-        };
-        assert!(record.generation == Some(self.generation) && pending.message == original);
-        record.state = State::Finished {
-            original: pending,
-            result,
-        };
+        assert_eq!(record.generation, Some(self.generation));
+        let pull = record.state.as_mut().expect("preflighted pending Pull");
+        assert!(pull.message == original && pull.result.is_none());
+        pull.result = Some(result);
     }
 
     pub(super) fn publish(self, held: &mut TurnAccess<'_>, message: MessageId, claim: Claim) {
         let record = held.access(&self.slot.0).expect("preflighted Pull");
-        assert!(
-            matches!(record.state, State::Vacant)
-                && Generation::next(record.generation) == Some(self.generation)
+        assert!(record.state.is_none());
+        record.advance(
+            self.generation,
+            Some(Pull {
+                message,
+                unit: claim.unit.map(UnitLocator::id),
+                holding: claim.authority.reference().identity(),
+                destination: claim.destination.identity(),
+                result: None,
+            }),
         );
-        record.generation = Some(self.generation);
-        record.state = State::Pending(Original {
-            message,
-            unit: claim.unit.map(UnitLocator::id),
-            holding: claim.authority.reference().identity(),
-            destination: claim.destination.identity(),
-        });
     }
 
     pub(super) fn original(self) -> Result<(MessageId, Option<PullOutcome>), Error> {
-        let state = self.slot.0.acquire(|record| self.check(record))??;
-        Ok(match state {
-            State::Pending(original) => (original.message, None),
-            State::Finished { original, result } => (original.message, Some(result)),
-            State::Vacant | State::Retired => unreachable!("checked Pull"),
-        })
+        self.slot.0.acquire(|record| {
+            let pull = self.check(record)?;
+            Ok((pull.message, pull.result))
+        })?
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/basis/copy/pull.rs"]
+mod tests;

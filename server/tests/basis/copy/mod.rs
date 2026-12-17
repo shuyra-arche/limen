@@ -13,7 +13,7 @@ use crate::{
 };
 use std::boxed::Box;
 
-fn publish<const N: usize>(
+pub(super) fn publish<const N: usize>(
     owner: super::QueueOwner<N>,
     rights: Rights,
     supply: RootSupply<Permit>,
@@ -35,7 +35,7 @@ fn publish<const N: usize>(
         .unwrap()
 }
 
-fn resident<T>(value: T) -> &'static T {
+pub(super) fn resident<T>(value: T) -> &'static T {
     Box::leak(Box::new(value))
 }
 
@@ -58,7 +58,7 @@ fn reclaim<T>(
     panic!("original Copy grant must be discoverable");
 }
 
-fn release<const N: usize>(
+pub(super) fn release<const N: usize>(
     owner: &super::PublishedQueue<N>,
     supply: &'static PendPool<Permit>,
     holdings: &[HoldingAccess<Permit>],
@@ -73,7 +73,7 @@ fn release<const N: usize>(
 fn original_fifo_recovers_after_target_close_and_retains_both_results() {
     crate::utils::sync::local::supply::<12>();
     let funding = crate::utils::allocator::fund_pend_pool::<Permit>();
-    let queue = resident(Queue::<2>::new());
+    let queue = resident(Queue::<3>::new());
     let wrong = resident(Queue::<2>::new());
     let limits = Limits {
         message_bytes: 4,
@@ -114,6 +114,12 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
         request.current().unwrap().is_none(),
         "failed Claim did not publish Pull"
     );
+    // A third slot is free. Only the logical byte charge can reject this push.
+    assert_eq!(
+        queue.publish(first, push, b"ABC", Slow),
+        Err(Error::Conflict)
+    );
+    assert_eq!(queue.reserve(id, push, 1, Slow), Err(Error::Capacity));
     let original = queue.publish(first, push, b"ABCD", Slow).unwrap();
     let key = queue.claim(id, pull, &a, target, request, Slow).unwrap();
     assert!(request.current().unwrap() == Some(key));
@@ -131,12 +137,14 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
         Err(DeliveryError::Copy(Error::Gone))
     );
     assert_eq!(queue.peek(id, pull, Slow), Ok(QueueObservation::Claimed));
+    assert_eq!(queue.reserve(id, push, 1, Slow), Err(Error::Capacity));
     a.begin_close().unwrap();
     assert_eq!(
         queue.receive(key, Slow),
         Err(DeliveryError::Cage(cage::Error::Shutting))
     );
     assert_eq!(queue.recover(key, Slow), Ok(PullOutcome::Cancelled));
+    assert_eq!(queue.reserve(id, push, 1, Slow), Err(Error::Capacity));
     assert_eq!(
         queue.peek(id, pull, Slow),
         Ok(QueueObservation::Ready {
@@ -172,6 +180,9 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
     assert_eq!(restored.recall(), Ok(None));
     let result = queue.receive(restored, Slow).unwrap();
     assert_eq!(result, PullOutcome::Delivered);
+    let refunded = queue.reserve(id, push, 4, Slow).unwrap();
+    assert_eq!(queue.reserve(id, push, 1, Slow), Err(Error::Capacity));
+    queue.cancel(refunded, push).unwrap();
     assert!(queue.claim(id, pull, &b, target, request, Slow).unwrap() == restored);
     let received = b.receipts().bytes_result(target).unwrap().unwrap();
     assert_eq!(received.message, original);

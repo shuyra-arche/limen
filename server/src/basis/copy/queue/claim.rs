@@ -48,6 +48,17 @@ pub(crate) enum PullState {
     Claimed(MessageId, Payload, Claim),
 }
 
+impl<const N: usize> super::State<N> {
+    fn published_head(&self, id: QueueId) -> Result<(MessageId, &Publication), Error> {
+        self.open()?;
+        let key = self.front(id).ok_or(Error::Busy)?;
+        let Message::Published(publication) = self.entry(key)? else {
+            return Err(Error::Busy);
+        };
+        Ok((MessageId(key), publication))
+    }
+}
+
 impl<const N: usize> Queue<N> {
     pub(crate) fn check_maximum(
         &self,
@@ -64,12 +75,8 @@ impl<const N: usize> Queue<N> {
 
     pub(crate) fn discover_head(&self, id: QueueId) -> Result<(MessageId, Publication), Error> {
         self.inspect(id, |state| {
-            state.open()?;
-            let key = state.front(id).ok_or(Error::Busy)?;
-            let Message::Published(publication) = *state.entry(key)? else {
-                return Err(Error::Busy);
-            };
-            Ok((MessageId(key), publication))
+            let (message, publication) = state.published_head(id)?;
+            Ok((message, *publication))
         })?
     }
 
@@ -111,13 +118,8 @@ impl<const N: usize> Queue<N> {
         held: &mut TurnAccess<'_>,
         id: QueueId,
     ) -> Result<(MessageId, Payload), Error> {
-        let state = self.locked(held, id)?;
-        state.open()?;
-        let key = state.front(id).ok_or(Error::Busy)?;
-        match *state.entry(key)? {
-            Message::Published(publication) => Ok((MessageId(key), publication.payload)),
-            _ => Err(Error::Busy),
-        }
+        let (message, publication) = self.locked(held, id)?.published_head(id)?;
+        Ok((message, publication.payload))
     }
 
     pub(crate) fn accept_claim(
@@ -130,8 +132,7 @@ impl<const N: usize> Queue<N> {
             .locked(held, original.queue())
             .expect("preflighted queue");
         assert_eq!(state.front(original.queue()), Some(original.0));
-        let (_, head) = state.positions.entry_mut(original.0);
-        head.claim(claim);
+        state.positions.entry_mut(original.0).claim(claim);
         claim.request.publish(held, original, claim);
     }
 
@@ -199,8 +200,7 @@ impl<const N: usize> Queue<N> {
             PullOutcome::Delivered => state.remove(message.0),
             PullOutcome::Cancelled => {
                 // Restore the same publication without relinking or refunding it.
-                let (_, head) = state.positions.entry_mut(message.0);
-                *head = Message::Published(publication);
+                *state.positions.entry_mut(message.0) = Message::Published(publication);
             }
         }
         request.finish(held, message, result);

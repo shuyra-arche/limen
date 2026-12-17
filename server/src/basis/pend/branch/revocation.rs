@@ -140,6 +140,12 @@ impl Registration {
         self.branch.id()
     }
 
+    /// Check external holdings on the original branch, independently of
+    /// this registration's storage contribution. Descendants have their own grants.
+    pub(crate) fn retains_grant(self) -> Result<bool, Error> {
+        self.branch.retains_grant()
+    }
+
     pub(crate) fn target(self) -> UseTarget {
         self.target
     }
@@ -319,7 +325,7 @@ impl NodeAccess<'_> {
                 }
             }
         }
-        if node.children.is_empty() && node.uses.is_empty() {
+        if node.edges_settled() {
             Candidate::Settled
         } else {
             Candidate::Idle
@@ -456,13 +462,7 @@ impl Sweep {
                             return Ok(Discovery::Progress);
                         }
                         let child = edge.value.get(held)?;
-                        if !child.retirement_parent().is_some_and(|parent| {
-                            parent.branch == target
-                                && parent.ordinal == edge.ordinal
-                                && parent.indexed
-                        }) {
-                            return Err(Error::Receiver);
-                        }
+                        child.check_indexed_parent(target, edge.ordinal)?;
                         child.state.branch.close();
                         target
                             .get(held)?

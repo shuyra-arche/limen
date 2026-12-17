@@ -10,13 +10,13 @@ use metal::model::ByteRange;
 pub(in crate::basis::cell) struct Preparation {
     pub(in crate::basis::cell) audience: Audience,
     pub(in crate::basis::cell) slot: &'static CellStorage,
-    pub(in crate::basis::cell) source: HoldingAccess<CellPermit>,
     pub(in crate::basis::cell) access: Use,
 }
 
 /// Actual durable receiving position for one general prepared access. The
 /// original Cell and this receiver jointly publish and cancel its linear
-/// credential. An UseId returned to an observer is not that credential.
+/// credential. The Cell's Issued record retains the exact source locator.
+/// An observed UseId grants no right to adopt the preparation.
 pub struct UseReceiver(pub(in crate::basis::cell) TurnLock<Option<Preparation>>);
 
 impl UseReceiver {
@@ -101,7 +101,6 @@ impl UseReceiver {
         let id = access.id;
         *held.access(&self.0).expect("original access receiver") = Some(Preparation {
             slot,
-            source,
             audience,
             access,
         });

@@ -19,7 +19,6 @@ impl<const N: usize> Default for DeckStorage<N> {
 }
 
 pub(super) struct DeckIndex {
-    scope: usize,
     pub(super) records: GenerationTable<'static, usize, Deck>,
     pub(super) live: usize,
     pub(super) cursor: usize,
@@ -28,7 +27,6 @@ impl DeckIndex {
     pub(super) fn new<const N: usize>(storage: &'static mut DeckStorage<N>) -> Result<Self, Error> {
         let scope = core::ptr::from_ref(storage).addr();
         Ok(Self {
-            scope,
             records: GenerationTable::new(scope, &mut storage.records)
                 .map_err(|_| Error::Capacity)?,
             live: 0,
@@ -77,6 +75,6 @@ impl DeckIndex {
     }
     pub(super) fn key(&self, id: DeckId) -> Key<usize> {
         let key = id.directory_position();
-        Key::new(self.scope, key.slot(), key.generation())
+        Key::new(self.records.scope(), key.slot(), key.generation())
     }
 }

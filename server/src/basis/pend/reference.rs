@@ -123,10 +123,16 @@ impl<Permit: Copy + Eq> WeakGrant<Permit> {
     /// Exhaustion, revocation and reclamation of this exact record are
     /// irreversible. A transfer preserves the ledger's holding count.
     pub(crate) fn retains(self) -> Result<bool, Error> {
+        self.0.retains_grant()
+    }
+}
+
+impl PendLocator {
+    pub(super) fn retains_grant(self) -> Result<bool, Error> {
         // Reclamation only needs one irreversible reason for withdrawal. A
         // snapshot that races later closure conservatively leaves the grant for
         // the next inspection. No operation is authorized by these samples.
-        let mut current = self.0;
+        let mut current = self;
         for level in 0..super::branch::MAX_DEPTH {
             let probe = Probe::Grant {
                 require_holding: level == 0,

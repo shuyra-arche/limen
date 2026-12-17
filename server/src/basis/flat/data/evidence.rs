@@ -18,17 +18,11 @@ pub enum ContentEvidenceRole {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ContentEvidencePermit {
     spec: Spec,
-    role: ContentEvidenceRole,
 }
 
 impl ContentEvidencePermit {
     pub(super) fn terms(spec: Spec) -> (FlatId, [Self; 1]) {
-        let role = match spec.action {
-            Action::Preserve(_) => ContentEvidenceRole::Saved,
-            Action::Restore(_) | Action::Resume(_) => ContentEvidenceRole::Accepted,
-            Action::Discard => ContentEvidenceRole::Discarded,
-        };
-        (spec.boundary.held.flat, [Self { spec, role }])
+        (spec.boundary.held.flat, [Self { spec }])
     }
 
     pub fn spec(self) -> Spec {
@@ -36,7 +30,11 @@ impl ContentEvidencePermit {
     }
 
     pub fn role(self) -> ContentEvidenceRole {
-        self.role
+        match self.spec.action {
+            Action::Preserve(_) => ContentEvidenceRole::Saved,
+            Action::Restore(_) | Action::Resume(_) => ContentEvidenceRole::Accepted,
+            Action::Discard => ContentEvidenceRole::Discarded,
+        }
     }
 }
 

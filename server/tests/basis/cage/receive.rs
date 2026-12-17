@@ -544,7 +544,7 @@ fn the_original_segment_changes_capacity_but_not_retired_generations() {
                     receive.generation = Some(Generation::LAST);
                 }
                 for binding in state.binding_positions() {
-                    *binding = BindingPosition::Retired;
+                    *binding = BindingPosition::Vacant(Some(Generation::LAST));
                 }
                 assert_eq!(
                     cage.allocate_binding(state).err(),

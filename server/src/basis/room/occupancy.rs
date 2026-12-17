@@ -7,8 +7,7 @@ use crate::basis::{
 use {crate::utils::identity::treaty::Slot, metal::processor::treaty::LeaveReceipt};
 
 use super::{
-    Class, DispatchCandidate, Error, Gate, LeaveRequest, Occupancy, OccupancyId, Placement,
-    RoomState,
+    Class, DispatchCandidate, Error, Gate, LeaveRequest, Occupancy, Placement, RoomState,
     admission::{Admission, Leave, Park, ready::Ready},
     participation::Participant,
 };
@@ -86,20 +85,16 @@ impl RoomState {
         if self.nominate_for(candidate.processor(), class)? != Some(candidate) {
             return Err(Error::Busy);
         }
-        let occupancy = self.commit_occupancy(candidate, will_resume)?;
+        if will_resume {
+            candidate.occupancy.successor()?;
+        }
+        let occupancy = self.commit_occupancy(candidate);
         self.admissions.get_mut(candidate.slot).started = true;
         Ok(occupancy)
     }
 
-    fn commit_occupancy(
-        &mut self,
-        candidate: DispatchCandidate,
-        needs_successor: bool,
-    ) -> Result<Occupancy, Error> {
+    fn commit_occupancy(&mut self, candidate: DispatchCandidate) -> Occupancy {
         let DispatchCandidate { slot, occupancy } = candidate;
-        if needs_successor && occupancy.id.0.checked_add(1).is_none() {
-            return Err(Error::IdentityExhausted);
-        }
         // The exact nomination and successor capacity have been checked
         // under this uninterrupted Turn. Neither side can now reject the commit.
         self.unlink_ready(slot);
@@ -111,7 +106,7 @@ impl RoomState {
             .original_mut(occupancy.participation)
             .expect("participant validated by exact nomination")
             .occupied = Some(slot);
-        Ok(occupancy)
+        occupancy
     }
 
     /// Reserve the exact Ready without committing a native entry. Its
@@ -121,7 +116,7 @@ impl RoomState {
         candidate: DispatchCandidate,
     ) -> Result<Occupancy, Error> {
         self.check_preparation(candidate)?;
-        self.commit_occupancy(candidate, false)
+        Ok(self.commit_occupancy(candidate))
     }
 
     pub(crate) fn check_preparation(&self, candidate: DispatchCandidate) -> Result<(), Error> {
@@ -129,29 +124,22 @@ impl RoomState {
             return Err(Error::Busy);
         }
         // Even a never-entered withdrawal may expose this identity.
-        candidate
-            .occupancy
-            .id
-            .0
-            .checked_add(1)
-            .ok_or(Error::IdentityExhausted)?;
+        candidate.occupancy.successor()?;
         Ok(())
     }
 
     /// The dispatcher still owns the exact unentered start opportunity.
     /// Recheck both live Room gates and commit entry under its original Turn.
     pub(crate) fn arm_prepared(&mut self, occupancy: Occupancy) -> Result<(), Error> {
-        self.check_unfunded(occupancy)?;
-        let slot = self.active(occupancy)?;
-        let participant = self.participants.original(occupancy.participation)?;
-        let admission = self.admissions.get_mut(slot);
+        let (slot, participant) = self.unfunded_pair(occupancy)?;
+        let admission = self.admissions.get(slot);
         if participant.gate != Gate::Opened
             || admission.gate != Gate::Opened
             || !matches!(admission.placement, Placement::Occupied { leave: None, .. })
         {
             return Err(Error::Busy);
         }
-        admission.started = true;
+        self.admissions.get_mut(slot).started = true;
         Ok(())
     }
 
@@ -159,8 +147,7 @@ impl RoomState {
     /// No native Leave exists. A still-open admission receives a fresh round
     /// without changing whether it ever committed entry.
     pub(crate) fn withdraw_prepared(&mut self, occupancy: Occupancy) -> Result<(), Error> {
-        self.check_unfunded(occupancy)?;
-        let slot = self.active(occupancy)?;
+        let (slot, _) = self.unfunded_pair(occupancy)?;
         let admission = self.admissions.get_mut(slot);
         if !matches!(admission.placement, Placement::Occupied { leave: None, .. }) {
             return Err(Error::Busy);
@@ -168,8 +155,8 @@ impl RoomState {
         if admission.gate == Gate::Closed {
             self.release_admission(slot);
         } else {
-            let next = occupancy.id.0.checked_add(1).expect("reserved successor");
-            admission.placement = Placement::Ready(Ready::new(OccupancyId(next)));
+            let next = occupancy.successor().expect("reserved successor");
+            admission.placement = Placement::Ready(Ready::new(next));
             self.enqueue(slot);
         }
         self.participants
@@ -287,11 +274,15 @@ impl RoomState {
 
     /// An ordinary departure may never consume an outstanding funded Charge.
     pub(crate) fn check_unfunded(&self, occupancy: Occupancy) -> Result<(), Error> {
-        let (_, participant) = self.active_pair(occupancy)?;
+        self.unfunded_pair(occupancy).map(|_| ())
+    }
+
+    fn unfunded_pair(&self, occupancy: Occupancy) -> Result<(Slot, &Participant), Error> {
+        let (slot, participant) = self.active_pair(occupancy)?;
         if participant.class() != Class::Ordinary {
             return Err(Error::Unsupported);
         }
-        Ok(())
+        Ok((slot, participant))
     }
 
     pub(crate) fn end_parked(&self, occupancy: Occupancy) -> Result<bool, Error> {
@@ -321,7 +312,7 @@ impl RoomState {
         };
         *request = LeaveRequest::Release;
         admission.gate = Gate::Closed;
-        self.commit_leave(occupancy)
+        self.commit_active_leave(slot)
             .expect("original End departure");
     }
 
@@ -329,11 +320,16 @@ impl RoomState {
     /// has been checked under the same Room protection.
     pub(super) fn commit_leave(&mut self, occupancy: Occupancy) -> Result<(), Error> {
         let slot = self.active(occupancy)?;
-        let leave = match self.admissions.get(slot).placement {
-            Placement::Occupied { leave, .. } => leave.ok_or(Error::State)?,
-            _ => unreachable!("validated occupancy"),
+        self.commit_active_leave(slot)
+    }
+
+    /// Use the exact slot validated in this Turn. The admission still owns
+    /// both the occupancy and its requested departure.
+    fn commit_active_leave(&mut self, slot: Slot) -> Result<(), Error> {
+        let Placement::Occupied { occupancy, leave } = self.admissions.get(slot).placement else {
+            unreachable!("validated occupancy");
         };
-        match leave {
+        match leave.ok_or(Error::State)? {
             LeaveRequest::Ready(next) => {
                 let admission = self.admissions.get_mut(slot);
                 assert_eq!(admission.gate, Gate::Opened);
@@ -358,8 +354,9 @@ impl RoomState {
     }
 
     pub(crate) fn vacate(&mut self, receipt: LeaveReceipt<Occupancy>) -> Result<(), Error> {
-        self.check_unfunded(receipt.occupancy())?;
-        self.commit_leave(receipt.occupancy())
+        let occupancy = receipt.occupancy();
+        let (slot, _) = self.unfunded_pair(occupancy)?;
+        self.commit_active_leave(slot)
     }
 }
 
@@ -373,15 +370,5 @@ impl Admission {
             return Err(Error::Busy);
         }
         Ok(())
-    }
-}
-
-impl Occupancy {
-    fn successor(self) -> Result<OccupancyId, Error> {
-        self.id
-            .0
-            .checked_add(1)
-            .map(OccupancyId)
-            .ok_or(Error::IdentityExhausted)
     }
 }

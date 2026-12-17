@@ -196,25 +196,32 @@ impl<'a> NodeAccess<'a> {
         }
     }
 
-    pub(super) fn retirement_parent(&self) -> Option<ParentLocator> {
-        match self.ancestry {
-            Source::Derived(parent) => Some(parent.locator(self.state.branch.parent_indexed)),
-            _ => None,
+    pub(super) fn check_indexed_parent(
+        &self,
+        parent: PendLocator,
+        ordinal: u64,
+    ) -> Result<(), Error> {
+        match self.settlement() {
+            Source::Derived(original)
+                if original.indexed && original.branch == parent && original.ordinal == ordinal =>
+            {
+                Ok(())
+            }
+            _ => Err(Error::Receiver),
         }
     }
 
     pub(super) fn detach_parent(&mut self, parent: PendLocator, ordinal: u64) -> Result<(), Error> {
-        let original = self.retirement_parent().ok_or(Error::Receiver)?;
-        if original.branch != parent || original.ordinal != ordinal || !original.indexed {
-            return Err(Error::Receiver);
-        }
+        self.check_indexed_parent(parent, ordinal)?;
         self.state.branch.parent_indexed = false;
         Ok(())
     }
 
     pub(super) fn detached_parent(&self) -> Option<PendLocator> {
-        let parent = self.retirement_parent()?;
-        (!parent.indexed).then_some(parent.branch)
+        match self.settlement() {
+            Source::Derived(parent) if !parent.indexed => Some(parent.branch),
+            _ => None,
+        }
     }
 }
 impl PendLocator {
@@ -259,15 +266,14 @@ impl PendLocator {
         for depth in 1..=MAX_DEPTH {
             let branch = current.get(held)?;
             branch.check_open()?;
-            if let Some(parent) = branch.parent() {
-                current = parent;
-                continue;
+            match branch.topology() {
+                Source::Derived(parent) => current = parent,
+                Source::Origin(origin) => {
+                    origin.check(held, distribute)?;
+                    return Ok((Some(origin), depth));
+                }
+                Source::Private => return Ok((None, depth)),
             }
-            let origin = branch.origin();
-            if let Some(root) = origin {
-                root.check(held, distribute)?;
-            }
-            return Ok((origin, depth));
         }
         Err(Error::Receiver)
     }
@@ -383,31 +389,8 @@ pub(super) fn derive<Permit: Copy + Send + Sync>(
         receiver,
         narrowed,
         Source::Derived(edge),
-        |held, child| {
-            link.attach(held, child);
-            BranchRevoker {
-                target: child,
-                authority: parent,
-            }
-        },
+        |held, child| link.attach(held, child),
     )
-}
-
-impl<P: Copy + Send + Sync> PendPool<P> {
-    /// Last fallible step is the record publication. The producer's
-    /// preflighted reverse edge and the destination are committed in this Turn.
-    pub(super) fn publish_dependency(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        receiver: PreparedPosition,
-        permit: P,
-        source: Source,
-        attach: impl FnOnce(&mut TurnAccess<'_>, PendLocator) -> BranchRevoker,
-    ) -> Result<(HoldingAccess<P>, BranchRevoker), Error> {
-        let (_, reference) = self.publish_record(held, &permit, source)?;
-        let revoker = attach(held, reference.locator());
-        Ok((receiver.install(held, reference.into_holding()), revoker))
-    }
 }
 
 /// The target and the branch that qualifies the original revoker.

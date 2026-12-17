@@ -79,7 +79,7 @@ fn failed_claim_preserves_identity_and_cancel_consumes_it_and_returns_material()
         units.finish_with(id, |_, _| panic!("double return")),
         Ok(None)
     );
-    assert_eq!(units.reap(id), Ok(End::Cancelled));
+    assert_eq!(units.reap(id, Custody::Pool), Ok(End::Cancelled));
     assert_eq!(units.lifecycle(id), Err(Error::Gone));
     let next = units.vacant().unwrap();
     assert_ne!(next, id);
@@ -155,9 +155,9 @@ fn final_generation_can_be_published_and_settled_before_permanent_retirement() {
     );
     assert_eq!(units.lifecycle(id), Ok(Lifecycle::Ended(End::Cancelled)));
     assert_eq!(units.vacant(), Err(Error::Capacity));
-    assert_eq!(units.reap(id), Ok(End::Cancelled));
+    assert_eq!(units.reap(id, Custody::Pool), Ok(End::Cancelled));
     assert_eq!(units.lifecycle(id), Err(Error::Gone));
-    assert_eq!(units.reap(id), Err(Error::Gone));
+    assert_eq!(units.reap(id, Custody::Pool), Err(Error::Gone));
     assert_eq!(units.vacant(), Err(Error::IdentityExhausted));
     assert!(units.supply.is_some());
 }
@@ -181,6 +181,7 @@ fn the_same_pool_retains_ended_records_for_inspect_grants() {
     assert!(pool.profile() == KernelProfile::Direct);
     let root = Box::leak(Box::new(HoldingSlot::new()));
     let published = publish(&pool, id);
+    assert_eq!(pool.reap(id), Err(Error::NotEnded));
     let capacity = funding.records.capacity().unwrap().free;
     let mut reservations = std::vec::Vec::new();
     for _ in 0..capacity {
@@ -223,8 +224,10 @@ fn the_same_pool_retains_ended_records_for_inspect_grants() {
         pool.lifecycle(id),
         Ok(Lifecycle::Ended(End::Returned { value: 5 }))
     );
+    assert_eq!(pool.reap(id), Err(Error::Custody));
     assert_eq!(published.reap(&pool, TurnMode::Slow), Err(Error::Inspected));
     grant.release().unwrap();
+    assert_eq!(pool.reap(id), Err(Error::Custody));
     assert_eq!(
         published.reap(&pool, TurnMode::Slow),
         Ok(End::Returned { value: 5 })
@@ -371,7 +374,7 @@ fn fault_end_retains_its_binding_until_settlement_and_hides_kernel_addresses() {
         Ok(Some(9))
     );
     assert_eq!(units.ending_binding(unit), Err(Error::NotEnding));
-    assert_eq!(units.reap(unit), Ok(End::Faulted(fault)));
+    assert_eq!(units.reap(unit, Custody::Pool), Ok(End::Faulted(fault)));
 }
 
 #[test]

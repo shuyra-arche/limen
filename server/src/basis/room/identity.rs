@@ -1,5 +1,6 @@
 //! Exact admission, participation, occupancy and Fund identities.
 
+use super::Error;
 use core::num::NonZeroU64;
 
 use crate::utils::identity::treaty::Slot;
@@ -39,8 +40,16 @@ pub struct Occupancy {
 }
 
 impl Occupancy {
+    pub(super) fn successor(self) -> Result<OccupancyId, Error> {
+        self.id
+            .0
+            .checked_add(1)
+            .map(OccupancyId)
+            .ok_or(Error::IdentityExhausted)
+    }
+
     pub(crate) fn has_successor(self) -> bool {
-        self.id.0.get() < u64::MAX
+        self.successor().is_ok()
     }
 
     pub fn unit(self) -> UnitId {

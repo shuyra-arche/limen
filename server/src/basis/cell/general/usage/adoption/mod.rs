@@ -4,6 +4,7 @@ use core::ptr;
 
 use metal::model::{ByteLength, ByteRange, PhysicalAddress, PhysicalRange};
 
+use super::UseState;
 use crate::basis::cell::usage::audience::ConsumerKey;
 use crate::basis::cell::{
     Admission, Audience, CellPermit, CellStorage, Error, GeneralMaterial, Rights, TurnAccess,
@@ -33,25 +34,31 @@ pub(crate) struct UseCandidate {
 
 impl UseReceiver {
     pub(crate) fn discover_access(&'static self, id: UseId) -> Result<UseCandidate, Error> {
-        let (slot, original_source, audience) = self.0.acquire(|state| {
+        let (slot, audience) = self.0.acquire(|state| {
             state
                 .as_ref()
                 .filter(|original| original.access.id == id)
-                .map(|original| (original.slot, original.source, original.audience))
+                .map(|original| (original.slot, original.audience))
                 .ok_or(Error::Scope)
         })??;
         slot.0.acquire(|state| {
             if state.generation != Some(id.0.scope().generation) {
                 return Err(Error::Scope);
             }
-            let general = state.general_mut()?;
+            let general = state.general()?;
             let base = general.record()?.plot.physical().start();
-            let record = general.uses.prepared(id, self, original_source)?;
+            let record = general.uses.original(id)?;
+            let UseState::Issued { receiver, source } = record.state else {
+                return Err(Error::Scope);
+            };
+            if !ptr::eq(receiver, self) {
+                return Err(Error::Scope);
+            }
             let physical = physical(base, record.range)?;
             Ok(UseCandidate {
                 receiver: self,
                 audience,
-                source: original_source,
+                source,
                 slot,
                 id,
                 range: record.range,
@@ -159,10 +166,7 @@ impl UseCandidate {
         if !audience.covers(target) {
             return Err(Error::Scope);
         }
-        if !ptr::eq(original.slot, self.slot)
-            || original.source != self.source
-            || original.audience != self.audience
-        {
+        if !ptr::eq(original.slot, self.slot) || original.audience != self.audience {
             return Err(Error::Scope);
         }
         let state = locked.state;

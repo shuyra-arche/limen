@@ -263,11 +263,16 @@ impl RoomState {
     /// A saved native frame can qualify Stop only while the exact next Ready
     /// still follows the dispatch which captured it.
     pub(crate) fn check_ready_after(&self, original: Occupancy) -> Result<Slot, Error> {
+        self.ready_successor(original).map(|(slot, _)| slot)
+    }
+
+    fn ready_successor(&self, original: Occupancy) -> Result<(Slot, OccupancyId), Error> {
         let slot = self.admission_slot(original.unit, original.admission)?;
-        if original.id.0.checked_add(1) != Some(self.ready_id(slot)?.0) {
+        let next = self.ready_id(slot)?;
+        if original.successor() != Ok(next) {
             return Err(Error::Gone);
         }
-        Ok(slot)
+        Ok((slot, next))
     }
 
     pub(super) fn withdraw_unstarted(

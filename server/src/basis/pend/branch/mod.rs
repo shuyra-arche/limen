@@ -127,8 +127,13 @@ impl Branch {
     pub(super) fn close(&mut self) {
         self.gate = Gate::Closed
     }
+    /// Handed-off uses still count until their owners unregister them.
+    fn edges_settled(&self) -> bool {
+        self.children.is_empty() && self.uses.is_empty()
+    }
+
     pub(super) fn can_reclaim(&self) -> bool {
-        self.retained_children == 0 && self.children.is_empty() && self.uses.is_empty()
+        self.edges_settled() && self.retained_children == 0
     }
 }
 

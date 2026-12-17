@@ -81,7 +81,7 @@ impl<const N: usize> Queue<N> {
             let index = state.scan;
             state.scan = (index + 1) % N;
             Ok::<_, Error>(match state.positions.at(id, index) {
-                Some((key, Message::Reserved(producer))) => Some((key, *producer)),
+                Some((key, Message::Reserved { producer, .. })) => Some((key, *producer)),
                 _ => None,
             })
         })??;
@@ -103,7 +103,8 @@ impl<const N: usize> Queue<N> {
             let Ok(original) = state.entry(key) else {
                 return Ok(false);
             };
-            if !matches!(*original, Message::Reserved(found) if producer == found) {
+            if !matches!(*original, Message::Reserved { producer: found, .. } if producer == found)
+            {
                 return Ok(false);
             }
             match authority {

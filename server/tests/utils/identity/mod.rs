@@ -262,7 +262,9 @@ fn empty_scope_advances_without_reviving_old_keys() {
         Err(InitializeError::UsedStorage)
     );
     table.release(pending).unwrap();
+    assert_eq!(table.scope(), old.scope());
     table.advance_empty_scope(2).unwrap();
+    assert_eq!(table.scope(), 2);
 
     let replacement = table.reserve().unwrap();
     let new = table.publish(replacement, 20).unwrap();

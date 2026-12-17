@@ -387,21 +387,6 @@ impl<Binding: 'static, Material: 'static, Supply> PoolState<Binding, Material, S
         }
         Ok(Some(binding))
     }
-
-    pub(crate) fn reap(&mut self, id: UnitId) -> Result<End, Error> {
-        let record = self.record(id)?;
-        let Execution::Released(end) = record.unit()?.execution else {
-            return Err(Error::NotEnded);
-        };
-        if !record.members.is_empty() {
-            return Err(Error::MembersRemaining);
-        }
-        if record.inspection.retained() {
-            return Err(Error::Inspected);
-        }
-        self.release_slot(id);
-        Ok(end)
-    }
 }
 
 impl<Binding: 'static, Material: 'static, Supply> Pool<Binding, Material, Supply> {
@@ -414,16 +399,7 @@ impl<Binding: 'static, Material: 'static, Supply> Pool<Binding, Material, Supply
     }
 
     fn reap_with_custody(&self, unit: UnitId, custody: Custody) -> Result<End, Error> {
-        let reap = |units: &mut PoolState<Binding, Material, Supply>| {
-            let current = units.unit(unit)?;
-            if !matches!(current.execution, Execution::Released(_)) {
-                return Err(Error::NotEnded);
-            }
-            if current.custody != custody {
-                return Err(Error::Custody);
-            }
-            units.reap(unit)
-        };
+        let reap = |units: &mut PoolState<Binding, Material, Supply>| units.reap(unit, custody);
         match self.state.acquire(reap)? {
             Err(Error::Inspected) => {
                 self.collect_inspect(unit)?;

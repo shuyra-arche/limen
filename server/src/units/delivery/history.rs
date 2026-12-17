@@ -4,12 +4,12 @@ use super::{Domain, Role};
 use crate::{
     basis::{
         cage::LocalReceive,
-        pend::{RegisteredUse, Registration, UseTarget, WeakGrant, role::RolePermit},
+        pend::{RegisteredUse, Registration, UseTarget},
         unit::ExecutionBindingId,
     },
     units::request::{Rejection, reject_pend},
     utils::{
-        identity::treaty::{LocalPosition, Outcome, Use},
+        identity::treaty::LocalPosition,
         sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnWorkspace},
     },
 };
@@ -24,10 +24,11 @@ pub(super) struct Original {
 }
 struct Record {
     original: Original,
-    grant: WeakGrant<RolePermit>,
     registration: RegisteredUse,
 }
-type Entry = LocalPosition<Outcome<(), ()>, Option<Record>>;
+// Only successful synchronous deliveries publish a record. Readers finish
+// under the same lock, so there is no pending or draining state here.
+type Entry = LocalPosition<Option<Record>>;
 pub(super) struct State<const H: usize> {
     entries: [Entry; H],
     cursor: usize,
@@ -40,8 +41,8 @@ impl<const H: usize> Directory<H> {
             entries: [const {
                 LocalPosition {
                     generation: None,
-                    audience: None,
-                    state: Outcome::Vacant,
+                    audience: (),
+                    state: None,
                 }
             }; H],
             cursor: 0,
@@ -61,12 +62,12 @@ impl<const H: usize> Directory<H> {
             .iter()
             .enumerate()
             .find_map(|(slot, e)| {
-                let r = e.audience.as_ref()?;
+                let r = e.state.as_ref()?;
+                let registration = r.registration.locator();
                 (r.original.key == key
                     && r.original.request == request
-                    && r.grant.id() == authority.pend_id()
-                    && matches!(e.state.use_result(), Some(Use::Ready(()))))
-                .then(|| (slot, r.registration.locator()))
+                    && registration.pend_id() == authority.pend_id())
+                .then_some((slot, registration))
             })
             .ok_or(Rejection::Stale)
     }
@@ -95,7 +96,7 @@ impl<const H: usize> Directory<H> {
         effect: impl FnOnce(&mut TurnAccess<'_>) -> Result<T, Rejection>,
     ) -> Result<T, Rejection> {
         let entries = &held.access(&self.0).unwrap().entries;
-        if entries.iter().filter_map(|e| e.audience.as_ref()).any(|r| {
+        if entries.iter().filter_map(|e| e.state.as_ref()).any(|r| {
             r.original.receive == original.receive || r.original.request == original.request
         }) {
             return Err(Rejection::Stale);
@@ -104,7 +105,7 @@ impl<const H: usize> Directory<H> {
             .iter()
             .enumerate()
             .find_map(|(slot, e)| {
-                if e.audience.is_some() {
+                if e.state.is_some() {
                     return None;
                 }
                 Some((slot, e.next_generation()?))
@@ -122,12 +123,13 @@ impl<const H: usize> Directory<H> {
         let result = effect(held)?;
         let registration = prepared.publish(held);
         let entry = &mut held.access(&self.0).unwrap().entries[slot];
-        entry.audience = Some(Record {
-            original,
-            grant: WeakGrant::new(authority),
-            registration,
-        });
-        entry.advance(generation, Outcome::Ready(()));
+        entry.advance(
+            generation,
+            Some(Record {
+                original,
+                registration,
+            }),
+        );
         Ok(result)
     }
     fn remove(
@@ -138,8 +140,7 @@ impl<const H: usize> Directory<H> {
     ) -> Result<(), crate::basis::pend::Error> {
         registration.unregister(held)?;
         let entry = &mut held.access(&self.0).unwrap().entries[slot];
-        assert!(entry.state.forget(|_| None));
-        entry.audience = None;
+        entry.state = None;
         Ok(())
     }
     /// The sole delivery root cannot derive. Sharing and transferring it
@@ -152,19 +153,13 @@ impl<const H: usize> Directory<H> {
             let slot = s.cursor;
             s.cursor = (slot + 1) % H;
             let entry = &s.entries[slot];
-            let r = entry.audience.as_ref()?;
-            Some((
-                slot,
-                entry.generation,
-                r.original,
-                r.grant,
-                r.registration.locator(),
-            ))
+            let r = entry.state.as_ref()?;
+            Some((slot, entry.generation, r.original, r.registration.locator()))
         })?;
-        let Some((slot, generation, original, grant, registration)) = candidate else {
+        let Some((slot, generation, original, registration)) = candidate else {
             return Ok(false);
         };
-        if grant.retains()? {
+        if registration.retains_grant()? {
             return Ok(false);
         }
         let mut work = TurnWorkspace::<3>::new();
@@ -175,7 +170,7 @@ impl<const H: usize> Directory<H> {
         plan.acquire(TurnMode::Slow, |held| {
             let e = &held.access(&self.0).unwrap().entries[slot];
             if e.generation != generation
-                || !e.audience.as_ref().is_some_and(|r| {
+                || !e.state.as_ref().is_some_and(|r| {
                     r.original == original && r.registration.locator() == registration
                 })
             {

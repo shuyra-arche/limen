@@ -36,7 +36,6 @@ impl GeneralUses {
         let entries =
             GenerationTable::new(scope, &mut storage.entries).map_err(|_| Error::Capacity)?;
         Ok(Self {
-            scope,
             entries,
             usage: Usage::NonExclusive { retained: 0 },
             exception: Default::default(),
@@ -45,7 +44,7 @@ impl GeneralUses {
 
     pub(super) fn key(&self, access: UseId) -> Key<usize> {
         let id = access.0;
-        Key::new(self.scope, id.slot(), id.generation())
+        Key::new(self.entries.scope(), id.slot(), id.generation())
     }
 
     pub(super) fn original(&self, id: UseId) -> Result<&UseRecord<UseState>, Error> {
