@@ -1,11 +1,8 @@
 //! Publication of an Internal address domain before native installation.
-use super::{Domain, Entry, Error, Nest, NestId, NestLocator, NestStorage, Phase, State};
+use super::{Error, Nest, NestId, NestLocator, NestStorage, Phase, State};
 use crate::basis::cage::{Directory, ObjectRoots, ObjectSlot, Published, ReturnedObject};
 use crate::basis::pend::{BranchRevoker, HoldingAccess, RootSupply};
-use crate::utils::{
-    identity::treaty::Generation,
-    sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
-};
+use crate::utils::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
 use core::ptr;
 use limen_treaty::model::NestRange;
 
@@ -133,15 +130,12 @@ impl Default for NestClose {
 
 impl State {
     pub(crate) fn next_nest(&self, nest: &NestStorage) -> Result<NestId, Error> {
-        let Entry::Vacant(last) = self.entry else {
-            return Err(Error::Busy);
-        };
-        if !self.decks.is_empty() || !self.address.is_settled() {
+        if self.entry.state.is_some() || !self.decks.is_empty() || !self.address.is_settled() {
             return Err(Error::Busy);
         }
         Ok(NestId {
             scope: ptr::from_ref(nest).addr(),
-            generation: Generation::next(last).ok_or(Error::Exhausted)?,
+            generation: self.entry.next_generation().ok_or(Error::Exhausted)?,
         })
     }
 }
@@ -197,12 +191,15 @@ impl<'a> NestDestination<'a> {
             |held, group, origin, owner| {
                 let result = group.install(held, supply, permit);
                 let state = held.access(&nest.state).expect("original Nest");
-                state.entry = Entry::Occupied(Nest {
-                    id,
-                    domain: domain.map_or(Domain::FromRoot, Domain::Window),
-                    origin,
-                    phase: Phase::Living,
-                });
+                state.entry.advance(
+                    id.generation,
+                    Some(Nest {
+                        scope: id.scope,
+                        domain,
+                        origin,
+                        phase: Phase::Living,
+                    }),
+                );
                 *held
                     .access(&close.original)
                     .expect("original close position") = Some(id);
@@ -221,7 +218,7 @@ impl NestStorage {
     pub(crate) fn plan_origin(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         if let Some(origin) = self
             .state
-            .acquire(|state| state.entry.current().map(|r| r.origin))?
+            .acquire(|state| state.entry.state.as_ref().map(|r| r.origin))?
         {
             origin.plan(plan);
         }

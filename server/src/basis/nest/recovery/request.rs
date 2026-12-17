@@ -226,7 +226,7 @@ impl NestStorage {
             return Err(Error::Capacity);
         }
         let state = self.state.get_mut();
-        if !state.entry.is_fresh() || !state.recovery.requests.is_empty() {
+        if state.entry.generation.is_some() || !state.recovery.requests.is_empty() {
             return Err(Error::State);
         }
         state.recovery.requests = &mut storage.requests;

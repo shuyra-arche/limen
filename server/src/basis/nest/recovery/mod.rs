@@ -81,7 +81,7 @@ impl NestStorage {
             return Err(Error::Capacity);
         }
         let state = self.state.get_mut();
-        if !state.entry.is_fresh() || state.recovery.sources.capacity() != 0 {
+        if state.entry.generation.is_some() || state.recovery.sources.capacity() != 0 {
             return Err(Error::State);
         }
         state.recovery.sources = Slots::new(&mut storage.0);

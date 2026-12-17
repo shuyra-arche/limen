@@ -154,11 +154,7 @@ impl super::State {
         match placement {
             Some(span) => self.address.spans.check_map(span, range),
             None => {
-                if parent
-                    .domain
-                    .window()
-                    .is_some_and(|domain| !domain.covers(range))
-                {
+                if parent.domain.is_some_and(|domain| !domain.covers(range)) {
                     return Err(Error::Scope);
                 }
                 self.address.spans.position(range).map(|_| ())

@@ -129,8 +129,9 @@ impl State {
     pub(crate) fn check_reservation(&self, range: NestRange) -> Result<(), Error> {
         if self
             .entry
-            .current()
-            .and_then(|r| r.window())
+            .state
+            .as_ref()
+            .and_then(|r| r.domain)
             .is_some_and(|domain| !domain.covers(range))
         {
             return Err(Error::Scope);

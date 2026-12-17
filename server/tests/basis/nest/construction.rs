@@ -11,6 +11,7 @@ use crate::{
     },
     utils::{
         allocator::{fund_pend_pool, treaty::pool::Error as PoolError},
+        identity::treaty::Generation,
         sync::local,
     },
 };
@@ -53,7 +54,10 @@ fn management_shortage_preserves_publication_and_returned_origin_recovers_root()
         Err(Error::Pend(pend::Error::Pool(PoolError::Full)))
     ));
     assert_eq!(close.original(), Ok(None));
-    assert_eq!(nest.state.acquire(|state| state.entry.is_fresh()), Ok(true));
+    assert_eq!(
+        nest.state.acquire(|state| state.entry.generation.is_none()),
+        Ok(true)
+    );
     assert_eq!(funding.records.capacity().unwrap().free, 0);
     for slot in occupied {
         slot.cancel().ok().unwrap();
@@ -79,14 +83,21 @@ fn management_shortage_preserves_publication_and_returned_origin_recovers_root()
     });
     assert_eq!(stale.observe(), Err(Error::Gone));
     assert_eq!(stale.advance_retirement(), Err(Error::Gone));
+    let foreign = nest.locate(NestId {
+        scope: id.scope ^ 1,
+        ..id
+    });
+    assert_eq!(foreign.observe(), Err(Error::Gone));
+    assert_eq!(foreign.advance_retirement(), Err(Error::Gone));
     nest.state
         .acquire(|state| {
             let current = state.nest(id).unwrap();
-            // Exercise the last generation on a detached local instance.
+            // The root-backed profile can continue an existing Span
+            // while Closing. The explicit window below cannot.
             let mut last = Nest {
-                id: stale.id(),
+                scope: current.scope,
                 origin: current.origin,
-                domain: Domain::FromRoot,
+                domain: None,
                 phase: Phase::Living,
             };
             last.close();
@@ -116,7 +127,7 @@ fn management_shortage_preserves_publication_and_returned_origin_recovers_root()
     assert_eq!(locator.advance_retirement(), Err(Error::Gone));
     nest.state
         .acquire(|state| {
-            assert!(!state.entry.is_fresh());
+            assert!(state.entry.generation.is_some());
             assert_eq!(
                 state.next_nest(nest).unwrap().generation,
                 Generation::next(Some(id.generation)).unwrap()
@@ -305,7 +316,7 @@ fn exhausted_storage_rejects_publication_and_late_directory_installation() {
         Box::leak(Box::new(LinkStorage::<0>::new())),
     )
     .unwrap();
-    storage.state.get_mut().entry = Entry::Vacant(Some(Generation::LAST));
+    storage.state.get_mut().entry.generation = Some(Generation::LAST);
     assert!(matches!(
         storage.track_members(Box::leak(Box::new(MemberStorage::<1>::new()))),
         Err(Error::State)

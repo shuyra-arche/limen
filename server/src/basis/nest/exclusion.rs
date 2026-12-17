@@ -35,7 +35,7 @@ impl NestStorage {
         if N == 0 {
             return Err(Error::Capacity);
         }
-        if !state.entry.is_fresh() || !state.address.exclusions.is_empty() {
+        if state.entry.generation.is_some() || !state.address.exclusions.is_empty() {
             return Err(Error::State);
         }
         state.address.exclusions = &mut storage.0;

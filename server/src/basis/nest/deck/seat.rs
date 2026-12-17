@@ -140,7 +140,7 @@ impl NestStorage {
             return Err(Error::Capacity);
         }
         let state = self.state.get_mut();
-        if !state.entry.is_fresh() || !matches!(state.decks.seats, Seats::Counted(0)) {
+        if state.entry.generation.is_some() || !matches!(state.decks.seats, Seats::Counted(0)) {
             return Err(Error::State);
         }
         state.decks.seats =
