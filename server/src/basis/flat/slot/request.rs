@@ -1,6 +1,6 @@
 //! Resident request and result storage for Ordinary Slot operations.
 
-use core::{fmt, ptr};
+use core::ptr;
 
 use limen_treaty::model::PageOffset;
 
@@ -10,12 +10,15 @@ use crate::{
         pend::{HoldingAccess, Observe},
     },
     utils::{
-        identity::treaty::{Generation, Use},
-        sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+        identity::treaty::Use,
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
 };
 
-use super::super::{Error, FlatId, FlatPermit, HeldAt, result::Prepaid};
+use super::super::{
+    Error, FlatId, FlatPermit, HeldAt,
+    result::{Prepaid, Request, RequestId},
+};
 
 /// The original operation and authority identities, without operable grants.
 /// A preparation only reserves the receiver. The operation still has to
@@ -160,16 +163,13 @@ impl SlotOperation {
 
 // Preserve the original operand for replay, even if the Flat and Cell
 // have already returned. Neither the operand nor its result owns a grant.
-type Slot = Prepaid<SlotOperation, (SlotOperation, SlotResult)>;
+type Completed = (SlotOperation, SlotResult);
 
 /// Prepaid resident position for one request or its unacknowledged result.
-pub struct SlotRequest(TurnLock<Slot>);
+pub type SlotRequest = Request<SlotOperation, Completed>;
+pub type SlotRequestId = RequestId<SlotOperation, Completed>;
 
 impl SlotRequest {
-    pub const fn new() -> Self {
-        Self(TurnLock::new(Slot::EMPTY))
-    }
-
     /// Reserve a fresh request before any Slot or Cell effect. The owner
     /// keeps its exact ticket when invoking the business operation.
     pub fn prepare(
@@ -179,47 +179,12 @@ impl SlotRequest {
     ) -> Result<SlotRequestId, Error> {
         let mut workspace = TurnWorkspace::<1>::new();
         let mut plan = workspace.plan();
-        plan.insert(&self.0).expect("slot request position");
+        self.plan(&mut plan);
         plan.acquire(mode, |held| {
-            let slot = held.access(&self.0).expect("slot request position");
-            let generation = slot.preflight()?;
-            slot.publish(generation, input);
-            Ok(SlotRequestId {
-                request: self,
-                generation,
-            })
+            let ticket = self.preflight(held)?;
+            ticket.position(held).publish(ticket.generation, input);
+            Ok(ticket)
         })?
-    }
-}
-
-impl Default for SlotRequest {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Exact stable request position and non-reusing generation.
-#[derive(Clone, Copy)]
-pub struct SlotRequestId {
-    request: &'static SlotRequest,
-    generation: Generation,
-}
-
-impl PartialEq for SlotRequestId {
-    fn eq(&self, other: &Self) -> bool {
-        ptr::eq(self.request, other.request) && self.generation == other.generation
-    }
-}
-
-impl Eq for SlotRequestId {}
-
-impl fmt::Debug for SlotRequestId {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("SlotRequestId")
-            .field("request", &ptr::from_ref(self.request))
-            .field("generation", &self.generation)
-            .finish()
     }
 }
 
@@ -230,11 +195,11 @@ pub struct SlotReceipt {
 }
 
 impl SlotRequestId {
-    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        plan.insert(&self.request.0).expect("original slot request");
-    }
-
-    fn check_input(self, slot: &Slot, input: SlotOperation) -> Result<Option<SlotResult>, Error> {
+    fn check_input(
+        self,
+        slot: &Prepaid<SlotOperation, Completed>,
+        input: SlotOperation,
+    ) -> Result<Option<SlotResult>, Error> {
         match slot.read(self.generation).ok_or(Error::Gone)? {
             Use::Pending(original) if *original == input => Ok(None),
             Use::Ready((original, result)) if *original == input => Ok(Some(*result)),
@@ -267,7 +232,7 @@ impl SlotRequestId {
         input: SlotOperation,
         result: SlotResult,
     ) {
-        let slot = held.access(&self.request.0).expect("original slot request");
+        let slot = self.position(held);
         assert!(
             matches!(slot.read(self.generation), Some(Use::Pending(original)) if *original == input)
         );
@@ -287,21 +252,6 @@ impl SlotRequestId {
                 Use::Pending(_) => None,
             })
         })?
-    }
-
-    pub(crate) fn observed(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
-        let slot = held.access(&self.request.0).expect("original slot request");
-        slot.observed(self.generation)
-    }
-
-    pub(crate) fn retain_observation(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        let slot = held.access(&self.request.0).expect("original slot request");
-        slot.retain(self.generation)
-    }
-
-    pub(crate) fn release_observation(self, held: &mut TurnAccess<'_>) {
-        let slot = held.access(&self.request.0).expect("original slot request");
-        slot.release(self.generation);
     }
 
     /// Abandon the exact request if its business operation has not committed.

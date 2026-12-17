@@ -1,29 +1,29 @@
 //! Resident consent, active request and historical maintenance result.
 
-use core::{fmt, ptr};
-
 use crate::{
     basis::{
         cell::{CareId, CareMode, CarePhase, UseCursor, UseId},
         pend::HoldingIdentity,
     },
     utils::{
-        identity::treaty::{Generation, Outcome, Use},
-        sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan},
+        identity::treaty::{Outcome, Use},
+        sync::treaty::{TurnAccess, TurnMode},
     },
 };
 
 use super::control::Successor;
-use crate::basis::flat::{Error, Flat, HeldAt, result::Prepaid};
+use crate::basis::flat::{
+    Error, Flat, HeldAt,
+    result::{Prepaid, Request, RequestId},
+};
 use metal::memory::access::treaty::ram::synchronize_coherent;
 
 /// Prepaid storage for one offer, active request or unacknowledged result.
-pub struct CareRequest(TurnLock<Request>);
-
-type Request = Prepaid<Work, CareReceipt>;
+pub type CareRequest = Request<Work, CareReceipt>;
+pub type CareRequestId = RequestId<Work, CareReceipt>;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) struct Offer {
+pub struct Offer {
     held: HeldAt,
     pub(in crate::basis::flat) mode: CareMode,
     current: HoldingIdentity,
@@ -34,17 +34,17 @@ pub(super) struct Offer {
 /// current controller. Only the unconsumed consent or its result lives
 /// here. Candidate and DELETE rounds start without a successor.
 #[derive(Clone, Copy)]
-pub(super) struct Active {
+pub struct Active {
     round: CareId,
     takeover: Outcome<Successor, ()>,
 }
 
-impl super::BoundRequest<'_> {
+impl<'held> super::BoundRequest<'held> {
     /// The original Slot and the acting successor have been checked.
     /// A rejected physical handoff leaves the consent pending.
     pub(super) fn takeover(
         self,
-        held: &mut TurnAccess<'_>,
+        held: &mut TurnAccess<'held>,
         successor: super::CareControl,
     ) -> Result<(), Error> {
         if self.active.takeover.pending() != Some(&successor.successor()) {
@@ -83,34 +83,10 @@ impl Active {
 }
 
 #[derive(Clone, Copy)]
-enum Work {
+pub enum Work {
     Offered(Offer),
     Consented(Offer),
     Active(Active),
-}
-
-#[derive(Clone, Copy)]
-pub struct CareRequestId {
-    request: &'static CareRequest,
-    generation: Generation,
-}
-
-impl PartialEq for CareRequestId {
-    fn eq(&self, other: &Self) -> bool {
-        ptr::eq(self.request, other.request) && self.generation == other.generation
-    }
-}
-
-impl Eq for CareRequestId {}
-
-impl fmt::Debug for CareRequestId {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("CareRequestId")
-            .field("request", &ptr::from_ref(self.request))
-            .field("generation", &self.generation)
-            .finish()
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -138,14 +114,6 @@ pub struct CareReceipt {
 }
 
 impl CareRequest {
-    pub const fn new() -> Self {
-        Self(TurnLock::new(Request::EMPTY))
-    }
-
-    pub(crate) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
-        plan.insert(&self.0).expect("original maintenance request");
-    }
-
     /// The Flat has validated both roots against the full original Slot.
     /// Only the separately held successor can accept the resulting offer.
     pub(super) fn offer(
@@ -180,40 +148,14 @@ impl CareRequest {
             generation,
         })
     }
-
-    /// Reserve the next request identity without publishing any state.
-    /// Its caller holds this position until the accompanying Cell commits.
-    pub(in crate::basis::flat) fn preflight(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-    ) -> Result<CareRequestId, Error> {
-        let request = held.access(&self.0).ok_or(Error::Scope)?;
-        let generation = request.preflight()?;
-        Ok(CareRequestId {
-            request: self,
-            generation,
-        })
-    }
-}
-
-impl Default for CareRequest {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 impl CareRequestId {
-    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        self.request.plan(plan);
-    }
-
-    fn read(self, request: &Request) -> Result<Use<'_, Work, CareReceipt>, Error> {
+    fn read(
+        self,
+        request: &Prepaid<Work, CareReceipt>,
+    ) -> Result<Use<'_, Work, CareReceipt>, Error> {
         request.read(self.generation).ok_or(Error::Scope)
-    }
-
-    fn position<'held>(self, held: &'held mut TurnAccess<'_>) -> &'held mut Request {
-        held.access(&self.request.0)
-            .expect("original maintenance request")
     }
 
     pub(super) fn accept(
@@ -312,18 +254,6 @@ impl CareRequestId {
                 Use::Ready(receipt) => CareRequestState::Done(*receipt),
             })
         })?
-    }
-
-    pub(crate) fn observed(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
-        self.position(held).observed(self.generation)
-    }
-
-    pub(crate) fn retain_observation(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.position(held).retain(self.generation)
-    }
-
-    pub(crate) fn release_observation(self, held: &mut TurnAccess<'_>) {
-        self.position(held).release(self.generation);
     }
 
     /// Read the original accepted takeover decision after a lost return.
