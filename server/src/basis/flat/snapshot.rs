@@ -2,17 +2,23 @@
 
 use crate::{
     basis::{
-        cell::{CellLocator, CellPermit, CellStorage, InitializedCell},
+        cell::{CellPermit, CellStorage, InitializedCell},
         pend::initial::Handle,
     },
     utils::sync::treaty::{TurnAccess, TurnPlan},
 };
 use {
     limen_treaty::model::{PageOffset, PageRange},
-    metal::model::{ByteOffset, ByteRange, PageCount, PageSize},
+    metal::model::{ByteOffset, ByteRange, PageSize},
 };
 
 use super::{Error, Flat, FlatDelete, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt};
+
+#[cfg(test)]
+#[path = "../../../tests/basis/flat/snapshot.rs"]
+mod tests;
+
+const GRANULE: PageSize = PageSize::new(4096).expect("base page");
 
 /// The preallocated resource owners which receive the snapshot together.
 pub(in crate::basis) struct Placement {
@@ -21,16 +27,12 @@ pub(in crate::basis) struct Placement {
     pub retirement: &'static FlatRetirement,
 }
 
+/// The exact private Slot, original READ ceiling and independent DELETE
+/// duty. Only publication can establish this immutable relationship.
 #[derive(Clone, Copy)]
 pub(in crate::basis) struct Snapshot {
-    slot: &'static FlatStorage,
     held: HeldAt,
-    pub(in crate::basis) logical: FlatPermit,
     pub(in crate::basis) physical: CellPermit,
-    pages: PageCount,
-    granule: PageSize,
-    pub(in crate::basis) cell: CellLocator,
-    pub(in crate::basis) range: ByteRange,
     pub(in crate::basis) delete: FlatDelete,
 }
 
@@ -56,20 +58,14 @@ impl Placement {
         length: usize,
     ) -> Result<Snapshot, Error> {
         let prepared = initialized.as_ref().expect("unpublished snapshot");
-        let bytes = prepared.physical().length().get();
-        let granule = PageSize::new(4096).expect("base page");
+        let bytes = prepared.physical().length();
         let length: u64 = length.try_into().map_err(|_| Error::Scope)?;
-        if length == 0 || length > bytes || bytes % granule.get() != 0 {
+        if length == 0 || length > bytes.get() || bytes.get() % GRANULE.get() != 0 {
             return Err(Error::Scope);
         }
-        let pages = PageCount::new(bytes / granule.get());
+        let pages = GRANULE.covering(bytes);
         let full = PageOffset::new(0)
             .range(limen_treaty::model::PageCount::new(pages.get()))
-            .ok_or(Error::Scope)?;
-        let select = PageOffset::new(0)
-            .range(limen_treaty::model::PageCount::new(
-                length.div_ceil(granule.get()),
-            ))
             .ok_or(Error::Scope)?;
         let range =
             ByteRange::new(ByteOffset::new(0), ByteOffset::new(length)).ok_or(Error::Scope)?;
@@ -79,12 +75,11 @@ impl Placement {
             .expect("original Flat")
             .next_identity()?;
         let (cell, physical) = self.cell.publish_snapshot(held, authority, initialized)?;
-        let reference = cell.reference();
         let turn = super::TurnScope::new(held);
         let flat = Flat {
             id,
             pages,
-            granule,
+            granule: GRANULE,
             slot: self.flat,
         };
         let delete = flat.install(held, self.retirement, None);
@@ -94,37 +89,60 @@ impl Placement {
             .expect("empty Flat with prepaid Slot storage");
         let held_at = state.publish(turn, insert, cell);
         Ok(Snapshot {
-            slot: self.flat,
             held: held_at,
-            logical: FlatPermit {
-                flat: id,
-                range: select,
-                right: FlatRight::Select,
-            },
             physical: physical.snapshot_window(range).expect("initialized bounds"),
-            pages,
-            granule,
-            cell: reference,
-            range,
             delete,
         })
     }
-}
 
-impl Snapshot {
-    pub(in crate::basis) fn flat(self) -> Flat {
+    pub(in crate::basis) fn plan_read(&self, plan: &mut TurnPlan<'_, '_>) {
+        plan.insert(&self.flat.state)
+            .expect("original private Flat");
+        self.cell.plan(plan);
+    }
+
+    pub(in crate::basis) fn flat(&self, snapshot: &Snapshot) -> Flat {
+        let length = snapshot.physical.allocation_length();
         Flat {
-            id: self.logical.flat,
-            pages: self.pages,
-            granule: self.granule,
-            slot: self.slot,
+            id: snapshot.held.flat(),
+            pages: GRANULE.covering(length),
+            granule: GRANULE,
+            slot: self.flat,
         }
     }
 
-    pub(in crate::basis) fn plan_read(self, plan: &mut TurnPlan<'_, '_>) {
-        plan.insert(&self.slot.state)
-            .expect("original private Flat");
-        self.cell.slot().plan(plan);
+    pub(in crate::basis) fn read(
+        &self,
+        held: &mut TurnAccess<'_>,
+        snapshot: &Snapshot,
+        permit: CellPermit,
+        range: ByteRange,
+        output: &mut [u8],
+    ) -> Result<(), Error> {
+        let flat = self.flat(snapshot);
+        let state = flat.locked(held)?;
+        state.check_open()?;
+        let cell = state.original(snapshot.held)?.cell.reference();
+        snapshot.physical.check_snapshot(cell.id(), range)?;
+        Ok(cell.read_snapshot(held, permit, range, output)?)
+    }
+}
+
+fn pages(bytes: ByteRange) -> PageRange {
+    let first = PageOffset::new(bytes.start().get() / GRANULE.get());
+    let end = PageOffset::new(bytes.end().get().div_ceil(GRANULE.get()));
+    PageRange::new(first, end).expect("nonempty admitted interval")
+}
+
+impl Snapshot {
+    /// This private Flat is immutable. SELECT covers exactly the pages
+    /// containing the published bytes, including a partial final page.
+    pub(in crate::basis) fn select(&self) -> FlatPermit {
+        FlatPermit {
+            flat: self.held.flat(),
+            range: pages(self.physical.snapshot_slice().bytes),
+            right: FlatRight::Select,
+        }
     }
 
     pub(in crate::basis) fn check_select(
@@ -132,27 +150,10 @@ impl Snapshot {
         permit: FlatPermit,
         bytes: ByteRange,
     ) -> Result<HeldAt, Error> {
-        let first = PageOffset::new(bytes.start().get() / self.granule.get());
-        let end = PageOffset::new(bytes.end().get().div_ceil(self.granule.get()));
-        let pages = PageRange::new(first, end).ok_or(Error::Scope)?;
-        permit.verify_range(self.logical.flat, pages, FlatRight::Select)?;
-        Ok(self.held)
-    }
-
-    pub(in crate::basis) fn read(
-        self,
-        held: &mut TurnAccess<'_>,
-        permit: CellPermit,
-        range: ByteRange,
-        output: &mut [u8],
-    ) -> Result<(), Error> {
-        let flat = self.flat();
-        let state = flat.locked(held)?;
-        state.check_open()?;
-        if state.original(self.held)?.cell.id() != self.cell.id() {
+        if !self.physical.snapshot_slice().bytes.covers(bytes) {
             return Err(Error::Scope);
         }
-        self.physical.check_snapshot(self.cell.id(), range)?;
-        Ok(self.cell.read_snapshot(held, permit, range, output)?)
+        permit.verify(self.held, pages(bytes), FlatRight::Select)?;
+        Ok(self.held)
     }
 }

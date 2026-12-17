@@ -16,7 +16,11 @@ use super::{PayloadRef, State};
 impl PayloadRef {
     pub(crate) fn plan_read(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.plan(plan);
-        self.discover()?.plan_read(plan);
+        self.slot.state.acquire(|state| match *state {
+            State::Pending((id, _)) | State::Ready((id, _, _)) if id == self.message => Ok(()),
+            _ => Err(Error::Gone),
+        })??;
+        self.slot.placement.plan_read(plan);
         Ok(())
     }
 
@@ -43,7 +47,10 @@ impl PayloadRef {
             return Err(Error::Scope);
         }
         let range = self.window(offset, output.len())?;
-        self.live(held)?.read(held, permit, range, output)?;
+        let snapshot = self.live(held)?;
+        self.slot
+            .placement
+            .read(held, &snapshot, permit, range, output)?;
         Ok(())
     }
 
@@ -61,7 +68,7 @@ impl PayloadRef {
             .access(&self.slot.state)
             .expect("original Payload slot");
         match state {
-            State::Delivered(found, original, _) if found == self => Ok(original),
+            State::Ready((id, original, _)) if id == self.message => Ok(original),
             _ => Err(Error::Gone),
         }
     }

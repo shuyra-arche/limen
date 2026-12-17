@@ -33,7 +33,6 @@ impl<D: Send + 'static> FlatObject<D> {
     ) -> Result<(Flat, FlatIssuer, Published<Self>), (Self, Error)> {
         let slot = self.flat.slot;
         let id = self.flat.id;
-        let pages = self.flat.pages;
         let flat = self.flat.rebind();
         let mut original = Some(self);
         let mut work = TurnWorkspace::<5>::new();
@@ -51,7 +50,6 @@ impl<D: Send + 'static> FlatObject<D> {
                 flat,
                 FlatIssuer {
                     flat: id,
-                    pages,
                     origin: published.origin(),
                 },
                 published,
@@ -191,7 +189,6 @@ impl FlatStorage {
                 })?;
             let issuer = FlatIssuer {
                 flat: flat.id,
-                pages,
                 origin: published.origin(),
             };
             Ok((flat, issuer, published, receipt))

@@ -19,6 +19,7 @@ use crate::{
     },
     utils::{
         allocator::treaty::MappedStorage,
+        identity::treaty::Outcome,
         sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
@@ -51,18 +52,17 @@ impl PartialEq for PayloadRef {
 }
 impl Eq for PayloadRef {}
 
-#[derive(Clone, Copy)]
-enum State {
-    Vacant,
-    Queued(PayloadRef, Snapshot),
-    Delivered(PayloadRef, Snapshot, PublishedGrants),
-    Retiring(PayloadRef, Snapshot),
-}
+// The message already names the generation. A private payload is queued
+// until delivery and keeps its original material through physical return.
+// Its own address and the published length live on the outgoing reference.
+type Original = (MessageId, Snapshot);
+type State = Outcome<Original, (MessageId, Snapshot, PublishedGrants), Original>;
 
 #[derive(Clone, Copy)]
 struct PublishedGrants {
+    // SELECT retires first. Settling READ closes the delivered result.
     select: Option<PendLocator>,
-    read: Option<PendLocator>,
+    read: PendLocator,
 }
 
 impl PayloadSlot {
@@ -108,7 +108,7 @@ impl PayloadSlot {
             length,
         };
         *held.access(&self.state).expect("preflighted Payload slot") =
-            State::Queued(reference, snapshot);
+            State::Pending((original, snapshot));
         Ok(reference)
     }
 }
@@ -233,32 +233,20 @@ impl PayloadRef {
             .expect("original Payload slot");
     }
 
-    fn discover(self) -> Result<Snapshot, Error> {
-        self.slot.state.acquire(|state| match *state {
-            State::Queued(found, snapshot) | State::Delivered(found, snapshot, _)
-                if found == self =>
-            {
-                Ok(snapshot)
-            }
-            _ => Err(Error::Gone),
-        })?
-    }
-
     fn queued(self, held: &mut TurnAccess<'_>) -> Result<Snapshot, Error> {
-        match *held
-            .access(&self.slot.state)
+        held.access(&self.slot.state)
             .expect("original Payload slot")
-        {
-            State::Queued(found, snapshot) if found == self => Ok(snapshot),
-            _ => Err(Error::Gone),
-        }
+            .pending()
+            .filter(|(message, _)| *message == self.message)
+            .map(|(_, snapshot)| *snapshot)
+            .ok_or(Error::Gone)
     }
 
     pub(crate) fn retire(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let snapshot = self.queued(held)?;
         *held
             .access(&self.slot.state)
-            .expect("original Payload slot") = State::Retiring(self, snapshot);
+            .expect("original Payload slot") = State::Closing((self.message, snapshot));
         Ok(())
     }
 }

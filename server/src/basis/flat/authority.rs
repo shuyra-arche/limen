@@ -12,7 +12,7 @@ use crate::{
     },
     utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
-use {limen_treaty::model::PageRange, metal::model::PageCount};
+use limen_treaty::model::PageRange;
 
 /// Only this authority owner can construct a checked child admission.
 pub(in crate::basis) struct DeriveSeal(());
@@ -41,7 +41,6 @@ pub struct FlatPermit {
 /// to supplied receiving positions. Ordinary Flat references cannot issue.
 pub struct FlatIssuer {
     pub(super) flat: FlatId,
-    pub(super) pages: PageCount,
     pub(super) origin: crate::basis::pend::RootRef,
 }
 
@@ -68,7 +67,7 @@ impl FlatIssuer {
     }
 
     fn permit(&self, flat: &Flat, range: PageRange, right: FlatRight) -> Result<FlatPermit, Error> {
-        if self.flat != flat.id || range.end().get() > self.pages.get() {
+        if self.flat != flat.id || range.end().get() > flat.pages.get() {
             return Err(Error::Scope);
         }
         Ok(FlatPermit {

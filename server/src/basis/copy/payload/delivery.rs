@@ -7,7 +7,7 @@ use crate::{
 
 use crate::basis::copy::{Bytes, Error};
 
-use super::{PayloadRef, PublishedGrants, State};
+use super::{PayloadRef, PublishedGrants};
 /// The Payload retains the two exact private branch retirement duties.
 pub(in crate::basis) struct PrivateSeal(());
 
@@ -17,10 +17,10 @@ impl PayloadRef {
         plan: &mut TurnPlan<'_, '_>,
         bytes: bool,
     ) -> Result<(), Error> {
-        self.plan(plan);
         if bytes {
-            self.discover()?.plan_read(plan);
+            self.plan_read(plan)?;
         } else {
+            self.plan(plan);
             self.slot.select.plan_publication(plan);
             self.slot.read.plan_publication(plan);
         }
@@ -31,7 +31,13 @@ impl PayloadRef {
         let snapshot = self.queued(held)?;
         let mut output = [0; crate::basis::copy::INLINE_BYTES];
         let chosen = output.get_mut(..self.length).ok_or(Error::Capacity)?;
-        snapshot.read(held, snapshot.physical, snapshot.range, chosen)?;
+        self.slot.placement.read(
+            held,
+            &snapshot,
+            snapshot.physical,
+            snapshot.physical.snapshot_slice().bytes,
+            chosen,
+        )?;
         Bytes::from_slice(chosen)
     }
 
@@ -57,15 +63,8 @@ impl PayloadRef {
         positions: [pend::PreparedPosition; 2],
     ) -> Result<PublishedGrants, Error> {
         let [select, read] = positions;
-        let (logical, physical) = match held
-            .access(&self.slot.state)
-            .expect("original Payload slot")
-        {
-            State::Queued(found, snapshot) if *found == self => {
-                (snapshot.logical, snapshot.physical)
-            }
-            _ => return Err(Error::Gone),
-        };
+        let snapshot = self.queued(held)?;
+        let (logical, physical) = (snapshot.select(), snapshot.physical);
         select.check::<FlatPermit>(held)?;
         read.check::<CellPermit>(held)?;
         self.slot.select.check_publications(held, 1)?;
@@ -82,7 +81,7 @@ impl PayloadRef {
             .expect("preflighted Cell grant supply");
         Ok(PublishedGrants {
             select: Some(select),
-            read: Some(read),
+            read,
         })
     }
 
@@ -91,10 +90,8 @@ impl PayloadRef {
         let state = held
             .access(&self.slot.state)
             .expect("original Payload slot");
-        let State::Queued(found, snapshot) = *state else {
-            unreachable!("preflighted Payload");
-        };
-        assert!(found == self);
-        *state = State::Delivered(self, snapshot, grants);
+        let (id, snapshot) = *state.pending().expect("preflighted Payload");
+        assert_eq!(id, self.message);
+        state.resolve((id, snapshot, grants));
     }
 }

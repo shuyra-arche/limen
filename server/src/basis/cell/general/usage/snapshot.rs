@@ -1,10 +1,23 @@
 //! Bounded reads of an immutable Cell owned by a private payload Flat.
 use crate::basis::cell::{
-    Admission, ByteRange, CellId, CellLocator, CellPermit, Error, GeneralMaterial, Rights,
+    Admission, ByteRange, CellId, CellLocator, CellPermit, Error, GeneralMaterial, Rights, Slice,
     TurnAccess,
 };
 
 impl CellPermit {
+    /// Immutable geometry only. The issued byte ceiling can be much shorter
+    /// than the original allocation, which stays intact until retirement.
+    pub(in crate::basis) fn snapshot_slice(&self) -> Slice {
+        Slice {
+            cell: self.cell.id(),
+            bytes: self.range,
+        }
+    }
+
+    pub(in crate::basis) fn allocation_length(&self) -> metal::model::ByteLength {
+        self.cell.physical().length()
+    }
+
     pub(in crate::basis) fn snapshot_window(mut self, range: ByteRange) -> Result<Self, Error> {
         if self.rights != Rights::READ || !self.range.covers(range) {
             return Err(Error::Scope);

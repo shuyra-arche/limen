@@ -13,7 +13,7 @@ use crate::{
 
 use crate::basis::copy::Error;
 
-use super::{PayloadRef, PayloadSlot, State};
+use super::{MessageId, PayloadSlot, State};
 
 impl PayloadSlot {
     /// Advance one original retirement. Any returned physical token belongs
@@ -29,17 +29,17 @@ impl PayloadSlot {
     ) -> Result<crate::basis::copy::CloseProgress, Error> {
         let selected = self.state.acquire(|state| match *state {
             State::Vacant => Ok(None),
-            State::Queued(..) => Err(Error::Busy),
-            State::Delivered(original, ..) | State::Retiring(original, _) => Ok(Some(original)),
+            State::Pending(_) => Err(Error::Busy),
+            State::Ready((id, _, _)) | State::Closing((id, _)) => Ok(Some(id)),
         })??;
         let Some(original) = selected else {
             return Ok(crate::basis::copy::CloseProgress::Retired);
         };
-        let snapshot = original.advance_grants(mode)?;
+        let snapshot = self.advance_grants(original, mode)?;
         let Some(snapshot) = snapshot else {
             return Ok(crate::basis::copy::CloseProgress::Pending);
         };
-        let flat = snapshot.flat();
+        let flat = self.placement.flat(&snapshot);
         match flat.phase()? {
             Phase::Living => flat.begin_delete(snapshot.delete, mode)?,
             Phase::Retiring => {
@@ -54,17 +54,17 @@ impl PayloadSlot {
                 let receipt = snapshot.delete.receipt()?.ok_or(Error::Conflict)?;
                 let mut work = TurnWorkspace::<4>::new();
                 let mut plan = work.plan();
-                original.plan(&mut plan);
-                snapshot.cell.slot().plan(&mut plan);
+                plan.insert(&self.state).expect("original Payload slot");
+                self.placement.cell.plan(&mut plan);
                 snapshot.delete.plan_acknowledgement(&mut plan);
                 plan.acquire(mode, |held| {
-                    if !matches!(*held.access(&self.state).expect("original Payload slot"), State::Retiring(found, _) if found == original) {
+                    if !matches!(*held.access(&self.state).expect("original Payload slot"), State::Closing((found, _)) if found == original) {
                         return Err(Error::Gone);
                     }
                     snapshot.delete.check_acknowledgement(held, receipt)?;
-                    snapshot.cell.check_retired(held)?;
+                    self.placement.cell.check_retired(held, snapshot.physical.snapshot_slice().cell)?;
                     snapshot.delete.finish_acknowledgement(held);
-                    *held.access(&self.state).expect("original Payload slot") = State::Vacant;
+                    held.access(&self.state).expect("original Payload slot").finish_closing();
                     Ok::<_, Error>(())
                 })??;
                 return Ok(crate::basis::copy::CloseProgress::Retired);
@@ -73,24 +73,26 @@ impl PayloadSlot {
         }
         Ok(crate::basis::copy::CloseProgress::Pending)
     }
-}
 
-impl PayloadRef {
     // Settle one exact grant before the original physical retirement.
     // Actual Record return belongs to its typed Pool and may run later.
     #[inline(never)]
-    fn advance_grants(self, mode: TurnMode) -> Result<Option<Snapshot>, Error> {
-        let original = self.slot.state.acquire(|state| match *state {
-            State::Delivered(found, _, grants) if found == self => {
-                Ok(grants.select.or(grants.read))
+    fn advance_grants(
+        &'static self,
+        message: MessageId,
+        mode: TurnMode,
+    ) -> Result<Option<Snapshot>, Error> {
+        let original = self.state.acquire(|state| match *state {
+            State::Ready((id, _, grants)) if id == message => {
+                Ok(Some(grants.select.unwrap_or(grants.read)))
             }
-            State::Retiring(found, _) if found == self => Ok(None),
+            State::Closing((id, _)) if id == message => Ok(None),
             _ => Err(Error::Gone),
         })??;
         let mut work = TurnWorkspace::<3>::new();
         let mut pins = [const { None }; 1];
         let mut plan = work.plan_with_pins(&mut pins);
-        self.plan(&mut plan);
+        plan.insert(&self.state).expect("original Payload slot");
         let pending = match original {
             Some(branch) => match branch.plan_root_retirement(&mut plan) {
                 Ok(()) => true,
@@ -102,12 +104,10 @@ impl PayloadRef {
             None => false,
         };
         plan.acquire(mode, |held| {
-            let state = *held
-                .access(&self.slot.state)
-                .expect("original Payload slot");
+            let state = *held.access(&self.state).expect("original Payload slot");
             match state {
-                State::Delivered(found, snapshot, mut grants) if found == self => {
-                    if grants.select.or(grants.read) != original {
+                State::Ready((id, _, grants)) if id == message => {
+                    if Some(grants.select.unwrap_or(grants.read)) != original {
                         return Ok(None);
                     }
                     let branch = original.ok_or(Error::Conflict)?;
@@ -120,18 +120,16 @@ impl PayloadRef {
                             Err(error) => return Err(error.into()),
                         }
                     }
-                    let next = if grants.select.is_some() {
-                        grants.select = None;
-                        State::Delivered(self, snapshot, grants)
-                    } else {
-                        State::Retiring(self, snapshot)
+                    let slot = held.access(&self.state).expect("original Payload slot");
+                    let State::Ready((_, _, grants)) = slot else {
+                        unreachable!("original delivered payload");
                     };
-                    *held
-                        .access(&self.slot.state)
-                        .expect("original Payload slot") = next;
+                    if grants.select.take().is_none() {
+                        assert!(slot.forget(|(id, snapshot, _)| Some((id, snapshot))));
+                    }
                     Ok(None)
                 }
-                State::Retiring(found, snapshot) if found == self => Ok(Some(snapshot)),
+                State::Closing((id, snapshot)) if id == message => Ok(Some(snapshot)),
                 _ => Err(Error::Gone),
             }
         })?

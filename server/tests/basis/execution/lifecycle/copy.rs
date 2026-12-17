@@ -344,6 +344,13 @@ unsafe fn deliver(
                 Ok(CloseProgress::Pending)
             );
             assert!(returned.is_none());
+            // SELECT has now detached. The independent READ still covers
+            // the last initialized byte, with no access to page padding.
+            let mut last = [0];
+            read_payload(source, result, length - 1, &mut last, Fast).unwrap();
+            assert_eq!(last, [expected[length - 1]]);
+            assert!(read_payload(source, result, length, &mut last, Fast).is_err());
+            assert_eq!(last, [expected[length - 1]]);
             source.release(result.read, Fast).unwrap();
             let unchanged = output;
             assert!(read_payload(source, result, 0, &mut output, Fast).is_err());
