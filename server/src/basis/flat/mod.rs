@@ -174,10 +174,16 @@ impl State {
             .map_or(Phase::Vacant, |instance| instance.phase)
     }
 
+    // The instance fixes the mode of every Slot until the index is
+    // empty. Only a new publication can choose a different source.
+    fn recoverable(&self) -> Result<bool, Error> {
+        Ok(self.instance()?.source.is_some())
+    }
+
     // Closing bars new placements, conversions and maintenance. Existing
     // ordinary slots can still be selected, transferred out or settled.
     fn check_ordinary(&self) -> Result<(), Error> {
-        if self.instance()?.source.is_some() {
+        if self.recoverable()? {
             return Err(Error::Scope);
         }
         Ok(())
@@ -226,7 +232,7 @@ impl State {
         cell: Cell,
     ) -> HeldAt {
         self.admit_ordinary().expect("preflighted ordinary Flat");
-        self.publish_slot(turn, insertion, |range| SlotRecord::ordinary(range, cell))
+        self.publish_slot(turn, insertion, cell, None)
     }
 
     fn publish_candidate<'held>(
@@ -236,10 +242,7 @@ impl State {
         cell: Cell,
         request: CareRequestId,
     ) -> HeldAt {
-        self.source().expect("preflighted content source");
-        self.publish_slot(turn, insertion, |range| {
-            SlotRecord::candidate(range, cell, request)
-        })
+        self.publish_slot(turn, insertion, cell, Some(request))
     }
 }
 

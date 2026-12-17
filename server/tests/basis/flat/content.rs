@@ -355,7 +355,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         let (before, after) = boundaries();
         let storage = Box::leak(Box::new(ContentStorage::<2>::new()));
         let mut index = storage.table(before.held.flat()).unwrap();
-        let mut data = Data::candidate();
+        let mut data = Data::empty();
         let stable = |boundary: Boundary| CarePhase::Quiescent {
             after: boundary.after,
         };
@@ -623,14 +623,16 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         );
         // A copied Slot link and equal version cannot authorize a different
         // original publication. The history still owns the actual binding.
-        let mut unrelated = Data::resident(
-            Publication {
-                decision: id,
-                version,
-            }
-            .local(index.scope()),
-        );
-        unrelated.prepared = Some(resumed.0.local());
+        let unrelated = Data {
+            publication: Some(
+                Publication {
+                    decision: id,
+                    version,
+                }
+                .local(index.scope()),
+            ),
+            prepared: Some(resumed.0.local()),
+        };
         assert_eq!(
             with_turn(|turn| unrelated.plan_cancel(&index, turn, after.held, after).err()),
             Some(ContentError::Scope)
@@ -723,7 +725,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         assert!(index.is_empty());
 
         // Only an opening cancelled by the gate still needs its exact Slot.
-        let mut candidate = Data::candidate();
+        let mut candidate = Data::empty();
         let (id, _, _) = publish_prepared(&mut index, &mut candidate, Phase::Living, first);
         let cancelled = index.inspect(id, Phase::Retiring).unwrap();
         assert_eq!(cancelled.state, DecisionState::Cancelled);

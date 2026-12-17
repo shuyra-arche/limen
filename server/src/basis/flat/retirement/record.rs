@@ -234,12 +234,9 @@ impl FlatDelete {
     ) -> Result<(), Error> {
         let state = self.pending(held, flat)?;
         let slot = state.original(at)?;
-        if slot.recoverable() && slot.publication(at.flat()).is_none() {
-            // Publication required this owner's unique recipient. Its only
-            // exit consumes the installed DELETE in the same Turn that closes
-            // the Flat. Candidate withdrawal is valid on either side of it.
-            state.source()?;
-        } else {
+        // A Candidate's appointed recipient may withdraw on either side
+        // of close. All other placements require the original DELETE head.
+        if !state.recoverable()? || slot.publication(at.flat()).is_some() {
             state.check_retirement_head(at)?;
         }
         Ok(())

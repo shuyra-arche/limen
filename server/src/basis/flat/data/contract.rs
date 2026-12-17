@@ -224,9 +224,6 @@ impl Flat {
         let permit = authority.resolve(held, issue, self.id)?;
         let state = self.locked(held)?;
         let slot = state.original(expected)?;
-        if !slot.recoverable() {
-            return Err(Error::Scope);
-        }
         let content = slot.publication(expected.flat());
         let role = permit.role_in(self.id, slot.range)?;
         match (state.phase(), role, content) {

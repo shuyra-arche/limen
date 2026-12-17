@@ -23,7 +23,7 @@ impl Flat {
         let turn = TurnScope::new(held);
         let state = self.locked(held)?;
         let slot = state.original(boundary.held)?;
-        if !slot.recoverable() {
+        if !state.recoverable()? {
             return Ok(None);
         }
         let data = slot.data().ok_or(Error::Scope)?;

@@ -16,7 +16,7 @@ use {
     metal::model::{PageCount, PageSize},
 };
 
-fn place_page(
+pub(super) fn place_page(
     allowance: &super::Allowance,
     flat: &flat::Flat,
     at: PageOffset,

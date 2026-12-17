@@ -277,9 +277,7 @@ impl Flat {
         let binding = self
             .locked(held)
             .expect("original Flat locked")
-            .original_mut(exit.receipt.held)
-            .expect("preflighted Slot")
-            .reopen();
+            .reopen(exit.receipt.held);
         assert_eq!(binding.request, exit.ticket);
         assert!(binding.receiver.is_none());
         exit.ticket.finish(held, exit.receipt);

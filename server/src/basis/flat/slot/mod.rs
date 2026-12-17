@@ -11,7 +11,7 @@ use super::{
     Error, Flat, FlatId, FlatPermit, FlatRight, SlotOperation, SlotRequestId, SlotResult,
     TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
     care::CareBinding,
-    data::{Data, LocalPublication, Publication},
+    data::{Data, Publication},
 };
 use crate::basis::{
     cage::Published,
@@ -62,110 +62,54 @@ impl HeldAt {
     }
 }
 
-/// Without an original Care, recoverable Data can only retain its published
-/// residence. Candidate and pending decisions are representable only in
-/// the slot together with their original Care.
-enum Disposition {
-    Plain(Option<CareBinding>),
-    Resident(LocalPublication),
-    MaintainedData { care: CareBinding, data: Data },
-}
-
+// Only the instance selects ordinary or recoverable admission. The
+// original Slot owns the actual Care, publication and pending decision.
+// Idle ordinary Slots and new Candidates both start without a publication.
 pub struct SlotRecord {
     pub(super) range: PageRange,
     pub(super) cell: Cell,
-    disposition: Disposition,
+    care: Option<CareBinding>,
+    data: Data,
 }
 
 impl SlotRecord {
-    pub(super) fn ordinary(range: PageRange, cell: Cell) -> Self {
-        Self {
-            range,
-            cell,
-            disposition: Disposition::Plain(None),
-        }
-    }
-
-    pub(super) fn candidate(range: PageRange, cell: Cell, request: super::CareRequestId) -> Self {
-        Self {
-            disposition: Disposition::MaintainedData {
-                care: CareBinding::new(request),
-                data: Data::candidate(),
-            },
-            ..Self::ordinary(range, cell)
-        }
-    }
-
     pub(super) fn care(&self) -> Option<CareBinding> {
-        match self.disposition {
-            Disposition::Plain(care) => care,
-            Disposition::Resident(_) => None,
-            Disposition::MaintainedData { care, .. } => Some(care),
-        }
+        self.care
     }
 
     pub(super) fn care_mut(&mut self) -> Option<&mut CareBinding> {
-        match &mut self.disposition {
-            Disposition::Plain(care) => care.as_mut(),
-            Disposition::Resident(_) => None,
-            Disposition::MaintainedData { care, .. } => Some(care),
-        }
+        self.care.as_mut()
     }
 
+    // A content operation needs both the original source's directory
+    // and a live Care. An idle Resident cannot prepare a decision.
     pub(super) fn data(&self) -> Option<&Data> {
-        match &self.disposition {
-            Disposition::MaintainedData { data, .. } => Some(data),
-            _ => None,
-        }
+        self.care.as_ref().map(|_| &self.data)
     }
 
     pub(super) fn data_mut(&mut self) -> Option<&mut Data> {
-        match &mut self.disposition {
-            Disposition::MaintainedData { data, .. } => Some(data),
-            _ => None,
-        }
+        self.care.as_ref().map(|_| &mut self.data)
     }
 
-    pub(super) fn recoverable(&self) -> bool {
-        !matches!(self.disposition, Disposition::Plain(_))
-    }
-
-    // Only a recoverable Slot without a publication is a Candidate.
     pub(super) fn publication(&self, flat: FlatId) -> Option<Publication> {
-        match &self.disposition {
-            Disposition::Plain(_) => None,
-            Disposition::Resident(original) => Some(Publication::at(flat, *original)),
-            Disposition::MaintainedData { data, .. } => data.publication(flat),
-        }
+        self.data.publication(flat)
     }
 
     pub(super) fn bind_care(&mut self, request: super::CareRequestId) {
-        let care = CareBinding::new(request);
-        self.disposition = match self.disposition {
-            Disposition::Plain(None) => Disposition::Plain(Some(care)),
-            Disposition::Resident(publication) => Disposition::MaintainedData {
-                care,
-                data: Data::resident(publication),
-            },
-            _ => unreachable!("preflighted Slot without Care"),
-        };
-    }
-
-    pub(super) fn reopen(&mut self) -> CareBinding {
-        let care = self.care().expect("preflighted original Care");
-        self.disposition = match &self.disposition {
-            Disposition::Plain(Some(_)) => Disposition::Plain(None),
-            Disposition::MaintainedData { data, .. } => Disposition::Resident(
-                data.settled_publication()
-                    .expect("settled Data before Care"),
-            ),
-            _ => unreachable!("preflighted original Care"),
-        };
-        care
+        assert!(self.care.is_none() && !self.data.has_pending());
+        self.care = Some(CareBinding::new(request));
     }
 }
 
 impl super::State {
+    pub(super) fn reopen(&mut self, at: HeldAt) -> CareBinding {
+        let recoverable = self.recoverable().expect("original Flat");
+        let slot = self.original_mut(at).expect("preflighted Slot");
+        assert!(!slot.data.has_pending());
+        assert_eq!(slot.publication(at.flat()).is_some(), recoverable);
+        slot.care.take().expect("original Care")
+    }
+
     pub(in crate::basis::flat) fn publish_replacement(
         &mut self,
         turn: super::TurnScope<'_>,

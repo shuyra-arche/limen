@@ -83,7 +83,7 @@ pub(super) struct Data {
 }
 
 impl Data {
-    pub(super) fn candidate() -> Self {
+    pub(super) fn empty() -> Self {
         Self {
             publication: None,
             prepared: None,
@@ -95,23 +95,12 @@ impl Data {
             .map(|original| Publication::at(flat, original))
     }
 
-    pub(super) fn resident(publication: LocalPublication) -> Self {
-        Self {
-            publication: Some(publication),
-            prepared: None,
-        }
-    }
-
     fn pending(&self, flat: FlatId) -> Option<DecisionId> {
         self.prepared.map(|key| DecisionId(key.in_scope(flat)))
     }
 
     pub(super) fn has_pending(&self) -> bool {
         self.prepared.is_some()
-    }
-
-    pub(super) fn settled_publication(&self) -> Option<LocalPublication> {
-        self.publication.filter(|_| !self.has_pending())
     }
 
     fn forget(&mut self, flat: FlatId, decision: DecisionId) {

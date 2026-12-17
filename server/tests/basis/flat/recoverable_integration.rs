@@ -28,7 +28,9 @@ use crate::{
     utils::{allocator::treaty::AllocationId, sync::local},
 };
 
-fn create_recoverable() -> (
+fn create_recoverable(
+    slot: &'static flat::FlatStorage,
+) -> (
     Flat,
     FlatDelete,
     [RecoveryHolding; RECOVERY_ROLE_COUNT - 1],
@@ -39,7 +41,6 @@ fn create_recoverable() -> (
     let retirement = Box::leak(Box::new(retirement));
     let delete = retirement.delete_receiver().unwrap();
     let storage = Box::leak(Box::new(ContentStorage::<2>::new()));
-    let slot = flat_slot::<2>();
     let (home, object) =
         crate::basis::flat::FlatStorage::recovery_home::<{ RECOVERY_ROLE_COUNT + 4 }>();
     let prepared = slot
@@ -99,8 +100,46 @@ fn losing_all_content_history_authority_keeps_the_original_flat_shutting() {
 }
 
 #[test]
-fn cancelled_history_can_be_acknowledged_before_candidate_withdrawal() {
+fn acknowledge_before_candidate_withdrawal_and_reissue_the_same_flat_in_both_modes() {
     withdraw_candidate_with_history::<false, true>();
+}
+
+fn ordinary_round_trip(
+    slot: &'static flat::FlatStorage,
+    allowance: &super::Allowance,
+    stale: Option<flat::HeldAt>,
+) -> flat::HeldAt {
+    let (flat, issuer, delete, funding) =
+        super::FundedFlat::publish::<4>(slot, PageCount::new(1), PageSize::new(PAGE).unwrap());
+    let page = PageOffset::new(0);
+    let range = PageRange::new(page, PageOffset::new(1)).unwrap();
+    let (hold, _) = funding.grant(&flat, &issuer, range, FlatRight::Hold);
+    let (at, cell, allocation) =
+        super::flat_instance_reuse::place_page(allowance, &flat, page, hold);
+    if let Some(stale) = stale {
+        assert_eq!(at.start, stale.start);
+        assert_eq!(flat.prepare_slot(stale).err(), Some(flat::Error::Scope));
+        assert_eq!(flat.inspect(page).unwrap().unwrap().held, at);
+    }
+    flat.begin_delete(delete, Fast).unwrap();
+    assert_eq!(
+        flat.advance_retirement(delete, Fast),
+        Ok(flat::RetirementProgress::LocalReturn(cell))
+    );
+    assert_eq!(
+        flat.advance_retirement(delete, Fast),
+        Ok(flat::RetirementProgress::Retired)
+    );
+    let mut material = None;
+    unsafe { delete.receiver().retire(cell, &mut material, Fast) }.unwrap();
+    let refund = begin_return(material.unwrap());
+    assert_eq!(refund.finish(Fast).unwrap().allocation, allocation);
+    refund.acknowledge().unwrap();
+    delete
+        .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
+        .unwrap();
+    funding.finish();
+    at
 }
 
 fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bool>() {
@@ -108,6 +147,9 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
         local::supply::<{ RECOVERY_ROLE_COUNT + 9 }>();
         let (_, allowance) = source(&mut None, 8 * PAGE);
         let initial_budget = allowance.balance().unwrap();
+        let storage = flat_slot::<2>();
+        let ordinary_before = ACK_FIRST.then(|| ordinary_round_trip(storage, &allowance, None));
+        assert_eq!(allowance.balance(), Ok(initial_budget));
         let (
             flat,
             delete,
@@ -123,7 +165,10 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
                 history,
             ],
             _,
-        ) = create_recoverable();
+        ) = create_recoverable(storage);
+        if let Some(old) = ordinary_before {
+            assert_eq!(flat.prepare_slot(old).err(), Some(flat::Error::Scope));
+        }
         let (material, spending, close_spending) = one_cell_page(&allowance);
         let allocation = material.id();
         let physical = material.physical();
@@ -340,7 +385,7 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
             flat.offer_content_evidence(&history, abandoned.spec, &issuer, Fast),
             Err(flat::Error::Scope)
         ));
-        let (foreign, foreign_delete, foreign_roles, _) = create_recoverable();
+        let (foreign, foreign_delete, foreign_roles, _) = create_recoverable(flat_slot::<2>());
         let foreign_history = &foreign_roles[RECOVERY_ROLE_COUNT - 2];
         assert_eq!(
             flat.inspect_content(foreign_history, lookup.decision, Fast),
@@ -434,9 +479,13 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool, const ACK_FIRST: bo
                 flat.advance_retirement(delete, Fast),
                 Ok(flat::RetirementProgress::Retired)
             );
-            delete
-                .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
-                .unwrap();
+            let original = delete.receipt().unwrap().unwrap();
+            let ordinary_after = ordinary_round_trip(storage, &allowance, Some(held));
+            assert_ne!(ordinary_before.unwrap().flat(), ordinary_after.flat());
+            assert_eq!(flat.phase(), Err(flat::Error::Gone));
+            assert_eq!(delete.receipt(), Ok(Some(original)));
+            delete.acknowledge(original, Fast).unwrap();
+            assert_eq!(allowance.balance(), Ok(initial_budget));
             return;
         }
         assert_eq!(
@@ -590,7 +639,7 @@ fn shared_candidate_withdrawal<const DELETE: bool>() {
     let (_, allowance) = source(&mut None, 8 * PAGE);
     let before = allowance.balance().unwrap();
     let (flat, delete, [content, _, current, _, _, settlement, _, hold, _], _) =
-        create_recoverable();
+        create_recoverable(flat_slot::<2>());
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
     let object: &'static ObjectSlot<CellObject> = Box::leak(Box::new(ObjectSlot::new()));
     let returning: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
@@ -823,7 +872,7 @@ fn restore_and_preserve(path: Preserve) {
             _,
         ],
         flat_home,
-    ) = create_recoverable();
+    ) = create_recoverable(flat_slot::<2>());
     let (material, spending, spending_close) = one_cell_page(&allowance);
     let allocation = material.id();
     let physical = material.physical();

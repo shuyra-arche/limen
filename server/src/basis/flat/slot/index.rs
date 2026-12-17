@@ -8,7 +8,7 @@ use crate::utils::{
 };
 
 use super::super::{Error, FlatId, State, TurnScope, care::PreparedExit, data::SettledContent};
-use super::{Cell, Disposition, HeldAt, SlotObservation, SlotRecord};
+use super::{CareBinding, Cell, Data, HeldAt, SlotObservation, SlotRecord};
 
 impl Ranged for SlotRecord {
     type Coordinate = PageOffset;
@@ -100,11 +100,19 @@ impl State {
         &mut self,
         _turn: TurnScope<'held>,
         (position, key, _): SlotInsertion<'held>,
-        record: impl FnOnce(PageRange) -> SlotRecord,
+        cell: Cell,
+        request: Option<super::super::CareRequestId>,
     ) -> HeldAt {
         let issued = Generation::next(self.instance().expect("preflighted Flat").issued)
             .expect("preflighted Flat issuance");
-        let slot = record(position.range());
+        // Every Recoverable placement begins under its original Care.
+        assert_eq!(self.recoverable(), Ok(request.is_some()));
+        let slot = SlotRecord {
+            range: position.range(),
+            cell,
+            care: request.map(CareBinding::new),
+            data: Data::empty(),
+        };
         let at = Self::held_at(key, &slot);
         self.slots.publish(key, position, slot);
         self.instance_mut().expect("preflighted Flat").issued = Some(issued);
@@ -152,7 +160,8 @@ impl State {
 
     pub(in crate::basis::flat) fn remove(&mut self, expected: HeldAt) -> Cell {
         let original = self.original(expected).expect("original SlotRecord");
-        assert!(matches!(original.disposition, Disposition::Plain(None)));
+        self.check_ordinary().expect("ordinary Slot");
+        assert!(original.care.is_none() && !original.data.has_pending());
         self.detach(expected)
     }
 
@@ -165,14 +174,11 @@ impl State {
     ) -> Cell {
         let (expected, ticket) = exit.removal(content.as_ref());
         let original = self.original(expected).expect("original maintained Slot");
-        let care = match (&original.disposition, content) {
-            (Disposition::Plain(Some(care)), None) => care,
-            (Disposition::MaintainedData { care, data }, Some(_)) => {
-                assert!(!data.has_pending());
-                care
-            }
-            _ => unreachable!("preflighted disposition and its matching exit"),
-        };
+        // The exact result of a content transition is indispensable
+        // for every Recoverable exit, even after the publication closed.
+        assert_eq!(self.recoverable(), Ok(content.is_some()));
+        assert!(!original.data.has_pending());
+        let care = original.care.expect("preflighted original Care");
         assert_eq!(care.request(), ticket);
         assert!(care.receiver().is_none());
         self.detach(expected)

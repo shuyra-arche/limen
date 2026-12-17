@@ -278,7 +278,7 @@ impl Flat {
             }
             let content = match slot.publication(at.flat()) {
                 Some(_) => return Err(Error::Conflict),
-                None if slot.recoverable() => {
+                None if state.recoverable()? => {
                     let (_, maintenance, after) = maintenance.ok_or(Error::Conflict)?;
                     let boundary = Boundary {
                         held: at,
@@ -288,10 +288,7 @@ impl Flat {
                     let (index, content) = state.decisions_and_data(at)?;
                     Some((boundary, content.plan_cancel(index, turn, at, boundary)?))
                 }
-                None => {
-                    state.check_ordinary()?;
-                    None
-                }
+                None => None,
             };
             returning.check_disposition(held, cell.id(), prepaid)?;
             let disposition = if let Some((ticket, round, after)) = maintenance {
