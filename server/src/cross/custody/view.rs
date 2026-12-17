@@ -130,16 +130,14 @@ pub(crate) fn publish_project<'turn, Native>(
     {
         return Err(Error::Scope);
     }
-    let recovery = state.placement_source(current.placement)?;
+    let recoverable = state.has_recoverable_contents(current.placement)?;
     let audience = audience(state, binding, qualification, input, pier)?;
-    if let Some(recovery) = recovery {
-        if !binding
+    if recoverable {
+        let ceiling = binding
             .locator()
-            .recovery_content(request.memo, recovery.source, held)?
-        {
-            return Err(Error::Shut);
-        }
-        if !recovery.ceiling.covers(request.rights) || !permit.admits_recovery(request.deck) {
+            .recovery_ceiling(request.memo, held)?
+            .ok_or(Error::Shut)?;
+        if !ceiling.covers(request.rights) || !permit.admits_recovery(request.deck) {
             return Err(Error::Scope);
         }
     }

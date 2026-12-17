@@ -159,7 +159,7 @@ impl NestLocator<'static> {
             Ok::<_, Error>((
                 slot,
                 state.view_grants(id)?,
-                state.placement_source(placement)?,
+                state.placement_source(placement)?.map(|bond| bond.source),
             ))
         })??;
         if input.is_some_and(|input| !ptr::eq(input.slot(), slot) || input.rights() != rights) {
@@ -172,7 +172,7 @@ impl NestLocator<'static> {
         qualification.plan(&mut plan)?;
         slot.plan(&mut plan);
         if let Some(recovery) = recovery {
-            recovery.source.plan(&mut plan).map_err(Error::Flat)?;
+            recovery.plan(&mut plan).map_err(Error::Flat)?;
         }
         if let Some(receiver) = completion {
             receiver.plan(&mut plan);
@@ -196,11 +196,9 @@ impl NestLocator<'static> {
             {
                 return Err(Error::Scope);
             }
-            if let Some(recovery) = recovery {
-                if !self.recovery_content(id.memo(), recovery.source, held)? {
-                    return Err(Error::Shut);
-                }
-                if !recovery.ceiling.covers(rights) {
+            if recovery.is_some() {
+                let ceiling = self.recovery_ceiling(id.memo(), held)?.ok_or(Error::Shut)?;
+                if !ceiling.covers(rights) {
                     return Err(Error::Scope);
                 }
             }

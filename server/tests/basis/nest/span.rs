@@ -74,11 +74,12 @@ fn span_lookup_and_source_withdrawal_preserve_reservation_identity() {
     assert_eq!(spans.containing(addr(12288)), None);
     assert_eq!(spans.containing(addr(16384)), Some(c));
 
-    spans.bind_source(b, 7);
-    assert!(matches!(spans.source(b), Ok(Source::Bound(7))));
+    let source = crate::utils::identity::treaty::Slot::new(7).unwrap();
+    spans.bind_source(b, source);
+    assert!(matches!(spans.source(b), Ok(Source::Bound(slot)) if slot == source));
     spans.close(b).unwrap();
     assert_eq!(spans.settle(b), Err(Error::Busy));
-    spans.withdraw_source(b, 7);
+    spans.withdraw_source(b, source);
     assert!(matches!(spans.source(b), Ok(Source::Withdrawn)));
     assert_eq!(spans.is_recoverable(b), Ok(true));
     assert_eq!(spans.containing(addr(8192)), Some(b));
@@ -129,7 +130,8 @@ fn blocked_retirement_keeps_its_range_and_advances_past_reused_slots() {
     let b = spans.reserve(nest, middle).unwrap();
     let a = spans.reserve(nest, left).unwrap();
     let c = spans.reserve(nest, right).unwrap();
-    spans.bind_source(a, 0);
+    let source = crate::utils::identity::treaty::Slot::new(0).unwrap();
+    spans.bind_source(a, source);
     spans.close(a).unwrap();
     assert_eq!(
         spans.next_retirement(),
@@ -148,7 +150,7 @@ fn blocked_retirement_keeps_its_range_and_advances_past_reused_slots() {
         spans.next_retirement(),
         Some((a, SpanPhase::Shutting, left))
     );
-    spans.withdraw_source(a, 0);
+    spans.withdraw_source(a, source);
     spans.settle(a).unwrap();
     assert_eq!(
         spans.next_retirement(),

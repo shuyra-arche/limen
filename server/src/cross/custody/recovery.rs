@@ -61,15 +61,15 @@ impl MemoSource for Publish {
             return Err(Error::Scope);
         }
         let (source, extent) = state.checked_recovery_extent(terms)?;
+        let (window, privilege, ceiling) = (source.source, source.privilege(ctx)?, source.ceiling);
+        let page = window.page(self.input.held, self.input.publication);
         let interval = state.address().span_observation(terms.span)?.range;
         if let Some(memo) = self.existing {
             let (range, _) = state.recovery_memo_target(memo, terms.span, region)?;
             if range != extent.range
-                || source
-                    .source
-                    .observe_resident(held, extent.offset, region)
-                    .ok()
-                    != Some((self.input.held, self.input.publication))
+                || !page
+                    .matches(held, extent.offset, region)
+                    .map_err(Error::Flat)?
             {
                 return Err(Error::Conflict);
             }
@@ -77,23 +77,20 @@ impl MemoSource for Publish {
             return Err(Error::Capacity);
         }
 
-        if source.privilege(ctx)? != self.privilege
-            || !source.ceiling.covers(self.rights)
+        if privilege != self.privilege
+            || !ceiling.covers(self.rights)
             || !self.rights.covers(terms.access)
             || interval != span
             || target != extent.range
         {
             return Err(Error::Scope);
         }
-        self.source
-            .check_resident(
-                held,
-                extent.offset,
-                region,
-                self.input.held,
-                self.input.publication,
-            )
-            .map_err(Error::Flat)
+        if self.existing.is_some() {
+            window.validate(held)
+        } else {
+            page.validate_page(held, extent.offset, region)
+        }
+        .map_err(Error::Flat)
     }
 }
 

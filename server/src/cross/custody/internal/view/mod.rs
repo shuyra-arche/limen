@@ -696,21 +696,22 @@ impl Editor<'_, '_, '_> {
         {
             return Err(Error::Scope);
         }
-        let recovery = binding
-            .state()
-            .acquire(|s| s.placement_source(relation.placement))??;
-        let privilege = match (recovery, publish) {
-            (Some(source), Some(publish))
-                if source.privilege(request.deck)? == publish.privilege =>
-            {
-                publish.privilege
-            }
-            (Some(source), None) if source.privilege(request.deck)? == Privilege::Kernel => {
-                Privilege::Kernel
-            }
-            (None, None) => Privilege::Kernel,
-            _ => return Err(Error::Scope),
-        };
+        let (recovery, privilege) = binding.state().acquire(|state| {
+            let source = state.placement_source(relation.placement)?;
+            let privilege = match (source, publish) {
+                (Some(source), Some(publish))
+                    if source.privilege(request.deck)? == publish.privilege =>
+                {
+                    publish.privilege
+                }
+                (Some(source), None) if source.privilege(request.deck)? == Privilege::Kernel => {
+                    Privilege::Kernel
+                }
+                (None, None) => Privilege::Kernel,
+                _ => return Err(Error::Scope),
+            };
+            Ok((source.map(|bond| bond.source), privilege))
+        })??;
         let effect = self.work.free_effect()?;
         let physical = input.physical();
         let mut space = TurnWorkspace::<
@@ -726,7 +727,7 @@ impl Editor<'_, '_, '_> {
             MemoSource::plan(publish, &mut plan)?;
         }
         if let Some(r) = recovery {
-            r.source.plan(&mut plan).map_err(Error::Flat)?;
+            r.plan(&mut plan).map_err(Error::Flat)?;
         }
         if let Some(span) = span {
             span.plan_admission(&mut plan).map_err(Error::Pend)?;
@@ -1051,9 +1052,10 @@ impl Editor<'_, '_, '_> {
             RecoveryDecision::Cancelled => return Err(Error::Shut),
             RecoveryDecision::Waiting => {}
         }
-        let (source, extent) = binding
-            .state()
-            .acquire(|s| s.checked_recovery_extent(terms))??;
+        let (source, extent, privilege) = binding.state().acquire(|state| {
+            let (source, extent) = state.checked_recovery_extent(terms)?;
+            Ok::<_, Error>((source.source, extent, source.privilege(binding.deck())?))
+        })??;
         let prepared = receiver
             .discover_access(input.access)
             .map_err(Error::Cell)?;
@@ -1063,13 +1065,13 @@ impl Editor<'_, '_, '_> {
         let work = Publish {
             binding,
             existing,
-            source: source.source,
+            source,
             attempt,
             span: terms.span,
             grant: grant.ok_or(Error::Shut)?,
             input,
             rights: prepared.rights(),
-            privilege: source.privilege(binding.deck())?,
+            privilege,
             permit,
         };
         if let Some(existing) = existing {

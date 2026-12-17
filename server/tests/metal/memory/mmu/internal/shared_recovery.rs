@@ -298,6 +298,10 @@ unsafe fn exercise(
     owner.nest().begin_release_span(span).unwrap();
     owner.finish_release_span(span).unwrap();
 
+    let ordinary = span;
+    let locator = nest.locate(deck.nest());
+    assert_eq!(locator.recovery_source_at(0), Ok(None));
+    assert_eq!(flat.recovery_span(), Ok(None));
     let span = owner
         .reserve_recoverable_span(
             limen_server::basis::nest::logical_range(domain),
@@ -307,6 +311,13 @@ unsafe fn exercise(
             Fast,
         )
         .unwrap();
+    assert_ne!(span, ordinary);
+    let bound = locator.recovery_source_at(0).unwrap().unwrap();
+    assert_eq!(bound.span, span);
+    assert_eq!(bound.flat, flat.id());
+    assert_eq!(bound.ceiling, Rights::READ_WRITE);
+    assert_eq!(flat.recovery_span(), Ok(Some(span)));
+    assert_eq!(locator.recovery_source_at(1), Err(nest::Error::Capacity));
     let terms = RecoveryAddress {
         deck,
         span,
@@ -521,7 +532,11 @@ unsafe fn exercise(
         .unwrap();
     }
     owner.nest().begin_release_span(span).unwrap();
+    assert_eq!(locator.recovery_source_at(0), Ok(Some(bound)));
+    assert_eq!(flat.recovery_span(), Ok(Some(span)));
     owner.finish_release_span(span).unwrap();
+    assert_eq!(locator.recovery_source_at(0), Ok(None));
+    assert_eq!(flat.recovery_span(), Ok(None));
 }
 
 #[inline(never)]

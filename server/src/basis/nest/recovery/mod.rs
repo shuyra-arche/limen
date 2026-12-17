@@ -3,11 +3,12 @@ pub mod delivery;
 pub(crate) mod fault;
 pub(crate) mod request;
 mod view;
-use super::{
-    Error, NestStorage, Phase, SpanId, SpanPhase,
-    bond::{Binding, Bond},
-};
+use super::{Error, NestStorage, Phase, SpanId, SpanPhase, bond::Bond};
 use crate::basis::{cell::Rights, correspondence::MappedPage, flat::FlatId};
+use crate::utils::{
+    identity::treaty::Slot,
+    index::slots::{Entry, Slots},
+};
 pub use delivery::FaultNotice;
 use limen_treaty::model::PageRange;
 pub use request::{
@@ -18,7 +19,7 @@ pub use request::{
 /// Fixed source bindings and request/result records occupy independent
 /// prepaid storage. Neither is an address reservation or a native effect.
 pub(crate) struct RecoveryState {
-    pub(super) sources: &'static mut [Option<Binding>],
+    pub(super) sources: Slots<Bond>,
     requests: &'static mut [request::Position],
     // The supplier limits concurrent recovered Memos independently of
     // request reuse. Each Memo is charged once through its last View.
@@ -28,7 +29,7 @@ pub(crate) struct RecoveryState {
 impl RecoveryState {
     pub(super) fn new() -> Self {
         Self {
-            sources: &mut [],
+            sources: Slots::new(&mut []),
             requests: &mut [],
             recovered_memos: 0,
         }
@@ -51,10 +52,10 @@ impl RecoveryState {
     }
 }
 
-pub struct RecoveryStorage<const N: usize>([Option<Binding>; N]);
+pub struct RecoveryStorage<const N: usize>([Entry<Bond>; N]);
 impl<const N: usize> RecoveryStorage<N> {
     pub const fn new() -> Self {
-        Self([const { None }; N])
+        Self([const { Entry::EMPTY }; N])
     }
 }
 impl<const N: usize> Default for RecoveryStorage<N> {
@@ -80,16 +81,16 @@ impl NestStorage {
             return Err(Error::Capacity);
         }
         let state = self.state.get_mut();
-        if !state.entry.is_fresh() || !state.recovery.sources.is_empty() {
+        if !state.entry.is_fresh() || state.recovery.sources.capacity() != 0 {
             return Err(Error::State);
         }
-        state.recovery.sources = &mut storage.0;
+        state.recovery.sources = Slots::new(&mut storage.0);
         Ok(())
     }
 }
 
 impl super::State {
-    pub(super) fn check_recovery_address(&self, terms: RecoveryAddress) -> Result<Bond, Error> {
+    pub(super) fn check_recovery_address(&self, terms: RecoveryAddress) -> Result<&Bond, Error> {
         self.checked_recovery_extent(terms)
             .map(|(source, _)| source)
     }
@@ -97,7 +98,7 @@ impl super::State {
     pub(crate) fn checked_recovery_extent(
         &self,
         terms: RecoveryAddress,
-    ) -> Result<(Bond, MappedPage), Error> {
+    ) -> Result<(&Bond, MappedPage), Error> {
         let nest = terms.deck.nest();
         if terms.span.0.scope() != nest {
             return Err(Error::Scope);
@@ -133,18 +134,33 @@ impl crate::basis::nest::NestLocator<'_> {
         let nest = self.id();
         self.slot.state.acquire(|state| {
             state.nest(nest)?;
-            Ok(state
-                .recovery
-                .sources
-                .get(position)
-                .ok_or(Error::Capacity)?
-                .as_ref()
-                .map(|r| RecoveryObservation {
-                    span: r.id,
-                    flat: r.bond.source.flat_id(),
-                    pages: r.bond.source.coordinates().pages,
-                    ceiling: r.bond.ceiling,
-                }))
+            let sources = &state.recovery.sources;
+            if position >= sources.capacity() {
+                return Err(Error::Capacity);
+            }
+            // One Bond per published Span. A position beyond the Span
+            // namespace can never be occupied, even if supplied.
+            let Some(at) = Slot::new(position) else {
+                return Ok(None);
+            };
+            let Some(bond) = sources.at(at) else {
+                return Ok(None);
+            };
+            let (key, _) = state
+                .address
+                .spans
+                .published_at(bond.span.index())
+                .ok_or(Error::Gone)?;
+            let span = SpanId(key);
+            if key.scope() != nest || state.recovery_position(span)? != at {
+                return Err(Error::Gone);
+            }
+            Ok(Some(RecoveryObservation {
+                span,
+                flat: bond.source.flat_id(),
+                pages: bond.source.coordinates().pages,
+                ceiling: bond.ceiling,
+            }))
         })?
     }
 }

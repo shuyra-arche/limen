@@ -63,7 +63,10 @@ impl NestStorage {
         let queue = plan.acquire(mode, |held| {
             push.resolve(held).map(|p| p.queue).map_err(Error::Pend)
         })??;
-        let source = self.state.acquire(|s| s.recovery_for(span))??;
+        let (source, original) = self.state.acquire(|s| {
+            let bond = s.recovery_for(span)?;
+            Ok::<_, Error>((bond.source, bond.route))
+        })??;
         let mut work = TurnWorkspace::<
             { 5 + RecoveryWindow::TURNS + 2 * HOLDING_TURNS + pend::CHAIN_TURNS },
         >::new();
@@ -71,14 +74,14 @@ impl NestStorage {
         let mut plan = work.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("original Nest");
         plan.insert(&queue.0).expect("original queue");
-        if let Some(prior) = source.route {
+        if let Some(prior) = original {
             plan.insert(&prior.queue.0).expect("original queue");
             prior
                 .grant
                 .plan_retirement(&mut plan)
                 .map_err(Error::Pend)?;
         }
-        source.source.plan(&mut plan).map_err(Error::Flat)?;
+        source.plan(&mut plan).map_err(Error::Flat)?;
         let reservation = self
             .state
             .acquire(|s| s.address.spans.authorization(span))??
@@ -94,7 +97,7 @@ impl NestStorage {
             if !core::ptr::eq(push.resolve(held).map_err(Error::Pend)?.queue, queue) {
                 return Err(Error::Scope);
             }
-            source.source.validate(held).map_err(Error::Flat)?;
+            source.validate(held).map_err(Error::Flat)?;
             reservation.check_admission(held).map_err(Error::Pend)?;
             let state = held.access(&self.state).expect("original Nest");
             let observation = state.address.spans.observe(span)?;
@@ -106,14 +109,14 @@ impl NestStorage {
             if !authority.admits(span.0.scope(), observation.range) {
                 return Err(Error::Scope);
             }
-            if state.recovery_for(span)?.route.map(|r| r.grant) != source.route.map(|r| r.grant) {
+            if state.recovery_for(span)?.route.map(|r| r.grant) != original.map(|r| r.grant) {
                 return Err(Error::Busy);
             }
             let queue_state = held.access(&queue.0).expect("original queue");
             if queue_state.phase != QueuePhase::Open {
                 return Err(Error::Shut);
             }
-            let index = match source.route {
+            let index = match original {
                 Some(prior) if core::ptr::eq(prior.queue, queue) => prior.index,
                 _ => queue_state
                     .routes
@@ -121,7 +124,7 @@ impl NestStorage {
                     .position(Option::is_none)
                     .ok_or(Error::Capacity)?,
             };
-            if let Some(prior) = source.route {
+            if let Some(prior) = original {
                 let record = held.access(&prior.queue.0).expect("original queue").routes
                     [prior.index]
                     .as_ref()
@@ -138,7 +141,7 @@ impl NestStorage {
                 .map_err(Error::Pend)?;
             let grant = prepared.publish(held);
             let locator = grant.locator();
-            if let Some(prior) = source.route {
+            if let Some(prior) = original {
                 prior
                     .grant
                     .unregister(held)

@@ -47,6 +47,9 @@ impl<T, const N: usize> Slots<T, N> {
         }
     }
 
+    // A supplier can provide more space than the owner's Slot namespace.
+    // Only the addressable prefix participates in the free chain. Keep
+    // the full extent for bounded discovery by physical position.
     const fn link(entries: &mut [Entry<T>]) -> Option<Slot> {
         let mut free = None;
         let mut i = entries.len();
@@ -56,7 +59,7 @@ impl<T, const N: usize> Slots<T, N> {
                 panic!("fresh slot storage");
             };
             *next = free;
-            free = Some(Slot::new(i).expect("admitted slot capacity"));
+            free = Slot::new(i);
         }
         free
     }
@@ -88,7 +91,7 @@ impl<T, const N: usize> Slots<T, N> {
         let mut free = None;
         for (i, entry) in self.entries_mut().iter_mut().enumerate().rev() {
             *entry = Entry::Free(free);
-            free = Some(Slot::new(i).expect("admitted slot capacity"));
+            free = Slot::new(i);
         }
         self.free = free;
     }

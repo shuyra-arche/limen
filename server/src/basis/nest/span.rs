@@ -5,7 +5,7 @@ use limen_treaty::model::{NestAddress, NestRange};
 use crate::{
     basis::pend::{RegisteredUse, Registration},
     utils::{
-        identity::treaty::Key,
+        identity::treaty::{Key, Slot},
         index::{Insertion, space::Ranged},
     },
 };
@@ -35,7 +35,7 @@ pub struct SpanObservation {
 #[derive(Clone, Copy)]
 pub(in crate::basis::nest) enum Source {
     Plain,
-    Bound(usize),
+    Bound(Slot),
     Withdrawn,
 }
 
@@ -160,13 +160,13 @@ impl Regions<Span> {
         Ok(!matches!(self.source(id)?, Source::Plain))
     }
 
-    pub(in crate::basis::nest) fn bind_source(&mut self, id: SpanId, position: usize) {
+    pub(in crate::basis::nest) fn bind_source(&mut self, id: SpanId, position: Slot) {
         let span = self.original_mut(id).expect("new Span");
         assert!(matches!(span.source, Source::Plain));
         span.source = Source::Bound(position);
     }
 
-    pub(in crate::basis::nest) fn withdraw_source(&mut self, id: SpanId, position: usize) {
+    pub(in crate::basis::nest) fn withdraw_source(&mut self, id: SpanId, position: Slot) {
         let span = self.original_mut(id).expect("original Span");
         assert!(matches!(span.source, Source::Bound(at) if at == position));
         span.source = Source::Withdrawn;

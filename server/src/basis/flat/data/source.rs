@@ -92,6 +92,27 @@ impl ResidentPage<'_> {
         self.window.plan(plan)
     }
 
+    /// Compare the caller's complete original key in constant time. This
+    /// detects conflicting input before admission. It checks no authority.
+    pub(crate) fn matches(
+        &self,
+        held: &mut TurnAccess<'_>,
+        page: PageOffset,
+        slice: Slice,
+    ) -> Result<bool, Error> {
+        if self.at.start != page {
+            return Ok(false);
+        }
+        match self.window.page_range(page, slice).and_then(|range| {
+            self.window
+                .check_publication(held, range, slice, self.at, self.publication)
+        }) {
+            Ok(()) => Ok(true),
+            Err(Error::Gone | Error::Scope) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     pub(crate) fn validate_page(
         &self,
         held: &mut TurnAccess<'_>,
@@ -143,7 +164,7 @@ impl RecoveryWindow {
         Ok(self.select.plan(plan)?)
     }
 
-    pub(in crate::basis) fn validate(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+    pub(crate) fn validate(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let state = self.locked(held)?;
         state.check_open()?;
         let issue = state.source()?.issue;
@@ -252,16 +273,16 @@ impl RecoveryWindow {
         held: &mut TurnAccess<'_>,
         page: PageOffset,
         slice: Slice,
-    ) -> Result<(HeldAt, Publication), Error> {
+    ) -> Result<(), Error> {
         let range = self.page_range(page, slice)?;
-        let (at, slot) = self.locked(held)?.covering(page).ok_or(Error::Gone)?;
-        if slot.cell.id() != slice.cell || slot.range != range {
+        let (_, slot) = self.locked(held)?.covering(page).ok_or(Error::Gone)?;
+        if slot.cell.id() != slice.cell
+            || slot.range != range
+            || !matches!(slot.residence(), Some(Residence::Resident(_)))
+        {
             return Err(Error::Scope);
         }
-        let Some(Residence::Resident(publication)) = slot.residence() else {
-            return Err(Error::Scope);
-        };
-        Ok((at, publication))
+        Ok(())
     }
 
     pub(crate) fn check_resident(
@@ -277,6 +298,17 @@ impl RecoveryWindow {
             return Err(Error::Scope);
         }
         self.validate(held)?;
+        self.check_publication(held, range, slice, at, publication)
+    }
+
+    fn check_publication(
+        &self,
+        held: &mut TurnAccess<'_>,
+        range: PageRange,
+        slice: Slice,
+        at: HeldAt,
+        publication: Publication,
+    ) -> Result<(), Error> {
         let slot = self.locked(held)?.original(at)?;
         if slot.cell.id() != slice.cell
             || slot.range != range

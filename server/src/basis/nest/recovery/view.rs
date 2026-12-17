@@ -94,8 +94,8 @@ impl NestStorage {
                 return Ok(None);
             }
             let target = m.target(&state.view_index);
-            source
-                .source
+            let window = source.source;
+            window
                 .check_resident(held, extent.offset, target, input.held, input.publication)
                 .map_err(Error::Flat)?;
             binding.require_deck(held, id.deck())?;
@@ -170,24 +170,24 @@ impl NestLocator<'static> {
         id: super::super::ViewId,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
     ) -> Result<bool, Error> {
-        let source = held
-            .access(self.state())
+        held.access(self.state())
             .expect("original Nest")
-            .view_source(id)?;
-        self.recovery_content(id.memo(), source, held)
+            .original_view(id)?;
+        Ok(self.recovery_ceiling(id.memo(), held)?.is_some())
     }
 
-    pub(crate) fn recovery_content(
+    pub(crate) fn recovery_ceiling(
         self,
         id: MemoId,
-        source: crate::basis::flat::RecoveryWindow,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
-    ) -> Result<bool, Error> {
+    ) -> Result<Option<crate::basis::cell::Rights>, Error> {
         let state = held.access(self.state()).expect("original Nest");
         let map = state.address.memos.original(id)?;
         let Placement::Reserved(span) = map.placement else {
             return Err(Error::State);
         };
+        let bond = state.recovery_for(span)?;
+        let (source, ceiling) = (bond.source, bond.ceiling);
         let (range, target) = (map.range, map.target(&state.view_index));
         let interval = state.address.spans.observe(span)?.range;
         use crate::basis::{flat, pend};
@@ -196,19 +196,20 @@ impl NestLocator<'static> {
             .locate(interval, range.start())
             .ok_or(Error::Scope)?;
         if range != extent.range {
-            return Ok(false);
+            return Ok(None);
         }
         match source
             .validate(held)
+            .and_then(|()| source.check_bound(held, self.slot, span))
             .and_then(|()| source.observe_resident(held, extent.offset, target))
         {
-            Ok(_) => Ok(true),
+            Ok(()) => Ok(Some(ceiling)),
             Err(
                 flat::Error::Scope
                 | flat::Error::Gone
                 | flat::Error::Shut
                 | flat::Error::Pend(pend::Error::Revoked | pend::Error::Exhausted),
-            ) => Ok(false),
+            ) => Ok(None),
             Err(e) => Err(Error::Flat(e)),
         }
     }
