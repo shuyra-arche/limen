@@ -253,9 +253,9 @@ fn transfer(
     let original = owner
         .bind_reserved_requester(view, grants.admin, source, reserve, 1, Fast)
         .unwrap();
-    assert_eq!(original.id(),reserve);
-    assert_eq!(source.association(),Ok(Some(original)));
-    assert_eq!(source.cancel_reservation(reserve),Err(nest::Error::Gone));
+    assert_eq!(original.id(), reserve);
+    assert_eq!(source.association(), Ok(Some(original)));
+    assert_eq!(source.cancel_reservation(reserve), Err(nest::Error::Gone));
     wait(owner, original, source, RequesterProgress::Installed);
     {
         let denied = if read {
@@ -334,8 +334,8 @@ fn transfer(
     }
     retained(owner);
     wait(owner, original, source, RequesterProgress::Returned);
-    assert_eq!(source.association(),Ok(None));
-    assert_eq!(source.begin_unbind(original),Err(nest::Error::Gone));
+    assert_eq!(source.association(), Ok(None));
+    assert_eq!(source.begin_unbind(original), Err(nest::Error::Gone));
     assert_eq!(SUBMISSIONS.load(SeqCst), submissions + 1);
     assert_eq!(
         owner.advance_requester(original, source, Fast),
