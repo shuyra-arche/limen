@@ -12,7 +12,7 @@ use crate::{
 
 use super::{
     Error, NestId,
-    region::{Region, RegionStorage, Regions},
+    region::{RegionStorage, Regions},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,22 +39,15 @@ pub(in crate::basis::nest) enum Source {
     Withdrawn,
 }
 
-struct Span {
+pub(super) struct Span {
     source: Source,
     memo_cursor: usize,
-    id: SpanId,
     range: NestRange,
     map_start: NestAddress,
     // The owning Nest serializes this local gate. Shared authorization
     // dependencies are registered separately against the actual source Pend.
     phase: SpanPhase,
     authorization: Option<RegisteredUse>,
-}
-
-impl Region for Span {
-    fn key(&self) -> Key<NestId> {
-        self.id.0
-    }
 }
 
 impl Ranged for Span {
@@ -65,7 +58,7 @@ impl Ranged for Span {
     }
 }
 
-pub struct SpanStorage<const N: usize>(RegionStorage<Span, N>);
+pub struct SpanStorage<const N: usize>(pub(super) RegionStorage<Span, N>);
 
 impl<const N: usize> SpanStorage<N> {
     pub const fn new() -> Self {
@@ -79,32 +72,14 @@ impl<const N: usize> Default for SpanStorage<N> {
     }
 }
 
-pub(super) struct SpanIndex {
-    regions: Regions<Span>,
-}
-
-impl SpanIndex {
-    pub(super) fn new<const N: usize>(storage: &'static mut SpanStorage<N>) -> Result<Self, Error> {
-        Ok(Self {
-            regions: Regions::new(&mut storage.0)?,
-        })
-    }
-
-    pub(super) fn is_empty(&self) -> bool {
-        self.regions.is_empty()
-    }
-
-    pub(super) fn position(&self, range: NestRange) -> Result<Insertion, Error> {
-        self.regions.position(range)
-    }
-
+impl Regions<Span> {
     pub(crate) fn prepare(
         &self,
         nest: NestId,
         range: NestRange,
     ) -> Result<(Insertion, SpanId), Error> {
         let position = self.position(range)?;
-        let id = SpanId(self.regions.next_key(nest)?);
+        let id = SpanId(self.next_key(nest)?);
         Ok((position, id))
     }
 
@@ -118,13 +93,12 @@ impl SpanIndex {
         let span = Span {
             source: Source::Plain,
             memo_cursor: 0,
-            id,
             range,
             map_start: range.start(),
             phase: SpanPhase::Open,
             authorization,
         };
-        self.regions.publish(position, span);
+        self.insert(id.0, position, span);
     }
 
     pub(crate) fn reserve(&mut self, nest: NestId, range: NestRange) -> Result<SpanId, Error> {
@@ -149,16 +123,12 @@ impl SpanIndex {
         Ok(id)
     }
 
-    pub(super) fn conflict(&self, range: NestRange) -> Option<NestRange> {
-        self.regions.conflict(range)
-    }
-
     fn original(&self, id: SpanId) -> Result<&Span, Error> {
-        self.regions.original(id.0)
+        self.get(id.0)
     }
 
     fn original_mut(&mut self, id: SpanId) -> Result<&mut Span, Error> {
-        self.regions.original_mut(id.0)
+        self.get_mut(id.0)
     }
 
     pub(crate) fn observe(&self, id: SpanId) -> Result<SpanObservation, Error> {
@@ -179,7 +149,7 @@ impl SpanIndex {
     }
 
     pub(in crate::basis::nest) fn containing(&self, address: NestAddress) -> Option<SpanId> {
-        self.regions.containing(address).map(|span| span.id)
+        self.covering(address).map(|(key, _)| SpanId(key))
     }
 
     pub(in crate::basis::nest) fn source(&self, id: SpanId) -> Result<Source, Error> {
@@ -229,7 +199,7 @@ impl SpanIndex {
         if matches!(span.source, Source::Bound(_)) {
             return Err(Error::Busy);
         }
-        self.regions.remove(id.0);
+        self.remove(id.0);
         Ok(())
     }
 
@@ -241,8 +211,8 @@ impl SpanIndex {
     }
 
     pub(crate) fn next_retirement(&mut self) -> Option<(SpanId, SpanPhase, NestRange)> {
-        let span = self.regions.next_retirement()?;
-        Some((span.id, span.phase, span.range))
+        let (key, span) = self.next_region()?;
+        Some((SpanId(key), span.phase, span.range))
     }
 }
 

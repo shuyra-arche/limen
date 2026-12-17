@@ -10,27 +10,41 @@ use crate::utils::{
         space::{Ranged, Space},
     },
 };
-use core::ptr;
 use limen_treaty::model::{NestAddress, NestRange};
 
-pub(super) trait Region: Ranged<Coordinate = NestAddress> {
-    fn key(&self) -> Key<NestId>;
-}
-
+/// One Nest generation owns every live range in this layer. The inner
+/// keys never leave it. Keeping the owner at the layer also lets a retired
+/// Nest return storage without resetting the underlying slot generations.
 pub(super) struct Regions<T: 'static> {
-    space: Space<usize, T>,
+    space: Space<(), T>,
+    owner: Option<NestId>,
     retirement_after: NestAddress,
 }
 
-impl<T: Region> Regions<T> {
+impl<T: Ranged<Coordinate = NestAddress>> Regions<T> {
     pub(super) fn new<const N: usize>(
         storage: &'static mut RegionStorage<T, N>,
     ) -> Result<Self, Error> {
-        let scope = ptr::from_ref(storage).addr();
         Ok(Self {
-            space: Space::new(scope, storage).map_err(|_| Error::Capacity)?,
+            space: Space::new((), storage).map_err(|_| Error::Capacity)?,
+            owner: None,
             retirement_after: NestAddress::new(0),
         })
+    }
+
+    fn key(&self, key: Key<()>) -> Key<NestId> {
+        Key::new(
+            self.owner.expect("occupied layer"),
+            key.slot(),
+            key.generation(),
+        )
+    }
+
+    fn local(&self, id: Key<NestId>) -> Result<Key<()>, Error> {
+        if self.owner != Some(id.scope()) {
+            return Err(Error::Gone);
+        }
+        Ok(Key::new((), id.slot(), id.generation()))
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -41,11 +55,11 @@ impl<T: Region> Regions<T> {
         self.space.records().capacity()
     }
 
-    pub(super) fn published_at(&self, index: usize) -> Option<&T> {
+    pub(super) fn published_at(&self, index: usize) -> Option<(Key<NestId>, &T)> {
         self.space
             .records()
             .published_at(index)
-            .map(|(_, record)| record)
+            .map(|(key, record)| (self.key(key), record))
     }
 
     pub(super) fn position(&self, range: NestRange) -> Result<Insertion, Error> {
@@ -56,26 +70,33 @@ impl<T: Region> Regions<T> {
         self.space.conflict(range)
     }
 
-    pub(super) fn containing(&self, address: NestAddress) -> Option<&T> {
-        self.space.containing(address).map(|(_, record)| record)
+    pub(super) fn covering(&self, address: NestAddress) -> Option<(Key<NestId>, &T)> {
+        self.space
+            .containing(address)
+            .map(|(key, record)| (self.key(key), record))
     }
 
-    pub(super) fn at_or_after(&self, start: NestAddress) -> Option<&T> {
-        self.space.lower_bound(start).map(|(_, record)| record)
+    pub(super) fn at_or_after(&self, start: NestAddress) -> Option<(Key<NestId>, &T)> {
+        self.space
+            .lower_bound(start)
+            .map(|(key, record)| (self.key(key), record))
     }
 
     /// Visit one original record per step. A blocked retirement cannot
     /// starve its successors, even if the tree rotates between steps.
-    pub(super) fn next_retirement(&mut self) -> Option<&T> {
-        let (_, record) = self
+    pub(super) fn next_region(&mut self) -> Option<(Key<NestId>, &T)> {
+        let (key, record) = self
             .space
             .lower_bound(self.retirement_after)
             .or_else(|| self.space.first())?;
         self.retirement_after = record.range().end();
-        Some(record)
+        Some((self.key(key), record))
     }
 
     pub(super) fn next_key(&self, nest: NestId) -> Result<Key<NestId>, Error> {
+        if self.owner.is_some_and(|owner| owner != nest) {
+            return Err(Error::Scope);
+        }
         let key = self
             .space
             .records()
@@ -87,36 +108,25 @@ impl<T: Region> Regions<T> {
         Ok(Key::new(nest, key.slot(), key.generation()))
     }
 
-    // The table has stable storage across Nest generations. Check the
-    // complete Nest identity as well as the original slot and generation.
-    fn local(&self, id: Key<NestId>) -> Key<usize> {
-        Key::new(self.space.records().scope(), id.slot(), id.generation())
+    pub(super) fn get(&self, id: Key<NestId>) -> Result<&T, Error> {
+        self.space.records().get(self.local(id)?).ok_or(Error::Gone)
     }
 
-    pub(super) fn original(&self, id: Key<NestId>) -> Result<&T, Error> {
+    pub(super) fn get_mut(&mut self, id: Key<NestId>) -> Result<&mut T, Error> {
+        self.space.get_mut(self.local(id)?).ok_or(Error::Gone)
+    }
+
+    pub(super) fn insert(&mut self, id: Key<NestId>, position: Insertion, record: T) {
+        assert_eq!(*self.owner.get_or_insert(id.scope()), id.scope());
         self.space
-            .records()
-            .get(self.local(id))
-            .filter(|r| r.key() == id)
-            .ok_or(Error::Gone)
+            .publish(self.local(id).expect("original Nest"), position, record)
     }
 
-    pub(super) fn original_mut(&mut self, id: Key<NestId>) -> Result<&mut T, Error> {
-        let key = self.local(id);
-        self.space
-            .get_mut(key)
-            .filter(|r| r.key() == id)
-            .ok_or(Error::Gone)
-    }
-
-    pub(super) fn publish(&mut self, position: Insertion, record: T) {
-        self.space
-            .publish(self.local(record.key()), position, record)
-    }
-
-    /// The owner checked the exact original and settled its obligations
-    /// under the same uninterrupted Nest Turn.
+    /// Only the last removal releases the layer to a successor Nest.
     pub(super) fn remove(&mut self, id: Key<NestId>) {
-        self.space.remove(self.local(id));
+        self.space.remove(self.local(id).expect("original Nest"));
+        if self.space.is_empty() {
+            self.owner = None;
+        }
     }
 }

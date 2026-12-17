@@ -221,11 +221,11 @@ impl super::super::State {
         range: limen_treaty::model::NestRange,
     ) -> Result<(), Error> {
         self.address.allows_new_effect(range)?;
-        if let Some(memo) = self.address.memos.at(terms.address) {
+        if let Some((id, memo)) = self.address.memos.at(terms.address) {
             if memo.placement != super::super::Placement::Reserved(terms.span)
                 || memo.range != range
                 || !memo.admits_project()
-                || self.at_endpoints(memo.id, terms.deck)?.is_some()
+                || self.at_endpoints(id, terms.deck)?.is_some()
             {
                 return Err(Error::Shut);
             }

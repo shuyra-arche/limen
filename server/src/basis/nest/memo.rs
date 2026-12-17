@@ -2,7 +2,7 @@
 
 use super::{
     Error, MemoRetirement, NestId, NestManagement, NestStorage, Phase, SpanId, ViewId,
-    region::{Region, RegionStorage, Regions},
+    region::{RegionStorage, Regions},
     view::{Members, View},
 };
 use crate::{
@@ -72,11 +72,11 @@ impl super::State {
     }
 
     fn next_span_memo(&mut self, id: SpanId) -> Result<Option<MemoId>, Error> {
-        let records = &self.address.memos.regions;
+        let records = &self.address.memos;
         let slot = self.address.spans.next_memo_slot(id, records.capacity())?;
-        Ok(records
-            .published_at(slot)
-            .and_then(|memo| (memo.placement == Placement::Reserved(id)).then_some(memo.id)))
+        Ok(records.published_at(slot).and_then(|(key, memo)| {
+            (memo.placement == Placement::Reserved(id)).then_some(MemoId(key))
+        }))
     }
 
     pub(crate) fn memo_position(
@@ -98,7 +98,7 @@ impl super::State {
         {
             return Err(Error::Scope);
         }
-        self.address.memos.regions.position(range)
+        self.address.memos.position(range)
     }
 
     pub(crate) fn prepare_memo(&self, deck: super::DeckId) -> Result<ViewId, Error> {
@@ -117,10 +117,10 @@ impl super::State {
         if self.recovered_placement(placement) {
             self.recovery.charge_memo();
         }
-        self.address.memos.regions.publish(
+        self.address.memos.insert(
+            view.id.memo().0,
             position,
             Memo {
-                id: view.id.memo(),
                 placement,
                 range,
                 views: Members::new(),
@@ -187,7 +187,6 @@ pub struct MemoObservation {
 pub(crate) struct Memo {
     pub(super) views: Members<ViewId>,
     gate: ProjectGate,
-    pub(super) id: MemoId,
     pub(crate) placement: Placement,
     pub(crate) range: NestRange,
     pub(crate) retirement: Option<&'static MemoRetirement>,
@@ -262,19 +261,13 @@ impl Memo {
         index.slice(self.views.head().expect("retained Memo has a View"))
     }
 
-    pub(super) fn relation(&self, index: &super::ViewIndex) -> MemoObservation {
+    pub(super) fn relation(&self, id: MemoId, index: &super::ViewIndex) -> MemoObservation {
         MemoObservation {
-            id: self.id,
+            id,
             placement: self.placement,
             range: self.range,
             target: self.target(index),
         }
-    }
-}
-
-impl Region for Memo {
-    fn key(&self) -> Key<NestId> {
-        self.id.0
     }
 }
 
@@ -286,7 +279,7 @@ impl Ranged for Memo {
     }
 }
 
-pub struct MemoStorage<const N: usize>(RegionStorage<Memo, N>);
+pub struct MemoStorage<const N: usize>(pub(super) RegionStorage<Memo, N>);
 
 impl<const N: usize> MemoStorage<N> {
     pub const fn new() -> Self {
@@ -300,57 +293,41 @@ impl<const N: usize> Default for MemoStorage<N> {
     }
 }
 
-pub(super) struct MemoIndex {
-    regions: Regions<Memo>,
-}
-
-impl MemoIndex {
-    pub(super) fn new<const N: usize>(storage: &'static mut MemoStorage<N>) -> Result<Self, Error> {
-        Ok(Self {
-            regions: Regions::new(&mut storage.0)?,
-        })
-    }
-
-    pub(super) fn is_empty(&self) -> bool {
-        self.regions.is_empty()
-    }
-
+impl Regions<Memo> {
     pub(crate) fn close(&mut self, id: MemoId) -> Result<(), Error> {
         self.original_mut(id)?.gate.close();
         Ok(())
     }
 
     pub(crate) fn next_retirement(&mut self) -> Option<MemoId> {
-        self.regions.next_retirement().map(|memo| memo.id)
+        self.next_region().map(|(key, _)| MemoId(key))
     }
 
-    pub(super) fn at(&self, address: NestAddress) -> Option<&Memo> {
-        self.regions.containing(address)
+    pub(super) fn at(&self, address: NestAddress) -> Option<(MemoId, &Memo)> {
+        self.covering(address)
+            .map(|(key, memo)| (MemoId(key), memo))
     }
 
     pub(crate) fn first_in(&self, span: SpanId, range: NestRange) -> Option<MemoId> {
-        let memo = self.regions.at_or_after(range.start())?;
-        (memo.placement == Placement::Reserved(span) && range.covers(memo.range)).then_some(memo.id)
-    }
-
-    pub(super) fn conflict(&self, range: NestRange) -> Option<NestRange> {
-        self.regions.conflict(range)
+        let (key, memo) = self.at_or_after(range.start())?;
+        (memo.placement == Placement::Reserved(span) && range.covers(memo.range))
+            .then_some(MemoId(key))
     }
 
     pub(crate) fn overlaps(&self, range: NestRange) -> bool {
-        self.regions.position(range).is_err()
+        self.position(range).is_err()
     }
 
     fn prepare(&self, nest: NestId) -> Result<MemoId, Error> {
-        self.regions.next_key(nest).map(MemoId)
+        self.next_key(nest).map(MemoId)
     }
 
     pub(crate) fn original(&self, id: MemoId) -> Result<&Memo, Error> {
-        self.regions.original(id.0)
+        self.get(id.0)
     }
 
     pub(crate) fn original_mut(&mut self, id: MemoId) -> Result<&mut Memo, Error> {
-        self.regions.original_mut(id.0)
+        self.get_mut(id.0)
     }
 
     fn settle(&mut self, id: MemoId) -> Placement {
@@ -361,7 +338,7 @@ impl MemoIndex {
             "every original View unlinked"
         );
         let placement = original.placement;
-        self.regions.remove(id.0);
+        self.remove(id.0);
         placement
     }
 }
@@ -376,7 +353,7 @@ impl NestStorage {
                 .address
                 .memos
                 .original(id)?
-                .relation(&state.view_index))
+                .relation(id, &state.view_index))
         })?
     }
 }
@@ -490,7 +467,7 @@ impl crate::basis::nest::NestLocator<'_> {
                 .address
                 .memos
                 .at(address)
-                .map(|memo| memo.relation(&state.view_index)))
+                .map(|(id, memo)| memo.relation(id, &state.view_index)))
         })?
     }
 }

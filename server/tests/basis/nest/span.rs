@@ -1,6 +1,6 @@
 //! A local reservation has one admission gate and retains its identity
 //! and range through settlement.
-use super::{Error, NestId, NestRange, SpanIndex, SpanPhase, SpanStorage};
+use super::{Error, NestId, NestRange, Regions, SpanPhase, SpanStorage};
 use crate::utils::identity::treaty::Generation;
 use limen_treaty::model::NestAddress;
 use std::boxed::Box;
@@ -8,7 +8,7 @@ use std::boxed::Box;
 #[test]
 fn span_shutdown_does_not_release_the_reserved_range() {
     let storage = Box::leak(Box::new(SpanStorage::<1>::new()));
-    let mut spans = SpanIndex::new(storage).unwrap();
+    let mut spans = Regions::new(&mut storage.0).unwrap();
     let nest = NestId {
         scope: 1,
         generation: Generation::FIRST,
@@ -54,7 +54,7 @@ fn span_shutdown_does_not_release_the_reserved_range() {
 fn span_lookup_and_source_withdrawal_preserve_reservation_identity() {
     use super::Source;
     let storage = Box::leak(Box::new(SpanStorage::<3>::new()));
-    let mut spans = SpanIndex::new(storage).unwrap();
+    let mut spans = Regions::new(&mut storage.0).unwrap();
     let nest = NestId {
         scope: 1,
         generation: Generation::FIRST,
@@ -93,7 +93,7 @@ fn span_lookup_and_source_withdrawal_preserve_reservation_identity() {
 
 #[test]
 fn guard_occupies_the_span_but_never_authorizes_a_leaf() {
-    let mut spans = SpanIndex::new(Box::leak(Box::new(SpanStorage::<2>::new()))).unwrap();
+    let mut spans = Regions::new(&mut Box::leak(Box::new(SpanStorage::<2>::new())).0).unwrap();
     let nest = NestId {
         scope: 1,
         generation: Generation::FIRST,
@@ -115,7 +115,7 @@ fn guard_occupies_the_span_but_never_authorizes_a_leaf() {
 
 #[test]
 fn blocked_retirement_keeps_its_range_and_advances_past_reused_slots() {
-    let mut spans = SpanIndex::new(Box::leak(Box::new(SpanStorage::<3>::new()))).unwrap();
+    let mut spans = Regions::new(&mut Box::leak(Box::new(SpanStorage::<3>::new())).0).unwrap();
     let nest = NestId {
         scope: 1,
         generation: Generation::FIRST,
@@ -159,4 +159,44 @@ fn blocked_retirement_keeps_its_range_and_advances_past_reused_slots() {
         spans.settle(id).unwrap();
     }
     assert_eq!(spans.next_retirement(), None);
+}
+
+#[test]
+fn a_layer_can_change_owner_only_after_the_last_original_range_leaves() {
+    let storage = Box::leak(Box::new(SpanStorage::<2>::new()));
+    let mut spans = Regions::new(&mut storage.0).unwrap();
+    let first = NestId {
+        scope: 1,
+        generation: Generation::FIRST,
+    };
+    let next = NestId {
+        generation: Generation::next(Some(first.generation)).unwrap(),
+        ..first
+    };
+    let addr = NestAddress::new;
+    let left = NestRange::new(addr(0), addr(4096)).unwrap();
+    let right = NestRange::new(addr(4096), addr(8192)).unwrap();
+    let original = spans.reserve(first, left).unwrap();
+    spans.close(original).unwrap();
+    assert_eq!(spans.reserve(next, right), Err(Error::Scope));
+    assert_eq!(spans.containing(left.start()), Some(original));
+    spans.settle(original).unwrap();
+    let replacement = spans.reserve(next, left).unwrap();
+    assert_eq!(original.0.slot(), replacement.0.slot());
+    assert_ne!(original.0.generation(), replacement.0.generation());
+    assert_eq!(replacement.0.scope(), next);
+    let foreign = super::SpanId(crate::utils::identity::treaty::Key::new(
+        first,
+        replacement.0.slot(),
+        replacement.0.generation(),
+    ));
+    assert_eq!(spans.close(original), Err(Error::Gone));
+    assert_eq!(spans.close(foreign), Err(Error::Gone));
+    assert_eq!(
+        spans.next_retirement(),
+        Some((replacement, SpanPhase::Open, left))
+    );
+    spans.close(replacement).unwrap();
+    spans.settle(replacement).unwrap();
+    assert!(spans.is_empty());
 }

@@ -354,7 +354,7 @@ impl State {
             return Err(Error::Shut);
         }
         let memo = self.address.memos.original(request.memo)?;
-        let relation = memo.relation(&self.view_index);
+        let relation = memo.relation(request.memo, &self.view_index);
         if !memo.admits_project() {
             return Err(Error::Shut);
         }

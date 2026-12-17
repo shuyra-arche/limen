@@ -7,13 +7,12 @@ use super::{
 use crate::basis::pend::Registration;
 use limen_treaty::model::{NestAddress, NestRange};
 
-use super::memo::MemoIndex;
-use super::span::SpanIndex;
+use super::{memo::Memo, region::Regions, span::Span};
 
 /// All three independent address facts share the original Nest Turn.
 pub(crate) struct Address {
-    pub(super) spans: SpanIndex,
-    pub(super) memos: MemoIndex,
+    pub(super) spans: Regions<Span>,
+    pub(super) memos: Regions<Memo>,
     pub(super) exclusions: &'static mut [Option<Exclusion>],
 }
 
@@ -23,8 +22,8 @@ impl Address {
         memos: &'static mut MemoStorage<M>,
     ) -> Result<Self, Error> {
         Ok(Self {
-            spans: SpanIndex::new(spans)?,
-            memos: MemoIndex::new(memos)?,
+            spans: Regions::new(&mut spans.0)?,
+            memos: Regions::new(&mut memos.0)?,
             exclusions: &mut [],
         })
     }
@@ -68,7 +67,7 @@ impl Address {
     }
 
     pub(crate) fn memo_at(&self, address: NestAddress) -> Option<MemoId> {
-        self.memos.at(address).map(|memo| memo.id)
+        self.memos.at(address).map(|(id, _)| id)
     }
 
     pub(crate) fn memo_range(&self, id: MemoId) -> Result<NestRange, Error> {
