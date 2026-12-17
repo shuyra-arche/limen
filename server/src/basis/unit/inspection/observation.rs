@@ -50,7 +50,7 @@ impl<B, M> Record<B, M> {
         {
             return Err(storage);
         }
-        self.inspection.observers = Positions::supplied(storage.slots());
+        self.inspection.observers = Positions::Supplied(storage.slots());
         Ok(())
     }
 }

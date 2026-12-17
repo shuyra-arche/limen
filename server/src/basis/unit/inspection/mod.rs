@@ -25,7 +25,7 @@ pub type InspectionStorage<const N: usize> = Supply<WeakGrant<UnitPermit>, N>;
 /// independent free chain and tracks capacity without scanning its entries.
 enum Positions<T: 'static, const N: usize> {
     Inline { entries: [Option<T>; N] },
-    Supplied { bank: Slots<T>, available: usize },
+    Supplied(Slots<T>),
 }
 
 impl<T, const N: usize> Positions<T, N> {
@@ -36,22 +36,17 @@ impl<T, const N: usize> Positions<T, N> {
         }
     }
 
-    fn supplied(bank: Slots<T>) -> Self {
-        let available = bank.capacity();
-        Self::Supplied { bank, available }
-    }
-
     fn capacity(&self) -> usize {
         match self {
             Self::Inline { .. } => N,
-            Self::Supplied { bank, .. } => bank.capacity(),
+            Self::Supplied(bank) => bank.capacity(),
         }
     }
 
     fn available(&self) -> usize {
         match self {
             Self::Inline { entries } => entries.iter().filter(|value| value.is_none()).count(),
-            Self::Supplied { available, .. } => *available,
+            Self::Supplied(bank) => bank.capacity() - bank.len(),
         }
     }
 
@@ -64,14 +59,14 @@ impl<T, const N: usize> Positions<T, N> {
             Self::Inline { entries } => {
                 entries.iter().position(Option::is_none).and_then(Slot::new)
             }
-            Self::Supplied { bank, .. } => bank.vacant(),
+            Self::Supplied(bank) => bank.vacant(),
         }
     }
 
     fn at(&self, slot: Slot) -> Option<&T> {
         match self {
             Self::Inline { entries } => entries.get(slot.index())?.as_ref(),
-            Self::Supplied { bank, .. } => bank.at(slot),
+            Self::Supplied(bank) => bank.at(slot),
         }
     }
 
@@ -80,10 +75,7 @@ impl<T, const N: usize> Positions<T, N> {
             Self::Inline { entries } => {
                 assert!(entries[slot.index()].replace(value).is_none());
             }
-            Self::Supplied { bank, available } => {
-                bank.insert(slot, value);
-                *available -= 1;
-            }
+            Self::Supplied(bank) => bank.insert(slot, value),
         }
     }
 
@@ -92,11 +84,7 @@ impl<T, const N: usize> Positions<T, N> {
             Self::Inline { entries } => entries[slot.index()]
                 .take()
                 .expect("original inline position"),
-            Self::Supplied { bank, available } => {
-                let value = bank.remove(slot);
-                *available += 1;
-                value
-            }
+            Self::Supplied(bank) => bank.remove(slot),
         }
     }
 }
@@ -145,7 +133,7 @@ impl<B, M> Record<B, M> {
         {
             return Err(storage);
         }
-        self.inspection.grants = Positions::supplied(storage.slots());
+        self.inspection.grants = Positions::Supplied(storage.slots());
         Ok(())
     }
 }

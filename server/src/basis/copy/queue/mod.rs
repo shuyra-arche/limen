@@ -54,7 +54,6 @@ pub(super) struct State<const N: usize> {
     order: Fifo<Slot>,
     grants: slots::Slots<WeakGrant<Permit>, 4>,
     grant_scan: usize,
-    grant_count: usize,
     bytes: usize,
     scan: usize,
 }
@@ -91,7 +90,6 @@ impl<const N: usize> Queue<N> {
             order: Fifo::new(),
             grants,
             grant_scan: 0,
-            grant_count: 0,
             bytes: 0,
             scan: 0,
         }))
@@ -118,7 +116,6 @@ impl<const N: usize> Queue<N> {
                 state.grants.clear();
             }
             state.grant_scan = 0;
-            state.grant_count = 0;
             state
                 .instance
                 .advance(generation, Some(Lifecycle::Private(limits)));
@@ -204,7 +201,7 @@ impl<const N: usize> State<N> {
         let Some(Lifecycle::Private(limits)) = self.instance.state else {
             unreachable!("preflighted private queue");
         };
-        assert_eq!(self.grant_count, 0);
+        assert!(self.grants.is_empty());
         self.record_grant(holding);
         self.instance.state = Some(Lifecycle::Living(limits));
     }

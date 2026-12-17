@@ -54,8 +54,7 @@ impl<const N: usize> Queue<N> {
                     return Ok::<_, Error>(false);
                 }
                 state.grants.remove(slot);
-                state.grant_count -= 1;
-                if state.grant_count == 0 && state.open().is_ok() {
+                if state.grants.is_empty() && state.open().is_ok() {
                     state.close();
                 }
                 Ok::<_, Error>(true)

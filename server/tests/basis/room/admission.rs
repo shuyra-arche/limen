@@ -34,7 +34,7 @@ fn unit_index_and_free_chain_preserve_exact_identity_and_fifo() {
             .submit(unit, Processors::Any, Class::Ordinary)
             .unwrap();
     }
-    assert_eq!(state.admissions.tree.len(), 7);
+    assert_eq!(state.admissions.entries.len(), 7);
     assert_eq!(
         state.submit(overflow, Processors::Any, Class::Ordinary),
         Err(Error::Capacity)
@@ -59,7 +59,7 @@ fn unit_index_and_free_chain_preserve_exact_identity_and_fifo() {
         state.withdraw_unstarted(unit, original).unwrap();
         assert!(!state.admitted(unit));
     }
-    assert_eq!(state.admissions.tree.len(), 3);
+    assert_eq!(state.admissions.entries.len(), 3);
     assert_eq!(state.check_candidate_ready(stale), Err(Error::Busy));
 
     for (unit, original) in removed {
@@ -95,7 +95,7 @@ fn unit_index_and_free_chain_preserve_exact_identity_and_fifo() {
             .unwrap();
         state.commit_leave(occupied).unwrap();
     }
-    assert_eq!(state.admissions.tree.len(), 0);
+    assert_eq!(state.admissions.entries.len(), 0);
     assert!(state.admissions.tree.is_empty());
     assert_eq!(state.candidate(processor), Ok(None));
 
@@ -132,7 +132,7 @@ fn final_admission_ordinal_does_not_block_original_settlement() {
         Err(Error::IdentityExhausted)
     );
     assert_eq!(state.admissions.entries.vacant(), free);
-    assert_eq!(state.admissions.tree.len(), 1);
+    assert_eq!(state.admissions.entries.len(), 1);
 
     let candidate = state.nominate(processor).unwrap().unwrap();
     let original = state.occupy_candidate(candidate, false).unwrap();

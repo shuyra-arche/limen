@@ -32,7 +32,13 @@ fn verify(tree: &Tree, live: &[bool; 7]) {
     let mut seen = [false; 7];
     walk(tree, tree.root(), None, &mut seen, 0, 7);
     assert_eq!(&seen, live);
-    assert_eq!(tree.length, live.iter().filter(|&&value| value).count());
+    let mut next = tree.first();
+    for (index, _) in live.iter().enumerate().filter(|(_, exists)| **exists) {
+        let node = next.expect("every retained key reachable");
+        assert_eq!(node.index(), index);
+        next = tree.successor(node);
+    }
+    assert!(next.is_none());
     assert_eq!(tree.is_empty(), live.iter().all(|&value| !value));
     assert_eq!(tree.first().map(Slot::index), live.iter().position(|&v| v));
 }

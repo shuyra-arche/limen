@@ -84,6 +84,7 @@ enum Storage<T: 'static, const N: usize> {
 pub(crate) struct Slots<T: 'static, const N: usize = 0> {
     storage: Storage<T, N>,
     free: Option<Slot>,
+    occupied: usize,
 }
 
 impl<T, const N: usize> Slots<T, N> {
@@ -92,6 +93,7 @@ impl<T, const N: usize> Slots<T, N> {
         Self {
             storage: Storage::Supplied(entries),
             free,
+            occupied: 0,
         }
     }
 
@@ -101,6 +103,7 @@ impl<T, const N: usize> Slots<T, N> {
         Self {
             storage: Storage::Embedded(entries),
             free,
+            occupied: 0,
         }
     }
 
@@ -139,6 +142,14 @@ impl<T, const N: usize> Slots<T, N> {
         self.entries().len()
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.occupied
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.occupied == 0
+    }
+
     /// Only after the owner of a weak index has retired. Linear material
     /// cannot be discarded through this operation.
     pub(crate) fn clear(&mut self)
@@ -151,6 +162,7 @@ impl<T, const N: usize> Slots<T, N> {
             free = Slot::new(i);
         }
         self.free = free;
+        self.occupied = 0;
     }
 
     pub(crate) fn vacant(&self) -> Option<Slot> {
@@ -179,6 +191,7 @@ impl<T, const N: usize> Slots<T, N> {
         };
         *entry = Entry::Occupied(value);
         self.free = next;
+        self.occupied += 1;
     }
 
     pub(crate) fn remove(&mut self, slot: Slot) -> T {
@@ -188,6 +201,7 @@ impl<T, const N: usize> Slots<T, N> {
             unreachable!("original occupied position");
         };
         self.free = Some(slot);
+        self.occupied -= 1;
         value
     }
 }

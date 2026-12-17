@@ -53,16 +53,11 @@ pub(crate) struct Insertion(Option<(Slot, Side)>);
 pub(crate) struct Tree {
     root: Option<Slot>,
     links: &'static mut [Link],
-    length: usize,
 }
 
 impl Tree {
     pub(crate) fn new(links: &'static mut [Link]) -> Self {
-        Self {
-            root: None,
-            links,
-            length: 0,
-        }
+        Self { root: None, links }
     }
 
     /// Compare a proposed range with the original node at each visited slot.
@@ -135,7 +130,6 @@ impl Tree {
             }
         }
         self.rebalance(slot);
-        self.length += 1;
     }
 
     fn child(&self, slot: Slot, side: Side) -> Option<Slot> {
@@ -225,12 +219,8 @@ impl Tree {
         self.color(self.root.expect("inserted root"), Color::Black);
     }
 
-    pub(crate) fn len(&self) -> usize {
-        self.length
-    }
-
     pub(crate) fn is_empty(&self) -> bool {
-        self.length == 0
+        self.root.is_none()
     }
 
     pub(crate) fn first(&self) -> Option<Slot> {
@@ -316,7 +306,6 @@ impl Tree {
             }
         }
         self.links[node.index()] = Link::EMPTY;
-        self.length -= 1;
         if !removed_red {
             self.repair(child, hole);
         }

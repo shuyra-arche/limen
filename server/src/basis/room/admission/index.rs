@@ -105,7 +105,7 @@ impl AdmissionStore {
 
 impl RoomState {
     pub(crate) fn boot_admissions(&self) -> usize {
-        self.admissions.tree.len()
+        self.admissions.entries.len()
     }
 
     pub(in crate::basis::room) fn unit_slot(&self, unit: UnitId) -> Option<Slot> {

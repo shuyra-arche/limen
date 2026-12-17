@@ -26,7 +26,7 @@ fn processor_index_reuses_slots_without_reusing_participation_rounds() {
             .participation(processors[i])
             .expect("indexed participant")
     });
-    assert_eq!(state.participants.tree.len(), 4);
+    assert_eq!(state.participants.entries.len(), 4);
     let root = state.participants.tree.root().unwrap();
     let link = state.participants.tree.link(root);
     assert!(link.left.is_some() && link.right.is_some());
@@ -58,7 +58,7 @@ fn processor_index_reuses_slots_without_reusing_participation_rounds() {
         assert_ne!(replacement, previous);
         assert_eq!(state.check_detach(previous, processor), Err(Error::Gone));
     }
-    assert_eq!(state.participants.tree.len(), 4);
+    assert_eq!(state.participants.entries.len(), 4);
 
     let mut maximum = 0;
     for processor in processors {
@@ -96,7 +96,7 @@ fn final_participation_round_can_detach_without_reusing_identity() {
     assert_eq!(state.attach(processor), Err(Error::Busy));
     assert_eq!(state.attach(peer), Err(Error::IdentityExhausted));
     assert_eq!(state.participants.entries.vacant(), free);
-    assert_eq!(state.participants.tree.len(), 1);
+    assert_eq!(state.participants.entries.len(), 1);
 
     assert_eq!(state.begin_detach(original), Ok(None));
     state.check_detach(original, processor).unwrap();

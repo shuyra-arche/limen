@@ -13,12 +13,11 @@ impl<const N: usize> State<N> {
     pub(super) fn record_grant(&mut self, holding: HoldingAccess<Permit>) {
         let slot = self.grants.vacant().expect("prepaid grant");
         self.grants.insert(slot, WeakGrant::new(holding));
-        self.grant_count += 1;
     }
 
     /// Advance past one physical position, even on a hole or a later Busy.
     pub(super) fn grant_candidate(&mut self) -> Option<(Slot, WeakGrant<Permit>)> {
-        if self.grant_count == 0 {
+        if self.grants.is_empty() {
             return None;
         }
         let slot = Slot::new(self.grant_scan).expect("representable grant position");

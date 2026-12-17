@@ -37,11 +37,11 @@ impl GrantIndex {
     }
 
     pub(super) fn len(&self) -> usize {
-        self.tree.len()
+        self.entries.len()
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.tree.is_empty()
+        self.entries.is_empty()
     }
 
     /// The caller has reserved grant capacity and just published a distinct
