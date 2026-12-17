@@ -1,5 +1,6 @@
 //! A source's prepaid links to decisions held by a wait set.
 
+use crate::utils::identity::treaty::{InlineTable, Key};
 use core::{num::NonZeroU64, ptr};
 
 use super::{Member, WaitError};
@@ -15,62 +16,37 @@ pub(crate) struct SourceId {
 
 /// Identifies a link in its original table, independent of the Tock it serves.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct RegistrationId {
-    table: usize,
-    source: SourceId,
-    slot: usize,
-    generation: NonZeroU64,
-}
+pub(crate) struct RegistrationId(Key<(usize, SourceId), NonZeroU64>);
 
 impl RegistrationId {
     pub(crate) fn target(self) -> UseTarget {
-        UseTarget::new::<Self>(
-            self.table,
-            self.source.generation,
-            self.slot,
-            self.generation,
-        )
+        let (table, source) = self.0.scope();
+        UseTarget::new::<Self>(table, source.generation, self.0.slot(), self.0.generation())
     }
 }
 
-enum Slot {
-    Free(Option<usize>),
+/// A private arm and a linked wait without a Pend both lack a grant.
+/// Only the former can roll back. The latter belongs to the Tock.
+enum Link {
     Reserved(Member),
     Linked(Member, Option<RegisteredUse>),
-    Exhausted,
-}
-
-struct Record {
-    generation: NonZeroU64,
-    slot: Slot,
 }
 
 pub(crate) struct Registrations<const N: usize> {
     source: Option<SourceId>,
-    records: [Record; N],
-    unused: usize,
-    free: Option<usize>,
-    count: usize,
+    records: InlineTable<Link, N, NonZeroU64>,
 }
 
 impl<const N: usize> Registrations<N> {
     pub(crate) const fn new() -> Self {
         Self {
             source: None,
-            records: [const {
-                Record {
-                    generation: NonZeroU64::MIN,
-                    slot: Slot::Free(None),
-                }
-            }; N],
-            unused: 0,
-            free: None,
-            count: 0,
+            records: InlineTable::wide(),
         }
     }
 
     pub(crate) fn has_waits(&self) -> bool {
-        self.count != 0
+        !self.records.is_empty()
     }
 
     pub(crate) fn reserve(
@@ -81,114 +57,33 @@ impl<const N: usize> Registrations<N> {
         if self.source.is_some_and(|original| original != source) {
             return Err(WaitError::Gone);
         }
-        let slot = match self.free {
-            Some(slot) => {
-                let Slot::Free(next) = self.records[slot].slot else {
-                    unreachable!("free registration");
-                };
-                self.free = next;
-                slot
-            }
-            None if self.unused < N => {
-                self.unused += 1;
-                self.unused - 1
-            }
-            None if N != 0 && self.count == 0 => return Err(WaitError::IdentityExhausted),
-            None => return Err(WaitError::Capacity),
-        };
+        let key = self.records.next_key().map_err(WaitError::from)?;
+        self.records.publish_next(key, Link::Reserved(member));
         self.source = Some(source);
-        self.count += 1;
-        self.records[slot].slot = Slot::Reserved(member);
-        Ok(RegistrationId {
-            table: ptr::from_ref(self).addr(),
-            source,
-            slot,
-            generation: self.records[slot].generation,
-        })
+        Ok(RegistrationId(
+            key.in_scope((ptr::from_ref(self).addr(), source)),
+        ))
     }
 
-    pub(crate) fn linked_grant(
-        &self,
-        local: RegistrationId,
-        member: Member,
-    ) -> Result<Option<Registration>, WaitError> {
-        let record = self.original(local)?;
-        match &record.slot {
-            Slot::Linked(original, grant) if *original == member => {
-                let locator = grant.as_ref().map(RegisteredUse::locator);
-                if locator.is_some_and(|grant| grant.target() != self.use_target(local)) {
-                    return Err(WaitError::Gone);
-                }
-                Ok(locator)
-            }
-            _ => Err(WaitError::Gone),
-        }
-    }
-
-    fn original(&self, local: RegistrationId) -> Result<&Record, WaitError> {
-        let record = self.records.get(local.slot).ok_or(WaitError::Gone)?;
-        if local.table != ptr::from_ref(self).addr()
-            || self.source != Some(local.source)
-            || local.generation != record.generation
-        {
+    fn original(&self, local: RegistrationId) -> Result<&Link, WaitError> {
+        let (table, source) = local.0.scope();
+        if table != ptr::from_ref(self).addr() || self.source != Some(source) {
             return Err(WaitError::Gone);
         }
-        Ok(record)
+        self.records.get(local.0.local()).ok_or(WaitError::Gone)
     }
 
     fn check_reserved(&self, local: RegistrationId, member: Member) {
         assert!(
-            matches!(self.original(local), Ok(Record { slot: Slot::Reserved(original), .. }) if *original == member)
+            matches!(self.original(local), Ok(Link::Reserved(original)) if *original == member)
         );
     }
 
-    pub(crate) fn use_target(&self, local: RegistrationId) -> UseTarget {
-        self.original(local).expect("original registration");
-        local.target()
-    }
-
-    pub(crate) fn publish(
-        &mut self,
-        local: RegistrationId,
-        member: Member,
-        grant: Option<RegisteredUse>,
-    ) {
-        self.check_reserved(local, member);
-        assert!(
-            grant
-                .as_ref()
-                .is_none_or(|grant| grant.locator().target() == self.use_target(local)),
-            "original registration use target"
-        );
-        self.records[local.slot].slot = Slot::Linked(member, grant);
-    }
-
-    pub(crate) fn rollback(&mut self, local: RegistrationId, member: Member) {
-        self.check_reserved(local, member);
-        self.recycle(local.slot);
-    }
-
-    pub(crate) fn retire(&mut self, local: RegistrationId, member: Member) {
-        self.linked_grant(local, member)
-            .expect("original published registration");
-        self.recycle(local.slot);
-    }
-
-    fn recycle(&mut self, slot: usize) {
-        let record = &mut self.records[slot];
-        record.slot = match record.generation.checked_add(1) {
-            Some(next) => {
-                record.generation = next;
-                Slot::Free(self.free.replace(slot))
-            }
-            None => Slot::Exhausted,
-        };
-        self.release_source();
-    }
-
-    fn release_source(&mut self) {
-        self.count -= 1;
-        if self.count == 0 {
+    fn recycle(&mut self, local: RegistrationId) {
+        self.records
+            .remove_settled(local.0.local())
+            .expect("original registration");
+        if !self.has_waits() {
             self.source = None;
         }
     }
@@ -208,28 +103,49 @@ pub(crate) trait LocalTable {
 }
 
 impl<const N: usize> LocalTable for Registrations<N> {
-    fn use_target(&self, local: RegistrationId) -> UseTarget {
-        self.use_target(local)
-    }
-
     fn linked_grant(
         &self,
         local: RegistrationId,
         member: Member,
     ) -> Result<Option<Registration>, WaitError> {
-        self.linked_grant(local, member)
+        let Link::Linked(original, grant) = self.original(local)? else {
+            return Err(WaitError::Gone);
+        };
+        let locator = grant.as_ref().map(RegisteredUse::locator);
+        if *original != member || locator.is_some_and(|grant| grant.target() != local.target()) {
+            return Err(WaitError::Gone);
+        }
+        Ok(locator)
+    }
+
+    fn use_target(&self, local: RegistrationId) -> UseTarget {
+        self.original(local).expect("original registration");
+        local.target()
     }
 
     fn publish(&mut self, local: RegistrationId, member: Member, grant: Option<RegisteredUse>) {
-        self.publish(local, member, grant);
+        self.check_reserved(local, member);
+        assert!(
+            grant
+                .as_ref()
+                .is_none_or(|grant| grant.locator().target() == local.target()),
+            "original registration use target"
+        );
+        *self
+            .records
+            .get_mut(local.0.local())
+            .expect("original reservation") = Link::Linked(member, grant);
     }
 
     fn rollback(&mut self, local: RegistrationId, member: Member) {
-        self.rollback(local, member);
+        self.check_reserved(local, member);
+        self.recycle(local);
     }
 
     fn retire(&mut self, local: RegistrationId, member: Member) {
-        self.retire(local, member);
+        self.linked_grant(local, member)
+            .expect("original published registration");
+        self.recycle(local);
     }
 }
 

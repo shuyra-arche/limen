@@ -35,12 +35,14 @@ fn first_winner_survives_late_sources_and_waits_for_every_link() {
 #[test]
 fn private_rollback_consumes_even_the_final_generation() {
     let mut decisions = Tocks::<_, 1>::new();
-    decisions.records[0].generation = NonZeroU64::new(u64::MAX - 1).unwrap();
+    decisions
+        .records
+        .next_wide_issue(0, NonZeroU64::new(u64::MAX - 1).unwrap());
     let first = decisions.arm(WaitSetId(1), 1).unwrap();
     decisions.unarm(first, 1).unwrap();
     let last = decisions.arm(WaitSetId(1), 1).unwrap();
     assert_ne!(last, first);
-    assert_eq!(last.generation, NonZeroU64::MAX);
+    assert_eq!(last.0.generation(), NonZeroU64::MAX);
     assert_eq!(decisions.cancel(first, 1), Err(WaitError::Gone));
     decisions.unarm(last, 1).unwrap();
     assert_eq!(

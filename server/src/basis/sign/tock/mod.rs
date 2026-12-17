@@ -1,5 +1,6 @@
 //! A wait set owns the decision, outstanding members and exact retirement.
 
+use crate::utils::identity::treaty::{InlineTable, Key, ReserveError};
 use core::num::NonZeroU64;
 
 mod decision;
@@ -18,19 +19,15 @@ pub(crate) struct WaitSetId(pub(crate) usize);
 
 /// A single decision in its resident wait set.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct TockId {
-    owner: WaitSetId,
-    slot: usize,
-    pub(in crate::basis::sign) generation: NonZeroU64,
-}
+pub(crate) struct TockId(Key<WaitSetId, NonZeroU64>);
 
 impl TockId {
     pub(crate) fn slot(self) -> usize {
-        self.slot
+        self.0.slot()
     }
 
     pub(crate) fn owner(self) -> WaitSetId {
-        self.owner
+        self.0.scope()
     }
 }
 
@@ -50,6 +47,15 @@ pub(crate) enum WaitError {
     State,
 }
 
+impl From<ReserveError> for WaitError {
+    fn from(error: ReserveError) -> Self {
+        match error {
+            ReserveError::IdentityExhausted => Self::IdentityExhausted,
+            ReserveError::Capacity | ReserveError::OutputOccupied => Self::Capacity,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Wait<Target> {
     target: Target,
@@ -66,15 +72,8 @@ impl<Target> Wait<Target> {
     }
 }
 
+// The original position owns this decision until all members settle.
 #[derive(Clone, Copy)]
-enum Slot<Target> {
-    Vacant { next: Option<usize> },
-    Armed(Wait<Target>),
-    Resolved(Wait<Target>, Decision),
-    Retired,
-}
-
-// An exact live observation, not another stored lifecycle.
 enum Live<Target> {
     Armed(Wait<Target>),
     Resolved(Wait<Target>, Decision),
@@ -92,19 +91,14 @@ impl<Target> Live<Target> {
     }
 }
 
-pub(in crate::basis::sign) struct Record<Target> {
-    pub(in crate::basis::sign) generation: NonZeroU64,
-    slot: Slot<Target>,
-}
-
 pub(crate) struct Tocks<Target, const CAPACITY: usize> {
     owner: Option<WaitSetId>,
-    pub(in crate::basis::sign) records: [Record<Target>; CAPACITY],
-    unused: usize,
-    free: Option<usize>,
+    records: InlineTable<Live<Target>, CAPACITY, NonZeroU64>,
+    // Discovery has always swept only the prefix ever issued. A larger
+    // prepaid quota must not delay a single live wait.
+    extent: usize,
     plain_cursor: usize,
     clock_cursor: usize,
-    armed: usize,
     resolved: usize,
     // All finite waits remain reachable from their original service cursor.
     clock: Option<(SignId, usize)>,
@@ -114,31 +108,31 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     pub(crate) const fn new() -> Self {
         Self {
             owner: None,
-            records: [const {
-                Record {
-                    generation: NonZeroU64::MIN,
-                    slot: Slot::Vacant { next: None },
-                }
-            }; CAPACITY],
-            unused: 0,
-            free: None,
+            records: InlineTable::wide(),
+            extent: 0,
             plain_cursor: 0,
             clock_cursor: 0,
-            armed: 0,
             resolved: 0,
             clock: None,
         }
     }
 
     pub(crate) fn arm(&mut self, owner: WaitSetId, target: Target) -> Result<TockId, WaitError> {
-        let slot = self.allocate(owner)?;
-        self.records[slot].slot = Slot::Armed(Wait {
-            target,
-            timing: Timing::Untimed,
-            sources: 0,
-        });
-        self.armed += 1;
-        Ok(self.id(slot))
+        if self.owner.is_some_and(|original| original != owner) {
+            return Err(WaitError::Gone);
+        }
+        let key = self.records.next_key()?;
+        self.records.publish_next(
+            key,
+            Live::Armed(Wait {
+                target,
+                timing: Timing::Untimed,
+                sources: 0,
+            }),
+        );
+        self.extent = self.extent.max(key.slot() + 1);
+        self.owner = Some(owner);
+        Ok(TockId(key.in_scope(owner)))
     }
 
     pub(crate) fn bind_members(&mut self, id: TockId, target: Target, count: u8) {
@@ -148,7 +142,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         assert!(count > 0 && count <= DEADLINE_MEMBER);
         assert_eq!(original.sources, 0);
         original.sources = u32::MAX >> (DEADLINE_MEMBER - count);
-        self.records[id.slot].slot = Slot::Armed(original);
+        self.update(id, Live::Armed(original));
     }
 
     pub(crate) fn includes(&self, member: Member, target: Target) -> Result<bool, WaitError> {
@@ -167,7 +161,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         let source = 1_u32 << member.index;
         assert_ne!(original.sources & source, 0);
         original.sources &= !source;
-        self.records[member.wait.slot].slot = Slot::Resolved(original, result);
+        self.update(member.wait, Live::Resolved(original, result));
     }
 
     pub(crate) fn decision(
@@ -199,17 +193,19 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     }
 
     fn original(&self, id: TockId, target: Target) -> Result<Live<Target>, WaitError> {
-        let record = self.records.get(id.slot).ok_or(WaitError::Gone)?;
-        if Some(id.owner()) != self.owner || id.generation != record.generation {
+        if Some(id.owner()) != self.owner {
             return Err(WaitError::Gone);
         }
-        match record.slot {
-            Slot::Armed(original) if target == original.target => Ok(Live::Armed(original)),
-            Slot::Resolved(original, decision) if target == original.target => {
-                Ok(Live::Resolved(original, decision))
-            }
-            _ => Err(WaitError::Gone),
-        }
+        self.records
+            .get(id.0.local())
+            .filter(|live| live.wait().target == target)
+            .copied()
+            .ok_or(WaitError::Gone)
+    }
+
+    fn update(&mut self, id: TockId, live: Live<Target>) {
+        assert_eq!(self.owner, Some(id.owner()));
+        *self.records.get_mut(id.0.local()).expect("original Tock") = live;
     }
 
     /// Validate the original live registration before committing its Unit's End.
@@ -229,10 +225,9 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         ) {
             return Err(WaitError::State);
         }
-        self.armed -= 1;
         // Preparation already consumed this identity; rollback cannot
         // allow a delayed candidate to resolve a later wait.
-        self.recycle(id.slot);
+        self.recycle(id);
         Ok(())
     }
 
@@ -242,8 +237,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         match original {
             Live::Resolved(_, winner) => winner,
             Live::Armed(wait) => {
-                self.records[id.slot].slot = Slot::Resolved(wait, candidate);
-                self.armed -= 1;
+                self.update(id, Live::Resolved(wait, candidate));
                 self.resolved += 1;
                 candidate
             }
@@ -262,10 +256,13 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     }
 
     pub(crate) fn has_waits(&self) -> bool {
-        self.armed != 0 || self.resolved != 0
+        !self.records.is_empty()
     }
 
-    fn clear_owner(&mut self) {
+    fn recycle(&mut self, id: TockId) {
+        self.records
+            .remove_settled(id.0.local())
+            .expect("original Tock");
         if !self.has_waits() {
             self.owner = None;
         }
@@ -288,7 +285,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
             }
         }
         self.resolved -= 1;
-        self.recycle(id.slot);
+        self.recycle(id);
         Ok(())
     }
 }

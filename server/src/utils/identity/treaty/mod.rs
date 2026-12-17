@@ -1,6 +1,10 @@
 //! Scoped identities and linear admission, lookup and settlement.
 
-use core::{mem, num::NonZeroU32};
+use core::{
+    fmt::Debug,
+    mem,
+    num::{NonZeroU32, NonZeroU64},
+};
 
 pub(crate) use super::position::{LocalPosition, Outcome, Use, release_reader, retain_reader};
 use super::table::{Entries, State, Table};
@@ -90,15 +94,50 @@ impl TryFrom<core::num::NonZeroU64> for Generation {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Key<Scope> {
-    scope: Scope,
-    slot: Slot,
-    generation: Generation,
+/// These two identity formats have different exhaustion boundaries.
+/// A local clock or wait set must keep its machine-word position and
+/// nonzero 64-bit generation. Compact coordinates retain both 32-bit limits.
+pub(crate) trait Stamp: Copy + Eq + Debug {
+    type Index: Copy + Eq + Debug + Into<usize>;
+    const LAST: Self;
+    fn position(index: usize) -> Option<Self::Index>;
+    fn next(previous: Option<Self>) -> Option<Self>;
 }
 
-impl<Scope: Copy> Key<Scope> {
-    pub(crate) const fn new(scope: Scope, slot: Slot, generation: Generation) -> Self {
+impl Stamp for Generation {
+    type Index = Slot;
+    const LAST: Self = Generation::LAST;
+    fn position(index: usize) -> Option<Self::Index> {
+        Slot::new(index)
+    }
+    fn next(previous: Option<Self>) -> Option<Self> {
+        Generation::next(previous)
+    }
+}
+
+impl Stamp for NonZeroU64 {
+    type Index = usize;
+    const LAST: Self = NonZeroU64::MAX;
+    fn position(index: usize) -> Option<Self::Index> {
+        Some(index)
+    }
+    fn next(previous: Option<Self>) -> Option<Self> {
+        match previous {
+            Some(last) => last.checked_add(1),
+            None => Some(NonZeroU64::MIN),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Key<Scope, G: Stamp = Generation> {
+    scope: Scope,
+    slot: G::Index,
+    generation: G,
+}
+
+impl<Scope: Copy, G: Stamp> Key<Scope, G> {
+    pub(crate) const fn new(scope: Scope, slot: G::Index, generation: G) -> Self {
         Self {
             scope,
             slot,
@@ -108,7 +147,7 @@ impl<Scope: Copy> Key<Scope> {
 
     /// The owner must validate the original namespace, or keep it with
     /// this local position when storing a result past that owner's exit.
-    pub(crate) fn local(self) -> Key<()> {
+    pub(crate) fn local(self) -> Key<(), G> {
         Key::new((), self.slot, self.generation)
     }
 
@@ -116,39 +155,39 @@ impl<Scope: Copy> Key<Scope> {
         self.scope
     }
 
-    pub(crate) fn slot(self) -> Slot {
+    pub(crate) fn slot(self) -> G::Index {
         self.slot
     }
 
-    pub(crate) fn generation(self) -> Generation {
+    pub(crate) fn generation(self) -> G {
         self.generation
     }
 }
 
-impl Key<()> {
+impl<G: Stamp> Key<(), G> {
     /// Attach the namespace established by the enclosing owner. A local
     /// position alone is never evidence that the caller holds that owner.
-    pub(crate) fn in_scope<S: Copy>(self, scope: S) -> Key<S> {
+    pub(crate) fn in_scope<S: Copy>(self, scope: S) -> Key<S, G> {
         Key::new(scope, self.slot, self.generation)
     }
 }
 
 #[derive(Debug)]
 #[must_use = "the owner must publish or cancel this reservation"]
-pub(crate) struct Reservation<Scope>(pub(super) Key<Scope>);
+pub(crate) struct Reservation<Scope, G: Stamp = Generation>(pub(super) Key<Scope, G>);
 
-impl<Scope: Copy> Reservation<Scope> {
-    pub(crate) fn key(&self) -> Key<Scope> {
+impl<Scope: Copy, G: Stamp> Reservation<Scope, G> {
+    pub(crate) fn key(&self) -> Key<Scope, G> {
         self.0
     }
 }
 
 #[derive(Debug)]
 #[must_use = "the owner must settle and release this slot"]
-pub(crate) struct Reclamation<Scope>(pub(super) Key<Scope>);
+pub(crate) struct Reclamation<Scope, G: Stamp = Generation>(pub(super) Key<Scope, G>);
 
-impl<Scope: Copy> Reclamation<Scope> {
-    pub(crate) fn key(&self) -> Key<Scope> {
+impl<Scope: Copy, G: Stamp> Reclamation<Scope, G> {
+    pub(crate) fn key(&self) -> Key<Scope, G> {
         self.0
     }
 }
@@ -229,7 +268,32 @@ impl<Scope: Copy + Eq, T, Storage: Entries<Record = T>> Table<Scope, Storage> {
         }
         head
     }
+}
 
+impl<T, const N: usize> InlineTable<T, N, NonZeroU64> {
+    /// The wide format admits every array position without narrowing.
+    pub(crate) const fn wide() -> Self {
+        let mut entries = [const { Entry::<T, NonZeroU64>::EMPTY }; N];
+        let mut free = None;
+        let mut index = N;
+        while index > 0 {
+            index -= 1;
+            let State::Free { next } = &mut entries[index].state else {
+                panic!("fresh generation storage");
+            };
+            *next = free;
+            free = Some(index);
+        }
+        Self {
+            scope: (),
+            entries,
+            free,
+            occupied: 0,
+        }
+    }
+}
+
+impl<Scope: Copy + Eq, T, G: Stamp, Storage: Entries<G, Record = T>> Table<Scope, Storage, G> {
     /// Local namespace for index lookups. Owners still check the original
     /// external identity before accepting a record.
     pub(crate) fn scope(&self) -> Scope {
@@ -253,21 +317,21 @@ impl<Scope: Copy + Eq, T, Storage: Entries<Record = T>> Table<Scope, Storage> {
                 generation: None,
                 state: State::Free { next: free },
             };
-            free = Some(Slot::new(index).expect("table capacity checked"));
+            free = Some(G::position(index).expect("table capacity checked"));
         }
         self.free = free;
         self.scope = scope;
         Ok(())
     }
 
-    pub(crate) fn reserve(&mut self) -> Result<Reservation<Scope>, ReserveError> {
+    pub(crate) fn reserve(&mut self) -> Result<Reservation<Scope, G>, ReserveError> {
         let slot = self.free.ok_or_else(|| self.unavailable())?;
         Ok(self.reserve_front(slot))
     }
 
     /// Observe the exact next identity while the original protection stays
     /// held. No reservation is consumed until the caller commits.
-    pub(crate) fn next_key(&self) -> Result<Key<Scope>, ReserveError> {
+    pub(crate) fn next_key(&self) -> Result<Key<Scope, G>, ReserveError> {
         let slot = self.free.ok_or_else(|| self.unavailable())?;
         let (_, generation) = self.free_entry(slot);
         Ok(Key::new(self.scope, slot, generation))
@@ -276,7 +340,7 @@ impl<Scope: Copy + Eq, T, Storage: Entries<Record = T>> Table<Scope, Storage> {
     /// Publish a preflighted position under uninterrupted owner protection.
     /// The free head must still be exactly the observed key. No private
     /// reservation crosses the operation or survives an assertion failure.
-    pub(crate) fn publish_next(&mut self, key: Key<Scope>, value: T) {
+    pub(crate) fn publish_next(&mut self, key: Key<Scope, G>, value: T) {
         assert!(self.next_key() == Ok(key), "preflighted position");
         let reservation = self.reserve_front(key.slot());
         assert!(self.publish(reservation, value).is_ok());
@@ -299,7 +363,7 @@ impl<Scope: Copy + Eq, T, Storage: Entries<Record = T>> Table<Scope, Storage> {
     /// the same joint protection across the checks and commits.
     pub(crate) fn check_reserve_many(
         &self,
-        output: &[Option<Reservation<Scope>>],
+        output: &[Option<Reservation<Scope, G>>],
     ) -> Result<(), ReserveError> {
         self.check_reserve(output.len())?;
         if output.iter().any(Option::is_some) {
@@ -310,7 +374,7 @@ impl<Scope: Copy + Eq, T, Storage: Entries<Record = T>> Table<Scope, Storage> {
 
     pub(crate) fn reserve_many(
         &mut self,
-        output: &mut [Option<Reservation<Scope>>],
+        output: &mut [Option<Reservation<Scope, G>>],
     ) -> Result<(), ReserveError> {
         self.check_reserve_many(output)?;
         for place in output {
@@ -322,9 +386,9 @@ impl<Scope: Copy + Eq, T, Storage: Entries<Record = T>> Table<Scope, Storage> {
 
     pub(crate) fn publish(
         &mut self,
-        reservation: Reservation<Scope>,
+        reservation: Reservation<Scope, G>,
         value: T,
-    ) -> Result<Key<Scope>, (Reservation<Scope>, T, KeyError)> {
+    ) -> Result<Key<Scope, G>, (Reservation<Scope, G>, T, KeyError)> {
         let key = reservation.key();
         match self.locate(key) {
             Ok(index) if matches!(self.entries.as_ref()[index].state, State::Reserved) => {
@@ -341,8 +405,8 @@ impl<Scope: Copy + Eq, T, Storage: Entries<Record = T>> Table<Scope, Storage> {
     #[allow(dead_code)]
     pub(crate) fn cancel(
         &mut self,
-        reservation: Reservation<Scope>,
-    ) -> Result<Reclamation<Scope>, (Reservation<Scope>, KeyError)> {
+        reservation: Reservation<Scope, G>,
+    ) -> Result<Reclamation<Scope, G>, (Reservation<Scope, G>, KeyError)> {
         let key = reservation.key();
         match self.locate(key) {
             Ok(index) if matches!(self.entries.as_ref()[index].state, State::Reserved) => {
@@ -354,7 +418,7 @@ impl<Scope: Copy + Eq, T, Storage: Entries<Record = T>> Table<Scope, Storage> {
         }
     }
 
-    pub(crate) fn get(&self, key: Key<Scope>) -> Option<&T> {
+    pub(crate) fn get(&self, key: Key<Scope, G>) -> Option<&T> {
         let index = self.locate(key).ok()?;
         match &self.entries.as_ref()[index].state {
             State::Published(value) => Some(value),
@@ -377,17 +441,17 @@ impl<Scope: Copy + Eq, T, Storage: Entries<Record = T>> Table<Scope, Storage> {
         self.entries.as_ref().len()
     }
 
-    pub(crate) fn published_at(&self, index: usize) -> Option<(Key<Scope>, &T)> {
+    pub(crate) fn published_at(&self, index: usize) -> Option<(Key<Scope, G>, &T)> {
         let entry = self.entries.as_ref().get(index)?;
         let State::Published(value) = &entry.state else {
             return None;
         };
         let generation = entry.generation.expect("published slots have a generation");
-        let slot = Slot::new(index).expect("table capacity checked");
+        let slot = G::position(index).expect("table capacity checked");
         Some((Key::new(self.scope, slot, generation), value))
     }
 
-    pub(crate) fn get_mut(&mut self, key: Key<Scope>) -> Option<&mut T> {
+    pub(crate) fn get_mut(&mut self, key: Key<Scope, G>) -> Option<&mut T> {
         let index = self.locate(key).ok()?;
         match &mut self.entries.as_mut()[index].state {
             State::Published(value) => Some(value),
@@ -396,7 +460,7 @@ impl<Scope: Copy + Eq, T, Storage: Entries<Record = T>> Table<Scope, Storage> {
     }
 
     /// Close ordinary lookup. The entry retains the original value and duties.
-    pub(crate) fn detach(&mut self, key: Key<Scope>) -> Result<(), KeyError> {
+    pub(crate) fn detach(&mut self, key: Key<Scope, G>) -> Result<(), KeyError> {
         let index = self.locate(key)?;
         let state = &mut self.entries.as_mut()[index].state;
         if !matches!(state, State::Published(_)) {
@@ -411,7 +475,10 @@ impl<Scope: Copy + Eq, T, Storage: Entries<Record = T>> Table<Scope, Storage> {
 
     /// The owner checks that external borrowers are gone and can take over the
     /// value. Fixed objects with external borrows must use a stable locator as T.
-    pub(crate) fn reclaim(&mut self, key: Key<Scope>) -> Result<(Reclamation<Scope>, T), KeyError> {
+    pub(crate) fn reclaim(
+        &mut self,
+        key: Key<Scope, G>,
+    ) -> Result<(Reclamation<Scope, G>, T), KeyError> {
         let index = self.locate(key)?;
         let state = &mut self.entries.as_mut()[index].state;
         if !matches!(state, State::Detached(_)) {
@@ -426,7 +493,7 @@ impl<Scope: Copy + Eq, T, Storage: Entries<Record = T>> Table<Scope, Storage> {
     /// For an already settled record, close lookup and return its position
     /// in one uninterrupted owner operation. An asynchronous exit must use
     /// detach, reclaim and release separately.
-    pub(crate) fn remove_settled(&mut self, key: Key<Scope>) -> Result<T, KeyError> {
+    pub(crate) fn remove_settled(&mut self, key: Key<Scope, G>) -> Result<T, KeyError> {
         self.detach(key)?;
         let (duty, record) = self.reclaim(key).expect("just detached");
         assert!(self.release(duty).is_ok(), "original settled position");
@@ -436,8 +503,8 @@ impl<Scope: Copy + Eq, T, Storage: Entries<Record = T>> Table<Scope, Storage> {
     /// Release after the owner settles the original preparation or object.
     pub(crate) fn release(
         &mut self,
-        reclamation: Reclamation<Scope>,
-    ) -> Result<(), (Reclamation<Scope>, KeyError)> {
+        reclamation: Reclamation<Scope, G>,
+    ) -> Result<(), (Reclamation<Scope, G>, KeyError)> {
         let key = reclamation.key();
         let index = match self.locate(key) {
             Ok(index) => index,
@@ -448,7 +515,7 @@ impl<Scope: Copy + Eq, T, Storage: Entries<Record = T>> Table<Scope, Storage> {
             return Err((reclamation, KeyError::WrongState));
         }
         self.occupied = self.occupied.checked_sub(1).expect("original position");
-        if key.generation().exhausted() {
+        if key.generation() == G::LAST {
             entry.state = State::Retired;
         } else {
             entry.state = State::Free { next: self.free };

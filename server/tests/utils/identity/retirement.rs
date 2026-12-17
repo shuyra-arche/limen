@@ -19,6 +19,15 @@ impl<Scope: Copy + Eq, Storage: super::super::Entries> super::super::Table<Scope
     }
 }
 
+impl<T, const N: usize> super::super::InlineTable<T, N, core::num::NonZeroU64> {
+    pub(crate) fn next_wide_issue(&mut self, index: usize, next: core::num::NonZeroU64) {
+        let entry = &mut self.entries[index];
+        assert!(matches!(entry.state, State::Free { .. }));
+        assert!(entry.generation.is_none_or(|issued| issued < next));
+        entry.generation = core::num::NonZeroU64::new(next.get() - 1);
+    }
+}
+
 #[test]
 fn maximum_generation_can_settle_while_the_rest_of_the_table_is_full() {
     let mut entries = [const { Entry::EMPTY }; 2];

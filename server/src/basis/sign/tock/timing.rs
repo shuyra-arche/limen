@@ -1,5 +1,5 @@
 //! Relation to the original deadline entry; the deadline index owns its actual slot.
-use super::{Decision, Live, Slot, TockId, Tocks, WaitError, WaitOutcome};
+use super::{Decision, Live, TockId, Tocks, WaitError, WaitOutcome};
 use crate::basis::sign::{SignId, deadlines::DeadlineId};
 
 /// The original finite comparison in its clock owner's shared deadline index.
@@ -44,7 +44,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         let (_, registrations) = self.clock.get_or_insert((deadline.sign, 0));
         *registrations += 1;
         observation.timing = Timing::Registered(deadline);
-        self.records[id.slot].slot = Slot::Armed(observation);
+        self.update(id, Live::Armed(observation));
         Ok(())
     }
 
@@ -110,7 +110,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
             return Err(WaitError::Gone);
         }
         observation.timing = Timing::Cleared(deadline.sign);
-        self.records[id.slot].slot = Slot::Resolved(observation, outcome);
+        self.update(id, Live::Resolved(observation, outcome));
         Ok(())
     }
 }

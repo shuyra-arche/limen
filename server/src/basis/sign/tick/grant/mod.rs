@@ -6,7 +6,7 @@ use core::{mem::MaybeUninit, num::NonZeroU64};
 /// Only this authority owner can construct a checked child admission.
 pub(in crate::basis) struct DeriveSeal(());
 
-use super::{Level, Member, RegistrationId, Source, State, Tick, TickError, TickId};
+use super::{Level, LocalTable, Member, RegistrationId, Source, State, Tick, TickError, TickId};
 use crate::{
     basis::pend::{self, BranchRevoker, HoldingAccess, HoldingSlot, PendPool},
     utils::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock},

@@ -1,4 +1,4 @@
-use super::{State, TickError, WaitOutcome};
+use super::{LocalTable, State, TickError, WaitOutcome};
 use crate::basis::sign::{Member, Tocks, WaitError, WaitSetId};
 
 #[test]
