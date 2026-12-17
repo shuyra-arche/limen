@@ -139,17 +139,16 @@ impl RoomState {
         Ok(())
     }
 
-    fn call_placement(&self, call: Occupancy) -> Result<Placement, Error> {
-        let entry = self
-            .admissions
-            .get(self.admission_slot(call.unit(), call.admission())?);
+    fn call_placement(&self, call: Occupancy) -> Result<(Slot, Placement), Error> {
+        let slot = self.admission_slot(call.unit(), call.admission())?;
+        let entry = self.admissions.get(slot);
         if entry.placement.park() != Some((call, Park::Call)) {
             return Err(Error::Gone);
         }
         if entry.gate != Gate::Opened {
             return Err(Error::Busy);
         }
-        Ok(entry.placement)
+        Ok((slot, entry.placement))
     }
 
     /// A published Call can acquire an observation while its owner is
@@ -159,17 +158,22 @@ impl RoomState {
     }
 
     pub(crate) fn call_departed(&self, call: Occupancy) -> Result<(), Error> {
-        if !matches!(self.call_placement(call)?, Placement::Waiting { .. }) {
+        self.departed_call_slot(call).map(|_| ())
+    }
+
+    fn departed_call_slot(&self, call: Occupancy) -> Result<Slot, Error> {
+        let (slot, Placement::Waiting { .. }) = self.call_placement(call)? else {
             return Err(Error::Busy);
-        }
-        Ok(())
+        };
+        Ok(slot)
     }
 
     pub(crate) fn withdraw_call(&mut self, call: Occupancy) -> Result<(), Error> {
-        self.call_departed(call)?;
-        let slot = self.admission_slot(call.unit(), call.admission())?;
-        self.admissions.get_mut(slot).gate = Gate::Closed;
-        self.settle_call(call)
+        // The original Call already left the processor. Removing its admission
+        // in the same Turn closes reentry without a separate gate transition.
+        let slot = self.departed_call_slot(call)?;
+        self.release_admission(slot);
+        Ok(())
     }
 
     pub(crate) fn settle_call(&mut self, call: Occupancy) -> Result<(), Error> {
@@ -177,18 +181,7 @@ impl RoomState {
     }
 
     pub(crate) fn ready_after(&self, original: Occupancy) -> bool {
-        self.ready_successor(original).is_some()
-    }
-
-    fn ready_successor(&self, original: Occupancy) -> Option<(Slot, super::super::OccupancyId)> {
-        let slot = self
-            .admission_slot(original.unit, original.admission)
-            .ok()?;
-        let entry = self.admissions.get(slot);
-        let Placement::Ready(ready) = entry.placement else {
-            return None;
-        };
-        (Some(ready.id.0) == original.id.0.checked_add(1)).then_some((slot, ready.id))
+        self.ready_successor(original).is_ok()
     }
 
     /// A previously woken fault lost its eligibility before the next entry.
@@ -198,7 +191,7 @@ impl RoomState {
         original: Occupancy,
         tock: DeadlineId,
     ) -> Result<(), Error> {
-        let (slot, next) = self.ready_successor(original).ok_or(Error::Gone)?;
+        let (slot, next) = self.ready_successor(original).map_err(|_| Error::Gone)?;
         self.unlink_ready(slot);
         let admission = self.admissions.get_mut(slot);
         admission.placement = Placement::Waiting {

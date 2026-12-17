@@ -3,7 +3,7 @@
 /// Only the actual issuer may create an independent root.
 pub(in crate::basis) struct IssueSeal(());
 
-use super::{End, Error, Pool, PoolState, UnitCustody, UnitId};
+use super::{Custody, End, Error, Pool, PoolState, UnitCustody, UnitId};
 use crate::basis::pend::Derivation;
 use crate::{
     basis::{
@@ -287,7 +287,9 @@ impl PublishedUnit {
                     .unit();
                 Ok::<_, Error>((
                     unit,
-                    held.access(&pool.state).expect("Unit owner").reap(unit),
+                    held.access(&pool.state)
+                        .expect("Unit owner")
+                        .reap(unit, Custody::Delegated),
                 ))
             })?
         };

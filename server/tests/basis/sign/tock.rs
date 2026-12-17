@@ -270,6 +270,49 @@ fn source_or_cancellation_winner_keeps_original_deadline_until_cleanup() {
 }
 
 #[test]
+fn all_sources_and_the_deadline_settle_independently_of_the_winner() {
+    for deadline_first in [false, true] {
+        let mut waits = Tocks::<_, 1>::new();
+        let mut deadlines = Deadlines::<_, 1>::new();
+        let wait = waits.arm(WaitSetId(1), 5).unwrap();
+        let deadline = ObservationDeadline {
+            sign: SignId(1),
+            registration: deadlines.arm(wait, 40).unwrap(),
+            count: 40,
+        };
+        waits.bind_members(wait, 5, 32);
+        waits.bind_deadline(wait, 5, deadline).unwrap();
+        let last = Member { wait, index: 31 };
+        let timer = Member { wait, index: 32 };
+        waits.select_member(last, 5, WaitOutcome::Event).unwrap();
+        assert_eq!(deadlines.discover_due(40, 1), 1);
+        assert_eq!(waits.expire(wait, 5, deadline, 40), Ok(WaitOutcome::Event));
+        let (winner, settled) = waits.decision(wait, 5).unwrap().unwrap();
+        assert_eq!(winner.source, Some(31));
+        assert!(!settled);
+        for index in 0..31 {
+            waits.release_member(Member { wait, index }, 5);
+        }
+        for clear_timer in [deadline_first, !deadline_first] {
+            assert_eq!(waits.retire(wait, 5), Err(WaitError::State));
+            assert_eq!(waits.decision(wait, 5), Ok(Some((winner, false))));
+            if clear_timer {
+                deadlines.withdraw(deadline.registration, wait).unwrap();
+                waits.clear_deadline(wait, 5, deadline).unwrap();
+            } else {
+                waits.release_member(last, 5);
+            }
+            assert_eq!(waits.service_clock(wait, 5), Ok(Some(deadline.sign)));
+        }
+        assert_eq!(waits.includes(last, 5), Ok(false));
+        assert_eq!(waits.includes(timer, 5), Ok(false));
+        assert_eq!(waits.decision(wait, 5), Ok(Some((winner, true))));
+        waits.retire(wait, 5).unwrap();
+        assert_eq!(waits.clock(), None);
+    }
+}
+
+#[test]
 fn a_clock_services_pure_deadlines_alongside_one_wait_set_at_a_time() {
     let mut deadlines = Deadlines::<_, 4>::new();
     let mut decisions = Tocks::<u8, 2>::new();

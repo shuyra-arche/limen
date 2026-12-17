@@ -187,6 +187,10 @@ fn recoverable_dispatch_reserves_the_next_occupancy_before_running() {
 
     let candidate = state.nominate(processor).unwrap().unwrap();
     assert_eq!(
+        state.prepare_occupancy(candidate),
+        Err(Error::IdentityExhausted)
+    );
+    assert_eq!(
         state.occupy_candidate(candidate, true),
         Err(Error::IdentityExhausted)
     );
@@ -390,6 +394,8 @@ fn fault_rearm_requires_the_immediate_ready_successor() {
         .unwrap();
     let original = pending.commit();
     assert!(!state.ready_after(first));
+    assert_eq!(state.check_ready_after(first), Err(Error::Busy));
+    assert_eq!(state.rearm_after(first, original), Err(Error::Gone));
     state.commit_leave(first).unwrap();
     state.settle_timeout(first, original).unwrap();
     assert!(state.ready_after(first));
@@ -409,6 +415,7 @@ fn fault_rearm_requires_the_immediate_ready_successor() {
         .unwrap();
     state.commit_leave(second).unwrap();
     assert!(!state.ready_after(first));
+    assert_eq!(state.check_ready_after(first), Err(Error::Gone));
     assert_eq!(state.rearm_after(first, original), Err(Error::Gone));
     let refused = {
         let pending = deadlines.reserve(first, 300).unwrap();
@@ -488,7 +495,14 @@ fn withdrawn_preparation_spends_identity_but_not_first_entry() {
     assert_eq!(next.admission(), prepared.admission());
     assert_eq!(next.processor(), prepared.processor());
     assert_ne!(next.id, prepared.id);
+    assert_eq!(state.arm_prepared(prepared), Err(Error::Gone));
+    assert_eq!(state.withdraw_prepared(prepared), Err(Error::Gone));
+    let participant = state.participation(processor).unwrap();
+    assert_eq!(state.begin_detach(participant), Ok(Some(next)));
+    assert_eq!(state.arm_prepared(next), Err(Error::Busy));
     state.withdraw_prepared(next).unwrap();
+    assert_eq!(state.begin_detach(participant), Ok(None));
+    assert_eq!(state.ready_started(unit, admission), Ok(false));
     state.withdraw_unstarted(unit, admission).unwrap();
 }
 
@@ -553,6 +567,8 @@ fn a_call_can_arm_before_departure_but_only_its_own_wait_can_settle() {
     assert_eq!(state.withdraw_call(original), Err(Error::Gone));
     assert_eq!(state.call_departed(next), Ok(()));
     state.withdraw_call(next).unwrap();
+    assert_eq!(state.withdraw_call(next), Err(Error::Gone));
+    assert_eq!(state.settle_call(next), Err(Error::Gone));
     assert!(!state.admitted(unit));
     assert!(state.nominate(processor).unwrap().is_none());
 }

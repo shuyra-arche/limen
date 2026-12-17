@@ -1,5 +1,7 @@
 //! The actual resident Unit slots and their independent material supply.
-use super::{Error, KernelProfile, Record, RecordState, Scope, Unit, UnitId};
+use super::{
+    Custody, End, Error, Execution, KernelProfile, Record, RecordState, Scope, Unit, UnitId,
+};
 use crate::utils::{identity::treaty::Slot, sync::treaty::TurnLock};
 use core::num::NonZeroU64;
 
@@ -166,9 +168,30 @@ impl<Binding: 'static, Material: 'static, Supply> PoolState<Binding, Material, S
         Ok(record)
     }
 
+    /// Both the pool and a delegated custodian must qualify the same
+    /// generation, terminal state and remaining obligations before reuse.
+    pub(super) fn reap(&mut self, id: UnitId, custody: Custody) -> Result<End, Error> {
+        let record = self.exact(id)?;
+        let unit = record.unit()?;
+        let Execution::Released(end) = unit.execution else {
+            return Err(Error::NotEnded);
+        };
+        if unit.custody != custody {
+            return Err(Error::Custody);
+        }
+        if !record.members.is_empty() {
+            return Err(Error::MembersRemaining);
+        }
+        if record.inspection.retained() {
+            return Err(Error::Inspected);
+        }
+        self.release_slot(id);
+        Ok(end)
+    }
+
     /// Return an already settled original slot. Cancel and Reap share the
     /// same generation-retirement rule; neither rolls a generation back.
-    pub(super) fn release_slot(&mut self, id: UnitId) {
+    fn release_slot(&mut self, id: UnitId) {
         let record = &mut self.records[id.slot()];
         assert_eq!(record.generation, Some(id.generation));
         if id.generation.get() == u64::MAX {

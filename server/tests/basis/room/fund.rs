@@ -106,6 +106,8 @@ fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
     );
 
     assert_eq!(state.check_unfunded(first), Err(Error::Unsupported));
+    assert_eq!(state.arm_prepared(first), Err(Error::Unsupported));
+    assert_eq!(state.withdraw_prepared(first), Err(Error::Unsupported));
     assert_eq!(state.advance_period(processor, fund, key), Err(Error::Busy));
 
     // A rejected logical settlement must not acknowledge either placement or
