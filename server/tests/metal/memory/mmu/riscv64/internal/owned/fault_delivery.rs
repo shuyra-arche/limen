@@ -436,12 +436,18 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
                 .acquire(|state| assert!(state.replace(call).is_none()))
                 .unwrap();
         }
-        Step::Delivery(deck, permit, supplies) => super::routed::delivery::check(
-            exec,
-            slot.execution_binding(deck).unwrap(),
-            permit,
-            supplies,
-        ),
+        Step::Delivery(deck, permit, supplies) => {
+            use super::shared_peers;
+            super::routed::delivery::check(
+                exec,
+                slot.execution_binding(deck).unwrap(),
+                permit,
+                supplies,
+            );
+            // The remaining peer has no part in either User's translation.
+            // Confirm it still has no root before resuming the pager cases.
+            shared_peers::advance(1, shared_peers::Step::CallsReturned);
+        }
         Step::FinishPageableCall => PAGEABLE_CALL
             .acquire(Option::take)
             .unwrap()

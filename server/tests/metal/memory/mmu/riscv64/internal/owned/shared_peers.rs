@@ -50,6 +50,9 @@ pub(super) enum Step {
     Unmap,
     Withdraw,
     DeckInstalled,
+    SenderInstalled,
+    CallsReturned,
+    SenderRetired,
     DeckRetired,
     DeckReassigned,
     ClaimReplacement,
@@ -188,6 +191,7 @@ fn start_dispatcher(control: metal::memory::mmu::treaty::LocalContext<'static>) 
 fn dispatch(slot: &'static DeckSlot) -> ! {
     let rendezvous = &SIGNALS[0];
     other_deck::run(slot);
+    rendezvous.confirm_bare(Step::SenderRetired);
     rendezvous.confirm_bare(Step::DeckRetired);
     take_deck(rendezvous, slot);
     loop {
@@ -241,8 +245,8 @@ pub(super) fn advance(index: usize, step: Step) {
     wait(rendezvous, step);
 }
 
-// Both harts must be Bare at each boundary. The first installs and
-// returns the sender Deck between DeckInstalled and DeckRetired.
+// Both harts must be Bare at each joint boundary. Only the idle hart
+// can confirm Bare while the other dispatcher holds the sender Deck.
 pub(super) fn check_bare(step: Step) {
     advance(0, step);
     advance(1, step);
@@ -322,6 +326,9 @@ fn worker(hart: usize, argument: usize) -> ! {
         drop(installation);
         start_dispatcher(control);
     }
+    rendezvous.confirm_bare(Step::SenderInstalled);
+    rendezvous.confirm_bare(Step::CallsReturned);
+    rendezvous.confirm_bare(Step::SenderRetired);
     rendezvous.confirm_bare(Step::DeckRetired);
     {
         rendezvous.confirm_bare(Step::DeckReassigned);
