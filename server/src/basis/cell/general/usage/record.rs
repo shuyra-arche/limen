@@ -1,6 +1,6 @@
-//! The general issued/adopted Use state; Table and Care supply their own state.
+//! Terms and current endpoint of a general Cell access.
 use crate::basis::cell::{
-    ByteRange, CellPermit, Error, Rights, Use, UseConsumer, UseReceiver, UseRecord, fmt, ptr,
+    ByteRange, CellPermit, Error, Rights, UseConsumer, UseReceiver, fmt, ptr,
 };
 use crate::basis::pend::HoldingAccess;
 
@@ -26,7 +26,15 @@ impl fmt::Debug for UseState {
     }
 }
 
-impl UseRecord<UseState> {
+/// Its identity comes from the enclosing Cell and the original table entry.
+#[derive(Debug)]
+pub(in crate::basis::cell) struct UseRecord {
+    pub(super) range: ByteRange,
+    pub(super) rights: Rights,
+    pub(super) state: UseState,
+}
+
+impl UseRecord {
     pub(super) fn narrow(&mut self) -> Result<(), Error> {
         if !matches!(self.rights, Rights::READ_WRITE | Rights::READ_EXECUTE) {
             return Err(Error::Access);
@@ -35,12 +43,7 @@ impl UseRecord<UseState> {
         Ok(())
     }
 
-    pub(in crate::basis::cell) fn check_consumer(
-        &self,
-        access: &Use,
-        consumer: UseConsumer,
-    ) -> Result<(), Error> {
-        self.check(access)?;
+    pub(super) fn check_consumer(&self, consumer: UseConsumer) -> Result<(), Error> {
         match self.state {
             UseState::Adopted(original) if original == consumer => Ok(()),
             UseState::Adopted(_) => Err(Error::Scope),
@@ -48,29 +51,26 @@ impl UseRecord<UseState> {
         }
     }
 
-    pub(in crate::basis::cell) fn adopt_general(
+    pub(super) fn adopt(
         &mut self,
-        access: &Use,
         receiver: &UseReceiver,
         source: HoldingAccess<CellPermit>,
         range: ByteRange,
         rights: Rights,
         consumer: UseConsumer,
     ) -> Result<(), Error> {
-        self.check_issued_general(access, receiver, source, range, rights)?;
+        self.check_issued(receiver, source, range, rights)?;
         self.state = UseState::Adopted(consumer);
         Ok(())
     }
 
-    pub(in crate::basis::cell) fn check_issued_general(
+    pub(super) fn check_issued(
         &self,
-        access: &Use,
         receiver: &UseReceiver,
         source: HoldingAccess<CellPermit>,
         range: ByteRange,
         rights: Rights,
     ) -> Result<(), Error> {
-        self.check(access)?;
         let UseState::Issued {
             receiver: original_receiver,
             source: original_source,

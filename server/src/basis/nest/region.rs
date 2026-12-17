@@ -30,11 +30,7 @@ impl<T: Ranged<Coordinate = NestAddress>> Regions<T> {
     }
 
     fn key(&self, key: Key<()>) -> Key<NestId> {
-        Key::new(
-            self.owner.expect("occupied layer"),
-            key.slot(),
-            key.generation(),
-        )
+        key.in_scope(self.owner.expect("occupied layer"))
     }
 
     fn local(&self, id: Key<NestId>) -> Result<Key<()>, Error> {
@@ -102,7 +98,7 @@ impl<T: Ranged<Coordinate = NestAddress>> Regions<T> {
                 ReserveError::IdentityExhausted => Error::Exhausted,
                 _ => Error::Capacity,
             })?;
-        Ok(Key::new(nest, key.slot(), key.generation()))
+        Ok(key.in_scope(nest))
     }
 
     pub(super) fn get(&self, id: Key<NestId>) -> Result<&T, Error> {

@@ -119,6 +119,14 @@ impl<Scope: Copy> Key<Scope> {
     }
 }
 
+impl Key<()> {
+    /// Attach the namespace established by the enclosing owner. A local
+    /// position alone is never evidence that the caller holds that owner.
+    pub(crate) fn in_scope<S: Copy>(self, scope: S) -> Key<S> {
+        Key::new(scope, self.slot, self.generation)
+    }
+}
+
 #[derive(Debug)]
 #[must_use = "the owner must publish or cancel this reservation"]
 pub(crate) struct Reservation<Scope>(pub(super) Key<Scope>);

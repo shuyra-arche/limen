@@ -1,5 +1,5 @@
-//! Physical access identities, phases and general access records.
-use super::super::{ByteRange, CellId, Error, Key, Rights, Use, pend};
+//! Physical access identities and phases.
+use super::super::{CellId, Key, pend};
 
 /// Identifies one registered use in an exact Cell instance, not a permit
 /// or the identity of the owner that consumes the use.
@@ -30,38 +30,4 @@ pub struct UseConsumer(pub(crate) pend::UseTarget);
 pub(in crate::basis::cell) enum UsePhase {
     Issued,
     Adopted,
-}
-
-#[derive(Debug)]
-pub(in crate::basis::cell) struct UseRecord<S> {
-    pub(in crate::basis::cell) id: UseId,
-    pub(in crate::basis::cell) range: ByteRange,
-    pub(in crate::basis::cell) rights: Rights,
-    pub(in crate::basis::cell) state: S,
-}
-
-impl<S> UseRecord<S> {
-    pub(in crate::basis::cell) fn prepare(
-        id: UseId,
-        range: ByteRange,
-        rights: Rights,
-        state: S,
-    ) -> (Self, Use) {
-        (
-            Self {
-                id,
-                range,
-                rights,
-                state,
-            },
-            Use { id },
-        )
-    }
-
-    pub(in crate::basis::cell) fn check(&self, access: &Use) -> Result<(), Error> {
-        if access.id != self.id {
-            return Err(Error::Scope);
-        }
-        Ok(())
-    }
 }

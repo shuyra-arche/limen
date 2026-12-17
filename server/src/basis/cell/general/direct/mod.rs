@@ -241,7 +241,7 @@ impl ByteRequest {
             };
             let registration = control_use.publish(held);
             let physical = physical_use.publish(held);
-            let access = AdoptedUse::direct(cell.slot(), access, audience, physical);
+            let access = AdoptedUse::direct(cell, access, audience, physical);
             *held.access(&self.state).expect("byte request") = Position::Pending(Pending {
                 access,
                 registration,

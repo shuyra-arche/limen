@@ -22,7 +22,7 @@ impl DeckId {
     }
 
     pub(crate) fn at(nest: NestId, position: Key<()>) -> Self {
-        Self(Key::new(nest, position.slot(), position.generation()))
+        Self(position.in_scope(nest))
     }
 
     pub fn nest(self) -> NestId {

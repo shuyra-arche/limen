@@ -170,12 +170,6 @@ pub(crate) struct Cell {
     returning: Option<&'static CellReturn>,
 }
 
-/// Linear evidence of the registered use, independent of its issuing permit.
-#[must_use]
-pub(crate) struct Use {
-    id: UseId,
-}
-
 impl CellLocator {
     pub(in crate::basis) fn slot(self) -> &'static CellStorage {
         self.slot
@@ -241,8 +235,6 @@ use general::GeneralPublication;
 pub(in crate::basis) use general::care::CareExit;
 pub use general::care::{CareId, CareMode, CareObservation, CarePhase};
 use general::usage::GeneralUses;
-#[cfg(test)]
-use general::usage::UseState;
 pub(crate) use general::usage::{AdoptedUse, UseCandidate};
 pub use general::usage::{UseCursor, UseDiscovery, UseReceiver, UseStorage};
 pub use general::{CellObject, CellPublicationId, CellReturn, PreparedCell, PrivateCell, direct};
@@ -250,8 +242,8 @@ pub(in crate::basis) use general::{InitializedCell, IssueSeal, care, conversion}
 
 mod usage;
 pub(crate) use usage::Audience;
+use usage::UsePhase;
 pub use usage::{UseConsumer, UseId, UseRequest};
-use usage::{UsePhase, UseRecord};
 
 #[cfg(test)]
 #[path = "../../../tests/basis/cell.rs"]

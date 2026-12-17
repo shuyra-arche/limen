@@ -86,11 +86,7 @@ pub(in crate::basis) struct AdoptedUse {
 
 impl IssuedUse {
     pub(in crate::basis) fn id(&self) -> UseId {
-        UseId(Key::new(
-            self.spec.round.cell,
-            self.key.slot(),
-            self.key.generation(),
-        ))
+        UseId(self.key.in_scope(self.spec.round.cell))
     }
 
     pub(in crate::basis) fn spec(&self) -> AccessSpec {

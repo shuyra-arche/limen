@@ -1,23 +1,18 @@
 //! Prepaid receiver of one revocable general access preparation.
+use super::Use;
 use crate::basis::cell::{Audience, CellPermit, UseRequest};
 use crate::basis::cell::{
-    CellLocator, CellStorage, Error, GeneralMaterial, TurnAccess, TurnLock, TurnMode, TurnPlan,
-    TurnWorkspace, Use, UseId,
+    CellLocator, Error, GeneralMaterial, TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
+    UseId,
 };
 use crate::basis::pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess};
 use metal::model::ByteRange;
-
-pub(in crate::basis::cell) struct Preparation {
-    pub(in crate::basis::cell) audience: Audience,
-    pub(in crate::basis::cell) slot: &'static CellStorage,
-    pub(in crate::basis::cell) access: Use,
-}
 
 /// Actual durable receiving position for one general prepared access. The
 /// original Cell and this receiver jointly publish and cancel its linear
 /// credential. The Cell's Issued record retains the exact source locator.
 /// An observed UseId grants no right to adopt the preparation.
-pub struct UseReceiver(pub(in crate::basis::cell) TurnLock<Option<Preparation>>);
+pub struct UseReceiver(pub(super) TurnLock<Option<Use>>);
 
 impl UseReceiver {
     pub const fn new() -> Self {
@@ -85,7 +80,7 @@ impl UseReceiver {
         let id = cell.id();
         source.check_access(held, id, slot, range, request)?;
         cell.check_open(held)?;
-        let access = {
+        let key = {
             let mut locked = slot.locked(held);
             let general = cell.state(&mut locked)?.general_mut()?;
             if !matches!(
@@ -94,23 +89,21 @@ impl UseReceiver {
             ) {
                 return Err(Error::Access);
             }
-            general
-                .uses
-                .prepare(id, range, request.rights, self, source)?
+            general.uses.prepare(range, request.rights, self, source)?
         };
-        let id = access.id;
-        *held.access(&self.0).expect("original access receiver") = Some(Preparation {
+        let access = Use {
             slot,
+            generation: id.generation,
+            key,
             audience,
-            access,
-        });
+        };
+        let id = access.id();
+        *held.access(&self.0).expect("original access receiver") = Some(access);
         Ok(id)
     }
 
     pub fn observe(&self) -> Result<Option<UseId>, Error> {
-        Ok(self
-            .0
-            .acquire(|state| state.as_ref().map(|p| p.access.id))?)
+        Ok(self.0.acquire(|state| state.as_ref().map(Use::id))?)
     }
 
     /// Cancel only the exact unaccepted preparation. Revocation and release
@@ -119,7 +112,7 @@ impl UseReceiver {
         let slot = self.0.acquire(|state| {
             state
                 .as_ref()
-                .filter(|p| p.access.id == id)
+                .filter(|p| p.id() == id)
                 .map(|p| p.slot)
                 .ok_or(Error::Scope)
         })??;
@@ -131,19 +124,12 @@ impl UseReceiver {
             let (preparation, locked) = slot.together(held, &self.0);
             let original = preparation
                 .as_ref()
-                .filter(|p| p.access.id == id)
+                .filter(|p| p.id() == id)
                 .ok_or(Error::Scope)?;
-            let cell = id.0.scope();
-            let state = locked.state;
-            if !core::ptr::eq(slot, original.slot)
-                || cell.slot != core::ptr::from_ref(slot).addr()
-                || state.generation != Some(cell.generation)
-            {
-                return Err(Error::Scope);
-            }
-            let slot = state.general_mut()?;
+            let key = original.position(&locked)?;
+            let slot = locked.state.general_mut()?;
             slot.record()?;
-            slot.uses.cancel(&original.access, self)?;
+            slot.uses.cancel(key, self)?;
             *preparation = None;
             Ok(())
         })?

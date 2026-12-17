@@ -10,18 +10,11 @@ impl AdoptedUse {
         held: &'a mut crate::basis::cell::CellTurn<'_>,
         owner: UseConsumer,
         extent: PhysicalRange,
-    ) -> Result<&'a crate::basis::cell::UseRecord<super::super::record::UseState>, Error> {
-        if !ptr::eq(held.slot, self.slot) {
-            return Err(Error::Scope);
-        }
-        let state = &mut *held.state;
-        let id = self.access.id;
-        if state.generation != Some(id.0.scope().generation) {
-            return Err(Error::Scope);
-        }
-        let slot = state.general_mut()?;
+    ) -> Result<&'a super::super::UseRecord, Error> {
+        let key = self.access.position(held)?;
+        let slot = held.state.general_mut()?;
         let base = slot.record()?.plot.physical().start();
-        let record = slot.uses.accepted(&self.access, owner)?;
+        let record = slot.uses.accepted(key, owner)?;
         if physical(base, record.range)? != extent {
             return Err(Error::Scope);
         }
@@ -44,7 +37,7 @@ impl AdoptedUse {
             return Err(Error::Access);
         }
         if let Some(input) = replacement
-            && (!ptr::eq(self.slot, input.slot)
+            && (!ptr::eq(self.slot(), input.slot)
                 || self.id().0.scope() != input.id.0.scope()
                 || self.id() == input.id
                 || record.range != input.range
@@ -63,7 +56,13 @@ impl AdoptedUse {
         extent: PhysicalRange,
     ) -> Result<(), Error> {
         self.original_locked(held, owner, extent)?;
-        held.state.general_mut()?.uses.narrow(self.id())
+        held.state
+            .general_mut()?
+            .uses
+            .entries
+            .get_mut(self.access.key)
+            .ok_or(Error::Scope)?
+            .narrow()
     }
 
     fn check_pair(
@@ -73,7 +72,7 @@ impl AdoptedUse {
         replacement: &Self,
         extent: PhysicalRange,
     ) -> Result<Rights, Error> {
-        if !ptr::eq(self.slot, replacement.slot)
+        if !ptr::eq(self.slot(), replacement.slot())
             || self.id().0.scope() != replacement.id().0.scope()
             || self.id() == replacement.id()
         {
@@ -92,12 +91,12 @@ impl AdoptedUse {
     }
 
     fn settle(&self, held: &mut crate::basis::cell::CellTurn<'_>) {
-        let id = self.access.id;
+        let key = self.access.position(held).expect("validated Cell");
         let store = held
             .state
             .general_mut()
             .expect("validated general access store");
-        store.uses.settle(id);
+        store.uses.settle(key);
     }
 
     /// Settle the old access after the consumer installs its replacement.

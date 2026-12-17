@@ -128,21 +128,15 @@ impl UseCursor {
         if next >= store.capacity() {
             return Ok(Position::End);
         }
-        let Some((key, record)) = store.published_at(next) else {
+        let Some((key, record)) = store.entries.published_at(next) else {
             return Ok(Position::Empty);
         };
-        if record.id.0.scope() != self.cell()
-            || record.id.0.slot() != key.slot()
-            || record.id.0.generation() != key.generation()
-        {
-            return Err(Error::Scope);
-        }
+        // next() checked both the enclosing slot and the Cell generation
+        // under this protection. The table supplies the original use key.
+        let access = UseId(key.in_scope(self.cell()));
         match record.state {
-            UseState::Issued { receiver, .. } => Ok(Position::Prepared(receiver, record.id)),
-            UseState::Adopted(consumer) => Ok(Position::Accepted {
-                consumer,
-                access: record.id,
-            }),
+            UseState::Issued { receiver, .. } => Ok(Position::Prepared(receiver, access)),
+            UseState::Adopted(consumer) => Ok(Position::Accepted { consumer, access }),
         }
     }
 

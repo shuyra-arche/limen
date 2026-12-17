@@ -144,10 +144,6 @@ fn instance(generation: Generation) -> CellId {
     }
 }
 
-fn access_id(cell: CellId) -> UseId {
-    UseId(Key::new(cell, Slot::new(0).unwrap(), Generation::FIRST))
-}
-
 #[test]
 fn prepared_access_is_not_an_accepted_access() {
     std::thread::spawn(|| {
@@ -160,52 +156,43 @@ fn prepared_access_is_not_an_accepted_access() {
         let b = fixture.grant(funding.supply);
         let source = a.1;
         let other_source = b.1;
-        let cell = fixture.id;
+        let mut store = GeneralUses::new(Box::leak(Box::new(UseStorage::<1>::new()))).unwrap();
         let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
-        let prepared = UseState::Issued {
-            receiver: &FIRST,
-            source,
-        };
         let consumer = consumer();
         let rights = Rights::READ_WRITE;
-        let (mut record, access) = UseRecord::prepare(access_id(cell), range, rights, prepared);
+        let key = store.prepare(range, rights, &FIRST, source).unwrap();
         let wrong = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2048)).unwrap();
 
-        assert_eq!(record.check_consumer(&access, consumer), Err(Error::Access));
-        assert_eq!(
-            record.adopt_general(&access, &FIRST, source, wrong, rights, consumer),
-            Err(Error::Scope)
-        );
-        assert_eq!(
-            record.adopt_general(&access, &FIRST, source, range, Rights::READ, consumer),
-            Err(Error::Scope)
-        );
-        assert_eq!(
-            record.adopt_general(&access, &SECOND, source, range, rights, consumer),
-            Err(Error::Scope)
-        );
-        assert_eq!(record.check_consumer(&access, consumer), Err(Error::Access));
-        assert_eq!(
-            record.adopt_general(&access, &FIRST, other_source, range, rights, consumer),
-            Err(Error::Scope)
-        );
-        assert_eq!(
-            record.adopt_general(&access, &FIRST, source, range, rights, consumer),
-            Ok(())
-        );
-        assert_eq!(record.check_consumer(&access, consumer), Ok(()));
+        assert_eq!(store.accepted(key, consumer).err(), Some(Error::Access));
+        for (receiver, grant, bytes, ceiling) in [
+            (&FIRST, source, wrong, rights),
+            (&FIRST, source, range, Rights::READ),
+            (&SECOND, source, range, rights),
+            (&FIRST, other_source, range, rights),
+        ] {
+            assert_eq!(
+                store.accept(key, receiver, grant, bytes, ceiling, consumer, false),
+                Err(Error::Scope)
+            );
+            assert_eq!(store.accepted(key, consumer).err(), Some(Error::Access));
+        }
+        store
+            .accept(key, &FIRST, source, range, rights, consumer, false)
+            .unwrap();
         let other = UseConsumer(pend::UseTarget::new::<CellId>(
             2,
             Generation::FIRST,
             Slot::new(0).unwrap(),
             Generation::FIRST,
         ));
-        assert_eq!(record.check_consumer(&access, other), Err(Error::Scope));
-        assert_eq!(record.check_consumer(&access, consumer), Ok(()));
+        assert_eq!(store.accepted(key, other).err(), Some(Error::Scope));
+        assert!(store.accepted(key, consumer).is_ok());
         assert_eq!(
-            record.adopt_general(&access, &FIRST, source, range, rights, consumer),
+            store.accept(key, &FIRST, source, range, rights, consumer, false),
             Err(Error::Access)
         );
+        store.settle(key);
+        assert_eq!(store.accepted(key, consumer).err(), Some(Error::Scope));
         fixture.finish(&[a, b]);
         funding.finish();
         assert_eq!(allowance.balance(), Ok(before));
@@ -227,48 +214,80 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         let first = fixture.id;
         let physical = fixture.physical;
         let allocation = fixture.allocation;
-        let source = old_grant.1;
         let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
-        let prepared = UseState::Issued {
-            receiver: &FIRST,
-            source,
-        };
-        let consumer = consumer();
-        let rights = Rights::READ_WRITE;
-        let (mut old, original) = UseRecord::prepare(access_id(first), range, rights, prepared);
-        old.adopt_general(&original, &FIRST, source, range, rights, consumer)
+        let receiver = Box::leak(Box::new(UseReceiver::new()));
+        let original = receiver
+            .prepare(
+                old_grant.1,
+                range,
+                UseRequest::for_direct_bytes(fixture.consumer, Rights::READ),
+                TurnMode::Fast,
+            )
             .unwrap();
-
+        assert_eq!(original.cell(), first);
+        receiver.cancel(original, TurnMode::Fast).unwrap();
         fixture.finish(&[old_grant]);
+
         let fixture = Fixture::publish(slot, &allowance);
         let new_grant = fixture.grant(funding.supply);
         let next = fixture.id;
         assert_ne!(first, next);
         assert_ne!(allocation, fixture.allocation);
         assert_eq!(physical, fixture.physical);
-        let source = new_grant.1;
-        let prepared = UseState::Issued {
-            receiver: &FIRST,
-            source,
-        };
-        let (mut record, current) = UseRecord::prepare(access_id(next), range, rights, prepared);
-        assert_ne!(current.id, original.id);
-        assert_eq!(
-            record.adopt_general(&original, &FIRST, source, range, rights, consumer),
-            Err(Error::Scope)
-        );
-        assert_eq!(
-            record.check_consumer(&current, consumer),
-            Err(Error::Access)
-        );
-        record
-            .adopt_general(&current, &FIRST, source, range, rights, consumer)
+        let current = receiver
+            .prepare(
+                new_grant.1,
+                range,
+                UseRequest::for_direct_bytes(fixture.consumer, Rights::READ),
+                TurnMode::Fast,
+            )
             .unwrap();
-        assert_eq!(
-            record.check_consumer(&original, consumer),
-            Err(Error::Scope)
-        );
-        assert_eq!(record.check_consumer(&current, consumer), Ok(()));
+        assert_eq!(current.cell(), next);
+        assert_eq!(current.0.slot(), original.0.slot());
+        assert_ne!(current.0.generation(), original.0.generation());
+        // Hold either the local key or the enclosing instance fixed. Neither
+        // an obsolete generation nor another Cell may resolve or cancel it.
+        let foreign = CellId {
+            slot: ptr::from_ref(ordinary_slot()).addr(),
+            ..next
+        };
+        for stale in [
+            original,
+            UseId(Key::new(first, current.0.slot(), current.0.generation())),
+            UseId(Key::new(foreign, current.0.slot(), current.0.generation())),
+            UseId(Key::new(next, current.0.slot(), original.0.generation())),
+        ] {
+            assert!(matches!(receiver.discover_access(stale), Err(Error::Scope)));
+            assert_eq!(receiver.cancel(stale, TurnMode::Fast), Err(Error::Scope));
+            assert_eq!(receiver.observe(), Ok(Some(current)));
+        }
+        let candidate = receiver.discover_access(current).unwrap();
+        let mut workspace = TurnWorkspace::<{ 2 + pend::HOLDING_TURNS }>::new();
+        let mut pins = [const { None }; pend::HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
+        candidate.plan_access(&mut plan).unwrap();
+        plan.acquire(TurnMode::Fast, |held| {
+            let owner = current.consumer::<ByteRequest>();
+            let accepted = candidate.accept(held, owner, candidate.audience).unwrap();
+            assert_eq!(accepted.id(), current);
+            let mut cell = slot.locked(held);
+            assert_eq!(
+                accepted.finish_locked(
+                    &mut cell,
+                    original.consumer::<ByteRequest>(),
+                    physical,
+                    Rights::READ,
+                    None
+                ),
+                Err(Error::Scope)
+            );
+            accepted
+                .finish_locked(&mut cell, owner, physical, Rights::READ, None)
+                .unwrap();
+            accepted.registration().unregister(held).unwrap();
+        })
+        .unwrap();
+        assert_eq!(receiver.observe(), Ok(None));
         fixture.finish(&[new_grant]);
         funding.finish();
         assert_eq!(allowance.balance(), Ok(before));
@@ -291,49 +310,49 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
         let cell = fixture.id;
         let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
         let rights = Rights::READ;
-        let first = store.prepare(cell, range, rights, &FIRST, source).unwrap();
+        let first = store.prepare(range, rights, &FIRST, source).unwrap();
         assert_eq!(store.direct_position(cell), Err(Error::Occupied));
-        let second = store.prepare(cell, range, rights, &SECOND, source).unwrap();
+        let second = store.prepare(range, rights, &SECOND, source).unwrap();
         assert_eq!(
-            store.accept(&first, &FIRST, source, range, rights, consumer(), true),
+            store.accept(first, &FIRST, source, range, rights, consumer(), true),
             Err(Error::Occupied)
         );
-        store.cancel(&second, &SECOND).unwrap();
+        store.cancel(second, &SECOND).unwrap();
         assert_eq!(
-            store.accept(&first, &SECOND, source, range, rights, consumer(), true),
+            store.accept(first, &SECOND, source, range, rights, consumer(), true),
             Err(Error::Scope)
         );
-        let next = store.prepare(cell, range, rights, &SECOND, source).unwrap();
-        store.cancel(&next, &SECOND).unwrap();
+        let next = store.prepare(range, rights, &SECOND, source).unwrap();
+        store.cancel(next, &SECOND).unwrap();
         store
-            .accept(&first, &FIRST, source, range, rights, consumer(), true)
+            .accept(first, &FIRST, source, range, rights, consumer(), true)
             .unwrap();
-        assert_eq!(store.cancel(&first, &FIRST), Err(Error::Scope));
-        assert_eq!(store.cancel(&second, &SECOND), Err(Error::Scope));
+        assert_eq!(store.cancel(first, &FIRST), Err(Error::Scope));
+        assert_eq!(store.cancel(second, &SECOND), Err(Error::Scope));
         assert!(matches!(
-            store.prepare(cell, range, rights, &SECOND, source),
+            store.prepare(range, rights, &SECOND, source),
             Err(Error::Occupied)
         ));
         assert_eq!(store.direct_position(cell), Err(Error::Occupied));
-        store.settle(first.id);
+        store.settle(first);
         assert!(store.is_empty());
-        let next = store.prepare(cell, range, rights, &SECOND, source).unwrap();
-        assert_ne!(first.id, next.id);
-        assert!(matches!(store.cancel(&first, &FIRST), Err(Error::Scope)));
+        let next = store.prepare(range, rights, &SECOND, source).unwrap();
+        assert_ne!(first, next);
+        assert!(matches!(store.cancel(first, &FIRST), Err(Error::Scope)));
         store
-            .accept(&next, &SECOND, source, range, rights, consumer(), false)
+            .accept(next, &SECOND, source, range, rights, consumer(), false)
             .unwrap();
-        let another = store.prepare(cell, range, rights, &FIRST, source).unwrap();
-        store.cancel(&another, &FIRST).unwrap();
-        store.settle(next.id);
+        let another = store.prepare(range, rights, &FIRST, source).unwrap();
+        store.cancel(another, &FIRST).unwrap();
+        store.settle(next);
         assert!(store.is_empty());
 
         let direct = store.direct_position(cell).unwrap();
-        assert_ne!(direct, next.id);
+        assert_ne!(direct, UseId(next.in_scope(cell)));
         let adopted = store.publish_direct(direct, range, rights, consumer());
-        assert_eq!(store.cancel(&adopted, &FIRST), Err(Error::Scope));
+        assert_eq!(store.cancel(adopted, &FIRST), Err(Error::Scope));
         assert_eq!(store.direct_position(cell), Err(Error::Occupied));
-        store.settle(direct);
+        store.settle(adopted);
         assert!(store.is_empty());
         fixture.finish(&[grant]);
         funding.finish();
