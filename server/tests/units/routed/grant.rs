@@ -1,44 +1,64 @@
 //! Both caller Units exercise the original Grant position before and after
 //! publication. Route replay must not repeat the grant or allocate another child.
+use super::super::other_deck;
 use super::{
     Fast,
     delivery::{close, depart_local, finish, issue, local, open, retire_role, retire_route},
-    script::Script,
+    script::{DONE, REJECTED, Script},
     write,
 };
 use core::mem::MaybeUninit;
+use limen_server::utils::sync::treaty::TurnAcquireError;
 use limen_server::{
     basis::{
         cage::{self, CageStorage},
         nest::DeckPermit,
         pend::{
-            self, HoldingAccess, RecordCursor, RecordDiscovery,
+            self, BranchRevoker, HoldingAccess, RecordCursor, RecordDiscovery,
             role::{Class, Issuer, Limit},
         },
+        unit::{End, UnitId},
     },
     cross::{
         admission,
+        continuation::ending,
         custody::internal::Binding,
         holding::{CageSource, SourceError},
+        occupancy::{entry, leave},
     },
     units::{
         delivery::{Domain, Provider, Roles, Subject},
-        request::RouteSlot,
+        request::{RouteAccess, RouteSlot},
     },
 };
 use limen_treaty::model::Handle;
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Competitor {
+    Cancel,
+    Revoke,
+    Exit,
+}
+
+#[derive(Clone, Copy)]
+enum Order {
+    BeforeGrant,
+    Concurrent,
+    AfterGrant,
+}
 
 #[derive(Clone, Copy)]
 enum Grant {
     Share,
     Transfer,
     Derive,
+    Race(Competitor, Order),
 }
 
 impl Grant {
     fn reserve(self, script: &mut Script, receive: u64, branch: u64, export: u64) {
         let (mode, ceiling) = match self {
-            Self::Share => (1, 7),
+            Self::Share | Self::Race(..) => (1, 7),
             Self::Transfer => (4, 7),
             Self::Derive => (2, 1),
         };
@@ -48,6 +68,14 @@ impl Grant {
             ],
             &[1],
         );
+        if let Self::Race(other, _) = self {
+            if other != Competitor::Exit {
+                // Park Cancel now. With Revoke, service it after the race
+                // to verify that the receiver still sees the original winner.
+                script.outcome(&[3, 0, receive, 1]);
+            }
+            return;
+        }
         script.call(&[6, 0, receive, 1], &[1, 0]);
         script.call(&[6, 0, receive, 1], &[2, 8, export]);
         script.call(&[7, 0, receive, 1], &[]);
@@ -63,6 +91,7 @@ impl Grant {
             Self::Share => (&transfer, &share),
             Self::Transfer => (&share, &transfer),
             Self::Derive => (&excessive, &child),
+            Self::Race(..) => return script.outcome(&share),
         };
         script.reject(denied, 2);
         script.replay(allowed, &[1]);
@@ -79,7 +108,22 @@ pub(super) fn check(
     supplies: super::super::ServiceSupplies,
 ) {
     static mut ISSUERS: [MaybeUninit<Issuer>; 4] = [const { MaybeUninit::uninit() }; 4];
-    static mut SERVICES: [MaybeUninit<Provider<1, 1, 1>>; 3] = [const { MaybeUninit::uninit() }; 3];
+    const TRIALS: [Grant; 12] = [
+        Grant::Share,
+        Grant::Transfer,
+        Grant::Derive,
+        Grant::Race(Competitor::Cancel, Order::BeforeGrant),
+        Grant::Race(Competitor::Cancel, Order::Concurrent),
+        Grant::Race(Competitor::Cancel, Order::AfterGrant),
+        Grant::Race(Competitor::Revoke, Order::BeforeGrant),
+        Grant::Race(Competitor::Revoke, Order::Concurrent),
+        Grant::Race(Competitor::Revoke, Order::AfterGrant),
+        Grant::Race(Competitor::Exit, Order::BeforeGrant),
+        Grant::Race(Competitor::Exit, Order::Concurrent),
+        Grant::Race(Competitor::Exit, Order::AfterGrant),
+    ];
+    static mut SERVICES: [MaybeUninit<Provider<1, 1, 1>>; TRIALS.len()] =
+        [const { MaybeUninit::uninit() }; TRIALS.len()];
     let class = Class::new(0x501, 1).unwrap();
     let limits = [
         Limit::new(Class::RECEIVE, 0).unwrap(),
@@ -92,14 +136,14 @@ pub(super) fn check(
     let mut slots = unsafe { &mut *(&raw mut ISSUERS) }.iter_mut();
     let roles = limits.map(|limit| (&*slots.next().unwrap().write(Issuer::new(limit)), limit));
     let services = unsafe { &mut *(&raw mut SERVICES) };
-    for (grant, service) in [Grant::Share, Grant::Transfer, Grant::Derive]
-        .into_iter()
-        .zip(services)
-    {
+    for (grant, service) in TRIALS.into_iter().zip(services) {
         run(
             exec, binding, permit, supplies, roles, class, grant, service,
         );
     }
+    write(
+        "PASS routed Grant races: two harts, Cancel, Deliver revocation, receiver End, original winner and abandoned receipts retired\n",
+    );
     write(
         "PASS routed Grant: Share, Transfer, narrowed Derive, refused excess, replay and exact release\n",
     );
@@ -126,10 +170,10 @@ fn run(
     let resources = RESOURCES.create().unwrap();
     let segments = supplies.segments.capacity().unwrap().free;
     receiver.supply(supplies.segments, Fast).unwrap();
-    let (receive, r) = issue(roles[0], &home, &receiver, supplies);
-    let (branch, b) = issue(roles[1], &home, &receiver, supplies);
-    let (deliver, d) = issue(roles[2], &home, &sender, supplies);
-    let (target, source) = issue(roles[3], &resources, &sender, supplies);
+    let (receive, r, _) = issue(roles[0], &home, &receiver, supplies);
+    let (branch, b, _) = issue(roles[1], &home, &receiver, supplies);
+    let (deliver, d, revoke) = issue(roles[2], &home, &sender, supplies);
+    let (target, source, _) = issue(roles[3], &resources, &sender, supplies);
     let RecordDiscovery::Found(root) = target
         .discover_root(supplies.roles, &mut RecordCursor::default(), 64)
         .unwrap()
@@ -185,51 +229,68 @@ fn run(
         } else {
             grant.deliver(&mut script, source.word(), d.word(), route.id().words());
         }
-        assert_eq!(script.finish(), 4);
+        let expected = match grant {
+            Grant::Race(Competitor::Cancel | Competitor::Revoke, _) if index == 0 => 2,
+            Grant::Race(..) => 1,
+            _ => 4,
+        };
+        assert_eq!(script.finish(), expected);
         (unit, route)
     });
-    let depart = |i: usize| depart_local(exec, pair[i].0);
-    let serve = |index: usize| {
-        assert_eq!(
-            service.service_call(Domain::Cage, &pair[index].1, room, set),
-            Ok(true)
-        );
-        depart(index);
-    };
     let origin = CageSource::from_owner(&sender);
     let destination = CageSource::from_owner(&receiver);
     let original = origin.resolve_wire(source).unwrap();
     let word = Handle::from_word(export).unwrap();
-    for (index, (unit, _)) in pair.iter().enumerate() {
-        admission::submit(units, room, *unit).unwrap();
-        depart(index);
-        serve(index);
-    }
-    assert_eq!(origin.resolve_wire(source), Ok(original));
-    assert_eq!(
-        destination.resolve_wire(word),
-        Err(SourceError::Cage(cage::Error::StaleHandle))
-    );
-    assert!(matches!(child(), RecordDiscovery::End));
-    serve(0); // Pending after rejection.
-    serve(1); // Deliver, replay locally and park on InspectDelivery.
-    let received = destination.resolve_wire(word).unwrap();
-    assert_eq!(
-        origin.resolve_wire(source),
-        match grant {
-            Grant::Transfer => Err(SourceError::Cage(cage::Error::StaleHandle)),
-            _ => Ok(original),
+    let (pair, received) = if let Grant::Race(other, order) = grant {
+        let (pair, delivered) = race(exec, service, pair, revoke, other, order);
+        assert_eq!(receiver.reference().advance_receive_retirement(), Ok(false));
+        assert_eq!(origin.resolve_wire(source), Ok(original));
+        let received = destination.resolve_wire(word);
+        if !delivered {
+            assert_eq!(received, Err(SourceError::Cage(cage::Error::StaleHandle)));
         }
-    );
-    for i in [0, 1, 0, 1] {
-        serve(i);
-    }
-    for (unit, _) in &pair {
-        finish(exec, *unit);
-    }
-    assert_eq!(service.advance_receives(), Ok(false));
-    assert_eq!(service.advance_history(Domain::Cage), Ok(false));
+        (pair, delivered.then(|| received.unwrap()))
+    } else {
+        let depart = |i: usize| depart_local(exec, pair[i].0);
+        let serve = |index: usize| {
+            assert_eq!(
+                service.service_call(Domain::Cage, &pair[index].1, room, set),
+                Ok(true)
+            );
+            depart(index);
+        };
+        for (index, (unit, _)) in pair.iter().enumerate() {
+            admission::submit(units, room, *unit).unwrap();
+            depart(index);
+            serve(index);
+        }
+        assert_eq!(origin.resolve_wire(source), Ok(original));
+        assert_eq!(
+            destination.resolve_wire(word),
+            Err(SourceError::Cage(cage::Error::StaleHandle))
+        );
+        assert!(matches!(child(), RecordDiscovery::End));
+        serve(0); // Pending after rejection.
+        serve(1); // Deliver, replay locally and park on InspectDelivery.
+        let received = destination.resolve_wire(word).unwrap();
+        assert_eq!(
+            origin.resolve_wire(source),
+            match grant {
+                Grant::Transfer => Err(SourceError::Cage(cage::Error::StaleHandle)),
+                _ => Ok(original),
+            }
+        );
+        for i in [0, 1, 0, 1] {
+            serve(i);
+        }
+        for (unit, _) in &pair {
+            finish(exec, *unit);
+        }
+        assert_eq!(service.advance_receives(), Ok(false));
+        assert_eq!(service.advance_history(Domain::Cage), Ok(false));
 
+        (pair, Some(received))
+    };
     // A transfer consumes the original position. Share keeps the same
     // branch alive, whereas the narrowed child owes its parent until reclaimed.
     if !matches!(grant, Grant::Transfer) {
@@ -245,12 +306,16 @@ fn run(
             Some(child)
         }
         _ => {
-            assert_eq!(root.reclaim(Fast), Err(pend::Error::Installed));
+            if received.is_some() {
+                assert_eq!(root.reclaim(Fast), Err(pend::Error::Installed));
+            }
             assert!(matches!(child(), RecordDiscovery::End));
             None
         }
     };
-    destination.release(received, Fast).unwrap();
+    if let Some(received) = received {
+        destination.release(received, Fast).unwrap();
+    }
     if let Some(child) = derived {
         child.reclaim(Fast).unwrap();
         assert!(matches!(
@@ -272,4 +337,136 @@ fn run(
     for (issuer, _) in roles {
         retire_role(issuer, supplies);
     }
+}
+
+type Pair = [(UnitId, RouteAccess); 2];
+
+/// Both callers have left their actual occupancies before the two resident
+/// dispatchers compete. Neither caller forgets the final Route or business result.
+#[inline(never)]
+fn race(
+    exec: &'static guest::execution::Resident,
+    service: &'static Provider<1, 1, 1>,
+    [(receiver, receive), (sender, deliver)]: Pair,
+    revoke: BranchRevoker,
+    other: Competitor,
+    order: Order,
+) -> (Pair, bool) {
+    let (units, room, set) = (&exec.units, &exec.room, &exec.dispatchers);
+    let serve_receiver = || {
+        assert_eq!(
+            service.service_call(Domain::Cage, &receive, room, set),
+            Ok(true)
+        )
+    };
+    admission::submit(units, room, receiver).unwrap();
+    depart_local(exec, receiver);
+    serve_receiver();
+    depart_local(exec, receiver);
+    admission::submit(units, room, sender).unwrap();
+    depart_local(exec, sender);
+    let mut busy = false;
+    let mut compete = || match other {
+        Competitor::Cancel => serve_receiver(),
+        Competitor::Exit => ending::finish_end(units, room, receiver).unwrap(),
+        Competitor::Revoke => match revoke.revoke() {
+            Ok(_) => (),
+            Err(pend::Error::Acquire(TurnAcquireError::Busy))
+                if matches!(order, Order::Concurrent) =>
+            {
+                busy = true
+            }
+            Err(err) => panic!("unexpected revocation {err:?}"),
+        },
+    };
+    // Replay both serial orders as controls. Each case starts from fresh
+    // roots and the same real departed calls as the two-hart execution.
+    let deliver = match order {
+        Order::Concurrent => other_deck::race(service, deliver, compete),
+        Order::BeforeGrant | Order::AfterGrant => {
+            if matches!(order, Order::BeforeGrant) {
+                compete();
+            }
+            assert_eq!(
+                service.service_call(Domain::Cage, &deliver, room, set),
+                Ok(true)
+            );
+            if matches!(order, Order::AfterGrant) {
+                compete();
+            }
+            deliver
+        }
+    };
+    // In the revocation case, settle the delivery first. A refused fast
+    // attempt can now finish after the competing pins have gone.
+    let retire = || {
+        revoke.revoke().unwrap();
+        service.advance_history(Domain::Cage).unwrap()
+    };
+    let early = (other == Competitor::Revoke).then(|| {
+        let retired = retire();
+        serve_receiver();
+        retired
+    });
+    // A simultaneous Cancel and Grant can make either caller ready first.
+    let mut pending = [
+        Some(sender),
+        (other != Competitor::Exit).then_some(receiver),
+    ];
+    while pending.iter().any(Option::is_some) {
+        let call = entry::enter(units, room, set, exec.terminal)
+            .unwrap()
+            .unwrap();
+        let unit = call.unit();
+        let pos = pending
+            .iter_mut()
+            .find(|p| **p == Some(unit))
+            .expect("unexpected Grant caller");
+        *pos = None;
+        leave::vacate(units, room, set, call).unwrap();
+        ending::finish_end(units, room, unit).unwrap();
+    }
+    let refusal = if other == Competitor::Revoke { 2 } else { 3 };
+    let delivered = match units.reap(sender).unwrap() {
+        End::Returned { value } if value == (DONE | 1) => true,
+        End::Returned { value } if value == (REJECTED | refusal) => false,
+        end => panic!("unexpected Grant result {end:?}"),
+    };
+    match order {
+        Order::BeforeGrant => assert!(!delivered),
+        Order::Concurrent => assert!(!busy || delivered),
+        Order::AfterGrant => assert!(delivered),
+    }
+    let result = match other {
+        Competitor::Exit => 0x759,
+        _ if delivered => DONE | 2,
+        _ => DONE | 3,
+    };
+    assert_eq!(units.reap(receiver), Ok(End::Returned { value: result }));
+    // If End won, the peer's idle step may already have retired the receipt.
+    let removed = service.advance_receives().unwrap();
+    assert!(removed || (!delivered && other == Competitor::Exit));
+    assert_eq!(service.advance_receives(), Ok(false));
+    let retired = early.unwrap_or_else(|| {
+        assert_eq!(service.advance_history(Domain::Cage), Ok(false));
+        retire()
+    });
+    assert_eq!(retired, delivered);
+    assert_eq!(service.advance_history(Domain::Cage), Ok(false));
+    write(match other {
+        Competitor::Cancel => "routed Grant/Cancel ",
+        Competitor::Revoke => "routed Grant/Revoke ",
+        Competitor::Exit => "routed Grant/End ",
+    });
+    write(match order {
+        Order::BeforeGrant => "before ",
+        Order::Concurrent => "concurrent ",
+        Order::AfterGrant => "after ",
+    });
+    write(if delivered {
+        "delivered=1\n"
+    } else {
+        "delivered=0\n"
+    });
+    ([(receiver, receive), (sender, deliver)], delivered)
 }

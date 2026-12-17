@@ -3,8 +3,8 @@ use super::{OBSERVER_STACK, PAGE, PAGEABLE_INPUT, ROUTE_CASES, pager_image, rout
 use core::mem::size_of_val;
 use limen_treaty::control::{FORGET, RECALL, REQUEST};
 use metal::processor::treaty::user::Image;
-const DONE: u64 = 4 << 16;
-const REJECTED: u64 = 3 << 16;
+pub(super) const DONE: u64 = 4 << 16;
+pub(super) const REJECTED: u64 = 3 << 16;
 const BUFFER: u64 = 1 << 32;
 const WORDS: usize = 250;
 const INPUT_WORDS: usize = 32;
@@ -145,6 +145,27 @@ impl Script {
     }
     pub(super) fn reject(&mut self, input: &[u64], reason: u64) {
         self.buffer(input, &[reason, 0], REJECTED, false)
+    }
+    /// The winner is not known when we seal the read-only script. Exit with
+    /// the actual tag and result word so both callers can be checked together.
+    pub(super) fn outcome(&mut self, input: &[u64]) {
+        self.sequence += 1;
+        self.row(
+            [
+                REQUEST | BUFFER,
+                self.route,
+                self.sequence,
+                PAGEABLE_INPUT,
+                size_of_val(input) as u64,
+                OUTPUT,
+                16,
+                u64::MAX,
+                0,
+                0,
+            ],
+            input,
+            &[],
+        );
     }
     pub(super) fn identify(&mut self, request: u64, receipt: u64, expected: [u64; 2]) {
         self.row(

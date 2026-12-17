@@ -453,6 +453,8 @@ limen_user_delivery:
     ld a5, 48(s0)
     ecall
     ld t0, 56(s0)
+    li t1, -1
+    beq t0, t1, .Ldelivery_outcome
     bne a0, t0, .Lsubmit_bad_tag
     ld t0, 64(s0)
     bne a1, t0, .Lbad_unit
@@ -489,6 +491,27 @@ limen_user_delivery:
     addi s1, s1, -1
     bnez s1, .Ldelivery_case
     li a3, 0x759
+    j .Lexit_unit
+    // Final raced call only. Preserve the actual tag and single word
+    // for the guest owner after checking the entire response in User.
+.Ldelivery_outcome:
+    li t0, 1
+    bne s1, t0, .Lbad_unit
+    bnez a2, .Lbad_unit
+    li t0, 0x40000
+    li t1, 8
+    beq a0, t0, .Ldelivery_return
+    li t0, 0x30000
+    bne a0, t0, .Lbad_unit
+    ld t0, 8(s2)
+    bnez t0, .Lbad_unit
+    li t1, 16
+.Ldelivery_return:
+    bne a1, t1, .Lbad_unit
+    ld t0, 0(s2)
+    srli t1, t0, 16
+    bnez t1, .Lbad_unit
+    or a3, a0, t0
     j .Lexit_unit
     .globl limen_user_timer_start
 limen_user_timer_start:

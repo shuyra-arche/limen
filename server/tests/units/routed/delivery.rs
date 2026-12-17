@@ -10,7 +10,7 @@ use limen_server::{
         copy::{self, Limits, Permit, Queue, QueueOwner, Rights},
         nest::DeckPermit,
         pend::{
-            HoldingAccess, HoldingSlot, RecordCursor, RecordDiscovery, RootSupply,
+            BranchRevoker, HoldingAccess, HoldingSlot, RecordCursor, RecordDiscovery, RootSupply,
             role::{Class, Issuer, Limit, Target},
         },
         unit::{End, UnitId},
@@ -172,7 +172,7 @@ fn run(
     let resources = RESOURCES.create().unwrap();
     let [r, b, d] = roles;
     let role = |issuer, class, holder: &CageOwner| {
-        let (target, handle) = issue(
+        let (target, handle, _) = issue(
             (issuer, Limit::new(class, 0).unwrap()),
             &home,
             holder,
@@ -382,15 +382,15 @@ pub(super) fn issue(
     home: &CageOwner,
     holder: &CageOwner,
     supplies: ServiceSupplies,
-) -> (Published<Target>, Handle) {
+) -> (Published<Target>, Handle, BranchRevoker) {
     let init = holder.reserve_initial(1).unwrap();
-    let (target, _) = issuer
+    let (target, revoke) = issuer
         .publish(home.directory(), supplies.roles, holder, init, limit, Fast)
         .unwrap();
     let handles = holder.receipts().initial_result(init).unwrap().unwrap();
     let word = holder.expose_handle(handles.as_slice()[0]).unwrap();
     holder.receipts().forget(init).unwrap();
-    (target, word)
+    (target, word, revoke)
 }
 
 pub(super) fn local(

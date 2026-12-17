@@ -51,7 +51,7 @@ pub(super) fn check(
     let mut issue = |source: &CageOwner, holder: &CageOwner, class| {
         let limit = Limit::new(class, 0).unwrap();
         let issuer = &*slots.next().unwrap().write(Issuer::new(limit));
-        let (target, word) = issue((issuer, limit), source, holder, supplies);
+        let (target, word, _) = issue((issuer, limit), source, holder, supplies);
         (issuer, target, word.word())
     };
     let (r, receive, receive_word) = issue(&home, receiver, Class::RECEIVE);
