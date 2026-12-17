@@ -26,8 +26,8 @@ pub(super) trait UserBuffer {
     /// # Safety
     /// The exact appointment and its current installation are retained.
     /// The provider must recheck its local copy profile before touching RAM.
-    unsafe fn read_initial<const N: usize>(_: usize) -> Option<[u64; N]> {
-        None
+    unsafe fn read_initial(_: usize, _: &mut [u64]) -> bool {
+        false
     }
     /// # Safety
     /// The caller retains the original writable output and the provider

@@ -27,10 +27,15 @@ use metal::{
 use metal_riscv64::chrono::{counter::Counter, description::RiscvTimebase};
 const USER_TEXT: usize = 0x4000_0000;
 const USER_STACK: usize = USER_TEXT + 2 * PAGE as usize;
+const USER_OUTPUT: usize = USER_STACK + PAGE as usize;
 const USER_DATA: usize = USER_TEXT + (1 << 21);
 const USER_MANIFEST: usize = USER_DATA + PAGE as usize;
 const USER_RETURN: u64 = 0x7872;
 const CLOCK_DOMAIN: u64 = 1;
+const MAILBOX: bool = crate::STOP_AT.delivery();
+const COPY: bool = matches!(crate::STOP_AT, observer::StopAt::AfterPull);
+#[path = "delivery.rs"]
+mod delivery;
 
 pub(super) const fn window_end() -> u64 {
     private_stack::window_end() + 4 * PAGE
@@ -128,6 +133,7 @@ unsafe fn prepare_minors() {
 #[repr(align(4096))]
 struct Page([u8; PAGE as usize]);
 static mut USER_STACK_PAGE: Page = Page([0; PAGE as usize]);
+static mut USER_OUTPUT_PAGE: Page = Page([0; PAGE as usize]);
 
 unsafe extern "C" {
     static limen_seal_first_user: u8;
@@ -198,6 +204,12 @@ limen_seal_first_user:
     ld t1, 8(t0)
     li t2, 0x2000200002
     bne t1, t2, .Lseal_start_bad
+    .if {mailbox}
+    addi s6,s6,56
+    ld t0,0(s6)
+    li t1,{contract}
+    bne t0,t1,.Lseal_start_bad
+    .endif
 .Lseal_route:
     ld s3, 0(s5)
     ld s1, 40(s6)
@@ -216,6 +228,134 @@ limen_seal_first_user:
     bne a1, t0, .Lseal_start_bad
     ld t0, 32(s6)
     bne a2, t0, .Lseal_start_bad
+    .if {mailbox}
+    // Use the two business handles from Start in their original Cage.
+    addi sp,sp,-80
+    li s7,1
+    sd s7,0(sp)
+    sd zero,8(sp)
+    sd s3,16(sp)
+    ld t0,8(s5)
+    sd t0,24(sp)
+    .if {copy}
+    // Reverse the two genuine handles. A missing key cannot be disclosed
+    // until both grants have been checked in their proper roles.
+    sd t0,16(sp)
+    sd s3,24(sp)
+    li t0,5
+    sd t0,0(sp)
+    sd s7,32(sp)
+    li a3,40
+    li a5,16
+    .else
+    // Reserve 96 bytes and retain the business result across User exit.
+    li t0,3
+    sd t0,32(sp)
+    li t0,9
+    sd t0,40(sp)
+    li t0,8
+    sd t0,48(sp)
+    li t0,96
+    sd t0,56(sp)
+    // Reject overlong input, output, wrong alignment and displaced starts
+    // before parking. The exact same first sequence must still be usable.
+    li s8,0
+.Lmailbox_refuse:
+    li a7,{buffer}
+    mv a0,s1
+    mv a1,s7
+    mv a2,sp
+    li a3,64
+    li a4,{output}
+    li a5,8
+    li s9,0x7000a
+    bnez s8,1f
+    li a3,72
+    j 5f
+1:
+    li t0,1
+    bne s8,t0,2f
+    li a5,24
+    j 5f
+2:
+    li t0,2
+    bne s8,t0,3f
+    addi a2,a2,8
+    j 5f
+3:
+    li t0,3
+    bne s8,t0,4f
+    addi a4,a4,8
+    j 5f
+4:
+    li a3,63
+    li s9,0x70002
+5:
+    ecall
+    bne a0,s9,.Lseal_start_bad
+    addi s8,s8,1
+    li t0,5
+    bne t0,s8,.Lmailbox_refuse
+    li a3,64
+    li a5,8
+    .endif
+.Lmailbox_call:
+    li a7,{buffer}
+    mv a0,s1
+    mv a1,s7
+    mv a2,sp
+    li a4,{output}
+    ecall
+    .if {copy}
+    li t0,0x30000
+    bne a0,t0,.Lseal_start_bad
+    li t0,16
+    // Request 1 is Denied (2), request 2 is Stale (3).
+    addi t1,s7,1
+    .else
+    li t0,0x40000
+    bne a0,t0,.Lseal_start_bad
+    slli t0,s7,3
+    li t1,1
+    .endif
+    bne a1,t0,.Lseal_start_bad
+    li t0,{output}
+    ld t0,0(t0)
+    bne t0,t1,.Lseal_start_bad
+    li a7,{forget}
+    mv a0,s2
+    mv a1,s7
+    li a2,0
+    li a3,0
+    li a4,0
+    li a5,0
+    ecall
+    li t0,0x60000
+    bne a0,t0,.Lseal_start_bad
+    li t0,2
+    beq s7,t0,.Lmailbox_exit
+    .if {copy}
+    sd s3,16(sp)
+    ld t0,8(s5)
+    sd t0,24(sp)
+    li a3,40
+    .else
+    // Inspect the still-pending reservation with the same receiver role.
+    li t0,6
+    sd t0,0(sp)
+    sd s7,24(sp)
+    li a3,32
+    .endif
+    li s7,2
+    li a5,16
+    j .Lmailbox_call
+.Lmailbox_exit:
+    li t0,{output}
+    ld t0,8(t0)
+    bnez t0,.Lseal_start_bad
+    li a3,{value}
+    j .Lseal_start_exit
+    .endif
     // Submit the original authorized work and block for its true return.
     li a7, {request}
     mv a0, s1
@@ -264,6 +404,11 @@ limen_seal_first_user:
     .popsection
     "#,
     yield_once = const matches!(crate::STOP_AT, observer::StopAt::Leaving | observer::StopAt::Vacated) as usize,
+    mailbox = const MAILBOX as usize,
+    output = const USER_OUTPUT,
+    copy = const COPY as usize,
+    contract = const if COPY { limen_treaty::units::delivery::COPY } else { limen_treaty::units::delivery::CAGE },
+    buffer = const limen_treaty::control::REQUEST | (1<<32),
     request = const limen_treaty::control::REQUEST,
     recall = const limen_treaty::control::RECALL,
     forget = const limen_treaty::control::FORGET,
@@ -312,6 +457,11 @@ pub(super) fn user_root(
             (private_stack::ARGUMENT_RAM + PAGE) as usize,
             LeafAccess::ReadOnly,
         ),
+        (
+            USER_OUTPUT,
+            unsafe { (&raw const USER_OUTPUT_PAGE.0).addr() },
+            LeafAccess::ReadWrite,
+        ),
     ];
     let storage = if let Some(base) = next {
         leaves[1].1 = base + PAGE as usize;
@@ -320,7 +470,13 @@ pub(super) fn user_root(
     } else {
         unsafe { &mut *(&raw mut FIRST) }
     };
-    let leaves = &leaves[..if next.is_some() { 3 } else { 4 }];
+    let leaves = &leaves[..if next.is_some() {
+        3
+    } else if MAILBOX {
+        5
+    } else {
+        4
+    }];
     let format = metal_riscv64::mmu::format::internal(tables::FORMAT);
     let (table, id) = unsafe {
         tree.pages
@@ -347,7 +503,31 @@ pub(super) fn user_root(
                 usage
             })
             .unwrap();
-        runtime::publish(attempt, pool, next.is_some())
+        let user = runtime::publish(attempt, pool, next.is_some());
+        if MAILBOX && next.is_none() {
+            use metal::memory::mmu::internal::BootWords;
+            static mut WORDS: MaybeUninit<BootWords> = MaybeUninit::uninit();
+            let page = |base: usize| super::extent(base as u64, base as u64 + PAGE);
+            // Both mappings are frozen leaves in the original retained image.
+            user.custody.resume_local().unwrap();
+            user.custody
+                .appoint_boot_buffers::<8, 2>(
+                    (
+                        InternalAddress::new(USER_OUTPUT as u64 - 80),
+                        page((&raw const USER_STACK_PAGE.0).addr()),
+                    ),
+                    (
+                        InternalAddress::new(USER_OUTPUT as u64),
+                        page((&raw const USER_OUTPUT_PAGE.0).addr()),
+                    ),
+                    &mut *(&raw mut WORDS),
+                    super::Fast,
+                )
+                .map_err(|(_, err)| err)
+                .unwrap();
+            user.custody.pause_local().unwrap();
+        }
+        user
     }
 }
 
@@ -401,6 +581,7 @@ pub(super) fn enter(
         (&raw mut HARDWARE).write(Some((original, hsm, funding.early_stack)));
         observer::observe(observer::Probe {
             stop_at: crate::STOP_AT,
+            buffers: MAILBOX.then_some((USER_OUTPUT as u64 - 80, USER_OUTPUT as u64)),
             loader: runtime::load,
             refund: runtime::refund,
             exercise: runtime::exercise_stack,
@@ -409,7 +590,11 @@ pub(super) fn enter(
             stopped,
             time,
             ticks_per_second,
-            finish: runtime::finish,
+            finish: if MAILBOX {
+                delivery::finish
+            } else {
+                runtime::finish
+            },
             primary_stack: runtime::addresses()[1],
             local_stack: || runtime::addresses()[1],
             peers: COUNT - 1,
@@ -422,11 +607,15 @@ pub(super) fn enter(
     // Keep the Provider and one other peer required in the four-hart image.
     // Only the last slot may reach Server after the original Seal.
     let optional = (COUNT == 4).then(|| runtime::processors().last().unwrap().id);
+    let mut payload = unsafe { runtime::payload(image, CLOCK_DOMAIN) };
+    if MAILBOX {
+        unsafe { delivery::configure(&mut payload, funding.allowance) };
+    }
     let installed = boot::Workload {
         user,
         direct,
         supply: unsafe { runtime::material(optional) },
-        payload: unsafe { runtime::payload(image, CLOCK_DOMAIN) },
+        payload,
         time,
         ticks_per_second,
     };

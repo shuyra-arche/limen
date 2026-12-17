@@ -306,9 +306,7 @@ impl Input for UserInput<'_> {
     type Error = Refusal;
 
     fn read_into(self, address: u64, out: &mut [u64]) -> Result<(), Refusal> {
-        self.0
-            .read_mapped_words(address, out)
-            .map_err(buffer_refusal)
+        self.0.read_user_words(address, out).map_err(buffer_refusal)
     }
     fn read<const N: usize>(self, address: u64) -> Result<[u64; N], Refusal> {
         self.0.read_user_buffer(address).map_err(buffer_refusal)

@@ -167,25 +167,22 @@ pub(crate) struct PageableOutput {
 impl Current {
     /// Capture each word once under the original appointment or bounded View.
     pub(crate) fn read_user_buffer<const N: usize>(&self, address: u64) -> Result<[u64; N], Error> {
-        match self.boot_word_source() {
-            Ok((source, native, _)) if source.accepts_input(native, address) => {
-                // The appointment must cover the entire capture.
-                unsafe { source.read_input(native) }.ok_or(Error::Protection)
-            }
-            Ok(_) | Err(Error::Protection | Error::Unsupported) => {
-                self.read_mapped_request(address)
-            }
-            Err(error) => Err(error),
-        }
-    }
-
-    fn read_mapped_request<const N: usize>(&self, address: u64) -> Result<[u64; N], Error> {
         let mut input = [0; N];
-        self.read_mapped_words(address, &mut input)?;
+        self.read_user_words(address, &mut input)?;
         Ok(input)
     }
 
-    pub(crate) fn read_mapped_words(&self, address: u64, input: &mut [u64]) -> Result<(), Error> {
+    pub(crate) fn read_user_words(&self, address: u64, input: &mut [u64]) -> Result<(), Error> {
+        match self.boot_word_source() {
+            Ok((source, native, _)) if source.accepts_input(native, address) => {
+                // This exact appointment must cover the entire capture.
+                return unsafe { source.read_slice(native, input) }
+                    .then_some(())
+                    .ok_or(Error::Protection);
+            }
+            Ok(_) | Err(Error::Protection | Error::Unsupported) => (),
+            Err(error) => return Err(error),
+        }
         let mut link = None;
         let mut previous = None;
         let mut position = None;
@@ -211,12 +208,13 @@ impl Current {
         address: u64,
         capacity: u64,
     ) -> Result<UserOutput, Error> {
+        if capacity == 0 || capacity > OUTPUT_LIMIT || !capacity.is_multiple_of(8) {
+            return Err(Error::Protection);
+        }
         match self.prepare_boot_output(address) {
+            Ok(output) if capacity > output.position.output_bytes() => Err(Error::Protection),
             Ok(output) => Ok(UserOutput::Boot(output)),
             Err(Error::Protection | Error::Unsupported) => {
-                if capacity == 0 || capacity > OUTPUT_LIMIT || !capacity.is_multiple_of(8) {
-                    return Err(Error::Protection);
-                }
                 let (link, first, _) =
                     self.buffer_word(address, BufferWord::Prepare, None, None)?;
                 let last = address.checked_add(capacity - 8).ok_or(Error::Protection)?;

@@ -48,7 +48,7 @@ impl RouteTarget<'_> {
 }
 
 impl Routes {
-    pub(super) fn describe_route(
+    pub(in crate::units) fn describe_route(
         &self,
         id: crate::units::request::RouteId,
     ) -> limen_treaty::routing::InspectedRoute {

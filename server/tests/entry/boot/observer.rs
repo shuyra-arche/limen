@@ -43,10 +43,20 @@ pub enum StopAt {
     Submitted,
     Leaving,
     Vacated,
+    AfterReserve,
+    AfterPull,
+}
+
+impl StopAt {
+    pub const fn delivery(self) -> bool {
+        matches!(self, Self::AfterReserve | Self::AfterPull)
+    }
 }
 
 pub struct Probe {
     pub stop_at: StopAt,
+    #[cfg(target_arch = "riscv64")]
+    pub buffers: Option<(u64, u64)>,
     pub loader: fn(&mut Current) -> u64,
     pub refund: fn(&'static UnitPool),
     pub exercise: fn(&mut Current) -> u64,
@@ -93,18 +103,16 @@ static REQUEST_COMMITTED: AtomicBool = AtomicBool::new(false);
 struct BootUnits {
     records: &'static crate::basis::pend::PendPool<UnitPermit>,
     routes: &'static crate::basis::pend::PendPool<crate::units::request::Grant>,
-    cage: &'static crate::basis::cage::CageOwner,
     units: &'static UnitPool,
     room: &'static Room,
     kernel: UnitId,
     user: UnitId,
-    work: UnitId,
+    work: Option<(UnitId, &'static PublishedUnit)>,
     position: &'static FirstAdmission,
     submit_user: HoldingAccess<UnitPermit>,
     stop_user: HoldingAccess<UnitPermit>,
     context_grant: HoldingAccess<DeckPermit>,
     binding: Binding,
-    work_object: &'static PublishedUnit,
     second: Option<(UnitId, &'static PublishedUnit)>,
     first_user: &'static PublishedUnit,
     platform: &'static Probe,
@@ -179,11 +187,9 @@ pub(super) fn inspect(
     first_user: &'static PublishedUnit,
     records: &'static crate::basis::pend::PendPool<UnitPermit>,
     routes: &'static crate::basis::pend::PendPool<crate::units::request::Grant>,
-    cage: &'static crate::basis::cage::CageOwner,
 ) {
     assert_eq!(secondary(), 0);
-    let [sample, second] = unsafe { WORK };
-    let (work, work_object) = sample.unwrap();
+    let [work, second] = unsafe { WORK };
     static mut REVERSED: MaybeUninit<StartupRoute> = MaybeUninit::uninit();
     static WRONG: FirstAdmission = FirstAdmission::new();
     let reversed = unsafe { (&mut *(&raw mut REVERSED)).write(startup.service.reversed()) };
@@ -212,7 +218,6 @@ pub(super) fn inspect(
         (&mut *(&raw mut FIRST)).write(BootUnits {
             records,
             routes,
-            cage,
             units: dispatch.units,
             room: dispatch.room,
             kernel: startup.kernel.0,
@@ -222,7 +227,6 @@ pub(super) fn inspect(
             stop_user: startup.stop,
             context_grant,
             work,
-            work_object,
             second,
             first_user,
             binding: startup.binding,
@@ -238,15 +242,24 @@ pub(crate) fn before_submit(current: &Current, launch: FirstUser) {
     let first = first();
     assert_eq!(current.id(), first.kernel);
     (first.platform.check_context)();
+    #[cfg(target_arch = "riscv64")]
+    if let Some((input, output)) = first.platform.buffers {
+        assert!(current.read_user_words(input, &mut [0; 8]).is_err());
+        assert!(current.prepare_user_output(output, 8).is_err());
+    }
     assert!(admission::submit(first.units, first.room, first.user).is_err());
     assert!(
         admission::submit_with_permit(first.units, first.room, first.submit_user, Fast).is_err()
     );
-    let work = admission::submit(first.units, first.room, first.work).unwrap();
+    let Some((id, _)) = first.work else {
+        assert!(first.platform.stop_at.delivery());
+        return;
+    };
+    let work = admission::submit(first.units, first.room, id).unwrap();
     // Force a recoverable failure while the original Submit grant is live.
     assert!(launch.submit(current, first.submit_user).is_err());
     assert!(first.position.decision().is_none());
-    admission::withdraw_ready(first.units, first.room, first.work, work).unwrap();
+    admission::withdraw_ready(first.units, first.room, id, work).unwrap();
 }
 pub(crate) fn after_submit(current: &Current, launch: FirstUser, admission: AdmissionId) {
     let first = first();
@@ -260,7 +273,8 @@ pub(crate) fn after_submit(current: &Current, launch: FirstUser, admission: Admi
 }
 pub fn work_entry(current: &mut Current) -> u64 {
     assert!(
-        current.id() == first().work || first().second.is_some_and(|(id, _)| id == current.id())
+        first().work.is_some_and(|(id, _)| id == current.id())
+            || first().second.is_some_and(|(id, _)| id == current.id())
     );
     WORK_RETURN
 }
@@ -340,6 +354,11 @@ pub(crate) fn idle(d: Dispatch) {
         (first.platform.stop)()
     }
     assert!(DONE.load(Acquire));
+    if first.platform.stop_at.delivery() {
+        close_services(d, first);
+        (first.platform.check_context)();
+        (first.platform.finish)()
+    }
     if !STARTED.swap(true, core::sync::atomic::Ordering::AcqRel) {
         successor(d, first);
         return;
@@ -380,7 +399,7 @@ pub(crate) fn idle(d: Dispatch) {
     (first.platform.finish)()
 }
 
-pub(crate) fn after(d: Dispatch, unit: UnitId) {
+pub(crate) fn after(d: Dispatch, unit: UnitId, ended: bool) {
     if DONE.load(Acquire) {
         // The dispatcher has already observed a nonterminal Leave. There
         // will be no further occupancy for this exact generation.
@@ -399,13 +418,30 @@ pub(crate) fn after(d: Dispatch, unit: UnitId) {
         set.resident_stack_range().unwrap().start,
         first.platform.primary_stack
     );
+    let Some((work, work_object)) = first.work else {
+        assert!(first.platform.stop_at.delivery());
+        assert_eq!(first.platform.peers, 0);
+        if unit == first.kernel {
+            assert_eq!(units.reap(unit), Ok(End::Returned { value: 0 }));
+        } else {
+            assert_eq!(unit, first.user);
+            if ended {
+                assert_eq!(
+                    first.first_user.reap(units, Fast),
+                    Ok(End::Returned { value: USER_RETURN })
+                );
+                DONE.store(true, Release);
+            }
+        }
+        return;
+    };
     if unit == first.kernel {
         assert_eq!(units.reap(unit), Ok(End::Returned { value: 0 }));
         if first.platform.stop_at == StopAt::First {
             // This cancelled User will never submit the prepaid Work.
-            ending::stop_dormant(units, room, first.work).unwrap();
-            ending::finish_end(units, room, first.work).unwrap();
-            assert_eq!(first.work_object.reap(units, Fast), Ok(End::Cancelled));
+            ending::stop_dormant(units, room, work).unwrap();
+            ending::finish_end(units, room, work).unwrap();
+            assert_eq!(work_object.reap(units, Fast), Ok(End::Cancelled));
             let stack = units
                 .state
                 .acquire(|u| u.stack_range(first.user))
@@ -440,9 +476,9 @@ pub(crate) fn after(d: Dispatch, unit: UnitId) {
             Ok(End::Returned { value: WORK_RETURN })
         );
         write("PASS second execution route delivered a distinct Work and result\n");
-    } else if unit == first.work {
+    } else if unit == work {
         assert_eq!(
-            first.work_object.reap(units, Fast),
+            work_object.reap(units, Fast),
             Ok(End::Returned { value: WORK_RETURN })
         );
     } else {
@@ -505,11 +541,14 @@ pub fn records() -> &'static crate::basis::pend::PendPool<UnitPermit> {
 #[inline(never)]
 fn close_services(d: Dispatch, first: &BootUnits) {
     use crate::basis::{
-        cage::{CloseProgress, ObjectProgress},
+        cage::{Error as CageError, ObjectProgress},
         pend::{RecordCursor, RecordDiscovery},
     };
-    first.cage.begin_close().unwrap();
-    assert!((0..128).any(|_| first.cage.advance_close(Fast).unwrap() == CloseProgress::Retired));
+    // Close belongs to the real dispatcher, including the Handle releases.
+    assert_eq!(
+        d.first_cage.reference().advance_receive_retirement(),
+        Err(CageError::Gone)
+    );
     for route in core::iter::once(d.route).chain(d.additional.iter().map(|e| e.route)) {
         route.shut(Fast).unwrap();
         route.revoke(Fast).unwrap();
@@ -658,6 +697,7 @@ pub(crate) fn retired(id: UnitId, end: End) {
     let (original, _, stack) = unsafe { (&mut *(&raw mut CONTROL)).take().unwrap() };
     assert_eq!(id, original);
     match first.platform.stop_at {
+        StopAt::AfterReserve | StopAt::AfterPull => unreachable!(),
         StopAt::Never | StopAt::First => assert_eq!(end, End::Returned { value: 0x7874 }),
         StopAt::Leaving | StopAt::Submitted | StopAt::Vacated => {
             assert_eq!(end, End::Cancelled);

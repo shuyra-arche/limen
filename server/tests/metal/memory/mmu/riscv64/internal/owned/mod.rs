@@ -83,6 +83,7 @@ mod fault;
 mod fault_delivery;
 mod fixed;
 mod internal_view;
+mod other_deck;
 mod paired_unit;
 mod peer_unit;
 mod rooted_fund;
@@ -120,20 +121,27 @@ const PULL_BASE: u64 = PEND_BASE + 20 * PAGE;
 const ROUTE_BASE: u64 = PEND_BASE + 22 * PAGE;
 const SUBMISSION_BASE: u64 = PEND_BASE + 24 * PAGE;
 const SIGN_BASE: u64 = PEND_BASE + 26 * PAGE;
-const COPY_BASE: u64 = PEND_BASE + 30 * PAGE;
-type CopyPermit = limen_server::basis::copy::Permit;
 const ROLE_BASE: u64 = PEND_BASE + 28 * PAGE;
+const COPY_BASE: u64 = PEND_BASE + 30 * PAGE;
+const SEGMENT_BASE: u64 = PEND_BASE + 32 * PAGE;
+const SELECT_BASE: u64 = PEND_BASE + 34 * PAGE;
+const READ_BASE: u64 = PEND_BASE + 36 * PAGE;
+type CopyPermit = limen_server::basis::copy::Permit;
 type RolePermit = limen_server::basis::pend::role::RolePermit;
 type SignPermit = limen_server::basis::sign::SignPermit;
-type ServiceSupplies = (
-    &'static PendPool<RouteGrant>,
-    &'static PendPool<UnitPermit>,
-    &'static PendPool<SignPermit>,
-    &'static PendPool<RolePermit>,
-    &'static PendPool<CopyPermit>,
-);
-// Five one-shot working slot ranges stay disjoint from final data.
-const PAGES: usize = 176;
+
+#[derive(Clone, Copy)]
+struct ServiceSupplies {
+    routes: &'static PendPool<RouteGrant>,
+    submissions: &'static PendPool<UnitPermit>,
+    signs: &'static PendPool<SignPermit>,
+    roles: &'static PendPool<RolePermit>,
+    copies: &'static PendPool<CopyPermit>,
+    segments: &'static Pool<'static, cage::Segment>,
+}
+
+// Six one-shot working slot ranges stay disjoint from final data.
+const PAGES: usize = 192;
 const BACKING: usize = 16;
 // Each working tree owns its image, I/O and dynamic mapping paths. Their
 // actual sizes depend on the linked guest's Sv39 leaf-table boundaries.
@@ -141,7 +149,7 @@ const BACKING: usize = 16;
 // full 6 MiB PLIC aperture and the device's independent 4 KiB page.
 // The later cross-root-entry mapping still needs its original four nodes.
 const CAPACITY: usize = 23 + 4;
-const WORKING_SLOTS: usize = 5 * CAPACITY;
+const WORKING_SLOTS: usize = 6 * CAPACITY;
 
 // These roots have independent lifetimes, including one retained while the
 // primary tree expands. Give each a distinct one-shot slot after all paths.
@@ -451,6 +459,9 @@ fn prepare_tree(
         SIGN_BASE,
         ROLE_BASE,
         COPY_BASE,
+        SEGMENT_BASE,
+        SELECT_BASE,
+        READ_BASE,
     ] {
         tree.identity(extent(base, base + 2 * PAGE), LeafAccess::ReadWrite);
     }
@@ -1081,6 +1092,7 @@ fn check_processor_context(
         .unwrap();
     smp::check_fault(id, bind);
     check_private_image(owner, primary, &peer, id, address, supply);
+    let sender = other_deck::install(owner, nest, primary, boot, range, id, deck_supply);
     let data_start = BASE + (PAGES as u64 - 2) * PAGE;
     unsafe {
         mapping::flat_recoverable::check(
@@ -1104,6 +1116,7 @@ fn check_processor_context(
             service_supplies,
         );
     }
+    sender.retire(nest);
     deck_authority::settle(nest, owner.id(), deck_supply);
     let (project, project_revoker) = owner
         .nest()
@@ -1464,6 +1477,23 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
     static mut COPY_RECORDS: record_supply::Storage<CopyPermit> = record_supply::Storage::new();
     let copy_funding =
         unsafe { (&mut *(&raw mut COPY_RECORDS)).install(boot, COPY_BASE, edge_pool) };
+    // A routed User may need the original Route pair, two typed roles and
+    // both products of a single Initial publication at the same time.
+    static mut SEGMENT_GROUPS: [GroupSlot<'static, cage::Segment>; 1] = [GroupSlot::EMPTY];
+    static mut SEGMENTS: MaybeUninit<Pool<'static, cage::Segment>> = MaybeUninit::uninit();
+    let mut segment_budget = None;
+    let mut segment_receipt = None;
+    let (segments, segment_group, segment_source) = unsafe {
+        pool_material::install_at(
+            boot,
+            SEGMENT_BASE,
+            &mut *(&raw mut SEGMENT_GROUPS),
+            &mut None,
+            &mut segment_budget,
+            &mut segment_receipt,
+        )
+    };
+    let segments = unsafe { (&mut *(&raw mut SEGMENTS)).write(segments) };
     static mut ROLE_RECORDS: record_supply::Storage<RolePermit> = record_supply::Storage::new();
     let role_funding =
         unsafe { (&mut *(&raw mut ROLE_RECORDS)).install(boot, ROLE_BASE, edge_pool) };
@@ -1471,6 +1501,7 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
     let sign_funding =
         unsafe { (&mut *(&raw mut SIGN_RECORDS)).install(boot, SIGN_BASE, edge_pool) };
 
+    let payload = unsafe { routed::payload::Grants::install(boot, edge_pool) };
     let range = extent(BASE, BASE + PAGES as u64 * PAGE);
     let evidence = retirement(boot, range);
     let mut storage = [None; 1];
@@ -1730,6 +1761,13 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
                 },
             );
         });
+        // Keep the snapshot separate from page tables and the recovery
+        // fixture's six trailing pages through both processor contexts.
+        let page = BASE + (PAGES as u64 - 7) * PAGE;
+        assert!(page >= BASE + (BACKING + TABLE_SLOTS) as u64 * PAGE);
+        unsafe {
+            payload.prepare(allowance, extent(page, page + PAGE));
+        }
         let pager = check_processor_context(
             nest,
             &mut owner,
@@ -1741,13 +1779,14 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
             flat_pend,
             pend_supply,
             deck_supply,
-            (
-                route_funding.pend,
-                submission_funding.pend,
-                sign_funding.pend,
-                role_funding.pend,
-                copy_funding.pend,
-            ),
+            ServiceSupplies {
+                routes: route_funding.pend,
+                submissions: submission_funding.pend,
+                signs: sign_funding.pend,
+                roles: role_funding.pend,
+                copies: copy_funding.pend,
+                segments,
+            },
             delivery_supplies,
         );
         assert_eq!(
@@ -1892,9 +1931,18 @@ pub fn check<const VIEW_ONLY: bool, const PAIRED: bool>(boot: &mut Boot<'_>) {
     }
     // All real supplies remain mapped until the owning translation has
     // returned to Bare. Retire each original charge independently.
+    payload.refund();
     sign_funding.refund();
     role_funding.refund();
     copy_funding.refund();
+    refund_pool(
+        segments,
+        segment_group,
+        segment_source,
+        segment_budget.as_ref().unwrap(),
+        segment_receipt.as_ref().unwrap(),
+        SEGMENT_BASE,
+    );
     submission_funding.refund();
     route_funding.refund();
     pull_funding.refund();

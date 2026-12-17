@@ -42,6 +42,38 @@ work and releases the peer. Both attach to the same
 Only the machine adapter supplies hardware retirement evidence.
 [Boot Treaty](../metal/src/boot/treaty/mod.rs)
 
+The first service remains Execution. An image can supply
+[`Service::delivery`](../server/src/units/dispatch.rs) as an additional
+service. Its [startup material](../server/src/units/delivery/startup.rs)
+fixes the queue generation, a PULL-only grant, storage for three independent
+role issuers and a disjoint peer Cage. The image owns the peer, the directory
+and the original grants. It must supply empty storage and enough records
+before founding. The image receives the opposite endpoint through `Peer`
+and is responsible for opening and servicing its Route.
+
+Start v2 retains its wire layout. Work handles come first. In service order,
+each delivery endpoint appends two local handles, Receive and Branch for
+Cage, or Pull and Deliver for Copy. Each service also requires its normal
+Route and Receipt pair. With six available Handle positions, one Execution
+and one delivery endpoint fill the extended first Cage. These images have
+no Work handles and use Bytes. Grant, Initial and Payload acceptance uses
+separately funded Users in `owned-root`.
+
+The original dispatcher services the delivery endpoint and advances
+abandoned results on idle turns. End removes the first binding. Its owner
+then advances both the private root and the first Cage until each has
+returned. Releasing the local Deliver handle permits the final delivery
+registration to retire. The peer and the owner of each published root
+retain their independent duties.
+
+A buffered startup call needs a supported User copy backend. On RV64
+`appoint_boot_buffers::<N, O>` fixes the exact input and output starts and
+word bounds on separate retained pages. The original two- or six-word input
+and five-word output entry points remain available. The dispatcher checks
+the advertised output capacity against the appointment before admission.
+Resumed output checks the original Unit and mapping again. Ordinary User
+buffers continue to require their live Views.
+
 On RV64 the image links its materials with `limen_riscv_major!` and supplies
 the protection, local registers, SBI transport and MMU operations selected by
 its Platform. It selects local interrupt registers with

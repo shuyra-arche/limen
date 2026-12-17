@@ -100,6 +100,7 @@ pub struct Payload {
     pub work: &'static mut [Work],
     pub services: &'static mut [super::Service],
     pub endpoints: &'static mut [MaybeUninit<super::Endpoint>],
+    /// One word per Work, followed by the startup words for each service.
     pub handles: &'static mut [u64],
     pub descriptions: &'static mut [MaybeUninit<start::RouteDescription>],
     pub workspace: start::Workspace<'static>,
@@ -134,18 +135,22 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
         clock_domain,
         manifest,
     } = payload;
-    let count = work.len().checked_add(2).expect("initial Units");
+    let jobs = work.len();
+    let count = jobs.checked_add(2).expect("initial Units");
     assert!(funding.records.len() >= count && S >= count && A >= 2);
-    assert!(handles.len() == work.len() && !services.is_empty());
+    assert!(!services.is_empty() && services[0].handles() == 0);
+    let extra = services.iter().map(super::Service::handles).sum::<usize>();
+    assert_eq!(handles.len(), jobs + extra);
     assert_eq!(services.len(), descriptions.len());
     assert_eq!(services.len(), endpoints.len());
-    let len = start::encoded_len(work.len(), services.len(), 16).unwrap();
+    let len = start::encoded_len(handles.len(), services.len(), 16).unwrap();
     assert!(
-        workspace.handles.len() >= work.len() + 2 * services.len()
+        workspace.handles.len() >= handles.len() + 2 * services.len()
             && workspace.identities.len() >= services.len()
     );
     assert!(
-        work.len() + 2 * services.len() <= CageStorage::handle_capacity(pools.extension.is_some())
+        handles.len() + 2 * services.len()
+            <= CageStorage::handle_capacity(pools.extension.is_some())
     );
     // Each Work receives Submit. The first User has independent Submit
     // and Stop branches. Each service delivers a Route and its Receipt.
@@ -261,16 +266,31 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
             Fast,
         )
         .unwrap();
+    static mut OWNERS: MaybeUninit<(
+        [CageOwner; 4],
+        PublishedUnit,
+        BranchRevoker,
+        (HoldingAccess<UnitPermit>, BranchRevoker),
+    )> = MaybeUninit::uninit();
+    let owners = unsafe {
+        (&mut *(&raw mut OWNERS)).write((
+            [kernel_cage, user_cage, unit_issuer, route_issuer],
+            first_user,
+            submit_close,
+            stop,
+        ))
+    };
     let (dispatch, service) = Dispatch::establish(
         loaded,
         units,
         room,
         dispatchers,
         terminal,
-        &route_issuer,
+        &owners.0[3],
         pools.routes,
         user,
-        &user_cage,
+        &owners.0[1],
+        &mut handles[jobs..],
         services,
         endpoints,
         descriptions,
@@ -287,20 +307,6 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
         workspace,
         offset,
     );
-    static mut OWNERS: MaybeUninit<(
-        [CageOwner; 4],
-        PublishedUnit,
-        BranchRevoker,
-        (HoldingAccess<UnitPermit>, BranchRevoker),
-    )> = MaybeUninit::uninit();
-    let _owners = unsafe {
-        (&mut *(&raw mut OWNERS)).write((
-            [kernel_cage, user_cage, unit_issuer, route_issuer],
-            first_user,
-            submit_close,
-            stop,
-        ))
-    };
     let startup = Startup {
         user_binding,
         units,
@@ -310,12 +316,12 @@ pub(super) fn found<const S: usize, const A: usize, const P: usize, const D: usi
         kernel: (kernel, kernel_admission),
         user,
         submit: submit_user,
-        stop: _owners.3.0,
+        stop: owners.3.0,
         position,
         service,
     };
     native_fixture!(@observe {
-        super::observer::inspect(startup,dispatch,grant,&_owners.1,pools.units,pools.routes,&_owners.0[1]);
+        super::observer::inspect(startup,dispatch,grant,&owners.1,pools.units,pools.routes);
     });
     (startup, dispatch, funding.launches)
 }

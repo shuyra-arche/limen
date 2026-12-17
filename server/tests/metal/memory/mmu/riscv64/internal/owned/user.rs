@@ -40,9 +40,12 @@ const TOP: usize = (STACK + PAGE) as usize;
 #[repr(C, align(4096))]
 struct Stack(UnsafeCell<[u8; PAGE as usize]>);
 
-// The guest reaches this stack only during the masked local witness.
+// Each writable User page belongs to one live User. Read-only scripts
+// are initialized through the supervisor alias before admission.
 unsafe impl Sync for Stack {}
 
+static SENDER_STACK: Stack = Stack(UnsafeCell::new([0; PAGE as usize]));
+static SENDER_BUFFER: Stack = Stack(UnsafeCell::new([0; PAGE as usize]));
 static ROUTES: Stack = Stack(UnsafeCell::new([0; PAGE as usize]));
 static OBSERVATION_STACK: Stack = Stack(UnsafeCell::new([0; PAGE as usize]));
 static USER_STACK: Stack = Stack(UnsafeCell::new([0; PAGE as usize]));
@@ -396,29 +399,51 @@ limen_user_submit_start:
     slli a3, s1, 32
     or a3, a3, a0
     j .Lexit_unit
-    // Each row has ten call/check words, eight input words and only
-    // the expected successful output. Both Users run one call at a time.
+    // The ten header words precede exactly the supplied input and expected
+    // buffer words. s3 tracks the expected data across this ECALL.
     .globl limen_user_delivery
 limen_user_delivery:
     ld s1, 0(a0)
     addi s0, a0, 8
 .Ldelivery_case:
-    addi t0, s0, 80
-    li t1, {pageable_input}
-    addi t2, s0, 144
+    addi s3, s0, 80
+    li s2, 0
+    ld t0, 0(s0)
+    li t1, {delivery_request}
+    beq t0, t1, .Ldelivery_register
+    li t1, {delivery_buffer}
+    bne t0, t1, .Ldelivery_recall
+    // A duplicate sequence deliberately specifies no valid body.
+    ld t2, 32(s0)
+    beqz t2, .Ldelivery_ecall
+    ld t1, 24(s0)
+    add t2, s3, t2
 .Ldelivery_input:
-    ld t3, 0(t0)
+    ld t3, 0(s3)
     sd t3, 0(t1)
-    addi t0, t0, 8
+    addi s3, s3, 8
     addi t1, t1, 8
-    bne t0, t2, .Ldelivery_input
-    li t0, {pageable_output}
+    bne s3, t2, .Ldelivery_input
+    ld s2, 40(s0)
+    j .Ldelivery_prepare
+.Ldelivery_register:
+    li t0, {pageable_input}
+    li t1, 0x759
+    sd t1, 0(t0)
+    j .Ldelivery_ecall
+.Ldelivery_recall:
+    li t1, {delivery_recall}
+    bne t0, t1, .Ldelivery_ecall
+    ld s2, 32(s0)
+.Ldelivery_prepare:
+    mv t0, s2
     addi t1, t0, 152
     li t2, -1
 .Ldelivery_clear:
     sd t2, 0(t0)
     addi t0, t0, 8
     bne t0, t1, .Ldelivery_clear
+.Ldelivery_ecall:
     ld a7, 0(s0)
     ld a0, 8(s0)
     ld a1, 16(s0)
@@ -433,19 +458,25 @@ limen_user_delivery:
     bne a1, t0, .Lbad_unit
     ld t0, 72(s0)
     bne a2, t0, .Lbad_unit
-    addi s0, s0, 144
+    ld t0, 0(s0)
+    mv s0, s3
+    li t1, {delivery_request}
+    bne t0, t1, .Ldelivery_buffer
+    li t0, {pageable_output}
+    sd a0, 0(t0)
+    sd a1, 8(t0)
+    sd a2, 16(t0)
+.Ldelivery_buffer:
+    beqz s2, .Ldelivery_next
     li t0, 0x4000b
     bne a0, t0, .Ldelivery_copied
-    li t0, {pageable_output}
-    ld t0, 0(t0)
+    ld t0, 0(s2)
     li t1, -1
     bne t0, t1, .Lbad_unit
     j .Ldelivery_next
 .Ldelivery_copied:
-    li t0, 0x40000
-    bne a0, t0, .Ldelivery_next
     beqz a1, .Ldelivery_next
-    li t0, {pageable_output}
+    mv t0, s2
     add t1, t0, a1
 .Ldelivery_words:
     ld t2, 0(t0)
@@ -665,6 +696,9 @@ limen_published_plic_wait_second_end:
     plic_word = const STACK + 16,
     timer_word = const STACK + 24,
     plic_ready = const STACK + 32,
+    delivery_request = const limen_treaty::control::REQUEST,
+    delivery_buffer = const limen_treaty::control::REQUEST | (1u64 << 32),
+    delivery_recall = const limen_treaty::control::RECALL | (1u64 << 32),
     pageable_input = const PAGEABLE_INPUT,
     pageable_output = const PAGEABLE_OUTPUT,
     inspect_operation = const limen_treaty::routing::InspectRoute::OPERATION,
@@ -677,34 +711,22 @@ limen_published_plic_wait_second_end:
     forget = const limen_treaty::control::FORGET,
 );
 
-pub(super) fn map(tree: &mut Tree<'_>) {
+fn map_image(tree: &mut Tree<'_>, pages: &[(u64, u64, LeafAccess)], stack: u64) {
     let text = (&raw const limen_user_witness).addr() as u64;
-    let stack = USER_STACK.0.get().addr() as u64;
-    for (address, physical, access) in [
+    let script = ROUTES.0.get().addr() as u64;
+    for &(address, physical, access) in [
         (TEXT, text, LeafAccess::ReadExecute),
-        (STACK, stack, LeafAccess::ReadWrite),
-        (
-            OBSERVER_STACK,
-            OBSERVATION_STACK.0.get().addr() as u64,
-            LeafAccess::ReadWrite,
-        ),
-        (
-            ROUTE_CASES,
-            ROUTES.0.get().addr() as u64,
-            LeafAccess::ReadOnly,
-        ),
-        (
-            ARGUMENTS,
-            (&raw const START).addr() as u64,
-            LeafAccess::ReadOnly,
-        ),
-    ] {
+        (ROUTE_CASES, script, LeafAccess::ReadOnly),
+    ]
+    .iter()
+    .chain(pages)
+    {
         let leaf = tree.node(0, address);
         tree.node(1, address);
         tree.node(2, address);
         let index = FORMAT.index(InternalAddress::new(address), 0).unwrap();
-        // Both frames are exclusively reserved for this image, with
-        // supervisor-only original aliases and separated RX/RW User leaves.
+        // Only the immutable code and script have User aliases in both
+        // roots. The original writable aliases are supervisor-only.
         unsafe {
             map_user_page(
                 leaf.store,
@@ -724,9 +746,85 @@ pub(super) fn map(tree: &mut Tree<'_>) {
                 .unwrap()
         );
     }
-    let leaf = tree.find(0, STACK).unwrap();
-    let guard = FORMAT.index(InternalAddress::new(STACK - PAGE), 0).unwrap();
+    let leaf = tree.find(0, stack).unwrap();
+    let guard = FORMAT.index(InternalAddress::new(stack - PAGE), 0).unwrap();
     assert_eq!(read_private(leaf.store, leaf.id, guard, Fast).unwrap(), 0);
+}
+
+pub(super) fn map(tree: &mut Tree<'_>) {
+    map_image(
+        tree,
+        &[
+            (
+                STACK,
+                USER_STACK.0.get().addr() as u64,
+                LeafAccess::ReadWrite,
+            ),
+            (
+                OBSERVER_STACK,
+                OBSERVATION_STACK.0.get().addr() as u64,
+                LeafAccess::ReadWrite,
+            ),
+            (
+                ARGUMENTS,
+                (&raw const START).addr() as u64,
+                LeafAccess::ReadOnly,
+            ),
+        ],
+        STACK,
+    );
+}
+
+const SENDER_PAGE: u64 = PAGEABLE_INPUT & !(PAGE - 1);
+
+pub(super) fn map_sender(tree: &mut Tree<'_>) {
+    map_image(
+        tree,
+        &[
+            (
+                OBSERVER_STACK,
+                SENDER_STACK.0.get().addr() as u64,
+                LeafAccess::ReadWrite,
+            ),
+            (
+                SENDER_PAGE,
+                SENDER_BUFFER.0.get().addr() as u64,
+                LeafAccess::ReadWrite,
+            ),
+        ],
+        OBSERVER_STACK,
+    );
+}
+
+pub(super) fn install_sender_trap() {
+    static SENDER_TRAP: RuntimeTrap = RuntimeTrap::new(HOOK.entry(), Sources::Software);
+    unsafe { SENDER_TRAP.install() }.unwrap();
+}
+
+pub(super) fn check_sender_words() {
+    // The sender has ended and the secondary has returned its installation.
+    let read = |at: u64| {
+        let offset = (at - SENDER_PAGE) as usize;
+        assert!(offset.is_multiple_of(8) && offset <= PAGE as usize - 8);
+        unsafe {
+            SENDER_BUFFER
+                .0
+                .get()
+                .cast::<u8>()
+                .add(offset)
+                .cast::<u64>()
+                .read_volatile()
+        }
+    };
+    assert_eq!(read(PAGEABLE_INPUT), 0x759);
+    assert_eq!(
+        [
+            read(PAGEABLE_OUTPUT),
+            read(PAGEABLE_OUTPUT + 8),
+            read(PAGEABLE_OUTPUT + 16)
+        ],
+        [4 << 16, 1, 0]
+    );
 }
 
 pub(super) fn appoint_boot_words(owner: &mut super::Custody<'_, '_>) {

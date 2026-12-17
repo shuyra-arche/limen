@@ -179,6 +179,43 @@ impl<'c, 's> Custody<'c, 's> {
             Ok(page) => page,
             Err(error) => return Err((slot, Error::Table(error))),
         };
+        self.publish_boot_words(page, slot, mode)
+    }
+
+    /// # Safety
+    /// As for [Self::appoint_boot_words], retaining both entire positions.
+    pub unsafe fn appoint_boot_buffers<const N: usize, const O: usize>(
+        &mut self,
+        input: (metal::model::InternalAddress, metal::model::PhysicalRange),
+        output: (metal::model::InternalAddress, metal::model::PhysicalRange),
+        slot: &'static mut core::mem::MaybeUninit<metal::memory::mmu::internal::BootWords>,
+        mode: TurnMode,
+    ) -> Result<
+        (),
+        (
+            &'static mut core::mem::MaybeUninit<metal::memory::mmu::internal::BootWords>,
+            Error,
+        ),
+    > {
+        let page = match unsafe { self.payload.root.boot_buffers::<N, O>(input, output, mode) } {
+            Ok(page) => page,
+            Err(error) => return Err((slot, Error::Table(error))),
+        };
+        self.publish_boot_words(page, slot, mode)
+    }
+
+    fn publish_boot_words(
+        &mut self,
+        page: metal::memory::mmu::internal::BootWords,
+        slot: &'static mut core::mem::MaybeUninit<metal::memory::mmu::internal::BootWords>,
+        mode: TurnMode,
+    ) -> Result<
+        (),
+        (
+            &'static mut core::mem::MaybeUninit<metal::memory::mmu::internal::BootWords>,
+            Error,
+        ),
+    > {
         let binding = self.execution_binding();
         let mut workspace = TurnWorkspace::<3>::new();
         let mut plan = workspace.plan();

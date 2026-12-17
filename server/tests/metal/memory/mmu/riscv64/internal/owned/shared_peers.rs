@@ -13,7 +13,7 @@ use {
     metal::{
         description::treaty::devicetree::DeviceTree,
         memory::mmu::{internal::Peer, treaty::SwitchError},
-        processor::treaty::{LaunchRecord, RiscvCpus, Stack, Startup},
+        processor::treaty::{LaunchRecord, RiscvCpus, RuntimeEntry, Stack, Startup},
     },
 };
 
@@ -22,10 +22,12 @@ use {
 // the transfer so frame growth cannot silently overwrite Peer records.
 const MARK: u8 = 0xa5;
 static STACKS: [Stack<{ 64 * 1024 }>; 2] = [const { Stack::new() }; 2];
-static LOCALS: [LocalStorage<5>; 2] = [const { LocalStorage::with_idle(Supply::new()) }; 2];
+// The first secondary later dispatches a routed User on its own Deck.
+static SENDER: LocalStorage<22> = LocalStorage::with_idle(Supply::new());
+static DELAYED: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
 static MINORS: [LaunchRecord; 2] = [
-    LaunchRecord::new(&STACKS[0], &LOCALS[0]),
-    LaunchRecord::new(&STACKS[1], &LOCALS[1]),
+    LaunchRecord::new(&STACKS[0], &SENDER),
+    LaunchRecord::new(&STACKS[1], &DELAYED),
 ];
 static mut SLOTS: [MaybeUninit<Peer>; 2] = [const { MaybeUninit::uninit() }; 2];
 static mut REPLACEMENT: MaybeUninit<Peer> = MaybeUninit::uninit();
@@ -171,7 +173,29 @@ pub(super) fn accept_deck(
     advance(0, Step::AcceptDeck);
 }
 
-fn take_deck(rendezvous: &Rendezvous, control: metal::memory::mmu::treaty::LocalContext<'static>) {
+fn start_dispatcher(control: metal::memory::mmu::treaty::LocalContext<'static>) -> ! {
+    static mut CONTROL: MaybeUninit<metal::memory::mmu::treaty::LocalContext<'static>> =
+        MaybeUninit::uninit();
+    static mut RUNTIME: MaybeUninit<RuntimeEntry<DeckSlot>> = MaybeUninit::uninit();
+    static mut EFFECTS: Effects<1> = Effects::new();
+    // This hart exclusively owns the control after the shared root withdrew.
+    let control = unsafe { (&mut *(&raw mut CONTROL)).write(control) };
+    let slot = DeckSlot::new(control, unsafe { &mut *(&raw mut EFFECTS) });
+    let entry = unsafe { (&mut *(&raw mut RUNTIME)).write(RuntimeEntry::new(dispatch, slot)) };
+    unsafe { smp::execution().dispatchers.run(entry) }.expect("sender dispatcher")
+}
+
+fn dispatch(slot: &'static DeckSlot) -> ! {
+    let rendezvous = &SIGNALS[0];
+    other_deck::run(slot);
+    rendezvous.confirm_bare(Step::DeckRetired);
+    take_deck(rendezvous, slot);
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+fn take_deck(rendezvous: &Rendezvous, slot: &'static DeckSlot) {
     rendezvous.receive(Step::AcceptDeck);
     let Transfer {
         nest,
@@ -179,13 +203,6 @@ fn take_deck(rendezvous: &Rendezvous, control: metal::memory::mmu::treaty::Local
         physical,
         previous,
     } = *unsafe { TRANSFER.load(Acquire).as_ref() }.unwrap();
-    static mut CONTROL: MaybeUninit<metal::memory::mmu::treaty::LocalContext<'static>> =
-        MaybeUninit::uninit();
-    static mut SLOT: MaybeUninit<DeckSlot> = MaybeUninit::uninit();
-    static mut EFFECTS: Effects<1> = Effects::new();
-    let control = unsafe { (&mut *(&raw mut CONTROL)).write(control) };
-    let slot =
-        unsafe { (&mut *(&raw mut SLOT)).write(DeckSlot::new(control, &mut *(&raw mut EFFECTS))) };
     assert_eq!(Context::current(), Some(Context::BARE));
     slot.claim(nest, id, &PEER_SOURCE).unwrap();
     assert!((0..8).any(|_| unsafe { slot.advance(id, Fast) }.unwrap() == CpuProgress::Installed));
@@ -224,8 +241,8 @@ pub(super) fn advance(index: usize, step: Step) {
     wait(rendezvous, step);
 }
 
-// Both harts have withdrawn. Check they remain in Bare across the
-// independent context tests, with a fresh bounded wait for each phase.
+// Both harts must be Bare at each boundary. The first installs and
+// returns the sender Deck between DeckInstalled and DeckRetired.
 pub(super) fn check_bare(step: Step) {
     advance(0, step);
     advance(1, step);
@@ -301,8 +318,12 @@ fn worker(hart: usize, argument: usize) -> ! {
     rendezvous.acknowledge(Step::Withdraw);
 
     rendezvous.confirm_bare(Step::DeckInstalled);
+    if !delay_install {
+        drop(installation);
+        start_dispatcher(control);
+    }
     rendezvous.confirm_bare(Step::DeckRetired);
-    if delay_install {
+    {
         rendezvous.confirm_bare(Step::DeckReassigned);
         rendezvous.receive(Step::ClaimReplacement);
         let original = rendezvous.replacement.load(Acquire);
@@ -321,9 +342,6 @@ fn worker(hart: usize, argument: usize) -> ! {
         unsafe { pending.withdraw() }.unwrap();
         assert_eq!(Context::current(), Some(Context::BARE));
         rendezvous.acknowledge(Step::ReturnClosed);
-    } else {
-        drop(installation);
-        take_deck(rendezvous, control);
     }
     loop {
         core::hint::spin_loop();
