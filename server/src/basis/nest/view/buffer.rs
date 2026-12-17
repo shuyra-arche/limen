@@ -64,7 +64,6 @@ impl ViewAdmission {
                 || !view.rights().covers(rights)
                 || !Rights::READ_WRITE.covers(view.rights())
                 || !view
-                    .current
                     .access
                     .admits_unit(binding.deck(), self.qualification().id(), unit)
                 || expected.is_some_and(|original| original != position)

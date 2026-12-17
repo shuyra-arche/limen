@@ -44,42 +44,18 @@ impl ProtectRequest {
     }
 }
 
-// The provider prepares a proposed native effect before this check. Only
-// the protected current revision can qualify its logical material change.
-enum Change<'a> {
-    Narrow,
-    Widen {
-        rights: Rights,
-        replacement: &'a UseCandidate,
-    },
+// The presence of a second physical use distinguishes widening from
+// narrowing. Only a validated, non-wrapping successor can be admitted.
+pub(super) fn check_change(current: Rights, target: Rights, replacing: bool) -> Result<(), Error> {
+    match (current, target, replacing) {
+        (Rights::READ_WRITE | Rights::READ_EXECUTE, Rights::READ, false)
+        | (Rights::READ, Rights::READ_WRITE | Rights::READ_EXECUTE, true) => Ok(()),
+        _ => Err(Error::Scope),
+    }
 }
 
-impl<'a> Change<'a> {
-    fn qualify(
-        current: Rights,
-        target: Rights,
-        replacement: Option<&'a UseCandidate>,
-    ) -> Result<Self, Error> {
-        match (current, target, replacement) {
-            (Rights::READ_WRITE | Rights::READ_EXECUTE, Rights::READ, None) => Ok(Self::Narrow),
-            (
-                Rights::READ,
-                rights @ (Rights::READ_WRITE | Rights::READ_EXECUTE),
-                Some(replacement),
-            ) => Ok(Self::Widen {
-                rights,
-                replacement,
-            }),
-            _ => Err(Error::Scope),
-        }
-    }
-
-    fn replacement(&self) -> Option<&UseCandidate> {
-        match self {
-            Self::Narrow => None,
-            Self::Widen { replacement, .. } => Some(replacement),
-        }
-    }
+pub(super) fn successor(revision: u64) -> Result<u64, Error> {
+    revision.checked_add(1).ok_or(Error::Exhausted)
 }
 
 impl State {
@@ -103,7 +79,7 @@ impl State {
         if edit.view.revision() != revision {
             return Err(Error::State);
         }
-        Change::qualify(edit.view.rights(), target, replacement)?;
+        check_change(edit.view.rights(), target, replacement.is_some())?;
         let ticket = edit.view.effect_position(id)?;
         let (range, rights) = (edit.range, edit.view.rights());
         let custody = self.custody_position(id.deck())?.ok_or(Error::Scope)?;
@@ -161,7 +137,7 @@ impl NestLocator<'static> {
             if original.view.phase() != ViewPhase::Active {
                 return Err(Error::Busy);
             }
-            let slot = original.view.current.access.slot();
+            let slot = original.view.access.slot();
             let placement = original.placement;
             Ok::<_, Error>((
                 slot,
@@ -215,7 +191,7 @@ impl NestLocator<'static> {
             if let Some(receiver) = completion {
                 receiver.require_empty(held)?;
             }
-            let (next, change) = {
+            let next = {
                 let (state, mut cell) = slot.together(held, self.state());
                 let parent = state.nest(self.id())?.phase;
                 if parent == Phase::Draining
@@ -235,7 +211,6 @@ impl NestLocator<'static> {
                 let original = state.refresh_view(id)?;
                 if !original
                     .view
-                    .current
                     .access
                     .admission_open(&cell)
                     .map_err(Error::Cell)?
@@ -258,40 +233,29 @@ impl NestLocator<'static> {
                     || original.view.effect_slot() != Some(effect.slot)
                     || !original
                         .view
-                        .current
                         .access
                         .matches_scope(id.deck(), qualification.id())
                 {
                     return Err(Error::Scope);
                 }
-                if original.view.current.revision != revision {
+                if original.view.revision != revision {
                     return Err(Error::State);
                 }
-                if original.view.current.rights != native_rights {
+                if original.view.rights != native_rights {
                     return Err(Error::Cell(cell::Error::Access));
                 }
-                let change = Change::qualify(original.view.current.rights, rights, input)?;
-                let next = revision.checked_add(1).ok_or(Error::Exhausted)?;
+                check_change(original.view.rights, rights, input.is_some())?;
+                let next = successor(revision)?;
                 original
                     .view
-                    .current
                     .access
-                    .check_protection(
-                        &mut cell,
-                        id.consumer(),
-                        physical,
-                        native_rights,
-                        change.replacement(),
-                    )
+                    .check_protection(&mut cell, id.consumer(), physical, native_rights, input)
                     .map_err(Error::Cell)?;
-                (next, change)
+                next
             };
-            let (rights, access) = match change {
-                Change::Narrow => (Rights::READ, TargetAccess::RetainCurrent),
-                Change::Widen {
-                    rights,
-                    replacement,
-                } => {
+            let replacement = match input {
+                None => None,
+                Some(replacement) => {
                     let audience = held
                         .access(self.state())
                         .expect("original Nest")
@@ -307,7 +271,7 @@ impl NestLocator<'static> {
                     let adopted = replacement
                         .accept(held, id.consumer(), audience)
                         .map_err(Error::Cell)?;
-                    (rights, TargetAccess::Replace(adopted))
+                    Some((rights, adopted))
                 }
             };
             // The first ownership transfer follows all rejectable checks.
@@ -332,9 +296,7 @@ impl NestLocator<'static> {
                 .view
                 .begin_protection(Protection {
                     completion,
-                    revision: next,
-                    rights,
-                    access,
+                    replacement,
                 });
             Ok(next)
         })?
@@ -411,60 +373,44 @@ impl View {
         if self.phase() != ViewPhase::Protecting {
             return Err(Error::State);
         }
-        let target = self.target().ok_or(Error::State)?;
-        if self.current.revision.checked_add(1) != Some(target.revision) {
-            return Err(Error::State);
-        }
-        if rights != target.rights {
+        let (next, target) = self.stage.protection(self.revision).ok_or(Error::State)?;
+        if rights != target.rights() {
             return Err(Error::Cell(cell::Error::Access));
         }
-        match &target.access {
-            TargetAccess::RetainCurrent => self
-                .current
+        match target.replacement() {
+            None => self
                 .access
                 .narrow(cell, id.consumer(), physical)
                 .map_err(Error::Cell)?,
-            TargetAccess::Replace(replacement) => self
-                .current
+            Some(replacement) => self
                 .access
                 .settle_replaced(cell, id.consumer(), replacement, physical)
                 .map_err(Error::Cell)?,
         }
-        let target = self.complete_protection();
-        let retired = if let TargetAccess::Replace(replacement) = target.access {
-            Some(core::mem::replace(&mut self.current.access, replacement))
-        } else {
-            None
-        };
-        self.current.revision = target.revision;
-        self.current.rights = target.rights;
+        let replacement = self.complete_protection().replacement;
+        let retired = replacement.map(|(_, access)| core::mem::replace(&mut self.access, access));
+        self.revision = next;
+        self.rights = rights;
         Ok(retired)
     }
 }
 
-pub(super) struct RevisionAccess {
-    pub(super) revision: u64,
-    pub(super) rights: Rights,
-    pub(super) access: AdoptedUse,
-}
-
-enum TargetAccess {
-    RetainCurrent,
-    Replace(AdoptedUse),
-}
-
+// Narrowing always retains the original use and targets READ. A widening
+// retains the new physical use with its admitted write or execute rights.
+// The original revision is immutable until the target is consumed.
 pub(super) struct Protection {
     pub(super) completion: Option<&'static ProtectCompletion>,
-    pub(super) revision: u64,
-    pub(super) rights: Rights,
-    access: TargetAccess,
+    replacement: Option<(Rights, AdoptedUse)>,
 }
 
 impl Protection {
+    pub(super) fn rights(&self) -> Rights {
+        self.replacement
+            .as_ref()
+            .map_or(Rights::READ, |(rights, _)| *rights)
+    }
+
     pub(super) fn replacement(&self) -> Option<&AdoptedUse> {
-        match &self.access {
-            TargetAccess::RetainCurrent => None,
-            TargetAccess::Replace(access) => Some(access),
-        }
+        self.replacement.as_ref().map(|(_, access)| access)
     }
 }

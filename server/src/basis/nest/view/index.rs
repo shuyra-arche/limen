@@ -58,7 +58,7 @@ impl View {
     }
 
     pub(in crate::basis::nest) fn cell(&self) -> crate::basis::cell::CellId {
-        self.current.access.id().cell()
+        self.access.id().cell()
     }
 
     fn member(views: &mut Views, at: Slot) -> &mut View {

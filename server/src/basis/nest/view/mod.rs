@@ -32,7 +32,7 @@ use crate::basis::pend::UseTarget;
 use crate::utils::identity::treaty::Key;
 pub(crate) use admission::PierAudience;
 pub use revision::ProtectRequest;
-use revision::{Protection, RevisionAccess};
+use revision::Protection;
 
 /// The exact View and its original local native position. The provider
 /// owns the native material and keeps the original edit across polls.
@@ -87,6 +87,27 @@ impl<Target> ViewStage<Target> {
         match self {
             Self::Protecting(target) | Self::Removing(Some(target)) => Some(target),
             _ => None,
+        }
+    }
+
+    // A pending target cannot be replaced or cancelled in place. The
+    // current revision advances only when that target is consumed.
+    fn protection(&self, current: u64) -> Option<(u64, &Target)> {
+        let target = self.target()?;
+        Some((
+            revision::successor(current).expect("admitted successor"),
+            target,
+        ))
+    }
+
+    // Only compare stages of the same View and current revision. An
+    // Installing or Active observation predates any target. Removing
+    // freezes both the current access and any outstanding protection.
+    fn retains_target(&self, observed: ViewPhase) -> bool {
+        match observed {
+            ViewPhase::Installing | ViewPhase::Active => self.target().is_none(),
+            ViewPhase::Protecting => self.target().is_some(),
+            ViewPhase::Removing => matches!(self, Self::Removing(_)),
         }
     }
 
@@ -172,7 +193,9 @@ pub(crate) enum Installation {
 }
 
 pub struct View {
-    current: RevisionAccess,
+    revision: u64,
+    rights: Rights,
+    access: AdoptedUse,
     stage: ViewStage<Protection>,
     retirement: Option<&'static ViewRetirement>,
     authorization: Option<RegisteredUse>,
@@ -198,11 +221,9 @@ impl View {
         qualification: &'static Qualification,
     ) -> Self {
         Self {
-            current: RevisionAccess {
-                rights: input.rights(),
-                access,
-                revision: 1,
-            },
+            rights: input.rights(),
+            access,
+            revision: 1,
             authorization,
             span,
             memo: id.memo.0.slot(),
@@ -224,8 +245,8 @@ impl View {
         self.stage.activate();
     }
 
-    fn target(&self) -> Option<&Protection> {
-        self.stage.target()
+    fn replacement(&self) -> Option<&AdoptedUse> {
+        self.stage.target()?.replacement()
     }
 
     fn begin_protection(&mut self, target: Protection) {
@@ -237,11 +258,11 @@ impl View {
     }
 
     pub(crate) fn revision(&self) -> u64 {
-        self.current.revision
+        self.revision
     }
 
     pub(crate) fn rights(&self) -> Rights {
-        self.current.rights
+        self.rights
     }
 
     pub(crate) fn effect_slot(&self) -> Option<Slot> {
@@ -256,14 +277,8 @@ impl View {
     }
 
     fn protect_completion(&self, id: ViewId) -> Option<(ProtectId, &'static ProtectCompletion)> {
-        let target = self.target()?;
-        Some((
-            ProtectId {
-                view: id,
-                revision: target.revision,
-            },
-            target.completion?,
-        ))
+        let (revision, target) = self.stage.protection(self.revision)?;
+        Some((ProtectId { view: id, revision }, target.completion?))
     }
 }
 
@@ -272,13 +287,14 @@ impl View {
         ViewObservation {
             placement,
             range,
-            rights: self.current.rights,
-            access: self.current.access.id(),
-            revision: self.current.revision,
-            target: self.target().map(|target| (target.revision, target.rights)),
-            target_access: self
-                .target()
-                .and_then(|target| target.replacement().map(AdoptedUse::id)),
+            rights: self.rights,
+            access: self.access.id(),
+            revision: self.revision,
+            target: self
+                .stage
+                .protection(self.revision)
+                .map(|(revision, target)| (revision, target.rights())),
+            target_access: self.replacement().map(AdoptedUse::id),
             phase: self.phase(),
         }
     }
@@ -289,10 +305,8 @@ impl View {
         [
             self.authorization.as_ref().map(RegisteredUse::locator),
             self.span.as_ref().map(RegisteredUse::locator),
-            Some(self.current.access.registration()),
-            self.target()
-                .and_then(|target| target.replacement())
-                .map(|access| access.registration()),
+            Some(self.access.registration()),
+            self.replacement().map(|access| access.registration()),
         ]
     }
 }
@@ -474,7 +488,7 @@ impl State {
 
     pub(crate) fn close_revision(&mut self, id: ViewId, revision: u64) -> Result<(), Error> {
         let mut edit = self.refresh_view(id)?;
-        if edit.view.current.revision != revision {
+        if edit.view.revision != revision {
             return Err(Error::State);
         }
         edit.remove();
@@ -484,7 +498,6 @@ impl State {
     pub(crate) fn view_pier(&mut self, id: ViewId) -> Result<PierId, Error> {
         self.refresh_view(id)?
             .view
-            .current
             .access
             .pier(id.deck())
             .ok_or(Error::Gone)
@@ -649,7 +662,6 @@ impl State {
         let range = original.range;
         if !original
             .view
-            .current
             .access
             .admits_pier(id.deck(), source, reservation)
         {
@@ -711,13 +723,7 @@ impl crate::basis::nest::NestLocator<'static> {
                 let owns = |original: &AdoptedUse| {
                     original.id() == access && ptr::eq(original.slot(), slot)
                 };
-                if !owns(&original.view.current.access)
-                    && !original
-                        .view
-                        .target()
-                        .and_then(|target| target.replacement())
-                        .is_some_and(owns)
-                {
+                if !owns(&original.view.access) && !original.view.replacement().is_some_and(owns) {
                     return Err(Error::State);
                 }
                 original.remove();

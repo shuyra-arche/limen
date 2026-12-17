@@ -31,15 +31,8 @@ impl NestLocator<'static> {
             if view.effect_slot() != effect {
                 return Err(Error::State);
             }
-            view.current
-                .access
-                .finish_locked(
-                    cell,
-                    id.consumer(),
-                    physical,
-                    rights,
-                    view.target().and_then(|target| target.replacement()),
-                )
+            view.access
+                .finish_locked(cell, id.consumer(), physical, rights, view.replacement())
                 .map_err(Error::Cell)
         })
     }
@@ -57,7 +50,7 @@ impl NestLocator<'static> {
                 let retirement = state.memo(memo_id)?.retirement;
                 let view = state.refresh_view(id)?.view;
                 Ok::<_, Error>((
-                    view.current.access.slot(),
+                    view.access.slot(),
                     retirement,
                     view.retirement,
                     view.protect_completion(id),
@@ -182,7 +175,7 @@ impl NestStorage {
             }
             let state = held.access(&self.state).expect("Nest");
             let view = state.refresh_view(id)?.view;
-            if view.current.revision != revision {
+            if view.revision != revision {
                 return Err(Error::State);
             }
             if view

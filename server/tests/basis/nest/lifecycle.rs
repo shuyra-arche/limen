@@ -125,3 +125,68 @@ fn removing_the_first_view_keeps_the_next_admitted_member() {
     assert_eq!(deck.head(), Slot::new(3));
     assert!(memo.admits_project());
 }
+
+#[test]
+fn only_the_original_access_pair_can_change_a_protection_revision() {
+    use super::revision::{check_change, successor};
+    use crate::basis::cell::Rights;
+    use crate::basis::nest::Error;
+    let read = Rights::READ;
+    let write = Rights::READ_WRITE;
+    let execute = Rights::READ_EXECUTE;
+    let rights = [read, write, execute, Rights::WRITE, Rights::EXECUTE];
+    for current in rights {
+        for target in rights {
+            for replacing in [false, true] {
+                let legal = [
+                    (write, read, false),
+                    (execute, read, false),
+                    (read, write, true),
+                    (read, execute, true),
+                ];
+                let expected = if legal.contains(&(current, target, replacing)) {
+                    Ok(())
+                } else {
+                    Err(Error::Scope)
+                };
+                assert_eq!(check_change(current, target, replacing), expected);
+            }
+        }
+    }
+    assert_eq!(successor(u64::MAX - 1), Ok(u64::MAX));
+    assert_eq!(successor(u64::MAX), Err(Error::Exhausted));
+}
+
+#[test]
+fn rediscovery_rejects_a_new_target_even_after_an_immediate_close() {
+    let revision = u64::MAX - 1;
+    for interrupted in [false, true] {
+        let mut stage = ViewStage::Installing;
+        let initial = stage.phase();
+        stage.activate();
+        let active = stage.phase();
+        assert!(stage.retains_target(initial));
+        assert_eq!(stage.protection(revision), None);
+        stage.begin_protection(17);
+        let changing = stage.phase();
+        assert_eq!(stage.protection(revision), Some((u64::MAX, &17)));
+        assert!(!stage.retains_target(initial));
+        assert!(!stage.retains_target(active));
+        assert!(stage.retains_target(changing));
+        if interrupted {
+            assert!(stage.remove());
+            assert!(stage.retains_target(changing));
+            assert!(stage.retains_target(ViewPhase::Removing));
+            assert!(!stage.retains_target(active));
+            assert_eq!(stage.protection(revision), Some((u64::MAX, &17)));
+            assert_eq!(stage.target(), Some(&17));
+            assert!(!stage.remove());
+        } else {
+            assert_eq!(stage.complete_protection(), 17);
+            assert!(!stage.retains_target(changing));
+            assert_eq!(stage.protection(u64::MAX), None);
+            assert!(stage.remove());
+            assert_eq!(stage.protection(u64::MAX), None);
+        }
+    }
+}

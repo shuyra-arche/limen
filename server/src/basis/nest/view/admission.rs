@@ -2,7 +2,7 @@
 use super::{View, ViewEdit, ViewId, ViewPhase};
 use crate::{
     basis::{
-        cell::{self, AdoptedUse, Rights, UseId},
+        cell::{self, AdoptedUse},
         flat::RecoveryWindow,
         nest::{
             DeckId, DeckLocator, Error, LinkId, NestLocator, NestStorage, Phase, PierId,
@@ -93,33 +93,14 @@ impl NestLocator<'static> {
             };
             Ok(ViewAdmission {
                 id,
-                slot: view.current.access.slot(),
+                slot: view.access.slot(),
                 grants,
                 recovery,
                 revision: view.revision(),
-                access: view.current.access.id(),
                 phase,
                 qualification: view.qualification,
-                target: view.protection_snapshot(),
             })
         })?
-    }
-}
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-struct ProtectionSnapshot {
-    revision: u64,
-    rights: Rights,
-    replacement: Option<UseId>,
-}
-
-impl View {
-    fn protection_snapshot(&self) -> Option<ProtectionSnapshot> {
-        self.target().map(|target| ProtectionSnapshot {
-            revision: target.revision,
-            rights: target.rights,
-            replacement: target.replacement().map(AdoptedUse::id),
-        })
     }
 }
 
@@ -132,10 +113,8 @@ pub(crate) struct ViewAdmission {
     grants: [Option<Registration>; 4],
     recovery: Option<&'static NestStorage>,
     revision: u64,
-    access: UseId,
     phase: ViewPhase,
     qualification: &'static Qualification,
-    target: Option<ProtectionSnapshot>,
 }
 
 impl ViewAdmission {
@@ -143,14 +122,14 @@ impl ViewAdmission {
         self.qualification
     }
 
-    // A phase transition may keep the exact material. Only admission of a
-    // stable Deck requires an Active snapshot and an Active current View.
+    // The caller resolves the exact ViewId. Only a committed protection
+    // may change its access, and that commit advances the revision. A
+    // stable Deck additionally requires Active at both observations.
     fn matches_view(&self, view: &View) -> bool {
         ptr::eq(view.qualification, self.qualification)
             && view.revision() == self.revision
-            && view.current.access.id() == self.access
-            && view.protection_snapshot() == self.target
-            && ptr::eq(view.current.access.slot(), self.slot)
+            && view.stage.retains_target(self.phase)
+            && ptr::eq(view.access.slot(), self.slot)
     }
 
     /// An Active revision has passed its provider's synchronization boundary.
@@ -162,10 +141,11 @@ impl ViewAdmission {
         revision: u64,
     ) -> Result<bool, Error> {
         self.inspect_open(binding, held, Error::Shut, |view| {
-            let current = view.current.revision == revision;
+            let current = view.revision == revision;
             let pending = view
-                .target()
-                .is_some_and(|target| target.revision == revision);
+                .stage
+                .protection(view.revision)
+                .is_some_and(|(next, _)| next == revision);
             match view.phase() {
                 ViewPhase::Active if current => Ok(true),
                 ViewPhase::Installing if current => Ok(false),
@@ -202,7 +182,6 @@ impl ViewAdmission {
         self.with_refreshed_view(binding, held, qualification, |edit, _| {
             if !edit
                 .view
-                .current
                 .access
                 .admits_pier(self.id.deck(), source, reservation)
             {
@@ -301,11 +280,10 @@ impl ViewAdmission {
         }
         let matches_scope =
             |access: &AdoptedUse| access.matches_scope(id.deck(), qualification.id());
-        if !matches_scope(&edit.view.current.access)
+        if !matches_scope(&edit.view.access)
             || edit
                 .view
-                .target()
-                .and_then(|target| target.replacement())
+                .replacement()
                 .is_some_and(|access| !matches_scope(access))
         {
             return Err(Error::Scope);
@@ -318,7 +296,6 @@ impl ViewAdmission {
             && edit.memo_open()
             && edit
                 .view
-                .current
                 .access
                 .admission_open(&cell)
                 .map_err(Error::Cell)?;
@@ -442,7 +419,7 @@ impl<const N: usize> DeckViews<N> {
                     if edit.view.phase() != ViewPhase::Active {
                         return Err(Error::Shut);
                     }
-                    Ok(edit.view.current.access.audiences())
+                    Ok(edit.view.access.audiences())
                 },
             )?;
             let state = held.access(binding.state()).expect("original Nest");
@@ -523,11 +500,11 @@ impl<const N: usize> DeckViews<N> {
                 if record.view.phase() != ViewPhase::Active {
                     return Err(Error::Shut);
                 }
-                if !record.view.current.access.admits_unit(
-                    binding.deck(),
-                    self.qualification.id(),
-                    unit,
-                ) {
+                if !record
+                    .view
+                    .access
+                    .admits_unit(binding.deck(), self.qualification.id(), unit)
+                {
                     return Err(Error::Scope);
                 }
                 Ok(())
