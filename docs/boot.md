@@ -89,7 +89,12 @@ Route and Receipt grants, role issuers and queue.
 
 A buffered startup call needs a supported User copy backend. On RV64
 `appoint_boot_buffers::<N, O>` fixes the exact input and output starts and
-word bounds on separate retained pages. The original two- or six-word input
+word bounds on separate retained pages. For a root received through
+`DeckSlot`, the local owner can make the same appointment after installation.
+Both paths publish once on the original source association. A rejected
+appointment returns its empty slot and leaves any existing positions intact.
+The owner retains the initial leaves until the last native use returns.
+The original two- or six-word input
 and five-word output entry points remain available. The dispatcher checks
 the advertised output capacity against the appointment before admission.
 Resumed output checks the original Unit and mapping again. Ordinary User

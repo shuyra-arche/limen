@@ -157,6 +157,39 @@ pub struct Binding {
     pub(crate) original: SourceUse,
 }
 impl Binding {
+    pub(super) fn publish_boot_words(
+        self,
+        page: metal::memory::mmu::internal::BootWords,
+        slot: &'static mut core::mem::MaybeUninit<metal::memory::mmu::internal::BootWords>,
+        mode: TurnMode,
+    ) -> Result<
+        (),
+        (
+            &'static mut core::mem::MaybeUninit<metal::memory::mmu::internal::BootWords>,
+            Error,
+        ),
+    > {
+        let mut workspace = TurnWorkspace::<3>::new();
+        let mut plan = workspace.plan();
+        if let Err(error) = self.plan(&mut plan) {
+            return Err((slot, error));
+        }
+        let mut supplied = Some(slot);
+        match plan.acquire(mode, |held| {
+            self.check_admission(held)?;
+            let state = self.original.state(held)?;
+            if state.boot_words.is_some() {
+                return Err(Error::Busy);
+            }
+            state.boot_words = Some(supplied.take().expect("original slot").write(page));
+            Ok(())
+        }) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err((supplied.expect("unconsumed slot"), error)),
+            Err(error) => Err((supplied.expect("unconsumed slot"), error.into())),
+        }
+    }
+
     pub(crate) fn new(logical: DeckLocator, original: SourceUse) -> Self {
         Self { logical, original }
     }
@@ -945,6 +978,44 @@ impl DeckSlot {
         let root = local.control.installed().ok_or(Error::State)?;
         root.installed().ok_or(Error::Scope)?;
         Ok(original.execution_binding())
+    }
+
+    /// Appoint the original, installed Deck's two fixed User buffers once.
+    /// Rejection returns the empty slot without replacing an existing pair.
+    ///
+    /// # Safety
+    /// Keep both translations fixed and their ordinary RAM exclusively owned
+    /// until all Users and native uses have left. Exclude conflicting aliases.
+    pub unsafe fn appoint_boot_buffers<const N: usize, const O: usize>(
+        &self,
+        id: DeckId,
+        input: (metal::model::InternalAddress, metal::model::PhysicalRange),
+        output: (metal::model::InternalAddress, metal::model::PhysicalRange),
+        slot: &'static mut core::mem::MaybeUninit<metal::memory::mmu::internal::BootWords>,
+        mode: TurnMode,
+    ) -> Result<
+        (),
+        (
+            &'static mut core::mem::MaybeUninit<metal::memory::mmu::internal::BootWords>,
+            Error,
+        ),
+    > {
+        let binding = match self.execution_binding(id) {
+            Ok(binding) => binding,
+            Err(error) => return Err((slot, error)),
+        };
+        let mut local = match self.resident.try_borrow_mut() {
+            Ok(local) => local,
+            Err(_) => return Err((slot, Error::Busy)),
+        };
+        let Some(root) = local.control.installed_mut() else {
+            return Err((slot, Error::State));
+        };
+        let page = match unsafe { root.boot_buffers::<N, O>(input, output, mode) } {
+            Ok(page) => page,
+            Err(error) => return Err((slot, Error::Table(error))),
+        };
+        binding.publish_boot_words(page, slot, mode)
     }
 
     /// Close this quiescent local use without closing its logical Deck.
