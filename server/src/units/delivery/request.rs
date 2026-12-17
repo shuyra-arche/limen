@@ -3,7 +3,6 @@
 use super::{
     Body, Command, Domain, Provider, Role,
     capture::{Action, Terms},
-    history::Original,
     receive::{Destination, Exports, reject_copy},
     reclaimed,
 };
@@ -305,12 +304,7 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
             }
             (Command::Deliver(_, address, _) | Command::Pull(_, address), _) => {
                 let (slot, entry) = held.access(&self.receives).unwrap().get(address.key)?;
-                let original = Original {
-                    key: address.key,
-                    request: key,
-                    binding: origin,
-                    receive: entry.destination.receive(),
-                };
+                let original = entry.original(key, origin);
                 let exports = history.publish(held, role, original, |held| {
                     match (command, operand, entry.destination) {
                         (
@@ -417,13 +411,9 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
                         _ => Err(Rejection::Denied),
                     }
                 })?;
-                held.access(&self.receives).unwrap().publish(
-                    slot,
-                    address.key,
-                    key,
-                    origin,
-                    exports,
-                );
+                held.access(&self.receives)
+                    .unwrap()
+                    .publish(slot, original, exports);
                 Decision::Word(1)
             }
             _ => return Err(Rejection::Denied),

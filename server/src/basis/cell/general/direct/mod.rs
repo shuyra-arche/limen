@@ -38,23 +38,17 @@ struct Pending {
     operation: Option<Operation>,
 }
 
-enum Request {
-    Empty,
-    Pending(Pending),
-    Done(UseId, Outcome),
-}
+// The Cell's UseId names both the live access and its retained result.
+type Position = crate::utils::identity::treaty::Outcome<Pending, (UseId, Outcome)>;
+
 enum Step {
     Finished(Outcome),
     Pending(&'static CellStorage, Registration, Registration),
 }
 
-struct State {
-    request: Request,
-}
-
 /// One prepaid request and its result, retained independently of the caller.
 pub struct ByteRequest {
-    state: TurnLock<State>,
+    state: TurnLock<Position>,
     control: Control,
 }
 
@@ -67,9 +61,7 @@ impl UseRequest {
 impl ByteRequest {
     pub const fn new() -> Self {
         Self {
-            state: TurnLock::new(State {
-                request: Request::Empty,
-            }),
+            state: TurnLock::new(Position::Vacant),
             control: Control::new(),
         }
     }
@@ -121,7 +113,7 @@ impl ByteRequest {
                 return Err(Error::Shut);
             }
             let state = held.access(&self.state).expect("byte request");
-            if !matches!(state.request, Request::Empty) {
+            if !matches!(state, Position::Vacant) {
                 return Err(Error::Occupied);
             }
             let permit = authority.resolve(held)?;
@@ -143,7 +135,7 @@ impl ByteRequest {
             let use_edge = authority.prepare_use(held, target.0)?;
             let access = input.accept_direct(held, target, self, &use_edge)?;
             let registration = use_edge.publish(held);
-            held.access(&self.state).expect("byte request").request = Request::Pending(Pending {
+            *held.access(&self.state).expect("byte request") = Position::Pending(Pending {
                 access,
                 registration,
                 range: slice.bytes,
@@ -195,7 +187,7 @@ impl ByteRequest {
                 return Err(Error::Shut);
             }
             let state = held.access(&self.state).expect("byte request");
-            if !matches!(state.request, Request::Empty) {
+            if !matches!(state, Position::Vacant) {
                 return Err(Error::Occupied);
             }
             let control = authority.resolve(held)?;
@@ -250,7 +242,7 @@ impl ByteRequest {
             let registration = control_use.publish(held);
             let physical = physical_use.publish(held);
             let access = AdoptedUse::direct(cell.slot(), access, audience, physical);
-            held.access(&self.state).expect("byte request").request = Request::Pending(Pending {
+            *held.access(&self.state).expect("byte request") = Position::Pending(Pending {
                 access,
                 registration,
                 range,
@@ -280,9 +272,9 @@ impl ByteRequest {
     /// The one-byte native effect and its receipt share the final Turn. An
     /// interrupted observer retries by identity; completed writes never replay.
     pub fn advance(&self, id: UseId, mode: TurnMode) -> Result<Outcome, Error> {
-        let info = self.state.acquire(|s| match &s.request {
-            Request::Done(current, result) if *current == id => Ok(Step::Finished(*result)),
-            Request::Pending(p) if p.access.id() == id => Ok(Step::Pending(
+        let info = self.state.acquire(|s| match s {
+            Position::Ready((current, result)) if *current == id => Ok(Step::Finished(*result)),
+            Position::Pending(p) if p.access.id() == id => Ok(Step::Pending(
                 p.access.slot(),
                 p.access.registration(),
                 p.registration.locator(),
@@ -303,15 +295,15 @@ impl ByteRequest {
             .plan_admission(&mut plan)
             .and_then(|()| physical.plan_admission(&mut plan));
         if let Err(error) = planned {
-            return self.state.acquire(|state| match state.request {
-                Request::Done(current, result) if current == id => Ok(result),
+            return self.state.acquire(|state| match state {
+                Position::Ready((current, result)) if *current == id => Ok(*result),
                 _ => Err(Error::Pend(error)),
             })?;
         }
         plan.acquire(mode, |held| {
-            match &held.access(&self.state).expect("consumer").request {
-                Request::Done(current, result) if *current == id => return Ok(*result),
-                Request::Pending(p)
+            match held.access(&self.state).expect("consumer") {
+                Position::Ready((current, result)) if *current == id => return Ok(*result),
+                Position::Pending(p)
                     if p.access.id() == id
                         && p.registration.locator() == registration
                         && p.access.registration() == physical => {}
@@ -329,7 +321,7 @@ impl ByteRequest {
             };
             let consumer_open = self.control.open_held(held);
             let (s, mut cell) = slot.together(held, &self.state);
-            let Request::Pending(p) = &s.request else {
+            let Some(p) = s.pending() else {
                 return Err(Error::Scope);
             };
             let run = live && source_open && consumer_open && p.access.admission_open(&cell)?;
@@ -361,7 +353,9 @@ impl ByteRequest {
                 .expect("validated physical registration");
             // Both original registrations settle before the request
             // releases its owners and publishes the completed result.
-            held.access(&self.state).expect("consumer").request = Request::Done(id, result);
+            held.access(&self.state)
+                .expect("consumer")
+                .resolve((id, result));
             Ok(result)
         })?
     }
@@ -372,8 +366,8 @@ impl ByteRequest {
             pend::Discovery::Settled => Ok(true),
             pend::Discovery::Progress | pend::Discovery::Scanned => Ok(false),
             pend::Discovery::Use(edge) => {
-                let id = self.state.acquire(|state| match &state.request {
-                    Request::Pending(p)
+                let id = self.state.acquire(|state| match state {
+                    Position::Pending(p)
                         if p.registration.locator() == edge || p.access.registration() == edge =>
                     {
                         Some(p.access.id())
@@ -414,7 +408,7 @@ impl ByteRequest {
         plan.acquire(mode, |held| {
             let (state, mut cell) = slot.together(held, &self.state);
             if cursor.check_consumer(&mut cell, consumer, id)? {
-                let Request::Pending(p) = &mut state.request else {
+                let Position::Pending(p) = state else {
                     return Err(Error::Scope);
                 };
                 if p.access.id() != id || !ptr::eq(p.access.slot(), slot) {
@@ -429,10 +423,10 @@ impl ByteRequest {
 
     pub fn forget(&self, id: UseId) -> Result<(), Error> {
         self.state.acquire(|s| {
-            if !matches!(s.request, Request::Done(current, _) if current == id) {
+            if !matches!(s, Position::Ready((current, _)) if *current == id) {
                 return Err(Error::Scope);
             }
-            s.request = Request::Empty;
+            assert!(s.forget(|_| None));
             Ok(())
         })?
     }
