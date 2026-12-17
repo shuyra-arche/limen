@@ -14,6 +14,15 @@ use {
     metal::memory::mmu::table::TableId,
 };
 
+/// Observation of one native installation. It grants no access and
+/// cannot settle the original CPU or requester return.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InstallationProgress {
+    Pending,
+    Installed,
+    Returned,
+}
+
 /// Joint custody of one native owner's original material.
 #[must_use]
 pub struct Custody<P> {

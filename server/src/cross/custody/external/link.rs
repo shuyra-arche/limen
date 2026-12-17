@@ -37,27 +37,16 @@ impl RequesterAssociation {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RequesterProgress {
-    Pending,
-    Installed,
-    Returned,
-}
+pub use super::super::InstallationProgress as RequesterProgress;
 
 pub(super) struct Association {
     deck: DeckId,
     binding: RequesterBinding,
     projection: Option<ViewPositions>,
-    pub(super) activity: Activity,
-}
-
-/// A primary command always closes admission. The peer retains its own
-/// independent drain claim, including for a peer-only submission.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) enum Activity {
-    Open,
-    DrainingPrimary,
-    Closing,
+    // One prepaid primary command. Vacant admits one submission,
+    // Pending retains its stop duty, Ready permanently bars admission.
+    // A peer's independent drain stays with that peer.
+    pub(super) primary: Outcome<(), ()>,
 }
 
 impl Association {
@@ -67,13 +56,17 @@ impl Association {
     }
 
     fn close(&mut self) {
-        if self.activity == Activity::Open {
-            self.activity = Activity::Closing;
+        if self.accepting() {
+            self.primary = Outcome::Ready(());
         }
     }
 
+    pub(super) fn accepting(&self) -> bool {
+        matches!(self.primary, Outcome::Vacant)
+    }
+
     pub(super) fn primary_pending(&self) -> bool {
-        self.activity == Activity::DrainingPrimary
+        self.primary.pending().is_some()
     }
 }
 
@@ -530,7 +523,7 @@ impl Custody {
                 deck,
                 binding,
                 projection: view.map(|id| id.positions(deck)),
-                activity: Activity::Open,
+                primary: Outcome::Vacant,
             };
             if reservation.is_some() {
                 local.position.state.resolve(active);
@@ -556,14 +549,14 @@ impl Custody {
         }
         let mut inner = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
-        let primary = source.retained(&mut local.position, original)?;
-        let view = primary.view();
+        let run = source.retained(&mut local.position, original)?;
+        let view = run.view();
         let deck = original.deck();
         let nesting = self.locator();
         // An accepted aperture belongs to exactly one preclaimed device
         // request. Keep its driver, tree and data exposure until all effects
         // settle, including an uncertain enable or a partial submission.
-        let primary_drained = if primary.primary_pending() {
+        let primary_drained = if run.primary_pending() {
             if local
                 .command
                 .as_mut()
@@ -571,9 +564,9 @@ impl Custody {
                 .drained()
             {
                 local.control.function.stop().map_err(|_| Error::State)?;
-                primary.activity = Activity::Closing;
+                run.primary.resolve(());
             }
-            !primary.primary_pending()
+            !run.primary_pending()
         } else {
             if local.control.function.enabled().map_err(|_| Error::State)? {
                 return Err(Error::Busy);
@@ -658,7 +651,7 @@ impl Custody {
             {
                 association.close();
             }
-            let closing = association.activity != Activity::Open;
+            let closing = !association.accepting();
             if closing {
                 state.close_link(relation_slot, original.id())?;
             }

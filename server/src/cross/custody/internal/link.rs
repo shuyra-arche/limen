@@ -769,12 +769,7 @@ impl super::Custody<'_, '_> {
 
 type Control = &'static mut LocalContext<'static>;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Progress {
-    Pending,
-    Installed,
-    Returned,
-}
+pub use super::super::InstallationProgress as Progress;
 
 struct Resident {
     control: NativeControl<CellPage>,
