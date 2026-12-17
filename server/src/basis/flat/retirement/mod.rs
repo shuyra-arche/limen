@@ -15,6 +15,21 @@ use record::{DeleteAuthority, Record};
 pub use record::{DeleteReceipt, FlatDelete, FlatRetirement, RecoveryDeleteReceiver};
 pub use returning::FlatReturn;
 
+/// Only the checked head of the retiring index can advance DELETE.
+pub(super) struct RetirementStep {
+    at: HeldAt,
+    range: PageRange,
+}
+
+impl RetirementStep {
+    pub(super) fn advance(self, state: &mut State) {
+        assert!(state.retirement_cursor().is_some());
+        assert!(state.original(self.at).is_err());
+        state.instance_mut().expect("original Flat").lifecycle =
+            super::Lifecycle::Retiring(self.range.end());
+    }
+}
+
 struct Candidate {
     range: PageRange,
     next: PageOffset,
@@ -72,27 +87,14 @@ impl State {
         Ok(())
     }
 
-    pub(in crate::basis::flat) fn settle_retirement_slot(
-        &mut self,
-        expected: HeldAt,
-        range: PageRange,
-    ) -> crate::basis::cell::Cell {
-        assert_eq!(
-            self.check_retirement_cursor(expected),
-            Ok(range),
-            "original retirement handoff"
-        );
-        let cell = self.remove(expected);
-        self.instance_mut().expect("original Flat").lifecycle =
-            super::Lifecycle::Retiring(range.end());
-        cell
-    }
-
     fn retirement_slot(&self) -> Option<(HeldAt, &SlotRecord)> {
         self.slots.lower_bound(self.retirement_cursor()?)
     }
 
-    pub(super) fn check_retirement_cursor(&self, expected: HeldAt) -> Result<PageRange, Error> {
+    pub(super) fn check_retirement_cursor(
+        &self,
+        expected: HeldAt,
+    ) -> Result<RetirementStep, Error> {
         if self.retirement_cursor().is_none() {
             return Err(Error::Scope);
         }
@@ -100,7 +102,10 @@ impl State {
         if at != expected {
             return Err(Error::Scope);
         }
-        Ok(slot.range)
+        Ok(RetirementStep {
+            at,
+            range: slot.range,
+        })
     }
 }
 
@@ -294,11 +299,11 @@ impl Flat {
             if state.retirement_cursor() != Some(candidate.next) {
                 return Err(Error::Gone);
             }
-            let original = state.original(at)?;
-            if original.range != candidate.range {
+            let cursor = state.check_retirement_cursor(at)?;
+            if cursor.range != candidate.range {
                 return Err(Error::Gone);
             }
-            let prepaid = original.cell.prepaid_return();
+            let prepaid = state.original(at)?.cell.prepaid_return();
             if prepaid.map(core::ptr::from_ref) != candidate.returning.map(core::ptr::from_ref) {
                 return Err(Error::Scope);
             }
@@ -322,7 +327,7 @@ impl Flat {
                 None
             };
             returning.check_disposition(held, cell.id(), prepaid)?;
-            if let Some((ticket, round, after)) = maintenance {
+            let disposition = if let Some((ticket, round, after)) = maintenance {
                 let exit = self.check_settlement(
                     held,
                     at,
@@ -333,24 +338,26 @@ impl Flat {
                     super::care::Settlement::Delete(delete),
                 )?;
                 Self::commit_cell_exit(held, cell, &exit)?;
-                if let Some((boundary, cancellation)) = content {
+                let settled = content.map(|(boundary, cancellation)| {
                     self.locked(held)
                         .expect("original Flat still protected")
-                        .finish_candidate_withdrawal(turn, boundary.held, cancellation);
-                }
-                self.finish_request(held, exit);
+                        .finish_candidate_withdrawal(turn, boundary, cancellation)
+                });
+                self.consume_maintained(held, exit, settled)
             } else {
                 cell.check_open(held)?;
-            }
-            let state = self.locked(held).expect("original Flat still protected");
-            let disposition = state.settle_retirement_slot(at, candidate.range);
-            if maintenance.is_none() {
+                let disposition = self
+                    .locked(held)
+                    .expect("original Flat still protected")
+                    .remove(at);
                 disposition
                     .shut_disposition(held)
                     .expect("preflighted open Cell");
-            }
+                disposition
+            };
             let id = disposition.id();
             returning.receive_disposition(held, disposition);
+            cursor.advance(self.locked(held).expect("protected Flat"));
             Ok(if prepaid.is_some() {
                 RetirementProgress::OriginalReturn(id)
             } else {
