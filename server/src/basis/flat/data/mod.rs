@@ -45,18 +45,18 @@ pub struct Publication {
     pub version: Version,
 }
 
-// A live Slot and every record in the content directory are scoped
-// by their original Flat. The decision key survives acknowledgments,
+// A live Slot, the content directory and a retained recovery result
+// each name their original Flat. The decision key survives acknowledgments,
 // so an equal version on a reused position cannot substitute for it.
-pub(super) type LocalPublication = (Key<()>, Version);
+pub(in crate::basis) type LocalPublication = (Key<()>, Version);
 
 impl Publication {
-    fn local(self, flat: FlatId) -> LocalPublication {
+    pub(in crate::basis) fn local(self, flat: FlatId) -> LocalPublication {
         assert_eq!(self.decision.0.scope(), flat);
         (self.decision.0.local(), self.version)
     }
 
-    pub(super) fn at(flat: FlatId, (decision, version): LocalPublication) -> Self {
+    pub(in crate::basis) fn at(flat: FlatId, (decision, version): LocalPublication) -> Self {
         Self {
             decision: DecisionId(decision.in_scope(flat)),
             version,

@@ -3,7 +3,7 @@
 use crate::{
     basis::{
         cell::{Rights, UseId},
-        flat::{HeldAt, Publication, RecoveryWindow},
+        flat::{HeldAt, Publication, RecoveryWindow, data::LocalPublication},
         nest::{
             DeckId, DeckPermit, Error, MemoId, NestId, NestStorage, SpanId, ViewId,
             view::ViewPositions,
@@ -58,7 +58,9 @@ pub enum RecoveryDecision {
     },
 }
 
-type PublicationResult = Result<(RecoveryInput, ViewPositions, u64), ()>;
+// The original Slot supplies the publication scope. The independent
+// access still names its Cell after both the View and the Slot leave.
+type PublicationResult = Result<(HeldAt, LocalPublication, UseId, ViewPositions, u64), ()>;
 
 /// The request position supplies its slot and generation. Its Deck fixes
 /// the original Nest even when that generation has retired. Only the
@@ -92,8 +94,12 @@ impl Request {
         match self.result {
             None => RecoveryDecision::Waiting,
             Some(Err(())) => RecoveryDecision::Cancelled,
-            Some(Ok((input, view, revision))) => RecoveryDecision::Published {
-                input,
+            Some(Ok((held, publication, access, view, revision))) => RecoveryDecision::Published {
+                input: RecoveryInput {
+                    held,
+                    publication: Publication::at(held.flat(), publication),
+                    access,
+                },
                 view: ViewId::at(self.deck, view),
                 revision,
             },
@@ -190,7 +196,13 @@ impl super::super::State {
             .request_mut(attempt)
             .expect("original attempt");
         assert!(request.result.is_none());
-        request.result = Some(Ok((input, view.positions(request.deck), revision)));
+        request.result = Some(Ok((
+            input.held,
+            input.publication.local(input.held.flat()),
+            input.access,
+            view.positions(request.deck),
+            revision,
+        )));
     }
 
     pub(crate) fn revoke_recovery(

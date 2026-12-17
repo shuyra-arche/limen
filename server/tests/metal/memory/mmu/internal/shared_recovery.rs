@@ -602,7 +602,38 @@ unsafe fn exercise(
             ),
             Err(nest::Error::State)
         );
-        assert_eq!(nest.recovery_decision(attempt), Ok(receipt));
+        for wrong in [
+            RecoveryInput {
+                held: foreign,
+                ..input
+            },
+            RecoveryInput {
+                publication: stale.publication,
+                ..input
+            },
+            RecoveryInput {
+                access: if attempt == second {
+                    current.access
+                } else {
+                    observation.access
+                },
+                ..input
+            },
+        ] {
+            assert_ne!(wrong, input);
+            assert_eq!(
+                nest.acknowledge_recovery(
+                    attempt,
+                    RecoveryDecision::Published {
+                        input: wrong,
+                        view: projected_view,
+                        revision
+                    },
+                ),
+                Err(nest::Error::State)
+            );
+            assert_eq!(nest.recovery_decision(attempt), Ok(receipt));
+        }
         nest.acknowledge_recovery(attempt, receipt).unwrap();
     }
     owner.nest().begin_release_span(span).unwrap();
