@@ -223,8 +223,20 @@ pub fn check_delivery(
     nest.configure_fault_route(terms.span, reserve, push, Fast)
         .unwrap();
 
+    // A load cannot silently publish a write request. Both roles are
+    // admissible on the source, so the refusal is specific to the report.
+    let write = RecoveryAddress {
+        access: crate::basis::cell::Rights::WRITE,
+        ..terms
+    };
+    assert_eq!(
+        publish(binding, write, permit, occupancy),
+        Err(nest::Error::Scope)
+    );
+    assert_eq!(queue.claim(pull, Fast), Ok(None));
+    assert_eq!(requests(nest, terms.deck), [None; 3]);
     let first = publish(binding, terms, permit, occupancy).unwrap();
-    assert_eq!(first.target, terms);
+    assert_eq!(first.target(), terms);
     let original_requests = requests(nest, terms.deck);
     assert_eq!(original_requests.iter().flatten().count(), 1);
     assert_eq!(
@@ -237,11 +249,11 @@ pub fn check_delivery(
     );
     assert_eq!(requests(nest, terms.deck), original_requests);
     assert_eq!(
-        nest.recovery_decision(first.attempt),
+        nest.recovery_decision(first.attempt()),
         Ok(RecoveryDecision::Waiting)
     );
     assert_eq!(
-        nest.retry_recovery(first.attempt, Fast),
+        nest.retry_recovery(first.attempt(), Fast),
         Err(nest::Error::Scope)
     );
 
@@ -267,7 +279,12 @@ pub fn check_delivery(
         (PageFaultCause::Load, 13),
         (PageFaultCause::Store, 15),
     ] {
-        assert_eq!(FaultNotice { cause, ..first }.descriptor(1)[1], encoding);
+        let mut sample = first;
+        sample.cause = cause;
+        assert_eq!(sample.descriptor(1)[1], encoding);
+        if cause != first.cause {
+            assert_eq!(retry(binding, &sample), Err(nest::Error::Scope));
+        }
     }
     assert_eq!(close.claim_at(0), Ok(Some(claim)));
     queue.release_claim(claim).unwrap();
@@ -283,17 +300,13 @@ pub fn check_delivery(
     assert_eq!(queue.receive(takeover), Ok(first));
 
     let next = retry(binding, &first).unwrap();
-    assert_eq!(next.attempt.request, first.attempt.request);
-    assert_ne!(next.attempt, first.attempt);
+    assert_eq!(next.attempt().request, first.attempt().request);
+    assert_ne!(next.attempt(), first.attempt());
+    assert_eq!(next.target(), first.target());
+    assert_eq!(next.occupancy, first.occupancy);
+    assert_eq!(next.descriptor(1), first.descriptor(1));
     assert_eq!(
-        next,
-        FaultNotice {
-            attempt: next.attempt,
-            ..first
-        }
-    );
-    assert_eq!(
-        nest.recovery_decision(first.attempt),
+        nest.recovery_decision(first.attempt()),
         Err(nest::Error::Gone)
     );
     assert_eq!(retry(binding, &first), Err(nest::Error::Gone));
@@ -330,7 +343,7 @@ pub fn check_delivery(
     );
     assert_eq!(retry(binding, &next), Err(nest::Error::Shut));
     assert_eq!(
-        nest.recovery_decision(next.attempt),
+        nest.recovery_decision(next.attempt()),
         Ok(RecoveryDecision::Waiting)
     );
     let mut settled = false;
@@ -373,7 +386,7 @@ pub fn check_delivery(
         Err(nest::Error::Shut)
     );
     assert_eq!(
-        nest.recovery_decision(next.attempt),
+        nest.recovery_decision(next.attempt()),
         Ok(RecoveryDecision::Waiting)
     );
     assert_eq!(close.claim_at(0), Ok(Some(retained_claim)));
@@ -398,10 +411,10 @@ pub fn check_delivery(
     assert_eq!(queue.receive(retained_claim), Err(delivery::Error::Gone));
     assert_eq!(close.drain_at(0), Ok(None));
     assert_eq!(
-        nest.cancel_recovery(next.attempt, Fast),
+        nest.cancel_recovery(next.attempt(), Fast),
         Ok(RecoveryDecision::Cancelled)
     );
-    nest.acknowledge_recovery(next.attempt, RecoveryDecision::Cancelled)
+    nest.acknowledge_recovery(next.attempt(), RecoveryDecision::Cancelled)
         .unwrap();
     assert_eq!(requests(nest, terms.deck), [None; 3]);
     push.release().unwrap();
@@ -498,6 +511,24 @@ fn check_fifo(
     assert_eq!(notice, third);
     let fifth = retry(binding, &fourth).unwrap();
     assert_eq!(close.drain_at(0), Err(delivery::Error::Busy));
+
+    // A queued notice, even a claimed one, survives settlement and
+    // reuse of the original request position by an undelivered request.
+    assert_eq!(
+        nest.cancel_recovery(fifth.attempt(), Fast),
+        Ok(RecoveryDecision::Cancelled)
+    );
+    nest.acknowledge_recovery(fifth.attempt(), RecoveryDecision::Cancelled)
+        .unwrap();
+    let replacement = nest.request_recovery(terms, permit, Fast).unwrap();
+    assert_ne!(replacement.request, fifth.attempt().request);
+    assert_eq!(requests(nest, terms.deck), [Some(replacement), None, None]);
+    assert_eq!(
+        nest.recovery_decision(fifth.attempt()),
+        Err(nest::Error::Gone)
+    );
+    assert_eq!(queue.descriptor(head), Ok(third.descriptor(3)));
+
     close.shut().unwrap();
     close.close_route_at(0, Fast).unwrap();
     assert_eq!(close.drain_at(1), Ok(Some(fifth)));
@@ -510,10 +541,14 @@ fn check_fifo(
     assert_eq!(queue.release_claim(head), Err(delivery::Error::Gone));
     assert_eq!(close.drain_at(0), Ok(Some(fourth)));
     assert_eq!(
-        nest.cancel_recovery(fifth.attempt, Fast),
+        nest.recovery_decision(replacement),
+        Ok(RecoveryDecision::Waiting)
+    );
+    assert_eq!(
+        nest.cancel_recovery(replacement, Fast),
         Ok(RecoveryDecision::Cancelled)
     );
-    nest.acknowledge_recovery(fifth.attempt, RecoveryDecision::Cancelled)
+    nest.acknowledge_recovery(replacement, RecoveryDecision::Cancelled)
         .unwrap();
     push.release().unwrap();
     pull.release().unwrap();

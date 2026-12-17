@@ -51,13 +51,14 @@ impl<'a> Parked<'a> {
 
     fn binding(&self) -> Result<Binding, Error> {
         let original = self.wait.notice.occupancy.unit();
+        let deck = self.wait.notice.target().deck;
         self.units.state.acquire(|u| {
             let b = u.live_binding(original)?;
             b.memory
                 .reference()
-                .filter(|m| m.deck() == self.wait.notice.target.deck)
+                .filter(|m| m.deck() == deck)
                 .and(b.memory.native())
-                .filter(|native| native.deck() == self.wait.notice.target.deck)
+                .filter(|native| native.deck() == deck)
                 .ok_or(Error::Gone)
         })?
     }
@@ -134,7 +135,7 @@ impl<'a> Parked<'a> {
             }
             let next = retry.publish(held)?;
             self.slot.redeliver(held, self.wait, next);
-            Ok(next.attempt)
+            Ok(next.attempt())
         })?
     }
 
@@ -147,7 +148,7 @@ impl<'a> Parked<'a> {
             .logical
             .owner()
             .with_recovery_ready::<{ 7 + VIEW_TURNS + pend::CHAIN_TURNS }, _>(
-                self.wait.notice.attempt,
+                self.wait.notice.attempt(),
                 TurnMode::Slow,
                 |plan| {
                     self.slot.plan(plan).expect("fault");
@@ -220,7 +221,7 @@ impl<'a> Parked<'a> {
             .logical
             .owner()
             .with_recovery_ready::<{ 5 + VIEW_TURNS + pend::CHAIN_TURNS }, _>(
-                self.wait.notice.attempt,
+                self.wait.notice.attempt(),
                 TurnMode::Slow,
                 |plan| {
                     self.slot.plan(plan).expect("fault");
@@ -335,7 +336,7 @@ impl<'a> Parked<'a> {
                         if !super::ending::source_shut(
                             held,
                             binding.logical,
-                            self.wait.notice.target.span,
+                            self.wait.notice.target().span,
                         )? {
                             return Err(Error::Busy);
                         }
@@ -365,7 +366,7 @@ impl<'a> Parked<'a> {
             binding
                 .logical
                 .owner()
-                .close_fault_attempt(self.wait.notice.attempt.request, held);
+                .close_fault_attempt(self.wait.notice.attempt().request, held);
             held.access(&self.units.state)
                 .expect("Unit")
                 .begin_end(original.unit(), end)

@@ -110,3 +110,14 @@ pub fn exchange_roles(recovered: flat::RecoverableObject, ordinary: flat::FlatOb
 pub fn bypass_group() {
     let _ = flat::RecoverableObject::publish_in;
 }
+
+pub fn original_fault(notice: &nest::FaultNotice) -> (nest::RecoveryAttempt, nest::RecoveryAddress) {
+    (notice.attempt(), notice.target())
+}
+
+#[cfg(contract = "basis-notice")]
+pub fn change_nest(mut notice: nest::FaultNotice, replacement: nest::RecoveryAttempt) {
+    notice.attempt = replacement;
+    let _ = notice.span;
+    let _ = notice.deck;
+}

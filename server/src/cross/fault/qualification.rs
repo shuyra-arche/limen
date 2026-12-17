@@ -3,15 +3,18 @@
 use {
     crate::{
         basis::{
-            cell::{Rights, table::CellPage},
-            nest::{DeckLocator, Error, Qualification, recovery::fault::FaultTarget},
+            cell::table::CellPage,
+            nest::{
+                DeckLocator, Error, Qualification,
+                recovery::fault::{FaultTarget, access},
+            },
         },
         cross::custody::internal::range,
         utils::sync::treaty::TurnMode,
     },
     metal::{
         memory::mmu::{internal::Usage, treaty::Privilege},
-        processor::treaty::{PageFaultCause, PageFaultOrigin, PageFaultReport},
+        processor::treaty::{PageFaultOrigin, PageFaultReport},
     },
 };
 
@@ -41,12 +44,4 @@ pub(super) fn target(
         PageFaultOrigin::User => Privilege::User,
     };
     candidate.resolve_route(qualification, privilege)
-}
-
-pub(super) fn access(cause: PageFaultCause) -> Rights {
-    match cause {
-        PageFaultCause::Load => Rights::READ,
-        PageFaultCause::Store => Rights::WRITE,
-        PageFaultCause::Instruction => Rights::EXECUTE,
-    }
 }

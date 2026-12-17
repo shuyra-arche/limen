@@ -71,7 +71,7 @@ impl FaultContinuation {
     pub(crate) fn delivered(&self, occupancy: Occupancy) -> Result<Option<RecoveryAttempt>, Error> {
         match self.notice() {
             Some(notice) if notice.occupancy != occupancy => Err(Error::Gone),
-            notice => Ok(notice.map(|n| n.attempt)),
+            notice => Ok(notice.map(FaultNotice::attempt)),
         }
     }
 
@@ -286,9 +286,10 @@ impl FaultSlot {
     }
 
     pub fn request(&self) -> Result<Option<RecoveryAttempt>, Error> {
-        Ok(self
-            .0
-            .acquire(|s| s.as_ref().and_then(|r| r.notice().map(|n| n.attempt)))?)
+        Ok(self.0.acquire(|s| {
+            s.as_ref()
+                .and_then(|r| r.notice().map(FaultNotice::attempt))
+        })?)
     }
 
     /// A cleanup handoff names the original Unit. Slot storage can be reused
@@ -297,7 +298,7 @@ impl FaultSlot {
         Ok(self.0.acquire(|s| {
             s.as_ref()
                 .filter(|r| r.unit == unit)
-                .and_then(|r| r.notice().map(|n| n.attempt))
+                .and_then(|r| r.notice().map(FaultNotice::attempt))
         })?)
     }
 

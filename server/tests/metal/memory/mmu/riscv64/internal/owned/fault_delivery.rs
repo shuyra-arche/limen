@@ -797,15 +797,15 @@ pub(super) fn check_user(
         assert_ne!(Some(attempt), previous);
         let (claim, notice) = queue.claim(pull, Fast).unwrap().unwrap();
         assert_eq!(queue.receive(claim), Ok(notice));
-        assert_eq!(notice.attempt, attempt);
-        assert_eq!(notice.target.span, span);
-        assert_eq!(notice.target.deck, peer.0);
+        assert_eq!(notice.attempt(), attempt);
+        assert_eq!(notice.target().span, span);
+        assert_eq!(notice.target().deck, peer.0);
         let (_, pc, address) = access.fault();
         assert_eq!(
             (
                 notice.pc.get(),
-                notice.target.address.get(),
-                notice.target.access
+                notice.target().address.get(),
+                notice.target().access
             ),
             (pc, address, rights)
         );
@@ -914,10 +914,10 @@ pub(super) fn check(
     smp::fault_work(Step::RejectDelivery(FaultReason::DeliveryUnavailable));
     smp::fault_work(start);
     let (claim, old) = queue.claim(pull, Fast).unwrap().unwrap();
-    assert_eq!(old.attempt, first);
-    assert_eq!(old.target.deck, peer.0);
+    assert_eq!(old.attempt(), first);
+    assert_eq!(old.target().deck, peer.0);
     assert_eq!(old.pc.get(), (&raw const n14_delivery_load).addr() as u64);
-    assert_eq!(old.target.address.get(), page + 8);
+    assert_eq!(old.target().address.get(), page + 8);
     assert_eq!(old.deadline, first_deadline);
     let bytes = queue.descriptor(claim).unwrap();
     assert_eq!(&bytes[..8], &[1, 13, 0, 0, 0, 0, 0, 0]);
@@ -940,7 +940,7 @@ pub(super) fn check(
     assert_ne!(other, first);
     smp::fault_work(Step::End(None));
     let (claim, notice) = queue.claim(pull, Fast).unwrap().unwrap();
-    assert_eq!(notice.attempt, other);
+    assert_eq!(notice.attempt(), other);
     queue.receive(claim).unwrap();
     for r in [first, other] {
         nest.acknowledge_recovery(r, nest::RecoveryDecision::Cancelled)
@@ -984,7 +984,7 @@ pub(super) fn check(
         let request = deliver().unwrap();
         let (claim, notice) = queue.claim(pull, Fast).unwrap().unwrap();
         assert_eq!(queue.receive(claim), Ok(notice));
-        assert_eq!(notice.attempt, request);
+        assert_eq!(notice.attempt(), request);
         smp::fault_work(Step::Park);
         smp::fault_work(Step::Wake(false));
         assert_eq!(nest.retry_recovery(request, Fast), Err(nest::Error::Scope));
@@ -994,13 +994,12 @@ pub(super) fn check(
         assert_ne!(successor, request);
         assert_eq!(nest.recovery_decision(request), Err(nest::Error::Gone));
         let (claim, updated) = queue.claim(pull, Fast).unwrap().unwrap();
-        assert_eq!(
-            updated,
-            nest::FaultNotice {
-                attempt: successor,
-                ..notice
-            }
-        );
+        assert_eq!(updated.attempt(), successor);
+        assert_eq!(updated.target(), notice.target());
+        assert_eq!(updated.occupancy, notice.occupancy);
+        assert_eq!(updated.cause, notice.cause);
+        assert_eq!(updated.pc, notice.pc);
+        assert_eq!(updated.deadline, notice.deadline);
         assert_eq!(queue.receive(claim), Ok(updated));
         publication(Some(successor), &mut |active| {
             if active {

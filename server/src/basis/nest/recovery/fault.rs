@@ -7,18 +7,60 @@ use {
         basis::{
             cell::Rights,
             nest::{
-                DeckLocator, DeckPermit, Error, FaultNotice, NestStorage, Qualification,
-                RecoveryAddress, SpanId,
+                DeckId, DeckLocator, DeckPermit, Error, NestStorage, Qualification,
+                RecoveryAddress, RecoveryAttempt, SpanId,
             },
             pend::HoldingAccess,
             room::Occupancy,
         },
-        utils::sync::treaty::{TurnAccess, TurnPlan},
+        utils::{
+            identity::treaty::Key,
+            sync::treaty::{TurnAccess, TurnPlan},
+        },
     },
     metal::{
         memory::mmu::treaty::Privilege, model::InternalAddress, processor::treaty::PageFaultCause,
     },
 };
+
+pub(crate) fn access(cause: PageFaultCause) -> Rights {
+    match cause {
+        PageFaultCause::Load => Rights::READ,
+        PageFaultCause::Store => Rights::WRITE,
+        PageFaultCause::Instruction => Rights::EXECUTE,
+    }
+}
+
+/// A notice may outlive the request and its Nest. Keep the original Nest
+/// once, in the attempt, and both exact positions. Reading these values
+/// never consults a live directory or confers authority on the Pager.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FaultNotice {
+    attempt: RecoveryAttempt,
+    deck: Key<()>,
+    span: Key<()>,
+    address: NestAddress,
+    pub occupancy: Occupancy,
+    pub pc: InternalAddress,
+    pub cause: PageFaultCause,
+    pub deadline: u64,
+}
+
+impl FaultNotice {
+    pub fn attempt(&self) -> RecoveryAttempt {
+        self.attempt
+    }
+
+    pub fn target(&self) -> RecoveryAddress {
+        let nest = self.attempt.nest();
+        RecoveryAddress {
+            deck: DeckId::at(nest, self.deck),
+            span: SpanId(self.span.in_scope(nest)),
+            address: self.address,
+            access: access(self.cause),
+        }
+    }
+}
 
 pub(crate) struct FaultTarget {
     terms: RecoveryAddress,
@@ -150,10 +192,16 @@ impl<'a> FaultAdmission<'a> {
         cause: PageFaultCause,
         deadline: u64,
     ) -> Result<FaultNotice, Error> {
+        let terms = self.request.terms;
+        if terms.access != access(cause) {
+            return Err(Error::Scope);
+        }
         self.target.validated_route(held)?.deliver(held, |held| {
             Ok(FaultNotice {
                 attempt: self.request.commit(held, true)?,
-                target: self.request.terms,
+                deck: terms.deck.directory_position(),
+                span: terms.span.0.local(),
+                address: terms.address,
                 occupancy,
                 pc,
                 cause,
@@ -175,11 +223,11 @@ impl NestStorage {
         notice: &'a FaultNotice,
     ) -> Result<FaultRetry<'a>, Error> {
         let retry = self.prepare_retry(notice.attempt)?;
-        if !retry.delivered || retry.terms != notice.target {
+        if !retry.delivered || retry.terms != notice.target() {
             return Err(Error::Scope);
         }
         let route = self.state.acquire(|s| {
-            s.check_recovery_address(notice.target)?
+            s.check_recovery_address(notice.target())?
                 .route
                 .ok_or(Error::Shut)
         })??;
@@ -201,7 +249,7 @@ impl<'a> FaultRetry<'a> {
         let route = held
             .access(&self.retry.nest.state)
             .expect("Nest")
-            .check_recovery_address(self.notice.target)?
+            .check_recovery_address(self.notice.target())?
             .route
             .ok_or(Error::Shut)?;
         if route.grant != self.route.grant {

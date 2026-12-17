@@ -127,7 +127,7 @@ pub(super) fn start(
     smp::fault_work(Step::EndSourceShut);
     let (claim, notice) = queue.claim(pull, Fast).unwrap().unwrap();
     assert_eq!(queue.receive(claim), Ok(notice));
-    assert_eq!(notice.attempt, original);
+    assert_eq!(notice.attempt(), original);
     nest.acknowledge_recovery(original, RecoveryDecision::Cancelled)
         .unwrap();
     assert_eq!(owner.finish_release_span(closing), Err(nest::Error::Busy));
@@ -405,7 +405,7 @@ fn check_cancelled_wait(route: Route) {
     smp::fault_work(Step::Park);
     smp::fault_work(Step::Cancel);
     let (claim, notice) = route.queue.claim(route.pull, Fast).unwrap().unwrap();
-    assert_eq!(notice.attempt, attempt);
+    assert_eq!(notice.attempt(), attempt);
     assert_eq!(route.queue.receive(claim), Ok(notice));
     route
         .nest
@@ -482,7 +482,7 @@ fn claim(current: &Current, route: Route) -> RecoveryAttempt {
     assert_eq!(incoming, notice);
     assert_ne!(notice.occupancy.unit(), current.occupancy().unwrap().unit());
     assert_eq!(
-        notice.target,
+        notice.target(),
         RecoveryAddress {
             deck: route.deck,
             span: route.span,
@@ -493,10 +493,10 @@ fn claim(current: &Current, route: Route) -> RecoveryAttempt {
         }
     );
     assert_eq!(
-        route.nest.recovery_decision(notice.attempt),
+        route.nest.recovery_decision(notice.attempt()),
         Ok(RecoveryDecision::Waiting)
     );
-    notice.attempt
+    notice.attempt()
 }
 
 #[inline(never)]

@@ -165,7 +165,7 @@ fn end_stopped(
                         deck: binding.deck(),
                         span: state.span,
                         address: limen_treaty::model::NestAddress::new(report.address.get()),
-                        access: super::qualification::access(report.cause),
+                        access: nest::recovery::fault::access(report.cause),
                     };
                     let nest = held.access(binding.state()).expect("original Nest");
                     let (_, extent, _) = nest.checked_recovery_extent(terms)?;
@@ -182,7 +182,7 @@ fn end_stopped(
                 } else {
                     End::Cancelled
                 };
-                (end, state.notice().map(|notice| notice.attempt.request))
+                (end, state.notice().map(|notice| notice.attempt().request))
             }
         };
         let (units, room) = held

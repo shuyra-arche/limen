@@ -346,7 +346,7 @@ impl<'a> Stopped<'a> {
                 slot.deadline,
             )?;
             self.slot.submitted(held, notice);
-            Ok(notice.attempt)
+            Ok(notice.attempt())
         })?
     }
 }

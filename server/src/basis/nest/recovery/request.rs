@@ -26,6 +26,12 @@ pub struct RecoveryAttempt {
     generation: Generation,
 }
 
+impl RecoveryAttempt {
+    pub(super) fn nest(self) -> NestId {
+        self.request.0.scope()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RecoveryAddress {
     pub deck: DeckId,

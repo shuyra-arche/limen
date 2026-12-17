@@ -1,30 +1,18 @@
 //! Prepaid delivery and exact route ownership for synchronous fault notices.
 
-use super::{RecoveryAddress, RecoveryAttempt};
 use crate::basis::{
     cage::{self, Directory, ObjectSlot, Published},
     pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RootSupply},
 };
 use crate::utils::sync::treaty::{TurnLock, TurnMode, TurnPlan, TurnWorkspace};
-use metal::model::InternalAddress;
-use {crate::basis::room::Occupancy, metal::processor::treaty::PageFaultCause};
+use metal::processor::treaty::PageFaultCause;
 
 pub(in crate::basis) struct IssueSeal(());
 
 pub(in crate::basis::nest) mod route;
 use route::RouteUse;
 
-/// A descriptor names an original request. The Pager uses its own Nest and
-/// Flat holdings to act on it. No page-table or kernel object pointer is encoded.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FaultNotice {
-    pub attempt: RecoveryAttempt,
-    pub target: RecoveryAddress,
-    pub occupancy: Occupancy,
-    pub pc: InternalAddress,
-    pub cause: PageFaultCause,
-    pub deadline: u64,
-}
+pub use super::fault::FaultNotice;
 
 impl FaultNotice {
     /// Fixed little-endian CPU fault description. The sequence resolves to the
@@ -39,7 +27,7 @@ impl FaultNotice {
         };
         bytes[8..16].copy_from_slice(&serial.to_le_bytes());
         bytes[16..24].copy_from_slice(&self.pc.get().to_le_bytes());
-        bytes[24..32].copy_from_slice(&self.target.address.get().to_le_bytes());
+        bytes[24..32].copy_from_slice(&self.target().address.get().to_le_bytes());
         bytes[32..].copy_from_slice(&self.deadline.to_le_bytes());
         bytes
     }
