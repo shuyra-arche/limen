@@ -5,7 +5,7 @@ use limen_treaty::model::{NestAddress, NestRange};
 use crate::{
     basis::pend::{RegisteredUse, Registration},
     utils::{
-        identity::treaty::{Key, Slot},
+        identity::treaty::{Key, Outcome, Slot},
         index::space::{Insertion, Ranged, RegionStorage},
         sync::treaty::TurnAccess,
     },
@@ -30,15 +30,10 @@ pub struct SpanObservation {
     pub mappable: NestRange,
 }
 
-#[derive(Clone, Copy)]
-pub(in crate::basis::nest) enum Source {
-    Plain,
-    Bound(Slot),
-    Withdrawn,
-}
-
 pub struct Span {
-    source: Source,
+    // A withdrawn source cannot turn its reservation into an ordinary Span.
+    // The last outcome stays with this Span until the reservation leaves.
+    source: Outcome<Slot, ()>,
     memo_after: NestAddress,
     range: NestRange,
     map_start: NestAddress,
@@ -100,7 +95,7 @@ impl State {
     ) {
         let range = position.range();
         let span = Span {
-            source: Source::Plain,
+            source: Outcome::Vacant,
             memo_after: range.start(),
             range,
             map_start,
@@ -161,24 +156,24 @@ impl State {
             .map(|(key, _)| SpanId(self.region_key(key)))
     }
 
-    pub(in crate::basis::nest) fn span_source(&self, id: SpanId) -> Result<Source, Error> {
-        Ok(self.span(id)?.source)
+    pub(super) fn bound_source(&self, id: SpanId) -> Result<Slot, Error> {
+        self.span(id)?.source.pending().copied().ok_or(Error::Shut)
     }
 
-    pub(crate) fn recoverable_span(&self, id: SpanId) -> Result<bool, Error> {
-        Ok(!matches!(self.span_source(id)?, Source::Plain))
+    pub(super) fn recoverable_span(&self, id: SpanId) -> Result<bool, Error> {
+        Ok(self.span(id)?.source.use_result().is_some())
     }
 
     pub(in crate::basis::nest) fn bind_source(&mut self, id: SpanId, position: Slot) {
         let span = self.span_mut(id).expect("new Span");
-        assert!(matches!(span.source, Source::Plain));
-        span.source = Source::Bound(position);
+        assert!(matches!(span.source, Outcome::Vacant));
+        span.source = Outcome::Pending(position);
     }
 
     pub(in crate::basis::nest) fn withdraw_source(&mut self, id: SpanId, position: Slot) {
         let span = self.span_mut(id).expect("original Span");
-        assert!(matches!(span.source, Source::Bound(at) if at == position));
-        span.source = Source::Withdrawn;
+        assert_eq!(span.source.pending(), Some(&position));
+        span.source.resolve(());
     }
 
     pub(crate) fn check_map(&self, id: SpanId, range: NestRange) -> Result<(), Error> {
@@ -206,7 +201,7 @@ impl State {
         if span.phase != SpanPhase::Shutting {
             return Err(Error::State);
         }
-        if matches!(span.source, Source::Bound(_)) || self.memos.conflict(span.range).is_some() {
+        if span.source.pending().is_some() || self.memos.conflict(span.range).is_some() {
             return Err(Error::Busy);
         }
         Ok(key)

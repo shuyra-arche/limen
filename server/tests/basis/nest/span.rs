@@ -63,7 +63,6 @@ fn span_shutdown_does_not_release_the_reserved_range() {
 
 #[test]
 fn span_lookup_and_source_withdrawal_preserve_reservation_identity() {
-    use super::Source;
     published(storage::<3, 0>(), |state, nest| {
         let addr = NestAddress::new;
         let first = NestRange::new(addr(4096), addr(8192)).unwrap();
@@ -82,11 +81,12 @@ fn span_lookup_and_source_withdrawal_preserve_reservation_identity() {
 
         let source = crate::utils::identity::treaty::Slot::new(7).unwrap();
         state.bind_source(b, source);
-        assert!(matches!(state.span_source(b), Ok(Source::Bound(slot)) if slot == source));
+        assert_eq!(state.bound_source(b), Ok(source));
+        assert_eq!(state.recoverable_span(b), Ok(true));
         state.close_span(b).unwrap();
         assert_eq!(settle(state, b), Err(Error::Busy));
         state.withdraw_source(b, source);
-        assert!(matches!(state.span_source(b), Ok(Source::Withdrawn)));
+        assert_eq!(state.bound_source(b), Err(Error::Shut));
         assert_eq!(state.recoverable_span(b), Ok(true));
         assert_eq!(state.span_at(addr(8192)), Some(b));
         settle(state, b).unwrap();
@@ -94,8 +94,24 @@ fn span_lookup_and_source_withdrawal_preserve_reservation_identity() {
         let replacement = state.reserve_span(nest, second, None).unwrap();
         assert_ne!(replacement, b);
         assert_eq!(state.span_at(addr(8192)), Some(replacement));
-        assert!(matches!(state.span_source(replacement), Ok(Source::Plain)));
-        assert!(matches!(state.span_source(b), Err(Error::Gone)));
+        assert_eq!(state.bound_source(replacement), Err(Error::Shut));
+        assert_eq!(state.recoverable_span(replacement), Ok(false));
+        assert_eq!(state.bound_source(b), Err(Error::Gone));
+        // The original Flat can withdraw before the address owner shuts.
+        // A vacant binding is insufficient to tell these two cases apart.
+        state.bind_source(replacement, source);
+        state.withdraw_source(replacement, source);
+        assert_eq!(
+            state.span_observation(replacement).unwrap().phase,
+            SpanPhase::Open
+        );
+        assert_eq!(state.recoverable_span(replacement), Ok(true));
+        assert_eq!(state.bound_source(replacement), Err(Error::Shut));
+        assert!(matches!(
+            state.placement_source(Some(replacement)),
+            Err(Error::Shut)
+        ));
+        assert!(matches!(state.placement_source(Some(a)), Ok(None)));
         for id in [a, replacement, c] {
             state.close_span(id).unwrap();
             settle(state, id).unwrap();

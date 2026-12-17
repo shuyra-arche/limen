@@ -1,6 +1,5 @@
 //! Exact recoverable source of a Span, from binding to final return.
 use super::recovery::{RecoveryAttempt, delivery};
-use super::span::Source;
 use super::{
     DeckId, DeckLocator, Error, NestId, NestLocator, NestReserve, NestStorage, Phase, SpanId,
     SpanPhase,
@@ -270,9 +269,7 @@ impl super::State {
     }
 
     pub(super) fn recovery_position(&self, id: SpanId) -> Result<Slot, Error> {
-        let Source::Bound(at) = self.span_source(id)? else {
-            return Err(Error::Shut);
-        };
+        let at = self.bound_source(id)?;
         self.recovery
             .sources
             .at(at)
