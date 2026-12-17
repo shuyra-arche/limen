@@ -518,6 +518,7 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
         let (arguments, funding) = first.take().unwrap();
         let writer = private_stack::writer(arguments, tree, custody);
         let user = production::user_root(tree, custody, *description, pool, None);
+        let partner = production::partner(tree, custody, *description, pool, user);
         let early_tables = tree.boot_tables(early_tables.take().unwrap());
         unsafe { production::retain(tree, *description, pool) };
         production::enter(
@@ -526,6 +527,7 @@ unsafe extern "C" fn adopt(handoff: *mut Handoff, header: usize, expected: u64) 
             custody,
             current,
             user,
+            partner,
             writer,
             (funding, early_tables),
         );

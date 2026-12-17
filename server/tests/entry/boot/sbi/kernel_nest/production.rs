@@ -32,6 +32,7 @@ const USER_DATA: usize = USER_TEXT + (1 << 21);
 const USER_MANIFEST: usize = USER_DATA + PAGE as usize;
 const USER_RETURN: u64 = 0x7872;
 const CLOCK_DOMAIN: u64 = 1;
+const PAIRED: bool = matches!(crate::STOP_AT, observer::StopAt::PairedDelivery);
 const MAILBOX: bool = crate::STOP_AT.delivery();
 const COPY: bool = matches!(crate::STOP_AT, observer::StopAt::AfterPull);
 #[path = "delivery.rs"]
@@ -134,6 +135,38 @@ unsafe fn prepare_minors() {
 struct Page([u8; PAGE as usize]);
 static mut USER_STACK_PAGE: Page = Page([0; PAGE as usize]);
 static mut USER_OUTPUT_PAGE: Page = Page([0; PAGE as usize]);
+// Private Start, stack and output in the second root. Only the original
+// processor writes Start, before either User can be admitted.
+static mut PARTNER: [Page; 3] = [const { Page([0; PAGE as usize]) }; 3];
+
+fn partner_start(handles: [u64; 2], route: limen_treaty::start::RouteDescription) {
+    use limen_treaty::start::{Description, Start, Workspace};
+    let bytes = unsafe { &mut *(&raw mut PARTNER[0].0) };
+    let len = Description {
+        clock_domain: CLOCK_DOMAIN,
+        handles: &handles,
+        routes: &[route],
+        arguments: &[],
+    }
+    .write(
+        bytes,
+        Workspace {
+            handles: &mut [0; 4],
+            identities: &mut [[0; 2]; 1],
+        },
+    )
+    .unwrap();
+    assert_eq!(len, 152);
+    let start = Start::read(
+        &bytes[..len],
+        Workspace {
+            handles: &mut [0; 4],
+            identities: &mut [[0; 2]; 1],
+        },
+    )
+    .unwrap();
+    assert_eq!(start.routes().count(), 1);
+}
 
 unsafe extern "C" {
     static limen_seal_first_user: u8;
@@ -150,6 +183,33 @@ limen_seal_first_user:
     ld t0,0(a0)
     li t1,{start_magic}
     bne t0,t1,.Lseal_start_bad
+    .if {paired}
+    // The peer receives its own Start v2 directly, with two handles,
+    // one Copy route and no application arguments.
+    ld t0,8(a0)
+    li t1,2
+    bne t0,t1,.Lseal_start_bad
+    ld t0,40(a0)
+    bne t0,t1,.Lseal_start_bad
+    ld t0,16(a0)
+    li t1,152
+    bne t0,t1,.Lseal_start_bad
+    ld t0,32(a0)
+    li t1,{clock}
+    bne t0,t1,.Lseal_start_bad
+    ld t0,48(a0)
+    li t1,1
+    bne t0,t1,.Lseal_start_bad
+    ld t0,56(a0)
+    bnez t0,.Lseal_start_bad
+    addi s5,a0,80
+    addi s6,s5,16
+    ld t0,0(s6)
+    li t1,{peer_contract}
+    bne t0,t1,.Lseal_start_bad
+    li s4,0
+    j .Lseal_route
+    .endif
     ld t0,80(a0)
     li t1,{message}
     sd t0,-8(sp)
@@ -232,6 +292,9 @@ limen_seal_first_user:
     // Use the two business handles from Start in their original Cage.
     addi sp,sp,-80
     li s7,1
+    .if {paired}
+    beqz s4,.Lpeer_pull
+    .endif
     sd s7,0(sp)
     sd zero,8(sp)
     sd s3,16(sp)
@@ -275,7 +338,7 @@ limen_seal_first_user:
 1:
     li t0,1
     bne s8,t0,2f
-    li a5,24
+    li a5,{overlong_output}
     j 5f
 2:
     li t0,2
@@ -315,6 +378,12 @@ limen_seal_first_user:
     .else
     li t0,0x40000
     bne a0,t0,.Lseal_start_bad
+    .if {paired}
+    bnez a2,.Lseal_start_bad
+    beqz s4,.Lpeer_inspected
+    li t0,1
+    bne s7,t0,.Lreceiver_inspected
+    .endif
     slli t0,s7,3
     li t1,1
     .endif
@@ -322,6 +391,134 @@ limen_seal_first_user:
     li t0,{output}
     ld t0,0(t0)
     bne t0,t1,.Lseal_start_bad
+    jal s10,.Lmailbox_forget
+    li t0,2
+    beq s7,t0,.Lmailbox_exit
+    .if {copy}
+    sd s3,16(sp)
+    ld t0,8(s5)
+    sd t0,24(sp)
+    li a3,40
+    .else
+    // Inspect the original reservation with the same receiver role.
+    li t0,6
+    sd t0,0(sp)
+    sd s7,24(sp)
+    li a3,32
+    .endif
+    li s7,2
+    li a5,{inspect_capacity}
+    j .Lmailbox_call
+.Lmailbox_exit:
+    li t0,{output}
+    ld t0,8(t0)
+    bnez t0,.Lseal_start_bad
+    li a3,{value}
+    j .Lseal_start_exit
+
+    .if {paired}
+.Lreceiver_inspected:
+    li t0,16
+    beq a1,t0,.Lreceiver_pending
+    li t0,64
+    bne a1,t0,.Lseal_start_bad
+    li t0,{output}
+    lla t1,.Lexpected_bytes
+    addi t2,t0,64
+.Lcompare_bytes:
+    ld t3,0(t0)
+    ld t4,0(t1)
+    bne t3,t4,.Lseal_start_bad
+    addi t0,t0,8
+    addi t1,t1,8
+    bne t0,t2,.Lcompare_bytes
+    jal s10,.Lmailbox_forget
+    li a3,{value}
+    j .Lseal_start_exit
+    .balign 8
+.Lexpected_bytes:
+    // Delivered, body size, message, producer, logical length, padded bytes.
+    .quad 2,48,11,12,13,14,6,{queued}
+.Lreceiver_pending:
+    li t0,{output}
+    ld t1,0(t0)
+    li t2,1
+    bne t1,t2,.Lseal_start_bad
+    ld t1,8(t0)
+    bnez t1,.Lseal_start_bad
+    jal s10,.Lmailbox_forget
+    addi s7,s7,1
+    li t0,32
+    bgeu s7,t0,.Lseal_start_bad
+    li a3,32
+    li a5,64
+    j .Lmailbox_call
+
+.Lpeer_pull:
+    // The peer may reach the provider before the first Reserve. Only
+    // a Stale result allows another Pull, with a fresh Route sequence.
+    li a7,{request}
+    mv a0,s1
+    mv a1,s7
+    li a2,5
+    mv a3,s3
+    ld a4,8(s5)
+    li a5,1
+    ecall
+    bnez a2,.Lseal_start_bad
+    li t0,0x40000
+    beq a0,t0,.Lpeer_delivered
+    li t0,0x30000
+    bne a0,t0,.Lseal_start_bad
+    li t0,3
+    bne a1,t0,.Lseal_start_bad
+    jal s10,.Lmailbox_forget
+    addi s7,s7,1
+    li t0,32
+    bgeu s7,t0,.Lseal_start_bad
+    j .Lpeer_pull
+.Lpeer_delivered:
+    li t0,1
+    bne a1,t0,.Lseal_start_bad
+    jal s10,.Lmailbox_forget
+    // After Route Forget, inspect the business result by the precise
+    // route identity and the winning Pull sequence.
+    li t0,6
+    sd t0,0(sp)
+    sd zero,8(sp)
+    ld t0,8(s5)
+    sd t0,16(sp)
+    li t0,1
+    sd t0,24(sp)
+    ld t0,24(s6)
+    sd t0,32(sp)
+    ld t0,32(s6)
+    sd t0,40(sp)
+    sd s7,48(sp)
+    addi s7,s7,1
+    li a3,56
+    li a5,24
+    j .Lmailbox_call
+.Lpeer_inspected:
+    li t0,24
+    bne a1,t0,.Lseal_start_bad
+    li t0,{output}
+    ld t1,0(t0)
+    li t2,2
+    bne t1,t2,.Lseal_start_bad
+    ld t1,8(t0)
+    li t2,8
+    bne t1,t2,.Lseal_start_bad
+    ld t1,16(t0)
+    li t2,1
+    bne t1,t2,.Lseal_start_bad
+    jal s10,.Lmailbox_forget
+    li a3,0x7874
+    j .Lseal_start_exit
+    .endif
+
+.Lmailbox_forget:
+    // Neither participant issues a business Forget.
     li a7,{forget}
     mv a0,s2
     mv a1,s7
@@ -332,29 +529,7 @@ limen_seal_first_user:
     ecall
     li t0,0x60000
     bne a0,t0,.Lseal_start_bad
-    li t0,2
-    beq s7,t0,.Lmailbox_exit
-    .if {copy}
-    sd s3,16(sp)
-    ld t0,8(s5)
-    sd t0,24(sp)
-    li a3,40
-    .else
-    // Inspect the still-pending reservation with the same receiver role.
-    li t0,6
-    sd t0,0(sp)
-    sd s7,24(sp)
-    li a3,32
-    .endif
-    li s7,2
-    li a5,16
-    j .Lmailbox_call
-.Lmailbox_exit:
-    li t0,{output}
-    ld t0,8(t0)
-    bnez t0,.Lseal_start_bad
-    li a3,{value}
-    j .Lseal_start_exit
+    jr s10
     .endif
     // Submit the original authorized work and block for its true return.
     li a7, {request}
@@ -405,6 +580,11 @@ limen_seal_first_user:
     "#,
     yield_once = const matches!(crate::STOP_AT, observer::StopAt::Leaving | observer::StopAt::Vacated) as usize,
     mailbox = const MAILBOX as usize,
+    paired = const PAIRED as usize,
+    peer_contract = const limen_treaty::units::delivery::COPY,
+    queued = const u64::from_le_bytes(*b"queued\0\0"),
+    overlong_output = const if PAIRED { 72 } else { 24 },
+    inspect_capacity = const if PAIRED { 64 } else { 16 },
     output = const USER_OUTPUT,
     copy = const COPY as usize,
     contract = const if COPY { limen_treaty::units::delivery::COPY } else { limen_treaty::units::delivery::CAGE },
@@ -466,12 +646,15 @@ pub(super) fn user_root(
     let storage = if let Some(base) = next {
         leaves[1].1 = base + PAGE as usize;
         leaves[2].1 = base;
+        if PAIRED {
+            leaves[3] = (USER_OUTPUT, base + 2 * PAGE as usize, LeafAccess::ReadWrite);
+        }
         unsafe { &mut *(&raw mut SECOND) }
     } else {
         unsafe { &mut *(&raw mut FIRST) }
     };
     let leaves = &leaves[..if next.is_some() {
-        3
+        if PAIRED { 4 } else { 3 }
     } else if MAILBOX {
         5
     } else {
@@ -504,23 +687,24 @@ pub(super) fn user_root(
             })
             .unwrap();
         let user = runtime::publish(attempt, pool, next.is_some());
-        if MAILBOX && next.is_none() {
+        if MAILBOX && (next.is_none() || PAIRED) {
             use metal::memory::mmu::internal::BootWords;
-            static mut WORDS: MaybeUninit<BootWords> = MaybeUninit::uninit();
+            static mut WORDS: [MaybeUninit<BootWords>; 2] = [const { MaybeUninit::uninit() }; 2];
             let page = |base: usize| super::extent(base as u64, base as u64 + PAGE);
-            // Both mappings are frozen leaves in the original retained image.
+            let i = usize::from(next.is_some());
+            let output = if i == 1 { 3 } else { 4 };
             user.custody.resume_local().unwrap();
             user.custody
-                .appoint_boot_buffers::<8, 2>(
+                .appoint_boot_buffers::<8, { if PAIRED { 8 } else { 2 } }>(
                     (
                         InternalAddress::new(USER_OUTPUT as u64 - 80),
-                        page((&raw const USER_STACK_PAGE.0).addr()),
+                        page(leaves[1].1),
                     ),
                     (
                         InternalAddress::new(USER_OUTPUT as u64),
-                        page((&raw const USER_OUTPUT_PAGE.0).addr()),
+                        page(leaves[output].1),
                     ),
-                    &mut *(&raw mut WORDS),
+                    &mut *(&raw mut WORDS[i]),
                     super::Fast,
                 )
                 .map_err(|(_, err)| err)
@@ -529,6 +713,31 @@ pub(super) fn user_root(
         }
         user
     }
+}
+
+pub(super) fn partner(
+    tree: &mut tables::Owner,
+    home: &private_stack::ResidentCustody,
+    description: super::RiscvMmu<'static>,
+    pool: &'static limen_server::basis::pend::PendPool<DeckPermit>,
+    first: &boot::KernelRoot,
+) -> Option<&'static mut boot::Partner> {
+    if !PAIRED {
+        return None;
+    }
+    static DESTINATION: limen_server::units::loader::Destination =
+        limen_server::units::loader::Destination::new();
+    static mut STORAGE: MaybeUninit<boot::Partner> = MaybeUninit::uninit();
+    let root = user_root(
+        tree,
+        home,
+        description,
+        pool,
+        Some((&raw const PARTNER).addr()),
+    );
+    assert_ne!(first.custody.id(), root.custody.id());
+    let attempt = DESTINATION.prepare(root, successor_image());
+    Some(unsafe { (&mut *(&raw mut STORAGE)).write(boot::Partner::new(attempt, partner_start)) })
 }
 
 pub(super) fn identities(boot: &guest::Boot<'_>) -> [usize; COUNT] {
@@ -560,6 +769,7 @@ pub(super) fn enter(
     custody: &'static mut private_stack::ResidentCustody,
     original: Context,
     user: &'static mut boot::KernelRoot,
+    partner: Option<&'static mut boot::Partner>,
     writer: runtime::Writing,
     (funding, early_tables): (Funding, tables::BootTables),
 ) -> ! {
@@ -609,7 +819,7 @@ pub(super) fn enter(
     let optional = (COUNT == 4).then(|| runtime::processors().last().unwrap().id);
     let mut payload = unsafe { runtime::payload(image, CLOCK_DOMAIN) };
     if MAILBOX {
-        unsafe { delivery::configure(&mut payload, funding.allowance) };
+        unsafe { delivery::configure(&mut payload, funding.allowance, partner) };
     }
     let installed = boot::Workload {
         user,
@@ -753,7 +963,13 @@ fn load() -> (&'static mut boot::KernelRoot, Image) {
     let (tree, description, pool) = unsafe { (&mut *(&raw mut INPUTS)).take().unwrap() };
     let base = unsafe { loader.fill(home, tree.allowance) };
     let root = user_root(tree, home, description, pool, Some(base));
-    let image = Image {
+    let image = successor_image();
+    runtime::retain_home(home);
+    (root, image)
+}
+
+fn successor_image() -> Image {
+    Image {
         entry: USER_TEXT,
         stack: USER_STACK + PAGE as usize,
         arguments: USER_DATA,
@@ -761,7 +977,5 @@ fn load() -> (&'static mut boot::KernelRoot, Image) {
         executable: (USER_TEXT, USER_TEXT + PAGE as usize),
         writable_stack: (USER_STACK, USER_STACK + PAGE as usize),
         readonly: (USER_DATA, USER_DATA + PAGE as usize),
-    };
-    runtime::retain_home(home);
-    (root, image)
+    }
 }

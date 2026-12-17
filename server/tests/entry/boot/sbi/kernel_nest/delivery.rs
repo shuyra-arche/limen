@@ -15,7 +15,7 @@ use limen_server::{
             role::{Class, Issuer, Limit, RolePermit},
         },
     },
-    entry::boot::{Payload, Service},
+    entry::boot::{Partner, Payload, Service},
     units::delivery::{Domain, Messages, Peer, Provider, Startup},
     utils::{
         allocator::treaty::Allowance,
@@ -42,7 +42,11 @@ struct Owner {
 static mut OWNER: Option<Owner> = None;
 
 // Called once on the permanent stack, before either endpoint can run.
-pub(super) unsafe fn configure(payload: &mut Payload, allowance: &'static Allowance) {
+pub(super) unsafe fn configure(
+    payload: &mut Payload,
+    allowance: &'static Allowance,
+    partner: Option<&'static mut Partner>,
+) {
     static HOME: CageStorage = CageStorage::new();
     static OTHER: CageStorage = CageStorage::new();
     static mut CAGES: MaybeUninit<[CageOwner; 2]> = MaybeUninit::uninit();
@@ -104,42 +108,57 @@ pub(super) unsafe fn configure(payload: &mut Payload, allowance: &'static Allowa
         .unwrap();
     let reservation = QUEUE.reserve(id, push, MESSAGE.len(), Fast).unwrap();
     let message = QUEUE.publish(reservation, push, MESSAGE, Fast).unwrap();
-    let input = unsafe { &mut *(&raw mut INPUT) };
-    let input = input.write(Startup {
-        first: if super::COPY {
-            Domain::Copy
-        } else {
-            Domain::Cage
-        },
-        peer: other,
-        result: &RESULT,
+    let owner = Owner {
         home,
-        records: roles.pend,
+        other,
+        roles,
         issuers,
-        messages: Messages {
-            identity: [9, 8],
-            queue: &QUEUE,
-            id,
-            identify: |_, _| Some(([11, 12], [13, 14])),
-        },
+        copies,
+        id,
         pull,
-        storage: unsafe { &mut *(&raw mut SERVICE) },
-    });
-    unsafe {
-        (&raw mut OWNER).write(Some(Owner {
-            home,
-            other,
-            roles,
-            issuers,
-            copies,
-            id,
-            pull,
-            push,
-            message,
-        }))
+        push,
+        message,
     };
+    let storage = unsafe { &mut *(&raw mut SERVICE) };
     payload.work = &mut [];
-    payload.services[1] = Service::delivery(input);
+    payload.services[1] = if let Some(peer) = partner {
+        static mut PAIRED: MaybeUninit<Startup<1, 1, 1, ()>> = MaybeUninit::uninit();
+        let input = unsafe { &mut *(&raw mut PAIRED) };
+        Service::paired(input.write(owner.material((), storage)), peer)
+    } else {
+        let input = unsafe { &mut *(&raw mut INPUT) };
+        Service::delivery(input.write(owner.material(other, storage)))
+    };
+    unsafe { (&raw mut OWNER).write(Some(owner)) };
+}
+
+impl Owner {
+    fn material<P>(
+        &self,
+        peer: P,
+        storage: &'static mut MaybeUninit<Provider<1, 1, 1>>,
+    ) -> Startup<1, 1, 1, P> {
+        Startup {
+            first: if super::COPY {
+                Domain::Copy
+            } else {
+                Domain::Cage
+            },
+            peer,
+            result: &RESULT,
+            home: self.home,
+            records: self.roles.pend,
+            issuers: self.issuers,
+            messages: Messages {
+                identity: [9, 8],
+                queue: &QUEUE,
+                id: self.id,
+                identify: |_, _| Some(([11, 12], [13, 14])),
+            },
+            pull: self.pull,
+            storage,
+        }
+    }
 }
 
 pub(super) fn finish() -> ! {
@@ -160,13 +179,18 @@ pub(super) fn finish() -> ! {
     assert!(peer.handles.iter().all(|word| *word != 0));
     // There is only one receive position. A stale entry would advance now.
     assert_eq!(peer.provider.advance_receives(), Ok(false));
-    assert_eq!(
-        QUEUE.peek(id, push, Fast),
-        Ok(QueueObservation::Ready {
-            message,
-            length: MESSAGE.len()
-        })
-    );
+    if super::PAIRED {
+        assert_eq!(QUEUE.peek(id, push, Fast), Ok(QueueObservation::Empty));
+        assert_eq!(peer.provider.advance_history(Domain::Copy), Ok(false));
+    } else {
+        assert_eq!(
+            QUEUE.peek(id, push, Fast),
+            Ok(QueueObservation::Ready {
+                message,
+                length: MESSAGE.len()
+            })
+        );
+    }
     push.release().unwrap();
     pull.release().unwrap();
     for cage in [other, home] {
@@ -205,7 +229,11 @@ pub(super) fn finish() -> ! {
         roles.finish();
         copies.finish()
     };
-    if super::COPY {
+    if super::PAIRED {
+        write(
+            "PASS startup pair: two private Users, original Bytes delivered, no business Forget, six route roots and all grants returned\n",
+        );
+    } else if super::COPY {
         write(
             "PASS startup Copy: reversed PULL and Deliver denied, missing reservation rejected, original queue head retained and grants refunded\n",
         );

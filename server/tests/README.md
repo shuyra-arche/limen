@@ -27,6 +27,15 @@ operation also runs in a fixed order before and after Grant. The tests check
 the winning state, independent reads, retained holdings and edge capacity
 after retirement.
 
+In the four-hart RV64 `owned-root` guest, the two Grant callers use
+different Cages on one Deck. Two resident dispatchers race a departed
+Share request against Cancel, revocation of the Deliver branch or End of
+the receiver's original binding. Each case also runs the two fixed orders
+on fresh records. Only those controls require a specific winner. The
+concurrent run reports the actual winner and checks the corresponding
+User returns, Handle state and eventual retirement. The separate Bytes
+fixture covers two caller Decks.
+
 Run from the repository root to select the pinned toolchain.
 
 ```sh
@@ -401,6 +410,7 @@ contention here covers RV64 only.
 | Owned Kernel Nest handoff | `riscv64-guest:kernel-nest-handoff`, `x86_64-guest:address-handoff`, `aarch64-guest:address-handoff`: checked boot RAM → Allocator / Allowance → dedicated CellPage → owned native table → confirmed Major replacement → published Nest and Deck; the original boot material is retained |
 | Dispatcher after owned root | RV64 `kernel-single-handoff`, `kernel-dispatcher-handoff` and `kernel-four-handoff` transfer to resident Dispatcher stacks and exercise Seal, ordinary K and first User dispatch. See [Processor startup acceptance](#processor-startup-acceptance) for the corresponding UEFI checks. |
 | RV64 startup delivery | `kernel-delivery-handoff` and `kernel-copy-handoff` use the first User and an additional service in two separate boots. The former checks the exact input and output bounds, Reserve, pending Inspect and exit without business Forget. The latter reverses the two grants, then uses them correctly without a reservation. It checks both rejections and the original nonempty queue head. The dispatcher retires the first Cage. The fixture checks that retirement before returning the Route, peer and issuer materials. |
+| RV64 paired startup | `kernel-paired-delivery` runs two Users on one hart with separate private roots, Cages, Start blocks, stacks and outputs. Cage reserves a Bytes result. Copy pulls the original queue head. Both inspect their own result after transport Forget and exit without business Forget. The dispatcher advances both Cages and the Loader. The fixture then checks the empty queue, returns the three Route and Receipt pairs and reclaims the role and queue roots. |
 | Arm owned Lower handoff | `aarch64-guest:kernel-lower-handoff`: adopts an independently owned TTBR0 with the formal TTBR1 still live, rejecting a different predecessor or high switch path and confirming the exact prior pair on withdrawal. A second allocator-owned Lower cannot reuse that boot qualification; the installed pair stays unchanged and the never-installed target refunds its original page |
 | AArch64 owned-Lower round trip | `aarch64-guest:kernel-lower-handoff` continues on the same high stack with two allocator-owned Lower trees, retaining the fixed Upper and the exact inherited low branch. Actual TTBR0 and different data at one VA distinguish K → T → K, with the original stack frame and restored vector checked on both roots. A live target cannot finish; only after K readback do the four original target pages return. The existing boot adoption and restoration remain separate. No cross-root Unit dispatch is claimed. |
 | AArch64 owned-Lower peer | `aarch64-guest:kernel-lower-peer`: a real minor starts on the retained boot pair before either owned Lower is installed. With the same fixed Upper, it rejects the Boot claim over K, claims the original T peer, and verifies both native Lower switches, the guarded high stack and the restored frame. The peer returns only after K readback; the minor then restores its boot Lower and the publisher returns the original T pages. This does not run a Unit. |
