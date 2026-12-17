@@ -43,21 +43,21 @@ impl NestStorage {
         join: impl FnOnce(&mut crate::utils::sync::treaty::TurnPlan<'object, '_>),
         commit: impl FnOnce(&mut crate::utils::sync::treaty::TurnAccess<'_>) -> R,
     ) -> Result<Option<R>, Error> {
-        let r = self
+        let (terms, decision, grant) = self
             .state
             .acquire(|s| s.recovery.request_snapshot(attempt))??;
         let RecoveryDecision::Published {
             input,
             view: id,
             revision,
-        } = r.decision
+        } = decision
         else {
             return Ok(None);
         };
-        let Some(grant) = r.grant else {
+        let Some(grant) = grant else {
             return Ok(None);
         };
-        let binding = NestLocator::new(self, r.terms.deck.nest());
+        let binding = NestLocator::new(self, terms.deck.nest());
         let memo = id.memo();
         let admission = match binding.view_admission(id) {
             Ok(a) => a,
@@ -82,13 +82,13 @@ impl NestStorage {
             }
             let state = held.access(binding.state()).expect("original Nest");
             let current = state.recovery.request(attempt)?;
-            if current.decision != r.decision || current.grant_locator() != Some(grant) {
+            if current.decision != decision || current.grant_locator() != Some(grant) {
                 return Ok(None);
             }
-            let (source, extent) = state.checked_recovery_extent(r.terms)?;
+            let (source, extent) = state.checked_recovery_extent(terms)?;
             let m = state.address.memos.original(memo)?;
             if !m.admits_project()
-                || m.placement != Placement::Reserved(r.terms.span)
+                || m.placement != Placement::Reserved(terms.span)
                 || m.range != extent.range
             {
                 return Ok(None);
@@ -103,7 +103,7 @@ impl NestStorage {
                 admission.with_refreshed_view(binding, held, qualification, |edit, _| {
                     Ok(edit.view().revision() == revision
                         && edit.view().phase() == ViewPhase::Active
-                        && edit.view().rights().covers(r.terms.access))
+                        && edit.view().rights().covers(terms.access))
                 })?;
             Ok(ready.then(|| commit(held)))
         })?;

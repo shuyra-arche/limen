@@ -34,8 +34,8 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
         generation: next,
         ..first
     };
-    let make = |attempt| Request {
-        attempt,
+    let make = |attempt: RecoveryAttempt| Request {
+        attempt: attempt.generation,
         terms: RecoveryAddress {
             deck: DeckId::at(parent, Key::new((), slot, Generation::FIRST)),
             span: SpanId(key),
@@ -45,11 +45,10 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
         delivered: false,
         decision: RecoveryDecision::Waiting,
         grant: None,
-        observers: 0,
     };
     let recovery = &mut nest.state.get_mut().recovery;
     assert_eq!(recovery.next_request(parent), Ok(first.request));
-    recovery.requests[0] = Position::Occupied(make(first));
+    recovery.requests[0].advance(Generation::FIRST, Some(make(first)));
     assert_eq!(recovery.next_request(parent), Err(Error::Capacity));
     // Request and Memo limits are independent even at capacity one.
     assert!(recovery.has_memo_capacity());
@@ -72,6 +71,15 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
     assert_eq!(historical.observe(), Err(Error::Gone));
     assert_eq!(historical.recovery_request_at(0).unwrap().unwrap().0, first);
     assert!(successor.recovery_request_at(0).unwrap().is_none());
+    let foreign = RecoveryAttempt {
+        request: RecoveryRequestId(Key::new(successor.id(), slot, Generation::FIRST)),
+        ..first
+    };
+    assert_eq!(nest.recovery_decision(foreign), Err(Error::Gone));
+    assert_eq!(
+        nest.cancel_recovery(foreign, TurnMode::Slow),
+        Err(Error::Gone)
+    );
     assert!(matches!(
         historical.recovery_request_at(1),
         Err(Error::Capacity)
@@ -82,7 +90,7 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
     plan.acquire(TurnMode::Slow, |held| {
         nest.retain_recovery_observation(held, first).unwrap();
         let state = held.access(&nest.state).unwrap();
-        state.recovery.request_mut(first).unwrap().attempt = second;
+        state.recovery.request_mut(first).unwrap().attempt = second.generation;
         assert!(matches!(
             state.recovery().request_snapshot(first),
             Err(Error::Gone)
@@ -91,10 +99,7 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
             state.recovery.request_mut(first),
             Err(Error::Gone)
         ));
-        assert_eq!(
-            state.recovery().request_snapshot(second).unwrap().observers,
-            1
-        );
+        assert_eq!(state.recovery.requests[0].audience, 1);
     })
     .unwrap();
 
@@ -115,10 +120,7 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
     plan.acquire(TurnMode::Slow, |held| {
         nest.release_recovery_observation(held, first);
         let state = held.access(&nest.state).unwrap();
-        assert_eq!(
-            state.recovery().request_snapshot(second).unwrap().observers,
-            0
-        );
+        assert_eq!(state.recovery.requests[0].audience, 0);
     })
     .unwrap();
     nest.acknowledge_recovery(second, RecoveryDecision::Cancelled)
@@ -135,7 +137,7 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
     assert!(!recovery.has_memo_capacity());
     recovery.release_memo();
     assert!(recovery.has_memo_capacity());
-    recovery.requests[0] = Position::Occupied(make(replacement));
+    recovery.requests[0].advance(next, Some(make(replacement)));
     assert!(recovery.original_request_mut(first.request).is_none());
     assert_eq!(nest.recovery_decision(first), Err(Error::Gone));
     assert_eq!(
@@ -157,10 +159,10 @@ fn exhausted_request_identity_skips_only_its_own_position() {
     };
     let mut recovery = super::super::RecoveryState::new();
     recovery.requests = &mut Box::leak(Box::new(RecoveryRequests::<2>::new())).requests;
-    recovery.requests[0] = Position::Vacant(Some(Generation::LAST));
+    recovery.requests[0].generation = Some(Generation::LAST);
     let available = recovery.next_request(parent).unwrap();
     assert_eq!(available.0.slot().index(), 1);
     assert_eq!(available.0.generation(), Generation::FIRST);
-    recovery.requests[1] = Position::Vacant(Some(Generation::LAST));
+    recovery.requests[1].generation = Some(Generation::LAST);
     assert_eq!(recovery.next_request(parent), Err(Error::Capacity));
 }

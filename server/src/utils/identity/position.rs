@@ -21,6 +21,24 @@ impl<S, A> LocalPosition<S, A> {
     }
 }
 
+impl<S> LocalPosition<S, usize> {
+    /// The owner checks admission for its current work before retaining a
+    /// reader. The contribution belongs to the position across local retries.
+    pub(crate) fn retain(&mut self, generation: Generation) -> Option<()> {
+        assert_eq!(self.generation, Some(generation));
+        self.audience = self.audience.checked_add(1)?;
+        Some(())
+    }
+
+    /// Return exactly one admitted reader. Only the owner can decide what
+    /// to do with a closed position after the last reader leaves.
+    pub(crate) fn release(&mut self, generation: Generation) -> bool {
+        assert_eq!(self.generation, Some(generation));
+        self.audience = self.audience.checked_sub(1).expect("retained reader");
+        self.audience == 0
+    }
+}
+
 /// Closed material exists only for owners with a use already in flight.
 /// Synchronous readers cannot construct that state.
 #[derive(Clone, Copy)]

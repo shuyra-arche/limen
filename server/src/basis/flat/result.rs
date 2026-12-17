@@ -86,14 +86,11 @@ impl<P, R> Prepaid<P, R> {
 
     pub(super) fn retain(&mut self, generation: Generation) -> Result<(), Error> {
         self.read(generation).ok_or(Error::Gone)?;
-        self.0.audience = self.0.audience.checked_add(1).ok_or(Error::Capacity)?;
-        Ok(())
+        self.0.retain(generation).ok_or(Error::Capacity)
     }
 
     pub(super) fn release(&mut self, generation: Generation) {
-        assert_eq!(self.0.generation, Some(generation));
-        self.0.audience = self.0.audience.checked_sub(1).expect("registered waiter");
-        if self.0.audience == 0 {
+        if self.0.release(generation) {
             self.0.state.finish_closing();
         }
     }

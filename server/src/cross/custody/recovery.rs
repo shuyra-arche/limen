@@ -5,8 +5,8 @@ use {
             cell::{Rights, Slice, UseId, UseReceiver},
             flat::{RecoveryWindow, ResidentPage},
             nest::{
-                DeckLocator, DeckPermit, Error, MemoId, MemoSource, Placement, RecoveryDecision,
-                RecoveryInput, SpanId, ViewId, recovery::request::Request,
+                DeckLocator, DeckPermit, Error, MemoId, MemoSource, Placement, RecoveryAttempt,
+                RecoveryDecision, RecoveryInput, SpanId, ViewId,
             },
             pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, Registration},
         },
@@ -19,7 +19,8 @@ use {limen_treaty::model::NestRange, metal::model::InternalAddress};
 pub(crate) struct Publish {
     pub(crate) binding: DeckLocator,
     pub(crate) source: RecoveryWindow,
-    pub(crate) original: Request,
+    pub(crate) attempt: RecoveryAttempt,
+    pub(crate) span: SpanId,
     pub(crate) grant: Registration,
     pub(crate) input: RecoveryInput,
     pub(crate) existing: Option<MemoId>,
@@ -41,7 +42,7 @@ impl MemoSource for Publish {
         target: NestRange,
         region: Slice,
     ) -> Result<(), Error> {
-        let ctx = self.original.terms.deck;
+        let ctx = self.binding.deck();
         let permit = self.permit.resolve(held).map_err(Error::Pend)?;
         if !permit.admits_project(ctx) || !permit.admits_recovery(ctx) {
             return Err(Error::Scope);
@@ -49,14 +50,20 @@ impl MemoSource for Publish {
         self.grant.check_admission(held).map_err(Error::Pend)?;
         let state = held.access(self.binding.state()).expect("original Nest");
         let recovery = state.recovery();
-        let request = recovery.request_snapshot(self.original.attempt)?;
-        if request.decision != RecoveryDecision::Waiting || request.grant != Some(self.grant) {
+        let request = recovery.request(self.attempt)?;
+        if request.decision != RecoveryDecision::Waiting
+            || request.grant_locator() != Some(self.grant)
+        {
             return Err(Error::State);
         }
-        let (source, extent) = state.checked_recovery_extent(request.terms)?;
-        let interval = state.address().span_observation(request.terms.span)?.range;
+        let terms = request.terms;
+        if terms.deck != ctx || terms.span != self.span {
+            return Err(Error::Scope);
+        }
+        let (source, extent) = state.checked_recovery_extent(terms)?;
+        let interval = state.address().span_observation(terms.span)?.range;
         if let Some(memo) = self.existing {
-            let (range, _) = state.recovery_memo_target(memo, request.terms.span, region)?;
+            let (range, _) = state.recovery_memo_target(memo, terms.span, region)?;
             if range != extent.range
                 || source
                     .source
@@ -72,7 +79,7 @@ impl MemoSource for Publish {
 
         if source.privilege(ctx)? != self.privilege
             || !source.ceiling.covers(self.rights)
-            || !self.rights.covers(request.terms.access)
+            || !self.rights.covers(terms.access)
             || interval != span
             || target != extent.range
         {
@@ -94,7 +101,7 @@ impl Publish {
     pub(crate) fn record(&self, held: &mut TurnAccess<'_>, view: ViewId, revision: u64) {
         held.access(self.binding.state())
             .expect("original Nest")
-            .publish_recovery_result(self.original.attempt, self.input, view, revision);
+            .publish_recovery_result(self.attempt, self.input, view, revision);
     }
 }
 

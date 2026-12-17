@@ -152,10 +152,10 @@ impl<'a> FaultAdmission<'a> {
         deadline: u64,
     ) -> Result<FaultNotice, Error> {
         let vacancy = self.target.validate(held)?;
-        let request = self.request.commit(held)?;
+        let (attempt, request) = self.request.commit(held)?;
         request.delivered = true;
         let notice = FaultNotice {
-            attempt: request.attempt,
+            attempt,
             target: request.terms,
             occupancy,
             pc,
@@ -179,7 +179,7 @@ impl NestStorage {
         notice: &'a FaultNotice,
     ) -> Result<FaultRetry<'a>, Error> {
         let retry = self.prepare_retry(notice.attempt)?;
-        if !retry.original.delivered || retry.original.terms != notice.target {
+        if !retry.delivered || retry.terms != notice.target {
             return Err(Error::Scope);
         }
         let route = self.state.acquire(|s| {

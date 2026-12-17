@@ -782,7 +782,7 @@ impl Editor<'_, '_, '_> {
                             let Placement::Reserved(span) = relation.placement else {
                                 return Err(Error::Scope);
                             };
-                            if span != publish.original.terms.span {
+                            if span != publish.span {
                                 return Err(Error::Scope);
                             }
                             let interval = held
@@ -983,8 +983,7 @@ impl Editor<'_, '_, '_> {
             qualification.check_open(held)?;
             let state = held.access(binding.state()).expect("original Nest");
             let target = input.slice();
-            let (range, span) =
-                state.recovery_memo_target(memo, publish.original.terms.span, target)?;
+            let (range, span) = state.recovery_memo_target(memo, publish.span, target)?;
             let audience =
                 state.source_audience(self.binding.deck(), qualification, input.audience)?;
             input.check_prepared(held, audience).map_err(Error::Cell)?;
@@ -1038,13 +1037,13 @@ impl Editor<'_, '_, '_> {
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         let binding = self.binding;
-        let original = binding
+        let (terms, decision, grant) = binding
             .state()
             .acquire(|s| s.recovery().request_snapshot(attempt))??;
-        if original.terms.deck != binding.deck() {
+        if terms.deck != binding.deck() {
             return Err(Error::Scope);
         }
-        match original.decision {
+        match decision {
             RecoveryDecision::Published {
                 input: prior, view, ..
             } if prior == input => return Ok(view),
@@ -1054,7 +1053,7 @@ impl Editor<'_, '_, '_> {
         }
         let (source, extent) = binding
             .state()
-            .acquire(|s| s.checked_recovery_extent(original.terms))??;
+            .acquire(|s| s.checked_recovery_extent(terms))??;
         let prepared = receiver
             .discover_access(input.access)
             .map_err(Error::Cell)?;
@@ -1065,8 +1064,9 @@ impl Editor<'_, '_, '_> {
             binding,
             existing,
             source: source.source,
-            original,
-            grant: original.grant.ok_or(Error::Shut)?,
+            attempt,
+            span: terms.span,
+            grant: grant.ok_or(Error::Shut)?,
             input,
             rights: prepared.rights(),
             privilege: source.privilege(binding.deck())?,
@@ -1108,7 +1108,7 @@ impl Editor<'_, '_, '_> {
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
         let candidate = self.map_input(
-            Placement::Reserved(work.original.terms.span),
+            Placement::Reserved(work.span),
             address,
             receiver,
             work.input.access,
