@@ -77,16 +77,8 @@ pub(super) fn check(
     let input = PRIMARY
         .prepare(primary, bytes, primary_request, Fast)
         .unwrap();
-    let inline = unsafe {
-        owner.map(
-            None,
-            InternalAddress::new(ADDRESS),
-            &PRIMARY,
-            input,
-            Fast,
-        )
-    }
-    .unwrap();
+    let inline =
+        unsafe { owner.map(None, InternalAddress::new(ADDRESS), &PRIMARY, input, Fast) }.unwrap();
     assert_eq!(
         unsafe { owner.advance_view(inline, Fast) },
         Ok(ViewProgress::Active)

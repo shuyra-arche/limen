@@ -50,16 +50,8 @@ pub(super) unsafe fn check(
         .issue_access(RootSupply::new(supply, &GRANT), bytes, request, Fast)
         .unwrap();
     let access = ACCESS.prepare(grant, bytes, request, Fast).unwrap();
-    let projected_view = unsafe {
-        owner.map(
-            None,
-            InternalAddress::new(address),
-            &ACCESS,
-            access,
-            Fast,
-        )
-    }
-    .unwrap();
+    let projected_view =
+        unsafe { owner.map(None, InternalAddress::new(address), &ACCESS, access, Fast) }.unwrap();
     assert_eq!(ACCESS.observe(), Ok(None));
     assert!((0..8).any(
         |_| unsafe { owner.advance_view(projected_view, Fast) }.unwrap() == ViewProgress::Active

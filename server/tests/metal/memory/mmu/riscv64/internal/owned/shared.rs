@@ -342,10 +342,7 @@ pub(super) fn check(
     reserve_supply: &'static PendPool<NestReserve>,
     service_supplies: ServiceSupplies,
 ) {
-    use nest::{
-
-        ViewProgress::{Active, Pending, Removed},
-    };
+    use nest::ViewProgress::{Active, Pending, Removed};
     use shared_peers::Step as PeerStep;
     super::user::appoint_boot_words(owner);
     static mut PEERS: SharedPeers<SHARE_PEERS> = SharedPeers::new();
@@ -632,8 +629,7 @@ pub(super) fn check(
     shared_peers::advance(1, PeerStep::Withdraw);
     assert!(fourth.returned());
 
-    let second_view =
-        unsafe { owner.map(None, second_addr, &SECOND, second, Fast) }.unwrap();
+    let second_view = unsafe { owner.map(None, second_addr, &SECOND, second, Fast) }.unwrap();
     assert_eq!(SECOND.observe(), Ok(None));
     assert_eq!(unsafe { owner.advance_view(second_view, Fast) }, Ok(Active));
     unsafe { ((VA + PAGE) as *mut u64).write_volatile(WORD + 1) };

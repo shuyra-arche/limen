@@ -69,7 +69,13 @@ pub(crate) fn close_shared(
         .unwrap();
     let ticket = REQUEST
         .prepare(
-            SlotOperation::hold_shared(flat.id(), at, hold.reference(), object.publication_id(), cell),
+            SlotOperation::hold_shared(
+                flat.id(),
+                at,
+                hold.reference(),
+                object.publication_id(),
+                cell,
+            ),
             Fast,
         )
         .unwrap();

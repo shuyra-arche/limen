@@ -209,7 +209,13 @@ fn hold(
 ) -> Result<HeldAt, flat::Error> {
     let ticket = SLOT_REQUEST
         .prepare(
-            SlotOperation::hold_shared(flat.id(), at, grant.reference(), source.publication_id(), cell),
+            SlotOperation::hold_shared(
+                flat.id(),
+                at,
+                grant.reference(),
+                source.publication_id(),
+                cell,
+            ),
             Fast,
         )
         .unwrap();
@@ -557,11 +563,7 @@ unsafe fn check_translations(
         .unwrap();
     assert!(
         owner
-            .missing_table(
-                None,
-                InternalAddress::new(address),
-                Fast
-            )
+            .missing_table(None, InternalAddress::new(address), Fast)
             .unwrap()
             .is_some()
     );
@@ -573,11 +575,7 @@ unsafe fn check_translations(
         )
         .unwrap();
     assert_eq!(
-        owner.missing_table(
-            None,
-            InternalAddress::new(address),
-            Fast
-        ),
+        owner.missing_table(None, InternalAddress::new(address), Fast),
         Err(nest::Error::Conflict)
     );
     let other = other_deck.map(|deck| {
@@ -761,15 +759,7 @@ unsafe fn check_translations(
         );
     }
     assert_eq!(
-        unsafe {
-            owner.map(
-                None,
-                virtual_address,
-                &FIRST_ACCESS,
-                first,
-                Fast,
-            )
-        },
+        unsafe { owner.map(None, virtual_address, &FIRST_ACCESS, first, Fast,) },
         Err(nest::Error::Table(TableError::State))
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(first)));
@@ -1270,7 +1260,11 @@ unsafe fn check_translations(
     // Shutting keeps the reservation in the interval index until even the
     // last Removing projection has actually returned its access.
     assert_eq!(
-        owner.nest().observe_memo(projected_view.memo()).unwrap().placement,
+        owner
+            .nest()
+            .observe_memo(projected_view.memo())
+            .unwrap()
+            .placement,
         Some(span)
     );
     assert_eq!(
@@ -1491,8 +1485,7 @@ unsafe fn check_cell_closure(
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(read)));
     owner.nest().begin_release_span(reserved).unwrap();
     owner.finish_release_span(reserved).unwrap();
-    let mapped_view =
-        unsafe { owner.map(None, at, &FIRST_ACCESS, read, Fast) }.unwrap();
+    let mapped_view = unsafe { owner.map(None, at, &FIRST_ACCESS, read, Fast) }.unwrap();
     assert_eq!(
         owner.reserve_span(limen_server::basis::nest::logical_range(interval)),
         Err(nest::Error::Conflict)
@@ -1674,7 +1667,13 @@ unsafe fn check_cell_closure(
     let destination = PageOffset::new(3);
     let original_transfer = TRANSFER_REPLAY
         .prepare(
-            SlotOperation::transfer(held_at, left_transfer.reference(), right.id(), destination, right_hold.reference()),
+            SlotOperation::transfer(
+                held_at,
+                left_transfer.reference(),
+                right.id(),
+                destination,
+                right_hold.reference(),
+            ),
             Fast,
         )
         .unwrap();

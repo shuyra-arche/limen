@@ -455,13 +455,23 @@ unsafe fn exercise(
             .reclaim(Fast)
             .unwrap();
         assert!(nest.recovery_ready(first, Fast).unwrap());
-        let receipt = RecoveryDecision::Published { input: offered, view, revision: 1 };
+        let receipt = RecoveryDecision::Published {
+            input: offered,
+            view,
+            revision: 1,
+        };
         assert_eq!(nest.recovery_decision(attempt), Ok(receipt));
         // The two projections share a Memo, but not a Deck or View.
         assert_eq!(
-            nest.acknowledge_recovery(attempt, RecoveryDecision::Published {
-                input: offered, view: projected_view, revision: 1,
-            }), Err(nest::Error::State)
+            nest.acknowledge_recovery(
+                attempt,
+                RecoveryDecision::Published {
+                    input: offered,
+                    view: projected_view,
+                    revision: 1,
+                }
+            ),
+            Err(nest::Error::State)
         );
         assert_eq!(nest.recovery_decision(attempt), Ok(receipt));
         nest.acknowledge_recovery(attempt, receipt).unwrap();
@@ -575,12 +585,22 @@ unsafe fn exercise(
     for (attempt, input, revision) in [(second, observation, 1), (last, current, 2)] {
         // Both original results outlive the View, including the revision
         // observed on each side of Protect.
-        let receipt = RecoveryDecision::Published { input, view: projected_view, revision };
+        let receipt = RecoveryDecision::Published {
+            input,
+            view: projected_view,
+            revision,
+        };
         assert_eq!(nest.recovery_decision(attempt), Ok(receipt));
         assert_eq!(
-            nest.acknowledge_recovery(attempt, RecoveryDecision::Published {
-                input, view: projected_view, revision: 3 - revision,
-            }), Err(nest::Error::State)
+            nest.acknowledge_recovery(
+                attempt,
+                RecoveryDecision::Published {
+                    input,
+                    view: projected_view,
+                    revision: 3 - revision,
+                }
+            ),
+            Err(nest::Error::State)
         );
         assert_eq!(nest.recovery_decision(attempt), Ok(receipt));
         nest.acknowledge_recovery(attempt, receipt).unwrap();

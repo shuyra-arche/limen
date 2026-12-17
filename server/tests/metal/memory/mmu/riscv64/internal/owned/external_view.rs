@@ -351,8 +351,7 @@ pub(super) fn check(
     let primary = PRIMARY
         .prepare(cpu_physical, bytes, cpu_request, Fast)
         .unwrap();
-    let mapped_view =
-        unsafe { owner.map(None, va, &PRIMARY, primary, Fast) }.unwrap();
+    let mapped_view = unsafe { owner.map(None, va, &PRIMARY, primary, Fast) }.unwrap();
     let inline = mapped_view;
     assert_eq!(
         unsafe { owner.advance_view(inline, Fast) },
@@ -1040,34 +1039,13 @@ pub(super) fn check(
         .prepare(physical, bytes, cpu_request, Fast)
         .unwrap();
     assert_eq!(
-        unsafe {
-            owner.map(
-                Some(reused),
-                va,
-                &REOPEN_ACCESS,
-                access,
-                Fast,
-            )
-        },
+        unsafe { owner.map(Some(reused), va, &REOPEN_ACCESS, access, Fast,) },
         Err(nest::Error::Conflict)
     );
     assert_eq!(REOPEN_ACCESS.observe(), Ok(Some(access)));
     nest.settle_requester_exclusion(duty, source).unwrap();
-    assert!(
-        owner
-            .missing_table(Some(reused), va, Fast)
-            .is_ok()
-    );
-    let next = unsafe {
-        owner.map(
-            Some(reused),
-            va,
-            &REOPEN_ACCESS,
-            access,
-            Fast,
-        )
-    }
-    .unwrap();
+    assert!(owner.missing_table(Some(reused), va, Fast).is_ok());
+    let next = unsafe { owner.map(Some(reused), va, &REOPEN_ACCESS, access, Fast) }.unwrap();
     assert_eq!(
         unsafe { owner.advance_view(next, Fast) },
         Ok(ViewProgress::Active)

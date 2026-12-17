@@ -536,7 +536,13 @@ unsafe fn prepare_stage(
         .0;
     let stage_slot_request = STAGE_HOLD_REQUEST
         .prepare(
-            SlotOperation::hold_shared(stage.id(), page, stage_hold.reference(), stage_object.publication_id(), stage_cell),
+            SlotOperation::hold_shared(
+                stage.id(),
+                page,
+                stage_hold.reference(),
+                stage_object.publication_id(),
+                stage_cell,
+            ),
             Fast,
         )
         .unwrap();
@@ -676,7 +682,7 @@ fn publish_recovery(
     let retirement = FlatRetirement::with_recovery(&DELETE_TARGET).unwrap();
     // The single successful claim owns this fixture's one initialization.
     let retirement = unsafe { &mut *(&raw mut RECOVERY_RETURN) }.write(retirement);
-let delete_receiver = retirement.delete_receiver().unwrap();
+    let delete_receiver = retirement.delete_receiver().unwrap();
     let offer = pending.offer(&issuer).unwrap();
     let consents = core::array::from_fn(|position| {
         let (id, permit) = offer.terms(position).unwrap();

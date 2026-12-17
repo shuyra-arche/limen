@@ -255,16 +255,8 @@ fn check_shared_project(
     let input = PRIMARY
         .prepare(primary, bytes, primary_request, Fast)
         .unwrap();
-    let inline = unsafe {
-        owner.map(
-            None,
-            InternalAddress::new(ADDRESS),
-            &PRIMARY,
-            input,
-            Fast,
-        )
-    }
-    .unwrap();
+    let inline =
+        unsafe { owner.map(None, InternalAddress::new(ADDRESS), &PRIMARY, input, Fast) }.unwrap();
     assert_eq!(
         unsafe { owner.advance_view(inline, Fast) },
         Ok(ViewProgress::Active)
@@ -432,8 +424,7 @@ pub(super) fn check(
                 Fast,
             )
             .unwrap();
-        let mapped_view =
-            unsafe { owner.map(None, address, &PRIMARY, access, Fast) }.unwrap();
+        let mapped_view = unsafe { owner.map(None, address, &PRIMARY, access, Fast) }.unwrap();
         let relation = owner.nest().observe_memo(mapped_view.memo()).unwrap();
         assert_eq!(relation.target.bytes, bytes);
         let inline = mapped_view;
@@ -767,8 +758,7 @@ pub(super) fn check(
             Fast,
         )
         .unwrap();
-    let mapped_view =
-        unsafe { owner.map(None, address, &PRIMARY, access, Fast) }.unwrap();
+    let mapped_view = unsafe { owner.map(None, address, &PRIMARY, access, Fast) }.unwrap();
     let inline = mapped_view;
     assert_eq!(
         unsafe { owner.advance_view(inline, Fast) },
@@ -885,8 +875,7 @@ fn check_reserved(
             Fast,
         )
         .unwrap();
-    let mapped_view =
-        unsafe { owner.map(Some(span), address, &PRIMARY, primary, Fast) }.unwrap();
+    let mapped_view = unsafe { owner.map(Some(span), address, &PRIMARY, primary, Fast) }.unwrap();
     let inline = mapped_view;
     assert_eq!(
         unsafe { owner.advance_view(inline, Fast) },

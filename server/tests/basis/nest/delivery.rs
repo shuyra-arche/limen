@@ -462,14 +462,25 @@ fn check_fifo(
     }
     .split();
     let home = HOME.create().unwrap();
-    let publication = owner.publish_in(home.directory(), &OBJECT, Fast).ok().unwrap();
-    let (push, _) = publication.issue_push(RootSupply::new(supplies.0, &PUSH), Fast).unwrap();
-    let (pull, _) = publication.issue_pull(RootSupply::new(supplies.1, &PULL), Fast).unwrap();
-    nest.configure_fault_route(terms.span, reserve, push, Fast).unwrap();
+    let publication = owner
+        .publish_in(home.directory(), &OBJECT, Fast)
+        .ok()
+        .unwrap();
+    let (push, _) = publication
+        .issue_push(RootSupply::new(supplies.0, &PUSH), Fast)
+        .unwrap();
+    let (pull, _) = publication
+        .issue_pull(RootSupply::new(supplies.1, &PULL), Fast)
+        .unwrap();
+    nest.configure_fault_route(terms.span, reserve, push, Fast)
+        .unwrap();
     let first = publish(binding, terms, permit, occupancy).unwrap();
     let second = retry(binding, &first).unwrap();
     let third = retry(binding, &second).unwrap();
-    assert_eq!(retry(binding, &third), Err(nest::Error::Delivery(delivery::Error::Capacity)));
+    assert_eq!(
+        retry(binding, &third),
+        Err(nest::Error::Delivery(delivery::Error::Capacity))
+    );
     let (old, notice) = queue.claim(pull, Fast).unwrap().unwrap();
     assert_eq!(notice, first);
     assert_eq!(queue.receive(foreign), Err(delivery::Error::Gone));
@@ -498,11 +509,21 @@ fn check_fifo(
     assert_eq!(queue.receive(head), Err(delivery::Error::Gone));
     assert_eq!(queue.release_claim(head), Err(delivery::Error::Gone));
     assert_eq!(close.drain_at(0), Ok(Some(fourth)));
-    assert_eq!(nest.cancel_recovery(fifth.attempt, Fast), Ok(RecoveryDecision::Cancelled));
-    nest.acknowledge_recovery(fifth.attempt, RecoveryDecision::Cancelled).unwrap();
+    assert_eq!(
+        nest.cancel_recovery(fifth.attempt, Fast),
+        Ok(RecoveryDecision::Cancelled)
+    );
+    nest.acknowledge_recovery(fifth.attempt, RecoveryDecision::Cancelled)
+        .unwrap();
     push.release().unwrap();
     pull.release().unwrap();
-    retire_delivery(publication, &OBJECT, supplies, &[push.pend_id()], pull.pend_id());
+    retire_delivery(
+        publication,
+        &OBJECT,
+        supplies,
+        &[push.pend_id()],
+        pull.pend_id(),
+    );
 }
 
 /// Only native fixture callers use this exact original supply settlement.
