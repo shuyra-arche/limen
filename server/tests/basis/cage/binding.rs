@@ -20,8 +20,14 @@ fn binding_reuse_rejects_the_previous_generation() {
         let previous = first.proof();
         first.release(held);
         let second = cage.bind(held).unwrap();
-        assert_eq!(previous.slot, second.proof().slot);
-        assert_ne!(previous.generation, second.proof().generation);
+        assert_eq!(
+            previous.local().slot.index(),
+            second.proof().local().slot.index()
+        );
+        assert_ne!(
+            previous.local().generation,
+            second.proof().local().generation
+        );
         let state = cage.locked(held).unwrap();
         assert!(!state.has_binding(previous));
         assert!(state.has_binding(second.proof()));
@@ -94,8 +100,8 @@ fn last_binding_generation_settles_without_reusing_its_slot() {
             BindingPosition::Vacant(Some(previous));
         let last = cage.bind(held).unwrap();
         let proof = last.proof();
-        assert_eq!(proof.slot, 0);
-        assert_eq!(proof.generation, Generation::LAST);
+        assert_eq!(proof.local().slot.index(), 0);
+        assert_eq!(proof.local().generation, Generation::LAST);
         last.release(held);
         let state = cage.locked(held).unwrap();
         let original = &state.positions.resident.binding_slots[0];
@@ -103,7 +109,7 @@ fn last_binding_generation_settles_without_reusing_its_slot() {
         assert_eq!(original.next_generation(), None);
         assert!(!state.has_binding(proof));
         let next = cage.bind(held).unwrap();
-        assert_eq!(next.proof().slot, 1);
+        assert_eq!(next.proof().local().slot.index(), 1);
         next.release(held);
         assert_eq!(cage.locked(held).unwrap().positions.bindings, 0);
     })

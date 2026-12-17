@@ -82,22 +82,6 @@ pub struct Observation {
     pub seats: usize,
 }
 
-/// Locate a target in a source window after checking the original Nest interval.
-pub(crate) fn relative_source_range(
-    span: NestRange,
-    target: NestRange,
-    granule: metal::model::PageSize,
-) -> Result<metal::model::ByteRange, Error> {
-    use metal::model::ByteOffset;
-    if !span.covers(target) || !span.start().get().is_multiple_of(granule.get()) {
-        return Err(Error::Scope);
-    }
-    let offset = target.start().distance(span.start()).ok_or(Error::Scope)?;
-    ByteOffset::new(offset.get())
-        .range(metal::model::ByteLength::new(target.length().get()))
-        .ok_or(Error::Scope)
-}
-
 impl NestId {
     pub(crate) fn use_target<K: 'static>(key: Key<Self>) -> UseTarget {
         let owner = key.scope();

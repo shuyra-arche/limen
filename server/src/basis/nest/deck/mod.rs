@@ -76,17 +76,12 @@ pub(crate) struct Deck {
     gate: DeckGate,
     links: usize,
     link_head: Option<Slot>,
-    views: usize,
-    view_head: Option<crate::basis::nest::ViewId>,
+    pub(super) views: super::view::Members<super::ViewId>,
 }
 
 impl Deck {
     fn check_edges_settled(&self) -> Result<(), Error> {
-        if self.views != 0
-            || self.view_head.is_some()
-            || self.links != 0
-            || self.link_head.is_some()
-        {
+        if self.views.len() != 0 || self.links != 0 || self.link_head.is_some() {
             return Err(Error::Busy);
         }
         Ok(())
@@ -110,10 +105,10 @@ impl Deck {
         self.gate.published != 0
     }
     pub(crate) fn view_count(&self) -> usize {
-        self.views
+        self.views.len()
     }
     pub(crate) fn view_head(&self) -> Option<super::ViewId> {
-        self.view_head
+        self.views.head()
     }
     pub(crate) fn link_count(&self) -> usize {
         self.links
@@ -123,16 +118,6 @@ impl Deck {
             return Err(Error::Scope);
         }
         Ok(())
-    }
-    pub(super) fn link_view(&mut self, id: super::ViewId) -> Option<super::ViewId> {
-        self.views += 1;
-        self.view_head.replace(id)
-    }
-    pub(super) fn unlink_view(&mut self, id: super::ViewId, next: Option<super::ViewId>) {
-        if self.view_head == Some(id) {
-            self.view_head = next;
-        }
-        self.views -= 1;
     }
 }
 impl super::State {

@@ -87,7 +87,7 @@ pub(crate) fn publish_map<'turn, Native>(
     )?;
     held.access(binding.state())
         .expect("original Nest")
-        .publish_memo(position, placement, range, input.slice(), view);
+        .publish_memo(position, placement, range, view);
     Ok(id)
 }
 

@@ -22,8 +22,8 @@ pub(crate) use admission::{
     ViewAdmission,
 };
 use core::ptr;
-pub(super) use index::ViewIndex;
 pub use index::ViewStorage;
+pub(super) use index::{Members, ViewIndex};
 use limen_treaty::model::NestRange;
 
 use super::{NestId, ProtectCompletion, ProtectId, ViewRetirement, memo::Memo};
@@ -169,6 +169,9 @@ pub(crate) enum Installation {
 }
 
 pub(crate) struct View {
+    // Captured from the accepted use. Protect only admits a replacement
+    // for these exact bytes of the same Cell generation.
+    bytes: metal::model::ByteRange,
     current: RevisionAccess,
     stage: ViewStage<Protection>,
     retirement: Option<&'static ViewRetirement>,
@@ -183,7 +186,7 @@ pub(crate) struct View {
 
 impl View {
     fn installing(
-        rights: Rights,
+        input: &UseCandidate,
         access: AdoptedUse,
         authorization: Option<RegisteredUse>,
         span: Option<RegisteredUse>,
@@ -191,8 +194,9 @@ impl View {
         qualification: &'static Qualification,
     ) -> Self {
         Self {
+            bytes: input.slice().bytes,
             current: RevisionAccess {
-                rights,
+                rights: input.rights(),
                 access,
                 revision: 1,
             },
@@ -314,7 +318,7 @@ impl ViewEdit<'_> {
 
     pub(crate) fn remove(&mut self) {
         if self.view.stage.remove() {
-            self.memo.views.begin_removal();
+            self.memo.begin_removal();
         }
     }
 }
@@ -349,7 +353,7 @@ impl State {
             return Err(Error::Shut);
         }
         let memo = self.address.memos.original(request.memo)?;
-        let relation = memo.relation();
+        let relation = memo.relation(&self.view_index);
         if !memo.admits_project() {
             return Err(Error::Shut);
         }
@@ -443,7 +447,7 @@ impl View {
         // original effect, not a mutable logical View.
         let installation = install(held);
         let mut view = Self::installing(
-            input.rights(),
+            input,
             access,
             grant,
             span,
@@ -463,34 +467,13 @@ impl View {
 
 impl State {
     pub(crate) fn link_view(&mut self, view: View) {
-        let id = view.id;
-        self.address
-            .memos
-            .original_mut(id.memo())
-            .expect("retained Memo")
-            .views
-            .retain()
-            .expect("preflighted additional View");
-        self.link_view_record(view);
-    }
-
-    pub(in crate::basis::nest) fn link_first_view(&mut self, view: View) {
-        let id = view.id;
-        let memo = self.address.memos.original(id.memo()).expect("new Memo");
-        assert_eq!(memo.views.counts(), (1, 1), "new Memo owns its first View");
-        assert!(memo.views.head().is_none(), "first View has no predecessor");
-        self.link_view_record(view);
-    }
-
-    pub(crate) fn unlink_view(&mut self, id: ViewId) {
-        let next = self.view_index.original(id).expect("settled View").next;
         let memo = self
             .address
             .memos
-            .original_mut(id.memo())
+            .original(view.id.memo())
             .expect("retained Memo");
-        memo.views.unlink(id, next);
-        self.unlink_view_record(id);
+        assert!(memo.admits_project(), "preflighted additional View");
+        self.link_view_record(view);
     }
 
     /// A cooperative Unit may enter either shared installation only while all
@@ -606,7 +589,7 @@ impl NestStorage {
         self.state.acquire(|state| {
             state.nest(id.nest())?;
             let memo = state.address.memos.original(id)?;
-            Ok(memo.views.counts())
+            Ok(memo.view_counts())
         })?
     }
 
@@ -626,7 +609,7 @@ impl NestStorage {
             if cursor.memo() != id {
                 return Err(Error::Scope);
             }
-            Ok(state.view_index.original(cursor)?.next)
+            Ok(state.view_index.original(cursor)?.next())
         })?
     }
 
@@ -707,7 +690,7 @@ impl State {
             if record.view.phase() != ViewPhase::Active {
                 return Err(Error::Busy);
             }
-            next = record.next;
+            next = record.next();
         }
         Ok(range)
     }

@@ -5,22 +5,19 @@ use core::{fmt, ptr};
 use crate::{
     basis::cell::{CareId, CareMode, CarePhase, CellId, UseCursor, UseId},
     utils::{
-        identity::treaty::{Generation, LocalPosition, Outcome, Use},
+        identity::treaty::{Generation, Use},
         sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan},
     },
 };
 
 use crate::basis::flat::care::control::ControlObservation;
-use crate::basis::flat::{Error, Flat, HeldAt};
+use crate::basis::flat::{Error, Flat, HeldAt, result::Prepaid};
 use metal::memory::access::treaty::ram::synchronize_coherent;
 
 /// Prepaid storage for one offer, active request or unacknowledged result.
 pub struct CareRequest(TurnLock<Request>);
 
-type Request = LocalPosition<Phase, Observers>;
-struct Observers {
-    uses: usize,
-}
+type Request = Prepaid<Work, CareReceipt>;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(in crate::basis::flat) struct Offer {
@@ -87,7 +84,6 @@ enum Work {
     Consented(Offer),
     Active(Active),
 }
-type Phase = Outcome<Work, CareReceipt>;
 
 #[derive(Clone, Copy)]
 pub struct CareRequestId {
@@ -139,11 +135,7 @@ pub struct CareReceipt {
 
 impl CareRequest {
     pub const fn new() -> Self {
-        Self(TurnLock::new(Request {
-            generation: None,
-            state: Phase::Vacant,
-            audience: Observers { uses: 0 },
-        }))
+        Self(TurnLock::new(Request::EMPTY))
     }
 
     pub(crate) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
@@ -172,18 +164,17 @@ impl CareRequest {
             successor,
         };
         let request = held.access(&self.0).expect("original maintenance request");
-        let generation = match request.state {
-            Phase::Vacant if request.audience.uses == 0 => {
-                let generation = request.next_generation().ok_or(Error::Exhausted)?;
-                request.advance(generation, Phase::Pending(Work::Offered(offer)));
+        let generation = match request.pending() {
+            Some((generation, Work::Offered(original) | Work::Consented(original)))
+                if *original == offer =>
+            {
                 generation
             }
-            Phase::Pending(Work::Offered(original)) | Phase::Pending(Work::Consented(original))
-                if original == offer =>
-            {
-                request.generation.expect("original maintenance offer")
+            _ => {
+                let generation = request.preflight()?;
+                request.publish(generation, Work::Offered(offer));
+                generation
             }
-            _ => return Err(Error::Conflict),
         };
         Ok(CareRequestId {
             request: self,
@@ -198,10 +189,7 @@ impl CareRequest {
         held: &mut TurnAccess<'_>,
     ) -> Result<CareRequestId, Error> {
         let request = held.access(&self.0).ok_or(Error::Scope)?;
-        if !matches!(request.state, Phase::Vacant) || request.audience.uses != 0 {
-            return Err(Error::Conflict);
-        }
-        let generation = request.next_generation().ok_or(Error::Exhausted)?;
+        let generation = request.preflight()?;
         Ok(CareRequestId {
             request: self,
             generation,
@@ -220,19 +208,13 @@ impl CareRequestId {
         self.request.plan(plan);
     }
 
-    fn check(self, request: &Request) -> Result<(), Error> {
-        if request.generation != Some(self.generation) || matches!(request.state, Phase::Vacant) {
-            return Err(Error::Scope);
-        }
-        Ok(())
+    fn read(self, request: &Request) -> Result<Use<'_, Work, CareReceipt>, Error> {
+        request.read(self.generation).ok_or(Error::Scope)
     }
 
-    fn original<'held>(self, held: &'held mut TurnAccess<'_>) -> Result<&'held mut Request, Error> {
-        let request = held
-            .access(&self.request.0)
-            .expect("original maintenance request");
-        self.check(request)?;
-        Ok(request)
+    fn position<'held>(self, held: &'held mut TurnAccess<'_>) -> &'held mut Request {
+        held.access(&self.request.0)
+            .expect("original maintenance request")
     }
 
     pub(in crate::basis::flat) fn accept(
@@ -242,15 +224,15 @@ impl CareRequestId {
         cell: CellId,
         successor: ControlObservation,
     ) -> Result<(), Error> {
-        let request = self.original(held)?;
-        let offer = match request.state {
-            Phase::Pending(Work::Offered(offer)) | Phase::Pending(Work::Consented(offer)) => offer,
+        let request = self.position(held);
+        let offer = match self.read(request)? {
+            Use::Pending(Work::Offered(offer) | Work::Consented(offer)) => *offer,
             _ => return Err(Error::Conflict),
         };
         if offer.held != at || offer.cell != cell || offer.successor != successor {
             return Err(Error::Scope);
         }
-        request.state = Phase::Pending(Work::Consented(offer));
+        *request.work_mut(self.generation) = Work::Consented(offer);
         Ok(())
     }
 
@@ -264,7 +246,7 @@ impl CareRequestId {
         current: ControlObservation,
         successor: ControlObservation,
     ) -> Result<Offer, Error> {
-        let Phase::Pending(Work::Consented(offer)) = self.original(held)?.state else {
+        let Use::Pending(Work::Consented(offer)) = self.read(self.position(held))? else {
             return Err(Error::Conflict);
         };
         if offer.held != at
@@ -274,17 +256,16 @@ impl CareRequestId {
         {
             return Err(Error::Scope);
         }
-        Ok(offer)
+        Ok(*offer)
     }
 
     pub(in crate::basis::flat) fn control_successor(self) -> Result<ControlObservation, Error> {
-        self.request.0.acquire(|request| {
-            self.check(request)?;
-            match request.state {
-                Phase::Pending(Work::Consented(offer)) => Ok(offer.successor),
+        self.request
+            .0
+            .acquire(|request| match self.read(request)? {
+                Use::Pending(Work::Consented(offer)) => Ok(offer.successor),
                 _ => Err(Error::Conflict),
-            }
-        })?
+            })?
     }
 
     pub(in crate::basis::flat) fn start(
@@ -293,13 +274,9 @@ impl CareRequestId {
         offer: Offer,
         round: CareId,
     ) {
-        let request = self
-            .original(held)
-            .expect("preflighted maintenance request");
-        assert!(
-            matches!(request.state, Phase::Pending(Work::Consented(original)) if original == offer)
-        );
-        request.state = Phase::Pending(Work::Active(Active {
+        let work = self.position(held).work_mut(self.generation);
+        assert!(matches!(work, Work::Consented(original) if *original == offer));
+        *work = Work::Active(Active {
             held: offer.held,
             cell: offer.cell,
             round,
@@ -307,7 +284,7 @@ impl CareRequestId {
                 current: offer.current,
                 successor: offer.successor,
             },
-        }));
+        });
     }
 
     pub(in crate::basis::flat) fn start_independent(
@@ -318,20 +295,15 @@ impl CareRequestId {
         round: CareId,
         duty: Duty,
     ) {
-        let request = held
-            .access(&self.request.0)
-            .expect("preflighted maintenance request");
-        assert!(matches!(request.state, Phase::Vacant) && request.audience.uses == 0);
         assert!(matches!(duty, Duty::Candidate(_) | Duty::Delete(_)));
-        assert_eq!(request.next_generation(), Some(self.generation));
-        request.advance(
+        self.position(held).publish(
             self.generation,
-            Phase::Pending(Work::Active(Active {
+            Work::Active(Active {
                 held: at,
                 cell,
                 round,
                 duty,
-            })),
+            }),
         );
     }
 
@@ -342,11 +314,11 @@ impl CareRequestId {
         cell: CellId,
         round: CareId,
     ) -> Result<Active, Error> {
-        match self.original(held)?.state {
-            Phase::Pending(Work::Active(active))
+        match self.read(self.position(held))? {
+            Use::Pending(Work::Active(active))
                 if active.held == at && active.cell == cell && active.round == round =>
             {
-                Ok(active)
+                Ok(*active)
             }
             _ => Err(Error::Scope),
         }
@@ -358,8 +330,7 @@ impl CareRequestId {
         original: Active,
         successor: ControlObservation,
     ) {
-        let request = self.original(held).expect("preflighted active request");
-        let Phase::Pending(Work::Active(active)) = &mut request.state else {
+        let Work::Active(active) = self.position(held).work_mut(self.generation) else {
             unreachable!("preflighted active request");
         };
         assert!(*active == original);
@@ -375,71 +346,51 @@ impl CareRequestId {
         control: ControlObservation,
         receipt: CareReceipt,
     ) {
-        let request = self
-            .original(held)
-            .expect("preflighted maintenance request");
+        let request = self.position(held);
         assert!(matches!(
-            request.state,
-            Phase::Pending(Work::Active(active)) if active.held == receipt.held
+            request.work_mut(self.generation),
+            Work::Active(active) if active.held == receipt.held
                 && active.round == receipt.round
                 && active.duty.current() == control
                 && active.duty.taken_over() == receipt.taken_over
         ));
-        request.state.resolve(receipt);
+        request.resolve(self.generation, receipt);
     }
 
     /// Read the retained decision by its exact request identity. Looking up
     /// the original Cell or Slot is unnecessary after a successful exit.
     pub fn observe(self) -> Result<CareRequestState, Error> {
         self.request.0.acquire(|request| {
-            self.check(request)?;
-            Ok(match request.state.use_result() {
-                None => unreachable!("validated maintenance request"),
-                Some(Use::Pending(Work::Offered(_))) => CareRequestState::Offered,
-                Some(Use::Pending(Work::Consented(_))) => CareRequestState::Consented,
-                Some(Use::Pending(Work::Active(active))) => CareRequestState::Active(active.round),
-                Some(Use::Ready(receipt)) => CareRequestState::Done(*receipt),
+            Ok(match self.read(request)? {
+                Use::Pending(Work::Offered(_)) => CareRequestState::Offered,
+                Use::Pending(Work::Consented(_)) => CareRequestState::Consented,
+                Use::Pending(Work::Active(active)) => CareRequestState::Active(active.round),
+                Use::Ready(receipt) => CareRequestState::Done(*receipt),
             })
         })?
     }
 
     pub(crate) fn observed(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
-        let request = self.original(held).map_err(|_| Error::Gone)?;
-        Ok(matches!(request.state, Phase::Ready(_)))
+        self.position(held).observed(self.generation)
     }
 
     pub(crate) fn retain_observation(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        let request = self.original(held).map_err(|_| Error::Gone)?;
-        request.audience.uses = request
-            .audience
-            .uses
-            .checked_add(1)
-            .ok_or(Error::Capacity)?;
-        Ok(())
+        self.position(held).retain(self.generation)
     }
 
     pub(crate) fn release_observation(self, held: &mut TurnAccess<'_>) {
-        let request = held
-            .access(&self.request.0)
-            .expect("original maintenance request");
-        assert_eq!(request.generation, Some(self.generation));
-        request.audience.uses = request
-            .audience
-            .uses
-            .checked_sub(1)
-            .expect("original observation");
+        self.position(held).release(self.generation);
     }
 
     /// Read the original accepted takeover decision after a lost return.
     pub fn takeover_recorded(self) -> Result<bool, Error> {
-        self.request.0.acquire(|request| {
-            self.check(request)?;
-            match request.state {
-                Phase::Pending(Work::Active(active)) => Ok(active.duty.taken_over()),
-                Phase::Ready(receipt) => Ok(receipt.taken_over),
+        self.request
+            .0
+            .acquire(|request| match self.read(request)? {
+                Use::Pending(Work::Active(active)) => Ok(active.duty.taken_over()),
+                Use::Ready(receipt) => Ok(receipt.taken_over),
                 _ => Err(Error::Conflict),
-            }
-        })?
+            })?
     }
 
     /// An unbegun offer carries no accepted obligation and can be withdrawn
@@ -448,35 +399,29 @@ impl CareRequestId {
         self,
         current: ControlObservation,
     ) -> Result<(), Error> {
-        self.request.0.acquire(|request| {
-            self.check(request)?;
-            match request.state {
-                Phase::Pending(Work::Offered(offer)) | Phase::Pending(Work::Consented(offer))
+        self.request
+            .0
+            .acquire(|request| match self.read(request)? {
+                Use::Pending(Work::Offered(offer)) | Use::Pending(Work::Consented(offer))
                     if offer.current == current =>
                 {
-                    request.state = Phase::Vacant;
+                    request.cancel(self.generation);
                     Ok(())
                 }
                 _ => Err(Error::Scope),
-            }
-        })?
+            })?
     }
 
     /// Only an acknowledged exact terminal result returns the result slot.
     pub fn acknowledge(self, receipt: CareReceipt) -> Result<(), Error> {
-        self.request.0.acquire(|request| {
-            self.check(request)?;
-            match request.state {
-                Phase::Ready(original) if original == receipt => {
-                    if request.audience.uses != 0 {
-                        return Err(Error::Conflict);
-                    }
-                    assert!(request.state.forget(|_| None));
-                    Ok(())
+        self.request
+            .0
+            .acquire(|request| match self.read(request)? {
+                Use::Ready(original) if *original == receipt => {
+                    request.acknowledge(self.generation)
                 }
                 _ => Err(Error::Scope),
-            }
-        })?
+            })?
     }
 }
 

@@ -58,6 +58,31 @@ fn issue(
 }
 
 #[test]
+fn idle_reclamation_only_defers_contention() {
+    use crate::{
+        basis::cage::Error as Cage,
+        units::request::Error as Route,
+        utils::{
+            allocator::treaty::pool::Error as Pool, sync::treaty::TurnAcquireError as Acquire,
+        },
+    };
+    assert_eq!(reclaimed(Err(Cage::Acquire(Acquire::Busy))), Ok(false));
+    assert_eq!(reclaimed(Err(pend::Error::Pool(Pool::Busy))), Ok(false));
+    for error in [Cage::Protection, Cage::WrongAudience] {
+        assert_eq!(
+            reclaimed(Err(error)),
+            Err(DispatchError::Route(Route::Cage(error)))
+        );
+    }
+    for error in [pend::Error::Receiver, pend::Error::Protection] {
+        assert_eq!(
+            reclaimed(Err(error)),
+            Err(DispatchError::Route(Route::Pend(error)))
+        );
+    }
+}
+
+#[test]
 fn independent_histories_survive_receive_reuse_and_reject_wrong_roots_and_routes() {
     check_delivery(None);
 }
@@ -495,7 +520,47 @@ fn check_delivery(race: Option<(Competitor, Order)>) {
     assert!(matches!(read(3, 7), Ok(Decision::Done)));
     assert!(!p.advance_history(Domain::Cage).unwrap());
     revoke.revoke().unwrap();
-    assert!(p.advance_history(Domain::Cage).unwrap());
+    let free = funded.edges.capacity().unwrap().free;
+    {
+        // The original plan keeps the sole reserved pin. Service must be
+        // able to continue while this independent caller holds it.
+        let mut work = TurnWorkspace::<4>::new();
+        let mut pins = [None];
+        let mut plan = work.plan_with_pins(&mut pins);
+        d.plan_authority(&mut plan).unwrap();
+        assert_eq!(
+            p.advance_history(Domain::Cage),
+            Err(pend::Error::Acquire(
+                crate::utils::sync::treaty::TurnAcquireError::Busy
+            ))
+        );
+        assert_eq!(reclaimed(p.advance_history(Domain::Cage)), Ok(false));
+    }
+    // An undersupplied processor cannot enter the retirement Turn. The
+    // error is observable and its successor can still return the edge once.
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            use crate::{
+                units::request::Error as Route, utils::sync::treaty::TurnAcquireError::Capacity,
+            };
+            local::supply::<1>();
+            assert_eq!(
+                reclaimed(p.advance_receives()),
+                Err(DispatchError::Route(Route::Cage(
+                    crate::basis::cage::Error::Acquire(Capacity)
+                )))
+            );
+            assert_eq!(
+                reclaimed(p.advance_history(Domain::Cage)),
+                Err(DispatchError::Route(Route::Pend(pend::Error::Acquire(
+                    Capacity
+                ))))
+            );
+        });
+    });
+    assert_eq!(funded.edges.capacity().unwrap().free, free);
+    assert_eq!(reclaimed(p.advance_history(Domain::Cage)), Ok(true));
+    assert_eq!(funded.edges.capacity().unwrap().free, free + 1);
     assert!(!p.advance_history(Domain::Cage).unwrap());
 }
 

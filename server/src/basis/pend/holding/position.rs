@@ -1,10 +1,10 @@
 //! Exact holding locations, their generations and protected installation.
 use core::{any::TypeId, marker::PhantomData};
 
-use super::super::{Error, location::PendLocator, reference::PendRef};
+use super::super::{Error, location::PendLocator};
 #[cfg(test)]
 use super::DeliveryMode;
-use super::HoldingAccess;
+use super::{HoldingAccess, Installed};
 #[cfg(test)]
 use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
 use crate::utils::{
@@ -17,7 +17,7 @@ pub struct HoldingPosition(LocalPosition<PositionState>);
 enum PositionState {
     Vacant,
     Reserved,
-    Held(PendRef<HoldingPosition>),
+    Held(Installed),
 }
 
 impl HoldingPosition {
@@ -66,7 +66,7 @@ impl HoldingPosition {
     pub(in crate::basis) fn withdraw(
         &mut self,
         generation: Generation,
-    ) -> Result<PendRef<HoldingPosition>, Error> {
+    ) -> Result<Installed, Error> {
         if self.0.generation != Some(generation) {
             return Err(Error::Receiver);
         }
@@ -81,11 +81,7 @@ impl HoldingPosition {
         Ok(holding)
     }
 
-    pub(in crate::basis) fn accept(
-        &mut self,
-        generation: Generation,
-        holding: PendRef<HoldingPosition>,
-    ) {
+    pub(in crate::basis) fn accept(&mut self, generation: Generation, holding: Installed) {
         match self.0.state {
             PositionState::Vacant => assert_eq!(self.next_generation(), Ok(generation)),
             PositionState::Reserved => assert_eq!(self.0.generation, Some(generation)),
@@ -95,7 +91,7 @@ impl HoldingPosition {
         self.0.state = PositionState::Held(holding);
     }
 
-    pub(in crate::basis) fn holding(&self) -> Option<&PendRef<HoldingPosition>> {
+    pub(in crate::basis) fn holding(&self) -> Option<&Installed> {
         if let PositionState::Held(holding) = &self.0.state {
             Some(holding)
         } else {
@@ -265,7 +261,7 @@ impl dyn HoldingOwner {
         &'static self,
         key: Position,
         held: &'a mut TurnAccess<'_>,
-    ) -> Result<&'a PendRef<HoldingPosition>, Error> {
+    ) -> Result<&'a Installed, Error> {
         let position = self.resolve(held, key)?;
         if position.generation() != Some(key.generation) {
             return Err(Error::Receiver);
@@ -287,11 +283,7 @@ impl dyn HoldingOwner {
         Ok(())
     }
 
-    pub(super) fn take(
-        &'static self,
-        key: Position,
-        held: &mut TurnAccess<'_>,
-    ) -> PendRef<HoldingPosition> {
+    pub(super) fn take(&'static self, key: Position, held: &mut TurnAccess<'_>) -> Installed {
         self.resolve(held, key)
             .expect("protected owner")
             .withdraw(key.generation)
@@ -356,7 +348,7 @@ impl PreparedPosition {
     pub(in crate::basis::pend) fn install<Permit: Copy>(
         self,
         held: &mut TurnAccess<'_>,
-        holding: PendRef<HoldingPosition>,
+        holding: Installed,
     ) -> HoldingAccess<Permit> {
         let access = holding
             .access(self.owner, self.position)

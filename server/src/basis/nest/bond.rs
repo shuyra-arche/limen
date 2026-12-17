@@ -14,7 +14,7 @@ use crate::{
     utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
 
-use limen_treaty::model::{NestAddress, NestRange, PageOffset};
+use limen_treaty::model::NestRange;
 #[derive(Clone, Copy)]
 pub(crate) struct Bond<Grant = pend::Registration> {
     pub(super) route: Option<delivery::route::FaultRoute>,
@@ -63,45 +63,6 @@ impl Bond<pend::RegisteredUse> {
     }
 }
 
-/// A checked logical content unit and its page in the bound Flat window.
-#[derive(Eq, PartialEq)]
-pub(crate) struct RecoveryExtent {
-    pub(crate) range: NestRange,
-    pub(crate) offset: PageOffset,
-}
-
-impl RecoveryExtent {
-    pub(in crate::basis::nest) fn resolve(
-        span: NestRange,
-        address: NestAddress,
-        source: BoundSource,
-    ) -> Result<Self, Error> {
-        let granule = source.granule().get();
-        let pages = source.pages();
-        let start = span.start();
-        if !span.contains(address)
-            || !start.get().is_multiple_of(granule)
-            || pages.length().get().checked_mul(granule) != Some(span.length().get())
-        {
-            return Err(Error::Scope);
-        }
-        let displacement = address.distance(start).ok_or(Error::Scope)?.get();
-        let page = displacement / granule;
-        let byte_offset = page.checked_mul(granule).ok_or(Error::Scope)?;
-        let range = start
-            .advance(limen_treaty::model::ByteLength::new(byte_offset))
-            .and_then(|first| first.range(limen_treaty::model::ByteLength::new(granule)))
-            .filter(|range| span.covers(*range))
-            .ok_or(Error::Scope)?;
-        let offset = pages
-            .start()
-            .advance(limen_treaty::model::PageCount::new(page))
-            .filter(|offset| pages.contains(*offset))
-            .ok_or(Error::Scope)?;
-        Ok(Self { range, offset })
-    }
-}
-
 /// Reverse discovery of one original Span in its actual resident Nest.
 #[derive(Clone, Copy)]
 pub(crate) struct SpanLocator {
@@ -140,13 +101,7 @@ impl DeckLocator {
         if !matches!(
             ceiling,
             Rights::READ | Rights::READ_WRITE | Rights::READ_EXECUTE
-        ) || !range.start().get().is_multiple_of(source.granule().get())
-            || source
-                .pages()
-                .length()
-                .get()
-                .checked_mul(source.granule().get())
-                != Some(range.length().get())
+        ) || !source.coordinates.covers(range)
         {
             return Err(Error::Scope);
         }

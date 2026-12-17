@@ -4,7 +4,10 @@ use limen_treaty::model::{NestAddress, NestRange};
 
 use crate::{
     basis::pend::{RegisteredUse, Registration},
-    utils::{identity::treaty::Key, index::Insertion},
+    utils::{
+        identity::treaty::Key,
+        index::{Insertion, space::Ranged},
+    },
 };
 
 use super::{
@@ -52,6 +55,10 @@ impl Region for Span {
     fn key(&self) -> Key<NestId> {
         self.id.0
     }
+}
+
+impl Ranged for Span {
+    type Coordinate = NestAddress;
 
     fn range(&self) -> NestRange {
         self.range

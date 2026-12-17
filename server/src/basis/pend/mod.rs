@@ -32,15 +32,15 @@ pub(super) use founding::Founding;
 pub(crate) use holding::PreparedPosition;
 pub(crate) use holding::{DeliveryMode, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS};
 pub use holding::{HoldingAccess, HoldingSlot};
-pub(super) use holding::{HoldingOwner, HoldingPosition, Position, PositionSeal};
+pub(super) use holding::{HoldingOwner, HoldingPosition, Installed, Position, PositionSeal};
 pub use location::{PendId, PendPool};
 pub use observation::ShutPermit;
 pub(super) use observation::{DeriveSeal, IssueSeal};
 pub(crate) use observation::{
     PreparedShutObservation, ShutBranch, ShutObservation, ShutObservationLocator,
 };
+pub(super) use reference::HoldingIdentity;
 pub(crate) use reference::WeakGrant;
-pub(super) use reference::{HoldingIdentity, PendRef};
 pub use reference::{Observe, RecordObservation, StorageBorrow};
 pub use supply::{PooledRecord, RecordCursor, RecordDiscovery, RetirementProgress};
 

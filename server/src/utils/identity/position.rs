@@ -39,6 +39,13 @@ pub(crate) enum Use<'a, P, R> {
 }
 
 impl<P, R, D> Outcome<P, R, D> {
+    pub(crate) fn pending(&self) -> Option<&P> {
+        match self {
+            Self::Pending(work) => Some(work),
+            _ => None,
+        }
+    }
+
     pub(crate) fn use_result(&self) -> Option<Use<'_, P, R>> {
         match self {
             Self::Pending(p) => Some(Use::Pending(p)),
@@ -49,6 +56,14 @@ impl<P, R, D> Outcome<P, R, D> {
     pub(crate) fn resolve(&mut self, result: R) {
         assert!(matches!(self, Self::Pending(_)));
         *self = Self::Ready(result);
+    }
+
+    /// The owner has returned the last use. Pending work or an unforgotten
+    /// result remains in place even if that use was its only observer.
+    pub(crate) fn finish_closing(&mut self) {
+        if matches!(self, Self::Closing(_)) {
+            *self = Self::Vacant;
+        }
     }
 
     /// The caller checked authority and the exact generation. A rejected

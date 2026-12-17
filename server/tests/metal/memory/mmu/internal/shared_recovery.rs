@@ -435,6 +435,18 @@ unsafe fn exercise(
         unsafe { owner.publish_recovery(first, input, &INPUT, pager, Fast) },
         Ok(projected_view)
     );
+    // Acknowledge the creating request and reuse its supply while the
+    // original Memo and a later reader still retain the same content.
+    nest.acknowledge_recovery(
+        first,
+        RecoveryDecision::Published {
+            input,
+            view: projected_view,
+            revision: 1,
+        },
+    )
+    .unwrap();
+    assert_eq!(nest.recovery_decision(first), Err(nest::Error::Gone));
     let last = nest.request_recovery(terms, pager, Fast).unwrap();
     let current = RecoveryInput {
         access: prepare(&OBSERVE, wide, writable),
@@ -466,11 +478,7 @@ unsafe fn exercise(
     cell_authority::root(supply, object, wide.pend_id())
         .reclaim(Fast)
         .unwrap();
-    for (attempt, input, revision) in [
-        (first, input, 1),
-        (second, observation, 1),
-        (last, current, 2),
-    ] {
+    for (attempt, input, revision) in [(second, observation, 1), (last, current, 2)] {
         nest.acknowledge_recovery(
             attempt,
             RecoveryDecision::Published {

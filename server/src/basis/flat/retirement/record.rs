@@ -42,16 +42,10 @@ pub(super) enum Record {
     Vacant,
     Held {
         binding: Binding,
-        authority: DeleteAuthority,
+        grant: Option<RecoveryHolding>,
     },
     Shutting(Binding),
     Retired(DeleteReceipt),
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum DeleteAuthority {
-    Private,
-    Recoverable(RecoveryHolding),
 }
 
 impl Record {
@@ -104,12 +98,18 @@ impl FlatRetirement {
         &'static self,
         held: &mut TurnAccess<'_>,
         flat: &Flat,
+        delete: Option<RecoveryConsent>,
     ) -> FlatDelete {
+        let grant = delete.map(|consent| {
+            self.recoverable
+                .installed(held, consent)
+                .expect("jointly published DELETE")
+        });
         *held
             .access(&self.record)
             .expect("original Flat retirement position") = Record::Held {
             binding: Binding::new(flat),
-            authority: DeleteAuthority::Private,
+            grant,
         };
         FlatDelete {
             owner: self,
@@ -121,11 +121,6 @@ impl FlatRetirement {
     /// The role cannot be released by a caller before DELETE acceptance.
     pub fn claim_recoverable(&'static self) -> Result<RecoveryDeleteReceiver, Error> {
         Ok(RecoveryDeleteReceiver(self.recoverable.claim()?))
-    }
-
-    pub(in crate::basis::flat) fn plan_recovery(&'static self, plan: &mut TurnPlan<'_, '_>) {
-        plan.insert(&self.record)
-            .expect("original Flat retirement position");
     }
 
     pub(in crate::basis::flat) fn receives_delete(&self, delete: &RecoveryConsent) -> bool {
@@ -140,36 +135,7 @@ impl FlatRetirement {
         if !self.receives_delete(delete) {
             return Err(Error::Scope);
         }
-        if !matches!(
-            held.access(&self.record)
-                .expect("original Flat retirement position"),
-            Record::Vacant
-        ) {
-            return Err(Error::Conflict);
-        }
-        Ok(())
-    }
-
-    pub(in crate::basis::flat) fn publish_recovery(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        flat: &Flat,
-        delete: RecoveryConsent,
-    ) -> super::FlatDelete {
-        let holding = self
-            .recoverable
-            .installed(held, delete)
-            .expect("jointly published DELETE");
-        *held
-            .access(&self.record)
-            .expect("original Flat retirement position") = Record::Held {
-            binding: Binding::new(flat),
-            authority: DeleteAuthority::Recoverable(holding),
-        };
-        FlatDelete {
-            owner: self,
-            flat: flat.id,
-        }
+        self.preflight_publication(held)
     }
 
     pub(in crate::basis::flat) fn recovery_returns(&self) -> &CellReturn {
@@ -280,11 +246,7 @@ impl FlatDelete {
             return Err(Error::Scope);
         }
         match *self.record(held)? {
-            Record::Held {
-                authority: DeleteAuthority::Recoverable(_),
-                ..
-            }
-            | Record::Shutting(_) => Ok(()),
+            Record::Held { grant: Some(_), .. } | Record::Shutting(_) => Ok(()),
             _ => Err(Error::Scope),
         }
     }

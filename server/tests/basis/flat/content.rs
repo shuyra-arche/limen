@@ -450,6 +450,10 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         });
         let cancelled = index.replay(id, first, Phase::Living).unwrap();
         assert_eq!(cancelled.state, DecisionState::Cancelled);
+        assert_eq!(
+            index.evidence(id, Phase::Living).err(),
+            Some(ContentError::Action)
+        );
 
         let second = Spec {
             boundary: after,
@@ -515,6 +519,13 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         assert_eq!(data.disposition(), Residence::Resident(publication));
         let opened = index.replay(restored, second, Phase::Living).unwrap();
         assert_eq!(opened.state, DecisionState::Restored(publication));
+        // The old confirmation remains readable, but closing cannot reverse
+        // a published Restore or re-enable its spent evidence.
+        assert_eq!(index.inspect(restored, Phase::Retiring), Ok(opened));
+        assert_eq!(
+            index.evidence(restored, Phase::Living).err(),
+            Some(ContentError::Action)
+        );
         let wrong_version = Version::new(version.get() + 1).unwrap();
         let invalid_preserve = Spec {
             boundary: after,

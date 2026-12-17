@@ -300,9 +300,9 @@ removal; one Context's progress does not stand in for another's settlement.
 
 The dedicated Cell adapter checks the original issuer, allocation layout,
 Cell slot and TableStore generation under one Turn. It publishes the
-private page and its original `PendRef<HoldingPosition>` together. Accept consumes that
-`PendRef<HoldingPosition>` and leaves the original Cell and its unique accepted access in the
-node. The MMU material contract permits initialization only through the
+private page and its original holding together. Accept consumes the
+holding and leaves the original Cell and its unique accepted access in
+the node. The MMU material contract permits initialization only through the
 original private access. Hardware-visible access retains its original
 physical mapping until traversal and software custody have ended.
 

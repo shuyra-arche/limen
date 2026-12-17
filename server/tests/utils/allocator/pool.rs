@@ -1308,7 +1308,7 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
     let mut work = TurnWorkspace::<2>::new();
     let mut plan = work.plan();
     pool.plan(&mut plan).unwrap();
-    let (locator, reference) = plan
+    let locator = plan
         .acquire(Fast, |held| {
             pool.occupy_managed_held(held, 7, |value, _| TurnLock::new(value))
                 .ok()
@@ -1316,6 +1316,7 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
         })
         .unwrap();
     let key = locator.key();
+    let reference = retain(|| locator.resolve());
     let mut cursor = ManagedCursor::default();
     assert!(matches!(
         pool.discover_managed(&mut cursor, 0, |_, _| true),
@@ -1351,7 +1352,7 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
     pool.plan(&mut plan).unwrap();
     plan.acquire(Fast, |held| {
         assert_eq!(
-            pool.detach_managed_held::<()>(held, key, None),
+            pool.detach_managed_held(held, key),
             Err(Error::Source(SourceError::Protection))
         );
         assert_eq!(
@@ -1367,10 +1368,7 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
     pool.plan_key(key, &mut plan, |state| (state, state))
         .unwrap();
     plan.acquire(Fast, |held| {
-        assert_eq!(
-            pool.detach_managed_held::<()>(held, key, None),
-            Err(Error::References)
-        );
+        assert_eq!(pool.detach_managed_held(held, key), Err(Error::References));
     })
     .unwrap();
     drop(reference);
@@ -1380,7 +1378,7 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
     pool.plan_key(key, &mut plan, |state| (state, state))
         .unwrap();
     plan.acquire(Fast, |held| {
-        pool.detach_managed_held::<()>(held, key, None).unwrap();
+        pool.detach_managed_held(held, key).unwrap();
         assert_eq!(
             pool.retain_planned(held, |_| true).err(),
             Some(Error::Stale)
@@ -1421,7 +1419,7 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
 
     let mut plan = work.plan();
     pool.plan(&mut plan).unwrap();
-    let (next, next_reference) = plan
+    let next = plan
         .acquire(Fast, |held| {
             pool.occupy_managed_held(held, 13, |value, _| TurnLock::new(value))
                 .ok()
@@ -1430,16 +1428,14 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
         .unwrap();
     assert_ne!(next.key(), key);
     assert_eq!(pool.resolve_key(key).err(), Some(Error::Stale));
-    drop(next_reference);
+
     let mut plan = work.plan_with_pins(&mut pins);
     pool.plan(&mut plan).unwrap();
     pool.plan_key(next.key(), &mut plan, |state| (state, state))
         .unwrap();
-    plan.acquire(Fast, |held| {
-        pool.detach_managed_held::<()>(held, next.key(), None)
-    })
-    .unwrap()
-    .unwrap();
+    plan.acquire(Fast, |held| pool.detach_managed_held(held, next.key()))
+        .unwrap()
+        .unwrap();
     let mut plan = work.plan();
     pool.plan(&mut plan).unwrap();
     let _original = plan
@@ -1454,8 +1450,8 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
 }
 
 #[test]
-fn managed_detachment_accepts_only_the_exact_last_reference() {
-    use crate::utils::allocator::treaty::pool::StablePhase;
+fn managed_detachment_requires_the_exact_pin_and_all_ordinary_borrows_returned() {
+    use crate::utils::allocator::treaty::{Error as SourceError, pool::StablePhase};
 
     let [mut material, _] = supplies();
     let mut directory = [GroupSlot::<Stable<TurnLock<u32>>>::EMPTY];
@@ -1468,7 +1464,7 @@ fn managed_detachment_accepts_only_the_exact_last_reference() {
     let mut work = TurnWorkspace::<2>::new();
     let mut plan = work.plan();
     pool.plan(&mut plan).unwrap();
-    let ((first, reference), (second, other)) = plan
+    let (first, second) = plan
         .acquire(Fast, |held| {
             (
                 pool.occupy_managed_held(held, 7, |value, _| TurnLock::new(value))
@@ -1481,8 +1477,8 @@ fn managed_detachment_accepts_only_the_exact_last_reference() {
         })
         .unwrap();
     let key = first.key();
-    let reference = reference.project(|state| state);
-    let other = other.project(|state| state);
+    let reference = retain(|| first.resolve()).project(|state| state);
+    let other = retain(|| second.resolve()).project(|state| state);
     let extra = reference.try_retain().unwrap();
     let mut pins = [const { None }; 1];
     let mut plan = work.plan_with_pins(&mut pins);
@@ -1491,13 +1487,10 @@ fn managed_detachment_accepts_only_the_exact_last_reference() {
         .unwrap();
     plan.acquire(Fast, |held| {
         assert_eq!(
-            pool.detach_managed_held(held, key, Some(&other)),
-            Err(Error::Receiver)
+            pool.detach_managed_held(held, second.key()),
+            Err(Error::Source(SourceError::Protection))
         );
-        assert_eq!(
-            pool.detach_managed_held(held, key, Some(&reference)),
-            Err(Error::References)
-        );
+        assert_eq!(pool.detach_managed_held(held, key), Err(Error::References));
     })
     .unwrap();
     assert_eq!(
@@ -1511,14 +1504,9 @@ fn managed_detachment_accepts_only_the_exact_last_reference() {
     pool.plan_key(key, &mut plan, |state| (state, state))
         .unwrap();
     plan.acquire(Fast, |held| {
-        pool.detach_managed_held(held, key, Some(&reference))
-            .unwrap();
-        assert_eq!(reference.try_retain().err(), Some(Error::Stale));
-        assert_eq!(
-            pool.take_managed_held(held, key).err(),
-            Some(Error::References)
-        );
+        assert_eq!(pool.detach_managed_held(held, key), Err(Error::References));
         drop(reference);
+        pool.detach_managed_held(held, key).unwrap();
         assert_eq!(
             pool.take_managed_held(held, key).err(),
             Some(Error::References)
@@ -1538,8 +1526,9 @@ fn managed_detachment_accepts_only_the_exact_last_reference() {
     pool.plan_key(key, &mut plan, |state| (state, state))
         .unwrap();
     plan.acquire(Fast, |held| {
-        pool.detach_managed_held(held, key, Some(&other)).unwrap();
+        assert_eq!(pool.detach_managed_held(held, key), Err(Error::References));
         drop(other);
+        pool.detach_managed_held(held, key).unwrap();
     })
     .unwrap();
     assert_eq!(pool.take_managed(key).unwrap().into_inner(), 13);

@@ -24,10 +24,12 @@ impl Flat {
     ) -> Result<Option<ContentCancellation<'turn>>, Error> {
         let turn = FlatTurn::new(held);
         let state = self.locked(held)?;
-        if state.check_ordinary().is_ok() {
+        let slot = state.original(boundary.held)?;
+        if slot.residence().is_none() {
             return Ok(None);
         }
-        let (index, data) = state.decisions_and_data(boundary.held)?;
+        let data = slot.data().ok_or(Error::Scope)?;
+        let index = state.content_index()?;
         Ok(data.plan_cancel(index, turn, boundary.held, boundary)?)
     }
 

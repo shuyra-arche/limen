@@ -264,9 +264,6 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
                 .unwrap()
                 .unwrap();
         }
-        // Removing the effect edge does not return its retained reference.
-        assert_eq!(receiver.acknowledge(ids[0]), Err(Error::References));
-        drop(registered);
         assert_eq!(hold_content.release(), Err(Error::Exhausted));
         assert!(receiver.read(ids[0]).unwrap().is_none());
         assert_eq!(
@@ -282,6 +279,16 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
         assert_eq!(offer.receipt(), Err(Error::Receiver));
         assert!(receiver.read(ids[0]).unwrap().is_none());
         receiver.acknowledge(ids[0]).unwrap();
+        // Unregister settled the effect. The previous owner has no access
+        // to the detached root even if its token still exists.
+        let mut work = TurnWorkspace::<2>::new();
+        let mut pins = [None];
+        assert_eq!(
+            registered
+                .locator()
+                .plan_retirement(&mut work.plan_with_pins(&mut pins)),
+            Err(Error::Receiver)
+        );
         assert!(matches!(receiver.lookup(local), Err(Error::Receiver)));
         assert_eq!(first.is_vacant_for_test(), Ok(true));
         assert!(matches!(receiver.read(ids[0]), Err(Error::Receiver)));

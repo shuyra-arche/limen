@@ -159,9 +159,7 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
         let handles = handles.map(|h| self.owner.export_installed(held, h).word());
         held.access(&self.receives).unwrap().publish(
             slot,
-            receive_key,
-            key,
-            origin,
+            entry.original(key, origin),
             Exports {
                 handles,
                 ..Exports::default()

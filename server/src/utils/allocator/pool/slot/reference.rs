@@ -414,20 +414,30 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
         if position.is_some() {
             return Err((input, Error::Receiver));
         }
-        let (locator, owner, reference) = self.initialize_stable(directory, input, initialize)?;
+        let (locator, owner) = self.initialize_stable(directory, input, |input, key| {
+            // This caller installs both a base and a counted reference.
+            let mut value = initialize(input, key);
+            *value.references.get_mut() += 1;
+            value
+        })?;
+        // The protected slot is initialized and already owns this count.
+        let reference = Reference {
+            stable: unsafe { NonNull::new_unchecked(owner.0.value()) },
+            lifetime: PhantomData,
+        };
         *position = Some(owner);
         Ok((locator, reference))
     }
 
     /// Publish a stable value whose base ownership belongs to the original
     /// typed Pool. The caller preflights and installs the first domain
-    /// relationship in the same held Turn. No external base token is issued.
+    /// relationship in the same held Turn. Only the base is credited.
     pub(crate) fn occupy_managed_held<'pool, I>(
         &'pool self,
         held: &mut TurnAccess<'_>,
         input: I,
         initialize: impl FnOnce(I, StableKey<'pool>) -> T,
-    ) -> Result<(StableLocator<'pool, 'storage, T>, Reference<'pool, T>), (I, Error)>
+    ) -> Result<StableLocator<'pool, 'storage, T>, (I, Error)>
     where
         T: Send,
     {
@@ -436,12 +446,11 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
         };
         // Reserve the retirement plan contribution at construction. An
         // ordinary-reference limit cannot later prevent typed retirement.
-        let (locator, owner, reference) =
-            self.initialize_stable(directory, input, |input, key| {
-                Stable::with_turn(initialize(input, key))
-            })?;
+        let (locator, owner) = self.initialize_stable(directory, input, |input, key| {
+            Stable::with_turn(initialize(input, key))
+        })?;
         owner.transfer_to_pool();
-        Ok((locator, reference))
+        Ok(locator)
     }
 
     fn initialize_stable<'pool, I>(
@@ -453,7 +462,6 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
         (
             StableLocator<'pool, 'storage, T>,
             StableOwner<'pool, 'storage, T>,
-            Reference<'pool, T>,
         ),
         (I, Error),
     > {
@@ -479,29 +487,21 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
             pool: self,
             position: PublishedSlot::new(group.0, slot, publication),
         };
-        let mut value = initialize(input, locator.key());
+        let value = initialize(input, locator.key());
         // Construction has no access to either held participant. The
         // preflighted free slot is still available and no failure remains.
         let mut reservation = None;
         self.reserve_to(directory, &mut reservation)
             .expect("checked free slot");
-        // The base and the first reference are established together before
-        // lookup can begin. No fallible retain is needed after allocation.
-        *value.references.get_mut() += 1;
         let owner = reservation
             .expect("original reservation")
             .initialize(value)
             .occupy()
             .stabilize();
-        let stable = unsafe { NonNull::new_unchecked(owner.0.value()) };
-        let reference = Reference {
-            stable,
-            lifetime: PhantomData,
-        };
         debug_assert_eq!(owner.0.position.group.0, locator.position.group as usize);
         debug_assert_eq!(owner.0.position.index, locator.position.slot as usize);
         owner.0.state().set(State::Published(publication));
-        Ok((locator, owner, reference))
+        Ok((locator, owner))
     }
 
     /// Read immutable domain identity in either pool-owned phase. This
@@ -586,52 +586,15 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
     /// After the domain has preflighted its exact retirement under this
     /// joint Turn, close lookup without losing the original typed ownership
     /// or publication identity. The original plan pin must still be held.
-    ///
-    /// An operation settling its last held relationship may present that
-    /// exact counted reference. It must end the relationship in the same
-    /// Turn after successful detachment. Physical return still requires
-    /// both that reference and the plan pin to leave.
-    pub(crate) fn detach_managed_held<U: ?Sized>(
+    /// Every ordinary borrow must have ended before lookup closes.
+    pub(crate) fn detach_managed_held(
         &self,
         held: &mut TurnAccess<'_>,
         key: StableKey<'_>,
-        retiring: Option<&ProjectedReference<'_, U>>,
     ) -> Result<(), Error>
     where
         T: Send,
     {
-        self.with_managed_account(held, key, |_, references| {
-            Self::close_managed(references, retiring)
-        })
-    }
-
-    /// Select the actual last reference from another protected owner in the
-    /// same joint Turn. The reference cannot escape the selection borrow.
-    pub(crate) fn detach_managed_position_held<'reference, U: ?Sized + 'reference>(
-        &self,
-        held: &mut TurnAccess<'_>,
-        coordinates: (u32, u32),
-        publication: core::num::NonZeroU64,
-        select: impl for<'a> FnOnce(
-            &'a mut TurnAccess<'_>,
-        ) -> Option<&'a ProjectedReference<'reference, U>>,
-    ) -> Result<(), Error>
-    where
-        T: Send,
-    {
-        let key = self.position_key(coordinates, publication)?;
-        self.with_managed_account(held, key, |held, references| {
-            let retiring = select(held).ok_or(Error::Receiver)?;
-            Self::close_managed(references, Some(retiring))
-        })
-    }
-
-    fn with_managed_account<R>(
-        &self,
-        held: &mut TurnAccess<'_>,
-        key: StableKey<'_>,
-        operation: impl FnOnce(&mut TurnAccess<'_>, &AtomicUsize) -> Result<R, Error>,
-    ) -> Result<R, Error> {
         let slot = {
             let directory = held.access(&self.state).ok_or(SourceError::Protection)?;
             self.published_slot(directory, key)?
@@ -645,15 +608,6 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
         })
         .ok_or(SourceError::Protection)?;
         let references = unsafe { &original.as_ref().references };
-        // The directory and exact original pin remain protected throughout
-        // the scoped operation, even while it borrows another held owner.
-        operation(held, references)
-    }
-
-    fn close_managed<U: ?Sized>(
-        references: &AtomicUsize,
-        retiring: Option<&ProjectedReference<'_, U>>,
-    ) -> Result<(), Error> {
         let account = references.load(Ordering::Acquire);
         if account & POOL_OWNED == 0 || account & LOOKUP_CLOSED != 0 {
             return Err(Error::Receiver);
@@ -661,20 +615,10 @@ impl<'storage, T: Sync> Pool<'storage, Stable<T>> {
         if account & PLAN_ACTIVE == 0 {
             return Err(SourceError::Protection.into());
         }
-        let count = if let Some(reference) = retiring {
-            if reference.count != NonNull::from(references) {
-                return Err(Error::Receiver);
-            }
-            2
-        } else {
-            1
-        };
-        if account & COUNT_MASK != count {
+        if account & COUNT_MASK != 1 {
             return Err(Error::References);
         }
-        // Retaining from an existing ordinary reference does not acquire
-        // the directory Turn. Close lookup against the exact account so a
-        // concurrent retain cannot slip between the check and detachment.
+        // Close lookup against the exact base and the current plan pin.
         references
             .compare_exchange(
                 account,

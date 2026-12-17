@@ -1,5 +1,5 @@
 //! Claim and complete one physical effect for the original accepted work.
-use super::{CareOutcome, Operation, Position};
+use super::{Access, CareOutcome, Operation, Receipt};
 use crate::basis::cell::UseId;
 use core::sync::atomic::{
     AtomicU8,
@@ -54,17 +54,17 @@ impl<const N: usize> Operation<N> {
         ids: [UseId; N],
     ) -> Result<Option<EffectClaim<N>>, Error> {
         self.position.acquire(|position| {
-            if let Some(receipt) = position.receipt(ids) {
+            if let Some(receipt) = Receipt::read(position, ids) {
                 return match receipt.outcome {
                     CareOutcome::Completed => Ok(None),
                     CareOutcome::Cancelled => Err(Error::Conflict),
                 };
             }
-            let active = position.ids().ok_or(Error::Gone)?;
-            if active != ids {
+            let active = position.pending().ok_or(Error::Gone)?;
+            if active.ids() != ids {
                 return Err(Error::Scope);
             }
-            let Position::Accepted(work) = position else {
+            let Access::Accepted(work) = active else {
                 return Err(Error::Conflict);
             };
             let mut spans = [const { None }; N];

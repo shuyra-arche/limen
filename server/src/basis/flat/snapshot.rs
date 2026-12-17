@@ -12,9 +12,7 @@ use {
     metal::model::{ByteOffset, ByteRange, PageCount, PageSize},
 };
 
-use super::{
-    Contract, Error, Flat, FlatDelete, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt,
-};
+use super::{Error, Flat, FlatDelete, FlatPermit, FlatRetirement, FlatRight, FlatStorage, HeldAt};
 
 /// The preallocated resource owners which receive the snapshot together.
 pub(in crate::basis) struct Placement {
@@ -82,19 +80,18 @@ impl Placement {
         let (cell, physical) = self.cell.publish_snapshot(held, authority, initialized)?;
         let reference = cell.reference();
         let turn = super::FlatTurn::new(held);
-        let state = held.access(&self.flat.state).expect("preflighted Flat");
-        self.flat.install(state, id, Contract::Ordinary);
-        let insert = state
-            .prepare(turn, full)
-            .expect("empty Flat with prepaid Slot storage");
-        let held_at = state.publish(turn, insert, cell);
         let flat = Flat {
             id,
             pages,
             granule,
             slot: self.flat,
         };
-        let delete = self.retirement.publish(held, &flat);
+        let delete = flat.install(held, self.retirement, None);
+        let state = held.access(&self.flat.state).expect("preflighted Flat");
+        let insert = state
+            .prepare(turn, full)
+            .expect("empty Flat with prepaid Slot storage");
+        let held_at = state.publish(turn, insert, cell);
         Ok(Snapshot {
             slot: self.flat,
             held: held_at,

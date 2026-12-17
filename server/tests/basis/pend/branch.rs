@@ -5,9 +5,9 @@ use std::boxed::Box;
 use crate::{basis::pend::RecordObservation, utils::identity::treaty::Generation};
 
 use crate::{
-    basis::pend::{HoldingSlot, RecordCursor, RetirementProgress},
+    basis::pend::{HoldingSlot, RecordCursor, RetirementProgress, StorageBorrow},
     utils::{
-        allocator::fund_pend_pool,
+        allocator::{fund_pend_pool, treaty::pool::REFERENCE_LIMIT},
         sync::{local, treaty::TurnAcquireError},
     },
 };
@@ -157,10 +157,18 @@ fn physical_receivers_share_and_move_the_original_ledger() {
     funding.finish();
 }
 
-#[test]
-fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release() {
-    use crate::utils::allocator::treaty::pool::REFERENCE_LIMIT;
+fn borrow_many(
+    branch: PendLocator,
+    held: &mut TurnAccess<'_>,
+    count: usize,
+) -> Result<std::vec::Vec<StorageBorrow>, Error> {
+    (0..count)
+        .map(|_| StorageBorrow::retain(branch, held))
+        .collect()
+}
 
+#[test]
+fn storage_saturation_preserves_share_transfer_derivation_and_release() {
     local::supply::<12>();
     let funding = fund_pend_pool::<u8>();
     let pool = funding.supply;
@@ -168,10 +176,17 @@ fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release
     let destination = place();
     let (first, revoker) = issue(pool, original).unwrap();
     let child_slot = place();
+    // The base and reserved plan contribution leave this many scoped borrows.
+    let mut borrows = change(pool, first, original, |held| {
+        borrow_many(first.pend, held, REFERENCE_LIMIT - 2)
+    })
+    .unwrap();
+    assert_eq!(
+        first.with_borrow(TurnMode::Slow, |_| ()),
+        Err(Error::References)
+    );
     let mut shares = std::vec::Vec::new();
-    // The base owner, original holding, and reserved plan contribution
-    // leave REFERENCE_LIMIT - 3 ordinary shares. Saturate those shares.
-    for _ in 0..REFERENCE_LIMIT - 3 {
+    for _ in 0..REFERENCE_LIMIT {
         let receiver = place();
         shares.push(
             change(pool, first, receiver, |held| {
@@ -180,81 +195,47 @@ fn exhausted_reference_capacity_refuses_share_but_preserves_transfer_and_release
             .unwrap(),
         );
     }
-    assert_eq!(
-        first.with_borrow(TurnMode::Slow, |_| ()),
-        Err(Error::References)
-    );
-    assert!(matches!(
-        change(pool, first, destination, |held| {
-            deliver(first, held, destination, DeliveryMode::Share)
-        }),
-        Err(Error::References)
-    ));
-
-    assert!(matches!(
-        change(pool, first, child_slot, |held| derive(
-            pool, child_slot, held, first, 3
-        )),
-        Err(Error::References)
-    ));
-
+    let (child, _) = change(pool, first, child_slot, |held| {
+        derive(pool, child_slot, held, first, 3)
+    })
+    .unwrap();
     let moved = change(pool, first, destination, |held| {
         deliver(first, held, destination, DeliveryMode::Transfer)
     })
     .unwrap();
     assert_eq!(moved.pend_id(), first.pend_id());
     assert_eq!(first.release(), Err(Error::Exhausted));
+    moved.release().unwrap();
+    let source = shares[0];
     assert_eq!(
-        moved.with_borrow(TurnMode::Slow, |_| ()),
+        source.with_borrow(TurnMode::Slow, |_| ()),
         Err(Error::References)
     );
-    moved.release().unwrap();
-    shares[0]
+    drop(borrows.pop().unwrap());
+    source
         .with_borrow(TurnMode::Slow, |borrow| {
-            assert_eq!(borrow.observe().unwrap().holdings, REFERENCE_LIMIT - 3);
+            assert_eq!(borrow.observe().unwrap().holdings, shares.len());
         })
         .unwrap();
-    let source = shares[0];
-    let (child, _) = change(pool, source, child_slot, |held| {
-        derive(pool, child_slot, held, source, 3)
-    })
-    .unwrap();
-    assert_eq!(
-        source.with_borrow(TurnMode::Slow, |_| ()),
-        Err(Error::References)
-    );
+    drop(borrows);
     let sweep = revoker.revoke().unwrap();
-    let mut settled = false;
-    for _ in 0..12 {
-        if sweep.advance(TurnMode::Slow).unwrap() == SweepProgress::Settled {
-            settled = true;
-            break;
-        }
-    }
-    assert!(settled);
-    // The indexed edge is gone, but the child still owns the parent's
-    // reference. Neither sweep completion nor child Release returns it.
-    assert_eq!(
-        source.with_borrow(TurnMode::Slow, |_| ()),
-        Err(Error::References)
-    );
-    child.release().unwrap();
-    assert_eq!(
-        source.with_borrow(TurnMode::Slow, |_| ()),
-        Err(Error::References)
-    );
-    reclaim(pool, child.pend_id(), TurnMode::Slow).unwrap();
-    source.with_borrow(TurnMode::Slow, |_| ()).unwrap();
-
+    assert!((0..12).any(|_| sweep.advance(TurnMode::Slow).unwrap() == SweepProgress::Settled));
     for share in shares {
         share.release().unwrap();
     }
+    // The detached child still owes its parent until physical reclamation.
+    child.release().unwrap();
+    assert_eq!(
+        reclaim(pool, first.pend_id(), TurnMode::Slow),
+        Err(Error::References)
+    );
+    reclaim(pool, child.pend_id(), TurnMode::Slow).unwrap();
     reclaim(pool, first.pend_id(), TurnMode::Slow).unwrap();
     funding.finish();
 }
 
 #[test]
-fn cancelled_shut_observation_preparation_returns_its_target_reference() {
+fn shut_preflight_pins_until_cancel_or_publication_and_only_exact_retirement_settles() {
     use crate::basis::{
         cage::{CageBind, CageStorage, ObjectSlot},
         pend::{HoldingSlot, RecordCursor, RecordDiscovery, RootSupply, ShutPermit},
@@ -346,6 +327,42 @@ fn cancelled_shut_observation_preparation_returns_its_target_reference() {
     }
 
     let branch = watch.shut_branch().unwrap();
+    let mut joint = TurnWorkspace::<8>::new();
+    let mut paired = [None, None];
+    let mut plan = joint.plan_with_pins(&mut paired);
+    watch.plan(&mut plan).unwrap();
+    branch.plan(&mut plan).unwrap();
+    let [first, second] = plan
+        .acquire(TurnMode::Slow, |held| {
+            let preparations = [
+                branch.prepare_registration(held).unwrap(),
+                branch.prepare_registration(held).unwrap(),
+            ];
+            let mut slot = 0usize;
+            let accepted = preparations.map(|preparation| {
+                let target = UseTarget::new::<ShutPermit>(
+                    ptr::from_ref(observer).addr(),
+                    Generation::FIRST,
+                    slot,
+                    Generation::FIRST,
+                );
+                slot += 1;
+                let grant = watch.prepare_use(held, target).unwrap().publish(held);
+                preparation.publish(held, grant)
+            });
+            // Neither the two observations nor the grant uses consume ordinary
+            // borrow capacity after publication. A rejected third preflight does
+            // not create a further member.
+            let _target = borrow_many(holding.pend, held, REFERENCE_LIMIT - 2).unwrap();
+            let _grants = borrow_many(watch.pend, held, REFERENCE_LIMIT - 2).unwrap();
+            assert!(matches!(
+                branch.prepare_registration(held),
+                Err(Error::References)
+            ));
+            accepted
+        })
+        .unwrap();
+
     let mut work = TurnWorkspace::<1>::new();
     let mut pins = [const { None }; 1];
     let mut plan = work.plan_with_pins(&mut pins);
@@ -365,6 +382,19 @@ fn cancelled_shut_observation_preparation_returns_its_target_reference() {
     holding.release().unwrap();
     assert_eq!(record.reclaim(TurnMode::Slow), Err(Error::References));
     drop(prepared);
+    for observation in [second, first] {
+        assert_eq!(record.reclaim(TurnMode::Slow), Err(Error::References));
+        let locator = observation.locator();
+        let mut plan = joint.plan_with_pins(&mut paired);
+        locator.branch().plan(&mut plan).unwrap();
+        locator.grant().plan_retirement(&mut plan).unwrap();
+        plan.acquire(TurnMode::Slow, |held| {
+            locator.check(held).unwrap();
+            observation.retire(held);
+            assert_eq!(locator.check(held), Err(Error::Receiver));
+        })
+        .unwrap();
+    }
     record.reclaim(TurnMode::Slow).unwrap();
     // No retained target survives merely because the observation grant is held.
     let mut plan = work.plan_with_pins(&mut pins);
@@ -535,75 +565,68 @@ fn busy_receive_keeps_transfer_source_and_retries_exactly_once() {
 }
 
 #[test]
-fn retained_use_preparation_and_settlement_own_the_exact_reference() {
-    use crate::utils::allocator::treaty::pool::REFERENCE_LIMIT;
-
+fn preparation_borrows_storage_and_publication_moves_retention_to_the_use() {
     local::supply::<12>();
     let funding = fund_pend_pool::<u8>();
     let pool = funding.supply;
     let original = place();
-    let receiver = place();
     let (holding, _) = issue(pool, original).unwrap();
     let target = UseTarget::new::<u8>(
         ptr::from_ref(original).addr(),
         Generation::FIRST,
-        crate::utils::identity::treaty::Slot::new(0).unwrap(),
+        0usize,
         Generation::FIRST,
     );
-    let mut shares = std::vec::Vec::new();
-    for _ in 0..REFERENCE_LIMIT - 3 {
-        let slot = place();
-        shares.push(
-            change(pool, holding, slot, |held| {
-                deliver(holding, held, slot, DeliveryMode::Share)
-            })
-            .unwrap(),
-        );
-    }
-    assert!(matches!(
-        change(pool, holding, original, |held| holding
-            .prepare_use(held, target)),
-        Err(Error::References)
-    ));
-    shares.pop().unwrap().release().unwrap();
-
+    let borrows = change(pool, holding, original, |held| {
+        borrow_many(holding.pend, held, REFERENCE_LIMIT - 3)
+    })
+    .unwrap();
     let prepared = change(pool, holding, original, |held| {
         holding.prepare_use(held, target)
     })
     .unwrap();
     assert!(matches!(
-        change(pool, holding, receiver, |held| {
-            deliver(holding, held, receiver, DeliveryMode::Share)
-        }),
+        change(pool, holding, original, |held| holding
+            .prepare_use(held, target)),
         Err(Error::References)
     ));
     drop(prepared);
     let accepted = change(pool, holding, original, |held| {
-        let prepared = holding.prepare_use(held, target)?;
-        Ok(prepared.publish(held))
+        Ok(holding.prepare_use(held, target)?.publish(held))
     })
     .unwrap();
-    let registration = accepted.locator();
+    holding.with_borrow(TurnMode::Slow, |_| ()).unwrap();
+    drop(borrows);
+    holding.release().unwrap();
     assert_eq!(
-        holding.with_borrow(TurnMode::Slow, |_| ()),
+        reclaim(pool, holding.pend_id(), TurnMode::Slow),
         Err(Error::References)
     );
     change(pool, holding, original, |held| {
-        registration.unregister(held)
+        accepted.locator().unregister(held)
     })
     .unwrap();
-    // Removing the edge is not itself the return of the resource's reference.
-    assert_eq!(
-        holding.with_borrow(TurnMode::Slow, |_| ()),
-        Err(Error::References)
-    );
-    drop(accepted);
-    holding.with_borrow(TurnMode::Slow, |_| ()).unwrap();
-    for share in shares {
-        share.release().unwrap();
-    }
-    holding.release().unwrap();
     reclaim(pool, holding.pend_id(), TurnMode::Slow).unwrap();
+
+    // A surviving resource token cannot reach the old Node or a replacement
+    // with the same target, slot and local use ordinal.
+    let (next, _) = issue(pool, original).unwrap();
+    let stale = accepted.locator();
+    let mut workspace = TurnWorkspace::<2>::new();
+    let mut pins = [None];
+    let mut plan = workspace.plan_with_pins(&mut pins);
+    assert_eq!(stale.plan_retirement(&mut plan), Err(Error::Receiver));
+    drop(plan);
+    change(pool, next, original, |held| {
+        let replacement = next.prepare_use(held, target)?.publish(held);
+        assert_eq!(stale.registered(held), Err(Error::Protection));
+        assert_eq!(stale.unregister(held), Err(Error::Protection));
+        assert!(replacement.locator().registered(held)?);
+        replacement.locator().unregister(held)
+    })
+    .unwrap();
+    next.release().unwrap();
+    reclaim(pool, next.pend_id(), TurnMode::Slow).unwrap();
     funding.finish();
 }
 
@@ -722,6 +745,10 @@ fn handed_off_child_use_keeps_the_parent_edge_until_exact_unregister() {
     })
     .unwrap();
     let registration = owner.locator();
+    let borrow = change(pool, child, receiver, |held| {
+        StorageBorrow::retain(child.pend, held)
+    })
+    .unwrap();
     child.release().unwrap();
     parent.release().unwrap();
 
@@ -760,17 +787,25 @@ fn handed_off_child_use_keeps_the_parent_edge_until_exact_unregister() {
     assert_eq!(sweep.advance(TurnMode::Slow), Ok(SweepProgress::Pending));
     assert_eq!(sweep.advance(TurnMode::Slow), Ok(SweepProgress::Settled));
     // Neither edge remains discoverable. The actual child still retains its
-    // parent until the resource releases its storage and the child retires.
+    // parent until the independent borrow ends and the child retires.
     assert_eq!(
         reclaim(pool, child.pend_id(), TurnMode::Slow),
         Err(Error::References)
     );
-    drop(owner);
+    drop(borrow);
     assert_eq!(
         reclaim(pool, parent.pend_id(), TurnMode::Slow),
         Err(Error::References)
     );
     reclaim(pool, child.pend_id(), TurnMode::Slow).unwrap();
+    let mut workspace = TurnWorkspace::<2>::new();
+    let mut pins = [None];
+    assert_eq!(
+        owner
+            .locator()
+            .plan_retirement(&mut workspace.plan_with_pins(&mut pins)),
+        Err(Error::Receiver)
+    );
     reclaim(pool, parent.pend_id(), TurnMode::Slow).unwrap();
     funding.finish();
 }

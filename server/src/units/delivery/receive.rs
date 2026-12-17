@@ -1,6 +1,6 @@
 //! The receive index carries the original receipt and exported words.
 //! Only the receiving Cage holds the result and any installed capabilities.
-use super::{Provider, capture::Terms};
+use super::{Provider, capture::Terms, history::Original};
 use crate::{
     basis::{
         cage::{BindingRef, CopyDelivery, InitialReceive, LocalReceive},
@@ -93,7 +93,19 @@ pub(super) struct Entry {
     pub binding: BindingRef,
     pub destination: Destination,
     reservation: RequestKey,
+    // Either side may forget first. Preserve the authenticated request and
+    // originating binding by value after sender-side retirement.
     delivered: Option<(RequestKey, ExecutionBindingId, Exports)>,
+}
+impl Entry {
+    pub(super) fn original(&self, request: RequestKey, binding: ExecutionBindingId) -> Original {
+        Original {
+            key: self.key,
+            request,
+            binding,
+            receive: self.destination.receive(),
+        }
+    }
 }
 pub(super) struct Table<const R: usize> {
     last: u64,
@@ -118,18 +130,12 @@ impl<const R: usize> Table<R> {
             })
             .ok_or(Rejection::Stale)
     }
-    pub fn publish(
-        &mut self,
-        slot: usize,
-        key: u64,
-        request: RequestKey,
-        origin: ExecutionBindingId,
-        exports: Exports,
-    ) {
+    pub fn publish(&mut self, slot: usize, original: Original, exports: Exports) {
         let entry = self.entries[slot].as_mut().expect("preflighted receive");
-        assert_eq!(entry.key, key);
+        assert_eq!(entry.key, original.key);
+        assert!(entry.destination.receive() == original.receive);
         assert!(entry.delivered.is_none());
-        entry.delivered = Some((request, origin, exports));
+        entry.delivered = Some((original.request, original.binding, exports));
     }
 }
 

@@ -2,13 +2,14 @@
 
 use {
     limen_treaty::model::{PageOffset, PageRange},
-    metal::model::{ByteLength, ByteRange, PageCount, PageSize},
+    metal::model::{ByteLength, PageCount},
 };
 
 use super::{Publication, RecoveryHolding, RecoveryRole, Residence};
 use crate::basis::{
     cage::consent::{RECEIPT_PINS, RECEIPT_TURNS},
     cell::Slice,
+    correspondence::PageWindow,
     flat::{Error, Flat, HeldAt, TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
@@ -86,40 +87,15 @@ impl RecoveryWindow<'_> {
 }
 
 impl ResidentPage<'_> {
-    pub(crate) fn granule(&self) -> PageSize {
-        self.window.flat.granule
+    pub(crate) fn coordinates(&self) -> PageWindow {
+        self.window.coordinates()
     }
 
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.window.plan(plan)
     }
 
-    pub(crate) fn validate(
-        &self,
-        held: &mut TurnAccess<'_>,
-        extent: ByteLength,
-        target: ByteRange,
-        slice: Slice,
-    ) -> Result<(), Error> {
-        let window = self.window;
-        let size = window.flat.granule.get();
-        let offset = target.start().get();
-        if target.end().get() > extent.get()
-            || window.pages.length().get().checked_mul(size) != Some(extent.get())
-            || !offset.is_multiple_of(size)
-            || target.length().get() != size
-        {
-            return Err(Error::Scope);
-        }
-        let page = window
-            .pages
-            .start()
-            .advance(limen_treaty::model::PageCount::new(offset / size))
-            .ok_or(Error::Scope)?;
-        self.validate_page(held, page, slice)
-    }
-
-    fn validate_page(
+    pub(crate) fn validate_page(
         &self,
         held: &mut TurnAccess<'_>,
         page: PageOffset,
@@ -157,28 +133,29 @@ pub(crate) struct BoundSource {
     flat: crate::basis::flat::FlatId,
     slot: &'static crate::basis::flat::FlatStorage,
     extent: PageCount,
-    granule: metal::model::PageSize,
-    pages: PageRange,
+    pub(crate) coordinates: PageWindow,
     source: RecoveryHolding,
     select: RecoveryHolding,
 }
 
 impl RecoveryWindow<'_> {
-    pub(crate) fn granule(&self) -> PageSize {
-        self.flat.granule
+    pub(crate) fn coordinates(&self) -> PageWindow {
+        PageWindow {
+            pages: self.pages,
+            granule: self.flat.granule,
+        }
     }
 
     pub(crate) fn for_extent(&self, length: ByteLength) -> Result<BoundSource, Error> {
-        let granule = self.flat.granule;
-        if self.pages.length().get().checked_mul(granule.get()) != Some(length.get()) {
+        let coordinates = self.coordinates();
+        if !coordinates.fits(length.get()) {
             return Err(Error::Scope);
         }
         Ok(BoundSource {
             flat: self.flat.id,
             slot: self.flat.slot,
             extent: self.flat.pages,
-            granule,
-            pages: self.pages,
+            coordinates,
             source: self.source,
             select: self.select,
         })
@@ -199,7 +176,8 @@ impl Flat {
     ) -> Result<Option<crate::basis::nest::SpanLocator>, Error> {
         self.slot.state.acquire(|state| {
             state.check_instance(self.id)?;
-            Ok(state.recovery_contract()?.span)
+            state.source()?;
+            Ok(state.instance()?.span)
         })?
     }
 }
@@ -214,7 +192,7 @@ impl BoundSource {
         Flat {
             id: self.flat,
             pages: self.extent,
-            granule: self.granule,
+            granule: self.coordinates.granule,
             slot: self.slot,
         }
     }
@@ -227,7 +205,7 @@ impl BoundSource {
         let flat = self.flat();
         RecoveryWindow {
             flat: &flat,
-            pages: self.pages,
+            pages: self.coordinates.pages,
             source: self.source,
             select: self.select,
         }
@@ -239,7 +217,8 @@ impl BoundSource {
     ) -> Result<&'a mut Option<crate::basis::nest::SpanLocator>, Error> {
         let state = held.access(&self.slot.state).ok_or(Error::Scope)?;
         state.check_instance(self.flat)?;
-        Ok(&mut state.recovery_contract_mut()?.span)
+        state.source()?;
+        Ok(&mut state.instance_mut()?.span)
     }
 
     pub(in crate::basis) fn check_vacant(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
@@ -308,15 +287,6 @@ impl BoundSource {
     pub fn flat_id(&self) -> crate::basis::flat::FlatId {
         self.flat
     }
-    pub fn pages(&self) -> PageRange {
-        self.pages
-    }
-}
-
-impl BoundSource {
-    pub(crate) fn granule(&self) -> PageSize {
-        self.granule
-    }
 
     pub(crate) fn check_resident(
         &self,
@@ -329,7 +299,7 @@ impl BoundSource {
         let flat = self.flat();
         RecoveryWindow {
             flat: &flat,
-            pages: self.pages,
+            pages: self.coordinates.pages,
             source: self.source,
             select: self.select,
         }

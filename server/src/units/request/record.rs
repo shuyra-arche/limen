@@ -267,11 +267,8 @@ impl<Request: Copy + Eq, Admission: Copy + Eq, Initial, Observer>
     }
 
     fn retire_forgotten(&mut self) {
-        if matches!(self.position.state, Record::Closing(_))
-            && self.initial.is_none()
-            && self.observer.is_none()
-        {
-            self.position.state = Record::Vacant;
+        if self.initial.is_none() && self.observer.is_none() {
+            self.position.state.finish_closing();
         }
     }
 }

@@ -7,8 +7,12 @@ use super::super::{ByteRange, CellId, Error, Key, Rights, Use, pend};
 pub struct UseId(pub(in crate::basis::cell) Key<CellId>);
 
 impl UseId {
+    pub(crate) fn cell(self) -> CellId {
+        self.0.scope()
+    }
+
     pub(crate) fn consumer<T: 'static>(self) -> UseConsumer {
-        let cell = self.0.scope();
+        let cell = self.cell();
         UseConsumer(pend::UseTarget::new::<T>(
             cell.slot,
             cell.generation,

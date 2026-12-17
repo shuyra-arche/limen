@@ -586,6 +586,7 @@ pub(super) fn check(boot: &Boot<'_>) {
         owner.submit(&INPUT, read, permit, Direction::ReadMemory, Fast),
         Ok(Outcome::Pending)
     );
+    assert_eq!(admin.forget(read), Err(Error::Scope));
     let wait = |id| {
         complete(ticks, || {
             let result = owner.advance(id, Fast).unwrap();
@@ -607,6 +608,8 @@ pub(super) fn check(boot: &Boot<'_>) {
         Ok(Outcome::Pending)
     );
     assert_eq!(wait(copy), Outcome::Drained);
+    assert_eq!(admin.forget(read), Err(Error::Scope));
+    assert_eq!(owner.original(), Ok(Some(copy)));
     admin.forget(copy).unwrap();
     assert_eq!(cpu_word(cpu_physical, 16, None, cpu), WORD);
     assert_eq!(cpu_word(cpu_physical, 20, None, cpu), 0);

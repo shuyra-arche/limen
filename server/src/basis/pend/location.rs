@@ -15,7 +15,6 @@ use super::{
     Error, Pend,
     branch::EdgeMaterial,
     dependency::{NodeAccess, Source},
-    holding::{HoldingOwner, Position},
     reference::PendRef,
 };
 
@@ -74,18 +73,8 @@ trait PoolLookup: Sync {
     fn identity_scope(&self) -> usize;
     fn permit_type(&self) -> TypeId;
     fn plan_directory(&'static self, plan: &mut TurnPlan<'_, '_>);
-    fn detach_empty(
-        &'static self,
-        original: PendLocator,
-        held: &mut TurnAccess<'_>,
-    ) -> Result<(), Error>;
-    fn detach_holding(
-        &'static self,
-        original: PendLocator,
-        held: &mut TurnAccess<'_>,
-        owner: &'static dyn HoldingOwner,
-        position: Position,
-    ) -> Result<(), Error>;
+    fn detach(&'static self, original: PendLocator, held: &mut TurnAccess<'_>)
+    -> Result<(), Error>;
     fn plan(
         &'static self,
         coordinates: (u32, u32),
@@ -131,7 +120,7 @@ impl<Permit: Copy + Send + Sync + 'static> PoolLookup for Pool<'static, Stable<P
         let _ = Pool::plan(self, plan);
     }
 
-    fn detach_empty(
+    fn detach(
         &'static self,
         original: PendLocator,
         held: &mut TurnAccess<'_>,
@@ -139,22 +128,7 @@ impl<Permit: Copy + Send + Sync + 'static> PoolLookup for Pool<'static, Stable<P
         let key = self
             .position_key(original.coordinates, original.sequence)
             .map_err(lookup_error)?;
-        self.detach_managed_held::<()>(held, key, None)
-            .map_err(lookup_error)
-    }
-
-    fn detach_holding(
-        &'static self,
-        original: PendLocator,
-        held: &mut TurnAccess<'_>,
-        owner: &'static dyn HoldingOwner,
-        position: Position,
-    ) -> Result<(), Error> {
-        self.detach_managed_position_held(held, original.coordinates, original.sequence, |held| {
-            let reference = &owner.reference(position, held).ok()?.0;
-            (reference.get().locator == original).then_some(reference)
-        })
-        .map_err(lookup_error)
+        self.detach_managed_held(held, key).map_err(lookup_error)
     }
 
     fn plan(
@@ -298,20 +272,16 @@ impl PendLocator {
         }
         let source = node.settlement();
         source.check_reclaim(held, self)?;
-        self.scope.records.detach_empty(self, held)?;
+        self.detach_record(held)?;
         source.finish_reclaim(held, self);
         Ok(())
     }
 
-    pub(super) fn detach_holding(
-        self,
-        held: &mut TurnAccess<'_>,
-        owner: &'static dyn HoldingOwner,
-        position: Position,
-    ) -> Result<(), Error> {
-        self.scope
-            .records
-            .detach_holding(self, held, owner, position)
+    /// The caller has preflighted every remaining membership under the
+    /// Node Turn. The Pool also requires its own directory, this exact Node
+    /// pin and the absence of outstanding storage borrows.
+    pub(super) fn detach_record(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        self.scope.records.detach(self, held)
     }
 
     pub(super) fn edge_pool(self) -> &'static Pool<'static, EdgeMaterial> {

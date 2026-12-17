@@ -1,8 +1,8 @@
 //! Linear installed holdings and their exact receive positions.
 use super::{
-    AUTHORITY_TURNS, CHAIN_TURNS, Error,
+    AUTHORITY_TURNS, CHAIN_TURNS, Error, PendLocator,
     branch::{PreparedUse, UseTarget},
-    reference::{Observe, PendRef, StorageBorrow},
+    reference::{Observe, StorageBorrow},
 };
 use crate::utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace};
 
@@ -21,7 +21,16 @@ pub(crate) const HOLDING_PINS: usize = super::branch::MAX_DEPTH;
 
 pub use super::reference::HoldingAccess;
 
-impl PendRef<HoldingPosition> {
+/// Linear membership in the Node's holding count. Only publication or
+/// Share can add a member. Transfer moves the original without changing
+/// that count. All later access must plan the exact Pool publication.
+pub(in crate::basis) struct Installed(pub(super) PendLocator);
+
+impl Installed {
+    pub(in crate::basis) fn locator(&self) -> PendLocator {
+        self.0
+    }
+
     /// Project the owner's checked local identity. Acting on this result
     /// still requires the same position, generation and Pend under protection.
     pub(in crate::basis) fn access<Permit: Copy + 'static>(
@@ -29,7 +38,7 @@ impl PendRef<HoldingPosition> {
         owner: &'static dyn HoldingOwner,
         slot: Position,
     ) -> Option<HoldingAccess<Permit>> {
-        if !self.has_permit::<Permit>() {
+        if !self.0.has_permit::<Permit>() {
             return None;
         }
         Some(HoldingAccess {
@@ -38,10 +47,6 @@ impl PendRef<HoldingPosition> {
             pend: self.locator(),
             permit: core::marker::PhantomData,
         })
-    }
-
-    pub(in crate::basis) fn has_permit<Permit: 'static>(&self) -> bool {
-        self.locator().has_permit::<Permit>()
     }
 }
 
@@ -114,9 +119,8 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         let holding = match mode {
             DeliveryMode::Transfer => self.owner.take(self.slot, held),
             DeliveryMode::Share => {
-                let reference = PendRef::retain(pend, held)?;
                 pend.get(held)?.share()?;
-                reference.into_holding()
+                Installed(pend)
             }
         };
         Ok(receiver.install(held, holding))
@@ -140,7 +144,9 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         let source = node.settlement();
         source.check_reclaim(held, target)?;
 
-        target.detach_holding(held, self.owner, self.slot)?;
+        // The directory and the exact Node pin protect the final removal.
+        // Busy or an outstanding borrow leaves the original installation intact.
+        target.detach_record(held)?;
         self.release_locked(held)
             .expect("preflighted last pooled holding");
         source.finish_reclaim(held, target);

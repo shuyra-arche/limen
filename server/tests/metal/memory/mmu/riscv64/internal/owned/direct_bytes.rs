@@ -160,6 +160,7 @@ pub(super) fn check(
         CLOSING.submit(other, byte, closing, Operation::Read, Fast),
         Err(Error::Occupied)
     );
+    assert_eq!(OWNER.forget(write), Err(Error::Scope));
     assert_eq!(OWNER.advance(write, Fast), Ok(Outcome::Written));
     assert_eq!(OWNER.advance(write, Fast), Ok(Outcome::Written));
     OWNER.forget(write).unwrap();
@@ -176,6 +177,8 @@ pub(super) fn check(
         .submit_prepared(&PREPARATION, read, permit, Operation::Read, Fast)
         .unwrap();
     assert_eq!(OWNER.advance(write, Fast), Err(Error::Scope));
+    assert_eq!(OWNER.advance(read, Fast), Ok(Outcome::Read(0x6e)));
+    assert_eq!(OWNER.forget(write), Err(Error::Scope));
     assert_eq!(OWNER.advance(read, Fast), Ok(Outcome::Read(0x6e)));
     OWNER.forget(read).unwrap();
     let stale = PREPARATION

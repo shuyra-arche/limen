@@ -7,7 +7,7 @@ use crate::utils::{
 
 use super::{
     BranchRevoker, Error, HoldingAccess, Pend, PendId, PendLocator, PendPool, PreparedPosition,
-    RootRef, Sweep, dependency::Source, location::lookup_error, reference::PendRef,
+    RootRef, Sweep, dependency::Source, holding::Installed, location::lookup_error,
 };
 
 /// A bounded pass through one actual shared supply and selection.
@@ -92,10 +92,9 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         attach: impl FnOnce(&mut TurnAccess<'_>, PendLocator),
     ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
         let parent = source.parent();
-        let reference = self.publish_record(held, &permit, source)?;
-        let target = reference.locator();
+        let target = self.publish_record(held, &permit, source)?;
         attach(held, target);
-        let holding = receiver.install(held, reference.into_holding());
+        let holding = receiver.install(held, Installed(target));
         Ok((
             holding,
             BranchRevoker {
@@ -111,15 +110,17 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
         held: &mut TurnAccess<'_>,
         permit: &Permit,
         ancestry: Source,
-    ) -> Result<PendRef, Error> {
-        let (_, reference) = self
+    ) -> Result<PendLocator, Error> {
+        let locator = self
             .records
             .occupy_managed_held(held, ancestry, |ancestry, key| {
                 let locator = PendLocator::pooled(&self.scope, key);
                 Pend::new(locator, permit, ancestry)
             })
             .map_err(|(_, error)| Error::Pool(error))?;
-        Ok(PendRef::new(reference.project(|record| &record.node)))
+        // The Node starts with its first holding credited. The Pool owns
+        // the base until authorized detach.
+        Ok(PendLocator::pooled(&self.scope, locator.key()))
     }
 
     /// Discover a derived record from the original directory. Root
@@ -262,7 +263,7 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
             let settlement = node.settlement();
             settlement.check_reclaim(held, target)?;
             self.records
-                .detach_managed_held::<()>(held, key, None)
+                .detach_managed_held(held, key)
                 .map_err(lookup_error)?;
             settlement.finish_reclaim(held, target);
             Ok(())

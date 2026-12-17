@@ -151,12 +151,11 @@ impl PendLocator {
     }
 }
 
-/// One actual storage contribution to the exact published Pend. An installed
-/// holding owns one of these; a scoped observation can own another. Neither
-/// a locator nor a receipt contributes to this account.
-pub(in crate::basis) struct PendRef<Role = ()>(
+/// Temporary protection for scoped borrows and unpublished preparations.
+/// Published holdings, child dependencies, uses and observations keep
+/// their own membership in the Node.
+pub(super) struct PendRef(
     pub(super) crate::utils::allocator::treaty::pool::ProjectedReference<'static, Node>,
-    core::marker::PhantomData<fn() -> Role>,
 );
 
 /// Storage retention limited to the scope of `HoldingAccess::with_borrow`.
@@ -168,23 +167,15 @@ pub struct RecordObservation {
     pub revoked: bool,
 }
 
-impl<Role> PendRef<Role> {
-    pub(in crate::basis) fn locator(&self) -> PendLocator {
+impl PendRef {
+    pub(super) fn locator(&self) -> PendLocator {
         self.0.get().locator
     }
-}
 
-impl PendRef {
     pub(super) fn new(
         reference: crate::utils::allocator::treaty::pool::ProjectedReference<'static, Node>,
     ) -> Self {
-        Self(reference, core::marker::PhantomData)
-    }
-
-    /// Publication or Share has already credited this installation. Retag
-    /// the existing contribution without taking a second storage reference.
-    pub(super) fn into_holding(self) -> PendRef<super::HoldingPosition> {
-        PendRef(self.0, core::marker::PhantomData)
+        Self(reference)
     }
 
     /// New contributions are admitted under the exact Node Turn.

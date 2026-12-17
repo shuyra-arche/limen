@@ -70,3 +70,80 @@ fn insertion_and_exact_removal_preserve_nodes_and_black_height() {
     let mut tree = Tree::new(links);
     permutations(&mut tree, &mut [0, 1, 2, 3, 4, 5, 6], 0);
 }
+
+#[test]
+fn sparse_ranges_exclude_intersections_and_reuse_only_exact_positions() {
+    use super::space::{Ranged, RegionStorage, Space};
+    use limen_treaty::model::{PageOffset, PageRange};
+
+    struct Region(PageRange);
+    impl Ranged for Region {
+        type Coordinate = PageOffset;
+
+        fn range(&self) -> PageRange {
+            self.0
+        }
+    }
+    let point = PageOffset::new;
+    let range = |first, limit| PageRange::new(point(first), point(limit)).unwrap();
+    let storage = Box::leak(Box::new(RegionStorage::<Region, 4>::new()));
+    let mut space = Space::new(1usize, storage).unwrap();
+    let ranges = [
+        range(6, 9),
+        range(4, 6),
+        range(0, 2),
+        range(u64::MAX - 1, u64::MAX),
+    ];
+    let keys = ranges.map(|r| {
+        let key = space.records().next_key().unwrap();
+        let position = space.position(r).unwrap();
+        space.publish(key, position, Region(r));
+        key
+    });
+
+    // The least start at or after a point can differ from its containing record.
+    // Compare both searches and every small interval with the unordered originals.
+    for i in (0..=10).chain([u64::MAX - 2, u64::MAX - 1, u64::MAX]) {
+        let p = point(i);
+        let containing = ranges.iter().position(|r| r.contains(p));
+        assert_eq!(
+            space.containing(p).map(|(key, _)| key),
+            containing.map(|at| keys[at])
+        );
+        let next = ranges
+            .iter()
+            .filter(|r| r.start() >= p)
+            .min_by_key(|r| r.start());
+        assert_eq!(space.lower_bound(p).map(|(_, r)| &r.0), next);
+        for j in i.saturating_add(1)..=10 {
+            let query = range(i, j);
+            let conflict = ranges.iter().any(|r| r.overlaps(query));
+            assert_eq!(space.position(query).is_err(), conflict);
+            assert_eq!(space.conflict(query).is_some(), conflict);
+        }
+    }
+
+    // The central range has two neighbors. Removing it can rotate the tree.
+    // A failed overlap leaves the prepaid successor available for an exact fit.
+    assert_eq!(space.remove(keys[1]).0, ranges[1]);
+    let successor = space.records().next_key().unwrap();
+    assert_eq!(keys[1].slot(), successor.slot());
+    assert_ne!(keys[1], successor);
+    assert!(space.position(range(2, 7)).is_err());
+    assert_eq!(space.records().next_key(), Ok(successor));
+    let replacement = range(2, 6);
+    space.publish(
+        successor,
+        space.position(replacement).unwrap(),
+        Region(replacement),
+    );
+    assert!(space.records().get(keys[1]).is_none());
+    assert_eq!(space.containing(point(2)).unwrap().0, successor);
+    assert_eq!(space.containing(point(6)).unwrap().0, keys[0]);
+    assert_eq!(space.first().unwrap().0, keys[2]);
+    for key in [successor, keys[0], keys[2], keys[3]] {
+        space.remove(key);
+    }
+    assert!(space.is_empty());
+    assert!(space.first().is_none());
+}

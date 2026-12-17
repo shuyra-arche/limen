@@ -6,7 +6,10 @@ use crate::basis::{
     },
     pend,
 };
-use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
+use crate::utils::{
+    identity::treaty::Use,
+    sync::treaty::{TurnMode, TurnWorkspace},
+};
 use core::cell::{Ref, RefCell, RefMut};
 use core::ptr;
 use metal::memory::access::treaty::command::{CommandControl, Direction};
@@ -73,17 +76,15 @@ struct Active {
     grant: RegisteredUse,
     confirmed: bool,
 }
-enum Request {
-    Free,
-    Active(Active),
-    Done(UseId, Outcome),
-}
+
+// The access remains pending until the device and its fabric have drained.
+type Position = crate::utils::identity::treaty::Outcome<Active, (UseId, Outcome)>;
 
 struct Controller {
     function: EcamBusMaster<'static>,
     driver: &'static mut dyn CommandControl,
     path: CoherentWindow,
-    request: Request,
+    position: Position,
     order: fn(),
 }
 
@@ -127,7 +128,7 @@ impl Command {
                 function,
                 driver,
                 path,
-                request: Request::Free,
+                position: Position::Vacant,
                 order,
             })),
             control: Control::new(),
@@ -162,11 +163,14 @@ impl Command {
     }
 
     pub fn original(&self) -> Result<Option<UseId>, Error> {
-        Ok(match &self.controller()?.request {
-            Request::Active(work) => Some(work.access.id()),
-            Request::Done(id, _) => Some(*id),
-            Request::Free => None,
-        })
+        Ok(self
+            .controller()?
+            .position
+            .use_result()
+            .map(|entry| match entry {
+                Use::Pending(work) => work.access.id(),
+                Use::Ready((id, _)) => *id,
+            }))
     }
 
     /// Hardware is first enabled only after both authorities and the original
@@ -184,7 +188,7 @@ impl Command {
         if self.control.is_shut()? {
             return Err(Error::Shut);
         }
-        if !matches!(state.request, Request::Free) {
+        if !matches!(state.position, Position::Vacant) {
             return Err(Error::Occupied);
         }
         let input = receiver.discover_access(id)?;
@@ -222,7 +226,7 @@ impl Command {
             let target = Self::target(id);
             let registration = authority.prepare_use(held, target.0)?;
             let access = input.accept_direct(held, target, self, &registration)?;
-            state.request = Request::Active(Active {
+            state.position = Position::Pending(Active {
                 access,
                 extent,
                 rights,
@@ -240,7 +244,7 @@ impl Command {
                     .driver
                     .submit(addr.start().get(), addr.length().get(), direction)
             };
-            let Request::Active(work) = &mut state.request else {
+            let Position::Pending(work) = &mut state.position else {
                 unreachable!()
             };
             work.confirmed = confirmed;
@@ -250,9 +254,9 @@ impl Command {
 
     pub fn advance(&self, id: UseId, mode: TurnMode) -> Result<Outcome, Error> {
         let mut state = self.controller_mut()?;
-        match &state.request {
-            Request::Done(original, outcome) if *original == id => return Ok(*outcome),
-            Request::Active(work) if work.access.id() == id => (),
+        match &state.position {
+            Position::Ready((original, outcome)) if *original == id => return Ok(*outcome),
+            Position::Pending(work) if work.access.id() == id => (),
             _ => return Err(Error::Scope),
         }
         if !state.driver.drained() {
@@ -260,7 +264,7 @@ impl Command {
         }
         state.function.stop().map_err(|_| Error::Access)?;
         (state.order)();
-        let Request::Active(work) = &state.request else {
+        let Position::Pending(work) = &state.position else {
             unreachable!()
         };
         let slot = work.access.slot();
@@ -297,7 +301,7 @@ impl Command {
         } else {
             Outcome::DrainedUncertain
         };
-        state.request = Request::Done(id, outcome);
+        state.position.resolve((id, outcome));
         Ok(outcome)
     }
 
@@ -309,8 +313,8 @@ impl Command {
             pend::Discovery::Settled => Ok(true),
             pend::Discovery::Progress | pend::Discovery::Scanned => Ok(false),
             pend::Discovery::Use(edge) => {
-                let id = match &self.controller()?.request {
-                    Request::Active(work)
+                let id = match &self.controller()?.position {
+                    Position::Pending(work)
                         if work.grant.locator() == edge || work.access.registration() == edge =>
                     {
                         Some(work.access.id())
@@ -353,7 +357,7 @@ impl Command {
         plan.acquire(mode, |held| {
             let mut cell = slot.locked(held);
             if cursor.check_consumer(&mut cell, consumer, id)?
-                && !matches!(&state.request, Request::Active(work) if work.access.id() == id && ptr::eq(work.access.slot(),slot)) {
+                && !matches!(&state.position, Position::Pending(work) if work.access.id() == id && ptr::eq(work.access.slot(),slot)) {
                 return Err(Error::Scope);
             }
             cursor.acknowledge(&mut cell, id);
@@ -388,7 +392,7 @@ impl Owner {
             .map_err(|_| Error::Occupied)?;
         let state = slot.as_mut().ok_or(Error::Shut)?;
         if !self.original.control.is_shut()?
-            || !matches!(state.request, Request::Free)
+            || !matches!(state.position, Position::Vacant)
             || !state.driver.drained()
             || state.function.enabled().map_err(|_| Error::Access)?
         {
@@ -417,10 +421,10 @@ impl Owner {
 
     pub fn forget(&self, id: UseId) -> Result<(), Error> {
         let mut state = self.original.controller_mut()?;
-        if !matches!(state.request, Request::Done(original, _) if original == id) {
+        if !matches!(state.position, Position::Ready((original, _)) if original == id) {
             return Err(Error::Scope);
         }
-        state.request = Request::Free;
+        assert!(state.position.forget(|_| None));
         Ok(())
     }
 }

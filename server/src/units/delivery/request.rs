@@ -3,8 +3,8 @@
 use super::{
     Body, Command, Domain, Provider, Role,
     capture::{Action, Terms},
-    history::Original,
     receive::{Destination, Exports, reject_copy},
+    reclaimed,
 };
 use crate::{
     basis::{
@@ -98,8 +98,8 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
         let routes = self.routes(domain);
         // One bounded reclamation step per domain, even without a new Call.
         // A temporarily busy reaper cannot block an existing return.
-        let retired = self.advance_history(domain).unwrap_or(false);
-        let reaped = self.advance_receives().unwrap_or(false);
+        let retired = reclaimed(self.advance_history(domain))?;
+        let reaped = reclaimed(self.advance_receives())?;
         let mut committed = false;
         if let Some(pending @ (_, request)) = routes.pending_call(route, room, dispatchers)? {
             committed = match request.operation {
@@ -304,12 +304,7 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
             }
             (Command::Deliver(_, address, _) | Command::Pull(_, address), _) => {
                 let (slot, entry) = held.access(&self.receives).unwrap().get(address.key)?;
-                let original = Original {
-                    key: address.key,
-                    request: key,
-                    binding: origin,
-                    receive: entry.destination.receive(),
-                };
+                let original = entry.original(key, origin);
                 let exports = history.publish(held, role, original, |held| {
                     match (command, operand, entry.destination) {
                         (
@@ -416,13 +411,9 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
                         _ => Err(Rejection::Denied),
                     }
                 })?;
-                held.access(&self.receives).unwrap().publish(
-                    slot,
-                    address.key,
-                    key,
-                    origin,
-                    exports,
-                );
+                held.access(&self.receives)
+                    .unwrap()
+                    .publish(slot, original, exports);
                 Decision::Word(1)
             }
             _ => return Err(Rejection::Denied),
