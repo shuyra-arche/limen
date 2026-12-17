@@ -586,7 +586,7 @@ impl Custody {
         }
         let grant = nesting
             .state()
-            .acquire(|state| state.link(original.id()).map(|(_, member)| member.grant))??;
+            .acquire(|state| state.link(original.id()).map(|(_, member)| member.grant()))??;
         let view = local
             .position
             .association()
@@ -630,7 +630,7 @@ impl Custody {
             let state = held.access(nesting.state()).expect("original Nest");
             let parent = state.nest(deck.nest())?.phase;
             let (relation_slot, member) = state.link(original.id())?;
-            if member.grant != grant {
+            if member.grant() != grant {
                 return Err(Error::Scope);
             }
 

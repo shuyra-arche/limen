@@ -6,7 +6,13 @@ use crate::{
         nest::{LinkId, State},
         pend::{RegisteredUse, Registration},
     },
-    utils::{identity::treaty::Slot, index::list::Neighbours},
+    utils::{
+        identity::treaty::Slot,
+        index::{
+            list::Neighbours,
+            slots::{Entry, Slots},
+        },
+    },
 };
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -15,41 +21,25 @@ pub(crate) enum Stage {
     Closing,
 }
 
-#[derive(Clone, Copy)]
 pub(crate) struct Link {
     pub(crate) id: LinkId,
     pub(crate) stage: Stage,
-    pub(crate) grant: Option<Registration>,
-}
-
-struct Member {
-    id: LinkId,
-    stage: Stage,
     grant: Option<RegisteredUse>,
     links: Neighbours<Slot>,
 }
 
-impl Member {
-    fn locator(&self) -> Link {
-        Link {
-            id: self.id,
-            stage: self.stage,
-            grant: self.grant.as_ref().map(RegisteredUse::locator),
-        }
+impl Link {
+    pub(crate) fn grant(&self) -> Option<Registration> {
+        self.grant.as_ref().map(RegisteredUse::locator)
     }
 }
 
-enum Entry {
-    Vacant(Option<Slot>),
-    Retained(Member),
-}
-
 /// Space for the actual maximum simultaneous source relationships of a Nest.
-pub struct LinkStorage<const N: usize>([Entry; N]);
+pub struct LinkStorage<const N: usize>(pub(super) [Entry<Link>; N]);
 
 impl<const N: usize> LinkStorage<N> {
     pub const fn new() -> Self {
-        Self([const { Entry::Vacant(None) }; N])
+        Self([const { Entry::EMPTY }; N])
     }
 }
 
@@ -59,48 +49,22 @@ impl<const N: usize> Default for LinkStorage<N> {
     }
 }
 
-pub(crate) struct Links {
-    records: &'static mut [Entry],
-    vacant: Option<Slot>,
-}
-
-impl Links {
-    pub(crate) fn new<const N: usize>(storage: &'static mut LinkStorage<N>) -> Result<Self, Error> {
-        let mut vacant = None;
-        for (index, entry) in storage.0.iter_mut().enumerate().rev() {
-            *entry = Entry::Vacant(vacant);
-            vacant = Some(Slot::new(index).ok_or(Error::Capacity)?);
-        }
-        Ok(Self {
-            records: &mut storage.0,
-            vacant,
-        })
-    }
-
-    /// A physical directory position alone does not identify a Link.
+impl Slots<Link> {
     fn close(&mut self, slot: Slot, id: LinkId) -> Result<(), Error> {
-        let Some(Entry::Retained(original)) = self.records.get_mut(slot.index()) else {
-            return Err(Error::Gone);
-        };
-        if original.id != id {
-            return Err(Error::Gone);
-        }
+        let original = self
+            .at_mut(slot)
+            .filter(|original| original.id == id)
+            .ok_or(Error::Gone)?;
         original.stage = Stage::Closing;
         Ok(())
     }
 
-    fn original(&self, slot: Slot) -> &Member {
-        let Entry::Retained(original) = &self.records[slot.index()] else {
-            unreachable!("linked original link");
-        };
-        original
-    }
-
-    fn original_mut(&mut self, slot: Slot) -> &mut Member {
-        let Entry::Retained(original) = &mut self.records[slot.index()] else {
-            unreachable!("linked original link");
-        };
-        original
+    pub(super) fn close_all(&mut self, mut cursor: Option<Slot>) {
+        while let Some(slot) = cursor {
+            let original = &mut self[slot];
+            original.stage = Stage::Closing;
+            cursor = original.links.next;
+        }
     }
 }
 
@@ -108,45 +72,42 @@ impl State {
     pub(crate) fn deck_links(
         &self,
         id: DeckId,
-    ) -> Result<impl Iterator<Item = (Slot, Link)>, Error> {
+    ) -> Result<impl Iterator<Item = (Slot, &Link)>, Error> {
         let mut cursor = self.deck(id)?.links.head();
         let links = &self.decks.links;
         Ok(core::iter::from_fn(move || {
             let slot = cursor?;
-            let original = links.original(slot);
+            let original = &links[slot];
             cursor = original.links.next;
-            Some((slot, original.locator()))
+            Some((slot, original))
         }))
     }
 
-    pub(crate) fn link(&self, id: LinkId) -> Result<(Slot, Link), Error> {
+    pub(crate) fn link(&self, id: LinkId) -> Result<(Slot, &Link), Error> {
         self.deck_links(id.deck())?
             .find(|(_, original)| original.id == id)
             .ok_or(Error::Gone)
     }
 
     pub(crate) fn prepare_link(&self) -> Result<Slot, Error> {
-        self.decks.links.vacant.ok_or(Error::Capacity)
+        self.decks.links.vacant().ok_or(Error::Capacity)
     }
 
     pub(crate) fn attach_link(&mut self, slot: Slot, id: LinkId, grant: Option<RegisteredUse>) {
-        assert_eq!(self.decks.links.vacant, Some(slot));
+        assert_eq!(self.decks.links.vacant(), Some(slot));
         let deck = self.deck_mut(id.deck()).expect("original Deck");
         let next = deck.links.prepend(slot);
         let bank = &mut self.decks.links;
-        let Entry::Vacant(vacant) = bank.records[slot.index()] else {
-            unreachable!("preflighted link slot");
-        };
-        bank.vacant = vacant;
-        let links = Neighbours::insert(bank, slot, None, next, |bank, key| {
-            &mut bank.original_mut(key).links
-        });
-        bank.records[slot.index()] = Entry::Retained(Member {
-            id,
-            stage: Stage::Attached,
-            grant,
-            links,
-        });
+        let links = Neighbours::insert(bank, slot, None, next, |bank, key| &mut bank[key].links);
+        bank.insert(
+            slot,
+            Link {
+                id,
+                stage: Stage::Attached,
+                grant,
+                links,
+            },
+        );
     }
 
     pub(crate) fn close_link(&mut self, slot: Slot, id: LinkId) -> Result<(), Error> {
@@ -173,14 +134,14 @@ impl State {
     /// Closing in the same Turn, without dropping a live source obligation.
     pub(crate) fn detach_link(&mut self, slot: Slot, id: LinkId) {
         self.close_link(slot, id).expect("original returned Link");
-        let links = self.decks.links.original(slot).links;
+        let links = self.decks.links[slot].links;
         self.deck_mut(id.deck())
             .expect("original Deck")
             .links
             .unlink(slot, links.next);
         let bank = &mut self.decks.links;
-        links.unlink(bank, slot, |bank, key| &mut bank.original_mut(key).links);
-        bank.records[slot.index()] = Entry::Vacant(bank.vacant.replace(slot));
+        links.unlink(bank, slot, |bank, key| &mut bank[key].links);
+        bank.remove(slot);
     }
 }
 
@@ -200,7 +161,7 @@ impl State {
         );
         let (slot, id) = self
             .deck_links(deck)?
-            .find_map(|(slot, member)| (member.grant == Some(grant)).then_some((slot, member.id)))
+            .find_map(|(slot, member)| (member.grant() == Some(grant)).then_some((slot, member.id)))
             .ok_or(Error::Scope)?;
         self.close_link(slot, id)?;
         Ok(true)
@@ -210,13 +171,3 @@ impl State {
 #[cfg(test)]
 #[path = "../../../../tests/basis/nest/link.rs"]
 mod tests;
-
-impl Links {
-    pub(super) fn close_all(&mut self, mut cursor: Option<Slot>) {
-        while let Some(slot) = cursor {
-            let original = self.original_mut(slot);
-            original.stage = Stage::Closing;
-            cursor = original.links.next;
-        }
-    }
-}

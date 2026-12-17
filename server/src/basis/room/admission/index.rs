@@ -6,27 +6,19 @@ use crate::basis::{
 };
 use crate::utils::{
     identity::treaty::Slot,
-    index::{Insertion, Link, Tree},
+    index::{
+        Insertion, Link, Tree,
+        slots::{Entry, Slots},
+    },
 };
 use core::{
     num::NonZeroU64,
     sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
 
-/// A slot is either available on the free chain or belongs to one exact
-/// admission. Its Tree links are stored separately and never move.
-enum AdmissionEntry {
-    Free { next: Option<Slot> },
-    Active(Admission),
-}
-
-impl AdmissionEntry {
-    const EMPTY: Self = Self::Free { next: None };
-}
-
 /// Stable, caller-supplied storage for admissions and their ordered identity index.
 pub struct Admissions<const CAPACITY: usize> {
-    entries: [AdmissionEntry; CAPACITY],
+    entries: [Entry<Admission>; CAPACITY],
     links: [Link; CAPACITY],
     ready_revision: AtomicU64,
 }
@@ -34,7 +26,7 @@ pub struct Admissions<const CAPACITY: usize> {
 impl<const CAPACITY: usize> Admissions<CAPACITY> {
     pub const fn new() -> Self {
         Self {
-            entries: [const { AdmissionEntry::EMPTY }; CAPACITY],
+            entries: [const { Entry::EMPTY }; CAPACITY],
             links: [Link::EMPTY; CAPACITY],
             ready_revision: AtomicU64::new(0),
         }
@@ -46,24 +38,17 @@ impl<const CAPACITY: usize> Admissions<CAPACITY> {
             && self
                 .entries
                 .iter()
-                .all(|entry| matches!(entry, AdmissionEntry::Free { next: None }))
+                .all(|entry| matches!(entry, Entry::Free(None)))
             && self.links.iter().all(|link| *link == Link::EMPTY)
             && self.ready_revision.load(Relaxed) == 0
     }
 
     pub(in crate::basis::room) fn establish(&'static mut self) -> (AdmissionStore, ReadyIndex) {
-        let mut free = None;
-        for (index, entry) in self.entries.iter_mut().enumerate().rev() {
-            let slot = Slot::new(index).expect("admission capacity checked");
-            *entry = AdmissionEntry::Free { next: free };
-            free = Some(slot);
-        }
         let tree = Tree::new(&mut self.links);
         (
             AdmissionStore {
-                entries: &mut self.entries,
+                entries: Slots::new(&mut self.entries),
                 tree,
-                free,
                 next: Some(AdmissionId(NonZeroU64::MIN)),
             },
             ReadyIndex::new(&self.ready_revision),
@@ -78,9 +63,8 @@ impl<const CAPACITY: usize> Default for Admissions<CAPACITY> {
 }
 
 pub(in crate::basis::room) struct AdmissionStore {
-    entries: &'static mut [AdmissionEntry],
+    entries: Slots<Admission>,
     tree: Tree,
-    free: Option<Slot>,
     next: Option<AdmissionId>,
 }
 
@@ -88,21 +72,15 @@ impl AdmissionStore {
     /// A candidate slot may have been released or reused. Its caller still
     /// checks the complete original identity before using the observation.
     pub(in crate::basis::room) fn at(&self, slot: Slot) -> Option<&Admission> {
-        match self.entries.get(slot.index())? {
-            AdmissionEntry::Active(admission) => Some(admission),
-            AdmissionEntry::Free { .. } => None,
-        }
+        self.entries.at(slot)
     }
 
     pub(in crate::basis::room) fn get(&self, slot: Slot) -> &Admission {
-        self.at(slot).expect("indexed admission slot is active")
+        &self.entries[slot]
     }
 
     pub(in crate::basis::room) fn get_mut(&mut self, slot: Slot) -> &mut Admission {
-        match &mut self.entries[slot.index()] {
-            AdmissionEntry::Active(admission) => admission,
-            AdmissionEntry::Free { .. } => unreachable!("indexed admission slot is free"),
-        }
+        &mut self.entries[slot]
     }
 
     pub(super) fn prepare(&self, unit: UnitId) -> Result<Insertion, Error> {
@@ -113,26 +91,21 @@ impl AdmissionStore {
 
     /// Observe the next free slot and ordinal without consuming either.
     pub(super) fn available(&self) -> Result<(Slot, AdmissionId), Error> {
-        let slot = self.free.ok_or(Error::Capacity)?;
+        let slot = self.entries.vacant().ok_or(Error::Capacity)?;
         let id = self.next.ok_or(Error::IdentityExhausted)?;
         Ok((slot, id))
     }
 
     /// Consume the position, slot and ordinal from this uninterrupted Turn.
     pub(super) fn insert(&mut self, slot: Slot, position: Insertion, entry: Admission) {
-        let AdmissionEntry::Free { next } = self.entries[slot.index()] else {
-            unreachable!("free chain points to an active admission")
-        };
-        self.free = next;
         self.next = entry.admission.0.checked_add(1).map(AdmissionId);
-        self.entries[slot.index()] = AdmissionEntry::Active(entry);
+        self.entries.insert(slot, entry);
         self.tree.insert(slot, position);
     }
 
     pub(super) fn remove(&mut self, slot: Slot) {
         self.tree.remove(slot);
-        self.entries[slot.index()] = AdmissionEntry::Free { next: self.free };
-        self.free = Some(slot);
+        self.entries.remove(slot);
     }
 }
 

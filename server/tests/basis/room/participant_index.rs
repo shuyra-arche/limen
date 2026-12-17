@@ -92,10 +92,10 @@ fn final_participation_round_can_detach_without_reusing_identity() {
     state.attach(processor).unwrap();
     let original = state.participation(processor).unwrap();
     assert_eq!(original.round, NonZeroU64::MAX);
-    let free = state.participants.free;
+    let free = state.participants.entries.vacant();
     assert_eq!(state.attach(processor), Err(Error::Busy));
     assert_eq!(state.attach(peer), Err(Error::IdentityExhausted));
-    assert_eq!(state.participants.free, free);
+    assert_eq!(state.participants.entries.vacant(), free);
     assert_eq!(state.participants.tree.len(), 1);
 
     assert_eq!(state.begin_detach(original), Ok(None));

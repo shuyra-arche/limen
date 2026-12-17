@@ -5,43 +5,32 @@ use core::cmp::Ordering;
 use super::SignPermit;
 use crate::{
     basis::pend::{HoldingAccess, PendId, WeakGrant},
-    utils::{
-        identity::treaty::Slot,
-        index::{Link, Tree},
+    utils::index::{
+        Link, Tree,
+        slots::{Entry, Slots},
     },
 };
 
 type Grant = WeakGrant<SignPermit>;
 
-enum Entry {
-    Free(Option<Slot>),
-    Grant(Grant),
-}
-
 /// Permanent storage for the Tick's independent founding and derived branches.
 pub struct TickGrants<const G: usize> {
-    entries: [Entry; G],
+    entries: [Entry<Grant>; G],
     links: [Link; G],
 }
 
 impl<const G: usize> TickGrants<G> {
     pub const fn new() -> Self {
         Self {
-            entries: [const { Entry::Free(None) }; G],
+            entries: [const { Entry::EMPTY }; G],
             links: [Link::EMPTY; G],
         }
     }
 
     pub(super) fn index(&'static mut self) -> GrantIndex {
-        let mut free = None;
-        for (i, entry) in self.entries.iter_mut().enumerate().rev() {
-            *entry = Entry::Free(free);
-            free = Some(Slot::new(i).expect("representable grant position"));
-        }
         GrantIndex {
-            entries: &mut self.entries,
+            entries: Slots::new(&mut self.entries),
             tree: Tree::new(&mut self.links),
-            free,
             after: None,
         }
     }
@@ -54,22 +43,14 @@ impl<const G: usize> Default for TickGrants<G> {
 }
 
 pub(super) struct GrantIndex {
-    entries: &'static mut [Entry],
+    entries: Slots<Grant>,
     tree: Tree,
-    free: Option<Slot>,
     after: Option<PendId>,
 }
 
 impl GrantIndex {
-    fn grant(&self, slot: Slot) -> Grant {
-        match self.entries[slot.index()] {
-            Entry::Grant(grant) => grant,
-            Entry::Free(_) => unreachable!("indexed grant"),
-        }
-    }
-
     pub(super) fn has_capacity(&self) -> bool {
-        self.free.is_some()
+        self.entries.vacant().is_some()
     }
 
     pub(super) fn len(&self) -> usize {
@@ -86,14 +67,10 @@ impl GrantIndex {
         let grant = WeakGrant::new(holding);
         let insert = self
             .tree
-            .prepare(|s| grant.id().cmp(&self.grant(s).id()))
+            .prepare(|s| grant.id().cmp(&self.entries[s].id()))
             .expect("distinct grant generation");
-        let slot = self.free.expect("prepaid grant position");
-        let Entry::Free(next) = self.entries[slot.index()] else {
-            unreachable!("free grant position")
-        };
-        self.free = next;
-        self.entries[slot.index()] = Entry::Grant(grant);
+        let slot = self.entries.vacant().expect("prepaid grant position");
+        self.entries.insert(slot, grant);
         self.tree.insert(slot, insert);
     }
 
@@ -102,7 +79,7 @@ impl GrantIndex {
     pub(super) fn candidate(&mut self) -> Option<Grant> {
         let next = self.after.and_then(|cursor| {
             self.tree.lower_bound(|s| {
-                if cursor < self.grant(s).id() {
+                if cursor < self.entries[s].id() {
                     Ordering::Less
                 } else {
                     Ordering::Greater
@@ -110,21 +87,20 @@ impl GrantIndex {
             })
         });
         let slot = next.or_else(|| self.tree.first())?;
-        let grant = self.grant(slot);
+        let grant = self.entries[slot];
         self.after = Some(grant.id());
         Some(grant)
     }
 
     pub(super) fn remove(&mut self, original: Grant) -> bool {
-        let Some(slot) = self.tree.find(|s| original.id().cmp(&self.grant(s).id())) else {
+        let Some(slot) = self.tree.find(|s| original.id().cmp(&self.entries[s].id())) else {
             return false;
         };
-        if self.grant(slot) != original {
+        if self.entries[slot] != original {
             return false;
         }
         self.tree.remove(slot);
-        self.entries[slot.index()] = Entry::Free(self.free);
-        self.free = Some(slot);
+        self.entries.remove(slot);
         true
     }
 }

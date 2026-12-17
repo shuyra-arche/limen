@@ -201,10 +201,10 @@ impl DeckLocator {
             return Err(Error::Shut);
         }
         let count = nest.seats.checked_add(1).ok_or(Error::Exhausted)?;
-        let index = &mut state.decks.index;
-        let deck = index
+        let deck = state
+            .decks
             .records
-            .get_mut(index.key(self.deck()))
+            .get_mut(self.deck().directory_position())
             .ok_or(Error::Gone)?;
         if deck.phase() != Phase::Living {
             return Err(Error::Shut);
@@ -275,8 +275,11 @@ impl Seat {
         let id = self.deck();
         let nest = state.entry.get_mut(id.nest())?;
         let count = nest.seats.checked_sub(1).ok_or(Error::State)?;
-        let index = &mut state.decks.index;
-        let deck = index.records.get_mut(index.key(id)).ok_or(Error::Gone)?;
+        let deck = state
+            .decks
+            .records
+            .get_mut(id.directory_position())
+            .ok_or(Error::Gone)?;
         if !deck.has_units() {
             return Err(Error::State);
         }

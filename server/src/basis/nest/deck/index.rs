@@ -1,6 +1,6 @@
 //! Generational Deck slots and original index placement.
-use super::{Deck, DeckGate, DeckId, Error, NestId};
-use crate::utils::identity::treaty::{Entry, GenerationTable, Key, ReserveError, Slot};
+use super::{Deck, DeckGate, DeckId, Decks, Error, NestId};
+use crate::utils::identity::treaty::{Entry, Key, ReserveError, Slot};
 
 pub struct DeckStorage<const N: usize> {
     pub(super) records: [Entry<Deck>; N],
@@ -18,30 +18,16 @@ impl<const N: usize> Default for DeckStorage<N> {
     }
 }
 
-pub(super) struct DeckIndex {
-    pub(super) records: GenerationTable<'static, usize, Deck>,
-    pub(super) live: usize,
-    pub(super) cursor: usize,
-}
-impl DeckIndex {
-    pub(super) fn new<const N: usize>(storage: &'static mut DeckStorage<N>) -> Result<Self, Error> {
-        let scope = core::ptr::from_ref(storage).addr();
-        Ok(Self {
-            records: GenerationTable::new(scope, &mut storage.records)
-                .map_err(|_| Error::Capacity)?,
-            live: 0,
-            cursor: 0,
-        })
-    }
+impl Decks {
     pub(super) fn next_id(&self, nest: NestId) -> Result<DeckId, Error> {
         let key = self.records.next_key().map_err(|error| match error {
             ReserveError::IdentityExhausted => Error::Exhausted,
             _ => Error::Capacity,
         })?;
-        Ok(DeckId::at(nest, Key::new((), key.slot(), key.generation())))
+        Ok(DeckId::at(nest, key))
     }
     pub(super) fn publish(&mut self, id: DeckId, custody: Option<Slot>) {
-        let key = self.key(id);
+        let key = id.directory_position();
         let reservation = self.records.reserve().expect("preflighted Deck");
         assert_eq!(reservation.key(), key);
         assert!(
@@ -59,20 +45,10 @@ impl DeckIndex {
         );
         self.live += 1;
     }
-    pub(super) fn publish_empty(&mut self, id: DeckId) {
-        self.publish(id, None);
-    }
-    pub(super) fn settle(&mut self, key: Key<usize>) {
+    pub(super) fn release(&mut self, key: Key<()>) {
         self.records.detach(key).expect("original withdrawn Deck");
         let (done, _) = self.records.reclaim(key).expect("detached Deck");
         self.records.release(done).expect("original Deck slot");
         self.live -= 1;
-    }
-    pub(super) fn is_empty(&self) -> bool {
-        self.live == 0
-    }
-    pub(super) fn key(&self, id: DeckId) -> Key<usize> {
-        let key = id.directory_position();
-        Key::new(self.records.scope(), key.slot(), key.generation())
     }
 }

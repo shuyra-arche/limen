@@ -4,7 +4,10 @@ use core::cmp::Ordering;
 use super::{Error, Lifecycle, Pool, PoolState, Record, UnitId};
 use crate::utils::{
     identity::treaty::Slot,
-    index::{Link, Tree},
+    index::{
+        Link, Tree,
+        slots::{Entry, Slots},
+    },
 };
 
 /// Creation identities are historical values. Neither role grants authority
@@ -23,21 +26,16 @@ pub struct MemberPage {
     pub has_more: bool,
 }
 
-enum Edge {
-    Free(Option<Slot>),
-    Member(UnitId),
-}
-
 /// Resident index for one supervisor slot, reusable across its generations.
 pub struct MemberStorage<const N: usize> {
-    edges: [Edge; N],
+    edges: [Entry<UnitId>; N],
     links: [Link; N],
 }
 
 impl<const N: usize> MemberStorage<N> {
     pub const fn new() -> Self {
         Self {
-            edges: [const { Edge::Free(None) }; N],
+            edges: [const { Entry::EMPTY }; N],
             links: [Link::EMPTY; N],
         }
     }
@@ -63,38 +61,17 @@ impl<Binding, Material> Record<Binding, Material> {
         {
             return Err(storage);
         }
-        let mut free = None;
-        for (i, edge) in storage.edges.iter_mut().enumerate().rev() {
-            *edge = Edge::Free(free);
-            free = Slot::new(i);
-        }
-        self.members = Members::Supplied(MemberIndex {
+        self.members = Members::Supplied {
             tree: Tree::new(&mut storage.links),
-            edges: &mut storage.edges,
-            free,
-        });
+            edges: Slots::new(&mut storage.edges),
+        };
         Ok(())
-    }
-}
-
-pub(super) struct MemberIndex {
-    tree: Tree,
-    edges: &'static mut [Edge],
-    free: Option<Slot>,
-}
-
-impl MemberIndex {
-    fn id(&self, slot: Slot) -> UnitId {
-        match self.edges[slot.index()] {
-            Edge::Member(id) => id,
-            Edge::Free(_) => unreachable!("indexed member"),
-        }
     }
 }
 
 pub(super) enum Members {
     Inline(Option<UnitId>),
-    Supplied(MemberIndex),
+    Supplied { tree: Tree, edges: Slots<UnitId> },
 }
 
 fn compare(left: UnitId, right: UnitId) -> Ordering {
@@ -109,39 +86,32 @@ impl Members {
     pub(super) fn first(&self) -> Option<UnitId> {
         match self {
             Self::Inline(id) => *id,
-            Self::Supplied(index) => index.tree.first().map(|slot| index.id(slot)),
+            Self::Supplied { tree, edges } => tree.first().map(|slot| edges[slot]),
         }
     }
 
     pub(super) fn is_empty(&self) -> bool {
         match self {
             Self::Inline(id) => id.is_none(),
-            Self::Supplied(index) => index.tree.is_empty(),
+            Self::Supplied { tree, .. } => tree.is_empty(),
         }
     }
 
     pub(super) fn has_capacity(&self) -> bool {
         match self {
             Self::Inline(id) => id.is_none(),
-            Self::Supplied(index) => index.free.is_some(),
+            Self::Supplied { edges, .. } => edges.vacant().is_some(),
         }
     }
 
     pub(super) fn insert(&mut self, id: UnitId) {
         match self {
             Self::Inline(slot) => assert!(slot.replace(id).is_none()),
-            Self::Supplied(index) => {
-                let slot = index.free.expect("prepaid member edge");
-                let insertion = index
-                    .tree
-                    .prepare(|s| compare(id, index.id(s)))
-                    .expect("new child");
-                let Edge::Free(next) = index.edges[slot.index()] else {
-                    unreachable!("free edge")
-                };
-                index.edges[slot.index()] = Edge::Member(id);
-                index.free = next;
-                index.tree.insert(slot, insertion);
+            Self::Supplied { tree, edges } => {
+                let slot = edges.vacant().expect("prepaid member edge");
+                let insertion = tree.prepare(|s| compare(id, edges[s])).expect("new child");
+                edges.insert(slot, id);
+                tree.insert(slot, insertion);
             }
         }
     }
@@ -149,14 +119,12 @@ impl Members {
     pub(super) fn remove(&mut self, id: UnitId) {
         match self {
             Self::Inline(slot) => assert_eq!(slot.take(), Some(id)),
-            Self::Supplied(index) => {
-                let slot = index
-                    .tree
-                    .find(|s| compare(id, index.id(s)))
+            Self::Supplied { tree, edges } => {
+                let slot = tree
+                    .find(|s| compare(id, edges[s]))
                     .expect("original direct edge");
-                index.tree.remove(slot);
-                index.edges[slot.index()] = Edge::Free(index.free);
-                index.free = Some(slot);
+                tree.remove(slot);
+                assert_eq!(edges.remove(slot), id);
             }
         }
     }
@@ -179,11 +147,11 @@ impl Members {
                     has_more: false,
                 })
             }
-            Self::Supplied(index) => {
+            Self::Supplied { tree, edges } => {
                 let mut next = match after {
-                    None => index.tree.first(),
-                    Some(cursor) => index.tree.lower_bound(|s| {
-                        if compare(cursor, index.id(s)).is_lt() {
+                    None => tree.first(),
+                    Some(cursor) => tree.lower_bound(|s| {
+                        if compare(cursor, edges[s]).is_lt() {
                             Ordering::Less
                         } else {
                             Ordering::Greater
@@ -193,9 +161,9 @@ impl Members {
                 let mut count = 0;
                 for item in output {
                     let Some(slot) = next else { break };
-                    *item = Some(index.id(slot));
+                    *item = Some(edges[slot]);
                     count += 1;
-                    next = index.tree.successor(slot);
+                    next = tree.successor(slot);
                 }
                 Ok(MemberPage {
                     count,

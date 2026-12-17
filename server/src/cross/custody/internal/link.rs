@@ -581,7 +581,8 @@ fn shared_associations<'state>(
     qualification: &'static Qualification,
 ) -> Result<impl Iterator<Item = Result<Option<ObservedLink>, Error>> + 'state, Error> {
     Ok(state.deck_links(deck)?.map(move |(_, original)| {
-        if original.id.source().qualification() != qualification.id() || original.grant.is_some() {
+        if original.id.source().qualification() != qualification.id() || original.grant().is_some()
+        {
             return Err(Error::Scope);
         }
         Ok(Some((original.id, original.stage)))

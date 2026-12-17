@@ -5,7 +5,6 @@ mod gate;
 mod index;
 mod retirement;
 use gate::DeckGate;
-use index::DeckIndex;
 pub use index::DeckStorage;
 pub(crate) mod link;
 pub(in crate::basis) use authority::{DeriveSeal, FoundingSeal, IssueSeal};
@@ -16,8 +15,9 @@ pub use seat::MemberStorage;
 pub(crate) use seat::{PreparedSeat, Seat};
 
 use super::{DeckId, Error, NestId, NestLocator, NestStorage, Phase, State};
-use crate::utils::identity::treaty::{Key, Slot};
+use crate::utils::identity::treaty::{GenerationTable, Key, Slot};
 use crate::utils::index::list::Members;
+use crate::utils::index::slots::Slots;
 use crate::utils::sync::treaty::{TurnAccess, TurnLock};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -43,8 +43,10 @@ impl CustodyPosition {
 }
 
 pub(super) struct Decks {
-    index: DeckIndex,
-    links: link::Links,
+    records: GenerationTable<'static, (), Deck>,
+    live: usize,
+    cursor: usize,
+    links: Slots<link::Link>,
     members: Option<seat::Members>,
 }
 
@@ -53,15 +55,20 @@ impl Decks {
         decks: &'static mut DeckStorage<C>,
         links: &'static mut LinkStorage<A>,
     ) -> Result<Self, Error> {
+        if A != 0 && Slot::new(A - 1).is_none() {
+            return Err(Error::Capacity);
+        }
         Ok(Self {
-            index: DeckIndex::new(decks)?,
-            links: link::Links::new(links)?,
+            records: GenerationTable::new((), &mut decks.records).map_err(|_| Error::Capacity)?,
+            live: 0,
+            cursor: 0,
+            links: Slots::new(&mut links.0),
             members: None,
         })
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.index.is_empty()
+        self.live == 0
     }
 }
 
@@ -124,14 +131,18 @@ impl super::State {
 
     pub(crate) fn deck(&self, id: DeckId) -> Result<&Deck, Error> {
         self.nest(id.nest())?;
-        let key = self.decks.index.key(id);
-        self.decks.index.records.get(key).ok_or(Error::Gone)
+        self.decks
+            .records
+            .get(id.directory_position())
+            .ok_or(Error::Gone)
     }
 
     pub(super) fn deck_mut(&mut self, id: DeckId) -> Result<&mut Deck, Error> {
         self.nest(id.nest())?;
-        let key = self.decks.index.key(id);
-        self.decks.index.records.get_mut(key).ok_or(Error::Gone)
+        self.decks
+            .records
+            .get_mut(id.directory_position())
+            .ok_or(Error::Gone)
     }
     pub(crate) fn custody_position(&self, id: DeckId) -> Result<Option<CustodyPosition>, Error> {
         Ok(self
@@ -143,19 +154,19 @@ impl super::State {
         if self.nest(nest)?.phase != Phase::Living {
             return Err(Error::Shut);
         }
-        self.decks.index.next_id(nest)
+        self.decks.next_id(nest)
     }
     pub(crate) fn publish_deck(&mut self, id: DeckId, slot: Slot) {
-        self.decks.index.publish(id, Some(slot));
+        self.decks.publish(id, Some(slot));
     }
     // The candidate may belong to a not-yet-published Nest. Publication
     // is performed in the original joint construction commit.
     pub(crate) fn next_deck(&self, nest: NestId) -> Result<DeckId, Error> {
-        self.decks.index.next_id(nest)
+        self.decks.next_id(nest)
     }
 
     pub(super) fn publish_empty_deck(&mut self, id: DeckId) {
-        self.decks.index.publish_empty(id);
+        self.decks.publish(id, None);
     }
 }
 impl NestStorage {

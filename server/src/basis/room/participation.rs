@@ -1,11 +1,14 @@
 //! Participant identity, independent admission gate and exact reverse occupancy.
 
-use core::{mem, num::NonZeroU64};
+use core::num::NonZeroU64;
 
 use {
     crate::utils::{
         identity::treaty::Slot,
-        index::{Link, Tree},
+        index::{
+            Link, Tree,
+            slots::{Entry, Slots},
+        },
     },
     metal::processor::treaty::{DispatchError, DispatchSet, ProcessorId},
 };
@@ -72,14 +75,9 @@ impl Participant {
     }
 }
 
-enum ParticipantEntry {
-    Free { next: Option<Slot> },
-    Active(Participant),
-}
-
 /// Stable, caller-supplied storage for participants and their ProcessorId index.
 pub struct Participants<const CAPACITY: usize> {
-    entries: [ParticipantEntry; CAPACITY],
+    entries: [Entry<Participant>; CAPACITY],
     links: [Link; CAPACITY],
     next_round: Option<NonZeroU64>,
 }
@@ -87,7 +85,7 @@ pub struct Participants<const CAPACITY: usize> {
 impl<const CAPACITY: usize> Participants<CAPACITY> {
     pub const fn new() -> Self {
         Self {
-            entries: [const { ParticipantEntry::Free { next: None } }; CAPACITY],
+            entries: [const { Entry::EMPTY }; CAPACITY],
             links: [Link::EMPTY; CAPACITY],
             next_round: Some(NonZeroU64::MIN),
         }
@@ -99,21 +97,14 @@ impl<const CAPACITY: usize> Participants<CAPACITY> {
             && self
                 .entries
                 .iter()
-                .all(|entry| matches!(entry, ParticipantEntry::Free { .. }))
+                .all(|entry| matches!(entry, Entry::Free(_)))
             && self.links.iter().all(|link| *link == Link::EMPTY)
     }
 
     pub(super) fn establish(&'static mut self) -> ParticipantStore {
-        let mut free = None;
-        for (index, entry) in self.entries.iter_mut().enumerate().rev() {
-            let slot = Slot::new(index).expect("participant capacity checked");
-            *entry = ParticipantEntry::Free { next: free };
-            free = Some(slot);
-        }
         ParticipantStore {
-            entries: &mut self.entries,
+            entries: Slots::new(&mut self.entries),
             tree: Tree::new(&mut self.links),
-            free,
             next_round: &mut self.next_round,
         }
     }
@@ -126,36 +117,28 @@ impl<const CAPACITY: usize> Default for Participants<CAPACITY> {
 }
 
 pub(super) struct ParticipantStore {
-    entries: &'static mut [ParticipantEntry],
+    entries: Slots<Participant>,
     tree: Tree,
-    free: Option<Slot>,
     next_round: &'static mut Option<NonZeroU64>,
 }
 
 impl ParticipantStore {
     fn get(&self, slot: Slot) -> &Participant {
-        match &self.entries[slot.index()] {
-            ParticipantEntry::Active(participant) => participant,
-            ParticipantEntry::Free { .. } => unreachable!("indexed participant slot is free"),
-        }
+        &self.entries[slot]
     }
 
     pub(super) fn original(&self, id: ParticipationId) -> Result<&Participant, Error> {
-        match self.entries.get(id.slot.index()) {
-            Some(ParticipantEntry::Active(participant)) if participant.round == id.round => {
-                Ok(participant)
-            }
-            _ => Err(Error::Gone),
-        }
+        self.entries
+            .at(id.slot)
+            .filter(|p| p.round == id.round)
+            .ok_or(Error::Gone)
     }
 
     pub(super) fn original_mut(&mut self, id: ParticipationId) -> Result<&mut Participant, Error> {
-        match self.entries.get_mut(id.slot.index()) {
-            Some(ParticipantEntry::Active(participant)) if participant.round == id.round => {
-                Ok(participant)
-            }
-            _ => Err(Error::Gone),
-        }
+        self.entries
+            .at_mut(id.slot)
+            .filter(|p| p.round == id.round)
+            .ok_or(Error::Gone)
     }
 
     /// Remove only the exact round and return its slot to the prepaid free chain.
@@ -164,16 +147,7 @@ impl ParticipantStore {
         // round establishes membership without a second ProcessorId search.
         self.original(id).expect("original participant");
         self.tree.remove(id.slot);
-        let next = self.free;
-        let entry = mem::replace(
-            &mut self.entries[id.slot.index()],
-            ParticipantEntry::Free { next },
-        );
-        self.free = Some(id.slot);
-        match entry {
-            ParticipantEntry::Active(participant) => participant,
-            ParticipantEntry::Free { .. } => unreachable!("removed participant was active"),
-        }
+        self.entries.remove(id.slot)
     }
 }
 
@@ -207,7 +181,7 @@ impl RoomState {
         {
             return Err(Error::Busy);
         }
-        let slot = self.participants.free.ok_or(Error::Capacity)?;
+        let slot = self.participants.entries.vacant().ok_or(Error::Capacity)?;
         let round = (*self.participants.next_round).ok_or(Error::IdentityExhausted)?;
         Ok(ParticipationId { slot, round })
     }
@@ -215,8 +189,6 @@ impl RoomState {
     pub(super) fn install_participant(&mut self, id: ParticipationId, participant: Participant) {
         debug_assert_eq!(*self.participants.next_round, Some(id.round));
         debug_assert_eq!(participant.round, id.round);
-        let slot = self.participants.free.expect("preflight participant slot");
-        assert_eq!(slot, id.slot);
         let position = self
             .participants
             .tree
@@ -227,14 +199,8 @@ impl RoomState {
                     .cmp(&self.participants.get(other).processor.get())
             })
             .expect("preflight unique ProcessorId");
-        let next = match &self.participants.entries[slot.index()] {
-            ParticipantEntry::Free { next } => *next,
-            ParticipantEntry::Active(_) => unreachable!("free chain points to active participant"),
-        };
-
-        self.participants.free = next;
-        self.participants.entries[slot.index()] = ParticipantEntry::Active(participant);
-        self.participants.tree.insert(slot, position);
+        self.participants.entries.insert(id.slot, participant);
+        self.participants.tree.insert(id.slot, position);
         *self.participants.next_round = id.round.checked_add(1);
         self.notify_dispatchers();
     }
