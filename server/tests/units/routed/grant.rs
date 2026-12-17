@@ -365,7 +365,7 @@ fn race(
     depart_local(exec, receiver);
     admission::submit(units, room, sender).unwrap();
     depart_local(exec, sender);
-    let mut busy = false;
+    let mut revoke_busy = false;
     let mut compete = || match other {
         Competitor::Cancel => serve_receiver(),
         Competitor::Exit => ending::finish_end(units, room, receiver).unwrap(),
@@ -374,7 +374,7 @@ fn race(
             Err(pend::Error::Acquire(TurnAcquireError::Busy))
                 if matches!(order, Order::Concurrent) =>
             {
-                busy = true
+                revoke_busy = true
             }
             Err(err) => panic!("unexpected revocation {err:?}"),
         },
@@ -427,14 +427,24 @@ fn race(
         ending::finish_end(units, room, unit).unwrap();
     }
     let refusal = if other == Competitor::Revoke { 2 } else { 3 };
-    let delivered = match units.reap(sender).unwrap() {
-        End::Returned { value } if value == (DONE | 1) => true,
-        End::Returned { value } if value == (REJECTED | refusal) => false,
+    // A racing revoke can occupy the exact Pend during authority discovery.
+    // Busy is a terminal rejection for this sequence. It must have no effect
+    // on the destination, the original holding or the delivery directory.
+    const BUSY: u64 = 12;
+    let (delivered, grant_busy) = match units.reap(sender).unwrap() {
+        End::Returned { value } if value == (DONE | 1) => (true, false),
+        End::Returned { value } if value == (REJECTED | refusal) => (false, false),
+        End::Returned { value }
+            if value == (REJECTED | BUSY)
+                && matches!((other, order), (Competitor::Revoke, Order::Concurrent)) =>
+        {
+            (false, true)
+        }
         end => panic!("unexpected Grant result {end:?}"),
     };
     match order {
         Order::BeforeGrant => assert!(!delivered),
-        Order::Concurrent => assert!(!busy || delivered),
+        Order::Concurrent => assert!(!revoke_busy || delivered || grant_busy),
         Order::AfterGrant => assert!(delivered),
     }
     let result = match other {
@@ -463,7 +473,9 @@ fn race(
         Order::Concurrent => "concurrent ",
         Order::AfterGrant => "after ",
     });
-    write(if delivered {
+    write(if grant_busy {
+        "delivered=0 busy=1\n"
+    } else if delivered {
         "delivered=1\n"
     } else {
         "delivered=0\n"
