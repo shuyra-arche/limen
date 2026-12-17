@@ -392,10 +392,14 @@ fn construct(
     };
     let tables = unsafe {
         if let Some(region) = early_tables {
-            let tables =
-                ptr::with_exposed_provenance_mut::<Tables>(region.physical.start().get() as usize);
-            tables.write(Tables::empty());
-            &mut *tables
+            assert_eq!(
+                region.physical.length().get(),
+                core::mem::size_of::<Tables>() as u64
+            );
+            let storage = ptr::with_exposed_provenance_mut::<MaybeUninit<Tables>>(
+                region.physical.start().get() as usize,
+            );
+            Tables::initialize(&mut *storage)
         } else {
             &mut *(&raw mut EARLY)
         }
