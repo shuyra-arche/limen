@@ -3,6 +3,7 @@
 use crate::utils::identity::treaty::{Generation, Key, LocalPosition, Slot};
 
 use super::{Error, Message, QueueId};
+use crate::utils::index::list::{Fifo, Neighbours};
 
 type Position = LocalPosition<PositionState>;
 
@@ -13,16 +14,14 @@ enum PositionState {
 }
 
 struct Entry {
-    previous: Option<Slot>,
-    next: Option<Slot>,
+    links: Neighbours<Slot>,
     message: Message,
 }
 
 pub(super) struct Positions<const N: usize> {
     entries: [Position; N],
     free: Option<Slot>,
-    first: Option<Slot>,
-    last: Option<Slot>,
+    order: Fifo<Slot>,
 }
 
 impl<const N: usize> Positions<N> {
@@ -36,8 +35,7 @@ impl<const N: usize> Positions<N> {
                 }
             }; N],
             free: None,
-            first: None,
-            last: None,
+            order: Fifo::new(),
         }
     }
 
@@ -52,7 +50,7 @@ impl<const N: usize> Positions<N> {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.first.is_none() && self.last.is_none()
+        self.order.is_empty()
     }
 
     pub(super) fn candidate(&self) -> Result<Option<(Slot, Generation)>, Error> {
@@ -75,32 +73,19 @@ impl<const N: usize> Positions<N> {
 
     pub(super) fn append(&mut self, slot: Slot, generation: Generation, message: Message) {
         assert_eq!(self.free, Some(slot));
-        let position = &mut self.entries[slot.index()];
-        let PositionState::Free { next } = position.state else {
+        let PositionState::Free { next } = self.entries[slot.index()].state else {
             unreachable!("original free position");
         };
-        let previous = self.last;
-        position.advance(
+        let links = self.order.append(&mut self.entries, slot, Self::links);
+        self.entries[slot.index()].advance(
             generation,
-            PositionState::Occupied(Entry {
-                previous,
-                next: None,
-                message,
-            }),
+            PositionState::Occupied(Entry { links, message }),
         );
         self.free = next;
-        self.last = Some(slot);
-        if let Some(previous) = previous {
-            let tail = self.occupied_mut(previous);
-            assert!(tail.next.is_none());
-            tail.next = Some(slot);
-        } else {
-            assert!(self.first.replace(slot).is_none());
-        }
     }
 
     pub(super) fn front(&self, id: QueueId) -> Option<Key<QueueId>> {
-        self.first.map(|slot| self.key(id, slot))
+        self.order.first().map(|slot| self.key(id, slot))
     }
 
     fn key(&self, id: QueueId, slot: Slot) -> Key<QueueId> {
@@ -134,11 +119,15 @@ impl<const N: usize> Positions<N> {
         }
     }
 
-    fn occupied_mut(&mut self, slot: Slot) -> &mut Entry {
-        let PositionState::Occupied(entry) = &mut self.entries[slot.index()].state else {
+    fn occupied_mut(bank: &mut [Position; N], slot: Slot) -> &mut Entry {
+        let PositionState::Occupied(entry) = &mut bank[slot.index()].state else {
             unreachable!("original FIFO member");
         };
         entry
+    }
+
+    fn links(bank: &mut [Position; N], slot: Slot) -> &mut Neighbours<Slot> {
+        &mut Self::occupied_mut(bank, slot).links
     }
 
     pub(super) fn get(&self, key: Key<QueueId>) -> Result<&Message, Error> {
@@ -151,30 +140,15 @@ impl<const N: usize> Positions<N> {
             self.entries[key.slot().index()].generation,
             Some(key.generation())
         );
-        &mut self.occupied_mut(key.slot()).message
+        &mut Self::occupied_mut(&mut self.entries, key.slot()).message
     }
 
     /// Unlink the exact original position without moving any other message.
     pub(super) fn remove(&mut self, key: Key<QueueId>) -> usize {
         let slot = key.slot();
         let original = self.original(key).expect("original FIFO position");
-        let (previous, next, bytes) = (original.previous, original.next, original.message.length());
-        if let Some(previous) = previous {
-            let predecessor = self.occupied_mut(previous);
-            assert_eq!(predecessor.next, Some(slot));
-            predecessor.next = next;
-        } else {
-            assert_eq!(self.first, Some(slot));
-            self.first = next;
-        }
-        if let Some(next) = next {
-            let successor = self.occupied_mut(next);
-            assert_eq!(successor.previous, Some(slot));
-            successor.previous = previous;
-        } else {
-            assert_eq!(self.last, Some(slot));
-            self.last = previous;
-        }
+        let bytes = original.message.length();
+        self.order.unlink(&mut self.entries, slot, Self::links);
         self.entries[slot.index()].state = if key.generation().exhausted() {
             PositionState::Retired
         } else {

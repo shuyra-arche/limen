@@ -17,6 +17,7 @@ pub(crate) use seat::{PreparedSeat, Seat};
 
 use super::{DeckId, Error, NestId, NestLocator, NestStorage, Phase, State};
 use crate::utils::identity::treaty::{Key, Slot};
+use crate::utils::index::list::Members;
 use crate::utils::sync::treaty::{TurnAccess, TurnLock};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -74,14 +75,13 @@ impl super::NestLocator<'static> {
 pub(crate) struct Deck {
     custody: Option<Slot>,
     gate: DeckGate,
-    links: usize,
-    link_head: Option<Slot>,
-    pub(super) views: super::view::Members<super::ViewId>,
+    links: Members<Slot>,
+    pub(super) views: Members<Key<()>>,
 }
 
 impl Deck {
     fn check_edges_settled(&self) -> Result<(), Error> {
-        if self.views.len() != 0 || self.links != 0 || self.link_head.is_some() {
+        if self.views.len() != 0 || self.links.len() != 0 {
             return Err(Error::Busy);
         }
         Ok(())
@@ -107,11 +107,8 @@ impl Deck {
     pub(crate) fn view_count(&self) -> usize {
         self.views.len()
     }
-    pub(crate) fn view_head(&self) -> Option<super::ViewId> {
-        self.views.head()
-    }
     pub(crate) fn link_count(&self) -> usize {
-        self.links
+        self.links.len()
     }
     pub(crate) fn check_custody(&self, slot: Slot) -> Result<(), Error> {
         if self.custody != Some(slot) {
@@ -121,6 +118,10 @@ impl Deck {
     }
 }
 impl super::State {
+    pub(crate) fn deck_view_head(&self, id: DeckId) -> Result<Option<super::ViewId>, Error> {
+        Ok(self.view_index.follow(self.deck(id)?.views.head()))
+    }
+
     pub(crate) fn deck(&self, id: DeckId) -> Result<&Deck, Error> {
         self.nest(id.nest())?;
         let key = self.decks.index.key(id);
@@ -171,8 +172,10 @@ impl NestStorage {
         after: Option<super::ViewId>,
     ) -> Result<Option<super::ViewId>, Error> {
         self.state.acquire(|state| {
-            let head = state.deck(id)?.view_head();
-            let Some(cursor) = after else { return Ok(head) };
+            let deck = state.deck(id)?;
+            let Some(cursor) = after else {
+                return Ok(state.view_index.follow(deck.views.head()));
+            };
             if cursor.deck() != id {
                 return Err(Error::Scope);
             }

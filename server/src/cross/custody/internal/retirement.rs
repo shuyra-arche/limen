@@ -108,7 +108,7 @@ impl Custody<'_, '_> {
         }
         let view = binding
             .state()
-            .acquire(|state| state.deck(id).map(|deck| deck.view_head()))??;
+            .acquire(|state| state.deck_view_head(id))??;
         if let Some(view) = self.payload.work.editing_view().or(view) {
             binding.state().acquire(|state| state.remove_view(view))??;
             unsafe { self.advance_view(view, mode) }?;
@@ -125,7 +125,6 @@ impl Custody<'_, '_> {
             let state = held.access(binding.state()).expect("Nest");
             let current = self.checked_deck(state)?;
             if current.has_units()
-                || current.view_head().is_some()
                 || current.view_count() != 0
                 || state.address().has_deck_exclusions(id)
             {

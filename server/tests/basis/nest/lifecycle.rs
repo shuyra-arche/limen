@@ -1,5 +1,6 @@
-use super::{Members, ViewPhase, ViewStage};
+use super::{ViewPhase, ViewStage};
 use crate::basis::nest::memo::ProjectGate;
+use crate::utils::index::list::Members;
 use std::boxed::Box;
 
 #[test]

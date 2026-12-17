@@ -4,13 +4,12 @@ use core::time::Duration;
 
 use super::{
     Class, DispatchCandidate, Error, FundId, Gate, Occupancy, ParticipationId, Room, RoomState,
-    admission::ready::ReadyList,
     participation::{Participant, ParticipationClass},
 };
 use {
     crate::{
         basis::{nest::LinkId, sign::SignId},
-        utils::identity::treaty::Slot,
+        utils::{identity::treaty::Slot, index::list::Fifo},
     },
     metal::{
         chrono::treaty::Deadline,
@@ -33,7 +32,7 @@ pub(crate) struct Fund {
     periods: Periods,
     admission: Gate,
     admissions: usize,
-    pub(super) ready: ReadyList,
+    pub(super) ready: Fifo<Slot>,
 }
 
 impl Fund {
@@ -94,6 +93,22 @@ pub(crate) enum FundedStack {
     Deadline,
 }
 
+impl super::ParticipantStore {
+    pub(super) fn fund_for(&self, id: FundId) -> Result<&Fund, Error> {
+        self.original(id.participant)?
+            .fund()
+            .filter(|fund| fund.identity() == id)
+            .ok_or(Error::Gone)
+    }
+
+    pub(super) fn fund_for_mut(&mut self, id: FundId) -> Result<&mut Fund, Error> {
+        self.original_mut(id.participant)?
+            .fund_mut()
+            .filter(|fund| fund.identity() == id)
+            .ok_or(Error::Gone)
+    }
+}
+
 impl RoomState {
     pub(crate) fn attach_fund(
         &mut self,
@@ -124,7 +139,7 @@ impl RoomState {
             periods,
             admission: Gate::Opened,
             admissions: 0,
-            ready: ReadyList::new(),
+            ready: Fifo::new(),
         };
         let participant = Participant::new(
             processor,
@@ -136,22 +151,6 @@ impl RoomState {
 
     /// Derive the class from the real funded participant and its original
     /// Period identity, including after the final window is closed.
-    pub(super) fn fund_for(&self, id: FundId) -> Result<&Fund, Error> {
-        self.participants
-            .original(id.participant)?
-            .fund()
-            .filter(|fund| fund.identity() == id)
-            .ok_or(Error::Gone)
-    }
-
-    pub(super) fn fund_for_mut(&mut self, id: FundId) -> Result<&mut Fund, Error> {
-        self.participants
-            .original_mut(id.participant)?
-            .fund_mut()
-            .filter(|fund| fund.identity() == id)
-            .ok_or(Error::Gone)
-    }
-
     pub(crate) fn fund(&self, processor: ProcessorId, id: FundId) -> Result<&Fund, Error> {
         let participant = self.participants.original(id.participant)?;
         if participant.processor != processor {
@@ -164,7 +163,7 @@ impl RoomState {
     }
 
     pub(crate) fn check_funded_admission(&self, id: FundId) -> Result<(), Error> {
-        let fund = self.fund_for(id)?;
+        let fund = self.participants.fund_for(id)?;
         if fund.admission != Gate::Opened || fund.periods.exhausted() {
             return Err(Error::State);
         }
@@ -173,7 +172,7 @@ impl RoomState {
 
     pub(crate) fn begin_fund_detach(&mut self, id: FundId) -> Result<(), Error> {
         // Close new admissions, not the existing execution participation.
-        self.fund_for_mut(id)?.admission = Gate::Closed;
+        self.participants.fund_for_mut(id)?.admission = Gate::Closed;
         Ok(())
     }
 

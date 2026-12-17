@@ -1,5 +1,6 @@
-//! Fixed red-black links shared by the physical and virtual range indices.
+//! Fixed links for resident ranges and intrusive lists.
 
+pub(crate) mod list;
 pub(crate) mod space;
 
 use core::cmp::Ordering;

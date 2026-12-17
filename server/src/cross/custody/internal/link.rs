@@ -521,7 +521,7 @@ impl Association {
             if installed.is_some() && state.deck(self.deck())?.has_units() {
                 return Ok(Gate::Retained);
             }
-            if let Some(id) = editing.or(state.deck(self.deck())?.view_head()) {
+            if let Some(id) = editing.or(state.deck_view_head(self.deck())?) {
                 state.remove_view(id)?;
                 return Ok(Gate::DrainView(id));
             }

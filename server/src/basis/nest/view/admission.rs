@@ -355,7 +355,10 @@ impl DeckLocator {
     ) -> Result<DeckViews<N>, Error> {
         let (count, mut next) = self.state().acquire(|state| {
             let deck = state.deck(self.deck())?;
-            Ok::<_, Error>((deck.view_count(), deck.view_head()))
+            Ok::<_, Error>((
+                deck.view_count(),
+                state.view_index.follow(deck.views.head()),
+            ))
         })??;
         if count > N {
             return Err(Error::Capacity);
@@ -405,7 +408,7 @@ impl<const N: usize> DeckViews<N> {
         if deck.view_count() != self.views.iter().flatten().count() {
             return Err(Error::Busy);
         }
-        let mut next = deck.view_head();
+        let mut next = state.view_index.follow(deck.views.head());
         for candidate in self.views.iter().flatten() {
             if next != Some(candidate.id) {
                 return Err(Error::Busy);

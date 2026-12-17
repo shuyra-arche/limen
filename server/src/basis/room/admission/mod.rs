@@ -186,7 +186,10 @@ impl RoomState {
             },
         );
         if let Class::Funded(id) = class {
-            self.fund_for_mut(id).expect("original Fund").admit();
+            self.participants
+                .fund_for_mut(id)
+                .expect("original Fund")
+                .admit();
         }
         self.enqueue(slot);
         Ok(admission)
@@ -210,7 +213,8 @@ impl RoomState {
         let class = self.admissions.get(slot).class();
         self.admissions.remove(slot);
         if let Class::Funded(id) = class {
-            self.fund_for_mut(id)
+            self.participants
+                .fund_for_mut(id)
                 .expect("original Fund")
                 .release_admission();
         }

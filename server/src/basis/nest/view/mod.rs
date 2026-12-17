@@ -22,8 +22,8 @@ pub(crate) use admission::{
     ViewAdmission,
 };
 use core::ptr;
+pub(super) use index::ViewIndex;
 pub use index::ViewStorage;
-pub(super) use index::{Members, ViewIndex};
 use limen_treaty::model::NestRange;
 
 use super::{NestId, ProtectCompletion, ProtectId, ViewRetirement, memo::Memo};
@@ -481,7 +481,7 @@ impl State {
     /// original views are stable. Walk the paid Deck list under the same Nest
     /// Turn as Unit publication/dispatch, without searching unrelated Memos.
     pub(crate) fn check_shared_dispatch(&mut self, deck: DeckId) -> Result<(), Error> {
-        let mut cursor = self.deck(deck)?.view_head();
+        let mut cursor = self.deck_view_head(deck)?;
         while let Some(id) = cursor {
             let record = self.view_index.original(id)?;
             if record.view.phase() != ViewPhase::Active
@@ -605,7 +605,7 @@ impl NestStorage {
             state.nest(id.nest())?;
             let memo = state.address.memos.original(id)?;
             let Some(cursor) = after else {
-                return Ok(memo.views.head());
+                return Ok(state.view_index.follow(memo.views.head()));
             };
             if cursor.memo() != id {
                 return Err(Error::Scope);

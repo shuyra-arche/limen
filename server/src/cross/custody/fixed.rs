@@ -172,7 +172,7 @@ impl Custody<'_, '_> {
         }
         if let Some(view) = logical
             .state()
-            .acquire(|state| state.deck(deck).map(|deck| deck.view_head()))??
+            .acquire(|state| state.deck_view_head(deck))??
         {
             self.advance_view(view, mode)?;
             return Ok(Progress::Pending);
@@ -191,7 +191,7 @@ impl Custody<'_, '_> {
             if current.has_units() {
                 return Ok(Progress::Pending);
             }
-            if current.view_head().is_some() {
+            if current.view_count() != 0 {
                 return Ok(Progress::Pending);
             }
             let Some(association) = state.sole_link(deck, self.payload.source.id)? else {

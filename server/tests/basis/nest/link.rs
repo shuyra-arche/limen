@@ -1,4 +1,4 @@
-use super::{Entry, Error, Link, LinkId, LinkStorage, Links, Slot, Stage};
+use super::{Entry, Error, LinkId, LinkStorage, Links, Member, Neighbours, Slot, Stage};
 use crate::{
     basis::nest::{DeckId, NestId, PierId, QualificationId},
     utils::identity::treaty::{Generation, Key},
@@ -23,12 +23,11 @@ fn close_rechecks_the_exact_link_before_touching_a_reused_position() {
         generation: Generation::FIRST,
     };
     let install = |id| {
-        Entry::Retained(Link {
+        Entry::Retained(Member {
             id,
             stage: Stage::Attached,
             grant: None,
-            previous: None,
-            next: None,
+            links: Neighbours::EMPTY,
         })
     };
 

@@ -3,7 +3,7 @@
 use super::{
     Error, MemoRetirement, NestId, NestManagement, NestStorage, Phase, SpanId, ViewId,
     region::{RegionStorage, Regions},
-    view::{Members, View},
+    view::View,
 };
 use crate::{
     basis::{
@@ -12,7 +12,7 @@ use crate::{
     },
     utils::{
         identity::treaty::Key,
-        index::{Insertion, space::Ranged},
+        index::{Insertion, list::Members, space::Ranged},
         sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
@@ -185,7 +185,7 @@ pub struct MemoObservation {
 }
 
 pub(crate) struct Memo {
-    pub(super) views: Members<ViewId>,
+    pub(super) views: Members<Key<()>>,
     gate: ProjectGate,
     pub(crate) placement: Placement,
     pub(crate) range: NestRange,
@@ -246,7 +246,7 @@ impl Memo {
         self.gate.begin_removal(self.views.len())
     }
 
-    pub(super) fn settle_view(&mut self, id: ViewId, next: Option<ViewId>) {
+    pub(super) fn settle_view(&mut self, id: Key<()>, next: Option<Key<()>>) {
         self.gate.settle();
         self.views.unlink(id, next);
     }

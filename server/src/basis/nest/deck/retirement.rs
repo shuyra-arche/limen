@@ -25,7 +25,7 @@ impl Decks {
     fn close(&mut self, id: DeckId) -> Result<(), Error> {
         let key = self.index.key(id);
         let deck = self.index.records.get_mut(key).ok_or(Error::Gone)?;
-        self.links.close_all(deck.link_head);
+        self.links.close_all(deck.links.head());
         deck.gate.close();
         Ok(())
     }

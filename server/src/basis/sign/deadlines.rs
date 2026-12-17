@@ -3,6 +3,7 @@
 use core::{num::NonZeroU64, ptr};
 
 use super::{TockId, WaitSetId};
+use crate::utils::index::list::{Fifo, Neighbours};
 
 /// One timed wait in the Sign that issued it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -24,10 +25,7 @@ pub enum Failure {
 #[derive(Clone, Copy)]
 enum Position {
     Scheduled(usize),
-    Due {
-        previous: Option<usize>,
-        next: Option<usize>,
-    },
+    Due(Neighbours<usize>),
 }
 
 struct Entry<Target> {
@@ -57,8 +55,7 @@ pub(crate) struct Deadlines<Target, const CAPACITY: usize> {
     free: Option<usize>,
     heap: [usize; CAPACITY],
     scheduled: usize,
-    first_due: Option<usize>,
-    last_due: Option<usize>,
+    due: Fifo<usize>,
     // One mixed comparator service covers an observation owner and ordinary
     // deadline-only registrations. Keep the binding until the last finite
     // Tock's target accepts settlement.
@@ -106,8 +103,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
             free: None,
             heap: [0; CAPACITY],
             scheduled: 0,
-            first_due: None,
-            last_due: None,
+            due: Fifo::new(),
             owner: None,
         }
     }
@@ -125,7 +121,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     pub(crate) fn check_capacity(&self) -> Result<(), Failure> {
         if self.free.is_some() || self.unused < CAPACITY {
             Ok(())
-        } else if CAPACITY != 0 && self.scheduled == 0 && self.first_due.is_none() {
+        } else if CAPACITY != 0 && self.scheduled == 0 && self.due.is_empty() {
             Err(Failure::IdentityExhausted)
         } else {
             Err(Failure::Capacity)
@@ -245,7 +241,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     }
 
     pub(crate) fn due(&self) -> Option<(DeadlineId, Target, u64)> {
-        let slot = self.first_due?;
+        let slot = self.due.first()?;
         let Slot::Armed { generation, entry } = &self.slots[slot] else {
             unreachable!("original Due deadline slot");
         };
@@ -266,7 +262,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         target: Target,
     ) -> Result<(), Failure> {
         match self.original(id, target)? {
-            Position::Due { .. } => Ok(()),
+            Position::Due(_) => Ok(()),
             Position::Scheduled(_) => Err(Failure::NotDue),
         }
     }
@@ -274,7 +270,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     /// Move a still-unsettled candidate behind the other Due candidates.
     pub(crate) fn rotate_due(&mut self, id: DeadlineId, target: Target) -> Result<(), Failure> {
         self.check_due(id, target)?;
-        if self.last_due != Some(id.slot) {
+        if self.due.last() != Some(id.slot) {
             self.unlink_due(id.slot);
             self.append_due(id.slot);
         }
@@ -306,7 +302,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     pub(crate) fn withdraw(&mut self, id: DeadlineId, target: Target) -> Result<(), Failure> {
         match self.original(id, target)? {
             Position::Scheduled(_) => self.unarm(id, target),
-            Position::Due { .. } => self.retire_due(id, target),
+            Position::Due(_) => self.retire_due(id, target),
         }
     }
 
@@ -407,46 +403,28 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         slot
     }
 
-    fn append_due(&mut self, slot: usize) {
-        let previous = self.last_due.replace(slot);
-        self.entry_mut(slot).position = Position::Due {
-            previous,
-            next: None,
+    fn due_links(slots: &mut [Slot<Target>; CAPACITY], slot: usize) -> &mut Neighbours<usize> {
+        let Slot::Armed {
+            entry:
+                Entry {
+                    position: Position::Due(links),
+                    ..
+                },
+            ..
+        } = &mut slots[slot]
+        else {
+            unreachable!("original Due member");
         };
-        if let Some(previous) = previous {
-            self.set_due_next(previous, Some(slot));
-        } else {
-            self.first_due = Some(slot);
-        }
+        links
+    }
+
+    fn append_due(&mut self, slot: usize) {
+        let links = self.due.append(&mut self.slots, slot, Self::due_links);
+        self.entry_mut(slot).position = Position::Due(links);
     }
 
     fn unlink_due(&mut self, slot: usize) {
-        let Position::Due { previous, next } = self.entry(slot).position else {
-            unreachable!("original Due member");
-        };
-        if let Some(previous) = previous {
-            self.set_due_next(previous, next);
-        } else {
-            self.first_due = next;
-        }
-        if let Some(next) = next {
-            let Position::Due {
-                previous: former, ..
-            } = &mut self.entry_mut(next).position
-            else {
-                unreachable!("original next Due member");
-            };
-            *former = previous;
-        } else {
-            self.last_due = previous;
-        }
-    }
-
-    fn set_due_next(&mut self, slot: usize, successor: Option<usize>) {
-        let Position::Due { next, .. } = &mut self.entry_mut(slot).position else {
-            unreachable!("original previous Due member");
-        };
-        *next = successor;
+        self.due.unlink(&mut self.slots, slot, Self::due_links);
     }
 }
 

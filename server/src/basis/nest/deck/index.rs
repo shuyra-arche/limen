@@ -51,9 +51,8 @@ impl DeckIndex {
                     Deck {
                         custody,
                         gate: DeckGate::new(),
-                        links: 0,
-                        link_head: None,
-                        views: crate::basis::nest::view::Members::new(),
+                        links: super::Members::new(),
+                        views: super::Members::new(),
                     }
                 )
                 .is_ok()
