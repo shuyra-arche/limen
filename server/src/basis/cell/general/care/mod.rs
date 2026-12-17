@@ -139,9 +139,7 @@ impl CellStorage {
         id: CareId,
     ) -> Result<Maintained<'a>, Error> {
         let state = held.access(&self.0).expect("original Cell");
-        if core::ptr::from_ref(self).addr() != id.cell.slot
-            || state.generation != Some(id.cell.generation)
-        {
+        if !id.cell.names_storage(self) || state.generation != Some(id.cell.generation) {
             return Err(Error::Scope);
         }
         let slot = state.general_mut()?;
@@ -350,9 +348,7 @@ impl CellLocator {
         held: &mut TurnAccess<'_>,
     ) -> Result<Option<(CareId, CarePhase)>, Error> {
         let state = held.access(&self.slot.0).expect("original Cell");
-        if core::ptr::from_ref(self.slot).addr() != self.id.slot
-            || state.generation != Some(self.id.generation)
-        {
+        if !self.id.names_storage(self.slot) || state.generation != Some(self.id.generation) {
             return Err(Error::Scope);
         }
         let slot = state.general()?;

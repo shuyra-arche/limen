@@ -375,12 +375,12 @@ fn wrong_slot_kind_rejects_publication_without_consuming_identity() {
     plan.acquire(TurnMode::Fast, |held| {
         assert!(matches!(ordinary.preflight_table(held), Err(Error::Scope)));
         assert!(matches!(table.preflight_general(held), Err(Error::Scope)));
-        let ordinary_id = ordinary.preflight_general(held).unwrap().id;
+        let ordinary_id = ordinary.preflight_general(held).unwrap().id();
         let table_id = table.preflight_table(held).unwrap();
         assert_ne!(ordinary_id, table_id);
         assert_eq!(ordinary_id.generation, Generation::FIRST);
         assert_eq!(table_id.generation, Generation::FIRST);
-        assert_eq!(ordinary.preflight_general(held).unwrap().id, ordinary_id);
+        assert_eq!(ordinary.preflight_general(held).unwrap().id(), ordinary_id);
         assert_eq!(table.preflight_table(held).unwrap(), table_id);
     })
     .unwrap();

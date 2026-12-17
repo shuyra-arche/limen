@@ -1,7 +1,7 @@
 //! Replace quiescent general Cells while preserving their retained RAM.
 
 use crate::basis::pend::HoldingIdentity;
-use core::{marker::PhantomData, ptr};
+use core::ptr;
 
 use metal::model::PhysicalRange;
 
@@ -16,7 +16,7 @@ use {
 
 /// The exact maintenance boundary that makes an original Slot eligible for
 /// conversion. Flat independently checks the original disposition authority.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub(in crate::basis) struct ConversionSource {
     pub round: CareId,
     pub after: Option<UseId>,
@@ -174,34 +174,23 @@ pub(in crate::basis) unsafe fn merge_material_many<const IN: usize>(
     (retired, [storage.expect("preflighted retained inputs")])
 }
 
-/// The next identity of one distinct prepaid Cell output slot. It is usable
-/// only during the joint Turn in which that slot was preflighted.
-pub(in crate::basis) struct ConversionOutput<'held> {
-    slot: &'static CellStorage,
-    publication: GeneralPublication<'held>,
-    turn: PhantomData<&'held mut ()>,
-}
-
+/// Check each distinct output under the same Turn as the inputs. A
+/// conversion consumes the ordinary publication, with no new first grant.
 pub(in crate::basis) fn check_outputs<'held, const OUT: usize>(
     held: &mut TurnAccess<'held>,
     slots: [&'static CellStorage; OUT],
-) -> Result<[ConversionOutput<'held>; OUT], Error> {
+) -> Result<[GeneralPublication<'held>; OUT], Error> {
     let mut outputs = [const { None }; OUT];
     for (index, slot) in slots.iter().copied().enumerate() {
         if slots[..index].iter().any(|prior| ptr::eq(*prior, slot)) {
             return Err(Error::Scope);
         }
-        let publication = slot.preflight_general(held)?;
-        outputs[index] = Some(ConversionOutput {
-            slot,
-            publication,
-            turn: PhantomData,
-        });
+        outputs[index] = Some(slot.preflight_general(held)?);
     }
     Ok(outputs.map(|output| output.expect("preflighted Cell output")))
 }
 
-impl<'held> ConversionOutput<'held> {
+impl<'held> GeneralPublication<'held> {
     /// Install the new physical Cell without clearing bytes or publishing a
     /// first byte-access grant. Old grants address only the old generation.
     pub(in crate::basis) fn publish(
@@ -210,12 +199,6 @@ impl<'held> ConversionOutput<'held> {
         allocation: Plot,
         storage: RetainedRange<'static>,
     ) -> Cell {
-        self.slot.install_general(
-            held,
-            self.publication,
-            allocation,
-            GeneralMaterial::Retained(storage),
-            None,
-        )
+        self.install_general(held, allocation, GeneralMaterial::Retained(storage), None)
     }
 }

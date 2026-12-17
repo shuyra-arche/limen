@@ -566,6 +566,67 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>)
                 flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast),
                 Ok(split)
             );
+            // The original slots and maintenance requests are gone. Replay
+            // must still reject each changed input, output or holding.
+            for (input, point, slots, grant) in [
+                (boundary, start, outputs, split_permit),
+                (boundary, cut, [outputs[1], outputs[0]], split_permit),
+                (boundary, cut, outputs, merge_permit),
+                (
+                    ConversionSource {
+                        control: right_control,
+                        ..boundary
+                    },
+                    cut,
+                    outputs,
+                    split_permit,
+                ),
+                (
+                    ConversionSource {
+                        request: left.request,
+                        ..boundary
+                    },
+                    cut,
+                    outputs,
+                    split_permit,
+                ),
+                (
+                    ConversionSource {
+                        round: right.round,
+                        ..boundary
+                    },
+                    cut,
+                    outputs,
+                    split_permit,
+                ),
+            ] {
+                assert_eq!(
+                    flat.split(input, point, slots, grant, split_receipt, Fast),
+                    Err(flat::Error::Conflict),
+                );
+            }
+            for (inputs, slot, grant) in [
+                ([right, left], initial_slot, merge_permit),
+                ([left, right], outputs[0], merge_permit),
+                ([left, right], initial_slot, split_permit),
+            ] {
+                assert_eq!(
+                    flat.merge(inputs, slot, grant, merge_receipt, Fast),
+                    Err(flat::Error::Conflict),
+                );
+            }
+            assert_eq!(
+                flat.merge(
+                    [left, right],
+                    initial_slot,
+                    merge_permit,
+                    merge_receipt,
+                    Fast
+                ),
+                Ok(merged)
+            );
+            assert_eq!(flat.inspect(start), Ok(Some(output)));
+            assert_eq!(allowance.balance(), Ok(occupied));
             let release_ticket = slot_request()
                 .prepare(
                     SlotOperation::Release {

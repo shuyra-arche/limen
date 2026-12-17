@@ -1,6 +1,6 @@
 //! Initialize original RAM and install its exact physical Cell instance.
 
-use core::marker::PhantomData;
+use crate::utils::sync::treaty::TurnScope;
 
 use metal::model::PhysicalRange;
 
@@ -16,10 +16,10 @@ use crate::utils::identity::treaty::LocalPosition;
 
 /// Candidate identity in the original, still protected general slot.
 /// Preflight consumes neither an instance generation nor physical material.
-#[derive(Clone, Copy)]
-pub(in crate::basis::cell) struct GeneralPublication<'held> {
-    turn: PhantomData<&'held mut ()>,
-    pub(in crate::basis::cell) id: CellId,
+pub(in crate::basis) struct GeneralPublication<'held> {
+    slot: &'static CellStorage,
+    generation: Generation,
+    _turn: TurnScope<'held>,
 }
 
 impl CellStorage {
@@ -38,7 +38,6 @@ impl CellStorage {
             .check_spending(issuer, held)?;
         let publication = self.preflight_general(held)?;
         Ok(initialized.take().expect("preflighted snapshot").install(
-            self,
             held,
             publication,
             None,
@@ -73,30 +72,39 @@ impl CellStorage {
             return Err(Error::Scope);
         }
         Ok(GeneralPublication {
-            turn: PhantomData,
-            id: self.publication_id(state)?,
+            slot: self,
+            generation: self.publication_id(state)?.generation,
+            _turn: TurnScope::new(held),
         })
+    }
+}
+
+impl<'held> GeneralPublication<'held> {
+    pub(in crate::basis::cell) fn id(&self) -> CellId {
+        CellId {
+            slot: core::ptr::from_ref(self.slot).addr(),
+            generation: self.generation,
+        }
     }
 
     /// The only general instance installation, shared by initial construction
     /// and conversion. Converted material has no new first-access grant.
-    pub(in crate::basis::cell) fn install_general<'held>(
-        &'static self,
+    pub(in crate::basis::cell) fn install_general(
+        self,
         held: &mut TurnAccess<'held>,
-        publication: GeneralPublication<'held>,
         allocation: Plot,
         storage: GeneralMaterial,
         maintenance: Option<HoldingIdentity>,
     ) -> Cell {
-        let id = publication.id;
-        let state = held.access(&self.0).expect("preflighted general Cell");
-        assert_eq!(self.publication_id(state), Ok(id));
+        let state = held.access(&self.slot.0).expect("preflighted general Cell");
+        let id = self.id();
+        assert_eq!(self.slot.publication_id(state), Ok(id));
         let physical = allocation.physical();
         if let GeneralMaterial::Retained(mapping) = &storage {
             assert_eq!(mapping.physical(), physical);
         }
         let reference = CellLocator {
-            slot: self,
+            slot: self.slot,
             id,
             allocation: allocation.id(),
             physical,
@@ -174,16 +182,14 @@ impl InitializedCell {
 
     pub(in crate::basis::cell) fn install<'held>(
         self,
-        slot: &'static CellStorage,
         held: &mut TurnAccess<'held>,
         publication: GeneralPublication<'held>,
         maintenance: Option<HoldingIdentity>,
         rights: Rights,
     ) -> (Cell, CellPermit) {
         let (allocation, mapping) = self.into_material().into_parts();
-        let cell = slot.install_general(
+        let cell = publication.install_general(
             held,
-            publication,
             allocation,
             GeneralMaterial::Retained(mapping.into_retained()),
             maintenance,

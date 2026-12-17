@@ -52,7 +52,7 @@ mod general {
             held: &mut TurnAccess<'_>,
             id: CellId,
         ) -> Result<(), Error> {
-            if id.slot != core::ptr::from_ref(self).addr() {
+            if !id.names_storage(self) {
                 return Err(Error::Scope);
             }
             let state = held.access(&self.0).ok_or(Error::Scope)?;

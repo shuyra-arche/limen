@@ -2,7 +2,7 @@ use core::cell::Cell;
 
 use super::{
     CellStorage, ConversionReceipt, ConversionSource, Error, Flat, FlatConversion, FlatPermit,
-    HoldingAccess, Operation, PageOffset, TurnMode, replay_attempt,
+    HoldingAccess, PageOffset, TurnMode, replay_attempt,
 };
 
 pub(crate) fn interleave_split(
@@ -14,9 +14,12 @@ pub(crate) fn interleave_split(
     receipt: &'static FlatConversion,
     mode: TurnMode,
 ) -> Result<ConversionReceipt, Error> {
-    let operation = Operation::split(source, &[cut], outputs, authority);
     replay_attempt(
-        || receipt.replay(operation),
+        || {
+            receipt.replay(authority.identity(), |done| {
+                done.matches_split(source, &[cut], &outputs)
+            })
+        },
         || {
             flat.split(source, cut, outputs, authority, receipt, mode)?;
             flat.prepare_slot(source.held)?;
@@ -33,9 +36,12 @@ pub(crate) fn interleave_merge(
     receipt: &'static FlatConversion,
     mode: TurnMode,
 ) -> Result<ConversionReceipt, Error> {
-    let operation = Operation::merge(sources, output, authority);
     replay_attempt(
-        || receipt.replay(operation),
+        || {
+            receipt.replay(authority.identity(), |done| {
+                done.matches_merge(&sources, output)
+            })
+        },
         || {
             flat.merge(sources, output, authority, receipt, mode)?;
             assert!(matches!(

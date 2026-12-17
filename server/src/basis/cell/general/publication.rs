@@ -70,7 +70,7 @@ impl CellStorage {
             let publication = self.preflight_general(held)?;
             let input = material.take().expect("preflighted allocation");
             let rights = input.rights();
-            let (cell, permit) = input.install(self, held, publication, None, rights);
+            let (cell, permit) = input.install(held, publication, None, rights);
             Ok(PrivateCell::new(cell, permit))
         });
         result
@@ -109,7 +109,7 @@ impl CellStorage {
             let (mut cell, permit) = material
                 .take()
                 .expect("preflighted candidate bytes")
-                .install(self, held, publication, Some(control), Rights::READ_WRITE);
+                .install(held, publication, Some(control), Rights::READ_WRITE);
             let round = CareId {
                 cell: cell.id(),
                 round: Generation::FIRST,
@@ -548,13 +548,8 @@ impl CellStorage {
             }
             let publication = self.preflight_general(held)?;
             let (allocation, _mapping) = original.take().unwrap().into_parts();
-            let cell = self.install_general(
-                held,
-                publication,
-                allocation,
-                GeneralMaterial::Unmapped,
-                None,
-            );
+            let cell =
+                publication.install_general(held, allocation, GeneralMaterial::Unmapped, None);
             let permit = CellPermit {
                 cell: cell.reference(),
                 range: full_range(cell.physical()),

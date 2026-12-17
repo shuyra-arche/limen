@@ -1,6 +1,6 @@
 //! Original logical and physical dispositions convert in one protected commit.
 
-use core::{array, ptr};
+use core::array;
 
 use {
     limen_treaty::model::{PageOffset, PageRange},
@@ -9,11 +9,11 @@ use {
 
 use super::CareRequestId;
 use super::{
-    Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingAccess, Observe, SlotObservation,
-    TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
+    Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingAccess, SlotObservation, TurnAccess,
+    TurnLock, TurnMode, TurnPlan, TurnWorkspace,
 };
 use crate::basis::cell::{CareId, CellStorage, UseId, conversion};
-use crate::basis::pend::{HOLDING_PINS, HOLDING_TURNS};
+use crate::basis::pend::{HOLDING_PINS, HOLDING_TURNS, HoldingIdentity};
 use crate::utils::allocator::treaty::{ConversionInput, MAX_CONVERSION_PARTS};
 
 #[cfg(test)]
@@ -56,93 +56,82 @@ impl ConversionSource {
             control: self.control.identity(),
         }
     }
-}
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-struct Boundary {
-    held: HeldAt,
-    round: CareId,
-    after: Option<UseId>,
-    request: CareRequestId,
-    control: HoldingAccess<FlatPermit, Observe>,
-}
-
-impl From<ConversionSource> for Boundary {
-    fn from(source: ConversionSource) -> Self {
-        Self {
-            held: source.held,
-            round: source.round,
-            after: source.after,
-            request: source.request,
-            control: source.control.reference(),
-        }
+    fn history(self) -> Input {
+        (self.held, self.request, self.physical())
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Operation<const N: usize> {
-    Split {
-        source: Boundary,
-        cuts: [Option<PageOffset>; N],
-        slots: [usize; N],
-        authority: HoldingAccess<FlatPermit, Observe>,
-    },
-    Merge {
-        sources: [Boundary; N],
-        slot: usize,
-        authority: HoldingAccess<FlatPermit, Observe>,
-    },
-}
-
-impl<const N: usize> Operation<N> {
-    fn split(
-        source: ConversionSource,
-        cuts: &[PageOffset],
-        outputs: [&'static CellStorage; N],
-        authority: HoldingAccess<FlatPermit>,
-    ) -> Self {
-        Self::Split {
-            source: source.into(),
-            cuts: array::from_fn(|index| cuts.get(index).copied()),
-            slots: outputs.map(|slot| ptr::from_ref(slot).addr()),
-            authority: authority.reference(),
-        }
-    }
-
-    fn merge(
-        sources: [ConversionSource; N],
-        output: &'static CellStorage,
-        authority: HoldingAccess<FlatPermit>,
-    ) -> Self {
-        Self::Merge {
-            sources: sources.map(Boundary::from),
-            slot: ptr::from_ref(output).addr(),
-            authority: authority.reference(),
-        }
-    }
-}
-
+/// One result shape. The public projection names only the original Slots.
+/// The prepaid position retains their exact requests and maintenance
+/// boundaries until acknowledgement, even after all inputs have left.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ConversionReceipt<const N: usize = 2> {
+pub enum ConversionReceipt<const N: usize = 2, Original = HeldAt> {
     Split {
-        original: HeldAt,
+        original: Original,
         outputs: [SlotObservation; N],
     },
     Merge {
-        originals: [HeldAt; N],
+        originals: [Original; N],
         output: SlotObservation,
     },
 }
 
-#[derive(Clone, Copy)]
-struct Completed<const N: usize> {
-    operation: Operation<N>,
-    receipt: ConversionReceipt<N>,
+type Input = (HeldAt, CareRequestId, conversion::ConversionSource);
+type History<const N: usize> = ConversionReceipt<N, Input>;
+type Position<const N: usize> = Option<(HoldingIdentity, History<N>)>;
+
+impl<const N: usize> History<N> {
+    fn receipt(&self) -> ConversionReceipt<N> {
+        match self {
+            Self::Split { original, outputs } => ConversionReceipt::Split {
+                original: original.0,
+                outputs: *outputs,
+            },
+            Self::Merge { originals, output } => ConversionReceipt::Merge {
+                originals: array::from_fn(|i| originals[i].0),
+                output: *output,
+            },
+        }
+    }
+
+    // The ordered output starts after the first are exactly the admitted
+    // cuts. Each output Cell names its supplied storage, even after reuse.
+    fn matches_split(
+        &self,
+        source: ConversionSource,
+        cuts: &[PageOffset],
+        slots: &[&CellStorage; N],
+    ) -> bool {
+        let Self::Split { original, outputs } = self else {
+            return false;
+        };
+        *original == source.history()
+            && cuts
+                .iter()
+                .copied()
+                .eq(outputs.iter().skip(1).map(|part| part.held.start))
+            && outputs
+                .iter()
+                .zip(slots)
+                .all(|(part, slot)| part.cell.names_storage(slot))
+    }
+
+    fn matches_merge(&self, sources: &[ConversionSource; N], slot: &CellStorage) -> bool {
+        let Self::Merge { originals, output } = self else {
+            return false;
+        };
+        output.cell.names_storage(slot)
+            && originals
+                .iter()
+                .zip(sources)
+                .all(|(original, source)| *original == source.history())
+    }
 }
 
-/// A prepaid result position. The original outcome survives removal of
-/// every input and later reuse of the logical or physical coordinates.
-pub struct FlatConversion<const N: usize = 2>(TurnLock<Option<Completed<N>>>);
+/// A synchronous result needs neither a pending position nor a reader count.
+/// Replays compare identities only and never resolve a retired holding.
+pub struct FlatConversion<const N: usize = 2>(TurnLock<Position<N>>);
 
 impl<const N: usize> FlatConversion<N> {
     pub const fn new() -> Self {
@@ -152,12 +141,15 @@ impl<const N: usize> FlatConversion<N> {
     pub fn observe(&self) -> Result<Option<ConversionReceipt<N>>, Error> {
         Ok(self
             .0
-            .acquire(|result| result.map(|result| result.receipt))?)
+            .acquire(|result| result.as_ref().map(|(_, history)| history.receipt()))?)
     }
 
     pub fn acknowledge(&self, original: ConversionReceipt<N>) -> Result<(), Error> {
         self.0.acquire(|result| {
-            if result.is_none_or(|completed| completed.receipt != original) {
+            if result
+                .as_ref()
+                .is_none_or(|(_, history)| history.receipt() != original)
+            {
                 return Err(Error::Scope);
             }
             *result = None;
@@ -170,41 +162,50 @@ impl<const N: usize> FlatConversion<N> {
     }
 
     fn original(
-        completed: Option<Completed<N>>,
-        operation: Operation<N>,
+        position: &Position<N>,
+        authority: HoldingIdentity,
+        matches: impl FnOnce(&History<N>) -> bool,
     ) -> Result<Option<ConversionReceipt<N>>, Error> {
-        match completed {
+        match position {
             None => Ok(None),
-            Some(done) if done.operation == operation => Ok(Some(done.receipt)),
+            Some((grant, history)) if *grant == authority && matches(history) => {
+                Ok(Some(history.receipt()))
+            }
             Some(_) => Err(Error::Conflict),
         }
     }
 
-    fn replay(&self, operation: Operation<N>) -> Result<Option<ConversionReceipt<N>>, Error> {
+    fn replay(
+        &self,
+        authority: HoldingIdentity,
+        matches: impl FnOnce(&History<N>) -> bool,
+    ) -> Result<Option<ConversionReceipt<N>>, Error> {
         self.0
-            .acquire(|completed| Self::original(*completed, operation))?
+            .acquire(|position| Self::original(position, authority, matches))?
     }
 
     fn check(
         &self,
         held: &mut TurnAccess<'_>,
-        operation: Operation<N>,
+        authority: HoldingIdentity,
+        matches: impl FnOnce(&History<N>) -> bool,
     ) -> Result<Option<ConversionReceipt<N>>, Error> {
         Self::original(
-            *held.access(&self.0).expect("original conversion result"),
-            operation,
+            held.access(&self.0).expect("original conversion result"),
+            authority,
+            matches,
         )
     }
 
     fn finish(
         &self,
         held: &mut TurnAccess<'_>,
-        operation: Operation<N>,
-        receipt: ConversionReceipt<N>,
-    ) {
+        authority: HoldingIdentity,
+        history: History<N>,
+    ) -> ConversionReceipt<N> {
         let result = held.access(&self.0).expect("original conversion result");
         assert!(result.is_none());
-        *result = Some(Completed { operation, receipt });
+        result.insert((authority, history)).1.receipt()
     }
 }
 
@@ -246,9 +247,10 @@ impl Flat {
         if source.held.flat() != self.id {
             return Err(Error::Scope);
         }
-        let operation = Operation::split(source, cuts, outputs, authority);
+        let grant = authority.identity();
+        let matches = |done: &History<N>| done.matches_split(source, cuts, &outputs);
         replay_attempt(
-            || receipt.replay(operation),
+            || receipt.replay(grant, matches),
             || {
                 let original_plan = self.prepare_slot(source.held)?;
                 let cell = original_plan.reference();
@@ -294,7 +296,7 @@ impl Flat {
                 receipt.plan(&mut plan);
                 allocator.plan(&mut plan)?;
                 plan.acquire(mode, |held| {
-                    if let Some(done) = receipt.check(held, operation)? {
+                    if let Some(done) = receipt.check(held, grant, matches)? {
                         return Ok(done);
                     }
                     self.locked(held)?.admit_ordinary(super::Admission::Open)?;
@@ -340,12 +342,14 @@ impl Flat {
                             .expect("original Flat")
                             .publish_replacement(turn, range, cell)
                     });
-                    let result = ConversionReceipt::Split {
-                        original: source.held,
-                        outputs,
-                    };
-                    receipt.finish(held, operation, result);
-                    Ok(result)
+                    Ok(receipt.finish(
+                        held,
+                        grant,
+                        History::Split {
+                            original: source.history(),
+                            outputs,
+                        },
+                    ))
                 })?
             },
         )
@@ -379,9 +383,10 @@ impl Flat {
         if sources.iter().any(|source| source.held.flat() != self.id) {
             return Err(Error::Scope);
         }
-        let operation = Operation::merge(sources, output, authority);
+        let grant = authority.identity();
+        let matches = |done: &History<N>| done.matches_merge(&sources, output);
         replay_attempt(
-            || receipt.replay(operation),
+            || receipt.replay(grant, matches),
             || {
                 let mut originals = [None; N];
                 let mut allocations = [None; N];
@@ -413,7 +418,7 @@ impl Flat {
                 receipt.plan(&mut plan);
                 allocator.plan(&mut plan)?;
                 plan.acquire(mode, |held| {
-                    if let Some(done) = receipt.check(held, operation)? {
+                    if let Some(done) = receipt.check(held, grant, matches)? {
                         return Ok(done);
                     }
                     self.locked(held)?.admit_ordinary(super::Admission::Open)?;
@@ -484,12 +489,14 @@ impl Flat {
                         .locked(held)
                         .expect("original Flat")
                         .publish_replacement(turn, range, cell);
-                    let result = ConversionReceipt::Merge {
-                        originals: sources.map(|source| source.held),
-                        output,
-                    };
-                    receipt.finish(held, operation, result);
-                    Ok(result)
+                    Ok(receipt.finish(
+                        held,
+                        grant,
+                        History::Merge {
+                            originals: sources.map(ConversionSource::history),
+                            output,
+                        },
+                    ))
                 })?
             },
         )

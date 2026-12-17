@@ -79,9 +79,7 @@ impl UseCursor {
 
     fn next(&self, state: &State) -> Result<usize, Error> {
         let cell = self.cell();
-        if cell.slot != core::ptr::from_ref(self.slot).addr()
-            || state.generation != Some(cell.generation)
-        {
+        if !cell.names_storage(self.slot) || state.generation != Some(cell.generation) {
             return Err(Error::Scope);
         }
         let record = state.general()?.record()?;
