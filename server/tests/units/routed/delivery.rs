@@ -37,7 +37,7 @@ const SPLIT: usize = 264;
 // The kernel fills disjoint sections of the read-only page before admission.
 // Each request ends with a separate route Forget, including failed copy-out
 // after the caller has recovered the original body.
-fn cases(index: usize, route: u64, receipt: u64, id: [u64; 2], roles: [u64; 2]) {
+fn cases(index: usize, route: u64, receipt: u64, id: [u64; 2], roles: [u64; 2]) -> u64 {
     let limit = if index == 0 { SPLIT } else { 500 - SPLIT };
     let mut cursor = 1;
     let base = unsafe { route_words().add(index * SPLIT) };
@@ -48,13 +48,19 @@ fn cases(index: usize, route: u64, receipt: u64, id: [u64; 2], roles: [u64; 2]) 
             let start = base.add(cursor);
             start.copy_from_nonoverlapping(header.as_ptr(), 10);
             start.add(10).write_bytes(0, 8);
-            start.add(10).copy_from_nonoverlapping(input.as_ptr(), input.len());
-            start.add(18).copy_from_nonoverlapping(output.as_ptr(), output.len());
+            start
+                .add(10)
+                .copy_from_nonoverlapping(input.as_ptr(), input.len());
+            start
+                .add(18)
+                .copy_from_nonoverlapping(output.as_ptr(), output.len());
         }
         cursor += 18 + output.len();
         count += 1;
     };
-    let mut call = |seq, input: &[u64], expected: &[u64]| {
+    let mut seq = 0;
+    let mut call = |input: &[u64], expected: &[u64]| {
+        seq += 1;
         let bytes = size_of_val(expected) as u64;
         let short = bytes == 152;
         row(
@@ -96,22 +102,26 @@ fn cases(index: usize, route: u64, receipt: u64, id: [u64; 2], roles: [u64; 2]) 
     if index == 0 {
         let [receive, branch] = roles;
         let reserve = [1, 0, receive, branch, 3, 9, 8, 96];
-        let mut body = [u64::from_le_bytes(*b"abcdefgh"); 19];
+        let mut body = [0; 19];
+        for (i, word) in body[7..].iter_mut().enumerate() {
+            *word = 0x0807_0605_0403_0201 + 0x0808_0808_0808_0808 * i as u64;
+        }
         body[..7].copy_from_slice(&[2, 136, 15, 16, 17, 18, 96]);
-        call(1, &reserve, &[1]);
-        call(2, &[6, 0, receive, 1], &body);
-        call(3, &[7, 0, receive, 1], &[]);
-        call(4, &reserve, &[2]);
-        call(5, &[3, 0, receive, 2], &[3]);
-        call(6, &[7, 0, receive, 2], &[]);
+        call(&reserve, &[1]);
+        call(&[6, 0, receive, 1], &body);
+        call(&[7, 0, receive, 1], &[]);
+        call(&reserve, &[2]);
+        call(&[3, 0, receive, 2], &[3]);
+        call(&[7, 0, receive, 2], &[]);
     } else {
         let [pull, deliver] = roles;
         let [lo, hi] = id;
-        call(1, &[5, 0, pull, deliver, 1], &[1]);
-        call(2, &[6, 0, deliver, 1, lo, hi, 1], &[2, 8, 1]);
-        call(3, &[7, 0, deliver, 1, lo, hi, 1], &[]);
+        call(&[5, 0, pull, deliver, 1], &[1]);
+        call(&[6, 0, deliver, 1, lo, hi, 1], &[2, 8, 1]);
+        call(&[7, 0, deliver, 1, lo, hi, 1], &[]);
     }
     unsafe { base.write(count) };
+    seq
 }
 
 #[inline(never)]
@@ -123,7 +133,7 @@ pub(in super::super) fn check(
 ) {
     static USERS: [CageStorage; 2] = [const { CageStorage::new() }; 2];
     static HOME: CageStorage = CageStorage::new();
-    static ROUTES: CageStorage = CageStorage::new();
+    static RESOURCES: CageStorage = CageStorage::new();
     static SLOTS: [RouteSlot; 2] = [const { RouteSlot::new() }; 2];
     static QUEUE: Queue<1> = Queue::new();
     static QUEUE_SLOT: ObjectSlot<QueueOwner<1>> = ObjectSlot::new();
@@ -135,7 +145,7 @@ pub(in super::super) fn check(
     let (units, room, dispatchers) = (&exec.units, &exec.room, &exec.dispatchers);
     let [receiver, sender] = USERS.each_ref().map(|s| s.create().unwrap());
     let home = HOME.create().unwrap();
-    let routes = ROUTES.create().unwrap();
+    let resources = RESOURCES.create().unwrap();
     let issue = |slot: &'static mut MaybeUninit<Issuer>, class, holder: &CageOwner| {
         let limit = Limit::new(class, 0).unwrap();
         let issuer = &*slot.write(Issuer::new(limit));
@@ -160,7 +170,7 @@ pub(in super::super) fn check(
         })
         .unwrap()
         .publish_in(
-            home.directory(),
+            resources.directory(),
             &QUEUE_SLOT,
             Rights::PUSH.union(Rights::PEEK),
             RootSupply::new(supplies.4, &PUSH),
@@ -178,10 +188,7 @@ pub(in super::super) fn check(
         .unwrap();
     sender.receipts().forget(target).unwrap();
     let pull_word = sender.expose_handle(handle).unwrap().word();
-    let mut message = [0; 96];
-    for block in message.chunks_exact_mut(8) {
-        block.copy_from_slice(b"abcdefgh");
-    }
+    let message: [u8; 96] = core::array::from_fn(|i| (i + 1) as u8);
     let reservation = QUEUE.reserve(id, push, 96, Fast).unwrap();
     QUEUE.publish(reservation, push, &message, Fast).unwrap();
     let provider = Provider::new(
@@ -233,7 +240,7 @@ pub(in super::super) fn check(
         let route = service
             .routes(domain)
             .open(
-                &routes,
+                &resources,
                 &SLOTS[i],
                 supplies.0,
                 RouteTarget {
@@ -251,8 +258,8 @@ pub(in super::super) fn check(
             panic!("expected paired route")
         };
         let word = |h| cage.expose_handle(h).unwrap().word();
-        cases(i, word(*request), word(*receipt), route.id().words(), roles);
-        (unit, route, domain)
+        let calls = cases(i, word(*request), word(*receipt), route.id().words(), roles);
+        (unit, route, domain, calls)
     });
     let depart = |i: usize| {
         let call = entry::enter(units, room, dispatchers, exec.terminal)
@@ -262,7 +269,7 @@ pub(in super::super) fn check(
         leave::vacate(units, room, dispatchers, call).unwrap();
     };
     let serve = |i: usize| {
-        let (_, route, domain) = &pair[i];
+        let (_, route, domain, _) = &pair[i];
         assert_eq!(
             service.service_call(*domain, route, room, dispatchers),
             Ok(true)
@@ -278,11 +285,11 @@ pub(in super::super) fn check(
     }
     // Reuse the only receive slot and reap its User before servicing the
     // other history. Recall and route Forget need no business dispatch.
-    for (i, remaining) in [5, 2].into_iter().enumerate() {
-        for _ in 0..remaining {
+    for (i, caller) in pair.iter().enumerate() {
+        for _ in 1..caller.3 {
             serve(i);
         }
-        let unit = pair[i].0;
+        let unit = caller.0;
         ending::finish_end(units, room, unit).unwrap();
         assert_eq!(units.reap(unit), Ok(End::Returned { value: 0x759 }));
     }
@@ -292,7 +299,7 @@ pub(in super::super) fn check(
     };
     close(&receiver);
     close(&sender);
-    for (_, route, _) in pair {
+    for (_, route, ..) in pair {
         route.revoke(Fast).unwrap();
         assert!((0..32).any(|_| route.advance(Fast).unwrap() == ObjectProgress::Detached));
         let mut cursor = RecordCursor::default();
@@ -306,9 +313,9 @@ pub(in super::super) fn check(
         }
         route.retire(Fast).unwrap();
     }
-    close(&routes);
     pull.release().unwrap();
     push.release().unwrap();
+    close(&resources);
     close(&home);
     for issuer in [r, b, d] {
         let returned = issuer.returned().unwrap().unwrap();
