@@ -285,9 +285,22 @@ and continuous grant ancestry under joint protection. Work claimed before
 closure remains covered by the original access. A late completion advances
 retirement if closure won. `unproject` checks the exact projection and current
 committed revision under the Nest Turn. Additional execution and device
-Contexts use their actual typed custody and admission qualifications. Their
-effect storage and directory generations retain each original view through
-removal; one Context's progress does not stand in for another's settlement.
+Contexts use their actual typed custody and admission qualifications. Each
+original View stays in its directory until its own removal settles. It
+stores an optional local slot. The retained Deck identifies the provider.
+
+An internal provider keeps each private translation with its exact UseId in
+the prepaid position. Failed cancellation retains the remaining native
+claims there. Joint admission replaces the request with the original ViewId.
+An idle device can instead keep the exclusive borrow from capacity check
+through joint publication, so rejection leaves its position vacant.
+
+An editor verifies the slot and ViewId and borrows the native material in
+place. The retained slot and edit direction survive a pending or failed
+poll. The slot cannot be reused while the edit is outstanding. A retry can
+recover its exact owner there. Reuse with a new ViewId rejects old evidence.
+The provider retains one editing position per independent usage. Shared
+native evidence and the logical revision still need their own checks.
 
 The dedicated Cell adapter checks the original issuer, allocation layout,
 Cell slot and TableStore generation under one Turn. It publishes the
@@ -316,9 +329,10 @@ Retirement retains one pending original page and allocator receipt at a time.
 Supply retains at most two root publications and needs no new allocation to
 finish an accepted publication.
 
-The recorded RV64 compiler layout is 264 bytes per `TableStore`, 200 per node,
+The RV64 release layout for the internal Cell adapter with
+`nightly-2026-11-25` is 240 bytes per `TableStore`, 176 per node,
 40 per branch slot and 280 per retirement cursor, including its 256-byte
-pending refund position. `Usage` is 792 bytes, including the 192-byte
-two-root supply slot and 128-byte prune slot. The Cell adapter's 160-byte
-prepared page and 88-byte accepted page occupy alternative states in the node.
+pending refund position. `Usage` is 856 bytes, including the 192-byte
+two-root supply slot and 128-byte prune slot. The Cell adapter's 88-byte
+prepared page and 64-byte accepted page occupy alternative states in the node.
 The physical table pages and Cell slots remain independently supplied.

@@ -35,7 +35,7 @@ pub use revision::ProtectRequest;
 use revision::{Protection, RevisionAccess};
 
 /// The exact View and its original local native position. The provider
-/// owns the actual effect, its lease and any outstanding native edit.
+/// owns the native material and keeps the original edit across polls.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct EffectPosition {
     pub(crate) slot: Slot,
