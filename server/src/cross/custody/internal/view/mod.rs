@@ -9,7 +9,7 @@ use {
                 self, Rights, UseCandidate, UseId, UseReceiver,
                 table::{CellPage, TableError},
             },
-            flat::BoundSource,
+            flat::RecoveryWindow,
             nest::{
                 CustodyPosition, DeckLocator, DeckPermit, Error, MemoSource, Placement, Progress,
                 ProjectRequest, ProtectCompletion, ProtectId, ProtectRequest, Qualification,
@@ -714,9 +714,9 @@ impl Editor<'_, '_, '_> {
         let effect = self.work.free_effect()?;
         let physical = input.physical();
         let mut space = TurnWorkspace::<
-            { 4 + 2 * BoundSource::TURNS + 3 * HOLDING_TURNS + 2 * CHAIN_TURNS },
+            { 4 + 2 * RecoveryWindow::TURNS + 3 * HOLDING_TURNS + 2 * CHAIN_TURNS },
         >::new();
-        let mut pins = [const { None }; 2 * BoundSource::PINS + 5 * HOLDING_PINS];
+        let mut pins = [const { None }; 2 * RecoveryWindow::PINS + 5 * HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
@@ -834,7 +834,7 @@ impl Custody<'_, '_> {
         mode: TurnMode,
     ) -> Result<u64, Error> {
         self.view_editor()
-            .begin_protect::<{ 3 + BoundSource::TURNS + 3 * CHAIN_TURNS + HOLDING_TURNS }>(
+            .begin_protect::<{ 3 + RecoveryWindow::TURNS + 3 * CHAIN_TURNS + HOLDING_TURNS }>(
                 id,
                 revision,
                 rights,
@@ -857,7 +857,7 @@ impl Custody<'_, '_> {
     ) -> Result<ProtectId, Error> {
         let revision =
             self.view_editor()
-                .begin_protect::<{ 4 + BoundSource::TURNS + 3 * CHAIN_TURNS + HOLDING_TURNS }>(
+                .begin_protect::<{ 4 + RecoveryWindow::TURNS + 3 * CHAIN_TURNS + HOLDING_TURNS }>(
                     id,
                     revision,
                     rights,
@@ -877,7 +877,7 @@ impl Editor<'_, '_, '_> {
         replacement: Option<(&'static UseReceiver, UseId)>,
         mode: TurnMode,
     ) -> Result<u64, Error> {
-        self.begin_protect::<{ 4 + BoundSource::TURNS + 3 * CHAIN_TURNS + 2 * HOLDING_TURNS }>(
+        self.begin_protect::<{ 4 + RecoveryWindow::TURNS + 3 * CHAIN_TURNS + 2 * HOLDING_TURNS }>(
             request.id,
             request.revision,
             request.rights,
@@ -970,9 +970,9 @@ impl Editor<'_, '_, '_> {
         let memo = id.memo();
         let admission = binding.view_admission(id)?;
         let mut workspace = TurnWorkspace::<
-            { 3 + VIEW_TURNS + BoundSource::TURNS + 2 * HOLDING_TURNS + CHAIN_TURNS },
+            { 3 + VIEW_TURNS + RecoveryWindow::TURNS + 2 * HOLDING_TURNS + CHAIN_TURNS },
         >::new();
-        let mut pins = [const { None }; VIEW_PINS + BoundSource::PINS + 3 * HOLDING_PINS];
+        let mut pins = [const { None }; VIEW_PINS + RecoveryWindow::PINS + 3 * HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
@@ -1116,9 +1116,9 @@ impl Editor<'_, '_, '_> {
             mode,
         )?;
         let mut workspace = TurnWorkspace::<
-            { 5 + BoundSource::TURNS + 2 * CHAIN_TURNS + 2 * HOLDING_TURNS },
+            { 5 + RecoveryWindow::TURNS + 2 * CHAIN_TURNS + 2 * HOLDING_TURNS },
         >::new();
-        let mut pins = [const { None }; BoundSource::PINS + 4 * HOLDING_PINS];
+        let mut pins = [const { None }; RecoveryWindow::PINS + 4 * HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
         self.stage_map(&candidate, Some(work), &mut plan, mode)?;
         let result = plan

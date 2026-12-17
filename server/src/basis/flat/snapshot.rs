@@ -74,9 +74,10 @@ impl Placement {
         let range =
             ByteRange::new(ByteOffset::new(0), ByteOffset::new(length)).ok_or(Error::Scope)?;
         self.retirement.preflight_publication(held)?;
-        let id = self
-            .flat
-            .next_identity(held.access(&self.flat.state).expect("original Flat"))?;
+        let id = held
+            .access(&self.flat.state)
+            .expect("original Flat")
+            .next_identity()?;
         let (cell, physical) = self.cell.publish_snapshot(held, authority, initialized)?;
         let reference = cell.reference();
         let turn = super::TurnScope::new(held);

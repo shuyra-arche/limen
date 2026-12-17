@@ -3,7 +3,7 @@
 use crate::{
     basis::{
         cell::{Rights, UseId},
-        flat::{BoundSource, HeldAt, Publication},
+        flat::{HeldAt, Publication, RecoveryWindow},
         nest::{DeckId, DeckPermit, Error, MemoId, NestId, NestStorage, SpanId, ViewId},
         pend::{self, HOLDING_TURNS, HoldingAccess, RegisteredUse, Registration, UseTarget},
     },
@@ -267,9 +267,10 @@ impl NestStorage {
         mode: TurnMode,
     ) -> Result<RecoveryAttempt, Error> {
         let admission = self.prepare_request(terms, permit)?;
-        let mut space =
-            TurnWorkspace::<{ 1 + BoundSource::TURNS + HOLDING_TURNS + pend::CHAIN_TURNS }>::new();
-        let mut pins = [const { None }; BoundSource::PINS + 2 * pend::HOLDING_PINS];
+        let mut space = TurnWorkspace::<
+            { 1 + RecoveryWindow::TURNS + HOLDING_TURNS + pend::CHAIN_TURNS },
+        >::new();
+        let mut pins = [const { None }; RecoveryWindow::PINS + 2 * pend::HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         admission.plan(&mut plan)?;
         plan.acquire(mode, |held| {
@@ -388,8 +389,9 @@ impl NestStorage {
             // its new descriptor in the same commit as this generation.
             return Err(Error::Scope);
         }
-        let mut space = TurnWorkspace::<{ 1 + BoundSource::TURNS + 2 * pend::CHAIN_TURNS }>::new();
-        let mut pins = [const { None }; BoundSource::PINS + 2 * pend::HOLDING_PINS];
+        let mut space =
+            TurnWorkspace::<{ 1 + RecoveryWindow::TURNS + 2 * pend::CHAIN_TURNS }>::new();
+        let mut pins = [const { None }; RecoveryWindow::PINS + 2 * pend::HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         retry.plan(&mut plan)?;
         plan.acquire(mode, |held| retry.commit(held))?
@@ -507,7 +509,7 @@ impl NestStorage {
 pub(super) struct RequestAdmission<'a> {
     nest: &'a NestStorage,
     terms: RecoveryAddress,
-    source: BoundSource,
+    source: RecoveryWindow,
     reservation: Registration,
     permit: HoldingAccess<DeckPermit>,
 }
@@ -578,7 +580,7 @@ impl<'nest> RequestAdmission<'nest> {
 pub(super) struct Retry<'a> {
     pub(super) nest: &'a NestStorage,
     pub(super) original: Request,
-    source: BoundSource,
+    source: RecoveryWindow,
     reservation: Registration,
     grant: Registration,
 }

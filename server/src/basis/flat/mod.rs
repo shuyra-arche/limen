@@ -11,6 +11,7 @@ use super::{
 };
 use crate::utils::{
     identity::treaty::Generation,
+    index::space::Space,
     sync::treaty::{
         TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnScope, TurnWorkspace,
     },
@@ -40,7 +41,6 @@ pub use care::{
 #[cfg(test)]
 pub(crate) use conversion::tests::{interleave_merge, interleave_split};
 pub use conversion::{ConversionReceipt, ConversionSource, FlatConversion};
-pub(crate) use data::BoundSource;
 use data::Source;
 pub use data::{
     ContentConfirmation, ContentConfirmationReceipt, ContentError, ContentEvidenceConsent,
@@ -57,8 +57,8 @@ pub use retirement::{
     RetirementMaintenance, RetirementProgress,
 };
 use slot::SlotRecord;
+use slot::index::SlotInsertion;
 pub use slot::index::SlotStorage;
-use slot::index::{SlotIndex, SlotInsertion};
 pub use slot::request::{SlotOperation, SlotReceipt, SlotRequest, SlotRequestId, SlotResult};
 pub use slot::{HeldAt, SlotId, SlotObservation};
 
@@ -152,24 +152,24 @@ enum Admission {
 }
 
 struct Instance {
-    id: FlatId,
+    // All placements share this issuance budget, including replacements.
+    // Removing a Slot only returns its storage, never an issuance.
+    issued: Option<Generation>,
     lifecycle: Lifecycle,
     retirement: &'static FlatRetirement,
     // A content source fixes the interpretation of this generation's
     // coordinates even before the first Slot or after the last Span.
     source: Option<Source>,
-    span: Option<super::nest::SpanLocator>,
 }
 
 struct State {
     instance: Option<Instance>,
-    slots: SlotIndex,
+    slots: Space<FlatId, SlotRecord>,
 }
 
 /// Prepaid resident instance and sparse SlotRecord storage. Only a fully
 /// retired generation releases the slot for another publication.
 pub struct FlatStorage {
-    identity: usize,
     state: TurnLock<State>,
 }
 
@@ -208,7 +208,7 @@ impl State {
     }
 
     fn check_instance(&self, id: FlatId) -> Result<(), Error> {
-        if self.instance()?.id != id {
+        if self.instance.is_none() || self.slots.records().scope() != id {
             return Err(Error::Gone);
         }
         Ok(())
@@ -221,18 +221,9 @@ impl State {
         Ok(())
     }
 
-    fn original(&self, expected: HeldAt) -> Result<&SlotRecord, Error> {
-        self.check_slot_scope(expected)?;
-        self.slots.original(expected)
-    }
-
-    fn original_mut(&mut self, expected: HeldAt) -> Result<&mut SlotRecord, Error> {
-        self.check_slot_scope(expected)?;
-        self.slots.original_mut(expected)
-    }
-
     fn check_slot_scope(&self, expected: HeldAt) -> Result<(), Error> {
-        if !expected.in_scope(self.instance()?.id) {
+        self.instance()?;
+        if expected.flat() != self.slots.records().scope() {
             return Err(Error::Scope);
         }
         Ok(())
@@ -244,7 +235,7 @@ impl State {
         range: PageRange,
     ) -> Result<SlotInsertion<'held>, Error> {
         self.admit_ordinary(Admission::Open)?;
-        self.slots.prepare(turn, range)
+        self.prepare_slot(turn, range)
     }
 
     fn publish<'held>(
@@ -256,7 +247,7 @@ impl State {
         self.admit_ordinary(Admission::Open)
             .expect("preflighted ordinary Flat");
         let slot = SlotRecord::ordinary(&insertion, cell);
-        self.slots.publish(turn, insertion, slot)
+        self.publish_slot(turn, insertion, slot)
     }
 
     fn publish_candidate<'held>(
@@ -268,11 +259,7 @@ impl State {
     ) -> HeldAt {
         self.source().expect("preflighted content source");
         let slot = SlotRecord::candidate(&insertion, cell, request);
-        self.slots.publish(turn, insertion, slot)
-    }
-
-    fn remove(&mut self, expected: HeldAt) -> Cell {
-        self.slots.remove(expected)
+        self.publish_slot(turn, insertion, slot)
     }
 }
 

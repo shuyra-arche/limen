@@ -57,7 +57,7 @@ impl DeckLocator {
                 },
                 extent: source
                     .source
-                    .coordinates
+                    .coordinates()
                     .locate(span.range, address)
                     .ok_or(Error::Scope)?,
             })

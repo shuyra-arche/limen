@@ -20,7 +20,6 @@ mod evidence;
 mod index;
 mod source;
 
-pub(crate) use source::BoundSource;
 pub use source::{RecoveryWindow, ResidentPage};
 
 pub(in crate::basis) use confirmation::IssueSeal as EvidenceIssueSeal;

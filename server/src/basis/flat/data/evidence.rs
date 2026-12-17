@@ -24,7 +24,7 @@ pub struct ContentEvidencePermit {
 
 impl ContentEvidencePermit {
     pub(super) fn terms(spec: Spec) -> (FlatId, [Self; 1]) {
-        (spec.boundary.held.flat, [Self { spec }])
+        (spec.boundary.held.flat(), [Self { spec }])
     }
 
     pub fn spec(self) -> Spec {

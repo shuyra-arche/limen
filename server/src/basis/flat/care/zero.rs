@@ -176,7 +176,7 @@ impl Flat {
         outcome: CareOutcome,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        if expected.flat != self.id {
+        if expected.flat() != self.id {
             return Err(Error::Scope);
         }
         receiver.0.settle::<5>(

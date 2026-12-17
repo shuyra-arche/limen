@@ -2963,7 +2963,7 @@ unsafe fn check_flat_reuse(
     flat_supply: &'static PendPool<FlatPermit>,
 ) {
     let original_closed = original.delete.receipt().unwrap().unwrap();
-    assert_eq!(original_closed.flat(), old_held.flat);
+    assert_eq!(original_closed.flat(), old_held.flat());
     let (home, position) = flat_home::supply!(8);
     let (flat, issuer, publication, delete) = original
         .slot
@@ -2976,7 +2976,7 @@ unsafe fn check_flat_reuse(
             Fast,
         )
         .unwrap();
-    assert_ne!(flat.id(), old_held.flat);
+    assert_ne!(flat.id(), old_held.flat());
     assert_eq!(original.flat.phase(), Err(flat::Error::Gone));
     assert_eq!(flat.inspect(old_held.start), Ok(None));
     assert_eq!(original.delete.receipt(), Ok(Some(original_closed)));

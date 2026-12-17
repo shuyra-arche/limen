@@ -21,7 +21,7 @@ impl SlotLocator {
 
     pub(in crate::basis::flat) fn discover(self) -> Result<SlotPlan, Error> {
         self.storage.state.acquire(|state| {
-            state.check_instance(self.at.flat)?;
+            state.check_instance(self.at.flat())?;
             Ok(self.candidate(state.original(self.at)?.cell.reference()))
         })?
     }
@@ -35,7 +35,7 @@ impl SlotLocator {
         held: &'a mut TurnAccess<'_>,
     ) -> Result<&'a mut SlotRecord, Error> {
         let state = held.access(&self.storage.state).ok_or(Error::Scope)?;
-        state.check_instance(self.at.flat)?;
+        state.check_instance(self.at.flat())?;
         state.original_mut(self.at)
     }
 }

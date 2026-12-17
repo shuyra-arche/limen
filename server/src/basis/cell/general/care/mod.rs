@@ -235,15 +235,18 @@ impl CellLocator {
         self.maintained(held, id)?.check_control(current)
     }
 
+    /// Flat consumes the original successor's consent under this same
+    /// Turn. Only this transition can change the controller of a live round.
     pub(in crate::basis) fn takeover_maintenance(
         self,
         held: &mut TurnAccess<'_>,
         id: CareId,
-        current: HoldingIdentity,
         successor: HoldingIdentity,
     ) -> Result<(), Error> {
         let state = self.maintained(held, id)?;
-        state.check_control(current)?;
+        if state.care.current == successor {
+            return Err(Error::Scope);
+        }
         if state.uses.exception.current().is_some() {
             return Err(Error::Access);
         }

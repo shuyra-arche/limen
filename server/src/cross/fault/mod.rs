@@ -14,7 +14,7 @@ use metal::processor::treaty;
 use {
     crate::{
         basis::{
-            flat::BoundSource,
+            flat::RecoveryWindow,
             nest::{DeckId, DeckPermit, RecoveryAttempt, recovery::fault::FaultTarget},
             pend::{self, HoldingAccess},
             room::{LeaveDestination, Occupancy, Room},
@@ -307,9 +307,9 @@ impl<'a> Stopped<'a> {
         }
         let admission = target.prepare(continuation.permit)?;
         let mut space = TurnWorkspace::<
-            { 6 + BoundSource::TURNS + pend::HOLDING_TURNS + 2 * pend::CHAIN_TURNS },
+            { 6 + RecoveryWindow::TURNS + pend::HOLDING_TURNS + 2 * pend::CHAIN_TURNS },
         >::new();
-        let mut pins = [const { None }; BoundSource::PINS + 3 * pend::HOLDING_PINS];
+        let mut pins = [const { None }; RecoveryWindow::PINS + 3 * pend::HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(&self.units.state).expect("original Unit");
         plan.insert(&self.room.state).expect("original Room");

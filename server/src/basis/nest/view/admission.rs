@@ -3,7 +3,7 @@ use super::{View, ViewEdit, ViewId, ViewPhase};
 use crate::{
     basis::{
         cell::{self, AdoptedUse, Rights, UseId},
-        flat::BoundSource,
+        flat::RecoveryWindow,
         nest::{
             DeckId, DeckLocator, Error, LinkId, NestLocator, NestStorage, Phase, PierId, Placement,
             Qualification, QualificationId, State,
@@ -39,10 +39,10 @@ impl PierAudience {
 // A view joins its Nest, qualification, physical Cell, and any original
 // recovery source. Stable views retain three grant chains; a protection
 // wave may retain a fourth. The recovery source owns two founding pins.
-pub(crate) const ACTIVE_VIEW_TURNS: usize = 3 + BoundSource::TURNS + 3 * CHAIN_TURNS;
-pub(crate) const ACTIVE_VIEW_PINS: usize = BoundSource::PINS + 3 * HOLDING_PINS;
-pub(crate) const VIEW_TURNS: usize = 3 + BoundSource::TURNS + 4 * CHAIN_TURNS;
-pub(crate) const VIEW_PINS: usize = BoundSource::PINS + 4 * HOLDING_PINS;
+pub(crate) const ACTIVE_VIEW_TURNS: usize = 3 + RecoveryWindow::TURNS + 3 * CHAIN_TURNS;
+pub(crate) const ACTIVE_VIEW_PINS: usize = RecoveryWindow::PINS + 3 * HOLDING_PINS;
+pub(crate) const VIEW_TURNS: usize = 3 + RecoveryWindow::TURNS + 4 * CHAIN_TURNS;
+pub(crate) const VIEW_PINS: usize = RecoveryWindow::PINS + 4 * HOLDING_PINS;
 
 impl NestLocator<'static> {
     pub(crate) fn require_deck(

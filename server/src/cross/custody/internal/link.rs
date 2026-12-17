@@ -931,7 +931,7 @@ impl DeckSlot {
         deck: DeckId,
         range: limen_treaty::model::NestRange,
         grant: crate::basis::pend::HoldingAccess<crate::basis::nest::NestReserve>,
-        window: &crate::basis::flat::RecoveryWindow<'_>,
+        window: &crate::basis::flat::RecoveryWindow,
         ceiling: crate::basis::cell::Rights,
         mode: TurnMode,
     ) -> Result<crate::basis::nest::SpanId, Error> {

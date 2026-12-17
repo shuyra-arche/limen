@@ -6,7 +6,7 @@ use {
         basis::{
             cage::{Delivery, LocalHandle},
             cell::table::CellPage,
-            flat::BoundSource,
+            flat::RecoveryWindow,
             nest::{DeckLocator, Error, NestReserve, Qualification},
             pend::{
                 BranchRevoker, DeliveryMode, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS,
@@ -49,7 +49,7 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         &self,
         range: NestRange,
         grant: HoldingAccess<NestReserve>,
-        window: &crate::basis::flat::RecoveryWindow<'_>,
+        window: &RecoveryWindow,
         ceiling: crate::basis::cell::Rights,
         mode: TurnMode,
     ) -> Result<SpanId, Error> {
@@ -63,11 +63,12 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         {
             return Err(Error::Scope);
         }
-        let source = window
-            .for_extent(metal::model::ByteLength::new(range.length().get()))
+        let source = *window;
+        source
+            .check_extent(metal::model::ByteLength::new(range.length().get()))
             .map_err(Error::Flat)?;
-        let mut space = TurnWorkspace::<{ 2 + BoundSource::TURNS + HOLDING_TURNS }>::new();
-        let mut pins = [const { None }; BoundSource::PINS + HOLDING_PINS];
+        let mut space = TurnWorkspace::<{ 2 + RecoveryWindow::TURNS + HOLDING_TURNS }>::new();
+        let mut pins = [const { None }; RecoveryWindow::PINS + HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         self.plan_reserve_issuer(&mut plan)?;
         grant.plan(&mut plan).map_err(Error::Pend)?;
@@ -244,7 +245,7 @@ impl super::Custody<'_, '_> {
         &mut self,
         range: NestRange,
         grant: HoldingAccess<NestReserve>,
-        window: &crate::basis::flat::RecoveryWindow<'_>,
+        window: &RecoveryWindow,
         ceiling: crate::basis::cell::Rights,
         mode: TurnMode,
     ) -> Result<SpanId, Error> {
@@ -261,7 +262,7 @@ impl super::Custody<'_, '_> {
         &mut self,
         range: NestRange,
         grant: HoldingAccess<NestReserve>,
-        window: &crate::basis::flat::RecoveryWindow<'_>,
+        window: &RecoveryWindow,
         ceiling: crate::basis::cell::Rights,
         mode: TurnMode,
     ) -> Result<SpanId, Error> {
@@ -273,7 +274,7 @@ impl super::Custody<'_, '_> {
         &mut self,
         range: NestRange,
         grant: HoldingAccess<NestReserve>,
-        window: &crate::basis::flat::RecoveryWindow<'_>,
+        window: &RecoveryWindow,
         ceiling: crate::basis::cell::Rights,
         audience: Audience,
         mode: TurnMode,
@@ -282,11 +283,12 @@ impl super::Custody<'_, '_> {
         if window.coordinates().granule.get() != metal::memory::mmu::internal::PAGE_BYTES {
             return Err(Error::Scope);
         }
-        let source = window
-            .for_extent(metal::model::ByteLength::new(range.length().get()))
+        let source = *window;
+        source
+            .check_extent(metal::model::ByteLength::new(range.length().get()))
             .map_err(Error::Flat)?;
-        let mut space = TurnWorkspace::<{ 1 + BoundSource::TURNS + HOLDING_TURNS }>::new();
-        let mut pins = [const { None }; BoundSource::PINS + HOLDING_PINS];
+        let mut space = TurnWorkspace::<{ 1 + RecoveryWindow::TURNS + HOLDING_TURNS }>::new();
+        let mut pins = [const { None }; RecoveryWindow::PINS + HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         self.plan_span_reservation(&mut plan);
         grant.plan(&mut plan).map_err(Error::Pend)?;

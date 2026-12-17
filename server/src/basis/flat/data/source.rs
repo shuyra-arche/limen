@@ -10,21 +10,27 @@ use crate::basis::{
     cage::consent::{RECEIPT_PINS, RECEIPT_TURNS},
     cell::Slice,
     correspondence::PageWindow,
-    flat::{Error, Flat, HeldAt, TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+    flat::{
+        Error, Flat, FlatId, FlatStorage, HeldAt, TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
+    },
 };
 
 /// Acting source and selection grants for one immutable range of a Recoverable Flat.
-/// The original recipients keep their independent revokers.
-pub struct RecoveryWindow<'flat> {
-    flat: &'flat Flat,
-    pages: PageRange,
+/// Only the stable locator survives the caller. Copying a window neither
+/// retains a registration nor grants a new role. Admission resolves the
+/// original recipients again under the same Turn as the Span and page.
+#[derive(Clone, Copy)]
+pub struct RecoveryWindow {
+    flat: FlatId,
+    slot: &'static FlatStorage,
+    coordinates: PageWindow,
     source: RecoveryHolding,
     select: RecoveryHolding,
 }
 
 /// A proposed page, with no authority to map it until the joint admission.
 pub struct ResidentPage<'a> {
-    window: &'a RecoveryWindow<'a>,
+    window: &'a RecoveryWindow,
     at: HeldAt,
     publication: Publication,
 }
@@ -36,24 +42,38 @@ impl Flat {
         source: RecoveryHolding,
         select: RecoveryHolding,
         mode: TurnMode,
-    ) -> Result<RecoveryWindow<'_>, Error> {
+    ) -> Result<RecoveryWindow, Error> {
         let window = RecoveryWindow {
-            flat: self,
-            pages,
+            flat: self.id,
+            slot: self.slot,
+            coordinates: PageWindow {
+                pages,
+                granule: self.granule,
+            },
             source,
             select,
         };
-        let mut workspace = TurnWorkspace::<{ BoundSource::TURNS }>::new();
-        let mut pins = [const { None }; BoundSource::PINS];
+        let mut workspace = TurnWorkspace::<{ RecoveryWindow::TURNS }>::new();
+        let mut pins = [const { None }; RecoveryWindow::PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
-        let binding = window.binding();
-        binding.plan(&mut plan)?;
-        plan.acquire(mode, |held| binding.validate(held))??;
+        window.plan(&mut plan)?;
+        plan.acquire(mode, |held| window.validate(held))??;
         Ok(window)
     }
 }
 
-impl RecoveryWindow<'_> {
+impl RecoveryWindow {
+    pub(crate) fn coordinates(&self) -> PageWindow {
+        self.coordinates
+    }
+
+    pub(crate) fn check_extent(&self, length: ByteLength) -> Result<(), Error> {
+        if !self.coordinates.fits(length.get()) {
+            return Err(Error::Scope);
+        }
+        Ok(())
+    }
+
     pub fn page(&self, at: HeldAt, publication: Publication) -> ResidentPage<'_> {
         ResidentPage {
             window: self,
@@ -69,7 +89,7 @@ impl ResidentPage<'_> {
     }
 
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        self.window.binding().plan(plan)
+        self.window.plan(plan)
     }
 
     pub(crate) fn validate_page(
@@ -79,46 +99,7 @@ impl ResidentPage<'_> {
         slice: Slice,
     ) -> Result<(), Error> {
         self.window
-            .binding()
             .check_resident(held, page, slice, self.at, self.publication)
-    }
-}
-
-/// Immutable participants retained by one Recoverable Span. Copying this
-/// record conveys no new role or ability to publish a replacement source.
-#[derive(Clone, Copy)]
-pub(crate) struct BoundSource {
-    flat: crate::basis::flat::FlatId,
-    slot: &'static crate::basis::flat::FlatStorage,
-    pub(crate) coordinates: PageWindow,
-    source: RecoveryHolding,
-    select: RecoveryHolding,
-}
-
-impl RecoveryWindow<'_> {
-    pub(crate) fn coordinates(&self) -> PageWindow {
-        PageWindow {
-            pages: self.pages,
-            granule: self.flat.granule,
-        }
-    }
-
-    fn binding(&self) -> BoundSource {
-        BoundSource {
-            flat: self.flat.id,
-            slot: self.flat.slot,
-            coordinates: self.coordinates(),
-            source: self.source,
-            select: self.select,
-        }
-    }
-
-    pub(crate) fn for_extent(&self, length: ByteLength) -> Result<BoundSource, Error> {
-        let binding = self.binding();
-        if !binding.coordinates.fits(length.get()) {
-            return Err(Error::Scope);
-        }
-        Ok(binding)
     }
 }
 
@@ -136,13 +117,12 @@ impl Flat {
     ) -> Result<Option<crate::basis::nest::SpanLocator>, Error> {
         self.slot.state.acquire(|state| {
             state.check_instance(self.id)?;
-            state.source()?;
-            Ok(state.instance()?.span)
+            Ok(state.source()?.span)
         })?
     }
 }
 
-impl BoundSource {
+impl RecoveryWindow {
     // Flat and two independently admitted founding roles. The Turn removes
     // duplicate physical locks; each role still pays for its actual Node.
     pub(crate) const TURNS: usize = 1 + 2 * RECEIPT_TURNS;
@@ -180,9 +160,7 @@ impl BoundSource {
         &self,
         held: &'a mut TurnAccess<'_>,
     ) -> Result<&'a mut Option<crate::basis::nest::SpanLocator>, Error> {
-        let state = self.locked(held)?;
-        state.source()?;
-        Ok(&mut state.instance_mut()?.span)
+        Ok(&mut self.locked(held)?.source_mut()?.span)
     }
 
     pub(in crate::basis) fn check_vacant(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
@@ -248,7 +226,7 @@ impl BoundSource {
         Ok(())
     }
 
-    pub fn flat_id(&self) -> crate::basis::flat::FlatId {
+    pub(crate) fn flat_id(&self) -> FlatId {
         self.flat
     }
 

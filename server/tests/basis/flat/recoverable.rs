@@ -230,10 +230,10 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         let right = PageRange::new(PageOffset::new(1), PageOffset::new(2)).unwrap();
         let window = flat.recovery_window(right, binding, select, mode).unwrap();
         let length = metal::model::ByteLength::new;
-        let source = window.for_extent(length(4096)).unwrap();
-        assert_eq!(source.coordinates.pages, right);
-        assert_eq!(source.flat_id(), flat.id());
-        assert!(matches!(window.for_extent(length(8192)), Err(Error::Scope)));
+        window.check_extent(length(4096)).unwrap();
+        assert_eq!(window.coordinates().pages, right);
+        assert_eq!(window.flat_id(), flat.id());
+        assert!(matches!(window.check_extent(length(8192)), Err(Error::Scope)));
         assert!(matches!(
             flat.recovery_window(right, select, binding, mode),
             Err(Error::Scope)

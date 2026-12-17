@@ -3,7 +3,7 @@ use {
     crate::{
         basis::{
             cell::{Rights, Slice, UseId, UseReceiver},
-            flat::{BoundSource, ResidentPage},
+            flat::{RecoveryWindow, ResidentPage},
             nest::{
                 DeckLocator, DeckPermit, Error, MemoId, MemoSource, Placement, RecoveryDecision,
                 RecoveryInput, SpanId, ViewId, recovery::request::Request,
@@ -18,7 +18,7 @@ use {
 use {limen_treaty::model::NestRange, metal::model::InternalAddress};
 pub(crate) struct Publish {
     pub(crate) binding: DeckLocator,
-    pub(crate) source: BoundSource,
+    pub(crate) source: RecoveryWindow,
     pub(crate) original: Request,
     pub(crate) grant: Registration,
     pub(crate) input: RecoveryInput,
@@ -145,8 +145,8 @@ impl Custody<'_, '_> {
     ) -> Result<ViewId, Error> {
         unsafe {
             self.map_checked::<
-                { 5 + BoundSource::TURNS + CHAIN_TURNS + HOLDING_TURNS },
-                { BoundSource::PINS + 2 * HOLDING_PINS },
+                { 5 + RecoveryWindow::TURNS + CHAIN_TURNS + HOLDING_TURNS },
+                { RecoveryWindow::PINS + 2 * HOLDING_PINS },
             >(
                 Placement::Reserved(span),
                 address,

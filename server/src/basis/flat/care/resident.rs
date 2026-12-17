@@ -4,8 +4,9 @@ use limen_treaty::model::PageRange;
 
 use crate::{
     basis::{
-        cage::consent::{IssueId, RECEIPT_PINS, RECEIPT_TURNS},
+        cage::consent::{RECEIPT_PINS, RECEIPT_TURNS},
         cell::{CareId, CareMode, CellLocator},
+        pend::HoldingIdentity,
     },
     utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan},
 };
@@ -13,9 +14,7 @@ use crate::{
 use super::super::{
     Error, Flat, FlatDelete, HeldAt, RecoveryHolding, RecoveryReference, RecoveryRole, Residence,
 };
-use super::{
-    Admission, CareRequest, CareRequestId, ControlObservation, Succession, control, request::Duty,
-};
+use super::{Admission, CareControl, CareRequest, CareRequestId, Succession, Successor};
 
 impl Flat {
     fn resident_maintenance_range(
@@ -40,15 +39,9 @@ impl Flat {
         expected: HeldAt,
         current: &RecoveryHolding,
         successor: RecoveryReference,
-        original_issue: Option<IssueId>,
         mode: TurnMode,
         request: impl FnOnce(&mut TurnPlan<'_, '_>),
-        apply: impl FnOnce(
-            &mut TurnAccess<'_>,
-            CellLocator,
-            ControlObservation,
-            IssueId,
-        ) -> Result<T, Error>,
+        apply: impl FnOnce(&mut TurnAccess<'_>, CellLocator, HoldingIdentity) -> Result<T, Error>,
     ) -> Result<T, Error> {
         self.with_slot_plan::<{ 3 + 2 * RECEIPT_TURNS }, { 2 * RECEIPT_PINS }, _>(
             expected,
@@ -67,17 +60,14 @@ impl Flat {
                     RecoveryRole::CurrentMaintain,
                     range,
                 )?;
-                if original_issue.is_some_and(|original| issue != original) {
-                    return Err(Error::Scope);
-                }
                 self.check_recovery_reference_locked(
                     held,
                     &successor,
                     RecoveryRole::SettlementMaintain,
                     range,
                 )?;
-                let current = control::recovery(held, self.id, current.reference(), issue)?;
-                apply(held, cell, current, issue)
+                let current = current.holding_identity(held, issue, self.id)?;
+                apply(held, cell, current)
             },
         )
     }
@@ -96,19 +86,16 @@ impl Flat {
             expected,
             current,
             successor,
-            None,
             mode,
             |plan| request.plan(plan),
-            |held, cell, current, issue| {
-                let successor = control::recovery(held, self.id, successor, issue)?;
-                Ok(request.offer(
+            |held, _, current| {
+                request.offer(
                     held,
                     expected,
-                    cell.id(),
                     CareMode::ReadOnly,
                     current,
-                    successor,
-                )?)
+                    Successor::Recovery(successor),
+                )
             },
         )
     }
@@ -131,17 +118,16 @@ impl Flat {
         mode: TurnMode,
     ) -> Result<CareId, Error> {
         let original = ticket.control_successor()?;
-        let ControlObservation::Recovery(successor, original_issue, _) = original else {
+        let Successor::Recovery(successor) = original else {
             return Err(Error::Scope);
         };
         self.with_resident_controllers(
             expected,
             current,
             successor,
-            Some(original_issue),
             mode,
             |plan| ticket.plan(plan),
-            |held, cell, current, _| {
+            |held, cell, current| {
                 self.begin_consented(held, expected, cell, ticket, current, original)
             },
         )
@@ -190,7 +176,7 @@ impl Flat {
                     RecoveryRole::SettlementMaintain,
                     range,
                 )?;
-                let successor = control::recovery(held, self.id, successor.reference(), issue)?;
+                let successor = CareControl::recovery(held, self.id, *successor, issue)?;
                 self.succeed_held(held, expected, cell, action, ticket, successor)
             },
         )
@@ -228,10 +214,10 @@ impl Flat {
                 )?;
                 self.check_unmaintained(held, expected)?;
                 let ticket = request.preflight(held)?;
-                let current = control::recovery(held, self.id, settlement.reference(), issue)?;
-                let round = cell.begin_maintenance(held, CareMode::ReadOnly, current.physical())?;
+                let current = settlement.holding_identity(held, issue, self.id)?;
+                let round = cell.begin_maintenance(held, CareMode::ReadOnly, current)?;
                 self.bind_request(held, expected, ticket);
-                ticket.start_independent(held, expected, cell.id(), round, Duty::Delete(current));
+                ticket.start_independent(held, round);
                 Ok((ticket, round))
             },
         )

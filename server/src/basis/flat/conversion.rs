@@ -10,7 +10,7 @@ use {
 use super::CareRequestId;
 use super::{
     Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingAccess, Observe, SlotObservation,
-    TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, care::control,
+    TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
 };
 use crate::basis::cell::{CareId, CellStorage, UseId, conversion};
 use crate::basis::pend::{HOLDING_PINS, HOLDING_TURNS};
@@ -53,7 +53,7 @@ impl ConversionSource {
         conversion::ConversionSource {
             round: self.round,
             after: self.after,
-            control: control::ordinary(self.control.reference()).physical(),
+            control: self.control.identity(),
         }
     }
 }
@@ -243,7 +243,7 @@ impl Flat {
         if !(2..=MAX_CONVERSION_PARTS).contains(&N) || cuts.len() != N - 1 {
             return Err(Error::Capacity);
         }
-        if source.held.flat != self.id {
+        if source.held.flat() != self.id {
             return Err(Error::Scope);
         }
         let operation = Operation::split(source, cuts, outputs, authority);
@@ -302,7 +302,7 @@ impl Flat {
                     original_plan.cell(held)?;
                     let state = self.locked(held)?;
                     state.original(source.held)?.cell.check_convertible()?;
-                    state.slots.check_replacement([source.held], ranges)?;
+                    state.check_replacement([source.held], ranges)?;
                     let exit = self.check_controlled_exit(
                         held,
                         source.held,
@@ -376,7 +376,7 @@ impl Flat {
         if !(2..=MAX_CONVERSION_PARTS).contains(&N) {
             return Err(Error::Capacity);
         }
-        if sources.iter().any(|source| source.held.flat != self.id) {
+        if sources.iter().any(|source| source.held.flat() != self.id) {
             return Err(Error::Scope);
         }
         let operation = Operation::merge(sources, output, authority);
@@ -447,9 +447,7 @@ impl Flat {
                         }
                     }
                     let range = PageRange::new(start, end).expect("ordered inputs");
-                    state
-                        .slots
-                        .check_replacement(sources.map(|source| source.held), [range])?;
+                    state.check_replacement(sources.map(|source| source.held), [range])?;
                     let mut exits = [const { None }; N];
                     for (index, source) in sources.iter().enumerate() {
                         exits[index] = Some(self.check_controlled_exit(

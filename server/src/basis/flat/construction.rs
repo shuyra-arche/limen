@@ -1,8 +1,8 @@
 //! Construction and reuse of an original Flat generation.
 use super::{
     Error, Flat, FlatDelete, FlatId, FlatIssuer, FlatRetirement, FlatStorage, Generation, Instance,
-    Lifecycle, PageCount, PageOffset, PageRange, PageSize, RecoveryConsent, SlotIndex, SlotStorage,
-    Source, State, TurnLock, TurnMode, TurnWorkspace,
+    Lifecycle, PageCount, PageOffset, PageRange, PageSize, RecoveryConsent, SlotStorage, Source,
+    State, TurnLock, TurnMode, TurnWorkspace,
 };
 use crate::{
     basis::cage::{Directory, ObjectSlot, Published, ReturnedObject},
@@ -102,9 +102,8 @@ impl FlatStorage {
             slot: identity,
             generation: Generation::FIRST,
         };
-        let slots = SlotIndex::new(id, storage)?;
+        let slots = super::Space::new(id, &mut storage.0).map_err(|_| Error::Capacity)?;
         Ok(Self {
-            identity,
             state: TurnLock::new(State {
                 instance: None,
                 slots,
@@ -209,7 +208,7 @@ impl FlatStorage {
         PageRange::new(PageOffset::new(0), PageOffset::new(pages.get())).ok_or(Error::Capacity)?;
         retirement.preflight_publication(held)?;
         let state = held.access(&self.state).expect("original Flat slot");
-        let id = self.next_identity(state)?;
+        let id = state.next_identity()?;
         let flat = Flat {
             id,
             pages,
@@ -219,19 +218,21 @@ impl FlatStorage {
         let delete = flat.install(held, retirement, None);
         Ok(FlatObject { flat, delete })
     }
+}
 
-    pub(super) fn next_identity(&self, state: &State) -> Result<FlatId, Error> {
-        let generation = match &state.instance {
-            None => Generation::FIRST,
-            Some(instance) if instance.lifecycle == Lifecycle::Retired => {
-                Generation::next(Some(instance.id.generation)).ok_or(Error::Exhausted)?
-            }
-            Some(_) => return Err(Error::Conflict),
-        };
-        Ok(FlatId {
-            slot: self.identity,
-            generation,
-        })
+impl State {
+    /// Even an empty Space retains its namespace. The initial namespace
+    /// is reserved but not live until the first Instance is installed.
+    pub(super) fn next_identity(&self) -> Result<FlatId, Error> {
+        let id = self.slots.records().scope();
+        match self.phase() {
+            super::Phase::Vacant => Ok(id),
+            super::Phase::Retired => Ok(FlatId {
+                generation: Generation::next(Some(id.generation)).ok_or(Error::Exhausted)?,
+                ..id
+            }),
+            _ => Err(Error::Conflict),
+        }
     }
 }
 
@@ -246,18 +247,20 @@ impl Flat {
         content: Option<(Source, RecoveryConsent)>,
     ) -> FlatDelete {
         let state = held.access(&self.slot.state).expect("original Flat slot");
-        assert_eq!(self.slot.next_identity(state), Ok(self.id));
+        assert_eq!(state.next_identity(), Ok(self.id));
         assert!(state.slots.is_empty());
         if state.instance.is_some() {
-            state.slots.recycle(self.id);
+            state
+                .slots
+                .advance_empty_scope(self.id)
+                .expect("settled Flat storage");
         }
         let (source, delete) = content.unzip();
         state.instance = Some(Instance {
-            id: self.id,
+            issued: None,
             lifecycle: Lifecycle::Living,
             retirement,
             source,
-            span: None,
         });
         retirement.publish(held, self, delete)
     }

@@ -1,12 +1,12 @@
 //! Ordinary Slot maintenance admission, control and release.
 use super::{
-    Admission, CareId, CareMode, CareRequest, CareRequestId, CareResult, ControlObservation, Error,
-    Flat, FlatPermit, FlatRight, HeldAt, PAIR_MAINTENANCE_TURNS, Succession, control,
+    Admission, CareId, CareMode, CareRequest, CareRequestId, CareResult, Error, Flat, FlatPermit,
+    FlatRight, HeldAt, PAIR_MAINTENANCE_TURNS, Succession, Successor, control,
 };
 use crate::basis::{
     cell::{CellReturn, UseId},
     flat::slot::reference::SlotPlan,
-    pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, Observe},
+    pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, HoldingIdentity, Observe},
 };
 use crate::utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace};
 
@@ -17,17 +17,17 @@ impl Flat {
         expected: HeldAt,
         current: HoldingAccess<FlatPermit>,
         successor: HoldingAccess<FlatPermit, Observe>,
-    ) -> Result<(ControlObservation, ControlObservation), Error> {
-        if expected.flat != self.id {
+    ) -> Result<(HoldingIdentity, Successor), Error> {
+        if expected.flat() != self.id {
             return Err(Error::Scope);
         }
         self.locked(held)?.admit_ordinary(Admission::Open)?;
         self.check_right(held, expected, current.reference(), FlatRight::Maintain)?;
         self.check_right(held, expected, successor, FlatRight::Maintain)?;
-        Ok((
-            control::ordinary(current.reference()),
-            control::ordinary(successor),
-        ))
+        if current.pend_id() == successor.pend_id() {
+            return Err(Error::Scope);
+        }
+        Ok((current.identity(), Successor::Ordinary(successor)))
     }
 
     pub(crate) fn offer_maintenance_held(
@@ -39,10 +39,10 @@ impl Flat {
         successor: HoldingAccess<FlatPermit, Observe>,
         request: &'static CareRequest,
     ) -> Result<CareRequestId, Error> {
-        let cell = original.cell(held)?;
+        original.cell(held)?;
         let expected = original.at();
         let (current, successor) = self.ordinary_controllers(held, expected, current, successor)?;
-        Ok(request.offer(held, expected, cell.id(), maintenance, current, successor)?)
+        request.offer(held, expected, maintenance, current, successor)
     }
 
     pub(crate) fn begin_maintenance_held(
@@ -175,14 +175,7 @@ impl Flat {
             |held, cell| {
                 self.locked(held)?.admit_ordinary(action.admission())?;
                 self.check_right(held, expected, successor.reference(), FlatRight::Maintain)?;
-                self.succeed_held(
-                    held,
-                    expected,
-                    cell,
-                    action,
-                    ticket,
-                    control::ordinary(successor.reference()),
-                )
+                self.succeed_held(held, expected, cell, action, ticket, successor.into())
             },
         )
     }

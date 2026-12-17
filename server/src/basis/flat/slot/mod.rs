@@ -22,7 +22,7 @@ use crate::basis::{
     pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
 
-use crate::utils::identity::treaty::{Generation, Key};
+use crate::utils::identity::treaty::Key;
 
 pub(super) mod index;
 pub(super) mod reference;
@@ -30,11 +30,10 @@ pub(super) mod request;
 use reference::{SlotLocator, SlotPlan};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SlotId(Key<FlatId>, Generation);
+pub struct SlotId(Key<FlatId>);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HeldAt {
-    pub flat: FlatId,
     pub start: PageOffset,
     pub slot: SlotId,
 }
@@ -48,8 +47,10 @@ pub struct SlotObservation {
 }
 
 impl HeldAt {
-    pub(in crate::basis::flat) fn in_scope(self, flat: FlatId) -> bool {
-        self.flat == flat && self.slot.0.scope() == flat
+    /// The original instance is the namespace of the issued key. It
+    /// cannot be substituted independently when a Flat slot is recycled.
+    pub fn flat(self) -> FlatId {
+        self.slot.0.scope()
     }
 }
 
@@ -63,7 +64,6 @@ enum Disposition {
 }
 
 pub(super) struct SlotRecord {
-    pub(super) serial: Generation,
     pub(super) range: PageRange,
     pub(super) cell: Cell,
     disposition: Disposition,
@@ -72,7 +72,6 @@ pub(super) struct SlotRecord {
 impl SlotRecord {
     pub(super) fn ordinary(insertion: &index::SlotInsertion<'_>, cell: Cell) -> Self {
         Self {
-            serial: insertion.at().slot.1,
             range: insertion.range,
             cell,
             disposition: Disposition::Plain(None),
@@ -195,7 +194,7 @@ fn slot_request(
 
 impl Flat {
     pub(crate) fn prepare_slot(&self, expected: HeldAt) -> Result<SlotPlan, Error> {
-        if expected.flat != self.id {
+        if expected.flat() != self.id {
             return Err(Error::Scope);
         }
         SlotLocator::new(self, expected).discover()
@@ -226,7 +225,7 @@ impl Flat {
         }
         self.slot.state.acquire(|state| {
             state.check_instance(self.id)?;
-            Ok(state.slots.containing(at))
+            Ok(state.containing(at))
         })?
     }
 
@@ -358,7 +357,7 @@ impl Flat {
             at,
             hold: hold.reference(),
         };
-        if expected.flat != self.id {
+        if expected.flat() != self.id {
             return Err(Error::Scope);
         }
         let result = slot_request(ticket, input, || {
@@ -480,7 +479,7 @@ impl Flat {
             release: release.reference(),
             receiver,
         };
-        if expected.flat != self.id {
+        if expected.flat() != self.id {
             return Err(Error::Scope);
         }
         slot_request(ticket, input, || {

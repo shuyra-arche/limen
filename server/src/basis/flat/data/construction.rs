@@ -70,7 +70,7 @@ impl FlatStorage {
         if PageRange::new(PageOffset::new(0), PageOffset::new(pages.get())).is_none() {
             return Err((Error::Capacity, storage));
         };
-        let generation = self.state.acquire(|state| self.next_identity(state));
+        let generation = self.state.acquire(|state| state.next_identity());
         let id = match generation {
             Ok(Ok(id)) => id,
             Ok(Err(error)) => return Err((error, storage)),
@@ -206,7 +206,7 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
             }
             let flat_slot = self.flat.slot;
             let state = held.access(&flat_slot.state).expect("original Flat slot");
-            if flat_slot.next_identity(state)? != self.flat.id {
+            if state.next_identity()? != self.flat.id {
                 return Err(Error::Gone);
             }
             retirement.preflight_recovery(held, &accepted[DELETE_POSITION])?;
@@ -233,6 +233,7 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
                             let decisions = ContentIndex::new(self.flat.id, storage)
                                 .expect("private preflighted content storage");
                             let source = Source {
+                                span: None,
                                 origin,
                                 issue,
                                 decisions,

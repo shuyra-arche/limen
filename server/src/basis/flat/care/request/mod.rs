@@ -3,14 +3,17 @@
 use core::{fmt, ptr};
 
 use crate::{
-    basis::cell::{CareId, CareMode, CarePhase, CellId, UseCursor, UseId},
+    basis::{
+        cell::{CareId, CareMode, CarePhase, UseCursor, UseId},
+        pend::HoldingIdentity,
+    },
     utils::{
-        identity::treaty::{Generation, Use},
+        identity::treaty::{Generation, Outcome, Use},
         sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan},
     },
 };
 
-use crate::basis::flat::care::control::ControlObservation;
+use super::control::Successor;
 use crate::basis::flat::{Error, Flat, HeldAt, result::Prepaid};
 use metal::memory::access::treaty::ram::synchronize_coherent;
 
@@ -20,60 +23,61 @@ pub struct CareRequest(TurnLock<Request>);
 type Request = Prepaid<Work, CareReceipt>;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(in crate::basis::flat) struct Offer {
+pub(super) struct Offer {
     held: HeldAt,
-    cell: CellId,
     pub(in crate::basis::flat) mode: CareMode,
-    current: ControlObservation,
-    successor: ControlObservation,
+    current: HoldingIdentity,
+    successor: Successor,
 }
 
-/// Only an accepted successor may take over a running operation.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(in crate::basis::flat) enum Duty {
-    Original {
-        current: ControlObservation,
-        successor: ControlObservation,
-    },
-    TakenOver(ControlObservation),
-    Candidate(ControlObservation),
-    Delete(ControlObservation),
-}
-
-impl Duty {
-    pub(in crate::basis::flat) fn current(self) -> ControlObservation {
-        match self {
-            Self::Original { current, .. }
-            | Self::TakenOver(current)
-            | Self::Candidate(current)
-            | Self::Delete(current) => current,
-        }
-    }
-    fn taken_over(self) -> bool {
-        matches!(self, Self::TakenOver(_))
-    }
-}
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(in crate::basis::flat) struct Active {
-    held: HeldAt,
-    cell: CellId,
+/// The Slot binds this request and the Cell owns the exact round and
+/// current controller. Only the unconsumed consent or its result lives
+/// here. Candidate and DELETE rounds start without a successor.
+#[derive(Clone, Copy)]
+pub(super) struct Active {
     round: CareId,
-    pub(in crate::basis::flat) duty: Duty,
+    takeover: Outcome<Successor, ()>,
+}
+
+impl super::BoundRequest<'_> {
+    /// The original Slot and the acting successor have been checked.
+    /// A rejected physical handoff leaves the consent pending.
+    pub(super) fn takeover(
+        self,
+        held: &mut TurnAccess<'_>,
+        successor: super::CareControl,
+    ) -> Result<(), Error> {
+        if self.active.takeover.pending() != Some(&successor.successor()) {
+            return Err(Error::Scope);
+        }
+        self.cell
+            .takeover_maintenance(held, self.active.round, successor.identity())?;
+        let ticket = self.binding.request;
+        let Work::Active(active) = ticket.position(held).work_mut(ticket.generation) else {
+            unreachable!("checked active request");
+        };
+        active.takeover.resolve(());
+        Ok(())
+    }
 }
 
 impl Active {
-    pub(in crate::basis::flat::care) fn receipt(
+    fn taken_over(self) -> bool {
+        matches!(self.takeover, Outcome::Ready(()))
+    }
+
+    pub(super) fn receipt(
         self,
+        held: HeldAt,
         after: Option<UseId>,
         result: CareResult,
     ) -> CareReceipt {
         CareReceipt {
-            held: self.held,
+            held,
             round: self.round,
             after,
             result,
-            taken_over: self.duty.taken_over(),
+            taken_over: self.taken_over(),
         }
     }
 }
@@ -144,21 +148,16 @@ impl CareRequest {
 
     /// The Flat has validated both roots against the full original Slot.
     /// Only the separately held successor can accept the resulting offer.
-    pub(in crate::basis::flat) fn offer(
+    pub(super) fn offer(
         &'static self,
         held: &mut TurnAccess<'_>,
         at: HeldAt,
-        cell: CellId,
         mode: CareMode,
-        current: ControlObservation,
-        successor: ControlObservation,
+        current: HoldingIdentity,
+        successor: Successor,
     ) -> Result<CareRequestId, Error> {
-        if current.same_authority(successor) {
-            return Err(Error::Scope);
-        }
         let offer = Offer {
             held: at,
-            cell,
             mode,
             current,
             successor,
@@ -217,19 +216,18 @@ impl CareRequestId {
             .expect("original maintenance request")
     }
 
-    pub(in crate::basis::flat) fn accept(
+    pub(super) fn accept(
         self,
         held: &mut TurnAccess<'_>,
         at: HeldAt,
-        cell: CellId,
-        successor: ControlObservation,
+        successor: Successor,
     ) -> Result<(), Error> {
         let request = self.position(held);
         let offer = match self.read(request)? {
             Use::Pending(Work::Offered(offer) | Work::Consented(offer)) => *offer,
             _ => return Err(Error::Conflict),
         };
-        if offer.held != at || offer.cell != cell || offer.successor != successor {
+        if offer.held != at || offer.successor != successor {
             return Err(Error::Scope);
         }
         *request.work_mut(self.generation) = Work::Consented(offer);
@@ -238,28 +236,23 @@ impl CareRequestId {
 
     /// Match both roots revalidated by Flat in this same Turn to the
     /// actual offer and consent.
-    pub(in crate::basis::flat) fn consented_offer(
+    pub(super) fn consented_offer(
         self,
         held: &mut TurnAccess<'_>,
         at: HeldAt,
-        cell: CellId,
-        current: ControlObservation,
-        successor: ControlObservation,
+        current: HoldingIdentity,
+        successor: Successor,
     ) -> Result<Offer, Error> {
         let Use::Pending(Work::Consented(offer)) = self.read(self.position(held))? else {
             return Err(Error::Conflict);
         };
-        if offer.held != at
-            || offer.cell != cell
-            || offer.current != current
-            || offer.successor != successor
-        {
+        if offer.held != at || offer.current != current || offer.successor != successor {
             return Err(Error::Scope);
         }
         Ok(*offer)
     }
 
-    pub(in crate::basis::flat) fn control_successor(self) -> Result<ControlObservation, Error> {
+    pub(super) fn control_successor(self) -> Result<Successor, Error> {
         self.request
             .0
             .acquire(|request| match self.read(request)? {
@@ -268,91 +261,42 @@ impl CareRequestId {
             })?
     }
 
-    pub(in crate::basis::flat) fn start(
-        self,
-        held: &mut TurnAccess<'_>,
-        offer: Offer,
-        round: CareId,
-    ) {
+    pub(super) fn start(self, held: &mut TurnAccess<'_>, offer: Offer, round: CareId) {
         let work = self.position(held).work_mut(self.generation);
         assert!(matches!(work, Work::Consented(original) if *original == offer));
         *work = Work::Active(Active {
-            held: offer.held,
-            cell: offer.cell,
             round,
-            duty: Duty::Original {
-                current: offer.current,
-                successor: offer.successor,
-            },
+            takeover: Outcome::Pending(offer.successor),
         });
     }
 
     pub(in crate::basis::flat) fn start_independent(
         self,
         held: &mut TurnAccess<'_>,
-        at: HeldAt,
-        cell: CellId,
         round: CareId,
-        duty: Duty,
     ) {
-        assert!(matches!(duty, Duty::Candidate(_) | Duty::Delete(_)));
         self.position(held).publish(
             self.generation,
             Work::Active(Active {
-                held: at,
-                cell,
                 round,
-                duty,
+                takeover: Outcome::Vacant,
             }),
         );
     }
 
-    pub(in crate::basis::flat) fn active(
-        self,
-        held: &mut TurnAccess<'_>,
-        at: HeldAt,
-        cell: CellId,
-        round: CareId,
-    ) -> Result<Active, Error> {
+    pub(super) fn active(self, held: &mut TurnAccess<'_>, round: CareId) -> Result<Active, Error> {
         match self.read(self.position(held))? {
-            Use::Pending(Work::Active(active))
-                if active.held == at && active.cell == cell && active.round == round =>
-            {
-                Ok(*active)
-            }
+            Use::Pending(Work::Active(active)) if active.round == round => Ok(*active),
             _ => Err(Error::Scope),
         }
     }
 
-    pub(in crate::basis::flat::care) fn record_takeover(
-        self,
-        held: &mut TurnAccess<'_>,
-        original: Active,
-        successor: ControlObservation,
-    ) {
-        let Work::Active(active) = self.position(held).work_mut(self.generation) else {
-            unreachable!("preflighted active request");
-        };
-        assert!(*active == original);
-        assert!(
-            matches!(active.duty, Duty::Original { successor: expected, .. } if expected == successor)
-        );
-        active.duty = Duty::TakenOver(successor);
-    }
-
-    pub(in crate::basis::flat::care) fn finish(
-        self,
-        held: &mut TurnAccess<'_>,
-        control: ControlObservation,
-        receipt: CareReceipt,
-    ) {
+    pub(super) fn finish(self, held: &mut TurnAccess<'_>, receipt: CareReceipt) {
         let request = self.position(held);
         assert!(matches!(
             request.work_mut(self.generation),
-            Work::Active(active) if active.held == receipt.held
-                && active.round == receipt.round
-                && active.duty.current() == control
-                && active.duty.taken_over() == receipt.taken_over
+            Work::Active(active) if active.round == receipt.round
+                && active.taken_over() == receipt.taken_over
         ));
         request.resolve(self.generation, receipt);
     }
@@ -387,7 +331,7 @@ impl CareRequestId {
         self.request
             .0
             .acquire(|request| match self.read(request)? {
-                Use::Pending(Work::Active(active)) => Ok(active.duty.taken_over()),
+                Use::Pending(Work::Active(active)) => Ok(active.taken_over()),
                 Use::Ready(receipt) => Ok(receipt.taken_over),
                 _ => Err(Error::Conflict),
             })?
@@ -397,7 +341,7 @@ impl CareRequestId {
     /// by the original offerer even when the Slot or its grant is gone.
     pub(in crate::basis::flat) fn cancel_offer(
         self,
-        current: ControlObservation,
+        current: HoldingIdentity,
     ) -> Result<(), Error> {
         self.request
             .0

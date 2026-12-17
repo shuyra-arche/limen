@@ -1,6 +1,6 @@
 //! The original fault route and both discoverable sides of its registration.
 use super::{Close, Push, Queue, QueuePhase};
-use crate::basis::flat::BoundSource;
+use crate::basis::flat::RecoveryWindow;
 use crate::basis::nest::{Error, NestId, NestReserve, NestStorage, Phase, SpanId, SpanPhase};
 use crate::basis::pend::{self, HOLDING_TURNS};
 use crate::basis::pend::{HoldingAccess, RegisteredUse, Registration, UseTarget};
@@ -65,9 +65,9 @@ impl NestStorage {
         })??;
         let source = self.state.acquire(|s| s.recovery_for(span))??;
         let mut work = TurnWorkspace::<
-            { 5 + BoundSource::TURNS + 2 * HOLDING_TURNS + pend::CHAIN_TURNS },
+            { 5 + RecoveryWindow::TURNS + 2 * HOLDING_TURNS + pend::CHAIN_TURNS },
         >::new();
-        let mut pins = [const { None }; 1 + BoundSource::PINS + 3 * pend::HOLDING_PINS];
+        let mut pins = [const { None }; 1 + RecoveryWindow::PINS + 3 * pend::HOLDING_PINS];
         let mut plan = work.plan_with_pins(&mut pins);
         plan.insert(&self.state).expect("original Nest");
         plan.insert(&queue.0).expect("original queue");

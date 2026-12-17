@@ -1904,6 +1904,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 right.takeover_maintenance(next, revoked_round, revoked_ticket, reserve, Fast),
                 Err(flat::Error::Cell(CellError::Access))
             );
+            assert_eq!(revoked_ticket.takeover_recorded(), Ok(false));
             right.begin_delete(delete, Fast).unwrap();
             assert_eq!(
                 right.advance_retirement(delete, Fast),
@@ -1931,6 +1932,11 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             right
                 .takeover_maintenance(next, revoked_round, revoked_ticket, reserve, Fast)
                 .unwrap();
+            assert_eq!(revoked_ticket.takeover_recorded(), Ok(true));
+            assert_eq!(
+                right.takeover_maintenance(next, revoked_round, revoked_ticket, reserve, Fast),
+                Err(flat::Error::Scope)
+            );
             assert_eq!(
                 unsafe { right.advance_maintenance(next, revoked_round, Fast) },
                 Ok(CarePhase::Quiescent {

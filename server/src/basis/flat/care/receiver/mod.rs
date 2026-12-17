@@ -419,7 +419,7 @@ impl<const N: usize> Operation<N> {
             if sides
                 .iter()
                 .zip(controls)
-                .any(|(side, control)| side.physical.control != control.reference().physical())
+                .any(|(side, control)| side.physical.control != control.identity())
             {
                 return Err(Error::Scope);
             }

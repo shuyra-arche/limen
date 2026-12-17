@@ -110,11 +110,12 @@ pub(in crate::basis::flat) struct Source {
     pub(super) origin: RootRef,
     pub(super) issue: IssueId,
     pub(super) decisions: ContentIndex,
+    pub(super) span: Option<crate::basis::nest::SpanLocator>,
 }
 
 impl Source {
-    pub(in crate::basis::flat) fn decisions_settled(&self) -> bool {
-        self.decisions.is_empty()
+    pub(in crate::basis::flat) fn settled(&self) -> bool {
+        self.span.is_none() && self.decisions.is_empty()
     }
 }
 
@@ -123,17 +124,16 @@ impl State {
         self.instance()?.source.as_ref().ok_or(Error::Scope)
     }
 
+    pub(super) fn source_mut(&mut self) -> Result<&mut Source, Error> {
+        self.instance_mut()?.source.as_mut().ok_or(Error::Scope)
+    }
+
     pub(super) fn content_index(&self) -> Result<&ContentIndex, Error> {
         Ok(&self.source()?.decisions)
     }
 
     pub(super) fn content_index_mut(&mut self) -> Result<&mut ContentIndex, Error> {
-        Ok(&mut self
-            .instance_mut()?
-            .source
-            .as_mut()
-            .ok_or(Error::Scope)?
-            .decisions)
+        Ok(&mut self.source_mut()?.decisions)
     }
 
     pub(in crate::basis::flat) fn decisions_and_data(
@@ -152,7 +152,7 @@ impl State {
         self.check_slot_scope(expected)?;
         let instance = self.instance.as_mut().ok_or(Error::Gone)?;
         let source = instance.source.as_mut().ok_or(Error::Scope)?;
-        let slot = self.slots.original_mut(expected)?;
+        let slot = expected.lookup_mut(&mut self.slots)?;
         Ok((&mut source.decisions, slot.data_mut().ok_or(Error::Scope)?))
     }
 }

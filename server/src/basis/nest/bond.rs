@@ -8,7 +8,7 @@ use super::{
 use crate::{
     basis::{
         cell::Rights,
-        flat::{BoundSource, FlatId},
+        flat::{FlatId, RecoveryWindow},
         pend::{self, HoldingAccess},
     },
     utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
@@ -18,7 +18,7 @@ use limen_treaty::model::NestRange;
 #[derive(Clone, Copy)]
 pub(crate) struct Bond {
     pub(super) route: Option<delivery::route::FaultRoute>,
-    pub(crate) source: BoundSource,
+    pub(crate) source: RecoveryWindow,
     pub(super) draining: bool,
     pub(crate) ceiling: Rights,
     audience: Audience,
@@ -86,14 +86,14 @@ impl DeckLocator {
         held: &mut TurnAccess<'_>,
         range: NestRange,
         grant: HoldingAccess<NestReserve>,
-        source: BoundSource,
+        source: RecoveryWindow,
         ceiling: Rights,
         audience: Audience,
     ) -> Result<SpanId, Error> {
         if !matches!(
             ceiling,
             Rights::READ | Rights::READ_WRITE | Rights::READ_EXECUTE
-        ) || !source.coordinates.covers(range)
+        ) || !source.coordinates().covers(range)
         {
             return Err(Error::Scope);
         }
@@ -163,8 +163,8 @@ impl SpanLocator {
             }
             Ok::<_, Error>((at, source.bond.source))
         })??;
-        let mut space = TurnWorkspace::<{ 1 + BoundSource::TURNS }>::new();
-        let mut pins = [const { None }; BoundSource::PINS];
+        let mut space = TurnWorkspace::<{ 1 + RecoveryWindow::TURNS }>::new();
+        let mut pins = [const { None }; RecoveryWindow::PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("original Nest");
         original.plan(&mut plan).map_err(Error::Flat)?;

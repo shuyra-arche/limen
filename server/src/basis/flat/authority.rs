@@ -92,7 +92,7 @@ impl FlatPermit {
         range: PageRange,
         right: FlatRight,
     ) -> Result<(), Error> {
-        self.verify_range(at.flat, range, right)
+        self.verify_range(at.flat(), range, right)
     }
 
     pub(super) fn verify_range(

@@ -59,7 +59,7 @@ impl ContentIndex {
         held: HeldAt,
         boundary: Boundary,
     ) -> Result<(), ContentError> {
-        if held != boundary.held || !held.in_scope(self.records.scope()) {
+        if held != boundary.held || held.flat() != self.records.scope() {
             return Err(ContentError::Scope);
         }
         Ok(())

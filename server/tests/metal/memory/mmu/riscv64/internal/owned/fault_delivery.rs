@@ -390,7 +390,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &DeckSlot, step: Step) {
             // The issuing hart keeps this borrowed window alive until the
             // synchronous fault_work hands back the owned Span.
             let window = unsafe {
-                &*core::ptr::with_exposed_provenance::<limen_server::basis::flat::RecoveryWindow<'_>>(
+                &*core::ptr::with_exposed_provenance::<limen_server::basis::flat::RecoveryWindow>(
                     borrowed,
                 )
             };
@@ -736,7 +736,7 @@ pub(super) fn check_user(
     peer: (nest::DeckId, Permit),
     range: limen_treaty::model::NestRange,
     reserve: pend::HoldingAccess<NestReserve>,
-    source: &limen_server::basis::flat::RecoveryWindow<'_>,
+    source: &limen_server::basis::flat::RecoveryWindow,
     supply: (
         &'static PendPool<delivery::Push>,
         &'static PendPool<delivery::Pull>,

@@ -75,12 +75,11 @@ impl State {
             return Err(Error::Scope);
         }
         assert!(self.slots.is_empty());
-        let instance = self.instance()?;
-        if instance.span.is_some()
-            || instance
-                .source
-                .as_ref()
-                .is_some_and(|s| !s.decisions_settled())
+        if self
+            .instance()?
+            .source
+            .as_ref()
+            .is_some_and(|source| !source.settled())
         {
             return Err(Error::Conflict);
         }
@@ -89,7 +88,7 @@ impl State {
     }
 
     fn retirement_slot(&self) -> Option<(HeldAt, &SlotRecord)> {
-        self.slots.lower_bound(self.retirement_cursor()?)
+        self.lower_bound(self.retirement_cursor()?)
     }
 
     pub(super) fn check_retirement_cursor(

@@ -10,7 +10,7 @@ use super::{
 use crate::basis::{
     cell::Rights,
     correspondence::MappedPage,
-    flat::{BoundSource, FlatId, HeldAt, Publication, SlotId},
+    flat::{FlatId, HeldAt, Publication, RecoveryWindow, SlotId},
 };
 use crate::utils::identity::treaty::Slot;
 pub use delivery::FaultNotice;
@@ -84,7 +84,7 @@ impl super::State {
     pub(crate) fn content_origin(
         &self,
         memo: super::MemoId,
-        source: &BoundSource,
+        source: &RecoveryWindow,
         extent: &MappedPage,
     ) -> Option<(HeldAt, Publication)> {
         let map = self.address.memos.original(memo).ok()?;
@@ -93,14 +93,11 @@ impl super::State {
         }
         let slot = map.origin.as_ref()?;
         let origin = self.recovery.origins[slot.0.index()].expect("retained Memo origin");
-        Some((
-            HeldAt {
-                flat: source.flat_id(),
-                start: extent.offset,
-                slot: origin.slot,
-            },
-            origin.publication,
-        ))
+        let at = HeldAt {
+            start: extent.offset,
+            slot: origin.slot,
+        };
+        (at.flat() == source.flat_id()).then_some((at, origin.publication))
     }
 }
 
@@ -174,7 +171,7 @@ impl super::State {
         }
         let extent = source
             .source
-            .coordinates
+            .coordinates()
             .locate(span.range, terms.address)
             .ok_or(Error::Scope)?;
         Ok((source, extent))
@@ -195,7 +192,7 @@ impl crate::basis::nest::NestLocator<'_> {
                 .map(|r| RecoveryObservation {
                     span: r.id,
                     flat: r.bond.source.flat_id(),
-                    pages: r.bond.source.coordinates.pages,
+                    pages: r.bond.source.coordinates().pages,
                     ceiling: r.bond.ceiling,
                 }))
         })?

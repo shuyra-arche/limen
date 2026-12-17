@@ -150,7 +150,7 @@ impl SlotOperation {
             (Self::HoldPrivate { target, at, .. }, SlotResult::Held(held))
             | (Self::HoldShared { target, at, .. }, SlotResult::Held(held))
             | (Self::Transfer { target, at, .. }, SlotResult::Transferred(held)) => {
-                held.flat == target && held.start == at
+                held.flat() == target && held.start == at
             }
             (Self::Release { source, .. }, SlotResult::Released { held, .. }) => source == held,
             _ => false,

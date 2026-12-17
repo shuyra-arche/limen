@@ -354,7 +354,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         crate::utils::sync::local::supply::<12>();
         let (before, after) = boundaries();
         let storage = Box::leak(Box::new(ContentStorage::<2>::new()));
-        let mut index = ContentIndex::new(before.held.flat, storage).unwrap();
+        let mut index = ContentIndex::new(before.held.flat(), storage).unwrap();
         let mut data = Data::candidate();
         let stable = |boundary: Boundary| CarePhase::Quiescent {
             after: boundary.after,
@@ -368,7 +368,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         // a role but their exact terms must never become interchangeable.
         let evidence = |action| {
             let (source, [permit]) = ContentEvidencePermit::terms(Spec { action, ..first });
-            assert_eq!(source, before.held.flat);
+            assert_eq!(source, before.held.flat());
             permit
         };
         let restore = evidence(first.action);

@@ -183,8 +183,7 @@ fn final_flat_instance_retires_even_when_no_successor_can_publish() {
                     .unwrap(),
                     ..first.id()
                 };
-                state.slots.recycle(predecessor);
-                state.instance.as_mut().unwrap().id = predecessor;
+                state.slots.advance_empty_scope(predecessor).unwrap();
             })
             .unwrap();
 
@@ -216,4 +215,21 @@ fn final_flat_instance_retires_even_when_no_successor_can_publish() {
     })
     .join()
     .unwrap();
+}
+
+impl Flat {
+    /// Exercise the actual commit boundary without billions of placements.
+    pub(crate) fn limit_slot_issues(&self, remaining: u32) {
+        self.slot
+            .state
+            .acquire(|state| {
+                state.check_instance(self.id).unwrap();
+                let instance = state.instance_mut().unwrap();
+                let last = core::num::NonZeroU64::new(u64::from(u32::MAX - remaining)).unwrap();
+                let issued = Generation::try_from(last).unwrap();
+                assert!(instance.issued < Some(issued));
+                instance.issued = Some(issued);
+            })
+            .unwrap();
+    }
 }

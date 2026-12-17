@@ -218,7 +218,7 @@ impl Flat {
             CareReceiver::Copy(receiver),
             outcome,
             mode,
-            |sides| [self.id, destination.id] == sides.map(|side| side.held.flat),
+            |sides| [self.id, destination.id] == sides.map(|side| side.held.flat()),
         )
     }
 }

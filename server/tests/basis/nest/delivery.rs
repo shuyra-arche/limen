@@ -15,7 +15,7 @@ use {
     crate::{
         basis::{
             cage::{CageStorage, ObjectProgress, ObjectSlot},
-            flat::BoundSource,
+            flat::RecoveryWindow,
             nest::{
                 self, DeckPermit, FaultNotice, NestReserve, NestStorage, RecoveryAddress,
                 RecoveryDecision, RevocationProgress, delivery,
@@ -38,8 +38,8 @@ use {
 
 // The logical notice uses the original source, reservation, Context and
 // delivery grants. Unlike the native dispatcher it has no Unit/fault Turn.
-const TURNS: usize = 7 + BoundSource::TURNS + 3 * pend::CHAIN_TURNS;
-const PINS: usize = BoundSource::PINS + 3 * pend::HOLDING_PINS;
+const TURNS: usize = 7 + RecoveryWindow::TURNS + 3 * pend::CHAIN_TURNS;
+const PINS: usize = RecoveryWindow::PINS + 3 * pend::HOLDING_PINS;
 const DEADLINE: u64 = 0x1122_3344_5566_7788;
 
 struct DescriptionSample {

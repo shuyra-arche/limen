@@ -5,8 +5,8 @@ use limen_treaty::model::{PageOffset, PageRange};
 
 use crate::basis::flat::data::{RecoveryHolding, RecoveryReference, RecoveryRole};
 use crate::basis::flat::{
-    CareControl, CareRequest, CareRequestId, Error, Flat, HeldAt, SlotInsertion, TurnAccess,
-    TurnMode, TurnWorkspace, care::request::Duty,
+    CareRequest, CareRequestId, Error, Flat, HeldAt, SlotInsertion, TurnAccess, TurnMode,
+    TurnWorkspace,
 };
 use crate::{
     basis::{
@@ -15,7 +15,7 @@ use crate::{
             consent::{RECEIPT_PINS, RECEIPT_TURNS},
         },
         cell::{CareId, Cell, CellObject, CellReturn, CellStorage, InitializedCell},
-        pend::initial::Handle,
+        pend::{HoldingIdentity, initial::Handle},
     },
     utils::allocator::treaty::MappedStorage,
 };
@@ -73,10 +73,9 @@ impl Flat {
                     home,
                     object,
                     returning,
-                    current.reference().physical(),
+                    current,
                 )?;
-                let candidate =
-                    self.commit_candidate(held, placement, cell, round, ticket, current);
+                let candidate = self.commit_candidate(held, placement, cell, round, ticket);
                 Ok((published, candidate))
             })?
         })();
@@ -120,7 +119,7 @@ impl Flat {
         current: &RecoveryHolding,
         withdrawal: RecoveryReference,
         request: &'static CareRequest,
-    ) -> Result<(SlotInsertion<'turn>, CareControl, CareRequestId), Error> {
+    ) -> Result<(SlotInsertion<'turn>, HoldingIdentity, CareRequestId), Error> {
         self.check_recovery_role_locked(held, hold, RecoveryRole::CandidateHold, range)?;
         self.check_recovery_role_locked(
             held,
@@ -139,8 +138,8 @@ impl Flat {
         let turn = TurnScope::new(held);
         let state = self.locked(held)?;
         state.check_open()?;
-        let placement = state.slots.prepare(turn, range)?;
-        let current = CareControl::recovery(held, self.id, *current, issue)?;
+        let placement = state.prepare_slot(turn, range)?;
+        let current = current.holding_identity(held, issue, self.id)?;
         let ticket = request.preflight(held)?;
         Ok((placement, current, ticket))
     }
@@ -152,15 +151,11 @@ impl Flat {
         cell: Cell,
         round: CareId,
         ticket: CareRequestId,
-        current: CareControl,
     ) -> (HeldAt, CareId, CareRequestId) {
         let turn = TurnScope::new(held);
-        let at = placement.at();
-        let id = cell.id();
         let state = self.locked(held).expect("preflighted original Flat");
-        let published = state.publish_candidate(turn, placement, cell, ticket);
-        assert_eq!(published, at);
-        ticket.start_independent(held, at, id, round, Duty::Candidate(current.reference()));
+        let at = state.publish_candidate(turn, placement, cell, ticket);
+        ticket.start_independent(held, round);
         (at, round, ticket)
     }
 }

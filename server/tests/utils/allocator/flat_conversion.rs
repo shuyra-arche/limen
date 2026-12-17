@@ -276,7 +276,7 @@ fn place_private(
     held
 }
 
-fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
+fn round_trip<const NODES: usize, const HOLDINGS: usize>(remaining: Option<u32>) {
     local::supply::<NODES>();
     let (source, allowance) = source(&mut None, 8 * PAGE);
     let initial_balance = allowance.balance().unwrap();
@@ -399,7 +399,11 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
         Ok(CarePhase::Quiescent { after: None })
     );
 
-    let outcome = if NODES < 14 || HOLDINGS < 2 {
+    if let Some(budget) = remaining {
+        flat.limit_slot_issues(budget);
+    }
+    let insufficient = NODES < 14 || HOLDINGS < 2 || remaining.is_some_and(|n| n < 2);
+    let outcome = if insufficient {
         flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast)
     } else {
         flat::interleave_split(
@@ -412,8 +416,10 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
             Fast,
         )
     };
-    if NODES < 14 || HOLDINGS < 2 {
-        let expected = if NODES < 14 {
+    if insufficient {
+        let expected = if remaining.is_some() {
+            flat::Error::Exhausted
+        } else if NODES < 14 {
             flat::Error::Acquire(TurnAcquireError::Capacity)
         } else {
             flat::Error::Capacity
@@ -434,6 +440,12 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
             Fast,
         )
         .unwrap();
+        let CareRequestState::Done(receipt) = maintenance_request.observe().unwrap() else {
+            panic!("the rejected split still owed its original Care");
+        };
+        assert_eq!(receipt.held, held);
+        assert_eq!(receipt.result, CareResult::Released);
+        maintenance_request.acknowledge(receipt).unwrap();
         refund(returning, original_info, initial_key);
     } else {
         let split = outcome.unwrap();
@@ -616,14 +628,33 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
 
 #[test]
 fn split_rejects_insufficient_turns_or_holding_capacity_before_mutation() {
-    std::thread::spawn(round_trip::<13, 2>).join().unwrap();
-    std::thread::spawn(round_trip::<17, 1>).join().unwrap();
+    std::thread::spawn(|| round_trip::<13, 2>(None))
+        .join()
+        .unwrap();
+    std::thread::spawn(|| round_trip::<17, 1>(None))
+        .join()
+        .unwrap();
 }
 
 #[test]
 fn flat_conversion_retains_original_results_and_exact_refunds() {
-    std::thread::spawn(round_trip::<14, 2>).join().unwrap();
-    std::thread::spawn(round_trip::<17, 2>).join().unwrap();
+    std::thread::spawn(|| round_trip::<14, 2>(None))
+        .join()
+        .unwrap();
+    std::thread::spawn(|| round_trip::<17, 2>(None))
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn replacement_charges_every_output_before_consuming_any_slot() {
+    for remaining in [0, 1, 3] {
+        // Two issues for Split, a third for Merge. The last legal issue
+        // must still allow replay, Release and retirement.
+        std::thread::spawn(move || round_trip::<17, 2>(Some(remaining)))
+            .join()
+            .unwrap();
+    }
 }
 
 #[test]

@@ -156,7 +156,7 @@ impl super::super::State {
     fn view_source(
         &mut self,
         id: super::super::ViewId,
-    ) -> Result<crate::basis::flat::BoundSource, Error> {
+    ) -> Result<crate::basis::flat::RecoveryWindow, Error> {
         let placement = self.original_view(id)?.placement;
         Ok(self
             .placement_source(placement)?
@@ -180,7 +180,7 @@ impl NestLocator<'static> {
     pub(crate) fn recovery_content(
         self,
         id: MemoId,
-        source: crate::basis::flat::BoundSource,
+        source: crate::basis::flat::RecoveryWindow,
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
     ) -> Result<bool, Error> {
         let state = held.access(self.state()).expect("original Nest");
@@ -192,7 +192,7 @@ impl NestLocator<'static> {
         let interval = state.address.spans.observe(span)?.range;
         use crate::basis::{flat, pend};
         let extent = source
-            .coordinates
+            .coordinates()
             .locate(interval, range.start())
             .ok_or(Error::Scope)?;
         if range != extent.range {
