@@ -33,10 +33,7 @@ struct Use {
 
 impl Use {
     fn id(&self) -> UseId {
-        UseId(self.key.in_scope(CellId {
-            slot: ptr::from_ref(self.slot).addr(),
-            generation: self.generation,
-        }))
+        UseId(self.key.in_scope(self.slot.identity(self.generation)))
     }
 
     fn position(&self, held: &CellTurn<'_>) -> Result<Key<()>, Error> {

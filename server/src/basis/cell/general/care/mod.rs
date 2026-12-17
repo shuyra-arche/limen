@@ -228,7 +228,7 @@ impl CellLocator {
             }),
         );
         Ok(CareId {
-            cell: self.id,
+            cell: self.id(),
             round,
         })
     }
@@ -266,7 +266,7 @@ impl CellLocator {
         held: &'a mut TurnAccess<'_>,
         id: CareId,
     ) -> Result<Maintained<'a>, Error> {
-        if self.id != id.cell {
+        if self.id() != id.cell {
             return Err(Error::Scope);
         }
         self.slot.maintained(held, id)
@@ -348,7 +348,7 @@ impl CellLocator {
         held: &mut TurnAccess<'_>,
     ) -> Result<Option<(CareId, CarePhase)>, Error> {
         let state = held.access(&self.slot.0).expect("original Cell");
-        if !self.id.names_storage(self.slot) || state.generation != Some(self.id.generation) {
+        if state.generation != Some(self.generation) {
             return Err(Error::Scope);
         }
         let slot = state.general()?;
@@ -358,10 +358,10 @@ impl CellLocator {
                 let round = gate.generation.expect("active maintenance round");
                 Ok(Some((
                     CareId {
-                        cell: self.id,
+                        cell: self.id(),
                         round,
                     },
-                    phase(self.id, maintenance, &slot.uses),
+                    phase(self.id(), maintenance, &slot.uses),
                 )))
             }
             Admission::Open | Admission::Shut => Ok(None),

@@ -50,22 +50,18 @@ impl CellStorage {
         if state.is_live() {
             return Err(Error::Occupied);
         }
-        let generation = Generation::next(state.generation).ok_or(Error::Exhausted)?;
-        Ok(CellId {
-            slot: core::ptr::from_ref(self).addr(),
-            generation,
-        })
+        Ok(self.identity(state.next_generation().ok_or(Error::Exhausted)?))
     }
 
     pub(in crate::basis::cell) fn preflight_general<'held>(
         &'static self,
         held: &mut TurnAccess<'held>,
     ) -> Result<GeneralPublication<'held>, Error> {
-        let state = held.access(&self.0).ok_or(Error::Scope)?;
-        if state.is_live() {
+        let position = held.access(&self.0).ok_or(Error::Scope)?;
+        if position.is_live() {
             return Err(Error::Occupied);
         }
-        let SlotBody::General(slot) = &state.body else {
+        let SlotBody::General(slot) = &position.state else {
             return Err(Error::Scope);
         };
         if !slot.uses.is_empty() {
@@ -73,7 +69,7 @@ impl CellStorage {
         }
         Ok(GeneralPublication {
             slot: self,
-            generation: self.publication_id(state)?.generation,
+            generation: self.publication_id(position)?.generation,
             _turn: TurnScope::new(held),
         })
     }
@@ -81,10 +77,7 @@ impl CellStorage {
 
 impl<'held> GeneralPublication<'held> {
     pub(in crate::basis::cell) fn id(&self) -> CellId {
-        CellId {
-            slot: core::ptr::from_ref(self.slot).addr(),
-            generation: self.generation,
-        }
+        self.slot.identity(self.generation)
     }
 
     /// The only general instance installation, shared by initial construction
@@ -105,7 +98,7 @@ impl<'held> GeneralPublication<'held> {
         }
         let reference = CellLocator {
             slot: self.slot,
-            id,
+            generation: id.generation,
             allocation: allocation.id(),
             physical,
         };
@@ -122,7 +115,7 @@ impl<'held> GeneralPublication<'held> {
                 }),
             },
         });
-        state.generation = Some(id.generation);
+        state.issue(id.generation);
         Cell::new(reference)
     }
 }

@@ -25,6 +25,7 @@ struct Fixture {
     returning: &'static CellReturn,
     object: Published<CellObject>,
     id: CellId,
+    locator: CellLocator,
     allocation: AllocationId,
     physical: PhysicalRange,
     consumer: &'static ByteRequest,
@@ -40,6 +41,8 @@ impl Fixture {
             .ok()
             .unwrap();
         let id = private.id();
+        let locator = private.reference();
+        assert_eq!(locator.id(), id);
         closing.revoke().unwrap();
         spending.release().unwrap();
         let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
@@ -55,6 +58,7 @@ impl Fixture {
             returning,
             object,
             id,
+            locator,
             allocation,
             physical,
             consumer: Box::leak(Box::new(ByteRequest::new())),
@@ -212,6 +216,7 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         let funding = fund_pend_pool();
         let old_grant = fixture.grant(funding.supply);
         let first = fixture.id;
+        let stale_locator = fixture.locator;
         let physical = fixture.physical;
         let allocation = fixture.allocation;
         let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
@@ -232,6 +237,16 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         let new_grant = fixture.grant(funding.supply);
         let next = fixture.id;
         assert_ne!(first, next);
+        let mut workspace = TurnWorkspace::<1>::new();
+        let mut recheck = workspace.plan();
+        slot.plan(&mut recheck);
+        recheck
+            .acquire(TurnMode::Fast, |held| {
+                assert_eq!(stale_locator.id(), first);
+                assert_eq!(stale_locator.check_open(held), Err(Error::Scope));
+                assert_eq!(fixture.locator.check_open(held), Ok(()));
+            })
+            .unwrap();
         assert_ne!(allocation, fixture.allocation);
         assert_eq!(physical, fixture.physical);
         let current = receiver
@@ -378,6 +393,10 @@ fn wrong_slot_kind_rejects_publication_without_consuming_identity() {
         let ordinary_id = ordinary.preflight_general(held).unwrap().id();
         let table_id = table.preflight_table(held).unwrap();
         assert_ne!(ordinary_id, table_id);
+        assert!(ordinary_id.names_storage(ordinary));
+        assert!(table_id.names_storage(table));
+        assert!(!ordinary_id.names_storage(table));
+        assert!(!table_id.names_storage(ordinary));
         assert_eq!(ordinary_id.generation, Generation::FIRST);
         assert_eq!(table_id.generation, Generation::FIRST);
         assert_eq!(ordinary.preflight_general(held).unwrap().id(), ordinary_id);
@@ -599,5 +618,39 @@ fn reused_preparation_rechecks_the_original_use_and_its_own_holding() {
     receiver.cancel(current, TurnMode::Fast).unwrap();
     fixture.finish(&[first]);
     funding.finish();
+    assert_eq!(allowance.balance(), Ok(before));
+}
+
+#[test]
+fn final_cell_issue_can_return_but_cannot_reopen_the_same_storage() {
+    crate::utils::sync::local::supply::<8>();
+    let allowance = cell_allowance();
+    let before = allowance.balance().unwrap();
+    let slot = ordinary_slot();
+    let prior = core::num::NonZeroU64::new(u64::from(u32::MAX) - 1).unwrap();
+    slot.0
+        .acquire(|position| {
+            assert!(!position.is_live());
+            assert_eq!(position.generation, None);
+            position.generation = Some(Generation::try_from(prior).unwrap());
+        })
+        .unwrap();
+    let fixture = Fixture::publish(slot, &allowance);
+    let last = fixture.locator;
+    assert_eq!(last.id().generation, Generation::LAST);
+    assert!(last.id().names_storage(slot));
+    fixture.finish(&[]);
+    let mut workspace = TurnWorkspace::<1>::new();
+    let mut plan = workspace.plan();
+    slot.plan(&mut plan);
+    plan.acquire(TurnMode::Fast, |held| {
+        assert!(matches!(
+            slot.preflight_general(held),
+            Err(Error::Exhausted)
+        ));
+        assert_eq!(slot.check_retired(held, last.id()), Ok(()));
+        assert!(last.check_open(held).is_err());
+    })
+    .unwrap();
     assert_eq!(allowance.balance(), Ok(before));
 }

@@ -6,6 +6,17 @@ pub struct CellId {
     pub(super) generation: Generation,
 }
 
+impl super::CellStorage {
+    /// The original resident reference supplies its own coordinate. A saved
+    /// generation still has to match the live state in that position.
+    pub(in crate::basis::cell) fn identity(&self, generation: Generation) -> CellId {
+        CellId {
+            slot: core::ptr::from_ref(self).addr(),
+            generation,
+        }
+    }
+}
+
 impl CellId {
     /// Match an output argument against a retained receipt. This tests
     /// the storage coordinate only. It cannot resolve a live instance.

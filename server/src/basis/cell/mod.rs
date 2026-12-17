@@ -9,7 +9,7 @@ use metal::model::{ByteOffset, ByteRange, PhysicalRange};
 use {
     crate::utils::{
         allocator::treaty::{AllocationId, MappedStorage, Plot},
-        identity::treaty::{Generation, GenerationTable, Key, ReserveError},
+        identity::treaty::{Generation, GenerationTable, Key, LocalPosition, ReserveError},
         sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
     },
     metal::memory::access::treaty::ram::{MappedRange, RetainedRange},
@@ -25,10 +25,7 @@ pub mod table;
 use crate::utils::identity::treaty::Slot;
 use table::TableRecord;
 
-struct State {
-    generation: Option<Generation>,
-    body: SlotBody,
-}
+type State = LocalPosition<SlotBody>;
 
 enum SlotBody {
     General(GeneralStorage),
@@ -37,28 +34,28 @@ enum SlotBody {
 
 impl State {
     fn is_live(&self) -> bool {
-        match &self.body {
+        match &self.state {
             SlotBody::General(slot) => slot.record.is_some(),
             SlotBody::Table(slot) => slot.is_some(),
         }
     }
 
     fn general(&self) -> Result<&GeneralStorage, Error> {
-        match &self.body {
+        match &self.state {
             SlotBody::General(slot) => Ok(slot),
             SlotBody::Table(_) => Err(Error::Scope),
         }
     }
 
     fn general_mut(&mut self) -> Result<&mut GeneralStorage, Error> {
-        match &mut self.body {
+        match &mut self.state {
             SlotBody::General(slot) => Ok(slot),
             SlotBody::Table(_) => Err(Error::Scope),
         }
     }
 
     fn table_mut(&mut self) -> Result<&mut Option<TableRecord>, Error> {
-        match &mut self.body {
+        match &mut self.state {
             SlotBody::Table(slot) => Ok(slot),
             SlotBody::General(_) => Err(Error::Scope),
         }
@@ -83,7 +80,8 @@ impl CellStorage {
     pub const fn for_table() -> Self {
         Self(TurnLock::new(State {
             generation: None,
-            body: SlotBody::Table(None),
+            audience: (),
+            state: SlotBody::Table(None),
         }))
     }
 
@@ -92,7 +90,8 @@ impl CellStorage {
     ) -> Result<Self, Error> {
         Ok(Self(TurnLock::new(State {
             generation: None,
-            body: SlotBody::General(GeneralStorage {
+            audience: (),
+            state: SlotBody::General(GeneralStorage {
                 record: None,
                 uses: GeneralUses::new(storage)?,
             }),
@@ -157,7 +156,7 @@ impl From<TurnAcquireError> for Error {
 #[derive(Clone, Copy)]
 pub(in crate::basis) struct CellLocator {
     slot: &'static CellStorage,
-    id: CellId,
+    generation: Generation,
     allocation: AllocationId,
     physical: PhysicalRange,
 }
@@ -176,7 +175,7 @@ impl CellLocator {
     }
 
     pub(in crate::basis) fn id(self) -> CellId {
-        self.id
+        self.slot.identity(self.generation)
     }
 
     fn allocation(self) -> AllocationId {
@@ -190,7 +189,7 @@ impl CellLocator {
     fn state<'held>(self, held: &'held mut CellTurn<'_>) -> Result<&'held mut State, Error> {
         let state = &mut *held.state;
         if !ptr::eq(self.slot, held.slot)
-            || state.generation != Some(self.id.generation)
+            || state.generation != Some(self.generation)
             || !state.is_live()
         {
             return Err(Error::Scope);
@@ -212,7 +211,7 @@ impl Cell {
     }
 
     pub(crate) fn id(&self) -> CellId {
-        self.reference.id
+        self.reference.id()
     }
 
     pub(crate) fn allocation(&self) -> AllocationId {

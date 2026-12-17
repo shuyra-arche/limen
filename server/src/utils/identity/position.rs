@@ -14,9 +14,14 @@ impl<S, A> LocalPosition<S, A> {
     pub(crate) fn next_generation(&self) -> Option<Generation> {
         Generation::next(self.generation)
     }
-    pub(crate) fn advance(&mut self, generation: Generation, state: S) {
+    /// An in-place owner can keep resident material across issues.
+    pub(crate) fn issue(&mut self, generation: Generation) {
         assert_eq!(self.next_generation(), Some(generation));
         self.generation = Some(generation);
+    }
+
+    pub(crate) fn advance(&mut self, generation: Generation, state: S) {
+        self.issue(generation);
         self.state = state;
     }
 }
@@ -56,6 +61,13 @@ impl<P, R, D> Outcome<P, R, D> {
     pub(crate) fn pending(&self) -> Option<&P> {
         match self {
             Self::Pending(work) => Some(work),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn ready(&self) -> Option<&R> {
+        match self {
+            Self::Ready(result) => Some(result),
             _ => None,
         }
     }

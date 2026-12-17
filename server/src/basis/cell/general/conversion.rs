@@ -38,7 +38,7 @@ fn retained(
     state: &State,
     original: CellLocator,
 ) -> Result<(&Plot, &RetainedRange<'static>), Error> {
-    if state.generation != Some(original.id.generation) {
+    if state.generation != Some(original.generation) {
         return Err(Error::Scope);
     }
     let record = state.general()?.record()?;

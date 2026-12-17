@@ -20,14 +20,14 @@ impl CellStorage {
         &'static self,
         held: &mut TurnAccess<'_>,
     ) -> Result<CellId, Error> {
-        let state = held.access(&self.0).ok_or(Error::Scope)?;
-        if state.is_live() {
+        let position = held.access(&self.0).ok_or(Error::Scope)?;
+        if position.is_live() {
             return Err(Error::Occupied);
         }
-        if !matches!(state.body, SlotBody::Table(None)) {
+        if !matches!(position.state, SlotBody::Table(None)) {
             return Err(Error::Scope);
         }
-        self.publication_id(state)
+        self.publication_id(position)
     }
 
     fn publish_table(
@@ -49,10 +49,10 @@ impl CellStorage {
             storage: TableMaterial::Exclusive(mapping, None),
             owner,
         });
-        state.generation = Some(id.generation);
+        state.issue(id.generation);
         Ok(Cell::new(CellLocator {
             slot: self,
-            id,
+            generation: id.generation,
             allocation,
             physical,
         }))
