@@ -455,6 +455,8 @@ limen_user_delivery:
     ld t0, 56(s0)
     li t1, -1
     beq t0, t1, .Ldelivery_outcome
+    li t1, -2
+    beq t0, t1, .Ldelivery_outcome
     bne a0, t0, .Lsubmit_bad_tag
     ld t0, 64(s0)
     bne a1, t0, .Lbad_unit
@@ -492,15 +494,30 @@ limen_user_delivery:
     bnez s1, .Ldelivery_case
     li a3, 0x759
     j .Lexit_unit
-    // Final raced call only. Preserve the actual tag and single word
-    // for the guest owner after checking the entire response in User.
+    // Only the final raced call may return its outcome through User exit.
 .Ldelivery_outcome:
     li t0, 1
     bne s1, t0, .Lbad_unit
     bnez a2, .Lbad_unit
     li t0, 0x40000
     li t1, 8
-    beq a0, t0, .Ldelivery_return
+    bne a0, t0, .Ldelivery_rejected
+    // Only an Open returns two success words. Check both in User before
+    // reporting publication through the same one-word exit code.
+    ld t0, 56(s0)
+    li t2, -1
+    beq t0, t2, .Ldelivery_return
+    li t0, 16
+    bne a1, t0, .Lbad_unit
+    ld t0, 0(s2)
+    ld t1, 0(s3)
+    bne t0, t1, .Lbad_unit
+    ld t0, 8(s2)
+    ld t1, 8(s3)
+    bne t0, t1, .Lbad_unit
+    ori a3, a0, 1
+    j .Lexit_unit
+.Ldelivery_rejected:
     li t0, 0x30000
     bne a0, t0, .Lbad_unit
     ld t0, 8(s2)
@@ -798,6 +815,8 @@ pub(super) fn map(tree: &mut Tree<'_>) {
     );
 }
 
+pub(super) const SENDER_OUTPUT: u64 = 0x4000_b000;
+static SENDER_RESULT: Stack = Stack(UnsafeCell::new([0; PAGE as usize]));
 const SENDER_PAGE: u64 = PAGEABLE_INPUT & !(PAGE - 1);
 
 pub(super) fn map_sender(tree: &mut Tree<'_>) {
@@ -810,6 +829,11 @@ pub(super) fn map_sender(tree: &mut Tree<'_>) {
                 LeafAccess::ReadWrite,
             ),
             (
+                SENDER_OUTPUT,
+                SENDER_RESULT.0.get().addr() as u64,
+                LeafAccess::ReadWrite,
+            ),
+            (
                 SENDER_PAGE,
                 SENDER_BUFFER.0.get().addr() as u64,
                 LeafAccess::ReadWrite,
@@ -819,13 +843,46 @@ pub(super) fn map_sender(tree: &mut Tree<'_>) {
     );
 }
 
+pub(super) fn appoint_sender(
+    slot: &limen_server::cross::custody::internal::DeckSlot,
+    id: limen_server::basis::nest::DeckId,
+) {
+    use core::mem::MaybeUninit;
+    use metal::memory::mmu::internal::BootWords;
+    static mut WORDS: MaybeUninit<BootWords> = MaybeUninit::uninit();
+    static mut REPEAT: MaybeUninit<BootWords> = MaybeUninit::uninit();
+    let page = |base: usize| extent(base as u64, base as u64 + PAGE);
+    let input = (
+        InternalAddress::new(PAGEABLE_INPUT),
+        page(SENDER_BUFFER.0.get().addr()),
+    );
+    let output = (
+        InternalAddress::new(SENDER_OUTPUT),
+        page(SENDER_RESULT.0.get().addr()),
+    );
+    // Both leaves remain private and fixed until after native withdrawal.
+    unsafe {
+        let empty = &mut *(&raw mut WORDS);
+        let (empty, _) = slot
+            .appoint_boot_buffers::<32, 19>(id, input, (output.0, input.1), empty, Fast)
+            .unwrap_err();
+        slot.appoint_boot_buffers::<32, 19>(id, input, output, empty, Fast)
+            .map_err(|(_, e)| e)
+            .unwrap();
+        assert!(matches!(
+            slot.appoint_boot_buffers::<32, 19>(id, input, output, &mut *(&raw mut REPEAT), Fast),
+            Err((_, limen_server::basis::nest::Error::Busy))
+        ));
+    }
+}
+
 pub(super) fn install_sender_trap() {
     static SENDER_TRAP: RuntimeTrap = RuntimeTrap::new(HOOK.entry(), Sources::Software);
     unsafe { SENDER_TRAP.install() }.unwrap();
 }
 
 pub(super) fn check_sender_words() {
-    // The sender has ended and the secondary has returned its installation.
+    // This sender has ended. The next script has not been admitted.
     let read = |at: u64| {
         let offset = (at - SENDER_PAGE) as usize;
         assert!(offset.is_multiple_of(8) && offset <= PAGE as usize - 8);

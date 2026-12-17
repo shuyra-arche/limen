@@ -27,14 +27,19 @@ operation also runs in a fixed order before and after Grant. The tests check
 the winning state, independent reads, retained holdings and edge capacity
 after retirement.
 
-In the four-hart RV64 `owned-root` guest, the two Grant callers use
-different Cages on one Deck. Two resident dispatchers race a departed
-Share request against Cancel, revocation of the Deliver branch or End of
-the receiver's original binding. Each case also runs the two fixed orders
-on fresh records. Only those controls require a specific winner. The
-concurrent run reports the actual winner and checks the corresponding
-User returns, Handle state and eventual retirement. The separate Bytes
-fixture covers two caller Decks.
+In the four-hart RV64 `owned-root` guest, two fixed-local Users on separate
+Decks exercise Bytes, Payload, Share, Transfer, narrowed Derive and Initial
+Open. The receiver uses its live View. The sender uses its own installed
+root with disjoint, fixed input and output pages. Both return through the
+original hart. The two local Copy tests remain as controls.
+
+For each operation the resident dispatchers race the pending call against
+Cancel, Deliver revocation and the receiver's last departure through End.
+Each pair also runs both fixed orders on fresh records. These 54 trials
+check both User results against the queue head, source and destination
+holdings, paired products or child, and final settlement. A rejected
+Cancel cannot make a delivery stale. A successful Open publishes the
+original Route and its Receipt without creating a delivery history.
 
 Run from the repository root to select the pinned toolchain.
 

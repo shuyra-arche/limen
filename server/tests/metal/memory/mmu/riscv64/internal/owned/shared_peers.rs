@@ -22,8 +22,8 @@ use {
 // the transfer so frame growth cannot silently overwrite Peer records.
 const MARK: u8 = 0xa5;
 static STACKS: [Stack<{ 64 * 1024 }>; 2] = [const { Stack::new() }; 2];
-// The first secondary later dispatches a routed User on its own Deck.
-static SENDER: LocalStorage<22> = LocalStorage::with_idle(Supply::new());
+// Both resident dispatchers can execute the same 23-participant Initial Open.
+static SENDER: LocalStorage<23> = LocalStorage::with_idle(Supply::new());
 static DELAYED: LocalStorage<5> = LocalStorage::with_idle(Supply::new());
 static MINORS: [LaunchRecord; 2] = [
     LaunchRecord::new(&STACKS[0], &SENDER),
@@ -51,6 +51,8 @@ pub(super) enum Step {
     Withdraw,
     DeckInstalled,
     SenderInstalled,
+    CopyReturned,
+    GrantsReturned,
     CallsReturned,
     SenderRetired,
     DeckRetired,
@@ -327,6 +329,8 @@ fn worker(hart: usize, argument: usize) -> ! {
         start_dispatcher(control);
     }
     rendezvous.confirm_bare(Step::SenderInstalled);
+    rendezvous.confirm_bare(Step::CopyReturned);
+    rendezvous.confirm_bare(Step::GrantsReturned);
     rendezvous.confirm_bare(Step::CallsReturned);
     rendezvous.confirm_bare(Step::SenderRetired);
     rendezvous.confirm_bare(Step::DeckRetired);

@@ -92,7 +92,6 @@ impl Sender<'_> {
         nest.close_deck_authorized(self.permit, Fast).unwrap();
         issue(Work::Withdraw);
         assert_eq!(self.custody.observe_use(), Ok(Some(Use::Returned)));
-        user::check_sender_words();
         assert!(
             (0..CAPACITY * 8 + 4)
                 .any(|_| self.custody.advance_retirement().unwrap() == Progress::Retired)
@@ -115,7 +114,7 @@ enum Work {
     Install(&'static NestStorage, DeckId, PhysicalAddress, Grant),
     Create(Image, CageLocator),
     Depart(UnitId),
-    Deliver(&'static Provider<1, 1, 1>, RouteAccess),
+    Deliver(&'static Provider<1, 1, 1>, Domain, RouteAccess),
     Withdraw,
 }
 
@@ -154,16 +153,17 @@ pub(super) fn depart(unit: UnitId) {
 /// Return the sole Route owner only after that dispatcher has finished.
 pub(super) fn race(
     service: &'static Provider<1, 1, 1>,
+    domain: Domain,
     route: RouteAccess,
     compete: impl FnOnce(),
 ) -> RouteAccess {
-    start(Work::Deliver(service, route));
-    smp::await_condition(|| AT_START.load(Acquire), "Grant worker ready");
+    start(Work::Deliver(service, domain, route));
+    smp::await_condition(|| AT_START.load(Acquire), "delivery worker ready");
     AT_START.store(false, Release);
     compete();
-    smp::await_condition(|| !PENDING.load(Acquire), "Grant worker return");
-    let Work::Deliver(_, route) = WORK.acquire(|slot| slot.take().unwrap()).unwrap() else {
-        panic!("missing Grant route")
+    smp::await_condition(|| !PENDING.load(Acquire), "delivery worker return");
+    let Work::Deliver(_, _, route) = WORK.acquire(|slot| slot.take().unwrap()).unwrap() else {
+        panic!("missing delivery route")
     };
     route
 }
@@ -178,6 +178,7 @@ pub(super) fn run(slot: &'static DeckSlot) {
     assert!((0..8).any(|_| unsafe { slot.advance(id, Fast) }.unwrap() == CpuProgress::Installed));
     assert_eq!(Context::current(), Context::paged(FORMAT, address));
     user::install_sender_trap();
+    user::appoint_sender(slot, id);
     let binding = slot.execution_binding(id).unwrap();
     loop {
         PENDING.store(false, Release);
@@ -207,15 +208,20 @@ pub(super) fn run(slot: &'static DeckSlot) {
                 assert_eq!(call.unit(), unit);
                 leave::vacate(&exec.units, &exec.room, &exec.dispatchers, call).unwrap();
             }
-            Work::Deliver(service, route) => {
+            Work::Deliver(service, domain, route) => {
                 AT_START.store(true, Release);
-                smp::await_condition(|| !AT_START.load(Acquire), "Grant race start");
+                smp::await_condition(|| !AT_START.load(Acquire), "delivery race start");
                 assert_eq!(
-                    service.service_call(Domain::Cage, &route, &exec.room, &exec.dispatchers),
+                    service.service_call(domain, &route, &exec.room, &exec.dispatchers),
                     Ok(true)
                 );
-                WORK.acquire(|slot| assert!(slot.replace(Work::Deliver(service, route)).is_none()))
-                    .unwrap();
+                WORK.acquire(|slot| {
+                    assert!(
+                        slot.replace(Work::Deliver(service, domain, route))
+                            .is_none()
+                    )
+                })
+                .unwrap();
             }
             Work::Withdraw => break,
             Work::Install(..) => panic!("sender root already installed"),

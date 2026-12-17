@@ -17,12 +17,15 @@ mod initial;
 pub(super) mod interrupt;
 mod pageable;
 pub(super) mod payload;
+mod race;
 mod recall;
 mod script;
 pub(super) mod sign;
 mod submit;
 
+pub(super) use grant::check as check_grants;
 pub(super) use identify::check_route;
+pub(super) use initial::check as check_initial;
 pub(super) use pageable::configure_pageable_calls;
 pub(super) use recall::check_recall_wait;
 pub(super) use submit::check_submit;
