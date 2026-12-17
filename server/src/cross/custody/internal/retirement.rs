@@ -21,7 +21,7 @@ impl Custody<'_, '_> {
         let locator = self.locator();
         let authorization = locator
             .state()
-            .acquire(|state| state.address().span_authorization(id))??;
+            .acquire(|state| state.span_authorization(id))??;
         let mut space = TurnWorkspace::<3>::new();
         let mut pins = [const { None }; 1];
         let mut plan = space.plan_with_pins(&mut pins);
@@ -30,12 +30,7 @@ impl Custody<'_, '_> {
             original.plan_retirement(&mut plan).map_err(Error::Pend)?;
         }
         plan.acquire(TurnMode::Slow, |held| {
-            let state = held.access(locator.state()).expect("Nest");
-            state.check_span_release(id)?;
-            if let Some(original) = authorization {
-                original.unregister(held).map_err(Error::Pend)?;
-            }
-            held.access(locator.state()).expect("Nest").settle_span(id)
+            locator.settle_span(held, id, authorization)
         })?
     }
     pub fn begin_delete(&mut self) -> Result<(), Error> {
@@ -124,10 +119,7 @@ impl Custody<'_, '_> {
             self.payload.source.reap(binding, held)?;
             let state = held.access(binding.state()).expect("Nest");
             let current = self.checked_deck(state)?;
-            if current.has_units()
-                || current.view_count() != 0
-                || state.address().has_deck_exclusions(id)
-            {
+            if current.has_units() || current.view_count() != 0 || state.has_deck_exclusions(id) {
                 return Ok(Progress::Pending);
             }
             let Some(source_slot) = state.sole_link(id, self.payload.source.id)? else {

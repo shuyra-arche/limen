@@ -434,7 +434,7 @@ impl Custody<'_, '_> {
             let candidate = self
                 .locator()
                 .state()
-                .acquire(|state| state.address().stack_candidate(remaining, bytes))??;
+                .acquire(|state| state.stack_candidate(remaining, bytes))??;
             let Some(end) = self.payload.root.private_conflict(super::range(candidate)) else {
                 break candidate;
             };
@@ -462,10 +462,7 @@ impl Custody<'_, '_> {
             original.check_open(held)?;
             self.payload.root.installed().ok_or(Error::Scope)?;
             let state = held.access(self.locator().state()).expect("original Nest");
-            match payload {
-                Some(start) => state.reserve_stack_span(self.id(), range, start),
-                None => state.reserve_plain_span(self.id(), range),
-            }
+            state.reserve_span(self.id(), range, payload)
         })?
     }
 
@@ -528,7 +525,7 @@ impl Custody<'_, '_> {
                 return Err(Error::Shut);
             }
             state.check_placement(self.id(), placement, range)?;
-            state.address().allows_new_effect(range)?;
+            state.allows_new_effect(range)?;
             if placement.is_none() {
                 state.check_reservation(range)?;
             }

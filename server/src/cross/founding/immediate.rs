@@ -866,7 +866,7 @@ fn qualify_deck_grant(
         let source = state
             .placement_source(Some(recovery.span))?
             .ok_or(crate::basis::nest::Error::Scope)?;
-        if state.address().span_observation(recovery.span)?.phase != SpanPhase::Open
+        if state.span_observation(recovery.span)?.phase != SpanPhase::Open
             || source.privilege(memory.deck())? != Privilege::User
         {
             return Err(crate::basis::nest::Error::Scope.into());

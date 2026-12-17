@@ -84,7 +84,7 @@ impl NestStorage {
         source.plan(&mut plan).map_err(Error::Flat)?;
         let reservation = self
             .state
-            .acquire(|s| s.address.spans.authorization(span))??
+            .acquire(|s| s.span_authorization(span))??
             .ok_or(Error::State)?;
         if reservation.pend_id() != reserve.pend_id() {
             return Err(Error::Scope);
@@ -100,7 +100,7 @@ impl NestStorage {
             source.validate(held).map_err(Error::Flat)?;
             reservation.check_admission(held).map_err(Error::Pend)?;
             let state = held.access(&self.state).expect("original Nest");
-            let observation = state.address.spans.observe(span)?;
+            let observation = state.span_observation(span)?;
             if state.nest(span.0.scope())?.phase != Phase::Living
                 || observation.phase != SpanPhase::Open
             {

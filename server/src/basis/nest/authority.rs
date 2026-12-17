@@ -142,8 +142,7 @@ impl DeckLocator {
         let state = held
             .access(binding.state())
             .expect("original installed Nest");
-        state.check_reservation(range)?;
-        let (position, id) = state.address.spans.prepare(binding.id(), range)?;
+        let (position, id) = state.prepare_span(binding.id(), range, range.start())?;
         let registration = reserve
             .prepare_use(held, NestId::use_target::<SpanId>(id.0))
             .map_err(Error::Pend)?;
@@ -151,9 +150,7 @@ impl DeckLocator {
         let registration = registration.publish(held);
         held.access(binding.state())
             .expect("original installed Nest")
-            .address
-            .spans
-            .publish(position, id, Some(registration));
+            .publish_span(position, id, range.start(), Some(registration));
         Ok((id, source))
     }
 }
@@ -208,8 +205,8 @@ impl crate::basis::nest::NestLocator<'_> {
             let target = use_record.target();
             if let Some(key) = id_nest.use_identity::<SpanId>(target) {
                 let id = SpanId(key);
-                if state.address.spans.authorization(id)? == Some(use_record) {
-                    state.address.spans.close(id)?;
+                if state.span_authorization(id)? == Some(use_record) {
+                    state.close_span(id)?;
                 } else {
                     state.drain_recovery_source(id, use_record)?;
                 }

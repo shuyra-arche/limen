@@ -348,7 +348,7 @@ impl State {
         {
             return Err(Error::Shut);
         }
-        let memo = self.address.memos.original(request.memo)?;
+        let memo = self.memo(request.memo)?;
         let relation = memo.relation(request.memo, self);
         if !memo.admits_project() {
             return Err(Error::Shut);
@@ -356,10 +356,10 @@ impl State {
         if self.at_endpoints(request.memo, deck)?.is_some() {
             return Err(Error::Conflict);
         }
-        self.address.allows_new_effect(relation.range)?;
+        self.allows_new_effect(relation.range)?;
         self.check_placement(deck.nest(), relation.placement, relation.range)?;
         let span = match relation.placement {
-            Some(id) => self.address.spans.authorization(id)?,
+            Some(id) => self.span_authorization(id)?,
             None => None,
         };
         let id = ViewId::prepare(&self.views, request.memo, deck)?;
@@ -452,9 +452,7 @@ impl State {
         let mut cursor = self.deck_view_head(deck)?;
         while let Some(id) = cursor {
             let view = self.retained_view(id)?;
-            if view.phase() != ViewPhase::Active
-                || !self.address.memos.original(id.memo())?.admits_project()
-            {
+            if view.phase() != ViewPhase::Active || !self.memo(id.memo())?.admits_project() {
                 return Err(Error::Busy);
             }
             cursor = self.next_deck_view_link(id)?;
@@ -499,28 +497,23 @@ impl State {
 
     pub(super) fn original_view(&mut self, id: ViewId) -> Result<ViewEdit<'_>, Error> {
         self.deck(id.deck())?;
-        let memo = self.address.memos.original_mut(id.memo())?;
-        let (placement, range) = (memo.placement(&self.address.spans), memo.range);
+        let local = self.local_region(id.memo().0)?;
+        let memo = self.memos.get_mut(local).ok_or(Error::Gone)?;
+        let range = memo.range;
         let view = self
             .views
             .get_mut(id.position)
             .filter(|view| view.connects(id))
             .ok_or(Error::Gone)?;
+        let (placement, stack_payload) = match self.spans.containing(range.start()) {
+            None => (None, false),
+            Some((position, span)) => (
+                Some(SpanId(position.in_scope(id.memo().nest()))),
+                span.is_stack_payload(range),
+            ),
+        };
         Ok(ViewEdit {
-            stack_payload: match placement {
-                None => false,
-                Some(id) => {
-                    let span = self.address.spans.observe(id)?;
-                    span.phase == super::SpanPhase::Open
-                        && span.mappable == range
-                        && span
-                            .range
-                            .start()
-                            .get()
-                            .checked_add(metal::memory::mmu::internal::PAGE_BYTES)
-                            == Some(range.start().get())
-                }
-            },
+            stack_payload,
             memo,
             placement,
             range,
@@ -562,7 +555,7 @@ impl NestStorage {
     pub fn memo_view_counts(&self, id: MemoId) -> Result<(usize, usize), Error> {
         self.state.acquire(|state| {
             state.nest(id.nest())?;
-            let memo = state.address.memos.original(id)?;
+            let memo = state.memo(id)?;
             Ok(memo.view_counts())
         })?
     }
@@ -576,7 +569,7 @@ impl NestStorage {
     ) -> Result<Option<ViewId>, Error> {
         self.state.acquire(|state| {
             state.nest(id.nest())?;
-            let memo = state.address.memos.original(id)?;
+            let memo = state.memo(id)?;
             let Some(cursor) = after else {
                 return Ok(state.follow_view(memo.views.head()));
             };
@@ -654,7 +647,7 @@ impl State {
         {
             return Err(Error::Scope);
         }
-        let memo = self.address.memos.original(id.memo())?;
+        let memo = self.memo(id.memo())?;
         if !memo.admits_project() {
             return Err(Error::Shut);
         }

@@ -118,7 +118,7 @@ impl DeckLocator {
                 .map_err(Error::Flat)
         })?;
         let state = held.access(self.state()).expect("reserved Nest");
-        state.address.spans.bind_source(id, at);
+        state.bind_source(id, at);
         state.recovery.sources.insert(
             at,
             Bond {
@@ -170,7 +170,7 @@ impl SpanLocator {
             if state.recovery_position(id) != Ok(at) {
                 return Err(Error::Gone);
             }
-            let span = state.address.spans.observe(id)?;
+            let span = state.span_observation(id)?;
             let open =
                 span.phase == SpanPhase::Open && state.nest(binding.id())?.phase == Phase::Living;
             let draining = state.recovery.sources[at].draining;
@@ -184,7 +184,7 @@ impl SpanLocator {
             if let Some(attempt) = state.recovery.waiting_on(id) {
                 return Ok(SourceExit::Cancel(attempt));
             }
-            if state.address.memos.overlaps(span.range) {
+            if state.memos.conflict(span.range).is_some() {
                 state.close_next_source_memo(id)?;
                 return Err(Error::Busy);
             }
@@ -197,7 +197,7 @@ impl SpanLocator {
                 .unregister(held, self.nest, id, grants)
                 .map_err(Error::Flat)?;
             let state = held.access(binding.state()).expect("original Nest");
-            state.address.spans.withdraw_source(id, at);
+            state.withdraw_source(id, at);
             state.recovery.sources.remove(at);
             Ok(SourceExit::Released)
         })??;
@@ -246,15 +246,13 @@ impl super::State {
         placement: Option<super::SpanId>,
     ) -> Result<Option<&Bond>, Error> {
         match placement {
-            Some(span) if self.address.spans.is_recoverable(span)? => {
-                self.recovery_for(span).map(Some)
-            }
+            Some(span) if self.recoverable_span(span)? => self.recovery_for(span).map(Some),
             _ => Ok(None),
         }
     }
 
     pub(super) fn recovery_position(&self, id: SpanId) -> Result<Slot, Error> {
-        let Source::Bound(at) = self.address.spans.source(id)? else {
+        let Source::Bound(at) = self.span_source(id)? else {
             return Err(Error::Shut);
         };
         self.recovery

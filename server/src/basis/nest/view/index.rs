@@ -78,13 +78,13 @@ impl View {
 impl State {
     fn view_id(&self, position: Key<()>, view: &View) -> ViewId {
         let (memo, _) = self
-            .address
             .memos
+            .records()
             .published_at(view.memo.index())
             .expect("retained Memo");
         let deck = self.decks.position(view.deck);
         ViewId {
-            memo: MemoId(memo),
+            memo: MemoId(self.region_key(memo)),
             deck,
             position,
         }
@@ -99,7 +99,7 @@ impl State {
     }
 
     pub(in crate::basis::nest) fn retained_view(&self, id: ViewId) -> Result<&View, Error> {
-        self.address.memos.original(id.memo())?;
+        self.memo(id.memo())?;
         self.deck(id.deck())?;
         self.views
             .get(id.position)
@@ -131,7 +131,7 @@ impl State {
     }
 
     pub(crate) fn at_endpoints(&self, memo: MemoId, deck: DeckId) -> Result<Option<ViewId>, Error> {
-        let head = self.address.memos.original(memo)?.views.head();
+        let head = self.memo(memo)?.views.head();
         Ok(self
             .memo_views(head)
             .find(|(_, view)| view.deck == deck.directory_position().slot())
@@ -142,11 +142,7 @@ impl State {
     pub(crate) fn link_view(&mut self, id: ViewId, mut view: View) {
         assert!(view.connects(id));
         let at = id.position.slot();
-        let memo = self
-            .address
-            .memos
-            .original_mut(id.memo())
-            .expect("retained address");
+        let memo = self.memo_mut(id.memo()).expect("retained address");
         // The first View is part of the initial Memo publication.
         assert!(
             memo.views.len() == 0 || memo.admits_project(),
@@ -180,9 +176,7 @@ impl State {
         let at = id.position.slot();
         memo.unlink(&mut self.views, at, View::memo_links);
         deck.unlink(&mut self.views, at, View::deck_links);
-        self.address
-            .memos
-            .original_mut(id.memo())
+        self.memo_mut(id.memo())
             .expect("retained Memo")
             .settle_view(at, memo.next);
         self.deck_mut(id.deck())

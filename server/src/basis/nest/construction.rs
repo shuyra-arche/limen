@@ -130,7 +130,7 @@ impl Default for NestClose {
 
 impl State {
     pub(crate) fn next_nest(&self, nest: &NestStorage) -> Result<NestId, Error> {
-        if self.entry.state.is_some() || !self.decks.is_empty() || !self.address.is_settled() {
+        if self.entry.state.is_some() || !self.decks.is_empty() || !self.address_settled() {
             return Err(Error::Busy);
         }
         Ok(NestId {

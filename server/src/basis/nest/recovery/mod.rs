@@ -108,7 +108,7 @@ impl super::State {
         {
             return Err(Error::Shut);
         }
-        let span = self.address.spans.observe(terms.span)?;
+        let span = self.span_observation(terms.span)?;
         if span.phase != SpanPhase::Open {
             return Err(Error::Shut);
         }
@@ -147,12 +147,12 @@ impl crate::basis::nest::NestLocator<'_> {
                 return Ok(None);
             };
             let (key, _) = state
-                .address
                 .spans
+                .records()
                 .published_at(bond.span.index())
                 .ok_or(Error::Gone)?;
-            let span = SpanId(key);
-            if key.scope() != nest || state.recovery_position(span)? != at {
+            let span = SpanId(state.region_key(key));
+            if span.0.scope() != nest || state.recovery_position(span)? != at {
                 return Err(Error::Gone);
             }
             Ok(Some(RecoveryObservation {

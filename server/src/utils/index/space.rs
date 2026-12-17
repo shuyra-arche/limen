@@ -138,6 +138,14 @@ impl<Scope: Copy + Eq, T: Ranged> Space<Scope, T> {
         Some(self.indexed(self.tree.first()?))
     }
 
+    /// Advance one owner's circular walk past the selected range.
+    /// A blocked record keeps its address without starving successors.
+    pub(crate) fn next_after(&self, cursor: &mut T::Coordinate) -> Option<(Key<Scope>, &T)> {
+        let (key, record) = self.lower_bound(*cursor).or_else(|| self.first())?;
+        *cursor = record.range().end();
+        Some((key, record))
+    }
+
     /// The owner checked the next key and the insertion for this exact
     /// range under uninterrupted protection, with no intervening tree edit.
     pub(crate) fn publish(

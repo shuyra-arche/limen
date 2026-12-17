@@ -1,0 +1,84 @@
+//! Exercise the local indices under a real published and retired Nest.
+use super::{NestAddress, NestId, NestRange, State};
+use crate::{
+    basis::{
+        cage::{CageStorage, ObjectProgress},
+        nest::{
+            DeckStorage, LinkStorage, MemoStorage, NestClose, NestManagement, NestPublication,
+            NestStorage, Progress, SpanStorage, ViewStorage,
+        },
+        pend::{HoldingSlot, RecordCursor, RecordDiscovery, RootSupply},
+    },
+    utils::{
+        allocator::fund_pend_pool,
+        sync::{local, treaty::TurnMode::Slow},
+    },
+};
+use std::boxed::Box;
+
+pub(in crate::basis::nest) fn storage<const S: usize, const M: usize>() -> &'static NestStorage {
+    local::supply::<12>();
+    Box::leak(Box::new(
+        NestStorage::new(
+            Box::leak(Box::new(SpanStorage::<S>::new())),
+            Box::leak(Box::new(MemoStorage::<M>::new())),
+            Box::leak(Box::new(ViewStorage::<1>::new())),
+            Box::leak(Box::new(DeckStorage::<0>::new())),
+            Box::leak(Box::new(LinkStorage::<0>::new())),
+        )
+        .unwrap(),
+    ))
+}
+
+pub(in crate::basis::nest) fn published<T>(
+    nest: &'static NestStorage,
+    test: impl FnOnce(&mut State, NestId) -> T,
+) -> T {
+    let funding = fund_pend_pool::<NestManagement>();
+    let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    let close = Box::leak(Box::new(NestClose::new()));
+    let receiver = Box::leak(Box::new(HoldingSlot::new()));
+    let domain = NestRange::new(NestAddress::new(0), NestAddress::new(65536)).unwrap();
+    let NestPublication {
+        locator,
+        management,
+        object,
+        ..
+    } = nest
+        .publish_empty(
+            home.directory(),
+            domain,
+            RootSupply::new(funding.supply, receiver),
+            close,
+            Slow,
+        )
+        .unwrap();
+    let outcome = nest
+        .state
+        .acquire(|state| test(state, locator.id()))
+        .unwrap();
+    nest.shut_empty(management, Slow).unwrap();
+    object.revoke(Slow).unwrap();
+    assert!((0..16).any(|_| object.advance(Slow).unwrap() == ObjectProgress::Detached));
+    let returned = close.returned().unwrap().unwrap();
+    let owner = returned.take().unwrap();
+    assert_eq!(locator.advance_retirement(), Ok(Progress::Retired));
+    owner.acknowledge(Slow).unwrap();
+    let RecordDiscovery::Found(record) = returned
+        .discover_root(funding.supply, &mut RecordCursor::default(), 64)
+        .unwrap()
+    else {
+        panic!("original management root")
+    };
+    management.release().unwrap();
+    record.reclaim(Slow).unwrap();
+    returned.retire(Slow).unwrap();
+    home.begin_close().unwrap();
+    assert!(
+        (0..16).any(
+            |_| home.advance_close(Slow).unwrap() == crate::basis::cage::CloseProgress::Retired
+        )
+    );
+    funding.finish();
+    outcome
+}

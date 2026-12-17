@@ -1,31 +1,34 @@
 //! Logical address ownership: reservations, memos and retained exclusions.
 
-use super::{
-    DeckId, Error, Exclusion, MemoId, MemoStorage, NestId, Phase, PierId, SpanId, SpanObservation,
-    SpanStorage, State, ViewId,
-};
-use crate::basis::pend::Registration;
+use super::{DeckId, Error, Exclusion, MemoId, NestId, PierId, State, ViewId};
+use crate::utils::identity::treaty::{GenerationTable, Key, ReserveError};
 use limen_treaty::model::{NestAddress, NestRange};
 
-use super::{memo::Memo, region::Regions, span::Span};
+impl State {
+    // Only the Nest issues the parent identity. Neither range layer can
+    // outlive its parent. Neither resets its own generations on reuse.
+    pub(super) fn region_key(&self, local: Key<()>) -> Key<NestId> {
+        local.in_scope(self.current_nest().expect("retained interval"))
+    }
 
-/// All three independent address facts share the original Nest Turn.
-pub(crate) struct Address {
-    pub(super) spans: Regions<Span>,
-    pub(super) memos: Regions<Memo>,
-    pub(super) exclusions: &'static mut [Option<Exclusion>],
-}
+    pub(super) fn local_region(&self, id: Key<NestId>) -> Result<Key<()>, Error> {
+        self.nest(id.scope())?;
+        Ok(Key::new((), id.slot(), id.generation()))
+    }
 
-impl Address {
-    pub(super) fn new<const S: usize, const M: usize>(
-        spans: &'static mut SpanStorage<S>,
-        memos: &'static mut MemoStorage<M>,
-    ) -> Result<Self, Error> {
-        Ok(Self {
-            spans: Regions::new(&mut spans.0)?,
-            memos: Regions::new(&mut memos.0)?,
-            exclusions: &mut [],
-        })
+    pub(super) fn next_region<T>(
+        &self,
+        nest: NestId,
+        records: &GenerationTable<'_, (), T>,
+    ) -> Result<Key<NestId>, Error> {
+        if self.current_nest() != Some(nest) {
+            return Err(Error::Scope);
+        }
+        let position = records.next_key().map_err(|error| match error {
+            ReserveError::IdentityExhausted => Error::Exhausted,
+            _ => Error::Capacity,
+        })?;
+        Ok(position.in_scope(nest))
     }
 
     /// First fit in a previously restricted private window. A conflict
@@ -58,20 +61,12 @@ impl Address {
         }
     }
 
-    pub(crate) fn span_authorization(&self, id: SpanId) -> Result<Option<Registration>, Error> {
-        self.spans.authorization(id)
-    }
-
-    pub(crate) fn span_observation(&self, id: SpanId) -> Result<SpanObservation, Error> {
-        self.spans.observe(id)
-    }
-
     pub(crate) fn memo_at(&self, address: NestAddress) -> Option<MemoId> {
-        self.memos.at(address).map(|(id, _)| id)
+        self.memo_at_address(address).map(|(id, _)| id)
     }
 
     pub(crate) fn memo_range(&self, id: MemoId) -> Result<NestRange, Error> {
-        Ok(self.memos.original(id)?.range)
+        Ok(self.memo(id)?.range)
     }
 
     pub(crate) fn has_view_exclusion(&self, source: PierId, view: ViewId) -> bool {
@@ -138,47 +133,16 @@ impl State {
         }
         // Reservations own logical coordinates, not native effects. A retained
         // exclusion is checked when a new effect is admitted.
-        if self.address.memos.overlaps(range) {
+        if self.memos.conflict(range).is_some() {
             return Err(Error::Conflict);
         }
         Ok(())
     }
 
-    pub(crate) fn reserve_stack_span(
-        &mut self,
-        nest: NestId,
-        range: NestRange,
-        payload: limen_treaty::model::NestAddress,
-    ) -> Result<SpanId, Error> {
-        if self.nest(nest)?.phase != Phase::Living {
-            return Err(Error::Shut);
-        }
-        self.check_reservation(range)?;
-        self.address.spans.reserve_suffix(nest, range, payload)
-    }
-
-    pub(crate) fn reserve_plain_span(
-        &mut self,
-        nest: NestId,
-        range: NestRange,
-    ) -> Result<SpanId, Error> {
-        if self.nest(nest)?.phase != Phase::Living {
-            return Err(Error::Shut);
-        }
-        self.check_reservation(range)?;
-        self.address.spans.reserve(nest, range)
-    }
-
-    pub(crate) fn settle_span(&mut self, id: SpanId) -> Result<(), Error> {
-        self.address.spans.settle(id)
-    }
-}
-
-impl Address {
-    pub(super) fn is_settled(&self) -> bool {
+    pub(super) fn address_settled(&self) -> bool {
         self.spans.is_empty() && self.memos.is_empty() && !self.has_exclusions()
     }
-    pub(super) fn retirement_work(
+    pub(super) fn retire_address(
         &mut self,
     ) -> Result<
         (
@@ -188,13 +152,18 @@ impl Address {
         Error,
     > {
         use super::SpanPhase;
-        let memo = self.memos.next_retirement();
+        let memo = self.next_retiring_memo();
         if let Some(id) = memo {
-            self.memos.close(id)?;
+            self.close_memo(id)?;
         }
-        let span = self.spans.next_retirement().and_then(|(id, phase, range)| {
-            (phase == SpanPhase::Open || !self.memos.overlaps(range)).then_some((id, phase))
+        let span = self.next_retiring_span().and_then(|(id, phase, range)| {
+            (phase == SpanPhase::Open || self.memos.conflict(range).is_none())
+                .then_some((id, phase))
         });
         Ok((memo, span))
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/basis/nest/address.rs"]
+pub(super) mod tests;

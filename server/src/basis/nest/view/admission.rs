@@ -79,11 +79,7 @@ impl NestLocator<'static> {
 
     pub(crate) fn view_admission(self, id: ViewId) -> Result<ViewAdmission, Error> {
         self.state().acquire(|state| {
-            let placement = state
-                .address
-                .memos
-                .original(id.memo())?
-                .placement(&state.address.spans);
+            let placement = state.memo(id.memo())?.placement(state);
             let view = state.retained_view(id)?;
             let phase = view.phase();
             let grants = if phase == ViewPhase::Removing {
@@ -92,7 +88,7 @@ impl NestLocator<'static> {
                 view.grants()
             };
             let recovery = match placement {
-                Some(span) if state.address.spans.is_recoverable(span)? => Some(self.slot),
+                Some(span) if state.recoverable_span(span)? => Some(self.slot),
                 _ => None,
             };
             Ok(ViewAdmission {
@@ -286,8 +282,8 @@ impl ViewAdmission {
         // The original v2 address owner may continue its existing Span while
         // its Deck stays Open. General domains acquire no such permission.
         let nest_open = parent.allows_continuation();
-        let memo = state.address.memos.original(id.memo())?;
-        let (placement, range) = (memo.placement(&state.address.spans), memo.range);
+        let memo = state.memo(id.memo())?;
+        let (placement, range) = (memo.placement(state), memo.range);
         let placement_open = match state.check_placement(binding.id(), placement, range) {
             Ok(()) => true,
             Err(Error::Shut) => false,

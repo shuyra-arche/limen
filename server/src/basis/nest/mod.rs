@@ -12,18 +12,17 @@ pub(crate) mod identity;
 mod memo;
 mod qualification;
 pub(crate) mod recovery;
-mod region;
 mod span;
 pub(crate) mod view;
 
 use crate::basis::pend::{HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HoldingAccess, UseTarget};
 use crate::utils::{
     identity::treaty::{Key, LocalPosition},
+    index::space::Space,
     sync::treaty::{TurnLock, TurnMode, TurnWorkspace},
 };
-use limen_treaty::model::NestRange;
+use limen_treaty::model::{NestAddress, NestRange};
 
-use address::Address;
 pub(super) use authority::{DeriveSeal, IssueSeal};
 pub use authority::{NestReserve, RevocationProgress};
 pub(crate) use bond::SpanLocator;
@@ -104,9 +103,13 @@ pub struct NestStorage {
 /// before splitting borrows: a Deck position alone carries no Nest generation.
 /// Pending observations and requests may outlive the occupied entry.
 pub(crate) struct State {
-    address: Address,
-    recovery: RecoveryState,
     entry: LocalPosition<Option<Nest>>,
+    spans: Space<(), span::Span>,
+    memos: Space<(), memo::Memo>,
+    span_after: NestAddress,
+    memo_after: NestAddress,
+    exclusions: &'static mut [Option<Exclusion>],
+    recovery: RecoveryState,
     decks: Decks,
     views: Views,
 }
@@ -145,26 +148,30 @@ impl Nest {
     }
 }
 impl State {
-    pub(crate) fn address(&self) -> &Address {
-        &self.address
-    }
     pub(crate) fn recovery(&self) -> &RecoveryState {
         &self.recovery
+    }
+
+    fn current_nest(&self) -> Option<NestId> {
+        Some(NestId {
+            scope: self.entry.state.as_ref()?.scope,
+            generation: self.entry.generation.expect("published Nest"),
+        })
     }
 
     pub(crate) fn nest(&self, id: NestId) -> Result<&Nest, Error> {
         self.entry
             .state
             .as_ref()
-            .filter(|nest| self.entry.generation == Some(id.generation) && nest.scope == id.scope)
+            .filter(|_| self.current_nest() == Some(id))
             .ok_or(Error::Gone)
     }
+
     pub(crate) fn nest_mut(&mut self, id: NestId) -> Result<&mut Nest, Error> {
-        self.entry
-            .state
-            .as_mut()
-            .filter(|nest| self.entry.generation == Some(id.generation) && nest.scope == id.scope)
-            .ok_or(Error::Gone)
+        if self.current_nest() != Some(id) {
+            return Err(Error::Gone);
+        }
+        self.entry.state.as_mut().ok_or(Error::Gone)
     }
     pub(crate) fn begin_drain(&mut self, id: NestId) -> Result<(), Error> {
         let seats = self.decks.seat_count();
@@ -181,20 +188,9 @@ impl State {
         if record.phase != Phase::Draining || self.decks.seat_count() != 0 {
             return Err(Error::Busy);
         }
-        let work = self.address.retirement_work()?;
+        let work = self.retire_address()?;
         self.decks.drain_one(nest)?;
         Ok(work)
-    }
-
-    pub(crate) fn check_span_release(&mut self, id: SpanId) -> Result<(), Error> {
-        let span = self.address.spans.observe(id)?;
-        if span.phase != SpanPhase::Shutting {
-            return Err(Error::State);
-        }
-        if self.address.memos.overlaps(span.range) {
-            return Err(Error::Busy);
-        }
-        Ok(())
     }
 }
 
@@ -206,12 +202,17 @@ impl NestStorage {
         decks: &'static mut DeckStorage<C>,
         links: &'static mut LinkStorage<A>,
     ) -> Result<Self, Error> {
-        let address = Address::new(spans, memos)?;
+        let spans = Space::new((), &mut spans.0).map_err(|_| Error::Capacity)?;
+        let memos = Space::new((), &mut memos.0).map_err(|_| Error::Capacity)?;
         let views = views.table()?;
         let decks = Decks::new(decks, links)?;
         Ok(Self {
             state: TurnLock::new(State {
-                address,
+                spans,
+                memos,
+                span_after: NestAddress::new(0),
+                memo_after: NestAddress::new(0),
+                exclusions: &mut [],
                 recovery: RecoveryState::new(),
                 entry: LocalPosition {
                     generation: None,
@@ -288,7 +289,7 @@ impl crate::basis::nest::NestLocator<'_> {
             if state.decks.drain_one(id)? {
                 return Ok(Progress::Pending);
             }
-            if !state.address.is_settled() {
+            if !state.address_settled() {
                 return Ok(Progress::Pending);
             }
             state.entry.state = None;

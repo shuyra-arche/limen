@@ -69,7 +69,7 @@ pub(crate) fn publish_map<'turn, Native>(
         return Err(Error::Scope);
     }
     let span = match placement {
-        Some(span) => state.address().span_authorization(span)?,
+        Some(span) => state.span_authorization(span)?,
         None => None,
     };
     if span != original_span {

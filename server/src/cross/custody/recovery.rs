@@ -63,7 +63,7 @@ impl MemoSource for Publish {
         let (source, extent) = state.checked_recovery_extent(terms)?;
         let (window, privilege, ceiling) = (source.source, source.privilege(ctx)?, source.ceiling);
         let page = window.page(self.input.held, self.input.publication);
-        let interval = state.address().span_observation(terms.span)?.range;
+        let interval = state.span_observation(terms.span)?.range;
         if let Some(memo) = self.existing {
             let (range, _) = state.recovery_memo_target(memo, terms.span, region)?;
             if range != extent.range

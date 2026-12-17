@@ -6,14 +6,12 @@ use crate::{
     basis::pend::{RegisteredUse, Registration},
     utils::{
         identity::treaty::{Key, Slot},
-        index::space::{Insertion, Ranged},
+        index::space::{Insertion, Ranged, RegionStorage},
+        sync::treaty::TurnAccess,
     },
 };
 
-use super::{
-    Error, NestId,
-    region::{RegionStorage, Regions},
-};
+use super::{Error, NestId, NestLocator, Phase, State};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SpanId(pub(crate) Key<NestId>);
@@ -50,6 +48,20 @@ pub(super) struct Span {
     authorization: Option<RegisteredUse>,
 }
 
+impl Span {
+    pub(super) fn is_stack_payload(&self, range: NestRange) -> bool {
+        self.phase == SpanPhase::Open
+            && self.map_start == range.start()
+            && self.range.end() == range.end()
+            && self
+                .range
+                .start()
+                .get()
+                .checked_add(metal::memory::mmu::internal::PAGE_BYTES)
+                == Some(range.start().get())
+    }
+}
+
 impl Ranged for Span {
     type Coordinate = NestAddress;
 
@@ -72,21 +84,30 @@ impl<const N: usize> Default for SpanStorage<N> {
     }
 }
 
-impl Regions<Span> {
-    pub(crate) fn prepare(
+impl State {
+    pub(super) fn prepare_span(
         &self,
         nest: NestId,
         range: NestRange,
+        map_start: NestAddress,
     ) -> Result<(Insertion<NestAddress>, SpanId), Error> {
-        let position = self.position(range)?;
-        let id = SpanId(self.next_key(nest)?);
+        if self.nest(nest)?.phase != Phase::Living {
+            return Err(Error::Shut);
+        }
+        self.check_reservation(range)?;
+        if map_start < range.start() || map_start >= range.end() {
+            return Err(Error::Scope);
+        }
+        let position = self.spans.position(range).map_err(|_| Error::Conflict)?;
+        let id = SpanId(self.next_region(nest, self.spans.records())?);
         Ok((position, id))
     }
 
-    pub(crate) fn publish(
+    pub(super) fn publish_span(
         &mut self,
         position: Insertion<NestAddress>,
         id: SpanId,
+        map_start: NestAddress,
         authorization: Option<RegisteredUse>,
     ) {
         let range = position.range();
@@ -94,45 +115,43 @@ impl Regions<Span> {
             source: Source::Plain,
             memo_cursor: 0,
             range,
-            map_start: range.start(),
+            map_start,
             phase: SpanPhase::Open,
             authorization,
         };
-        self.insert(id.0, position, span);
+        let key = self.local_region(id.0).expect("original Nest");
+        self.spans.publish(key, position, span);
     }
 
-    pub(crate) fn reserve(&mut self, nest: NestId, range: NestRange) -> Result<SpanId, Error> {
-        let (position, id) = self.prepare(nest, range)?;
-        self.publish(position, id, None);
-        Ok(id)
-    }
-
-    /// The owning Turn covers both reservation and restriction. No wider
-    /// memo authority or intermediate observation escapes.
-    pub(super) fn reserve_suffix(
+    /// The original root keeps any guard in the reservation while the
+    /// suffix alone admits a mapping. No wider intermediate state escapes.
+    pub(crate) fn reserve_span(
         &mut self,
         nest: NestId,
         range: NestRange,
-        start: NestAddress,
+        payload: Option<NestAddress>,
     ) -> Result<SpanId, Error> {
-        if start < range.start() || start >= range.end() {
-            return Err(Error::Scope);
-        }
-        let id = self.reserve(nest, range)?;
-        self.original_mut(id).expect("new reservation").map_start = start;
+        let start = payload.unwrap_or(range.start());
+        let (position, id) = self.prepare_span(nest, range, start)?;
+        self.publish_span(position, id, start, None);
         Ok(id)
     }
 
-    fn original(&self, id: SpanId) -> Result<&Span, Error> {
-        self.get(id.0)
+    fn span(&self, id: SpanId) -> Result<&Span, Error> {
+        self.spans
+            .records()
+            .get(self.local_region(id.0)?)
+            .ok_or(Error::Gone)
     }
 
-    fn original_mut(&mut self, id: SpanId) -> Result<&mut Span, Error> {
-        self.get_mut(id.0)
+    fn span_mut(&mut self, id: SpanId) -> Result<&mut Span, Error> {
+        self.spans
+            .get_mut(self.local_region(id.0)?)
+            .ok_or(Error::Gone)
     }
 
-    pub(crate) fn observe(&self, id: SpanId) -> Result<SpanObservation, Error> {
-        let span = self.original(id)?;
+    pub(crate) fn span_observation(&self, id: SpanId) -> Result<SpanObservation, Error> {
+        let span = self.span(id)?;
         Ok(SpanObservation {
             range: span.range,
             phase: span.phase,
@@ -140,40 +159,42 @@ impl Regions<Span> {
         })
     }
 
-    pub(crate) fn authorization(&self, id: SpanId) -> Result<Option<Registration>, Error> {
+    pub(crate) fn span_authorization(&self, id: SpanId) -> Result<Option<Registration>, Error> {
         Ok(self
-            .original(id)?
+            .span(id)?
             .authorization
             .as_ref()
             .map(RegisteredUse::locator))
     }
 
-    pub(in crate::basis::nest) fn containing(&self, address: NestAddress) -> Option<SpanId> {
-        self.covering(address).map(|(key, _)| SpanId(key))
+    pub(in crate::basis::nest) fn span_at(&self, address: NestAddress) -> Option<SpanId> {
+        self.spans
+            .containing(address)
+            .map(|(key, _)| SpanId(self.region_key(key)))
     }
 
-    pub(in crate::basis::nest) fn source(&self, id: SpanId) -> Result<Source, Error> {
-        Ok(self.original(id)?.source)
+    pub(in crate::basis::nest) fn span_source(&self, id: SpanId) -> Result<Source, Error> {
+        Ok(self.span(id)?.source)
     }
 
-    pub(crate) fn is_recoverable(&self, id: SpanId) -> Result<bool, Error> {
-        Ok(!matches!(self.source(id)?, Source::Plain))
+    pub(crate) fn recoverable_span(&self, id: SpanId) -> Result<bool, Error> {
+        Ok(!matches!(self.span_source(id)?, Source::Plain))
     }
 
     pub(in crate::basis::nest) fn bind_source(&mut self, id: SpanId, position: Slot) {
-        let span = self.original_mut(id).expect("new Span");
+        let span = self.span_mut(id).expect("new Span");
         assert!(matches!(span.source, Source::Plain));
         span.source = Source::Bound(position);
     }
 
     pub(in crate::basis::nest) fn withdraw_source(&mut self, id: SpanId, position: Slot) {
-        let span = self.original_mut(id).expect("original Span");
+        let span = self.span_mut(id).expect("original Span");
         assert!(matches!(span.source, Source::Bound(at) if at == position));
         span.source = Source::Withdrawn;
     }
 
     pub(crate) fn check_map(&self, id: SpanId, range: NestRange) -> Result<(), Error> {
-        let span = self.original(id)?;
+        let span = self.span(id)?;
         if span.phase != SpanPhase::Open {
             return Err(Error::Shut);
         }
@@ -183,24 +204,24 @@ impl Regions<Span> {
         Ok(())
     }
 
-    pub(crate) fn close(&mut self, id: SpanId) -> Result<(), Error> {
-        let span = self.original_mut(id)?;
+    pub(crate) fn close_span(&mut self, id: SpanId) -> Result<(), Error> {
+        let span = self.span_mut(id)?;
         if span.phase == SpanPhase::Open {
             span.phase = SpanPhase::Shutting;
         }
         Ok(())
     }
 
-    pub(crate) fn settle(&mut self, id: SpanId) -> Result<(), Error> {
-        let span = self.original_mut(id)?;
+    pub(super) fn removable_span(&self, id: SpanId) -> Result<Key<()>, Error> {
+        let key = self.local_region(id.0)?;
+        let span = self.spans.records().get(key).ok_or(Error::Gone)?;
         if span.phase != SpanPhase::Shutting {
             return Err(Error::State);
         }
-        if matches!(span.source, Source::Bound(_)) {
+        if matches!(span.source, Source::Bound(_)) || self.memos.conflict(span.range).is_some() {
             return Err(Error::Busy);
         }
-        self.remove(id.0);
-        Ok(())
+        Ok(key)
     }
 
     pub(crate) fn next_memo_slot(
@@ -208,26 +229,53 @@ impl Regions<Span> {
         id: SpanId,
         capacity: usize,
     ) -> Result<(NestRange, usize), Error> {
-        let span = self.original_mut(id)?;
+        let span = self.span_mut(id)?;
         let slot = span.memo_cursor;
         span.memo_cursor = (slot + 1) % capacity;
         Ok((span.range, slot))
     }
 
-    pub(crate) fn next_retirement(&mut self) -> Option<(SpanId, SpanPhase, NestRange)> {
-        let (key, span) = self.next_region()?;
-        Some((SpanId(key), span.phase, span.range))
+    pub(crate) fn next_retiring_span(&mut self) -> Option<(SpanId, SpanPhase, NestRange)> {
+        let (key, span) = self.spans.next_after(&mut self.span_after)?;
+        Some((SpanId(self.region_key(key)), span.phase, span.range))
+    }
+}
+
+impl NestLocator<'_> {
+    /// Revalidate the actual reservation and both address layers before
+    /// unregistering. Nothing can rebind either endpoint in this Turn.
+    pub(crate) fn settle_span(
+        self,
+        held: &mut TurnAccess<'_>,
+        id: SpanId,
+        authorization: Option<Registration>,
+    ) -> Result<(), Error> {
+        let state = held.access(self.state()).expect("original Nest");
+        if self.id() != id.0.scope() {
+            return Err(Error::Gone);
+        }
+        let key = state.removable_span(id)?;
+        if state.span_authorization(id)? != authorization {
+            return Err(Error::Gone);
+        }
+        if let Some(original) = authorization {
+            original.unregister(held).map_err(Error::Pend)?;
+        }
+        held.access(self.state())
+            .expect("original Nest")
+            .spans
+            .remove(key);
+        Ok(())
     }
 }
 
 impl super::NestStorage {
     pub fn observe_span(&self, id: SpanId) -> Result<SpanObservation, Error> {
-        self.state
-            .acquire(|state| state.address.spans.observe(id))?
+        self.state.acquire(|state| state.span_observation(id))?
     }
 
     pub fn begin_release_span(&self, id: SpanId) -> Result<(), Error> {
-        self.state.acquire(|state| state.address.spans.close(id))?
+        self.state.acquire(|state| state.close_span(id))?
     }
 }
 

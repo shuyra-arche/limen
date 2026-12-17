@@ -54,7 +54,7 @@ impl NestLocator<'static> {
         let memo_id = id.memo();
         let (slot, retirement, view_retirement, protect_result, grants) =
             binding.state().acquire(|state| {
-                let retirement = state.address.memos.original(memo_id)?.retirement;
+                let retirement = state.memo(memo_id)?.retirement;
                 let view = state.refresh_view(id)?.view;
                 Ok::<_, Error>((
                     view.current.access.slot(),
@@ -83,7 +83,7 @@ impl NestLocator<'static> {
         }
         plan.acquire(mode, |held| {
             let state = held.access(binding.state()).expect("original Nest");
-            let memo = state.address.memos.original(memo_id)?;
+            let memo = state.memo(memo_id)?;
             if memo.retirement.map(ptr::from_ref) != retirement.map(ptr::from_ref) {
                 return Err(Error::Busy);
             }

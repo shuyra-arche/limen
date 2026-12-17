@@ -86,9 +86,9 @@ impl NestStorage {
                 return Ok(None);
             }
             let (source, extent) = state.checked_recovery_extent(terms)?;
-            let m = state.address.memos.original(memo)?;
+            let m = state.memo(memo)?;
             if !m.admits_project()
-                || m.placement(&state.address.spans) != Some(terms.span)
+                || m.placement(state) != Some(terms.span)
                 || m.range != extent.range
             {
                 return Ok(None);
@@ -140,16 +140,16 @@ impl super::super::State {
         ),
         Error,
     > {
-        let original = self.address.memos.original(memo)?;
+        let original = self.memo(memo)?;
         if !original.admits_project()
-            || original.placement(&self.address.spans) != Some(span)
+            || original.placement(self) != Some(span)
             || original.target(&self.views) != target
         {
             return Err(Error::Conflict);
         }
         let range = original.range;
-        self.address.allows_new_effect(range)?;
-        let interval = self.address.spans.observe(span)?.range;
+        self.allows_new_effect(range)?;
+        let interval = self.span_observation(span)?.range;
         Ok((range, interval))
     }
 
@@ -182,14 +182,14 @@ impl NestLocator<'static> {
         held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
     ) -> Result<Option<crate::basis::cell::Rights>, Error> {
         let state = held.access(self.state()).expect("original Nest");
-        let map = state.address.memos.original(id)?;
-        let Some(span) = map.placement(&state.address.spans) else {
+        let map = state.memo(id)?;
+        let Some(span) = map.placement(state) else {
             return Err(Error::State);
         };
         let bond = state.recovery_for(span)?;
         let (source, ceiling) = (bond.source, bond.ceiling);
         let (range, target) = (map.range, map.target(&state.views));
-        let interval = state.address.spans.observe(span)?.range;
+        let interval = state.span_observation(span)?.range;
         use crate::basis::{flat, pend};
         let extent = source
             .coordinates()
@@ -221,9 +221,9 @@ impl super::super::State {
         terms: super::super::RecoveryAddress,
         range: limen_treaty::model::NestRange,
     ) -> Result<(), Error> {
-        self.address.allows_new_effect(range)?;
-        if let Some((id, memo)) = self.address.memos.at(terms.address) {
-            if memo.placement(&self.address.spans) != Some(terms.span)
+        self.allows_new_effect(range)?;
+        if let Some((id, memo)) = self.memo_at_address(terms.address) {
+            if memo.placement(self) != Some(terms.span)
                 || memo.range != range
                 || !memo.admits_project()
                 || self.at_endpoints(id, terms.deck)?.is_some()

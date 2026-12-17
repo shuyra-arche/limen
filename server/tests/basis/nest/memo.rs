@@ -1,5 +1,5 @@
 //! Compact endpoint keys still resolve to one exact original relation.
-use super::{Error, MemoStorage, NestId, Regions, ViewId};
+use super::{Error, MemoId, NestId, ViewId};
 use crate::{
     basis::nest::{DeckId, ProtectCompletion, ProtectId, ProtectOutcome, ViewStorage},
     utils::{
@@ -23,11 +23,10 @@ fn view() -> ViewId {
     };
     let position = Key::new((), Slot::new(0).unwrap(), Generation::FIRST);
     let deck = DeckId::at(nest, position);
-    let memos = Regions::new(&mut Box::leak(Box::new(MemoStorage::<1>::new())).0).unwrap();
     let views = Box::leak(Box::new(ViewStorage::<1>::new()))
         .table()
         .unwrap();
-    let memo = memos.prepare(nest).unwrap();
+    let memo = MemoId(position.in_scope(nest));
     assert_eq!(
         ViewId::prepare(&views, memo, DeckId::at(successor, position)),
         Err(Error::Scope)
@@ -74,4 +73,86 @@ fn completion_preserves_only_the_exact_original_projection_and_revision() {
     assert_eq!(position.observe(first), Ok(Some(result)));
     position.acknowledge(result).unwrap();
     assert_eq!(position.observe(first), Err(Error::Gone));
+}
+
+#[test]
+fn a_retained_interval_cannot_gain_lose_or_exchange_its_parent() {
+    use crate::basis::nest::address::tests::{published, storage};
+    use limen_treaty::model::{NestAddress, NestRange};
+
+    // Check every pair of nonempty half-open intervals over seven
+    // endpoints. Only the logical address index is exercised here. This
+    // is the last-unlink state, with no native View or grant fabricated.
+    let intervals = || (0..6).flat_map(|start| (start + 1..=6).map(move |end| (start, end)));
+    let range = |a, b| NestRange::new(NestAddress::new(a), NestAddress::new(b)).unwrap();
+    published(storage::<3, 1>(), |state, nest| {
+        for (a, b) in intervals() {
+            let reserved = range(a, b);
+            for (x, y) in intervals() {
+                let interval = range(x, y);
+                let span = state.reserve_span(nest, reserved, None).unwrap();
+                let inside = a <= x && y <= b;
+                let outside = b <= x || y <= a;
+                let bound = state.check_placement(nest, Some(span), interval);
+                let plain = state.check_placement(nest, None, interval);
+                assert_eq!(bound, if inside { Ok(()) } else { Err(Error::Scope) });
+                assert_eq!(
+                    plain,
+                    if outside {
+                        Ok(())
+                    } else {
+                        Err(Error::Conflict)
+                    }
+                );
+                if !inside && !outside {
+                    state.close_span(span).unwrap();
+                    state.spans.remove(state.removable_span(span).unwrap());
+                    continue;
+                }
+
+                let id = MemoId(state.next_region(nest, state.memos.records()).unwrap());
+                let position = state.memos.position(interval).unwrap();
+                state.memos.publish(
+                    state.local_region(id.0).unwrap(),
+                    position,
+                    super::Memo {
+                        views: super::Members::new(),
+                        gate: super::ProjectGate::new(),
+                        byte_start: metal::model::ByteOffset::new(17),
+                        range: interval,
+                        retirement: None,
+                    },
+                );
+                let expected = inside.then_some(span);
+                assert_eq!(state.memo(id).unwrap().placement(state), expected);
+                state.close_span(span).unwrap();
+                assert_eq!(state.memo(id).unwrap().placement(state), expected);
+                assert_eq!(state.check_map(span, interval), Err(Error::Shut));
+                if inside {
+                    assert_eq!(state.removable_span(span), Err(Error::Busy));
+                } else {
+                    state.spans.remove(state.removable_span(span).unwrap());
+                    assert_eq!(
+                        state.reserve_span(nest, interval, None),
+                        Err(Error::Conflict)
+                    );
+                    let next = state.reserve_span(nest, reserved, None).unwrap();
+                    assert_ne!(span, next);
+                    assert_eq!(state.memo(id).unwrap().placement(state), None);
+                    state.close_span(next).unwrap();
+                    state.spans.remove(state.removable_span(next).unwrap());
+                }
+                state.settle_memo(id);
+                assert!(matches!(state.memo(id), Err(Error::Gone)));
+                if inside {
+                    state.spans.remove(state.removable_span(span).unwrap());
+                }
+                let next = state.reserve_span(nest, interval, None).unwrap();
+                assert_eq!(state.span_at(interval.start()), Some(next));
+                assert_eq!(state.check_map(span, interval), Err(Error::Gone));
+                state.close_span(next).unwrap();
+                state.spans.remove(state.removable_span(next).unwrap());
+            }
+        }
+    });
 }

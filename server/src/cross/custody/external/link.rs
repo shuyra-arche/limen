@@ -479,7 +479,7 @@ impl Custody {
                 return Err(Error::Shut);
             }
             if local.guarded_nest.is_some()
-                && !view.is_some_and(|id| state.address().has_view_exclusion(source.id(), id))
+                && !view.is_some_and(|id| state.has_view_exclusion(source.id(), id))
             {
                 return Err(Error::Busy);
             }
@@ -754,11 +754,11 @@ impl Custody {
             {
                 return Err(Error::Shut);
             }
-            if state.address().has_view_exclusion(source.id(), view) {
+            if state.has_view_exclusion(source.id(), view) {
                 return Err(Error::Busy);
             }
             let range = state.exclusion_range(view, source.id(), local.position.reservation())?;
-            let position = state.address().vacant_exclusion()?;
+            let position = state.vacant_exclusion()?;
             let duty = Exclusion {
                 view,
                 range,
@@ -799,7 +799,7 @@ impl NestStorage {
         }
         self.state.acquire(|state| {
             state.settle_exclusion(duty)?;
-            if !state.address().has_source_exclusions(source.id()) {
+            if !state.has_source_exclusions(source.id()) {
                 local.guarded_nest = None;
             }
             Ok(())

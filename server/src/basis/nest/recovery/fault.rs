@@ -40,13 +40,9 @@ impl DeckLocator {
         access: Rights,
     ) -> Result<FaultCandidate, Error> {
         self.state().acquire(|state| {
-            let id = state
-                .address
-                .spans
-                .containing(address)
-                .ok_or(Error::Scope)?;
+            let id = state.span_at(address).ok_or(Error::Scope)?;
             let source = state.recovery_for(id).map_err(|_| Error::Scope)?;
-            let span = state.address.spans.observe(id)?;
+            let span = state.span_observation(id)?;
             Ok(FaultCandidate {
                 binding: self,
                 terms: RecoveryAddress {

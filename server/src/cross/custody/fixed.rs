@@ -185,7 +185,7 @@ impl Custody<'_, '_> {
             self.retained_native_held(held)?;
             let state = held.access(logical.state()).expect("original Nest");
             let current = self.checked_deck(state)?;
-            if state.address().has_deck_exclusions(deck) {
+            if state.has_deck_exclusions(deck) {
                 return Ok(Progress::Pending);
             }
             if current.has_units() {
@@ -256,7 +256,7 @@ impl Custody<'_, '_> {
         plan.acquire(TurnMode::Fast, |held| {
             self.retained_native_held(held)?;
             let state = held.access(binding.state()).expect("original Nest");
-            state.address().check_exclusion(duty)?;
+            state.check_exclusion(duty)?;
             self.check(state)?;
             if self.payload.source.id.source() != duty.source {
                 return Err(Error::Scope);
@@ -411,7 +411,7 @@ impl Custody<'_, '_> {
         let binding = self.locator();
         let range = binding.state().acquire(|state| {
             self.check(state)?;
-            Ok::<_, Error>(state.address().memo_range(id.memo())?)
+            Ok::<_, Error>(state.memo_range(id.memo())?)
         })??;
         let admission = binding.view_admission(id)?;
         let qualification = self.payload.source.source.qualification();

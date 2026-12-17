@@ -264,11 +264,7 @@ impl NestStorage {
         let (source, reservation) = self.state.acquire(|state| {
             Ok::<_, Error>((
                 state.check_recovery_address(terms)?.source,
-                state
-                    .address
-                    .spans
-                    .authorization(terms.span)?
-                    .ok_or(Error::State)?,
+                state.span_authorization(terms.span)?.ok_or(Error::State)?,
             ))
         })??;
         Ok(RequestAdmission {
@@ -380,9 +376,7 @@ impl NestStorage {
                 delivered: original.delivered,
                 source: state.check_recovery_address(original.terms)?.source,
                 reservation: state
-                    .address
-                    .spans
-                    .authorization(original.terms.span)?
+                    .span_authorization(original.terms.span)?
                     .ok_or(Error::State)?,
                 grant: original.grant_locator().ok_or(Error::Shut)?,
             })
@@ -408,7 +402,7 @@ impl NestStorage {
             if request.terms.deck.nest() != memo.nest() || view.memo() != memo {
                 return Err(Error::Scope);
             }
-            match state.address.memos.close(memo) {
+            match state.close_memo(memo) {
                 Err(Error::Gone) => Ok(()),
                 result => result,
             }

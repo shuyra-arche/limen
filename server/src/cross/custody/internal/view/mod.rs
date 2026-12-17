@@ -372,7 +372,7 @@ impl Editor<'_, '_, '_> {
             }
             state.prepare_memo(binding.deck())?;
             let authorization = match placement {
-                Some(span) => state.address().span_authorization(span)?,
+                Some(span) => state.span_authorization(span)?,
                 None => None,
             };
             let custody = state
@@ -492,7 +492,6 @@ impl Editor<'_, '_, '_> {
                     let interval = held
                         .access(binding.state())
                         .expect("original Nest")
-                        .address()
                         .span_observation(span)?
                         .range;
                     source.validate(held, interval, candidate.range, input.slice())?;
@@ -789,7 +788,6 @@ impl Editor<'_, '_, '_> {
                             let interval = held
                                 .access(binding.state())
                                 .expect("original Nest")
-                                .address()
                                 .span_observation(span)?
                                 .range;
                             MemoSource::validate(
@@ -1061,7 +1059,7 @@ impl Editor<'_, '_, '_> {
             .map_err(Error::Cell)?;
         let existing = binding
             .state()
-            .acquire(|state| state.address().memo_at(extent.range.start()))?;
+            .acquire(|state| state.memo_at(extent.range.start()))?;
         let work = Publish {
             binding,
             existing,

@@ -467,10 +467,7 @@ impl Association {
             let id = self.deck();
             let state = held.access(logical.state()).expect("Nest");
             let current = state.deck(id)?;
-            if current.has_units()
-                || current.view_count() != 0
-                || state.address().has_deck_exclusions(id)
-            {
+            if current.has_units() || current.view_count() != 0 || state.has_deck_exclusions(id) {
                 return Err(Error::Busy);
             }
             let Some(position) = state.sole_link(id, original.id)? else {
