@@ -34,7 +34,7 @@ impl RequesterSlot {
         let Some(source) = slot.as_mut() else {
             return Err((driver, Error::Gone));
         };
-        if source.position.association().is_some() || source.command.is_some() {
+        if source.position.state.ready().is_some() || source.command.is_some() {
             return Err((driver, Error::Busy));
         }
         source.command = Some(driver);
@@ -44,7 +44,7 @@ impl RequesterSlot {
     pub fn detach_command(&self) -> Result<&'static mut dyn CommandControl, Error> {
         let mut slot = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let source = slot.as_mut().ok_or(Error::Gone)?;
-        if source.position.association().is_some() {
+        if source.position.state.ready().is_some() {
             return Err(Error::Busy);
         }
         source.command.take().ok_or(Error::Gone)
@@ -104,12 +104,8 @@ impl Custody {
         }
         let mut slot = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let resident = slot.as_mut().ok_or(Error::Gone)?;
-        let run = resident
-            .position
-            .association_mut()
-            .filter(|a| a.original == original)
-            .ok_or(Error::Gone)?;
-        let view = run.view.ok_or(Error::Scope)?;
+        let run = source.retained(&mut resident.position, original)?;
+        let view = run.view().ok_or(Error::Scope)?;
         if run.activity != Activity::Open {
             return Err(Error::Shut);
         }

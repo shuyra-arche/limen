@@ -72,6 +72,13 @@ impl<P, R, D> Outcome<P, R, D> {
         }
     }
 
+    pub(crate) fn ready_mut(&mut self) -> Option<&mut R> {
+        match self {
+            Self::Ready(result) => Some(result),
+            _ => None,
+        }
+    }
+
     pub(crate) fn use_result(&self) -> Option<Use<'_, P, R>> {
         match self {
             Self::Pending(p) => Some(Use::Pending(p)),

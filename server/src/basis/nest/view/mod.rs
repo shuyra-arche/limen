@@ -23,8 +23,9 @@ pub(crate) use admission::{
     ViewAdmission,
 };
 use core::ptr;
+pub(crate) use index::ViewPositions;
 pub use index::ViewStorage;
-pub(super) use index::{ViewPositions, Views};
+pub(super) use index::Views;
 use limen_treaty::model::NestRange;
 
 use super::{NestId, ProtectCompletion, ProtectId, ViewRetirement, memo::Memo};

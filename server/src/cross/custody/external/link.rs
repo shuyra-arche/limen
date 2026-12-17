@@ -1,11 +1,12 @@
 //! Exact admission, source control, binding and original withdrawal.
 use super::{Custody, Material};
 
+use crate::basis::nest::view::ViewPositions;
 use crate::basis::nest::{
     DeckId, DeckOperation, DeckPermit, Error, NestId, NestStorage, Phase, PierId,
 };
 use crate::basis::nest::{DeckLocator, Exclusion, LinkId, Qualification, ViewId};
-use crate::utils::identity::treaty::Generation;
+use crate::utils::identity::treaty::{LocalPosition, Outcome};
 use crate::utils::sync::treaty::TurnMode;
 use crate::{
     basis::pend::{self, HOLDING_TURNS, HoldingAccess},
@@ -43,10 +44,10 @@ pub enum RequesterProgress {
     Returned,
 }
 
-#[derive(Clone, Copy)]
 pub(super) struct Association {
-    pub(super) original: RequesterAssociation,
-    pub(super) view: Option<ViewId>,
+    deck: DeckId,
+    binding: RequesterBinding,
+    projection: Option<ViewPositions>,
     pub(super) activity: Activity,
 }
 
@@ -60,6 +61,11 @@ pub(super) enum Activity {
 }
 
 impl Association {
+    pub(super) fn view(&self) -> Option<ViewId> {
+        self.projection
+            .map(|positions| ViewId::at(self.deck, positions))
+    }
+
     fn close(&mut self) {
         if self.activity == Activity::Open {
             self.activity = Activity::Closing;
@@ -71,42 +77,12 @@ impl Association {
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) enum SourcePhase {
-    Open,
-    Closing,
-}
-
-pub(super) enum Position {
-    Vacant,
-    Reserved(LinkId),
-    Occupied(Association),
-}
-
-impl Position {
-    pub(super) fn reservation(&self) -> Option<LinkId> {
-        match self {
-            Self::Reserved(id) => Some(*id),
-            _ => None,
-        }
-    }
-    pub(super) fn association(&self) -> Option<Association> {
-        match self {
-            Self::Occupied(original) => Some(*original),
-            _ => None,
-        }
-    }
-    pub(super) fn association_mut(&mut self) -> Option<&mut Association> {
-        match self {
-            Self::Occupied(original) => Some(original),
-            _ => None,
-        }
-    }
-}
+// The original slot issues one generation on reservation or direct
+// binding. Binding a reservation completes that same issuance.
+type Position = LocalPosition<Outcome<DeckId, Association>>;
 
 pub(super) struct Resident {
-    pub(super) generation: Option<Generation>,
-    pub(super) phase: SourcePhase,
+    pub(super) closing: bool,
     pub(super) guarded_nest: Option<NestId>,
     pub(super) control: RequesterControl<NativeController>,
     pub(super) command: Option<&'static mut dyn CommandControl>,
@@ -117,11 +93,11 @@ pub(super) struct Resident {
 
 impl Resident {
     pub(super) fn close(&mut self) {
-        self.phase = SourcePhase::Closing;
-        if matches!(self.position, Position::Reserved(_)) {
-            self.position = Position::Vacant;
+        self.closing = true;
+        if self.position.state.pending().is_some() {
+            self.position.state = Outcome::Vacant;
         }
-        if let Some(active) = self.position.association_mut() {
+        if let Some(active) = self.position.state.ready_mut() {
             active.close();
         }
     }
@@ -174,20 +150,29 @@ impl RequesterSlot {
         };
         Ok(Self(
             RefCell::new(Some(Resident {
-                generation: None,
-                phase: SourcePhase::Open,
+                closing: false,
                 guarded_nest: None,
                 control,
                 command: None,
                 peer: None,
                 input,
-                position: Position::Vacant,
+                position: LocalPosition {
+                    generation: None,
+                    audience: (),
+                    state: Outcome::Vacant,
+                },
             })),
             qualification,
         ))
     }
 
     pub fn id(&'static self) -> PierId {
+        self.pier()
+    }
+
+    // Only permanent slots can reserve or bind. An ordinary observation
+    // recovers that exact address while the original position is occupied.
+    fn pier(&self) -> PierId {
         PierId {
             qualification: self.qualification().id(),
             slot: NonZeroUsize::new(ptr::from_ref(self).addr()).expect("resident source"),
@@ -198,26 +183,54 @@ impl RequesterSlot {
         self.1
     }
 
+    fn issued(&self, position: &Position, deck: DeckId) -> LinkId {
+        LinkId {
+            deck,
+            source: self.pier(),
+            generation: position.generation.expect("issued position"),
+        }
+    }
+
+    fn reservation(&self, position: &Position) -> Option<LinkId> {
+        position
+            .state
+            .pending()
+            .map(|&deck| self.issued(position, deck))
+    }
+
+    pub(super) fn current(&self, position: &Position) -> Option<RequesterAssociation> {
+        let association = position.state.ready()?;
+        Some(RequesterAssociation {
+            id: self.issued(position, association.deck),
+            binding: association.binding,
+        })
+    }
+
+    pub(super) fn retained<'a>(
+        &self,
+        position: &'a mut Position,
+        original: RequesterAssociation,
+    ) -> Result<&'a mut Association, Error> {
+        if self.current(position) != Some(original) {
+            return Err(Error::Gone);
+        }
+        Ok(position.state.ready_mut().expect("checked association"))
+    }
+
     /// Reserve one original future association without enabling a native source.
     pub fn reserve(&'static self, deck: DeckId) -> Result<LinkId, Error> {
         let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
-        if local.phase == SourcePhase::Closing {
+        if local.closing {
             return Err(Error::Shut);
         }
         self.qualification().while_open(|| {
-            if !matches!(local.position, Position::Vacant) {
+            if !matches!(local.position.state, Outcome::Vacant) {
                 return Err(Error::Busy);
             }
-            let generation = Generation::next(local.generation).ok_or(Error::Exhausted)?;
-            let id = LinkId {
-                deck,
-                source: self.id(),
-                generation,
-            };
-            local.generation = Some(generation);
-            local.position = Position::Reserved(id);
-            Ok(id)
+            let generation = local.position.next_generation().ok_or(Error::Exhausted)?;
+            local.position.advance(generation, Outcome::Pending(deck));
+            Ok(self.issued(&local.position, deck))
         })
     }
 
@@ -227,7 +240,7 @@ impl RequesterSlot {
     ) -> Result<R, Error> {
         let resident = self.0.try_borrow().map_err(|_| Error::Busy)?;
         let original = resident.as_ref().ok_or(Error::Gone)?;
-        if original.phase != SourcePhase::Open {
+        if original.closing {
             return Err(Error::Shut);
         }
         action()
@@ -240,7 +253,7 @@ impl RequesterSlot {
     ) -> Result<R, Error> {
         let inner = self.0.try_borrow().map_err(|_| Error::Busy)?;
         let original = inner.as_ref().ok_or(Error::Gone)?;
-        if original.position.reservation() != Some(id) {
+        if self.reservation(&original.position) != Some(id) {
             return Err(Error::Gone);
         }
         action()
@@ -249,10 +262,10 @@ impl RequesterSlot {
     pub fn cancel_reservation(&self, id: LinkId) -> Result<(), Error> {
         let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
-        if local.position.reservation() != Some(id) {
+        if self.reservation(&local.position) != Some(id) {
             return Err(Error::Gone);
         }
-        local.position = Position::Vacant;
+        local.position.state = Outcome::Vacant;
         Ok(())
     }
 
@@ -263,7 +276,7 @@ impl RequesterSlot {
     pub fn recheck_topology(&self, route: Route<'_, '_>) -> Result<(), Error> {
         let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
-        if local.phase == SourcePhase::Closing {
+        if local.closing {
             return Err(Error::Shut);
         }
         if local.peer.is_some() {
@@ -287,27 +300,16 @@ impl RequesterSlot {
     }
 
     pub fn association(&self) -> Result<Option<RequesterAssociation>, Error> {
-        Ok(self
-            .0
-            .try_borrow()
-            .map_err(|_| Error::Busy)?
-            .as_ref()
-            .ok_or(Error::Gone)?
-            .position
-            .association()
-            .map(|association| association.original))
+        let inner = self.0.try_borrow().map_err(|_| Error::Busy)?;
+        Ok(self.current(&inner.as_ref().ok_or(Error::Gone)?.position))
     }
 
     /// Close the original source association. The device worker advances the
     /// original native command even if the initiating caller leaves.
     pub fn begin_unbind(&self, original: RequesterAssociation) -> Result<(), Error> {
         let mut local = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
-        let association = local
-            .as_mut()
-            .and_then(|resident| resident.position.association_mut())
-            .filter(|a| a.original == original)
-            .ok_or(Error::Gone)?;
-        association.close();
+        let resident = local.as_mut().ok_or(Error::Gone)?;
+        self.retained(&mut resident.position, original)?.close();
         Ok(())
     }
 
@@ -318,9 +320,8 @@ impl RequesterSlot {
         let resident = local.as_ref().ok_or(Error::Gone)?;
         if resident.peer.is_some()
             || resident.guarded_nest.is_some()
-            || resident.position.association().is_some()
+            || !matches!(resident.position.state, Outcome::Vacant)
             || resident.command.is_some()
-            || resident.position.reservation().is_some()
         {
             return Err(Error::Busy);
         }
@@ -420,13 +421,13 @@ impl Custody {
         if local.guarded_nest.is_some_and(|id| id != deck.nest()) {
             return Err(Error::Busy);
         }
-        if local.phase == SourcePhase::Closing {
+        if local.closing {
             return Err(Error::Shut);
         }
-        if local.position.reservation() != reservation {
+        if source.reservation(&local.position) != reservation {
             return Err(Error::Gone);
         }
-        if local.position.association().is_some() {
+        if local.position.state.ready().is_some() {
             return Err(Error::Busy);
         }
         let association = match reservation {
@@ -434,7 +435,7 @@ impl Custody {
             None => LinkId {
                 deck,
                 source: source.id(),
-                generation: Generation::next(local.generation).ok_or(Error::Exhausted)?,
+                generation: local.position.next_generation().ok_or(Error::Exhausted)?,
             },
         };
         if local.control.function.enabled().map_err(|_| Error::State)? {
@@ -525,12 +526,19 @@ impl Custody {
             let grant = edge.map(|prepared| prepared.publish(held));
             let state = held.access(nesting.state()).expect("original Nest");
             state.attach_link(relation_slot, association, grant);
-            local.generation = Some(association.generation);
-            local.position = Position::Occupied(Association {
-                original,
-                view,
+            let active = Association {
+                deck,
+                binding,
+                projection: view.map(|id| id.positions(deck)),
                 activity: Activity::Open,
-            });
+            };
+            if reservation.is_some() {
+                local.position.state.resolve(active);
+            } else {
+                local
+                    .position
+                    .advance(association.generation, Outcome::Ready(active));
+            }
             Ok(original)
         })?
     }
@@ -548,18 +556,13 @@ impl Custody {
         }
         let mut inner = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
-        if local.position.association().map(|a| a.original) != Some(original) {
-            return Err(Error::Gone);
-        }
+        let primary = source.retained(&mut local.position, original)?;
+        let view = primary.view();
         let deck = original.deck();
         let nesting = self.locator();
         // An accepted aperture belongs to exactly one preclaimed device
         // request. Keep its driver, tree and data exposure until all effects
         // settle, including an uncertain enable or a partial submission.
-        let primary = local
-            .position
-            .association_mut()
-            .expect("checked association");
         let primary_drained = if primary.primary_pending() {
             if local
                 .command
@@ -587,11 +590,6 @@ impl Custody {
         let grant = nesting
             .state()
             .acquire(|state| state.link(original.id()).map(|(_, member)| member.grant()))??;
-        let view = local
-            .position
-            .association()
-            .expect("checked association")
-            .view;
         let admission = view.map(|id| nesting.view_admission(id)).transpose()?;
         let mut space = TurnWorkspace::<{ 3 + 4 * pend::CHAIN_TURNS }>::new();
         let mut pins = [const { None }; 4 * pend::CHAIN_TURNS];
@@ -648,7 +646,8 @@ impl Custody {
             assert_eq!(binding, original.binding);
             let association = local
                 .position
-                .association_mut()
+                .state
+                .ready_mut()
                 .expect("checked source association");
             if !scope_open
                 || !projected
@@ -698,7 +697,7 @@ impl Custody {
                     held.access(nesting.state())
                         .expect("original Nest")
                         .detach_link(relation_slot, original.id());
-                    local.position = Position::Vacant;
+                    local.position.state = Outcome::Vacant;
                     Ok(RequesterProgress::Returned)
                 }
                 _ => Ok(RequesterProgress::Pending),
@@ -734,9 +733,9 @@ impl Custody {
         {
             return Err(Error::Busy);
         }
-        if local.position.association().is_some()
+        if local.position.state.ready().is_some()
             || local.guarded_nest.is_some_and(|id| id != self.id())
-            || local.phase == SourcePhase::Closing
+            || local.closing
             || local.control.function.enabled().map_err(|_| Error::State)?
         {
             return Err(Error::Busy);
@@ -757,7 +756,8 @@ impl Custody {
             if state.has_view_exclusion(source.id(), view) {
                 return Err(Error::Busy);
             }
-            let range = state.exclusion_range(view, source.id(), local.position.reservation())?;
+            let range =
+                state.exclusion_range(view, source.id(), source.reservation(&local.position))?;
             let position = state.vacant_exclusion()?;
             let duty = Exclusion {
                 view,
@@ -792,7 +792,7 @@ impl NestStorage {
         {
             return Err(Error::Busy);
         }
-        if local.position.association().is_some()
+        if local.position.state.ready().is_some()
             || local.control.function.enabled().map_err(|_| Error::State)?
         {
             return Err(Error::Busy);
