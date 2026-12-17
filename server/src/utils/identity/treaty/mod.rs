@@ -100,6 +100,8 @@ impl TryFrom<core::num::NonZeroU64> for Generation {
 pub(crate) trait Stamp: Copy + Eq + Debug {
     type Index: Copy + Eq + Debug + Into<usize>;
     const LAST: Self;
+    const FIRST_INDEX: Self::Index;
+    const MAX_INDEX: usize;
     fn position(index: usize) -> Option<Self::Index>;
     fn next(previous: Option<Self>) -> Option<Self>;
 }
@@ -107,6 +109,8 @@ pub(crate) trait Stamp: Copy + Eq + Debug {
 impl Stamp for Generation {
     type Index = Slot;
     const LAST: Self = Generation::LAST;
+    const FIRST_INDEX: Slot = Slot(0);
+    const MAX_INDEX: usize = u32::MAX as usize;
     fn position(index: usize) -> Option<Self::Index> {
         Slot::new(index)
     }
@@ -118,6 +122,8 @@ impl Stamp for Generation {
 impl Stamp for NonZeroU64 {
     type Index = usize;
     const LAST: Self = NonZeroU64::MAX;
+    const FIRST_INDEX: usize = 0;
+    const MAX_INDEX: usize = usize::MAX;
     fn position(index: usize) -> Option<Self::Index> {
         Some(index)
     }
@@ -229,7 +235,7 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
         if entries.iter().any(|entry| entry.generation.is_some()) {
             return Err(InitializeError::UsedStorage);
         }
-        let free = Self::link(entries);
+        let free = Self::head(entries.len());
         Ok(Self {
             scope,
             entries,
@@ -239,61 +245,25 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
     }
 }
 
-impl<T, const N: usize> InlineTable<T, N> {
-    /// A queue must support static construction before it has an identity.
-    /// Link the original storage once; owner recreation retains generations.
+impl<T, const N: usize, G: Stamp> InlineTable<T, N, G> {
+    /// Static construction before the enclosing owner has an identity.
+    /// Recreating that owner retains the same positions and generations.
     pub(crate) const fn inline() -> Self {
-        let mut entries = [const { Entry::EMPTY }; N];
-        let free = Self::link(&mut entries);
+        assert!(N.saturating_sub(1) <= G::MAX_INDEX);
         Self {
             scope: (),
-            entries,
-            free,
-            occupied: 0,
-        }
-    }
-}
-
-impl<Scope: Copy + Eq, T, Storage: Entries<Record = T>> Table<Scope, Storage> {
-    const fn link(entries: &mut [Entry<T>]) -> Option<Slot> {
-        let mut head = None;
-        let mut index = entries.len();
-        while index > 0 {
-            index -= 1;
-            let State::Free { next } = &mut entries[index].state else {
-                panic!("fresh generation storage");
-            };
-            *next = head;
-            head = Slot::new(index);
-        }
-        head
-    }
-}
-
-impl<T, const N: usize> InlineTable<T, N, NonZeroU64> {
-    /// The wide format admits every array position without narrowing.
-    pub(crate) const fn wide() -> Self {
-        let mut entries = [const { Entry::<T, NonZeroU64>::EMPTY }; N];
-        let mut free = None;
-        let mut index = N;
-        while index > 0 {
-            index -= 1;
-            let State::Free { next } = &mut entries[index].state else {
-                panic!("fresh generation storage");
-            };
-            *next = free;
-            free = Some(index);
-        }
-        Self {
-            scope: (),
-            entries,
-            free,
+            entries: [const { Entry::EMPTY }; N],
+            free: Self::head(N),
             occupied: 0,
         }
     }
 }
 
 impl<Scope: Copy + Eq, T, G: Stamp, Storage: Entries<G, Record = T>> Table<Scope, Storage, G> {
+    const fn head(len: usize) -> Option<G::Index> {
+        if len == 0 { None } else { Some(G::FIRST_INDEX) }
+    }
+
     /// Local namespace for index lookups. Owners still check the original
     /// external identity before accepting a record.
     pub(crate) fn scope(&self) -> Scope {
@@ -311,15 +281,10 @@ impl<Scope: Copy + Eq, T, G: Stamp, Storage: Entries<G, Record = T>> Table<Scope
             return Err(InitializeError::UsedStorage);
         }
         let entries = self.entries.as_mut();
-        let mut free = None;
-        for (index, entry) in entries.iter_mut().enumerate().rev() {
-            *entry = Entry {
-                generation: None,
-                state: State::Free { next: free },
-            };
-            free = Some(G::position(index).expect("table capacity checked"));
+        for entry in entries.iter_mut() {
+            *entry = Entry::EMPTY;
         }
-        self.free = free;
+        self.free = Self::head(entries.len());
         self.scope = scope;
         Ok(())
     }
@@ -439,6 +404,16 @@ impl<Scope: Copy + Eq, T, G: Stamp, Storage: Entries<G, Record = T>> Table<Scope
 
     pub(crate) fn capacity(&self) -> usize {
         self.entries.as_ref().len()
+    }
+
+    /// Fresh positions are first issued in increasing order. The issued
+    /// prefix includes holes and retired positions until a change of scope.
+    /// This bounds an index walk; only a published entry can supply a key.
+    pub(crate) fn issued_at(&self, index: usize) -> bool {
+        self.entries
+            .as_ref()
+            .get(index)
+            .is_some_and(|entry| entry.generation.is_some())
     }
 
     pub(crate) fn published_at(&self, index: usize) -> Option<(Key<Scope, G>, &T)> {

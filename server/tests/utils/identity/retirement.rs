@@ -12,18 +12,22 @@ impl<Scope: Copy + Eq, Storage: super::super::Entries> super::super::Table<Scope
     /// Prepare a real free position for its last admission. Settlement and
     /// all generation checks still use the ordinary owner path.
     pub(crate) fn last_issue_at(&mut self, index: usize) {
+        let (next, _) = self.free_entry(Slot::new(index).unwrap());
         let entry = &mut self.entries.as_mut()[index];
         assert!(matches!(entry.state, State::Free { .. }));
         assert_eq!(entry.generation, None);
+        entry.state = State::Free { next };
         entry.generation = Some(Generation(NonZeroU32::new(u32::MAX - 1).unwrap()));
     }
 }
 
 impl<T, const N: usize> super::super::InlineTable<T, N, core::num::NonZeroU64> {
     pub(crate) fn next_wide_issue(&mut self, index: usize, next: core::num::NonZeroU64) {
+        let (successor, _) = self.free_entry(index);
         let entry = &mut self.entries[index];
         assert!(matches!(entry.state, State::Free { .. }));
         assert!(entry.generation.is_none_or(|issued| issued < next));
+        entry.state = State::Free { next: successor };
         entry.generation = core::num::NonZeroU64::new(next.get() - 1);
     }
 }
@@ -200,4 +204,92 @@ fn inline_and_supplied_positions_have_the_same_order_and_last_release() {
     resident.release(duty).unwrap();
     assert!(resident.is_empty());
     assert_ne!(resident.next_key().unwrap(), survivor);
+}
+
+#[test]
+fn both_widths_follow_actual_returns_before_the_untouched_suffix() {
+    use super::super::InlineTable;
+    use core::num::NonZeroU64;
+
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let mut compact = InlineTable::<usize, 5>::inline();
+        let mut wide = InlineTable::<usize, 5, NonZeroU64>::inline();
+        let mut first = [None; 3];
+        for (index, pair) in first.iter_mut().enumerate() {
+            let a = compact.next_key().unwrap();
+            let b = wide.next_key().unwrap();
+            assert_eq!(a.slot().index(), index);
+            assert_eq!(b.slot(), index);
+            assert!(!compact.issued_at(index) && !wide.issued_at(index));
+            compact.publish_next(a, index);
+            wide.publish_next(b, index);
+            *pair = Some((a, b));
+        }
+        for index in order {
+            let (a, b) = first[index].unwrap();
+            assert_eq!(compact.remove_settled(a), Ok(index));
+            assert_eq!(wide.remove_settled(b), Ok(index));
+            assert!(compact.issued_at(index) && wide.issued_at(index));
+        }
+        compact.check_reserve(5).unwrap();
+        wide.check_reserve(5).unwrap();
+        for index in order.into_iter().rev().chain(3..5) {
+            let a = compact.next_key().unwrap();
+            let b = wide.next_key().unwrap();
+            assert_eq!(a.slot().index(), index);
+            assert_eq!(b.slot(), index);
+            assert_eq!(NonZeroU64::from(a.generation()), b.generation());
+            assert_eq!(b.generation().get(), if index < 3 { 2 } else { 1 });
+            compact.publish_next(a, index);
+            wide.publish_next(b, index);
+        }
+        for (a, b) in first.into_iter().flatten() {
+            assert!(compact.get(a).is_none() && wide.get(b).is_none());
+        }
+        assert_eq!(compact.next_key(), Err(ReserveError::Capacity));
+        assert_eq!(wide.next_key(), Err(ReserveError::Capacity));
+        assert!(!compact.issued_at(5) && !wide.issued_at(5));
+    }
+}
+
+#[test]
+fn only_the_wide_position_may_reissue_after_the_last_compact_generation() {
+    use super::super::InlineTable;
+    use core::num::NonZeroU64;
+    let mut compact = InlineTable::<(), 1>::inline();
+    let mut wide = InlineTable::<(), 1, NonZeroU64>::inline();
+    compact.last_issue_at(0);
+    wide.next_wide_issue(0, NonZeroU32::MAX.into());
+    let a = compact.reserve().unwrap();
+    let b = wide.reserve().unwrap();
+    let stale = b.key();
+    assert_eq!(NonZeroU64::from(a.key().generation()), stale.generation());
+    let left = compact.cancel(a).unwrap();
+    let right = wide.cancel(b).unwrap();
+    compact.release(left).unwrap();
+    wide.release(right).unwrap();
+    assert_eq!(compact.next_key(), Err(ReserveError::IdentityExhausted));
+    let next = wide.next_key().unwrap();
+    assert_eq!(next.generation().get(), 1_u64 << 32);
+    wide.publish_next(next, ());
+    assert_eq!(wide.get(stale), None);
+    assert_eq!(wide.remove_settled(next), Ok(()));
+    wide.next_wide_issue(0, NonZeroU64::MAX);
+    let last = wide.next_key().unwrap();
+    wide.publish_next(last, ());
+    wide.detach(last).unwrap();
+    assert_eq!(wide.published_at_mut(0), None);
+    assert_eq!(wide.next_key(), Err(ReserveError::Capacity));
+    let (duty, ()) = wide.reclaim(last).unwrap();
+    assert_eq!(wide.next_key(), Err(ReserveError::Capacity));
+    wide.release(duty).unwrap();
+    assert_eq!(wide.next_key(), Err(ReserveError::IdentityExhausted));
+    assert!(wide.issued_at(0) && wide.is_empty());
 }

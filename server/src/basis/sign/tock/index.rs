@@ -15,7 +15,13 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
             None => &mut self.plain_cursor,
         };
         let slot = *cursor;
-        *cursor = if slot + 1 == self.extent { 0 } else { slot + 1 };
+        // A larger unused quota must not delay a single live wait. A
+        // previously issued hole still consumes one unit of inspection.
+        *cursor = if self.records.issued_at(slot + 1) {
+            slot + 1
+        } else {
+            0
+        };
         let (key, live) = self.records.published_at(slot)?;
         let wait = live.wait();
         if clock.is_none() && wait.timing != Timing::Untimed {

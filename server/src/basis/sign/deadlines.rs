@@ -93,7 +93,7 @@ impl<Target: Copy + Eq, const N: usize> Drop for Reservation<'_, Target, N> {
 impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     pub(in crate::basis) const fn new() -> Self {
         Self {
-            slots: InlineTable::wide(),
+            slots: InlineTable::inline(),
             heap: [0; CAPACITY],
             scheduled: 0,
             due: Fifo::new(),

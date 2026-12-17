@@ -41,7 +41,7 @@ impl<const N: usize> Registrations<N> {
     pub(crate) const fn new() -> Self {
         Self {
             source: None,
-            records: InlineTable::wide(),
+            records: InlineTable::inline(),
         }
     }
 

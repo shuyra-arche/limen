@@ -94,9 +94,6 @@ impl<Target> Live<Target> {
 pub(crate) struct Tocks<Target, const CAPACITY: usize> {
     owner: Option<WaitSetId>,
     records: InlineTable<Live<Target>, CAPACITY, NonZeroU64>,
-    // Discovery has always swept only the prefix ever issued. A larger
-    // prepaid quota must not delay a single live wait.
-    extent: usize,
     plain_cursor: usize,
     clock_cursor: usize,
     resolved: usize,
@@ -108,8 +105,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     pub(crate) const fn new() -> Self {
         Self {
             owner: None,
-            records: InlineTable::wide(),
-            extent: 0,
+            records: InlineTable::inline(),
             plain_cursor: 0,
             clock_cursor: 0,
             resolved: 0,
@@ -130,7 +126,6 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
                 sources: 0,
             }),
         );
-        self.extent = self.extent.max(key.slot() + 1);
         self.owner = Some(owner);
         Ok(TockId(key.in_scope(owner)))
     }

@@ -3,6 +3,8 @@
 use super::treaty::{Generation, Key, KeyError, Reservation, ReserveError, Stamp};
 
 pub(super) enum State<T, I> {
+    // An unissued suffix is linked implicitly in address order. A
+    // returned position instead remembers the entire previous free head.
     Free { next: Option<I> },
     Reserved,
     Published(T),
@@ -95,9 +97,16 @@ impl<Scope: Copy + Eq, G: Stamp, Storage: Entries<G>> Table<Scope, Storage, G> {
     }
 
     pub(super) fn free_entry(&self, slot: G::Index) -> (Option<G::Index>, G) {
-        let entry = &self.entries.as_ref()[Into::<usize>::into(slot)];
+        let index = slot.into();
+        let entries = self.entries.as_ref();
+        let entry = &entries[index];
         let State::Free { next } = entry.state else {
             unreachable!("free chain contains only Free entries");
+        };
+        let next = if entry.generation.is_none() && index + 1 < entries.len() {
+            Some(G::position(index + 1).expect("table capacity checked"))
+        } else {
+            next
         };
         let generation = G::next(entry.generation).expect("exhausted slots are retired at release");
         (next, generation)

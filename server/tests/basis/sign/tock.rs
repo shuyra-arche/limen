@@ -421,3 +421,30 @@ fn finite_observations_retain_one_service_clock_until_the_last_delivery() {
     assert_eq!(decisions.clock(), Some(other.sign));
     assert_eq!(decisions.service_clock(third, 3), Ok(Some(other.sign)));
 }
+
+#[test]
+fn dispatch_wraps_at_the_issued_prefix_and_charges_released_holes() {
+    let mut waits = Tocks::<_, 128>::new();
+    let owner = WaitSetId(5);
+    let first = waits.arm(owner, 11).unwrap();
+    for _ in 0..3 {
+        assert_eq!(waits.active(None), Some((first, 11)));
+    }
+    let second = waits.arm(owner, 22).unwrap();
+    let third = waits.arm(owner, 33).unwrap();
+    waits.unarm(second, 22).unwrap();
+    for _ in 0..2 {
+        assert_eq!(waits.active(None), Some((first, 11)));
+        assert_eq!(waits.active(None), None);
+        assert_eq!(waits.active(None), Some((third, 33)));
+    }
+    let replacement = waits.arm(owner, 44).unwrap();
+    assert_eq!(replacement.slot(), second.slot());
+    assert_ne!(replacement, second);
+    assert_eq!(waits.active(None), Some((first, 11)));
+    assert_eq!(waits.active(None), Some((replacement, 44)));
+    waits.unarm(third, 33).unwrap();
+    waits.unarm(first, 11).unwrap();
+    waits.unarm(replacement, 44).unwrap();
+    assert_eq!(waits.active(None), None);
+}
