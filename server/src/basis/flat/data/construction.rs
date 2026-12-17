@@ -9,7 +9,7 @@ use super::super::{
     Error, Flat, FlatId, FlatRetirement, FlatStorage, TurnAccess, TurnLock, TurnMode, TurnWorkspace,
 };
 use super::ContentStorage;
-use crate::basis::cage::consent::{IssueId, ReceiveId};
+use crate::basis::cage::consent::ReceiveId;
 use crate::basis::cage::{Directory, DirectoryAppointment, ObjectSlot};
 
 use super::contract::{
@@ -32,16 +32,15 @@ pub struct RecoverableConstruction<const CAPACITY: usize> {
     object: &'static ObjectSlot<RecoverableObject>,
     flat: Flat,
     allow_discard: bool,
-    content: TurnLock<ConstructionState<CAPACITY>>,
+    content: TurnLock<Construction<CAPACITY>>,
 }
 
-enum ConstructionState<const CAPACITY: usize> {
-    Private {
-        storage: &'static mut ContentStorage<CAPACITY>,
-        offer: Option<RecoveryOffer>,
-    },
-    Published(IssueId),
-}
+// Only publication moves the private storage. The original Offer names
+// the issue both before transfer and when the issuer replays its receipt.
+type Construction<const N: usize> = (
+    Option<&'static mut ContentStorage<N>>,
+    Option<RecoveryOffer>,
+);
 
 impl FlatStorage {
     pub fn prepare_recoverable<const CAPACITY: usize>(
@@ -78,10 +77,7 @@ impl FlatStorage {
                 slot: self,
             },
             allow_discard,
-            content: TurnLock::new(ConstructionState::Private {
-                storage,
-                offer: None,
-            }),
+            content: TurnLock::new((Some(storage), None)),
         })
     }
 }
@@ -91,12 +87,9 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
     /// in their owners' positions, but cannot publish this or another construction.
     /// After commit the constructor retains only its original delivery history.
     pub fn into_storage(mut self) -> Result<&'static mut ContentStorage<CAPACITY>, Self> {
-        if matches!(self.content.get_mut(), ConstructionState::Published(_)) {
-            return Err(self);
-        }
-        match self.content.into_inner() {
-            ConstructionState::Private { storage, .. } => Ok(storage),
-            ConstructionState::Published(_) => unreachable!("exclusively checked private supply"),
+        match self.content.get_mut().0.take() {
+            Some(storage) => Ok(storage),
+            None => Err(self),
         }
     }
 
@@ -122,9 +115,8 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
     }
 
     pub fn offer(&self, issuer: &RecoveryIssuer) -> Result<RecoveryOffer, Error> {
-        let previous = self.content.acquire(|state| match state {
-            ConstructionState::Private { offer, .. } => Ok(*offer),
-            ConstructionState::Published(_) => Err(Error::Conflict),
+        let previous = self.content.acquire(|(storage, offer)| {
+            storage.as_ref().map(|_| *offer).ok_or(Error::Conflict)
         })??;
         let mut work = TurnWorkspace::<3>::new();
         let mut plan = work.plan();
@@ -134,8 +126,7 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
             original.plan_record(&mut plan)?;
         }
         plan.acquire(TurnMode::Fast, |held| {
-            let ConstructionState::Private { offer: current, .. } =
-                held.access(&self.content).expect("private construction")
+            let (Some(_), current) = held.access(&self.content).expect("private construction")
             else {
                 return Err(Error::Conflict);
             };
@@ -149,8 +140,7 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
                 return Ok(original);
             }
             let offer = issuer.begin_offer_locked(held, self.flat.id, self.terms())?;
-            let ConstructionState::Private { offer: current, .. } =
-                held.access(&self.content).expect("private construction")
+            let (Some(_), current) = held.access(&self.content).expect("private construction")
             else {
                 unreachable!("protected private construction")
             };
@@ -214,14 +204,11 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
                 |held, group, origin, prepared| {
                     let (receipts, object) =
                         prepared.publish_founding(held, group, |held, issue, _| {
+                            assert_eq!(issue, offer.id());
                             let storage = held
                                 .access(&self.content)
                                 .expect("original content storage");
-                            let ConstructionState::Private { storage, .. } =
-                                core::mem::replace(storage, ConstructionState::Published(issue))
-                            else {
-                                unreachable!("preflighted private content storage")
-                            };
+                            let storage = storage.0.take().expect("preflighted private storage");
                             let decisions = storage
                                 .table(self.flat.id)
                                 .expect("private preflighted content storage");
@@ -251,15 +238,14 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
         accepted: &[RecoveryConsent; RECOVERY_ROLE_COUNT],
         retirement: &FlatRetirement,
     ) -> Result<Option<[ReceiveId; RECOVERY_ROLE_COUNT]>, Error> {
-        let state = held.access(&self.content).expect("protected constructor");
-        let original = match state {
-            ConstructionState::Private {
-                offer: original, ..
-            } if original.map(|o| o.id()) == Some(offer.id()) => return Ok(None),
-            ConstructionState::Private { .. } => return Err(Error::Scope),
-            ConstructionState::Published(original) => original,
-        };
-        if *original != offer.id() || !retirement.receives_delete(&accepted[DELETE_POSITION]) {
+        let (storage, original) = held.access(&self.content).expect("protected constructor");
+        if original.map(|o| o.id()) != Some(offer.id()) {
+            return Err(Error::Scope);
+        }
+        if storage.is_some() {
+            return Ok(None);
+        }
+        if !retirement.receives_delete(&accepted[DELETE_POSITION]) {
             return Err(Error::Scope);
         }
         Ok(Some(issuer.replay(held, offer, accepted)?))
