@@ -17,6 +17,9 @@ pub(in crate::basis::nest) type Views = GenerationTable<'static, (), View>;
 
 pub type ViewStorage<const N: usize> = TableStorage<View, N>;
 
+/// The exact Memo and View positions relative to a retained Deck.
+pub(in crate::basis::nest) type ViewPositions = (Key<()>, Key<()>);
+
 impl ViewId {
     pub(in crate::basis::nest) fn prepare(
         views: &Views,
@@ -35,12 +38,12 @@ impl ViewId {
 
     // A retained result fixes its exact Deck, even after both endpoints
     // have left the directory. Keep both local keys, including generations.
-    pub(in crate::basis::nest) fn positions(self, deck: DeckId) -> (Key<()>, Key<()>) {
+    pub(in crate::basis::nest) fn positions(self, deck: DeckId) -> ViewPositions {
         assert_eq!(self.deck(), deck);
         (self.memo.0.local(), self.position)
     }
 
-    pub(in crate::basis::nest) fn at(deck: DeckId, (memo, position): (Key<()>, Key<()>)) -> Self {
+    pub(in crate::basis::nest) fn at(deck: DeckId, (memo, position): ViewPositions) -> Self {
         Self {
             memo: MemoId(memo.in_scope(deck.nest())),
             deck: deck.directory_position(),

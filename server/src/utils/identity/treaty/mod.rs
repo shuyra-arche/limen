@@ -182,6 +182,9 @@ impl<G: Stamp> Key<(), G> {
 #[must_use = "the owner must publish or cancel this reservation"]
 pub(crate) struct Reservation<Scope, G: Stamp = Generation>(pub(super) Key<Scope, G>);
 
+// Both resources are still owned by the caller on every refusal.
+type RejectedPublication<Scope, G, T> = (Reservation<Scope, G>, T, KeyError);
+
 impl<Scope: Copy, G: Stamp> Reservation<Scope, G> {
     pub(crate) fn key(&self) -> Key<Scope, G> {
         self.0
@@ -353,7 +356,7 @@ impl<Scope: Copy + Eq, T, G: Stamp, Storage: Entries<G, Record = T>> Table<Scope
         &mut self,
         reservation: Reservation<Scope, G>,
         value: T,
-    ) -> Result<Key<Scope, G>, (Reservation<Scope, G>, T, KeyError)> {
+    ) -> Result<Key<Scope, G>, RejectedPublication<Scope, G, T>> {
         let key = reservation.key();
         match self.locate(key) {
             Ok(index) if matches!(self.entries.as_ref()[index].state, State::Reserved) => {

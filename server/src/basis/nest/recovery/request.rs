@@ -4,7 +4,10 @@ use crate::{
     basis::{
         cell::{Rights, UseId},
         flat::{HeldAt, Publication, RecoveryWindow},
-        nest::{DeckId, DeckPermit, Error, MemoId, NestId, NestStorage, SpanId, ViewId},
+        nest::{
+            DeckId, DeckPermit, Error, MemoId, NestId, NestStorage, SpanId, ViewId,
+            view::ViewPositions,
+        },
         pend::{self, HOLDING_TURNS, HoldingAccess, RegisteredUse, Registration, UseTarget},
     },
     utils::{
@@ -49,6 +52,8 @@ pub enum RecoveryDecision {
     },
 }
 
+type PublicationResult = Result<(RecoveryInput, ViewPositions, u64), ()>;
+
 /// The request position supplies its slot and generation. Its Deck fixes
 /// the original Nest even when that generation has retired. Only the
 /// independent attempt number changes on retry.
@@ -61,7 +66,7 @@ pub struct Request {
     delivered: bool,
     readers: usize,
     // No result yet, a cancelled operation, or the original publication.
-    result: Option<Result<(RecoveryInput, (Key<()>, Key<()>), u64), ()>>,
+    result: Option<PublicationResult>,
     grant: Option<RegisteredUse>,
 }
 
