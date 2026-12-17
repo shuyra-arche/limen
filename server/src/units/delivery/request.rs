@@ -143,7 +143,15 @@ impl<const N: usize, const R: usize, const H: usize> Provider<N, R, H> {
         let history = self.history(domain);
         let found = found.and_then(|v| {
             v.route.plan_authority(&mut plan).map_err(reject_pend)?;
-            v.role.plan(&mut plan).map_err(reject_pend)?;
+            // Only creating or removing a delivery registration edits the
+            // role's edge supply. Open only verifies this role's authority.
+            match command {
+                Command::Deliver(..) | Command::Pull(..) | Command::ForgetDelivery(..) => {
+                    v.role.plan(&mut plan)
+                }
+                _ => v.role.plan_authority(&mut plan),
+            }
+            .map_err(reject_pend)?;
             let mut head = Ok(None);
             if !matches!(
                 command,

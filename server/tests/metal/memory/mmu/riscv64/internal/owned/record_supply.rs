@@ -55,7 +55,7 @@ impl<P: Copy + Send + Sync> Storage<P> {
 }
 
 pub(super) struct Funding<P: 'static> {
-    records: &'static Records<P>,
+    pub(super) records: &'static Records<P>,
     group: GroupId,
     source: &'static Allocator,
     budget: Allowance,

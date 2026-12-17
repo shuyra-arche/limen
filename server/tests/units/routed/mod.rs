@@ -11,10 +11,14 @@ use metal::boot::treaty::write;
 
 pub(super) mod copy;
 pub(super) mod delivery;
+mod grant;
 mod identify;
+mod initial;
 pub(super) mod interrupt;
 mod pageable;
+pub(super) mod payload;
 mod recall;
+mod script;
 pub(super) mod sign;
 mod submit;
 

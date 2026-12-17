@@ -67,7 +67,9 @@ type CagePool = Pool<'static, Segment>;
 // and two physical grant locks. The original Recovery source now joins
 // two independent pooled Nodes and their common Edge Pool, in addition
 // to the original receiver and Origin locks.
-static MINOR_LOCAL: LocalStorage<{ 17 + 2 + 3 }> = LocalStorage::with_idle(Supply::new());
+// Initial Open holds four authorities (12 locks), two Cages, Unit and Room,
+// three provider locks and four publication locks. Keep the larger bound.
+static MINOR_LOCAL: LocalStorage<23> = LocalStorage::with_idle(Supply::new());
 // Only one launch record per image uses this local supply.
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static MINOR: LaunchRecord = LaunchRecord::new(&MINOR_STACK, &MINOR_LOCAL);

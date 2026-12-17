@@ -53,7 +53,12 @@ pub(in super::super) fn check(
     number: u32,
     mut native: impl FnMut(&'static Source, Action),
 ) {
-    let (route_records, _, sign_records, roles, _) = input.service_supplies;
+    let super::super::ServiceSupplies {
+        routes: route_records,
+        signs: sign_records,
+        roles,
+        ..
+    } = input.service_supplies;
     let (binding, permit) = (input.binding, input.permit);
     static mut IRQ: MaybeUninit<Source> = MaybeUninit::uninit();
     static mut MANAGER: MaybeUninit<Issuer> = MaybeUninit::uninit();

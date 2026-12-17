@@ -267,7 +267,7 @@ fn check_user_retry(
                 smp::fault_work(fault_delivery::Step::StartPageableCall(
                     peer.0,
                     peer.1,
-                    service_supplies.0,
+                    service_supplies.routes,
                 ));
             }
             nest.retract_recovery(attempt, view.memo()).unwrap();

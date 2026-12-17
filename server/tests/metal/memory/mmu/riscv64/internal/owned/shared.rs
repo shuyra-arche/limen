@@ -205,27 +205,30 @@ pub(super) fn on_peer(mut input: Peer, execution: &'static Resident) {
         execution,
         input.binding,
         input.permit,
-        input.service_supplies.0,
+        input.service_supplies.routes,
     );
     super::routed::check_submit(
         execution,
         input.binding,
         input.permit,
-        (input.service_supplies.0, input.service_supplies.1),
+        (
+            input.service_supplies.routes,
+            input.service_supplies.submissions,
+        ),
     );
     super::routed::check_recall_wait(
         execution,
         input.binding,
         input.permit,
-        input.service_supplies.0,
+        input.service_supplies.routes,
     );
 
     super::routed::sign::check(
         execution,
         input.binding,
         input.permit,
-        input.service_supplies.0,
-        input.service_supplies.2,
+        input.service_supplies.routes,
+        input.service_supplies.signs,
     );
     super::routed::copy::check(execution, &input);
     super::user_timer::check_and_supply(execution, &input, &shared_stop::TRAP);

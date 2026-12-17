@@ -47,8 +47,8 @@ pub(in super::super) fn check(
     static CLAIMS: [PullSlot; 2] = [const { PullSlot::new() }; 2];
     static mut SERVICE: MaybeUninit<SignProvider<1, 2>> = MaybeUninit::uninit();
     let (units, room, dispatchers) = (&exec.units, &exec.room, &exec.dispatchers);
-    let routes = input.service_supplies.0;
-    let records = input.service_supplies.4;
+    let routes = input.service_supplies.routes;
+    let records = input.service_supplies.copies;
     let home = HOME.create().unwrap();
     let (owner, push, _) = QUEUE
         .create(Limits {
