@@ -1,29 +1,15 @@
 //! Original native positions and the single edit retained across polls.
 use crate::{
     basis::{
+        cell::UseId,
         nest::{Error, ViewId, view::EffectPosition},
-        pend::UseTarget,
     },
     utils::identity::treaty::{Outcome, Slot},
 };
 
 // A prepared request is private. Once accepted, the same position
 // holds the exact View and its native material until settlement.
-type EffectSlot<T> = Outcome<UseTarget, (ViewId, T)>;
-
-/// A reservation refers to the caller's existing preparation identity. It does
-/// not authorize publication without the original Cell and Nest joint commit.
-#[must_use]
-pub(crate) struct PreparedEffect {
-    slot: Slot,
-    request: UseTarget,
-}
-
-impl PreparedEffect {
-    pub(crate) fn slot(&self) -> Slot {
-        self.slot
-    }
-}
+type EffectSlot<T> = Outcome<(UseId, T), (ViewId, T)>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Edit {
@@ -115,22 +101,57 @@ impl<T> Effects<'_, T> {
             .ok_or(Error::Capacity)
     }
 
-    pub(crate) fn prepare(&mut self, request: UseTarget) -> Result<PreparedEffect, Error> {
-        let slot = self.vacant()?;
-        self.slots[slot.index()] = EffectSlot::Pending(request);
-        Ok(PreparedEffect { slot, request })
+    /// The owner checks capacity before native preparation and keeps its
+    /// exclusive borrow. A failed preparation never occupies this position.
+    pub(crate) fn stage(&mut self, slot: Slot, request: UseId, native: T) {
+        let position = &mut self.slots[slot.index()];
+        assert!(matches!(position, EffectSlot::Vacant));
+        *position = EffectSlot::Pending((request, native));
     }
 
-    pub(crate) fn cancel(&mut self, prepared: PreparedEffect) {
-        let original = &mut self.slots[prepared.slot.index()];
-        assert_eq!(original.pending(), Some(&prepared.request));
-        *original = EffectSlot::Vacant;
+    pub(crate) fn staged(&self, slot: Slot, request: UseId) -> Result<&T, Error> {
+        match self.slots[slot.index()].pending() {
+            Some((original, native)) if *original == request => Ok(native),
+            _ => Err(Error::Scope),
+        }
     }
 
-    pub(crate) fn publish(&mut self, prepared: PreparedEffect, view: ViewId, native: T) {
-        let original = &mut self.slots[prepared.slot.index()];
-        assert_eq!(original.pending(), Some(&prepared.request));
-        original.resolve((view, native));
+    /// Cleanup owns the private position until it succeeds. A rejected
+    /// step retains the exact request and any native progress already made.
+    pub(crate) fn cancel(
+        &mut self,
+        slot: Slot,
+        cleanup: impl FnOnce(&mut T) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let position = &mut self.slots[slot.index()];
+        let EffectSlot::Pending((_, native)) = position else {
+            return Err(Error::State);
+        };
+        cleanup(native)?;
+        *position = EffectSlot::Vacant;
+        Ok(())
+    }
+
+    pub(crate) fn accept(&mut self, slot: Slot, request: UseId, view: ViewId) {
+        let position = &mut self.slots[slot.index()];
+        assert!(
+            position
+                .pending()
+                .is_some_and(|(original, _)| *original == request)
+        );
+        let EffectSlot::Pending((_, native)) = core::mem::replace(position, EffectSlot::Vacant)
+        else {
+            unreachable!("checked private preparation");
+        };
+        *position = EffectSlot::Ready((view, native));
+    }
+
+    /// An idle device publishes its first native material directly in the
+    /// same joint operation that accepts the physical and logical inputs.
+    pub(crate) fn publish(&mut self, slot: Slot, view: ViewId, native: T) {
+        let position = &mut self.slots[slot.index()];
+        assert!(matches!(position, EffectSlot::Vacant));
+        *position = EffectSlot::Ready((view, native));
     }
 
     pub(crate) fn retained(&self, ticket: EffectPosition) -> Result<&T, Error> {

@@ -70,6 +70,10 @@ impl UseReceiver {
 }
 
 impl UseCandidate {
+    pub(crate) fn id(&self) -> UseId {
+        self.id
+    }
+
     /// Exclusively accept a retained general Cell for the original direct consumer.
     /// The original access record releases the direct gate when it settles.
     pub(crate) fn accept_direct<T: 'static>(

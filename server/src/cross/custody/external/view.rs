@@ -158,71 +158,63 @@ impl Custody {
         if !custody.is_idle() {
             return Err(Error::Scope);
         }
-        if work.only().original().is_some() {
-            return Err(Error::Capacity);
+        // Hold this exclusive borrow from the capacity check through
+        // joint publication. No private claim survives this operation.
+        let mut effects = work.borrow();
+        let effect = effects.vacant()?;
+        // Exclusive idle custody excludes old uses, installations and table edits.
+        let prepared = unsafe {
+            custody.prepare_idle_page(
+                ExternalAddress::new(relation.range.start().get()),
+                physical,
+                native,
+                mode,
+            )
         }
-        let mut effect = Some(work.borrow().prepare(access.consumer::<Work>().0)?);
-        // Cancel the original prepared effect if joint admission is rejected.
-        let result = (|| {
-            // Exclusive idle custody excludes old uses, installations and table edits.
-            let prepared = unsafe {
-                custody.prepare_idle_page(
-                    ExternalAddress::new(relation.range.start().get()),
-                    physical,
-                    native,
-                    mode,
-                )
-            }
-            .map_err(Error::Table)?;
-            let native_range = prepared.range();
-            let mut workspace = TurnWorkspace::<{ 7 + 2 * HOLDING_TURNS + CHAIN_TURNS }>::new();
-            let mut pins = [const { None }; 3 * HOLDING_PINS];
-            let mut plan = workspace.plan_with_pins(&mut pins);
-            plan.insert(binding.state()).expect("original Nest");
-            qualification.plan(&mut plan)?;
-            permit.plan(&mut plan).map_err(Error::Pend)?;
-            input.plan_access(&mut plan).map_err(Error::Cell)?;
-            prepared.plan(&mut plan);
-            if let Some(span) = span {
-                span.plan_admission(&mut plan).map_err(Error::Pend)?;
-            }
-            plan.acquire(mode, |held| {
-                crate::cross::custody::view::publish_project(
-                    DeckLocator::candidate(binding.slot, deck),
-                    request,
-                    relation,
-                    &input,
-                    qualification,
-                    Some(audience),
-                    span,
-                    custody_position,
-                    effect_slot(),
-                    held,
-                    |held| prepared.check(held).map_err(Error::Table),
-                    |checked, id, held| {
-                        // The original idle tree excludes every native walker.
-                        let leaf = unsafe { checked.publish(held) };
-                        work.borrow().publish(
-                            effect.take().expect("original leaf preparation"),
-                            id,
-                            Work {
-                                qualification,
-                                range: native_range,
-                                physical,
-                                rights: input.rights(),
-                                leaf: Some(leaf),
-                            },
-                        );
-                        Installation::Complete
-                    },
-                )
-            })?
-        })();
-        if result.is_err() {
-            work.borrow()
-                .cancel(effect.expect("rejected leaf preparation"));
+        .map_err(Error::Table)?;
+        let native_range = prepared.range();
+        let mut workspace = TurnWorkspace::<{ 7 + 2 * HOLDING_TURNS + CHAIN_TURNS }>::new();
+        let mut pins = [const { None }; 3 * HOLDING_PINS];
+        let mut plan = workspace.plan_with_pins(&mut pins);
+        plan.insert(binding.state()).expect("original Nest");
+        qualification.plan(&mut plan)?;
+        permit.plan(&mut plan).map_err(Error::Pend)?;
+        input.plan_access(&mut plan).map_err(Error::Cell)?;
+        prepared.plan(&mut plan);
+        if let Some(span) = span {
+            span.plan_admission(&mut plan).map_err(Error::Pend)?;
         }
-        result
+        plan.acquire(mode, |held| {
+            crate::cross::custody::view::publish_project(
+                DeckLocator::candidate(binding.slot, deck),
+                request,
+                relation,
+                &input,
+                qualification,
+                Some(audience),
+                span,
+                custody_position,
+                Some(effect),
+                held,
+                |held| prepared.check(held).map_err(Error::Table),
+                |checked, id, held| {
+                    // The original idle tree excludes every native walker.
+                    let leaf = unsafe { checked.publish(held) };
+                    effects.publish(
+                        effect,
+                        id,
+                        Work {
+                            qualification,
+                            range: native_range,
+                            physical,
+                            rights: input.rights(),
+                            leaf: Some(leaf),
+                        },
+                    );
+                    Installation::Complete
+                },
+            )
+        })?
     }
 
     /// Inspect the closed physical audience for this original device view.
@@ -358,8 +350,9 @@ impl Custody {
         if !custody.is_idle() || work.only().original().is_some() {
             return Err(Error::Busy);
         }
-        let mut effect = Some(work.borrow().prepare(access.consumer::<Work>().0)?);
-        let result = source.while_reserved(reservation, || {
+        let mut effects = work.borrow();
+        let effect = effects.vacant()?;
+        source.while_reserved(reservation, || {
             // Source quiescence and the idle original tree exclude any native walker.
             let prepared = unsafe { custody.prepare_idle_page(address, physical, native, mode) }
                 .map_err(Error::Table)?;
@@ -397,14 +390,14 @@ impl Custody {
                     Some(permit),
                     None,
                     custody_position,
-                    effect_slot(),
+                    Some(effect),
                     false,
                     held,
                     |held| prepared.check(held).map_err(Error::Table),
                     |checked, id, held| {
                         let leaf = unsafe { checked.publish(held) };
-                        work.borrow().publish(
-                            effect.take().expect("original leaf preparation"),
+                        effects.publish(
+                            effect,
                             id,
                             Work {
                                 qualification: source.qualification(),
@@ -418,11 +411,6 @@ impl Custody {
                     },
                 )
             })?
-        });
-        if result.is_err() {
-            work.borrow()
-                .cancel(effect.expect("rejected leaf preparation"));
-        }
-        result
+        })
     }
 }

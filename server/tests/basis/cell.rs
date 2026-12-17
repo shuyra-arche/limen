@@ -260,6 +260,41 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         assert_eq!(current.cell(), next);
         assert_eq!(current.0.slot(), original.0.slot());
         assert_ne!(current.0.generation(), original.0.generation());
+
+        // A private native preparation is reachable for cleanup after
+        // an interrupted step. Identical physical addresses cannot stand
+        // in for the original Cell and access generations.
+        {
+            use crate::{basis::nest, cross::custody::effect::EffectStorage};
+            let mut supply = EffectStorage::<u64, 1>::new();
+            let local = {
+                let mut effects = supply.borrow();
+                let local = effects.vacant().unwrap();
+                effects.stage(local, current, 5);
+                let interrupted = effects.cancel(local, |native| {
+                    *native = 7;
+                    Err(nest::Error::Busy)
+                });
+                assert_eq!(interrupted, Err(nest::Error::Busy));
+                local
+            };
+            let mut effects = supply.borrow();
+            assert_eq!(effects.vacant(), Err(nest::Error::Capacity));
+            assert_eq!(effects.staged(local, original), Err(nest::Error::Scope));
+            assert_eq!(effects.staged(local, current), Ok(&7));
+            effects
+                .cancel(local, |native| {
+                    assert_eq!(*native, 7);
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(
+                effects.cancel(local, |_| panic!("already cancelled")),
+                Err(nest::Error::State)
+            );
+            assert_eq!(effects.vacant(), Ok(local));
+            assert_eq!(effects.staged(local, current), Err(nest::Error::Scope));
+        }
         // Hold either the local key or the enclosing instance fixed. Neither
         // an obsolete generation nor another Cell may resolve or cancel it.
         let foreign = CellId {

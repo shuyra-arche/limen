@@ -20,10 +20,13 @@ use {
             pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
         cross::custody::{
-            effect::{EffectStorage, Effects as BorrowedEffects, PreparedEffect},
+            effect::{EffectStorage, Effects as BorrowedEffects},
             recovery::Publish,
         },
-        utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+        utils::{
+            identity::treaty::Slot,
+            sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+        },
     },
     metal::memory::mmu::{
         internal::{PAGE_BYTES, Translation, TranslationPhase, Usage},
@@ -36,16 +39,12 @@ use {
 };
 
 pub type Effects<const N: usize> = EffectStorage<Translation<CellPage>, N>;
-struct Preparation {
-    reservation: PreparedEffect,
-    native: Translation<CellPage>,
-}
 
 /// The exact native owner retains failed preparations and every in-flight edit.
 /// The prepaid storage retains its edit position between individual polls.
 pub(crate) struct Work {
     effects: BorrowedEffects<'static, Translation<CellPage>>,
-    prepared: Option<Preparation>,
+    prepared: Option<Slot>,
 }
 
 impl Work {
@@ -66,46 +65,23 @@ impl Work {
         self.effects.editing().map(|ticket| ticket.view)
     }
 
-    fn free_effect(&self) -> Result<crate::utils::identity::treaty::Slot, Error> {
-        if let Some(prepared) = &self.prepared {
-            return Ok(prepared.reservation.slot());
+    fn free_effect(&self) -> Result<Slot, Error> {
+        if self.has_preparation() || self.is_editing() {
+            return Err(Error::Busy);
         }
         self.effects.vacant()
     }
 
-    fn reserve(&mut self, request: crate::basis::pend::UseTarget) -> Result<PreparedEffect, Error> {
-        if self.has_preparation() || self.is_editing() {
-            return Err(Error::Busy);
-        }
-        self.effects.prepare(request)
+    fn prepare(&mut self, slot: Slot, access: UseId, native: Translation<CellPage>) {
+        assert!(self.prepared.is_none());
+        self.effects.stage(slot, access, native);
+        self.prepared = Some(slot);
     }
 
-    fn cancel_reservation(&mut self, prepared: PreparedEffect) {
-        self.effects.cancel(prepared);
-    }
-
-    fn prepare(&mut self, reservation: PreparedEffect, native: Translation<CellPage>) {
-        assert!(
-            self.prepared
-                .replace(Preparation {
-                    reservation,
-                    native
-                })
-                .is_none()
-        );
-    }
-
-    fn cancelled(&mut self) {
-        let preparation = self.prepared.take().expect("original preparation");
-        assert_eq!(preparation.native.phase(), TranslationPhase::Removed);
-        self.effects.cancel(preparation.reservation);
-    }
-
-    fn publish_effect(&mut self, slot: crate::utils::identity::treaty::Slot, id: ViewId) {
-        let preparation = self.prepared.take().expect("original leaf preparation");
-        assert_eq!(preparation.reservation.slot(), slot);
-        self.effects
-            .publish(preparation.reservation, id, preparation.native);
+    fn publish_effect(&mut self, slot: Slot, access: UseId, id: ViewId) {
+        assert_eq!(self.prepared, Some(slot));
+        self.effects.accept(slot, access, id);
+        self.prepared = None;
     }
 }
 
@@ -274,7 +250,6 @@ pub(crate) struct MapInput {
     authorization: Option<crate::basis::pend::Registration>,
     qualification: &'static Qualification,
     custody: CustodyPosition,
-    request: crate::basis::pend::UseTarget,
 }
 
 impl Editor<'_, '_, '_> {
@@ -332,7 +307,6 @@ impl Editor<'_, '_, '_> {
             authorization,
             qualification,
             custody,
-            request: access.consumer::<Preparation>().0,
         })
     }
 
@@ -354,17 +328,11 @@ impl Editor<'_, '_, '_> {
         }
         let physical = input.access.physical();
         let address = super::range(input.range).start();
-        let reservation = self.work.reserve(input.request)?;
+        let slot = self.work.free_effect()?;
         let translation = self
             .prepare_native(address, physical, input.leaf, input.privilege, mode)
-            .map_err(Error::Table);
-        match translation {
-            Ok(translation) => self.work.prepare(reservation, translation),
-            Err(error) => {
-                self.work.cancel_reservation(reservation);
-                return Err(error);
-            }
-        }
+            .map_err(Error::Table)?;
+        self.work.prepare(slot, input.access.id(), translation);
         Ok(())
     }
 
@@ -399,7 +367,7 @@ impl Editor<'_, '_, '_> {
     ) -> Result<ViewId, Error> {
         let binding = self.binding;
         let input = &candidate.access;
-        let effect = self.work.free_effect()?;
+        let effect = self.work.prepared.ok_or(Error::State)?;
         let root = &*self.root;
         let work = &mut *self.work;
         crate::cross::custody::view::publish_map(
@@ -428,11 +396,7 @@ impl Editor<'_, '_, '_> {
                         .range;
                     source.validate(held, interval, candidate.range, input.slice())?;
                 }
-                let translation = &work
-                    .prepared
-                    .as_ref()
-                    .expect("original leaf preparation")
-                    .native;
+                let translation = work.effects.staged(effect, input.id())?;
                 if translation.phase() != TranslationPhase::Prepared
                     || translation.physical() != input.physical()
                     || crate::basis::nest::logical_range(translation.range()) != candidate.range
@@ -444,7 +408,7 @@ impl Editor<'_, '_, '_> {
                 Ok(work)
             },
             |work, id, _| {
-                work.publish_effect(effect, id);
+                work.publish_effect(effect, input.id(), id);
                 Installation::Pending
             },
         )
@@ -552,18 +516,21 @@ impl Custody<'_, '_> {
 
 impl Editor<'_, '_, '_> {
     pub(crate) fn cancel_preparation(&mut self, mode: TurnMode) -> Result<(), Error> {
-        if let Some(preparation) = self.work.prepared.as_mut() {
-            let translation = &mut preparation.native;
-            assert!(matches!(
-                translation.phase(),
-                TranslationPhase::Prepared | TranslationPhase::Removing
-            ));
-            // At most four original, never-written leaves. A failed step
-            // retains the exact remaining claims for a later cancellation.
-            while translation.phase() != TranslationPhase::Removed {
-                unsafe { self.root.remove_translation(translation, mode) }.map_err(Error::from)?;
-            }
-            self.work.cancelled();
+        if let Some(slot) = self.work.prepared {
+            self.work.effects.cancel(slot, |translation| {
+                assert!(matches!(
+                    translation.phase(),
+                    TranslationPhase::Prepared | TranslationPhase::Removing
+                ));
+                // At most four original, never-written leaves. A failed step
+                // retains the exact remaining claims for a later cancellation.
+                while translation.phase() != TranslationPhase::Removed {
+                    unsafe { self.root.remove_translation(translation, mode) }
+                        .map_err(Error::from)?;
+                }
+                Ok(())
+            })?;
+            self.work.prepared = None;
         }
         Ok(())
     }
@@ -658,7 +625,6 @@ impl Editor<'_, '_, '_> {
         if let Some(span) = span {
             span.plan_admission(&mut plan).map_err(Error::Pend)?;
         }
-        let reservation = self.work.reserve(access.consumer::<Preparation>().0)?;
         let translation = self
             .prepare_native(
                 super::range(relation.range).start(),
@@ -667,14 +633,8 @@ impl Editor<'_, '_, '_> {
                 privilege,
                 mode,
             )
-            .map_err(Error::Table);
-        match translation {
-            Ok(translation) => self.work.prepare(reservation, translation),
-            Err(error) => {
-                self.work.cancel_reservation(reservation);
-                return Err(error);
-            }
-        }
+            .map_err(Error::Table)?;
+        self.work.prepare(effect, input.id(), translation);
         let result = plan
             .acquire(mode, |held| {
                 let root = &*self.root;
@@ -692,11 +652,7 @@ impl Editor<'_, '_, '_> {
                     held,
                     |held| {
                         root.installed().ok_or(Error::Scope)?;
-                        let translation = &work
-                            .prepared
-                            .as_ref()
-                            .expect("original prepared translation")
-                            .native;
+                        let translation = work.effects.staged(effect, input.id())?;
                         if crate::basis::nest::logical_range(translation.range()) != relation.range
                             || translation.physical() != physical
                             || translation.access() != leaf
@@ -728,7 +684,7 @@ impl Editor<'_, '_, '_> {
                         Ok(work)
                     },
                     |work, id, _| {
-                        work.publish_effect(effect, id);
+                        work.publish_effect(effect, input.id(), id);
                         Installation::Pending
                     },
                 )?;

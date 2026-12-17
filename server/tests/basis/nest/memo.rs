@@ -270,22 +270,17 @@ fn pending_native_edit_retains_material_and_refuses_a_reused_position() {
     let mut supply = EffectStorage::<u64, 2>::new();
     let (a, b) = {
         let mut effects = supply.borrow();
-        let prep = effects.prepare(first.target()).unwrap();
         let a = EffectPosition {
             view: first,
-            slot: prep.slot(),
+            slot: effects.vacant().unwrap(),
         };
         assert_eq!(effects.retained(a), Err(Error::State));
-        effects.cancel(prep);
-        let prep = effects.prepare(first.target()).unwrap();
-        assert_eq!(prep.slot(), a.slot);
-        effects.publish(prep, first, 11);
-        let prep = effects.prepare(other.target()).unwrap();
+        effects.publish(a.slot, first, 11);
         let b = EffectPosition {
             view: other,
-            slot: prep.slot(),
+            slot: effects.vacant().unwrap(),
         };
-        effects.publish(prep, other, 22);
+        effects.publish(b.slot, other, 22);
         assert_eq!(effects.vacant(), Err(Error::Capacity));
         effects.begin_edit(a).unwrap();
         *effects.editing_mut(a) = 33;
@@ -311,9 +306,8 @@ fn pending_native_edit_retains_material_and_refuses_a_reused_position() {
     effects.complete_edit(b);
     assert_eq!(effects.editing(), None);
     assert_eq!(effects.retained(b), Ok(&22));
-    let prep = effects.prepare(replacement.target()).unwrap();
-    assert_eq!(a.slot, prep.slot());
-    effects.publish(prep, replacement, 44);
+    assert_eq!(effects.vacant(), Ok(a.slot));
+    effects.publish(a.slot, replacement, 44);
     assert_eq!(effects.begin_edit(a), Err(Error::State));
     assert_eq!(effects.editing(), None);
     let current = EffectPosition {
