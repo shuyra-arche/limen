@@ -6,7 +6,7 @@
 //! current control before committing a plan. An identity, snapshot or plan
 //! returned here confers no authority on its own.
 
-use crate::basis::pend;
+use crate::{basis::pend, utils::identity::treaty::Key};
 
 use super::{FlatId, HeldAt, Phase};
 
@@ -45,6 +45,25 @@ pub struct Publication {
     pub version: Version,
 }
 
+// A live Slot and every record in the content directory are scoped
+// by their original Flat. The decision key survives acknowledgments,
+// so an equal version on a reused position cannot substitute for it.
+pub(super) type LocalPublication = (Key<()>, Version);
+
+impl Publication {
+    fn local(self, flat: FlatId) -> LocalPublication {
+        assert_eq!(self.decision.0.scope(), flat);
+        (self.decision.0.local(), self.version)
+    }
+
+    pub(super) fn at(flat: FlatId, (decision, version): LocalPublication) -> Self {
+        Self {
+            decision: DecisionId(decision.in_scope(flat)),
+            version,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Residence {
     Candidate,
@@ -71,42 +90,46 @@ pub enum ContentError {
 /// Companion state of one exact Recoverable Slot. There is at most one
 /// prepared decision per Slot, while terminal decisions are independent.
 pub(super) struct Data {
-    disposition: Residence,
-    prepared: Option<DecisionId>,
+    publication: Option<LocalPublication>,
+    prepared: Option<Key<()>>,
 }
 
 impl Data {
     pub(super) fn candidate() -> Self {
         Self {
-            disposition: Residence::Candidate,
+            publication: None,
             prepared: None,
         }
     }
 
-    pub(super) fn disposition(&self) -> Residence {
-        self.disposition
+    pub(super) fn disposition(&self, flat: FlatId) -> Residence {
+        match self.publication {
+            Some(original) => Residence::Resident(Publication::at(flat, original)),
+            None => Residence::Candidate,
+        }
     }
 
-    pub(super) fn resident(publication: Publication) -> Self {
+    pub(super) fn resident(publication: LocalPublication) -> Self {
         Self {
-            disposition: Residence::Resident(publication),
+            publication: Some(publication),
             prepared: None,
         }
+    }
+
+    fn pending(&self, flat: FlatId) -> Option<DecisionId> {
+        self.prepared.map(|key| DecisionId(key.in_scope(flat)))
     }
 
     pub(super) fn has_pending(&self) -> bool {
         self.prepared.is_some()
     }
 
-    pub(super) fn settled_publication(&self) -> Option<Publication> {
-        match self.disposition {
-            Residence::Resident(publication) if !self.has_pending() => Some(publication),
-            _ => None,
-        }
+    pub(super) fn settled_publication(&self) -> Option<LocalPublication> {
+        self.publication.filter(|_| !self.has_pending())
     }
 
-    fn forget(&mut self, decision: DecisionId) {
-        if self.prepared == Some(decision) {
+    fn forget(&mut self, flat: FlatId, decision: DecisionId) {
+        if self.pending(flat) == Some(decision) {
             self.prepared = None;
         }
     }

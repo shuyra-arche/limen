@@ -11,7 +11,7 @@ use super::{
     Error, Flat, FlatId, FlatPermit, FlatRight, SlotOperation, SlotRequestId, SlotResult,
     TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
     care::CareBinding,
-    data::{Data, Publication, Residence},
+    data::{Data, LocalPublication, Publication, Residence},
 };
 use crate::basis::{
     cage::Published,
@@ -56,7 +56,7 @@ impl HeldAt {
 /// the slot together with their original Care.
 enum Disposition {
     Plain(Option<CareBinding>),
-    Resident(Publication),
+    Resident(LocalPublication),
     MaintainedData { care: CareBinding, data: Data },
 }
 
@@ -115,11 +115,13 @@ impl SlotRecord {
         }
     }
 
-    pub(super) fn residence(&self) -> Option<Residence> {
+    pub(super) fn residence(&self, flat: FlatId) -> Option<Residence> {
         match &self.disposition {
             Disposition::Plain(_) => None,
-            Disposition::Resident(publication) => Some(Residence::Resident(*publication)),
-            Disposition::MaintainedData { data, .. } => Some(data.disposition()),
+            Disposition::Resident(publication) => {
+                Some(Residence::Resident(Publication::at(flat, *publication)))
+            }
+            Disposition::MaintainedData { data, .. } => Some(data.disposition(flat)),
         }
     }
 

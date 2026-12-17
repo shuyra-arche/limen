@@ -186,9 +186,9 @@ impl Data {
     ) -> Result<ContentPreparation<'turn>, ContentError> {
         index.check_boundary(held, spec.boundary)?;
         Self::check_stable(spec, stable)?;
-        let original = self.disposition();
+        let original = self.disposition(index.scope());
         original.admit(phase, spec.action)?;
-        let previous = self.prepared;
+        let previous = self.pending(index.scope());
         if let Some(id) = previous {
             let record = index.original(id)?;
             record.pending(id, spec.boundary, original)?;
@@ -218,8 +218,8 @@ impl Data {
         issue: IssueId,
     ) -> DecisionId {
         assert_eq!(held, plan.spec.boundary.held);
-        assert_eq!(self.disposition(), plan.original);
-        assert_eq!(self.prepared, plan.previous);
+        assert_eq!(self.disposition(index.scope()), plan.original);
+        assert_eq!(self.pending(index.scope()), plan.previous);
         if let Some(cancel) = plan.previous {
             self.settle(index, cancel, plan.spec.boundary, None);
         }
@@ -230,7 +230,7 @@ impl Data {
                 issue,
             },
         });
-        self.prepared = Some(id);
+        self.prepared = Some(id.0.local());
         id
     }
 
@@ -248,9 +248,9 @@ impl Data {
     ) -> Result<ContentCommit<'held>, ContentError> {
         index.check_boundary(held, boundary)?;
         let record = index.original(id)?;
-        let original = self.disposition();
+        let original = self.disposition(index.scope());
         let expected = record.pending(id, boundary, original)?;
-        if self.prepared != Some(id) || evidence.original != expected {
+        if self.pending(index.scope()) != Some(id) || evidence.original != expected {
             return Err(ContentError::Scope);
         }
         Self::check_stable(record.spec, stable)?;
@@ -284,12 +284,12 @@ impl Data {
         boundary: Boundary,
     ) -> Result<Option<ContentCancellation<'turn>>, ContentError> {
         index.check_boundary(held, boundary)?;
-        let Some(id) = self.prepared else {
+        let Some(id) = self.pending(index.scope()) else {
             return Ok(None);
         };
         index
             .original(id)?
-            .pending(id, boundary, self.disposition())?;
+            .pending(id, boundary, self.disposition(index.scope()))?;
         Ok(Some(ContentCancellation(id, boundary, turn)))
     }
 
@@ -314,17 +314,17 @@ impl Data {
         boundary: Boundary,
         commit: Option<ContentCommit<'_>>,
     ) {
-        assert_eq!(self.prepared, Some(id));
+        assert_eq!(self.pending(index.scope()), Some(id));
         let record = index.original_mut(id);
         let expected = record
-            .pending(id, boundary, self.disposition())
+            .pending(id, boundary, self.disposition(id.0.scope()))
             .expect("original preparation");
         record.state = if let Some(commit) = commit {
             assert!(commit.0.original == expected);
             if let DecisionState::Restored(publication) | DecisionState::Resumed(publication) =
                 record.committed(id)
             {
-                self.disposition = Residence::Resident(publication);
+                self.publication = Some(publication.local(id.0.scope()));
             }
             State::Committed
         } else {

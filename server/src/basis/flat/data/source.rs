@@ -275,10 +275,10 @@ impl RecoveryWindow {
         slice: Slice,
     ) -> Result<(), Error> {
         let range = self.page_range(page, slice)?;
-        let (_, slot) = self.locked(held)?.covering(page).ok_or(Error::Gone)?;
+        let (at, slot) = self.locked(held)?.covering(page).ok_or(Error::Gone)?;
         if slot.cell.id() != slice.cell
             || slot.range != range
-            || !matches!(slot.residence(), Some(Residence::Resident(_)))
+            || !matches!(slot.residence(at.flat()), Some(Residence::Resident(_)))
         {
             return Err(Error::Scope);
         }
@@ -312,7 +312,7 @@ impl RecoveryWindow {
         let slot = self.locked(held)?.original(at)?;
         if slot.cell.id() != slice.cell
             || slot.range != range
-            || slot.residence() != Some(Residence::Resident(publication))
+            || slot.residence(at.flat()) != Some(Residence::Resident(publication))
         {
             return Err(Error::Scope);
         }

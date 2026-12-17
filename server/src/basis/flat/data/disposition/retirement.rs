@@ -59,7 +59,7 @@ impl State {
         let (index, data) = self
             .decisions_and_data_mut(boundary.held)
             .expect("preflighted Candidate withdrawal");
-        assert_eq!(data.disposition(), Residence::Candidate);
+        assert_eq!(data.disposition(index.scope()), Residence::Candidate);
         if let Some(cancellation) = cancellation {
             data.publish_cancel(index, turn, boundary.held, cancellation);
         }
@@ -241,7 +241,7 @@ impl Flat {
                 let turn = TurnScope::new(held);
                 let state = self.locked(held)?;
                 let (index, data) = state.decisions_and_data(boundary.held)?;
-                if data.disposition() != Residence::Candidate {
+                if data.disposition(index.scope()) != Residence::Candidate {
                     return Err(Error::Scope);
                 }
                 let cancellation = data.plan_cancel(index, turn, boundary.held, boundary)?;

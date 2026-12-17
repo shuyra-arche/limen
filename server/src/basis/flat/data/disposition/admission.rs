@@ -25,7 +25,7 @@ impl Flat {
         let turn = TurnScope::new(held);
         let state = self.locked(held)?;
         let slot = state.original(boundary.held)?;
-        if slot.residence().is_none() {
+        if slot.residence(boundary.held.flat()).is_none() {
             return Ok(None);
         }
         let data = slot.data().ok_or(Error::Scope)?;
@@ -87,7 +87,8 @@ impl Flat {
         let state = self.locked(held)?;
         state.check_open()?;
         let slot = state.original(at)?;
-        if slot.cell.id() != cell.id() || slot.residence() != Some(Residence::Resident(publication))
+        if slot.cell.id() != cell.id()
+            || slot.residence(at.flat()) != Some(Residence::Resident(publication))
         {
             return Err(Error::Scope);
         }

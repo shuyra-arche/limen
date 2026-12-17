@@ -224,7 +224,7 @@ impl Flat {
         let permit = authority.resolve(held, issue, self.id)?;
         let state = self.locked(held)?;
         let slot = state.original(expected)?;
-        let content = slot.residence().ok_or(Error::Scope)?;
+        let content = slot.residence(expected.flat()).ok_or(Error::Scope)?;
         let role = permit.role_in(self.id, slot.range)?;
         match (state.phase(), role, content) {
             (

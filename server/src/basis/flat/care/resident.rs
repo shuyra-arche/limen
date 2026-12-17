@@ -24,7 +24,10 @@ impl Flat {
     ) -> Result<PageRange, Error> {
         let state = self.locked(held)?;
         let slot = state.original(expected)?;
-        if !matches!(slot.residence(), Some(Residence::Resident(_))) {
+        if !matches!(
+            slot.residence(expected.flat()),
+            Some(Residence::Resident(_))
+        ) {
             return Err(Error::Scope);
         }
         Ok(slot.range)

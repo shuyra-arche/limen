@@ -32,7 +32,10 @@ impl Flat {
         let exit = match release {
             None => ContentExit::Open,
             Some(retirement::Release::Delete(_))
-                if !matches!(data.disposition(), super::Residence::Resident(_)) =>
+                if !matches!(
+                    data.disposition(index.scope()),
+                    super::Residence::Resident(_)
+                ) =>
             {
                 return Err(Error::Scope);
             }

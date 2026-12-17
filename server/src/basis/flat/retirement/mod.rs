@@ -223,7 +223,7 @@ impl Flat {
                     .resolve(receipt);
                 return Ok(None);
             };
-            if matches!(slot.residence(), Some(Residence::Resident(_))) {
+            if matches!(slot.residence(at.flat()), Some(Residence::Resident(_))) {
                 // A Resident waits here for its exact approved Preserve or
                 // Discard. DELETE alone does not surrender content.
                 return Err(Error::Conflict);
@@ -276,7 +276,7 @@ impl Flat {
             if !core::ptr::eq(state.instance()?.retirement, delete.owner) {
                 return Err(Error::Scope);
             }
-            let content = match slot.residence() {
+            let content = match slot.residence(at.flat()) {
                 Some(Residence::Resident(_)) => return Err(Error::Conflict),
                 Some(Residence::Candidate) => {
                     let (_, maintenance, after) = maintenance.ok_or(Error::Conflict)?;

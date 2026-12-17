@@ -515,7 +515,10 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             decision: restored,
             version,
         };
-        assert_eq!(data.disposition(), Residence::Resident(publication));
+        assert_eq!(
+            data.disposition(index.scope()),
+            Residence::Resident(publication)
+        );
         let opened = index.inspect(restored, Phase::Living).unwrap();
         assert_eq!(opened.state, DecisionState::Restored(publication));
         // The old confirmation remains readable, but closing cannot reverse
@@ -544,7 +547,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             Some(ContentError::Action)
         );
         assert_eq!(
-            data.disposition()
+            data.disposition(index.scope())
                 .admit(Phase::Retiring, Action::Preserve(version),),
             Ok(ContentExit::Release)
         );
@@ -590,11 +593,14 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
         );
         // A copied Slot link and equal version cannot authorize a different
         // original publication. The history still owns the actual binding.
-        let mut unrelated = Data::resident(Publication {
-            decision: id,
-            version,
-        });
-        unrelated.prepared = Some(resumed);
+        let mut unrelated = Data::resident(
+            Publication {
+                decision: id,
+                version,
+            }
+            .local(index.scope()),
+        );
+        unrelated.prepared = Some(resumed.0.local());
         assert_eq!(
             with_turn(|turn| unrelated.plan_cancel(&index, turn, after.held, after).err()),
             Some(ContentError::Scope)
@@ -635,10 +641,13 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
                 .err()),
             Some(ContentError::Capacity)
         );
-        assert_eq!(data.prepared, Some(resumed));
-        assert_eq!(data.disposition(), Residence::Resident(publication));
+        assert_eq!(data.pending(index.scope()), Some(resumed));
+        assert_eq!(
+            data.disposition(index.scope()),
+            Residence::Resident(publication)
+        );
         assert_eq!(index.acknowledge(opened, Phase::Retiring), Ok(None));
-        assert_eq!(data.prepared, Some(resumed));
+        assert_eq!(data.pending(index.scope()), Some(resumed));
         assert_eq!(
             with_turn(|turn| data
                 .plan_prepare(
@@ -679,7 +688,10 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             index.inspect(discarded, Phase::Retiring).unwrap().state,
             DecisionState::Discarded
         );
-        assert_eq!(data.disposition(), Residence::Resident(publication));
+        assert_eq!(
+            data.disposition(index.scope()),
+            Residence::Resident(publication)
+        );
         for id in [resumed, discarded] {
             let result = index.inspect(id, Phase::Retiring).unwrap();
             assert_eq!(index.acknowledge(result, Phase::Retiring), Ok(None));
@@ -695,7 +707,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             index.acknowledge(cancelled, Phase::Retiring),
             Ok(Some(before.held))
         );
-        candidate.forget(id);
+        candidate.forget(index.scope(), id);
         assert!(!candidate.has_pending());
         assert!(index.is_empty());
     })

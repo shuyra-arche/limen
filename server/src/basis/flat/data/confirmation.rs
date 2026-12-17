@@ -255,7 +255,7 @@ impl Flat {
                 && let Ok(original) = state.original_mut(at)
                 && let Some(data) = original.data_mut()
             {
-                data.forget(expected.id);
+                data.forget(at.flat(), expected.id);
             }
             Ok(())
         })

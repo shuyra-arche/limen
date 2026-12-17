@@ -234,7 +234,7 @@ impl FlatDelete {
     ) -> Result<(), Error> {
         let state = self.pending(held, flat)?;
         if matches!(
-            state.original(at)?.residence(),
+            state.original(at)?.residence(at.flat()),
             Some(super::Residence::Candidate)
         ) {
             // Publication required this owner's unique recipient. Its only
