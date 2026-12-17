@@ -128,11 +128,12 @@ pub(super) struct ContentCommit<'held> {
 }
 
 impl ContentCommit<'_> {
-    pub(super) fn releases(&self) -> bool {
-        matches!(
+    pub(super) fn release_boundary(&self) -> Boundary {
+        assert!(matches!(
             self.decision.state,
             DecisionState::Preserved(_) | DecisionState::Discarded
-        )
+        ));
+        self.decision.spec.boundary
     }
 }
 

@@ -140,7 +140,7 @@ impl Flat {
         let state = self.locked(held)?;
         state.recovery_return()?;
         let placement = state.prepare_interval(turn, range)?;
-        let current = CareControl::recovery(*current, issue);
+        let current = CareControl::recovery(held, self.id, *current, issue)?;
         let ticket = request.preflight(held)?;
         Ok((placement, current, ticket))
     }

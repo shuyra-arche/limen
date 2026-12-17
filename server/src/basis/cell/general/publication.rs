@@ -3,10 +3,11 @@
 pub(in crate::basis) struct IssueSeal(());
 
 use crate::basis::cell::{
-    ByteRange, CareId, Cell, CellId, CellLocator, CellPermit, CellReturn, CellStorage, ControlRef,
-    Error, Handle, InitializedCell, MappedStorage, Rights, TurnAccess, TurnMode, TurnPlan,
-    TurnWorkspace, UseRequest, care::Care,
+    ByteRange, CareId, Cell, CellId, CellLocator, CellPermit, CellReturn, CellStorage, Error,
+    Handle, InitializedCell, MappedStorage, Rights, TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
+    UseRequest, care::Care,
 };
+use crate::basis::pend::HoldingIdentity;
 use crate::basis::{
     cage::{Directory, ObjectSlot, Published},
     pend::{BranchRevoker, HoldingAccess, RootRef, RootSupply},
@@ -96,7 +97,7 @@ impl CellStorage {
         destination: Directory<'_>,
         object: &'static ObjectSlot<CellObject>,
         returning: &'static CellReturn,
-        control: ControlRef,
+        control: HoldingIdentity,
     ) -> Result<(Published<CellObject>, (Cell, CareId)), Error> {
         object.publish_with_receipt(destination, held, |held, _| {
             material

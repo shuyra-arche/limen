@@ -197,7 +197,7 @@ impl Flat {
                 let state = self.locked(held)?;
                 state.check_ordinary()?;
                 state.check_open()?;
-                self.finish_controlled_exit(
+                let exit = self.check_controlled_exit(
                     held,
                     expected,
                     cell,
@@ -206,7 +206,10 @@ impl Flat {
                     ticket,
                     current.into(),
                     CareResult::Opened,
-                )
+                )?;
+                Self::commit_cell_exit(held, cell, &exit)?;
+                self.finish_open(held, exit);
+                Ok(())
             },
         )
     }
@@ -241,7 +244,7 @@ impl Flat {
                 self.check_right(held, expected, release.reference(), FlatRight::Release)?;
                 let prepaid = self.locked(held)?.original(expected)?.cell.prepaid_return();
                 receiver.check_disposition(held, cell.id(), prepaid)?;
-                self.finish_controlled_exit(
+                let exit = self.check_controlled_exit(
                     held,
                     expected,
                     cell,
@@ -251,8 +254,8 @@ impl Flat {
                     current.into(),
                     CareResult::Released,
                 )?;
-                let state = self.locked(held)?;
-                let disposition = state.remove(expected);
+                Self::commit_cell_exit(held, cell, &exit)?;
+                let disposition = self.consume_maintained(held, exit, None);
                 receiver.receive_disposition(held, disposition);
                 Ok(())
             },

@@ -8,16 +8,7 @@ use crate::basis::cell::{
 
 pub(in crate::basis) mod usage;
 
-use crate::basis::{
-    cage::consent::{IssueId, ReceiveId},
-    pend::HoldingIdentity,
-};
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(in crate::basis) enum ControlRef {
-    Holding(HoldingIdentity),
-    Issued { receive: ReceiveId, issue: IssueId },
-}
+use crate::basis::pend::HoldingIdentity;
 
 /// Never reused within a Cell instance. A later Holding or maintenance
 /// round cannot consume an earlier drain or synchronization decision.
@@ -99,7 +90,7 @@ pub(in crate::basis::cell) struct Care {
     pub(in crate::basis::cell) id: CareId,
     mode: CareMode,
     progress: RoundProgress,
-    current: ControlRef,
+    current: HoldingIdentity,
 }
 
 /// The original, validated round and the only local facts used by Care.
@@ -127,7 +118,7 @@ impl Maintained<'_> {
         phase(self.care, self.uses)
     }
 
-    fn check_control(&self, current: ControlRef) -> Result<(), Error> {
+    fn check_control(&self, current: HoldingIdentity) -> Result<(), Error> {
         if self.care.current == current {
             Ok(())
         } else {
@@ -184,7 +175,7 @@ impl Care {
         Ok(())
     }
 
-    pub(in crate::basis::cell) fn initial(cell: CellId, current: ControlRef) -> Self {
+    pub(in crate::basis::cell) fn initial(cell: CellId, current: HoldingIdentity) -> Self {
         Self {
             id: CareId {
                 cell,
@@ -210,7 +201,7 @@ impl CellLocator {
         self,
         held: &mut TurnAccess<'_>,
         mode: CareMode,
-        current: ControlRef,
+        current: HoldingIdentity,
     ) -> Result<CareId, Error> {
         self.check_open(held)?;
         let state = held.access(&self.slot.0).expect("original Cell");
@@ -239,7 +230,7 @@ impl CellLocator {
         self,
         held: &mut TurnAccess<'_>,
         id: CareId,
-        current: ControlRef,
+        current: HoldingIdentity,
     ) -> Result<(), Error> {
         self.maintained(held, id)?.check_control(current)
     }
@@ -248,8 +239,8 @@ impl CellLocator {
         self,
         held: &mut TurnAccess<'_>,
         id: CareId,
-        current: ControlRef,
-        successor: ControlRef,
+        current: HoldingIdentity,
+        successor: HoldingIdentity,
     ) -> Result<(), Error> {
         let state = self.maintained(held, id)?;
         state.check_control(current)?;

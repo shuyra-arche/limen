@@ -8,8 +8,8 @@ use crate::utils::{
     index::{Insertion, Link, Tree},
 };
 
-use super::super::{Error, FlatId, FlatTurn};
-use super::{Cell, HeldAt, SlotId, SlotObservation, SlotRecord};
+use super::super::{Error, FlatId, FlatTurn, care::PreparedExit, data::SettledContent};
+use super::{Cell, Disposition, HeldAt, SlotId, SlotObservation, SlotRecord};
 
 pub struct SlotStorage<const CAPACITY: usize> {
     entries: [Entry<SlotRecord>; CAPACITY],
@@ -255,14 +255,33 @@ impl SlotIndex {
 
     pub(in crate::basis::flat) fn remove(&mut self, expected: HeldAt) -> Cell {
         let original = self.original(expected).expect("original SlotRecord");
-        assert!(
-            original.care().is_none(),
-            "settle original maintenance before removing its SlotRecord"
-        );
-        assert!(
-            original.residence().is_none(),
-            "settle original content before removing its SlotRecord"
-        );
+        assert!(matches!(original.disposition, Disposition::Plain(None)));
+        self.detach(expected)
+    }
+
+    /// Consume the original shape directly. An idle Resident cannot exit here,
+    /// and settling a Care alone never surrenders the content of a live page.
+    pub(in crate::basis::flat) fn remove_maintained<'held>(
+        &mut self,
+        exit: &PreparedExit<'held>,
+        content: Option<SettledContent<'held>>,
+    ) -> Cell {
+        let (expected, ticket) = exit.removal(content.as_ref());
+        let original = self.original(expected).expect("original maintained Slot");
+        let care = match (&original.disposition, content) {
+            (Disposition::Plain(Some(care)), None) => care,
+            (Disposition::MaintainedData { care, data }, Some(_)) => {
+                assert!(!data.has_pending());
+                care
+            }
+            _ => unreachable!("preflighted disposition and its matching exit"),
+        };
+        assert_eq!(care.request(), ticket);
+        assert!(care.receiver().is_none());
+        self.detach(expected)
+    }
+
+    fn detach(&mut self, expected: HeldAt) -> Cell {
         let key = expected.slot.0;
         self.tree.remove(key.slot());
         self.entries.detach(key).expect("original SlotRecord");
