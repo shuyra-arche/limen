@@ -15,6 +15,7 @@ mod construction;
 mod contract;
 mod decision;
 mod disposition;
+pub(super) use disposition::SettledContent;
 mod evidence;
 mod index;
 mod source;

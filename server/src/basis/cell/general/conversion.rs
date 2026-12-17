@@ -1,11 +1,12 @@
 //! Replace quiescent general Cells while preserving their retained RAM.
 
+use crate::basis::pend::HoldingIdentity;
 use core::{marker::PhantomData, ptr};
 
 use metal::model::PhysicalRange;
 
 use crate::basis::cell::{
-    CareId, Cell, CellLocator, CellStorage, ControlRef, Error, GeneralMaterial, GeneralPublication,
+    CareId, Cell, CellLocator, CellStorage, Error, GeneralMaterial, GeneralPublication,
     GeneralRecord, State, TurnAccess, UseId,
 };
 use {
@@ -19,7 +20,7 @@ use {
 pub(in crate::basis) struct ConversionSource {
     pub round: CareId,
     pub after: Option<UseId>,
-    pub control: ControlRef,
+    pub control: HoldingIdentity,
 }
 
 impl CellLocator {

@@ -2,8 +2,7 @@
 
 use crate::basis::{
     cage::consent::{Handle, IssueId, RECEIPT_PINS, RECEIPT_TURNS, Receiver},
-    cell::ControlRef,
-    pend::{HoldingAccess, Observe},
+    pend::{HoldingAccess, HoldingIdentity, Observe},
 };
 use crate::utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace};
 
@@ -17,17 +16,18 @@ use super::CareRequestId;
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(in crate::basis::flat) enum ControlObservation {
     Ordinary(HoldingAccess<FlatPermit, Observe>),
-    Recovery(Receiver<FlatId, RecoveryPermit, Handle<Observe>>, IssueId),
+    Recovery(
+        Receiver<FlatId, RecoveryPermit, Handle<Observe>>,
+        IssueId,
+        HoldingIdentity,
+    ),
 }
 
 impl ControlObservation {
-    pub(in crate::basis::flat) fn physical(self) -> ControlRef {
+    pub(in crate::basis::flat) fn physical(self) -> HoldingIdentity {
         match self {
-            Self::Ordinary(holding) => ControlRef::Holding(holding.identity()),
-            Self::Recovery(reference, issue) => {
-                let receive = reference.id();
-                ControlRef::Issued { receive, issue }
-            }
+            Self::Ordinary(holding) => holding.identity(),
+            Self::Recovery(_, _, identity) => identity,
         }
     }
 
@@ -46,7 +46,7 @@ pub struct CareControl(Authority);
 #[derive(Clone, Copy)]
 enum Authority {
     Ordinary(HoldingAccess<FlatPermit>),
-    Recovery(RecoveryHolding, IssueId),
+    Recovery(RecoveryHolding, IssueId, HoldingIdentity),
 }
 
 impl From<HoldingAccess<FlatPermit>> for CareControl {
@@ -64,8 +64,14 @@ impl PartialEq for CareControl {
 impl Eq for CareControl {}
 
 impl CareControl {
-    pub(in crate::basis::flat) fn recovery(holding: RecoveryHolding, issue: IssueId) -> Self {
-        Self(Authority::Recovery(holding, issue))
+    pub(in crate::basis::flat) fn recovery(
+        held: &mut TurnAccess<'_>,
+        flat: FlatId,
+        holding: RecoveryHolding,
+        issue: IssueId,
+    ) -> Result<Self, Error> {
+        let identity = holding.holding_identity(held, issue, flat)?;
+        Ok(Self(Authority::Recovery(holding, issue, identity)))
     }
 
     pub(in crate::basis::flat) fn ordinary_holding(self) -> Option<HoldingAccess<FlatPermit>> {
@@ -78,21 +84,23 @@ impl CareControl {
     pub(in crate::basis::flat) fn recovery_holding(self) -> Option<(RecoveryHolding, IssueId)> {
         match self.0 {
             Authority::Ordinary(_) => None,
-            Authority::Recovery(holding, issue) => Some((holding, issue)),
+            Authority::Recovery(holding, issue, _) => Some((holding, issue)),
         }
     }
 
     pub(in crate::basis::flat) fn reference(self) -> ControlObservation {
         match self.0 {
             Authority::Ordinary(holding) => ordinary(holding.reference()),
-            Authority::Recovery(holding, issue) => recovery(holding.reference(), issue),
+            Authority::Recovery(holding, issue, identity) => {
+                ControlObservation::Recovery(holding.reference(), issue, identity)
+            }
         }
     }
 
     pub fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         match self.0 {
             Authority::Ordinary(holding) => holding.plan(plan)?,
-            Authority::Recovery(holding, _) => holding.plan(plan)?,
+            Authority::Recovery(holding, ..) => holding.plan(plan)?,
         }
         Ok(())
     }
@@ -104,11 +112,14 @@ pub(in crate::basis::flat) fn ordinary(
     ControlObservation::Ordinary(reference)
 }
 
-pub(in crate::basis::flat) fn recovery(
+pub(super) fn recovery(
+    held: &mut TurnAccess<'_>,
+    flat: FlatId,
     reference: Receiver<FlatId, RecoveryPermit, Handle<Observe>>,
     issue: IssueId,
-) -> ControlObservation {
-    ControlObservation::Recovery(reference, issue)
+) -> Result<ControlObservation, Error> {
+    let identity = reference.holding_identity(held, issue, flat)?;
+    Ok(ControlObservation::Recovery(reference, issue, identity))
 }
 
 pub(crate) fn maintenance_successor(
@@ -143,7 +154,7 @@ impl Flat {
             ) {
                 return Err(Error::Scope);
             }
-            Ok(CareControl::recovery(holder, issue))
+            CareControl::recovery(held, self.id, holder, issue)
         })?
     }
 

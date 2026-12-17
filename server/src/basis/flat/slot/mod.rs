@@ -143,7 +143,7 @@ impl SlotRecord {
         };
     }
 
-    pub(super) fn finish_care(&mut self) -> CareBinding {
+    pub(super) fn reopen(&mut self) -> CareBinding {
         let care = self.care().expect("preflighted original Care");
         self.disposition = match &self.disposition {
             Disposition::Plain(Some(_)) => Disposition::Plain(None),
@@ -154,14 +154,6 @@ impl SlotRecord {
             _ => unreachable!("preflighted original Care"),
         };
         care
-    }
-
-    pub(super) fn detach_data(&mut self) {
-        let Disposition::MaintainedData { care, data } = &self.disposition else {
-            unreachable!("original Data and Care");
-        };
-        assert!(!data.has_pending(), "original decision settled");
-        self.disposition = Disposition::Plain(Some(*care));
     }
 }
 
