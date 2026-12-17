@@ -80,13 +80,12 @@ impl NestLocator<'static> {
     pub(crate) fn view_admission(self, id: ViewId) -> Result<ViewAdmission, Error> {
         self.state().acquire(|state| {
             let placement = state.address.memos.original(id.memo())?.placement;
-            let record = state.view_index.original(id)?;
-            let view = &record.view;
+            let view = state.retained_view(id)?;
             let phase = view.phase();
             let grants = if phase == ViewPhase::Removing {
                 [None; 4]
             } else {
-                record.view.grants()
+                view.grants()
             };
             let recovery = match placement {
                 Placement::Reserved(span) if state.address.spans.is_recoverable(span)? => {
@@ -295,10 +294,8 @@ impl ViewAdmission {
         let deck = state.deck(id.deck())?.observation(id.deck());
         let deck_open = deck.phase == Phase::Living;
         let current_grants = state.view_grants(id)?;
-        let current_custody = deck.custody;
         let edit = state.original_view(id)?;
-        if current_custody != Some(edit.view.effect_position().custody)
-            || edit.view.effect_position().view != id
+        if deck.custody.is_none()
             || !self.matches_view(edit.view)
             || (self.phase != ViewPhase::Removing && current_grants != self.grants)
         {
@@ -355,10 +352,7 @@ impl DeckLocator {
     ) -> Result<DeckViews<N>, Error> {
         let (count, mut next) = self.state().acquire(|state| {
             let deck = state.deck(self.deck())?;
-            Ok::<_, Error>((
-                deck.view_count(),
-                state.view_index.follow(deck.views.head()),
-            ))
+            Ok::<_, Error>((deck.view_count(), state.follow_view(deck.views.head())))
         })??;
         if count > N {
             return Err(Error::Capacity);
@@ -408,16 +402,16 @@ impl<const N: usize> DeckViews<N> {
         if deck.view_count() != self.views.iter().flatten().count() {
             return Err(Error::Busy);
         }
-        let mut next = state.view_index.follow(deck.views.head());
+        let mut next = state.follow_view(deck.views.head());
         for candidate in self.views.iter().flatten() {
             if next != Some(candidate.id) {
                 return Err(Error::Busy);
             }
-            let record = state.view_index.original(candidate.id)?;
+            let view = state.retained_view(candidate.id)?;
             if candidate.phase != ViewPhase::Active
-                || record.view.phase() != ViewPhase::Active
-                || !candidate.matches_view(&record.view)
-                || record.view.grants() != candidate.grants
+                || view.phase() != ViewPhase::Active
+                || !candidate.matches_view(view)
+                || view.grants() != candidate.grants
             {
                 return Err(Error::Busy);
             }

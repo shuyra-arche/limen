@@ -93,7 +93,7 @@ impl NestStorage {
             {
                 return Ok(None);
             }
-            let target = m.target(&state.view_index);
+            let target = m.target(&state.views);
             let window = source.source;
             window
                 .check_resident(held, extent.offset, target, input.held, input.publication)
@@ -143,7 +143,7 @@ impl super::super::State {
         let original = self.address.memos.original(memo)?;
         if !original.admits_project()
             || original.placement != Placement::Reserved(span)
-            || original.target(&self.view_index) != target
+            || original.target(&self.views) != target
         {
             return Err(Error::Conflict);
         }
@@ -188,7 +188,7 @@ impl NestLocator<'static> {
         };
         let bond = state.recovery_for(span)?;
         let (source, ceiling) = (bond.source, bond.ceiling);
-        let (range, target) = (map.range, map.target(&state.view_index));
+        let (range, target) = (map.range, map.target(&state.views));
         let interval = state.address.spans.observe(span)?.range;
         use crate::basis::{flat, pend};
         let extent = source

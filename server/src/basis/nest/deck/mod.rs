@@ -67,6 +67,13 @@ impl Decks {
         })
     }
 
+    pub(super) fn position(&self, slot: Slot) -> Key<()> {
+        self.records
+            .published_at(slot.index())
+            .expect("retained Deck")
+            .0
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.live == 0
     }
@@ -83,7 +90,7 @@ pub(crate) struct Deck {
     custody: Option<Slot>,
     gate: DeckGate,
     links: Members<Slot>,
-    pub(super) views: Members<Key<()>>,
+    pub(super) views: Members<Slot>,
 }
 
 impl Deck {
@@ -126,7 +133,7 @@ impl Deck {
 }
 impl super::State {
     pub(crate) fn deck_view_head(&self, id: DeckId) -> Result<Option<super::ViewId>, Error> {
-        Ok(self.view_index.follow(self.deck(id)?.views.head()))
+        Ok(self.follow_view(self.deck(id)?.views.head()))
     }
 
     pub(crate) fn deck(&self, id: DeckId) -> Result<&Deck, Error> {
@@ -185,7 +192,7 @@ impl NestStorage {
         self.state.acquire(|state| {
             let deck = state.deck(id)?;
             let Some(cursor) = after else {
-                return Ok(state.view_index.follow(deck.views.head()));
+                return Ok(state.follow_view(deck.views.head()));
             };
             if cursor.deck() != id {
                 return Err(Error::Scope);

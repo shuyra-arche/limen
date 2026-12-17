@@ -16,14 +16,15 @@ use crate::basis::{
     pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess, RegisteredUse, Registration},
 };
 use crate::utils::identity::treaty::Slot;
+use crate::utils::index::list::Neighbours;
 use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
 pub(crate) use admission::{
     ACTIVE_VIEW_PINS, ACTIVE_VIEW_TURNS, DeckViews, UNIT_VIEW_LIMIT, VIEW_PINS, VIEW_TURNS,
     ViewAdmission,
 };
 use core::ptr;
-pub(super) use index::ViewIndex;
 pub use index::ViewStorage;
+pub(super) use index::Views;
 use limen_treaty::model::NestRange;
 
 use super::{NestId, ProtectCompletion, ProtectId, ViewRetirement, memo::Memo};
@@ -178,10 +179,13 @@ pub(crate) struct View {
     retirement: Option<&'static ViewRetirement>,
     authorization: Option<RegisteredUse>,
     qualification: &'static Qualification,
-    // The owning Deck supplies the custody position and the View supplies the generation.
-    pub(super) id: ViewId,
     span: Option<RegisteredUse>,
-    custody: Slot,
+    // Neither endpoint can be reclaimed or rebound until this View
+    // leaves both lists. Cross-Turn callers still use full ViewIds.
+    memo: Slot,
+    deck: Slot,
+    memo_links: Neighbours<Slot>,
+    deck_links: Neighbours<Slot>,
     local: Option<Slot>,
 }
 
@@ -191,7 +195,8 @@ impl View {
         access: AdoptedUse,
         authorization: Option<RegisteredUse>,
         span: Option<RegisteredUse>,
-        effect: EffectPosition,
+        id: ViewId,
+        local: Option<Slot>,
         qualification: &'static Qualification,
     ) -> Self {
         Self {
@@ -203,9 +208,11 @@ impl View {
             },
             authorization,
             span,
-            id: effect.view,
-            custody: effect.custody.slot,
-            local: effect.local,
+            memo: id.memo.0.slot(),
+            deck: id.deck.slot(),
+            memo_links: Neighbours::EMPTY,
+            deck_links: Neighbours::EMPTY,
+            local,
             qualification,
             stage: ViewStage::Installing,
             retirement: None,
@@ -238,14 +245,6 @@ impl View {
 
     pub(crate) fn rights(&self) -> Rights {
         self.current.rights
-    }
-
-    pub(crate) fn effect_position(&self) -> EffectPosition {
-        EffectPosition {
-            custody: CustodyPosition::new(self.id.deck(), self.custody),
-            local: self.local,
-            view: self.id,
-        }
     }
 
     pub(crate) fn effect_slot(&self) -> Option<Slot> {
@@ -354,7 +353,7 @@ impl State {
             return Err(Error::Shut);
         }
         let memo = self.address.memos.original(request.memo)?;
-        let relation = memo.relation(request.memo, &self.view_index);
+        let relation = memo.relation(request.memo, &self.views);
         if !memo.admits_project() {
             return Err(Error::Shut);
         }
@@ -369,7 +368,7 @@ impl State {
             Placement::Reserved(id) => self.address.spans.authorization(id)?,
             Placement::Standalone => None,
         };
-        let id = self.view_index.prepare(request.memo, deck)?;
+        let id = ViewId::prepare(&self.views, request.memo, deck)?;
         Ok((relation, id, span))
     }
 }
@@ -406,14 +405,10 @@ impl View {
         qualification: &'static Qualification,
         permit: Option<HoldingAccess<DeckPermit>>,
         span: Option<Registration>,
-        custody: CustodyPosition,
         effect: Option<Slot>,
         held: &mut crate::utils::sync::treaty::TurnAccess<'turn>,
         install: impl FnOnce(&mut crate::utils::sync::treaty::TurnAccess<'turn>) -> Installation,
     ) -> Result<Self, Error> {
-        if custody.deck() != id.deck() {
-            return Err(Error::Scope);
-        }
         qualification.check_open(held)?;
         if !audience.matches_scope(id.deck(), qualification.id()) {
             return Err(Error::Scope);
@@ -447,18 +442,7 @@ impl View {
         // All fallible admission is complete. The native owner transfers its
         // original effect, not a mutable logical View.
         let installation = install(held);
-        let mut view = Self::installing(
-            input,
-            access,
-            grant,
-            span,
-            EffectPosition {
-                custody,
-                local: effect,
-                view: id,
-            },
-            qualification,
-        );
+        let mut view = Self::installing(input, access, grant, span, id, effect, qualification);
         if matches!(installation, Installation::Complete) {
             view.activate();
         }
@@ -467,24 +451,14 @@ impl View {
 }
 
 impl State {
-    pub(crate) fn link_view(&mut self, view: View) {
-        let memo = self
-            .address
-            .memos
-            .original(view.id.memo())
-            .expect("retained Memo");
-        assert!(memo.admits_project(), "preflighted additional View");
-        self.link_view_record(view);
-    }
-
     /// A cooperative Unit may enter either shared installation only while all
     /// original views are stable. Walk the paid Deck list under the same Nest
     /// Turn as Unit publication/dispatch, without searching unrelated Memos.
     pub(crate) fn check_shared_dispatch(&mut self, deck: DeckId) -> Result<(), Error> {
         let mut cursor = self.deck_view_head(deck)?;
         while let Some(id) = cursor {
-            let record = self.view_index.original(id)?;
-            if record.view.phase() != ViewPhase::Active
+            let view = self.retained_view(id)?;
+            if view.phase() != ViewPhase::Active
                 || !self.address.memos.original(id.memo())?.admits_project()
             {
                 return Err(Error::Busy);
@@ -530,9 +504,14 @@ impl State {
     }
 
     pub(super) fn original_view(&mut self, id: ViewId) -> Result<ViewEdit<'_>, Error> {
+        self.deck(id.deck())?;
         let memo = self.address.memos.original_mut(id.memo())?;
         let (placement, range) = (memo.placement, memo.range);
-        let view = &mut self.view_index.original_mut(id)?.view;
+        let view = self
+            .views
+            .get_mut(id.position)
+            .filter(|view| view.connects(id))
+            .ok_or(Error::Gone)?;
         Ok(ViewEdit {
             stack_payload: match placement {
                 super::Placement::Standalone => false,
@@ -605,12 +584,12 @@ impl NestStorage {
             state.nest(id.nest())?;
             let memo = state.address.memos.original(id)?;
             let Some(cursor) = after else {
-                return Ok(state.view_index.follow(memo.views.head()));
+                return Ok(state.follow_view(memo.views.head()));
             };
             if cursor.memo() != id {
                 return Err(Error::Scope);
             }
-            Ok(state.view_index.original(cursor)?.next(&state.view_index))
+            Ok(state.follow_view(state.retained_view(cursor)?.memo_links.next))
         })?
     }
 
@@ -686,9 +665,8 @@ impl State {
             return Err(Error::Shut);
         }
         if self
-            .view_index
-            .members(memo.views.head())
-            .any(|record| record.view.phase() != ViewPhase::Active)
+            .memo_views(memo.views.head())
+            .any(|(_, view)| view.phase() != ViewPhase::Active)
         {
             return Err(Error::Busy);
         }

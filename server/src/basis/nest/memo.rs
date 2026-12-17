@@ -11,7 +11,7 @@ use crate::{
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
     utils::{
-        identity::treaty::Key,
+        identity::treaty::{Key, Slot},
         index::{Insertion, list::Members, space::Ranged},
         sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
@@ -32,7 +32,7 @@ pub(crate) trait MemoSource {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MemoId(Key<NestId>);
+pub struct MemoId(pub(super) Key<NestId>);
 
 impl MemoId {
     pub fn nest(self) -> NestId {
@@ -103,7 +103,7 @@ impl super::State {
 
     pub(crate) fn prepare_memo(&self, deck: super::DeckId) -> Result<ViewId, Error> {
         let memo = self.address.memos.prepare(deck.nest())?;
-        self.view_index.prepare(memo, deck)
+        ViewId::prepare(&self.views, memo, deck)
     }
 
     /// Publish the address and the first independently issued View under the same Nest Turn.
@@ -112,13 +112,14 @@ impl super::State {
         position: Insertion,
         placement: Placement,
         range: NestRange,
+        id: ViewId,
         view: View,
     ) {
         if self.recovered_placement(placement) {
             self.recovery.charge_memo();
         }
         self.address.memos.insert(
-            view.id.memo().0,
+            id.memo().0,
             position,
             Memo {
                 placement,
@@ -128,7 +129,7 @@ impl super::State {
                 retirement: None,
             },
         );
-        self.link_view_record(view);
+        self.link_view(id, view);
     }
 
     // The Span cannot be withdrawn or reused while any Memo overlaps it.
@@ -185,7 +186,7 @@ pub struct MemoObservation {
 }
 
 pub(crate) struct Memo {
-    pub(super) views: Members<Key<()>>,
+    pub(super) views: Members<Slot>,
     gate: ProjectGate,
     pub(crate) placement: Placement,
     pub(crate) range: NestRange,
@@ -246,7 +247,7 @@ impl Memo {
         self.gate.begin_removal(self.views.len())
     }
 
-    pub(super) fn settle_view(&mut self, id: Key<()>, next: Option<Key<()>>) {
+    pub(super) fn settle_view(&mut self, id: Slot, next: Option<Slot>) {
         self.gate.settle();
         self.views.unlink(id, next);
     }
@@ -257,16 +258,21 @@ impl Memo {
 
     /// All Views admit the same byte interval. The head remains retained
     /// through Removing, and the last unlink retires this Memo in the same Turn.
-    pub(super) fn target(&self, index: &super::ViewIndex) -> cell::Slice {
-        index.slice(self.views.head().expect("retained Memo has a View"))
+    pub(super) fn target(&self, views: &super::Views) -> cell::Slice {
+        let head = self.views.head().expect("retained Memo has a View");
+        views
+            .published_at(head.index())
+            .expect("retained View")
+            .1
+            .slice()
     }
 
-    pub(super) fn relation(&self, id: MemoId, index: &super::ViewIndex) -> MemoObservation {
+    pub(super) fn relation(&self, id: MemoId, views: &super::Views) -> MemoObservation {
         MemoObservation {
             id,
             placement: self.placement,
             range: self.range,
-            target: self.target(index),
+            target: self.target(views),
         }
     }
 }
@@ -349,11 +355,7 @@ impl NestStorage {
     pub fn observe_memo(&self, id: MemoId) -> Result<MemoObservation, Error> {
         self.state.acquire(|state| {
             state.nest(id.nest())?;
-            Ok(state
-                .address
-                .memos
-                .original(id)?
-                .relation(id, &state.view_index))
+            Ok(state.address.memos.original(id)?.relation(id, &state.views))
         })?
     }
 }
@@ -467,7 +469,7 @@ impl crate::basis::nest::NestLocator<'_> {
                 .address
                 .memos
                 .at(address)
-                .map(|(id, memo)| memo.relation(id, &state.view_index)))
+                .map(|(id, memo)| memo.relation(id, &state.views)))
         })?
     }
 }

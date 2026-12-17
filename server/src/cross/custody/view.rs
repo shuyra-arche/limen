@@ -80,14 +80,13 @@ pub(crate) fn publish_map<'turn, Native>(
         qualification,
         permit,
         span,
-        custody,
         effect,
         held,
         |held| transfer(native, id, held),
     )?;
     held.access(binding.state())
         .expect("original Nest")
-        .publish_memo(position, placement, range, view);
+        .publish_memo(position, placement, range, id, view);
     Ok(id)
 }
 
@@ -149,13 +148,12 @@ pub(crate) fn publish_project<'turn, Native>(
         qualification,
         Some(request.permit),
         span,
-        custody,
         effect,
         held,
         |held| transfer(native, id, held),
     )?;
     held.access(binding.state())
         .expect("original Nest")
-        .link_view(view);
+        .link_view(id, view);
     Ok(id)
 }

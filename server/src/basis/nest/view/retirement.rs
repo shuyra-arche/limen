@@ -91,13 +91,8 @@ impl NestLocator<'static> {
             if state.view_grants(id)? != grants {
                 return Err(Error::Busy);
             }
-            let custody = state.custody_position(id.deck())?;
+            state.custody_position(id.deck())?.ok_or(Error::Scope)?;
             let edit = state.refresh_view(id)?;
-            if custody != Some(edit.view.effect_position().custody)
-                || edit.view.effect_position().view != id
-            {
-                return Err(Error::Scope);
-            }
             if edit.view.phase() != ViewPhase::Removing || edit.range != range {
                 return Err(Error::State);
             }

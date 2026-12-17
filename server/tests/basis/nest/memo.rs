@@ -1,7 +1,7 @@
 //! Compact endpoint keys still resolve to one exact original relation.
 use super::{Error, MemoStorage, NestId, Regions, ViewId};
 use crate::{
-    basis::nest::{DeckId, ProtectCompletion, ProtectId, ProtectOutcome, ViewIndex, ViewStorage},
+    basis::nest::{DeckId, ProtectCompletion, ProtectId, ProtectOutcome, ViewStorage},
     utils::{
         identity::treaty::{Generation, Key, Slot},
         sync::{
@@ -24,13 +24,15 @@ fn view() -> ViewId {
     let position = Key::new((), Slot::new(0).unwrap(), Generation::FIRST);
     let deck = DeckId::at(nest, position);
     let memos = Regions::new(&mut Box::leak(Box::new(MemoStorage::<1>::new())).0).unwrap();
-    let views = ViewIndex::new(Box::leak(Box::new(ViewStorage::<1>::new()))).unwrap();
+    let views = Box::leak(Box::new(ViewStorage::<1>::new()))
+        .table()
+        .unwrap();
     let memo = memos.prepare(nest).unwrap();
     assert_eq!(
-        views.prepare(memo, DeckId::at(successor, position)),
+        ViewId::prepare(&views, memo, DeckId::at(successor, position)),
         Err(Error::Scope)
     );
-    let id = views.prepare(memo, deck).unwrap();
+    let id = ViewId::prepare(&views, memo, deck).unwrap();
     assert_eq!(id.memo(), memo);
     assert_eq!(id.deck(), deck);
     id

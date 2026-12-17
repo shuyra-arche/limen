@@ -55,7 +55,7 @@ pub use recovery::{
     RecoveryObservation, RecoveryRequestId, RecoveryRequests, RecoveryStorage, delivery,
 };
 pub use span::{SpanId, SpanObservation, SpanPhase, SpanStorage};
-use view::ViewIndex;
+use view::Views;
 pub use view::{
     ProjectRequest, ProtectRequest, ViewId, ViewObservation, ViewPhase, ViewProgress, ViewStorage,
 };
@@ -108,7 +108,7 @@ pub(crate) struct State {
     recovery: RecoveryState,
     entry: Entry,
     decks: Decks,
-    view_index: ViewIndex,
+    views: Views,
 }
 
 enum Entry {
@@ -229,7 +229,7 @@ impl NestStorage {
         links: &'static mut LinkStorage<A>,
     ) -> Result<Self, Error> {
         let address = Address::new(spans, memos)?;
-        let view_index = ViewIndex::new(views)?;
+        let views = views.table()?;
         let decks = Decks::new(decks, links)?;
         Ok(Self {
             state: TurnLock::new(State {
@@ -237,7 +237,7 @@ impl NestStorage {
                 recovery: RecoveryState::new(),
                 entry: Entry::Vacant(None),
                 decks,
-                view_index,
+                views,
             }),
         })
     }

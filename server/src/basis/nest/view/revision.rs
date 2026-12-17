@@ -101,7 +101,17 @@ impl State {
             return Err(Error::State);
         }
         Change::qualify(edit.view.rights(), target, replacement)?;
-        Ok((edit.view.effect_position(), edit.range, edit.view.rights()))
+        let (local, range, rights) = (edit.view.effect_slot(), edit.range, edit.view.rights());
+        let custody = self.custody_position(id.deck())?.ok_or(Error::Scope)?;
+        Ok((
+            EffectPosition {
+                custody,
+                local,
+                view: id,
+            },
+            range,
+            rights,
+        ))
     }
 }
 
@@ -245,7 +255,7 @@ impl NestLocator<'static> {
                     return Err(Error::Busy);
                 }
                 if !ptr::eq(original.view.qualification, qualification)
-                    || original.view.effect_position() != effect
+                    || original.view.effect_slot() != effect.local
                     || effect.view != id
                     || !original
                         .view

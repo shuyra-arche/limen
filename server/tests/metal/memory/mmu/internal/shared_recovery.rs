@@ -343,6 +343,18 @@ unsafe fn exercise(
     let projected_view =
         unsafe { owner.publish_recovery(first, input, &INPUT, pager, Fast) }.unwrap();
     assert!(!nest.recovery_ready(first, Fast).unwrap());
+    // The Deck survived the previous Memo. Its old cursor must not
+    // follow the new head, even at the same logical address.
+    assert_eq!(nest.deck_view(deck), Ok(Some(projected_view)));
+    assert_eq!(
+        nest.next_deck_view(deck, Some(inline)),
+        Err(nest::Error::Gone)
+    );
+    assert_eq!(nest.observe_view(inline), Err(nest::Error::Gone));
+    assert_eq!(
+        nest.next_memo_view(projected_view.memo(), Some(inline)),
+        Err(nest::Error::Scope)
+    );
     assert_eq!(
         unsafe { owner.advance_view(projected_view, Fast) },
         Ok(ViewProgress::Active)
@@ -386,17 +398,34 @@ unsafe fn exercise(
             remote::publish(
                 deck,
                 attempt,
-                RecoveryInput { publication: stale.publication, ..offered },
+                RecoveryInput {
+                    publication: stale.publication,
+                    ..offered
+                },
                 &PEER_ACCESS,
                 permit,
             ),
             Err(nest::Error::Conflict)
         );
-        assert_eq!(nest.recovery_decision(attempt), Ok(RecoveryDecision::Waiting));
+        assert_eq!(
+            nest.recovery_decision(attempt),
+            Ok(RecoveryDecision::Waiting)
+        );
         assert_eq!(PEER_ACCESS.observe(), Ok(Some(offered.access)));
         let view = remote::publish(deck, attempt, offered, &PEER_ACCESS, permit).unwrap();
         assert_eq!(view.memo(), projected_view.memo());
         assert_ne!(view, projected_view);
+        assert_eq!(nest.deck_view(deck), Ok(Some(view)));
+        assert_eq!(
+            nest.next_deck_view(deck, Some(projected_view)),
+            Err(nest::Error::Scope)
+        );
+        let memo = view.memo();
+        assert_eq!(nest.next_memo_view(memo, None), Ok(Some(projected_view)));
+        assert_eq!(
+            nest.next_memo_view(memo, Some(projected_view)),
+            Ok(Some(view))
+        );
         remote::advance(view, ViewProgress::Active);
         assert!(nest.recovery_ready(attempt, Fast).unwrap());
         remote::read_word(target + 8, INITIAL_WORD);
@@ -409,6 +438,19 @@ unsafe fn exercise(
         revoke.revoke().unwrap();
         assert!(!nest.recovery_ready(attempt, Fast).unwrap());
         remote::advance(view, ViewProgress::Removed);
+        assert_eq!(
+            nest.next_deck_view(deck, Some(view)),
+            Err(nest::Error::Gone)
+        );
+        assert_eq!(
+            nest.next_memo_view(memo, Some(view)),
+            Err(nest::Error::Gone)
+        );
+        assert_eq!(nest.next_memo_view(memo, Some(projected_view)), Ok(None));
+        assert_eq!(
+            nest.deck_view(projected_view.deck()),
+            Ok(Some(projected_view))
+        );
         cell_authority::root(supply, object, peer.pend_id())
             .reclaim(Fast)
             .unwrap();
@@ -483,8 +525,14 @@ unsafe fn exercise(
     let mut foreign = fill.backing.held;
     foreign.start = held.start;
     for wrong in [
-        RecoveryInput { held: foreign, ..current },
-        RecoveryInput { publication: stale.publication, ..current },
+        RecoveryInput {
+            held: foreign,
+            ..current
+        },
+        RecoveryInput {
+            publication: stale.publication,
+            ..current
+        },
     ] {
         assert_eq!(
             unsafe { owner.publish_recovery(last, wrong, &OBSERVE, pager, Fast) },
@@ -492,7 +540,10 @@ unsafe fn exercise(
         );
         assert_eq!(nest.recovery_decision(last), Ok(RecoveryDecision::Waiting));
         assert_eq!(OBSERVE.observe(), Ok(Some(current.access)));
-        assert_eq!(nest.observe_view(projected_view).unwrap().phase, nest::ViewPhase::Active);
+        assert_eq!(
+            nest.observe_view(projected_view).unwrap().phase,
+            nest::ViewPhase::Active
+        );
     }
     assert_eq!(
         unsafe { owner.publish_recovery(last, current, &OBSERVE, pager, Fast) },

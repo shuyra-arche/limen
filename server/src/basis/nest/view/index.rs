@@ -1,31 +1,28 @@
-//! One generation namespace and one pair of endpoint links per retained view.
+//! The two memberships of a live View. Both endpoints and the View stay
+//! published until unlink under the same Nest Turn. Only these private
+//! links use bare slots. Every incoming key is checked at all three owners.
 use super::{Error, MemoId, View, ViewId};
 use crate::{
     basis::{
         nest::{DeckId, NestId, State},
         pend::{Registration, UseTarget},
     },
-    utils::identity::treaty::{Entry, GenerationTable, Key, ReserveError},
+    utils::{
+        identity::treaty::{Entry, GenerationTable, Key, ReserveError, Slot},
+        index::list::Neighbours,
+    },
 };
 
-use crate::utils::index::list::Neighbours;
+pub(in crate::basis::nest) type Views = GenerationTable<'static, (), View>;
 
-pub(super) struct ViewRecord {
-    pub(super) view: View,
-    memo: Neighbours<Key<()>>,
-    deck: Neighbours<Key<()>>,
-}
-
-impl ViewRecord {
-    pub(super) fn next(&self, index: &ViewIndex) -> Option<ViewId> {
-        index.follow(self.memo.next)
-    }
-}
-
-pub struct ViewStorage<const N: usize>([Entry<ViewRecord>; N]);
+pub struct ViewStorage<const N: usize>([Entry<View>; N]);
 impl<const N: usize> ViewStorage<N> {
     pub const fn new() -> Self {
         Self([const { Entry::EMPTY }; N])
+    }
+
+    pub(in crate::basis::nest) fn table(&'static mut self) -> Result<Views, Error> {
+        GenerationTable::new((), &mut self.0).map_err(|_| Error::Capacity)
     }
 }
 impl<const N: usize> Default for ViewStorage<N> {
@@ -34,168 +31,175 @@ impl<const N: usize> Default for ViewStorage<N> {
     }
 }
 
-type Bank = GenerationTable<'static, (), ViewRecord>;
-
-pub(in crate::basis::nest) struct ViewIndex {
-    records: Bank,
-}
-
-impl ViewIndex {
-    pub(in crate::basis::nest) fn slice(&self, key: Key<()>) -> crate::basis::cell::Slice {
-        let view = &self.by_key(key).expect("retained View").view;
-        crate::basis::cell::Slice {
-            cell: view.current.access.id().cell(),
-            bytes: view.bytes,
-        }
-    }
-
-    pub(in crate::basis::nest) fn new<const N: usize>(
-        storage: &'static mut ViewStorage<N>,
-    ) -> Result<Self, Error> {
-        Ok(Self {
-            records: GenerationTable::new((), &mut storage.0).map_err(|_| Error::Capacity)?,
-        })
-    }
-
+impl ViewId {
     pub(in crate::basis::nest) fn prepare(
-        &self,
+        views: &Views,
         memo: MemoId,
         deck: DeckId,
-    ) -> Result<ViewId, Error> {
+    ) -> Result<Self, Error> {
         if memo.nest() != deck.nest() {
             return Err(Error::Scope);
         }
-        let position = self.records.next_key().map_err(|error| match error {
+        let position = views.next_key().map_err(|error| match error {
             ReserveError::IdentityExhausted => Error::Exhausted,
             _ => Error::Capacity,
         })?;
-        Ok(ViewId {
+        Ok(Self {
             memo,
             deck: deck.directory_position(),
             position,
         })
     }
+}
 
-    pub(super) fn members(&self, head: Option<Key<()>>) -> impl Iterator<Item = &ViewRecord> {
-        let mut cursor = head;
-        core::iter::from_fn(move || {
-            let record = self.by_key(cursor?).expect("retained Memo member");
-            cursor = record.memo.next;
-            Some(record)
-        })
+impl View {
+    pub(super) fn connects(&self, id: ViewId) -> bool {
+        self.memo == id.memo.0.slot() && self.deck == id.deck.slot()
     }
 
-    pub(in crate::basis::nest) fn follow(&self, key: Option<Key<()>>) -> Option<ViewId> {
-        key.map(|key| self.by_key(key).expect("retained View link").view.id)
+    pub(in crate::basis::nest) fn slice(&self) -> crate::basis::cell::Slice {
+        crate::basis::cell::Slice {
+            cell: self.current.access.id().cell(),
+            bytes: self.bytes,
+        }
     }
 
-    fn by_key(&self, key: Key<()>) -> Option<&ViewRecord> {
-        self.records.get(key)
-    }
-    pub(super) fn original(&self, id: ViewId) -> Result<&ViewRecord, Error> {
-        self.by_key(id.position)
-            .filter(|r| r.view.id == id)
-            .ok_or(Error::Gone)
-    }
-    pub(super) fn original_mut(&mut self, id: ViewId) -> Result<&mut ViewRecord, Error> {
-        self.records
-            .get_mut(id.position)
-            .filter(|r| r.view.id == id)
-            .ok_or(Error::Gone)
-    }
-    fn publish(&mut self, record: ViewRecord) {
-        let key = record.view.id.position;
-        let bank = &mut self.records;
-        let position = bank.reserve().expect("preflighted view");
-        assert_eq!(key, position.key());
-        assert!(bank.publish(position, record).is_ok());
-    }
-    fn reclaim(&mut self, id: ViewId) {
-        let key = id.position;
-        let bank = &mut self.records;
-        bank.detach(key).expect("original settled view");
-        let (duty, _) = bank.reclaim(key).expect("detached view");
-        bank.release(duty).expect("original position");
+    fn member(views: &mut Views, at: Slot) -> &mut View {
+        let (key, _) = views.published_at(at.index()).expect("retained View");
+        views.get_mut(key).expect("original member")
     }
 
-    fn memo_links(bank: &mut Bank, id: Key<()>) -> &mut Neighbours<Key<()>> {
-        &mut bank.get_mut(id).expect("retained Memo member").memo
+    fn memo_links(views: &mut Views, at: Slot) -> &mut Neighbours<Slot> {
+        &mut Self::member(views, at).memo_links
     }
 
-    fn deck_links(bank: &mut Bank, id: Key<()>) -> &mut Neighbours<Key<()>> {
-        &mut bank.get_mut(id).expect("retained Deck member").deck
+    fn deck_links(views: &mut Views, at: Slot) -> &mut Neighbours<Slot> {
+        &mut Self::member(views, at).deck_links
     }
 }
 
 impl State {
+    fn view_id(&self, position: Key<()>, view: &View) -> ViewId {
+        let (memo, _) = self
+            .address
+            .memos
+            .published_at(view.memo.index())
+            .expect("retained Memo");
+        let deck = self.decks.position(view.deck);
+        ViewId {
+            memo: MemoId(memo),
+            deck,
+            position,
+        }
+    }
+
+    pub(in crate::basis::nest) fn follow_view(&self, link: Option<Slot>) -> Option<ViewId> {
+        let (position, view) = self
+            .views
+            .published_at(link?.index())
+            .expect("retained View link");
+        Some(self.view_id(position, view))
+    }
+
+    pub(super) fn retained_view(&self, id: ViewId) -> Result<&View, Error> {
+        self.address.memos.original(id.memo())?;
+        self.deck(id.deck())?;
+        self.views
+            .get(id.position)
+            .filter(|view| view.connects(id))
+            .ok_or(Error::Gone)
+    }
+
+    pub(super) fn memo_views(&self, head: Option<Slot>) -> impl Iterator<Item = (Key<()>, &View)> {
+        let mut cursor = head;
+        core::iter::from_fn(move || {
+            let (key, view) = self
+                .views
+                .published_at(cursor?.index())
+                .expect("retained Memo member");
+            cursor = view.memo_links.next;
+            Some((key, view))
+        })
+    }
+
     pub(crate) fn view_grants(&self, id: ViewId) -> Result<[Option<Registration>; 4], Error> {
-        Ok(self.view_index.original(id)?.view.grants())
+        Ok(self.retained_view(id)?.grants())
     }
 
     pub(crate) fn view_target(&self, nest: NestId, target: UseTarget) -> Option<ViewId> {
         let key = nest.use_identity::<ViewId>(target)?;
-        let id = self
-            .view_index
-            .by_key(Key::new((), key.slot(), key.generation()))?
-            .view
-            .id;
+        let position = Key::new((), key.slot(), key.generation());
+        let id = self.view_id(position, self.views.get(position)?);
         (id.memo().nest() == nest).then_some(id)
     }
+
     pub(crate) fn at_endpoints(&self, memo: MemoId, deck: DeckId) -> Result<Option<ViewId>, Error> {
         let head = self.address.memos.original(memo)?.views.head();
         Ok(self
-            .view_index
-            .members(head)
-            .map(|r| r.view.id)
-            .find(|id| id.deck() == deck))
+            .memo_views(head)
+            .find(|(_, view)| view.deck == deck.directory_position().slot())
+            .map(|(key, view)| self.view_id(key, view))
+            .filter(|id| id.deck() == deck))
     }
-    pub(in crate::basis::nest) fn link_view_record(&mut self, view: View) {
-        let id = view.id;
-        let previous = self
+
+    pub(crate) fn link_view(&mut self, id: ViewId, mut view: View) {
+        assert!(view.connects(id));
+        let at = id.position.slot();
+        let memo = self
             .address
             .memos
             .original_mut(id.memo())
-            .expect("retained address")
-            .views
-            .insert_after_head(id.position);
+            .expect("retained address");
+        // The first View is part of the initial Memo publication.
+        assert!(
+            memo.views.len() == 0 || memo.admits_project(),
+            "preflighted View"
+        );
+        let previous = memo.views.insert_after_head(at);
         let next = previous.and_then(|head| {
-            self.view_index
-                .by_key(head)
+            self.views
+                .published_at(head.index())
                 .expect("original head")
-                .memo
+                .1
+                .memo_links
                 .next
         });
         let deck_next = self
             .deck_mut(id.deck())
             .expect("retained Deck")
             .views
-            .prepend(id.position);
-        let bank = &mut self.view_index.records;
-        let memo = Neighbours::insert(bank, id.position, previous, next, ViewIndex::memo_links);
-        let deck = Neighbours::insert(bank, id.position, None, deck_next, ViewIndex::deck_links);
-        self.view_index.publish(ViewRecord { view, memo, deck });
+            .prepend(at);
+        let views = &mut self.views;
+        view.memo_links = Neighbours::insert(views, at, previous, next, View::memo_links);
+        view.deck_links = Neighbours::insert(views, at, None, deck_next, View::deck_links);
+        let position = views.reserve().expect("preflighted View");
+        assert_eq!(id.position, position.key());
+        assert!(views.publish(position, view).is_ok());
     }
 
     pub(crate) fn unlink_view(&mut self, id: ViewId) {
-        let record = self.view_index.original(id).expect("settled View");
-        let (memo, deck) = (record.memo, record.deck);
-        let bank = &mut self.view_index.records;
-        memo.unlink(bank, id.position, ViewIndex::memo_links);
-        deck.unlink(bank, id.position, ViewIndex::deck_links);
+        let record = self.retained_view(id).expect("settled View");
+        let (memo, deck) = (record.memo_links, record.deck_links);
+        let at = id.position.slot();
+        memo.unlink(&mut self.views, at, View::memo_links);
+        deck.unlink(&mut self.views, at, View::deck_links);
         self.address
             .memos
             .original_mut(id.memo())
             .expect("retained Memo")
-            .settle_view(id.position, memo.next);
+            .settle_view(at, memo.next);
         self.deck_mut(id.deck())
             .expect("retained Deck")
             .views
-            .unlink(id.position, deck.next);
-        self.view_index.reclaim(id);
+            .unlink(at, deck.next);
+        self.views
+            .detach(id.position)
+            .expect("original settled View");
+        let (duty, _) = self.views.reclaim(id.position).expect("detached View");
+        self.views.release(duty).expect("original position");
     }
+
     pub(crate) fn next_deck_view_link(&self, id: ViewId) -> Result<Option<ViewId>, Error> {
-        Ok(self
-            .view_index
-            .follow(self.view_index.original(id)?.deck.next))
+        Ok(self.follow_view(self.retained_view(id)?.deck_links.next))
     }
 }
