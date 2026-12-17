@@ -13,6 +13,7 @@ pub struct BootWords {
     input: usize,
     input_words: usize,
     output: usize,
+    output_words: usize,
 }
 
 impl<M: TableMaterial> Usage<'_, '_, M> {
@@ -40,7 +41,27 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         if !matches!(N, 2 | 6) {
             return Err(TableError::Scope);
         }
-        if !Native::SUPPORTED || input.1.overlaps(output.1) {
+        unsafe { self.boot_buffers::<N, 5>(input, output, mode) }
+    }
+
+    /// Appoint two disjoint positions bounded by their exact page and word count.
+    ///
+    /// # Safety
+    /// Retain both full extents under the conditions of [Self::boot_words].
+    pub unsafe fn boot_buffers<const N: usize, const O: usize>(
+        &mut self,
+        input: (InternalAddress, PhysicalRange),
+        output: (InternalAddress, PhysicalRange),
+        mode: M::Mode,
+    ) -> Result<BootWords, TableError<M::Error>> {
+        const WORDS: usize = super::PAGE_BYTES as usize / size_of::<u64>();
+        if N == 0
+            || O == 0
+            || N > WORDS
+            || O > WORDS
+            || !Native::SUPPORTED
+            || input.1.overlaps(output.1)
+        {
             return Err(TableError::Scope);
         }
         let root = self
@@ -48,12 +69,12 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             .and_then(|(_, ctx)| ctx.root())
             .ok_or(TableError::State)?;
         let input = Native::appoint::<N, M>(self, input, false, mode)?;
-        let output = Native::appoint::<5, M>(self, output, true, mode)?;
+        let output = Native::appoint::<O, M>(self, output, true, mode)?;
         let input_end = input
             .checked_add(N * size_of::<u64>())
             .ok_or(TableError::Scope)?;
         let output_end = output
-            .checked_add(5 * size_of::<u64>())
+            .checked_add(O * size_of::<u64>())
             .ok_or(TableError::Scope)?;
         if input < output_end && output < input_end {
             return Err(TableError::Scope);
@@ -63,6 +84,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             input,
             input_words: N,
             output,
+            output_words: O,
         })
     }
 }
@@ -75,6 +97,10 @@ impl BootWords {
         Some(self.root) == context.root() && self.output as u64 == address
     }
 
+    pub fn output_bytes(&self) -> u64 {
+        (self.output_words * size_of::<u64>()) as u64
+    }
+
     /// # Safety
     /// Retain the real original Source and checked local execution after
     /// the Turn. No suspension can intervene before the copy.
@@ -85,13 +111,20 @@ impl BootWords {
     /// # Safety
     /// Same as [Self::read]. The appointed range must include every word.
     pub unsafe fn read_input<const N: usize>(&self, context: Context) -> Option<[u64; N]> {
-        if N == 0 || N > self.input_words {
-            return None;
+        let mut words = [0; N];
+        unsafe { self.read_slice(context, &mut words) }.then_some(words)
+    }
+
+    /// # Safety
+    /// As for [Self::read_input]. All reads stay within the original input.
+    pub unsafe fn read_slice(&self, context: Context, words: &mut [u64]) -> bool {
+        if words.is_empty() || words.len() > self.input_words {
+            return false;
         }
         if Some(self.root) != context.root() || !context.is_current() {
-            return None;
+            return false;
         }
-        unsafe { Native::read_initial(self.input) }
+        unsafe { Native::read_initial(self.input, words) }
     }
 
     /// # Safety
@@ -103,7 +136,7 @@ impl BootWords {
     /// # Safety
     /// The same live output appointment as [Self::write] covers the entire slice.
     pub unsafe fn write_slice(&self, context: Context, words: &[u64]) -> bool {
-        if words.is_empty() || words.len() > 5 {
+        if words.is_empty() || words.len() > self.output_words {
             return false;
         }
         if Some(self.root) != context.root() || !context.is_current() {

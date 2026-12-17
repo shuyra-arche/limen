@@ -115,7 +115,8 @@ pub(in crate::memory::mmu::internal) mod words {
         ) -> Result<usize, TableError<M::Error>> {
             let start = address.get();
             if N == 0
-                || (N > MAX_WORDS && !(initial && !write && N == 6))
+                || N > PAGE_BYTES as usize / size_of::<u64>()
+                || (N > MAX_WORDS && !initial)
                 || start == 0
                 || !start.is_multiple_of(8)
             {
@@ -189,13 +190,18 @@ pub(in crate::memory::mmu::internal) mod words {
     pub(in crate::memory::mmu::internal) unsafe fn load_words<const N: usize>(
         address: usize,
     ) -> [u64; N] {
-        let read_word = LIMEN_RISCV_TRANSLATION.read_user_word;
         let mut words = [0; N];
+        unsafe { load_slice(address, &mut words) };
+        words
+    }
+
+    /// Same proof as load_words for the entire supplied slice.
+    unsafe fn load_slice(address: usize, words: &mut [u64]) {
+        let read_word = LIMEN_RISCV_TRANSLATION.read_user_word;
         for (index, word) in words.iter_mut().enumerate() {
             let value = unsafe { read_word(address + index * size_of::<u64>()) };
             *word = u64::from_le(value);
         }
-        words
     }
 
     /// Same proof as load_words, and the retained leaf must be writable.
@@ -218,8 +224,12 @@ pub(in crate::memory::mmu::internal) mod words {
             usage.user_words::<N>(address, owned, write, true, mode)
         }
 
-        unsafe fn read_initial<const N: usize>(address: usize) -> Option<[u64; N]> {
-            copy_profile().then(|| unsafe { load_words(address) })
+        unsafe fn read_initial(address: usize, words: &mut [u64]) -> bool {
+            if !copy_profile() {
+                return false;
+            }
+            unsafe { load_slice(address, words) };
+            true
         }
 
         unsafe fn write_initial(address: usize, words: &[u64]) -> bool {
