@@ -1,25 +1,21 @@
 //! Stable, prepaid FIFO positions and their mutually exclusive free chain.
 
-use crate::utils::identity::treaty::{Generation, Key, Slot};
+use crate::utils::identity::treaty::{Generation, Key, LocalPosition, Slot};
 
 use super::{Error, Message, QueueId};
 
-struct Position {
-    generation: Option<Generation>,
-    state: PositionState,
-}
+type Position = LocalPosition<PositionState>;
 
 enum PositionState {
-    Free {
-        next: Option<Slot>,
-    },
-    Occupied {
-        previous: Option<Slot>,
-        next: Option<Slot>,
-        bytes: usize,
-        message: Message,
-    },
+    Free { next: Option<Slot> },
+    Occupied(Entry),
     Retired,
+}
+
+struct Entry {
+    previous: Option<Slot>,
+    next: Option<Slot>,
+    message: Message,
 }
 
 pub(super) struct Positions<const N: usize> {
@@ -27,7 +23,6 @@ pub(super) struct Positions<const N: usize> {
     free: Option<Slot>,
     first: Option<Slot>,
     last: Option<Slot>,
-    retired: usize,
 }
 
 impl<const N: usize> Positions<N> {
@@ -36,19 +31,19 @@ impl<const N: usize> Positions<N> {
             entries: [const {
                 Position {
                     generation: None,
+                    audience: (),
                     state: PositionState::Free { next: None },
                 }
             }; N],
             free: None,
             first: None,
             last: None,
-            retired: 0,
         }
     }
 
     /// Initialize fresh resident material once; recreation retains history.
     pub(super) fn initialize(&mut self) {
-        assert!(self.is_empty() && self.free.is_none() && self.retired == 0);
+        assert!(self.is_empty() && self.free.is_none());
         for (index, position) in self.entries.iter_mut().enumerate().rev() {
             assert!(position.generation.is_none());
             position.state = PositionState::Free { next: self.free };
@@ -62,7 +57,9 @@ impl<const N: usize> Positions<N> {
 
     pub(super) fn candidate(&self) -> Result<Option<(Slot, Generation)>, Error> {
         let Some(slot) = self.free else {
-            return if self.retired == N {
+            // Every initialized position belongs to the free chain, the
+            // FIFO or neither (retired). Only two empty chains prove exhaustion.
+            return if self.is_empty() {
                 Err(Error::IdentityExhausted)
             } else {
                 Ok(None)
@@ -70,38 +67,33 @@ impl<const N: usize> Positions<N> {
         };
         let position = &self.entries[slot.index()];
         assert!(matches!(position.state, PositionState::Free { .. }));
-        let generation = Generation::next(position.generation).expect("free slot has a successor");
+        let generation = position
+            .next_generation()
+            .expect("free slot has a successor");
         Ok(Some((slot, generation)))
     }
 
-    pub(super) fn append(
-        &mut self,
-        slot: Slot,
-        generation: Generation,
-        bytes: usize,
-        message: Message,
-    ) {
-        assert_eq!(self.candidate(), Ok(Some((slot, generation))));
+    pub(super) fn append(&mut self, slot: Slot, generation: Generation, message: Message) {
+        assert_eq!(self.free, Some(slot));
         let position = &mut self.entries[slot.index()];
         let PositionState::Free { next } = position.state else {
             unreachable!("original free position");
         };
+        let previous = self.last;
+        position.advance(
+            generation,
+            PositionState::Occupied(Entry {
+                previous,
+                next: None,
+                message,
+            }),
+        );
         self.free = next;
-        let previous = self.last.replace(slot);
-        position.generation = Some(generation);
-        position.state = PositionState::Occupied {
-            previous,
-            next: None,
-            bytes,
-            message,
-        };
+        self.last = Some(slot);
         if let Some(previous) = previous {
-            let PositionState::Occupied { next, .. } = &mut self.entries[previous.index()].state
-            else {
-                unreachable!("original FIFO tail");
-            };
-            assert!(next.is_none());
-            *next = Some(slot);
+            let tail = self.occupied_mut(previous);
+            assert!(tail.next.is_none());
+            tail.next = Some(slot);
         } else {
             assert!(self.first.replace(slot).is_none());
         }
@@ -123,81 +115,67 @@ impl<const N: usize> Positions<N> {
 
     pub(super) fn at(&self, id: QueueId, index: usize) -> Option<(Key<QueueId>, &Message)> {
         let position = self.entries.get(index)?;
-        let PositionState::Occupied { message, .. } = &position.state else {
+        let PositionState::Occupied(entry) = &position.state else {
             return None;
         };
         Some((
             self.key(id, Slot::new(index).expect("admitted capacity")),
-            message,
+            &entry.message,
         ))
     }
 
-    fn original(&self, key: Key<QueueId>) -> Result<&Position, Error> {
+    fn original(&self, key: Key<QueueId>) -> Result<&Entry, Error> {
         let position = self.entries.get(key.slot().index()).ok_or(Error::Gone)?;
-        if position.generation != Some(key.generation())
-            || !matches!(position.state, PositionState::Occupied { .. })
-        {
-            return Err(Error::Gone);
+        match &position.state {
+            PositionState::Occupied(entry) if position.generation == Some(key.generation()) => {
+                Ok(entry)
+            }
+            _ => Err(Error::Gone),
         }
-        Ok(position)
     }
 
-    pub(super) fn get(&self, key: Key<QueueId>) -> Result<(usize, &Message), Error> {
-        let PositionState::Occupied { bytes, message, .. } = &self.original(key)?.state else {
-            unreachable!("checked occupied position");
+    fn occupied_mut(&mut self, slot: Slot) -> &mut Entry {
+        let PositionState::Occupied(entry) = &mut self.entries[slot.index()].state else {
+            unreachable!("original FIFO member");
         };
-        Ok((*bytes, message))
+        entry
+    }
+
+    pub(super) fn get(&self, key: Key<QueueId>) -> Result<&Message, Error> {
+        Ok(&self.original(key)?.message)
     }
 
     /// Borrow only the original entry. FIFO links and its byte charge stay fixed.
-    pub(super) fn entry_mut(&mut self, key: Key<QueueId>) -> (usize, &mut Message) {
-        let position = &mut self.entries[key.slot().index()];
-        assert_eq!(position.generation, Some(key.generation()));
-        let PositionState::Occupied { bytes, message, .. } = &mut position.state else {
-            unreachable!("preflighted occupied position");
-        };
-        (*bytes, message)
+    pub(super) fn entry_mut(&mut self, key: Key<QueueId>) -> &mut Message {
+        assert_eq!(
+            self.entries[key.slot().index()].generation,
+            Some(key.generation())
+        );
+        &mut self.occupied_mut(key.slot()).message
     }
 
     /// Unlink the exact original position without moving any other message.
     pub(super) fn remove(&mut self, key: Key<QueueId>) -> usize {
         let slot = key.slot();
-        let PositionState::Occupied {
-            previous,
-            next,
-            bytes,
-            ..
-        } = &self.original(key).expect("original FIFO position").state
-        else {
-            unreachable!("checked occupied position");
-        };
-        let (previous, next, bytes) = (*previous, *next, *bytes);
+        let original = self.original(key).expect("original FIFO position");
+        let (previous, next, bytes) = (original.previous, original.next, original.message.length());
         if let Some(previous) = previous {
-            let PositionState::Occupied { next: link, .. } =
-                &mut self.entries[previous.index()].state
-            else {
-                unreachable!("original predecessor");
-            };
-            assert_eq!(*link, Some(slot));
-            *link = next;
+            let predecessor = self.occupied_mut(previous);
+            assert_eq!(predecessor.next, Some(slot));
+            predecessor.next = next;
         } else {
             assert_eq!(self.first, Some(slot));
             self.first = next;
         }
         if let Some(next) = next {
-            let PositionState::Occupied { previous: link, .. } =
-                &mut self.entries[next.index()].state
-            else {
-                unreachable!("original successor");
-            };
-            assert_eq!(*link, Some(slot));
-            *link = previous;
+            let successor = self.occupied_mut(next);
+            assert_eq!(successor.previous, Some(slot));
+            successor.previous = previous;
         } else {
             assert_eq!(self.last, Some(slot));
             self.last = previous;
         }
         self.entries[slot.index()].state = if key.generation().exhausted() {
-            self.retired += 1;
             PositionState::Retired
         } else {
             PositionState::Free {

@@ -169,7 +169,7 @@ impl<const N: usize> Queue<N> {
                 return Ok(QueueObservation::Empty);
             };
             Ok(match *state.entry(key)? {
-                Message::Reserved(_) => QueueObservation::Waiting,
+                Message::Reserved { .. } => QueueObservation::Waiting,
                 Message::Published(message) => QueueObservation::Ready {
                     message: MessageId(key),
                     length: message.payload.length(),
