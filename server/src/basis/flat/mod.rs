@@ -126,23 +126,6 @@ pub enum Phase {
     Retired,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Lifecycle {
-    Living,
-    Retiring(PageOffset),
-    Retired,
-}
-
-impl Lifecycle {
-    fn phase(self) -> Phase {
-        match self {
-            Self::Living => Phase::Living,
-            Self::Retiring(_) => Phase::Retiring,
-            Self::Retired => Phase::Retired,
-        }
-    }
-}
-
 // Closing bars new placements, conversions and maintenance. Existing
 // ordinary slots can still be selected, transferred out or settled.
 #[derive(Clone, Copy)]
@@ -155,7 +138,9 @@ struct Instance {
     // All placements share this issuance budget, including replacements.
     // Removing a Slot only returns its storage, never an issuance.
     issued: Option<Generation>,
-    lifecycle: Lifecycle,
+    // Publication starts at Living. Vacant is observed only in the
+    // absence of an Instance, before its first publication.
+    phase: Phase,
     retirement: &'static FlatRetirement,
     // A content source fixes the interpretation of this generation's
     // coordinates even before the first Slot or after the last Span.
@@ -194,7 +179,7 @@ impl State {
     fn phase(&self) -> Phase {
         self.instance
             .as_ref()
-            .map_or(Phase::Vacant, |instance| instance.lifecycle.phase())
+            .map_or(Phase::Vacant, |instance| instance.phase)
     }
 
     fn admit_ordinary(&self, admission: Admission) -> Result<(), Error> {

@@ -768,7 +768,7 @@ fn closing_distribution_blocks_fresh_evidence_but_keeps_the_resident() {
 }
 
 #[test]
-fn revoking_preserve_evidence_does_not_consume_the_delete_cursor() {
+fn revoking_preserve_evidence_does_not_consume_the_delete_head() {
     std::thread::spawn(|| restore_and_preserve(Preserve::RevokeEvidence))
         .join()
         .unwrap();

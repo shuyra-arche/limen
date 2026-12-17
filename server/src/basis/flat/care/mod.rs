@@ -335,7 +335,7 @@ impl Flat {
         match authority {
             Settlement::Delete(delete) => {
                 delete.check_accepted(held, self.id)?;
-                self.locked(held)?.check_retirement_cursor(at)?;
+                self.locked(held)?.check_retirement_head(at)?;
             }
             Settlement::CandidateWithdrawal(delete) => {
                 let state = self.locked(held)?;

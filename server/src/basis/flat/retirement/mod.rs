@@ -1,9 +1,7 @@
 //! Progress the accepted DELETE under the original Flat protection.
 
-use limen_treaty::model::{PageOffset, PageRange};
-
 use super::{
-    CareReceiver, Error, Flat, HeldAt, SlotRecord, State, TurnMode, TurnWorkspace,
+    CareReceiver, Error, Flat, HeldAt, Phase, SlotRecord, State, TurnMode, TurnWorkspace,
     data::{Boundary, Residence},
     slot::reference::{SlotLocator, SlotPlan},
 };
@@ -14,21 +12,6 @@ mod returning;
 use record::Record;
 pub use record::{DeleteReceipt, FlatDelete, FlatRetirement, RecoveryDeleteReceiver};
 pub use returning::FlatReturn;
-
-/// Only the checked head of the retiring index can advance DELETE.
-pub(super) struct RetirementStep {
-    at: HeldAt,
-    range: PageRange,
-}
-
-impl RetirementStep {
-    pub(super) fn advance(self, state: &mut State) {
-        assert!(state.retirement_cursor().is_some());
-        assert!(state.original(self.at).is_err());
-        state.instance_mut().expect("original Flat").lifecycle =
-            super::Lifecycle::Retiring(self.range.end());
-    }
-}
 
 struct Candidate {
     slot: SlotPlan,
@@ -46,7 +29,7 @@ pub enum RetirementProgress {
     Retired,
 }
 
-/// Maintenance still owed by the SlotRecord at the accepted DELETE cursor.
+/// Maintenance still owed by the SlotRecord at the head of the accepted DELETE.
 /// Observing an accepted receiver does not prove its effect has completed.
 pub struct RetirementMaintenance {
     pub held: HeldAt,
@@ -57,21 +40,14 @@ pub struct RetirementMaintenance {
 }
 
 impl State {
-    fn retirement_cursor(&self) -> Option<PageOffset> {
-        match self.instance.as_ref()?.lifecycle {
-            super::Lifecycle::Retiring(next) => Some(next),
-            _ => None,
-        }
-    }
-
     fn begin_retirement(&mut self) {
         let instance = self.instance_mut().expect("preflighted Flat");
-        assert!(instance.lifecycle == super::Lifecycle::Living);
-        instance.lifecycle = super::Lifecycle::Retiring(PageOffset::new(0));
+        assert!(instance.phase == Phase::Living);
+        instance.phase = Phase::Retiring;
     }
 
     fn finish_retirement(&mut self) -> Result<(), Error> {
-        if self.retirement_cursor().is_none() {
+        if self.phase() != Phase::Retiring {
             return Err(Error::Scope);
         }
         assert!(self.slots.is_empty());
@@ -83,29 +59,28 @@ impl State {
         {
             return Err(Error::Conflict);
         }
-        self.instance_mut()?.lifecycle = super::Lifecycle::Retired;
+        self.instance_mut()?.phase = Phase::Retired;
         Ok(())
     }
 
+    // DELETE closes admission for ordinary and recovered Slots, including
+    // replacement. Other exits may remove any original. The minimum of the
+    // shrinking tree is always the next responsibility, including on retry.
     fn retirement_slot(&self) -> Option<(HeldAt, &SlotRecord)> {
-        self.lower_bound(self.retirement_cursor()?)
+        (self.phase() == Phase::Retiring)
+            .then(|| self.first_slot())
+            .flatten()
     }
 
-    pub(super) fn check_retirement_cursor(
-        &self,
-        expected: HeldAt,
-    ) -> Result<RetirementStep, Error> {
-        if self.retirement_cursor().is_none() {
+    pub(super) fn check_retirement_head(&self, expected: HeldAt) -> Result<&SlotRecord, Error> {
+        if self.phase() != Phase::Retiring {
             return Err(Error::Scope);
         }
-        let (at, slot) = self.retirement_slot().ok_or(Error::Gone)?;
+        let (at, slot) = self.first_slot().ok_or(Error::Gone)?;
         if at != expected {
             return Err(Error::Scope);
         }
-        Ok(RetirementStep {
-            at,
-            range: slot.range,
-        })
+        Ok(slot)
     }
 }
 
@@ -140,7 +115,7 @@ impl Flat {
             },
             |held, cell| {
                 delete.check_accepted(held, self.id)?;
-                self.locked(held)?.check_retirement_cursor(expected)?;
+                self.locked(held)?.check_retirement_head(expected)?;
                 let binding = self.locked(held)?.original(expected)?.care();
                 let Some((round, phase)) = cell.current_maintenance(held)? else {
                     return if binding.is_none() {
@@ -224,7 +199,7 @@ impl Flat {
     }
 
     /// Attempt one original handoff. Busy, a changed candidate, or an
-    /// unsettled maintenance round leaves the current cursor unchanged.
+    /// unsettled maintenance round consumes no Slot.
     /// An empty index ends the Flat while its source refunds may continue.
     pub fn advance_retirement(
         &self,
@@ -297,8 +272,7 @@ impl Flat {
             let state = self.locked(held)?;
             // The closing index can only shrink. The exact original head
             // fixes its range, so a stale plan cannot advance a later head.
-            let cursor = state.check_retirement_cursor(at)?;
-            let slot = state.original(at)?;
+            let slot = state.check_retirement_head(at)?;
             let prepaid = slot.cell.prepaid_return();
             if prepaid.map(core::ptr::from_ref) != candidate.returning.map(core::ptr::from_ref) {
                 return Err(Error::Scope);
@@ -354,7 +328,6 @@ impl Flat {
             };
             let id = disposition.id();
             returning.receive_disposition(held, disposition);
-            cursor.advance(self.locked(held).expect("protected Flat"));
             Ok(if prepaid.is_some() {
                 RetirementProgress::OriginalReturn(id)
             } else {

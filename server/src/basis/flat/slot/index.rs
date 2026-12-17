@@ -94,11 +94,8 @@ impl State {
         })
     }
 
-    pub(in crate::basis::flat) fn lower_bound(
-        &self,
-        offset: PageOffset,
-    ) -> Option<(HeldAt, &SlotRecord)> {
-        let (key, slot) = self.slots.lower_bound(offset)?;
+    pub(in crate::basis::flat) fn first_slot(&self) -> Option<(HeldAt, &SlotRecord)> {
+        let (key, slot) = self.slots.first()?;
         Some((Self::held_at(key, slot), slot))
     }
 

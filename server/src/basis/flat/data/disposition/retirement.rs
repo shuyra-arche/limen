@@ -167,7 +167,7 @@ impl Flat {
     }
 
     /// The admission routes differ, but both must discharge the very same
-    /// decision, maintenance and prepaid Cell return. Only DELETE owns a cursor.
+    /// decision, maintenance and prepaid Cell return. DELETE checks the original head.
     fn release_resident(
         &self,
         held: &mut TurnAccess<'_>,
@@ -180,10 +180,9 @@ impl Flat {
         release: Release,
     ) -> Result<(), Error> {
         let at = boundary.held;
-        let cursor = match release {
-            Release::Controlled(_) => None,
-            Release::Delete(_) => Some(self.locked(held)?.check_retirement_cursor(at)?),
-        };
+        if matches!(release, Release::Delete(_)) {
+            self.locked(held)?.check_retirement_head(at)?;
+        }
         self.check_recovery_exit(held, at, cell.id(), returning)?;
         let commit =
             self.plan_content_exit(held, cell, boundary, decision, evidence, Some(&release))?;
@@ -216,9 +215,6 @@ impl Flat {
             .finish_content_release(turn, commit);
         let disposition = self.consume_maintained(held, exit, Some(settled));
         returning.receive_disposition(held, disposition);
-        if let Some(cursor) = cursor {
-            cursor.advance(self.locked(held).expect("protected Flat"));
-        }
         Ok(())
     }
 

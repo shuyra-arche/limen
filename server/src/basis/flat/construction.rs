@@ -1,8 +1,8 @@
 //! Construction and reuse of an original Flat generation.
 use super::{
     Error, Flat, FlatDelete, FlatId, FlatIssuer, FlatRetirement, FlatStorage, Generation, Instance,
-    Lifecycle, PageCount, PageOffset, PageRange, PageSize, RecoveryConsent, SlotStorage, Source,
-    State, TurnLock, TurnMode, TurnWorkspace,
+    PageCount, PageOffset, PageRange, PageSize, Phase, RecoveryConsent, SlotStorage, Source, State,
+    TurnLock, TurnMode, TurnWorkspace,
 };
 use crate::{
     basis::cage::{Directory, ObjectSlot, Published, ReturnedObject},
@@ -255,7 +255,7 @@ impl Flat {
         let (source, delete) = content.unzip();
         state.instance = Some(Instance {
             issued: None,
-            lifecycle: Lifecycle::Living,
+            phase: Phase::Living,
             retirement,
             source,
         });

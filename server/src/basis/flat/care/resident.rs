@@ -205,7 +205,7 @@ impl Flat {
             |held, cell| {
                 delete.check_accepted(held, self.id)?;
                 let range = self.resident_maintenance_range(held, expected, Admission::Existing)?;
-                self.locked(held)?.check_retirement_cursor(expected)?;
+                self.locked(held)?.check_retirement_head(expected)?;
                 let issue = self.check_recovery_role_locked(
                     held,
                     settlement,
