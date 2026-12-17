@@ -1,7 +1,7 @@
 //! A single layer of nonoverlapping half-open ranges. The owner protects
 //! the layer and decides when an original record has settled enough to leave.
 
-use super::{Insertion, Link, Tree};
+use super::{Insertion as TreeInsertion, Link, Tree};
 use crate::utils::identity::treaty::{Entry, GenerationTable, InitializeError, Key, Slot};
 use core::cmp::Ordering;
 use limen_treaty::model::Range;
@@ -31,6 +31,19 @@ impl<T, const N: usize> RegionStorage<T, N> {
 pub(crate) struct Space<Scope, T: 'static> {
     records: GenerationTable<'static, Scope, T>,
     tree: Tree,
+}
+
+/// Exact interval and insertion point, valid until the next edit of
+/// this tree. Submission consumes the decision under the owner's Turn.
+pub(crate) struct Insertion<C> {
+    range: Range<C>,
+    position: TreeInsertion,
+}
+
+impl<C: Copy> Insertion<C> {
+    pub(crate) fn range(&self) -> Range<C> {
+        self.range
+    }
 }
 
 fn compare<C: Copy + Ord>(range: Range<C>, existing: Range<C>) -> Ordering {
@@ -83,9 +96,14 @@ impl<Scope: Copy + Eq, T: Ranged> Space<Scope, T> {
 
     /// A conflicting range loses before consuming a generation. Adjacent
     /// ranges can be inserted and removed independently.
-    pub(crate) fn position(&self, range: Range<T::Coordinate>) -> Result<Insertion, ()> {
-        self.tree
-            .prepare(|slot| compare(range, self.indexed(slot).1.range()))
+    pub(crate) fn position(
+        &self,
+        range: Range<T::Coordinate>,
+    ) -> Result<Insertion<T::Coordinate>, ()> {
+        let position = self
+            .tree
+            .prepare(|slot| compare(range, self.indexed(slot).1.range()))?;
+        Ok(Insertion { range, position })
     }
 
     pub(crate) fn conflict(&self, range: Range<T::Coordinate>) -> Option<Range<T::Coordinate>> {
@@ -122,11 +140,17 @@ impl<Scope: Copy + Eq, T: Ranged> Space<Scope, T> {
 
     /// The owner checked the next key and the insertion for this exact
     /// range under uninterrupted protection, with no intervening tree edit.
-    pub(crate) fn publish(&mut self, key: Key<Scope>, position: Insertion, record: T) {
+    pub(crate) fn publish(
+        &mut self,
+        key: Key<Scope>,
+        insertion: Insertion<T::Coordinate>,
+        record: T,
+    ) {
+        assert!(insertion.range == record.range(), "preflighted interval");
         let reservation = self.records.reserve().expect("preflighted region");
         assert!(reservation.key() == key);
         assert!(self.records.publish(reservation, record).is_ok());
-        self.tree.insert(key.slot(), position);
+        self.tree.insert(key.slot(), insertion.position);
     }
 
     /// The owner has checked settlement. Match the exact generation before

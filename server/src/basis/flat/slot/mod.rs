@@ -67,25 +67,21 @@ pub(super) struct SlotRecord {
 }
 
 impl SlotRecord {
-    pub(super) fn ordinary(insertion: &index::SlotInsertion<'_>, cell: Cell) -> Self {
+    pub(super) fn ordinary(range: PageRange, cell: Cell) -> Self {
         Self {
-            range: insertion.range,
+            range,
             cell,
             disposition: Disposition::Plain(None),
         }
     }
 
-    pub(super) fn candidate(
-        insertion: &index::SlotInsertion<'_>,
-        cell: Cell,
-        request: super::CareRequestId,
-    ) -> Self {
+    pub(super) fn candidate(range: PageRange, cell: Cell, request: super::CareRequestId) -> Self {
         Self {
             disposition: Disposition::MaintainedData {
                 care: CareBinding::new(request),
                 data: Data::candidate(),
             },
-            ..Self::ordinary(insertion, cell)
+            ..Self::ordinary(range, cell)
         }
     }
 

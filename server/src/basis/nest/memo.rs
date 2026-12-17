@@ -12,7 +12,10 @@ use crate::{
     },
     utils::{
         identity::treaty::{Key, Slot},
-        index::{Insertion, list::Members, space::Ranged},
+        index::{
+            list::Members,
+            space::{Insertion, Ranged},
+        },
         sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
@@ -85,7 +88,7 @@ impl super::State {
         placement: Placement,
         range: NestRange,
         recoverable: bool,
-    ) -> Result<Insertion, Error> {
+    ) -> Result<Insertion<NestAddress>, Error> {
         if self.nest(deck.nest())?.phase == Phase::Draining
             || self.deck(deck)?.phase() != Phase::Living
         {
@@ -109,15 +112,15 @@ impl super::State {
     /// Publish the address and the first independently issued View under the same Nest Turn.
     pub(crate) fn publish_memo(
         &mut self,
-        position: Insertion,
+        position: Insertion<NestAddress>,
         placement: Placement,
-        range: NestRange,
         id: ViewId,
         view: View,
     ) {
         if self.recovered_placement(placement) {
             self.recovery.charge_memo();
         }
+        let range = position.range();
         self.address.memos.insert(
             id.memo().0,
             position,

@@ -153,7 +153,7 @@ impl DeckLocator {
             .expect("original installed Nest")
             .address
             .spans
-            .publish(position, id, range, Some(registration));
+            .publish(position, id, Some(registration));
         Ok((id, source))
     }
 }

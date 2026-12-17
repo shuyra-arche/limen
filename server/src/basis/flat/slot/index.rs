@@ -4,10 +4,7 @@ use limen_treaty::model::{PageOffset, PageRange};
 
 use crate::utils::{
     identity::treaty::{Generation, Key, ReserveError},
-    index::{
-        Insertion,
-        space::{Ranged, RegionStorage, Space},
-    },
+    index::space::{Insertion, Ranged, RegionStorage, Space},
 };
 
 use super::super::{Error, FlatId, State, TurnScope, care::PreparedExit, data::SettledContent};
@@ -37,13 +34,10 @@ impl<const CAPACITY: usize> Default for SlotStorage<CAPACITY> {
     }
 }
 
-/// An exact insertion preflight for this uninterrupted Flat Turn. Rotations
-/// or removals invalidate the tree position.
-pub(in crate::basis::flat) struct SlotInsertion<'held> {
-    at: HeldAt,
-    pub(super) range: PageRange,
-    _turn: TurnScope<'held>,
-}
+// The tree is unchanged between preflight and publication. Transfer removes
+// from a distinct Flat. Replacement preflights each output after the removals.
+pub(in crate::basis::flat) type SlotInsertion<'held> =
+    (Insertion<PageOffset>, Key<FlatId>, TurnScope<'held>);
 
 impl HeldAt {
     pub(in crate::basis::flat) fn lookup_mut(
@@ -108,45 +102,27 @@ impl State {
         Some((Self::held_at(key, slot), slot))
     }
 
-    fn position(&self, range: PageRange) -> Result<Insertion, Error> {
-        self.slots.position(range).map_err(|_| Error::Conflict)
-    }
-
     pub(in crate::basis::flat) fn prepare_slot<'held>(
         &self,
         turn: TurnScope<'held>,
         range: PageRange,
     ) -> Result<SlotInsertion<'held>, Error> {
         Generation::next(self.instance()?.issued).ok_or(Error::Exhausted)?;
-        self.position(range)?;
+        let position = self.slots.position(range).map_err(|_| Error::Conflict)?;
         let key = self.slots.records().next_key().map_err(reserve_error)?;
-        let at = HeldAt {
-            start: range.start(),
-            key,
-        };
-        Ok(SlotInsertion {
-            at,
-            range,
-            _turn: turn,
-        })
+        Ok((position, key, turn))
     }
 
     pub(in crate::basis::flat) fn publish_slot<'held>(
         &mut self,
         _turn: TurnScope<'held>,
-        insertion: SlotInsertion<'held>,
-        slot: SlotRecord,
+        (position, key, _): SlotInsertion<'held>,
+        record: impl FnOnce(PageRange) -> SlotRecord,
     ) -> HeldAt {
-        let at = insertion.at;
-        let key = at.key;
-        assert_eq!(slot.range, insertion.range);
-        assert_eq!(self.slots.records().next_key(), Ok(key));
         let issued = Generation::next(self.instance().expect("preflighted Flat").issued)
             .expect("preflighted Flat issuance");
-        // A prior deletion can rotate the tree without changing the next key.
-        let position = self
-            .position(slot.range)
-            .expect("preflighted SlotRecord interval");
+        let slot = record(position.range());
+        let at = Self::held_at(key, &slot);
         self.slots.publish(key, position, slot);
         self.instance_mut().expect("preflighted Flat").issued = Some(issued);
         at

@@ -97,7 +97,9 @@ fn sparse_ranges_exclude_intersections_and_reuse_only_exact_positions() {
     let keys = ranges.map(|r| {
         let key = space.records().next_key().unwrap();
         let position = space.position(r).unwrap();
-        space.publish(key, position, Region(r));
+        assert_eq!(position.range(), r);
+        let record = Region(position.range());
+        space.publish(key, position, record);
         key
     });
 
@@ -146,4 +148,33 @@ fn sparse_ranges_exclude_intersections_and_reuse_only_exact_positions() {
     }
     assert!(space.is_empty());
     assert!(space.first().is_none());
+}
+
+#[test]
+fn an_insertion_cannot_publish_a_different_interval_or_consume_its_key() {
+    use super::space::{Ranged, RegionStorage, Space};
+    use limen_treaty::model::{PageOffset, PageRange};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    struct Original(PageRange);
+    impl Ranged for Original {
+        type Coordinate = PageOffset;
+
+        fn range(&self) -> PageRange {
+            self.0
+        }
+    }
+    let range = |end| PageRange::new(PageOffset::new(1), PageOffset::new(end)).unwrap();
+    let storage = Box::leak(Box::new(RegionStorage::<Original, 1>::new()));
+    let mut space = Space::new((), storage).unwrap();
+    let key = space.records().next_key().unwrap();
+    let insertion = space.position(range(3)).unwrap();
+    let mismatch = catch_unwind(AssertUnwindSafe(|| {
+        space.publish(key, insertion, Original(range(4)))
+    }));
+    assert!(mismatch.is_err());
+    assert!(space.is_empty());
+    assert_eq!(space.records().next_key(), Ok(key));
+    space.publish(key, space.position(range(3)).unwrap(), Original(range(3)));
+    assert_eq!(space.remove(key).0, range(3));
 }

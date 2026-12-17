@@ -6,7 +6,7 @@ use crate::{
     basis::pend::{RegisteredUse, Registration},
     utils::{
         identity::treaty::{Key, Slot},
-        index::{Insertion, space::Ranged},
+        index::space::{Insertion, Ranged},
     },
 };
 
@@ -77,7 +77,7 @@ impl Regions<Span> {
         &self,
         nest: NestId,
         range: NestRange,
-    ) -> Result<(Insertion, SpanId), Error> {
+    ) -> Result<(Insertion<NestAddress>, SpanId), Error> {
         let position = self.position(range)?;
         let id = SpanId(self.next_key(nest)?);
         Ok((position, id))
@@ -85,11 +85,11 @@ impl Regions<Span> {
 
     pub(crate) fn publish(
         &mut self,
-        position: Insertion,
+        position: Insertion<NestAddress>,
         id: SpanId,
-        range: NestRange,
         authorization: Option<RegisteredUse>,
     ) {
+        let range = position.range();
         let span = Span {
             source: Source::Plain,
             memo_cursor: 0,
@@ -103,7 +103,7 @@ impl Regions<Span> {
 
     pub(crate) fn reserve(&mut self, nest: NestId, range: NestRange) -> Result<SpanId, Error> {
         let (position, id) = self.prepare(nest, range)?;
-        self.publish(position, id, range, None);
+        self.publish(position, id, None);
         Ok(id)
     }
 

@@ -246,8 +246,7 @@ impl State {
     ) -> HeldAt {
         self.admit_ordinary(Admission::Open)
             .expect("preflighted ordinary Flat");
-        let slot = SlotRecord::ordinary(&insertion, cell);
-        self.publish_slot(turn, insertion, slot)
+        self.publish_slot(turn, insertion, |range| SlotRecord::ordinary(range, cell))
     }
 
     fn publish_candidate<'held>(
@@ -258,8 +257,9 @@ impl State {
         request: CareRequestId,
     ) -> HeldAt {
         self.source().expect("preflighted content source");
-        let slot = SlotRecord::candidate(&insertion, cell, request);
-        self.publish_slot(turn, insertion, slot)
+        self.publish_slot(turn, insertion, |range| {
+            SlotRecord::candidate(range, cell, request)
+        })
     }
 }
 

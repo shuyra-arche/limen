@@ -5,10 +5,7 @@ use super::{Error, NestId};
 pub(super) use crate::utils::index::space::RegionStorage;
 use crate::utils::{
     identity::treaty::{Key, ReserveError},
-    index::{
-        Insertion,
-        space::{Ranged, Space},
-    },
+    index::space::{Insertion, Ranged, Space},
 };
 use limen_treaty::model::{NestAddress, NestRange};
 
@@ -62,7 +59,7 @@ impl<T: Ranged<Coordinate = NestAddress>> Regions<T> {
             .map(|(key, record)| (self.key(key), record))
     }
 
-    pub(super) fn position(&self, range: NestRange) -> Result<Insertion, Error> {
+    pub(super) fn position(&self, range: NestRange) -> Result<Insertion<NestAddress>, Error> {
         self.space.position(range).map_err(|_| Error::Conflict)
     }
 
@@ -116,7 +113,7 @@ impl<T: Ranged<Coordinate = NestAddress>> Regions<T> {
         self.space.get_mut(self.local(id)?).ok_or(Error::Gone)
     }
 
-    pub(super) fn insert(&mut self, id: Key<NestId>, position: Insertion, record: T) {
+    pub(super) fn insert(&mut self, id: Key<NestId>, position: Insertion<NestAddress>, record: T) {
         assert_eq!(*self.owner.get_or_insert(id.scope()), id.scope());
         self.space
             .publish(self.local(id).expect("original Nest"), position, record)
