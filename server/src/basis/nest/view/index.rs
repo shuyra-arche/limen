@@ -8,28 +8,14 @@ use crate::{
         pend::{Registration, UseTarget},
     },
     utils::{
-        identity::treaty::{Entry, GenerationTable, Key, ReserveError, Slot},
+        identity::treaty::{GenerationTable, Key, ReserveError, Slot, TableStorage},
         index::list::Neighbours,
     },
 };
 
 pub(in crate::basis::nest) type Views = GenerationTable<'static, (), View>;
 
-pub struct ViewStorage<const N: usize>([Entry<View>; N]);
-impl<const N: usize> ViewStorage<N> {
-    pub const fn new() -> Self {
-        Self([const { Entry::EMPTY }; N])
-    }
-
-    pub(in crate::basis::nest) fn table(&'static mut self) -> Result<Views, Error> {
-        GenerationTable::new((), &mut self.0).map_err(|_| Error::Capacity)
-    }
-}
-impl<const N: usize> Default for ViewStorage<N> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub type ViewStorage<const N: usize> = TableStorage<View, N>;
 
 impl ViewId {
     pub(in crate::basis::nest) fn prepare(

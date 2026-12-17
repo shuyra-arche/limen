@@ -60,7 +60,7 @@ enum Disposition {
     MaintainedData { care: CareBinding, data: Data },
 }
 
-pub(super) struct SlotRecord {
+pub struct SlotRecord {
     pub(super) range: PageRange,
     pub(super) cell: Cell,
     disposition: Disposition,

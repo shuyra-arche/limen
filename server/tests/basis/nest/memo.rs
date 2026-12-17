@@ -24,7 +24,7 @@ fn view() -> ViewId {
     let position = Key::new((), Slot::new(0).unwrap(), Generation::FIRST);
     let deck = DeckId::at(nest, position);
     let views = Box::leak(Box::new(ViewStorage::<1>::new()))
-        .table()
+        .table(())
         .unwrap();
     let memo = MemoId(position.in_scope(nest));
     assert_eq!(

@@ -170,7 +170,7 @@ pub(crate) enum Installation {
     Complete,
 }
 
-pub(crate) struct View {
+pub struct View {
     current: RevisionAccess,
     stage: ViewStage<Protection>,
     retirement: Option<&'static ViewRetirement>,

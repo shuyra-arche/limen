@@ -4,7 +4,7 @@ use core::{mem, num::NonZeroU32};
 
 pub(crate) use super::position::{LocalPosition, Outcome, Use};
 use super::table::State;
-pub(crate) use super::table::{Entry, GenerationTable};
+pub(crate) use super::table::{Entry, GenerationTable, TableStorage};
 
 /// A non-wrapping sequence starts at one. Retention and admission are
 /// policies of the caller, independent of this ordering.

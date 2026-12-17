@@ -18,21 +18,7 @@ impl Ranged for SlotRecord {
     }
 }
 
-pub struct SlotStorage<const CAPACITY: usize>(
-    pub(in crate::basis::flat) RegionStorage<SlotRecord, CAPACITY>,
-);
-
-impl<const CAPACITY: usize> SlotStorage<CAPACITY> {
-    pub const fn new() -> Self {
-        Self(RegionStorage::new())
-    }
-}
-
-impl<const CAPACITY: usize> Default for SlotStorage<CAPACITY> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub type SlotStorage<const N: usize> = RegionStorage<SlotRecord, N>;
 
 // The tree is unchanged between preflight and publication. Transfer removes
 // from a distinct Flat. Replacement preflights each output after the removals.

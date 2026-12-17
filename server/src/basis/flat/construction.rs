@@ -100,7 +100,7 @@ impl FlatStorage {
             slot: identity,
             generation: Generation::FIRST,
         };
-        let slots = super::Space::new(id, &mut storage.0).map_err(|_| Error::Capacity)?;
+        let slots = super::Space::new(id, storage).map_err(|_| Error::Capacity)?;
         Ok(Self {
             state: TurnLock::new(State {
                 instance: None,

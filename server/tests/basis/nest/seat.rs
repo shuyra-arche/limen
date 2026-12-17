@@ -1,5 +1,5 @@
 //! Prepared and published Seats belong to the same original Nest.
-use super::{Error, GenerationTable, MemberStorage, Seats};
+use super::{Error, MemberStorage, Seats};
 use crate::basis::{
     nest::{DeckStorage, LinkStorage, NestId, deck::Decks},
     unit::room_units,
@@ -25,7 +25,7 @@ fn both_profiles_retain_private_and_published_seats_to_their_own_exit() {
         decks.publish(id, None);
         if tracked {
             let storage = Box::leak(Box::new(MemberStorage::<2>::new()));
-            decks.seats = Seats::Tracked(GenerationTable::new((), &mut storage.0).unwrap());
+            decks.seats = Seats::Tracked(storage.table(()).unwrap());
         }
         let original = decks.seats.reserve().unwrap();
         let rollback = decks.seats.reserve().unwrap();

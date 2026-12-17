@@ -3,40 +3,16 @@ use super::{
     Boundary, ContentError, Decision, DecisionId, DecisionState, FlatId, HeldAt, Phase,
     decision::Record,
 };
-use crate::utils::identity::treaty::{Entry, GenerationTable, ReserveError};
+use crate::utils::identity::treaty::{GenerationTable, ReserveError, TableStorage};
 
 mod history;
 pub use history::{ContentHistoryCursor, ContentHistoryDiscovery};
 
-pub struct ContentStorage<const CAPACITY: usize> {
-    records: [Entry<Record>; CAPACITY],
-}
-
-impl<const CAPACITY: usize> ContentStorage<CAPACITY> {
-    pub const fn new() -> Self {
-        Self {
-            records: [const { Entry::EMPTY }; CAPACITY],
-        }
-    }
-}
-
-impl<const CAPACITY: usize> Default for ContentStorage<CAPACITY> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+/// The constructor requires at least one decision position.
+pub type ContentStorage<const N: usize> = TableStorage<Record, N>;
 
 // No private reservation or detached decision survives the Flat Turn.
 pub(in crate::basis::flat) type ContentIndex = GenerationTable<'static, FlatId, Record>;
-
-impl<const CAPACITY: usize> ContentStorage<CAPACITY> {
-    pub(super) fn table(&'static mut self, flat: FlatId) -> Result<ContentIndex, ContentError> {
-        if CAPACITY == 0 {
-            return Err(ContentError::Capacity);
-        }
-        GenerationTable::new(flat, &mut self.records).map_err(|_| ContentError::Capacity)
-    }
-}
 
 impl ContentIndex {
     // The supplied identity comes from lookup of the exact original Slot

@@ -28,7 +28,7 @@ impl fmt::Debug for UseState {
 
 /// Its identity comes from the enclosing Cell and the original table entry.
 #[derive(Debug)]
-pub(in crate::basis::cell) struct UseRecord {
+pub struct UseRecord {
     pub(super) range: ByteRange,
     pub(super) rights: Rights,
     pub(super) state: UseState,

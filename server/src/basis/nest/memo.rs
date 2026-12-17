@@ -189,7 +189,7 @@ pub struct MemoObservation {
     pub target: cell::Slice,
 }
 
-pub(crate) struct Memo {
+pub struct Memo {
     pub(super) views: Members<Slot>,
     gate: ProjectGate,
     byte_start: metal::model::ByteOffset,
@@ -300,19 +300,7 @@ impl Ranged for Memo {
     }
 }
 
-pub struct MemoStorage<const N: usize>(pub(super) RegionStorage<Memo, N>);
-
-impl<const N: usize> MemoStorage<N> {
-    pub const fn new() -> Self {
-        Self(RegionStorage::new())
-    }
-}
-
-impl<const N: usize> Default for MemoStorage<N> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub type MemoStorage<const N: usize> = RegionStorage<Memo, N>;
 
 impl super::State {
     pub(super) fn close_memo(&mut self, id: MemoId) -> Result<(), Error> {

@@ -14,17 +14,23 @@ pub(crate) trait Ranged {
 
 /// Each prepaid record supplies its own link. The tree stores no copy of
 /// the range, role, generation or authority.
-pub(crate) struct RegionStorage<T, const N: usize> {
+pub struct RegionStorage<T, const N: usize> {
     entries: [Entry<T>; N],
     links: [Link; N],
 }
 
 impl<T, const N: usize> RegionStorage<T, N> {
-    pub(crate) const fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             entries: [const { Entry::EMPTY }; N],
             links: [Link::EMPTY; N],
         }
+    }
+}
+
+impl<T, const N: usize> Default for RegionStorage<T, N> {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

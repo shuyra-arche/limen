@@ -37,7 +37,7 @@ pub(in crate::basis::nest) enum Source {
     Withdrawn,
 }
 
-pub(super) struct Span {
+pub struct Span {
     source: Source,
     memo_cursor: usize,
     range: NestRange,
@@ -70,19 +70,7 @@ impl Ranged for Span {
     }
 }
 
-pub struct SpanStorage<const N: usize>(pub(super) RegionStorage<Span, N>);
-
-impl<const N: usize> SpanStorage<N> {
-    pub const fn new() -> Self {
-        Self(RegionStorage::new())
-    }
-}
-
-impl<const N: usize> Default for SpanStorage<N> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub type SpanStorage<const N: usize> = RegionStorage<Span, N>;
 
 impl State {
     pub(super) fn prepare_span(

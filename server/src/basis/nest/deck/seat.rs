@@ -4,11 +4,13 @@ use super::super::Phase;
 use super::{DeckId, DeckLocator, NestStorage};
 use crate::{
     basis::{nest::Error, unit::UnitId},
-    utils::identity::treaty::{Entry, GenerationTable, Key, Reservation, ReserveError, Slot},
+    utils::identity::treaty::{
+        GenerationTable, Key, Reservation, ReserveError, Slot, TableStorage,
+    },
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Member {
+pub struct Member {
     // The published Seat keeps this exact Deck until Unit Ended.
     deck: Slot,
     unit: UnitId,
@@ -16,19 +18,7 @@ pub(super) struct Member {
 
 /// One record per simultaneous Unit link. Records are retired by the
 /// original Unit publication rollback or Ended commit.
-pub struct MemberStorage<const N: usize>([Entry<Member>; N]);
-
-impl<const N: usize> MemberStorage<N> {
-    pub const fn new() -> Self {
-        Self([const { Entry::EMPTY }; N])
-    }
-}
-
-impl<const N: usize> Default for MemberStorage<N> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub type MemberStorage<const N: usize> = TableStorage<Member, N>;
 
 type Members = GenerationTable<'static, (), Member>;
 
@@ -143,8 +133,7 @@ impl NestStorage {
         if state.entry.generation.is_some() || !matches!(state.decks.seats, Seats::Counted(0)) {
             return Err(Error::State);
         }
-        state.decks.seats =
-            Seats::Tracked(GenerationTable::new((), &mut storage.0).map_err(|_| Error::Capacity)?);
+        state.decks.seats = Seats::Tracked(storage.table(()).map_err(|_| Error::Capacity)?);
         Ok(())
     }
 }

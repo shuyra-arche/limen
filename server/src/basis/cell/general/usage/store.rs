@@ -1,26 +1,13 @@
 //! Prepaid positions and exact generation lookup for general Cell uses.
 use super::{GeneralUses, UseRecord};
-use crate::basis::cell::{Entry, Error, GenerationTable, Slot};
+use crate::{
+    basis::cell::{Error, Slot},
+    utils::identity::treaty::TableStorage,
+};
 
 /// Explicitly supplied general Cell access metadata, not data-page storage.
 /// It stays with the stable Cell position across instance reuse.
-pub struct UseStorage<const CAPACITY: usize> {
-    entries: [Entry<UseRecord>; CAPACITY],
-}
-
-impl<const CAPACITY: usize> UseStorage<CAPACITY> {
-    pub const fn new() -> Self {
-        Self {
-            entries: [const { Entry::EMPTY }; CAPACITY],
-        }
-    }
-}
-
-impl<const CAPACITY: usize> Default for UseStorage<CAPACITY> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub type UseStorage<const N: usize> = TableStorage<UseRecord, N>;
 
 impl GeneralUses {
     pub(in crate::basis::cell) fn new<const CAPACITY: usize>(
@@ -32,8 +19,7 @@ impl GeneralUses {
         if Slot::new(CAPACITY).is_none() {
             return Err(Error::Capacity);
         }
-        let entries =
-            GenerationTable::new((), &mut storage.entries).map_err(|_| Error::Capacity)?;
+        let entries = storage.table(()).map_err(|_| Error::Capacity)?;
         Ok(Self {
             entries,
             exclusive: false,

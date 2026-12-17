@@ -58,7 +58,7 @@ impl Decks {
             return Err(Error::Capacity);
         }
         Ok(Self {
-            records: GenerationTable::new((), &mut decks.records).map_err(|_| Error::Capacity)?,
+            records: decks.table(()).map_err(|_| Error::Capacity)?,
             cursor: 0,
             links: Slots::new(&mut links.0),
             seats: seat::Seats::Counted(0),
@@ -84,7 +84,7 @@ impl super::NestLocator<'static> {
     }
 }
 
-pub(crate) struct Deck {
+pub struct Deck {
     custody: Option<Slot>,
     gate: DeckGate,
     links: Members<Slot>,

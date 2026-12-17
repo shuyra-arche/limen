@@ -24,6 +24,30 @@ impl<T> Entry<T> {
     };
 }
 
+/// An opaque supply of empty positions. Owners expose concrete aliases
+/// whose payload type fixes which table may consume the storage. Only the
+/// owner can initialize a table or access an individual record.
+pub struct TableStorage<T, const N: usize>([Entry<T>; N]);
+
+impl<T, const N: usize> TableStorage<T, N> {
+    pub const fn new() -> Self {
+        Self([const { Entry::EMPTY }; N])
+    }
+
+    pub(crate) fn table<Scope: Copy + Eq>(
+        &mut self,
+        scope: Scope,
+    ) -> Result<GenerationTable<'_, Scope, T>, super::treaty::InitializeError> {
+        GenerationTable::new(scope, &mut self.0)
+    }
+}
+
+impl<T, const N: usize> Default for TableStorage<T, N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Fixed identity slots under the actual owner's protection. The owner retains
 /// the preparation and settlement obligations associated with linear tokens.
 pub(crate) struct GenerationTable<'storage, Scope, T> {

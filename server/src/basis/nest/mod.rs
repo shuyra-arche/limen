@@ -202,9 +202,9 @@ impl NestStorage {
         decks: &'static mut DeckStorage<C>,
         links: &'static mut LinkStorage<A>,
     ) -> Result<Self, Error> {
-        let spans = Space::new((), &mut spans.0).map_err(|_| Error::Capacity)?;
-        let memos = Space::new((), &mut memos.0).map_err(|_| Error::Capacity)?;
-        let views = views.table()?;
+        let spans = Space::new((), spans).map_err(|_| Error::Capacity)?;
+        let memos = Space::new((), memos).map_err(|_| Error::Capacity)?;
+        let views = views.table(()).map_err(|_| Error::Capacity)?;
         let decks = Decks::new(decks, links)?;
         Ok(Self {
             state: TurnLock::new(State {

@@ -63,7 +63,7 @@ enum State {
     Committed,
 }
 
-pub(in crate::basis::flat) struct Record {
+pub struct Record {
     spec: Spec,
     state: State,
 }

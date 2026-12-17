@@ -1,22 +1,8 @@
 //! Generational Deck slots and original index placement.
 use super::{Deck, DeckGate, DeckId, Decks, Error, NestId};
-use crate::utils::identity::treaty::{Entry, Key, ReserveError, Slot};
+use crate::utils::identity::treaty::{Key, ReserveError, Slot, TableStorage};
 
-pub struct DeckStorage<const N: usize> {
-    pub(super) records: [Entry<Deck>; N],
-}
-impl<const N: usize> DeckStorage<N> {
-    pub const fn new() -> Self {
-        Self {
-            records: [const { Entry::EMPTY }; N],
-        }
-    }
-}
-impl<const N: usize> Default for DeckStorage<N> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub type DeckStorage<const N: usize> = TableStorage<Deck, N>;
 
 impl Decks {
     pub(super) fn next_id(&self, nest: NestId) -> Result<DeckId, Error> {
