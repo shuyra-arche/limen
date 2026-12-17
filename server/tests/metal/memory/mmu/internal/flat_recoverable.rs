@@ -81,7 +81,8 @@ fn tail_word(after_eviction: bool) -> u64 {
 
 static RECOVERY_ISSUE: RecoveryIssue = RecoveryIssue::new();
 static RECOVERY_ROLES: [RecoveryReceiver; ROLES] = [const { RecoveryReceiver::new() }; ROLES];
-static RECOVERY_RETURN: FlatRetirement = FlatRetirement::new();
+static DELETE_TARGET: RecoveryReceiver = RecoveryReceiver::new();
+static mut RECOVERY_RETURN: MaybeUninit<FlatRetirement> = MaybeUninit::uninit();
 static STAGE_RETURN: FlatRetirement = FlatRetirement::new();
 static mut SLOTS: [SlotStorage<1>; 2] = [const { SlotStorage::new() }; 2];
 static mut FLATS: [MaybeUninit<FlatStorage>; 2] = [const { MaybeUninit::uninit() }; 2];
@@ -672,7 +673,9 @@ fn publish_recovery(
         .unwrap_or_else(|(error, _)| panic!("Recoverable metadata: {error:?}"));
     let issuer = RECOVERY_ISSUE.claim(supply).unwrap();
     let recipients = RECOVERY_ROLES.each_ref().map(|slot| slot.claim().unwrap());
-    let delete_receiver = RECOVERY_RETURN.claim_recoverable().unwrap();
+    let (retirement, delete_receiver) = FlatRetirement::with_recovery(&DELETE_TARGET).unwrap();
+    // The single successful claim owns this fixture's one initialization.
+    let retirement = unsafe { &mut *(&raw mut RECOVERY_RETURN) }.write(retirement);
     let offer = pending.offer(&issuer).unwrap();
     let consents = core::array::from_fn(|position| {
         let (id, permit) = offer.terms(position).unwrap();
@@ -685,9 +688,9 @@ fn publish_recovery(
         }
     });
     let receipts = pending
-        .publish(&issuer, offer, consents, &RECOVERY_RETURN, Fast)
+        .publish(&issuer, offer, consents, retirement, Fast)
         .unwrap();
-    let (flat, delete) = RECOVERY_RETURN.resume().unwrap().unwrap();
+    let (flat, delete) = retirement.resume().unwrap().unwrap();
     let roles: [RecoveryHolding; ROLES] = core::array::from_fn(|position| {
         recipients[position]
             .read(receipts[position])
@@ -696,7 +699,7 @@ fn publish_recovery(
             .0
     });
     assert_eq!(
-        pending.publish(&issuer, offer, consents, &RECOVERY_RETURN, Fast),
+        pending.publish(&issuer, offer, consents, retirement, Fast),
         Ok(receipts)
     );
     issuer.acknowledge(offer, receipts).unwrap();

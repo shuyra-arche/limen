@@ -193,6 +193,7 @@ pub fn report() {
         "CareCopy" => flat::CareCopy,
         "CareZero" => flat::CareZero,
         "FlatRetirement" => flat::FlatRetirement,
+        "RecoveryReceiver" => flat::RecoveryReceiver,
         "FlatReturn" => flat::FlatReturn,
         "FlatDelete" => flat::FlatDelete,
         "HoldingSlot<FlatPermit>" => pend::HoldingSlot<flat::FlatPermit>,

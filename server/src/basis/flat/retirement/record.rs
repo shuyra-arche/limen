@@ -6,9 +6,10 @@ use super::super::{
     TurnMode, TurnPlan, TurnWorkspace, data::DELETE_POSITION,
 };
 use super::FlatReturn;
-use crate::basis::{cage::consent, cell::CellReturn};
-
-use crate::utils::identity::treaty::Outcome;
+use crate::{
+    basis::{cage::consent, cell::CellReturn},
+    utils::identity::treaty::Outcome,
+};
 
 // A pending binding survives loss of every caller. The original Flat alone
 // decides whether DELETE has been accepted. Only the receipt can outlive it.
@@ -27,7 +28,7 @@ impl Record {
 /// A prepaid independent DELETE position for a trusted Flat constructor.
 /// Its dedicated Cell receiver supplies one outstanding handoff at a time.
 pub struct FlatRetirement {
-    recoverable: RecoveryReceiver,
+    recoverable: Option<&'static RecoveryReceiver>,
     pub(super) record: TurnLock<Record>,
     pub(super) returning: CellReturn,
 }
@@ -35,7 +36,7 @@ pub struct FlatRetirement {
 impl FlatRetirement {
     pub const fn new() -> Self {
         Self {
-            recoverable: RecoveryReceiver::new(),
+            recoverable: None,
             record: TurnLock::new(Record::Vacant),
             returning: CellReturn::new(),
         }
@@ -68,6 +69,7 @@ impl FlatRetirement {
     ) -> FlatDelete {
         let grant = delete.map(|consent| {
             self.recoverable
+                .expect("preflighted DELETE recipient")
                 .installed(held, consent)
                 .expect("jointly published DELETE")
         });
@@ -80,14 +82,25 @@ impl FlatRetirement {
         }
     }
 
-    /// Claim the resident original DELETE receiver through its real owner.
-    /// The role cannot be released by a caller before DELETE acceptance.
-    pub fn claim_recoverable(&'static self) -> Result<RecoveryDeleteReceiver, Error> {
-        Ok(RecoveryDeleteReceiver(self.recoverable.claim()?))
+    /// Only a Recoverable publication needs a separate consent position.
+    /// Claim it here so the caller receives only the consent side and cannot
+    /// release an installed role before the independent owner accepts DELETE.
+    pub fn with_recovery(
+        target: &'static RecoveryReceiver,
+    ) -> Result<(Self, RecoveryDeleteReceiver), Error> {
+        let receiver = RecoveryDeleteReceiver(target.claim()?);
+        Ok((
+            Self {
+                recoverable: Some(target),
+                ..Self::new()
+            },
+            receiver,
+        ))
     }
 
     pub(in crate::basis::flat) fn receives_delete(&self, delete: &RecoveryConsent) -> bool {
-        self.recoverable.matches_consent(delete)
+        self.recoverable
+            .is_some_and(|target| target.matches_consent(delete))
     }
 
     pub(in crate::basis::flat) fn preflight_recovery(
@@ -123,7 +136,7 @@ impl FlatRetirement {
     }
 }
 
-/// The real resident DELETE recipient's consent-only side. The publication
+/// The resident DELETE recipient's consent-only side. The publication
 /// installs its operative holding into the retirement owner itself.
 pub struct RecoveryDeleteReceiver(consent::Receiver<FlatId, RecoveryPermit>);
 

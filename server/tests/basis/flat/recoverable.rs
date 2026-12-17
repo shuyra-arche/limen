@@ -9,10 +9,14 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
     std::thread::spawn(|| {
         crate::utils::sync::local::supply::<{ RECOVERY_ROLE_COUNT + 8 }>();
         let mode = TurnMode::Fast;
-        let owner = Box::leak(Box::new(FlatRetirement::new()));
-        let wrong_owner = Box::leak(Box::new(FlatRetirement::new()));
-        let recovery_delete = owner.claim_recoverable().unwrap();
-        let wrong_delete = wrong_owner.claim_recoverable().unwrap();
+        let target = Box::leak(Box::new(RecoveryReceiver::new()));
+        let (owner, recovery_delete) = FlatRetirement::with_recovery(target).unwrap();
+        let owner = Box::leak(Box::new(owner));
+        assert!(target.claim().is_err());
+        assert!(FlatRetirement::with_recovery(target).is_err());
+        let (wrong_owner, wrong_delete) =
+            FlatRetirement::with_recovery(Box::leak(Box::new(RecoveryReceiver::new()))).unwrap();
+        let wrong_owner = Box::leak(Box::new(wrong_owner));
         let storage = Box::leak(Box::new(SlotStorage::<2>::new()));
         let slot = Box::leak(Box::new(FlatStorage::new(storage).unwrap()));
         let content = Box::leak(Box::new(ContentStorage::<2>::new()));
@@ -52,8 +56,14 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
             pending.publish(&issuer, offer, consents, owner, mode),
             Err(Error::Scope)
         ));
+        let ordinary = Box::leak(Box::new(FlatRetirement::new()));
+        assert!(matches!(
+            pending.publish(&issuer, offer, consents, ordinary, mode),
+            Err(Error::Scope)
+        ));
         assert_eq!(offer.receipt(), Ok(None));
         assert!(owner.resume().unwrap().is_none());
+        assert!(ordinary.resume().unwrap().is_none());
         wrong_delete.withdraw(wrong).unwrap();
 
         let spare = Box::leak(Box::new(ContentStorage::<2>::new()));
@@ -416,8 +426,9 @@ fn a_short_original_root_preserves_the_entire_private_group() {
             .unwrap();
         let free = funding.records.capacity().unwrap().free;
         let offer = construction.offer(&issuer).unwrap();
-        let retirement = Box::leak(Box::new(FlatRetirement::new()));
-        let delete = retirement.claim_recoverable().unwrap();
+        let (retirement, delete) =
+            FlatRetirement::with_recovery(Box::leak(Box::new(RecoveryReceiver::new()))).unwrap();
+        let retirement = Box::leak(Box::new(retirement));
         let receivers: [_; DELETE_POSITION] = core::array::from_fn(|_| {
             Box::leak(Box::new(RecoveryReceiver::new()))
                 .claim()
