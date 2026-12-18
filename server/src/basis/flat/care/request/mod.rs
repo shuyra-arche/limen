@@ -148,10 +148,7 @@ impl CareRequest {
 }
 
 impl CareRequestId {
-    fn read(
-        self,
-        request: &Prepaid<Work, CareReceipt>,
-    ) -> Result<Use<'_, Work, CareReceipt>, Error> {
+    fn read(self, request: &Prepaid<Work, CareReceipt>) -> Result<Use<&Work, &CareReceipt>, Error> {
         request.read(self.generation()).ok_or(Error::Scope)
     }
 

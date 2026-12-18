@@ -1,7 +1,7 @@
 //! Exact cancel, completion and recovery of the original receiver positions.
 use super::{
     Access, COMPLETED, CareOutcome, CareReceiver, History, Operation, Position, Receipt,
-    Settlement, Work,
+    Settlement, Use,
 };
 use crate::basis::{
     cell::{CellLocator, UseId, care::usage},
@@ -68,7 +68,7 @@ where
         let mut pins = [const { None }; N];
         let mut plan = work.plan_with_pins(&mut pins);
         self.plan(&mut plan);
-        for registration in original.registrations.into_iter().flatten() {
+        for registration in original.state.into_iter().flatten() {
             registration.plan_retirement(&mut plan)?;
         }
         for candidate in candidates {
@@ -89,7 +89,7 @@ where
     ) -> Result<(), Error> {
         let position = self.position(held);
         if let Some(receipt) = Receipt::read(position, original.ids()) {
-            return if receipt.outcome == outcome {
+            return if receipt.state == outcome {
                 Ok(())
             } else {
                 Err(Error::Conflict)
@@ -100,13 +100,12 @@ where
         if current.sides != original.sides {
             return Err(Error::Scope);
         }
-        if current.registrations != original.registrations {
+        if current.state != original.state {
             return Err(TurnAcquireError::Busy.into());
         }
-        match (access, outcome) {
-            (Access::Prepared(_), CareOutcome::Cancelled) => {}
-            (Access::Accepted(_), CareOutcome::Completed)
-                if self.effect.load(Acquire) == COMPLETED => {}
+        match (&access.state, outcome) {
+            (Use::Pending(_), CareOutcome::Cancelled) => {}
+            (Use::Ready(_), CareOutcome::Completed) if self.effect.load(Acquire) == COMPLETED => {}
             _ => return Err(Error::Conflict),
         }
         let receiver = CareReceiver::from(self);
@@ -123,7 +122,7 @@ where
         }
         *self.position(held) = Position::Ready(Receipt {
             sides: current.sides,
-            outcome,
+            state: outcome,
         });
         Ok(())
     }
@@ -137,16 +136,18 @@ where
         held: &mut TurnAccess<'_>,
         cells: [CellLocator; N],
     ) -> Result<(), Error> {
-        let Position::Pending(Access::Prepared(work)) =
-            mem::replace(self.position(held), Position::Vacant)
+        let Position::Pending(Access {
+            sides,
+            state: Use::Pending(uses),
+        }) = mem::replace(self.position(held), Position::Vacant)
         else {
             unreachable!("preflighted prepared receiver");
         };
-        if let Err((error, uses)) = usage::cancel_all(held, cells, work.uses) {
-            *self.position(held) = Position::Pending(Access::Prepared(Work {
-                slots: work.slots,
-                uses,
-            }));
+        if let Err((error, uses)) = usage::cancel_all(held, cells, uses) {
+            *self.position(held) = Position::Pending(Access {
+                sides,
+                state: Use::Pending(uses),
+            });
             return Err(error.into());
         }
         Ok(())
@@ -161,17 +162,19 @@ where
         held: &mut TurnAccess<'_>,
         cells: [CellLocator; N],
     ) -> Result<(), Error> {
-        let Position::Pending(Access::Accepted(work)) =
-            mem::replace(self.position(held), Position::Vacant)
+        let Position::Pending(Access {
+            sides,
+            state: Use::Ready(uses),
+        }) = mem::replace(self.position(held), Position::Vacant)
         else {
             unreachable!("preflighted accepted receiver");
         };
         // Cell checks every side before returning any physical mapping.
-        if let Err((error, uses)) = unsafe { usage::finish_all(held, cells, work.uses) } {
-            *self.position(held) = Position::Pending(Access::Accepted(Work {
-                slots: work.slots,
-                uses,
-            }));
+        if let Err((error, uses)) = unsafe { usage::finish_all(held, cells, uses) } {
+            *self.position(held) = Position::Pending(Access {
+                sides,
+                state: Use::Ready(uses),
+            });
             return Err(error.into());
         }
         Ok(())
@@ -185,7 +188,7 @@ where
         let original = self.position.acquire(|position| {
             if let Position::Ready(receipt) = position {
                 return if receipt.sides.iter().any(|side| side.access() == access) {
-                    Ok(Err(receipt.outcome))
+                    Ok(Err(receipt.state))
                 } else {
                     Err(Error::Scope)
                 };
@@ -194,7 +197,7 @@ where
             if !original.ids().contains(&access) {
                 return Err(Error::Scope);
             }
-            if original.registrations.is_some() && self.effect.load(Acquire) != COMPLETED {
+            if original.state.is_some() && self.effect.load(Acquire) != COMPLETED {
                 return Err(TurnAcquireError::Busy.into());
             }
             Ok(Ok(original))
@@ -203,7 +206,7 @@ where
             Ok(original) => original,
             Err(outcome) => return Ok(outcome),
         };
-        let outcome = match original.registrations {
+        let outcome = match original.state {
             None => CareOutcome::Cancelled,
             Some(_) => CareOutcome::Completed,
         };

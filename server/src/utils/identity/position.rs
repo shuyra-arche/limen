@@ -83,11 +83,12 @@ pub(crate) enum Outcome<P, R, D = Infallible> {
     Closing(D),
 }
 
-/// A scoped use cannot escape its owner's protection. Longer uses are
-/// admitted and settled by their actual owner (e.g. an occupied return).
-pub(crate) enum Use<'a, P, R> {
-    Pending(&'a P),
-    Ready(&'a R),
+/// An occupied position is either pending or ready. An observer gets
+/// only borrows scoped to the owner's protection. A material owner can
+/// instead move the original values through this same choice.
+pub(crate) enum Use<P, R> {
+    Pending(P),
+    Ready(R),
 }
 
 impl<P, R, D> Outcome<P, R, D> {
@@ -116,7 +117,7 @@ impl<P, R, D> Outcome<P, R, D> {
         }
     }
 
-    pub(crate) fn use_result(&self) -> Option<Use<'_, P, R>> {
+    pub(crate) fn use_result(&self) -> Option<Use<&P, &R>> {
         match self {
             Self::Pending(p) => Some(Use::Pending(p)),
             Self::Ready(r) => Some(Use::Ready(r)),

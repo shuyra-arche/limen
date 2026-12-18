@@ -119,7 +119,7 @@ impl<P, R> Prepaid<P, R> {
         Some((self.generation.expect("published work"), work))
     }
 
-    pub(super) fn read(&self, generation: Generation) -> Option<Use<'_, P, R>> {
+    pub(super) fn read(&self, generation: Generation) -> Option<Use<&P, &R>> {
         if self.generation != Some(generation) {
             return None;
         }

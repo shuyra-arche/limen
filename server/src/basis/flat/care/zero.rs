@@ -160,7 +160,7 @@ impl Flat {
             return Err(Error::Scope);
         }
         receiver.settle::<5>([access], outcome, mode, |[side]| {
-            side.slot == expected && side.round == id
+            side.slot == expected && side.physical.0 == id
         })
     }
 }
