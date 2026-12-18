@@ -294,6 +294,15 @@ the prepaid position. Failed cancellation retains the remaining native
 claims there. Joint admission replaces the request with the original ViewId.
 An idle device can instead keep the exclusive borrow from capacity check
 through joint publication, so rejection leaves its position vacant.
+The provider returns the actual slot at the handoff. A deferred
+activation must keep one. A completed idle publication also supplies one,
+while a fixed mapping completes without any leaf slot.
+
+The permanent CPU owner keeps a private position in its borrow of the
+effect table. Temporary device borrows pay for no private position.
+After cancellation stalls the provider can still be withdrawing a
+different published View. Either can finish first. New preparations
+stay blocked until both obligations end.
 
 An editor verifies the slot and ViewId and borrows the native material in
 place. The retained slot and edit direction survive a pending or failed

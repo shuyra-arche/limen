@@ -266,34 +266,35 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         // in for the original Cell and access generations.
         {
             use crate::{basis::nest, cross::custody::effect::EffectStorage};
-            let mut supply = EffectStorage::<u64, 1>::new();
+            let mut owner = Box::leak(Box::new(EffectStorage::<u64, 1>::new())).bind();
             let local = {
-                let mut effects = supply.borrow();
+                let effects = &mut owner;
                 let local = effects.vacant().unwrap();
                 effects.stage(local, current, 5);
-                let interrupted = effects.cancel(local, |native| {
+                let interrupted = effects.cancel(|native| {
                     *native = 7;
                     Err(nest::Error::Busy)
                 });
                 assert_eq!(interrupted, Err(nest::Error::Busy));
                 local
             };
-            let mut effects = supply.borrow();
+            let effects = &mut owner;
+            assert!(effects.has_preparation());
             assert_eq!(effects.vacant(), Err(nest::Error::Capacity));
-            assert_eq!(effects.staged(local, original), Err(nest::Error::Scope));
-            assert_eq!(effects.staged(local, current), Ok(&7));
+            assert_eq!(effects.staged(original), Err(nest::Error::Scope));
+            assert_eq!(effects.staged(current), Ok(&7));
             effects
-                .cancel(local, |native| {
+                .cancel(|native| {
                     assert_eq!(*native, 7);
                     Ok(())
                 })
                 .unwrap();
             assert_eq!(
-                effects.cancel(local, |_| panic!("already cancelled")),
+                effects.cancel(|_| panic!("already cancelled")),
                 Err(nest::Error::State)
             );
             assert_eq!(effects.vacant(), Ok(local));
-            assert_eq!(effects.staged(local, current), Err(nest::Error::Scope));
+            assert_eq!(effects.staged(current), Err(nest::Error::Scope));
         }
         // Hold either the local key or the enclosing instance fixed. Neither
         // an obsolete generation nor another Cell may resolve or cancel it.
@@ -344,6 +345,100 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
     })
     .join()
     .unwrap();
+}
+
+// This exercises the effect positions, not an actual hardware mapping.
+// Keep two real access generations alive while the two native obligations
+// make independent progress in the same prepaid storage.
+#[test]
+fn failed_cancellation_and_withdrawal_keep_distinct_effect_slots() {
+    use crate::{
+        basis::nest::{self, DeckId, NestId, ViewId, view::EffectPosition},
+        cross::custody::effect::EffectStorage,
+        utils::identity::treaty::Key,
+    };
+    crate::utils::sync::local::supply::<8>();
+    let allowance = cell_allowance();
+    let before = allowance.balance().unwrap();
+    let funding = fund_pend_pool();
+    let a = Fixture::publish(ordinary_slot(), &allowance);
+    let b = Fixture::publish(ordinary_slot(), &allowance);
+    let left = a.grant(funding.supply);
+    let right = b.grant(funding.supply);
+    let prepare = |fixture: &Fixture, grant| {
+        let receiver = Box::leak(Box::new(UseReceiver::new()));
+        let use_id = receiver
+            .prepare(
+                grant,
+                ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap(),
+                UseRequest::for_direct_bytes(fixture.consumer, Rights::READ),
+                TurnMode::Fast,
+            )
+            .unwrap();
+        (&*receiver, use_id)
+    };
+    let (first, earlier) = prepare(&a, left.1);
+    let (second, current) = prepare(&b, right.1);
+    let key = Key::new((), Slot::new(0).unwrap(), Generation::FIRST);
+    let view = ViewId::at(DeckId::at(NestId::unused(), key), (key, key));
+    for private_first in [false, true] {
+        let mut effects = Box::leak(Box::new(EffectStorage::<u64, 2>::new())).bind();
+        let local = effects.free_effect().unwrap();
+        effects.stage(local, earlier, 10);
+        let ticket = EffectPosition {
+            slot: effects.accept(earlier, view),
+            view,
+        };
+        assert_eq!(ticket.slot, local);
+        assert!(!effects.has_preparation());
+        let pending = effects.free_effect().unwrap();
+        assert_ne!(pending, local);
+        effects.stage(pending, current, 20);
+        assert_eq!(
+            effects.cancel(|native| {
+                *native += 1;
+                Err(nest::Error::Busy)
+            }),
+            Err(nest::Error::Busy)
+        );
+        effects.begin_edit(ticket).unwrap();
+        effects.require_removal(ticket);
+        *effects.editing_mut(ticket) += 2;
+        assert_eq!(effects.vacant(), Err(nest::Error::Capacity));
+        assert_eq!(effects.free_effect(), Err(nest::Error::Busy));
+        assert_eq!(effects.staged(earlier), Err(nest::Error::Scope));
+        assert_eq!(effects.staged(current), Ok(&21));
+        assert_eq!(effects.retained(ticket), Ok(&12));
+        let finish = |native: &mut u64| {
+            assert_eq!(*native, 21);
+            Ok(())
+        };
+        if private_first {
+            effects.cancel(finish).unwrap();
+            assert_eq!(effects.vacant(), Ok(pending));
+            assert_eq!(effects.free_effect(), Err(nest::Error::Busy));
+            assert!(effects.removing(view));
+            assert_eq!(effects.retained(ticket), Ok(&12));
+            effects.settle(ticket);
+        } else {
+            effects.settle(ticket);
+            assert_eq!(effects.vacant(), Ok(local));
+            assert_eq!(effects.free_effect(), Err(nest::Error::Busy));
+            assert_eq!(effects.staged(current), Ok(&21));
+            effects.cancel(finish).unwrap();
+        }
+        assert_eq!(effects.free_effect(), Ok(local));
+        assert!(!effects.has_preparation());
+        assert_eq!(effects.editing(), None);
+        assert_eq!(effects.staged(current), Err(nest::Error::Scope));
+        assert_eq!(effects.retained(ticket), Err(nest::Error::State));
+    }
+    first.cancel(earlier, TurnMode::Fast).unwrap();
+    second.cancel(current, TurnMode::Fast).unwrap();
+    a.finish(&[left]);
+    b.finish(&[right]);
+    funding.finish();
+    assert_eq!(allowance.balance(), Ok(before));
 }
 
 #[test]

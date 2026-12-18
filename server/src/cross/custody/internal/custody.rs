@@ -256,7 +256,7 @@ impl AdmittedUsage {
             self.position,
             Material {
                 root,
-                work: Work::with_effects(effects),
+                work: effects.bind(),
                 source: self.source,
                 retired: false,
             },

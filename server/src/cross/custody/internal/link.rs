@@ -839,7 +839,7 @@ impl DeckSlot {
             resident: RefCell::new(Resident {
                 control,
                 owner: None,
-                work: Work::with_effects(effects),
+                work: effects.bind(),
             }),
         }
     }

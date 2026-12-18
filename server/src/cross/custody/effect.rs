@@ -44,6 +44,17 @@ impl<T, const N: usize> EffectStorage<T, N> {
         Effects {
             slots: &mut self.slots,
             editing: &mut self.editing,
+            prepared: (),
+        }
+    }
+
+    /// A private preparation survives the call that staged it. Keep its
+    /// position with the permanent owner, never in a temporary borrow.
+    pub(crate) fn bind(&'static mut self) -> Effects<'static, T, Option<Slot>> {
+        Effects {
+            slots: &mut self.slots,
+            editing: &mut self.editing,
+            prepared: None,
         }
     }
 
@@ -59,9 +70,10 @@ impl<T, const N: usize> Default for EffectStorage<T, N> {
     }
 }
 
-pub(crate) struct Effects<'a, T> {
+pub(crate) struct Effects<'a, T, Private = ()> {
     slots: &'a mut [EffectSlot<T>],
     editing: &'a mut Option<Edit>,
+    prepared: Private,
 }
 
 impl<T> EffectSlot<T> {
@@ -77,7 +89,7 @@ impl<T> EffectSlot<T> {
     }
 }
 
-impl<T> Effects<'_, T> {
+impl<T, Private> Effects<'_, T, Private> {
     pub(crate) fn editing(&self) -> Option<EffectPosition> {
         let slot = self.editing.map(Edit::slot)?;
         let view = self.slots[slot.index()].original().expect("retained edit");
@@ -101,15 +113,41 @@ impl<T> Effects<'_, T> {
             .ok_or(Error::Capacity)
     }
 
+    pub(crate) fn is_editing(&self) -> bool {
+        self.editing.is_some()
+    }
+
+    pub(crate) fn editing_view(&self) -> Option<ViewId> {
+        self.editing().map(|ticket| ticket.view)
+    }
+}
+
+// A failed private cancellation can coexist with withdrawal of a different,
+// published View. They share the positions, never the selected slot.
+impl<T> Effects<'static, T, Option<Slot>> {
+    pub(crate) fn has_preparation(&self) -> bool {
+        self.prepared.is_some()
+    }
+
+    pub(crate) fn free_effect(&self) -> Result<Slot, Error> {
+        if self.has_preparation() || self.is_editing() {
+            return Err(Error::Busy);
+        }
+        self.vacant()
+    }
+
     /// The owner checks capacity before native preparation and keeps its
     /// exclusive borrow. A failed preparation never occupies this position.
     pub(crate) fn stage(&mut self, slot: Slot, request: UseId, native: T) {
         let position = &mut self.slots[slot.index()];
+        assert!(self.prepared.is_none());
         assert!(matches!(position, EffectSlot::Vacant));
         *position = EffectSlot::Pending((request, native));
+        self.prepared = Some(slot);
     }
 
-    pub(crate) fn staged(&self, slot: Slot, request: UseId) -> Result<&T, Error> {
+    pub(crate) fn staged(&self, request: UseId) -> Result<&T, Error> {
+        let slot = self.prepared.ok_or(Error::Scope)?;
         match self.slots[slot.index()].pending() {
             Some((original, native)) if *original == request => Ok(native),
             _ => Err(Error::Scope),
@@ -120,19 +158,21 @@ impl<T> Effects<'_, T> {
     /// step retains the exact request and any native progress already made.
     pub(crate) fn cancel(
         &mut self,
-        slot: Slot,
         cleanup: impl FnOnce(&mut T) -> Result<(), Error>,
     ) -> Result<(), Error> {
+        let slot = self.prepared.ok_or(Error::State)?;
         let position = &mut self.slots[slot.index()];
         let EffectSlot::Pending((_, native)) = position else {
             return Err(Error::State);
         };
         cleanup(native)?;
         *position = EffectSlot::Vacant;
+        self.prepared = None;
         Ok(())
     }
 
-    pub(crate) fn accept(&mut self, slot: Slot, request: UseId, view: ViewId) -> Slot {
+    pub(crate) fn accept(&mut self, request: UseId, view: ViewId) -> Slot {
+        let slot = self.prepared.expect("private native preparation");
         let position = &mut self.slots[slot.index()];
         assert!(
             position
@@ -144,9 +184,12 @@ impl<T> Effects<'_, T> {
             unreachable!("checked private preparation");
         };
         *position = EffectSlot::Ready((view, native));
+        self.prepared = None;
         slot
     }
+}
 
+impl<T, Private> Effects<'_, T, Private> {
     /// An idle device publishes its first native material directly in the
     /// same joint operation that accepts the physical and logical inputs.
     pub(crate) fn publish(&mut self, slot: Slot, view: ViewId, native: T) -> Slot {

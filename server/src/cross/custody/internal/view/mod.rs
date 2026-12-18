@@ -39,51 +39,9 @@ use {
 
 pub type Effects<const N: usize> = EffectStorage<Translation<CellPage>, N>;
 
-/// The exact native owner retains failed preparations and every in-flight edit.
-/// The prepaid storage retains its edit position between individual polls.
-pub(crate) struct Work {
-    effects: BorrowedEffects<'static, Translation<CellPage>>,
-    prepared: Option<Slot>,
-}
-
-impl Work {
-    pub(crate) fn with_effects<const E: usize>(effects: &'static mut Effects<E>) -> Self {
-        Self {
-            effects: effects.borrow(),
-            prepared: None,
-        }
-    }
-
-    pub(crate) fn has_preparation(&self) -> bool {
-        self.prepared.is_some()
-    }
-    pub(crate) fn is_editing(&self) -> bool {
-        self.effects.editing().is_some()
-    }
-    pub(crate) fn editing_view(&self) -> Option<ViewId> {
-        self.effects.editing().map(|ticket| ticket.view)
-    }
-
-    fn free_effect(&self) -> Result<Slot, Error> {
-        if self.has_preparation() || self.is_editing() {
-            return Err(Error::Busy);
-        }
-        self.effects.vacant()
-    }
-
-    fn prepare(&mut self, slot: Slot, access: UseId, native: Translation<CellPage>) {
-        assert!(self.prepared.is_none());
-        self.effects.stage(slot, access, native);
-        self.prepared = Some(slot);
-    }
-
-    fn publish_effect(&mut self, slot: Slot, access: UseId, id: ViewId) -> Slot {
-        assert_eq!(self.prepared, Some(slot));
-        let published = self.effects.accept(slot, access, id);
-        self.prepared = None;
-        published
-    }
-}
+/// The permanent CPU owner also pays for the original private position.
+/// Temporary device borrows use the same effect operations without it.
+pub(crate) type Work = BorrowedEffects<'static, Translation<CellPage>, Option<Slot>>;
 
 fn leaf(rights: Rights) -> Result<LeafAccess, cell::Error> {
     match rights {
@@ -221,9 +179,7 @@ impl Custody<'_, '_> {
                 {
                     return Err(Error::State);
                 }
-                let effect = work
-                    .effects
-                    .retained(original.view().effect_position(id)?)?;
+                let effect = work.retained(original.view().effect_position(id)?)?;
                 if effect.phase() != TranslationPhase::Active
                     || crate::basis::nest::logical_range(effect.range()) != original.range
                     || effect.access() != LeafAccess::ReadWrite
@@ -330,7 +286,7 @@ impl Editor<'_, '_, '_> {
         let translation = self
             .prepare_native(address, physical, input.leaf, input.privilege, mode)
             .map_err(Error::Table)?;
-        self.work.prepare(slot, input.access.id(), translation);
+        self.work.stage(slot, input.access.id(), translation);
         Ok(())
     }
 
@@ -365,7 +321,9 @@ impl Editor<'_, '_, '_> {
     ) -> Result<ViewId, Error> {
         let binding = self.binding;
         let input = &candidate.access;
-        let effect = self.work.prepared.ok_or(Error::State)?;
+        if !self.work.has_preparation() {
+            return Err(Error::State);
+        }
         let root = &*self.root;
         let work = &mut *self.work;
         crate::cross::custody::view::publish_map(
@@ -393,7 +351,7 @@ impl Editor<'_, '_, '_> {
                         .range;
                     source.validate(held, interval, candidate.range, input.slice())?;
                 }
-                let translation = work.effects.staged(effect, input.id())?;
+                let translation = work.staged(input.id())?;
                 if translation.phase() != TranslationPhase::Prepared
                     || translation.physical() != input.physical()
                     || crate::basis::nest::logical_range(translation.range()) != candidate.range
@@ -404,9 +362,7 @@ impl Editor<'_, '_, '_> {
                 }
                 Ok(work)
             },
-            |work, id, _| {
-                core::ops::ControlFlow::Break(work.publish_effect(effect, input.id(), id))
-            },
+            |work, id, _| core::ops::ControlFlow::Break(work.accept(input.id(), id)),
         )
     }
 
@@ -460,7 +416,7 @@ impl<'a, 'control, 'scope> Editor<'a, 'control, 'scope> {
     }
 
     pub(crate) fn has_preparation(&self) -> bool {
-        self.work.prepared.is_some()
+        self.work.has_preparation()
     }
 
     pub(crate) fn editing_view(&self) -> Option<ViewId> {
@@ -512,8 +468,8 @@ impl Custody<'_, '_> {
 
 impl Editor<'_, '_, '_> {
     pub(crate) fn cancel_preparation(&mut self, mode: TurnMode) -> Result<(), Error> {
-        if let Some(slot) = self.work.prepared {
-            self.work.effects.cancel(slot, |translation| {
+        if self.work.has_preparation() {
+            self.work.cancel(|translation| {
                 assert!(matches!(
                     translation.phase(),
                     TranslationPhase::Prepared | TranslationPhase::Removing
@@ -526,7 +482,6 @@ impl Editor<'_, '_, '_> {
                 }
                 Ok(())
             })?;
-            self.work.prepared = None;
         }
         Ok(())
     }
@@ -630,7 +585,7 @@ impl Editor<'_, '_, '_> {
                 mode,
             )
             .map_err(Error::Table)?;
-        self.work.prepare(effect, input.id(), translation);
+        self.work.stage(effect, input.id(), translation);
         let result = plan
             .acquire(mode, |held| {
                 let root = &*self.root;
@@ -647,7 +602,7 @@ impl Editor<'_, '_, '_> {
                     held,
                     |held| {
                         root.installed().ok_or(Error::Scope)?;
-                        let translation = work.effects.staged(effect, input.id())?;
+                        let translation = work.staged(input.id())?;
                         if crate::basis::nest::logical_range(translation.range()) != relation.range
                             || translation.physical() != physical
                             || translation.access() != leaf
@@ -678,9 +633,7 @@ impl Editor<'_, '_, '_> {
                         }
                         Ok(work)
                     },
-                    |work, id, _| {
-                        core::ops::ControlFlow::Break(work.publish_effect(effect, input.id(), id))
-                    },
+                    |work, id, _| core::ops::ControlFlow::Break(work.accept(input.id(), id)),
                 )?;
                 if let Some(publish) = publish {
                     publish.record(held, id, 1);
@@ -794,7 +747,7 @@ impl Editor<'_, '_, '_> {
             state.protection_position(id, revision, qualification, rights, input.as_ref())
         })??;
         let leaf = leaf(rights).map_err(Error::Cell)?;
-        let translation = self.work.effects.retained(ticket)?;
+        let translation = self.work.retained(ticket)?;
         if crate::basis::nest::logical_range(translation.range()) != range {
             return Err(Error::Scope);
         }
@@ -819,13 +772,9 @@ impl Editor<'_, '_, '_> {
             mode,
             || {
                 self.work
-                    .effects
                     .begin_edit(ticket)
                     .expect("preflighted original effect");
-                self.work
-                    .effects
-                    .editing_mut(ticket)
-                    .begin_protection(protection);
+                self.work.editing_mut(ticket).begin_protection(protection);
             },
         )
     }
@@ -864,10 +813,7 @@ impl Editor<'_, '_, '_> {
             self.root.installed().ok_or(Error::Scope)?;
             let revision =
                 admission.with_refreshed_view(binding, held, qualification, |edit, _| {
-                    let native = self
-                        .work
-                        .effects
-                        .retained(edit.view().effect_position(id)?)?;
+                    let native = self.work.retained(edit.view().effect_position(id)?)?;
                     if edit.view().phase() != ViewPhase::Active
                         || !edit.view().rights().covers(publish.rights)
                         || native.phase() != TranslationPhase::Active
