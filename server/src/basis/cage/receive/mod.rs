@@ -4,7 +4,7 @@ use super::{BindingRef, TurnAccess};
 use super::{
     CageId, CageLocator, CageOwner, Error, Generation, LocalHandle, SUPPLIED_HANDLES, State, pend,
 };
-use crate::utils::identity::treaty::{LocalPosition, Outcome, Use};
+use crate::utils::identity::treaty::{Key, LocalPosition, Outcome, Use};
 
 pub mod consent;
 mod copy;
@@ -154,7 +154,7 @@ impl ReceiveState {
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Audience {
     Owner,
-    Binding(super::binding::LocalBinding),
+    Binding(Key<()>),
 }
 
 pub(super) type ReceivePosition = LocalPosition<ReceiveState, Audience>;

@@ -513,7 +513,7 @@ fn an_exhausted_handle_group_is_not_a_temporary_capacity_failure() {
 
 #[test]
 fn the_original_segment_changes_capacity_but_not_retired_generations() {
-    use super::{Generation, binding::BindingPosition};
+    use super::Generation;
     use crate::basis::pend::HoldingPosition;
     use crate::utils::allocator::with_cage_segment_pool;
 
@@ -555,7 +555,7 @@ fn the_original_segment_changes_capacity_but_not_retired_generations() {
                     receive.generation = Some(Generation::LAST);
                 }
                 for binding in state.binding_positions() {
-                    *binding = BindingPosition::Vacant(Some(Generation::LAST));
+                    *binding = Some(Generation::LAST);
                 }
                 assert_eq!(
                     cage.allocate_binding(state).err(),

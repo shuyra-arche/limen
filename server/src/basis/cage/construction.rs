@@ -104,7 +104,7 @@ impl PreparedCage {
             }
             CageTarget::Fresh(_) => {
                 let state = self.private(held);
-                assert_eq!(state.positions.bindings, 1);
+                assert_eq!(state.positions.bindings(), 1);
                 self.reference
                     .storage
                     .open_prepared(state, self.reference.generation);
@@ -118,7 +118,7 @@ impl PreparedCage {
     pub(crate) fn cancel(self, held: &mut TurnAccess<'_>) {
         if let CageTarget::Fresh(_) = self.target {
             let state = self.private(held);
-            assert_eq!(state.positions.bindings, 0);
+            assert_eq!(state.positions.bindings(), 0);
             state.cancel_prepared(self.reference.generation);
         }
         drop(self.retention);

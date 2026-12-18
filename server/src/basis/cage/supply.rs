@@ -5,9 +5,8 @@ use core::ptr;
 use crate::utils::allocator::treaty::pool::{self, Occupied, Pool};
 
 use super::{
-    BINDINGS, CageLocator, CageOwner, CloseProgress, Error, HANDLES, RECEIVES, ReceiveState,
-    SUPPLIED_BINDINGS, SUPPLIED_HANDLES, SUPPLIED_RECEIVES, TurnMode, TurnWorkspace,
-    binding::BindingPosition,
+    BINDINGS, CageLocator, CageOwner, CloseProgress, Error, Generation, HANDLES, RECEIVES,
+    ReceiveState, SUPPLIED_BINDINGS, SUPPLIED_HANDLES, SUPPLIED_RECEIVES, TurnMode, TurnWorkspace,
     receive::{Audience, ReceivePosition},
     wire::WirePosition,
 };
@@ -15,7 +14,7 @@ use super::{
 use crate::basis::pend::HoldingPosition;
 
 pub(super) struct Tables<const H: usize, const R: usize, const B: usize> {
-    pub(super) binding_slots: [BindingPosition; B],
+    pub(super) binding_slots: [Option<Generation>; B],
     pub(super) handles: [HoldingPosition; H],
     pub(super) wire: [Option<WirePosition>; H],
     pub(super) receives: [ReceivePosition; R],
@@ -23,7 +22,7 @@ pub(super) struct Tables<const H: usize, const R: usize, const B: usize> {
 
 impl<const H: usize, const R: usize, const B: usize> Tables<H, R, B> {
     const EMPTY: Self = Self {
-        binding_slots: [const { BindingPosition::Vacant(None) }; B],
+        binding_slots: [None; B],
         handles: [const { HoldingPosition::EMPTY }; H],
         wire: [None; H],
         receives: [const {
@@ -36,17 +35,23 @@ impl<const H: usize, const R: usize, const B: usize> Tables<H, R, B> {
     };
 }
 
-/// Keep the resident positions and actual extension together. Binding
-/// accounting belongs to these positions, not to the namespace lifecycle.
+// Bindings have no payload. Keep their original generations in the
+// supplying table and the occupied set in one word. Its population is
+// the exact number of bindings, including those in the extension.
+const _: () = assert!(BINDINGS + SUPPLIED_BINDINGS <= u32::BITS as usize);
 pub(super) struct Positions {
-    pub(super) bindings: usize,
+    pub(super) bound: u32,
     pub(super) resident: Tables<HANDLES, RECEIVES, BINDINGS>,
     pub(super) supplied: Option<Occupied<'static, 'static, Segment>>,
 }
 
 impl Positions {
+    pub(super) fn bindings(&self) -> usize {
+        self.bound.count_ones() as usize
+    }
+
     pub(super) const EMPTY: Self = Self {
-        bindings: 0,
+        bound: 0,
         resident: Tables::EMPTY,
         supplied: None,
     };
@@ -114,7 +119,7 @@ impl CageLocator {
                     .receives
                     .iter()
                     .any(|slot| !matches!(slot.state, ReceiveState::Vacant))
-                || segment.binding_slots.iter().any(|slot| slot.is_bound())
+                || state.positions.bound >> BINDINGS != 0
             {
                 return Err(Error::References);
             }

@@ -240,7 +240,7 @@ impl CageLocator {
         self.storage.state.acquire(|state| {
             self.check(state)?;
             Ok((
-                state.positions.bindings,
+                state.positions.bindings(),
                 self.storage.borrows.load(Ordering::Acquire),
             ))
         })?
@@ -388,7 +388,7 @@ impl State {
             return Ok(CloseStep::Pending);
         }
         if self.retire_abandoned_receive()
-            || self.positions.bindings != 0
+            || self.positions.bindings() != 0
             || reference.storage.borrows.load(Ordering::Acquire) != 0
         {
             return Ok(CloseStep::Pending);
