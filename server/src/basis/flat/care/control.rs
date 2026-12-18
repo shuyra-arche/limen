@@ -12,23 +12,23 @@ use super::super::{
 };
 use super::CareRequestId;
 
-/// A consent must still find the original successor when the proposer is
-/// gone. Neither observation can operate or reinstall a holding.
+// The same two origins can be used with an observation or actual
+// operating credentials. Neither reference can reinstall a holding.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) enum Successor {
-    Ordinary(HoldingAccess<FlatPermit, Observe>),
-    Recovery(RecoveryReference),
+pub(super) enum Authority<Ordinary, Recovery> {
+    Ordinary(Ordinary),
+    Recovery(Recovery),
 }
 
-/// Only an actual holder can offer, accept, take over or authorize an effect.
-#[derive(Clone, Copy)]
-enum Authority {
-    Ordinary(HoldingAccess<FlatPermit>),
-    Recovery(RecoveryHolding, IssueId, HoldingIdentity),
-}
+/// A consent must still find the original successor after proposer exit.
+pub(super) type Successor = Authority<HoldingAccess<FlatPermit, Observe>, RecoveryReference>;
 
+/// Only an actual holder can offer, accept, take over or authorize an
+/// effect. Recovery also checks its founding issue and installation.
 #[derive(Clone, Copy)]
-pub struct CareControl(Authority);
+pub struct CareControl(
+    Authority<HoldingAccess<FlatPermit>, (RecoveryHolding, IssueId, HoldingIdentity)>,
+);
 
 impl From<HoldingAccess<FlatPermit>> for CareControl {
     fn from(holding: HoldingAccess<FlatPermit>) -> Self {
@@ -52,27 +52,27 @@ impl CareControl {
         issue: IssueId,
     ) -> Result<Self, Error> {
         let identity = holding.holding_identity(held, issue, flat)?;
-        Ok(Self(Authority::Recovery(holding, issue, identity)))
+        Ok(Self(Authority::Recovery((holding, issue, identity))))
     }
 
     pub(in crate::basis::flat) fn identity(self) -> HoldingIdentity {
         match self.0 {
             Authority::Ordinary(holding) => holding.identity(),
-            Authority::Recovery(_, _, identity) => identity,
+            Authority::Recovery((_, _, identity)) => identity,
         }
     }
 
     pub(super) fn successor(self) -> Successor {
         match self.0 {
             Authority::Ordinary(holding) => Successor::Ordinary(holding.reference()),
-            Authority::Recovery(holding, ..) => Successor::Recovery(holding.reference()),
+            Authority::Recovery((holding, ..)) => Successor::Recovery(holding.reference()),
         }
     }
 
     pub fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         match self.0 {
             Authority::Ordinary(holding) => holding.plan(plan)?,
-            Authority::Recovery(holding, ..) => holding.plan(plan)?,
+            Authority::Recovery((holding, ..)) => holding.plan(plan)?,
         }
         Ok(())
     }
@@ -139,7 +139,7 @@ impl Flat {
             Authority::Ordinary(holding) => {
                 self.check_right(held, expected, holding.reference(), FlatRight::Maintain)
             }
-            Authority::Recovery(holding, issue, _) => {
+            Authority::Recovery((holding, issue, _)) => {
                 self.check_recovery_maintenance_access_locked(held, expected, &holding, issue)
             }
         }

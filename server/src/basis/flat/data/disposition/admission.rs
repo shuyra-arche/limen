@@ -121,10 +121,8 @@ impl Flat {
                     self.plan_content_exit(held, cell, boundary, decision, evidence, None)?;
                 let exit = self.check_controlled_exit(
                     held,
-                    boundary.held,
                     cell,
-                    boundary.maintenance,
-                    boundary.after,
+                    boundary,
                     ticket,
                     control,
                     commit.result(),

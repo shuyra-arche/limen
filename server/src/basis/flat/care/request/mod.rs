@@ -2,7 +2,7 @@
 
 use crate::{
     basis::{
-        cell::{CareId, CareMode, CarePhase, UseCursor, UseId},
+        cell::{CareId, CareMode, CarePhase, CellLocator, UseCursor, UseId},
         pend::HoldingIdentity,
     },
     utils::{
@@ -39,20 +39,21 @@ pub struct Active {
     takeover: Outcome<Successor, ()>,
 }
 
-impl<'held> super::BoundRequest<'held> {
+impl super::CareBinding {
     /// The original Slot and the acting successor have been checked.
     /// A rejected physical handoff leaves the consent pending.
     pub(super) fn takeover(
         self,
-        held: &mut TurnAccess<'held>,
+        held: &mut TurnAccess<'_>,
+        cell: CellLocator,
+        round: CareId,
         successor: super::CareControl,
     ) -> Result<(), Error> {
-        if self.active.takeover.pending() != Some(&successor.successor()) {
+        let ticket = self.request();
+        if ticket.active(held, round)?.takeover.pending() != Some(&successor.successor()) {
             return Err(Error::Scope);
         }
-        self.cell
-            .takeover_maintenance(held, self.active.round, successor.identity())?;
-        let ticket = self.binding.request;
+        cell.takeover_maintenance(held, round, successor.identity())?;
         let Work::Active(active) = ticket.position(held).work_mut(ticket.generation()) else {
             unreachable!("checked active request");
         };
@@ -62,12 +63,12 @@ impl<'held> super::BoundRequest<'held> {
 }
 
 impl Active {
-    fn taken_over(self) -> bool {
+    fn taken_over(&self) -> bool {
         matches!(self.takeover, Outcome::Ready(()))
     }
 
     pub(super) fn receipt(
-        self,
+        &self,
         held: HeldAt,
         after: Option<UseId>,
         result: CareResult,
@@ -220,9 +221,13 @@ impl CareRequestId {
         );
     }
 
-    pub(super) fn active(self, held: &mut TurnAccess<'_>, round: CareId) -> Result<Active, Error> {
+    pub(super) fn active<'a>(
+        self,
+        held: &'a mut TurnAccess<'_>,
+        round: CareId,
+    ) -> Result<&'a Active, Error> {
         match self.read(self.position(held))? {
-            Use::Pending(Work::Active(active)) if active.round == round => Ok(*active),
+            Use::Pending(Work::Active(active)) if active.round == round => Ok(active),
             _ => Err(Error::Scope),
         }
     }

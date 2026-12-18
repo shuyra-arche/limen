@@ -7,7 +7,7 @@ use {
     metal::model::PhysicalAddress,
 };
 
-use super::{CareRequestId, FlatId, result::replay_attempt};
+use super::{CareRequestId, FlatId, data::Boundary, result::replay_attempt};
 use super::{
     Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingAccess, SlotObservation, TurnAccess,
     TurnLock, TurnMode, TurnPlan, TurnWorkspace,
@@ -36,6 +36,14 @@ pub type ConversionSource = Input<HeldAt, UseId, HoldingAccess<FlatPermit>>;
 type RecordedInput = Input<(PageOffset, Key<()>), Key<()>, HoldingIdentity>;
 
 impl ConversionSource {
+    fn boundary(&self) -> Boundary {
+        Boundary {
+            held: self.held,
+            maintenance: self.round,
+            after: self.after,
+        }
+    }
+
     fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.request.plan(plan);
         Ok(self.control.plan(plan)?)
@@ -319,10 +327,8 @@ impl Flat {
                     state.check_replacement([source.held], ranges)?;
                     let exit = self.check_controlled_exit(
                         held,
-                        source.held,
                         cell,
-                        source.round,
-                        source.after,
+                        source.boundary(),
                         source.request,
                         source.control.into(),
                         super::CareResult::Converted,
@@ -468,10 +474,8 @@ impl Flat {
                     for (index, source) in sources.iter().enumerate() {
                         exits[index] = Some(self.check_controlled_exit(
                             held,
-                            source.held,
                             cells[index],
-                            source.round,
-                            source.after,
+                            source.boundary(),
                             source.request,
                             source.control.into(),
                             super::CareResult::Converted,

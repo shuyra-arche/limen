@@ -1,7 +1,7 @@
 //! Ordinary Slot maintenance admission, control and release.
 use super::{
-    CareId, CareMode, CareRequest, CareRequestId, CareResult, Error, Flat, FlatPermit, FlatRight,
-    HeldAt, PAIR_MAINTENANCE_TURNS, Successor, control,
+    Boundary, CareId, CareMode, CareRequest, CareRequestId, CareResult, Error, Flat, FlatPermit,
+    FlatRight, HeldAt, PAIR_MAINTENANCE_TURNS, Successor, control,
 };
 use crate::basis::{
     cell::{CellReturn, UseId},
@@ -207,10 +207,12 @@ impl Flat {
                 self.locked(held)?.admit_ordinary()?;
                 let exit = self.check_controlled_exit(
                     held,
-                    expected,
                     cell,
-                    id,
-                    after,
+                    Boundary {
+                        held: expected,
+                        maintenance: id,
+                        after,
+                    },
                     ticket,
                     current.into(),
                     CareResult::Opened,
@@ -253,10 +255,12 @@ impl Flat {
                 receiver.check_disposition(held, cell.id(), prepaid)?;
                 let exit = self.check_controlled_exit(
                     held,
-                    expected,
                     cell,
-                    id,
-                    after,
+                    Boundary {
+                        held: expected,
+                        maintenance: id,
+                        after,
+                    },
                     ticket,
                     current.into(),
                     CareResult::Released,

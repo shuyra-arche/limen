@@ -243,9 +243,14 @@ impl Flat {
             let binding = self.locked(held)?.original(at)?.care();
             match (binding, cell.current_maintenance(held)?) {
                 (None, None) => Ok(None),
-                (Some(binding), Some((round, CarePhase::Quiescent { after }))) => {
-                    Ok(Some((binding.request(), round, after)))
-                }
+                (Some(binding), Some((round, CarePhase::Quiescent { after }))) => Ok(Some((
+                    binding.request(),
+                    Boundary {
+                        held: at,
+                        maintenance: round,
+                        after,
+                    },
+                ))),
                 (Some(_), Some(_)) => Err(crate::basis::cell::Error::Access.into()),
                 _ => Err(Error::Conflict),
             }
@@ -256,7 +261,7 @@ impl Flat {
         delete.plan(&mut plan);
         let returning = candidate.returning.unwrap_or(&delete.owner.returning);
         returning.plan(&mut plan);
-        if let Some((ticket, _, _)) = maintenance {
+        if let Some((ticket, _)) = maintenance {
             ticket.plan(&mut plan);
         }
         plan.acquire(mode, |held| {
@@ -279,22 +284,17 @@ impl Flat {
             let content = match slot.publication(at.flat()) {
                 Some(_) => return Err(Error::Conflict),
                 None if state.recoverable()? => {
-                    let (_, maintenance, after) = maintenance.ok_or(Error::Conflict)?;
-                    let boundary = Boundary {
-                        held: at,
-                        maintenance,
-                        after,
-                    };
+                    let (_, boundary) = maintenance.ok_or(Error::Conflict)?;
                     let (index, content) = state.decisions_and_data(at)?;
-                    Some((boundary, content.plan_cancel(index, turn, at, boundary)?))
+                    Some(content.plan_cancel(index, turn, at, boundary)?)
                 }
                 None => None,
             };
             returning.check_disposition(held, cell.id(), prepaid)?;
-            let disposition = if let Some((ticket, round, after)) = maintenance {
-                let exit = self.check_settlement(held, at, cell, round, after, ticket, delete)?;
+            let disposition = if let Some((ticket, boundary)) = maintenance {
+                let exit = self.check_settlement(held, cell, boundary, ticket, delete)?;
                 Self::commit_cell_exit(held, cell, &exit)?;
-                let settled = content.map(|(boundary, cancellation)| {
+                let settled = content.map(|cancellation| {
                     self.locked(held)
                         .expect("original Flat still protected")
                         .finish_candidate_withdrawal(turn, boundary, cancellation)
