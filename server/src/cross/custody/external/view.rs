@@ -6,10 +6,11 @@ use crate::basis::{
     nest::{
         CustodyPosition, DeckId, DeckPermit, Error, LinkId, MemoId, NestManagement, PierId,
         ProjectRequest, Qualification, State, ViewId, ViewPhase, ViewProgress,
-        view::{Installation, ProjectPosition},
+        view::ProjectPosition,
     },
     pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
 };
+use core::ops::ControlFlow;
 use {
     crate::utils::sync::treaty::{TurnMode, TurnWorkspace},
     metal::memory::mmu::external::table::LeafAccess,
@@ -194,13 +195,12 @@ impl Custody {
                 Some(audience),
                 span,
                 custody_position,
-                Some(effect),
                 held,
                 |held| prepared.check(held).map_err(Error::Table),
                 |checked, id, held| {
                     // The original idle tree excludes every native walker.
                     let leaf = unsafe { checked.publish(held) };
-                    effects.publish(
+                    let published = effects.publish(
                         effect,
                         id,
                         Work {
@@ -211,7 +211,7 @@ impl Custody {
                             leaf: Some(leaf),
                         },
                     );
-                    Installation::Complete
+                    ControlFlow::Continue(Some(published))
                 },
             )
         })?
@@ -390,13 +390,12 @@ impl Custody {
                     Some(permit),
                     None,
                     custody_position,
-                    Some(effect),
                     false,
                     held,
                     |held| prepared.check(held).map_err(Error::Table),
                     |checked, id, held| {
                         let leaf = unsafe { checked.publish(held) };
-                        effects.publish(
+                        let published = effects.publish(
                             effect,
                             id,
                             Work {
@@ -407,7 +406,7 @@ impl Custody {
                                 leaf: Some(leaf),
                             },
                         );
-                        Installation::Complete
+                        ControlFlow::Continue(Some(published))
                     },
                 )
             })?

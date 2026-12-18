@@ -4,13 +4,13 @@ use crate::{
         cell::{Audience, UseCandidate},
         nest::{
             CustodyPosition, DeckId, DeckPermit, Error, MemoObservation, ProjectRequest,
-            Qualification, SpanId, State, ViewId,
-            view::{Installation, View},
+            Qualification, SpanId, State, ViewId, view::View,
         },
         pend::{HoldingAccess, Registration},
     },
     utils::{identity::treaty::Slot, sync::treaty::TurnAccess},
 };
+use core::ops::ControlFlow;
 use limen_treaty::model::NestRange;
 
 fn audience(
@@ -41,11 +41,10 @@ pub(crate) fn publish_map<'turn, Native>(
     permit: Option<HoldingAccess<DeckPermit>>,
     original_span: Option<Registration>,
     custody: CustodyPosition,
-    effect: Option<Slot>,
     recoverable: bool,
     held: &mut TurnAccess<'turn>,
     check: impl FnOnce(&mut TurnAccess<'turn>) -> Result<Native, Error>,
-    transfer: impl FnOnce(Native, ViewId, &mut TurnAccess<'turn>) -> Installation,
+    transfer: impl FnOnce(Native, ViewId, &mut TurnAccess<'turn>) -> ControlFlow<Slot, Option<Slot>>,
 ) -> Result<ViewId, Error> {
     qualification.check_open(held)?;
     if let Some(permit) = permit
@@ -85,7 +84,6 @@ pub(crate) fn publish_map<'turn, Native>(
         qualification,
         permit,
         span,
-        effect,
         held,
         |held| transfer(native, id, held),
     )?;
@@ -107,10 +105,9 @@ pub(crate) fn publish_project<'turn, Native>(
     pier: Option<Audience>,
     original_span: Option<Registration>,
     custody: CustodyPosition,
-    effect: Option<Slot>,
     held: &mut TurnAccess<'turn>,
     check: impl FnOnce(&mut TurnAccess<'turn>) -> Result<Native, Error>,
-    transfer: impl FnOnce(Native, ViewId, &mut TurnAccess<'turn>) -> Installation,
+    transfer: impl FnOnce(Native, ViewId, &mut TurnAccess<'turn>) -> ControlFlow<Slot, Option<Slot>>,
 ) -> Result<ViewId, Error> {
     if request.deck != binding || custody.deck() != binding {
         return Err(Error::Scope);
@@ -153,7 +150,6 @@ pub(crate) fn publish_project<'turn, Native>(
         qualification,
         Some(request.permit),
         span,
-        effect,
         held,
         |held| transfer(native, id, held),
     )?;

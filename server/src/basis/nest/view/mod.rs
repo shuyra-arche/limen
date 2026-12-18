@@ -22,6 +22,7 @@ pub(crate) use admission::{
     ACTIVE_VIEW_PINS, ACTIVE_VIEW_TURNS, DeckViews, UNIT_VIEW_LIMIT, VIEW_PINS, VIEW_TURNS,
     ViewAdmission,
 };
+use core::ops::ControlFlow;
 use core::ptr;
 pub(crate) use index::ViewPositions;
 pub use index::ViewStorage;
@@ -184,14 +185,6 @@ pub struct ViewObservation {
     pub phase: ViewPhase,
 }
 
-/// Outcome of the infallible handoff of the original native preparation.
-/// Internal installation may still need native work; idle external and
-/// fixed providers can already have a completed effect.
-pub(crate) enum Installation {
-    Pending,
-    Complete,
-}
-
 pub struct View {
     revision: u64,
     rights: Rights,
@@ -211,32 +204,6 @@ pub struct View {
 }
 
 impl View {
-    fn installing(
-        input: &UseCandidate,
-        access: AdoptedUse,
-        authorization: Option<RegisteredUse>,
-        span: Option<RegisteredUse>,
-        id: ViewId,
-        local: Option<Slot>,
-        qualification: &'static Qualification,
-    ) -> Self {
-        Self {
-            rights: input.rights(),
-            access,
-            revision: 1,
-            authorization,
-            span,
-            memo: id.memo.0.slot(),
-            deck: id.deck.slot(),
-            memo_links: Neighbours::EMPTY,
-            deck_links: Neighbours::EMPTY,
-            local,
-            qualification,
-            stage: ViewStage::Installing,
-            retirement: None,
-        }
-    }
-
     pub(crate) fn phase(&self) -> ViewPhase {
         self.stage.phase()
     }
@@ -421,9 +388,10 @@ impl View {
         qualification: &'static Qualification,
         permit: Option<HoldingAccess<DeckPermit>>,
         span: Option<Registration>,
-        effect: Option<Slot>,
         held: &mut crate::utils::sync::treaty::TurnAccess<'turn>,
-        install: impl FnOnce(&mut crate::utils::sync::treaty::TurnAccess<'turn>) -> Installation,
+        install: impl FnOnce(
+            &mut crate::utils::sync::treaty::TurnAccess<'turn>,
+        ) -> ControlFlow<Slot, Option<Slot>>,
     ) -> Result<Self, Error> {
         qualification.check_open(held)?;
         if !audience.matches_scope(id.deck(), qualification.id()) {
@@ -455,14 +423,28 @@ impl View {
             Some(deck) => (Some(deck), span),
             None => (span, None),
         };
-        // All fallible admission is complete. The native owner transfers its
-        // original effect, not a mutable logical View.
-        let installation = install(held);
-        let mut view = Self::installing(input, access, grant, span, id, effect, qualification);
-        if matches!(installation, Installation::Complete) {
-            view.activate();
-        }
-        Ok(view)
+        // The provider returns the position it actually published. A
+        // deferred activation must name a retained native effect. Immediate
+        // activation may have one (idle device) or none (fixed root).
+        let (local, stage) = match install(held) {
+            ControlFlow::Break(slot) => (Some(slot), ViewStage::Installing),
+            ControlFlow::Continue(slot) => (slot, ViewStage::Active),
+        };
+        Ok(Self {
+            rights: input.rights(),
+            access,
+            revision: 1,
+            authorization: grant,
+            span,
+            memo: id.memo.0.slot(),
+            deck: id.deck.slot(),
+            memo_links: Neighbours::EMPTY,
+            deck_links: Neighbours::EMPTY,
+            local,
+            qualification,
+            stage,
+            retirement: None,
+        })
     }
 }
 

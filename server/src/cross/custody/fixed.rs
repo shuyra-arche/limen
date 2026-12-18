@@ -333,11 +333,10 @@ impl Custody<'_, '_> {
                 Some(permit),
                 None,
                 CustodyPosition::new(deck, self.position()),
-                None,
                 false,
                 held,
                 |held| self.native_held(held),
-                |_, _, _| crate::basis::nest::view::Installation::Complete,
+                |_, _, _| core::ops::ControlFlow::Continue(None),
             )
         })?
     }

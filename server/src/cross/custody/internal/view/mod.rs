@@ -14,7 +14,7 @@ use {
                 CustodyPosition, DeckId, DeckPermit, Error, MemoSource, Progress, ProjectRequest,
                 ProtectCompletion, ProtectId, ProtectRequest, Qualification, RecoveryAttempt,
                 RecoveryDecision, RecoveryInput, SpanId, ViewId, ViewPhase, ViewProgress,
-                view::{EffectPosition, Installation, VIEW_PINS, VIEW_TURNS},
+                view::{EffectPosition, VIEW_PINS, VIEW_TURNS},
             },
             pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
@@ -77,10 +77,11 @@ impl Work {
         self.prepared = Some(slot);
     }
 
-    fn publish_effect(&mut self, slot: Slot, access: UseId, id: ViewId) {
+    fn publish_effect(&mut self, slot: Slot, access: UseId, id: ViewId) -> Slot {
         assert_eq!(self.prepared, Some(slot));
-        self.effects.accept(slot, access, id);
+        let published = self.effects.accept(slot, access, id);
         self.prepared = None;
+        published
     }
 }
 
@@ -377,7 +378,6 @@ impl Editor<'_, '_, '_> {
             deck_permit,
             candidate.authorization,
             candidate.custody,
-            Some(effect),
             deck_permit.is_some(),
             held,
             |held| {
@@ -405,8 +405,7 @@ impl Editor<'_, '_, '_> {
                 Ok(work)
             },
             |work, id, _| {
-                work.publish_effect(effect, input.id(), id);
-                Installation::Pending
+                core::ops::ControlFlow::Break(work.publish_effect(effect, input.id(), id))
             },
         )
     }
@@ -645,7 +644,6 @@ impl Editor<'_, '_, '_> {
                     None,
                     span,
                     custody,
-                    Some(effect),
                     held,
                     |held| {
                         root.installed().ok_or(Error::Scope)?;
@@ -681,8 +679,7 @@ impl Editor<'_, '_, '_> {
                         Ok(work)
                     },
                     |work, id, _| {
-                        work.publish_effect(effect, input.id(), id);
-                        Installation::Pending
+                        core::ops::ControlFlow::Break(work.publish_effect(effect, input.id(), id))
                     },
                 )?;
                 if let Some(publish) = publish {

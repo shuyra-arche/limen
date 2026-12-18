@@ -269,12 +269,12 @@ fn pending_native_edit_retains_material_and_refuses_a_reused_position() {
             slot: effects.vacant().unwrap(),
         };
         assert_eq!(effects.retained(a), Err(Error::State));
-        effects.publish(a.slot, first, 11);
+        assert_eq!(effects.publish(a.slot, first, 11), a.slot);
         let b = EffectPosition {
             view: other,
             slot: effects.vacant().unwrap(),
         };
-        effects.publish(b.slot, other, 22);
+        assert_eq!(effects.publish(b.slot, other, 22), b.slot);
         assert_eq!(effects.vacant(), Err(Error::Capacity));
         effects.begin_edit(a).unwrap();
         *effects.editing_mut(a) = 33;
@@ -301,7 +301,7 @@ fn pending_native_edit_retains_material_and_refuses_a_reused_position() {
     assert_eq!(effects.editing(), None);
     assert_eq!(effects.retained(b), Ok(&22));
     assert_eq!(effects.vacant(), Ok(a.slot));
-    effects.publish(a.slot, replacement, 44);
+    assert_eq!(effects.publish(a.slot, replacement, 44), a.slot);
     assert_eq!(effects.begin_edit(a), Err(Error::State));
     assert_eq!(effects.editing(), None);
     let current = EffectPosition {

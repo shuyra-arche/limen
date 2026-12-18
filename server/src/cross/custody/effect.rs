@@ -132,7 +132,7 @@ impl<T> Effects<'_, T> {
         Ok(())
     }
 
-    pub(crate) fn accept(&mut self, slot: Slot, request: UseId, view: ViewId) {
+    pub(crate) fn accept(&mut self, slot: Slot, request: UseId, view: ViewId) -> Slot {
         let position = &mut self.slots[slot.index()];
         assert!(
             position
@@ -144,14 +144,16 @@ impl<T> Effects<'_, T> {
             unreachable!("checked private preparation");
         };
         *position = EffectSlot::Ready((view, native));
+        slot
     }
 
     /// An idle device publishes its first native material directly in the
     /// same joint operation that accepts the physical and logical inputs.
-    pub(crate) fn publish(&mut self, slot: Slot, view: ViewId, native: T) {
+    pub(crate) fn publish(&mut self, slot: Slot, view: ViewId, native: T) -> Slot {
         let position = &mut self.slots[slot.index()];
         assert!(matches!(position, EffectSlot::Vacant));
         *position = EffectSlot::Ready((view, native));
+        slot
     }
 
     pub(crate) fn retained(&self, ticket: EffectPosition) -> Result<&T, Error> {
