@@ -248,10 +248,10 @@ unsafe fn drain(
     };
     assert_eq!(
         next(&mut cursor),
-        Ok(UseDiscovery::Accepted {
-            consumer: view.mapped_view.consumer(),
-            access: view.access
-        })
+        Ok(UseDiscovery::Found((
+            view.mapped_view.consumer(),
+            view.access
+        )))
     );
     owner
         .nest()

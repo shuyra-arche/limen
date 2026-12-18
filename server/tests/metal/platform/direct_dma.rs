@@ -654,7 +654,7 @@ pub(super) fn check(boot: &Boot<'_>) {
     let mut cursor = CELL_RETURN.closed_accesses(cell).unwrap();
     let accepted = (0..2).find_map(|_| match cursor.advance(Fast).unwrap() {
         UseDiscovery::More => None,
-        UseDiscovery::Accepted { consumer, access } => Some((consumer, access)),
+        UseDiscovery::Found(original) => Some(original),
         _ => panic!("original DMA registration"),
     });
     let (consumer, access) = accepted.unwrap();

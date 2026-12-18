@@ -1,37 +1,21 @@
 //! Bounded discovery of original uses under a closed general admission gate.
 use super::record::UseState;
+use crate::utils::index::{Cursor, Discovery};
+use core::ops::ControlFlow::{Break, Continue};
 
 use crate::basis::cell::care::CareId;
 use crate::basis::cell::{
-    Admission, CellId, CellStorage, Error, State, TurnMode, UseConsumer, UseId, UseReceiver,
+    Admission, CellId, CellStorage, Error, State, TurnMode, UseConsumer, UseId,
 };
 
-/// A single original position is examined per discovery step. End means
-/// the pass has handed off or cancelled its remaining uses, not that
-/// all accepted hardware effects have completed.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum UseDiscovery {
-    More,
-    Accepted {
-        consumer: UseConsumer,
-        access: UseId,
-    },
-    End,
-}
-
-enum Position {
-    Empty,
-    Prepared(&'static UseReceiver, UseId),
-    Accepted {
-        consumer: UseConsumer,
-        access: UseId,
-    },
-    End,
-}
+/// Found identifies an adopted use, which stays at this cursor until its
+/// consumer accepts the handoff. End of the pass does not prove all
+/// accepted hardware effects have completed.
+pub type UseDiscovery = Discovery<(UseConsumer, UseId)>;
 
 #[derive(Clone, Copy)]
 enum Gate {
-    Shut { cell: CellId, next: usize },
+    Shut(Cursor<CellId>),
     Care(CareId),
 }
 
@@ -51,7 +35,7 @@ impl UseCursor {
     ) -> Result<Self, Error> {
         let cursor = Self {
             slot,
-            gate: Gate::Shut { cell, next: 0 },
+            gate: Gate::Shut(Cursor::start(cell)),
         };
         slot.0.acquire(|state| cursor.next(state).map(|_| ()))??;
         Ok(cursor)
@@ -72,7 +56,7 @@ impl UseCursor {
 
     fn cell(&self) -> CellId {
         match self.gate {
-            Gate::Shut { cell, .. } => cell,
+            Gate::Shut(cursor) => cursor.scope(),
             Gate::Care(id) => id.cell,
         }
     }
@@ -84,7 +68,7 @@ impl UseCursor {
         }
         let record = state.general()?.record()?;
         match (self.gate, record.admission.state) {
-            (Gate::Shut { next, .. }, Admission::Shut) => Ok(next),
+            (Gate::Shut(cursor), Admission::Shut) => Ok(cursor.position()),
             (Gate::Care(id), Admission::Maintaining(maintenance))
                 if record.admission.generation == Some(id.round) =>
             {
@@ -106,9 +90,10 @@ impl UseCursor {
         if next != position {
             return Err(Error::Scope);
         }
-        let next = next.checked_add(1).expect("bounded AccessStore cursor");
         match &mut self.gate {
-            Gate::Shut { next: current, .. } => *current = next,
+            Gate::Shut(cursor) => {
+                cursor.advance();
+            }
             Gate::Care(_) => {
                 let Admission::Maintaining(maintenance) =
                     &mut state.general_mut()?.record_mut()?.admission.state
@@ -121,21 +106,24 @@ impl UseCursor {
         Ok(())
     }
 
-    fn position(&self, state: &State, next: usize) -> Result<Position, Error> {
+    fn position<'a>(
+        &self,
+        state: &'a State,
+        next: usize,
+    ) -> Result<Discovery<(UseId, &'a UseState)>, Error> {
         let store = &state.general()?.uses;
         if next >= store.capacity() {
-            return Ok(Position::End);
+            return Ok(Discovery::End);
         }
         let Some((key, record)) = store.entries.published_at(next) else {
-            return Ok(Position::Empty);
+            return Ok(Discovery::More);
         };
         // next() checked both the enclosing slot and the Cell generation
         // under this protection. The table supplies the original use key.
-        let access = UseId(key.in_scope(self.cell()));
-        match record.state {
-            UseState::Issued { receiver, .. } => Ok(Position::Prepared(receiver, access)),
-            UseState::Adopted(consumer) => Ok(Position::Accepted { consumer, access }),
-        }
+        Ok(Discovery::Found((
+            UseId(key.in_scope(self.cell())),
+            &record.state,
+        )))
     }
 
     /// Cancel a real unaccepted preparation or discover an accepted
@@ -144,29 +132,32 @@ impl UseCursor {
     /// Busy or a failed cancellation does not skip the original record.
     pub fn advance(&mut self, mode: TurnMode) -> Result<UseDiscovery, Error> {
         let slot = self.slot;
-        let (index, position) = slot.0.acquire(|state| {
+        let action = slot.0.acquire(|state| {
             let index = self.next(state)?;
-            let position = self.position(state, index)?;
-            if matches!(position, Position::Empty) {
-                self.step(state, index)?;
-            }
-            Ok::<_, Error>((index, position))
+            Ok::<_, Error>(match self.position(state, index)? {
+                Discovery::End => Break(UseDiscovery::End),
+                Discovery::More => {
+                    self.step(state, index)?;
+                    Break(UseDiscovery::More)
+                }
+                Discovery::Found((access, UseState::Issued { receiver, .. })) => {
+                    Continue((*receiver, access))
+                }
+                Discovery::Found((access, UseState::Adopted(consumer))) => {
+                    Break(UseDiscovery::Found((*consumer, access)))
+                }
+            })
         })??;
-        match position {
-            Position::End => Ok(UseDiscovery::End),
-            Position::Empty => Ok(UseDiscovery::More),
-            Position::Prepared(receiver, access) => {
-                // No lock crosses into the actual receiving position.
-                // If it was already cancelled, retry the same position;
-                // its absence under the original generation advances it.
-                receiver.cancel(access, mode)?;
-                slot.0.acquire(|state| self.step(state, index))??;
-                Ok(UseDiscovery::More)
-            }
-            Position::Accepted { consumer, access } => {
-                Ok(UseDiscovery::Accepted { consumer, access })
-            }
-        }
+        let (receiver, access) = match action {
+            Break(observation) => return Ok(observation),
+            Continue(original) => original,
+        };
+        // Drop the Cell Turn before cancellation. If someone already
+        // cancelled it, recheck absence at the same position on retry.
+        receiver.cancel(access, mode)?;
+        slot.0
+            .acquire(|state| self.step(state, access.0.slot().index()))??;
+        Ok(UseDiscovery::More)
     }
 
     pub(crate) fn slot(&self) -> &'static CellStorage {
@@ -190,11 +181,12 @@ impl UseCursor {
             return Err(Error::Scope);
         }
         match self.position(held.state, index)? {
-            Position::Empty => Ok(false),
-            Position::Accepted {
-                consumer: original,
-                access: id,
-            } if original == consumer && id == access => Ok(true),
+            Discovery::More => Ok(false),
+            Discovery::Found((id, UseState::Adopted(original)))
+                if *original == consumer && id == access =>
+            {
+                Ok(true)
+            }
             _ => Err(Error::Scope),
         }
     }

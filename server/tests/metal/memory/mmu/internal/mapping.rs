@@ -1902,11 +1902,7 @@ unsafe fn check_cell_closure(
     let mut visited = [None; 2];
     for entry in &mut visited {
         let discovery = cursor.advance(Fast).unwrap();
-        let UseDiscovery::Accepted {
-            consumer: found,
-            access,
-        } = discovery
-        else {
+        let UseDiscovery::Found((found, access)) = discovery else {
             panic!("original accepted Use");
         };
         assert_eq!(found, projected_view.consumer());
@@ -2235,10 +2231,7 @@ unsafe fn check_maintenance(
     let mut handed = false;
     for work in [&mut cursor, &mut resumed] {
         match work.advance(Fast).unwrap() {
-            UseDiscovery::Accepted {
-                consumer: found,
-                access,
-            } => {
+            UseDiscovery::Found((found, access)) => {
                 assert_eq!(found, projected_view.consumer());
                 assert_eq!(access, original.access);
                 owner

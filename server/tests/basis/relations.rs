@@ -10,6 +10,39 @@ pub fn read(slot: flat::SlotRequestId, care: flat::CareRequestId) {
     let _ = care.takeover_recorded();
 }
 
+pub fn discovery(
+    history: flat::ContentHistoryDiscovery,
+    access: cell::UseDiscovery,
+    record: limen_server::basis::pend::RecordDiscovery<flat::FlatPermit>,
+) {
+    if let flat::ContentHistoryDiscovery::Found(decision) = history {
+        let _ = decision.id;
+    }
+    if let cell::UseDiscovery::Found((consumer, id)) = access {
+        let _: (cell::UseConsumer, cell::UseId) = (consumer, id);
+    }
+    if let limen_server::basis::pend::RecordDiscovery::Found(issued) = record {
+        let _ = issued.pend_id();
+    }
+}
+
+#[cfg(contract = "basis-discovery")]
+pub fn exchange_discovery(
+    history: flat::ContentHistoryDiscovery,
+    access: cell::UseDiscovery,
+    record: limen_server::basis::pend::RecordDiscovery<flat::FlatPermit>,
+) {
+    let _: flat::ContentHistoryDiscovery = access;
+    let _: cell::UseDiscovery = history;
+    let _: cell::UseDiscovery = record;
+}
+
+#[cfg(contract = "basis-cursor")]
+pub fn skip_history(mut cursor: flat::ContentHistoryCursor) {
+    cursor.advance();
+    let _ = cursor.position();
+}
+
 #[cfg(contract = "basis-ticket")]
 pub fn interchange(slot: flat::SlotRequestId, care: flat::CareRequestId) {
     let _: flat::SlotRequestId = care;
