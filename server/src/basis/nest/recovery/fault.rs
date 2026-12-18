@@ -1,6 +1,5 @@
 //! Discover and recheck the original logical fault and its selected route.
 use super::{delivery, request};
-use crate::basis::correspondence::MappedPage;
 use limen_treaty::model::{NestAddress, NestRange};
 use {
     crate::{
@@ -65,65 +64,53 @@ impl FaultNotice {
 pub(crate) struct FaultTarget {
     terms: RecoveryAddress,
     route: delivery::route::FaultRoute,
-    privilege: Privilege,
     qualification: &'static crate::basis::nest::Qualification,
-}
-pub(crate) struct FaultCandidate {
-    terms: RecoveryAddress,
-    extent: MappedPage,
 }
 
 impl DeckId {
-    pub(crate) fn locate_fault(
+    /// Release the original Nest before the native owner checks the range.
+    /// A Span cannot replace its source or audience. Withdrawal leaves it
+    /// permanently closed to recovery. Recheck that exact relationship,
+    /// including the address and the report's privilege, after the callback.
+    pub(crate) fn fault_target(
         self,
         address: NestAddress,
         access: Rights,
-    ) -> Result<FaultCandidate, Error> {
-        self.state().acquire(|state| {
+        qualification: &'static Qualification,
+        privilege: Privilege,
+        check_range: impl FnOnce(NestRange) -> Result<(), Error>,
+    ) -> Result<FaultTarget, Error> {
+        let (span, range) = self.state().acquire(|state| {
             let id = state.span_at(self.nest(), address).ok_or(Error::Scope)?;
             let source = state.recovery_for(id).map_err(|_| Error::Scope)?;
             let span = state.span_observation(id)?;
-            Ok(FaultCandidate {
-                terms: RecoveryAddress {
-                    deck: self,
-                    span: id,
-                    address,
-                    access,
-                },
-                extent: source
-                    .source
-                    .coordinates()
-                    .locate(span.range, address)
-                    .ok_or(Error::Scope)?,
-            })
-        })?
-    }
-}
-
-impl FaultCandidate {
-    pub(crate) fn range(&self) -> NestRange {
-        self.extent.range
-    }
-
-    pub(crate) fn resolve_route(
-        self,
-        qualification: &'static Qualification,
-        privilege: Privilege,
-    ) -> Result<FaultTarget, Error> {
-        self.terms.deck.state().acquire(|state| {
-            let (source, current, allowed) = state.checked_recovery_extent(self.terms)?;
-            if current != self.extent {
+            let page = source
+                .source
+                .coordinates()
+                .locate(span.range, address)
+                .ok_or(Error::Scope)?;
+            Ok::<_, Error>((id, page.range))
+        })??;
+        check_range(range)?;
+        let terms = RecoveryAddress {
+            deck: self,
+            span,
+            address,
+            access,
+        };
+        self.state().acquire(|state| {
+            let (source, current, allowed) = state.checked_recovery_extent(terms)?;
+            if current.range != range {
                 return Err(Error::Busy);
             }
             if allowed != privilege {
                 return Err(Error::Scope);
             }
             let route = source.fault_route().ok_or(Error::Shut)?;
-            state.check_fault_position(self.terms, current.range)?;
+            state.check_fault_position(terms, current.range)?;
             Ok(FaultTarget {
-                terms: self.terms,
+                terms,
                 route,
-                privilege,
                 qualification,
             })
         })?
@@ -157,10 +144,9 @@ impl FaultTarget {
         self.qualification.check_open(held)?;
         self.terms.deck.check_continuation(held)?;
         let state = held.access(self.terms.deck.state()).expect("original Nest");
-        let (source, extent, allowed) = state.checked_recovery_extent(self.terms)?;
-        if allowed != self.privilege {
-            return Err(Error::Scope);
-        }
+        // The exact Deck and Span still have to pass the live audience
+        // check. They cannot acquire a different privilege in place.
+        let (source, extent, _) = state.checked_recovery_extent(self.terms)?;
         let current = source.fault_route().ok_or(Error::Shut)?;
         if self.route.grant != current.grant {
             return Err(Error::Shut);

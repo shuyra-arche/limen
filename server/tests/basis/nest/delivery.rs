@@ -121,10 +121,13 @@ fn publish(
     permit: HoldingAccess<DeckPermit>,
     occupancy: Occupancy,
 ) -> Result<FaultNotice, nest::Error> {
-    let target = binding
-        .logical
-        .locate_fault(terms.address, terms.access)?
-        .resolve_route(binding.qualification(), Privilege::Kernel)?;
+    let target = binding.logical.fault_target(
+        terms.address,
+        terms.access,
+        binding.qualification(),
+        Privilege::Kernel,
+        |_| Ok(()),
+    )?;
     let admission = target.prepare(permit)?;
     submit(binding, &admission, occupancy)
 }
@@ -223,6 +226,34 @@ pub fn check_delivery(
     nest.configure_fault_route(terms.span, reserve, push, Fast)
         .unwrap();
 
+    // Native inspection is outside the logical Turn. The logical owner
+    // must still refuse a different audience before issuing any request.
+    for (privilege, native_denied, expected) in [
+        (Privilege::Kernel, true, nest::Error::Busy),
+        (Privilege::User, false, nest::Error::Scope),
+    ] {
+        let mut inspected = false;
+        let result = binding.logical.fault_target(
+            terms.address,
+            terms.access,
+            binding.qualification(),
+            privilege,
+            |range| {
+                assert!(range.contains(terms.address));
+                assert_eq!(requests(nest, terms.deck), [None; 3]);
+                inspected = true;
+                if native_denied {
+                    Err(nest::Error::Busy)
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert!(inspected);
+        assert!(matches!(result, Err(error) if error == expected));
+        assert_eq!(queue.claim(pull, Fast), Ok(None));
+        assert_eq!(requests(nest, terms.deck), [None; 3]);
+    }
     // A load cannot silently publish a write request. Both roles are
     // admissible on the source, so the refusal is specific to the report.
     let write = RecoveryAddress {
@@ -316,9 +347,13 @@ pub fn check_delivery(
     let stale_retry = nest.prepare_fault_retry(&next).unwrap();
     let stale_route = binding
         .logical
-        .locate_fault(terms.address, terms.access)
-        .unwrap()
-        .resolve_route(binding.qualification(), Privilege::Kernel)
+        .fault_target(
+            terms.address,
+            terms.access,
+            binding.qualification(),
+            Privilege::Kernel,
+            |_| Ok(()),
+        )
         .unwrap();
     let stale_admission = stale_route.prepare(permit).unwrap();
     let sweep = revoker.revoke().unwrap();
