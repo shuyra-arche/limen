@@ -13,14 +13,8 @@ use crate::{
 use std::boxed::Box;
 
 fn view() -> ViewId {
-    let nest = NestId {
-        scope: 1,
-        generation: Generation::FIRST,
-    };
-    let successor = NestId {
-        generation: Generation::next(Some(nest.generation)).unwrap(),
-        ..nest
-    };
+    let nest = NestId::unused();
+    let successor = nest.with_generation(Generation::next(Some(nest.generation())).unwrap());
     let position = Key::new((), Slot::new(0).unwrap(), Generation::FIRST);
     let deck = DeckId::at(nest, position);
     let views = Box::leak(Box::new(ViewStorage::<1>::new()))
@@ -118,9 +112,9 @@ fn a_retained_interval_cannot_gain_lose_or_exchange_its_parent() {
                     super::Memo::new(interval, metal::model::ByteOffset::new(17)),
                 );
                 let expected = inside.then_some(span);
-                assert_eq!(state.memo(id).unwrap().placement(state), expected);
+                assert_eq!(state.memo(id).unwrap().placement(state, nest), expected);
                 state.close_span(span).unwrap();
-                assert_eq!(state.memo(id).unwrap().placement(state), expected);
+                assert_eq!(state.memo(id).unwrap().placement(state, nest), expected);
                 assert_eq!(state.check_map(span, interval), Err(Error::Shut));
                 if inside {
                     assert_eq!(state.removable_span(span), Err(Error::Busy));
@@ -132,7 +126,7 @@ fn a_retained_interval_cannot_gain_lose_or_exchange_its_parent() {
                     );
                     let next = state.reserve_span(nest, reserved, None).unwrap();
                     assert_ne!(span, next);
-                    assert_eq!(state.memo(id).unwrap().placement(state), None);
+                    assert_eq!(state.memo(id).unwrap().placement(state, nest), None);
                     state.close_span(next).unwrap();
                     state.spans.remove(state.removable_span(next).unwrap());
                 }
@@ -142,7 +136,7 @@ fn a_retained_interval_cannot_gain_lose_or_exchange_its_parent() {
                     state.spans.remove(state.removable_span(span).unwrap());
                 }
                 let next = state.reserve_span(nest, interval, None).unwrap();
-                assert_eq!(state.span_at(interval.start()), Some(next));
+                assert_eq!(state.span_at(nest, interval.start()), Some(next));
                 assert_eq!(state.check_map(span, interval), Err(Error::Gone));
                 state.close_span(next).unwrap();
                 state.spans.remove(state.removable_span(next).unwrap());
@@ -201,7 +195,7 @@ fn a_revoked_span_visits_only_its_own_retained_memos_without_starvation() {
         let [last, high, low, first, mid] =
             [(19, 65536), (12, 19), (0, 4), (4, 7), (8, 10)].map(|(start, end)| {
                 let interval = range(start, end);
-                let placement = state.span_at(interval.start());
+                let placement = state.span_at(nest, interval.start());
                 state.check_placement(nest, placement, interval).unwrap();
                 let key = state.next_region(nest, state.memos.records()).unwrap();
                 let position = state.memos.position(interval).unwrap();

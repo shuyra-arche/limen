@@ -6,10 +6,7 @@ use crate::utils::identity::treaty::Generation;
 fn an_appointed_user_deck_cannot_follow_a_reused_position_or_a_foreign_parent() {
     let first = Generation::FIRST;
     let next = Generation::next(Some(first)).unwrap();
-    let nest = NestId {
-        scope: 3,
-        generation: first,
-    };
+    let nest = NestId::unused();
     let key = Key::new((), Slot::new(0).unwrap(), first);
     let original = DeckId::at(nest, key);
     assert_eq!(visibility(None, nest, original), Ok(Privilege::Kernel));
@@ -21,13 +18,7 @@ fn an_appointed_user_deck_cannot_follow_a_reused_position_or_a_foreign_parent() 
         assert_eq!(visibility(Some(key), nest, peer), Err(Error::Scope));
         assert_eq!(visibility(None, nest, peer), Ok(Privilege::Kernel));
     }
-    for foreign in [
-        NestId { scope: 4, ..nest },
-        NestId {
-            generation: next,
-            ..nest
-        },
-    ] {
+    for foreign in [NestId::unused(), nest.with_generation(next)] {
         let peer = DeckId::at(foreign, key);
         assert_eq!(visibility(Some(key), nest, peer), Err(Error::Scope));
         assert_eq!(visibility(None, nest, peer), Err(Error::Scope));

@@ -943,7 +943,7 @@ impl Editor<'_, '_, '_> {
             .map_err(Error::Cell)?;
         let existing = binding
             .state()
-            .acquire(|state| state.memo_at(extent.range.start()))?;
+            .acquire(|state| state.memo_at(binding.id(), extent.range.start()))?;
         let work = Publish {
             binding,
             existing,

@@ -128,12 +128,15 @@ impl Default for NestClose {
 }
 
 impl State {
-    pub(crate) fn next_nest(&self) -> Result<NestId, Error> {
+    pub(crate) fn next_nest(&self, storage: &'static NestStorage) -> Result<NestId, Error> {
+        if !storage.protects(self) {
+            return Err(Error::Scope);
+        }
         if self.entry.state.is_some() || !self.decks.is_empty() || !self.address_settled() {
             return Err(Error::Busy);
         }
         Ok(NestId::at(
-            self,
+            storage,
             self.entry.next_generation().ok_or(Error::Exhausted)?,
         ))
     }
@@ -168,6 +171,9 @@ impl<'a> NestDestination<'a> {
         seal: impl crate::basis::qualification::Founding<NestOwner, P>,
         finish: impl FnOnce(&mut TurnAccess<'_>),
     ) -> Result<(Published<NestOwner>, HoldingAccess<P>, BranchRevoker), Error> {
+        if !id.names_storage(nest) {
+            return Err(Error::Scope);
+        }
         let close = self.close;
         if held
             .access(&close.original)
@@ -191,7 +197,7 @@ impl<'a> NestDestination<'a> {
                 let result = group.install(held, supply, permit);
                 let state = held.access(&nest.state).expect("original Nest");
                 state.entry.advance(
-                    id.generation,
+                    id.generation(),
                     Some(Nest {
                         domain,
                         origin,
@@ -257,7 +263,7 @@ impl NestStorage {
             let id = held
                 .access(&self.state)
                 .expect("original Nest")
-                .next_nest()?;
+                .next_nest(self)?;
             let (object, management, revoker) = destination.publish_first(
                 self,
                 held,

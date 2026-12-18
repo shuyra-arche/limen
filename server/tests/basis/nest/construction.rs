@@ -18,6 +18,27 @@ use crate::{
 use limen_treaty::model::NestAddress;
 use std::{boxed::Box, vec::Vec};
 
+impl NestId {
+    /// Real, distinct resident coordinates for tests of pure identity rules.
+    pub(crate) fn unused() -> Self {
+        let storage = Box::leak(Box::new(
+            NestStorage::new(
+                Box::leak(Box::new(SpanStorage::<0>::new())),
+                Box::leak(Box::new(MemoStorage::<0>::new())),
+                Box::leak(Box::new(ViewStorage::<0>::new())),
+                Box::leak(Box::new(DeckStorage::<0>::new())),
+                Box::leak(Box::new(LinkStorage::<0>::new())),
+            )
+            .unwrap(),
+        ));
+        Self::at(storage, Generation::FIRST)
+    }
+
+    pub(crate) fn with_generation(self, generation: Generation) -> Self {
+        Self::at(self.storage(), generation)
+    }
+}
+
 #[test]
 fn management_shortage_preserves_publication_and_returned_origin_recovers_root() {
     local::supply::<8>();
@@ -77,16 +98,10 @@ fn management_shortage_preserves_publication_and_returned_origin_recovers_root()
         )
         .unwrap();
     let id = locator.id();
-    let stale = nest.locate(NestId {
-        generation: Generation::LAST,
-        ..id
-    });
+    let stale = nest.locate(id.with_generation(Generation::LAST));
     assert_eq!(stale.observe(), Err(Error::Gone));
     assert_eq!(stale.advance_retirement(), Err(Error::Gone));
-    let foreign = nest.locate(NestId {
-        scope: id.scope ^ 1,
-        ..id
-    });
+    let foreign = nest.locate(NestId::unused());
     assert_eq!(foreign.observe(), Err(Error::Gone));
     assert_eq!(foreign.advance_retirement(), Err(Error::Gone));
     nest.state
@@ -128,8 +143,8 @@ fn management_shortage_preserves_publication_and_returned_origin_recovers_root()
         .acquire(|state| {
             assert!(state.entry.generation.is_some());
             assert_eq!(
-                state.next_nest().unwrap().generation,
-                Generation::next(Some(id.generation)).unwrap()
+                state.next_nest(nest).unwrap().generation(),
+                Generation::next(Some(id.generation())).unwrap()
             );
         })
         .unwrap();
@@ -213,7 +228,7 @@ fn deck_issue_and_derivation_settle_the_original_typed_pool() {
     // of a Deck that does not even exist at the foreign position.
     crate::basis::nest::address::tests::living(other, |foreign| {
         let current = original.locator.id();
-        assert_eq!(current.generation, foreign.generation);
+        assert_eq!(current.generation(), foreign.generation());
         assert_ne!(current, foreign);
         assert_eq!(other.locate(current).observe(), Err(Error::Gone));
         assert_eq!(nest.locate(foreign).observe(), Err(Error::Gone));
@@ -353,9 +368,13 @@ fn exhausted_storage_rejects_publication_and_late_directory_installation() {
         storage.track_members(Box::leak(Box::new(MemberStorage::<1>::new()))),
         Err(Error::State)
     ));
+    let storage = &*Box::leak(Box::new(storage));
     local::supply::<8>();
     assert_eq!(
-        storage.state.acquire(|state| state.next_nest()).unwrap(),
+        storage
+            .state
+            .acquire(|state| state.next_nest(storage))
+            .unwrap(),
         Err(Error::Exhausted)
     );
 }

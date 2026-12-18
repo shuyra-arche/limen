@@ -68,22 +68,13 @@ fn all_scope_pairs_preserve_both_selections_and_the_original_coverage_rule() {
     ];
     let one = Generation::FIRST;
     let two = Generation::next(Some(one)).unwrap();
-    let nest = NestId {
-        scope: 17,
-        generation: one,
-    };
+    let nest = NestId::unused();
     let at = |owner, generation| DeckId::at(owner, Key::new((), Slot::new(2).unwrap(), generation));
     let decks = [
         at(nest, one),
         at(nest, two),
-        at(NestId { scope: 19, ..nest }, one),
-        at(
-            NestId {
-                generation: two,
-                ..nest
-            },
-            one,
-        ),
+        at(NestId::unused(), one),
+        at(nest.with_generation(two), one),
     ];
     let mut cases = Vec::new();
     for deck in decks {

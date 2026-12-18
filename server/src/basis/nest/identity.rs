@@ -1,29 +1,47 @@
 //! Values shared with physical access grants. The Nest owns their issuance.
 use super::{NestStorage, State};
 use crate::utils::{
-    identity::treaty::{Generation, Key},
+    identity::treaty::{Generation, Key, Location},
     sync::treaty::TurnLock,
 };
 use core::num::NonZeroUsize;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct NestId {
-    pub(crate) scope: usize,
-    pub(crate) generation: Generation,
-}
+/// A stable position with one issued generation. It conveys no right
+/// to observe or use the protected state.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct NestId(Location<NestStorage>);
 
 impl NestId {
-    // Publication fixes a nonempty State in the original NestStorage.
-    // Both the initial issue and later validation use that same position.
-    pub(super) fn at(state: &State, generation: Generation) -> Self {
-        Self {
-            scope: core::ptr::from_ref(state).addr(),
+    pub(super) fn at(storage: &'static NestStorage, generation: Generation) -> Self {
+        Self(Location {
+            storage,
             generation,
-        }
+        })
+    }
+
+    pub(super) fn storage(self) -> &'static NestStorage {
+        self.0.storage
+    }
+
+    pub(super) fn generation(self) -> Generation {
+        self.0.generation
+    }
+
+    pub(super) fn scope(self) -> usize {
+        core::ptr::from_ref(self.storage()).addr()
     }
 
     pub(super) fn names_storage(self, storage: &NestStorage) -> bool {
-        storage.state.holds_value_at(self.scope)
+        core::ptr::eq(self.storage(), storage)
+    }
+}
+
+impl core::fmt::Debug for NestId {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("NestId")
+            .field("scope", &self.scope())
+            .field("generation", &self.generation())
+            .finish()
     }
 }
 

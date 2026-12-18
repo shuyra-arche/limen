@@ -40,10 +40,7 @@ fn span_shutdown_does_not_release_the_reserved_range() {
         assert_ne!(next, id);
         let read = &*state;
         let foreign = super::SpanId(crate::utils::identity::treaty::Key::new(
-            NestId {
-                scope: nest.scope ^ 1,
-                ..nest
-            },
+            NestId::unused(),
             next.0.slot(),
             next.0.generation(),
         ));
@@ -72,12 +69,12 @@ fn span_lookup_and_source_withdrawal_preserve_reservation_identity() {
         let a = state.reserve_span(nest, first, None).unwrap();
         let c = state.reserve_span(nest, last, None).unwrap();
 
-        assert_eq!(state.span_at(addr(4095)), None);
-        assert_eq!(state.span_at(addr(4096)), Some(a));
-        assert_eq!(state.span_at(addr(8191)), Some(a));
-        assert_eq!(state.span_at(addr(8192)), Some(b));
-        assert_eq!(state.span_at(addr(12288)), None);
-        assert_eq!(state.span_at(addr(16384)), Some(c));
+        assert_eq!(state.span_at(nest, addr(4095)), None);
+        assert_eq!(state.span_at(nest, addr(4096)), Some(a));
+        assert_eq!(state.span_at(nest, addr(8191)), Some(a));
+        assert_eq!(state.span_at(nest, addr(8192)), Some(b));
+        assert_eq!(state.span_at(nest, addr(12288)), None);
+        assert_eq!(state.span_at(nest, addr(16384)), Some(c));
 
         let source = crate::utils::identity::treaty::Slot::new(7).unwrap();
         state.bind_source(b, source);
@@ -88,12 +85,12 @@ fn span_lookup_and_source_withdrawal_preserve_reservation_identity() {
         state.withdraw_source(b, source);
         assert_eq!(state.bound_source(b), Err(Error::Shut));
         assert_eq!(state.recoverable_span(b), Ok(true));
-        assert_eq!(state.span_at(addr(8192)), Some(b));
+        assert_eq!(state.span_at(nest, addr(8192)), Some(b));
         settle(state, b).unwrap();
 
         let replacement = state.reserve_span(nest, second, None).unwrap();
         assert_ne!(replacement, b);
-        assert_eq!(state.span_at(addr(8192)), Some(replacement));
+        assert_eq!(state.span_at(nest, addr(8192)), Some(replacement));
         assert_eq!(state.bound_source(replacement), Err(Error::Shut));
         assert_eq!(state.recoverable_span(replacement), Ok(false));
         assert_eq!(state.bound_source(b), Err(Error::Gone));
@@ -157,13 +154,13 @@ fn blocked_retirement_keeps_its_range_and_advances_past_reused_slots() {
         state.bind_source(a, source);
         state.close_span(a).unwrap();
         assert_eq!(
-            state.next_retiring_span(),
+            state.next_retiring_span(nest),
             Some((a, SpanPhase::Shutting, left))
         );
         assert_eq!(settle(state, a), Err(Error::Busy));
         assert_eq!(state.reserve_span(nest, left, None), Err(Error::Conflict));
         assert_eq!(
-            state.next_retiring_span(),
+            state.next_retiring_span(nest),
             Some((b, SpanPhase::Open, middle))
         );
         state.close_span(b).unwrap();
@@ -172,24 +169,24 @@ fn blocked_retirement_keeps_its_range_and_advances_past_reused_slots() {
         assert_ne!(b, replacement);
         assert_eq!(state.close_span(b), Err(Error::Gone));
         assert_eq!(
-            state.next_retiring_span(),
+            state.next_retiring_span(nest),
             Some((c, SpanPhase::Open, right))
         );
         assert_eq!(
-            state.next_retiring_span(),
+            state.next_retiring_span(nest),
             Some((a, SpanPhase::Shutting, left))
         );
         state.withdraw_source(a, source);
         settle(state, a).unwrap();
         assert_eq!(
-            state.next_retiring_span(),
+            state.next_retiring_span(nest),
             Some((replacement, SpanPhase::Open, middle))
         );
         for id in [replacement, c] {
             state.close_span(id).unwrap();
             settle(state, id).unwrap();
         }
-        assert_eq!(state.next_retiring_span(), None);
+        assert_eq!(state.next_retiring_span(nest), None);
     });
 }
 
@@ -200,15 +197,12 @@ fn span_slots_keep_local_generations_across_real_nest_republication() {
     let left = NestRange::new(addr(0), addr(4096)).unwrap();
     let right = NestRange::new(addr(4096), addr(8192)).unwrap();
     let original = published(storage, |state, first| {
-        let next = NestId {
-            generation: Generation::next(Some(first.generation)).unwrap(),
-            ..first
-        };
+        let next = first.with_generation(Generation::next(Some(first.generation())).unwrap());
         let original = state.reserve_span(first, left, None).unwrap();
         state.close_span(original).unwrap();
         assert_eq!(state.reserve_span(next, right, None), Err(Error::Gone));
-        assert_eq!(state.next_nest(), Err(Error::Busy));
-        assert_eq!(state.span_at(left.start()), Some(original));
+        assert_eq!(state.next_nest(storage), Err(Error::Busy));
+        assert_eq!(state.span_at(first, left.start()), Some(original));
         settle(state, original).unwrap();
         original
     });
@@ -226,7 +220,7 @@ fn span_slots_keep_local_generations_across_real_nest_republication() {
         assert_eq!(state.close_span(original), Err(Error::Gone));
         assert_eq!(state.close_span(foreign), Err(Error::Gone));
         assert_eq!(
-            state.next_retiring_span(),
+            state.next_retiring_span(next),
             Some((replacement, SpanPhase::Open, left))
         );
         state.close_span(replacement).unwrap();

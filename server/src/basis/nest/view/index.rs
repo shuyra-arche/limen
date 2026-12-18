@@ -76,7 +76,7 @@ impl View {
 }
 
 impl State {
-    fn view_id(&self, position: Key<()>, view: &View) -> ViewId {
+    fn view_id(&self, nest: NestId, position: Key<()>, view: &View) -> ViewId {
         let (memo, _) = self
             .memos
             .records()
@@ -84,18 +84,23 @@ impl State {
             .expect("retained Memo");
         let deck = self.decks.position(view.deck);
         ViewId {
-            memo: MemoId(self.region_key(memo)),
+            memo: MemoId(memo.in_scope(nest)),
             deck,
             position,
         }
     }
 
-    pub(in crate::basis::nest) fn follow_view(&self, link: Option<Slot>) -> Option<ViewId> {
+    pub(in crate::basis::nest) fn follow_view(
+        &self,
+        nest: NestId,
+        link: Option<Slot>,
+    ) -> Option<ViewId> {
+        self.nest(nest).ok()?;
         let (position, view) = self
             .views
             .published_at(link?.index())
             .expect("retained View link");
-        Some(self.view_id(position, view))
+        Some(self.view_id(nest, position, view))
     }
 
     pub(in crate::basis::nest) fn retained_view(&self, id: ViewId) -> Result<&View, Error> {
@@ -124,10 +129,10 @@ impl State {
     }
 
     pub(crate) fn view_target(&self, nest: NestId, target: UseTarget) -> Option<ViewId> {
+        self.nest(nest).ok()?;
         let key = nest.use_identity::<ViewId>(target)?;
         let position = key.local();
-        let id = self.view_id(position, self.views.get(position)?);
-        (id.memo().nest() == nest).then_some(id)
+        Some(self.view_id(nest, position, self.views.get(position)?))
     }
 
     pub(crate) fn at_endpoints(&self, memo: MemoId, deck: DeckId) -> Result<Option<ViewId>, Error> {
@@ -135,7 +140,7 @@ impl State {
         Ok(self
             .memo_views(head)
             .find(|(_, view)| view.deck == deck.directory_position().slot())
-            .map(|(key, view)| self.view_id(key, view))
+            .map(|(key, view)| self.view_id(memo.nest(), key, view))
             .filter(|id| id.deck() == deck))
     }
 
@@ -187,6 +192,6 @@ impl State {
     }
 
     pub(crate) fn next_deck_view_link(&self, id: ViewId) -> Result<Option<ViewId>, Error> {
-        Ok(self.follow_view(self.retained_view(id)?.deck_links.next))
+        Ok(self.follow_view(id.memo().nest(), self.retained_view(id)?.deck_links.next))
     }
 }

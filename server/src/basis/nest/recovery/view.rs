@@ -88,7 +88,7 @@ impl NestStorage {
             let (source, extent, _) = state.checked_recovery_extent(terms)?;
             let m = state.memo(memo)?;
             if !m.admits_project()
-                || m.placement(state) != Some(terms.span)
+                || m.placement(state, memo.nest()) != Some(terms.span)
                 || m.range != extent.range
             {
                 return Ok(None);
@@ -142,7 +142,7 @@ impl super::super::State {
     > {
         let original = self.memo(memo)?;
         if !original.admits_project()
-            || original.placement(self) != Some(span)
+            || original.placement(self, memo.nest()) != Some(span)
             || original.target(&self.views) != target
         {
             return Err(Error::Conflict);
@@ -183,7 +183,7 @@ impl NestLocator<'static> {
     ) -> Result<Option<crate::basis::cell::Rights>, Error> {
         let state = held.access(self.state()).expect("original Nest");
         let map = state.memo(id)?;
-        let Some(span) = map.placement(state) else {
+        let Some(span) = map.placement(state, id.nest()) else {
             return Err(Error::State);
         };
         let bond = state.recovery_for(span)?;
@@ -222,8 +222,8 @@ impl super::super::State {
         range: limen_treaty::model::NestRange,
     ) -> Result<(), Error> {
         self.allows_new_effect(range)?;
-        if let Some((id, memo)) = self.memo_at_address(terms.address) {
-            if memo.placement(self) != Some(terms.span)
+        if let Some((id, memo)) = self.memo_at_address(terms.deck.nest(), terms.address) {
+            if memo.placement(self, id.nest()) != Some(terms.span)
                 || memo.range != range
                 || !memo.admits_project()
                 || self.at_endpoints(id, terms.deck)?.is_some()

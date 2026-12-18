@@ -127,7 +127,7 @@ impl Deck {
 }
 impl super::State {
     pub(crate) fn deck_view_head(&self, id: DeckId) -> Result<Option<super::ViewId>, Error> {
-        Ok(self.follow_view(self.deck(id)?.views.head()))
+        Ok(self.follow_view(id.nest(), self.deck(id)?.views.head()))
     }
 
     pub(crate) fn deck(&self, id: DeckId) -> Result<&Deck, Error> {
@@ -186,7 +186,7 @@ impl NestStorage {
         self.state.acquire(|state| {
             let deck = state.deck(id)?;
             let Some(cursor) = after else {
-                return Ok(state.follow_view(deck.views.head()));
+                return Ok(state.follow_view(id.nest(), deck.views.head()));
             };
             if cursor.deck() != id {
                 return Err(Error::Scope);

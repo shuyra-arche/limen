@@ -102,7 +102,7 @@ impl super::State {
             original.views.head().is_none(),
             "every original View unlinked"
         );
-        let placement = original.placement(self);
+        let placement = original.placement(self, id.nest());
         self.memos
             .remove(self.local_region(id.0).expect("original Nest"));
         if self.recovered_placement(placement) {
@@ -206,8 +206,8 @@ impl Memo {
     // Map accepts either a fully contained interval or no overlap at all.
     // Reserve and final Span release both reject any overlapping Memo.
     // The containing Span therefore cannot change before the last unlink.
-    pub(super) fn placement(&self, state: &super::State) -> Option<SpanId> {
-        state.span_at(self.range.start())
+    pub(super) fn placement(&self, state: &super::State, nest: NestId) -> Option<SpanId> {
+        state.span_at(nest, self.range.start())
     }
 
     /// Map checks equal lengths. Project and Protect preserve this exact
@@ -228,7 +228,7 @@ impl Memo {
     pub(super) fn relation(&self, id: MemoId, state: &super::State) -> MemoObservation {
         MemoObservation {
             id,
-            placement: self.placement(state),
+            placement: self.placement(state, id.nest()),
             range: self.range,
             target: self.target(&state.views),
         }
@@ -251,15 +251,21 @@ impl super::State {
         Ok(())
     }
 
-    pub(super) fn next_retiring_memo(&mut self) -> Option<MemoId> {
+    pub(super) fn next_retiring_memo(&mut self, nest: NestId) -> Option<MemoId> {
+        self.nest(nest).ok()?;
         let (key, _) = self.memos.next_after(&mut self.memo_after, None)?;
-        Some(MemoId(self.region_key(key)))
+        Some(MemoId(key.in_scope(nest)))
     }
 
-    pub(super) fn memo_at_address(&self, address: NestAddress) -> Option<(MemoId, &Memo)> {
+    pub(super) fn memo_at_address(
+        &self,
+        nest: NestId,
+        address: NestAddress,
+    ) -> Option<(MemoId, &Memo)> {
+        self.nest(nest).ok()?;
         self.memos
             .containing(address)
-            .map(|(key, memo)| (MemoId(self.region_key(key)), memo))
+            .map(|(key, memo)| (MemoId(key.in_scope(nest)), memo))
     }
 
     pub(super) fn memo(&self, id: MemoId) -> Result<&Memo, Error> {
@@ -374,7 +380,7 @@ impl crate::basis::nest::NestLocator<'_> {
         self.slot.state.acquire(|state| {
             state.nest(nest)?;
             Ok(state
-                .memo_at_address(address)
+                .memo_at_address(nest, address)
                 .map(|(id, memo)| memo.relation(id, state)))
         })?
     }

@@ -57,7 +57,7 @@ impl NestLocator<'static> {
 
     pub(crate) fn view_admission(self, id: ViewId) -> Result<ViewAdmission, Error> {
         self.state().acquire(|state| {
-            let placement = state.memo(id.memo())?.placement(state);
+            let placement = state.memo(id.memo())?.placement(state, id.memo().nest());
             let view = state.retained_view(id)?;
             let phase = view.phase();
             let grants = if phase == ViewPhase::Removing {
@@ -240,7 +240,7 @@ impl ViewAdmission {
         // its Deck stays Open. General domains acquire no such permission.
         let nest_open = parent.allows_continuation();
         let memo = state.memo(id.memo())?;
-        let (placement, range) = (memo.placement(state), memo.range);
+        let (placement, range) = (memo.placement(state, id.memo().nest()), memo.range);
         let placement_open = match state.check_placement(binding.id(), placement, range) {
             Ok(()) => true,
             Err(Error::Shut) => false,
@@ -305,7 +305,10 @@ impl DeckLocator {
     ) -> Result<DeckViews<N>, Error> {
         let (count, mut next) = self.state().acquire(|state| {
             let deck = state.deck(self.deck())?;
-            Ok::<_, Error>((deck.view_count(), state.follow_view(deck.views.head())))
+            Ok::<_, Error>((
+                deck.view_count(),
+                state.follow_view(self.id(), deck.views.head()),
+            ))
         })??;
         if count > N {
             return Err(Error::Capacity);
@@ -359,7 +362,7 @@ impl<const N: usize> DeckViews<N> {
         if deck.view_count() != self.views.iter().flatten().count() {
             return Err(Error::Busy);
         }
-        let mut next = state.follow_view(deck.views.head());
+        let mut next = state.follow_view(binding.id(), deck.views.head());
         for candidate in self.views.iter().flatten() {
             if next != Some(candidate.id) {
                 return Err(Error::Busy);

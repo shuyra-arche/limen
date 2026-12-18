@@ -141,8 +141,8 @@ impl crate::basis::nest::NestLocator<'_> {
                 .records()
                 .published_at(bond.span.index())
                 .ok_or(Error::Gone)?;
-            let span = SpanId(state.region_key(key));
-            if span.0.scope() != nest || state.recovery_position(span)? != at {
+            let span = SpanId(key.in_scope(nest));
+            if state.recovery_position(span)? != at {
                 return Err(Error::Gone);
             }
             Ok(Some(RecoveryObservation {

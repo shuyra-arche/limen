@@ -26,7 +26,7 @@ fn failed_preparation_reuse_and_exhaustion_keep_the_original_source_history() {
     let source = Box::leak(Box::new(Source::new(qualification)));
     let deck = nest
         .state
-        .acquire(|state| state.next_deck(state.next_nest().unwrap()).unwrap())
+        .acquire(|state| state.next_deck(state.next_nest(nest).unwrap()).unwrap())
         .unwrap();
     let logical = DeckLocator::candidate(nest, deck);
     let mut space = TurnWorkspace::<3>::new();
@@ -48,8 +48,7 @@ fn failed_preparation_reuse_and_exhaustion_keep_the_original_source_history() {
             prepared.publish(held, Residence::Starting(7));
             assert!(matches!(source.prepare(held, logical), Err(Error::Busy)));
             // The same source generation cannot be moved to another Deck.
-            let mut parent = deck.nest();
-            parent.generation = Generation::next(Some(parent.generation)).unwrap();
+            let parent = deck.nest().with_generation(Generation::LAST);
             let foreign =
                 DeckLocator::candidate(nest, DeckId::at(parent, deck.directory_position()));
             assert!(matches!(

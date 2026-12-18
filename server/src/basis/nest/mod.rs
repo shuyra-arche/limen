@@ -104,11 +104,16 @@ pub struct Observation {
 impl NestId {
     pub(crate) fn use_target<K: 'static>(key: Key<Self>) -> UseTarget {
         let owner = key.scope();
-        UseTarget::new::<K>(owner.scope, owner.generation, key.slot(), key.generation())
+        UseTarget::new::<K>(
+            owner.scope(),
+            owner.generation(),
+            key.slot(),
+            key.generation(),
+        )
     }
 
     pub(crate) fn use_identity<K: 'static>(self, target: UseTarget) -> Option<Key<Self>> {
-        let (slot, generation) = target.identity::<K>(self.scope, self.generation)?;
+        let (slot, generation) = target.identity::<K>(self.scope(), self.generation())?;
         Some(Key::new(self, slot, generation))
     }
 }
@@ -160,24 +165,20 @@ impl State {
         &self.recovery
     }
 
-    fn current_nest(&self) -> Option<NestId> {
-        self.entry.state.as_ref()?;
-        Some(NestId::at(
-            self,
-            self.entry.generation.expect("published Nest"),
-        ))
+    fn matches_nest(&self, id: NestId) -> bool {
+        self.entry.generation == Some(id.generation()) && id.storage().protects(self)
     }
 
     pub(crate) fn nest(&self, id: NestId) -> Result<&Nest, Error> {
         self.entry
             .state
             .as_ref()
-            .filter(|_| self.current_nest() == Some(id))
+            .filter(|_| self.matches_nest(id))
             .ok_or(Error::Gone)
     }
 
     pub(crate) fn nest_mut(&mut self, id: NestId) -> Result<&mut Nest, Error> {
-        if self.current_nest() != Some(id) {
+        if !self.matches_nest(id) {
             return Err(Error::Gone);
         }
         self.entry.state.as_mut().ok_or(Error::Gone)
@@ -197,13 +198,17 @@ impl State {
         if record.phase != Phase::Draining || self.decks.seat_count() != 0 {
             return Err(Error::Busy);
         }
-        let work = self.retire_address()?;
+        let work = self.retire_address(nest)?;
         self.decks.drain_one(nest)?;
         Ok(work)
     }
 }
 
 impl NestStorage {
+    fn protects(&self, state: &State) -> bool {
+        self.state.holds_value_at(core::ptr::from_ref(state).addr())
+    }
+
     pub fn new<const S: usize, const M: usize, const P: usize, const C: usize, const A: usize>(
         spans: &'static mut SpanStorage<S>,
         memos: &'static mut MemoStorage<M>,

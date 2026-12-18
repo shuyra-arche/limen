@@ -5,12 +5,8 @@ use crate::utils::identity::treaty::{GenerationTable, Key, ReserveError};
 use limen_treaty::model::{NestAddress, NestRange};
 
 impl State {
-    // Only the Nest issues the parent identity. Neither range layer can
-    // outlive its parent. Neither resets its own generations on reuse.
-    pub(super) fn region_key(&self, local: Key<()>) -> Key<NestId> {
-        local.in_scope(self.current_nest().expect("retained interval"))
-    }
-
+    // Neither range layer outlives its parent. Keep the caller's exact
+    // Nest issue through a lookup and check it before using a local key.
     pub(super) fn local_region(&self, id: Key<NestId>) -> Result<Key<()>, Error> {
         self.nest(id.scope())?;
         Ok(id.local())
@@ -21,7 +17,7 @@ impl State {
         nest: NestId,
         records: &GenerationTable<'_, (), T>,
     ) -> Result<Key<NestId>, Error> {
-        if self.current_nest() != Some(nest) {
+        if self.nest(nest).is_err() {
             return Err(Error::Scope);
         }
         let position = records.next_key().map_err(|error| match error {
@@ -61,8 +57,8 @@ impl State {
         }
     }
 
-    pub(crate) fn memo_at(&self, address: NestAddress) -> Option<MemoId> {
-        self.memo_at_address(address).map(|(id, _)| id)
+    pub(crate) fn memo_at(&self, nest: NestId, address: NestAddress) -> Option<MemoId> {
+        self.memo_at_address(nest, address).map(|(id, _)| id)
     }
 
     pub(crate) fn memo_range(&self, id: MemoId) -> Result<NestRange, Error> {
@@ -144,6 +140,7 @@ impl State {
     }
     pub(super) fn retire_address(
         &mut self,
+        nest: NestId,
     ) -> Result<
         (
             Option<super::MemoId>,
@@ -152,14 +149,16 @@ impl State {
         Error,
     > {
         use super::SpanPhase;
-        let memo = self.next_retiring_memo();
+        let memo = self.next_retiring_memo(nest);
         if let Some(id) = memo {
             self.close_memo(id)?;
         }
-        let span = self.next_retiring_span().and_then(|(id, phase, range)| {
-            (phase == SpanPhase::Open || self.memos.conflict(range).is_none())
-                .then_some((id, phase))
-        });
+        let span = self
+            .next_retiring_span(nest)
+            .and_then(|(id, phase, range)| {
+                (phase == SpanPhase::Open || self.memos.conflict(range).is_none())
+                    .then_some((id, phase))
+            });
         Ok((memo, span))
     }
 }

@@ -150,10 +150,15 @@ impl State {
             .map(RegisteredUse::locator))
     }
 
-    pub(in crate::basis::nest) fn span_at(&self, address: NestAddress) -> Option<SpanId> {
+    pub(in crate::basis::nest) fn span_at(
+        &self,
+        nest: NestId,
+        address: NestAddress,
+    ) -> Option<SpanId> {
+        self.nest(nest).ok()?;
         self.spans
             .containing(address)
-            .map(|(key, _)| SpanId(self.region_key(key)))
+            .map(|(key, _)| SpanId(key.in_scope(nest)))
     }
 
     pub(super) fn bound_source(&self, id: SpanId) -> Result<Slot, Error> {
@@ -230,9 +235,13 @@ impl State {
         self.next_span_memo(id)
     }
 
-    pub(crate) fn next_retiring_span(&mut self) -> Option<(SpanId, SpanPhase, NestRange)> {
+    pub(crate) fn next_retiring_span(
+        &mut self,
+        nest: NestId,
+    ) -> Option<(SpanId, SpanPhase, NestRange)> {
+        self.nest(nest).ok()?;
         let (key, span) = self.spans.next_after(&mut self.span_after, None)?;
-        Some((SpanId(self.region_key(key)), span.phase, span.range))
+        Some((SpanId(key.in_scope(nest)), span.phase, span.range))
     }
 }
 

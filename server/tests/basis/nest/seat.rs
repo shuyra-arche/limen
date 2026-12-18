@@ -4,7 +4,6 @@ use crate::basis::{
     nest::{DeckStorage, LinkStorage, NestId, deck::Decks},
     unit::room_units,
 };
-use crate::utils::identity::treaty::Generation;
 use std::boxed::Box;
 
 #[test]
@@ -16,12 +15,7 @@ fn both_profiles_retain_private_and_published_seats_to_their_own_exit() {
             Box::leak(Box::new(LinkStorage::<0>::new())),
         )
         .unwrap();
-        let id = decks
-            .next_id(NestId {
-                scope: 7,
-                generation: Generation::FIRST,
-            })
-            .unwrap();
+        let id = decks.next_id(NestId::unused()).unwrap();
         decks.publish(id, None);
         if tracked {
             let storage = Box::leak(Box::new(MemberStorage::<2>::new()));

@@ -592,12 +592,12 @@ impl NestStorage {
             state.nest(id.nest())?;
             let memo = state.memo(id)?;
             let Some(cursor) = after else {
-                return Ok(state.follow_view(memo.views.head()));
+                return Ok(state.follow_view(id.nest(), memo.views.head()));
             };
             if cursor.memo() != id {
                 return Err(Error::Scope);
             }
-            Ok(state.follow_view(state.retained_view(cursor)?.memo_links.next))
+            Ok(state.follow_view(id.nest(), state.retained_view(cursor)?.memo_links.next))
         })?
     }
 
