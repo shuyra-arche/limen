@@ -10,6 +10,53 @@ pub fn read(slot: flat::SlotRequestId, care: flat::CareRequestId) {
     let _ = care.takeover_recorded();
 }
 
+pub fn manage_issuers(
+    unit: &unit::PublishedUnit,
+    queue: &copy::PublishedQueue<2>,
+    fault: &nest::delivery::PublishedQueue,
+    control: &cell::direct::PublishedControl,
+) {
+    let _: &cage::Published<unit::UnitCustody> = unit.publication();
+    let _: &cage::Published<copy::QueueOwner<2>> = queue.publication();
+    let _: &cage::Published<nest::delivery::Owner> = fault.publication();
+    let _: &cage::Published<cell::direct::ControlOwner> = control.publication();
+}
+
+#[cfg(contract = "basis-management")]
+pub fn manage_as_issuer(
+    unit: cage::Published<unit::UnitCustody>,
+    queue: cage::Published<copy::QueueOwner<2>>,
+    fault: cage::Published<nest::delivery::Owner>,
+    control: cage::Published<cell::direct::ControlOwner>,
+    flat: cage::Published<flat::FlatObject>,
+) {
+    let _: unit::PublishedUnit = unit;
+    let _: copy::PublishedQueue<2> = queue;
+    let _: nest::delivery::PublishedQueue = fault;
+    let _: cell::direct::PublishedControl = control;
+    let _: flat::FlatIssuer = flat;
+}
+
+#[cfg(contract = "basis-unsealed")]
+pub fn forge_issuer(
+    unit: cage::Published<unit::UnitCustody>,
+    queue: &copy::PublishedQueue<2>,
+    flat: cage::Published<flat::FlatObject>,
+    issuer: &flat::FlatIssuer,
+) {
+    let _ = unit.into_issuer((), ());
+    let _ = flat.root_issuer((), ());
+    let _ = queue.source(());
+    let _ = issuer.origin(());
+    let _ = issuer.original();
+}
+
+#[cfg(contract = "basis-issuer-move")]
+pub fn duplicate_issuer(flat: flat::FlatIssuer, unit: unit::PublishedUnit) {
+    let _ = (flat, flat);
+    let _ = (unit, unit);
+}
+
 pub fn directory_entries(
     deck: nest::DeckId,
     memo: nest::MemoId,

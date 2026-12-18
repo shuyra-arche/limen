@@ -10,14 +10,14 @@ use super::{Error, Message, MessageId, Payload, PullKey, Queue, QueueId, QueueOw
 
 impl<const N: usize> QueueOwner<N> {
     pub fn id(&self) -> QueueId {
-        self.id
+        QueueId::original(self.0)
     }
 
     /// The private or returned owner can start shutdown even after every
     /// external DELETE grant has been revoked.
     pub fn begin_close(&self) -> Result<(), Error> {
-        self.queue.0.acquire(|state| {
-            self.queue.check(state, self.id)?;
+        self.0.storage.0.acquire(|state| {
+            self.0.storage.check(state, self.id())?;
             state.close();
             Ok(())
         })?

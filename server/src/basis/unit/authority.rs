@@ -200,9 +200,7 @@ impl<B: 'static, M: 'static, S> Pool<B, M, S> {
 }
 
 /// Management and domain issuance delegated together by the original private Unit owner.
-pub struct PublishedUnit {
-    object: Published<UnitCustody>,
-}
+pub type PublishedUnit = crate::basis::cage::Issuer<Published<UnitCustody>, UnitPermit>;
 
 impl<B: 'static, M: 'static, S> Pool<B, M, S> {
     /// Transfer the original pool's private disposition into a Cage directory.
@@ -223,16 +221,12 @@ impl<B: 'static, M: 'static, S> Pool<B, M, S> {
                 units.unit(unit)?.delegate()?;
                 Ok::<_, PermitError>(UnitCustody(unit))
             })?;
-            Ok(PublishedUnit { object })
+            Ok(object.into_issuer((), IssueSeal(())))
         })?
     }
 }
 
 impl PublishedUnit {
-    pub fn publication(&self) -> &Published<UnitCustody> {
-        &self.object
-    }
-
     /// The original object, the exact live Unit and the receiver admit this grant together.
     pub fn issue_permit<B: 'static, M: 'static, S>(
         &self,
@@ -243,18 +237,18 @@ impl PublishedUnit {
     ) -> Result<(HoldingAccess<UnitPermit>, BranchRevoker), PermitError> {
         let mut work = TurnWorkspace::<5>::new();
         let mut plan = work.plan();
-        self.object.plan_custody(&mut plan);
-        self.object.origin().plan(&mut plan);
+        self.publication().plan_custody(&mut plan);
+        self.publication().origin().plan(&mut plan);
         plan.insert(&pool.state).expect("Unit owner");
         supply.plan(&mut plan);
         plan.acquire(mode, |held| {
-            let unit = self.object.resident(held)?.unit();
+            let unit = self.publication().resident(held)?.unit();
             let units = held.access(&pool.state).expect("Unit owner");
             units.require_live(unit)?;
             units.check_grant_capacity(unit, rights)?;
             Ok(supply.issue(
                 held,
-                self.object.origin(),
+                self.publication().origin(),
                 UnitPermit::new(unit, rights),
                 IssueSeal(()),
                 |held, holding| {
@@ -277,11 +271,11 @@ impl PublishedUnit {
         let reap = || {
             let mut work = TurnWorkspace::<2>::new();
             let mut plan = work.plan();
-            self.object.plan_custody(&mut plan);
+            self.publication().plan_custody(&mut plan);
             plan.insert(&pool.state).expect("Unit owner");
             plan.acquire(mode, |held| {
                 let unit = self
-                    .object
+                    .publication()
                     .resident(held)
                     .map_err(|_| Error::Custody)?
                     .unit();

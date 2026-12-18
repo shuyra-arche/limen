@@ -15,7 +15,7 @@ use core::{num::NonZeroUsize, ptr};
 use crate::{
     basis::pend::{HoldingAccess, WeakGrant},
     utils::{
-        identity::treaty::{Generation, InlineTable, LocalPosition, Outcome, Slot},
+        identity::treaty::{Generation, InlineTable, LocalPosition, Location, Outcome, Slot},
         index::{list::Fifo, slots},
         sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode},
     },
@@ -55,9 +55,15 @@ pub(super) struct State<const N: usize> {
 pub struct Queue<const N: usize>(TurnLock<State<N>>);
 
 /// Trusted lifecycle authority for the original resident queue.
-pub struct QueueOwner<const N: usize> {
-    pub(super) queue: &'static Queue<N>,
-    pub(super) id: QueueId,
+pub struct QueueOwner<const N: usize>(Location<Queue<N>>);
+
+impl QueueId {
+    fn original<const N: usize>(location: Location<Queue<N>>) -> Self {
+        Self {
+            position: ptr::from_ref(location.storage).addr(),
+            generation: location.generation,
+        }
+    }
 }
 
 impl<const N: usize> Queue<N> {
@@ -112,13 +118,10 @@ impl<const N: usize> Queue<N> {
             state.grant_scan = 0;
             state.instance.advance(generation, Outcome::Pending(limits));
             state.scan = 0;
-            Ok(QueueOwner {
-                queue: self,
-                id: QueueId {
-                    position: ptr::from_ref(self).addr(),
-                    generation,
-                },
-            })
+            Ok(QueueOwner(Location {
+                storage: self,
+                generation,
+            }))
         })?
     }
 

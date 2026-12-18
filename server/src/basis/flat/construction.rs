@@ -60,10 +60,7 @@ impl<D: Send + 'static> FlatObject<D> {
             })?;
             Ok((
                 flat,
-                FlatIssuer {
-                    flat: id,
-                    origin: published.origin(),
-                },
+                FlatIssuer::from_publication(id, &published),
                 published,
             ))
         });
@@ -195,10 +192,7 @@ impl FlatStorage {
                     let reference = flat.rebind();
                     Ok::<_, Error>((FlatObject::new(flat, delete), (reference, receipt)))
                 })?;
-            let issuer = FlatIssuer {
-                flat: flat.id,
-                origin: published.origin(),
-            };
+            let issuer = FlatIssuer::from_publication(flat.id, &published);
             Ok((flat, issuer, published, receipt))
         })?
     }

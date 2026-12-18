@@ -48,7 +48,8 @@ for contract in receiver role mapping material grant mapping-move material-move 
 done
 # Each group exercises several independent substitutions. Every expression
 # must be refused for its intended reason, even if the other ones still fail.
-for group in entries:E0308:12 entry-keys:E0624:4 view-observation:E0616:3 \
+for group in management:E0308:5 unsealed:E0624:5 issuer-move:E0382:2 \
+    entries:E0308:12 entry-keys:E0624:4 view-observation:E0616:3 \
     discovery:E0308:3 cursor:E0624:2 ticket:E0308:2 action:E0599:2 request:E0616:2 issuer:E0624:5 wrong-storage:E0308:13 \
     fields:E0616:7 table:E0624:2 grant:E0599:3 returned:E0308:2 republish:E0599:1 notice:E0616:3 \
     cage-key:E0624:1 cage-roles:E0308:4 copy-terms:E0616:4 group-roles:E0308:4 \

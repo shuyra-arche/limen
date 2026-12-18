@@ -173,7 +173,7 @@ impl Root {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::basis) struct RootRef(Location<Root>);
+pub struct RootRef(Location<Root>);
 
 impl RootRef {
     pub(in crate::basis) fn plan(self, plan: &mut TurnPlan<'_, '_>) {

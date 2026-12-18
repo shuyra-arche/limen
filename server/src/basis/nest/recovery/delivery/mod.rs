@@ -103,10 +103,8 @@ pub type Owner = Custody<false>;
 /// Prepaid closure and settlement, even after publication returns.
 pub type Close = Custody<true>;
 
-pub struct PublishedQueue {
-    queue: &'static Queue,
-    object: Published<Owner>,
-}
+// Push and Pull are founded by the same private queue issuer.
+pub type PublishedQueue = cage::Issuer<Published<Owner>, Push, &'static Queue>;
 
 impl State {
     fn index(&self, preceding: u64) -> usize {
@@ -260,7 +258,7 @@ impl Owner {
                 .expect("original fault queue")
                 .publication
                 .resolve(());
-            Ok(PublishedQueue { queue, object })
+            Ok(object.into_issuer(queue, IssueSeal(())))
         })
         .map_err(Error::from)
         .and_then(core::convert::identity)
@@ -288,10 +286,6 @@ impl Owner {
 }
 
 impl PublishedQueue {
-    pub fn publication(&self) -> &Published<Owner> {
-        &self.object
-    }
-
     pub fn issue_push(
         &self,
         supply: RootSupply<Push>,
@@ -316,16 +310,17 @@ impl PublishedQueue {
     where
         IssueSeal: crate::basis::qualification::Issue<Permit<PUSH>>,
     {
-        let permit = Permit { queue: self.queue };
-        let origin = self.object.origin();
+        let queue = self.source(IssueSeal(()));
+        let permit = Permit { queue };
+        let origin = self.publication().origin();
         let mut work = TurnWorkspace::<4>::new();
         let mut plan = work.plan();
-        plan.insert(&self.queue.0).expect("original queue");
+        plan.insert(&queue.0).expect("original queue");
         origin.plan(&mut plan);
         supply.plan(&mut plan);
         plan.acquire(mode, |held| {
             if held
-                .access(&self.queue.0)
+                .access(&queue.0)
                 .expect("original queue")
                 .publication
                 .ready()

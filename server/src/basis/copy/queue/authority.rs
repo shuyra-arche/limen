@@ -21,11 +21,8 @@ use crate::{
 /// Only this authority owner can construct a checked child admission.
 pub(in crate::basis) struct DeriveSeal(());
 
-pub struct PublishedQueue<const N: usize> {
-    queue: &'static Queue<N>,
-    id: QueueId,
-    object: Published<QueueOwner<N>>,
-}
+pub type PublishedQueue<const N: usize> =
+    crate::basis::cage::Issuer<Published<QueueOwner<N>>, Permit, super::Location<Queue<N>>>;
 
 impl<const N: usize> QueueOwner<N> {
     pub fn publish_in(
@@ -36,8 +33,9 @@ impl<const N: usize> QueueOwner<N> {
         supply: RootSupply<Permit>,
         mode: TurnMode,
     ) -> Result<(PublishedQueue<N>, HoldingAccess<Permit>, BranchRevoker), (Self, Error)> {
-        let queue = self.queue;
-        let id = self.id;
+        let location = self.0;
+        let queue = location.storage;
+        let id = self.id();
         let mut owner = Some(self);
         let mut work = TurnWorkspace::<7>::new();
         let mut plan = work.plan();
@@ -62,7 +60,11 @@ impl<const N: usize> QueueOwner<N> {
                 },
                 FoundingSeal(()),
             )?;
-            Ok((PublishedQueue { queue, id, object }, holding, revoker))
+            Ok((
+                object.into_issuer(location, IssueSeal(())),
+                holding,
+                revoker,
+            ))
         });
         result
             .map_err(Error::from)
@@ -72,12 +74,8 @@ impl<const N: usize> QueueOwner<N> {
 }
 
 impl<const N: usize> PublishedQueue<N> {
-    pub fn publication(&self) -> &Published<QueueOwner<N>> {
-        &self.object
-    }
-
     pub fn id(&self) -> QueueId {
-        self.id
+        QueueId::original(self.source(IssueSeal(())))
     }
 
     /// Trusted management can found an independent root only while one
@@ -90,29 +88,29 @@ impl<const N: usize> PublishedQueue<N> {
         supply: RootSupply<Permit>,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
-        let origin = self.object.origin();
+        let location = self.source(IssueSeal(()));
+        let queue = location.storage;
+        let id = QueueId::original(location);
+        let origin = self.publication().origin();
         let mut work = TurnWorkspace::<{ 4 + HOLDING_AUTHORITY_TURNS }>::new();
         let mut pins = [const { None }; HOLDING_PINS];
         let mut plan = work.plan_with_pins(&mut pins);
-        self.queue.plan(&mut plan);
+        queue.plan(&mut plan);
         origin.plan(&mut plan);
         supply.plan(&mut plan);
         witness.plan_authority(&mut plan)?;
         plan.acquire(mode, |held| {
             origin.check_distribution(held)?;
-            witness.resolve(held)?.check_scope(self.id)?;
-            self.queue.locked(held, self.id)?.check_grant_capacity()?;
+            witness.resolve(held)?.check_scope(id)?;
+            queue.locked(held, id)?.check_grant_capacity()?;
             Ok(supply.issue(
                 held,
                 origin,
-                Permit {
-                    queue: self.id,
-                    rights,
-                },
+                Permit { queue: id, rights },
                 IssueSeal(()),
                 |held, holding| {
-                    self.queue
-                        .locked(held, self.id)
+                    queue
+                        .locked(held, id)
                         .expect("preflighted queue")
                         .track_grant(holding);
                 },

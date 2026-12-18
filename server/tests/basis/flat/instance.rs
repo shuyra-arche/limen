@@ -194,7 +194,7 @@ impl FlatIssuer {
             let state = flat.locked(held)?;
             state.admit_ordinary()?;
             let permit = source.resolve(held)?;
-            if self.flat != flat.id || permit.flat != flat.id {
+            if self.original() != flat.id || permit.flat != flat.id {
                 return Err(Error::Scope);
             }
             let proof = crate::basis::pend::Derivation::fixture(held, source, permit, |_, _| {});

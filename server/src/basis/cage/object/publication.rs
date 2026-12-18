@@ -4,6 +4,7 @@ use super::{
     CageLocator, CageOwner, Directory, DirectoryAppointment, Entry, Error, ObjectSlot, PrivateCage,
     Published, ReturnCustody,
 };
+use crate::basis::qualification::Issue;
 use crate::{
     basis::pend::{RootRef, RootSupply},
     utils::identity::treaty::Location,
@@ -13,6 +14,62 @@ use crate::{
 /// Only the actual issuer may create an independent root.
 pub(in crate::basis) struct IssueSeal(());
 pub(in crate::basis) struct PublicationSeal(());
+
+/// Independent issuance needs the exact publication and the source
+/// selected by its owner. Possessing a management publication alone
+/// (e.g. from Unit founding) must never grant issuance. Only the sealed
+/// permit family can bind or read the source. This relation is linear.
+pub struct Issuer<Authority, Permit, Source = ()> {
+    authority: Authority,
+    source: Source,
+    permit: core::marker::PhantomData<fn(Permit) -> Permit>,
+}
+
+impl<Authority, Permit, Source: Copy> Issuer<Authority, Permit, Source> {
+    pub(in crate::basis) fn source(&self, _: impl Issue<Permit>) -> Source {
+        self.source
+    }
+}
+
+impl<T: 'static> Published<T> {
+    pub(in crate::basis) fn into_issuer<Permit, Source>(
+        self,
+        source: Source,
+        _: impl Issue<Permit>,
+    ) -> Issuer<Self, Permit, Source> {
+        Issuer {
+            authority: self,
+            source,
+            permit: core::marker::PhantomData,
+        }
+    }
+
+    /// The publisher keeps management. Only the exact original root
+    /// accompanies the separately delegated issuance qualification.
+    pub(in crate::basis) fn root_issuer<Permit, Source>(
+        &self,
+        source: Source,
+        _: impl Issue<Permit>,
+    ) -> Issuer<RootRef, Permit, Source> {
+        Issuer {
+            authority: self.origin(),
+            source,
+            permit: core::marker::PhantomData,
+        }
+    }
+}
+
+impl<T: 'static, Permit, Source> Issuer<Published<T>, Permit, Source> {
+    pub fn publication(&self) -> &Published<T> {
+        &self.authority
+    }
+}
+
+impl<Permit, Source> Issuer<RootRef, Permit, Source> {
+    pub(in crate::basis) fn origin(&self, _: impl Issue<Permit>) -> RootRef {
+        self.authority
+    }
+}
 
 impl<S: ?Sized> Location<S> {
     pub(super) fn origin(self) -> RootRef
