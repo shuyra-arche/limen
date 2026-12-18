@@ -39,20 +39,15 @@ struct Endpoints {
     pull: HoldingAccess<Permit>,
 }
 
-struct Channel {
-    endpoints: Endpoints,
-    publication: PublishedQueue<1>,
-}
-
-static CHANNEL: TurnLock<Option<Channel>> = TurnLock::new(None);
+// Only the endpoints cross the preemption boundary. The dispatcher
+// retains the original publication until both participants are gone.
+static CHANNEL: TurnLock<Option<Endpoints>> = TurnLock::new(None);
 
 fn channel() -> Endpoints {
-    CHANNEL
-        .acquire(|slot| slot.as_ref().unwrap().endpoints)
-        .unwrap()
+    CHANNEL.acquire(|slot| slot.unwrap()).unwrap()
 }
 
-pub(super) fn open() -> BranchRevoker {
+pub(super) fn open() -> (BranchRevoker, PublishedQueue<1>) {
     let owner = QUEUE
         .create(Limits {
             message_bytes: 1,
@@ -80,17 +75,15 @@ pub(super) fn open() -> BranchRevoker {
         .unwrap();
     CHANNEL
         .acquire(|slot| {
-            *slot = Some(Channel {
-                endpoints: Endpoints {
-                    id: owner.id(),
-                    push,
-                    pull,
-                },
-                publication: owner,
+            assert!(slot.is_none());
+            *slot = Some(Endpoints {
+                id: owner.id(),
+                push,
+                pull,
             })
         })
         .unwrap();
-    revoke
+    (revoke, owner)
 }
 
 pub(super) fn publish() {
@@ -174,11 +167,9 @@ pub(super) fn revoke(revoke: BranchRevoker) {
     );
 }
 
-pub(super) fn close() {
-    let Channel {
-        endpoints: queue,
-        publication,
-    } = CHANNEL.acquire(|slot| slot.take().unwrap()).unwrap();
+pub(super) fn close(publication: PublishedQueue<1>) {
+    let queue = CHANNEL.acquire(|slot| slot.take().unwrap()).unwrap();
+    assert_eq!(queue.id, publication.id());
     QUEUE.delete(queue.id, queue.pull, Slow).unwrap();
     assert_eq!(
         QUEUE.advance_close(queue.id, Slow),

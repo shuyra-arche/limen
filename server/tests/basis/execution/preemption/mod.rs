@@ -155,7 +155,7 @@ pub(super) fn check(
         Ok(End::Returned { value: 0 })
     );
 
-    let sender = delivery::open();
+    let (sender, publication) = delivery::open();
     let a = unsafe {
         limen_server::cross::founding::create_preemptible(&execution.units, first, span.clone())
     }
@@ -219,7 +219,7 @@ pub(super) fn check(
     assert_eq!(delivery::service(execution), 1);
     assert_eq!(delivery::service(execution), 0);
     finish(waiting, 0xa);
-    delivery::close();
+    delivery::close(publication);
     assert_eq!(STAGE.load(Ordering::Acquire), 4);
     assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
     stop::check(execution, span, &mut dispatch_with_timer);
