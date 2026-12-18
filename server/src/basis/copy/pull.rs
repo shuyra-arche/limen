@@ -1,9 +1,7 @@
 //! Original Pull request position, generation and settled history.
 
-use core::ptr;
-
 use crate::utils::{
-    identity::treaty::{Generation, LocalPosition, Outcome},
+    identity::treaty::{Generation, LocalPosition, Location, Outcome},
     sync::treaty::{TurnAccess, TurnLock, TurnPlan},
 };
 
@@ -32,8 +30,8 @@ impl Claim {
     }
 
     pub(super) fn finish(self, held: &mut TurnAccess<'_>, message: MessageId, result: PullOutcome) {
-        let record = held.access(&self.request.slot.0).expect("original Pull");
-        assert_eq!(record.generation, Some(self.request.generation));
+        let record = held.access(self.request.record()).expect("original Pull");
+        assert_eq!(record.generation, Some(self.request.0.generation));
         assert_eq!(record.state.pending(), Some(&message));
         record.state.resolve(Settled {
             message,
@@ -68,19 +66,10 @@ type PullRecord = LocalPosition<Outcome<MessageId, Settled>>;
 /// One prepaid original Pull, independent of both the FIFO and the Cage result.
 pub struct PullSlot(TurnLock<PullRecord>);
 
-#[derive(Clone, Copy)]
-pub struct PullKey {
-    slot: &'static PullSlot,
-    generation: Generation,
-}
-
-impl PartialEq for PullKey {
-    fn eq(&self, other: &Self) -> bool {
-        ptr::eq(self.slot, other.slot) && self.generation == other.generation
-    }
-}
-
-impl Eq for PullKey {}
+/// A claimant may acknowledge this generation. Only the owner of the
+/// original PullSlot can recover its next occupant through `current`.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct PullKey(Location<PullSlot>);
 
 impl PullSlot {
     pub const fn new() -> Self {
@@ -95,13 +84,19 @@ impl PullSlot {
         plan.insert(&self.0).expect("original Pull slot");
     }
 
+    fn at(&'static self, generation: Generation) -> PullKey {
+        PullKey(Location {
+            storage: self,
+            generation,
+        })
+    }
+
     /// Recover the accepted request when the claimant lost its return value.
     pub fn current(&'static self) -> Result<Option<PullKey>, Error> {
         Ok(self.0.acquire(|record| {
-            record.state.use_result().map(|_| PullKey {
-                slot: self,
-                generation: record.generation.expect("original Pull"),
-            })
+            record
+                .occupied_generation()
+                .map(|generation| self.at(generation))
         })?)
     }
 }
@@ -122,12 +117,12 @@ impl<const N: usize> Queue<N> {
         }
         let record = held.access(&slot.0).expect("original Pull receiver");
         let claim = |generation| Claim {
-            request: PullKey { slot, generation },
+            request: slot.at(generation),
             unit,
             authority,
             destination,
         };
-        if matches!(record.state, Outcome::Vacant) {
+        if record.state.is_vacant() {
             let next = record.next_generation().ok_or(Error::IdentityExhausted)?;
             return Ok(PreparedPull::Fresh(claim(next)));
         }
@@ -155,15 +150,20 @@ impl Default for PullSlot {
 }
 
 impl PullKey {
-    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        self.slot.plan(plan);
+    fn record(self) -> &'static TurnLock<PullRecord> {
+        &self.0.storage.0
     }
+
+    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
+        self.0.storage.plan(plan);
+    }
+
     pub(crate) fn finished(
         self,
         held: &mut TurnAccess<'_>,
         message: MessageId,
     ) -> Result<Option<PullOutcome>, Error> {
-        let (original, result) = self.check(held.access(&self.slot.0).expect("original Pull"))?;
+        let (original, result) = self.check(held.access(self.record()).expect("original Pull"))?;
         if original != message {
             return Err(Error::Conflict);
         }
@@ -171,7 +171,7 @@ impl PullKey {
     }
 
     fn check(self, record: &PullRecord) -> Result<(MessageId, Option<PullOutcome>), Error> {
-        if record.generation != Some(self.generation) {
+        if record.generation != Some(self.0.generation) {
             return Err(Error::Gone);
         }
         match &record.state {
@@ -186,7 +186,7 @@ impl PullKey {
     }
 
     pub fn forget(self) -> Result<(), Error> {
-        self.slot.0.acquire(|record| {
+        self.record().acquire(|record| {
             self.check(record)?;
             // Retain the generation. Only the next fresh Claim needs a successor.
             record
@@ -198,13 +198,13 @@ impl PullKey {
     }
 
     pub(super) fn publish(self, held: &mut TurnAccess<'_>, message: MessageId) {
-        let record = held.access(&self.slot.0).expect("preflighted Pull");
-        assert!(matches!(record.state, Outcome::Vacant));
-        record.advance(self.generation, Outcome::Pending(message));
+        let record = held.access(self.record()).expect("preflighted Pull");
+        assert!(record.state.is_vacant());
+        record.advance(self.0.generation, Outcome::Pending(message));
     }
 
     pub(super) fn original(self) -> Result<(MessageId, Option<PullOutcome>), Error> {
-        self.slot.0.acquire(|record| self.check(record))?
+        self.record().acquire(|record| self.check(record))?
     }
 }
 

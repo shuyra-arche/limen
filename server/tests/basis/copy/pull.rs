@@ -42,7 +42,7 @@ fn last_pull_can_replay_and_settle_without_authorizing_another_claim() {
     let key = queue
         .claim(id, permit, &receiver, target, slot, Slow)
         .unwrap();
-    assert_eq!(key.generation, Generation::LAST);
+    assert_eq!(key.0.generation, Generation::LAST);
     assert_eq!(key.forget(), Err(Error::Busy));
     let next = receiver.reserve_bytes(id, 2).unwrap();
     let wrong_destination = || {

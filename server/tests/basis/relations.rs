@@ -431,9 +431,14 @@ pub fn exchange_queue_ids(reservation: copy::ReservationId, message: copy::Messa
 }
 
 #[cfg(contract = "basis-copy-fields")]
-pub fn detach_queue_keys(reservation: copy::ReservationId, message: copy::MessageId) {
+pub fn detach_queue_keys(
+    reservation: copy::ReservationId,
+    message: copy::MessageId,
+    pull: copy::PullKey,
+) {
     let _ = reservation.0;
     let _ = message.0;
+    let _ = pull.0;
 }
 
 #[cfg(contract = "basis-copy-terms")]

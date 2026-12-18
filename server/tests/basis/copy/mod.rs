@@ -226,6 +226,8 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
     // A late cancellation names the previous Pull, even at the same FIFO head.
     assert_eq!(queue.recover(key, Slow), Err(Error::Gone));
     assert_eq!(queue.peek(id, pull, Slow), Ok(QueueObservation::Claimed));
+    assert_eq!(key.forget(), Err(Error::Gone));
+    assert!(request.current().unwrap() == Some(restored));
     assert_eq!(restored.recall(), Ok(None));
     let result = queue.receive(restored, Slow).unwrap();
     assert_eq!(result, PullOutcome::Delivered);
@@ -518,6 +520,9 @@ fn revoked_pull_recovers_the_original_head_without_transferring_its_rights() {
     target.receipts().forget(receive).unwrap();
     let receive = target.reserve_bytes(id, 2).unwrap();
     let next_key = queue.claim(id, next, &target, receive, b, Slow).unwrap();
+    assert!(next_key != key, "first generations at different Pull slots");
+    assert_eq!(key.recall(), Ok(Some(PullOutcome::Cancelled)));
+    assert_eq!(next_key.recall(), Ok(None));
     assert_eq!(queue.receive(next_key, Slow), Ok(PullOutcome::Delivered));
     let result = target.receipts().bytes_result(receive).unwrap().unwrap();
     assert_eq!(result.message, message);
