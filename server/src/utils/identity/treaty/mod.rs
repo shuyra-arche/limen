@@ -6,7 +6,9 @@ use core::{
     num::{NonZeroU32, NonZeroU64},
 };
 
-pub(crate) use super::position::{LocalPosition, Outcome, Use, release_reader, retain_reader};
+pub(crate) use super::position::{
+    LocalPosition, Location, Outcome, Use, release_reader, retain_reader,
+};
 use super::table::Entries;
 use super::table::State;
 pub(crate) use super::table::{

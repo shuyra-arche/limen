@@ -4,6 +4,31 @@
 use super::treaty::{Generation, Stamp};
 use core::convert::Infallible;
 
+/// A generation at a fixed, non-zero-sized position. The owner controls
+/// construction and rechecks liveness. This value neither pins the position
+/// nor authorizes its use. Erasing the type must not make a vtable part of
+/// the identity of the original storage.
+pub(crate) struct Location<S: ?Sized + 'static> {
+    pub(crate) storage: &'static S,
+    pub(crate) generation: Generation,
+}
+
+impl<S: ?Sized> Copy for Location<S> {}
+
+impl<S: ?Sized> Clone for Location<S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<S: ?Sized> PartialEq for Location<S> {
+    fn eq(&self, other: &Self) -> bool {
+        self.generation == other.generation && core::ptr::addr_eq(self.storage, other.storage)
+    }
+}
+
+impl<S: ?Sized> Eq for Location<S> {}
+
 pub(crate) struct LocalPosition<State, Audience = (), Stamp = Option<Generation>> {
     pub(crate) generation: Stamp,
     pub(crate) audience: Audience,

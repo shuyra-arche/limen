@@ -51,7 +51,7 @@ fn last_publications(mut root: Root, capacity: usize) {
             first.retire(held).unwrap();
             assert_eq!(first.check_reclaim(held), Err(Error::Receiver));
             let last = root.publish(held, gate, next_home).unwrap();
-            assert_eq!(last.generation, Generation::LAST);
+            assert_eq!(last.0.generation, Generation::LAST);
             assert_eq!(first.revoke(held), Err(Error::Receiver));
             last.check_distribution(held).unwrap();
             last.seal(held).unwrap();

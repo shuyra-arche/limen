@@ -1,7 +1,8 @@
 //! Stable authorization roots supplied by a publishing Cage object.
 use super::{Error, PendLocator, Sweep, SweepProgress};
+use crate::basis::cage::PublicationSeal;
 use crate::utils::{
-    identity::treaty::{Generation, LocalPosition, Outcome},
+    identity::treaty::{Generation, LocalPosition, Location, Outcome},
     index::slots::Storage,
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
@@ -133,10 +134,7 @@ impl Root {
         &'static self,
         held: &mut TurnAccess<'_>,
     ) -> Result<RootRef, Error> {
-        Ok(RootRef {
-            storage: self,
-            generation: self.next_generation(held)?,
-        })
+        Ok(self.reference(self.next_generation(held)?))
     }
 
     pub(in crate::basis) fn publish(
@@ -149,34 +147,42 @@ impl Root {
         let s = held.access(&self.0).expect("protected Root");
         s.publication
             .advance(generation, Outcome::Ready(Some((gate, home))));
-        Ok(RootRef {
+        Ok(self.reference(generation))
+    }
+
+    fn reference(&'static self, generation: Generation) -> RootRef {
+        RootRef(Location {
             storage: self,
             generation,
         })
     }
-}
 
-#[derive(Clone, Copy)]
-pub(in crate::basis) struct RootRef {
-    storage: &'static Root,
-    generation: Generation,
-}
+    /// The original publisher can restore the enclosing slot's namespace.
+    /// Every actual use still checks this exact generation under protection.
+    pub(in crate::basis) fn original(
+        &'static self,
+        generation: Generation,
+        _: PublicationSeal,
+    ) -> RootRef {
+        self.reference(generation)
+    }
 
-impl PartialEq for RootRef {
-    fn eq(&self, other: &Self) -> bool {
-        ptr::eq(self.storage, other.storage) && self.generation == other.generation
+    pub(in crate::basis) fn local(&self, original: RootRef) -> Option<Generation> {
+        ptr::eq(self, original.0.storage).then_some(original.0.generation)
     }
 }
-impl Eq for RootRef {}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::basis) struct RootRef(Location<Root>);
 
 impl RootRef {
     pub(in crate::basis) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        self.storage.plan(plan);
+        self.0.storage.plan(plan);
     }
 
     fn state<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<&'a mut State, Error> {
-        let s = held.access(&self.storage.0).ok_or(Error::Protection)?;
-        if s.publication.occupied_generation() != Some(self.generation) {
+        let s = held.access(&self.0.storage.0).ok_or(Error::Protection)?;
+        if s.publication.occupied_generation() != Some(self.0.generation) {
             return Err(Error::Receiver);
         }
         Ok(s)
@@ -206,8 +212,8 @@ impl RootRef {
     }
 
     pub(in crate::basis) fn usable(self) -> Result<bool, Error> {
-        Ok(self.storage.0.acquire(|s| {
-            s.publication.generation == Some(self.generation)
+        Ok(self.0.storage.0.acquire(|s| {
+            s.publication.generation == Some(self.0.generation)
                 && s.publication.state.ready().is_some()
         })?)
     }

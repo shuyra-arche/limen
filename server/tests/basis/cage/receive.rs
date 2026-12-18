@@ -473,6 +473,76 @@ fn nested_publication_requires_the_current_directory_owner_and_fresh_child_stora
 }
 
 #[test]
+fn one_local_generation_cannot_identify_another_object_or_a_later_return() {
+    use super::{ObjectProgress, ObjectSlot};
+    use crate::utils::sync::treaty::TurnWorkspace;
+
+    let space = || &*Box::leak(Box::new(CageStorage::new()));
+    let slot = || &*Box::leak(Box::new(ObjectSlot::new()));
+    let owner = space().create().unwrap();
+    let first = slot();
+    let second = slot();
+    let left = owner
+        .directory()
+        .publish_cage(space(), first, Slow)
+        .unwrap();
+    let right = owner
+        .directory()
+        .publish_cage(space(), second, Slow)
+        .unwrap();
+    let right_id = right.reference().unwrap();
+    let mut work = TurnWorkspace::<2>::new();
+    let mut plan = work.plan();
+    left.plan_custody(&mut plan);
+    right.plan_custody(&mut plan);
+    plan.acquire(Slow, |held| {
+        assert!(matches!(
+            first.resident_at(held, right.origin()),
+            Err(Error::Gone)
+        ));
+        assert!(matches!(
+            second.retained_mut_at(held, left.origin()),
+            Err(Error::Gone)
+        ));
+        assert!(right.resident(held).unwrap().reference() == right_id);
+    })
+    .unwrap();
+
+    left.revoke(Slow).unwrap();
+    assert_eq!(left.advance(Slow), Ok(ObjectProgress::Detached));
+    assert!(second.returned().unwrap().is_none());
+    assert!(right.reference().unwrap() == right_id);
+    let stale = first.returned().unwrap().unwrap();
+    assert!(matches!(
+        first.take_returned_if(right.origin(), |_| panic!("foreign object")),
+        Err(Error::Gone)
+    ));
+    let returned = stale.take().unwrap();
+    stale.retire(Slow).unwrap();
+    let replacement = owner
+        .directory()
+        .publish_cage(space(), first, Slow)
+        .unwrap();
+    let fresh_id = replacement.reference().unwrap();
+    assert!(fresh_id != returned.reference());
+    assert!(left.revoke(Slow).is_err());
+    assert_eq!(left.advance(Slow), Err(Error::Gone));
+    replacement.revoke(Slow).unwrap();
+    assert_eq!(replacement.advance(Slow), Ok(ObjectProgress::Detached));
+    assert!(matches!(stale.take(), Err(Error::Gone)));
+    assert_eq!(stale.retire(Slow), Err(Error::Gone));
+    let fresh = first.returned().unwrap().unwrap();
+    assert!(fresh.take().unwrap().reference() == fresh_id);
+    assert_eq!(stale.retire(Slow), Err(Error::Gone));
+    fresh.retire(Slow).unwrap();
+    right.revoke(Slow).unwrap();
+    assert_eq!(right.advance(Slow), Ok(ObjectProgress::Detached));
+    let original = second.returned().unwrap().unwrap();
+    assert!(original.take().unwrap().reference() == right_id);
+    original.retire(Slow).unwrap();
+}
+
+#[test]
 fn an_exhausted_handle_group_is_not_a_temporary_capacity_failure() {
     use crate::basis::pend::HoldingPosition;
 

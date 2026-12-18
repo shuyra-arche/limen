@@ -3,6 +3,7 @@
 use super::Error;
 use super::{CageLocator, CageOwner};
 use crate::basis::pend::{PendPool, RecordCursor, RecordDiscovery, RootRef, Sweep};
+use crate::utils::identity::treaty::Location;
 
 mod custody;
 mod publication;
@@ -14,18 +15,9 @@ pub(in crate::basis) use publication::{IssueSeal, PublicationSeal};
 
 const OBJECTS: usize = 3;
 
-#[derive(Clone, Copy)]
-struct Entry {
-    origin: RootRef,
-    custody: &'static dyn ReturnCustody,
-}
-
-impl PartialEq for Entry {
-    fn eq(&self, other: &Self) -> bool {
-        self.origin == other.origin
-    }
-}
-impl Eq for Entry {}
+// The original slot owns a permanent authorization root. A typed receipt
+// and a type-erased directory entry can both recover it from that slot.
+type Entry = Location<dyn ReturnCustody + Sync>;
 
 /// Directory entries and their own round-robin retirement position.
 pub(super) struct Objects {
@@ -62,15 +54,13 @@ pub enum ObjectProgress {
 /// Management qualification for precisely one publication in the original directory.
 pub struct Published<T: 'static> {
     home: CageLocator,
-    slot: &'static ObjectSlot<T>,
-    origin: RootRef,
+    position: Location<ObjectSlot<T>>,
 }
 
 /// The original supplier can recover a handoff after the publisher disappears.
 /// The qualification stays bound to this exact RootRef across slot reuse.
 pub struct ReturnedObject<T: 'static> {
-    slot: &'static ObjectSlot<T>,
-    origin: RootRef,
+    position: Location<ObjectSlot<T>>,
 }
 
 /// A freshly constructed private Cage. Its sole owner must choose between
@@ -92,14 +82,14 @@ impl PrivateCage {
 #[derive(Clone, Copy)]
 pub struct Directory<'owner> {
     home: CageLocator,
-    authority: Option<&'owner RootRef>,
+    authority: Option<&'owner Location<ObjectSlot<CageOwner>>>,
 }
 
 /// Original authority retained by a staged constructor until it rechecks the directory.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(in crate::basis) struct DirectoryAppointment {
     home: CageLocator,
-    authority: Option<RootRef>,
+    authority: Option<Location<ObjectSlot<CageOwner>>>,
 }
 
 impl<T> Published<T> {
@@ -108,7 +98,7 @@ impl<T> Published<T> {
     }
 
     pub(in crate::basis) fn origin(&self) -> RootRef {
-        self.origin
+        self.position.origin()
     }
 
     /// Discover only roots belonging to this exact publishing Origin.
@@ -119,6 +109,6 @@ impl<T> Published<T> {
         cursor: &mut RecordCursor,
         budget: usize,
     ) -> Result<RecordDiscovery<P>, Error> {
-        Ok(supply.discover_root(self.origin, cursor, budget)?)
+        Ok(supply.discover_root(self.origin(), cursor, budget)?)
     }
 }

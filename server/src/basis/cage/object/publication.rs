@@ -6,12 +6,24 @@ use super::{
 };
 use crate::{
     basis::pend::{RootRef, RootSupply},
+    utils::identity::treaty::Location,
     utils::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 /// Only the actual issuer may create an independent root.
 pub(in crate::basis) struct IssueSeal(());
 pub(in crate::basis) struct PublicationSeal(());
+
+impl<S: ?Sized> Location<S> {
+    pub(super) fn origin(self) -> RootRef
+    where
+        S: ReturnCustody,
+    {
+        self.storage
+            .origin()
+            .original(self.generation, PublicationSeal(()))
+    }
+}
 
 impl Directory<'_> {
     pub(in crate::basis) fn appoint(self) -> DirectoryAppointment {
@@ -44,7 +56,7 @@ impl Published<CageOwner> {
     pub fn directory(&self) -> Result<Directory<'_>, Error> {
         Ok(Directory {
             home: self.reference()?,
-            authority: Some(&self.origin),
+            authority: Some(&self.position),
         })
     }
 }
@@ -57,7 +69,7 @@ impl<T: Send + 'static> ObjectSlot<T> {
     ) {
         destination.home.plan(plan);
         if let Some(authority) = destination.authority {
-            authority.plan(plan);
+            authority.origin().plan(plan);
         }
         self.plan(plan);
         self.origin().plan(plan);
@@ -70,7 +82,10 @@ impl<T: Send + 'static> ObjectSlot<T> {
         roots: usize,
     ) -> Result<usize, Error> {
         if let Some(authority) = destination.authority {
-            authority.check_distribution(held).map_err(Error::from)?;
+            authority
+                .origin()
+                .check_distribution(held)
+                .map_err(Error::from)?;
         }
         let home = destination.home;
         let directory = home.locked(held)?;
@@ -178,18 +193,24 @@ impl<T: Send + 'static> ObjectSlot<T> {
         origin: RootRef,
         object: T,
     ) -> Published<T> {
-        self.reside(held, origin, object);
+        let generation = self
+            .origin()
+            .local(origin)
+            .expect("original publication slot");
+        self.reside(held, generation, object);
         home.locked(held)
             .expect("protected directory")
             .objects
             .entries[index] = Some(Entry {
-            origin,
-            custody: self,
+            storage: self,
+            generation,
         });
         Published {
             home,
-            slot: self,
-            origin,
+            position: Location {
+                storage: self,
+                generation,
+            },
         }
     }
 }
@@ -258,14 +279,14 @@ impl Published<CageOwner> {
         let child = self.reference()?;
         let mut work = TurnWorkspace::<4>::new();
         let mut plan = work.plan();
-        self.origin.plan(&mut plan);
+        self.origin().plan(&mut plan);
         child.plan(&mut plan);
         supply.plan(&mut plan);
         plan.acquire(mode, |held| {
             child.locked(held)?.check_open()?;
             Ok(supply.issue(
                 held,
-                self.origin,
+                self.origin(),
                 CageBind::new(child),
                 IssueSeal(()),
                 |_, _| {},

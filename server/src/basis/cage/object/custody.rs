@@ -2,14 +2,14 @@
 use super::{CageLocator, CageOwner, Error, Published, ReturnedObject};
 use crate::{
     basis::pend::{PendPool, RecordCursor, RecordDiscovery, Root, RootRef},
+    utils::identity::treaty::{Generation, Location, Outcome},
     utils::sync::treaty::{TurnAccess, TurnLock, TurnPlan},
 };
 
-enum Custody<T> {
-    Vacant,
-    Resident(RootRef, T),
-    Returned(RootRef, Option<T>),
-}
+// Custody must reject stale receipts under its own Turn, even when the
+// caller holds no Root protection. Detachment keeps the value until taken
+// and the original generation until the last retained root is returned.
+type Custody<T> = Outcome<core::convert::Infallible, (Generation, T), (Generation, Option<T>)>;
 
 pub struct ObjectSlot<T> {
     origin: Root,
@@ -22,14 +22,14 @@ impl<T> ObjectSlot<T> {
     ) -> Self {
         Self {
             origin: Root::supplied(roots),
-            custody: TurnLock::new(Custody::Vacant),
+            custody: TurnLock::new(Outcome::Vacant),
         }
     }
 
     pub const fn new() -> Self {
         Self {
             origin: Root::new(),
-            custody: TurnLock::new(Custody::Vacant),
+            custody: TurnLock::new(Outcome::Vacant),
         }
     }
 }
@@ -39,24 +39,33 @@ impl<T> Default for ObjectSlot<T> {
     }
 }
 
-pub(super) trait ReturnCustody: Sync {
+pub(super) trait ReturnCustody {
+    fn origin(&self) -> &Root;
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>);
-    fn detach(&'static self, held: &mut TurnAccess<'_>, origin: RootRef) -> Result<(), Error>;
+    fn detach(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        generation: Generation,
+    ) -> Result<(), Error>;
 }
 
-impl<T: Send> ReturnCustody for ObjectSlot<T> {
+impl<T> ReturnCustody for ObjectSlot<T> {
+    fn origin(&self) -> &Root {
+        &self.origin
+    }
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
         plan.include(&self.custody);
     }
-    fn detach(&'static self, held: &mut TurnAccess<'_>, origin: RootRef) -> Result<(), Error> {
+    fn detach(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        generation: Generation,
+    ) -> Result<(), Error> {
         let s = held.access(&self.custody).ok_or(Error::Protection)?;
-        if !matches!(s, Custody::Resident(key, _) if *key == origin) {
+        if !matches!(s, Outcome::Ready((key, _)) if *key == generation) {
             return Err(Error::Gone);
         }
-        let Custody::Resident(_, value) = core::mem::replace(s, Custody::Vacant) else {
-            unreachable!()
-        };
-        *s = Custody::Returned(origin, Some(value));
+        assert!(s.forget(|(key, value)| Some((key, Some(value)))));
         Ok(())
     }
 }
@@ -82,8 +91,8 @@ impl<T: Send + 'static> ObjectSlot<T> {
         key: RootRef,
     ) -> Result<&'a mut T, Error> {
         match held.access(&self.custody).ok_or(Error::Protection)? {
-            Custody::Resident(origin, value) | Custody::Returned(origin, Some(value))
-                if *origin == key =>
+            Outcome::Ready((generation, value)) | Outcome::Closing((generation, Some(value)))
+                if self.origin.local(key) == Some(*generation) =>
             {
                 Ok(value)
             }
@@ -97,7 +106,9 @@ impl<T: Send + 'static> ObjectSlot<T> {
         key: RootRef,
     ) -> Result<&'a mut T, Error> {
         match held.access(&self.custody).ok_or(Error::Protection)? {
-            Custody::Resident(origin, value) if *origin == key => Ok(value),
+            Outcome::Ready((generation, value)) if self.origin.local(key) == Some(*generation) => {
+                Ok(value)
+            }
             _ => Err(Error::Gone),
         }
     }
@@ -105,14 +116,14 @@ impl<T: Send + 'static> ObjectSlot<T> {
 
 impl<T: Send + 'static> Published<T> {
     pub(in crate::basis) fn plan_custody(&self, plan: &mut TurnPlan<'_, '_>) {
-        self.slot.plan(plan);
+        self.position.storage.plan(plan);
     }
 
     pub(in crate::basis) fn resident<'a>(
         &self,
         held: &'a mut TurnAccess<'_>,
     ) -> Result<&'a T, Error> {
-        self.slot.resident_at(held, self.origin)
+        self.position.storage.resident_at(held, self.origin())
     }
 
     /// Edit only the domain object in the exact protected resident custody.
@@ -122,7 +133,10 @@ impl<T: Send + 'static> Published<T> {
         held: &mut TurnAccess<'_>,
         update: impl FnOnce(&mut T) -> R,
     ) -> Result<R, Error> {
-        self.slot.resident_mut_at(held, self.origin).map(update)
+        self.position
+            .storage
+            .resident_mut_at(held, self.origin())
+            .map(update)
     }
 }
 
@@ -135,12 +149,14 @@ impl<T: Send + 'static> ReturnedObject<T> {
         cursor: &mut RecordCursor,
         budget: usize,
     ) -> Result<RecordDiscovery<P>, Error> {
-        Ok(supply.discover_root(self.origin, cursor, budget)?)
+        Ok(supply.discover_root(self.position.origin(), cursor, budget)?)
     }
 
     pub fn take(&self) -> Result<T, Error> {
-        self.slot.custody.acquire(|s| match s {
-            Custody::Returned(key, value) if *key == self.origin => value.take().ok_or(Error::Gone),
+        self.position.storage.custody.acquire(|s| match s {
+            Outcome::Closing((key, value)) if *key == self.position.generation => {
+                value.take().ok_or(Error::Gone)
+            }
             _ => Err(Error::Gone),
         })?
     }
@@ -149,9 +165,11 @@ impl<T: Send + 'static> ReturnedObject<T> {
 impl<T> ObjectSlot<T> {
     pub fn returned(&'static self) -> Result<Option<ReturnedObject<T>>, Error> {
         Ok(self.custody.acquire(|state| match state {
-            Custody::Returned(origin, _) => Some(ReturnedObject {
-                slot: self,
-                origin: *origin,
+            Outcome::Closing((generation, _)) => Some(ReturnedObject {
+                position: Location {
+                    storage: self,
+                    generation: *generation,
+                },
             }),
             _ => None,
         })?)
@@ -163,10 +181,10 @@ impl<T> ObjectSlot<T> {
         ready: impl FnOnce(&T) -> bool,
     ) -> Result<(ReturnedObject<T>, Option<T>), Error> {
         self.custody.acquire(|state| {
-            let Custody::Returned(origin, value) = state else {
+            let Outcome::Closing((generation, value)) = state else {
                 return Err(Error::Pending);
             };
-            if *origin != original {
+            if self.origin.local(original) != Some(*generation) {
                 return Err(Error::Gone);
             }
             if value.as_ref().is_some_and(|value| !ready(value)) {
@@ -174,18 +192,20 @@ impl<T> ObjectSlot<T> {
             }
             Ok((
                 ReturnedObject {
-                    slot: self,
-                    origin: original,
+                    position: Location {
+                        storage: self,
+                        generation: *generation,
+                    },
                 },
                 value.take(),
             ))
         })?
     }
 
-    pub(super) fn is_returned(&self, origin: RootRef) -> Result<bool, Error> {
+    pub(super) fn is_returned(&self, generation: Generation) -> Result<bool, Error> {
         self.custody.acquire(|s| match s {
-            Custody::Resident(key, _) if *key == origin => Ok(false),
-            Custody::Returned(key, _) if *key == origin => Ok(true),
+            Outcome::Ready((key, _)) if *key == generation => Ok(false),
+            Outcome::Closing((key, _)) if *key == generation => Ok(true),
             _ => Err(Error::Gone),
         })?
     }
@@ -193,24 +213,23 @@ impl<T> ObjectSlot<T> {
 
 impl Published<CageOwner> {
     pub fn reference(&self) -> Result<CageLocator, Error> {
-        self.slot.custody.acquire(|s| match s {
-            Custody::Resident(key, owner) if *key == self.origin => Ok(owner.reference()),
+        self.position.storage.custody.acquire(|s| match s {
+            Outcome::Ready((key, owner)) if *key == self.position.generation => {
+                Ok(owner.reference())
+            }
             _ => Err(Error::Gone),
         })?
     }
 }
 
 impl<T> ObjectSlot<T> {
-    pub(super) fn origin(&self) -> &Root {
-        &self.origin
-    }
-
     pub(super) fn custody_vacant(&self, held: &mut TurnAccess<'_>) -> bool {
-        matches!(held.access(&self.custody), Some(Custody::Vacant))
+        matches!(held.access(&self.custody), Some(Outcome::Vacant))
     }
 
-    pub(super) fn reside(&self, held: &mut TurnAccess<'_>, origin: RootRef, object: T) {
-        *held.access(&self.custody).expect("protected custody") = Custody::Resident(origin, object);
+    pub(super) fn reside(&self, held: &mut TurnAccess<'_>, generation: Generation, object: T) {
+        *held.access(&self.custody).expect("protected custody") =
+            Outcome::Ready((generation, object));
     }
 
     pub(super) fn finish_return(
@@ -219,14 +238,15 @@ impl<T> ObjectSlot<T> {
         origin: RootRef,
     ) -> Result<(), Error> {
         let custody = held.access(&self.custody).ok_or(Error::Protection)?;
-        if !matches!(custody, Custody::Returned(key, None) if *key == origin) {
+        if !matches!(custody, Outcome::Closing((generation, None)) if self.origin.local(origin) == Some(*generation))
+        {
             return Err(Error::Gone);
         }
         origin.retire(held)?;
         let custody = held
             .access(&self.custody)
             .expect("protected return position");
-        *custody = Custody::Vacant;
+        custody.finish_closing();
         Ok(())
     }
 }
