@@ -207,7 +207,7 @@ fn span_slots_keep_local_generations_across_real_nest_republication() {
         let original = state.reserve_span(first, left, None).unwrap();
         state.close_span(original).unwrap();
         assert_eq!(state.reserve_span(next, right, None), Err(Error::Gone));
-        assert_eq!(state.next_nest(storage), Err(Error::Busy));
+        assert_eq!(state.next_nest(), Err(Error::Busy));
         assert_eq!(state.span_at(left.start()), Some(original));
         settle(state, original).unwrap();
         original

@@ -3,7 +3,6 @@ use super::{Error, Nest, NestId, NestLocator, NestStorage, Phase, State};
 use crate::basis::cage::{Directory, ObjectRoots, ObjectSlot, Published, ReturnedObject};
 use crate::basis::pend::{BranchRevoker, HoldingAccess, RootSupply};
 use crate::utils::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
-use core::ptr;
 use limen_treaty::model::NestRange;
 
 pub(in crate::basis) struct FoundingSeal(());
@@ -90,7 +89,7 @@ impl NestClose {
         plan.insert(&self.original).expect("original close duty");
         plan.insert(&nest.state).expect("original Nest");
         plan.acquire(mode, |held| {
-            if id.scope != ptr::from_ref(nest).addr() {
+            if !id.names_storage(nest) {
                 return Err(Error::Scope);
             }
             let (original, state) = held
@@ -129,14 +128,14 @@ impl Default for NestClose {
 }
 
 impl State {
-    pub(crate) fn next_nest(&self, nest: &NestStorage) -> Result<NestId, Error> {
+    pub(crate) fn next_nest(&self) -> Result<NestId, Error> {
         if self.entry.state.is_some() || !self.decks.is_empty() || !self.address_settled() {
             return Err(Error::Busy);
         }
-        Ok(NestId {
-            scope: ptr::from_ref(nest).addr(),
-            generation: self.entry.next_generation().ok_or(Error::Exhausted)?,
-        })
+        Ok(NestId::at(
+            self,
+            self.entry.next_generation().ok_or(Error::Exhausted)?,
+        ))
     }
 }
 
@@ -194,7 +193,6 @@ impl<'a> NestDestination<'a> {
                 state.entry.advance(
                     id.generation,
                     Some(Nest {
-                        scope: id.scope,
                         domain,
                         origin,
                         phase: Phase::Living,
@@ -259,7 +257,7 @@ impl NestStorage {
             let id = held
                 .access(&self.state)
                 .expect("original Nest")
-                .next_nest(self)?;
+                .next_nest()?;
             let (object, management, revoker) = destination.publish_first(
                 self,
                 held,

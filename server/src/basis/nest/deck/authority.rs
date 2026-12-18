@@ -105,7 +105,7 @@ impl DeckClose {
         mode: TurnMode,
         action: impl FnOnce(&mut Option<DeckId>, &mut super::super::State) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        if id.nest().scope != core::ptr::from_ref(nest).addr() {
+        if !id.nest().names_storage(nest) {
             return Err(Error::Scope);
         }
         let mut workspace = TurnWorkspace::<2>::new();

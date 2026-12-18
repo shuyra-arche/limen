@@ -95,7 +95,6 @@ fn management_shortage_preserves_publication_and_returned_origin_recovers_root()
             // The root-backed profile can continue an existing Span
             // while Closing. The explicit window below cannot.
             let mut last = Nest {
-                scope: current.scope,
                 origin: current.origin,
                 domain: None,
                 phase: Phase::Living,
@@ -129,7 +128,7 @@ fn management_shortage_preserves_publication_and_returned_origin_recovers_root()
         .acquire(|state| {
             assert!(state.entry.generation.is_some());
             assert_eq!(
-                state.next_nest(nest).unwrap().generation,
+                state.next_nest().unwrap().generation,
                 Generation::next(Some(id.generation)).unwrap()
             );
         })
@@ -159,7 +158,7 @@ fn management_shortage_preserves_publication_and_returned_origin_recovers_root()
 fn deck_issue_and_derivation_settle_the_original_typed_pool() {
     use crate::basis::nest::{DeckOperation, DeckRights};
 
-    local::supply::<12>();
+    let other = crate::basis::nest::address::tests::storage::<0, 0>();
     let management = fund_pend_pool::<NestManagement>();
     let decks = fund_pend_pool::<DeckPermit>();
     let nest = Box::leak(Box::new(
@@ -209,6 +208,39 @@ fn deck_issue_and_derivation_settle_the_original_typed_pool() {
     let (id, grant, _) = nest
         .create_empty_deck(original.management, appointment(), TurnMode::Slow)
         .unwrap();
+    // Two live first issues have the same generation. Neither the Nest
+    // nor Deck duty may act on the other owner, including acknowledgement
+    // of a Deck that does not even exist at the foreign position.
+    crate::basis::nest::address::tests::living(other, |foreign| {
+        let current = original.locator.id();
+        assert_eq!(current.generation, foreign.generation);
+        assert_ne!(current, foreign);
+        assert_eq!(other.locate(current).observe(), Err(Error::Gone));
+        assert_eq!(nest.locate(foreign).observe(), Err(Error::Gone));
+        assert_eq!(
+            close.shut(other, current, TurnMode::Slow),
+            Err(Error::Scope)
+        );
+        assert_eq!(
+            close.acknowledge(other, current, TurnMode::Slow),
+            Err(Error::Scope)
+        );
+        assert_eq!(
+            deck_close.shut(other, id, TurnMode::Slow),
+            Err(Error::Scope)
+        );
+        assert_eq!(
+            deck_close.acknowledge(other, id, TurnMode::Slow),
+            Err(Error::Scope)
+        );
+        assert_eq!(deck_close.original(), Ok(Some(id)));
+        assert_eq!(close.original(), Ok(Some(current)));
+        assert_eq!(original.locator.observe().unwrap().phase, Phase::Living);
+        assert_eq!(
+            other.locate(foreign).observe().unwrap().phase,
+            Phase::Living
+        );
+    });
     // The empty and multiple cases both block a sole-source withdrawal.
     // With exactly one Link, a stale expected identity must fail as Gone.
     nest.state
@@ -323,10 +355,7 @@ fn exhausted_storage_rejects_publication_and_late_directory_installation() {
     ));
     local::supply::<8>();
     assert_eq!(
-        storage
-            .state
-            .acquire(|state| state.next_nest(&storage))
-            .unwrap(),
+        storage.state.acquire(|state| state.next_nest()).unwrap(),
         Err(Error::Exhausted)
     );
 }

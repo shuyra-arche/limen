@@ -26,7 +26,7 @@ fn failed_preparation_reuse_and_exhaustion_keep_the_original_source_history() {
     let source = Box::leak(Box::new(Source::new(qualification)));
     let deck = nest
         .state
-        .acquire(|state| state.next_deck(state.next_nest(nest).unwrap()).unwrap())
+        .acquire(|state| state.next_deck(state.next_nest().unwrap()).unwrap())
         .unwrap();
     let logical = DeckLocator::candidate(nest, deck);
     let mut space = TurnWorkspace::<3>::new();

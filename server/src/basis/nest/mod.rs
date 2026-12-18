@@ -136,9 +136,6 @@ pub(crate) struct State {
 
 pub(crate) struct Nest {
     origin: super::pend::RootRef,
-    // The issuing NestStorage and this protected State need not share
-    // an address. Its scope authenticates callers from other storage.
-    scope: usize,
     // None delegates the window to the native root. Only that profile
     // can continue an existing reservation while Closing.
     domain: Option<NestRange>,
@@ -164,10 +161,11 @@ impl State {
     }
 
     fn current_nest(&self) -> Option<NestId> {
-        Some(NestId {
-            scope: self.entry.state.as_ref()?.scope,
-            generation: self.entry.generation.expect("published Nest"),
-        })
+        self.entry.state.as_ref()?;
+        Some(NestId::at(
+            self,
+            self.entry.generation.expect("published Nest"),
+        ))
     }
 
     pub(crate) fn nest(&self, id: NestId) -> Result<&Nest, Error> {

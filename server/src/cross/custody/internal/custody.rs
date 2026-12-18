@@ -352,7 +352,7 @@ impl NestStorage {
         initial.plan(&mut plan);
         plan.acquire(mode, |held| {
             let nest = match destination {
-                Destination::New(_) => held.access(&self.state).expect("Nest").next_nest(self)?,
+                Destination::New(_) => held.access(&self.state).expect("Nest").next_nest()?,
                 Destination::Existing(grant) => {
                     let nest = grant.resolve_distribution(held).map_err(Error::Pend)?.id();
                     let state = held.access(&self.state).expect("Nest");

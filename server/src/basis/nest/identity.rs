@@ -12,6 +12,21 @@ pub struct NestId {
     pub(crate) generation: Generation,
 }
 
+impl NestId {
+    // Publication fixes a nonempty State in the original NestStorage.
+    // Both the initial issue and later validation use that same position.
+    pub(super) fn at(state: &State, generation: Generation) -> Self {
+        Self {
+            scope: core::ptr::from_ref(state).addr(),
+            generation,
+        }
+    }
+
+    pub(super) fn names_storage(self, storage: &NestStorage) -> bool {
+        storage.state.holds_value_at(self.scope)
+    }
+}
+
 /// A directory position and generation within the original Nest.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DeckId(Key<NestId>);
