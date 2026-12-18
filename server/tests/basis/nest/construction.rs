@@ -18,6 +18,16 @@ use crate::{
 use limen_treaty::model::NestAddress;
 use std::{boxed::Box, vec::Vec};
 
+impl crate::basis::nest::DeckId {
+    pub(crate) fn test_at(nest: NestId, key: crate::utils::identity::treaty::Key<()>) -> Self {
+        Self::at(nest, key)
+    }
+
+    pub(crate) fn with_parent(self, parent: NestId) -> Self {
+        Self::at(parent, self.local())
+    }
+}
+
 impl NestId {
     /// Real, distinct resident coordinates for tests of pure identity rules.
     pub(crate) fn unused() -> Self {
@@ -236,15 +246,15 @@ fn deck_issue_and_derivation_settle_the_original_typed_pool() {
             cell::Rights,
             nest::{MemoId, ProjectRequest},
         };
-        let key = id.directory_position();
-        let memo = MemoId(key.in_scope(current));
+        let key = id.local();
+        let memo = MemoId::at(current, key);
         let request = ProjectRequest::new(memo, id, grant, Rights::READ).unwrap();
         assert_eq!((request.memo(), request.deck()), (memo, id));
         for parent in [
             foreign,
             current.with_generation(Generation::next(Some(current.generation())).unwrap()),
         ] {
-            let other_memo = MemoId(key.in_scope(parent));
+            let other_memo = MemoId::at(parent, key);
             assert!(matches!(
                 ProjectRequest::new(other_memo, id, grant, Rights::READ),
                 Err(Error::Scope)

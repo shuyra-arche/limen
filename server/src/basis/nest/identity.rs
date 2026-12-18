@@ -1,10 +1,10 @@
 //! Values shared with physical access grants. The Nest owns their issuance.
 use super::{NestStorage, State};
 use crate::utils::{
-    identity::treaty::{Generation, Key, Location},
+    identity::treaty::{Generation, GenerationTable, Key, Location, ReserveError},
     sync::treaty::TurnLock,
 };
-use core::num::NonZeroUsize;
+use core::{fmt, marker::PhantomData, num::NonZeroUsize};
 
 /// A stable position with one issued generation. It conveys no right
 /// to observe or use the protected state.
@@ -45,23 +45,81 @@ impl core::fmt::Debug for NestId {
     }
 }
 
-/// A directory position and generation within the original Nest.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DeckId(Key<NestId>);
+/// The directory's record type distinguishes equal local keys in the
+/// same Nest. An identity never owns a record, and can survive its return.
+pub struct EntryId<Record>(Key<NestId>, PhantomData<fn() -> Record>);
 
-impl DeckId {
-    pub(crate) fn directory_position(self) -> Key<()> {
-        self.0.local()
+impl<Record> Copy for EntryId<Record> {}
+impl<Record> Clone for EntryId<Record> {
+    fn clone(&self) -> Self {
+        *self
     }
-
-    pub(crate) fn at(nest: NestId, position: Key<()>) -> Self {
-        Self(position.in_scope(nest))
+}
+impl<Record> PartialEq for EntryId<Record> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
     }
+}
+impl<Record> Eq for EntryId<Record> {}
+impl<Record> fmt::Debug for EntryId<Record> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EntryId")
+            .field("record", &core::any::type_name::<Record>())
+            .field("key", &self.0)
+            .finish()
+    }
+}
 
+impl<Record> EntryId<Record> {
     pub fn nest(self) -> NestId {
         self.0.scope()
     }
+
+    pub(super) fn local(self) -> Key<()> {
+        self.0.local()
+    }
+
+    pub(super) fn at(nest: NestId, position: Key<()>) -> Self {
+        Self(position.in_scope(nest), PhantomData)
+    }
+
+    pub(super) fn next(
+        nest: NestId,
+        records: &GenerationTable<'_, (), Record>,
+    ) -> Result<Self, super::Error> {
+        let position = records.next_key().map_err(|error| match error {
+            ReserveError::IdentityExhausted => super::Error::Exhausted,
+            _ => super::Error::Capacity,
+        })?;
+        Ok(Self::at(nest, position))
+    }
+
+    // Some grants protect a different relation at the same entry, e.g.
+    // a fault route at a Span. Preserve that role through revocation.
+    pub(super) fn target_for<Role: 'static>(self) -> crate::basis::pend::UseTarget {
+        NestId::use_target::<Role>(self.0)
+    }
+
+    pub(super) fn for_target<Role: 'static>(
+        nest: NestId,
+        target: crate::basis::pend::UseTarget,
+    ) -> Option<Self> {
+        Some(Self(nest.use_identity::<Role>(target)?, PhantomData))
+    }
 }
+
+impl<Record: 'static> EntryId<Record> {
+    pub(in crate::basis) fn use_target(self) -> crate::basis::pend::UseTarget {
+        self.target_for::<Self>()
+    }
+
+    pub(super) fn from_use(nest: NestId, target: crate::basis::pend::UseTarget) -> Option<Self> {
+        Self::for_target::<Self>(nest, target)
+    }
+}
+
+/// A directory position and generation within the original Nest.
+pub type DeckId = EntryId<super::deck::Deck>;
 
 /// Identifies the permanent admission scope supplied by its original issuer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -54,7 +54,7 @@ impl FaultNotice {
         let nest = self.attempt.nest();
         RecoveryAddress {
             deck: DeckId::at(nest, self.deck),
-            span: SpanId(self.span.in_scope(nest)),
+            span: SpanId::at(nest, self.span),
             address: self.address,
             access: access(self.cause),
         }
@@ -184,8 +184,8 @@ impl<'a> FaultAdmission<'a> {
         self.original.validated_route(held)?.deliver(held, |held| {
             Ok(FaultNotice {
                 attempt: self.issue(held)?,
-                deck: terms.deck.directory_position(),
-                span: terms.span.0.local(),
+                deck: terms.deck.local(),
+                span: terms.span.local(),
                 address: terms.address,
                 occupancy,
                 pc,

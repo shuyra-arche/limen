@@ -422,7 +422,7 @@ fn failed_cancellation_and_withdrawal_keep_distinct_effect_slots() {
     let (first, earlier) = prepare(&a, left.1);
     let (second, current) = prepare(&b, right.1);
     let key = Key::new((), Slot::new(0).unwrap(), Generation::FIRST);
-    let view = ViewId::at(DeckId::at(NestId::unused(), key), (key, key));
+    let view = ViewId::at(DeckId::test_at(NestId::unused(), key), (key, key));
     for private_first in [false, true] {
         let mut effects = Box::leak(Box::new(EffectStorage::<u64, 2>::new())).bind();
         let local = effects.free_effect().unwrap();

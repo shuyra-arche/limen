@@ -1,14 +1,14 @@
 //! Logical address ownership: reservations, memos and retained exclusions.
 
-use super::{DeckId, Error, Exclusion, MemoId, NestId, PierId, State, ViewId};
-use crate::utils::identity::treaty::{GenerationTable, Key, ReserveError};
+use super::{DeckId, Error, Exclusion, MemoId, NestId, PierId, State, ViewId, identity::EntryId};
+use crate::utils::identity::treaty::{GenerationTable, Key};
 use limen_treaty::model::{NestAddress, NestRange};
 
 impl State {
     // Neither range layer outlives its parent. Keep the caller's exact
     // Nest issue through a lookup and check it before using a local key.
-    pub(super) fn local_region(&self, id: Key<NestId>) -> Result<Key<()>, Error> {
-        self.nest(id.scope())?;
+    pub(super) fn local_region<T>(&self, id: EntryId<T>) -> Result<Key<()>, Error> {
+        self.nest(id.nest())?;
         Ok(id.local())
     }
 
@@ -16,15 +16,11 @@ impl State {
         &self,
         nest: NestId,
         records: &GenerationTable<'_, (), T>,
-    ) -> Result<Key<NestId>, Error> {
+    ) -> Result<EntryId<T>, Error> {
         if self.nest(nest).is_err() {
             return Err(Error::Scope);
         }
-        let position = records.next_key().map_err(|error| match error {
-            ReserveError::IdentityExhausted => Error::Exhausted,
-            _ => Error::Capacity,
-        })?;
-        Ok(position.in_scope(nest))
+        EntryId::next(nest, records)
     }
 
     /// First fit in a previously restricted private window. A conflict

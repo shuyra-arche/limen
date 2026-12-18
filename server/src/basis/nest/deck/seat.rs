@@ -60,7 +60,7 @@ impl Seats {
             (Self::Counted(_), None) => None,
             (Self::Tracked(members), Some(reservation)) => {
                 let member = Member {
-                    deck: deck.directory_position().slot(),
+                    deck: deck.local().slot(),
                     unit,
                 };
                 Some(
@@ -96,7 +96,7 @@ impl Seats {
             (Self::Counted(count), None) => *count = count.checked_sub(1).ok_or(Error::State)?,
             (Self::Tracked(members), Some(key)) => {
                 let member = Member {
-                    deck: deck.directory_position().slot(),
+                    deck: deck.local().slot(),
                     unit,
                 };
                 if members.get(key) != Some(&member) {
@@ -157,7 +157,7 @@ impl super::super::State {
         let mut retained = 0;
         for position in 0..members.capacity() {
             if let Some((_, member)) = members.published_at(position)
-                && member.deck == deck.directory_position().slot()
+                && member.deck == deck.local().slot()
             {
                 snapshot[position] = Some(member.unit);
                 retained += 1;
@@ -192,7 +192,7 @@ impl super::super::State {
             let mut admitted = 0;
             for slot in 0..members.capacity() {
                 if let Some((_, m)) = members.published_at(slot)
-                    && m.deck == id.directory_position().slot()
+                    && m.deck == id.local().slot()
                 {
                     if !allowed.contains(&m.unit) {
                         return Err(Error::Cell(crate::basis::cell::Error::Scope));
@@ -219,7 +219,7 @@ impl NestStorage {
                 return Err(Error::Scope);
             }
             Ok(members.published_at(slot).and_then(|(_, member)| {
-                (member.deck == deck.directory_position().slot()).then_some(member.unit)
+                (member.deck == deck.local().slot()).then_some(member.unit)
             }))
         })?
     }
@@ -239,7 +239,7 @@ impl DeckId {
         let deck = state
             .decks
             .records
-            .get_mut(self.directory_position())
+            .get_mut(self.local())
             .ok_or(Error::Gone)?;
         if deck.phase() != Phase::Living {
             return Err(Error::Shut);
@@ -297,11 +297,7 @@ impl Seat {
         let state = held.access(self.deck.state()).expect("original Nest");
         let id = self.deck();
         state.nest(id.nest())?;
-        let deck = state
-            .decks
-            .records
-            .get_mut(id.directory_position())
-            .ok_or(Error::Gone)?;
+        let deck = state.decks.records.get_mut(id.local()).ok_or(Error::Gone)?;
         if !deck.has_units() {
             return Err(Error::State);
         }

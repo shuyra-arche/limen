@@ -25,8 +25,7 @@ impl Close {
                 .ok_or(crate::basis::nest::Error::Capacity)
         })??;
         if let Some(span) = route {
-            span.0
-                .scope()
+            span.nest()
                 .storage()
                 .settle_delivery_route(span, self.queue, at, mode)?;
         }
@@ -112,12 +111,12 @@ impl NestStorage {
             reservation.check_admission(held).map_err(Error::Pend)?;
             let state = held.access(&self.state).expect("original Nest");
             let observation = state.span_observation(span)?;
-            if state.nest(span.0.scope())?.phase != Phase::Living
+            if state.nest(span.nest())?.phase != Phase::Living
                 || observation.phase != SpanPhase::Open
             {
                 return Err(Error::Shut);
             }
-            if !authority.admits(span.0.scope(), observation.range) {
+            if !authority.admits(span.nest(), observation.range) {
                 return Err(Error::Scope);
             }
             if state.recovery_for(span)?.fault_route().map(|r| r.grant) != original.map(|r| r.grant)
@@ -148,7 +147,7 @@ impl NestStorage {
                 }
             }
             let prepared = push
-                .prepare_use(held, NestId::use_target::<FaultRoute>(span.0))
+                .prepare_use(held, span.target_for::<FaultRoute>())
                 .map_err(Error::Pend)?;
             let grant = prepared.publish(held);
             if let Some(prior) = original {
@@ -260,11 +259,11 @@ impl super::super::super::State {
         target: UseTarget,
         grant: Registration,
     ) -> Result<bool, Error> {
-        let Some(key) = nest.use_identity::<FaultRoute>(target) else {
+        let Some(span) = SpanId::for_target::<FaultRoute>(nest, target) else {
             return Ok(false);
         };
         let route = self
-            .recovery_mut(SpanId(key))?
+            .recovery_mut(span)?
             .route
             .as_mut()
             .filter(|r| r.grant.locator() == grant)

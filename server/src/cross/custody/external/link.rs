@@ -10,7 +10,7 @@ use crate::utils::identity::treaty::{LocalPosition, Outcome};
 use crate::utils::sync::treaty::TurnMode;
 use crate::{
     basis::pend::{self, HOLDING_TURNS, HoldingAccess},
-    utils::{identity::treaty::Key, sync::treaty::TurnWorkspace},
+    utils::sync::treaty::TurnWorkspace,
 };
 use core::{cell::RefCell, num::NonZeroUsize, ptr};
 use metal::memory::access::treaty::command::CommandControl;
@@ -485,11 +485,7 @@ impl Custody {
             self.check(state)?;
             let relation_slot = state.prepare_link()?;
             let edge = if continuous {
-                let target = NestId::use_target::<LinkId>(Key::new(
-                    deck.nest(),
-                    deck.directory_position().slot(),
-                    deck.directory_position().generation(),
-                ));
+                let target = deck.link_target();
                 Some(permit.prepare_use(held, target).map_err(Error::Pend)?)
             } else {
                 None

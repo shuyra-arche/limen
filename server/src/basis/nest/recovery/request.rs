@@ -19,8 +19,7 @@ use crate::{
 };
 use limen_treaty::model::NestAddress;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RecoveryRequestId(Key<NestId>);
+pub type RecoveryRequestId = super::super::identity::EntryId<Request>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RecoveryAttempt {
@@ -30,7 +29,7 @@ pub struct RecoveryAttempt {
 
 impl RecoveryAttempt {
     pub(super) fn nest(self) -> NestId {
-        self.request.0.scope()
+        self.request.nest()
     }
 
     // An observation follows the original request after the Nest itself
@@ -121,7 +120,7 @@ impl Request {
     pub(crate) fn terms(&self) -> RecoveryAddress {
         RecoveryAddress {
             deck: self.deck,
-            span: SpanId(self.span.in_scope(self.deck.nest())),
+            span: SpanId::at(self.deck.nest(), self.span),
             address: self.address,
             access: self.access,
         }
@@ -176,22 +175,20 @@ pub type RecoveryRequests<const N: usize> = TableStorage<Request, N>;
 
 impl super::RecoveryState {
     fn next_request(&self, nest: NestId) -> Result<RecoveryRequestId, Error> {
-        self.requests
-            .next_key()
-            .map(|key| RecoveryRequestId(key.in_scope(nest)))
-            .map_err(|_| Error::Capacity)
+        // Request discovery reports an exhausted supply as capacity.
+        RecoveryRequestId::next(nest, &self.requests).map_err(|_| Error::Capacity)
     }
 
     fn request_at(&self, index: usize) -> Option<(RecoveryAttempt, &Request)> {
         let (position, request) = self.requests.published_at(index)?;
-        let id = RecoveryRequestId(position.in_scope(request.deck.nest()));
+        let id = RecoveryRequestId::at(request.deck.nest(), position);
         Some((request.at(id), request))
     }
 
     fn original_request(&self, id: RecoveryRequestId) -> Option<&Request> {
         self.requests
-            .get(id.0.local())
-            .filter(|r| r.deck.nest() == id.0.scope())
+            .get(id.local())
+            .filter(|r| r.deck.nest() == id.nest())
     }
 
     pub(crate) fn request(&self, attempt: RecoveryAttempt) -> Result<&Request, Error> {
@@ -218,8 +215,8 @@ impl super::RecoveryState {
 
     fn original_request_mut(&mut self, id: RecoveryRequestId) -> Option<&mut Request> {
         self.requests
-            .get_mut(id.0.local())
-            .filter(|r| r.deck.nest() == id.0.scope())
+            .get_mut(id.local())
+            .filter(|r| r.deck.nest() == id.nest())
     }
 
     fn request_mut(&mut self, attempt: RecoveryAttempt) -> Result<&mut Request, Error> {
@@ -261,13 +258,10 @@ impl super::super::State {
         target: UseTarget,
         grant: Registration,
     ) -> Result<bool, Error> {
-        let Some(key) = nest.use_identity::<RecoveryRequestId>(target) else {
+        let Some(id) = RecoveryRequestId::from_use(nest, target) else {
             return Ok(false);
         };
-        let original = self
-            .recovery
-            .original_request_mut(RecoveryRequestId(key))
-            .ok_or(Error::Scope)?;
+        let original = self.recovery.original_request_mut(id).ok_or(Error::Scope)?;
         if original.grant_locator() != Some(grant) {
             return Err(Error::Scope);
         }
@@ -490,7 +484,7 @@ impl NestStorage {
             if acknowledge.is_some() {
                 recovery
                     .requests
-                    .remove_settled(attempt.request.0.local())
+                    .remove_settled(attempt.request.local())
                     .expect("settled original request");
                 Ok(decision)
             } else {
@@ -563,10 +557,10 @@ impl<D: RequestOrigin<RecoveryAddress>> Admission<HoldingAccess<DeckPermit>, D> 
         reservation.check_admission(held).map_err(Error::Pend)?;
         let state = held.access(&nest.state).expect("original Nest");
         state.check_recovery_address(terms)?;
-        assert_eq!(terms.span.0.scope(), terms.deck.nest());
+        assert_eq!(terms.span.nest(), terms.deck.nest());
         let request = state.recovery.next_request(terms.deck.nest())?;
         let prepared = permit
-            .prepare_use(held, NestId::use_target::<RecoveryRequestId>(request.0))
+            .prepare_use(held, request.use_target())
             .map_err(Error::Pend)?;
         let grant = prepared.publish(held);
         let attempt = RecoveryAttempt {
@@ -579,11 +573,11 @@ impl<D: RequestOrigin<RecoveryAddress>> Admission<HoldingAccess<DeckPermit>, D> 
             .recovery
             .requests;
         requests.publish_next(
-            request.0.local(),
+            request.local(),
             Request {
                 attempt: attempt.generation,
                 deck: terms.deck,
-                span: terms.span.0.local(),
+                span: terms.span.local(),
                 address: terms.address,
                 access: terms.access,
                 registration: Use::Pending((grant, None)),

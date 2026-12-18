@@ -33,20 +33,20 @@ impl ViewId {
             ReserveError::IdentityExhausted => Error::Exhausted,
             _ => Error::Capacity,
         })?;
-        Ok(Self::at(deck, (memo.0.local(), position)))
+        Ok(Self::at(deck, (memo.local(), position)))
     }
 
     // A retained result fixes its exact Deck, even after both endpoints
     // have left the directory. Keep both local keys, including generations.
     pub(crate) fn positions(self, deck: DeckId) -> ViewPositions {
         assert_eq!(self.deck(), deck);
-        (self.memo.0.local(), self.position)
+        (self.memo.local(), self.position)
     }
 
     pub(crate) fn at(deck: DeckId, (memo, position): ViewPositions) -> Self {
         Self {
-            memo: MemoId(memo.in_scope(deck.nest())),
-            deck: deck.directory_position(),
+            memo: MemoId::at(deck.nest(), memo),
+            deck: deck.local(),
             position,
         }
     }
@@ -54,7 +54,7 @@ impl ViewId {
 
 impl View {
     pub(super) fn connects(&self, id: ViewId) -> bool {
-        self.memo == id.memo.0.slot() && self.deck == id.deck.slot()
+        self.memo == id.memo.local().slot() && self.deck == id.deck.slot()
     }
 
     pub(in crate::basis::nest) fn cell(&self) -> crate::basis::cell::CellId {
@@ -84,7 +84,7 @@ impl State {
             .expect("retained Memo");
         let deck = self.decks.position(view.deck);
         ViewId {
-            memo: MemoId(memo.in_scope(nest)),
+            memo: MemoId::at(nest, memo),
             deck,
             position,
         }
@@ -139,7 +139,7 @@ impl State {
         let head = self.memo(memo)?.views.head();
         Ok(self
             .memo_views(head)
-            .find(|(_, view)| view.deck == deck.directory_position().slot())
+            .find(|(_, view)| view.deck == deck.local().slot())
             .map(|(key, view)| self.view_id(memo.nest(), key, view))
             .filter(|id| id.deck() == deck))
     }

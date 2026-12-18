@@ -10,6 +10,59 @@ pub fn read(slot: flat::SlotRequestId, care: flat::CareRequestId) {
     let _ = care.takeover_recorded();
 }
 
+pub fn directory_entries(
+    deck: nest::DeckId,
+    memo: nest::MemoId,
+    span: nest::SpanId,
+    request: nest::RecoveryRequestId,
+    observation: nest::ViewObservation,
+) -> [nest::NestId; 4] {
+    let _ = (observation.phase(), observation.revision(), observation.access());
+    let _ = (observation.target(), observation.target_access());
+    [deck.nest(), memo.nest(), span.nest(), request.nest()]
+}
+
+#[cfg(contract = "basis-entries")]
+pub fn exchange_entries(
+    deck: nest::DeckId,
+    memo: nest::MemoId,
+    span: nest::SpanId,
+    request: nest::RecoveryRequestId,
+) {
+    let _: nest::DeckId = memo;
+    let _: nest::DeckId = span;
+    let _: nest::DeckId = request;
+    let _: nest::MemoId = deck;
+    let _: nest::MemoId = span;
+    let _: nest::MemoId = request;
+    let _: nest::SpanId = deck;
+    let _: nest::SpanId = memo;
+    let _: nest::SpanId = request;
+    let _: nest::RecoveryRequestId = deck;
+    let _: nest::RecoveryRequestId = memo;
+    let _: nest::RecoveryRequestId = span;
+}
+
+#[cfg(contract = "basis-entry-keys")]
+pub fn detach_keys(
+    deck: nest::DeckId,
+    memo: nest::MemoId,
+    span: nest::SpanId,
+    request: nest::RecoveryRequestId,
+) {
+    let _ = deck.local();
+    let _ = memo.local();
+    let _ = span.local();
+    let _ = request.local();
+}
+
+#[cfg(contract = "basis-view-observation")]
+pub fn forge_observation(observation: nest::ViewObservation) {
+    let _ = observation.revision;
+    let _ = observation.access;
+    let _ = observation.stage;
+}
+
 pub fn discovery(
     history: flat::ContentHistoryDiscovery,
     access: cell::UseDiscovery,

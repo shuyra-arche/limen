@@ -38,7 +38,7 @@ fn visibility(user: Option<Key<()>>, parent: NestId, deck: DeckId) -> Result<Pri
     }
     match user {
         None => Ok(Privilege::Kernel),
-        Some(position) if position == deck.directory_position() => Ok(Privilege::User),
+        Some(position) if position == deck.local() => Ok(Privilege::User),
         Some(_) => Err(Error::Scope),
     }
 }
@@ -84,20 +84,20 @@ impl DeckId {
         state.recovery.sources.insert(
             at,
             Bond {
-                span: id.0.slot(),
+                span: id.local().slot(),
                 grants,
                 route: None,
                 draining: false,
                 source,
                 ceiling,
-                user_deck: (privilege == Privilege::User).then(|| self.directory_position()),
+                user_deck: (privilege == Privilege::User).then(|| self.local()),
             },
         );
         Ok(id)
     }
 
     pub(crate) fn settle_recovery_source(&self, id: SpanId, mode: TurnMode) -> Result<(), Error> {
-        if id.0.scope() != self.nest() {
+        if id.nest() != self.nest() {
             return Err(Error::Gone);
         }
         id.settle_source(None, mode)
@@ -114,7 +114,7 @@ impl SpanId {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let id = self;
-        let owner = id.0.scope();
+        let owner = id.nest();
         let binding = owner.storage().locate(owner);
         let (at, original) = binding.state().acquire(|state| {
             let at = state.recovery_position(id).map_err(|_| Error::Gone)?;
@@ -236,7 +236,7 @@ impl super::State {
         deck: DeckId,
     ) -> Result<(&Bond, Privilege), Error> {
         let source = self.recovery_for(span)?;
-        let privilege = visibility(source.user_deck, span.0.scope(), deck)?;
+        let privilege = visibility(source.user_deck, span.nest(), deck)?;
         Ok((source, privilege))
     }
 
@@ -245,7 +245,7 @@ impl super::State {
         self.recovery
             .sources
             .at(at)
-            .filter(|source| source.span == id.0.slot())
+            .filter(|source| source.span == id.local().slot())
             .map(|_| at)
             .ok_or(Error::Shut)
     }

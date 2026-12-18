@@ -33,7 +33,7 @@ pub(super) fn source_shut(
     binding: DeckId,
     span: SpanId,
 ) -> Result<bool, Error> {
-    if span.0.scope() != binding.nest() {
+    if span.nest() != binding.nest() {
         return Ok(false);
     }
     match held

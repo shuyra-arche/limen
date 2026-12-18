@@ -202,8 +202,7 @@ impl crate::basis::nest::NestLocator<'_> {
             };
             let state = held.access(&self.slot.state).expect("original Nest");
             state.nest(id_nest)?;
-            if let Some(key) = id_nest.use_identity::<SpanId>(target) {
-                let id = SpanId(key);
+            if let Some(id) = SpanId::from_use(id_nest, target) {
                 if state.span_authorization(id)? == Some(use_record) {
                     state.close_span(id)?;
                 } else {

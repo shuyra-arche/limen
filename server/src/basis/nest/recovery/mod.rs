@@ -91,7 +91,7 @@ impl super::State {
         terms: RecoveryAddress,
     ) -> Result<(&Bond, MappedPage, Privilege), Error> {
         let nest = terms.deck.nest();
-        if terms.span.0.scope() != nest {
+        if terms.span.nest() != nest {
             return Err(Error::Scope);
         }
         if self.nest(nest)?.phase != Phase::Living
@@ -141,7 +141,7 @@ impl crate::basis::nest::NestLocator<'_> {
                 .records()
                 .published_at(bond.span.index())
                 .ok_or(Error::Gone)?;
-            let span = SpanId(key.in_scope(nest));
+            let span = SpanId::at(nest, key);
             if state.recovery_position(span)? != at {
                 return Err(Error::Gone);
             }

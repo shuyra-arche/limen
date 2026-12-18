@@ -169,11 +169,7 @@ impl ViewId {
         nest.use_identity::<Self>(target).is_some()
     }
     pub(crate) fn target(self) -> UseTarget {
-        NestId::use_target::<Self>(Key::new(
-            self.memo.nest(),
-            self.position.slot(),
-            self.position.generation(),
-        ))
+        NestId::use_target::<Self>(self.position.in_scope(self.memo.nest()))
     }
 
     pub fn consumer(self) -> UseConsumer {
@@ -335,7 +331,7 @@ impl ViewEdit<'_> {
 
     pub(super) fn placement(&self) -> Option<SpanId> {
         self.reservation()
-            .map(|(position, _)| SpanId(position.in_scope(self.nest)))
+            .map(|(position, _)| SpanId::at(self.nest, position))
     }
 
     pub(crate) fn stack_payload(&self) -> bool {
@@ -403,7 +399,7 @@ impl ProjectRequest {
         }
         Ok(Self {
             memo,
-            deck: deck.directory_position(),
+            deck: deck.local(),
             rights,
             permit,
         })
@@ -522,7 +518,7 @@ impl View {
             revision: 1,
             authorization: grant,
             span,
-            memo: id.memo.0.slot(),
+            memo: id.memo.local().slot(),
             deck: id.deck.slot(),
             memo_links: Neighbours::EMPTY,
             deck_links: Neighbours::EMPTY,
@@ -590,7 +586,7 @@ impl State {
 
     pub(super) fn original_view(&mut self, id: ViewId) -> Result<ViewEdit<'_>, Error> {
         self.deck(id.deck())?;
-        let local = self.local_region(id.memo().0)?;
+        let local = self.local_region(id.memo())?;
         let memo = self.memos.get_mut(local).ok_or(Error::Gone)?;
         let view = self
             .views

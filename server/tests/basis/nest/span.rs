@@ -39,11 +39,7 @@ fn span_shutdown_does_not_release_the_reserved_range() {
         let next = state.reserve_span(nest, range, None).unwrap();
         assert_ne!(next, id);
         let read = &*state;
-        let foreign = super::SpanId(crate::utils::identity::treaty::Key::new(
-            NestId::unused(),
-            next.0.slot(),
-            next.0.generation(),
-        ));
+        let foreign = super::SpanId::at(NestId::unused(), next.local());
         for stale in [id, foreign] {
             assert_eq!(read.span_observation(stale), Err(Error::Gone));
             assert!(matches!(read.span_authorization(stale), Err(Error::Gone)));
@@ -207,16 +203,15 @@ fn span_slots_keep_local_generations_across_real_nest_republication() {
         original
     });
     published(storage, |state, next| {
-        assert_ne!(original.0.scope(), next);
+        assert_ne!(original.nest(), next);
         let replacement = state.reserve_span(next, left, None).unwrap();
-        assert_eq!(original.0.slot(), replacement.0.slot());
-        assert_ne!(original.0.generation(), replacement.0.generation());
-        assert_eq!(replacement.0.scope(), next);
-        let foreign = super::SpanId(crate::utils::identity::treaty::Key::new(
-            original.0.scope(),
-            replacement.0.slot(),
-            replacement.0.generation(),
-        ));
+        assert_eq!(original.local().slot(), replacement.local().slot());
+        assert_ne!(
+            original.local().generation(),
+            replacement.local().generation()
+        );
+        assert_eq!(replacement.nest(), next);
+        let foreign = super::SpanId::at(original.nest(), replacement.local());
         assert_eq!(state.close_span(original), Err(Error::Gone));
         assert_eq!(state.close_span(foreign), Err(Error::Gone));
         assert_eq!(

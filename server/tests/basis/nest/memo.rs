@@ -12,6 +12,45 @@ use crate::{
 };
 use std::boxed::Box;
 
+#[test]
+fn equal_directory_keys_cannot_exchange_use_targets_or_parents() {
+    use crate::basis::nest::{LinkId, RecoveryRequestId, SpanId};
+    let nest = NestId::unused();
+    let key = Key::new((), Slot::new(0).unwrap(), Generation::FIRST);
+    let span = SpanId::at(nest, key);
+    let request = RecoveryRequestId::at(nest, key);
+    let deck = DeckId::at(nest, key);
+    let link = deck.link_target();
+    let targets = [span.use_target(), request.use_target(), link];
+    for target in targets {
+        assert_eq!(
+            SpanId::from_use(nest, target),
+            (target == targets[0]).then_some(span)
+        );
+        assert_eq!(
+            RecoveryRequestId::from_use(nest, target),
+            (target == targets[1]).then_some(request)
+        );
+        assert_eq!(
+            DeckId::for_target::<LinkId>(nest, target),
+            (target == targets[2]).then_some(deck)
+        );
+        assert_eq!(DeckId::from_use(nest, target), None);
+        assert_eq!(MemoId::from_use(nest, target), None);
+        for foreign in [
+            NestId::unused(),
+            nest.with_generation(Generation::next(Some(nest.generation())).unwrap()),
+        ] {
+            assert_eq!(SpanId::from_use(foreign, target), None);
+            assert_eq!(RecoveryRequestId::from_use(foreign, target), None);
+            assert_eq!(DeckId::for_target::<LinkId>(foreign, target), None);
+        }
+    }
+    assert_ne!(targets[0], targets[1]);
+    assert_ne!(targets[1], targets[2]);
+    assert_ne!(targets[0], targets[2]);
+}
+
 fn view() -> ViewId {
     let nest = NestId::unused();
     let successor = nest.with_generation(Generation::next(Some(nest.generation())).unwrap());
@@ -20,7 +59,7 @@ fn view() -> ViewId {
     let views = Box::leak(Box::new(ViewStorage::<1>::new()))
         .table(())
         .unwrap();
-    let memo = MemoId(position.in_scope(nest));
+    let memo = MemoId::at(nest, position);
     assert_eq!(
         ViewId::prepare(&views, memo, DeckId::at(successor, position)),
         Err(Error::Scope)
@@ -104,10 +143,10 @@ fn a_retained_interval_cannot_gain_lose_or_exchange_its_parent() {
                     continue;
                 }
 
-                let id = MemoId(state.next_region(nest, state.memos.records()).unwrap());
+                let id = state.next_region(nest, state.memos.records()).unwrap();
                 let position = state.memos.position(interval).unwrap();
                 state.memos.publish(
-                    state.local_region(id.0).unwrap(),
+                    state.local_region(id).unwrap(),
                     position,
                     super::Memo::new(interval, metal::model::ByteOffset::new(17)),
                 );
@@ -204,7 +243,7 @@ fn a_revoked_span_visits_only_its_own_retained_memos_without_starvation() {
                     position,
                     super::Memo::new(interval, metal::model::ByteOffset::new(0)),
                 );
-                MemoId(key)
+                key
             });
         assert_eq!(state.revoked_span_memo(nest, span), Err(Error::State));
         state.close_span(span).unwrap();

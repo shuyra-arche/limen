@@ -26,7 +26,7 @@ pub struct Link {
 
 impl Link {
     fn id(&self, deck: DeckId) -> LinkId {
-        assert_eq!(self.deck, deck.directory_position().slot());
+        assert_eq!(self.deck, deck.local().slot());
         LinkId {
             deck,
             source: self.source,
@@ -89,7 +89,7 @@ impl State {
         bank.insert(
             slot,
             Link {
-                deck: id.deck().directory_position().slot(),
+                deck: id.deck().local().slot(),
                 source: id.source(),
                 generation: id.generation,
                 close_requested: false,
@@ -106,7 +106,7 @@ impl State {
             .links
             .at_mut(slot)
             .filter(|link| {
-                link.deck == id.deck().directory_position().slot()
+                link.deck == id.deck().local().slot()
                     && link.source == id.source()
                     && link.generation == id.generation
             })
@@ -146,6 +146,12 @@ impl State {
     }
 }
 
+impl DeckId {
+    pub(crate) fn link_target(self) -> crate::basis::pend::UseTarget {
+        self.target_for::<LinkId>()
+    }
+}
+
 impl State {
     pub(crate) fn revoke_link(
         &mut self,
@@ -153,10 +159,9 @@ impl State {
         target: crate::basis::pend::UseTarget,
         grant: Registration,
     ) -> Result<bool, Error> {
-        let Some(key) = nest.use_identity::<LinkId>(target) else {
+        let Some(deck) = DeckId::for_target::<LinkId>(nest, target) else {
             return Ok(false);
         };
-        let deck = DeckId::at(key.scope(), key.local());
         let (slot, id) = self
             .deck_links(deck)?
             .find_map(|(slot, id, member, _)| (member.grant() == Some(grant)).then_some((slot, id)))

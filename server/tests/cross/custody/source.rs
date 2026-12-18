@@ -4,7 +4,7 @@ use super::{
     TurnWorkspace, Use,
 };
 use crate::{
-    basis::nest::{DeckId, DeckStorage, LinkStorage, MemoStorage, SpanStorage, ViewStorage},
+    basis::nest::{DeckStorage, LinkStorage, MemoStorage, SpanStorage, ViewStorage},
     utils::sync::local,
 };
 use std::boxed::Box;
@@ -62,7 +62,7 @@ fn failed_preparation_reuse_and_exhaustion_keep_the_original_source_history() {
             assert!(matches!(source.prepare(held, deck), Err(Error::Busy)));
             // The same source generation cannot be moved to another Deck.
             let parent = deck.nest().with_generation(Generation::LAST);
-            let foreign = DeckId::at(parent, deck.directory_position());
+            let foreign = deck.with_parent(parent);
             assert!(matches!(
                 Binding::new(foreign, prepared.position()).state(held),
                 Err(Error::Gone)

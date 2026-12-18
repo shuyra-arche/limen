@@ -132,18 +132,12 @@ impl super::State {
 
     pub(crate) fn deck(&self, id: DeckId) -> Result<&Deck, Error> {
         self.nest(id.nest())?;
-        self.decks
-            .records
-            .get(id.directory_position())
-            .ok_or(Error::Gone)
+        self.decks.records.get(id.local()).ok_or(Error::Gone)
     }
 
     pub(super) fn deck_mut(&mut self, id: DeckId) -> Result<&mut Deck, Error> {
         self.nest(id.nest())?;
-        self.decks
-            .records
-            .get_mut(id.directory_position())
-            .ok_or(Error::Gone)
+        self.decks.records.get_mut(id.local()).ok_or(Error::Gone)
     }
     pub(crate) fn custody_position(&self, id: DeckId) -> Result<Option<CustodyPosition>, Error> {
         Ok(self

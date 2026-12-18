@@ -9,7 +9,7 @@ use crate::{
         pend::{HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
     },
     utils::{
-        identity::treaty::{Key, Slot},
+        identity::treaty::Slot,
         index::{
             list::Members,
             space::{Insertion, Ranged, RegionStorage},
@@ -20,14 +20,7 @@ use crate::{
 use core::ptr;
 use limen_treaty::model::{NestAddress, NestRange};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MemoId(pub(super) Key<NestId>);
-
-impl MemoId {
-    pub fn nest(self) -> NestId {
-        self.0.scope()
-    }
-}
+pub type MemoId = super::identity::EntryId<Memo>;
 
 impl super::State {
     pub(crate) fn memo_position(
@@ -53,7 +46,7 @@ impl super::State {
     }
 
     pub(crate) fn prepare_memo(&self, deck: super::DeckId) -> Result<ViewId, Error> {
-        let memo = MemoId(self.next_region(deck.nest(), self.memos.records())?);
+        let memo = self.next_region(deck.nest(), self.memos.records())?;
         ViewId::prepare(&self.views, memo, deck)
     }
 
@@ -70,7 +63,7 @@ impl super::State {
             self.recovery.charge_memo();
         }
         let range = position.range();
-        let key = self.local_region(id.memo().0).expect("original Nest");
+        let key = self.local_region(id.memo()).expect("original Nest");
         self.memos
             .publish(key, position, Memo::new(range, byte_start));
         self.link_view(id, view);
@@ -92,7 +85,7 @@ impl super::State {
         );
         let placement = original.placement(self, id.nest());
         self.memos
-            .remove(self.local_region(id.0).expect("original Nest"));
+            .remove(self.local_region(id).expect("original Nest"));
         if self.recovered_placement(placement) {
             self.recovery.release_memo();
         }
@@ -245,7 +238,7 @@ impl super::State {
     pub(super) fn next_retiring_memo(&mut self, nest: NestId) -> Option<MemoId> {
         self.nest(nest).ok()?;
         let (key, _) = self.memos.next_after(&mut self.memo_after, None)?;
-        Some(MemoId(key.in_scope(nest)))
+        Some(MemoId::at(nest, key))
     }
 
     pub(super) fn memo_at_address(
@@ -256,19 +249,19 @@ impl super::State {
         self.nest(nest).ok()?;
         self.memos
             .containing(address)
-            .map(|(key, memo)| (MemoId(key.in_scope(nest)), memo))
+            .map(|(key, memo)| (MemoId::at(nest, key), memo))
     }
 
     pub(super) fn memo(&self, id: MemoId) -> Result<&Memo, Error> {
         self.memos
             .records()
-            .get(self.local_region(id.0)?)
+            .get(self.local_region(id)?)
             .ok_or(Error::Gone)
     }
 
     pub(super) fn memo_mut(&mut self, id: MemoId) -> Result<&mut Memo, Error> {
         self.memos
-            .get_mut(self.local_region(id.0)?)
+            .get_mut(self.local_region(id)?)
             .ok_or(Error::Gone)
     }
 }

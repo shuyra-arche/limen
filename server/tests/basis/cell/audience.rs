@@ -69,7 +69,8 @@ fn all_scope_pairs_preserve_both_selections_and_the_original_coverage_rule() {
     let one = Generation::FIRST;
     let two = Generation::next(Some(one)).unwrap();
     let nest = NestId::unused();
-    let at = |owner, generation| DeckId::at(owner, Key::new((), Slot::new(2).unwrap(), generation));
+    let at =
+        |owner, generation| DeckId::test_at(owner, Key::new((), Slot::new(2).unwrap(), generation));
     let decks = [
         at(nest, one),
         at(nest, two),

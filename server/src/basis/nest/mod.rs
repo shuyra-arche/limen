@@ -97,7 +97,7 @@ pub struct Observation {
 }
 
 impl NestId {
-    pub(crate) fn use_target<K: 'static>(key: Key<Self>) -> UseTarget {
+    fn use_target<K: 'static>(key: Key<Self>) -> UseTarget {
         let owner = key.scope();
         UseTarget::new::<K>(
             owner.scope(),
@@ -107,7 +107,7 @@ impl NestId {
         )
     }
 
-    pub(crate) fn use_identity<K: 'static>(self, target: UseTarget) -> Option<Key<Self>> {
+    fn use_identity<K: 'static>(self, target: UseTarget) -> Option<Key<Self>> {
         let (slot, generation) = target.identity::<K>(self.scope(), self.generation())?;
         Some(Key::new(self, slot, generation))
     }

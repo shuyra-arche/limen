@@ -19,7 +19,7 @@ fn request(
     Request {
         attempt: Generation::FIRST,
         deck,
-        span: deck.directory_position(),
+        span: deck.local(),
         address: NestAddress::new(4096),
         access: Rights::READ,
         delivered: false,
@@ -43,8 +43,8 @@ fn publish(
     plan.insert(&nest.state).unwrap();
     grant.plan(&mut plan).unwrap();
     plan.acquire(TurnMode::Slow, |held| {
-        let key = attempt.request.0;
-        assert_eq!(key.scope(), deck.nest());
+        let key = attempt.request;
+        assert_eq!(key.nest(), deck.nest());
         assert_eq!(attempt.generation, Generation::FIRST);
         assert_eq!(
             held.access(&nest.state)
@@ -53,7 +53,7 @@ fn publish(
                 .next_request(deck.nest()),
             Ok(attempt.request)
         );
-        let target = NestId::use_target::<RecoveryRequestId>(key);
+        let target = key.use_target();
         let edge = grant.prepare_use(held, target).unwrap().publish(held);
         held.access(&nest.state)
             .unwrap()
@@ -83,9 +83,9 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
             )
             .unwrap();
         let slot = Slot::new(0).unwrap();
-        let key = Key::new(parent, slot, Generation::FIRST);
+        let key = Key::new((), slot, Generation::FIRST);
         let first = RecoveryAttempt {
-            request: RecoveryRequestId(key),
+            request: RecoveryRequestId::at(parent, key),
             generation: Generation::FIRST,
         };
         let next = Generation::next(Some(first.generation)).unwrap();
@@ -119,7 +119,7 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
         assert_eq!(historical.recovery_request_at(0).unwrap().unwrap().0, first);
         assert!(successor.recovery_request_at(0).unwrap().is_none());
         let foreign = RecoveryAttempt {
-            request: RecoveryRequestId(Key::new(successor.id(), slot, Generation::FIRST)),
+            request: RecoveryRequestId::at(successor.id(), key),
             ..first
         };
         assert_eq!(nest.recovery_decision(foreign), Err(Error::Gone));
@@ -179,7 +179,7 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
 
         // Reuse advances the original request, not the retried attempt.
         let replacement = RecoveryAttempt {
-            request: RecoveryRequestId(Key::new(parent, slot, next)),
+            request: RecoveryRequestId::at(parent, Key::new((), slot, next)),
             ..first
         };
         nest.state
@@ -258,21 +258,21 @@ fn exhausted_request_identity_skips_only_its_own_position() {
     for index in 0..2 {
         recovery.requests.last_issue_at(index);
         let request = recovery.next_request(parent).unwrap();
-        assert_eq!(request.0.slot().index(), index);
-        assert_eq!(request.0.generation(), Generation::LAST);
+        assert_eq!(request.local().slot().index(), index);
+        assert_eq!(request.local().generation(), Generation::LAST);
         let attempt = RecoveryAttempt {
             request,
             generation: Generation::FIRST,
         };
         recovery.requests.publish_next(
-            request.0.local(),
-            self::request(DeckId::at(parent, request.0.local()), Use::Ready(Err(()))),
+            request.local(),
+            self::request(DeckId::at(parent, request.local()), Use::Ready(Err(()))),
         );
         assert_eq!(
             recovery.request(attempt).unwrap().decision(),
             RecoveryDecision::Cancelled
         );
-        recovery.requests.remove_settled(request.0.local()).unwrap();
+        recovery.requests.remove_settled(request.local()).unwrap();
         assert!(recovery.original_request(request).is_none());
     }
     assert_eq!(recovery.next_request(parent), Err(Error::Capacity));

@@ -40,7 +40,7 @@ impl State {
             Phase::Draining => (),
         }
         deck.check_edges_settled()?;
-        self.decks.release(id.directory_position());
+        self.decks.release(id.local());
         Ok(())
     }
 
@@ -79,7 +79,7 @@ impl NestStorage {
     pub fn retire_empty_deck(&self, id: DeckId) -> Result<(), Error> {
         self.state.acquire(|state| {
             state.deck_mut(id)?.drain_rootless()?;
-            state.decks.release(id.directory_position());
+            state.decks.release(id.local());
             Ok(())
         })?
     }

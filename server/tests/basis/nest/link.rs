@@ -56,10 +56,7 @@ fn close_rechecks_both_original_endpoints_before_touching_a_reused_position() {
             .state
             .acquire(|state| {
                 let replacement = state.prepare_deck(parent).unwrap();
-                assert_eq!(
-                    first.directory_position().slot(),
-                    replacement.directory_position().slot()
-                );
+                assert_eq!(first.local().slot(), replacement.local().slot());
                 assert_ne!(first, replacement);
                 state.publish_empty_deck(replacement);
                 let next = LinkId {
