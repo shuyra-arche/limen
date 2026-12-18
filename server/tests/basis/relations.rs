@@ -1,6 +1,8 @@
 //! External Rust boundary of the opaque supplies and typed requests.
 //! Compiled by the existing boot and resource compiler fixture.
-use limen_server::basis::{cage, cell, copy, flat, nest, room, sign, unit};
+#[cfg(contract = "basis-room-roles")]
+use limen_server::basis::room;
+use limen_server::basis::{cage, cell, copy, flat, nest, sign, unit};
 pub fn declaration(
     offer: flat::ContentEvidenceOffer,
 ) -> Result<(flat::FlatId, flat::data::Spec), limen_server::basis::pend::Error> {

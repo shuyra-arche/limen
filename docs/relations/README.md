@@ -71,7 +71,7 @@ seen by a waiting observer can predate both and remains in the receipt.
 
 The comparison starts at [migration after #703](https://github.com/shuyra-arche/limen/tree/6ac762a37f20b9bce66c1873b52665f3a1566271).
 The reviewed Server source tree is `cf367a29f25c2044881e87adec7ba731c1c79be4`.
-The test tree is `decddd848941be7994f47e6ed049d20ac53d6fb4`. Compare these
+The test tree is `7e6f02a23f641c043686d37d1cbf1a0cb75b367e`. Compare these
 with `git rev-parse HEAD:server/src HEAD:server/tests` at the reviewed revision.
 
 | Owner | Structs and enums | Type aliases | Traits | Names removed | Converted to aliases |
