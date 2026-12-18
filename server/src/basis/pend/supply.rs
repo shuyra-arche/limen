@@ -1,7 +1,8 @@
 //! Shared record supply and bounded recovery of actual pooled branches.
 
 use crate::utils::{
-    allocator::treaty::pool::{ManagedCursor, ManagedDiscovery, StableKey, StablePhase},
+    allocator::treaty::pool::{SlotCursor, StableKey, StablePhase},
+    index::Discovery,
     sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
@@ -14,13 +15,9 @@ use super::{
 /// Restart with a fresh cursor when changing the supply or Origin.
 /// It retains no object or retirement obligation.
 #[derive(Default)]
-pub struct RecordCursor(ManagedCursor);
+pub struct RecordCursor(SlotCursor);
 
-pub enum RecordDiscovery<Permit: 'static> {
-    Found(PooledRecord<Permit>),
-    More,
-    End,
-}
+pub type RecordDiscovery<Permit> = Discovery<PooledRecord<Permit>>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RetirementProgress {
@@ -160,13 +157,7 @@ impl<Permit: Copy + Send + Sync> PendPool<Permit> {
                 record.node.locator.belongs_to(self.scope()) && select(&record.node.ancestry, phase)
             })
             .map_err(lookup_error)?;
-        Ok(match discovered {
-            ManagedDiscovery::Found(key) => {
-                RecordDiscovery::Found(PooledRecord { supply: self, key })
-            }
-            ManagedDiscovery::More => RecordDiscovery::More,
-            ManagedDiscovery::End => RecordDiscovery::End,
-        })
+        Ok(discovered.map(|key| PooledRecord { supply: self, key }))
     }
 
     /// Advance at most one candidate per bounded directory discovery.

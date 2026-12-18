@@ -1294,8 +1294,9 @@ fn reserved_turn_contribution_survives_ordinary_reference_saturation() {
 fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
     use crate::utils::allocator::treaty::{
         Error as SourceError,
-        pool::{ManagedCursor, ManagedDiscovery, StablePhase},
+        pool::{SlotCursor, StablePhase},
     };
+    use crate::utils::index::Discovery;
 
     let [mut material, _] = supplies();
     let mut directory = [GroupSlot::<Stable<TurnLock<u32>>>::EMPTY];
@@ -1317,28 +1318,28 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
         .unwrap();
     let key = locator.key();
     let reference = retain(|| locator.resolve());
-    let mut cursor = ManagedCursor::default();
+    let mut cursor = SlotCursor::default();
     assert!(matches!(
         pool.discover_managed(&mut cursor, 0, |_, _| true),
-        Ok(ManagedDiscovery::More)
+        Ok(Discovery::More)
     ));
     assert!(matches!(
         pool.discover_managed(&mut cursor, 1, |_, _| true),
-        Ok(ManagedDiscovery::Found(found)) if found == key
+        Ok(Discovery::Found(found)) if found == key
     ));
     assert!(matches!(
         pool.discover_managed(&mut cursor, 1, |_, _| true),
-        Ok(ManagedDiscovery::More)
+        Ok(Discovery::More)
     ));
     let mut ended = false;
     for _ in 0..=free {
         match pool.discover_managed(&mut cursor, 1, |_, _| true).unwrap() {
-            ManagedDiscovery::More => {}
-            ManagedDiscovery::End => {
+            Discovery::More => {}
+            Discovery::End => {
                 ended = true;
                 break;
             }
-            ManagedDiscovery::Found(_) => panic!("the pass must not repeat its candidate"),
+            Discovery::Found(_) => panic!("the pass must not repeat its candidate"),
         }
     }
     assert!(ended);
@@ -1404,7 +1405,7 @@ fn managed_stable_base_keeps_detached_publication_until_pin_ends() {
     assert_eq!(pool.resolve_key(key).err(), Some(Error::Stale));
     assert!(matches!(
         pool.discover_managed(&mut cursor, 64, |_, phase| phase == StablePhase::Detached),
-        Ok(ManagedDiscovery::Found(found)) if found == key
+        Ok(Discovery::Found(found)) if found == key
     ));
     assert_eq!(pool.shut(group), Err(Error::Busy));
     assert_eq!(pool.capacity().unwrap().free, free - 1);

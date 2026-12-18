@@ -1,4 +1,4 @@
-//! Fixed links for resident ranges and intrusive lists.
+//! Bounded discovery and fixed links for resident ranges and intrusive lists.
 
 pub(crate) mod list;
 pub(crate) mod slots;
@@ -7,6 +7,26 @@ pub(crate) mod space;
 use core::cmp::Ordering;
 
 use crate::utils::identity::treaty::Slot;
+
+/// The outcome of a bounded search. Finding a value conveys only the
+/// observation supplied by its owner. More cannot certify exhaustion.
+/// End is local to this pass, even if an earlier position has changed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Discovery<T> {
+    Found(T),
+    More,
+    End,
+}
+
+impl<T> Discovery<T> {
+    pub(crate) fn map<U>(self, found: impl FnOnce(T) -> U) -> Discovery<U> {
+        match self {
+            Self::Found(value) => Discovery::Found(found(value)),
+            Self::More => Discovery::More,
+            Self::End => Discovery::End,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Color {
