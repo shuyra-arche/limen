@@ -66,15 +66,6 @@ fn rights(access: LeafAccess) -> Rights {
     }
 }
 
-fn view_input(
-    receiver: &'static UseReceiver,
-    access: UseId,
-) -> Result<(UseCandidate, LeafAccess), cell::Error> {
-    let input = receiver.discover_access(access)?;
-    let leaf = view_leaf(&input)?;
-    Ok((input, leaf))
-}
-
 fn view_leaf(input: &UseCandidate) -> Result<LeafAccess, cell::Error> {
     let physical = input.physical();
     if !physical.length().get().is_multiple_of(PAGE_BYTES) {
@@ -300,25 +291,38 @@ impl Editor<'_, '_, '_> {
         access: UseId,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
-        unsafe { self.project_checked(request, receiver, access, None, mode) }
+        self.check_project(request)?;
+        let input = receiver.discover_access(access).map_err(Error::Cell)?;
+        unsafe { self.project_checked(request, &input, None, mode) }
     }
-    unsafe fn project_checked(
-        &mut self,
-        request: ProjectRequest,
-        receiver: &'static UseReceiver,
-        access: UseId,
-        publish: Option<&Publish>,
-        mode: TurnMode,
-    ) -> Result<ViewId, Error> {
-        if self.binding != request.deck() || self.root.installed().is_none() {
+
+    fn check_edit(&self, deck: DeckId) -> Result<(), Error> {
+        if self.binding != deck {
             return Err(Error::Scope);
         }
         if self.work.has_preparation() || self.work.is_editing() || self.root.has_pending_edit() {
             return Err(Error::Busy);
         }
+        Ok(())
+    }
+
+    fn check_project(&self, request: ProjectRequest) -> Result<(), Error> {
+        self.root.installed().ok_or(Error::Scope)?;
+        self.check_edit(request.deck())
+    }
+
+    // Discovery supplies the plan only. Adoption must still resolve the
+    // original preparation and source under the complete publication Turn.
+    unsafe fn project_checked(
+        &mut self,
+        request: ProjectRequest,
+        input: &UseCandidate,
+        publish: Option<&Publish>,
+        mode: TurnMode,
+    ) -> Result<ViewId, Error> {
         let binding = self.binding;
         let qualification = self.qualification;
-        let (input, leaf) = view_input(receiver, access).map_err(Error::Cell)?;
+        let leaf = view_leaf(input).map_err(Error::Cell)?;
         let ((relation, _, span), custody) = binding.state().acquire(|state| {
             let position = state.project_position(request)?;
             let custody = state
@@ -392,7 +396,7 @@ impl Editor<'_, '_, '_> {
                     binding,
                     request,
                     relation,
-                    &input,
+                    input,
                     qualification,
                     None,
                     span,
@@ -410,7 +414,7 @@ impl Editor<'_, '_, '_> {
                             return Err(Error::Scope);
                         }
                         if let Some(publish) = publish {
-                            publish.validate(held, relation.range, &input)?;
+                            publish.validate(held, relation.range, input)?;
                         }
                         Ok(work)
                     },
@@ -508,12 +512,7 @@ impl Editor<'_, '_, '_> {
         completion: Option<&'static ProtectCompletion>,
         mode: TurnMode,
     ) -> Result<u64, Error> {
-        if id.deck() != self.binding {
-            return Err(Error::Scope);
-        }
-        if self.work.has_preparation() || self.work.is_editing() || self.root.has_pending_edit() {
-            return Err(Error::Busy);
-        }
+        self.check_edit(id.deck())?;
         let (_, native) = self.root.installed().ok_or(Error::Scope)?;
         if !native.is_current() {
             return Err(Error::Scope);
@@ -521,7 +520,11 @@ impl Editor<'_, '_, '_> {
         let binding = self.binding;
         let qualification = self.qualification;
         let input = replacement
-            .map(|(receiver, id)| view_input(receiver, id).map(|(input, _)| input))
+            .map(|(receiver, id)| {
+                let input = receiver.discover_access(id)?;
+                view_leaf(&input)?;
+                Ok(input)
+            })
             .transpose()
             .map_err(Error::Cell)?;
         let (ticket, custody, range, original_rights) = binding.state().acquire(|state| {
@@ -683,9 +686,8 @@ impl Editor<'_, '_, '_> {
                 return self.observe_recovery_memo(view, &work, &prepared, mode);
             }
             let project = ProjectRequest::new(existing, binding, permit, prepared.rights())?;
-            return unsafe {
-                self.project_checked(project, receiver, input.access, Some(&work), mode)
-            };
+            self.check_project(project)?;
+            return unsafe { self.project_checked(project, &prepared, Some(&work), mode) };
         }
 
         unsafe {
