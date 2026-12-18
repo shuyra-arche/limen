@@ -18,7 +18,7 @@ use crate::basis::pend::{HoldingAccess, reference::PendRef};
 /// The resource owner's exact generational identity. Its type and original
 /// scope identify which owner must interpret it and settle the use.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct UseTarget {
+pub struct UseTarget {
     kind: TypeId,
     scope: usize,
     scope_generation: NonZeroU64,

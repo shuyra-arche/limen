@@ -313,7 +313,7 @@ pub(in crate::basis) fn accept_all<const N: usize>(
                 access
                     .spec
                     .authority
-                    .prepare_use(held, access.id().consumer::<AdoptedUse>().0)?,
+                    .prepare_use(held, access.id().consumer::<AdoptedUse>())?,
             );
         }
         PreparedUse::check_group(held, uses.iter().flatten())?;

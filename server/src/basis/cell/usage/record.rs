@@ -26,18 +26,19 @@ impl UseId {
 
     pub(crate) fn consumer<T: 'static>(self) -> UseConsumer {
         let cell = self.cell();
-        UseConsumer(pend::UseTarget::new::<T>(
+        UseConsumer::new::<T>(
             cell.slot,
             cell.generation,
             self.0.slot(),
             self.0.generation(),
-        ))
+        )
     }
 }
 
 /// Exact generational location of the original consumer's accepted effect.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct UseConsumer(pub(crate) pend::UseTarget);
+/// The consumer and the Pend registration name the same target. The
+/// owner's type, scope and both generations are checked on recovery.
+pub type UseConsumer = pend::UseTarget;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::basis::cell) enum UsePhase {

@@ -173,7 +173,7 @@ impl ViewId {
     }
 
     pub fn consumer(self) -> UseConsumer {
-        UseConsumer(self.target())
+        self.target()
     }
 }
 
@@ -757,7 +757,7 @@ impl crate::basis::nest::NestLocator<'static> {
         mode: TurnMode,
     ) -> Result<(), Error> {
         let nest = self.id();
-        if !ViewId::accepts_target(nest, consumer.0) {
+        if !ViewId::accepts_target(nest, consumer) {
             return Err(Error::Scope);
         }
         let binding = self;
@@ -776,7 +776,7 @@ impl crate::basis::nest::NestLocator<'static> {
                 // A live original UseRecord with no matching Memo
                 // is an invariant failure, not a Gone completion receipt.
                 let view = state
-                    .view_target(binding.id(), consumer.0)
+                    .view_target(binding.id(), consumer)
                     .ok_or(Error::Scope)?;
                 let mut original = state.refresh_view(view).map_err(|_| Error::State)?;
                 let owns = |original: &AdoptedUse| {

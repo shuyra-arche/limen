@@ -133,12 +133,12 @@ fn ordinary_slot() -> &'static CellStorage {
 }
 
 fn consumer() -> UseConsumer {
-    UseConsumer(pend::UseTarget::new::<CellId>(
+    UseConsumer::new::<CellId>(
         1,
         Generation::FIRST,
         Slot::new(0).unwrap(),
         Generation::FIRST,
-    ))
+    )
 }
 
 fn instance(generation: Generation) -> CellId {
@@ -203,12 +203,12 @@ fn prepared_access_is_not_an_accepted_access() {
         store
             .accept(key, &FIRST, source, range, rights, consumer, false)
             .unwrap();
-        let other = UseConsumer(pend::UseTarget::new::<CellId>(
+        let other = UseConsumer::new::<CellId>(
             2,
             Generation::FIRST,
             Slot::new(0).unwrap(),
             Generation::FIRST,
-        ));
+        );
         assert_eq!(store.accepted(key, other).err(), Some(Error::Scope));
         assert!(store.accepted(key, consumer).is_ok());
         assert_eq!(

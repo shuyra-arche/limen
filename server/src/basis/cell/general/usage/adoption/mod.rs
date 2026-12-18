@@ -232,7 +232,7 @@ impl UseCandidate {
         exclusive: bool,
         earlier: &[Option<&PreparedUse>],
     ) -> Result<AdoptedUse, Error> {
-        let physical = self.source.prepare_use(held, owner.0)?;
+        let physical = self.source.prepare_use(held, owner)?;
         // The physical edge commits before these outer roles. They must
         // name distinct branches so their per-index ordinals cannot alias.
         if earlier
