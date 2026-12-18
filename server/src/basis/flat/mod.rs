@@ -139,7 +139,7 @@ struct Instance {
 
 struct State {
     instance: Option<Instance>,
-    slots: Space<FlatId, SlotRecord>,
+    slots: Space<Option<FlatId>, SlotRecord>,
 }
 
 /// Prepaid resident instance and sparse SlotRecord storage. Only a fully
@@ -154,7 +154,6 @@ pub struct Flat {
     id: FlatId,
     pages: PageCount,
     granule: PageSize,
-    slot: &'static FlatStorage,
 }
 
 impl State {
@@ -204,7 +203,7 @@ impl State {
     }
 
     fn check_instance(&self, id: FlatId) -> Result<(), Error> {
-        if self.instance.is_none() || self.slots.records().scope() != id {
+        if self.slots.records().scope() != Some(id) {
             return Err(Error::Gone);
         }
         Ok(())
@@ -218,11 +217,11 @@ impl State {
     }
 
     fn check_slot_scope(&self, expected: HeldAt) -> Result<(), Error> {
-        self.instance()?;
-        if expected.flat() != self.slots.records().scope() {
-            return Err(Error::Scope);
+        match self.slots.records().scope() {
+            None => Err(Error::Gone),
+            Some(id) if id != expected.flat() => Err(Error::Scope),
+            Some(_) => Ok(()),
         }
-        Ok(())
     }
 
     fn prepare<'held>(
@@ -257,7 +256,9 @@ impl State {
 
 impl Flat {
     fn locked<'a>(&self, held: &'a mut TurnAccess<'_>) -> Result<&'a mut State, Error> {
-        let state = held.access(&self.slot.state).expect("original Flat slot");
+        let state = held
+            .access(&self.id.storage().state)
+            .expect("original Flat slot");
         state.check_instance(self.id)?;
         Ok(state)
     }
@@ -273,7 +274,7 @@ impl Flat {
     }
 
     pub fn phase(&self) -> Result<Phase, Error> {
-        self.slot.state.acquire(|state| {
+        self.id.storage().state.acquire(|state| {
             state.check_instance(self.id)?;
             Ok(state.phase())
         })?

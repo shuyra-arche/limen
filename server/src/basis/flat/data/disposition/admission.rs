@@ -65,7 +65,8 @@ impl Flat {
         let mut workspace = TurnWorkspace::<{ 3 + RECEIPT_TURNS + HOLDING_TURNS }>::new();
         let mut pins = [const { None }; RECEIPT_PINS + HOLDING_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(&self.slot.state).expect("original Flat");
+        plan.insert(&self.id.storage().state)
+            .expect("original Flat");
         select.plan(&mut plan)?;
         receiver.plan_shared(&mut plan, cell, physical)?;
         plan.acquire(mode, |held| {

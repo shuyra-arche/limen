@@ -267,7 +267,7 @@ impl Flat {
     // Discovery chooses the actual linear disposition's receiver. The
     // final Turn revalidates it before any content or maintenance commit.
     fn recovery_exit(&self, at: HeldAt) -> Result<&'static CellReturn, Error> {
-        self.slot.state.acquire(|state| {
+        self.id.storage().state.acquire(|state| {
             state.check_instance(self.id)?;
             state.source()?;
             let owner = state.instance()?.retirement;

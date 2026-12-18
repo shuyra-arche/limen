@@ -57,7 +57,8 @@ impl FlatIssuer {
         let permit = self.permit(flat, range, right)?;
         let mut workspace = TurnWorkspace::<4>::new();
         let mut plan = workspace.plan();
-        plan.insert(&flat.slot.state).expect("original Flat issuer");
+        plan.insert(&flat.id.storage().state)
+            .expect("original Flat issuer");
         self.origin.plan(&mut plan);
         supply.plan(&mut plan);
         plan.acquire(mode, |held| {
@@ -158,7 +159,7 @@ impl FlatIssuer {
         flat: &'a Flat,
         plan: &mut TurnPlan<'a, '_>,
     ) {
-        plan.include(&flat.slot.state);
+        plan.include(&flat.id.storage().state);
     }
 
     pub(crate) fn check_maintenance_delivery(

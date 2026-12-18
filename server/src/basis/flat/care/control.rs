@@ -99,7 +99,8 @@ impl Flat {
         let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
         let mut pins = [const { None }; RECEIPT_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(&self.slot.state).expect("original Flat");
+        plan.insert(&self.id.storage().state)
+            .expect("original Flat");
         holder.plan(&mut plan)?;
         plan.acquire(mode, |held| {
             let issue = self.recovery_issue_locked(held)?;

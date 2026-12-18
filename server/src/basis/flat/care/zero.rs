@@ -82,9 +82,9 @@ impl Flat {
         mode: TurnMode,
     ) -> Result<UseId, Error> {
         let after = slice.after;
-        let (side, control) = slice.observe_control(self);
+        let (side, control) = slice.observe_control();
         self.with_maintenance_authority(
-            side.slot.at,
+            side.slot,
             control,
             side.physical.authority,
             receiver,
@@ -109,7 +109,7 @@ impl Flat {
     ) -> Result<(), Error> {
         let control = control.into();
         let [original] = receiver.original_sides([access], &[control])?;
-        if original.slot.at != expected || original.physical.round != id {
+        if original.slot != expected || original.physical.round != id {
             return Err(Error::Scope);
         }
         self.with_maintenance_authority(

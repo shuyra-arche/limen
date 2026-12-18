@@ -71,8 +71,8 @@ impl Flat {
         apply: impl FnOnce(&mut TurnAccess<'_>, [CellLocator; 2]) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let [read, write] = sides;
-        let source = self.prepare_slot(read.slot.at)?;
-        let target = destination.prepare_slot(write.slot.at)?;
+        let source = self.prepare_slot(read.slot)?;
+        let target = destination.prepare_slot(write.slot)?;
         let first = source.reference();
         let second = target.reference();
         if first.id() == second.id() || first.physical().overlaps(second.physical()) {
@@ -96,8 +96,8 @@ impl Flat {
         }
         plan.acquire(mode, |held| {
             let cells = [source.cell(held)?, target.cell(held)?];
-            self.check_maintenance_access_locked(held, read.slot.at, controls[0])?;
-            destination.check_maintenance_access_locked(held, write.slot.at, controls[1])?;
+            self.check_maintenance_access_locked(held, read.slot, controls[0])?;
+            destination.check_maintenance_access_locked(held, write.slot, controls[1])?;
             apply(held, cells)
         })?
     }
@@ -113,8 +113,8 @@ impl Flat {
         mode: TurnMode,
     ) -> Result<[UseId; 2], Error> {
         let after = [read.after, write.after];
-        let (read, read_control) = read.observe_control(self);
-        let (write, write_control) = write.observe_control(destination);
+        let (read, read_control) = read.observe_control();
+        let (write, write_control) = write.observe_control();
         let sides = [read, write];
         self.with_copy(
             destination,

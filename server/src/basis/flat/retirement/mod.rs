@@ -2,8 +2,7 @@
 
 use super::{
     CareReceiver, Error, Flat, HeldAt, Phase, SlotRecord, State, TurnMode, TurnWorkspace,
-    data::Boundary,
-    slot::reference::{SlotLocator, SlotPlan},
+    data::Boundary, slot::reference::SlotPlan,
 };
 use crate::basis::cell::{CareId, CarePhase, CellId, CellReturn};
 
@@ -94,7 +93,7 @@ impl Flat {
         if delete.flat != self.id {
             return Err(Error::Scope);
         }
-        let (phase, expected) = self.slot.state.acquire(|state| {
+        let (phase, expected) = self.id.storage().state.acquire(|state| {
             state.check_instance(self.id)?;
             Ok::<_, Error>((state.phase(), state.retirement_slot().map(|(at, _)| at)))
         })??;
@@ -154,9 +153,10 @@ impl Flat {
         let mut workspace = TurnWorkspace::<6>::new();
         let mut pins = [const { None }; 1];
         let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(&self.slot.state).expect("original Flat");
+        plan.insert(&self.id.storage().state)
+            .expect("original Flat");
         delete.plan(&mut plan);
-        let needs_role = self.slot.state.acquire(|state| {
+        let needs_role = self.id.storage().state.acquire(|state| {
             state.check_instance(self.id)?;
             let instance = state.instance()?;
             if !core::ptr::eq(instance.retirement, delete.owner) {
@@ -206,7 +206,8 @@ impl Flat {
         }
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
-        plan.insert(&self.slot.state).expect("original Flat");
+        plan.insert(&self.id.storage().state)
+            .expect("original Flat");
         delete.plan(&mut plan);
         let next = plan.acquire(mode, |held| {
             if matches!(delete.record(held)?, Record::Ready(_)) {
@@ -229,7 +230,7 @@ impl Flat {
             }
             let returning = slot.cell.prepaid_return();
             Ok(Some(Candidate {
-                slot: SlotLocator::new(self, at).candidate(slot.cell.reference()),
+                slot: at.candidate(slot.cell.reference()),
                 returning,
             }))
         })??;

@@ -10,7 +10,7 @@ use core::{
 };
 
 use crate::basis::flat::care::{CareControl, CareCopy, CareZero};
-use crate::basis::flat::{Error, Flat, HeldAt, data::Boundary, slot::reference::SlotLocator};
+use crate::basis::flat::{Error, Flat, HeldAt, data::Boundary};
 use crate::{
     basis::{
         cell::{
@@ -24,7 +24,7 @@ use crate::{
     },
 };
 
-impl SlotLocator {
+impl HeldAt {
     fn check_receiver(
         self,
         held: &mut TurnAccess<'_>,
@@ -62,14 +62,14 @@ impl SlotLocator {
 
 #[derive(Clone, Copy)]
 pub(super) struct Side {
-    pub(super) slot: SlotLocator,
+    pub(super) slot: HeldAt,
     pub(super) physical: AccessSpec,
 }
 
 impl Side {
     fn boundary(&self, after: Option<UseId>) -> Boundary {
         Boundary {
-            held: self.slot.at,
+            held: self.slot,
             maintenance: self.physical.round,
             after,
         }
@@ -195,13 +195,13 @@ impl PartialEq for CareReceiver {
 impl Eq for CareReceiver {}
 
 struct Work<T, const N: usize> {
-    slots: [SlotLocator; N],
+    slots: [HeldAt; N],
     uses: [T; N],
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) struct History<S = HeldAt> {
-    pub(super) slot: S,
+pub(super) struct History {
+    pub(super) slot: HeldAt,
     pub(super) round: CareId,
     access: UseId,
 }
@@ -216,21 +216,13 @@ struct Receipt<const N: usize> {
 // prepared operation has no registrations; an accepted operation has all
 // of them. The final Turn still revalidates every original side.
 struct Settlement<const N: usize> {
-    sides: [History<SlotLocator>; N],
+    sides: [History; N],
     registrations: Option<[Registration; N]>,
 }
 
 impl<const N: usize> Settlement<N> {
     fn ids(&self) -> [UseId; N] {
         self.sides.map(|side| side.access)
-    }
-
-    fn history(&self) -> [History; N] {
-        self.sides.map(|side| History {
-            slot: side.slot.at,
-            round: side.round,
-            access: side.access,
-        })
     }
 }
 

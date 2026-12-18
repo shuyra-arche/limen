@@ -10,9 +10,7 @@ use crate::basis::{
     cage::consent::{RECEIPT_PINS, RECEIPT_TURNS},
     cell::Slice,
     correspondence::PageWindow,
-    flat::{
-        Error, Flat, FlatId, FlatStorage, HeldAt, TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
-    },
+    flat::{Error, Flat, FlatId, HeldAt, TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 /// Acting source and selection grants for one immutable range of a Recoverable Flat.
@@ -22,7 +20,6 @@ use crate::basis::{
 #[derive(Clone, Copy)]
 pub struct RecoveryWindow {
     flat: FlatId,
-    slot: &'static FlatStorage,
     coordinates: PageWindow,
     source: RecoveryHolding,
     select: RecoveryHolding,
@@ -45,7 +42,6 @@ impl Flat {
     ) -> Result<RecoveryWindow, Error> {
         let window = RecoveryWindow {
             flat: self.id,
-            slot: self.slot,
             coordinates: PageWindow {
                 pages,
                 granule: self.granule,
@@ -136,7 +132,7 @@ impl Flat {
     pub(crate) fn recovery_locator(
         &self,
     ) -> Result<Option<crate::basis::nest::SpanLocator>, Error> {
-        self.slot.state.acquire(|state| {
+        self.id.storage().state.acquire(|state| {
             state.check_instance(self.id)?;
             Ok(state.source()?.span)
         })?
@@ -153,13 +149,16 @@ impl RecoveryWindow {
         &self,
         held: &'a mut TurnAccess<'_>,
     ) -> Result<&'a mut super::super::State, Error> {
-        let state = held.access(&self.slot.state).ok_or(Error::Scope)?;
+        let state = held
+            .access(&self.flat.storage().state)
+            .ok_or(Error::Scope)?;
         state.check_instance(self.flat)?;
         Ok(state)
     }
 
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        plan.insert(&self.slot.state).map_err(|_| Error::Capacity)?;
+        plan.insert(&self.flat.storage().state)
+            .map_err(|_| Error::Capacity)?;
         self.source.plan(plan)?;
         Ok(self.select.plan(plan)?)
     }

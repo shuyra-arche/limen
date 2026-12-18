@@ -39,7 +39,7 @@ impl PayloadSlot {
         let Some(snapshot) = snapshot else {
             return Ok(crate::basis::copy::CloseProgress::Pending);
         };
-        let flat = self.placement.flat(&snapshot);
+        let flat = self.placement.flat(&snapshot)?;
         match flat.phase()? {
             Phase::Living => flat.begin_delete(snapshot.delete, mode)?,
             Phase::Retiring => {

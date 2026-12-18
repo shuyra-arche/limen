@@ -73,14 +73,13 @@ impl Placement {
         let id = held
             .access(&self.flat.state)
             .expect("original Flat")
-            .next_identity()?;
+            .next_identity(self.flat)?;
         let (cell, physical) = self.cell.publish_snapshot(held, authority, initialized)?;
         let turn = super::TurnScope::new(held);
         let flat = Flat {
             id,
             pages,
             granule: GRANULE,
-            slot: self.flat,
         };
         let delete = flat.install(held, self.retirement, None);
         let state = held.access(&self.flat.state).expect("preflighted Flat");
@@ -101,14 +100,22 @@ impl Placement {
         self.cell.plan(plan);
     }
 
-    pub(in crate::basis) fn flat(&self, snapshot: &Snapshot) -> Flat {
+    pub(in crate::basis) fn flat(&self, snapshot: &Snapshot) -> Result<Flat, Error> {
+        if !core::ptr::eq(snapshot.held.flat().storage(), self.flat)
+            || !snapshot
+                .physical
+                .snapshot_slice()
+                .cell
+                .names_storage(self.cell)
+        {
+            return Err(Error::Gone);
+        }
         let length = snapshot.physical.allocation_length();
-        Flat {
+        Ok(Flat {
             id: snapshot.held.flat(),
             pages: GRANULE.covering(length),
             granule: GRANULE,
-            slot: self.flat,
-        }
+        })
     }
 
     pub(in crate::basis) fn read(
@@ -119,7 +126,7 @@ impl Placement {
         range: ByteRange,
         output: &mut [u8],
     ) -> Result<(), Error> {
-        let flat = self.flat(snapshot);
+        let flat = self.flat(snapshot)?;
         let state = flat.locked(held)?;
         state.check_open()?;
         let cell = state.original(snapshot.held)?.cell.reference();

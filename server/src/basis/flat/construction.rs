@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     basis::cage::{Directory, ObjectSlot, Published, ReturnedObject},
-    utils::sync::treaty::TurnAccess,
+    utils::{identity::treaty::Location, sync::treaty::TurnAccess},
 };
 use core::{marker::PhantomData, ptr};
 
@@ -43,7 +43,7 @@ impl<D: Send + 'static> FlatObject<D> {
         position: &'static ObjectSlot<Self>,
         mode: TurnMode,
     ) -> Result<(Flat, FlatIssuer, Published<Self>), (Self, Error)> {
-        let slot = self.flat.slot;
+        let slot = self.flat.id.storage();
         let id = self.flat.id;
         let flat = self.flat.rebind();
         let mut original = Some(self);
@@ -107,12 +107,7 @@ impl FlatStorage {
         if CAPACITY == 0 {
             return Err(Error::Capacity);
         }
-        let identity = ptr::from_ref(storage).addr();
-        let id = FlatId {
-            slot: identity,
-            generation: Generation::FIRST,
-        };
-        let slots = super::Space::new(id, storage).map_err(|_| Error::Capacity)?;
+        let slots = super::Space::new(None, storage).map_err(|_| Error::Capacity)?;
         Ok(Self {
             state: TurnLock::new(State {
                 instance: None,
@@ -218,31 +213,28 @@ impl FlatStorage {
         PageRange::new(PageOffset::new(0), PageOffset::new(pages.get())).ok_or(Error::Capacity)?;
         retirement.preflight_publication(held)?;
         let state = held.access(&self.state).expect("original Flat slot");
-        let id = state.next_identity()?;
-        let flat = Flat {
-            id,
-            pages,
-            granule,
-            slot: self,
-        };
+        let id = state.next_identity(self)?;
+        let flat = Flat { id, pages, granule };
         let delete = flat.install(held, retirement, None);
         Ok(FlatObject::new(flat, delete))
     }
 }
 
 impl State {
-    /// Even an empty Space retains its namespace. The initial namespace
-    /// is reserved but not live until the first Instance is installed.
-    pub(super) fn next_identity(&self) -> Result<FlatId, Error> {
-        let id = self.slots.records().scope();
-        match self.phase() {
-            super::Phase::Vacant => Ok(id),
-            super::Phase::Retired => Ok(FlatId {
-                generation: Generation::next(Some(id.generation)).ok_or(Error::Exhausted)?,
-                ..id
-            }),
-            _ => Err(Error::Conflict),
-        }
+    /// A new FlatStorage may still move. Bind the namespace only once
+    /// the original position is permanent. Retirement keeps its last issue.
+    pub(super) fn next_identity(&self, storage: &'static FlatStorage) -> Result<FlatId, Error> {
+        let generation = match (self.slots.records().scope(), self.phase()) {
+            (None, super::Phase::Vacant) => Generation::FIRST,
+            (Some(id), super::Phase::Retired) if ptr::eq(id.storage(), storage) => {
+                Generation::next(Some(id.0.generation)).ok_or(Error::Exhausted)?
+            }
+            _ => return Err(Error::Conflict),
+        };
+        Ok(FlatId(Location {
+            storage,
+            generation,
+        }))
     }
 }
 
@@ -256,15 +248,15 @@ impl Flat {
         retirement: &'static FlatRetirement,
         source: Option<Source>,
     ) -> FlatDelete {
-        let state = held.access(&self.slot.state).expect("original Flat slot");
-        assert_eq!(state.next_identity(), Ok(self.id));
+        let state = held
+            .access(&self.id.storage().state)
+            .expect("original Flat slot");
+        assert_eq!(state.next_identity(self.id.storage()), Ok(self.id));
         assert!(state.slots.is_empty());
-        if state.instance.is_some() {
-            state
-                .slots
-                .advance_empty_scope(self.id)
-                .expect("settled Flat storage");
-        }
+        state
+            .slots
+            .advance_empty_scope(Some(self.id))
+            .expect("settled Flat storage");
         state.instance = Some(Instance {
             issuance: Outcome::Ready(None),
             retirement,

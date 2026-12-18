@@ -23,15 +23,19 @@ pub type SlotStorage<const N: usize> = RegionStorage<SlotRecord, N>;
 // The tree is unchanged between preflight and publication. Transfer removes
 // from a distinct Flat. Replacement preflights each output after the removals.
 pub(in crate::basis::flat) type SlotInsertion<'held> =
-    (Insertion<PageOffset>, Key<FlatId>, TurnScope<'held>);
+    (Insertion<PageOffset>, Key<Option<FlatId>>, TurnScope<'held>);
 
 impl HeldAt {
+    fn in_space(self) -> Key<Option<FlatId>> {
+        self.key.local().in_scope(Some(self.flat()))
+    }
+
     pub(in crate::basis::flat) fn lookup_mut(
         self,
-        slots: &mut Space<FlatId, SlotRecord>,
+        slots: &mut Space<Option<FlatId>, SlotRecord>,
     ) -> Result<&mut SlotRecord, Error> {
         slots
-            .get_mut(self.key)
+            .get_mut(self.in_space())
             .filter(|slot| slot.range.start() == self.start)
             .ok_or(Error::Gone)
     }
@@ -42,7 +46,7 @@ impl State {
         self.check_slot_scope(at)?;
         self.slots
             .records()
-            .get(at.key)
+            .get(at.in_space())
             .filter(|slot| slot.range.start() == at.start)
             .ok_or(Error::Gone)
     }
@@ -55,11 +59,11 @@ impl State {
         at.lookup_mut(&mut self.slots)
     }
 
-    fn held_at(key: Key<FlatId>, slot: &SlotRecord) -> HeldAt {
-        HeldAt {
-            start: slot.range.start(),
-            key,
-        }
+    fn held_at(key: Key<Option<FlatId>>, slot: &SlotRecord) -> HeldAt {
+        HeldAt::at(
+            key.scope().expect("published Flat"),
+            (slot.range.start(), key.local()),
+        )
     }
 
     pub(in crate::basis::flat) fn covering(
@@ -191,7 +195,7 @@ impl State {
     }
 
     fn detach(&mut self, expected: HeldAt) -> Cell {
-        self.slots.remove(expected.key).cell
+        self.slots.remove(expected.in_space()).cell
     }
 }
 

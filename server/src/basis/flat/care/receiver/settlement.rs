@@ -29,7 +29,7 @@ where
                 return Ok(None);
             }
             let original = position.pending().ok_or(Error::Gone)?.settlement();
-            if original.ids() != uses || !matches(original.history()) {
+            if original.ids() != uses || !matches(original.sides) {
                 return Err(Error::Scope);
             }
             Ok(Some(original))
@@ -97,7 +97,7 @@ where
         }
         let access = position.pending().ok_or(Error::Gone)?;
         let current = access.settlement();
-        if current.history() != original.history() {
+        if current.sides != original.sides {
             return Err(Error::Scope);
         }
         if current.registrations != original.registrations {
@@ -122,7 +122,7 @@ where
             side.slot.detach_receiver(held, receiver);
         }
         *self.position(held) = Position::Ready(Receipt {
-            sides: current.history(),
+            sides: current.sides,
             outcome,
         });
         Ok(())

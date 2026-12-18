@@ -133,7 +133,7 @@ pub struct CareSlice<C = HoldingAccess<FlatPermit>> {
 }
 
 impl<C: Into<CareControl>> CareSlice<C> {
-    fn observe_control(self, flat: &Flat) -> (receiver::Side, CareControl) {
+    fn observe_control(self) -> (receiver::Side, CareControl) {
         let control = self.control.into();
         let physical = AccessSpec {
             round: self.round,
@@ -143,7 +143,7 @@ impl<C: Into<CareControl>> CareSlice<C> {
         };
         (
             receiver::Side {
-                slot: super::slot::reference::SlotLocator::new(flat, self.held),
+                slot: self.held,
                 physical,
             },
             control,

@@ -155,7 +155,7 @@ impl Flat {
         let mut workspace = TurnWorkspace::<{ 6 + RECEIPT_TURNS }>::new();
         let mut pins = [const { None }; RECEIPT_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(&self.slot.state)
+        plan.insert(&self.id.storage().state)
             .expect("original recoverable Flat");
         cell.slot().plan(&mut plan);
         authority.plan(&mut plan)?;
@@ -206,7 +206,7 @@ impl Flat {
         let mut workspace = TurnWorkspace::<{ 1 + RECEIPT_TURNS }>::new();
         let mut pins = [const { None }; RECEIPT_PINS];
         let mut plan = workspace.plan_with_pins(&mut pins);
-        plan.insert(&self.slot.state)
+        plan.insert(&self.id.storage().state)
             .expect("original recoverable Flat");
         authority.plan(&mut plan)?;
         plan.acquire(mode, |held| {

@@ -27,7 +27,7 @@ use crate::utils::identity::treaty::Key;
 pub(super) mod index;
 pub(super) mod reference;
 pub(super) mod request;
-use reference::{SlotLocator, SlotPlan};
+use reference::SlotPlan;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HeldAt {
@@ -134,7 +134,7 @@ impl Flat {
         if expected.flat() != self.id {
             return Err(Error::Scope);
         }
-        SlotLocator::new(self, expected).discover()
+        expected.discover()
     }
 
     pub(in crate::basis::flat) fn range(
@@ -160,7 +160,7 @@ impl Flat {
         if at.get() >= self.pages.get() {
             return Err(Error::Scope);
         }
-        self.slot.state.acquire(|state| {
+        self.id.storage().state.acquire(|state| {
             state.check_instance(self.id)?;
             Ok(state.containing(at))
         })?
@@ -190,7 +190,7 @@ impl Flat {
             let mut workspace = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
             let mut pins = [const { None }; HOLDING_PINS];
             let mut plan = workspace.plan_with_pins(&mut pins);
-            plan.insert(&self.slot.state).expect("target Flat");
+            plan.insert(&self.id.storage().state).expect("target Flat");
             cell.slot().plan(&mut plan);
             hold.plan(&mut plan)?;
             ticket.plan(&mut plan);
@@ -238,7 +238,7 @@ impl Flat {
             let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS }>::new();
             let mut pins = [const { None }; HOLDING_PINS];
             let mut plan = workspace.plan_with_pins(&mut pins);
-            plan.insert(&self.slot.state).expect("target Flat");
+            plan.insert(&self.id.storage().state).expect("target Flat");
             source.plan_disposition(&mut plan);
             cell.slot().plan(&mut plan);
             returning.plan(&mut plan);
@@ -288,7 +288,7 @@ impl Flat {
             return Err(Error::Scope);
         }
         let result = ticket.attempt(input, || {
-            if ptr::eq(self.slot, target.slot) {
+            if ptr::eq(self.id.storage(), target.id.storage()) {
                 return Err(Error::Scope);
             }
             let original_plan = self.prepare_slot(expected)?;
@@ -298,7 +298,8 @@ impl Flat {
             let mut pins = [const { None }; 2 * HOLDING_PINS];
             let mut plan = workspace.plan_with_pins(&mut pins);
             original_plan.plan(&mut plan);
-            plan.insert(&target.slot.state).expect("target Flat");
+            plan.insert(&target.id.storage().state)
+                .expect("target Flat");
             transfer.plan(&mut plan)?;
             hold.plan(&mut plan)?;
             ticket.plan(&mut plan);
@@ -313,7 +314,7 @@ impl Flat {
                 original_plan.cell(held)?.check_open(held)?;
                 let turn = super::TurnScope::new(held);
                 let (source, destination) = held
-                    .access_pair(&self.slot.state, &target.slot.state)
+                    .access_pair(&self.id.storage().state, &target.id.storage().state)
                     .expect("distinct Flat slots");
                 destination.check_instance(target.id)?;
                 let position = destination.prepare(turn, range)?;

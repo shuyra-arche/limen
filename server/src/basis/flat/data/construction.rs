@@ -61,7 +61,7 @@ impl FlatStorage {
         if PageRange::new(PageOffset::new(0), PageOffset::new(pages.get())).is_none() {
             return Err((Error::Capacity, storage));
         };
-        let generation = self.state.acquire(|state| state.next_identity());
+        let generation = self.state.acquire(|state| state.next_identity(self));
         let id = match generation {
             Ok(Ok(id)) => id,
             Ok(Err(error)) => return Err((error, storage)),
@@ -70,12 +70,7 @@ impl FlatStorage {
         Ok(RecoverableConstruction {
             home: home.appoint(),
             object,
-            flat: Flat {
-                id,
-                pages,
-                granule,
-                slot: self,
-            },
+            flat: Flat { id, pages, granule },
             allow_discard,
             content: TurnLock::new((Some(storage), None)),
         })
@@ -174,7 +169,7 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
         }
         let mut workspace = TurnWorkspace::<{ RECOVERY_ROLE_COUNT + 9 }>::new();
         let mut plan = workspace.plan();
-        plan.insert(&self.flat.slot.state)
+        plan.insert(&self.flat.id.storage().state)
             .expect("original Flat slot");
         plan.insert(&self.content)
             .expect("prepared content storage");
@@ -186,9 +181,9 @@ impl<const CAPACITY: usize> RecoverableConstruction<CAPACITY> {
             if let Some(receipts) = self.replay(held, issuer, offer, &accepted, retirement)? {
                 return Ok(receipts);
             }
-            let flat_slot = self.flat.slot;
+            let flat_slot = self.flat.id.storage();
             let state = held.access(&flat_slot.state).expect("original Flat slot");
-            if state.next_identity()? != self.flat.id {
+            if state.next_identity(flat_slot)? != self.flat.id {
                 return Err(Error::Gone);
             }
             retirement.preflight_recovery(held, &accepted[DELETE_POSITION])?;
