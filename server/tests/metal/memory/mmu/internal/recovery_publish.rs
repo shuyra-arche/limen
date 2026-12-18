@@ -571,6 +571,20 @@ fn check_publication(
         );
         assert_eq!(PEER_INPUT.observe(), Ok(Some(peer_input.access)));
         assert_eq!(nest.recovery_decision(peer_attempt), Ok(Decision::Waiting));
+        // A current peer permit does not authorize a different publication
+        // of the same underlying bytes. The original Cell preparation and
+        // request survive rejection even after staging the native leaf.
+        let wrong_version = RecoveryInput {
+            publication: stale.publication,
+            ..peer_input
+        };
+        assert_eq!(
+            remote::publish(deck, peer_attempt, wrong_version, &PEER_INPUT, peer_permit),
+            Err(nest::Error::Conflict)
+        );
+        assert_eq!(PEER_INPUT.observe(), Ok(Some(peer_input.access)));
+        assert_eq!(nest.recovery_decision(peer_attempt), Ok(Decision::Waiting));
+        assert!(nest.recovery_ready(retry, Fast).unwrap());
         let view =
             remote::publish(deck, peer_attempt, peer_input, &PEER_INPUT, peer_permit).unwrap();
         assert_eq!(view.memo(), map.memo());
@@ -622,7 +636,7 @@ fn check_publication(
         )
         .unwrap();
         write(
-            "PASS recovery-peer independent-grant=1 same-mapping=1 native-reads=3 separate-retirement=1 replaced-view-rejected=1\n",
+            "PASS recovery-peer independent-grant=1 same-mapping=1 native-reads=3 separate-retirement=1 replaced-view-rejected=1 stale-projection-retained=1\n",
         );
     }
     let other = RecoveryInput {

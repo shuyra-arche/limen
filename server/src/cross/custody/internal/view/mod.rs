@@ -34,6 +34,15 @@ use {
     },
 };
 
+// One Nest, Qualification, Cell and UseReceiver. Both the access
+// holding and any original Span registration can have a full chain.
+const MAP_TURNS: usize = 4 + HOLDING_TURNS + CHAIN_TURNS;
+const MAP_PINS: usize = 2 * HOLDING_PINS;
+// A recovered first View and a new projection can also join one source
+// window, one Deck holding and the independent request registration.
+const RECOVERY_TURNS: usize = MAP_TURNS + RecoveryWindow::TURNS + HOLDING_TURNS + CHAIN_TURNS;
+const RECOVERY_PINS: usize = MAP_PINS + RecoveryWindow::PINS + 2 * HOLDING_PINS;
+
 pub type Effects<const N: usize> = EffectStorage<Translation<CellPage>, N>;
 
 /// The permanent CPU owner also pays for the original private position.
@@ -326,7 +335,11 @@ impl Editor<'_, '_, '_> {
         let (recovery, privilege) = binding.state().acquire(|state| {
             let source = state.projection_source(relation.placement, request.deck)?;
             match (source, publish) {
-                (Some((window, privilege)), Some(publish)) if privilege == publish.privilege => {
+                (Some((window, privilege)), Some(publish))
+                    if relation.placement == Some(publish.span)
+                        && request.permit == publish.permit
+                        && privilege == publish.privilege =>
+                {
                     Ok((Some(window), privilege))
                 }
                 (Some((window, Privilege::Kernel)), None) => Ok((Some(window), Privilege::Kernel)),
@@ -336,20 +349,24 @@ impl Editor<'_, '_, '_> {
         })??;
         let effect = self.work.free_effect()?;
         let physical = input.physical();
-        let mut space = TurnWorkspace::<
-            { 4 + 2 * RecoveryWindow::TURNS + 3 * HOLDING_TURNS + 2 * CHAIN_TURNS },
-        >::new();
-        let mut pins = [const { None }; 2 * RecoveryWindow::PINS + 5 * HOLDING_PINS];
+        let mut space = TurnWorkspace::<RECOVERY_TURNS>::new();
+        let mut pins = [const { None }; RECOVERY_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
         plan.insert(binding.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
         request.permit.plan(&mut plan).map_err(Error::Pend)?;
         input.plan_access(&mut plan).map_err(Error::Cell)?;
-        if let Some(publish) = publish {
-            publish.plan(&mut plan)?;
+        // The Memo retains its Span and the Span its original source.
+        // Joint publication rechecks that exact placement, permit and
+        // request. Only the request's own registration remains to join.
+        if let Some(window) = recovery {
+            window.plan(&mut plan).map_err(Error::Flat)?;
         }
-        if let Some(r) = recovery {
-            r.plan(&mut plan).map_err(Error::Flat)?;
+        if let Some(publish) = publish {
+            publish
+                .grant
+                .plan_admission(&mut plan)
+                .map_err(Error::Pend)?;
         }
         if let Some(span) = span {
             span.plan_admission(&mut plan).map_err(Error::Pend)?;
@@ -390,12 +407,6 @@ impl Editor<'_, '_, '_> {
                             return Err(Error::Scope);
                         }
                         if let Some(publish) = publish {
-                            let Some(span) = relation.placement else {
-                                return Err(Error::Scope);
-                            };
-                            if span != publish.span {
-                                return Err(Error::Scope);
-                            }
                             publish.validate(held, relation.range, &input)?;
                         }
                         Ok(work)
@@ -680,10 +691,7 @@ impl Editor<'_, '_, '_> {
         }
 
         unsafe {
-            self.map_checked::<
-                { 5 + RecoveryWindow::TURNS + 2 * CHAIN_TURNS + 2 * HOLDING_TURNS },
-                { RecoveryWindow::PINS + 4 * HOLDING_PINS },
-            >(
+            self.map_checked::<RECOVERY_TURNS, RECOVERY_PINS>(
                 map::Source::Recovery(&work),
                 InternalAddress::new(extent.range.start().get()),
                 &prepared,

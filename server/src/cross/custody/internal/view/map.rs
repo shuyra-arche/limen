@@ -1,11 +1,10 @@
 //! One first-View admission for ordinary, resident and recovered mappings.
-use super::{Custody, Editor, Publish, view_leaf};
+use super::{Custody, Editor, MAP_PINS, MAP_TURNS, Publish, view_leaf};
 use crate::{
     basis::{
         cell::{self, UseCandidate, UseId, UseReceiver, table::TableError},
         flat::{RecoveryWindow, ResidentPage},
         nest::{Error, SpanId, ViewId},
-        pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS},
     },
     utils::sync::treaty::{TurnMode, TurnWorkspace},
 };
@@ -34,13 +33,12 @@ impl Custody<'_, '_> {
     ) -> Result<ViewId, Error> {
         let input = receiver.discover_access(access).map_err(Error::Cell)?;
         unsafe {
-            self.view_editor()
-                .map_checked::<{ 5 + CHAIN_TURNS + HOLDING_TURNS }, { 2 * HOLDING_PINS }>(
-                    Source::Ordinary(placement.into()),
-                    address,
-                    &input,
-                    mode,
-                )
+            self.view_editor().map_checked::<MAP_TURNS, MAP_PINS>(
+                Source::Ordinary(placement.into()),
+                address,
+                &input,
+                mode,
+            )
         }
     }
 
@@ -62,8 +60,8 @@ impl Custody<'_, '_> {
         let input = receiver.discover_access(access).map_err(Error::Cell)?;
         unsafe {
             self.view_editor().map_checked::<
-                { 5 + RecoveryWindow::TURNS + CHAIN_TURNS + HOLDING_TURNS },
-                { RecoveryWindow::PINS + 2 * HOLDING_PINS },
+                { MAP_TURNS + RecoveryWindow::TURNS },
+                { MAP_PINS + RecoveryWindow::PINS },
             >(Source::Resident(span, page), address, &input, mode)
         }
     }
