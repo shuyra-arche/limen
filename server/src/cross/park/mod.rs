@@ -35,7 +35,7 @@ pub use deadline::service_deadlines;
 pub use deadline::{DeadlineError, DeadlineProgress};
 pub(in crate::cross) use deadline::{program_deadlines, settle_deadlines};
 use observation::{Link, LinkLocator, Pending, Prepared};
-pub use observation::{QueueRegistrations, QueueSource, TickSource, WaitSource};
+pub use observation::{NestCondition, QueueRegistrations, QueueSource, TickSource, WaitSource};
 pub use retirement::{
     WaitProgress, service_wait_deadlines, service_waits, stop_wait, stop_wait_with_permit,
     withdraw_wait,

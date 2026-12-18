@@ -1,13 +1,8 @@
 //! View accessibility and the terminal decision of an exact recovery attempt.
 
-use core::ptr;
-
 use crate::{
     basis::{
-        nest::{
-            self, DeckId, NestLocator, NestStorage, RecoveryAttempt, RecoveryDecision, ViewId,
-            view::ViewAdmission,
-        },
+        nest::{self, DeckId, RecoveryAttempt, RecoveryDecision, ViewId, view::ViewAdmission},
         pend,
         sign::WaitOutcome,
     },
@@ -16,58 +11,29 @@ use crate::{
 
 use super::Error;
 
-#[derive(Clone, Copy)]
-pub(in crate::cross::park) enum NestCondition {
-    Accessible {
-        nest: &'static NestStorage,
-        view: ViewId,
-        revision: u64,
-    },
-    Recovery {
-        nest: &'static NestStorage,
-        attempt: RecoveryAttempt,
-    },
+/// The original revision or attempt is sufficient for discovery. Neither
+/// provides the Deck INSPECT grant checked when the wait is admitted.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NestCondition {
+    /// The named revision is synchronized and its gates are still open.
+    Accessible(ViewId, u64),
+    /// The named attempt has reached a terminal decision.
+    Recovery(RecoveryAttempt),
 }
 
 impl NestCondition {
-    pub(super) fn same(&self, other: &Self) -> bool {
-        match (self, other) {
-            (
-                Self::Accessible {
-                    nest,
-                    view,
-                    revision,
-                },
-                Self::Accessible {
-                    nest: right,
-                    view: observed,
-                    revision: expected,
-                },
-            ) => ptr::eq(*nest, *right) && view == observed && revision == expected,
-            (
-                Self::Recovery { nest, attempt },
-                Self::Recovery {
-                    nest: right,
-                    attempt: other,
-                },
-            ) => ptr::eq(*nest, *right) && attempt == other,
-            _ => false,
-        }
-    }
-
     pub(super) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
         match self {
-            Self::Accessible { nest, .. } | Self::Recovery { nest, .. } => {
-                plan.insert(&nest.state).expect("original Nest");
-            }
+            Self::Accessible(view, _) => plan.insert(view.deck().state()).expect("original Nest"),
+            Self::Recovery(attempt) => attempt.plan_observation(plan),
         }
     }
 
     pub(super) fn deck(&self, held: &mut TurnAccess<'_>) -> Result<DeckId, Error> {
         match self {
-            Self::Accessible { view, .. } => Ok(view.deck()),
-            Self::Recovery { nest, attempt } => nest
-                .observe_recovery(held, *attempt)
+            Self::Accessible(view, _) => Ok(view.deck()),
+            Self::Recovery(attempt) => attempt
+                .observe(held)
                 .map(|(deck, _)| deck)
                 .map_err(nest_error),
         }
@@ -77,10 +43,10 @@ impl NestCondition {
         &self,
         plan: &mut TurnPlan<'_, '_>,
     ) -> Result<Option<ViewAdmission>, Error> {
-        let Self::Accessible { nest, view, .. } = self else {
+        let Self::Accessible(view, _) = self else {
             return Ok(None);
         };
-        let binding = NestLocator::new(nest, view.memo().nest());
+        let binding = view.deck().locator();
         match binding.view_admission(*view).and_then(|admission| {
             admission.plan(plan)?;
             Ok(admission)
@@ -98,20 +64,16 @@ impl NestCondition {
         probe: Option<&ViewAdmission>,
     ) -> Result<Option<WaitOutcome>, Error> {
         let ready = match self {
-            Self::Accessible {
-                nest,
-                view,
-                revision,
-            } => {
+            Self::Accessible(view, revision) => {
                 let admission = probe.ok_or(Error::Gone)?;
-                let binding = NestLocator::new(nest, view.memo().nest());
+                let binding = view.deck().locator();
                 match admission.accessible(binding, held, *revision) {
                     Err(nest::Error::Shut) => return Ok(Some(WaitOutcome::SourceShut)),
                     result => result.map_err(nest_error)?,
                 }
             }
-            Self::Recovery { nest, attempt } => {
-                let (_, decision) = nest.observe_recovery(held, *attempt).map_err(nest_error)?;
+            Self::Recovery(attempt) => {
+                let (_, decision) = attempt.observe(held).map_err(nest_error)?;
                 decision != RecoveryDecision::Waiting
             }
         };
@@ -133,20 +95,15 @@ impl NestCondition {
     }
 
     pub(super) fn retain(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        match self {
-            Self::Recovery { nest, attempt } => {
-                nest.retain_recovery_observation(held, *attempt)
-                    .map_err(nest_error)?;
-            }
-            Self::Accessible { .. } => {}
+        if let Self::Recovery(attempt) = self {
+            attempt.retain_observation(held).map_err(nest_error)?;
         }
         Ok(())
     }
 
     pub(super) fn release(&self, held: &mut TurnAccess<'_>) {
-        match self {
-            Self::Recovery { nest, attempt } => nest.release_recovery_observation(held, *attempt),
-            Self::Accessible { .. } => {}
+        if let Self::Recovery(attempt) = self {
+            attempt.release_observation(held);
         }
     }
 }

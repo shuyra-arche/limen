@@ -12,7 +12,7 @@ use crate::{
     },
     utils::{
         identity::treaty::{Generation, Key, Slot, TableStorage, release_reader, retain_reader},
-        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+        sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
 use limen_treaty::model::NestAddress;
@@ -29,6 +29,42 @@ pub struct RecoveryAttempt {
 impl RecoveryAttempt {
     pub(super) fn nest(self) -> NestId {
         self.request.0.scope()
+    }
+
+    // An observation follows the original request after the Nest itself
+    // retires. Its key already names the permanent owner and generation.
+    pub(crate) fn plan_observation(self, plan: &mut TurnPlan<'_, '_>) {
+        plan.insert(&self.nest().storage().state)
+            .expect("original Nest");
+    }
+
+    fn recovery<'a>(self, held: &'a mut TurnAccess<'_>) -> &'a mut super::RecoveryState {
+        &mut held
+            .access(&self.nest().storage().state)
+            .expect("original Nest")
+            .recovery
+    }
+
+    pub(crate) fn observe(
+        self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<(DeckId, RecoveryDecision), Error> {
+        let request = self.recovery(held).request(self)?;
+        Ok((request.deck, request.decision()))
+    }
+
+    pub(crate) fn retain_observation(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        let request = self.recovery(held).request_mut(self)?;
+        retain_reader(&mut request.readers).ok_or(Error::Capacity)
+    }
+
+    pub(crate) fn release_observation(self, held: &mut TurnAccess<'_>) {
+        // Retry replaces an attempt without recycling its request position.
+        let request = self
+            .recovery(held)
+            .original_request_mut(self.request)
+            .expect("retained recovery request");
+        release_reader(&mut request.readers);
     }
 }
 
@@ -316,40 +352,6 @@ impl NestStorage {
             .acquire(|state| Ok(state.recovery.request(attempt)?.decision()))?
     }
 
-    pub(crate) fn observe_recovery(
-        &self,
-        held: &mut TurnAccess<'_>,
-        attempt: RecoveryAttempt,
-    ) -> Result<(DeckId, RecoveryDecision), Error> {
-        let state = held.access(&self.state).expect("original Nest");
-        let request = state.recovery.request(attempt)?;
-        Ok((request.deck, request.decision()))
-    }
-
-    pub(crate) fn retain_recovery_observation(
-        &self,
-        held: &mut TurnAccess<'_>,
-        attempt: RecoveryAttempt,
-    ) -> Result<(), Error> {
-        let state = held.access(&self.state).expect("original Nest");
-        let request = state.recovery.request_mut(attempt)?;
-        retain_reader(&mut request.readers).ok_or(Error::Capacity)
-    }
-
-    pub(crate) fn release_recovery_observation(
-        &self,
-        held: &mut TurnAccess<'_>,
-        attempt: RecoveryAttempt,
-    ) {
-        // Retry replaces an attempt without recycling its request position.
-        let state = held.access(&self.state).expect("original Nest");
-        let request = state
-            .recovery
-            .original_request_mut(attempt.request)
-            .expect("retained recovery request");
-        release_reader(&mut request.readers);
-    }
-
     /// An independent handler may replace only an undecided attempt.
     pub fn retry_recovery(
         &self,
@@ -488,10 +490,7 @@ pub(super) struct RequestAdmission<'a> {
     permit: HoldingAccess<DeckPermit>,
 }
 impl<'nest> RequestAdmission<'nest> {
-    pub(super) fn plan(
-        &self,
-        plan: &mut crate::utils::sync::treaty::TurnPlan<'nest, '_>,
-    ) -> Result<(), Error> {
+    pub(super) fn plan(&self, plan: &mut TurnPlan<'nest, '_>) -> Result<(), Error> {
         plan.insert(self.terms.deck.state()).expect("original Nest");
         self.source.plan(plan).map_err(Error::Flat)?;
         self.reservation.plan_admission(plan).map_err(Error::Pend)?;
@@ -569,10 +568,7 @@ pub(super) struct Retry<'a> {
     grant: Registration,
 }
 impl<'a> Retry<'a> {
-    pub(super) fn plan(
-        &self,
-        plan: &mut crate::utils::sync::treaty::TurnPlan<'a, '_>,
-    ) -> Result<(), Error> {
+    pub(super) fn plan(&self, plan: &mut TurnPlan<'a, '_>) -> Result<(), Error> {
         plan.insert(&self.attempt.nest().storage().state)
             .expect("original Nest");
         self.source.plan(plan).map_err(Error::Flat)?;

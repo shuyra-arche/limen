@@ -95,30 +95,7 @@ impl WaitSource<'_> {
                 let authority = permit.discover()?;
                 Pending::Pend(authority.candidate().shut_branch()?, authority)
             }
-            Self::NestAccessible {
-                nest,
-                view,
-                revision,
-                permit,
-            } => Pending::Nest(
-                NestCondition::Accessible {
-                    nest,
-                    view: *view,
-                    revision: *revision,
-                },
-                permit.discover()?,
-            ),
-            Self::NestRecovery {
-                nest,
-                attempt,
-                permit,
-            } => Pending::Nest(
-                NestCondition::Recovery {
-                    nest,
-                    attempt: *attempt,
-                },
-                permit.discover()?,
-            ),
+            Self::Nest { condition, permit } => Pending::Nest(*condition, permit.discover()?),
             Self::FlatSlot(request) => Pending::Flat(FlatReceipt::Slot(*request)),
             Self::FlatMaintenance(request) => Pending::Flat(FlatReceipt::Maintenance(*request)),
             Self::CellQuiescent(observation) => Pending::Cell(*observation),

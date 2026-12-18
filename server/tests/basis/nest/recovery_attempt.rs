@@ -98,9 +98,9 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
     ));
     let mut space = TurnWorkspace::<1>::new();
     let mut plan = space.plan();
-    plan.insert(&nest.state).unwrap();
+    first.plan_observation(&mut plan);
     plan.acquire(TurnMode::Slow, |held| {
-        nest.retain_recovery_observation(held, first).unwrap();
+        first.retain_observation(held).unwrap();
         let state = held.access(&nest.state).unwrap();
         state.recovery.request_mut(first).unwrap().attempt = second.generation;
         assert!(matches!(
@@ -128,9 +128,12 @@ fn retry_keeps_observers_but_rejects_stale_attempts_and_reused_slots() {
         Ok(RecoveryDecision::Cancelled)
     );
     let mut plan = space.plan();
-    plan.insert(&nest.state).unwrap();
+    first.plan_observation(&mut plan);
     plan.acquire(TurnMode::Slow, |held| {
-        nest.release_recovery_observation(held, first);
+        assert_eq!(first.observe(held), Err(Error::Gone));
+        assert_eq!(first.retain_observation(held), Err(Error::Gone));
+        assert_eq!(second.observe(held).unwrap().1, RecoveryDecision::Cancelled);
+        first.release_observation(held);
         let state = held.access(&nest.state).unwrap();
         assert_eq!(state.recovery.request(second).unwrap().readers, 0);
     })

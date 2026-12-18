@@ -10,7 +10,7 @@ mod tick;
 pub(super) use admission::Pending;
 pub use copy::{QueueRegistrations, QueueSource};
 use flat::FlatReceipt;
-use nest::NestCondition;
+pub use nest::NestCondition;
 pub(super) use registration::{Link, LinkLocator, Prepared};
 pub use tick::TickSource;
 
@@ -19,7 +19,7 @@ use crate::{
         cell::CareObservation,
         copy::{Permit, QueueId, Rights},
         flat::{CareRequestId, SlotRequestId},
-        nest::{DeckPermit, NestStorage, RecoveryAttempt, ViewId, view::ViewAdmission},
+        nest::{DeckPermit, view::ViewAdmission},
         pend::{self, ShutBranch, ShutPermit},
         sign::{SignPermit, WaitOutcome},
         unit::{Lifecycle, UnitId, UnitPermit},
@@ -63,17 +63,9 @@ pub enum WaitSource<'a> {
     Pend {
         permit: HoldingSource<'a, ShutPermit>,
     },
-    /// Observe the synchronized original revision under its live Deck gates.
-    NestAccessible {
-        nest: &'static NestStorage,
-        view: ViewId,
-        revision: u64,
-        permit: HoldingSource<'a, DeckPermit>,
-    },
-    /// Observe a terminal decision for the exact recovery attempt.
-    NestRecovery {
-        nest: &'static NestStorage,
-        attempt: RecoveryAttempt,
+    /// Inspect an exact address relation through a live grant for its Deck.
+    Nest {
+        condition: NestCondition,
         permit: HoldingSource<'a, DeckPermit>,
     },
     /// Wait for the original Slot request's receipt.
@@ -136,7 +128,7 @@ impl Source {
             ) => a == b && left == right,
             (Self::Unit { unit: a, .. }, Self::Unit { unit: b, .. }) => a == b,
             (Self::Pend(a), Self::Pend(b)) => a == b,
-            (Self::Nest(left), Self::Nest(right)) => left.same(right),
+            (Self::Nest(left), Self::Nest(right)) => left == right,
             (Self::Flat(left), Self::Flat(right)) => left == right,
             (Self::Cell(left), Self::Cell(right)) => left == right,
             _ => false,

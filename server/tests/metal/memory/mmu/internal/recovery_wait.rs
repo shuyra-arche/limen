@@ -9,7 +9,7 @@ use limen_server::cross::occupancy::entry as occupancy_entry;
 use limen_server::cross::occupancy::leave as occupancy_leave;
 use limen_server::{
     basis::{
-        nest::{DeckId, DeckPermit, NestStorage, RecoveryAttempt, ViewId},
+        nest::{DeckId, DeckPermit},
         pend::HoldingAccess,
         room::Occupancy,
         sign::{WaitOutcome, WaitResult},
@@ -17,7 +17,7 @@ use limen_server::{
     },
     cross::{
         custody::internal::DeckSlot,
-        park::{self as execution, WaitProgress, WaitSet, WaitSource},
+        park::{self as execution, NestCondition, WaitProgress, WaitSet, WaitSource},
     },
     utils::sync::treaty::TurnLock,
 };
@@ -28,17 +28,10 @@ static PARKED: TurnLock<Option<Occupancy>> = TurnLock::new(None);
 static INPUT: TurnLock<Option<Arm>> = TurnLock::new(None);
 
 #[derive(Clone, Copy)]
-pub(crate) enum Subject {
-    Projection(ViewId, u64),
-    Recovery(RecoveryAttempt),
-}
-
-#[derive(Clone, Copy)]
 pub(crate) struct Arm {
-    pub(crate) nest: &'static NestStorage,
     pub(crate) execution: (DeckId, Grant),
     pub(crate) permit: Grant,
-    pub(crate) subject: Subject,
+    pub(crate) subject: NestCondition,
     pub(crate) expected: WaitOutcome,
 }
 
@@ -52,18 +45,9 @@ pub(crate) enum Step {
 fn wait(current: &mut Current) -> u64 {
     let input = INPUT.acquire(|input| input.take().unwrap()).unwrap();
     let permit = input.permit.into();
-    let source = match input.subject {
-        Subject::Projection(projection, revision) => WaitSource::NestAccessible {
-            nest: input.nest,
-            view: projection,
-            revision,
-            permit,
-        },
-        Subject::Recovery(attempt) => WaitSource::NestRecovery {
-            nest: input.nest,
-            attempt,
-            permit,
-        },
+    let source = WaitSource::Nest {
+        condition: input.subject,
+        permit,
     };
     assert_eq!(
         unsafe { current.wait_any(&SET, &[source]) },
