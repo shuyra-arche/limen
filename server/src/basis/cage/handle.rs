@@ -116,8 +116,8 @@ impl CageLocator {
         handle: Key<()>,
         held: &mut TurnAccess<'_>,
     ) -> Result<pend::PreparedPosition, Error> {
-        Ok((self.storage as &'static dyn HoldingOwner)
-            .reserved(handle.in_scope(Some(self.generation)), held)?)
+        Ok((self.position.storage as &'static dyn HoldingOwner)
+            .reserved(handle.in_scope(Some(self.position.generation)), held)?)
     }
 
     pub(crate) fn holding<Permit: Copy>(
@@ -133,8 +133,8 @@ impl CageLocator {
         state
             .holding(handle)?
             .access(
-                self.storage,
-                handle.0.local().in_scope(Some(self.generation)),
+                self.position.storage,
+                handle.0.local().in_scope(Some(self.position.generation)),
             )
             .ok_or(Error::TypeMismatch)
     }
@@ -143,7 +143,7 @@ impl CageLocator {
         if handle.locator() != self {
             return Err(Error::StaleHandle);
         }
-        self.storage.state.acquire(|state| {
+        self.position.storage.state.acquire(|state| {
             self.check(state)?;
             Ok(HandleRelease {
                 handle,
@@ -199,10 +199,15 @@ impl HandleRelease {
         if state.holding(self.handle)?.locator() != self.pend {
             return Err(Error::StaleHandle);
         }
-        Ok((reference.storage as &'static dyn HoldingOwner).release(
-            self.handle.0.local().in_scope(Some(reference.generation)),
-            held,
-            self.pend,
-        )?)
+        Ok(
+            (reference.position.storage as &'static dyn HoldingOwner).release(
+                self.handle
+                    .0
+                    .local()
+                    .in_scope(Some(reference.position.generation)),
+                held,
+                self.pend,
+            )?,
+        )
     }
 }

@@ -86,7 +86,7 @@ impl CageLocator {
         self,
         mode: TurnMode,
     ) -> Result<Option<Sweep>, Error> {
-        let entry = self.storage.state.acquire(|s| {
+        let entry = self.position.storage.state.acquire(|s| {
             self.check(s)?;
             s.cursor()?;
             Ok::<_, Error>(s.objects.next())

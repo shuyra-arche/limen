@@ -85,7 +85,7 @@ impl CageOwner {
             }
             pool.occupy_held(
                 held,
-                &reference.storage.state,
+                &reference.position.storage.state,
                 |state| &mut state.positions.supplied,
                 segment,
             )

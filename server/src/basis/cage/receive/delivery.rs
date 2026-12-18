@@ -74,7 +74,7 @@ impl CageOwner {
         if receive.locator() != reference {
             return Err(Error::StaleReceive);
         }
-        reference.storage.state.acquire(|state| {
+        reference.position.storage.state.acquire(|state| {
             reference.check(state)?;
             Delivery::original(state, receive)
         })?
@@ -137,7 +137,7 @@ impl CageLocator {
         if receive.receipt.locator() != reference {
             return Err(Error::StaleReceive);
         }
-        reference.storage.state.acquire(|state| {
+        reference.position.storage.state.acquire(|state| {
             reference.check(state)?;
             let destination = InitialDelivery { receive, index };
             destination.group(state)?;

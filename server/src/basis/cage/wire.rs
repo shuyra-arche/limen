@@ -34,7 +34,7 @@ impl CageOwner {
         if local.locator() != cage {
             return Err(Error::StaleHandle);
         }
-        cage.storage.state.acquire(|state| {
+        cage.position.storage.state.acquire(|state| {
             cage.check(state)?;
             state.check_open()?;
             state.expose(local)

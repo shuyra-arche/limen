@@ -120,11 +120,11 @@ impl Binding {
         let original = self.reference();
         let binding = self.0;
         let state = held
-            .access(&original.storage.state)
+            .access(&original.position.storage.state)
             .expect("original bound Cage");
         assert_eq!(
             state.publication.occupied_generation(),
-            Some(original.generation)
+            Some(original.position.generation)
         );
         assert!(state.has_binding(binding));
         // Receipts retain this exact proof. Returning it makes their work

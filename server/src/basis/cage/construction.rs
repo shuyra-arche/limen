@@ -27,7 +27,7 @@ impl CageTarget {
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
         let storage = match self {
             Self::Fresh(storage) => storage,
-            Self::Existing(reference) => reference.storage,
+            Self::Existing(reference) => reference.position.storage,
         };
         plan.include(&storage.state);
     }
@@ -49,7 +49,7 @@ impl CageTarget {
                 Ok(PreparedCage {
                     target: self,
                     reference,
-                    retention: Some(CageBorrow::acquire(&reference.storage.borrows)?),
+                    retention: Some(CageBorrow::acquire(&reference.position.storage.borrows)?),
                 })
             }
         }
@@ -82,9 +82,9 @@ pub(crate) struct PreparedCage {
 impl PreparedCage {
     fn private<'a>(&self, held: &'a mut TurnAccess<'_>) -> &'a mut State {
         let state = held
-            .access(&self.reference.storage.state)
+            .access(&self.reference.position.storage.state)
             .expect("prepared Cage Turn");
-        state.check_prepared(self.reference.generation);
+        state.check_prepared(self.reference.position.generation);
         state
     }
 
@@ -106,8 +106,9 @@ impl PreparedCage {
                 let state = self.private(held);
                 assert_eq!(state.positions.bindings(), 1);
                 self.reference
+                    .position
                     .storage
-                    .open_prepared(state, self.reference.generation);
+                    .open_prepared(state, self.reference.position.generation);
                 Some(CageOwner(self.reference))
             }
         }
@@ -119,7 +120,7 @@ impl PreparedCage {
         if let CageTarget::Fresh(_) = self.target {
             let state = self.private(held);
             assert_eq!(state.positions.bindings(), 0);
-            state.cancel_prepared(self.reference.generation);
+            state.cancel_prepared(self.reference.position.generation);
         }
         drop(self.retention);
     }

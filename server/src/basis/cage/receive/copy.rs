@@ -187,7 +187,7 @@ impl CageReceipts {
         if reference != receive.receipt.locator() {
             return Err(Error::StaleReceive);
         }
-        reference.storage.state.acquire(|state| {
+        reference.position.storage.state.acquire(|state| {
             reference.check(state)?;
             receive.result(state, Audience::Owner)
         })?

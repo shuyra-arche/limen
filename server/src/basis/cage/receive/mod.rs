@@ -455,7 +455,7 @@ impl CageLocator {
     /// permanently returned, while the Cage is open or shutting.
     /// An already published holding remains installed.
     pub fn advance_receive_retirement(self) -> Result<bool, Error> {
-        self.storage.state.acquire(|state| {
+        self.position.storage.state.acquire(|state| {
             self.check(state)?;
             Ok(state.retire_abandoned_receive())
         })?
@@ -551,7 +551,7 @@ impl CageOwner {
 
     fn reserve_for(&self, shape: Shape<GrantModes>) -> Result<LocalReceive, Error> {
         let reference = self.0;
-        reference.storage.state.acquire(|state| {
+        reference.position.storage.state.acquire(|state| {
             reference.check(state)?;
             state.reserve(reference.id(), Audience::Owner, shape)
         })?
@@ -567,7 +567,7 @@ impl CageReceipts {
         if receive.locator() != reference {
             return Err(Error::StaleReceive);
         }
-        reference.storage.state.acquire(|state| {
+        reference.position.storage.state.acquire(|state| {
             reference.check(state)?;
             state.result(receive, Audience::Owner)
         })?
@@ -579,7 +579,7 @@ impl CageReceipts {
         if receive.receipt.locator() != reference {
             return Err(Error::StaleReceive);
         }
-        reference.storage.state.acquire(|state| {
+        reference.position.storage.state.acquire(|state| {
             reference.check(state)?;
             match state.result_for(
                 receive.receipt,
@@ -599,7 +599,7 @@ impl CageReceipts {
         if receive.locator() != reference {
             return Err(Error::StaleReceive);
         }
-        reference.storage.state.acquire(|state| {
+        reference.position.storage.state.acquire(|state| {
             reference.check(state)?;
             state.cancel(receive, Audience::Owner)
         })?
@@ -611,7 +611,7 @@ impl CageReceipts {
         if receive.locator() != reference {
             return Err(Error::StaleReceive);
         }
-        reference.storage.state.acquire(|state| {
+        reference.position.storage.state.acquire(|state| {
             reference.check(state)?;
             state.forget(receive, Audience::Owner)
         })?

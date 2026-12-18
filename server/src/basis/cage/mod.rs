@@ -10,7 +10,7 @@ use core::{
 
 use crate::utils::{
     allocator::treaty::pool,
-    identity::treaty::{Generation, LocalPosition, Outcome},
+    identity::treaty::{Generation, LocalPosition, Location, Outcome},
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
@@ -161,7 +161,7 @@ impl CageStorage {
 
     fn initialize_open(&'static self, state: &mut State) -> Result<CageLocator, Error> {
         let reference = self.initialize(state)?;
-        self.open_prepared(state, reference.generation);
+        self.open_prepared(state, reference.position.generation);
         Ok(reference)
     }
 
@@ -181,34 +181,32 @@ impl Default for CageStorage {
 /// identity can be compared and stored without retaining a live binding.
 pub type CageId = CageLocator<pend::Observe>;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub struct CageLocator<Role = ()> {
-    storage: &'static CageStorage,
-    generation: Generation,
+    position: Location<CageStorage>,
     role: core::marker::PhantomData<fn() -> Role>,
 }
-
-impl<Role> PartialEq for CageLocator<Role> {
-    fn eq(&self, other: &Self) -> bool {
-        ptr::eq(self.storage, other.storage) && self.generation == other.generation
-    }
-}
-impl<Role> Eq for CageLocator<Role> {}
 
 impl core::fmt::Debug for CageId {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("CageId")
-            .field("storage", &ptr::from_ref(self.storage).addr())
-            .field("generation", &self.generation)
+            .field("storage", &ptr::from_ref(self.position.storage).addr())
+            .field("generation", &self.position.generation)
             .finish()
     }
 }
 
 impl<Role> CageLocator<Role> {
     fn at(storage: &'static CageStorage, generation: Generation) -> Self {
-        Self {
+        Self::original(Location {
             storage,
             generation,
+        })
+    }
+
+    fn original(position: Location<CageStorage>) -> Self {
+        Self {
+            position,
             role: core::marker::PhantomData,
         }
     }
@@ -216,28 +214,30 @@ impl<Role> CageLocator<Role> {
 
 impl CageId {
     fn locator(self) -> CageLocator {
-        CageLocator::at(self.storage, self.generation)
+        CageLocator::original(self.position)
     }
 }
 
 impl CageLocator {
     pub fn id(self) -> CageId {
-        CageId::at(self.storage, self.generation)
+        CageId::original(self.position)
     }
 
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        plan.include(&self.storage.state);
+        plan.include(&self.position.storage.state);
     }
 
     fn check(self, state: &State) -> Result<(), Error> {
-        if state.live() != Some(self.generation) {
+        if state.live() != Some(self.position.generation) {
             return Err(Error::Gone);
         }
         Ok(())
     }
 
     fn locked<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<&'a mut State, Error> {
-        let state = held.access(&self.storage.state).ok_or(Error::Protection)?;
+        let state = held
+            .access(&self.position.storage.state)
+            .ok_or(Error::Protection)?;
         self.check(state)?;
         Ok(state)
     }
@@ -245,8 +245,8 @@ impl CageLocator {
     /// Retain the table for a scoped access. The scope must obey the
     /// trusted execution contract for guards and external borrows.
     pub fn with_borrow<R>(self, access: impl FnOnce() -> R) -> Result<R, Error> {
-        let count = &self.storage.borrows;
-        let _borrow = self.storage.state.acquire(|state| {
+        let count = &self.position.storage.borrows;
+        let _borrow = self.position.storage.state.acquire(|state| {
             self.check(state)?;
             state.check_open()?;
             CageBorrow::acquire(count)
@@ -255,11 +255,11 @@ impl CageLocator {
     }
 
     pub fn counts(self) -> Result<(usize, usize), Error> {
-        self.storage.state.acquire(|state| {
+        self.position.storage.state.acquire(|state| {
             self.check(state)?;
             Ok((
                 state.positions.bindings(),
-                self.storage.borrows.load(Ordering::Acquire),
+                self.position.storage.borrows.load(Ordering::Acquire),
             ))
         })?
     }
@@ -323,9 +323,9 @@ impl CageStorage {
 impl CageOwner {
     pub fn begin_close(&self) -> Result<(), Error> {
         let home = self.reference();
-        home.storage.state.acquire(|state| {
+        home.position.storage.state.acquire(|state| {
             home.check(state)?;
-            home.storage.distribution.shut();
+            home.position.storage.distribution.shut();
             state.shut();
             Ok(())
         })?
@@ -345,7 +345,7 @@ impl CageClose {
     pub fn advance_close(&self, mode: TurnMode) -> Result<CloseProgress, Error> {
         let reference = self.0;
         let sweep = reference.advance_object(mode)?;
-        let step = reference.storage.state.acquire(|state| {
+        let step = reference.position.storage.state.acquire(|state| {
             reference.check(state)?;
             state.close_step(reference)
         })??;
@@ -404,7 +404,7 @@ impl State {
         }
         if self.retire_abandoned_receive()
             || self.positions.bindings() != 0
-            || reference.storage.borrows.load(Ordering::Acquire) != 0
+            || reference.position.storage.borrows.load(Ordering::Acquire) != 0
         {
             return Ok(CloseStep::Pending);
         }

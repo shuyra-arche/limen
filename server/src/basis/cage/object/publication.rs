@@ -208,7 +208,11 @@ impl<T: Send + 'static> ObjectSlot<T> {
         let prepared = prepare(held, candidate)?;
         let origin = self
             .origin()
-            .publish(held, &home.storage.distribution, home.generation)
+            .publish(
+                held,
+                &home.position.storage.distribution,
+                home.position.generation,
+            )
             .expect("preflighted Root");
         assert!(origin == candidate);
         let (object, result) = origin.found(held, grants, PublicationSeal(()), |held, group| {
@@ -233,7 +237,11 @@ impl<T: Send + 'static> ObjectSlot<T> {
         let (object, receipt) = construct(held, candidate)?;
         let origin = self
             .origin()
-            .publish(held, &home.storage.distribution, home.generation)
+            .publish(
+                held,
+                &home.position.storage.distribution,
+                home.position.generation,
+            )
             .expect("preflighted Root");
         assert!(origin == candidate);
         Ok((

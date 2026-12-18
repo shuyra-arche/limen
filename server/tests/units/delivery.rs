@@ -101,6 +101,38 @@ enum Order {
     AfterGrant,
 }
 
+impl Order {
+    fn race<T: Send>(
+        self,
+        start: &Barrier,
+        grant: impl FnOnce(u64, u64, u64) -> T + Send,
+        compete: impl FnOnce(),
+    ) -> T {
+        // A prepared Turn already pins the role. Exercise withdrawal before
+        // planning separately from contention with that pin and the late case.
+        match self {
+            Order::BeforeGrant => {
+                compete();
+                grant(1, 1, 3)
+            }
+            Order::AfterGrant => {
+                let result = grant(1, 1, 3);
+                compete();
+                result
+            }
+            Order::Concurrent => thread::scope(|scope| {
+                let sender = scope.spawn(move || {
+                    local::supply::<48>();
+                    grant(1, 1, 3)
+                });
+                start.wait();
+                compete();
+                sender.join().unwrap()
+            }),
+        }
+    }
+}
+
 #[test]
 fn grant_and_cancel_compete_for_the_same_receive() {
     check_delivery(Some((Competitor::Cancel, Order::Concurrent)));
@@ -335,28 +367,7 @@ fn check_delivery(race: Option<(Competitor, Order)>) {
                     })
                     .unwrap(),
             };
-        // A prepared Turn already pins the role. Exercise withdrawal before
-        // planning separately from contention with that pin and the late case.
-        let result = match order {
-            Order::BeforeGrant => {
-                compete();
-                grant(1, 1, 3)
-            }
-            Order::AfterGrant => {
-                let result = grant(1, 1, 3);
-                compete();
-                result
-            }
-            Order::Concurrent => thread::scope(|scope| {
-                let sender = scope.spawn(move || {
-                    local::supply::<48>();
-                    grant(1, 1, 3)
-                });
-                start.wait();
-                compete();
-                sender.join().unwrap()
-            }),
-        };
+        let result = order.race(&start, grant, compete);
         let delivered = match (other, result) {
             (_, Ok(Decision::Word(1))) => true,
             (Competitor::Revoke, Err(Rejection::Denied))
