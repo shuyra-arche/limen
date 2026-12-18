@@ -1,7 +1,7 @@
 //! Storage local to one owner. The owner supplies the lock, namespace,
 //! authorization and lifetime of any use that survives this borrow.
 
-use super::treaty::Generation;
+use super::treaty::{Generation, Stamp};
 use core::convert::Infallible;
 
 pub(crate) struct LocalPosition<State, Audience = (), Stamp = Option<Generation>> {
@@ -10,17 +10,17 @@ pub(crate) struct LocalPosition<State, Audience = (), Stamp = Option<Generation>
     pub(crate) state: State,
 }
 
-impl<S, A> LocalPosition<S, A> {
-    pub(crate) fn next_generation(&self) -> Option<Generation> {
-        Generation::next(self.generation)
+impl<S, A, G: Stamp> LocalPosition<S, A, Option<G>> {
+    pub(crate) fn next_generation(&self) -> Option<G> {
+        G::next(self.generation)
     }
     /// An in-place owner can keep resident material across issues.
-    pub(crate) fn issue(&mut self, generation: Generation) {
+    pub(crate) fn issue(&mut self, generation: G) {
         assert_eq!(self.next_generation(), Some(generation));
         self.generation = Some(generation);
     }
 
-    pub(crate) fn advance(&mut self, generation: Generation, state: S) {
+    pub(crate) fn advance(&mut self, generation: G, state: S) {
         self.issue(generation);
         self.state = state;
     }
@@ -58,6 +58,10 @@ pub(crate) enum Use<'a, P, R> {
 }
 
 impl<P, R, D> Outcome<P, R, D> {
+    pub(crate) fn is_vacant(&self) -> bool {
+        matches!(self, Self::Vacant)
+    }
+
     pub(crate) fn pending(&self) -> Option<&P> {
         match self {
             Self::Pending(work) => Some(work),

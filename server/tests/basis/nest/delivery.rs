@@ -429,6 +429,9 @@ pub fn check_delivery(
     );
 
     check_fifo(binding, terms, permit, reserve, occupancy, supplies, claim);
+    metal::boot::treaty::write(
+        "PASS fault-queue wrap=1 request-reuse=1 original-descriptor=1 last-claim=1 shutdown-drain=1\n",
+    );
 
     // Keep the description's original logical identity. This fixture never
     // entered hardware and therefore does not invent a machine Leave to refund it.
@@ -462,103 +465,122 @@ fn check_fifo(
     ),
     foreign: delivery::Claim,
 ) {
-    static mut STORAGE: delivery::Storage<3, 1> = delivery::Storage::new();
-    static mut QUEUE: MaybeUninit<delivery::Queue> = MaybeUninit::uninit();
+    static mut STORAGE: [delivery::Storage<3, 1>; 2] = [const { delivery::Storage::new() }; 2];
+    static mut QUEUES: [MaybeUninit<delivery::Queue>; 2] = [const { MaybeUninit::uninit() }; 2];
     static HOME: CageStorage = CageStorage::new();
     static OBJECT: ObjectSlot<delivery::Owner> = ObjectSlot::new();
     static PUSH: HoldingSlot<delivery::Push> = HoldingSlot::new();
     static PULL: HoldingSlot<delivery::Pull> = HoldingSlot::new();
     let nest = binding.logical.owner();
-    // The enclosing fixture is single-use and owns both resident arrays.
-    let (queue, owner, close) = unsafe {
-        (&mut *(&raw mut QUEUE)).write(delivery::Queue::new(&mut *(&raw mut STORAGE)).unwrap())
-    }
-    .split();
     let home = HOME.create().unwrap();
-    let publication = owner
-        .publish_in(home.directory(), &OBJECT, Fast)
-        .ok()
-        .unwrap();
-    let (push, _) = publication
-        .issue_push(RootSupply::new(supplies.0, &PUSH), Fast)
-        .unwrap();
-    let (pull, _) = publication
-        .issue_pull(RootSupply::new(supplies.1, &PULL), Fast)
-        .unwrap();
-    nest.configure_fault_route(terms.span, reserve, push, Fast)
-        .unwrap();
-    let first = publish(binding, terms, permit, occupancy).unwrap();
-    let second = retry(binding, &first).unwrap();
-    let third = retry(binding, &second).unwrap();
-    assert_eq!(
-        retry(binding, &third),
-        Err(nest::Error::Delivery(delivery::Error::Capacity))
-    );
-    let (old, notice) = queue.claim(pull, Fast).unwrap().unwrap();
-    assert_eq!(notice, first);
-    assert_eq!(queue.receive(foreign), Err(delivery::Error::Gone));
-    assert_eq!(queue.descriptor(old), Ok(first.descriptor(1)));
-    assert_eq!(queue.receive(old), Ok(first));
-    let fourth = retry(binding, &third).unwrap();
-    let (head, notice) = queue.claim(pull, Fast).unwrap().unwrap();
-    assert_eq!(notice, second);
-    assert_eq!(close.claim_at(0), Ok(None));
-    assert_eq!(close.claim_at(1), Ok(Some(head)));
-    assert_eq!(queue.receive(old), Err(delivery::Error::Gone));
-    assert_eq!(queue.descriptor(head), Ok(second.descriptor(2)));
-    assert_eq!(queue.receive(head), Ok(second));
-    let (head, notice) = queue.claim(pull, Fast).unwrap().unwrap();
-    assert_eq!(notice, third);
-    let fifth = retry(binding, &fourth).unwrap();
-    assert_eq!(close.drain_at(0), Err(delivery::Error::Busy));
+    // The enclosing single-use fixture owns both arrays. Each pair is
+    // installed once. Only the original Cage and settled supplies recur.
+    let (queues, supplies_array) = unsafe { (&mut *(&raw mut QUEUES), &mut *(&raw mut STORAGE)) };
+    for (index, (position, storage)) in queues.iter_mut().zip(supplies_array).enumerate() {
+        let last = index == 1;
+        let queue = position.write(delivery::Queue::new(storage).unwrap());
+        if last {
+            // Seed only the private generation. All real claims, release,
+            // exhaustion and drain go through the original owner paths.
+            queue.0.get_mut().claim.generation = core::num::NonZeroU64::new(u64::MAX - 3);
+        }
+        let (queue, owner, close) = queue.split();
+        let publication = owner
+            .publish_in(home.directory(), &OBJECT, Fast)
+            .ok()
+            .unwrap();
+        let (push, _) = publication
+            .issue_push(RootSupply::new(supplies.0, &PUSH), Fast)
+            .unwrap();
+        let (pull, _) = publication
+            .issue_pull(RootSupply::new(supplies.1, &PULL), Fast)
+            .unwrap();
+        nest.configure_fault_route(terms.span, reserve, push, Fast)
+            .unwrap();
+        let first = publish(binding, terms, permit, occupancy).unwrap();
+        let second = retry(binding, &first).unwrap();
+        let third = retry(binding, &second).unwrap();
+        assert_eq!(
+            retry(binding, &third),
+            Err(nest::Error::Delivery(delivery::Error::Capacity))
+        );
+        let (old, notice) = queue.claim(pull, Fast).unwrap().unwrap();
+        assert_eq!(notice, first);
+        assert_eq!(queue.receive(foreign), Err(delivery::Error::Gone));
+        assert_eq!(queue.descriptor(old), Ok(first.descriptor(1)));
+        assert_eq!(queue.receive(old), Ok(first));
+        let fourth = retry(binding, &third).unwrap();
+        let (head, notice) = queue.claim(pull, Fast).unwrap().unwrap();
+        assert_eq!(notice, second);
+        assert_eq!(close.claim_at(0), Ok(None));
+        assert_eq!(close.claim_at(1), Ok(Some(head)));
+        assert_eq!(queue.receive(old), Err(delivery::Error::Gone));
+        assert_eq!(queue.descriptor(head), Ok(second.descriptor(2)));
+        assert_eq!(queue.receive(head), Ok(second));
+        let (head, notice) = queue.claim(pull, Fast).unwrap().unwrap();
+        assert_eq!(notice, third);
+        let fifth = retry(binding, &fourth).unwrap();
+        assert_eq!(close.drain_at(0), Err(delivery::Error::Busy));
 
-    // A queued notice, even a claimed one, survives settlement and
-    // reuse of the original request position by an undelivered request.
-    assert_eq!(
-        nest.cancel_recovery(fifth.attempt(), Fast),
-        Ok(RecoveryDecision::Cancelled)
-    );
-    nest.acknowledge_recovery(fifth.attempt(), RecoveryDecision::Cancelled)
-        .unwrap();
-    let replacement = nest.request_recovery(terms, permit, Fast).unwrap();
-    assert_ne!(replacement.request, fifth.attempt().request);
-    assert_eq!(requests(nest, terms.deck), [Some(replacement), None, None]);
-    assert_eq!(
-        nest.recovery_decision(fifth.attempt()),
-        Err(nest::Error::Gone)
-    );
-    assert_eq!(queue.descriptor(head), Ok(third.descriptor(3)));
+        // A queued notice, even a claimed one, survives settlement and
+        // reuse of the original request position by an undelivered request.
+        assert_eq!(
+            nest.cancel_recovery(fifth.attempt(), Fast),
+            Ok(RecoveryDecision::Cancelled)
+        );
+        nest.acknowledge_recovery(fifth.attempt(), RecoveryDecision::Cancelled)
+            .unwrap();
+        let replacement = nest.request_recovery(terms, permit, Fast).unwrap();
+        assert_ne!(replacement.request, fifth.attempt().request);
+        assert_eq!(requests(nest, terms.deck), [Some(replacement), None, None]);
+        assert_eq!(
+            nest.recovery_decision(fifth.attempt()),
+            Err(nest::Error::Gone)
+        );
+        assert_eq!(queue.descriptor(head), Ok(third.descriptor(3)));
+        if last {
+            assert_eq!(head.generation.get(), u64::MAX);
+            assert_eq!(close.claim_at(2), Ok(Some(head)));
+            queue.release_claim(head).unwrap();
+            assert_eq!(queue.claim(pull, Fast), Err(delivery::Error::Exhausted));
+            assert_eq!(queue.descriptor(head), Err(delivery::Error::Gone));
+        }
 
-    close.shut().unwrap();
-    close.close_route_at(0, Fast).unwrap();
-    assert_eq!(close.drain_at(1), Ok(Some(fifth)));
-    assert_eq!(close.drain_at(1), Ok(None));
-    assert_eq!(close.drain_at(3), Err(delivery::Error::Capacity));
-    assert_eq!(close.claim_at(2), Ok(Some(head)));
-    assert_eq!(queue.descriptor(head), Ok(third.descriptor(3)));
-    assert_eq!(close.drain_at(2), Ok(Some(third)));
-    assert_eq!(queue.receive(head), Err(delivery::Error::Gone));
-    assert_eq!(queue.release_claim(head), Err(delivery::Error::Gone));
-    assert_eq!(close.drain_at(0), Ok(Some(fourth)));
-    assert_eq!(
-        nest.recovery_decision(replacement),
-        Ok(RecoveryDecision::Waiting)
-    );
-    assert_eq!(
-        nest.cancel_recovery(replacement, Fast),
-        Ok(RecoveryDecision::Cancelled)
-    );
-    nest.acknowledge_recovery(replacement, RecoveryDecision::Cancelled)
-        .unwrap();
-    push.release().unwrap();
-    pull.release().unwrap();
-    retire_delivery(
-        publication,
-        &OBJECT,
-        supplies,
-        &[push.pend_id()],
-        pull.pend_id(),
-    );
+        close.shut().unwrap();
+        close.close_route_at(0, Fast).unwrap();
+        assert_eq!(close.drain_at(1), Ok(Some(fifth)));
+        assert_eq!(close.drain_at(1), Ok(None));
+        assert_eq!(close.drain_at(3), Err(delivery::Error::Capacity));
+        if last {
+            assert_eq!(close.claim_at(2), Ok(None));
+        } else {
+            assert_eq!(close.claim_at(2), Ok(Some(head)));
+            assert_eq!(queue.descriptor(head), Ok(third.descriptor(3)));
+        }
+        assert_eq!(close.drain_at(2), Ok(Some(third)));
+        assert_eq!(queue.receive(head), Err(delivery::Error::Gone));
+        assert_eq!(queue.release_claim(head), Err(delivery::Error::Gone));
+        assert_eq!(close.drain_at(0), Ok(Some(fourth)));
+        assert_eq!(
+            nest.recovery_decision(replacement),
+            Ok(RecoveryDecision::Waiting)
+        );
+        assert_eq!(
+            nest.cancel_recovery(replacement, Fast),
+            Ok(RecoveryDecision::Cancelled)
+        );
+        nest.acknowledge_recovery(replacement, RecoveryDecision::Cancelled)
+            .unwrap();
+        push.release().unwrap();
+        pull.release().unwrap();
+        retire_delivery(
+            publication,
+            &OBJECT,
+            supplies,
+            &[push.pend_id()],
+            pull.pend_id(),
+        );
+    }
 }
 
 /// Only native fixture callers use this exact original supply settlement.

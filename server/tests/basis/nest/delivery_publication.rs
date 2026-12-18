@@ -27,7 +27,7 @@ fn rejected_queue_publication_keeps_owner_and_both_roles_share_one_origin() {
     assert!(
         queue
             .0
-            .acquire(|state| state.phase == QueuePhase::Private)
+            .acquire(|state| state.publication.pending().is_some())
             .unwrap()
     );
     let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
@@ -103,13 +103,32 @@ fn the_last_notice_never_reopens_the_sequence_after_receive() {
     let storage = Box::leak(Box::new(Storage::<3, 1>::new()));
     let mut queue = Queue::new(storage).unwrap();
     let state = queue.0.get_mut();
-    state.phase = QueuePhase::Open;
+    state.publication.resolve(());
     state.published = u64::MAX - 1;
     state.received = state.published;
     assert_eq!(state.tail(), Ok(2));
     state.published = u64::MAX;
     state.received = u64::MAX;
     assert_eq!(state.tail(), Err(Error::Exhausted));
-    state.phase = QueuePhase::Shut;
+    state.publication = Outcome::Vacant;
     assert_eq!(state.tail(), Err(Error::Shut));
+}
+
+#[test]
+fn closing_a_private_queue_permanently_withdraws_publication() {
+    local::supply::<8>();
+    let storage = Box::leak(Box::new(Storage::<1, 1>::new()));
+    let (_, owner, close) = Box::leak(Box::new(Queue::new(storage).unwrap())).split();
+    let home = Box::leak(Box::new(CageStorage::new())).create().unwrap();
+    let slot = Box::leak(Box::new(ObjectSlot::new()));
+    assert_eq!(close.drain_at(0), Err(Error::Busy));
+    close.shut().unwrap();
+    close.shut().unwrap();
+    let (owner, error) = owner
+        .publish_in(home.directory(), slot, TurnMode::Slow)
+        .err()
+        .unwrap();
+    assert_eq!(error, Error::Shut);
+    assert_eq!(close.drain_at(0), Ok(None));
+    owner.settle().ok().unwrap();
 }

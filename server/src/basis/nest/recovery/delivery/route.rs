@@ -1,5 +1,5 @@
 //! The original fault route and both discoverable sides of its registration.
-use super::{Close, Push, Queue, QueuePhase};
+use super::{Close, Push, Queue};
 use crate::basis::flat::RecoveryWindow;
 use crate::basis::nest::{Error, NestId, NestReserve, NestStorage, Phase, SpanId, SpanPhase};
 use crate::basis::pend::{self, HOLDING_TURNS};
@@ -22,7 +22,7 @@ impl Close {
         mode: TurnMode,
     ) -> Result<(), crate::basis::nest::Error> {
         let route = self.queue.0.acquire(|s| {
-            if s.phase != QueuePhase::Shut {
+            if !s.publication.is_vacant() {
                 return Err(crate::basis::nest::Error::Busy);
             }
             Ok(s.routes
@@ -113,7 +113,7 @@ impl NestStorage {
                 return Err(Error::Busy);
             }
             let queue_state = held.access(&queue.0).expect("original queue");
-            if queue_state.phase != QueuePhase::Open {
+            if queue_state.publication.ready().is_none() {
                 return Err(Error::Shut);
             }
             let index = match original {
