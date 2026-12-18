@@ -215,6 +215,35 @@ fn deck_issue_and_derivation_settle_the_original_typed_pool() {
     let available = decks.records.capacity().unwrap().free;
     let appointment =
         || DeckPublication::new(RootSupply::new(decks.supply, deck_receiver), deck_close);
+    // A first Deck grant names its exact parent. A different caller's
+    // Nest slot must be rejected before either close position changes.
+    let wrong_home = Box::leak(Box::new(NestClose::new()));
+    let destination = NestDestination::new(home.directory(), wrong_home);
+    let candidate = nest
+        .state
+        .acquire(|state| state.next_deck(original.locator.id()).unwrap())
+        .unwrap();
+    let mut work = TurnWorkspace::<10>::new();
+    let mut plan = work.plan();
+    let first = appointment();
+    first.plan(&mut plan);
+    destination.plan(&mut plan);
+    plan.insert(&other.state).unwrap();
+    plan.acquire(TurnMode::Slow, |held| {
+        assert!(matches!(
+            first.publish_first(
+                other,
+                destination,
+                held,
+                DeckPermit::fixed_management(candidate)
+            ),
+            Err(Error::Scope)
+        ));
+    })
+    .unwrap();
+    assert_eq!(deck_close.original(), Ok(None));
+    assert_eq!(wrong_home.original(), Ok(None));
+    assert_eq!(decks.records.capacity().unwrap().free, available);
     let mut occupied = Vec::new();
     for _ in 0..available {
         let mut slot = None;

@@ -94,18 +94,17 @@ impl DeckPublication {
         Error,
     > {
         self.close.check_empty(held)?;
-        let close = self.close;
-        destination.publish_first(
-            nest,
+        let published = destination.publish_first(
             held,
-            permit.id.nest(),
+            nest.locate(permit.id.nest()),
             None,
             self.supply,
             permit,
             FoundingSeal(()),
-            |held| {
-                close.install(held, permit.id);
-            },
-        )
+        )?;
+        // Preflighted above. Keep this appointment and the original
+        // publication in one Turn, with no further fallible operation.
+        self.close.install(held, permit.id);
+        Ok(published)
     }
 }

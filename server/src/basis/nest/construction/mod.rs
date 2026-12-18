@@ -196,18 +196,17 @@ impl<'a> NestDestination<'a> {
         self.close.plan(plan);
     }
 
-    pub(super) fn publish_first<P: Copy + Send + Sync>(
+    fn publish_first<P: Copy + Send + Sync>(
         self,
-        nest: &'static NestStorage,
         held: &mut TurnAccess<'_>,
-        id: NestId,
+        candidate: NestLocator<'static>,
         domain: Option<NestRange>,
         supply: RootSupply<P>,
         permit: P,
         seal: impl crate::basis::qualification::Founding<NestOwner, P>,
-        finish: impl FnOnce(&mut TurnAccess<'_>),
     ) -> Result<(Published<NestOwner>, HoldingAccess<P>, BranchRevoker), Error> {
-        if !id.names_storage(nest) {
+        let id = candidate.id();
+        if !id.names_storage(candidate.slot) {
             return Err(Error::Scope);
         }
         let close = self.close;
@@ -220,7 +219,7 @@ impl<'a> NestDestination<'a> {
             |_, _| Ok::<_, Error>(NestOwner { id, close }),
             |held, group, origin, owner| {
                 let result = group.install(held, supply, permit);
-                let state = held.access(&nest.state).expect("original Nest");
+                let state = held.access(candidate.state()).expect("original Nest");
                 state.entry.advance(
                     id.generation(),
                     Some(Nest {
@@ -230,7 +229,6 @@ impl<'a> NestDestination<'a> {
                     }),
                 );
                 close.install(held, id);
-                finish(held);
                 (owner, result)
             },
             seal,
@@ -287,18 +285,17 @@ impl NestStorage {
                 .access(&self.state)
                 .expect("original Nest")
                 .next_nest(self)?;
+            let locator = self.locate(id);
             let (object, management, revoker) = destination.publish_first(
-                self,
                 held,
-                id,
+                locator,
                 Some(domain),
                 supply,
                 id,
                 FoundingSeal(()),
-                |_| {},
             )?;
             Ok(NestPublication {
-                locator: self.locate(id),
+                locator,
                 management,
                 revoker,
                 object,
