@@ -1,9 +1,6 @@
 //! Exact recoverable source of a Span, from binding to final return.
 use super::recovery::{RecoveryAttempt, delivery};
-use super::{
-    DeckId, DeckLocator, Error, NestId, NestLocator, NestReserve, NestStorage, Phase, SpanId,
-    SpanPhase,
-};
+use super::{DeckId, DeckLocator, Error, NestId, NestReserve, Phase, SpanId, SpanPhase};
 use crate::{
     basis::{
         cell::Rights,
@@ -46,23 +43,6 @@ fn visibility(user: Option<Key<()>>, parent: NestId, deck: DeckId) -> Result<Pri
     }
 }
 
-/// Reverse discovery of one original Span in its actual resident Nest.
-#[derive(Clone, Copy)]
-pub(crate) struct SpanLocator {
-    nest: &'static NestStorage,
-    span: SpanId,
-}
-
-impl SpanLocator {
-    pub(crate) fn span(self) -> SpanId {
-        self.span
-    }
-
-    pub(crate) fn matches(self, nest: &NestStorage, span: SpanId) -> bool {
-        core::ptr::eq(self.nest, nest) && self.span == span
-    }
-}
-
 enum SourceExit {
     Released,
     Cancel(RecoveryAttempt),
@@ -97,17 +77,7 @@ impl DeckLocator {
             .vacant()
             .ok_or(Error::Capacity)?;
         let (id, grants) = self.reserve_span_with(held, range, grant, |held, id, span| {
-            source
-                .register(
-                    held,
-                    SpanLocator {
-                        nest: self.nest.slot,
-                        span: id,
-                    },
-                    NestId::use_target::<SpanId>(id.0),
-                    span,
-                )
-                .map_err(Error::Flat)
+            source.register(held, id, span).map_err(Error::Flat)
         })?;
         let state = held.access(self.state()).expect("reserved Nest");
         state.bind_source(id, at);
@@ -127,23 +97,25 @@ impl DeckLocator {
     }
 
     pub(crate) fn settle_recovery_source(&self, id: SpanId, mode: TurnMode) -> Result<(), Error> {
-        if id.0.scope() != self.nest.id() {
+        if id.0.scope() != self.id() || !id.names_storage(self.owner()) {
             return Err(Error::Gone);
         }
-        SpanLocator {
-            nest: self.nest.slot,
-            span: id,
-        }
-        .settle(None, mode)
+        id.settle_source(None, mode)
     }
 }
 
-impl SpanLocator {
+impl SpanId {
     /// Either end can progress the original binding without borrowing a
-    /// Deck or native custody from the other end.
-    pub(crate) fn settle(self, expected_flat: Option<FlatId>, mode: TurnMode) -> Result<(), Error> {
-        let id = self.span;
-        let binding = NestLocator::new(self.nest, id.0.scope());
+    /// Deck or native custody from the other end. The joint Turn checks
+    /// the entire issued key and both sides of the retained relationship.
+    pub(crate) fn settle_source(
+        self,
+        expected_flat: Option<FlatId>,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        let id = self;
+        let owner = id.0.scope();
+        let binding = owner.storage().locate(owner);
         let (at, original) = binding.state().acquire(|state| {
             let at = state.recovery_position(id).map_err(|_| Error::Gone)?;
             let source = state.recovery.sources[at].source;
@@ -167,7 +139,7 @@ impl SpanLocator {
                 span.phase == SpanPhase::Open && state.nest(binding.id())?.phase == Phase::Living;
             let draining = state.recovery.sources[at].draining;
             original
-                .check_bound(held, self.nest, id)
+                .check_bound(held, binding.slot, id)
                 .map_err(Error::Flat)?;
             if open && !draining && original.open(held).map_err(Error::Flat)? {
                 return Err(Error::Busy);
@@ -186,7 +158,7 @@ impl SpanLocator {
             }
             let grants = source.grants.each_ref().map(pend::RegisteredUse::locator);
             original
-                .unregister(held, self.nest, id, grants)
+                .unregister(held, binding.slot, id, grants)
                 .map_err(Error::Flat)?;
             let state = held.access(binding.state()).expect("original Nest");
             state.withdraw_source(id, at);

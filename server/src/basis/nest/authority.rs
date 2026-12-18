@@ -144,7 +144,7 @@ impl DeckLocator {
             .expect("original installed Nest");
         let (position, id) = state.prepare_span(binding.id(), range, range.start())?;
         let registration = reserve
-            .prepare_use(held, NestId::use_target::<SpanId>(id.0))
+            .prepare_use(held, id.use_target())
             .map_err(Error::Pend)?;
         let source = publish_source(held, id, &registration)?;
         let registration = registration.publish(held);

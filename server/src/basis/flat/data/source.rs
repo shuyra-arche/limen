@@ -124,14 +124,6 @@ impl Flat {
     /// The original Flat owns the discoverable position even after its gate
     /// closes. One slot is prepaid in this profile for each Recoverable Flat.
     pub fn recovery_span(&self) -> Result<Option<crate::basis::nest::SpanId>, Error> {
-        Ok(self
-            .recovery_locator()?
-            .map(crate::basis::nest::SpanLocator::span))
-    }
-
-    pub(crate) fn recovery_locator(
-        &self,
-    ) -> Result<Option<crate::basis::nest::SpanLocator>, Error> {
         self.id.storage().state.acquire(|state| {
             state.check_instance(self.id)?;
             Ok(state.source()?.span)
@@ -179,7 +171,7 @@ impl RecoveryWindow {
     fn original<'a>(
         &self,
         held: &'a mut TurnAccess<'_>,
-    ) -> Result<&'a mut Option<crate::basis::nest::SpanLocator>, Error> {
+    ) -> Result<&'a mut Option<crate::basis::nest::SpanId>, Error> {
         Ok(&mut self.locked(held)?.source_mut()?.span)
     }
 
@@ -194,11 +186,11 @@ impl RecoveryWindow {
     pub(in crate::basis) fn register(
         &self,
         held: &mut TurnAccess<'_>,
-        span: crate::basis::nest::SpanLocator,
-        target: crate::basis::pend::UseTarget,
+        span: crate::basis::nest::SpanId,
         span_use: &crate::basis::pend::PreparedUse,
     ) -> Result<[crate::basis::pend::RegisteredUse; 2], Error> {
         // These are distinct, independently consented roles from the same issue.
+        let target = span.use_target();
         let source = self.source.prepare_use(held, target)?;
         let select = self.select.prepare_use(held, target)?;
         crate::basis::pend::PreparedUse::check_group(
@@ -215,10 +207,7 @@ impl RecoveryWindow {
         nest: &crate::basis::nest::NestStorage,
         span: crate::basis::nest::SpanId,
     ) -> Result<(), Error> {
-        if self
-            .original(held)?
-            .is_none_or(|original| !original.matches(nest, span))
-        {
+        if !span.names_storage(nest) || *self.original(held)? != Some(span) {
             return Err(Error::Gone);
         }
         Ok(())

@@ -25,7 +25,6 @@ use limen_treaty::model::{NestAddress, NestRange};
 
 pub(super) use authority::{DeriveSeal, IssueSeal};
 pub use authority::{NestReserve, RevocationProgress};
-pub(crate) use bond::SpanLocator;
 pub use completion::{
     MemoRetired, MemoRetirement, ProtectCompletion, ProtectId, ProtectOutcome, ViewRetired,
     ViewRetirement,

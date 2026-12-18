@@ -16,6 +16,16 @@ use super::{Error, MemoId, NestId, NestLocator, Phase, State};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SpanId(pub(crate) Key<NestId>);
 
+impl SpanId {
+    pub(in crate::basis) fn names_storage(self, storage: &super::NestStorage) -> bool {
+        self.0.scope().names_storage(storage)
+    }
+
+    pub(in crate::basis) fn use_target(self) -> crate::basis::pend::UseTarget {
+        NestId::use_target::<Self>(self.0)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SpanPhase {
     Open,

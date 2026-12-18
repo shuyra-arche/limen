@@ -3,17 +3,9 @@ use super::{Close, Push, Queue};
 use crate::basis::flat::RecoveryWindow;
 use crate::basis::nest::{Error, NestId, NestReserve, NestStorage, Phase, SpanId, SpanPhase};
 use crate::basis::pend::{self, HOLDING_TURNS};
-use crate::basis::pend::{HoldingAccess, RegisteredUse, Registration, UseTarget};
+use crate::basis::pend::{HoldingAccess, Registration, UseTarget};
 use crate::utils::sync::treaty::{TurnAccess, TurnPlan};
 use crate::utils::sync::treaty::{TurnMode, TurnWorkspace};
-
-/// The exact delivery position owns the PUSH registration; the Nest
-/// keeps only the matching route locator.
-pub(super) struct RouteUse {
-    pub(super) nest: &'static NestStorage,
-    pub(super) span: SpanId,
-    grant: RegisteredUse,
-}
 
 impl Close {
     pub fn close_route_at(
@@ -29,10 +21,13 @@ impl Close {
                 .get(at)
                 .ok_or(crate::basis::nest::Error::Capacity)?
                 .as_ref()
-                .map(|r| (r.nest, r.span, r.grant.locator())))
+                .map(|(span, grant)| (*span, grant.locator())))
         })??;
-        if let Some((nest, span, grant)) = route {
-            nest.settle_delivery_route(span, grant, mode)?;
+        if let Some((span, grant)) = route {
+            span.0
+                .scope()
+                .storage()
+                .settle_delivery_route(span, grant, mode)?;
         }
         Ok(())
     }
@@ -125,11 +120,11 @@ impl NestStorage {
                     .ok_or(Error::Capacity)?,
             };
             if let Some(prior) = original {
-                let record = held.access(&prior.queue.0).expect("original queue").routes
+                let (s, grant) = held.access(&prior.queue.0).expect("original queue").routes
                     [prior.index]
                     .as_ref()
                     .ok_or(Error::Gone)?;
-                if record.grant.locator() != prior.grant || record.span != span {
+                if grant.locator() != prior.grant || *s != span {
                     return Err(Error::Gone);
                 }
                 if prior.grant.pend_id() == push.pend_id() && core::ptr::eq(prior.queue, queue) {
@@ -148,11 +143,7 @@ impl NestStorage {
                     .expect("live owner retained original registration");
                 held.access(&prior.queue.0).expect("original queue").routes[prior.index] = None;
             }
-            held.access(&queue.0).expect("original queue").routes[index] = Some(RouteUse {
-                nest: self,
-                span,
-                grant,
-            });
+            held.access(&queue.0).expect("original queue").routes[index] = Some((span, grant));
             held.access(&self.state)
                 .expect("original Nest")
                 .recovery_mut(span)?
@@ -217,7 +208,7 @@ impl NestStorage {
             let queue_state = held.access(&route.queue.0).expect("original queue");
             if queue_state.routes[route.index]
                 .as_ref()
-                .is_none_or(|r| r.span != span || r.grant.locator() != route.grant)
+                .is_none_or(|(s, grant)| *s != span || grant.locator() != route.grant)
             {
                 return Err(Error::Gone);
             }
