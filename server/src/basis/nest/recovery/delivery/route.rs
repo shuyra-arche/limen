@@ -34,8 +34,10 @@ impl Close {
     }
 }
 
+// The crate can carry an opaque retry admission parameterized by this
+// route. Only Nest can name its module or inspect its grant.
 #[derive(Clone, Copy)]
-pub(in crate::basis::nest) struct FaultRoute<G = Registration> {
+pub(crate) struct FaultRoute<G = Registration> {
     queue: &'static Queue,
     pub(in crate::basis::nest) grant: G,
     index: usize,

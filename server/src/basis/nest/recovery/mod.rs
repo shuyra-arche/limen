@@ -1,7 +1,7 @@
 //! Independent prepaid source and request records, delivery and fault resolution.
 pub mod delivery;
 pub(crate) mod fault;
-pub(crate) mod request;
+mod request;
 mod view;
 use super::{Error, NestStorage, Phase, SpanId, SpanPhase, bond::Bond};
 use crate::basis::{cell::Rights, correspondence::MappedPage, flat::FlatId};

@@ -306,29 +306,31 @@ impl NestStorage {
         >::new();
         let mut pins = [const { None }; RecoveryWindow::PINS + 2 * pend::HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
-        admission.plan(&mut plan)?;
-        plan.acquire(mode, |held| admission.commit(held, false))?
+        admission.plan_request(&mut plan)?;
+        plan.acquire(mode, |held| admission.issue(held))?
     }
 
-    pub(super) fn prepare_request<'a>(
+    pub(super) fn prepare_request<D: RequestOrigin<RecoveryAddress>>(
         &self,
-        terms: &'a RecoveryAddress,
+        original: D,
         permit: HoldingAccess<DeckPermit>,
-    ) -> Result<RequestAdmission<'a>, Error> {
+    ) -> Result<Admission<HoldingAccess<DeckPermit>, D>, Error> {
+        let terms = original.key();
         if !matches!(terms.access, Rights::READ | Rights::WRITE | Rights::EXECUTE) {
             return Err(Error::Scope);
         }
         let (source, reservation) = self.state.acquire(|state| {
             Ok::<_, Error>((
-                state.check_recovery_address(*terms)?.source,
+                state.check_recovery_address(terms)?.source,
                 state.span_authorization(terms.span)?.ok_or(Error::State)?,
             ))
         })??;
-        Ok(RequestAdmission {
-            terms,
+        Ok(Admission {
+            original,
             source,
             reservation,
-            permit,
+            grant: permit,
+            route: (),
         })
     }
 
@@ -372,37 +374,41 @@ impl NestStorage {
         attempt: RecoveryAttempt,
         mode: TurnMode,
     ) -> Result<RecoveryAttempt, Error> {
-        let retry = self.prepare_retry(&attempt, None)?;
+        let retry = self.prepare_retry(&attempt, |_| Ok(()))?;
         let mut space =
             TurnWorkspace::<{ 1 + RecoveryWindow::TURNS + 2 * pend::CHAIN_TURNS }>::new();
         let mut pins = [const { None }; RecoveryWindow::PINS + 2 * pend::HOLDING_PINS];
         let mut plan = space.plan_with_pins(&mut pins);
-        retry.plan(&mut plan)?;
-        plan.acquire(mode, |held| retry.commit(held, false))?
+        retry.plan_retry(&mut plan)?;
+        plan.acquire(mode, |held| retry.replace(held))?
     }
 
-    pub(super) fn prepare_retry<'a>(
+    pub(super) fn prepare_retry<D: RequestOrigin<RecoveryAttempt>, R>(
         &self,
-        attempt: &'a RecoveryAttempt,
-        delivery: Option<RecoveryAddress>,
-    ) -> Result<Retry<'a>, Error> {
+        original: D,
+        route: impl FnOnce(&super::Bond) -> Result<R, Error>,
+    ) -> Result<Admission<Registration, D, R>, Error> {
         self.state.acquire(|state| {
-            let original = state.recovery.request(*attempt)?;
-            let terms = original.terms();
-            let retry = Retry {
-                attempt,
-                source: state.check_recovery_address(terms)?.source,
-                reservation: state.span_authorization(terms.span)?.ok_or(Error::State)?,
-                grant: original.grant_locator().ok_or(Error::Shut)?,
-            };
-            // Only the trusted successor updates the Unit and delivers
-            // the next descriptor in the same commit as the exact retry.
-            if original.delivered != delivery.is_some()
-                || delivery.is_some_and(|expected| expected != terms)
+            let request = state.recovery.request(original.key())?;
+            let terms = request.terms();
+            let bond = state.check_recovery_address(terms)?;
+            let reservation = state.span_authorization(terms.span)?.ok_or(Error::State)?;
+            let grant = request.grant_locator().ok_or(Error::Shut)?;
+            // A delivered request needs the original fault descriptor.
+            // Discover its route while the same Bond is still protected.
+            let delivered = original.delivery();
+            if request.delivered != delivered.is_some()
+                || delivered.is_some_and(|expected| expected != terms)
             {
                 return Err(Error::Scope);
             }
-            Ok(retry)
+            Ok(Admission {
+                source: bond.source,
+                reservation,
+                grant,
+                original,
+                route: route(bond)?,
+            })
         })?
     }
 
@@ -498,32 +504,49 @@ impl NestStorage {
     }
 }
 
-pub(super) struct RequestAdmission<'a> {
-    terms: &'a RecoveryAddress,
+// Both planning and publication must use the same original input. Only
+// the trusted fault path carries a notice obligation with that input.
+pub(crate) trait RequestOrigin<Key> {
+    fn key(&self) -> Key;
+    fn delivery(&self) -> Option<RecoveryAddress> {
+        None
+    }
+}
+
+impl<Key: Copy> RequestOrigin<Key> for &Key {
+    fn key(&self) -> Key {
+        **self
+    }
+}
+
+/// Discovery carries the two original source participants and exactly
+/// one request grant. A fresh request joins a held permit. A replacement
+/// must use the original registration. Only fault delivery needs to
+/// retain a descriptor between discovery and joint publication.
+pub(crate) struct Admission<Grant, Original, Route = ()> {
     source: RecoveryWindow,
     reservation: Registration,
-    permit: HoldingAccess<DeckPermit>,
+    grant: Grant,
+    pub(super) original: Original,
+    pub(super) route: Route,
 }
-impl<'nest> RequestAdmission<'nest> {
-    pub(super) fn plan(&self, plan: &mut TurnPlan<'nest, '_>) -> Result<(), Error> {
-        plan.insert(self.terms.deck.state()).expect("original Nest");
+
+impl<D: RequestOrigin<RecoveryAddress>> Admission<HoldingAccess<DeckPermit>, D> {
+    pub(super) fn plan_request(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        plan.insert(self.original.key().deck.state())
+            .expect("original Nest");
         self.source.plan(plan).map_err(Error::Flat)?;
         self.reservation.plan_admission(plan).map_err(Error::Pend)?;
-        self.permit.plan(plan).map_err(Error::Pend)?;
-        Ok(())
+        self.grant.plan(plan).map_err(Error::Pend)
     }
 
-    // Fault delivery commits the original request and notice in one Turn.
-    pub(super) fn commit(
-        &self,
-        held: &mut TurnAccess<'_>,
-        delivered: bool,
-    ) -> Result<RecoveryAttempt, Error> {
+    pub(super) fn issue(&self, held: &mut TurnAccess<'_>) -> Result<RecoveryAttempt, Error> {
+        let terms = self.original.key();
         let Self {
-            terms: &terms,
+            grant: permit,
             source,
             reservation,
-            permit,
+            ..
         } = *self;
         let nest = terms.deck.owner();
         if !permit
@@ -565,43 +588,32 @@ impl<'nest> RequestAdmission<'nest> {
                 access: terms.access,
                 registration: Use::Pending((grant, None)),
                 readers: 0,
-                delivered,
+                delivered: self.original.delivery().is_some(),
             },
         );
         Ok(attempt)
     }
 }
 
-// An exact attempt fixes immutable terms and delivery mode. Only the
-// caller's original key and the three participants needed to form the
-// protection set survive discovery. Re-read the terms under that protection.
-pub(super) struct Retry<'a> {
-    attempt: &'a RecoveryAttempt,
-    source: RecoveryWindow,
-    reservation: Registration,
-    grant: Registration,
-}
-impl<'a> Retry<'a> {
-    pub(super) fn plan(&self, plan: &mut TurnPlan<'a, '_>) -> Result<(), Error> {
-        plan.insert(&self.attempt.nest().storage().state)
-            .expect("original Nest");
+impl<D: RequestOrigin<RecoveryAttempt>, R> Admission<Registration, D, R> {
+    pub(super) fn plan_retry(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        self.original.key().plan_observation(plan);
         self.source.plan(plan).map_err(Error::Flat)?;
         self.grant.plan_admission(plan).map_err(Error::Pend)?;
         self.reservation.plan_admission(plan).map_err(Error::Pend)
     }
 
-    pub(super) fn commit(
-        &self,
-        held: &mut crate::utils::sync::treaty::TurnAccess<'_>,
-        delivered: bool,
-    ) -> Result<RecoveryAttempt, Error> {
+    // An exact attempt fixes immutable terms and delivery mode.
+    // Re-read the terms under the joint protection.
+    pub(super) fn replace(&self, held: &mut TurnAccess<'_>) -> Result<RecoveryAttempt, Error> {
+        let attempt = self.original.key();
         self.source.validate(held).map_err(Error::Flat)?;
-        let nest = self.attempt.nest().storage();
+        let nest = attempt.nest().storage();
         let terms = held
             .access(&nest.state)
             .expect("original Nest")
             .recovery
-            .request(*self.attempt)?
+            .request(attempt)?
             .terms();
         self.source
             .check_bound(held, nest, terms.span)
@@ -612,8 +624,8 @@ impl<'a> Retry<'a> {
             .map_err(Error::Pend)?;
         let state = held.access(&nest.state).expect("original Nest");
         state.check_recovery_address(terms)?;
-        let r = state.recovery.request_mut(*self.attempt)?;
-        if r.delivered != delivered {
+        let r = state.recovery.request_mut(attempt)?;
+        if r.delivered != self.original.delivery().is_some() {
             return Err(Error::Scope);
         }
         if !matches!(&r.registration, Use::Pending((grant, None)) if grant.locator() == self.grant)
@@ -621,7 +633,7 @@ impl<'a> Retry<'a> {
             return Err(Error::State);
         }
         r.attempt = Generation::next(Some(r.attempt)).ok_or(Error::Exhausted)?;
-        Ok(r.at(self.attempt.request))
+        Ok(r.at(attempt.request))
     }
 }
 

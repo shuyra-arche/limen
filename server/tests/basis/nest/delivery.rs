@@ -287,6 +287,11 @@ pub fn check_delivery(
         nest.retry_recovery(first.attempt(), Fast),
         Err(nest::Error::Scope)
     );
+    assert_eq!(requests(nest, terms.deck), original_requests);
+    assert_eq!(
+        nest.recovery_decision(first.attempt()),
+        Ok(RecoveryDecision::Waiting)
+    );
 
     let (claim, notice) = queue.claim(pull, Fast).unwrap().unwrap();
     assert_eq!(notice, first);

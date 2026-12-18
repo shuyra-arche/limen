@@ -9,7 +9,7 @@ use {
                 DeckId, DeckPermit, Error, NestStorage, Qualification, RecoveryAddress,
                 RecoveryAttempt, SpanId,
             },
-            pend::HoldingAccess,
+            pend::{HoldingAccess, Registration},
             room::Occupancy,
         },
         utils::{
@@ -126,15 +126,7 @@ impl FaultTarget {
         &self,
         permit: HoldingAccess<DeckPermit>,
     ) -> Result<FaultAdmission<'_>, Error> {
-        let request = self
-            .terms
-            .deck
-            .owner()
-            .prepare_request(&self.terms, permit)?;
-        Ok(FaultAdmission {
-            target: self,
-            request,
-        })
+        self.terms.deck.owner().prepare_request(self, permit)
     }
 
     fn validated_route(
@@ -158,16 +150,23 @@ impl FaultTarget {
 
 /// The route and request belong to the same resolved fault. Check queue
 /// capacity before creating a request that must be delivered in this Turn.
-pub(crate) struct FaultAdmission<'a> {
-    target: &'a FaultTarget,
-    request: request::RequestAdmission<'a>,
+pub(crate) type FaultAdmission<'a> = request::Admission<HoldingAccess<DeckPermit>, &'a FaultTarget>;
+
+impl request::RequestOrigin<RecoveryAddress> for &FaultTarget {
+    fn key(&self) -> RecoveryAddress {
+        self.terms
+    }
+
+    fn delivery(&self) -> Option<RecoveryAddress> {
+        Some(self.terms)
+    }
 }
 
 impl<'a> FaultAdmission<'a> {
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'a, '_>) -> Result<(), Error> {
-        self.request.plan(plan)?;
-        self.target.qualification.plan(plan)?;
-        self.target.route.plan(plan)
+        self.plan_request(plan)?;
+        self.original.qualification.plan(plan)?;
+        self.original.route.plan(plan)
     }
 
     pub(crate) fn publish(
@@ -178,13 +177,13 @@ impl<'a> FaultAdmission<'a> {
         cause: PageFaultCause,
         deadline: u64,
     ) -> Result<FaultNotice, Error> {
-        let terms = self.target.terms;
+        let terms = self.original.terms;
         if terms.access != access(cause) {
             return Err(Error::Scope);
         }
-        self.target.validated_route(held)?.deliver(held, |held| {
+        self.original.validated_route(held)?.deliver(held, |held| {
             Ok(FaultNotice {
-                attempt: self.request.commit(held, true)?,
+                attempt: self.issue(held)?,
                 deck: terms.deck.directory_position(),
                 span: terms.span.0.local(),
                 address: terms.address,
@@ -197,42 +196,40 @@ impl<'a> FaultAdmission<'a> {
     }
 }
 
-pub(crate) struct FaultRetry<'a> {
-    retry: request::Retry<'a>,
-    route: delivery::route::FaultRoute,
-    notice: &'a FaultNotice,
-}
+pub(crate) type FaultRetry<'a> =
+    request::Admission<Registration, &'a FaultNotice, delivery::route::FaultRoute>;
 
 impl NestStorage {
     pub(crate) fn prepare_fault_retry<'a>(
-        &'a self,
+        &self,
         notice: &'a FaultNotice,
     ) -> Result<FaultRetry<'a>, Error> {
-        let retry = self.prepare_retry(&notice.attempt, Some(notice.target()))?;
-        let route = self.state.acquire(|s| {
-            s.check_recovery_address(notice.target())?
-                .fault_route()
-                .ok_or(Error::Shut)
-        })??;
-        Ok(FaultRetry {
-            retry,
-            route,
-            notice,
-        })
+        self.prepare_retry(notice, |bond| bond.fault_route().ok_or(Error::Shut))
+    }
+}
+
+impl request::RequestOrigin<RecoveryAttempt> for &FaultNotice {
+    fn key(&self) -> RecoveryAttempt {
+        self.attempt
+    }
+
+    fn delivery(&self) -> Option<RecoveryAddress> {
+        Some(self.target())
     }
 }
 
 impl<'a> FaultRetry<'a> {
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'a, '_>) -> Result<(), Error> {
-        self.retry.plan(plan)?;
+        self.plan_retry(plan)?;
         self.route.plan(plan)
     }
 
     pub(crate) fn publish(&self, held: &mut TurnAccess<'_>) -> Result<FaultNotice, Error> {
+        let notice = self.original;
         let route = held
-            .access(&self.notice.attempt.nest().storage().state)
+            .access(&notice.attempt.nest().storage().state)
             .expect("Nest")
-            .check_recovery_address(self.notice.target())?
+            .check_recovery_address(notice.target())?
             .fault_route()
             .ok_or(Error::Shut)?;
         if route.grant != self.route.grant {
@@ -240,8 +237,8 @@ impl<'a> FaultRetry<'a> {
         }
         route.deliver(held, |held| {
             Ok(FaultNotice {
-                attempt: self.retry.commit(held, true)?,
-                ..*self.notice
+                attempt: self.replace(held)?,
+                ..*notice
             })
         })
     }
