@@ -55,8 +55,8 @@ impl<'a> Parked<'a> {
         self.units.state.acquire(|u| {
             let b = u.live_binding(original)?;
             b.memory
-                .reference()
-                .filter(|m| m.deck() == deck)
+                .deck()
+                .filter(|id| *id == deck)
                 .and(b.memory.native())
                 .filter(|native| native.deck() == deck)
                 .ok_or(Error::Gone)
@@ -249,9 +249,7 @@ impl<'a> Parked<'a> {
                     let (b, frame) = units.live(original.unit())?;
                     if !self.matches_binding(b, &binding)
                         || !b.affinity.fixed(id)
-                        || b.memory
-                            .reference()
-                            .is_none_or(|m| m.deck() != binding.deck())
+                        || b.memory.deck() != Some(binding.deck())
                         || !unsafe { local.permits_fault_resume(frame, self.wait.report, native) }
                     {
                         return Err(Error::Protection);

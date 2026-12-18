@@ -46,7 +46,7 @@ impl RootCustody {
             return Err(Error::Scope);
         }
         let locator = self.locator();
-        let logical = self.binding();
+        let logical = self.deck();
         let mut space = TurnWorkspace::<3>::new();
         let mut plan = space.plan();
         plan.insert(locator.state()).expect("Nest");
@@ -73,7 +73,7 @@ impl RootCustody {
     }
     pub fn observe_use(&self) -> Result<Option<super::Use>, Error> {
         match self.payload.phase {
-            RootPhase::Offered(source) => Binding::new(self.binding(), source).observe().map(Some),
+            RootPhase::Offered(source) => Binding::new(self.deck(), source).observe().map(Some),
             _ => Ok(None),
         }
     }
@@ -89,7 +89,7 @@ impl RootCustody {
         let id = self.deck();
         let mut space = TurnWorkspace::<3>::new();
         let mut plan = space.plan();
-        let original = Binding::new(self.binding(), original);
+        let original = Binding::new(self.deck(), original);
         original.plan(&mut plan)?;
         let root = plan.acquire(TurnMode::Fast, |held| {
             let state = held.access(locator.state()).expect("Nest");
@@ -118,7 +118,7 @@ impl RootCustody {
         let mut plan = space.plan();
         let locator = self.locator();
         if let RootPhase::Offered(original) = self.payload.phase {
-            Binding::new(self.binding(), original).plan(&mut plan)?;
+            Binding::new(self.deck(), original).plan(&mut plan)?;
         } else {
             plan.insert(locator.state()).expect("Nest");
         }
@@ -129,7 +129,7 @@ impl RootCustody {
                 RootPhase::Frozen(root) => Some(root.id()),
                 RootPhase::Retiring(retirement) => retirement.root_id(),
                 RootPhase::Retired => None,
-                RootPhase::Offered(original) => match &Binding::new(self.binding(), *original)
+                RootPhase::Offered(original) => match &Binding::new(self.deck(), *original)
                     .state(held)?
                     .residence
                 {
@@ -157,7 +157,7 @@ impl RootCustody {
         {
             return Ok(Progress::Pending);
         }
-        let logical = self.binding();
+        let logical = self.deck();
         match &mut self.payload.phase {
             RootPhase::Offered(original) => {
                 let original = Binding::new(logical, *original);

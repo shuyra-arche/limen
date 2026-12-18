@@ -121,7 +121,7 @@ impl<'a> Stopped<'a> {
                 treaty::PageFaultOrigin::Supervisor => Error::State,
             })?;
             Ok::<_, Error>((
-                binding.memory.reference().ok_or(Error::State)?.deck(),
+                binding.memory.deck().ok_or(Error::State)?,
                 binding.memory.native().ok_or(Error::State)?,
                 slot,
             ))
@@ -392,11 +392,7 @@ pub(in crate::cross) fn settle_ending(
         let Some(slot) = b.fault() else {
             return Ok(None);
         };
-        let memory = b
-            .memory
-            .reference()
-            .ok_or(RetirementError::State)?
-            .binding();
+        let memory = b.memory.deck().ok_or(RetirementError::State)?;
         u.ending_binding(unit)?;
         Ok(Some((slot, memory)))
     })??;
@@ -442,7 +438,7 @@ impl Current {
         let continuation = with_unit_room(self.units, self.room, |units, room| {
             room.check_occupied(running.occupancy)?;
             let (binding, continuation) = units.live(self.id())?;
-            if binding.memory.reference().is_none()
+            if binding.memory.deck().is_none()
                 || binding.extension.is_some()
                 || binding.affinity.paired()
             {

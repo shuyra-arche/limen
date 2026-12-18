@@ -7,7 +7,7 @@ use {
             cage::{Delivery, LocalHandle},
             cell::table::CellPage,
             flat::RecoveryWindow,
-            nest::{DeckLocator, Error, NestReserve, Qualification},
+            nest::{DeckId, Error, NestReserve, Qualification},
             pend::{
                 BranchRevoker, DeliveryMode, HOLDING_AUTHORITY_TURNS, HOLDING_PINS, HOLDING_TURNS,
                 HoldingAccess, HoldingSlot, PendPool, RootSupply,
@@ -21,20 +21,20 @@ use {
 impl<'control, 'scope> super::Custody<'control, 'scope> {
     /// Borrow the actual installed Usage through a reservation issuance operation.
     pub fn reserve_issuer(&self) -> ReserveIssuer<'_, 'control, 'scope> {
-        ReserveIssuer::new(self.binding(), self.installed_usage(), self.qualification())
+        ReserveIssuer::new(self.deck(), self.installed_usage(), self.qualification())
     }
 }
 
 /// The original installed usage stays borrowed through reservation publication.
 pub struct ReserveIssuer<'borrow, 'control, 'scope> {
-    binding: DeckLocator,
+    binding: DeckId,
     usage: &'borrow Usage<'control, 'scope, CellPage>,
     qualification: &'static Qualification,
 }
 
 impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
     pub(super) fn new(
-        binding: DeckLocator,
+        binding: DeckId,
         usage: &'borrow Usage<'control, 'scope, CellPage>,
         qualification: &'static Qualification,
     ) -> Self {
@@ -147,7 +147,7 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
     ) -> Result<NestReserve, Error> {
         self.check(held)?;
         let permit = source.resolve(held).map_err(Error::Pend)?;
-        if !permit.belongs_to(self.binding.id()) {
+        if !permit.belongs_to(self.binding.nest()) {
             return Err(Error::Scope);
         }
         Ok(permit)
@@ -227,7 +227,7 @@ impl super::Custody<'_, '_> {
         plan.acquire(mode, |held| self.reserve_span_held(held, range, grant))?
     }
     pub(crate) fn plan_span_reservation(&self, plan: &mut TurnPlan<'_, '_>) {
-        plan.insert(self.binding().state()).expect("original Nest");
+        plan.insert(self.deck().state()).expect("original Nest");
     }
     pub(crate) fn reserve_span_held(
         &self,
@@ -240,7 +240,7 @@ impl super::Custody<'_, '_> {
             .installed()
             .filter(|(_, native)| native.is_current())
             .ok_or(Error::Scope)?;
-        self.binding().reserve_span_held(held, range, grant)
+        self.deck().reserve_span_held(held, range, grant)
     }
     pub fn reserve_recoverable_span(
         &mut self,
@@ -270,7 +270,7 @@ impl super::Custody<'_, '_> {
                 .installed()
                 .filter(|(_, native)| native.is_current())
                 .ok_or(Error::Scope)?;
-            self.binding().reserve_recoverable_span_held(
+            self.deck().reserve_recoverable_span_held(
                 held,
                 range,
                 grant,
@@ -300,7 +300,7 @@ impl super::Custody<'_, '_> {
     }
 
     pub fn settle_recovery_source(&mut self, id: SpanId, mode: TurnMode) -> Result<(), Error> {
-        self.binding().settle_recovery_source(id, mode)
+        self.deck().settle_recovery_source(id, mode)
     }
 }
 

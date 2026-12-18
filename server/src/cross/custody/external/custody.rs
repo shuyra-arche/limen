@@ -3,7 +3,7 @@ use super::{Custody, Material, RequesterProvider, RootSlot, native};
 use crate::basis::{
     cell::table::CellPage,
     nest::{
-        DeckId, DeckOperation, DeckPermit, DeckPublication, DeckRights, Error, NestId, NestLocator,
+        DeckId, DeckOperation, DeckPermit, DeckPublication, DeckRights, Error, NestId,
         NestManagement, NestStorage, Phase,
     },
     pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
@@ -104,7 +104,7 @@ fn attach_under_owner<S>(
     mode: TurnMode,
     material: impl FnOnce(S) -> native::Custody<CellPage>,
 ) -> Result<(Custody, HoldingAccess<DeckPermit>, BranchRevoker), (S, Error)> {
-    let binding = owner.binding();
+    let binding = owner.deck();
     attach_original::<S, 6, 0>(
         binding.owner(),
         source,
@@ -182,11 +182,7 @@ fn attach_original<S, const TURNS: usize, const PINS: usize>(
             held.access(&nest.state)
                 .expect("original Nest")
                 .publish_deck(id, local);
-            Ok((
-                Custody::new(NestLocator::new(nest, id.nest()), id, local, material),
-                permit,
-                revoker,
-            ))
+            Ok((Custody::new(id, local, material), permit, revoker))
         })
         .map_err(Error::from)
         .and_then(core::convert::identity);
@@ -203,7 +199,7 @@ impl Custody {
             return Err(self);
         }
         let super::super::Custody {
-            binding,
+            deck,
             local,
             payload,
         } = self;
@@ -215,8 +211,7 @@ impl Custody {
         match native.reclaim_slot::<C>() {
             Ok(slot) => Ok(slot),
             Err(native) => Err(Self::new(
-                binding.locator(),
-                binding.deck(),
+                deck,
                 local,
                 Material {
                     native,

@@ -3,8 +3,7 @@
 use crate::cross::continuation::{UnitPool, with_unit_room};
 use crate::{
     basis::{
-        cage,
-        nest::{self, Seat},
+        cage, nest,
         room::{self, Room},
         unit::{self, End, UnitId},
     },
@@ -105,17 +104,16 @@ pub unsafe fn stop_ready_fixed(
     unit: UnitId,
 ) -> Result<(), Error> {
     room.check_scope(units.scope)?;
-    let original = fixed.binding();
-    let deck = original.deck();
+    let deck = fixed.deck();
     let mut workspace = TurnWorkspace::<3>::new();
     let mut plan = workspace.plan();
     plan.insert(&units.state).expect("Unit owner");
     plan.insert(&room.state).expect("Room owner");
-    plan.insert(original.state()).expect("Nest owner");
+    plan.insert(deck.state()).expect("Nest owner");
     plan.acquire(TurnMode::Slow, |held| {
         // The typed custody proves the unchanged path. Ending needs only its
         // retained logical position, including after admission has closed.
-        fixed.check(held.access(original.state()).expect("Nest"))?;
+        fixed.check(held.access(deck.state()).expect("Nest"))?;
         let (units, room) = held
             .access_pair(&units.state, &room.state)
             .expect("original owners");
@@ -149,7 +147,7 @@ pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Err
     let (memory, space) = units.state.acquire(|units| {
         Ok::<_, unit::Error>(units.binding(unit)?.map_or((None, None), |binding| {
             (
-                binding.memory.reference().map(Seat::binding),
+                binding.memory.deck(),
                 binding.cage.as_ref().map(cage::Binding::reference),
             )
         }))
@@ -177,7 +175,7 @@ pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Err
         if let Some(release) = unsafe { units.finish_end(unit) }? {
             if let Some(reference) = release.seat {
                 let nest = memory.expect("bound Unit retains its original Nest");
-                assert_eq!(reference.deck(), nest.deck());
+                assert_eq!(reference.deck(), nest);
                 reference
                     .release(held, unit)
                     .expect("original retained reference");

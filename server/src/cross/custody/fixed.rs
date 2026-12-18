@@ -4,9 +4,8 @@ use {
         basis::{
             cell::{Rights, UseId, UseReceiver},
             nest::{
-                CustodyPosition, DeckId, DeckLocator, DeckPermit, DeckPublication, Error,
-                Exclusion, NestLocator, NestManagement, NestStorage, Phase, Progress, ViewId,
-                ViewPhase, ViewProgress,
+                CustodyPosition, DeckId, DeckPermit, DeckPublication, Error, Exclusion,
+                NestManagement, NestStorage, Phase, Progress, ViewId, ViewPhase, ViewProgress,
             },
             pend::{BranchRevoker, CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
@@ -72,7 +71,7 @@ pub unsafe fn attach<'control, 'scope>(
         let state = held.access(&nest.state).expect("original Nest");
         let id = state.prepare_deck(grant.id())?;
         let association = state.prepare_link()?;
-        let original = source.prepare(held, DeckLocator::candidate(nest, id))?;
+        let original = source.prepare(held, id)?;
         if control.current() != Some(native) || !native.is_current() {
             return Err(Error::Scope);
         }
@@ -84,7 +83,6 @@ pub unsafe fn attach<'control, 'scope>(
         state.attach_link(association, original.link(), None);
         Ok((
             Custody::new(
-                NestLocator::new(nest, id.nest()),
                 id,
                 local,
                 Path {
@@ -133,7 +131,7 @@ impl Custody<'_, '_> {
     }
 
     fn retained_binding(&self) -> Binding {
-        Binding::new(self.binding(), self.payload.source)
+        Binding::new(self.deck(), self.payload.source)
     }
 
     pub fn execution_binding(&self) -> Result<Binding, Error> {
@@ -326,7 +324,7 @@ impl Custody<'_, '_> {
                 return Err(Error::Capacity);
             }
             super::view::publish_map(
-                self.binding(),
+                self.deck(),
                 None,
                 range,
                 &input,

@@ -5,8 +5,8 @@ use {
             cell::{Rights, Slice, UseId, UseReceiver},
             flat::{RecoveryWindow, ResidentPage},
             nest::{
-                DeckLocator, DeckPermit, Error, MemoId, MemoSource, RecoveryAttempt,
-                RecoveryDecision, RecoveryInput, SpanId, ViewId,
+                DeckId, DeckPermit, Error, MemoId, MemoSource, RecoveryAttempt, RecoveryDecision,
+                RecoveryInput, SpanId, ViewId,
             },
             pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess, Registration},
         },
@@ -17,7 +17,7 @@ use {
 };
 use {limen_treaty::model::NestRange, metal::model::InternalAddress};
 pub(crate) struct Publish {
-    pub(crate) binding: DeckLocator,
+    pub(crate) binding: DeckId,
     pub(crate) source: RecoveryWindow,
     pub(crate) attempt: RecoveryAttempt,
     pub(crate) span: SpanId,
@@ -42,7 +42,7 @@ impl MemoSource for Publish {
         target: NestRange,
         region: Slice,
     ) -> Result<(), Error> {
-        let ctx = self.binding.deck();
+        let ctx = self.binding;
         let permit = self.permit.resolve(held).map_err(Error::Pend)?;
         if !permit.admits_project(ctx) || !permit.admits_recovery(ctx) {
             return Err(Error::Scope);

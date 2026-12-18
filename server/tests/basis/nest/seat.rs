@@ -66,7 +66,7 @@ fn tracked_reservation_blocks_drain_after_the_published_unit_leaves() {
 fn retained_preparation(tracked: bool) {
     use crate::{
         basis::nest::{
-            DeckLocator, Phase,
+            Phase,
             address::tests::{living, storage_with_decks},
         },
         utils::sync::treaty::{TurnMode::Slow, TurnWorkspace},
@@ -89,7 +89,7 @@ fn retained_preparation(tracked: bool) {
                 (id, other)
             })
             .unwrap();
-        let binding = DeckLocator::candidate(nest, id);
+        let binding = id;
         let mut work = TurnWorkspace::<1>::new();
         let mut plan = work.plan();
         plan.insert(&nest.state).unwrap();

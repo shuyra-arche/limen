@@ -6,7 +6,7 @@ use {
     crate::{
         basis::{
             cell::Rights,
-            nest::{DeckLocator, Error},
+            nest::{DeckId, Error},
             unit::UnitId,
         },
         utils::sync::treaty::TurnAccess,
@@ -16,11 +16,11 @@ use {
 
 pub(crate) type BufferPosition = (ViewId, u64);
 
-impl DeckLocator {
+impl DeckId {
     pub(crate) fn buffer_view(self, address: NestAddress) -> Result<ViewAdmission, Error> {
         let id = self.state().acquire(|state| {
-            let memo = state.memo_at(self.id(), address).ok_or(Error::Scope)?;
-            state.at_endpoints(memo, self.deck())?.ok_or(Error::Scope)
+            let memo = state.memo_at(self.nest(), address).ok_or(Error::Scope)?;
+            state.at_endpoints(memo, self)?.ok_or(Error::Scope)
         })??;
         self.locator().view_admission(id)
     }
@@ -31,7 +31,7 @@ impl ViewAdmission {
     /// physical Cell, original recovery source and grant gates remain held.
     pub(crate) fn with_buffer_word<R>(
         &self,
-        binding: DeckLocator,
+        binding: DeckId,
         unit: UnitId,
         held: &mut TurnAccess<'_>,
         address: NestAddress,
@@ -45,9 +45,9 @@ impl ViewAdmission {
         let Some(reservation) = view.placement else {
             return Err(Error::Scope);
         };
-        if self.id.deck() != binding.deck()
+        if self.id.deck() != binding
             || !view.range.covers(span)
-            || state.source_for_deck(reservation, binding.deck())?.1 != Privilege::User
+            || state.source_for_deck(reservation, binding)?.1 != Privilege::User
         {
             return Err(Error::Scope);
         }
@@ -58,7 +58,7 @@ impl ViewAdmission {
                 || !Rights::READ_WRITE.covers(view.rights())
                 || !view
                     .access
-                    .admits_unit(binding.deck(), self.qualification().id(), unit)
+                    .admits_unit(binding, self.qualification().id(), unit)
                 || expected.is_some_and(|original| original != position)
             {
                 return Err(Error::Scope);

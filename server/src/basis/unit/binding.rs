@@ -20,15 +20,11 @@ pub(crate) enum ExecutionMemory<Native> {
 }
 
 impl<Native> ExecutionMemory<Native> {
-    pub(crate) fn reference(&self) -> Option<&Seat> {
+    pub(crate) fn deck(&self) -> Option<DeckId> {
         match self {
             Self::Direct => None,
-            Self::Deck { reference, .. } => Some(reference),
+            Self::Deck { reference, .. } => Some(reference.deck()),
         }
-    }
-
-    pub(crate) fn deck(&self) -> Option<DeckId> {
-        self.reference().map(Seat::deck)
     }
 }
 

@@ -212,47 +212,26 @@ impl NestStorage {
     }
 }
 
-/// Copyable locator for one generational Deck in its original Nest.
-/// Actual execution requires a live link and an admitted Unit.
-#[derive(Clone, Copy)]
-pub(crate) struct DeckLocator {
-    pub(super) nest: NestLocator<'static>,
-    position: Key<()>,
-}
-
-impl DeckLocator {
-    /// Only a candidate until the original Bind grant, Unit and Nest are
-    /// checked jointly. A caller-supplied identity alone does not admit a Unit.
-    pub(crate) fn candidate(nest: &'static NestStorage, deck: DeckId) -> Self {
-        Self {
-            nest: NestLocator::new(nest, deck.nest()),
-            position: deck.directory_position(),
-        }
-    }
-
-    pub(crate) fn id(self) -> NestId {
-        self.nest.id()
-    }
-
-    pub(crate) fn deck(self) -> DeckId {
-        DeckId::at(self.nest.id(), self.position)
-    }
-
+// A Deck always carries the exact Nest issue. Getting its resident
+// position does not admit execution. The grant, Link and Unit must still
+// be checked together, including for a candidate before publication.
+impl DeckId {
     pub(crate) fn state(self) -> &'static TurnLock<State> {
-        self.nest.state()
+        &self.owner().state
     }
 
     pub(crate) fn owner(self) -> &'static NestStorage {
-        self.nest.slot
+        self.nest().storage()
     }
 
     pub(crate) fn locator(self) -> NestLocator<'static> {
-        self.nest
+        self.owner().locate(self.nest())
     }
+
     pub(crate) fn check_open(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let state = held.access(self.state()).expect("original Nest protection");
-        if state.nest(self.id())?.phase != Phase::Living
-            || state.deck(self.deck())?.phase() != Phase::Living
+        if state.nest(self.nest())?.phase != Phase::Living
+            || state.deck(self)?.phase() != Phase::Living
         {
             return Err(Error::Shut);
         }
@@ -262,10 +241,10 @@ impl DeckLocator {
     /// General domains gain no new entry after their parent closes.
     pub(crate) fn check_continuation(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let state = held.access(self.state()).expect("original Nest protection");
-        if state.deck(self.deck())?.phase() != Phase::Living {
+        if state.deck(self)?.phase() != Phase::Living {
             return Err(Error::Shut);
         }
-        let parent = state.nest(self.id())?;
+        let parent = state.nest(self.nest())?;
         if parent.allows_continuation() {
             Ok(())
         } else {
@@ -275,8 +254,8 @@ impl DeckLocator {
 
     pub(crate) fn check_retained(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let state = held.access(self.state()).expect("original Nest protection");
-        if state.nest(self.id())?.phase == Phase::Draining
-            || state.deck(self.deck())?.phase() == Phase::Draining
+        if state.nest(self.nest())?.phase == Phase::Draining
+            || state.deck(self)?.phase() == Phase::Draining
         {
             return Err(Error::Shut);
         }

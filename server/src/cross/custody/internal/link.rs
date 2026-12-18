@@ -6,9 +6,9 @@ use {
         basis::{
             cell::table::CellPage,
             nest::{
-                DeckId, DeckLocator, DeckPermit, Error, LinkId, NestStorage, Phase, PierId,
-                ProjectRequest, ProtectRequest, Qualification, RecoveryAttempt, RecoveryInput,
-                ViewId, ViewProgress,
+                DeckId, DeckPermit, Error, LinkId, NestStorage, Phase, PierId, ProjectRequest,
+                ProtectRequest, Qualification, RecoveryAttempt, RecoveryInput, ViewId,
+                ViewProgress,
             },
         },
         utils::{
@@ -87,7 +87,7 @@ impl Source {
     pub(in crate::cross::custody) fn prepare(
         &'static self,
         held: &mut TurnAccess<'_>,
-        logical: DeckLocator,
+        logical: DeckId,
     ) -> Result<Binding, Error> {
         self.qualification.check_open(held)?;
         let slot = held.access(&self.state).expect("original source");
@@ -103,13 +103,13 @@ impl Source {
 /// It cannot be constructed from a Deck identifier or observation.
 #[derive(Clone, Copy)]
 pub struct Binding {
-    pub(crate) logical: DeckLocator,
+    pub(crate) logical: DeckId,
     source: &'static Source,
     generation: Generation,
 }
 impl Binding {
     pub(in crate::cross::custody) fn new(
-        logical: DeckLocator,
+        logical: DeckId,
         (source, generation): SourcePosition,
     ) -> Self {
         Self {
@@ -186,7 +186,7 @@ impl Binding {
                 && peer.returned()
             {
                 let state = held.access(logical.state()).expect("Nest");
-                let id = peer_link(logical.deck(), self.source.qualification(), peer);
+                let id = peer_link(logical, self.source.qualification(), peer);
                 let slot = state.link(id)?.0;
                 state.detach_link(slot, id);
                 self.state(held)?.peers[index] = None;
@@ -235,7 +235,7 @@ impl Binding {
     }
 
     pub(crate) fn deck(self) -> DeckId {
-        self.logical.deck()
+        self.logical
     }
     pub(crate) fn qualification(self) -> &'static Qualification {
         self.source.qualification()
@@ -398,21 +398,25 @@ impl Binding {
         processor: usize,
         receive: impl FnOnce(Self, QualifiedRoot<CellPage>),
     ) -> Result<(), Error> {
-        let logical = DeckLocator::candidate(nest, id);
         let mut space = TurnWorkspace::<3>::new();
         let mut plan = space.plan();
-        plan.insert(logical.state()).expect("Nest");
+        plan.insert(&nest.state).expect("Nest");
         source.plan(&mut plan)?;
         plan.acquire(TurnMode::Fast, |held| {
             source.qualification().check_open(held)?;
-            logical.check_open(held)?;
+            // A caller supplies both arguments. Check the original position
+            // before consulting a Deck, even if the generations coincide.
+            if !ptr::eq(id.owner(), nest) {
+                return Err(Error::Gone);
+            }
+            id.check_open(held)?;
             let slot = held.access(&source.state).expect("source");
-            let original = Binding::new(logical, (source, slot.generation.ok_or(Error::Gone)?));
+            let original = Binding::new(id, (source, slot.generation.ok_or(Error::Gone)?));
             let state = original.current(slot)?;
             if !matches!(state.residence, Residence::Offered{processor:p,..} if p==processor) {
                 return Err(Error::Scope);
             }
-            let state = held.access(logical.state()).expect("Nest");
+            let state = held.access(id.state()).expect("Nest");
             state
                 .deck(id)?
                 .check_custody(crate::utils::identity::treaty::Slot::new(0).unwrap())?;
@@ -424,11 +428,9 @@ impl Binding {
                 unreachable!()
             };
             receive(original, tree);
-            held.access(logical.state()).expect("Nest").attach_link(
-                position,
-                original.link(),
-                None,
-            );
+            held.access(id.state())
+                .expect("Nest")
+                .attach_link(position, original.link(), None);
             Ok(())
         })?
     }
@@ -510,7 +512,7 @@ impl Binding {
                 _ => return Err(Error::Scope),
             };
             let state = held.access(logical.state()).expect("Nest");
-            let parent = state.nest(logical.id())?.phase;
+            let parent = state.nest(logical.nest())?.phase;
             let phase = state.deck(self.deck())?.phase();
             if !withdrawing && open && parent == Phase::Living && phase == Phase::Living {
                 self.state(held)?.residence = match installed {
@@ -655,7 +657,7 @@ impl super::Custody<'_, '_> {
     ) -> Result<PreparedSharedOffer<'obs, P, U>, Error> {
         let deck = self.deck();
         let qualification = self.qualification();
-        let views = self.binding().deck_views::<P>(qualification)?;
+        let views = self.deck().deck_views::<P>(qualification)?;
         self.locator().state().acquire(|state| {
             let count = state.deck(deck)?.link_count();
             let snapshot = scratch.entries.get_mut(..count).ok_or(Error::Capacity)?;
@@ -718,7 +720,7 @@ impl super::Custody<'_, '_> {
         original.plan(&mut plan)?;
         views.plan(&mut plan)?;
         plan.acquire(TurnMode::Fast, |held| {
-            views.refresh_for_shared_root(self.binding(), held)?;
+            views.refresh_for_shared_root(self.deck(), held)?;
             let state = held.access(binding.state()).expect("original Nest");
             if state.nest(binding.id())?.phase != Phase::Living {
                 return Err(Error::Shut);
@@ -1099,7 +1101,7 @@ impl DeckSlot {
         &self,
         deck: DeckId,
         qualify: impl FnOnce(
-            DeckLocator,
+            DeckId,
             &metal::memory::mmu::internal::Usage<'_, '_, CellPage>,
         ) -> Result<crate::basis::nest::recovery::fault::FaultTarget, Error>,
     ) -> Result<crate::basis::nest::recovery::fault::FaultTarget, Error> {

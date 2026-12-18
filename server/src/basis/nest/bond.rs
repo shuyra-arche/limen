@@ -1,6 +1,6 @@
 //! Exact recoverable source of a Span, from binding to final return.
 use super::recovery::{RecoveryAttempt, delivery};
-use super::{DeckId, DeckLocator, Error, NestId, NestReserve, Phase, SpanId, SpanPhase};
+use super::{DeckId, Error, NestId, NestReserve, Phase, SpanId, SpanPhase};
 use crate::{
     basis::{
         cell::Rights,
@@ -49,7 +49,7 @@ enum SourceExit {
     DetachRoute,
 }
 
-impl DeckLocator {
+impl DeckId {
     /// Publish the logical range and both original Flat roles under the
     /// provider's complete admission Turn.
     pub(crate) fn reserve_recoverable_span_held(
@@ -90,14 +90,14 @@ impl DeckLocator {
                 draining: false,
                 source,
                 ceiling,
-                user_deck: (privilege == Privilege::User).then(|| self.deck().directory_position()),
+                user_deck: (privilege == Privilege::User).then(|| self.directory_position()),
             },
         );
         Ok(id)
     }
 
     pub(crate) fn settle_recovery_source(&self, id: SpanId, mode: TurnMode) -> Result<(), Error> {
-        if id.0.scope() != self.id() || !id.names_storage(self.owner()) {
+        if id.0.scope() != self.nest() {
             return Err(Error::Gone);
         }
         id.settle_source(None, mode)

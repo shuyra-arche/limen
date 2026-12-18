@@ -5,7 +5,7 @@ use {
         basis::{
             cell::table::CellPage,
             nest::{
-                DeckLocator, Error, Qualification,
+                DeckId, Error, Qualification,
                 recovery::fault::{FaultTarget, access},
             },
         },
@@ -19,7 +19,7 @@ use {
 };
 
 pub(super) fn target(
-    binding: DeckLocator,
+    binding: DeckId,
     qualification: &'static Qualification,
     root: &Usage<'_, '_, CellPage>,
     report: PageFaultReport,

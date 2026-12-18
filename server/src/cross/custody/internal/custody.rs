@@ -9,8 +9,8 @@ use {
             cage::Published,
             cell::table::CellPage,
             nest::{
-                DeckId, DeckLocator, DeckPermit, DeckPublication, Error, NestDestination,
-                NestLocator, NestManagement, NestOwner, NestStorage, Phase, Qualification,
+                DeckId, DeckPermit, DeckPublication, Error, NestDestination, NestManagement,
+                NestOwner, NestStorage, Phase, Qualification,
             },
             pend::{BranchRevoker, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
         },
@@ -210,19 +210,19 @@ impl<'c, 's> Custody<'c, 's> {
         self.execution_binding().qualification()
     }
     pub fn execution_binding(&self) -> Binding {
-        Binding::new(self.binding(), self.payload.source)
+        Binding::new(self.deck(), self.payload.source)
     }
     pub(crate) fn with_fault_usage<R>(
         &self,
-        query: impl FnOnce(crate::basis::nest::DeckLocator, &Usage<'_, '_, CellPage>) -> R,
+        query: impl FnOnce(crate::basis::nest::DeckId, &Usage<'_, '_, CellPage>) -> R,
     ) -> R {
-        query(self.binding(), &self.payload.root)
+        query(self.deck(), &self.payload.root)
     }
     pub fn observe_deck(&self, id: DeckId) -> Result<super::super::RootObservation, Error> {
         if id != self.deck() {
             return Err(Error::Scope);
         }
-        self.binding().state().acquire(|state| {
+        self.deck().state().acquire(|state| {
             state.deck(id)?.check_custody(self.position())?;
             Ok(super::super::RootObservation {
                 phase: state.deck(id)?.phase(),
@@ -248,12 +248,10 @@ struct AdmittedUsage {
 impl AdmittedUsage {
     fn custody<'c, 's, const E: usize>(
         &self,
-        nest: &'static NestStorage,
         root: Usage<'c, 's, CellPage>,
         effects: &'static mut Effects<E>,
     ) -> Custody<'c, 's> {
         Custody::new(
-            NestLocator::new(nest, self.deck.nest()),
             self.deck,
             self.position,
             Material {
@@ -287,7 +285,7 @@ impl NestStorage {
     > {
         match self.admit_usage(&root, source, initial, Destination::New(destination), mode) {
             Ok(admitted) => Ok((
-                admitted.custody(self, root, effects),
+                admitted.custody(root, effects),
                 admitted.permit,
                 admitted.revoker,
                 admitted.object.expect("new Nest publication"),
@@ -315,7 +313,7 @@ impl NestStorage {
             mode,
         ) {
             Ok(admitted) => Ok((
-                admitted.custody(self, root, effects),
+                admitted.custody(root, effects),
                 admitted.permit,
                 admitted.revoker,
             )),
@@ -369,7 +367,7 @@ impl NestStorage {
             let state = held.access(&self.state).expect("Nest");
             let deck = state.next_deck(nest)?;
             let association = state.prepare_link()?;
-            let original = source.prepare(held, DeckLocator::candidate(self, deck))?;
+            let original = source.prepare(held, deck)?;
             let role = DeckPermit::fixed_management(deck);
             let (permit, revoker, object) = match destination {
                 Destination::New(position) => {
@@ -806,7 +804,6 @@ impl Custody<'_, '_> {
                     .expect("Nest")
                     .publish_deck(id, position);
                 let custody = super::super::Custody::new(
-                    locator,
                     id,
                     position,
                     OriginalRoot::frozen(original.take().expect("original root"), qualification),

@@ -52,7 +52,7 @@ impl Editor<'_, '_, '_> {
         id: ViewId,
         mode: TurnMode,
     ) -> Result<ViewProgress, Error> {
-        if id.deck() != self.binding.deck() || self.root.installed().is_none() {
+        if id.deck() != self.binding || self.root.installed().is_none() {
             return Err(Error::Scope);
         }
 

@@ -16,7 +16,7 @@ impl Custody<'_, '_> {
             .state()
             .acquire(|state| Ok::<_, Error>(state.has_recovery_source(id)))??;
         if has_source {
-            self.binding().settle_recovery_source(id, TurnMode::Slow)?;
+            self.deck().settle_recovery_source(id, TurnMode::Slow)?;
         }
         let locator = self.locator();
         let authorization = locator
@@ -74,7 +74,7 @@ impl Custody<'_, '_> {
         if self.payload.retired {
             return Ok(Progress::Retired);
         }
-        let binding = self.binding();
+        let binding = self.deck();
         let mut space = TurnWorkspace::<3>::new();
         let mut plan = space.plan();
         self.execution_binding().plan(&mut plan)?;

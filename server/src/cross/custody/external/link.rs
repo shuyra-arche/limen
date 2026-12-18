@@ -5,7 +5,7 @@ use crate::basis::nest::view::ViewPositions;
 use crate::basis::nest::{
     DeckId, DeckOperation, DeckPermit, Error, NestId, NestStorage, Phase, PierId,
 };
-use crate::basis::nest::{DeckLocator, Exclusion, LinkId, Qualification, ViewId};
+use crate::basis::nest::{Exclusion, LinkId, Qualification, ViewId};
 use crate::utils::identity::treaty::{LocalPosition, Outcome};
 use crate::utils::sync::treaty::TurnMode;
 use crate::{
@@ -440,8 +440,10 @@ impl Custody {
             return Err(Error::Busy);
         }
         let nesting = self.locator();
-        let logical = DeckLocator::candidate(nesting.slot, deck);
-        let views = logical.deck_views::<1>(source.qualification())?;
+        if !ptr::eq(nesting.slot, deck.owner()) {
+            return Err(Error::Gone);
+        }
+        let views = deck.deck_views::<1>(source.qualification())?;
         if deck != self.deck() {
             return Err(Error::Scope);
         }
@@ -464,7 +466,7 @@ impl Custody {
             if grant.id != deck || !grant.rights.contains(DeckOperation::Associate) {
                 return Err(Error::Scope);
             }
-            views.refresh_for_single_source(logical, held, view, association)?;
+            views.refresh_for_single_source(deck, held, view, association)?;
             let state = held.access(nesting.state()).expect("original Nest");
             if state.deck_links(deck)?.next().is_some() {
                 return Err(Error::Busy);

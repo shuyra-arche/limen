@@ -4,7 +4,7 @@ use crate::cross::continuation::{ExecutionEntry, UnitPool, check_dispatchers};
 use {
     crate::{
         basis::{
-            nest::{self, DeckLocator, RecoveryAddress, SpanId, SpanPhase},
+            nest::{self, DeckId, RecoveryAddress, SpanId, SpanPhase},
             room::LeaveDestination,
             sign::{Sign, SignId},
             unit::{End, ExecutionCause, ExecutionFault, FaultReason, Lifecycle},
@@ -30,10 +30,10 @@ pub(super) fn fault_end(report: PageFaultReport, reason: FaultReason) -> End {
 
 pub(super) fn source_shut(
     held: &mut TurnAccess<'_>,
-    binding: DeckLocator,
+    binding: DeckId,
     span: SpanId,
 ) -> Result<bool, Error> {
-    if span.0.scope() != binding.id() {
+    if span.0.scope() != binding.nest() {
         return Ok(false);
     }
     match held
@@ -102,14 +102,7 @@ fn end_stopped(
     let report = receipt.page_fault().ok_or(Error::State)?;
     let origin = units.state.acquire(|u| {
         let binding = u.binding(occupancy.unit())?.ok_or(Error::Gone)?;
-        Ok::<_, Error>(
-            binding.fault().zip(
-                binding
-                    .memory
-                    .reference()
-                    .map(|reference| reference.binding()),
-            ),
-        )
+        Ok::<_, Error>(binding.fault().zip(binding.memory.deck()))
     })??;
     let mut space = TurnWorkspace::<4>::new();
     let mut plan = space.plan();
@@ -162,7 +155,7 @@ fn end_stopped(
                     // concurrent View or replacement cannot be omitted
                     // when selecting a permanent reason for this access.
                     let terms = RecoveryAddress {
-                        deck: binding.deck(),
+                        deck: binding,
                         span: state.span,
                         address: limen_treaty::model::NestAddress::new(report.address.get()),
                         access: nest::recovery::fault::access(report.cause),

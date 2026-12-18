@@ -36,10 +36,10 @@ pub use deck::{
     CustodyPosition, DeckClose, DeckObservation, DeckOperation, DeckPermit, DeckPublication,
     DeckRights, DeckStorage, LinkStorage, MemberStorage,
 };
-pub(crate) use deck::{DeckLocator, PreparedSeat, Seat};
 pub(super) use deck::{
     DeriveSeal as DeckDeriveSeal, FoundingSeal as DeckFoundingSeal, IssueSeal as DeckIssueSeal,
 };
+pub(crate) use deck::{PreparedSeat, Seat};
 pub use error::{DeliveryError, Error};
 pub use exclusion::Exclusion;
 pub use identity::NestLocator;

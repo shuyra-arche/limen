@@ -4,8 +4,8 @@ use super::{Custody, RequesterSlot};
 use crate::basis::{
     cell::{Audience, Rights, UseId, UseReceiver},
     nest::{
-        CustodyPosition, DeckId, DeckLocator, DeckPermit, Error, LinkId, MemoId, NestManagement,
-        PierId, ProjectRequest, Qualification, State, ViewId, ViewPhase, ViewProgress,
+        CustodyPosition, DeckId, DeckPermit, Error, LinkId, MemoId, NestManagement, PierId,
+        ProjectRequest, Qualification, State, ViewId, ViewPhase, ViewProgress,
         view::{Installation, ProjectPosition},
     },
     pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
@@ -186,7 +186,7 @@ impl Custody {
         }
         plan.acquire(mode, |held| {
             crate::cross::custody::view::publish_project(
-                DeckLocator::candidate(binding.slot, deck),
+                deck,
                 request,
                 relation,
                 &input,
@@ -381,7 +381,7 @@ impl Custody {
                     return Err(Error::Scope);
                 }
                 crate::cross::custody::view::publish_map(
-                    DeckLocator::candidate(binding.slot, deck),
+                    deck,
                     None,
                     range,
                     &input,

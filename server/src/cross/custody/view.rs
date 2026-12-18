@@ -3,7 +3,7 @@ use crate::{
     basis::{
         cell::{Audience, UseCandidate},
         nest::{
-            CustodyPosition, DeckLocator, DeckPermit, Error, MemoObservation, ProjectRequest,
+            CustodyPosition, DeckId, DeckPermit, Error, MemoObservation, ProjectRequest,
             Qualification, SpanId, State, ViewId,
             view::{Installation, View},
         },
@@ -15,7 +15,7 @@ use limen_treaty::model::NestRange;
 
 fn audience(
     state: &mut State,
-    binding: DeckLocator,
+    binding: DeckId,
     qualification: &'static Qualification,
     input: &UseCandidate,
     pier: Option<Audience>,
@@ -23,7 +23,7 @@ fn audience(
     match pier {
         Some(selection) if selection.is_source_selection() => Ok(selection),
         Some(_) => Err(Error::Scope),
-        None => state.source_audience(binding.deck(), qualification, input.audience),
+        None => state.source_audience(binding, qualification, input.audience),
     }
 }
 
@@ -32,7 +32,7 @@ fn audience(
 /// `check` cannot publish a reachable effect. After access acceptance,
 /// `transfer` must only perform its infallible original native handoff.
 pub(crate) fn publish_map<'turn, Native>(
-    binding: DeckLocator,
+    binding: DeckId,
     placement: Option<SpanId>,
     range: NestRange,
     input: &UseCandidate,
@@ -52,21 +52,21 @@ pub(crate) fn publish_map<'turn, Native>(
         && !permit
             .resolve(held)
             .map_err(Error::Pend)?
-            .admits_project(binding.deck())
+            .admits_project(binding)
     {
         return Err(Error::Scope);
     }
     let state = held.access(binding.state()).expect("original Nest");
-    let position = state.memo_position(binding.deck(), placement, range, recoverable)?;
+    let position = state.memo_position(binding, placement, range, recoverable)?;
     let bytes = input.slice().bytes;
     if bytes.length().get() != range.length().get() {
         return Err(Error::Scope);
     }
-    let id = state.prepare_memo(binding.deck())?;
-    if custody.deck() != binding.deck() {
+    let id = state.prepare_memo(binding)?;
+    if custody.deck() != binding {
         return Err(Error::Scope);
     }
-    if state.custody_position(binding.deck())? != Some(custody) {
+    if state.custody_position(binding)? != Some(custody) {
         return Err(Error::Scope);
     }
     let span = match placement {
@@ -99,7 +99,7 @@ pub(crate) fn publish_map<'turn, Native>(
 /// and the receiving Deck's Project permission remain separate original
 /// registrations. Native-specific geometry and reachability stay in `check`.
 pub(crate) fn publish_project<'turn, Native>(
-    binding: DeckLocator,
+    binding: DeckId,
     request: ProjectRequest,
     original: MemoObservation,
     input: &UseCandidate,
@@ -112,7 +112,7 @@ pub(crate) fn publish_project<'turn, Native>(
     check: impl FnOnce(&mut TurnAccess<'turn>) -> Result<Native, Error>,
     transfer: impl FnOnce(Native, ViewId, &mut TurnAccess<'turn>) -> Installation,
 ) -> Result<ViewId, Error> {
-    if request.deck != binding.deck() || custody.deck() != binding.deck() {
+    if request.deck != binding || custody.deck() != binding {
         return Err(Error::Scope);
     }
     qualification.check_open(held)?;
@@ -121,7 +121,7 @@ pub(crate) fn publish_project<'turn, Native>(
         return Err(Error::Scope);
     }
     let state = held.access(binding.state()).expect("original Nest");
-    if state.custody_position(binding.deck())? != Some(custody) {
+    if state.custody_position(binding)? != Some(custody) {
         return Err(Error::Scope);
     }
     let (current, id, span) = state.project_position(request)?;

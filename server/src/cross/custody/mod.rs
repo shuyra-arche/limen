@@ -8,7 +8,7 @@ pub(crate) mod view;
 
 use {
     crate::{
-        basis::nest::{DeckId, DeckLocator, Error, NestLocator, NestStorage, Phase, State},
+        basis::nest::{DeckId, Error, NestLocator, NestStorage, Phase, State},
         utils::identity::treaty::Slot,
     },
     metal::memory::mmu::table::TableId,
@@ -26,38 +26,29 @@ pub enum InstallationProgress {
 /// Joint custody of one native owner's original material.
 #[must_use]
 pub struct Custody<P> {
-    binding: DeckLocator,
+    deck: DeckId,
     local: Slot,
     pub(crate) payload: P,
 }
 impl<P> Custody<P> {
-    pub(crate) fn new(
-        locator: NestLocator<'static>,
-        deck: DeckId,
-        local: Slot,
-        payload: P,
-    ) -> Self {
-        assert_eq!(locator.id(), deck.nest());
+    pub(crate) fn new(deck: DeckId, local: Slot, payload: P) -> Self {
         Self {
-            binding: DeckLocator::candidate(locator.slot, deck),
+            deck,
             local,
             payload,
         }
     }
     pub(crate) fn locator(&self) -> NestLocator<'static> {
-        self.binding.locator()
-    }
-    pub(crate) fn binding(&self) -> DeckLocator {
-        self.binding
+        self.deck.locator()
     }
     pub fn nest(&self) -> &'static NestStorage {
-        self.binding.owner()
+        self.deck.owner()
     }
     pub fn deck(&self) -> DeckId {
-        self.binding.deck()
+        self.deck
     }
     pub fn id(&self) -> crate::basis::nest::NestId {
-        self.binding.id()
+        self.deck.nest()
     }
     pub(crate) fn position(&self) -> Slot {
         self.local

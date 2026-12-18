@@ -1,7 +1,7 @@
 //! Prepaid discovery of the exact Unit generations admitted to one Deck.
 
 use super::super::Phase;
-use super::{DeckId, DeckLocator, NestStorage};
+use super::{DeckId, NestStorage};
 use crate::{
     basis::{nest::Error, unit::UnitId},
     utils::identity::treaty::{
@@ -226,20 +226,20 @@ impl NestStorage {
 }
 
 use crate::utils::sync::treaty::TurnAccess;
-impl DeckLocator {
+impl DeckId {
     pub(crate) fn prepare_seat(
         self,
         held: &mut TurnAccess<'_>,
         unit: UnitId,
     ) -> Result<PreparedSeat, Error> {
         let state = held.access(self.state()).expect("original Nest");
-        if state.nest(self.id())?.phase != Phase::Living {
+        if state.nest(self.nest())?.phase != Phase::Living {
             return Err(Error::Shut);
         }
         let deck = state
             .decks
             .records
-            .get_mut(self.deck().directory_position())
+            .get_mut(self.directory_position())
             .ok_or(Error::Gone)?;
         if deck.phase() != Phase::Living {
             return Err(Error::Shut);
@@ -248,7 +248,7 @@ impl DeckLocator {
         // This Deck's total is bounded by the successful Nest reservation.
         deck.prepared += 1;
         Ok(PreparedSeat {
-            binding: self,
+            deck: self,
             unit,
             position,
         })
@@ -267,33 +267,30 @@ impl PreparedSeat {
     /// Publish only in the joint Unit commit after rechecking native admission.
     pub(crate) fn publish(self, held: &mut TurnAccess<'_>) -> Seat {
         let Self {
-            binding,
+            deck: id,
             unit,
             position,
         } = self;
-        let state = held.access(binding.state()).expect("original Nest");
-        let deck = state.deck_mut(binding.deck()).expect("prepared Deck");
+        let state = held.access(id.state()).expect("original Nest");
+        let deck = state.deck_mut(id).expect("prepared Deck");
         assert_eq!(deck.phase, Phase::Living, "original Seat admission");
         deck.end_preparation();
         deck.published += 1;
-        let position = state.decks.seats.publish(position, binding.deck(), unit);
-        Seat { binding, position }
+        let position = state.decks.seats.publish(position, id, unit);
+        Seat { deck: id, position }
     }
     pub(crate) fn cancel(self, held: &mut TurnAccess<'_>) {
         let Self {
-            binding, position, ..
+            deck: id, position, ..
         } = self;
-        let state = held.access(binding.state()).expect("original Nest");
-        state
-            .deck_mut(binding.deck())
-            .expect("prepared Deck")
-            .end_preparation();
+        let state = held.access(id.state()).expect("original Nest");
+        state.deck_mut(id).expect("prepared Deck").end_preparation();
         state.decks.seats.cancel(position);
     }
 }
 impl Seat {
     pub(crate) fn release(self, held: &mut TurnAccess<'_>, unit: UnitId) -> Result<(), Error> {
-        let state = held.access(self.binding.state()).expect("original Nest");
+        let state = held.access(self.deck.state()).expect("original Nest");
         let id = self.deck();
         state.nest(id.nest())?;
         let deck = state
@@ -313,7 +310,7 @@ impl Seat {
 /// A non-cloneable execution-lifetime relation. Only Unit publication can
 /// commit it; the original Ended commit explicitly consumes its count.
 pub(crate) struct Seat {
-    binding: DeckLocator,
+    deck: DeckId,
     position: Option<Key<()>>,
 }
 
@@ -321,18 +318,14 @@ pub(crate) struct Seat {
 /// The reservation stays outside the live member index until publication.
 #[must_use]
 pub(crate) struct PreparedSeat {
-    binding: DeckLocator,
+    deck: DeckId,
     unit: UnitId,
     position: Option<Reservation<()>>,
 }
 
 impl Seat {
     pub(crate) fn deck(&self) -> DeckId {
-        self.binding.deck()
-    }
-
-    pub(crate) fn binding(&self) -> DeckLocator {
-        self.binding
+        self.deck
     }
 }
 

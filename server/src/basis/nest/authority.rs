@@ -20,7 +20,7 @@ use crate::{
     utils::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
 
-use super::{DeckLocator, Error, NestId, SpanId};
+use super::{DeckId, Error, NestId, SpanId};
 
 /// RESERVE for one address window in one exact Nest.
 /// This role grants address reservation only.
@@ -32,12 +32,12 @@ pub struct NestReserve {
 
 impl NestReserve {
     pub(crate) fn publish(
-        binding: DeckLocator,
+        binding: DeckId,
         held: &mut TurnAccess<'_>,
         supply: RootSupply<Self>,
         window: NestRange,
     ) -> Result<(HoldingAccess<Self>, BranchRevoker), Error> {
-        let nest = binding.id();
+        let nest = binding.nest();
         let origin = binding.owner().origin_held(held, nest)?;
         supply
             .issue(
@@ -51,7 +51,7 @@ impl NestReserve {
     }
 
     pub(crate) fn derive(
-        binding: DeckLocator,
+        binding: DeckId,
         held: &mut TurnAccess<'_>,
         source: HoldingAccess<Self>,
         pool: &'static PendPool<Self>,
@@ -64,7 +64,7 @@ impl NestReserve {
     }
 
     pub(crate) fn derive_to_cage(
-        binding: DeckLocator,
+        binding: DeckId,
         held: &mut TurnAccess<'_>,
         source: HoldingAccess<Self>,
         pool: &'static PendPool<Self>,
@@ -77,14 +77,14 @@ impl NestReserve {
     }
 
     fn narrow_held(
-        binding: DeckLocator,
+        binding: DeckId,
         held: &mut TurnAccess<'_>,
         source: HoldingAccess<Self>,
         window: NestRange,
     ) -> Result<Self, Error> {
         binding.check_open(held)?;
         let parent = source.resolve(held).map_err(Error::Pend)?;
-        if !parent.belongs_to(binding.id()) {
+        if !parent.belongs_to(binding.nest()) {
             return Err(Error::Scope);
         }
         parent.narrow(window)
@@ -113,7 +113,7 @@ pub enum RevocationProgress {
     Settled,
 }
 
-impl DeckLocator {
+impl DeckId {
     pub(crate) fn reserve_span_held(
         &self,
         held: &mut TurnAccess<'_>,
@@ -136,13 +136,13 @@ impl DeckLocator {
         let binding = *self;
         binding.check_open(held)?;
         let permit = reserve.resolve(held).map_err(Error::Pend)?;
-        if !permit.admits(binding.id(), range) {
+        if !permit.admits(binding.nest(), range) {
             return Err(Error::Scope);
         }
         let state = held
             .access(binding.state())
             .expect("original installed Nest");
-        let (position, id) = state.prepare_span(binding.id(), range, range.start())?;
+        let (position, id) = state.prepare_span(binding.nest(), range, range.start())?;
         let registration = reserve
             .prepare_use(held, id.use_target())
             .map_err(Error::Pend)?;

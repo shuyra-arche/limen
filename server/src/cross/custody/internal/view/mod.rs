@@ -11,10 +11,9 @@ use {
             },
             flat::RecoveryWindow,
             nest::{
-                CustodyPosition, DeckLocator, DeckPermit, Error, MemoSource, Progress,
-                ProjectRequest, ProtectCompletion, ProtectId, ProtectRequest, Qualification,
-                RecoveryAttempt, RecoveryDecision, RecoveryInput, SpanId, ViewId, ViewPhase,
-                ViewProgress,
+                CustodyPosition, DeckId, DeckPermit, Error, MemoSource, Progress, ProjectRequest,
+                ProtectCompletion, ProtectId, ProtectRequest, Qualification, RecoveryAttempt,
+                RecoveryDecision, RecoveryInput, SpanId, ViewId, ViewPhase, ViewProgress,
                 view::{EffectPosition, Installation, VIEW_PINS, VIEW_TURNS},
             },
             pend::{CHAIN_TURNS, HOLDING_PINS, HOLDING_TURNS, HoldingAccess},
@@ -271,20 +270,18 @@ impl Editor<'_, '_, '_> {
         let binding = self.binding;
         let qualification = self.qualification;
         let (authorization, custody) = binding.state().acquire(|state| {
-            state.memo_position(binding.deck(), placement, range, recovery.is_some())?;
+            state.memo_position(binding, placement, range, recovery.is_some())?;
             // Existing address ownership keeps its Conflict result. A distinct
             // address cannot enter this custody's unfinished native wave.
             if self.work.has_preparation() || self.work.is_editing() {
                 return Err(Error::Busy);
             }
-            state.prepare_memo(binding.deck())?;
+            state.prepare_memo(binding)?;
             let authorization = match placement {
                 Some(span) => state.span_authorization(span)?,
                 None => None,
             };
-            let custody = state
-                .custody_position(binding.deck())?
-                .ok_or(Error::Scope)?;
+            let custody = state.custody_position(binding)?.ok_or(Error::Scope)?;
             Ok::<_, Error>((authorization, custody))
         })??;
         if self.root.has_pending_edit() {
@@ -442,7 +439,7 @@ impl Editor<'_, '_, '_> {
 }
 
 pub(crate) struct Editor<'a, 'control, 'scope> {
-    pub(crate) binding: DeckLocator,
+    pub(crate) binding: DeckId,
     pub(crate) qualification: &'static Qualification,
     pub(crate) root: &'a mut metal::memory::mmu::internal::Usage<'control, 'scope, CellPage>,
     pub(crate) work: &'a mut Work,
@@ -450,7 +447,7 @@ pub(crate) struct Editor<'a, 'control, 'scope> {
 
 impl<'a, 'control, 'scope> Editor<'a, 'control, 'scope> {
     pub(crate) fn processor(
-        binding: DeckLocator,
+        binding: DeckId,
         qualification: &'static Qualification,
         root: &'a mut metal::memory::mmu::internal::Usage<'control, 'scope, CellPage>,
         work: &'a mut Work,
@@ -473,7 +470,7 @@ impl<'a, 'control, 'scope> Editor<'a, 'control, 'scope> {
 
     pub(crate) fn with_fault_usage<R>(
         &self,
-        query: impl FnOnce(DeckLocator, &metal::memory::mmu::internal::Usage<'_, '_, CellPage>) -> R,
+        query: impl FnOnce(DeckId, &metal::memory::mmu::internal::Usage<'_, '_, CellPage>) -> R,
     ) -> R {
         query(self.binding, self.root)
     }
@@ -482,7 +479,7 @@ impl<'a, 'control, 'scope> Editor<'a, 'control, 'scope> {
 impl<'control, 'scope> Custody<'control, 'scope> {
     pub(crate) fn view_editor(&mut self) -> Editor<'_, 'control, 'scope> {
         Editor {
-            binding: self.binding(),
+            binding: self.deck(),
             qualification: self.qualification(),
             root: &mut self.payload.root,
             work: &mut self.payload.work,
@@ -571,7 +568,7 @@ impl Editor<'_, '_, '_> {
         publish: Option<&crate::cross::custody::recovery::Publish>,
         mode: TurnMode,
     ) -> Result<ViewId, Error> {
-        if self.binding.deck() != request.deck || self.root.installed().is_none() {
+        if self.binding != request.deck || self.root.installed().is_none() {
             return Err(Error::Scope);
         }
         if self.work.has_preparation() || self.work.is_editing() || self.root.has_pending_edit() {
@@ -780,7 +777,7 @@ impl Editor<'_, '_, '_> {
         completion: Option<&'static ProtectCompletion>,
         mode: TurnMode,
     ) -> Result<u64, Error> {
-        if id.deck() != self.binding.deck() {
+        if id.deck() != self.binding {
             return Err(Error::Scope);
         }
         if self.work.has_preparation() || self.work.is_editing() || self.root.has_pending_edit() {
@@ -864,8 +861,7 @@ impl Editor<'_, '_, '_> {
             let state = held.access(binding.state()).expect("original Nest");
             let target = input.slice();
             let (range, span) = state.recovery_memo_target(memo, publish.span, target)?;
-            let audience =
-                state.source_audience(self.binding.deck(), qualification, input.audience)?;
+            let audience = state.source_audience(self.binding, qualification, input.audience)?;
             input.check_prepared(held, audience).map_err(Error::Cell)?;
             publish.validate(held, span, range, target)?;
             self.root.installed().ok_or(Error::Scope)?;
@@ -923,7 +919,7 @@ impl Editor<'_, '_, '_> {
         let (terms, decision, grant) = binding
             .state()
             .acquire(|s| s.recovery().request_snapshot(attempt))??;
-        if terms.deck != binding.deck() {
+        if terms.deck != binding {
             return Err(Error::Scope);
         }
         match decision {
@@ -943,7 +939,7 @@ impl Editor<'_, '_, '_> {
             .map_err(Error::Cell)?;
         let existing = binding
             .state()
-            .acquire(|state| state.memo_at(binding.id(), extent.range.start()))?;
+            .acquire(|state| state.memo_at(binding.nest(), extent.range.start()))?;
         let work = Publish {
             binding,
             existing,
@@ -959,13 +955,13 @@ impl Editor<'_, '_, '_> {
         if let Some(existing) = existing {
             let view = binding
                 .state()
-                .acquire(|state| state.at_endpoints(existing, binding.deck()))??;
+                .acquire(|state| state.at_endpoints(existing, binding))??;
             if let Some(view) = view {
                 return self.observe_recovery_memo(view, &work, &prepared, mode);
             }
             let project = ProjectRequest {
                 memo: existing,
-                deck: binding.deck(),
+                deck: binding,
                 rights: work.rights,
                 permit,
             };
@@ -1036,7 +1032,7 @@ impl Custody<'_, '_> {
             .state()
             .acquire(|state| state.revoked_span_memo(self.id(), id))??;
         if let Some(memo) = memo {
-            self.binding().owner().begin_unmap(memo)?;
+            self.deck().owner().begin_unmap(memo)?;
             if let Some(id) = self
                 .locator()
                 .state()

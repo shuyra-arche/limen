@@ -7,8 +7,8 @@ use {
         basis::{
             cell::Rights,
             nest::{
-                DeckId, DeckLocator, DeckPermit, Error, NestStorage, Qualification,
-                RecoveryAddress, RecoveryAttempt, SpanId,
+                DeckId, DeckPermit, Error, NestStorage, Qualification, RecoveryAddress,
+                RecoveryAttempt, SpanId,
             },
             pend::HoldingAccess,
             room::Occupancy,
@@ -64,31 +64,31 @@ impl FaultNotice {
 
 pub(crate) struct FaultTarget {
     terms: RecoveryAddress,
-    binding: DeckLocator,
+    binding: DeckId,
     route: delivery::route::FaultRoute,
     privilege: Privilege,
     qualification: &'static crate::basis::nest::Qualification,
 }
 pub(crate) struct FaultCandidate {
-    binding: DeckLocator,
+    binding: DeckId,
     terms: RecoveryAddress,
     extent: MappedPage,
 }
 
-impl DeckLocator {
+impl DeckId {
     pub(crate) fn locate_fault(
         self,
         address: NestAddress,
         access: Rights,
     ) -> Result<FaultCandidate, Error> {
         self.state().acquire(|state| {
-            let id = state.span_at(self.id(), address).ok_or(Error::Scope)?;
+            let id = state.span_at(self.nest(), address).ok_or(Error::Scope)?;
             let source = state.recovery_for(id).map_err(|_| Error::Scope)?;
             let span = state.span_observation(id)?;
             Ok(FaultCandidate {
                 binding: self,
                 terms: RecoveryAddress {
-                    deck: self.deck(),
+                    deck: self,
                     span: id,
                     address,
                     access,
