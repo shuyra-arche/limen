@@ -1,6 +1,10 @@
 //! Bounded discovery. Resource owners settle their own accepted effects.
 
-use core::{any::TypeId, num::NonZeroU64};
+use core::{
+    any::TypeId,
+    num::NonZeroU64,
+    ops::ControlFlow::{self, Break, Continue},
+};
 
 use crate::utils::{
     identity::treaty::{Generation, Slot as IdentitySlot},
@@ -300,16 +304,13 @@ impl Schedule {
     };
 }
 
-enum Candidate {
-    Child(index::Edge<PendLocator>),
-    Use(u64),
-    Transferred(index::Edge<PendLocator>),
-    Idle,
-    Settled,
-}
-
 impl NodeAccess<'_> {
-    fn select(&mut self) -> Candidate {
+    /// Advance the current lane under its original Turn. Only a child edge
+    /// continues discovery into another Turn, with its exact selected state.
+    fn select(
+        &mut self,
+        branch: PendLocator,
+    ) -> ControlFlow<Discovery, (EdgeState, index::Edge<PendLocator>)> {
         let node = &mut self.state.branch;
         let children = &node.children;
         let uses = &node.uses;
@@ -321,29 +322,32 @@ impl NodeAccess<'_> {
                     if let Some(edge) =
                         children.next(&mut node.schedule.child_after, EdgeState::Registered)
                     {
-                        return Candidate::Child(edge);
+                        return Continue((EdgeState::Registered, edge));
                     }
                 }
                 Lane::Use => {
                     if let Some(edge) =
                         uses.next(&mut node.schedule.use_after, EdgeState::Registered)
                     {
-                        return Candidate::Use(edge.ordinal);
+                        return Break(Discovery::Use(Registration {
+                            branch,
+                            ordinal: edge.ordinal,
+                        }));
                     }
                 }
                 Lane::Transferred => {
                     if let Some(edge) =
                         children.next(&mut node.schedule.visit_after, EdgeState::HandedOff)
                     {
-                        return Candidate::Transferred(edge);
+                        return Continue((EdgeState::HandedOff, edge));
                     }
                 }
             }
         }
         if node.edges_settled() {
-            Candidate::Settled
+            Break(Discovery::Settled)
         } else {
-            Candidate::Idle
+            Break(Discovery::Scanned)
         }
     }
 }
@@ -374,91 +378,58 @@ impl Sweep {
     /// original storage owner. The detached child's exact generation remains
     /// in its supplied slot so that owner can reclaim it after settlement.
     pub(crate) fn discover(&self, mode: TurnMode) -> Result<Discovery, Error> {
-        enum Visit {
-            Root,
-            Child {
-                parent: PendLocator,
-                edge: index::Edge<PendLocator>,
-            },
-        }
-
         let root = self.0;
-        let mut visit = Visit::Root;
+        let mut via: Option<(PendLocator, index::Edge<PendLocator>)> = None;
         for _ in 0..MAX_DEPTH {
-            let target = match visit {
-                Visit::Root => root,
-                Visit::Child { edge, .. } => edge.value,
-            };
+            let target = via.map_or(root, |(_, edge)| edge.value);
             let mut work = TurnWorkspace::<4>::new();
             let mut pins = [const { None }; 3];
             let mut plan = work.plan_with_pins(&mut pins);
             root.plan(&mut plan)?;
-            if let Visit::Child { parent, .. } = visit {
+            if let Some((parent, _)) = via {
                 parent.plan(&mut plan)?;
                 parent.plan_edges(&mut plan);
             }
             target.plan(&mut plan)?;
-            let candidate = plan.acquire(mode, |held| {
+            let step = plan.acquire(mode, |held| {
                 root.get(held)?;
-                if let Visit::Child { parent, edge } = visit {
+                if let Some((parent, edge)) = via {
                     parent.check_edge_supply(held, 0)?;
                     let mut original = match parent.get(held) {
                         Ok(original) => original,
-                        Err(Error::Receiver) => return Ok(None),
+                        Err(Error::Receiver) => return Ok(Break(Discovery::Progress)),
                         Err(error) => return Err(error),
                     };
                     if original.children().lookup(edge.ordinal)
                         != Some((target, EdgeState::HandedOff))
                     {
-                        return Ok(None);
+                        return Ok(Break(Discovery::Progress));
                     }
                 }
                 let mut record = target.get(held)?;
                 if record.check_open() != Err(Error::Revoked) {
                     return Err(Error::Protection);
                 }
-                let candidate = record.select();
-                if let (Candidate::Settled, Visit::Child { parent, edge }) = (&candidate, &visit) {
-                    record.detach_parent(*parent, edge.ordinal)?;
-                    let mut original = parent.get(held).expect("protected parent edge");
-                    let removed = original
-                        .children()
-                        .remove(edge.ordinal)
-                        .expect("checked original child edge");
-                    original.state.branch.detached_children += 1;
-                    removed.release(held);
+                match (via, record.select(target)) {
+                    (Some((parent, edge)), Break(Discovery::Settled)) => {
+                        record.detach_parent(parent, edge.ordinal)?;
+                        let mut original = parent.get(held).expect("protected parent edge");
+                        let removed = original
+                            .children()
+                            .remove(edge.ordinal)
+                            .expect("checked original child edge");
+                        original.state.branch.detached_children += 1;
+                        removed.release(held);
+                        Ok(Break(Discovery::Progress))
+                    }
+                    (Some(_), Break(Discovery::Scanned)) => Ok(Break(Discovery::Progress)),
+                    (_, step) => Ok(step),
                 }
-                Ok(Some(candidate))
             })??;
-            match candidate {
-                None => return Ok(Discovery::Progress),
-                Some(Candidate::Idle) => {
-                    return Ok(if matches!(visit, Visit::Root) {
-                        Discovery::Scanned
-                    } else {
-                        Discovery::Progress
-                    });
-                }
-                Some(Candidate::Settled) => {
-                    return Ok(if matches!(visit, Visit::Root) {
-                        Discovery::Settled
-                    } else {
-                        Discovery::Progress
-                    });
-                }
-                Some(Candidate::Use(ordinal)) => {
-                    return Ok(Discovery::Use(Registration {
-                        branch: target,
-                        ordinal,
-                    }));
-                }
-                Some(Candidate::Transferred(edge)) => {
-                    visit = Visit::Child {
-                        parent: target,
-                        edge,
-                    };
-                }
-                Some(Candidate::Child(edge)) => {
+            match step {
+                Break(result) => return Ok(result),
+                Continue((EdgeState::HandedOff, edge)) => via = Some((target, edge)),
+                Continue((EdgeState::Registered, edge)) => {
                     let mut work = TurnWorkspace::<3>::new();
                     let mut pins = [const { None }; 3];
                     let mut plan = work.plan_with_pins(&mut pins);
