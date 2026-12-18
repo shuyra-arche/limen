@@ -922,7 +922,7 @@ fn commit_binding(
             return Err(error.into());
         }
     };
-    assert_eq!(reservation.id, unit);
+    assert_eq!(reservation.id(), unit);
     let materials = Materials::prepare(held, units, reservation, Ok(cage), memory)?;
     binding.cage = match materials.bind_cage(held) {
         Ok(cage) => cage,

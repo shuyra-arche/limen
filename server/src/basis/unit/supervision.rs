@@ -35,12 +35,12 @@ impl<Binding, Material> Record<Binding, Material> {
     ) -> Result<(), &'static mut MemberStorage<N>> {
         if N == 0
             || Slot::new(N - 1).is_none()
-            || self.generation.is_some()
-            || !matches!(self.members, Members::Inline(None))
+            || !self.entry.unused()
+            || !matches!(self.prepaid.members, Members::Inline(None))
         {
             return Err(storage);
         }
-        self.members = Members::Supplied(storage.indexed());
+        self.prepaid.members = Members::Supplied(storage.indexed());
         Ok(())
     }
 }
@@ -51,11 +51,7 @@ pub(super) enum Members {
 }
 
 fn compare(left: UnitId, right: UnitId) -> Ordering {
-    (left.scope.0, left.slot(), left.generation).cmp(&(
-        right.scope.0,
-        right.slot(),
-        right.generation,
-    ))
+    (left.scope().0, left.index_key()).cmp(&(right.scope().0, right.index_key()))
 }
 
 impl Members {
@@ -150,7 +146,7 @@ impl<Binding: 'static, Material: 'static, Supply> Pool<Binding, Material, Supply
     /// Sample the first outstanding direct member.
     pub fn member(&self, supervisor: UnitId) -> Result<Option<UnitId>, Error> {
         self.state
-            .acquire(|units| Ok(units.record(supervisor)?.members.first()))?
+            .acquire(|units| Ok(units.prepaid(supervisor)?.members.first()))?
     }
 
     /// Copy a page of direct members strictly after the supplied identity.
@@ -168,8 +164,8 @@ impl<Binding: 'static, Material: 'static, Supply> Pool<Binding, Material, Supply
     /// independent of publishing the supervisor's own End.
     pub fn drained(&self, supervisor: UnitId) -> Result<bool, Error> {
         self.state.acquire(|units| {
-            let record = units.record(supervisor)?;
-            Ok(record.unit()?.lifecycle() != Lifecycle::Living && record.members.is_empty())
+            Ok(units.lifecycle(supervisor)? != Lifecycle::Living
+                && units.prepaid(supervisor)?.members.is_empty())
         })?
     }
 }
@@ -180,9 +176,8 @@ impl<Binding: 'static, Material: 'static, Supply> PoolState<Binding, Material, S
             self.require_live(creator)?;
         }
         if let Some(supervisor) = origin.supervisor {
-            let parent = self.record(supervisor)?;
-            parent.unit()?.living()?;
-            if !parent.members.has_capacity() {
+            self.require_live(supervisor)?;
+            if !self.prepaid(supervisor)?.members.has_capacity() {
                 return Err(Error::Capacity);
             }
         }
@@ -195,6 +190,6 @@ impl<Binding: 'static, Material: 'static, Supply> PoolState<Binding, Material, S
         after: Option<UnitId>,
         output: &mut [Option<UnitId>],
     ) -> Result<MemberPage, Error> {
-        self.record(supervisor)?.members.page(after, output)
+        self.prepaid(supervisor)?.members.page(after, output)
     }
 }

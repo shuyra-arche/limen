@@ -103,7 +103,7 @@ impl<Binding: 'static> Units<Binding> {
             Ok(reservation) => reservation,
             Err(error) => return Err((binding, error)),
         };
-        assert_eq!(reservation.id, id);
+        assert_eq!(reservation.id(), id);
         self.commit_reserved(reservation, binding, origin);
         Ok(())
     }

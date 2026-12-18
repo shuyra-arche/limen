@@ -42,13 +42,17 @@ fn terminal_decision_keeps_binding_and_material_in_place_until_finish() {
 
 #[test]
 fn unpublished_records_never_expose_a_unit() {
-    let mut record = Record::<u8, u8>::EMPTY;
-    for state in [
-        RecordState::Vacant(Slot::new(0)),
-        RecordState::Reserved,
-        RecordState::Retired,
-    ] {
-        record.state = state;
-        assert!(matches!(record.unit(), Err(Error::Gone)));
-    }
+    let storage = std::boxed::Box::leak(std::boxed::Box::new([Record::<u8, u8>::EMPTY]));
+    let mut units = PoolState::initialize((), storage);
+    assert!(matches!(
+        units.unit(units.vacant().unwrap()),
+        Err(Error::Gone)
+    ));
+    units.records.next_wide_issue(0, NonZeroU64::MAX);
+    let reservation = units.reserve_with(|_| Ok(9)).unwrap();
+    let original = reservation.id();
+    assert!(matches!(units.unit(original), Err(Error::Gone)));
+    units.cancel_with(reservation, |_, material| assert_eq!(material, 9));
+    assert_eq!(units.vacant(), Err(Error::IdentityExhausted));
+    assert!(matches!(units.unit(original), Err(Error::Gone)));
 }

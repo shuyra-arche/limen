@@ -13,7 +13,7 @@ impl<Scope: Copy + Eq, Storage: super::super::Entries> super::super::Table<Scope
     /// all generation checks still use the ordinary owner path.
     pub(crate) fn last_issue_at(&mut self, index: usize) {
         let (next, _) = self.free_entry(Slot::new(index).unwrap());
-        let entry = &mut self.entries.as_mut()[index];
+        let entry = self.entries.at_mut(index);
         assert!(matches!(entry.state, State::Free { .. }));
         assert_eq!(entry.generation, None);
         entry.state = State::Free { next };
@@ -21,10 +21,12 @@ impl<Scope: Copy + Eq, Storage: super::super::Entries> super::super::Table<Scope
     }
 }
 
-impl<T, const N: usize> super::super::InlineTable<T, N, core::num::NonZeroU64> {
+impl<Scope: Copy + Eq, Storage: super::super::Entries<core::num::NonZeroU64>>
+    super::super::Table<Scope, Storage, core::num::NonZeroU64>
+{
     pub(crate) fn next_wide_issue(&mut self, index: usize, next: core::num::NonZeroU64) {
         let (successor, _) = self.free_entry(index);
-        let entry = &mut self.entries[index];
+        let entry = self.entries.at_mut(index);
         assert!(matches!(entry.state, State::Free { .. }));
         assert!(entry.generation.is_none_or(|issued| issued < next));
         entry.state = State::Free { next: successor };

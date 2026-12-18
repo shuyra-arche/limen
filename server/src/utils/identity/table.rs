@@ -24,6 +24,17 @@ impl<T, G: Stamp> Entry<T, G> {
         generation: None,
         state: State::Free { next: None },
     };
+
+    pub(crate) fn unused(&self) -> bool {
+        self.generation.is_none() && matches!(self.state, State::Free { next: None })
+    }
+
+    pub(super) fn published_mut(&mut self) -> Option<&mut T> {
+        match &mut self.state {
+            State::Published(value) => Some(value),
+            _ => None,
+        }
+    }
 }
 
 /// An opaque supply of empty positions. Owners expose concrete aliases
@@ -50,20 +61,53 @@ impl<T, const N: usize> Default for TableStorage<T, N> {
     }
 }
 
-/// One generation and free-chain policy for a supplied slice or an
-/// owner's resident array. Neither form allocates or stores a discriminator.
+/// A row can keep prepaid storage beside the entry. Reusing the identity
+/// position never replaces that storage or permits a caller to rewrite a key.
+pub(crate) trait Row<G: Stamp> {
+    type Record;
+    fn entry(&self) -> &Entry<Self::Record, G>;
+    fn entry_mut(&mut self) -> &mut Entry<Self::Record, G>;
+}
+
+impl<T, G: Stamp> Row<G> for Entry<T, G> {
+    type Record = T;
+    fn entry(&self) -> &Self {
+        self
+    }
+    fn entry_mut(&mut self) -> &mut Self {
+        self
+    }
+}
+
+pub(crate) trait Prepaid {
+    type Supply;
+    fn supply(&self) -> &Self::Supply;
+    fn supply_mut(&mut self) -> &mut Self::Supply;
+}
+
 pub(crate) trait Entries<G: Stamp = Generation>:
-    AsRef<[Entry<Self::Record, G>]> + AsMut<[Entry<Self::Record, G>]>
+    AsRef<[Self::Row]> + AsMut<[Self::Row]>
 {
     type Record;
+    type Row: Row<G, Record = Self::Record>;
+
+    fn at(&self, index: usize) -> &Entry<Self::Record, G> {
+        self.as_ref()[index].entry()
+    }
+
+    fn at_mut(&mut self, index: usize) -> &mut Entry<Self::Record, G> {
+        self.as_mut()[index].entry_mut()
+    }
 }
 
-impl<T> Entries for &mut [Entry<T>] {
-    type Record = T;
+impl<G: Stamp, R: Row<G>> Entries<G> for &mut [R] {
+    type Record = R::Record;
+    type Row = R;
 }
 
-impl<T, const N: usize, G: Stamp> Entries<G> for [Entry<T, G>; N] {
-    type Record = T;
+impl<G: Stamp, R: Row<G>, const N: usize> Entries<G> for [R; N] {
+    type Record = R::Record;
+    type Row = R;
 }
 
 pub(crate) type GenerationTable<'storage, Scope, T> = Table<Scope, &'storage mut [Entry<T>]>;
@@ -90,7 +134,7 @@ impl<Scope: Copy + Eq, G: Stamp, Storage: Entries<G>> Table<Scope, Storage, G> {
             .as_ref()
             .get(index)
             .ok_or(KeyError::OutsideTable)?;
-        if entry.generation != Some(key.generation()) {
+        if entry.entry().generation != Some(key.generation()) {
             return Err(KeyError::Stale);
         }
         Ok(index)
@@ -99,7 +143,7 @@ impl<Scope: Copy + Eq, G: Stamp, Storage: Entries<G>> Table<Scope, Storage, G> {
     pub(super) fn free_entry(&self, slot: G::Index) -> (Option<G::Index>, G) {
         let index = slot.into();
         let entries = self.entries.as_ref();
-        let entry = &entries[index];
+        let entry = entries[index].entry();
         let State::Free { next } = entry.state else {
             unreachable!("free chain contains only Free entries");
         };
@@ -114,7 +158,7 @@ impl<Scope: Copy + Eq, G: Stamp, Storage: Entries<G>> Table<Scope, Storage, G> {
 
     pub(super) fn reserve_front(&mut self, slot: G::Index) -> Reservation<Scope, G> {
         let (next, generation) = self.free_entry(slot);
-        self.entries.as_mut()[Into::<usize>::into(slot)] = Entry {
+        *self.entries.at_mut(slot.into()) = Entry {
             generation: Some(generation),
             state: State::Reserved,
         };

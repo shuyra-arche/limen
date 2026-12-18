@@ -7,8 +7,11 @@ use core::{
 };
 
 pub(crate) use super::position::{LocalPosition, Outcome, Use, release_reader, retain_reader};
-use super::table::{Entries, State, Table};
-pub(crate) use super::table::{Entry, GenerationTable, InlineTable, TableStorage};
+use super::table::Entries;
+use super::table::State;
+pub(crate) use super::table::{
+    Entry, GenerationTable, InlineTable, Prepaid, Row, Table, TableStorage,
+};
 
 /// A non-wrapping sequence starts at one. Retention and admission are
 /// policies of the caller, independent of this ordering.
@@ -232,19 +235,7 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
         scope: Scope,
         entries: &'storage mut [Entry<T>],
     ) -> Result<Self, InitializeError> {
-        if Slot::new(entries.len().saturating_sub(1)).is_none() {
-            return Err(InitializeError::Capacity);
-        }
-        if entries.iter().any(|entry| entry.generation.is_some()) {
-            return Err(InitializeError::UsedStorage);
-        }
-        let free = Self::head(entries.len());
-        Ok(Self {
-            scope,
-            entries,
-            free,
-            occupied: 0,
-        })
+        Self::from_rows(scope, entries)
     }
 }
 
@@ -263,6 +254,23 @@ impl<T, const N: usize, G: Stamp> InlineTable<T, N, G> {
 }
 
 impl<Scope: Copy + Eq, T, G: Stamp, Storage: Entries<G, Record = T>> Table<Scope, Storage, G> {
+    pub(crate) fn from_rows(scope: Scope, entries: Storage) -> Result<Self, InitializeError> {
+        let rows = entries.as_ref();
+        if rows.len().saturating_sub(1) > G::MAX_INDEX {
+            return Err(InitializeError::Capacity);
+        }
+        if rows.iter().any(|row| !row.entry().unused()) {
+            return Err(InitializeError::UsedStorage);
+        }
+        let free = Self::head(rows.len());
+        Ok(Self {
+            scope,
+            entries,
+            free,
+            occupied: 0,
+        })
+    }
+
     const fn head(len: usize) -> Option<G::Index> {
         if len == 0 { None } else { Some(G::FIRST_INDEX) }
     }
@@ -285,7 +293,7 @@ impl<Scope: Copy + Eq, T, G: Stamp, Storage: Entries<G, Record = T>> Table<Scope
         }
         let entries = self.entries.as_mut();
         for entry in entries.iter_mut() {
-            *entry = Entry::EMPTY;
+            *entry.entry_mut() = Entry::EMPTY;
         }
         self.free = Self::head(entries.len());
         self.scope = scope;
@@ -352,6 +360,41 @@ impl<Scope: Copy + Eq, T, G: Stamp, Storage: Entries<G, Record = T>> Table<Scope
         Ok(())
     }
 
+    /// A proposed head or the exact reserved generation can inspect
+    /// prepaid capacity. Neither has ordinary publication authority.
+    pub(crate) fn prepaid_candidate(
+        &self,
+        key: Key<Scope, G>,
+    ) -> Option<&<Storage::Row as Prepaid>::Supply>
+    where
+        Storage::Row: Prepaid,
+    {
+        let row = if self.next_key() == Ok(key) {
+            &self.entries.as_ref()[Into::<usize>::into(key.slot())]
+        } else {
+            let row = &self.entries.as_ref()[self.locate(key).ok()?];
+            if !matches!(row.entry().state, State::Reserved) {
+                return None;
+            }
+            row
+        };
+        Some(row.supply())
+    }
+
+    /// Mutate the associated material without exposing the entry itself.
+    pub(crate) fn prepaid_mut(
+        &mut self,
+        key: Key<Scope, G>,
+    ) -> Option<&mut <Storage::Row as Prepaid>::Supply>
+    where
+        Storage::Row: Prepaid,
+    {
+        let index = self.locate(key).ok()?;
+        let row = &mut self.entries.as_mut()[index];
+        row.entry_mut().published_mut()?;
+        Some(row.supply_mut())
+    }
+
     pub(crate) fn publish(
         &mut self,
         reservation: Reservation<Scope, G>,
@@ -359,8 +402,8 @@ impl<Scope: Copy + Eq, T, G: Stamp, Storage: Entries<G, Record = T>> Table<Scope
     ) -> Result<Key<Scope, G>, RejectedPublication<Scope, G, T>> {
         let key = reservation.key();
         match self.locate(key) {
-            Ok(index) if matches!(self.entries.as_ref()[index].state, State::Reserved) => {
-                self.entries.as_mut()[index].state = State::Published(value);
+            Ok(index) if matches!(self.entries.at(index).state, State::Reserved) => {
+                self.entries.at_mut(index).state = State::Published(value);
                 Ok(key)
             }
             Ok(_) => Err((reservation, value, KeyError::WrongState)),
@@ -368,17 +411,15 @@ impl<Scope: Copy + Eq, T, G: Stamp, Storage: Entries<G, Record = T>> Table<Scope
         }
     }
 
-    // Allocator publishes its business-phase reservation immediately. Owners
-    // with private identity preparation can still cancel before publication.
-    #[allow(dead_code)]
+    /// Return a private reservation without publishing its value.
     pub(crate) fn cancel(
         &mut self,
         reservation: Reservation<Scope, G>,
     ) -> Result<Reclamation<Scope, G>, (Reservation<Scope, G>, KeyError)> {
         let key = reservation.key();
         match self.locate(key) {
-            Ok(index) if matches!(self.entries.as_ref()[index].state, State::Reserved) => {
-                self.entries.as_mut()[index].state = State::Reclaiming;
+            Ok(index) if matches!(self.entries.at(index).state, State::Reserved) => {
+                self.entries.at_mut(index).state = State::Reclaiming;
                 Ok(Reclamation(key))
             }
             Ok(_) => Err((reservation, KeyError::WrongState)),
@@ -388,7 +429,7 @@ impl<Scope: Copy + Eq, T, G: Stamp, Storage: Entries<G, Record = T>> Table<Scope
 
     pub(crate) fn get(&self, key: Key<Scope, G>) -> Option<&T> {
         let index = self.locate(key).ok()?;
-        match &self.entries.as_ref()[index].state {
+        match &self.entries.at(index).state {
             State::Published(value) => Some(value),
             _ => None,
         }
@@ -416,11 +457,11 @@ impl<Scope: Copy + Eq, T, G: Stamp, Storage: Entries<G, Record = T>> Table<Scope
         self.entries
             .as_ref()
             .get(index)
-            .is_some_and(|entry| entry.generation.is_some())
+            .is_some_and(|row| row.entry().generation.is_some())
     }
 
     pub(crate) fn published_at(&self, index: usize) -> Option<(Key<Scope, G>, &T)> {
-        let entry = self.entries.as_ref().get(index)?;
+        let entry = self.entries.as_ref().get(index)?.entry();
         let State::Published(value) = &entry.state else {
             return None;
         };
@@ -437,16 +478,17 @@ impl<Scope: Copy + Eq, T, G: Stamp, Storage: Entries<G, Record = T>> Table<Scope
     /// Repair an owner's live index under uninterrupted protection.
     /// A stored or external candidate must first validate its entire key.
     pub(crate) fn published_at_mut(&mut self, index: usize) -> Option<&mut T> {
-        match &mut self.entries.as_mut().get_mut(index)?.state {
-            State::Published(value) => Some(value),
-            _ => None,
-        }
+        self.entries
+            .as_mut()
+            .get_mut(index)?
+            .entry_mut()
+            .published_mut()
     }
 
     /// Close ordinary lookup. The entry retains the original value and duties.
     pub(crate) fn detach(&mut self, key: Key<Scope, G>) -> Result<(), KeyError> {
         let index = self.locate(key)?;
-        let state = &mut self.entries.as_mut()[index].state;
+        let state = &mut self.entries.at_mut(index).state;
         if !matches!(state, State::Published(_)) {
             return Err(KeyError::WrongState);
         }
@@ -464,7 +506,7 @@ impl<Scope: Copy + Eq, T, G: Stamp, Storage: Entries<G, Record = T>> Table<Scope
         key: Key<Scope, G>,
     ) -> Result<(Reclamation<Scope, G>, T), KeyError> {
         let index = self.locate(key)?;
-        let state = &mut self.entries.as_mut()[index].state;
+        let state = &mut self.entries.at_mut(index).state;
         if !matches!(state, State::Detached(_)) {
             return Err(KeyError::WrongState);
         }
@@ -494,7 +536,7 @@ impl<Scope: Copy + Eq, T, G: Stamp, Storage: Entries<G, Record = T>> Table<Scope
             Ok(index) => index,
             Err(reason) => return Err((reclamation, reason)),
         };
-        let entry = &mut self.entries.as_mut()[index];
+        let entry = self.entries.at_mut(index);
         if !matches!(entry.state, State::Reclaiming) {
             return Err((reclamation, KeyError::WrongState));
         }

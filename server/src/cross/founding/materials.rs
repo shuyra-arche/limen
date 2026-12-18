@@ -45,7 +45,7 @@ impl Materials {
             memory: None,
         };
         match memory
-            .map(|native| native.logical.prepare_seat(held, materials.unit.id))
+            .map(|native| native.logical.prepare_seat(held, materials.unit.id()))
             .transpose()
         {
             Ok(prepared) => materials.memory = prepared,

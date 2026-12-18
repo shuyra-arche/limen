@@ -385,7 +385,7 @@ fn reserve_unit(
         .access(&request.units.state)
         .expect("Unit owner")
         .reserve_in(request.memory.map(Binding::deck))?;
-    assert_eq!(reservation.id, unit);
+    assert_eq!(reservation.id(), unit);
     Ok(reservation)
 }
 

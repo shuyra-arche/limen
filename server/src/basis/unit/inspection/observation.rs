@@ -44,20 +44,20 @@ impl<B, M> Record<B, M> {
     ) -> Result<(), &'static mut ObserverStorage<N>> {
         if N == 0
             || Slot::new(N - 1).is_none()
-            || self.generation.is_some()
-            || !matches!(self.inspection.observers, Positions::Inline { .. })
-            || !self.inspection.observers.is_empty()
+            || !self.entry.unused()
+            || !matches!(self.prepaid.inspection.observers, Positions::Inline { .. })
+            || !self.prepaid.inspection.observers.is_empty()
         {
             return Err(storage);
         }
-        self.inspection.observers = Positions::Supplied(storage.slots());
+        self.prepaid.inspection.observers = Positions::Supplied(storage.slots());
         Ok(())
     }
 }
 
 impl<B: 'static, M: 'static, S> PoolState<B, M, S> {
     pub(crate) fn prepare_observation(&mut self, unit: UnitId) -> Result<Slot, Error> {
-        self.record(unit)?
+        self.prepaid(unit)?
             .inspection
             .observers
             .vacant()
@@ -71,7 +71,7 @@ impl<B: 'static, M: 'static, S> PoolState<B, M, S> {
         observation: Observation,
     ) {
         let observers = &mut self
-            .record(unit)
+            .prepaid(unit)
             .expect("original protected Unit")
             .inspection
             .observers;
@@ -84,7 +84,7 @@ impl<B: 'static, M: 'static, S> PoolState<B, M, S> {
         slot: Slot,
         member: Member,
     ) -> Result<ObservationLocator, Error> {
-        self.record(unit)?
+        self.prepaid(unit)?
             .inspection
             .observers
             .at(slot)
@@ -100,7 +100,7 @@ impl<B: 'static, M: 'static, S> PoolState<B, M, S> {
         original: ObservationLocator,
     ) {
         assert!(self.unit_observation(unit, slot, original.member) == Ok(original));
-        self.record(unit)
+        self.prepaid(unit)
             .expect("retained observed Unit")
             .inspection
             .observers

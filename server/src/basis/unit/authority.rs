@@ -101,7 +101,7 @@ impl<B: 'static, M: 'static, S> PoolState<B, M, S> {
         unit: UnitId,
         rights: UnitRights,
     ) -> Result<(), Error> {
-        let inspection = &self.record(unit)?.inspection;
+        let inspection = &self.prepaid(unit)?.inspection;
         if rights.contains(UnitRights::INSPECT) && inspection.available() == 0 {
             return Err(Error::Capacity);
         }
@@ -111,7 +111,7 @@ impl<B: 'static, M: 'static, S> PoolState<B, M, S> {
     /// The constructor preflighted an inspection position for each distinct
     /// INSPECT branch and published the corresponding Pend under this Turn.
     pub(crate) fn track_inspect(&mut self, unit: UnitId, holding: HoldingAccess<UnitPermit>) {
-        self.record(unit)
+        self.prepaid(unit)
             .expect("published Unit")
             .inspection
             .track(holding);

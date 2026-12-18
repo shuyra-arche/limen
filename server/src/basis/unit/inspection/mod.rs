@@ -5,7 +5,7 @@ mod observation;
 pub use observation::ObserverStorage;
 pub(crate) use observation::{Observation, ObservationLocator};
 
-use super::{Error, Pool, PoolState, Record, RecordState, UnitId, UnitPermit};
+use super::{Error, Pool, PoolState, Record, UnitId, UnitPermit};
 use crate::{
     basis::pend::{HoldingAccess, WeakGrant},
     utils::{
@@ -126,14 +126,13 @@ impl<B, M> Record<B, M> {
     ) -> Result<(), &'static mut InspectionStorage<N>> {
         if N == 0
             || Slot::new(N - 1).is_none()
-            || self.generation.is_some()
-            || !matches!(self.state, RecordState::Vacant(None))
-            || !matches!(self.inspection.grants, Positions::Inline { .. })
-            || !self.inspection.grants.is_empty()
+            || !self.entry.unused()
+            || !matches!(self.prepaid.inspection.grants, Positions::Inline { .. })
+            || !self.prepaid.inspection.grants.is_empty()
         {
             return Err(storage);
         }
-        self.inspection.grants = Positions::Supplied(storage.slots());
+        self.prepaid.inspection.grants = Positions::Supplied(storage.slots());
         Ok(())
     }
 }
@@ -146,7 +145,11 @@ impl<B: 'static, M: 'static, S> PoolState<B, M, S> {
         candidate: UnitId,
         required: usize,
     ) -> Result<(), Error> {
-        if self.candidate(candidate)?.inspection.available() < required {
+        let storage = self
+            .records
+            .prepaid_candidate(candidate.0)
+            .ok_or(Error::Gone)?;
+        if storage.inspection.available() < required {
             return Err(Error::Capacity);
         }
         Ok(())
@@ -161,18 +164,18 @@ impl<B: 'static, M: 'static, S> Pool<B, M, S> {
     pub fn collect_inspect(&self, unit: UnitId) -> Result<(), Error> {
         let capacity = self
             .state
-            .acquire(|units| Ok::<_, Error>(units.record(unit)?.inspection.grants.capacity()))??;
+            .acquire(|units| Ok::<_, Error>(units.prepaid(unit)?.inspection.grants.capacity()))??;
         for index in 0..capacity {
             let slot = Slot::new(index).expect("original inspection capacity");
             let original = self.state.acquire(|units| {
-                Ok::<_, Error>(units.record(unit)?.inspection.grants.at(slot).copied())
+                Ok::<_, Error>(units.prepaid(unit)?.inspection.grants.at(slot).copied())
             })??;
             let Some(original) = original else { continue };
             if original.retains().map_err(Error::Inspection)? {
                 continue;
             }
             self.state.acquire(|units| {
-                let grants = &mut units.record(unit)?.inspection.grants;
+                let grants = &mut units.prepaid(unit)?.inspection.grants;
                 if grants.at(slot) == Some(&original) {
                     grants.remove(slot);
                 }
