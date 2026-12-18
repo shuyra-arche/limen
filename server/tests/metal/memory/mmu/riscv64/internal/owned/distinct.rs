@@ -658,7 +658,7 @@ pub(super) fn close(reserve_supply: &'static PendPool<NestReserve>) {
         Ok(ViewProgress::Pending)
     );
     assert_eq!(
-        owner.nest().observe_view(pending).unwrap().phase,
+        owner.nest().observe_view(pending).unwrap().phase(),
         nest::ViewPhase::Removing
     );
     offered.close();
@@ -757,7 +757,7 @@ pub(super) fn protect_during_close(
         unsafe { owner.advance_view(view, Fast) },
         Ok(ViewProgress::Pending)
     );
-    assert_eq!(owner.nest().observe_view(view).unwrap().revision, 1);
+    assert_eq!(owner.nest().observe_view(view).unwrap().revision(), 1);
     // Preserve the independent Qualification check before closing the Nest.
     smp::check_closed_qualification(owner.nest(), last_deck);
     assert!(!claimed.closing() && !claimed.returned());

@@ -158,6 +158,32 @@ fn only_the_original_access_pair_can_change_a_protection_revision() {
 }
 
 #[test]
+fn projection_preserves_target_presence_through_interrupted_protection() {
+    let revision = u64::MAX - 1;
+    for pending in [None, Some(None), Some(Some(17_u64))] {
+        let mut stage = ViewStage::Installing;
+        let project = |stage: &ViewStage<Box<Option<u64>>>| stage.project(|material| **material);
+        assert_eq!(project(&stage), ViewStage::Installing);
+        stage.activate();
+        assert_eq!(project(&stage), ViewStage::Active);
+        if let Some(material) = pending {
+            stage.begin_protection(Box::new(material));
+            assert_eq!(project(&stage), ViewStage::Protecting(material));
+        }
+        let before = project(&stage);
+        assert!(stage.remove());
+        let after = project(&stage);
+        assert_eq!(after, ViewStage::Removing(pending));
+        assert_eq!(before.protection(revision), after.protection(revision));
+        assert_eq!(
+            after.protection(revision),
+            pending.as_ref().map(|key| (u64::MAX, key))
+        );
+        assert_eq!(stage.target().map(|material| **material), pending);
+    }
+}
+
+#[test]
 fn rediscovery_rejects_a_new_target_even_after_an_immediate_close() {
     let revision = u64::MAX - 1;
     for interrupted in [false, true] {

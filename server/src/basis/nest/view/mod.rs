@@ -62,6 +62,7 @@ pub enum ViewProgress {
 
 /// The pending protection owns its material until commit or final withdrawal.
 /// Changing phase alone must not discard this obligation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ViewStage<Target> {
     Installing,
     Active,
@@ -70,6 +71,17 @@ enum ViewStage<Target> {
 }
 
 impl<Target> ViewStage<Target> {
+    // A read-only projection cannot take the pending material or change
+    // which stages contain a protection.
+    fn project<T>(&self, observe: impl FnOnce(&Target) -> T) -> ViewStage<T> {
+        match self {
+            Self::Installing => ViewStage::Installing,
+            Self::Active => ViewStage::Active,
+            Self::Protecting(target) => ViewStage::Protecting(observe(target)),
+            Self::Removing(target) => ViewStage::Removing(target.as_ref().map(observe)),
+        }
+    }
+
     fn phase(&self) -> ViewPhase {
         match self {
             Self::Installing => ViewPhase::Installing,
@@ -178,11 +190,36 @@ pub struct ViewObservation {
     pub placement: Option<SpanId>,
     pub range: NestRange,
     pub rights: Rights,
-    pub access: UseId,
-    pub revision: u64,
-    pub target: Option<(u64, Rights)>,
-    pub target_access: Option<UseId>,
-    pub phase: ViewPhase,
+    access: UseId,
+    revision: u64,
+    // A narrowing has no other access and can only target READ. A
+    // widening names one additional use in the same original Cell.
+    stage: ViewStage<Option<(Rights, Key<()>)>>,
+}
+
+impl ViewObservation {
+    pub fn phase(&self) -> ViewPhase {
+        self.stage.phase()
+    }
+
+    pub fn access(&self) -> UseId {
+        self.access
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn target(&self) -> Option<(u64, Rights)> {
+        self.stage
+            .protection(self.revision)
+            .map(|(next, other)| (next, other.map_or(Rights::READ, |(rights, _)| rights)))
+    }
+
+    pub fn target_access(&self) -> Option<UseId> {
+        let (_, key) = (*self.stage.target()?)?;
+        Some(self.access.cell().access(key))
+    }
 }
 
 pub struct View {
@@ -257,12 +294,9 @@ impl View {
             rights: self.rights,
             access: self.access.id(),
             revision: self.revision,
-            target: self
+            stage: self
                 .stage
-                .protection(self.revision)
-                .map(|(revision, target)| (revision, target.rights())),
-            target_access: self.replacement().map(AdoptedUse::id),
-            phase: self.phase(),
+                .project(|target| target.position(self.access.id())),
         }
     }
 }

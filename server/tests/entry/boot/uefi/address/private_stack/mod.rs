@@ -68,7 +68,7 @@ pub(super) struct Mapping {
 impl Mapping {
     fn check_retained(&self, nest: &NestStorage) {
         assert_eq!(
-            nest.observe_view(self.view).unwrap().phase,
+            nest.observe_view(self.view).unwrap().phase(),
             ViewPhase::Active
         );
         assert_eq!(
@@ -195,7 +195,7 @@ pub(super) fn map(
     assert_eq!(memo.target.bytes, bytes);
     let observed = custody.nest().observe_view(view).unwrap();
     assert_eq!(observed.rights, Rights::READ_WRITE);
-    assert_eq!(observed.access, access);
+    assert_eq!(observed.access(), access);
 
     let leaf = nodes[0];
     let physical_leaf = leaf.store.material(leaf.id).unwrap().1.start().get();

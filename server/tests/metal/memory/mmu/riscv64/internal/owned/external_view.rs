@@ -414,7 +414,7 @@ pub(super) fn check(
     let original = nest.observe_view(first).unwrap();
     owner
         .nest()
-        .observe_view_retirement(first, original.revision, &FIRST_REMOVAL, Fast)
+        .observe_view_retirement(first, original.revision(), &FIRST_REMOVAL, Fast)
         .unwrap();
     // Reusing the issuer's receiver cannot change an already accepted grant.
     let prior_request = device_access(prior);
@@ -563,11 +563,11 @@ pub(super) fn check(
             );
             assert_eq!(unsafe { pte.read_volatile() }, 0);
             let pending = nest.observe_view(first).unwrap();
-            assert_eq!(pending.phase, nest::ViewPhase::Removing);
-            assert_eq!(pending.access, original.access);
+            assert_eq!(pending.phase(), nest::ViewPhase::Removing);
+            assert_eq!(pending.access(), original.access());
             assert_eq!(pending.range, original.range);
             assert_eq!(pending.rights, original.rights);
-            assert_eq!(pending.revision, original.revision);
+            assert_eq!(pending.revision(), original.revision());
             assert_eq!(nest.memo_view_counts(mapped_view.memo()), Ok((2, 3)));
         }
     });
@@ -576,9 +576,9 @@ pub(super) fn check(
     assert_eq!(nest.memo_view_counts(mapped_view.memo()), Ok((2, 2)));
     let receipt = FIRST_REMOVAL.observe(first).unwrap().unwrap();
     assert_eq!(receipt.view, first);
-    assert_eq!(receipt.observed_revision, original.revision);
-    assert_eq!(receipt.revision(), original.revision);
-    assert_eq!(receipt.access(), original.access);
+    assert_eq!(receipt.observed_revision, original.revision());
+    assert_eq!(receipt.revision(), original.revision());
+    assert_eq!(receipt.access(), original.access());
     assert_eq!(receipt.target_revision(), None);
     assert_eq!(receipt.target_access(), None);
     assert_eq!(native.advance_view(first, Fast), Err(nest::Error::Gone));

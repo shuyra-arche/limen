@@ -1181,7 +1181,7 @@ fn check_processor_context(
                 Err(nest::Error::Scope)
             );
             assert_eq!(
-                owner.nest().observe_view(additional).unwrap().phase,
+                owner.nest().observe_view(additional).unwrap().phase(),
                 nest::ViewPhase::Active
             );
             smp::finish_ending_unit();

@@ -1,10 +1,10 @@
 //! Sole admission and completion of an original logical protection revision.
 use super::{
-    EffectPosition, VIEW_PINS, VIEW_TURNS, View, ViewEdit, ViewId, ViewPhase, ViewProgress,
+    EffectPosition, Key, VIEW_PINS, VIEW_TURNS, View, ViewEdit, ViewId, ViewPhase, ViewProgress,
 };
 use crate::{
     basis::{
-        cell::{self, AdoptedUse, Rights, UseCandidate},
+        cell::{self, AdoptedUse, Rights, UseCandidate, UseId},
         nest::{
             DeckId, DeckPermit, Error, NestLocator, NestStorage, Phase, ProtectCompletion,
             ProtectId, ProtectOutcome, Qualification, State,
@@ -97,7 +97,7 @@ impl NestStorage {
         permit: HoldingAccess<DeckPermit>,
     ) -> Result<ProtectRequest, Error> {
         let observed = self.observe_view(id)?;
-        if observed.revision != revision {
+        if observed.revision() != revision {
             return Err(Error::State);
         }
         Ok(ProtectRequest {
@@ -404,6 +404,16 @@ pub(super) struct Protection {
 }
 
 impl Protection {
+    pub(super) fn position(&self, current: UseId) -> Option<(Rights, Key<()>)> {
+        self.replacement.as_ref().map(|(rights, access)| {
+            let position = current
+                .cell()
+                .position(access.id())
+                .expect("same original Cell");
+            (*rights, position)
+        })
+    }
+
     pub(super) fn rights(&self) -> Rights {
         self.replacement
             .as_ref()

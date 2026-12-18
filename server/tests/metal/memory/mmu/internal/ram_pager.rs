@@ -229,7 +229,7 @@ pub(super) fn start(
     }
     .unwrap();
     assert_eq!(
-        nest.observe_view(mapped_view).unwrap().phase,
+        nest.observe_view(mapped_view).unwrap().phase(),
         nest::ViewPhase::Installing
     );
     let decision = nest.recovery_decision(original).unwrap();
@@ -284,9 +284,9 @@ pub(super) fn start(
     // leaves the replacement active on the same Memo.
     assert_eq!(nest.memo_view_counts(mapped_view.memo()), Ok((1, 1)));
     let current = nest.observe_view(mapped_view).unwrap();
-    assert_eq!(current.phase, nest::ViewPhase::Active);
-    assert_eq!(current.revision, widened);
-    assert_eq!(current.access, access);
+    assert_eq!(current.phase(), nest::ViewPhase::Active);
+    assert_eq!(current.revision(), widened);
+    assert_eq!(current.access(), access);
 
     let previous = nest.request_recovery(terms, pager, Fast).unwrap();
     arm(
@@ -389,7 +389,11 @@ fn finish_protection(owner: &mut Custody<'_, '_>, projected_view: ViewId, revisi
         match unsafe { owner.advance_view(projected_view, Fast) }.unwrap() {
             ViewProgress::Active => {
                 assert_eq!(
-                    owner.nest().observe_view(projected_view).unwrap().revision,
+                    owner
+                        .nest()
+                        .observe_view(projected_view)
+                        .unwrap()
+                        .revision(),
                     revision,
                 );
                 return;

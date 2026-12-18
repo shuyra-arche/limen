@@ -811,11 +811,11 @@ unsafe fn check_translations(
     assert_eq!(first_view.memo(), mapped_view.memo());
     assert_eq!(first_view.deck(), owner.deck());
     assert_eq!(first_view.deck().nest(), owner.id());
-    assert_eq!(accepted.phase, ViewPhase::Installing);
-    assert_eq!(accepted.access, first);
+    assert_eq!(accepted.phase(), ViewPhase::Installing);
+    assert_eq!(accepted.access(), first);
     assert_eq!(accepted.rights, Rights::READ_WRITE);
-    assert_eq!(accepted.revision, 1);
-    assert_eq!(accepted.target, None);
+    assert_eq!(accepted.revision(), 1);
+    assert_eq!(accepted.target(), None);
     assert_eq!(
         accepted.range,
         limen_server::basis::nest::logical_range(range(address, address + LENGTH))
@@ -837,7 +837,7 @@ unsafe fn check_translations(
         Ok(ViewProgress::Pending)
     );
     assert_eq!(
-        owner.nest().observe_view(first_view).unwrap().phase,
+        owner.nest().observe_view(first_view).unwrap().phase(),
         ViewPhase::Installing
     );
     assert_eq!(load(address), 0);
@@ -846,13 +846,13 @@ unsafe fn check_translations(
         Err(nest::Error::Busy)
     );
     assert_eq!(
-        owner.nest().unproject(first_view, accepted.revision + 1),
+        owner.nest().unproject(first_view, accepted.revision() + 1),
         Err(nest::Error::State)
     );
     assert_eq!(owner.nest().observe_view(first_view), Ok(accepted));
     owner
         .nest()
-        .unproject(first_view, accepted.revision)
+        .unproject(first_view, accepted.revision())
         .unwrap();
     assert_eq!(
         unsafe { owner.advance_view(first_view, Fast) },
@@ -905,7 +905,7 @@ unsafe fn check_translations(
     assert_ne!(projected_view, first_view);
     assert_ne!(projected_view.consumer(), first_view.consumer());
     assert_eq!(
-        owner.nest().unproject(first_view, accepted.revision),
+        owner.nest().unproject(first_view, accepted.revision()),
         Err(nest::Error::Gone)
     );
     assert_eq!(load(address), 0);
@@ -923,12 +923,12 @@ unsafe fn check_translations(
     let left = links[0].2;
     let right = links[1].2;
     let before = owner.nest().observe_view(projected_view).unwrap();
-    assert_eq!(before.revision, 1);
+    assert_eq!(before.revision(), 1);
     assert_eq!(before.rights, Rights::READ_WRITE);
     assert_eq!(
         owner.begin_protect(
             projected_view,
-            before.revision + 1,
+            before.revision() + 1,
             Rights::READ,
             None,
             Fast
@@ -940,20 +940,20 @@ unsafe fn check_translations(
     static HISTORY: nest::ViewRetirement = nest::ViewRetirement::new();
     owner
         .nest()
-        .observe_view_retirement(projected_view, before.revision, &HISTORY, Fast)
+        .observe_view_retirement(projected_view, before.revision(), &HISTORY, Fast)
         .unwrap();
     let revision = owner
-        .begin_protect(projected_view, before.revision, Rights::READ, None, Fast)
+        .begin_protect(projected_view, before.revision(), Rights::READ, None, Fast)
         .unwrap();
-    assert_eq!(revision, before.revision + 1);
+    assert_eq!(revision, before.revision() + 1);
     let pending = owner.nest().observe_view(projected_view).unwrap();
-    assert_eq!(pending.phase, ViewPhase::Protecting);
-    assert_eq!(pending.target, Some((revision, Rights::READ)));
-    assert_eq!(pending.target_access, None);
-    assert_eq!(pending.revision, before.revision);
-    assert_eq!(pending.access, before.access);
+    assert_eq!(pending.phase(), ViewPhase::Protecting);
+    assert_eq!(pending.target(), Some((revision, Rights::READ)));
+    assert_eq!(pending.target_access(), None);
+    assert_eq!(pending.revision(), before.revision());
+    assert_eq!(pending.access(), before.access());
     assert_eq!(
-        owner.begin_protect(projected_view, before.revision, Rights::READ, None, Fast),
+        owner.begin_protect(projected_view, before.revision(), Rights::READ, None, Fast),
         Err(nest::Error::Busy)
     );
     assert_eq!(
@@ -991,12 +991,12 @@ unsafe fn check_translations(
         Ok(ViewProgress::Active)
     );
     let after = owner.nest().observe_view(projected_view).unwrap();
-    assert_eq!(after.phase, ViewPhase::Active);
-    assert_eq!(after.revision, revision);
+    assert_eq!(after.phase(), ViewPhase::Active);
+    assert_eq!(after.revision(), revision);
     assert_eq!(after.rights, Rights::READ);
-    assert_eq!(after.access, before.access);
-    assert_eq!(after.target, None);
-    assert_eq!(after.target_access, None);
+    assert_eq!(after.access(), before.access());
+    assert_eq!(after.target(), None);
+    assert_eq!(after.target_access(), None);
     read_only(address, physical.start(), unsafe {
         descriptor(left, address)
     });
@@ -1024,11 +1024,11 @@ unsafe fn check_translations(
     assert_eq!(load(address + PAGE), adjacent);
     // After narrowing in place the expansion above has replaced the use.
     let expanded = owner.nest().observe_view(projected_view).unwrap();
-    assert_eq!(expanded.revision, revision + 1);
-    assert_ne!(expanded.access, before.access);
+    assert_eq!(expanded.revision(), revision + 1);
+    assert_ne!(expanded.access(), before.access());
     owner.nest().begin_unmap(mapped_view.memo()).unwrap();
     assert_eq!(
-        owner.nest().observe_view(projected_view).unwrap().phase,
+        owner.nest().observe_view(projected_view).unwrap().phase(),
         ViewPhase::Removing
     );
     let mut retired = None;
@@ -1044,7 +1044,7 @@ unsafe fn check_translations(
         Ok(ViewProgress::Pending)
     );
     assert_eq!(
-        owner.nest().observe_view(projected_view).unwrap().phase,
+        owner.nest().observe_view(projected_view).unwrap().phase(),
         ViewPhase::Removing
     );
     assert_eq!(TRANSLATION_RETURN.reservation(), Ok(Some(cell)));
@@ -1063,9 +1063,9 @@ unsafe fn check_translations(
     );
 
     let applied = HISTORY.observe(projected_view).unwrap().unwrap();
-    assert_eq!(applied.observed_revision, before.revision);
-    assert_eq!(applied.revision(), expanded.revision);
-    assert_eq!(applied.access(), expanded.access);
+    assert_eq!(applied.observed_revision, before.revision());
+    assert_eq!(applied.revision(), expanded.revision());
+    assert_eq!(applied.access(), expanded.access());
     assert_eq!(applied.target_revision(), None);
     assert_eq!(applied.target_access(), None);
     HISTORY.acknowledge(applied).unwrap();
@@ -1112,12 +1112,12 @@ unsafe fn check_translations(
     let old = owner.nest().observe_view(projected_view).unwrap();
     owner
         .nest()
-        .observe_view_retirement(projected_view, old.revision, &HISTORY, Fast)
+        .observe_view_retirement(projected_view, old.revision(), &HISTORY, Fast)
         .unwrap();
     assert_eq!(HISTORY.acknowledge(applied), Err(nest::Error::Gone));
     assert_eq!(
-        owner.begin_protect(projected_view, old.revision, Rights::READ, None, Fast),
-        Ok(old.revision + 1)
+        owner.begin_protect(projected_view, old.revision(), Rights::READ, None, Fast),
+        Ok(old.revision() + 1)
     );
     for _ in 0..3 {
         assert_eq!(
@@ -1135,9 +1135,9 @@ unsafe fn check_translations(
         Ok(ViewProgress::Pending)
     );
     let closing = owner.nest().observe_view(projected_view).unwrap();
-    assert_eq!(closing.phase, ViewPhase::Removing);
-    assert_eq!(closing.revision, old.revision);
-    assert_eq!(closing.access, fresh);
+    assert_eq!(closing.phase(), ViewPhase::Removing);
+    assert_eq!(closing.revision(), old.revision());
+    assert_eq!(closing.access(), fresh);
     assert_eq!(TRANSLATION_RETURN.reservation(), Ok(Some(cell)));
     assert_eq!(TRANSLATION_RETURN.observe(), Ok(None));
     assert_eq!(
@@ -1158,9 +1158,9 @@ unsafe fn check_translations(
     // An interrupted narrowing has a real withdrawn successor, even
     // though it has no replacement access. Reuse cannot change this fact.
     let withdrawn = HISTORY.observe(projected_view).unwrap().unwrap();
-    assert_eq!(withdrawn.observed_revision, old.revision);
-    assert_eq!(withdrawn.revision(), old.revision);
-    assert_eq!(withdrawn.target_revision(), Some(old.revision + 1));
+    assert_eq!(withdrawn.observed_revision, old.revision());
+    assert_eq!(withdrawn.revision(), old.revision());
+    assert_eq!(withdrawn.target_revision(), Some(old.revision() + 1));
     assert_eq!(withdrawn.access(), fresh);
     assert_eq!(withdrawn.target_access(), None);
     let replacement =
@@ -1217,7 +1217,7 @@ unsafe fn check_translations(
     assert_eq!(
         owner.begin_protect(
             projected_view,
-            before.revision,
+            before.revision(),
             Rights::READ_WRITE,
             Some((&FIRST_ACCESS, late)),
             Fast,
@@ -1228,7 +1228,7 @@ unsafe fn check_translations(
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(late)));
     // The independently revoked preparation branch cannot remove the current use.
     assert_eq!(
-        owner.nest().observe_view(projected_view).unwrap().phase,
+        owner.nest().observe_view(projected_view).unwrap().phase(),
         ViewPhase::Active
     );
     assert_eq!(
@@ -1239,14 +1239,14 @@ unsafe fn check_translations(
     assert_eq!(
         owner.begin_protect(
             projected_view,
-            before.revision,
+            before.revision(),
             Rights::READ_WRITE,
             Some((&FIRST_ACCESS, late)),
             Fast,
         ),
         Err(nest::Error::Pend(pend::Error::Revoked)),
     );
-    assert_eq!(before.phase, ViewPhase::Active);
+    assert_eq!(before.phase(), ViewPhase::Active);
     assert_eq!(owner.nest().observe_view(projected_view), Ok(before));
     // Even before the ancestor's discovery cursor reaches this projection,
     // a fresh native step retires it and cannot report the old access Active.
@@ -1255,7 +1255,7 @@ unsafe fn check_translations(
         Ok(ViewProgress::Pending)
     );
     assert_eq!(
-        owner.nest().observe_view(projected_view).unwrap().phase,
+        owner.nest().observe_view(projected_view).unwrap().phase(),
         ViewPhase::Removing
     );
     // Recover the exact root from its original Pool. The weak observation
@@ -1271,7 +1271,7 @@ unsafe fn check_translations(
         );
     }
     assert_eq!(
-        owner.nest().observe_view(projected_view).unwrap().phase,
+        owner.nest().observe_view(projected_view).unwrap().phase(),
         ViewPhase::Removing
     );
     assert_eq!(
@@ -1544,7 +1544,11 @@ unsafe fn check_cell_closure(
     store(address, 0x5678);
     store(address + 8, 0x1234);
     store(address + PAGE, 0xabcd);
-    let revision = owner.nest().observe_view(projected_view).unwrap().revision;
+    let revision = owner
+        .nest()
+        .observe_view(projected_view)
+        .unwrap()
+        .revision();
     owner
         .begin_protect(projected_view, revision, Rights::READ, None, Fast)
         .unwrap();
@@ -1836,12 +1840,12 @@ unsafe fn check_cell_closure(
     assert_eq!(
         owner.begin_protect(
             projected_view,
-            original.revision,
+            original.revision(),
             Rights::READ_WRITE,
             Some((&SECOND_ACCESS, write)),
             Fast
         ),
-        Ok(original.revision + 1)
+        Ok(original.revision() + 1)
     );
     for _ in 0..3 {
         assert_eq!(
@@ -1876,7 +1880,7 @@ unsafe fn check_cell_closure(
     assert_eq!(left_delete.receipt(), Err(flat::Error::Gone));
     assert_eq!(cell_return.observe(), Ok(Some(cell)));
     assert_eq!(
-        owner.nest().observe_view(projected_view).unwrap().phase,
+        owner.nest().observe_view(projected_view).unwrap().phase(),
         ViewPhase::Protecting
     );
     assert_eq!(
@@ -1895,7 +1899,7 @@ unsafe fn check_cell_closure(
     );
     assert_eq!(unsafe { descriptor(tables[1], address + PAGE) }, 0);
     assert_eq!(
-        owner.nest().observe_view(projected_view).unwrap().phase,
+        owner.nest().observe_view(projected_view).unwrap().phase(),
         ViewPhase::Removing
     );
     let mut cursor = cell_return.closed_accesses(cell).unwrap();
@@ -1929,10 +1933,10 @@ unsafe fn check_cell_closure(
             .accept_closed_access(&mut cursor, found, access, Fast)
             .unwrap();
         let closing = owner.nest().observe_view(projected_view).unwrap();
-        assert_eq!(closing.phase, ViewPhase::Removing);
-        assert_eq!(closing.revision, original.revision);
-        assert_eq!(closing.access, read);
-        assert_eq!(closing.target_access, Some(write));
+        assert_eq!(closing.phase(), ViewPhase::Removing);
+        assert_eq!(closing.revision(), original.revision());
+        assert_eq!(closing.access(), read);
+        assert_eq!(closing.target_access(), Some(write));
         *entry = Some(access);
     }
     assert_ne!(visited[0], visited[1]);
@@ -2200,7 +2204,7 @@ unsafe fn check_maintenance(
     assert_eq!(
         owner.begin_protect(
             projected_view,
-            original.revision,
+            original.revision(),
             Rights::READ_WRITE,
             Some((&SECOND_ACCESS, write)),
             Fast,
@@ -2233,7 +2237,7 @@ unsafe fn check_maintenance(
         match work.advance(Fast).unwrap() {
             UseDiscovery::Found((found, access)) => {
                 assert_eq!(found, projected_view.consumer());
-                assert_eq!(access, original.access);
+                assert_eq!(access, original.access());
                 owner
                     .nest()
                     .locate(owner.id())
@@ -2249,7 +2253,7 @@ unsafe fn check_maintenance(
     assert_eq!(cursor.advance(Fast), Ok(UseDiscovery::End));
     assert_eq!(SECOND_ACCESS.observe(), Ok(None));
     assert_eq!(
-        owner.nest().observe_view(projected_view).unwrap().phase,
+        owner.nest().observe_view(projected_view).unwrap().phase(),
         ViewPhase::Removing
     );
     assert_eq!(
@@ -2346,7 +2350,7 @@ unsafe fn check_maintenance(
             Fast,
         )
         .unwrap();
-    assert_ne!(read, original.access);
+    assert_ne!(read, original.access());
     assert_ne!(next_write, write);
     // Same physical instance, same logical Slot, different Memo
     // and Access identities; no new allocator material was needed.
@@ -3237,7 +3241,7 @@ unsafe fn check_expansion(
     assert_eq!(
         owner.begin_protect(
             projected_view,
-            before.revision,
+            before.revision(),
             Rights::READ_WRITE,
             None,
             Fast
@@ -3247,7 +3251,7 @@ unsafe fn check_expansion(
     assert_eq!(
         owner.begin_protect(
             projected_view,
-            before.revision,
+            before.revision(),
             Rights::READ_WRITE,
             Some((&SECOND_ACCESS, second)),
             Fast,
@@ -3273,7 +3277,7 @@ unsafe fn check_expansion(
     assert_eq!(
         owner.begin_protect(
             projected_view,
-            before.revision,
+            before.revision(),
             Rights::READ_WRITE,
             Some((&SECOND_ACCESS, wrong)),
             Fast,
@@ -3299,7 +3303,7 @@ unsafe fn check_expansion(
     let ticket = owner
         .begin_protect_observed(
             projected_view,
-            before.revision,
+            before.revision(),
             Rights::READ_WRITE,
             Some((&SECOND_ACCESS, new)),
             &RESULT,
@@ -3308,12 +3312,12 @@ unsafe fn check_expansion(
         .unwrap();
     assert_eq!(RESULT.observe(ticket), Ok(None));
     let revision = ticket.revision;
-    assert_eq!(revision, before.revision + 1);
+    assert_eq!(revision, before.revision() + 1);
     let pending = owner.nest().observe_view(projected_view).unwrap();
-    assert_eq!(pending.phase, ViewPhase::Protecting);
-    assert_eq!(pending.revision, before.revision);
-    assert_eq!(pending.access, before.access);
-    assert_eq!(pending.target_access, Some(new));
+    assert_eq!(pending.phase(), ViewPhase::Protecting);
+    assert_eq!(pending.revision(), before.revision());
+    assert_eq!(pending.access(), before.access());
+    assert_eq!(pending.target_access(), Some(new));
     assert_eq!(SECOND_ACCESS.observe(), Ok(None));
     for step in 0..4 {
         // Both accepted records occupy real Cell access slots until the
@@ -3349,12 +3353,12 @@ unsafe fn check_expansion(
     assert_eq!(RESULT.observe(ticket), Ok(Some(applied)));
     RESULT.acknowledge(applied).unwrap();
     let after = owner.nest().observe_view(projected_view).unwrap();
-    assert_eq!(after.phase, ViewPhase::Active);
-    assert_eq!(after.revision, revision);
+    assert_eq!(after.phase(), ViewPhase::Active);
+    assert_eq!(after.revision(), revision);
     assert_eq!(after.rights, Rights::READ_WRITE);
-    assert_eq!(after.access, new);
-    assert_eq!(after.target, None);
-    assert_eq!(after.target_access, None);
+    assert_eq!(after.access(), new);
+    assert_eq!(after.target(), None);
+    assert_eq!(after.target_access(), None);
     // The original old slot is actually free, not just absent from an
     // observation. The new accepted use still occupies its own slot.
     let next = SECOND_ACCESS
@@ -3365,7 +3369,7 @@ unsafe fn check_expansion(
             Fast,
         )
         .unwrap();
-    assert_ne!(next, before.access);
+    assert_ne!(next, before.access());
     assert_eq!(
         FIRST_ACCESS.prepare(
             authority,
@@ -3404,7 +3408,7 @@ unsafe fn check_expansion_retirement(
         assert_eq!(RECEIPT.observe(original.memo()), Ok(None));
         owner
             .nest()
-            .observe_view_retirement(projected_view, before.revision, &VIEW, Fast)
+            .observe_view_retirement(projected_view, before.revision(), &VIEW, Fast)
             .unwrap();
         assert_eq!(VIEW.observe(projected_view), Ok(None));
         if let Some(earlier) = earlier {
@@ -3426,14 +3430,14 @@ unsafe fn check_expansion_retirement(
         let ticket = owner
             .begin_protect_observed(
                 projected_view,
-                before.revision,
+                before.revision(),
                 Rights::READ_WRITE,
                 Some((&FIRST_ACCESS, target)),
                 &RESULT,
                 Fast,
             )
             .unwrap();
-        assert_eq!(ticket.revision, before.revision + 1);
+        assert_eq!(ticket.revision, before.revision() + 1);
         assert_eq!(RESULT.observe(ticket), Ok(None));
         for _ in 0..steps {
             assert_eq!(
@@ -3455,11 +3459,14 @@ unsafe fn check_expansion_retirement(
         let closing = owner.nest().observe_view(projected_view).unwrap();
         assert_eq!(counts(), Ok((0, 1)));
         assert_eq!(RECEIPT.observe(original.memo()), Ok(None));
-        assert_eq!(closing.phase, ViewPhase::Removing);
-        assert_eq!(closing.revision, before.revision);
-        assert_eq!(closing.access, before.access);
-        assert_eq!(closing.target, Some((ticket.revision, Rights::READ_WRITE)));
-        assert_eq!(closing.target_access, Some(target));
+        assert_eq!(closing.phase(), ViewPhase::Removing);
+        assert_eq!(closing.revision(), before.revision());
+        assert_eq!(closing.access(), before.access());
+        assert_eq!(
+            closing.target(),
+            Some((ticket.revision, Rights::READ_WRITE))
+        );
+        assert_eq!(closing.target_access(), Some(target));
         assert_eq!(
             SECOND_ACCESS.prepare(
                 authority,
@@ -3494,10 +3501,10 @@ unsafe fn check_expansion_retirement(
         };
         let view_result = VIEW.observe(projected_view).unwrap().unwrap();
         assert_eq!(view_result.view, projected_view);
-        assert_eq!(view_result.observed_revision, before.revision);
-        assert_eq!(view_result.revision(), before.revision);
-        assert_eq!(view_result.target_revision(), Some(before.revision + 1));
-        assert_eq!(view_result.access(), before.access);
+        assert_eq!(view_result.observed_revision, before.revision());
+        assert_eq!(view_result.revision(), before.revision());
+        assert_eq!(view_result.target_revision(), Some(before.revision() + 1));
+        assert_eq!(view_result.access(), before.access());
         assert_eq!(view_result.target_access(), Some(target));
         assert_eq!(RECEIPT.observe(original.memo()), Ok(Some(result)));
         assert_eq!(unsafe { descriptor(tables[0], address) }, 0);

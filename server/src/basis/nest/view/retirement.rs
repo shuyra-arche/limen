@@ -105,14 +105,11 @@ impl NestLocator<'static> {
             // Removing freezes the original revision and its one target.
             let revision = edit.view.revision;
             let access = edit.view.access.id();
-            let withdrawn = edit.view.stage.target().map(|target| {
-                target.replacement().map(|other| {
-                    access
-                        .cell()
-                        .position(other.id())
-                        .expect("same original Cell")
-                })
-            });
+            let withdrawn = edit
+                .view
+                .stage
+                .target()
+                .map(|target| target.position(access).map(|(_, key)| key));
             if last && let Some(receiver) = retirement {
                 receiver.pending(held, memo_id)?;
             }

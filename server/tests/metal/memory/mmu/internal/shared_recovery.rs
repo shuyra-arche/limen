@@ -552,7 +552,7 @@ unsafe fn exercise(
         assert_eq!(nest.recovery_decision(last), Ok(RecoveryDecision::Waiting));
         assert_eq!(OBSERVE.observe(), Ok(Some(current.access)));
         assert_eq!(
-            nest.observe_view(projected_view).unwrap().phase,
+            nest.observe_view(projected_view).unwrap().phase(),
             nest::ViewPhase::Active
         );
     }
@@ -572,7 +572,7 @@ unsafe fn exercise(
     revoke.revoke().unwrap();
     assert!(!nest.recovery_ready(last, Fast).unwrap());
     assert_eq!(
-        nest.observe_view(projected_view).unwrap().phase,
+        nest.observe_view(projected_view).unwrap().phase(),
         nest::ViewPhase::Removing
     );
     assert_eq!(

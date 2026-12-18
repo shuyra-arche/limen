@@ -92,8 +92,8 @@ pub(super) unsafe fn check(
         Ok(3)
     );
     let protecting = owner.nest().observe_view(projected_view).unwrap();
-    assert_eq!(protecting.access, access);
-    assert_eq!(protecting.target_access, Some(next));
+    assert_eq!(protecting.access(), access);
+    assert_eq!(protecting.target_access(), Some(next));
     assert!(
         cell_authority::root(supply, &object, grant.pend_id())
             .reclaim(Fast)
@@ -103,9 +103,9 @@ pub(super) unsafe fn check(
         |_| unsafe { owner.advance_view(projected_view, Fast) }.unwrap() == ViewProgress::Active
     ));
     let current = owner.nest().observe_view(projected_view).unwrap();
-    assert_eq!(current.revision, 3);
-    assert_eq!(current.access, next);
-    assert_eq!(current.target_access, None);
+    assert_eq!(current.revision(), 3);
+    assert_eq!(current.access(), next);
+    assert_eq!(current.target_access(), None);
     cell_authority::root(supply, &object, grant.pend_id())
         .reclaim(Fast)
         .unwrap();
@@ -133,8 +133,8 @@ pub(super) unsafe fn check(
         Ok(5)
     );
     let wave = owner.nest().observe_view(projected_view).unwrap();
-    assert_eq!(wave.access, next);
-    assert_eq!(wave.target_access, Some(target));
+    assert_eq!(wave.access(), next);
+    assert_eq!(wave.target_access(), Some(target));
     replacement.release().unwrap();
     assert!(
         cell_authority::root(supply, &object, replacement.pend_id())
@@ -158,7 +158,7 @@ pub(super) unsafe fn check(
             ObjectProgress::Pending => {}
             ObjectProgress::Detached => panic!("physical use detached before withdrawal"),
         }
-        if owner.nest().observe_view(projected_view).unwrap().phase == ViewPhase::Removing {
+        if owner.nest().observe_view(projected_view).unwrap().phase() == ViewPhase::Removing {
             removing = true;
             break;
         }

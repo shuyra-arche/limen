@@ -164,7 +164,7 @@ unsafe fn native_private(
             ObjectProgress::Pending => {}
             ObjectProgress::Detached => panic!("native use detached before withdrawal"),
         }
-        if owner.nest().observe_view(mapping).unwrap().phase == ViewPhase::Removing {
+        if owner.nest().observe_view(mapping).unwrap().phase() == ViewPhase::Removing {
             removing = true;
             break;
         }

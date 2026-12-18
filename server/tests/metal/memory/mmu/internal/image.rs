@@ -186,7 +186,7 @@ pub(crate) unsafe fn check(
     let rx = unsafe { descriptor(table, address) };
     check_descriptor(rx, true);
     while_executable(run);
-    let first = owner.nest().observe_view(id).unwrap().revision;
+    let first = owner.nest().observe_view(id).unwrap().revision();
     let second = owner
         .begin_protect(id, first, Rights::READ, None, Fast)
         .unwrap();

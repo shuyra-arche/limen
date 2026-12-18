@@ -99,12 +99,12 @@ pub(super) fn check(
         nest::Phase::Living
     );
     assert_eq!(nest.observe_view(view), Ok(original));
-    assert_eq!(original.phase, nest::ViewPhase::Active);
+    assert_eq!(original.phase(), nest::ViewPhase::Active);
     assert_eq!(nest.deck_view(id), Ok(Some(view)));
     assert_eq!(nest.deck_member_at(id, 0), Ok(None));
     assert_eq!(tree.allowance.balance(), Ok(charged));
 
-    nest.unproject(view, original.revision).unwrap();
+    nest.unproject(view, original.revision()).unwrap();
     internal_view::advance(view, ViewProgress::Removed);
     peer.release().unwrap();
     cell_access::root(supply, &object, peer.pend_id())

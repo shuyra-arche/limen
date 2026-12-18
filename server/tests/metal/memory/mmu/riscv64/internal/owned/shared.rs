@@ -428,7 +428,7 @@ pub(super) fn check(
     ));
     revoker.revoke().unwrap();
     assert_eq!(
-        owner.nest().observe_view(revoked).unwrap().phase,
+        owner.nest().observe_view(revoked).unwrap().phase(),
         nest::ViewPhase::Active
     );
     assert!(matches!(
@@ -653,7 +653,7 @@ pub(super) fn check(
         flat_supply,
     );
     assert_eq!(
-        owner.nest().observe_view(closing).unwrap().phase,
+        owner.nest().observe_view(closing).unwrap().phase(),
         nest::ViewPhase::Active
     );
     assert!(matches!(
